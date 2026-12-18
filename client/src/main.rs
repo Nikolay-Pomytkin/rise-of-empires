@@ -100,6 +100,14 @@ fn main() {
     run_constructors();
     #[cfg(target_arch = "wasm32")]
     console_error_panic_hook::set_once();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            telemetry::send_panic_report(info);
+            previous(info);
+        }));
+    }
     #[cfg(unix)]
     raise_open_file_limit();
 

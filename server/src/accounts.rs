@@ -23,12 +23,12 @@ use protocol::history::{
     AccountInfo, DeviceKey, Ending, Entry, HistoryPage, Kind, MatchDetail, MatchId, Outcome,
     PlayerResult, Rival, SingleReport, Summary, Totals, FORMER_PLAYER, PAGE_ENTRIES,
 };
-use sha2::{Digest, Sha256};
 use shared::figures::{Figures, Timeline};
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgRow};
 use sqlx::{PgConnection, Row};
 use tokio::sync::mpsc::UnboundedReceiver;
 
+use crate::metrics::Metrics;
 use crate::record::{Finished, KeyHash, Record, Started};
 
 /// How long a match's timeline and replay are kept.
@@ -45,7 +45,7 @@ pub const LATE_REPORT_SECONDS: i64 = 30 * 24 * 60 * 60;
 /// The tables, made if they are not there. A match's players point at
 /// their accounts; an account deleted leaves its rows in others' matches,
 /// with no name (`FORMER_PLAYER`) and no account.
-const SCHEMA: [&str; 12] = [
+const SCHEMA: [&str; 16] = [
     "CREATE TABLE IF NOT EXISTS accounts (
         id                UUID PRIMARY KEY,
         created_at        TIMESTAMPTZ NOT NULL,
@@ -74,6 +74,7 @@ const SCHEMA: [&str; 12] = [
     )",
     "CREATE INDEX IF NOT EXISTS signin_codes_key ON signin_codes (key_hash, created_at)",
     "CREATE INDEX IF NOT EXISTS signin_codes_email ON signin_codes (email, created_at)",
+    "CREATE INDEX IF NOT EXISTS signin_codes_created ON signin_codes (created_at DESC)",
     "CREATE TABLE IF NOT EXISTS matches (
         id               UUID PRIMARY KEY,
         kind             TEXT NOT NULL,
@@ -82,6 +83,7 @@ const SCHEMA: [&str; 12] = [
         game_version     TEXT NOT NULL,
         protocol_version INT NOT NULL,
         map              TEXT NOT NULL,
+        opening          TEXT NOT NULL DEFAULT '',
         victory          TEXT NOT NULL,
         difficulty       TEXT NOT NULL,
         requirements     BOOL NOT NULL,
@@ -93,6 +95,7 @@ const SCHEMA: [&str; 12] = [
         console_used     BOOL NOT NULL DEFAULT FALSE,
         touched_at       TIMESTAMPTZ NOT NULL DEFAULT now()
     )",
+    "ALTER TABLE matches ADD COLUMN IF NOT EXISTS opening TEXT NOT NULL DEFAULT ''",
     "CREATE TABLE IF NOT EXISTS match_players (
         match_id            UUID NOT NULL REFERENCES matches ON DELETE CASCADE,
         player              SMALLINT NOT NULL,
@@ -129,6 +132,8 @@ const SCHEMA: [&str; 12] = [
         expires_at TIMESTAMPTZ NOT NULL
     )",
     "CREATE INDEX IF NOT EXISTS matches_running ON matches (touched_at) WHERE ending = 'running'",
+    "CREATE INDEX IF NOT EXISTS matches_kind_started ON matches (kind, started_at DESC)",
+    "CREATE INDEX IF NOT EXISTS matches_kind_ended ON matches (kind, ended_at DESC)",
 ];
 
 /// Connections to the database at most.
@@ -148,7 +153,7 @@ const MOST_HELD_BYTES: usize = 64 * 1024 * 1024;
 
 /// The SHA-256 of a copy's key: all that is kept of it.
 pub fn key_hash(key: &DeviceKey) -> KeyHash {
-    Sha256::digest(key.0).into()
+    key.key_hash()
 }
 
 /// A new random id for an account, as a UUID.
@@ -261,6 +266,10 @@ impl Store {
         self.answering.load(Ordering::Relaxed)
     }
 
+    pub fn pool(&self) -> &PgPool {
+        &self.pool
+    }
+
     /// Make the tables if they are not there.
     pub async fn prepare(&self) -> Result<(), String> {
         let made = within(async {
@@ -324,10 +333,10 @@ impl Store {
         let id = started.id.to_string();
         sqlx::query(
             "INSERT INTO matches (id, kind, started_at, game_version, protocol_version, map,
-                                  victory, difficulty, requirements, goals, humans, computers,
-                                  seconds, ending, console_used)
+                                  opening, victory, difficulty, requirements, goals, humans,
+                                  computers, seconds, ending, console_used)
              VALUES ($1::uuid, 'multiplayer', to_timestamp($2::bigint), $3, $4, $5, $6, $7, $8,
-                     $9, $10, $11, 0, 'running', FALSE)
+                     $9, $10, $11, $12, 0, 'running', FALSE)
              ON CONFLICT (id) DO NOTHING",
         )
         .bind(&id)
@@ -335,6 +344,7 @@ impl Store {
         .bind(&started.game_version)
         .bind(i32::from(started.protocol_version))
         .bind(&started.map)
+        .bind(&started.opening)
         .bind(&started.victory)
         .bind(&started.difficulty)
         .bind(started.requirements)
@@ -547,7 +557,7 @@ impl Store {
                      WHERE account_id = $1::uuid ORDER BY match_id, player
                  )
                  SELECT m.id::text AS id, m.kind, EXTRACT(EPOCH FROM m.started_at)::bigint AS started,
-                        m.seconds, m.map, m.victory, m.difficulty, m.ending, m.console_used,
+                        m.seconds, m.map, m.opening, m.victory, m.difficulty, m.ending, m.console_used,
                         p.player, p.outcome, p.resigned, p.empire, p.leader
                  FROM mine
                  JOIN matches m ON m.id = mine.match_id
@@ -686,8 +696,8 @@ impl Store {
             }
             let Some(row) = sqlx::query(
                 "SELECT id::text AS id, kind, EXTRACT(EPOCH FROM started_at)::bigint AS started,
-                        seconds, map, victory, difficulty, ending, console_used, requirements,
-                        goals, game_version
+                        seconds, map, opening, victory, difficulty, ending, console_used,
+                        requirements, goals, game_version
                  FROM matches WHERE id = $1::uuid",
             )
             .bind(&id_text)
@@ -704,6 +714,7 @@ impl Store {
                 started_at: row.try_get("started")?,
                 seconds: count(i64::from(row.try_get::<i32, _>("seconds")?)),
                 map: row.try_get("map")?,
+                opening: row.try_get("opening")?,
                 victory: row.try_get("victory")?,
                 difficulty: row.try_get("difficulty")?,
                 outcome: mine.outcome,
@@ -767,6 +778,21 @@ impl Store {
             )
             .bind(id.to_string())
             .bind(account)
+            .fetch_optional(&self.pool)
+            .await?;
+            Ok(data)
+        })
+        .await
+    }
+
+    /// A match's replay, for the admin dashboard, while it is kept.
+    pub async fn admin_replay(&self, id: MatchId) -> Result<Option<Vec<u8>>, Trouble> {
+        self.run(async {
+            let data: Option<Vec<u8>> = sqlx::query_scalar(
+                "SELECT data FROM match_replays
+                 WHERE match_id = $1::uuid AND expires_at > now()",
+            )
+            .bind(id.to_string())
             .fetch_optional(&self.pool)
             .await?;
             Ok(data)
@@ -840,10 +866,10 @@ impl Store {
             let computers = report.players.iter().filter(|p| !p.human).count();
             sqlx::query(
                 "INSERT INTO matches (id, kind, started_at, ended_at, game_version, protocol_version,
-                                      map, victory, difficulty, requirements, goals, humans,
+                                      map, opening, victory, difficulty, requirements, goals, humans,
                                       computers, seconds, ending, console_used)
                  VALUES ($1::uuid, 'single', to_timestamp($2::bigint), to_timestamp($3::bigint),
-                         $4, $5, $6, $7, $8, $9, $10, 1, $11, $12, $13, $14)",
+                         $4, $5, $6, $7, $8, $9, $10, $11, 1, $12, $13, $14, $15)",
             )
             .bind(&id)
             .bind(started.min(ended))
@@ -851,6 +877,7 @@ impl Store {
             .bind(&report.game_version)
             .bind(i32::from(protocol::PROTOCOL_VERSION))
             .bind(&report.map)
+            .bind(&report.opening)
             .bind(&report.victory)
             .bind(&report.difficulty)
             .bind(report.requirements)
@@ -1073,6 +1100,7 @@ fn entry_of(row: &PgRow) -> Result<Entry, Trouble> {
         started_at: row.try_get("started")?,
         seconds: count(i64::from(row.try_get::<i32, _>("seconds")?)),
         map: row.try_get("map")?,
+        opening: row.try_get("opening")?,
         victory: row.try_get("victory")?,
         difficulty: row.try_get("difficulty")?,
         outcome: outcome_of(row)?,
@@ -1140,7 +1168,12 @@ fn count(value: i64) -> u32 {
 /// long as the server runs. While the database is away records wait, up to
 /// [`MOST_HELD_BYTES`], and are tried again every `retry`; past that the
 /// oldest are dropped. One the database refuses is dropped at once.
-pub async fn write(store: Arc<Store>, mut records: UnboundedReceiver<Record>, retry: Duration) {
+pub async fn write(
+    store: Arc<Store>,
+    mut records: UnboundedReceiver<Record>,
+    retry: Duration,
+    metrics: Arc<Metrics>,
+) {
     let mut held: VecDeque<Record> = VecDeque::new();
     let mut held_bytes = 0usize;
     let mut told = false;
@@ -1148,12 +1181,12 @@ pub async fn write(store: Arc<Store>, mut records: UnboundedReceiver<Record>, re
         // Wait for something only when there is nothing to write.
         if held.is_empty() {
             match records.recv().await {
-                Some(record) => hold(&mut held, &mut held_bytes, record),
+                Some(record) => hold(&mut held, &mut held_bytes, record, &metrics),
                 None => return,
             }
         }
         while let Ok(record) = records.try_recv() {
-            hold(&mut held, &mut held_bytes, record);
+            hold(&mut held, &mut held_bytes, record, &metrics);
         }
         while let Some(record) = held.front() {
             if let Record::Flush(_) = record {
@@ -1204,7 +1237,7 @@ pub async fn write(store: Arc<Store>, mut records: UnboundedReceiver<Record>, re
         tokio::select! {
             _ = tokio::time::sleep(retry) => {}
             more = records.recv() => match more {
-                Some(record) => hold(&mut held, &mut held_bytes, record),
+                Some(record) => hold(&mut held, &mut held_bytes, record, &metrics),
                 // Nothing more will come: what is held can only be lost.
                 None => return,
             },
@@ -1213,7 +1246,7 @@ pub async fn write(store: Arc<Store>, mut records: UnboundedReceiver<Record>, re
 }
 
 /// Hold `record` to be written, dropping the oldest held past the limit.
-fn hold(held: &mut VecDeque<Record>, held_bytes: &mut usize, record: Record) {
+fn hold(held: &mut VecDeque<Record>, held_bytes: &mut usize, record: Record, metrics: &Metrics) {
     *held_bytes += weight(&record);
     held.push_back(record);
     while *held_bytes > MOST_HELD_BYTES && held.len() > 1 {
@@ -1225,11 +1258,14 @@ fn hold(held: &mut VecDeque<Record>, held_bytes: &mut usize, record: Record) {
             Record::Flush(done) => {
                 let _ = done.send(());
             }
-            lost => tracing::warn!(
-                still_held = held.len(),
-                "a match's record ({}) was dropped: the database has been away too long",
-                what(&lost)
-            ),
+            lost => {
+                metrics.inc_dropped_records();
+                tracing::warn!(
+                    still_held = held.len(),
+                    "a match's record ({}) was dropped: the database has been away too long",
+                    what(&lost)
+                );
+            }
         }
     }
 }

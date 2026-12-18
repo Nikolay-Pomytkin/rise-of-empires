@@ -203,6 +203,7 @@ pub fn gate(
         .api_limiter
         .allow(http::sender(headers, peer), Instant::now())
     {
+        state.metrics.inc_rate_limited_api();
         return Err(refuse(
             StatusCode::TOO_MANY_REQUESTS,
             "slow_down",
@@ -376,6 +377,7 @@ async fn single(
         .single_limiter
         .spend(http::sender(&headers, peer), Instant::now(), kilobytes)
     {
+        state.metrics.inc_rate_limited_api();
         return refuse(
             StatusCode::TOO_MANY_REQUESTS,
             "slow_down",

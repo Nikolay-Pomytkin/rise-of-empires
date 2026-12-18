@@ -110,6 +110,7 @@ pub struct Started {
     pub game_version: String,
     pub protocol_version: u16,
     pub map: String,
+    pub opening: String,
     pub victory: String,
     pub difficulty: String,
     pub requirements: bool,
@@ -259,6 +260,7 @@ impl Recorder {
             game_version: protocol_game_version(),
             protocol_version: protocol::PROTOCOL_VERSION,
             map: protocol::history::map_label(setup.map).to_owned(),
+            opening: protocol::history::opening_label(setup.opening).to_owned(),
             victory: protocol::history::victory_label(setup.victory).to_owned(),
             difficulty: protocol::history::difficulty_label(setup.difficulty).to_owned(),
             requirements: setup.requirements,
@@ -691,6 +693,10 @@ mod tests {
             "the computer's empire"
         );
         assert_eq!(started.map, "open");
+        assert_eq!(
+            started.opening,
+            protocol::history::opening_label(SkirmishSetup::default().opening)
+        );
         assert_eq!(started.difficulty, "easy");
 
         let finished = finished(&records);

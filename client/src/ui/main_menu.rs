@@ -103,14 +103,21 @@ pub(super) fn ui_main_menu(
         }
     }
     match action {
-        Some(Action::Play) => next_state.set(GameState::PlayMenu),
+        Some(Action::Play) => {
+            setup.quick_battle = false;
+            next_state.set(GameState::PlayMenu);
+        }
         Some(Action::QuickBattle) => {
             if let Some(empires) = empires.as_deref() {
                 setup.choose_random_empire(empires);
             }
+            setup.quick_battle = true;
             next_state.set(GameState::InGame);
         }
-        Some(Action::Multiplayer) => next_state.set(GameState::Multiplayer),
+        Some(Action::Multiplayer) => {
+            setup.quick_battle = false;
+            next_state.set(GameState::Multiplayer);
+        }
         Some(Action::Tutorial) => start_tutorial(&mut setup, &mut settings, &mut next_state),
         Some(Action::Settings) => settings_menu.open = true,
         Some(Action::Profile) => next_state.set(GameState::Profile),
@@ -167,6 +174,7 @@ fn start_tutorial(
     next_state: &mut NextState<GameState>,
 ) {
     setup.start_tutorial();
+    setup.quick_battle = false;
     if !settings.tutorial_offered {
         settings.tutorial_offered = true;
     }

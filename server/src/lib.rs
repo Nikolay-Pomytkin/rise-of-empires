@@ -21,10 +21,13 @@ pub mod http;
 pub mod hub;
 pub mod mail;
 pub mod match_runner;
+pub mod metrics;
 pub mod outbox;
 pub mod record;
 pub mod signin;
 pub mod stats;
+pub mod stats_api;
+pub mod stats_db;
 
 use std::future::Future;
 use std::net::SocketAddr;
@@ -62,6 +65,12 @@ pub struct AppState {
     pub mailer: Option<Arc<mail::Mailer>>,
     /// How many sign-in codes each network address has asked for.
     pub senders: Arc<signin::Senders>,
+    /// Runtime operational counters and boot timestamp.
+    pub metrics: Arc<metrics::Metrics>,
+    /// Rate limiter for failed `/stats` authentication attempts.
+    pub auth_limiter: Arc<events::Limiter>,
+    /// Short-lived JSON cache for `/stats/api/*` dashboard queries.
+    pub stats_cache: Arc<stats_api::StatsCache>,
 }
 
 impl AppState {
@@ -138,6 +147,9 @@ pub fn unix_now() -> i64 {
         .map_or(0, |since| since.as_secs() as i64)
 }
 
+/// How often a concurrency and operational sample is written to `server_samples`.
+const SAMPLE_EVERY: Duration = Duration::from_secs(300);
+
 /// Serve on `listener` until `shutdown` completes, then end every match
 /// and close every connection.
 ///
@@ -150,6 +162,7 @@ pub async fn serve(
 ) -> std::io::Result<()> {
     let config = Arc::new(config);
     let live_matches = Arc::new(AtomicUsize::new(0));
+    let metrics = Arc::new(metrics::Metrics::new(unix_now()));
     // Matches come first: nothing about the reports' database may keep
     // anyone from playing. It is not connected to here, and an address that
     // can't be read is told and passed over.
@@ -175,13 +188,23 @@ pub async fn serve(
     let (records, writer) = match accounts.store() {
         Some(store) => {
             let (records, taken) = mpsc::unbounded_channel();
-            let writer = tokio::spawn(accounts::write(store.clone(), taken, config.database_retry));
+            let writer = tokio::spawn(accounts::write(
+                store.clone(),
+                taken,
+                config.database_retry,
+                metrics.clone(),
+            ));
             (Some(records), Some(writer))
         }
         None => (None, None),
     };
     let state = AppState {
-        hub: hub::Hub::new(config.clone(), live_matches.clone(), records.clone()),
+        hub: hub::Hub::new(
+            config.clone(),
+            live_matches.clone(),
+            records.clone(),
+            metrics.clone(),
+        ),
         connections: Arc::new(Semaphore::new(config.max_connections)),
         callers: Arc::new(http::Callers::default()),
         live_matches: live_matches.clone(),
@@ -192,6 +215,9 @@ pub async fn serve(
         single_limiter: Arc::new(events::Limiter::new(events::Rates::SINGLE_KILOBYTES)),
         mailer: mail::Mailer::new(&config).map(Arc::new),
         senders: Arc::new(signin::Senders::default()),
+        metrics,
+        auth_limiter: Arc::new(events::Limiter::new(events::Rates::STATS_AUTH)),
+        stats_cache: Arc::new(stats_api::StatsCache::default()),
         config: config.clone(),
     };
 
@@ -211,6 +237,40 @@ pub async fn serve(
         .store()
         .cloned()
         .map(|store| tokio::spawn(accounts::tend(store, state.config.database_retry)));
+
+    // Record concurrency and operational deltas every 5 minutes when the
+    // events database is answering.
+    let sampler = state.events.store().cloned().map(|store| {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(SAMPLE_EVERY);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                ticker.tick().await;
+                if !store.answering() {
+                    continue;
+                }
+                let (lobbies, sessions) = hub::lock(&state.hub).counts();
+                let connections =
+                    state.config.max_connections - state.connections.available_permits();
+                let live_matches = state.live_matches.load(std::sync::atomic::Ordering::SeqCst);
+                let delta = state.metrics.take_sample_delta();
+                if let Err(err) = store
+                    .keep_sample(
+                        unix_now(),
+                        connections.min(i32::MAX as usize) as i32,
+                        sessions.min(i32::MAX as usize) as i32,
+                        lobbies.min(i32::MAX as usize) as i32,
+                        live_matches.min(i32::MAX as usize) as i32,
+                        delta,
+                    )
+                    .await
+                {
+                    tracing::warn!("could not record server sample: {err}");
+                }
+            }
+        })
+    });
 
     // Give up held seats once their grace runs out.
     let reaper = {
@@ -236,6 +296,9 @@ pub async fn serve(
         })
         .await;
     reaper.abort();
+    if let Some(sampler) = sampler {
+        sampler.abort();
+    }
     // The matches stopped hand in their records as they end: wait for
     // them, and for the writer to have tried them, within the time allowed.
     let deadline = tokio::time::Instant::now() + config.shutdown_wait;

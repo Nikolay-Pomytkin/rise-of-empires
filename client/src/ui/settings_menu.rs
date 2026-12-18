@@ -190,8 +190,9 @@ pub fn ui_settings_menu(
                         });
                         note(
                             ui,
-                            "What kind of match you start and how it goes, to help \
-                             improve the game. No name and nothing you type.",
+                            "Match settings, performance, hardware, errors, and how \
+                             matches go, linked by your device key hash to help \
+                             improve the game.",
                         );
                         // What goes into the player's own history
                         // (`history.rs`).
@@ -200,8 +201,8 @@ pub fn ui_settings_menu(
                         });
                         note(
                             ui,
-                            "Keep your single-player matches in the match history on your \
-                             profile, with multiplayer ones. Only you see it.",
+                            "Keep single-player matches in your profile's history, \
+                             alongside multiplayer ones. Private from other players.",
                         );
 
                         // What only the downloaded game has: a window of its own,

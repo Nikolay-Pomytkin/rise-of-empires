@@ -159,6 +159,12 @@ impl Account {
         &self.key
     }
 
+    /// SHA-256 of the key, as hexadecimal: what a usage report may carry.
+    /// Never the key itself.
+    pub fn key_hash_hex(&self) -> String {
+        self.key.key_hash_hex()
+    }
+
     /// The address, when signed in.
     pub fn email(&self) -> Option<&str> {
         match &self.standing {
@@ -484,6 +490,16 @@ mod tests {
             read_note(Some(r#"{"email":"ada@example.com"}"#), 1_000),
             Note::Stale
         );
+    }
+
+    #[test]
+    fn the_key_hash_is_hex_and_not_the_key() {
+        let account = Account::load_or_make();
+        let hash = account.key_hash_hex();
+        assert_eq!(hash.len(), 64);
+        assert!(hash.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(hash, account.key().key_hash_hex());
+        assert_ne!(hash, account.key().to_hex());
     }
 
     #[test]

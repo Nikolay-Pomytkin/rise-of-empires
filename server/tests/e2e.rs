@@ -1116,7 +1116,7 @@ async fn a_server_can_answer_only_what_came_through_cloudflare() {
     assert!(!connect(None).await);
     assert!(!connect(Some("203.0.113.7")).await);
     assert!(connect(Some("2606:4700::6810:1")).await);
-    let report = usage_report('a', protocol::telemetry::Event::Launch);
+    let report = usage_report('a', protocol::telemetry::Event::launch_plain());
     let (status, _) = request(server.addr, "POST", "/events", &[], &report).await;
     assert!(status.contains("403"), "{status}");
 
@@ -1137,7 +1137,7 @@ async fn a_server_can_answer_only_what_came_through_cloudflare() {
 #[tokio::test]
 async fn a_made_up_visitor_does_not_get_past_the_limit_by_address() {
     let server = start(quick()).await;
-    let report = usage_report('a', protocol::telemetry::Event::Launch);
+    let report = usage_report('a', protocol::telemetry::Event::launch_plain());
     let mut taken = 0;
     for visitor in 0..60 {
         let made_up = format!("198.51.100.{visitor}");
@@ -1225,7 +1225,7 @@ async fn a_server_can_answer_only_what_carries_its_edges_secret() {
 
     // With the secret, each visitor Cloudflare names has a limit of their
     // own, wherever the request reached the host from.
-    let report = usage_report('a', protocol::telemetry::Event::Launch);
+    let report = usage_report('a', protocol::telemetry::Event::launch_plain());
     for visitor in 0..60 {
         let visitor = format!("198.51.100.{visitor}");
         let (status, _) = request(
@@ -1451,7 +1451,7 @@ async fn a_connection_with_nothing_to_carry_is_kept_alive() {
 }
 
 /// A plain HTTP request with headers and a body of its own, returning the
-/// status line and the body.
+/// status line and the body. Chunked responses are decoded.
 async fn request(
     addr: SocketAddr,
     method: &str,
@@ -1459,23 +1459,105 @@ async fn request(
     headers: &[(&str, &str)],
     body: &str,
 ) -> (String, String) {
+    let (status, _, body) = exchange(addr, method, path, headers, body.as_bytes()).await;
+    let status_line = format!("HTTP/1.1 {status}");
+    (status_line, String::from_utf8_lossy(&body).into_owned())
+}
+
+/// Status code, raw header block (lower-cased names), and decoded body.
+async fn exchange(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+) -> (u16, String, Vec<u8>) {
     let mut stream = TcpStream::connect(addr).await.unwrap();
     let mut request = format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n");
     for (name, value) in headers {
         request.push_str(&format!("{name}: {value}\r\n"));
     }
-    request.push_str(&format!("Content-Length: {}\r\n\r\n{body}", body.len()));
+    request.push_str(&format!("Content-Length: {}\r\n\r\n", body.len()));
     stream.write_all(request.as_bytes()).await.unwrap();
-    let mut response = String::new();
-    timeout(PATIENCE, stream.read_to_string(&mut response))
+    stream.write_all(body).await.unwrap();
+    let mut response = Vec::new();
+    timeout(PATIENCE, stream.read_to_end(&mut response))
         .await
         .unwrap()
         .unwrap();
-    let status = response.lines().next().unwrap_or_default().to_string();
-    let body = response
-        .split_once("\r\n\r\n")
-        .map_or(String::new(), |(_, body)| body.to_owned());
-    (status, body)
+    let split = response
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .expect("an answer");
+    let head = String::from_utf8_lossy(&response[..split]).to_string();
+    let status = head
+        .split_whitespace()
+        .nth(1)
+        .and_then(|code| code.parse().ok())
+        .unwrap_or(0);
+    let raw_body = response[split + 4..].to_vec();
+    let body = if header_line(&head, "transfer-encoding")
+        .is_some_and(|value| value.to_ascii_lowercase().contains("chunked"))
+    {
+        decode_chunked(&raw_body)
+    } else {
+        raw_body
+    };
+    (status, head, body)
+}
+
+fn header_line<'a>(head: &'a str, name: &str) -> Option<&'a str> {
+    let prefix = format!("{name}:");
+    head.lines().find_map(|line| {
+        let line = line.trim();
+        line.get(..prefix.len())
+            .filter(|got| got.eq_ignore_ascii_case(&prefix))
+            .map(|_| line[prefix.len()..].trim())
+    })
+}
+
+fn header_has(head: &str, name: &str) -> bool {
+    header_line(head, name).is_some()
+}
+
+fn decode_chunked(mut input: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    loop {
+        let Some(idx) = input.windows(2).position(|window| window == b"\r\n") else {
+            break;
+        };
+        let size_line = std::str::from_utf8(&input[..idx]).unwrap_or("");
+        let size = usize::from_str_radix(size_line.trim(), 16).unwrap_or(0);
+        input = &input[idx + 2..];
+        if size == 0 {
+            break;
+        }
+        if input.len() < size {
+            out.extend_from_slice(input);
+            break;
+        }
+        out.extend_from_slice(&input[..size]);
+        input = &input[size..];
+        if input.starts_with(b"\r\n") {
+            input = &input[2..];
+        }
+    }
+    out
+}
+
+fn json_of(body: &[u8]) -> serde_json::Value {
+    serde_json::from_slice(body).unwrap_or(serde_json::Value::Null)
+}
+
+async fn stats_json(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> (u16, String, serde_json::Value) {
+    let (status, head, bytes) = exchange(addr, method, path, headers, body.as_bytes()).await;
+    (status, head, json_of(&bytes))
 }
 
 /// A corner of a real Postgres database for one test: a schema of its
@@ -1589,14 +1671,130 @@ fn basic(password: &str) -> String {
 }
 
 fn usage_report(install: char, event: protocol::telemetry::Event) -> String {
+    usage_report_on(
+        &install.to_string().repeat(32),
+        "0123456789abcdef",
+        event,
+        None,
+    )
+}
+
+fn usage_report_on(
+    install: &str,
+    session: &str,
+    event: protocol::telemetry::Event,
+    device_hash: Option<String>,
+) -> String {
+    telemetry_report(install, session, event, device_hash).to_json()
+}
+
+fn match_start(
+    number: u32,
+    mode: &str,
+    map: &str,
+    opponents: u8,
+    humans: u8,
+    difficulty: &str,
+    victory: &str,
+    empire: &str,
+    leader: &str,
+) -> protocol::telemetry::Event {
+    protocol::telemetry::Event::MatchStart {
+        number,
+        mode: mode.to_owned(),
+        map: map.to_owned(),
+        opponents,
+        humans,
+        difficulty: difficulty.to_owned(),
+        victory: victory.to_owned(),
+        empire: empire.to_owned(),
+        leader: leader.to_owned(),
+        requirements: true,
+        goals: true,
+        opening: String::new(),
+        match_id: String::new(),
+        quick_battle: false,
+    }
+}
+
+fn match_progress(number: u32, fps: u16) -> protocol::telemetry::Event {
+    protocol::telemetry::Event::MatchProgress {
+        number,
+        played: 60,
+        clock: 60,
+        age: 1,
+        fps,
+        render_scale_x100: 0,
+    }
+}
+
+fn with_match_id(
+    mut event: protocol::telemetry::Event,
+    match_id: &str,
+) -> protocol::telemetry::Event {
+    if let protocol::telemetry::Event::MatchStart { match_id: slot, .. } = &mut event {
+        *slot = match_id.to_owned();
+    }
+    event
+}
+
+fn hex32(digit: char) -> String {
+    digit.to_string().repeat(32)
+}
+
+fn session_hex(digit: char) -> String {
+    digit.to_string().repeat(16)
+}
+
+fn telemetry_report(
+    install: &str,
+    session: &str,
+    event: protocol::telemetry::Event,
+    device_hash: Option<String>,
+) -> protocol::telemetry::Report {
     protocol::telemetry::Report {
-        install: install.to_string().repeat(32),
-        session: "0123456789abcdef".to_owned(),
+        install: install.to_owned(),
+        session: session.to_owned(),
         version: "0.6.0".to_owned(),
         platform: "web".to_owned(),
+        device_hash,
         event,
     }
-    .to_json()
+}
+
+fn event_meta(agent: &str) -> rise_server::events::EventMeta {
+    rise_server::events::EventMeta {
+        agent: agent.to_owned(),
+        ..rise_server::events::EventMeta::default()
+    }
+}
+
+fn bearer_stats() -> String {
+    format!("Bearer {STATS_TOKEN}")
+}
+
+fn is_64_hex(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+async fn keep_event(
+    store: &rise_server::events::Store,
+    at: i64,
+    install: &str,
+    session: &str,
+    event: protocol::telemetry::Event,
+) {
+    store
+        .keep(
+            at,
+            &event_meta(""),
+            &telemetry_report(install, session, event, None),
+        )
+        .await
+        .unwrap();
 }
 
 /// POST a usage report as the desktop game does; the status line.
@@ -1627,19 +1825,21 @@ async fn start_keeping(scratch: &Scratch) -> Server {
 
 #[tokio::test]
 #[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
-async fn usage_reports_are_kept_and_added_up_behind_a_password() {
+async fn usage_reports_are_kept_and_added_up_on_the_stats_page() {
     use protocol::telemetry::Event;
 
     let scratch = Scratch::new("kept").await;
     let server = start_keeping(&scratch).await;
+    let addr = server.addr;
 
     // As a browser sends one (plain text, by itself) and as the desktop
-    // game does (JSON).
+    // game does (JSON). The match start carries the same User-Agent so
+    // performance groups see chrome/130/windows.
     let chrome = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
                   (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
-    let launch = usage_report('a', Event::Launch);
+    let launch = usage_report('a', Event::launch_plain());
     let (status, _) = request(
-        server.addr,
+        addr,
         "POST",
         "/events",
         &[
@@ -1652,46 +1852,42 @@ async fn usage_reports_are_kept_and_added_up_behind_a_password() {
     assert!(status.contains("204"), "{status}");
     let start = usage_report(
         'a',
-        Event::MatchStart {
-            number: 1,
-            mode: "skirmish".to_owned(),
-            map: "islands".to_owned(),
-            opponents: 2,
-            humans: 1,
-            difficulty: "hard".to_owned(),
-            victory: "capital".to_owned(),
-            empire: "koreans".to_owned(),
-            leader: "sejong".to_owned(),
-            requirements: true,
-            goals: true,
-        },
+        match_start(
+            1, "skirmish", "islands", 2, 1, "hard", "capital", "koreans", "sejong",
+        ),
     );
-    for report in [start, usage_report('b', Event::Launch)] {
-        let status = post_report(server.addr, &report).await;
-        assert!(status.contains("204"), "{status}");
-    }
-    // One that isn't a report is turned away, and not kept.
-    let odd = launch.replace(&"a".repeat(32), "someone@example.com");
-    assert!(post_report(server.addr, &odd).await.contains("400"));
-
-    // The page asks for the password, and shows nothing without it.
-    let (status, body) = request(server.addr, "GET", "/stats", &[], "").await;
-    assert!(status.contains("401"), "{status}");
-    assert!(!body.contains("Who is playing"));
-    let wrong = basic("not-the-password-at-all");
     let (status, _) = request(
-        server.addr,
-        "GET",
-        "/stats",
-        &[("Authorization", &wrong)],
-        "",
+        addr,
+        "POST",
+        "/events",
+        &[("Content-Type", "application/json"), ("User-Agent", chrome)],
+        &start,
     )
     .await;
+    assert!(status.contains("204"), "{status}");
+    let status = post_report(addr, &usage_report('b', Event::launch_plain())).await;
+    assert!(status.contains("204"), "{status}");
+    // One that isn't a report is turned away, and not kept.
+    let odd = launch.replace(&"a".repeat(32), "someone@example.com");
+    assert!(post_report(addr, &odd).await.contains("400"));
+
+    // The SPA login shell is public; player data is not in it.
+    let (status, body) = request(addr, "GET", "/stats", &[], "").await;
+    assert!(status.contains("200"), "{status}");
+    assert!(
+        body.contains("Rise of Empires") && body.contains("Stats"),
+        "{body}"
+    );
+    assert!(!body.contains("koreans"), "{body}");
+    assert!(!body.contains(&"a".repeat(32)), "{body}");
+    assert!(!body.contains("Who is playing"), "{body}");
+    let wrong = basic("not-the-password-at-all");
+    let (status, _) = request(addr, "GET", "/stats", &[("Authorization", &wrong)], "").await;
     assert!(status.contains("401"), "{status}");
 
     let right = basic(STATS_TOKEN);
     let (status, page) = request(
-        server.addr,
+        addr,
         "GET",
         "/stats?days=7",
         &[("Authorization", &right)],
@@ -1699,14 +1895,130 @@ async fn usage_reports_are_kept_and_added_up_behind_a_password() {
     )
     .await;
     assert!(status.contains("200"), "{status}");
-    assert!(page.contains("Who is playing"), "{page}");
-    assert!(page.contains("<div class=\"value\">2</div>"), "two players");
-    assert!(page.contains("web: chrome on windows"), "{page}");
-    assert!(page.contains("koreans"), "{page}");
-    assert!(page.contains("3 reports are held"), "{page}");
+    assert!(!page.contains(&"a".repeat(32)), "{page}");
+
+    let (status, _, me) = stats_json(addr, "GET", "/stats/api/auth/me", &[], "").await;
+    assert_eq!(status, 200, "{me}");
+    assert_eq!(me["authenticated"], false);
+    let (status, _, me) = stats_json(
+        addr,
+        "GET",
+        "/stats/api/auth/me",
+        &[("Authorization", &right)],
+        "",
+    )
+    .await;
+    assert_eq!(status, 200, "{me}");
+    assert_eq!(me["authenticated"], true);
+    let bearer = bearer_stats();
+    let (status, _, me) = stats_json(
+        addr,
+        "GET",
+        "/stats/api/auth/me",
+        &[("Authorization", &bearer)],
+        "",
+    )
+    .await;
+    assert_eq!(status, 200, "{me}");
+    assert_eq!(me["authenticated"], true);
+    let login = serde_json::json!({ "token": STATS_TOKEN }).to_string();
+    let (status, head, me) = stats_json(
+        addr,
+        "POST",
+        "/stats/api/auth/login",
+        &[("Content-Type", "application/json")],
+        &login,
+    )
+    .await;
+    assert_eq!(status, 200, "{me}");
+    assert_eq!(me["authenticated"], true);
+    let set_cookie = header_line(&head, "set-cookie").expect("a session cookie");
+    assert!(
+        set_cookie.starts_with("rise_stats_session=")
+            && set_cookie.contains("HttpOnly")
+            && set_cookie.to_ascii_lowercase().contains("samesite=strict"),
+        "{set_cookie}"
+    );
+    let cookie = set_cookie.split(';').next().unwrap();
+    let (status, _, me) =
+        stats_json(addr, "GET", "/stats/api/auth/me", &[("Cookie", cookie)], "").await;
+    assert_eq!(status, 200, "{me}");
+    assert_eq!(me["authenticated"], true);
+
+    let (status, head, overview) = stats_json(addr, "GET", "/stats/api/overview", &[], "").await;
+    assert_eq!(status, 401, "{overview}");
+    assert!(
+        !header_has(&head, "www-authenticate"),
+        "JSON 401 must not challenge Basic: {head}"
+    );
+    let (status, head, _) = stats_json(
+        addr,
+        "GET",
+        "/stats/api/overview",
+        &[("Authorization", &wrong)],
+        "",
+    )
+    .await;
+    assert_eq!(status, 401);
+    assert!(!header_has(&head, "www-authenticate"), "{head}");
+    let (status, _, overview) = stats_json(
+        addr,
+        "GET",
+        "/stats/api/overview?days=7",
+        &[("Authorization", &right)],
+        "",
+    )
+    .await;
+    assert_eq!(status, 200, "{overview}");
+    assert_eq!(overview["kpis"]["players"]["value"].as_f64(), Some(2.0));
+
+    let (status, _, meta) = stats_json(
+        addr,
+        "GET",
+        "/stats/api/meta",
+        &[("Authorization", &right)],
+        "",
+    )
+    .await;
+    assert_eq!(status, 200, "{meta}");
+    assert_eq!(meta["storage"]["total_events"].as_i64(), Some(3));
+
+    let (status, _, gameplay) = stats_json(
+        addr,
+        "GET",
+        "/stats/api/gameplay?days=7",
+        &[("Authorization", &right)],
+        "",
+    )
+    .await;
+    assert_eq!(status, 200, "{gameplay}");
+    let empires = gameplay["empires"].as_array().unwrap();
+    assert!(
+        empires.iter().any(|row| row["key"] == "koreans"),
+        "{gameplay}"
+    );
+
+    let (status, _, performance) = stats_json(
+        addr,
+        "GET",
+        "/stats/api/performance?days=7",
+        &[("Authorization", &right)],
+        "",
+    )
+    .await;
+    assert_eq!(status, 200, "{performance}");
+    let agents = performance["by_agent"].as_array().unwrap();
+    assert!(
+        agents.iter().any(|row| {
+            row["key"]
+                .as_str()
+                .is_some_and(|key| key.starts_with("chrome/") && key.ends_with("/windows"))
+        }),
+        "{performance}"
+    );
 
     let (status, csv) = request(
-        server.addr,
+        addr,
         "GET",
         "/stats/events.csv?days=7",
         &[("Authorization", &right)],
@@ -1714,23 +2026,26 @@ async fn usage_reports_are_kept_and_added_up_behind_a_password() {
     )
     .await;
     assert!(status.contains("200"), "{status}");
+    let header = csv.lines().next().unwrap_or_default();
+    assert!(header.contains("country,lang,device_hash"), "{csv}");
     assert_eq!(csv.lines().count(), 4, "{csv}");
     assert!(csv.contains("\"match_start\""), "{csv}");
-    let (status, _) = request(server.addr, "GET", "/stats/events.csv", &[], "").await;
+    let (status, _) = request(addr, "GET", "/stats/events.csv", &[], "").await;
     assert!(status.contains("401"), "{status}");
 
     // A server started again on the same database still has them.
     let _ = server.stop.send(());
     let again = start_keeping(&scratch).await;
-    let (_, page) = request(
+    let (status, _, meta) = stats_json(
         again.addr,
         "GET",
-        "/stats",
+        "/stats/api/meta",
         &[("Authorization", &right)],
         "",
     )
     .await;
-    assert!(page.contains("3 reports are held"), "{page}");
+    assert_eq!(status, 200, "{meta}");
+    assert_eq!(meta["storage"]["total_events"].as_i64(), Some(3));
     scratch.remove().await;
 }
 
@@ -1739,12 +2054,14 @@ async fn usage_reports_are_kept_and_added_up_behind_a_password() {
 async fn the_store_keeps_reads_and_forgets_reports() {
     use protocol::telemetry::{Event, Report};
     use rise_server::events::Store;
+    use rise_server::metrics::SampleDelta;
 
     let report = |install: &str, event: Event| Report {
         install: install.repeat(32),
         session: "0123456789abcdef".to_owned(),
         version: "0.6.0".to_owned(),
         platform: "web".to_owned(),
+        device_hash: None,
         event,
     };
     let scratch = Scratch::new("store").await;
@@ -1752,7 +2069,7 @@ async fn the_store_keeps_reads_and_forgets_reports() {
     // Nothing is kept before the table is made.
     assert!(!store.answering());
     assert!(store
-        .keep(50, "", &report("a", Event::Launch))
+        .keep(50, &event_meta(""), &report("a", Event::launch_plain()))
         .await
         .is_err());
     store.prepare().await.unwrap();
@@ -1761,31 +2078,33 @@ async fn the_store_keeps_reads_and_forgets_reports() {
     store.prepare().await.unwrap();
     assert!(store.answering());
 
-    let start = Event::MatchStart {
-        number: 1,
-        mode: "skirmish".to_owned(),
-        map: "open".to_owned(),
-        opponents: 2,
-        humans: 1,
-        difficulty: "easy".to_owned(),
-        victory: "capital".to_owned(),
-        empire: "british".to_owned(),
-        leader: "elizabeth".to_owned(),
-        requirements: true,
-        goals: true,
-    };
+    let start = match_start(
+        1,
+        "skirmish",
+        "open",
+        2,
+        1,
+        "easy",
+        "capital",
+        "british",
+        "elizabeth",
+    );
     store
-        .keep(100, "", &report("a", Event::Launch))
+        .keep(100, &event_meta(""), &report("a", Event::launch_plain()))
         .await
         .unwrap();
     store
-        .keep(200, "chrome/windows", &report("b", start.clone()))
+        .keep(
+            200,
+            &event_meta("chrome/windows"),
+            &report("b", start.clone()),
+        )
         .await
         .unwrap();
     store
         .keep(
             86_400,
-            "",
+            &event_meta(""),
             &report("a", Event::TutorialStep { step: 2, of: 9 }),
         )
         .await
@@ -1812,6 +2131,41 @@ async fn the_store_keeps_reads_and_forgets_reports() {
     let first = store.first_seen(250).await.unwrap();
     assert_eq!(first.len(), 1);
     assert_eq!(first[&"a".repeat(32)], 100);
+    let first_at: i64 = sqlx::query_scalar(
+        "SELECT EXTRACT(EPOCH FROM first_at)::bigint FROM install_first_seen WHERE install = $1",
+    )
+    .bind("a".repeat(32))
+    .fetch_one(store.pool())
+    .await
+    .unwrap();
+    assert_eq!(first_at, 100);
+
+    store
+        .keep_sample(
+            300,
+            4,
+            3,
+            2,
+            1,
+            SampleDelta {
+                slow_ticks: 5,
+                panics: 1,
+                kicked_slow: 0,
+                protocol_mismatches: 0,
+                rate_limited: 2,
+                mail_failures: 0,
+            },
+        )
+        .await
+        .unwrap();
+    let (connections, slow_ticks): (i32, i32) = sqlx::query_as(
+        "SELECT connections, slow_ticks FROM server_samples
+         WHERE EXTRACT(EPOCH FROM at)::bigint = 300",
+    )
+    .fetch_one(store.pool())
+    .await
+    .unwrap();
+    assert_eq!((connections, slow_ticks), (4, 5));
 
     // A line a report, with the time written out and the event as the
     // database holds it.
@@ -1831,12 +2185,746 @@ async fn the_store_keeps_reads_and_forgets_reports() {
 
 #[tokio::test]
 #[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
+async fn stats_cookie_login_logout_and_auth_rate_limiting() {
+    let scratch = Scratch::new("cookie").await;
+    let server = start_keeping(&scratch).await;
+    let addr = server.addr;
+
+    let (status, _, me) = stats_json(addr, "GET", "/stats/api/auth/me", &[], "").await;
+    assert_eq!(status, 200, "{me}");
+    assert_eq!(me["authenticated"], false);
+
+    let wrong = serde_json::json!({ "token": "not-the-password-at-all" }).to_string();
+    let (status, _, body) = stats_json(
+        addr,
+        "POST",
+        "/stats/api/auth/login",
+        &[("Content-Type", "application/json")],
+        &wrong,
+    )
+    .await;
+    assert_eq!(status, 401, "{body}");
+
+    let login = serde_json::json!({ "token": STATS_TOKEN }).to_string();
+    let (status, head, me) = stats_json(
+        addr,
+        "POST",
+        "/stats/api/auth/login",
+        &[("Content-Type", "application/json")],
+        &login,
+    )
+    .await;
+    assert_eq!(status, 200, "{me}");
+    assert_eq!(me["authenticated"], true);
+    let set_cookie = header_line(&head, "set-cookie").expect("a session cookie");
+    assert!(
+        set_cookie.starts_with("rise_stats_session=")
+            && set_cookie.contains("HttpOnly")
+            && set_cookie.to_ascii_lowercase().contains("samesite=strict"),
+        "{set_cookie}"
+    );
+    let cookie = set_cookie.split(';').next().unwrap();
+    let (status, _, overview) = stats_json(
+        addr,
+        "GET",
+        "/stats/api/overview",
+        &[("Cookie", cookie)],
+        "",
+    )
+    .await;
+    assert_eq!(status, 200, "{overview}");
+    let (status, _, meta) =
+        stats_json(addr, "GET", "/stats/api/meta", &[("Cookie", cookie)], "").await;
+    assert_eq!(status, 200, "{meta}");
+
+    let (status, head, _) = stats_json(addr, "POST", "/stats/api/auth/logout", &[], "").await;
+    assert_eq!(status, 204);
+    let cleared = header_line(&head, "set-cookie").expect("a cookie being cleared");
+    assert!(
+        cleared.starts_with("rise_stats_session=")
+            && cleared.to_ascii_lowercase().contains("max-age=0"),
+        "{cleared}"
+    );
+
+    let burst_ip = "203.0.113.99";
+    let mut saw_401 = 0;
+    let mut saw_429 = 0;
+    for _ in 0..12 {
+        let (status, _, _) = stats_json(
+            addr,
+            "POST",
+            "/stats/api/auth/login",
+            &[
+                ("Content-Type", "application/json"),
+                ("X-Real-IP", burst_ip),
+            ],
+            &wrong,
+        )
+        .await;
+        match status {
+            401 => {
+                assert_eq!(saw_429, 0, "429 must follow the burst, not precede it");
+                saw_401 += 1;
+            }
+            429 => saw_429 += 1,
+            other => panic!("failed login: {other}"),
+        }
+    }
+    assert!(saw_401 >= 1 && saw_401 <= 10, "burst of 401s: {saw_401}");
+    assert!(
+        saw_429 >= 1,
+        "429 after the burst: {saw_401} then {saw_429}"
+    );
+    scratch.remove().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
+async fn stats_sql_accuracy_and_exclusions() {
+    use protocol::telemetry::Event;
+    use rise_server::events::Store;
+
+    let scratch = Scratch::new("sqlacc").await;
+    let server = start_keeping(&scratch).await;
+    let addr = server.addr;
+    let right = basic(STATS_TOKEN);
+    let store = Store::new(&scratch.url()).unwrap();
+    store.prepare().await.unwrap();
+    let now = rise_server::unix_now();
+
+    let d7_install = hex32('d');
+    let d7_session = session_hex('d');
+    keep_event(
+        &store,
+        now - 9 * 86_400,
+        &d7_install,
+        &d7_session,
+        Event::launch_plain(),
+    )
+    .await;
+    keep_event(
+        &store,
+        now - 86_400,
+        &d7_install,
+        &d7_session,
+        Event::launch_plain(),
+    )
+    .await;
+
+    let shared_id = MatchId::from_random(0x51a7).to_string();
+    let start_a = with_match_id(
+        match_start(
+            1,
+            "multiplayer",
+            "islands",
+            1,
+            2,
+            "hard",
+            "capital",
+            "koreans",
+            "sejong",
+        ),
+        &shared_id,
+    );
+    let start_b = with_match_id(
+        match_start(
+            1,
+            "multiplayer",
+            "islands",
+            1,
+            2,
+            "hard",
+            "capital",
+            "british",
+            "elizabeth",
+        ),
+        &shared_id,
+    );
+    keep_event(&store, now - 60, &hex32('1'), &session_hex('1'), start_a).await;
+    keep_event(&store, now - 60, &hex32('2'), &session_hex('2'), start_b).await;
+
+    let (status, _, overview) = stats_json(
+        addr,
+        "GET",
+        "/stats/api/overview?days=7",
+        &[("Authorization", &right)],
+        "",
+    )
+    .await;
+    assert_eq!(status, 200, "{overview}");
+    assert_eq!(
+        overview["kpis"]["matches_started"]["value"].as_f64(),
+        Some(1.0),
+        "{overview}"
+    );
+
+    let fps_install = hex32('f');
+    let fps_session = session_hex('f');
+    keep_event(
+        &store,
+        now - 30,
+        &fps_install,
+        &fps_session,
+        match_start(
+            1,
+            "skirmish",
+            "open",
+            2,
+            1,
+            "easy",
+            "capital",
+            "british",
+            "elizabeth",
+        ),
+    )
+    .await;
+    for _ in 0..10 {
+        keep_event(
+            &store,
+            now - 20,
+            &fps_install,
+            &fps_session,
+            match_progress(1, 60),
+        )
+        .await;
+    }
+    keep_event(
+        &store,
+        now - 15,
+        &fps_install,
+        &fps_session,
+        match_start(
+            2,
+            "skirmish",
+            "open",
+            2,
+            1,
+            "easy",
+            "capital",
+            "british",
+            "elizabeth",
+        ),
+    )
+    .await;
+    keep_event(
+        &store,
+        now - 10,
+        &fps_install,
+        &fps_session,
+        match_progress(2, 20),
+    )
+    .await;
+
+    let attr_install = hex32('b');
+    let attr_headers = [
+        ("Content-Type", "application/json"),
+        ("CF-IPCountry", "FR"),
+        ("Accept-Language", "fr-FR,fr;q=0.9"),
+    ];
+    let launch = Event::Launch {
+        referrer: "https://example.com/play".to_owned(),
+        utm_source: "newsletter".to_owned(),
+        utm_campaign: "winter".to_owned(),
+        gpu: "Apple M3".to_owned(),
+        viewport_w: 1440,
+        viewport_h: 900,
+        dpr_x100: 200,
+        cores: 8,
+        render_scale: "high".to_owned(),
+    };
+    for event in [
+        launch,
+        Event::Lobby {
+            action: "open_screen".to_owned(),
+            public_lobbies: 0,
+            detail: String::new(),
+        },
+        Event::ClientError {
+            source: "webgl".to_owned(),
+            message: "context lost".to_owned(),
+        },
+        match_start(
+            1, "skirmish", "islands", 2, 1, "easy", "capital", "koreans", "sejong",
+        ),
+    ] {
+        let (status, _) = request(
+            addr,
+            "POST",
+            "/events",
+            &attr_headers,
+            &usage_report_on(&attr_install, &session_hex('b'), event, None),
+        )
+        .await;
+        assert!(status.contains("204"), "{status}");
+    }
+
+    let exclude_install = hex32('e');
+    let (status, _) = request(
+        addr,
+        "POST",
+        "/events",
+        &[("Content-Type", "application/json")],
+        &usage_report_on(
+            &exclude_install,
+            &session_hex('e'),
+            Event::launch_plain(),
+            None,
+        ),
+    )
+    .await;
+    assert!(status.contains("204"), "{status}");
+
+    let (status, _, performance) = stats_json(
+        addr,
+        "GET",
+        "/stats/api/performance?days=7&refresh=1",
+        &[("Authorization", &right)],
+        "",
+    )
+    .await;
+    assert_eq!(status, 200, "{performance}");
+    let web = performance["by_platform"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["key"] == "web")
+        .expect("web platform group");
+    assert_eq!(web["p50"].as_f64(), Some(40.0), "{performance}");
+    assert!(
+        performance["countries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["country"] == "FR"),
+        "{performance}"
+    );
+    assert!(
+        performance["languages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["lang"] == "fr-fr"),
+        "{performance}"
+    );
+    assert!(
+        performance["attribution"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| {
+                row["referrer"] == "https://example.com/play"
+                    && row["utm_source"] == "newsletter"
+                    && row["utm_campaign"] == "winter"
+            }),
+        "{performance}"
+    );
+    assert!(
+        performance["client_errors_summary"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["source"] == "webgl"),
+        "{performance}"
+    );
+    assert!(
+        performance["by_gpu"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["key"] == "Apple M3"),
+        "{performance}"
+    );
+
+    let (status, _, retention) = stats_json(
+        addr,
+        "GET",
+        "/stats/api/retention?days=7&refresh=1",
+        &[("Authorization", &right)],
+        "",
+    )
+    .await;
+    assert_eq!(status, 200, "{retention}");
+    let d7 = &retention["headline"]["d7"];
+    assert!(
+        d7["eligible"].as_i64().unwrap_or(0) >= 1,
+        "D7 eligible must not be 0 of 0: {retention}"
+    );
+    assert!(
+        d7["returned"].as_i64().unwrap_or(0) >= 1,
+        "D7 returned must not be 0 of 0: {retention}"
+    );
+    assert!(
+        retention["lobby_funnel"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["action"] == "open_screen"),
+        "{retention}"
+    );
+
+    let players_of = |body: &serde_json::Value| {
+        body["kpis"]["players"]["value"]
+            .as_f64()
+            .unwrap_or_else(|| panic!("{body}"))
+    };
+    let (status, _, included) = stats_json(
+        addr,
+        "GET",
+        "/stats/api/overview?days=7&exclude_dev=0&refresh=1",
+        &[("Authorization", &right)],
+        "",
+    )
+    .await;
+    assert_eq!(status, 200, "{included}");
+    let included_n = players_of(&included);
+
+    let ip_body = serde_json::json!({
+        "kind": "ip",
+        "value": "203.0.113.42",
+        "note": "office",
+    })
+    .to_string();
+    let (status, _, entry) = stats_json(
+        addr,
+        "POST",
+        "/stats/api/exclusions",
+        &[
+            ("Authorization", right.as_str()),
+            ("Content-Type", "application/json"),
+        ],
+        &ip_body,
+    )
+    .await;
+    assert_eq!(status, 200, "{entry}");
+    assert_eq!(entry["kind"], "ip_hash");
+    let hashed = entry["value"].as_str().unwrap();
+    assert!(is_64_hex(hashed), "{entry}");
+    assert_ne!(hashed, "203.0.113.42");
+    assert!(!hashed.contains("203.0.113"), "{entry}");
+
+    let install_body = serde_json::json!({
+        "kind": "install",
+        "value": exclude_install,
+    })
+    .to_string();
+    let (status, _, entry) = stats_json(
+        addr,
+        "POST",
+        "/stats/api/exclusions",
+        &[
+            ("Authorization", right.as_str()),
+            ("Content-Type", "application/json"),
+        ],
+        &install_body,
+    )
+    .await;
+    assert_eq!(status, 200, "{entry}");
+    assert_eq!(entry["kind"], "install");
+    let exclusion_id = entry["id"].as_i64().expect("db exclusion id");
+    assert!(exclusion_id > 0, "{entry}");
+
+    let (status, _, dropped) = stats_json(
+        addr,
+        "GET",
+        "/stats/api/overview?days=7&exclude_dev=1",
+        &[("Authorization", &right)],
+        "",
+    )
+    .await;
+    assert_eq!(status, 200, "{dropped}");
+    assert_eq!(players_of(&dropped), included_n - 1.0, "{dropped}");
+    let (status, _, still) = stats_json(
+        addr,
+        "GET",
+        "/stats/api/overview?days=7&exclude_dev=0",
+        &[("Authorization", &right)],
+        "",
+    )
+    .await;
+    assert_eq!(status, 200, "{still}");
+    assert_eq!(players_of(&still), included_n, "{still}");
+
+    let (status, _, _) = stats_json(
+        addr,
+        "DELETE",
+        &format!("/stats/api/exclusions/{exclusion_id}"),
+        &[("Authorization", &right)],
+        "",
+    )
+    .await;
+    assert_eq!(status, 204);
+    let (status, _, restored) = stats_json(
+        addr,
+        "GET",
+        "/stats/api/overview?days=7&exclude_dev=1",
+        &[("Authorization", &right)],
+        "",
+    )
+    .await;
+    assert_eq!(status, 200, "{restored}");
+    assert_eq!(players_of(&restored), included_n, "{restored}");
+    scratch.remove().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
+async fn stats_admin_matches_accounts_and_replay_download() {
+    use protocol::telemetry::Event;
+    use shared::PlayerStatus;
+
+    let scratch = Scratch::new("admin").await;
+    let mailbox = Mailbox::open().await;
+    let server = start_signing_in(&scratch, &mailbox).await;
+    health_until(server.addr, |health| health["events"] == "kept").await;
+    let addr = server.addr;
+    let right = basic(STATS_TOKEN);
+    let (ada_key, ben_key) = (key(30), key(31));
+
+    let ask = serde_json::json!({ "email": "ada@example.com" }).to_string();
+    let (status, _) = api_json(addr, "POST", "/account/signin/start", Some(&ada_key), &ask).await;
+    assert_eq!(status, 204);
+    let (_, code) = mailbox.last();
+    let body = serde_json::json!({ "email": "ada@example.com", "code": code }).to_string();
+    let (status, account) = api_json(
+        addr,
+        "POST",
+        "/account/signin/finish",
+        Some(&ada_key),
+        &body,
+    )
+    .await;
+    assert_eq!(status, 200, "{account}");
+    assert_eq!(account["email"], "ada@example.com");
+
+    let mut ada = Client::connect_as(addr, "Ada", ada_key).await;
+    let mut ben = Client::connect_as(addr, "Ben", ben_key).await;
+    let lobby = ada.create(false, 0).await;
+    ben.join(&lobby).await;
+    ada.send(ClientMessage::StartMatch).await;
+    let (ada_id, id) = ada.started().await;
+    ben.started().await;
+
+    let (status, _, live) = stats_json(
+        addr,
+        "GET",
+        "/stats/api/live",
+        &[("Authorization", &right)],
+        "",
+    )
+    .await;
+    assert_eq!(status, 200, "{live}");
+    assert!(
+        live["counts"]["live_matches"].as_u64().unwrap_or(0) >= 1,
+        "{live}"
+    );
+
+    ada.play_to(20).await;
+    let citizen = ada.citizens(ada_id)[0];
+    let [x, _, z] = ada.position(citizen);
+    ada.send(ClientMessage::Command(GameCommand::Move {
+        entities: vec![citizen],
+        target_x: x + 3.0,
+        target_z: z,
+        facing: None,
+    }))
+    .await;
+    ada.play_to(80).await;
+    ben.send(ClientMessage::Command(GameCommand::Resign)).await;
+    ada.play_until(600, "Ben's resignation to settle the match", |ada| {
+        ada.world()
+            .players
+            .iter()
+            .any(|player| player.id == ada_id && player.status == PlayerStatus::Won)
+    })
+    .await;
+    written(addr, &ada_key, id).await;
+
+    let tel_install = hex32('a');
+    let (status, _) = request(
+        addr,
+        "POST",
+        "/events",
+        &[("Content-Type", "application/json")],
+        &usage_report_on(
+            &tel_install,
+            &session_hex('a'),
+            Event::launch_plain(),
+            Some(ada_key.key_hash_hex()),
+        ),
+    )
+    .await;
+    assert!(status.contains("204"), "{status}");
+
+    let (status, _, gameplay) = stats_json(
+        addr,
+        "GET",
+        "/stats/api/gameplay?days=7",
+        &[("Authorization", &right)],
+        "",
+    )
+    .await;
+    assert_eq!(status, 200, "{gameplay}");
+    assert!(
+        !gameplay["authoritative_pvp"].as_array().unwrap().is_empty(),
+        "{gameplay}"
+    );
+    assert!(
+        gameplay["authoritative_pve"].as_array().is_some(),
+        "{gameplay}"
+    );
+    assert!(
+        gameplay["authoritative_endings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["kind"] == "multiplayer" && row["ending"] == "decided"),
+        "{gameplay}"
+    );
+
+    let (status, _, matches) = stats_json(
+        addr,
+        "GET",
+        "/stats/api/matches",
+        &[("Authorization", &right)],
+        "",
+    )
+    .await;
+    assert_eq!(status, 200, "{matches}");
+    assert!(
+        matches["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == id.to_string()),
+        "{matches}"
+    );
+
+    let (status, _, detail) = stats_json(
+        addr,
+        "GET",
+        &format!("/stats/api/matches/{id}"),
+        &[("Authorization", &right)],
+        "",
+    )
+    .await;
+    assert_eq!(status, 200, "{detail}");
+    let series = detail["timeline"]["series"]
+        .as_array()
+        .expect("timeline.series");
+    assert!(
+        series.iter().any(|row| {
+            row["population"]
+                .as_array()
+                .is_some_and(|vals| !vals.is_empty())
+        }),
+        "{detail}"
+    );
+    assert!(
+        detail["players"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|player| player["email"] == "ada@example.com"),
+        "{detail}"
+    );
+
+    let (player_status, _, player_bytes) = api(
+        addr,
+        "GET",
+        &format!("/history/{id}/replay"),
+        Some(&ada_key),
+        &[],
+        b"",
+    )
+    .await;
+    assert_eq!(player_status, 200);
+    assert!(!player_bytes.is_empty());
+    let (admin_status, admin_head, admin_bytes) = exchange(
+        addr,
+        "GET",
+        &format!("/stats/api/matches/{id}/replay"),
+        &[("Authorization", &right)],
+        b"",
+    )
+    .await;
+    assert_eq!(admin_status, 200, "{admin_head}");
+    assert_eq!(admin_bytes, player_bytes);
+    let content_type = header_line(&admin_head, "content-type").unwrap_or_default();
+    assert!(content_type.contains("octet-stream"), "{admin_head}");
+    let disposition = header_line(&admin_head, "content-disposition").unwrap_or_default();
+    assert!(disposition.contains(".rrpl"), "{admin_head}");
+
+    let (status, _, accounts) = stats_json(
+        addr,
+        "GET",
+        "/stats/api/accounts",
+        &[("Authorization", &right)],
+        "",
+    )
+    .await;
+    assert_eq!(status, 200, "{accounts}");
+    let ada_row = accounts["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["email"] == "ada@example.com")
+        .cloned()
+        .expect("signed-in Ada");
+    assert!(
+        ada_row["linked_events"].as_i64().unwrap_or(0) >= 1,
+        "{ada_row}"
+    );
+    assert!(
+        ada_row["device_count"].as_i64().unwrap_or(0) >= 1,
+        "{ada_row}"
+    );
+    let account_id = ada_row["id"].as_str().expect("account id").to_owned();
+
+    let (status, _, account) = stats_json(
+        addr,
+        "GET",
+        &format!("/stats/api/accounts/{account_id}"),
+        &[("Authorization", &right)],
+        "",
+    )
+    .await;
+    assert_eq!(status, 200, "{account}");
+    assert!(
+        !account["devices"].as_array().unwrap().is_empty(),
+        "{account}"
+    );
+    assert!(
+        account["recent_matches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == id.to_string()),
+        "{account}"
+    );
+    let telemetry = &account["telemetry"];
+    assert!(
+        telemetry["total_events"].as_i64().unwrap_or(0) >= 1,
+        "{account}"
+    );
+    assert!(
+        telemetry["installs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row == &tel_install),
+        "{account}"
+    );
+    scratch.remove().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
 async fn reports_are_kept_again_once_the_database_is_back() {
     use protocol::telemetry::Event;
 
     let scratch = Scratch::new("back").await;
     let server = start_keeping(&scratch).await;
-    let report = usage_report('a', Event::Launch);
+    let report = usage_report('a', Event::launch_plain());
     assert!(post_report(server.addr, &report).await.contains("204"));
 
     // The table goes, as if the database had been set up afresh under the
@@ -1849,15 +2937,16 @@ async fn reports_are_kept_again_once_the_database_is_back() {
     health_until(server.addr, |health| health["events"] == "kept").await;
     assert!(post_report(server.addr, &report).await.contains("204"));
     let right = basic(STATS_TOKEN);
-    let (_, page) = request(
+    let (status, _, meta) = stats_json(
         server.addr,
         "GET",
-        "/stats",
+        "/stats/api/meta",
         &[("Authorization", &right)],
         "",
     )
     .await;
-    assert!(page.contains("1 reports are held"), "{page}");
+    assert_eq!(status, 200, "{meta}");
+    assert_eq!(meta["storage"]["total_events"].as_i64(), Some(1));
     scratch.remove().await;
 }
 
@@ -1875,7 +2964,7 @@ async fn what_is_not_a_usage_report_is_turned_away() {
             .await
             .0
     };
-    let good = usage_report('a', Event::Launch);
+    let good = usage_report('a', Event::launch_plain());
 
     assert!(post(vec![], "not json".to_owned()).await.contains("400"));
     // The right shape with an id that isn't one.
@@ -1903,7 +2992,7 @@ async fn one_sender_cannot_flood_the_reports() {
     use protocol::telemetry::Event;
 
     let server = start(quick()).await;
-    let report = usage_report('a', Event::Launch);
+    let report = usage_report('a', Event::launch_plain());
     let mut taken = 0;
     let mut refused = 0;
     for _ in 0..60 {
@@ -1947,7 +3036,7 @@ async fn without_a_database_reports_are_dropped_and_there_is_no_stats_page() {
     let (_, health) = get(server.addr, "/healthz", None).await;
     assert_eq!(health["events"], "off");
     // The game is not told: it has done its part.
-    let report = usage_report('a', Event::Launch);
+    let report = usage_report('a', Event::launch_plain());
     let status = post_report(server.addr, &report).await;
     assert!(status.contains("204"), "{status}");
     let right = basic(STATS_TOKEN);
@@ -1975,13 +3064,10 @@ async fn without_a_database_reports_are_dropped_and_there_is_no_stats_page() {
 async fn a_database_that_is_away_never_stops_the_server() {
     use protocol::telemetry::Event;
 
-    let report = usage_report('a', Event::Launch);
+    let report = usage_report('a', Event::launch_plain());
     let right = basic(STATS_TOKEN);
     // One that doesn't answer, and an address that isn't one at all.
-    for (database, word) in [
-        (NO_DATABASE, "isn't answering"),
-        ("not a database's address", "can't be read"),
-    ] {
+    for database in [NO_DATABASE, "not a database's address"] {
         let server = start(Config {
             database_url: Some(database.to_owned()),
             stats_token: Some(STATS_TOKEN.to_owned()),
@@ -1998,10 +3084,14 @@ async fn a_database_that_is_away_never_stops_the_server() {
         // A report is lost, at once.
         let status = post_report(server.addr, &report).await;
         assert!(status.contains("503"), "{status}");
-        // The page still wants its password, and with it says what is wrong.
-        let (status, _) = request(server.addr, "GET", "/stats", &[], "").await;
-        assert!(status.contains("401"), "{status}");
-        let (status, body) = request(
+        // The SPA still loads; the JSON API says the database is away.
+        let (status, body) = request(server.addr, "GET", "/stats", &[], "").await;
+        assert!(status.contains("200"), "{status}");
+        assert!(
+            body.contains("Rise of Empires") && body.contains("Stats"),
+            "{body}"
+        );
+        let (status, page) = request(
             server.addr,
             "GET",
             "/stats",
@@ -2009,8 +3099,26 @@ async fn a_database_that_is_away_never_stops_the_server() {
             "",
         )
         .await;
-        assert!(status.contains("503"), "{status}");
-        assert!(body.contains(word), "{database}: {body}");
+        assert!(status.contains("200"), "{status}");
+        assert!(
+            page.contains("Rise of Empires") && page.contains("Stats"),
+            "{page}"
+        );
+        let (status, _, overview) = stats_json(
+            server.addr,
+            "GET",
+            "/stats/api/overview",
+            &[("Authorization", &right)],
+            "",
+        )
+        .await;
+        assert_eq!(status, 503, "{database}: {overview}");
+        assert!(
+            overview["error"]
+                .as_str()
+                .is_some_and(|error| error.to_ascii_lowercase().contains("not answering")),
+            "{database}: {overview}"
+        );
     }
 }
 
@@ -3145,22 +4253,54 @@ async fn signing_in_by_email_carries_a_history_to_another_copy() {
         .failing
         .store(false, std::sync::atomic::Ordering::SeqCst);
 
-    // The stats page counts the codes asked for (the one not sent too),
-    // and nothing more about them.
-    let (status, page) = request(
+    // The stats API counts the codes asked for (the one not sent too).
+    // The public shell still leaks no addresses.
+    let right = basic(STATS_TOKEN);
+    let (status, page) = request(addr, "GET", "/stats", &[("Authorization", &right)], "").await;
+    assert!(status.contains("200"), "{status}");
+    assert!(!page.contains("example"), "no address on the stats page");
+    let (status, _, signins) = stats_json(
         addr,
         "GET",
-        "/stats",
-        &[("Authorization", &basic(STATS_TOKEN))],
+        "/stats/api/signins",
+        &[("Authorization", &right)],
         "",
     )
     .await;
-    assert!(status.contains("200"), "{status}");
-    assert!(
-        page.contains("Sign-in emails today</div><div class=\"value\">6</div>"),
-        "{page}"
+    assert_eq!(status, 200, "{signins}");
+    assert_eq!(signins["today_total"].as_i64(), Some(6), "{signins}");
+    let recent = signins["recent"].as_array().expect("recent audit rows");
+    let has = |email: &str, purpose: &str| {
+        recent
+            .iter()
+            .any(|row| row["email"] == email && row["purpose"] == purpose)
+    };
+    assert_eq!(
+        recent
+            .iter()
+            .filter(|row| row["email"] == "ada@example.com" && row["purpose"] == "signin")
+            .count(),
+        2,
+        "{signins}"
     );
-    assert!(!page.contains("example"), "no address on the stats page");
+    assert!(has("ada@new.example", "change"), "{signins}");
+    assert!(has("ada@example.com", "confirm"), "{signins}");
+    assert!(has("ada@new.example", "delete"), "{signins}");
+    assert!(has("cy@example.com", "signin"), "{signins}");
+    let (status, _, overview) = stats_json(
+        addr,
+        "GET",
+        "/stats/api/overview",
+        &[("Authorization", &right)],
+        "",
+    )
+    .await;
+    assert_eq!(status, 200, "{overview}");
+    assert_eq!(
+        overview["kpis"]["emails_today"].as_i64(),
+        Some(6),
+        "{overview}"
+    );
 
     // Past the day's emails, sign-in is busy until tomorrow.
     scratch

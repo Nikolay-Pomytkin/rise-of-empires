@@ -21,6 +21,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         (Some(_), None) => tracing::warn!("STATS_TOKEN is set without DATABASE_URL: no stats"),
         (None, _) => tracing::info!("STATS_TOKEN is not set: there is no stats page"),
     }
+    if let Some(dir) = &config.stats_admin_dir {
+        tracing::info!(dir = %dir, "stats admin UI directory configured");
+    }
     for line in rise_server::mail::at_start(&config) {
         match line {
             Ok(line) => tracing::info!("{line}"),

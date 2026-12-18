@@ -1,5 +1,6 @@
 //! The queue of frames waiting to be written to one connection.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -25,24 +26,33 @@ pub enum Out {
 pub struct Outbox {
     frames: mpsc::Sender<Out>,
     kicked: Arc<Notify>,
+    slow: Arc<AtomicBool>,
 }
 
 /// The connection's side: the frames to write, and the signal to give up.
 pub struct Inbox {
     pub frames: mpsc::Receiver<Out>,
     pub kicked: Arc<Notify>,
+    /// Set when the connection was kicked because its outbox filled up.
+    pub slow: Arc<AtomicBool>,
 }
 
 impl Outbox {
     pub fn new() -> (Self, Inbox) {
         let (tx, rx) = mpsc::channel(CAPACITY);
         let kicked = Arc::new(Notify::new());
+        let slow = Arc::new(AtomicBool::new(false));
         (
             Self {
                 frames: tx,
                 kicked: kicked.clone(),
+                slow: slow.clone(),
             },
-            Inbox { frames: rx, kicked },
+            Inbox {
+                frames: rx,
+                kicked,
+                slow,
+            },
         )
     }
 
@@ -52,6 +62,7 @@ impl Outbox {
         match self.frames.try_send(Out::Frame(frame)) {
             Ok(()) => true,
             Err(TrySendError::Full(_)) => {
+                self.slow.store(true, Ordering::Relaxed);
                 self.kick();
                 false
             }

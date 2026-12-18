@@ -248,6 +248,11 @@ impl AutoScale {
         self.cap
     }
 
+    /// [`Self::cap`] as hundredths of a pixel to a point: 150 is 1.5.
+    pub fn scale_x100(&self) -> u16 {
+        scale_x100(self.cap)
+    }
+
     /// The cap it last came to rest on, once it has tried anything: what to
     /// remember for the next run.
     pub fn settled(&self) -> Option<f32> {
@@ -491,6 +496,28 @@ impl AutoScale {
     }
 }
 
+/// `scale` pixels to a point as hundredths: 150 is 1.5, 100 is 1.0.
+pub fn scale_x100(scale: f32) -> u16 {
+    if !scale.is_finite() || scale <= 0.0 {
+        return 0;
+    }
+    (scale * 100.0).round().clamp(0.0, 1000.0) as u16
+}
+
+/// The pixels to a point the map is drawn with now, as hundredths, from the
+/// player's choice and (when it is Auto) what [`AutoScale`] has settled on.
+pub fn active_scale_x100(settings: &Settings, auto: &AutoScale, display: f32) -> u16 {
+    let scale = settings
+        .render_scale
+        .reduced(display, auto.cap())
+        .unwrap_or(if display.is_finite() && display > 0.0 {
+            display
+        } else {
+            return auto.scale_x100();
+        });
+    scale_x100(scale)
+}
+
 /// Feed [`AutoScale`] the frames of a match, while the map's resolution is
 /// left to it, and have `Settings` remember where it comes to rest.
 pub fn watch_frames(
@@ -596,6 +623,29 @@ mod tests {
         hz: 60.0,
         display: 2.0,
     };
+
+    #[test]
+    fn scale_as_hundredths_is_the_rung_times_a_hundred() {
+        assert_eq!(scale_x100(1.5), 150);
+        assert_eq!(scale_x100(1.0), 100);
+        assert_eq!(scale_x100(0.75), 75);
+        assert_eq!(AutoScale::new(None).scale_x100(), 150);
+        let settings = Settings {
+            render_scale: RenderScale::Fast,
+            ..Settings::default()
+        };
+        let auto = AutoScale::new(None);
+        assert_eq!(active_scale_x100(&settings, &auto, 2.0), 100);
+        let sharp = Settings {
+            render_scale: RenderScale::Sharp,
+            ..Settings::default()
+        };
+        assert_eq!(active_scale_x100(&sharp, &auto, 2.0), 200);
+        assert_eq!(
+            RenderScale::ALL.map(|scale| scale.label().to_ascii_lowercase()),
+            ["auto", "sharp", "balanced", "fast"]
+        );
+    }
 
     #[test]
     fn rungs_run_from_the_displays_own_down_to_three_quarters() {

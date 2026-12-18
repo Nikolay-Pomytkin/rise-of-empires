@@ -1,6 +1,7 @@
 //! One WebSocket connection, from handshake to close.
 
 use std::net::IpAddr;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket};
@@ -52,6 +53,7 @@ pub async fn run(socket: WebSocket, state: AppState, platform: &'static str, net
             device,
         }) if protocol_version == PROTOCOL_VERSION => (name, resume, device),
         Some(ClientMessage::Hello { .. }) => {
+            state.metrics.inc_protocol_mismatches();
             let message =
                 format!("This server speaks protocol version {PROTOCOL_VERSION}. Update the game.");
             refuse(&mut sink, ErrorCode::ProtocolMismatch, message).await;
@@ -65,6 +67,7 @@ pub async fn run(socket: WebSocket, state: AppState, platform: &'static str, net
 
     let (outbox, inbox) = Outbox::new();
     let kicked = inbox.kicked.clone();
+    let slow = inbox.slow.clone();
     let mut writer = tokio::spawn(write(sink, inbox, state.config.keep_alive));
     // Only its hash is kept, and only where accounts are.
     let device = device
@@ -120,6 +123,9 @@ pub async fn run(socket: WebSocket, state: AppState, platform: &'static str, net
         }
     }
 
+    if slow.load(Ordering::Relaxed) {
+        state.metrics.inc_kicked_slow();
+    }
     hub::lock(&state.hub).disconnected(token, connection);
     if flush {
         // Let the error reach the client before the socket closes.

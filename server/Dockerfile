@@ -15,11 +15,21 @@ COPY server/Cargo.toml server/
 COPY server/src/ server/src/
 RUN cargo build --locked --profile server-release -p rise-server --bin rise-server
 
+FROM oven/bun:1-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS admin-build
+WORKDIR /admin
+COPY server/admin/package.json server/admin/bun.lock ./
+RUN bun install --frozen-lockfile
+COPY server/admin/index.html server/admin/tsconfig.json server/admin/vite.config.ts ./
+COPY server/admin/src/ ./src/
+RUN bun run build
+
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 RUN useradd --system --no-create-home rise
 COPY --from=build /app/target/server-release/rise-server /usr/local/bin/rise-server
+COPY --from=admin-build /admin/dist /usr/share/rise-server/admin
 COPY LICENSE LICENSING.md /usr/share/doc/rise-server/
 USER rise
 ENV PORT=8080
+ENV STATS_ADMIN_DIR=/usr/share/rise-server/admin
 EXPOSE 8080
 CMD ["rise-server"]

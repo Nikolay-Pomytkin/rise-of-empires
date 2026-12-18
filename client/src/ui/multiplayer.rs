@@ -24,6 +24,7 @@ use crate::game_state::GameState;
 use crate::net::{is_official, NetClient, Status, DEFAULT_SERVER_URL};
 use crate::render::{TEAM_NAMES, TEAM_RGB};
 use crate::settings::Settings;
+use crate::telemetry::Telemetry;
 
 const WIDTH: f32 = 560.0;
 const FIELD_HEIGHT: f32 = 30.0;
@@ -49,8 +50,14 @@ pub struct MultiplayerScreen {
 }
 
 /// Fill the form from what the player used last time.
-pub fn open_multiplayer_screen(mut screen: ResMut<MultiplayerScreen>, settings: Res<Settings>) {
+pub fn open_multiplayer_screen(
+    mut screen: ResMut<MultiplayerScreen>,
+    settings: Res<Settings>,
+    net: NonSend<NetClient>,
+    mut telemetry: ResMut<Telemetry>,
+) {
     fill_from(&mut screen, &settings);
+    telemetry.push_lobby("open_screen", net.lobbies.len(), "");
 }
 
 fn fill_from(screen: &mut MultiplayerScreen, settings: &Settings) {
@@ -92,6 +99,7 @@ pub fn ui_multiplayer(
     mut settings: ResMut<Settings>,
     empires: Option<Res<EmpireData>>,
     (mut account, mut panel): (ResMut<Account>, ResMut<AccountPanel>),
+    mut telemetry: ResMut<Telemetry>,
 ) {
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
@@ -125,7 +133,9 @@ pub fn ui_multiplayer(
                             (Some(lobby), _) => {
                                 lobby_view(ui, &mut net, lobby, empires, &mut screen.chat)
                             }
-                            (None, Status::Online) => browser(ui, &mut net, &mut screen),
+                            (None, Status::Online) => {
+                                browser(ui, &mut net, &mut screen, &mut telemetry)
+                            }
                             (None, _) => {
                                 connect_form(ui, &mut net, &mut screen, &mut settings);
                                 // A guest on the game's own server, whose
@@ -172,6 +182,7 @@ pub fn ui_multiplayer(
                         .clicked()
                     {
                         net.notice = None;
+                        telemetry.push_lobby("leave_before_start", net.lobbies.len(), "");
                         net.send(ClientMessage::LeaveLobby);
                     }
                 } else if theme::atlas_button(ui, "Back", egui::vec2(160.0, 38.0), true).clicked() {
@@ -260,7 +271,12 @@ fn quiet_link(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
 }
 
 /// Step two: join by code, host, or pick from the public lobbies.
-fn browser(ui: &mut egui::Ui, net: &mut NetClient, screen: &mut MultiplayerScreen) {
+fn browser(
+    ui: &mut egui::Ui,
+    net: &mut NetClient,
+    screen: &mut MultiplayerScreen,
+    telemetry: &mut Telemetry,
+) {
     section(ui, "Join with a code");
     ui.horizontal(|ui| {
         ui.add(
@@ -276,6 +292,7 @@ fn browser(ui: &mut egui::Ui, net: &mut NetClient, screen: &mut MultiplayerScree
         if theme::atlas_button(ui, "Join", SMALL_BUTTON, code.is_some()).clicked() {
             if let Some(code) = code {
                 net.notice = None;
+                telemetry.push_lobby("join", net.lobbies.len(), "code");
                 net.send(ClientMessage::JoinLobby { code });
             }
         }
@@ -296,6 +313,11 @@ fn browser(ui: &mut egui::Ui, net: &mut NetClient, screen: &mut MultiplayerScree
             .on_hover_text("Show this lobby in the list below, for anyone to join");
         if theme::atlas_button(ui, "Create", SMALL_BUTTON, true).clicked() {
             net.notice = None;
+            telemetry.push_lobby(
+                "create",
+                net.lobbies.len(),
+                if screen.public { "public" } else { "private" },
+            );
             net.send(ClientMessage::CreateLobby {
                 name: screen.lobby_name.trim().to_owned(),
                 public: screen.public,
@@ -347,6 +369,7 @@ fn browser(ui: &mut egui::Ui, net: &mut NetClient, screen: &mut MultiplayerScree
         });
     if let Some(code) = join {
         net.notice = None;
+        telemetry.push_lobby("join", net.lobbies.len(), "list");
         net.send(ClientMessage::JoinLobby { code });
     }
 }

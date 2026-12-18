@@ -280,6 +280,14 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
     </div>
 
     <script type="module">
+        window.addEventListener('pagehide', () => {
+            const snap = window.__riseTelemetryUnload;
+            if (snap && snap.url && snap.body && navigator.sendBeacon) {
+                navigator.sendBeacon(snap.url, snap.body);
+                window.__riseTelemetryUnload = null;
+            }
+        });
+
         // Hide loading screen when WASM is ready
         window.addEventListener('load', () => {
             // Bevy will create its own canvas
@@ -376,6 +384,7 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
         // Keep a specific part failure visible even if WebAssembly reports
         // a generic compilation error afterwards, or the timeout fires.
         let downloadError;
+        let errorBeacons = 0;
         window.addEventListener('game-download-error', event => {
             downloadError = event.detail;
             showError(downloadError);
@@ -388,13 +397,64 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
 
         window.addEventListener('unhandledrejection', (event) => {
             console.error('Unhandled promise rejection:', event.reason);
-            showError('An unexpected error occurred.');
+            showError(String(event.reason || 'An unexpected error occurred.'));
         });
 
         function showError(message) {
             document.getElementById('loading').classList.add('hidden');
             document.getElementById('error-message').textContent = downloadError || message;
             document.getElementById('error-overlay').classList.add('visible');
+            beaconClientError('load', downloadError || message);
+        }
+
+        function usageInstallId() {
+            try {
+                const raw = localStorage.getItem('rise-rts.settings');
+                if (!raw || /\bshare_usage:\s*false\b/.test(raw)) {
+                    return null;
+                }
+                const match = raw.match(/install_id:\s*Some\("([0-9a-f]{32})"\)/);
+                return match ? match[1] : null;
+            } catch {
+                return null;
+            }
+        }
+
+        function beaconClientError(source, message) {
+            if (errorBeacons >= 3 || !navigator.sendBeacon) {
+                return;
+            }
+            const install = usageInstallId();
+            if (!install) {
+                return;
+            }
+            const clean = String(message || '')
+                .replace(/[\u0000-\u001f]/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .slice(0, 200);
+            if (!clean) {
+                return;
+            }
+            const src = String(source || 'web')
+                .toLowerCase()
+                .replace(/[^a-z0-9_-]/g, '_')
+                .slice(0, 32);
+            if (!src) {
+                return;
+            }
+            errorBeacons += 1;
+            const url = window.__riseTelemetryUrl || 'https://server.rise-of-empires.com/events';
+            const body = JSON.stringify({
+                install,
+                session: '0000000000000000',
+                version: '0',
+                platform: 'web',
+                kind: 'client_error',
+                source: src,
+                message: clean,
+            });
+            navigator.sendBeacon(url, body);
         }
     </script>
 </body>
