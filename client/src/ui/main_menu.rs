@@ -1,20 +1,61 @@
-//! Main menu UI
-//!
-//! Title screen in the cartographer's atlas theme (see `theme.rs`).
+//! The title screen. The menu stays still as the scene behind it changes.
 
-use bevy::ecs::message::MessageWriter;
+mod motion;
+mod paintings;
+
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
-use egui::{vec2, Color32};
+use egui::{pos2, vec2, Color32, Pos2, Rect, Stroke};
+use paintings::Scene;
+pub(super) use paintings::{release, Gallery};
 
 use super::theme::{self, palette};
 use crate::game_state::GameState;
 
-const BUTTON_SIZE: egui::Vec2 = egui::vec2(300.0, 46.0);
 const UPDATE_BUTTON_SIZE: egui::Vec2 = egui::vec2(290.0, 42.0);
-const BUTTON_GAP: f32 = 12.0;
 
-pub fn ui_main_menu(
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub(super) enum Action {
+    #[default]
+    Play,
+    QuickBattle,
+    Multiplayer,
+    Tutorial,
+    Settings,
+    Platform,
+    Profile,
+}
+
+impl Action {
+    const ALL: [Self; 7] = [
+        Self::Play,
+        Self::QuickBattle,
+        Self::Multiplayer,
+        Self::Tutorial,
+        Self::Settings,
+        Self::Platform,
+        Self::Profile,
+    ];
+
+    fn label(self, profile: &str) -> &str {
+        match self {
+            Self::Play => "Play Game",
+            Self::QuickBattle => "Quick Battle",
+            Self::Multiplayer => "Multiplayer",
+            Self::Tutorial => "Tutorial",
+            Self::Settings => "Settings",
+            Self::Platform if cfg!(target_arch = "wasm32") => "Desktop App",
+            Self::Platform => "Exit",
+            Self::Profile => profile,
+        }
+    }
+
+    fn step(&mut self, by: isize) {
+        *self = Self::ALL[(*self as isize + by).rem_euclid(Self::ALL.len() as isize) as usize];
+    }
+}
+
+pub(super) fn ui_main_menu(
     mut contexts: EguiContexts,
     mut next_state: ResMut<NextState<GameState>>,
     // Only the desktop build quits; the browser has nothing to exit to.
@@ -26,128 +67,84 @@ pub fn ui_main_menu(
     update: Res<crate::update::UpdateNotice>,
     keyboard: Res<ButtonInput<KeyCode>>,
     account: Res<crate::account::Account>,
+    server: Res<AssetServer>,
+    images: Res<Assets<Image>>,
+    mut gallery: ResMut<Gallery>,
+    mut selected: Local<Action>,
+    time: Res<Time<Real>>,
 ) {
-    let Ok(ctx) = contexts.ctx_mut() else {
-        return;
-    };
-
-    theme::paint_atlas_backdrop(ctx);
+    let Ok(ctx) = contexts.ctx_mut() else { return };
+    let ctx = ctx.clone();
     let screen = ctx.viewport_rect();
-    let time = ctx.input(|input| input.time) as f32;
-
-    egui::Area::new(egui::Id::new("main_menu"))
-        .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
-        .show(ctx, |ui| {
-            ui.vertical_centered(|ui| {
-                // Compass rose emblem, swaying slightly like a settling needle.
-                let radius = (screen.height() * 0.075).clamp(34.0, 62.0);
-                let (rose, _) = ui.allocate_exact_size(
-                    vec2(radius * 2.0 + 4.0, radius * 2.0 + 4.0),
-                    egui::Sense::hover(),
-                );
-                theme::paint_compass_rose(
-                    ui.painter(),
-                    rose.center(),
-                    radius,
-                    0.04 * (time * 0.7).sin(),
-                );
-
-                ui.add_space(14.0);
-                paint_title(ui);
-                ui.add_space(6.0);
-                theme::paint_divider(ui, 380.0);
-                ui.add_space(4.0);
-                let tagline = theme::display_galley(
-                    ui,
-                    "Forge an empire across the ages",
-                    14.0,
-                    1.5,
-                    palette::PARCHMENT_DIM,
-                );
-                let (rect, _) = ui.allocate_exact_size(tagline.size(), egui::Sense::hover());
-                ui.painter()
-                    .galley(rect.min, tagline, palette::PARCHMENT_DIM);
-                ui.add_space(26.0);
-
-                let plaque = theme::plaque_frame().show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = BUTTON_GAP;
-                    ui.set_width(BUTTON_SIZE.x);
-
-                    if theme::atlas_button(ui, "Play Game", BUTTON_SIZE, true).clicked() {
-                        next_state.set(GameState::PlayMenu);
-                    }
-                    if theme::atlas_button(ui, "Quick Battle", BUTTON_SIZE, true).clicked() {
-                        // Quick battle skips setup and goes straight to the
-                        // game, leading a random empire.
-                        if let Some(empires) = empires.as_deref() {
-                            setup.choose_random_empire(empires);
-                        }
-                        next_state.set(GameState::InGame);
-                    }
-                    if theme::atlas_button(ui, "Tutorial", BUTTON_SIZE, true)
-                        .on_hover_text("Learn to play: build a town and win a first fight")
-                        .clicked()
-                    {
-                        start_tutorial(&mut setup, &mut settings, &mut next_state);
-                    }
-                    if theme::atlas_button(ui, "Multiplayer", BUTTON_SIZE, true).clicked() {
-                        next_state.set(GameState::Multiplayer);
-                    }
-                    if theme::atlas_button(ui, "Settings", BUTTON_SIZE, true).clicked() {
-                        settings_menu.open = true;
-                    }
-                    // In the browser there is nothing to exit to; offer the
-                    // desktop app instead.
-                    #[cfg(target_arch = "wasm32")]
-                    {
-                        let _ = &exit;
-                        if theme::atlas_button(ui, "Desktop App", BUTTON_SIZE, true)
-                            .on_hover_text("Download Rise of Empires for Windows or macOS")
-                            .clicked()
-                        {
-                            open_downloads();
-                        }
-                    }
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if theme::atlas_button(ui, "Exit", BUTTON_SIZE, true).clicked() {
-                        exit.write(AppExit::Success);
-                    }
-                });
-                theme::paint_plaque_ornaments(ui.painter(), plaque.response.rect);
-            });
+    let first_pass = ctx.current_pass_index() == 0;
+    let dt = if first_pass {
+        time.delta_secs().min(0.1)
+    } else {
+        0.0
+    };
+    let interactive = settings.tutorial_offered;
+    if interactive && first_pass {
+        ctx.input(|i| {
+            if i.modifiers.is_none() {
+                gallery.controls(i);
+            }
         });
-
-    // The player's profile, by the button in the corner: their match
-    // history and their account.
-    if super::profile_screen::account_chip(ctx, &account) {
-        next_state.set(GameState::Profile);
     }
-
-    // The first time the game starts, offer the tutorial.
-    if !settings.tutorial_offered {
-        match super::tutorial::offer(ctx, &keyboard) {
-            Some(true) => start_tutorial(&mut setup, &mut settings, &mut next_state),
+    let title = gallery.paint(&ctx, &mut contexts, &server, &images, dt);
+    let menu = Layout::new(screen);
+    menu.backdrop(&ctx, title);
+    let (label, about) = super::profile_screen::profile_label(&account);
+    let mut action = menu.choices(&ctx, &mut selected, (&label, &about), interactive);
+    if !interactive {
+        match super::tutorial::offer(&ctx, &keyboard) {
+            Some(true) => action = Some(Action::Tutorial),
             Some(false) => settings.tutorial_offered = true,
             None => {}
         }
     }
+    match action {
+        Some(Action::Play) => next_state.set(GameState::PlayMenu),
+        Some(Action::QuickBattle) => {
+            if let Some(empires) = empires.as_deref() {
+                setup.choose_random_empire(empires);
+            }
+            next_state.set(GameState::InGame);
+        }
+        Some(Action::Multiplayer) => next_state.set(GameState::Multiplayer),
+        Some(Action::Tutorial) => start_tutorial(&mut setup, &mut settings, &mut next_state),
+        Some(Action::Settings) => settings_menu.open = true,
+        Some(Action::Profile) => next_state.set(GameState::Profile),
+        Some(Action::Platform) => {
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _ = &exit;
+                open_downloads();
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            exit.write(AppExit::Success);
+        }
+        None => {}
+    }
 
-    // Version, bottom centre.
     let painter = ctx.layer_painter(egui::LayerId::background());
-    painter.text(
-        screen.center_bottom() - vec2(0.0, 16.0),
-        egui::Align2::CENTER_BOTTOM,
-        concat!("Version ", env!("CARGO_PKG_VERSION")),
-        egui::FontId::proportional(11.0),
-        palette::PARCHMENT_DIM.gamma_multiply(0.7),
-    );
+    let version = concat!("Version ", env!("CARGO_PKG_VERSION"));
+    let corner = screen.right_bottom() - vec2(14.0, 9.0);
+    for (offset, color) in [(1., Color32::BLACK), (0., palette::PARCHMENT)] {
+        painter.text(
+            corner + vec2(0., offset),
+            egui::Align2::RIGHT_BOTTOM,
+            version,
+            egui::FontId::proportional(11.0),
+            color,
+        );
+    }
 
     // A newer version is out (the desktop game checks: update.rs). In the
     // corner, where it is clear of the menu whatever the window's size.
     if let Some(version) = update.newer(&settings) {
         egui::Area::new(egui::Id::new("update_notice"))
-            .anchor(egui::Align2::RIGHT_BOTTOM, vec2(-20.0, -20.0))
-            .show(ctx, |ui| {
+            .anchor(egui::Align2::RIGHT_BOTTOM, vec2(-20.0, -31.0))
+            .show(&ctx, |ui| {
                 let label = format!("Download version {version}");
                 if theme::atlas_button_primary(ui, &label, UPDATE_BUTTON_SIZE, true)
                     .on_hover_text(
@@ -185,26 +182,332 @@ fn open_downloads() {
     }
 }
 
-/// "RISE of EMPIRES" with a soft drop shadow.
-fn paint_title(ui: &mut egui::Ui) {
-    let mut job = egui::text::LayoutJob::default();
-    for (text, size) in [("RISE ", 56.0), ("of", 30.0), (" EMPIRES", 56.0)] {
-        job.append(
-            text,
-            0.0,
-            egui::TextFormat {
-                font_id: theme::display_font(ui.ctx(), size),
-                color: palette::GOLD_BRIGHT,
-                extra_letter_spacing: 4.0,
-                valign: egui::Align::Center,
-                ..Default::default()
-            },
-        );
+/// Measurements in the 1920 × 1080 composition. Keep the whole column
+/// visible when the window is narrower than the painting.
+struct Layout {
+    rail: Rect,
+    scale: f32,
+}
+
+impl Layout {
+    fn new(screen: Rect) -> Self {
+        let scale = (screen.height() / 1080.).min(screen.width() / 510.);
+        let size = vec2(509., 1080.) * scale;
+        Self {
+            rail: Rect::from_center_size(screen.left_center() + vec2(size.x / 2., 0.), size),
+            scale,
+        }
     }
-    let galley = ui.painter().layout_job(job);
-    let (rect, _) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
-    let shadow = Color32::from_black_alpha(170);
-    ui.painter()
-        .galley_with_override_text_color(rect.min + vec2(0.0, 3.0), galley.clone(), shadow);
-    ui.painter().galley(rect.min, galley, palette::GOLD_BRIGHT);
+
+    fn at(&self, y: f32) -> Pos2 {
+        self.rail.center_top() + vec2(0., y * self.scale)
+    }
+
+    fn button(&self, item: Action) -> Rect {
+        let y = match item {
+            Action::Profile => 1002.,
+            _ => {
+                494.5
+                    + (item as u8 as f32) * 75.65
+                    + if matches!(item, Action::Settings | Action::Platform) {
+                        31.7
+                    } else {
+                        0.
+                    }
+            }
+        };
+        Rect::from_center_size(self.at(y), vec2(432., 75.65) * self.scale)
+    }
+
+    fn backdrop(&self, ctx: &egui::Context, title: Option<egui::TextureId>) {
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        let mut shade = ctx.viewport_rect();
+        shade.max.x = shade.left() + 576. * self.scale;
+        strip(
+            &painter,
+            shade,
+            Color32::from_rgb(6, 12, 19),
+            &[(0., 0.23), (0.73, 0.16), (1., 0.)],
+        );
+        if let Some(texture) = title {
+            painter.image(
+                texture,
+                Rect::from_center_size(self.at(240.), vec2(400., 300.) * self.scale),
+                Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
+                Color32::WHITE,
+            );
+        } else {
+            painter.text(
+                self.at(240.),
+                egui::Align2::CENTER_CENTER,
+                "Rise of Empires",
+                theme::display_font(ctx, 39. * self.scale),
+                palette::GOLD_BRIGHT,
+            );
+        }
+        let center = self.at(775.);
+        let gold = Color32::from_rgb(199, 160, 98);
+        strip(
+            &painter,
+            Rect::from_center_size(center, vec2(165. * self.scale, self.scale.max(0.7))),
+            gold,
+            &[
+                (0., 0.),
+                (0.36, 0.7),
+                (0.46, 0.),
+                (0.54, 0.),
+                (0.64, 0.7),
+                (1., 0.),
+            ],
+        );
+        diamond(&painter, center, 5. * self.scale, gold);
+    }
+
+    fn choices(
+        &self,
+        ctx: &egui::Context,
+        selected: &mut Action,
+        profile: (&str, &str),
+        interactive: bool,
+    ) -> Option<Action> {
+        let mut action = None;
+        let pointer_moved = ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO);
+        let enter = interactive
+            && ctx.current_pass_index() == 0
+            && ctx.input(|i| {
+                if !i.modifiers.is_none() {
+                    return false;
+                }
+                if i.key_pressed(egui::Key::ArrowUp) {
+                    selected.step(-1);
+                }
+                if i.key_pressed(egui::Key::ArrowDown) {
+                    selected.step(1);
+                }
+                i.key_pressed(egui::Key::Enter)
+            });
+        egui::Area::new(egui::Id::new("main_menu"))
+            .movable(false)
+            .constrain(false)
+            .fixed_pos(self.rail.min)
+            .fade_in(false)
+            .show(ctx, |ui| {
+                ui.set_min_size(self.rail.size());
+                let (label, about) = profile;
+                let buttons = Action::ALL.map(|item| {
+                    let rect = self.button(item);
+                    let response = ui
+                        .interact(rect, ui.id().with(item as u8), egui::Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if interactive {
+                        if (response.hovered() && pointer_moved) || response.gained_focus() {
+                            *selected = item;
+                        }
+                        if response.clicked_by(egui::PointerButton::Primary) {
+                            action = Some(item);
+                        }
+                    }
+                    (item, response)
+                });
+                if enter
+                    && (ui.memory(|memory| memory.focused().is_none())
+                        || buttons.iter().any(|(_, response)| response.has_focus()))
+                {
+                    action = Some(*selected);
+                }
+                for (item, response) in buttons {
+                    self.choice(ui, item, item.label(label), item == *selected);
+                    match item {
+                        Action::Tutorial => {
+                            response
+                                .on_hover_text("Learn to play: build a town and win a first fight");
+                        }
+                        Action::Profile => {
+                            response.on_hover_text(about);
+                        }
+                        Action::Platform if cfg!(target_arch = "wasm32") => {
+                            response.on_hover_text("Download Rise of Empires for Windows or macOS");
+                        }
+                        _ => {}
+                    }
+                }
+            });
+
+        action
+    }
+
+    fn choice(&self, ui: &egui::Ui, item: Action, text: &str, active: bool) {
+        let rect = self.button(item);
+        let painter = ui.painter();
+        let s = self.scale;
+        let profile = item == Action::Profile;
+        let gold = Color32::from_rgb(248, 210, 142);
+        if active {
+            let fill = Color32::from_rgb(232, 169, 71);
+            strip(
+                painter,
+                rect,
+                fill,
+                &[(0., 0.), (0.32, 0.10), (0.5, 0.14), (0.68, 0.10), (1., 0.)],
+            );
+            for edge in [rect.center_top(), rect.center_bottom()] {
+                let line = Rect::from_center_size(edge, vec2(rect.width(), (1.12 * s).max(0.75)));
+                strip(
+                    painter,
+                    line,
+                    gold,
+                    &[(0., 0.), (0.35, 0.62), (0.5, 1.), (0.65, 0.62), (1., 0.)],
+                );
+            }
+        }
+        let color = if active {
+            gold
+        } else if profile {
+            Color32::from_rgb(225, 201, 158)
+        } else {
+            Color32::from_rgb(242, 230, 208)
+        };
+        let size = if profile { 24. } else { 30. } * s * if active { 1.065 } else { 1.0 };
+        let icon = if profile { 42. * s } else { 0. };
+        let tracking = if profile { 0.09 } else { 0.048 };
+        let galley = theme::display_galley_within(
+            ui,
+            text,
+            size,
+            size * tracking,
+            color,
+            rect.width() - icon - 72. * s,
+        );
+        let position = rect.center() - galley.size() * 0.5 + vec2(icon * 0.5, 0.);
+        if profile {
+            let center = pos2(position.x - 26. * s, rect.center().y);
+            let stroke = Stroke::new((1.65 * s).max(0.8), color);
+            painter.circle_stroke(center, 13.5 * s, stroke);
+            painter.circle_stroke(center - vec2(0., 3.8 * s), 4. * s, stroke);
+            painter.add(egui::Shape::line(
+                (-8..=8)
+                    .map(|x| {
+                        let u = x as f32 / 8.;
+                        center + vec2(8.6 * u, 3. + 6. * u * u) * s
+                    })
+                    .collect(),
+                stroke,
+            ));
+        }
+        if active {
+            let gap = (galley.size().x + icon) * 0.5 + 22. * s;
+            for dx in [-gap, gap] {
+                diamond(painter, rect.center() + vec2(dx, 0.), 5.8 * s, gold);
+            }
+        }
+        painter.galley_with_override_text_color(
+            position + vec2(0., 2.2 * s),
+            galley.clone(),
+            Color32::from_black_alpha(180),
+        );
+        painter.galley(position, galley, color);
+    }
+}
+
+fn diamond(painter: &egui::Painter, center: Pos2, radius: f32, color: Color32) {
+    let x = vec2(radius, 0.);
+    let y = vec2(0., radius);
+    painter.add(egui::Shape::convex_polygon(
+        vec![center - y, center + x, center + y, center - x],
+        color,
+        Stroke::NONE,
+    ));
+}
+
+/// Interpolate opacity across a horizontal wash or hairline.
+fn strip(painter: &egui::Painter, rect: Rect, color: Color32, stops: &[(f32, f32)]) {
+    let mut mesh = egui::Mesh::default();
+    for (i, &(t, alpha)) in stops.iter().enumerate() {
+        let x = rect.left() + rect.width() * t;
+        let tint = color.gamma_multiply(alpha);
+        mesh.colored_vertex(pos2(x, rect.top()), tint);
+        mesh.colored_vertex(pos2(x, rect.bottom()), tint);
+        if i > 0 {
+            let n = 2 * i as u32;
+            mesh.add_triangle(n - 2, n - 1, n);
+            mesh.add_triangle(n, n - 1, n + 1);
+        }
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(
+        ctx: &egui::Context,
+        menu: &Layout,
+        selected: &mut Action,
+        event: egui::Event,
+        interactive: bool,
+    ) -> Option<Action> {
+        ctx.begin_pass(egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280., 720.))),
+            events: vec![event],
+            ..default()
+        });
+        let action = menu.choices(ctx, selected, ("Profile", "Match history"), interactive);
+        ctx.end_pass().drop_without_applying_deltas();
+        action
+    }
+
+    #[test]
+    fn all_seven_controls_are_independent_click_targets() {
+        let ctx = egui::Context::default();
+        let menu = Layout::new(Rect::from_min_size(Pos2::ZERO, vec2(1280., 720.)));
+        let mut selected = Action::Play;
+        for item in Action::ALL {
+            let pos = menu.button(item).center();
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+            };
+            for event in [
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerMoved(pos),
+                button(true),
+            ] {
+                assert_eq!(frame(&ctx, &menu, &mut selected, event, true), None);
+            }
+            assert_eq!(
+                frame(&ctx, &menu, &mut selected, button(false), true),
+                Some(item)
+            );
+        }
+    }
+
+    #[test]
+    fn keyboard_navigation_wraps_and_the_tutorial_has_priority() {
+        let ctx = egui::Context::default();
+        let menu = Layout::new(Rect::from_min_size(Pos2::ZERO, vec2(1280., 720.)));
+        let mut selected = Action::Play;
+        let mut key = |key, interactive| {
+            frame(
+                &ctx,
+                &menu,
+                &mut selected,
+                egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                interactive,
+            )
+        };
+        assert_eq!(key(egui::Key::Enter, false), None);
+        assert_eq!(key(egui::Key::ArrowUp, true), None);
+        assert_eq!(key(egui::Key::Enter, true), Some(Action::Profile));
+        assert_eq!(key(egui::Key::ArrowDown, true), None);
+        assert_eq!(key(egui::Key::Enter, true), Some(Action::Play));
+    }
 }

@@ -48,6 +48,8 @@ cargo run -p client
 
 `cargo run -p client --features dev` enables Bevy dynamic linking for faster rebuilds. Do not use that feature for release or WASM builds.
 
+The [main menu](docs/menu/harbor.webp) opens on a random painting and cycles through the ages. Use **← / →** to change paintings, **H** to hold a scene while its animation continues, or **Space** to pause and resume motion. Navigate the menu with **↑ / ↓** and **Enter**, or click an option.
+
 Adjust music, effects and ambience under **Settings → Audio** from the main menu or during a match. [Listen to a one-minute preview and read how the score works](docs/audio.md).
 
 ### Multiplayer
@@ -303,7 +305,7 @@ The game tells its own server how it is used, so it can be made better for the p
 
 ### Accounts and match history
 
-Your **profile** opens from the button in the top right corner of the main menu, which reads your email address once you have signed in and **Profile** until then. It has your account on the left and your match history on the right; a window too narrow for both shows one at a time, by a tab. The match history lists every match you have played: multiplayer matches on the game's server, which the server records, and single-player matches, which the game reports when you win or lose and when you leave (one left undecided within two minutes is not kept; nor the tutorial). At the top it adds them up, multiplayer and single-player apart: matches, wins, time played and the empire you lead most. A match opens to its results (each player's empire, leader, outcome, age, population, army, land, wonders, goals and loot), four graphs of how it went (population, army, land and income, with each age reached marked along the bottom) and, for a multiplayer match, **Watch replay**. The end-of-match screen's **Results** opens the match just played, on your profile.
+Open your **profile** at the bottom of the main menu. The button shows your email address after you sign in. It has your account on the left and your match history on the right; a window too narrow for both shows one at a time, by a tab. The match history lists every match you have played: multiplayer matches on the game's server, which the server records, and single-player matches, which the game reports when you win or lose and when you leave (one left undecided within two minutes is not kept; nor the tutorial). At the top it adds them up, multiplayer and single-player apart: matches, wins, time played and the empire you lead most. A match opens to its results (each player's empire, leader, outcome, age, population, army, land, wonders, goals and loot), four graphs of how it went (population, army, land and income, with each age reached marked along the bottom) and, for a multiplayer match, **Watch replay**. The end-of-match screen's **Results** opens the match just played, on your profile.
 
 While the server still has the replay, **Download replay** beside **Watch replay** saves the original match recording (`.rrpl`), not a video. You can download it even if your version of the game can no longer play it.
 

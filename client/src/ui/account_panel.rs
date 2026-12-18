@@ -200,7 +200,7 @@ pub fn open_site_page(ctx: &egui::Context, page: &str) {
     ctx.open_url(egui::OpenUrl::new_tab(url));
 }
 
-/// What the corner's button to the Profile page says: the address of an
+/// What the main menu button to the Profile page says: the address of an
 /// account signed in, else "Profile", which is where a guest's matches are
 /// too.
 pub fn account_label(account: &Account) -> String {
@@ -908,7 +908,7 @@ mod tests {
     }
 
     #[test]
-    fn the_corner_names_the_profile_by_the_address_signed_in() {
+    fn the_menu_names_the_profile_by_the_address_signed_in() {
         let mut account = Account::load_or_make();
         assert_eq!(account_label(&account), "Profile");
         // A guest's matches are on the page too, so it is named for them.

@@ -1,5 +1,10 @@
 //! Browser builds only: write a table of every asset and a hash of its
 //! contents, which `src/web_assets.rs` puts in each asset's URL.
+//!
+//! `menu/{scene}-1440.webp` and `menu/{scene}-2160.webp` stay on disk for
+//! native packages. The browser always loads the 1080p painting, so those
+//! two are left out of this table. `scripts/build-site.sh` deletes the same
+//! files from the production site after Trunk copies `assets/`.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -19,13 +24,18 @@ fn main() {
         collect(&root, &mut files);
         let mut entries: Vec<(String, u64)> = files
             .iter()
-            .map(|file| {
+            .filter_map(|file| {
                 let relative = file.strip_prefix(&root).unwrap();
                 let mut name = relative
                     .components()
                     .map(|part| part.as_os_str().to_str().expect("a UTF-8 asset name"))
                     .collect::<Vec<_>>()
                     .join("/");
+                if name.starts_with("menu/")
+                    && (name.ends_with("-1440.webp") || name.ends_with("-2160.webp"))
+                {
+                    return None;
+                }
                 // Production stages full-size WebP scenery and indexed PNG
                 // units. Hash the bytes and names shipped by build-site.sh.
                 let staged = web_sprites.as_ref().and_then(|root| {
@@ -48,7 +58,7 @@ fn main() {
                 let file = staged.as_ref().unwrap_or(file);
                 let bytes =
                     fs::read(file).unwrap_or_else(|err| panic!("{}: {err}", file.display()));
-                (name, fnv1a(&bytes))
+                Some((name, fnv1a(&bytes)))
             })
             .collect();
         // Sorted as the lookup's binary search compares them.

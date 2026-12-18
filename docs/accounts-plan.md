@@ -113,7 +113,7 @@ A new order, `GameCommand::Resign`, in single-player and multiplayer, from the p
 
 ### The Profile page
 
-A button in the top right corner of the main menu (the address signed in, or "Profile") opens the player's profile, a page of its own: the account on the left (who the player is, signing in, and everything else done with an account, each step in place) and the match history on the right. A window too narrow for both shows one at a time, by a tab, and there a guest is asked to sign in over the list. The main menu has no History button: the first build had one, and the account in a panel over the screen; only the Multiplayer screen, which a player in a lobby can't leave for another page, still opens the account as a panel.
+The button at the bottom of the main menu (the address signed in, or "Profile") opens the player's profile, a page of its own: the account on the left (who the player is, signing in, and everything else done with an account, each step in place) and the match history on the right. A window too narrow for both shows one at a time, by a tab, and there a guest is asked to sign in over the list. The main menu has no History button: the first build had one, and the account in a panel over the screen; only the Multiplayer screen, which a player in a lobby can't leave for another page, still opens the account as a panel.
 
 The match history:
 

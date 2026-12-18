@@ -39,6 +39,14 @@ for group in terrain resources buildings units; do
   rm -f "$dest"/*.png
   cp "$ROE_WEB_SPRITES/$group/"* "$dest/"
 done
+# Trunk's copy-dir publishes every file under client/assets. Native packages
+# keep the 1440 and 2160 menu paintings. The browser hash table names only
+# the 1080p files (client/build.rs), so drop the larger copies before the
+# site is measured and published. `trunk serve` does not run this step.
+menu_dist="client/dist/play/assets/menu"
+if [[ -d "$menu_dist" ]]; then
+  find "$menu_dist" -maxdepth 1 -type f \( -name '*-1440.webp' -o -name '*-2160.webp' \) -delete
+fi
 cp -R site/. client/dist/
 cargo run --quiet -p tools --bin wiki -- client/dist/wiki
 
