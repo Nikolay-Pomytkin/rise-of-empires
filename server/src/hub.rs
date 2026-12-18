@@ -12,16 +12,20 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Instant;
 
-use protocol::history::{Ending, MatchId};
+use protocol::history::{
+    difficulty_label, map_label, opening_label, victory_label, Ending, MatchId,
+};
 use protocol::{
     ClientMessage, ErrorCode, LobbyCode, LobbyInfo, LobbySettings, LobbySummary, MatchEndReason,
     SeatChoice, SeatInfo, ServerMessage, SessionToken, LOBBY_CODE_ALPHABET, LOBBY_CODE_CHARS,
     MAX_NAME_CHARS,
 };
+use serde::Serialize;
 use shared::{GameCommand, PlayerId, Ruler, SkirmishSetup, MAX_AI_OPPONENTS, MAX_PLAYERS};
 
 use crate::config::Config;
 use crate::match_runner::{self, MatchInput, MatchParams};
+use crate::metrics::Metrics;
 use crate::outbox::Outbox;
 use crate::record::{HumanSeat, KeyHash, RecordSink};
 
@@ -62,6 +66,7 @@ pub struct Hub {
     live_matches: Arc<AtomicUsize>,
     /// Where matches hand their records, when they are kept.
     records: Option<RecordSink>,
+    metrics: Arc<Metrics>,
     sessions: HashMap<SessionToken, Session>,
     lobbies: HashMap<LobbyCode, Lobby>,
     /// The wrong lobby codes each network may still try, in memory only.
@@ -175,6 +180,39 @@ struct Game {
     seed: u64,
     tick_rate: u32,
     setup: SkirmishSetup,
+    started_at: Instant,
+}
+
+/// One seat in a live lobby snapshot for the admin dashboard.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LiveSeatSnapshot {
+    pub player: u8,
+    pub name: String,
+    pub platform: String,
+    pub empire: String,
+    pub leader: String,
+    pub connected: bool,
+    pub dropped_secs: Option<u64>,
+    pub gone: bool,
+    pub is_host: bool,
+}
+
+/// One open or in-match lobby in a live snapshot for the admin dashboard.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LiveLobbySnapshot {
+    pub code: String,
+    pub name: String,
+    pub public: bool,
+    pub map: String,
+    pub opening: String,
+    pub victory: String,
+    pub difficulty: String,
+    pub ai_opponents: u8,
+    pub host: String,
+    pub in_match: bool,
+    pub match_id: Option<String>,
+    pub match_elapsed_secs: Option<u64>,
+    pub seats: Vec<LiveSeatSnapshot>,
 }
 
 impl Hub {
@@ -182,6 +220,7 @@ impl Hub {
         config: Arc<Config>,
         live_matches: Arc<AtomicUsize>,
         records: Option<RecordSink>,
+        metrics: Arc<Metrics>,
     ) -> Arc<Mutex<Hub>> {
         Arc::new_cyclic(|me| {
             Mutex::new(Hub {
@@ -189,6 +228,7 @@ impl Hub {
                 me: me.clone(),
                 live_matches,
                 records,
+                metrics,
                 sessions: HashMap::new(),
                 lobbies: HashMap::new(),
                 guesses: HashMap::new(),
@@ -409,6 +449,83 @@ impl Hub {
     /// Lobbies open or playing, and sessions known.
     pub fn counts(&self) -> (usize, usize) {
         (self.lobbies.len(), self.sessions.len())
+    }
+
+    /// A snapshot of every open or in-match lobby for the admin dashboard.
+    pub fn live_snapshot(&self, now: Instant) -> Vec<LiveLobbySnapshot> {
+        let mut list: Vec<LiveLobbySnapshot> = self
+            .lobbies
+            .iter()
+            .map(|(code, lobby)| {
+                let host = lobby
+                    .seats
+                    .get(lobby.host)
+                    .map(|seat| seat.name.clone())
+                    .unwrap_or_default();
+                let seats = lobby
+                    .seats
+                    .iter()
+                    .enumerate()
+                    .map(|(index, seat)| {
+                        let session = self.sessions.get(&seat.token);
+                        let connected =
+                            !seat.gone && session.is_some_and(|s| s.connection.is_some());
+                        let dropped_secs = if seat.gone {
+                            None
+                        } else {
+                            session
+                                .and_then(|s| s.dropped_at)
+                                .map(|at| now.saturating_duration_since(at).as_secs())
+                        };
+                        LiveSeatSnapshot {
+                            player: player_of(index).0,
+                            name: seat.name.clone(),
+                            platform: session.map_or("", |s| s.platform).to_owned(),
+                            empire: seat
+                                .choice
+                                .empire
+                                .as_ref()
+                                .map(|id| id.0.clone())
+                                .unwrap_or_default(),
+                            leader: seat
+                                .choice
+                                .leader
+                                .as_ref()
+                                .map(|id| id.0.clone())
+                                .unwrap_or_default(),
+                            connected,
+                            dropped_secs,
+                            gone: seat.gone,
+                            is_host: index == lobby.host,
+                        }
+                    })
+                    .collect();
+                LiveLobbySnapshot {
+                    code: code.0.clone(),
+                    name: lobby.name.clone(),
+                    public: lobby.public,
+                    map: map_label(lobby.settings.map).to_owned(),
+                    opening: opening_label(lobby.settings.opening).to_owned(),
+                    victory: victory_label(lobby.settings.victory).to_owned(),
+                    difficulty: difficulty_label(lobby.settings.difficulty).to_owned(),
+                    ai_opponents: lobby.ai_count(),
+                    host,
+                    in_match: lobby.game.is_some(),
+                    match_id: lobby.game.as_ref().map(|g| g.match_id.to_string()),
+                    match_elapsed_secs: lobby
+                        .game
+                        .as_ref()
+                        .map(|g| now.saturating_duration_since(g.started_at).as_secs()),
+                    seats,
+                }
+            })
+            .collect();
+        list.sort_by(|a, b| {
+            b.in_match
+                .cmp(&a.in_match)
+                .then_with(|| a.code.cmp(&b.code))
+        });
+        list
     }
 
     /// The server is stopping: end every match and close every connection.
@@ -728,6 +845,7 @@ impl Hub {
                     .filter(|_| humans.iter().any(|human| human.device.is_some())),
                 humans,
                 keep_after: self.config.record_after_seconds,
+                metrics: self.metrics.clone(),
             },
             self.live_matches.clone(),
             move || {
@@ -752,6 +870,7 @@ impl Hub {
             seed,
             tick_rate,
             setup,
+            started_at: Instant::now(),
         });
         let tokens: Vec<SessionToken> = lobby.seats.iter().map(|seat| seat.token).collect();
         self.broadcast_lobby(&code);
@@ -1076,5 +1195,89 @@ mod tests {
             let code = random_code();
             assert_eq!(LobbyCode::parse(&code.0), Some(code));
         }
+    }
+
+    #[test]
+    fn live_snapshot_reports_lobbies_seats_and_match_elapsed() {
+        let config = Arc::new(Config::default());
+        let live_matches = Arc::new(AtomicUsize::new(0));
+        let metrics = Arc::new(Metrics::new(1_000));
+        let hub = Hub::new(config, live_matches, None, metrics);
+        let mut hub = lock(&hub);
+
+        let ip: IpAddr = "203.0.113.7".parse().unwrap();
+        let (out1, _in1) = Outbox::new();
+        let (out2, _in2) = Outbox::new();
+        let (tok1, conn1) = hub.hello("Ada", None, None, "web", ip, out1);
+        let (tok2, conn2) = hub.hello("Ben", None, None, "desktop", ip, out2);
+
+        hub.handle(
+            tok1,
+            conn1,
+            ClientMessage::CreateLobby {
+                name: "Test Game".to_owned(),
+                public: true,
+                settings: LobbySettings::default(),
+            },
+        );
+        let code = hub.lobby_of(tok1).unwrap();
+        hub.handle(tok2, conn2, ClientMessage::JoinLobby { code: code.clone() });
+        hub.handle(
+            tok1,
+            conn1,
+            ClientMessage::SetSeat(SeatChoice {
+                empire: Some(shared::EmpireId::new("british")),
+                leader: Some(shared::LeaderId::new("elizabeth")),
+                colour: 0,
+            }),
+        );
+        hub.disconnected(tok2, conn2);
+
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let match_id = MatchId::from_random(42);
+        let start = Instant::now();
+        hub.lobbies.get_mut(&code).unwrap().game = Some(Game {
+            id: 1,
+            match_id,
+            input: tx,
+            seed: 7,
+            tick_rate: 20,
+            setup: SkirmishSetup::default(),
+            started_at: start,
+        });
+
+        let later = start + std::time::Duration::from_secs(75);
+        let snap = hub.live_snapshot(later);
+        assert_eq!(snap.len(), 1);
+        let lobby = &snap[0];
+        assert_eq!(lobby.code, code.0);
+        assert_eq!(lobby.name, "Test Game");
+        assert!(lobby.public);
+        assert_eq!(lobby.host, "Ada");
+        assert!(lobby.in_match);
+        assert_eq!(
+            lobby.match_id.as_deref(),
+            Some(match_id.to_string().as_str())
+        );
+        assert_eq!(lobby.match_elapsed_secs, Some(75));
+        assert_eq!(lobby.seats.len(), 2);
+
+        assert_eq!(lobby.seats[0].player, 1);
+        assert_eq!(lobby.seats[0].name, "Ada");
+        assert_eq!(lobby.seats[0].platform, "web");
+        assert_eq!(lobby.seats[0].empire, "british");
+        assert_eq!(lobby.seats[0].leader, "elizabeth");
+        assert!(lobby.seats[0].connected);
+        assert_eq!(lobby.seats[0].dropped_secs, None);
+        assert!(!lobby.seats[0].gone);
+        assert!(lobby.seats[0].is_host);
+
+        assert_eq!(lobby.seats[1].player, 2);
+        assert_eq!(lobby.seats[1].name, "Ben");
+        assert_eq!(lobby.seats[1].platform, "desktop");
+        assert!(!lobby.seats[1].connected);
+        assert!(lobby.seats[1].dropped_secs.is_some());
+        assert!(!lobby.seats[1].gone);
+        assert!(!lobby.seats[1].is_host);
     }
 }

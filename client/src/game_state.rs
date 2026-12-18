@@ -69,6 +69,8 @@ pub struct GameSetupData {
     /// empire and peaceful rival, whatever the rest says. Every other way
     /// into a match clears it.
     pub tutorial: bool,
+    /// The next match was started from Quick Battle, not a custom setup.
+    pub quick_battle: bool,
 }
 
 /// The tutorial's map, always the same: open land, the player in the
@@ -93,6 +95,7 @@ impl Default for GameSetupData {
             goals: true,
             seed: random_u64(),
             tutorial: false,
+            quick_battle: false,
         }
     }
 }
@@ -141,6 +144,7 @@ impl GameSetupData {
     /// player leads its empire, so the roster and the art follow.
     pub fn start_tutorial(&mut self) {
         self.tutorial = true;
+        self.quick_battle = false;
         self.color = 0;
         let empire = EmpireId::new(TUTORIAL_EMPIRE);
         let leader = LeaderId::new(TUTORIAL_LEADER);
@@ -171,6 +175,7 @@ impl GameSetupData {
     /// are none.
     pub fn choose_random_empire(&mut self, empires: &sim::EmpireData) {
         self.tutorial = false;
+        self.quick_battle = true;
         self.roll_seed();
         self.color = (random_u64() % crate::render::TEAM_RGB.len() as u64) as u8;
         if let Some(setup) = random_setup(empires, random_u64()) {
@@ -186,6 +191,7 @@ impl GameSetupData {
     /// colour) stays as it was.
     pub fn lead(&mut self, ruler: Option<&shared::Ruler>) {
         self.tutorial = false;
+        self.quick_battle = false;
         self.player_setup =
             ruler.map(|ruler| PlayerSetup::new(ruler.empire.clone(), ruler.leader.clone()));
     }
@@ -195,6 +201,7 @@ impl GameSetupData {
     /// them.
     pub fn reset(&mut self) {
         self.tutorial = false;
+        self.quick_battle = false;
         self.player_setup = None;
         self.selected_empire = None;
         self.selected_leader = None;

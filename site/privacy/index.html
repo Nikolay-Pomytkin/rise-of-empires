@@ -41,16 +41,18 @@
         <h2>Your matches</h2>
         <p>For each match you play the server keeps:</p>
         <ul>
-            <li>when it was played and how long it lasted, its settings (the map, how it is won, the opponents' difficulty, whether wonders have requirements and whether there are goals), the version of the game, and how it ended;</li>
+            <li>when it was played and how long it lasted, its settings (the map, the opening (inland, waterside or random), how it is won, the opponents' difficulty, whether wonders have requirements and whether there are goals), the version of the game, and how it ended;</li>
             <li>for each player in it: the name they used then, as they typed it, the empire, leader and colour they played, whether they won, were defeated, resigned or left, and figures from the end of the match (the age they reached, their population, land, wonders, goals and loot);</li>
             <li>for 90 days, how the match went every thirty seconds (population, army, land and income, for the graphs), and, for a multiplayer match, every order each player gave, which is what a replay is.</li>
         </ul>
-        <p>A multiplayer match on the game's own server is recorded by the server itself, for every player who had an account there. A single-player match is reported by the game when it ends, unless you switch <em>Match history</em> off in the game's settings; the tutorial is never reported. Nobody else sees your single-player matches.</p>
-        <p>Who sees a multiplayer match: each player who was in it sees it in their own history, with the names the others used then. A match's replay can be fetched only by the players who were in it. Nothing is public, and nothing is on the website.</p>
-        <p>Never kept: chat, passwords, your network address (it is used only, in the server's memory, to stop too many requests coming from one place), or anything about you that the game is not told by you.</p>
+        <p>A multiplayer match on the game's own server is recorded by the server itself, for every player who had an account there. A single-player match is reported by the game when it ends, unless you switch <em>Match history</em> off in the game's settings; the tutorial is never reported. Other players never see your single-player matches.</p>
+        <p>Who sees a match: each player who was in it sees it in their own history, with the names the others used then. A match's replay can be fetched only by the players who were in it. Nothing is public, and nothing is on the website. The server's operator can view accounts, match histories, timelines, replays and recent sign-in code logs on a password-protected admin page, to run the server, investigate bugs and balance the game.</p>
+        <p>Never kept: chat, passwords, or a raw network address. On a usage report the server derives a country code (Cloudflare's CF-IPCountry), the first language the browser asked for (Accept-Language), the browser's version and system, and a salted one-way hash of the network address, used only to stop abuse and to leave the operator's own traffic out of the figures, never the address itself.</p>
 
-        <h2>Usage reports are separate</h2>
-        <p>The game also sends usage reports that name nobody (described in the game's <a href="https://github.com/Nikolay-Pomytkin/rise-of-empires#usage-reports">README</a>, and switched off in its settings). They carry no account, no key and no match, and the account tables carry nothing from them. Both are kept in the same database, and they are kept apart and never joined; we do not claim that someone with the whole database could not line some of them up by their times and settings.</p>
+        <h2>Usage reports</h2>
+        <p>The game also sends usage reports (described in the game's <a href="https://github.com/Nikolay-Pomytkin/rise-of-empires#usage-reports">README</a>, and switched off in its settings). They say that the game started; that a match began, how it is going and how it ended (the match's id, the map, the opening, whether it was a quick battle or a custom one, whether the console was used, whether someone resigned, and the render scale in use); how far through the tutorial you got; the steps of a multiplayer lobby; when the client crashed or failed to load; a few display and graphics details (the GPU adapter's name, the window's size, the pixel ratio, how many CPU cores there are); and, for a visitor to the website, how they first arrived (the referring site's hostname and any UTM campaign tags). The server adds a country code, the first language the browser asked for, the browser's version and system, and a salted one-way hash of the network address, as said above.</p>
+        <p>Each report carries two random numbers: one made anew every time the game starts, and one made once and kept with the settings. When the copy has an account key, the report also carries the same one-way SHA-256 hash of that key, and the match's id, so the operator can tell how a match ran and look it up among the recorded matches. Switching <em>Usage reports</em> off in Settings stops sending reports and throws the kept number away.</p>
+        <p>Usage reports are kept for 400 days unless set otherwise (EVENTS_KEEP_DAYS). The server also keeps samples of how many people were connected at once, as aggregate counts, on the same schedule.</p>
 
         <h2>Who else handles it</h2>
         <ul>
@@ -65,6 +67,7 @@
             <li>A match's graphs and its replay: 90 days.</li>
             <li>An account that was never signed in and has not been used for a year: deleted, with its history.</li>
             <li>Sign-in codes: a day (each works for ten minutes).</li>
+            <li>Usage reports, and samples of how many people were connected at once: 400 days, unless set otherwise.</li>
         </ul>
         <p>A replay plays only on the version of the game it was recorded with, so after an update an old replay may no longer play; its entry and graphs stay.</p>
 
@@ -74,6 +77,7 @@
             <li><strong>Take it</strong>: <em>Download my data</em>, under your account in the game (the button in the main menu's top right corner opens it), gives everything the server holds about your account, as a file.</li>
             <li><strong>Delete it</strong>: <em>Delete account</em>, in the same place. An account that never signed in is deleted at once; a signed-in one first asks for a code sent to its address. The account, its keys and its address go (but for the last day's sign-in codes, which go when their day is up). In other players' histories your rows stay, with your name blanked as "Former player" and nothing linking them to you. Matches that then belong to nobody (all your single-player matches, for one) are deleted entirely.</li>
             <li><strong>Stop single-player history</strong>: switch <em>Match history</em> off in the game's settings.</li>
+            <li><strong>Stop usage reports</strong>: switch <em>Usage reports</em> off in the game's settings.</li>
             <li><strong>Sign out</strong>: the game throws its key away and starts a new, empty account; <em>Sign out everywhere</em> does that for every copy signed in to your address.</li>
         </ul>
         <p>If you can't do something from the game, write to <mark class="todo">[contact address]</mark>.</p>

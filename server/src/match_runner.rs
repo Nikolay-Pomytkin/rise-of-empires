@@ -19,6 +19,7 @@ use protocol::ServerMessage;
 use shared::{GameCommand, PlayerId, SkirmishSetup, StampedCommand, WorldSnapshot};
 use sim::SimRuntime;
 
+use crate::metrics::Metrics;
 use crate::outbox::Outbox;
 use crate::record::{self, HumanSeat, RecordSink, Recorder};
 
@@ -58,6 +59,7 @@ pub struct MatchParams {
     pub records: Option<RecordSink>,
     /// An undecided match stopped before this many seconds is not kept.
     pub keep_after: u32,
+    pub metrics: Arc<Metrics>,
 }
 
 /// Start a match on a new thread and return the channel that feeds it.
@@ -76,12 +78,14 @@ pub fn spawn(
         .spawn(move || {
             live.fetch_add(1, Ordering::SeqCst);
             let label = params.label.clone();
+            let metrics = params.metrics.clone();
             // Outside the match, so a panic leaves it to be written.
             let mut recorder = None;
             let outcome = catch_unwind(AssertUnwindSafe(|| run(params, rx, &mut recorder)));
             match outcome {
                 Ok(ticks) => tracing::info!(lobby = %label, ticks, "match ended"),
                 Err(panic) => {
+                    metrics.inc_match_panics();
                     tracing::error!(
                         lobby = %label,
                         "match failed: the simulation panicked: {}",
@@ -245,6 +249,7 @@ fn run(params: MatchParams, inputs: Receiver<MatchInput>, recorder: &mut Option<
         let now = Instant::now();
         let behind = now.saturating_duration_since(next_step);
         if behind > Duration::from_secs(1) {
+            params.metrics.inc_slow_ticks();
             // The machine could not keep up. Slow the match down instead of
             // running flat out to catch up.
             tracing::warn!(

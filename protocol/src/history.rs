@@ -12,8 +12,9 @@
 use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use sha2::Digest;
 use shared::figures::{Figures, Timeline};
-use shared::{AiDifficulty, MapKind, VictoryCondition};
+use shared::{AiDifficulty, MapKind, Opening, VictoryCondition};
 
 /// The account: who the key belongs to. `GET`.
 pub const ACCOUNT_PATH: &str = "/account";
@@ -107,6 +108,16 @@ impl DeviceKey {
     /// The key in an `Authorization` header's value.
     pub fn from_bearer(header: &str) -> Option<Self> {
         Self::from_hex(header.trim().strip_prefix("Bearer ")?)
+    }
+
+    /// The SHA-256 of the key: what a server keeps of it.
+    pub fn key_hash(&self) -> [u8; 32] {
+        sha2::Sha256::digest(self.0).into()
+    }
+
+    /// [`Self::key_hash`] as 64 lower-case hexadecimal digits.
+    pub fn key_hash_hex(&self) -> String {
+        hex(&self.key_hash())
     }
 }
 
@@ -433,6 +444,20 @@ pub fn difficulty_from_label(label: &str) -> Option<AiDifficulty> {
         .find(|difficulty| difficulty_label(*difficulty) == label)
 }
 
+pub fn opening_label(opening: Opening) -> &'static str {
+    match opening {
+        Opening::Inland => "inland",
+        Opening::Waterside => "waterside",
+        Opening::Random => "random",
+    }
+}
+
+pub fn opening_from_label(label: &str) -> Option<Opening> {
+    Opening::ALL
+        .into_iter()
+        .find(|opening| opening_label(*opening) == label)
+}
+
 /// One kind of match's totals in a history's summary.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Totals {
@@ -473,10 +498,12 @@ pub struct Entry {
     pub started_at: i64,
     /// How long it lasted, on its own clock.
     pub seconds: u32,
-    /// [`map_label`], [`victory_label`], [`difficulty_label`].
+    /// [`map_label`], [`victory_label`], [`difficulty_label`], [`opening_label`].
     pub map: String,
     pub victory: String,
     pub difficulty: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub opening: String,
     pub outcome: Outcome,
     #[serde(default)]
     pub resigned: bool,
@@ -557,6 +584,8 @@ pub struct SingleReport {
     pub map: String,
     pub victory: String,
     pub difficulty: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub opening: String,
     pub requirements: bool,
     pub goals: bool,
     /// Someone has won.
@@ -587,6 +616,9 @@ impl SingleReport {
             || difficulty_from_label(&self.difficulty).is_none()
         {
             return Err("an unknown map, victory or difficulty".to_owned());
+        }
+        if !self.opening.is_empty() && opening_from_label(&self.opening).is_none() {
+            return Err("an unknown opening".to_owned());
         }
         let players = self.players.len();
         if !(2..=usize::from(shared::MAX_PLAYERS)).contains(&players) {
@@ -647,6 +679,13 @@ mod tests {
         assert_eq!(DeviceKey::from_hex(&format!("{}zz", &text[2..])), None);
         assert_eq!(DeviceKey::from_bearer(&text), None);
         assert!(!format!("{key:?}").contains("ab"));
+        assert_eq!(
+            key.key_hash_hex(),
+            "9a2db2e23f1504cd056606553ac049c5e718e8f9ce9233876df1a7a1821af885"
+        );
+        assert_eq!(key.key_hash_hex(), hex(&key.key_hash()));
+        assert_eq!(key.key_hash_hex().len(), 64);
+        assert_ne!(key.key_hash_hex(), key.to_hex());
     }
 
     #[test]
@@ -717,6 +756,15 @@ mod tests {
             let json = serde_json::to_string(&ending).unwrap();
             assert_eq!(json, format!("\"{}\"", ending.label()));
         }
+        for opening in Opening::ALL {
+            assert_eq!(opening_from_label(opening_label(opening)), Some(opening));
+        }
+        assert_eq!(opening_from_label("inland"), Some(Opening::Inland));
+        assert_eq!(opening_from_label("waterside"), Some(Opening::Waterside));
+        assert_eq!(opening_from_label("random"), Some(Opening::Random));
+        assert_eq!(opening_from_label(""), None);
+        assert_eq!(opening_from_label("Inland"), None);
+        assert_eq!(opening_from_label("atlantis"), None);
     }
 
     fn line(player: u8, human: bool, outcome: Outcome) -> PlayerResult {
@@ -744,6 +792,7 @@ mod tests {
             map: "islands".to_owned(),
             victory: "conquest".to_owned(),
             difficulty: "hard".to_owned(),
+            opening: String::new(),
             requirements: true,
             goals: true,
             decided: true,
@@ -763,6 +812,7 @@ mod tests {
         assert_eq!(report.validate(), Ok(()));
         let json = serde_json::to_string(&report).unwrap();
         assert!(json.len() < MAX_SINGLE_BYTES);
+        assert!(!json.contains("opening"));
         let back: SingleReport = serde_json::from_str(&json).unwrap();
         assert_eq!(back, report);
 
@@ -795,8 +845,52 @@ mod tests {
         unknown_map.map = "atlantis".to_owned();
         assert!(unknown_map.validate().is_err());
 
+        let mut unknown_opening = report();
+        unknown_opening.opening = "atlantis".to_owned();
+        assert_eq!(
+            unknown_opening.validate(),
+            Err("an unknown opening".to_owned())
+        );
+
         let mut long_name = report();
         long_name.players[0].name = "x".repeat(100);
         assert!(long_name.validate().is_err());
+    }
+
+    #[test]
+    fn an_opening_is_kept_when_a_game_sends_one() {
+        let mut with_opening = report();
+        with_opening.opening = opening_label(Opening::Inland).to_owned();
+        assert_eq!(with_opening.validate(), Ok(()));
+        let json = serde_json::to_string(&with_opening).unwrap();
+        assert!(json.contains("\"opening\":\"inland\""));
+        let back: SingleReport = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, with_opening);
+    }
+
+    #[test]
+    fn an_entry_or_report_without_an_opening_is_read() {
+        let json = serde_json::to_string(&report()).unwrap();
+        assert!(!json.contains("opening"));
+        let back: SingleReport = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.opening, "");
+
+        let json = r#"{
+            "id": "00000000-0000-4000-8000-000000000001",
+            "kind": "single",
+            "started_at": 0,
+            "seconds": 1,
+            "map": "islands",
+            "victory": "conquest",
+            "difficulty": "hard",
+            "outcome": "won",
+            "empire": "british",
+            "leader": "elizabeth",
+            "rivals": [],
+            "ending": "decided"
+        }"#;
+        let entry: Entry = serde_json::from_str(json).unwrap();
+        assert_eq!(entry.opening, "");
+        assert!(!serde_json::to_string(&entry).unwrap().contains("opening"));
     }
 }

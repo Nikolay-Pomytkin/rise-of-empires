@@ -3,6 +3,8 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
+use sha2::{Digest, Sha256};
+
 /// Everything about a server that can be set from outside.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -58,6 +60,20 @@ pub struct Config {
     pub database_retry: Duration,
     /// The password of the stats page (`/stats`). Unset, there is no page.
     pub stats_token: Option<String>,
+    /// Directory containing the built admin dashboard assets (`STATS_ADMIN_DIR`).
+    pub stats_admin_dir: Option<String>,
+    /// Salt used when hashing visitor network prefixes for `events.ip_hash`
+    /// (`IP_HASH_SALT`). A secret: never log it.
+    pub ip_hash_salt: Option<String>,
+    /// Developer / QA email addresses excluded from stats by default
+    /// (`STATS_EXCLUDE_EMAILS`).
+    pub stats_exclude_emails: Vec<String>,
+    /// Developer / QA install IDs excluded from stats by default
+    /// (`STATS_EXCLUDE_INSTALLS`).
+    pub stats_exclude_installs: Vec<String>,
+    /// Developer / QA IPs or pre-hashed 64-hex IP hashes excluded from stats
+    /// by default (`STATS_EXCLUDE_IPS`).
+    pub stats_exclude_ips: Vec<String>,
     /// How many days a usage report is kept; 0 keeps them for good.
     pub events_keep_days: u32,
     /// A multiplayer match stopped undecided before this many seconds of
@@ -122,6 +138,11 @@ impl Default for Config {
             database_url: None,
             database_retry: Duration::from_secs(15),
             stats_token: None,
+            stats_admin_dir: None,
+            ip_hash_salt: None,
+            stats_exclude_emails: Vec::new(),
+            stats_exclude_installs: Vec::new(),
+            stats_exclude_ips: Vec::new(),
             events_keep_days: 400,
             record_after_seconds: crate::record::KEEP_AFTER_SECONDS,
             shutdown_wait: Duration::from_secs(5),
@@ -233,6 +254,29 @@ impl Config {
                 .map(|value| value.trim().to_owned())
                 .filter(|value| !value.is_empty())
         };
+        config.stats_admin_dir = set("STATS_ADMIN_DIR");
+        config.ip_hash_salt = set("IP_HASH_SALT");
+        if let Some(emails) = get("STATS_EXCLUDE_EMAILS") {
+            config.stats_exclude_emails = emails
+                .split(',')
+                .map(|value| value.trim().to_ascii_lowercase())
+                .filter(|value| !value.is_empty())
+                .collect();
+        }
+        if let Some(installs) = get("STATS_EXCLUDE_INSTALLS") {
+            config.stats_exclude_installs = installs
+                .split(',')
+                .map(|value| value.trim().to_ascii_lowercase())
+                .filter(|value| !value.is_empty())
+                .collect();
+        }
+        if let Some(ips) = get("STATS_EXCLUDE_IPS") {
+            config.stats_exclude_ips = ips
+                .split(',')
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty())
+                .collect();
+        }
         // Neither is checked here: one that can't be right switches sign-in
         // off with a line in the log (`mail::at_start`), and the server
         // runs; matches don't need it. Nor is one ever echoed: a token
@@ -271,6 +315,21 @@ impl Config {
                 self.allowed_origins.contains(&origin)
             }
         }
+    }
+
+    /// The salt used when hashing visitor network prefixes (`events::hash_ip`).
+    /// Uses `IP_HASH_SALT` when set, otherwise derives a stable hex salt from
+    /// `STATS_TOKEN` (or `"default"`).
+    pub fn ip_salt(&self) -> String {
+        if let Some(salt) = &self.ip_hash_salt {
+            return salt.clone();
+        }
+        let seed = format!(
+            "rise-ip-salt:{}",
+            self.stats_token.as_deref().unwrap_or("default")
+        );
+        let digest: [u8; 32] = Sha256::digest(seed.as_bytes()).into();
+        protocol::history::hex(&digest)
     }
 }
 
@@ -480,5 +539,61 @@ mod tests {
         // And never the bare name, which no browser sends.
         assert!(!config.origin_allowed(Some("game.example")));
         assert!(!config.origin_allowed(Some("https://evil.example")));
+    }
+
+    #[test]
+    fn stats_admin_and_exclusion_settings_are_read() {
+        let plain = from(&[]).unwrap();
+        assert_eq!(plain.stats_admin_dir, None);
+        assert_eq!(plain.ip_hash_salt, None);
+        assert!(plain.stats_exclude_emails.is_empty());
+        assert!(plain.stats_exclude_installs.is_empty());
+        assert!(plain.stats_exclude_ips.is_empty());
+        assert_eq!(plain.ip_salt().len(), 64);
+
+        let with_token = from(&[("STATS_TOKEN", "a-long-enough-password")]).unwrap();
+        assert_eq!(with_token.ip_salt().len(), 64);
+        assert_ne!(with_token.ip_salt(), plain.ip_salt());
+
+        let set = from(&[
+            ("STATS_ADMIN_DIR", " /srv/admin/dist "),
+            ("IP_HASH_SALT", " custom-salt-value "),
+            (
+                "STATS_EXCLUDE_EMAILS",
+                " Dev@Example.COM, , qa@example.com ",
+            ),
+            ("STATS_EXCLUDE_INSTALLS", " AABBCC , 001122, "),
+            (
+                "STATS_EXCLUDE_IPS",
+                " 203.0.113.7, 2001:db8:1:2::1 , deadbeef ",
+            ),
+        ])
+        .unwrap();
+        assert_eq!(set.stats_admin_dir.as_deref(), Some("/srv/admin/dist"));
+        assert_eq!(set.ip_hash_salt.as_deref(), Some("custom-salt-value"));
+        assert_eq!(set.ip_salt(), "custom-salt-value");
+        assert_eq!(
+            set.stats_exclude_emails,
+            ["dev@example.com", "qa@example.com"]
+        );
+        assert_eq!(set.stats_exclude_installs, ["aabbcc", "001122"]);
+        assert_eq!(
+            set.stats_exclude_ips,
+            ["203.0.113.7", "2001:db8:1:2::1", "deadbeef"]
+        );
+
+        let empty = from(&[
+            ("STATS_ADMIN_DIR", "   "),
+            ("IP_HASH_SALT", ""),
+            ("STATS_EXCLUDE_EMAILS", " , "),
+            ("STATS_EXCLUDE_INSTALLS", ""),
+            ("STATS_EXCLUDE_IPS", "  "),
+        ])
+        .unwrap();
+        assert_eq!(empty.stats_admin_dir, None);
+        assert_eq!(empty.ip_hash_salt, None);
+        assert!(empty.stats_exclude_emails.is_empty());
+        assert!(empty.stats_exclude_installs.is_empty());
+        assert!(empty.stats_exclude_ips.is_empty());
     }
 }

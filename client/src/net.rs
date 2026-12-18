@@ -21,6 +21,7 @@ use shared::{PlayerId, PlayerSetup, SkirmishSetup};
 use crate::game_state::{GameSetupData, GameState};
 use crate::input::SelectionState;
 use crate::session::{computer_players, MatchRoster, SimSession};
+use crate::telemetry::Telemetry;
 
 /// The server a new player is offered: the hosted one in a release build,
 /// one on this machine in a development build. `RISE_SERVER_URL`, set when
@@ -312,8 +313,9 @@ impl MatchParams<'_> {
             .iter()
             .find(|seat| seat.player == you)
             .map(|seat| &seat.choice);
-        // Not the tutorial, whatever was played last.
+        // Not the tutorial or a quick battle, whatever was played last.
         self.setup.tutorial = false;
+        self.setup.quick_battle = false;
         self.setup.player_setup = choice.and_then(|choice| {
             Some(PlayerSetup::new(
                 choice.empire.clone()?,
@@ -351,6 +353,7 @@ fn pump(
     mut net: NonSendMut<NetClient>,
     mut game: MatchParams,
     account: Res<crate::account::Account>,
+    mut telemetry: ResMut<Telemetry>,
 ) {
     let net = &mut *net;
 
@@ -388,21 +391,35 @@ fn pump(
                 }
             }
             WsEvent::Message(WsMessage::Binary(frame)) => match protocol::decode(&frame) {
-                Ok(message) => receive(net, &mut game, message, time.elapsed_secs_f64()),
+                Ok(message) => receive(
+                    net,
+                    &mut game,
+                    &mut telemetry,
+                    message,
+                    time.elapsed_secs_f64(),
+                ),
                 Err(err) => warn!("Unreadable message from the server: {err}"),
             },
             WsEvent::Message(_) => {}
             WsEvent::Error(err) => {
                 warn!("Connection error: {err}");
+                telemetry.push_error("ws_error", &err);
                 let why = if net.status == Status::Online {
                     "The connection to the server was lost."
                 } else {
                     "Could not reach the server."
                 };
-                net.lost(why);
+                note_lost(&mut telemetry, net, game.in_match(), why);
             }
             WsEvent::Closed if net.refused => net.disconnect(),
-            WsEvent::Closed => net.lost("The connection to the server was lost."),
+            WsEvent::Closed => {
+                note_lost(
+                    &mut telemetry,
+                    net,
+                    game.in_match(),
+                    "The connection to the server was lost.",
+                );
+            }
         }
         if net.socket.is_none() {
             break;
@@ -429,7 +446,27 @@ fn pump(
     }
 }
 
-fn receive(net: &mut NetClient, game: &mut MatchParams, message: ServerMessage, now: f64) {
+/// The socket is gone: retry if we can, otherwise tell usage reports.
+fn note_lost(telemetry: &mut Telemetry, net: &mut NetClient, in_match: bool, why: &str) {
+    let public = net.lobbies.len();
+    let in_lobby = net.lobby.is_some();
+    net.lost(why);
+    if net.status == Status::Offline && (in_lobby || in_match) {
+        telemetry.push_lobby(
+            "disconnect",
+            public,
+            if in_match { "match" } else { "lobby" },
+        );
+    }
+}
+
+fn receive(
+    net: &mut NetClient,
+    game: &mut MatchParams,
+    telemetry: &mut Telemetry,
+    message: ServerMessage,
+    now: f64,
+) {
     match message {
         ServerMessage::Welcome { session, resumed } => {
             net.status = Status::Online;
@@ -489,6 +526,13 @@ fn receive(net: &mut NetClient, game: &mut MatchParams, message: ServerMessage, 
         ServerMessage::Error { code, message } => {
             warn!("The server refused a request ({code:?}): {message}");
             net.refused = matches!(code, ErrorCode::ProtocolMismatch | ErrorCode::BadMessage);
+            if *game.state.get() == GameState::Multiplayer {
+                telemetry.push_lobby(
+                    "join_failed",
+                    net.lobbies.len(),
+                    &protocol::telemetry::label(&format!("{code:?}")),
+                );
+            }
             net.notice = Some(refusal(code, message));
         }
         ServerMessage::Pong { .. } => {}
@@ -497,7 +541,10 @@ fn receive(net: &mut NetClient, game: &mut MatchParams, message: ServerMessage, 
 }
 
 /// Going back to the main menu leaves the lobby, the match and the server.
-fn hang_up(mut net: NonSendMut<NetClient>) {
+fn hang_up(mut net: NonSendMut<NetClient>, mut telemetry: ResMut<Telemetry>) {
+    if net.lobby.as_ref().is_some_and(|lobby| !lobby.in_match) {
+        telemetry.push_lobby("leave_before_start", net.lobbies.len(), "");
+    }
     net.notice = None;
     net.disconnect();
 }
@@ -550,6 +597,7 @@ mod tests {
             .insert_non_send(SimSession::default())
             .init_resource::<crate::history::MatchRecord>()
             .insert_resource(crate::account::Account::load_or_make())
+            .init_resource::<crate::telemetry::Telemetry>()
             .add_plugins(NetPlugin);
         // Enter the main menu, as the game does on its first frame.
         app.update();

@@ -22,7 +22,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use protocol::telemetry::{Event, Report};
+use sha2::{Digest, Sha256};
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
+
+use crate::metrics::SampleDelta;
 
 /// One report as kept.
 #[derive(Debug, Clone, PartialEq)]
@@ -33,10 +36,23 @@ pub struct Kept {
     pub session: String,
     pub version: String,
     pub platform: String,
-    /// The browser and system a web game ran in (`chrome/windows`), from
-    /// the request; empty for the desktop game.
+    /// The browser, major version, and system a web game ran in
+    /// (`chrome/131/windows`), from the request; empty for the desktop game.
     pub agent: String,
+    pub country: String,
+    pub lang: String,
+    pub ip_hash: String,
+    pub device_hash: String,
     pub event: Event,
+}
+
+/// Request-derived metadata stored alongside a usage report.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EventMeta {
+    pub agent: String,
+    pub country: String,
+    pub lang: String,
+    pub ip_hash: String,
 }
 
 /// The reports, in a Postgres database.
@@ -47,25 +63,72 @@ pub struct Store {
     answering: AtomicBool,
 }
 
-/// The table, made if it is not there. `at` is a time and `data` JSON as
+/// The tables, made if they are not there. `at` is a time and `data` JSON as
 /// the database knows them, so the rows can be asked about with plain SQL:
 /// `SELECT data->>'map', count(*) FROM events WHERE kind = 'match_start'
 /// GROUP BY 1`.
-const SCHEMA: [&str; 3] = [
+const SCHEMA: [&str; 14] = [
     "CREATE TABLE IF NOT EXISTS events (
-        id       BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-        at       TIMESTAMPTZ NOT NULL,
-        install  TEXT NOT NULL,
-        session  TEXT NOT NULL,
-        version  TEXT NOT NULL,
-        platform TEXT NOT NULL,
-        agent    TEXT NOT NULL,
-        kind     TEXT NOT NULL,
-        data     JSONB NOT NULL
+        id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        at          TIMESTAMPTZ NOT NULL,
+        install     TEXT NOT NULL,
+        session     TEXT NOT NULL,
+        version     TEXT NOT NULL,
+        platform    TEXT NOT NULL,
+        agent       TEXT NOT NULL,
+        country     TEXT NOT NULL DEFAULT '',
+        lang        TEXT NOT NULL DEFAULT '',
+        ip_hash     TEXT NOT NULL DEFAULT '',
+        device_hash TEXT NOT NULL DEFAULT '',
+        kind        TEXT NOT NULL,
+        data        JSONB NOT NULL
     )",
+    "ALTER TABLE events ADD COLUMN IF NOT EXISTS country TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE events ADD COLUMN IF NOT EXISTS lang TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE events ADD COLUMN IF NOT EXISTS ip_hash TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE events ADD COLUMN IF NOT EXISTS device_hash TEXT NOT NULL DEFAULT ''",
     "CREATE INDEX IF NOT EXISTS events_at ON events (at)",
     "CREATE INDEX IF NOT EXISTS events_install_at ON events (install, at)",
+    "CREATE INDEX IF NOT EXISTS events_kind_at ON events (kind, at)",
+    "CREATE INDEX IF NOT EXISTS events_country_at ON events (country, at)",
+    "CREATE INDEX IF NOT EXISTS events_device_hash ON events (device_hash) WHERE device_hash <> ''",
+    "CREATE TABLE IF NOT EXISTS install_first_seen (
+        install  TEXT PRIMARY KEY,
+        first_at TIMESTAMPTZ NOT NULL
+    )",
+    "CREATE INDEX IF NOT EXISTS install_first_seen_at ON install_first_seen (first_at)",
+    "CREATE TABLE IF NOT EXISTS server_samples (
+        at                  TIMESTAMPTZ PRIMARY KEY,
+        connections         INT NOT NULL,
+        sessions            INT NOT NULL,
+        lobbies             INT NOT NULL,
+        live_matches        INT NOT NULL,
+        slow_ticks          INT NOT NULL DEFAULT 0,
+        panics              INT NOT NULL DEFAULT 0,
+        kicked_slow         INT NOT NULL DEFAULT 0,
+        protocol_mismatches INT NOT NULL DEFAULT 0,
+        rate_limited        INT NOT NULL DEFAULT 0,
+        mail_failures       INT NOT NULL DEFAULT 0
+    )",
+    "CREATE TABLE IF NOT EXISTS stats_exclusions (
+        id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        kind       TEXT NOT NULL CHECK (kind IN ('email', 'install', 'ip_hash')),
+        value      TEXT NOT NULL,
+        note       TEXT NOT NULL DEFAULT '',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        UNIQUE (kind, value)
+    )",
 ];
+
+/// Backfill `install_first_seen` once on existing databases where it is empty.
+const BACKFILL_FIRST_SEEN: &str = "
+    INSERT INTO install_first_seen (install, first_at)
+    SELECT install, MIN(at) FROM events
+    WHERE NOT EXISTS (SELECT 1 FROM install_first_seen LIMIT 1)
+    GROUP BY install
+    ON CONFLICT (install) DO UPDATE
+    SET first_at = LEAST(install_first_seen.first_at, EXCLUDED.first_at)
+";
 
 /// Connections to the database at most. A report is one small row, and the
 /// stats page is opened by one person.
@@ -113,12 +176,17 @@ impl Store {
         self.answering.load(Ordering::Relaxed)
     }
 
-    /// Make the table if it is not there. After this reports are kept.
+    pub fn pool(&self) -> &PgPool {
+        &self.pool
+    }
+
+    /// Make the tables if they are not there. After this reports are kept.
     pub async fn prepare(&self) -> Result<(), String> {
-        let made = within(KEEP_WITHIN, async {
+        let made = within(READ_WITHIN, async {
             for statement in SCHEMA {
                 sqlx::query(statement).execute(&self.pool).await?;
             }
+            sqlx::query(BACKFILL_FIRST_SEEN).execute(&self.pool).await?;
             Ok(())
         })
         .await;
@@ -126,26 +194,44 @@ impl Store {
         made
     }
 
-    /// Keep `report`, which arrived at `at` from `agent`. While the database
-    /// isn't answering this fails at once, without asking it: reports go on
-    /// arriving, and each would wait for nothing.
-    pub async fn keep(&self, at: i64, agent: &str, report: &Report) -> Result<(), String> {
+    /// Keep `report`, which arrived at `at` with request metadata `meta`.
+    /// While the database isn't answering this fails at once, without asking
+    /// it: reports go on arriving, and each would wait for nothing.
+    pub async fn keep(&self, at: i64, meta: &EventMeta, report: &Report) -> Result<(), String> {
         if !self.answering() {
             return Err("the database is not answering".to_owned());
         }
         let data = serde_json::to_string(&report.event).map_err(|err| err.to_string())?;
+        let device_hash = report.device_hash.as_deref().unwrap_or("");
         let kept = within(
             KEEP_WITHIN,
             sqlx::query(
-                "INSERT INTO events (at, install, session, version, platform, agent, kind, data)
-                 VALUES (to_timestamp($1::bigint), $2, $3, $4, $5, $6, $7, $8::jsonb)",
+                "WITH ins AS (
+                     INSERT INTO events (
+                         at, install, session, version, platform, agent,
+                         country, lang, ip_hash, device_hash, kind, data
+                     )
+                     VALUES (
+                         to_timestamp($1::bigint), $2, $3, $4, $5, $6,
+                         $7, $8, $9, $10, $11, $12::jsonb
+                     )
+                     RETURNING install, at
+                 )
+                 INSERT INTO install_first_seen (install, first_at)
+                 SELECT install, at FROM ins
+                 ON CONFLICT (install) DO UPDATE
+                 SET first_at = LEAST(install_first_seen.first_at, EXCLUDED.first_at)",
             )
             .bind(at)
             .bind(&report.install)
             .bind(&report.session)
             .bind(&report.version)
             .bind(&report.platform)
-            .bind(agent)
+            .bind(&meta.agent)
+            .bind(&meta.country)
+            .bind(&meta.lang)
+            .bind(&meta.ip_hash)
+            .bind(device_hash)
             .bind(report.event.kind())
             .bind(data)
             .execute(&self.pool),
@@ -163,17 +249,91 @@ impl Store {
         }
     }
 
+    /// Record one 5-minute concurrency and operational sample.
+    pub async fn keep_sample(
+        &self,
+        at: i64,
+        connections: i32,
+        sessions: i32,
+        lobbies: i32,
+        live_matches: i32,
+        delta: SampleDelta,
+    ) -> Result<(), String> {
+        if !self.answering() {
+            return Err("the database is not answering".to_owned());
+        }
+        let kept = within(
+            KEEP_WITHIN,
+            sqlx::query(
+                "INSERT INTO server_samples (
+                     at, connections, sessions, lobbies, live_matches,
+                     slow_ticks, panics, kicked_slow, protocol_mismatches,
+                     rate_limited, mail_failures
+                 )
+                 VALUES (
+                     to_timestamp($1::bigint), $2, $3, $4, $5,
+                     $6, $7, $8, $9, $10, $11
+                 )
+                 ON CONFLICT (at) DO UPDATE SET
+                     connections = EXCLUDED.connections,
+                     sessions = EXCLUDED.sessions,
+                     lobbies = EXCLUDED.lobbies,
+                     live_matches = EXCLUDED.live_matches,
+                     slow_ticks = server_samples.slow_ticks + EXCLUDED.slow_ticks,
+                     panics = server_samples.panics + EXCLUDED.panics,
+                     kicked_slow = server_samples.kicked_slow + EXCLUDED.kicked_slow,
+                     protocol_mismatches = server_samples.protocol_mismatches + EXCLUDED.protocol_mismatches,
+                     rate_limited = server_samples.rate_limited + EXCLUDED.rate_limited,
+                     mail_failures = server_samples.mail_failures + EXCLUDED.mail_failures",
+            )
+            .bind(at)
+            .bind(connections)
+            .bind(sessions)
+            .bind(lobbies)
+            .bind(live_matches)
+            .bind(delta.slow_ticks)
+            .bind(delta.panics)
+            .bind(delta.kicked_slow)
+            .bind(delta.protocol_mismatches)
+            .bind(delta.rate_limited)
+            .bind(delta.mail_failures)
+            .execute(&self.pool),
+        )
+        .await;
+        match kept {
+            Ok(_) => Ok(()),
+            Err(err) => {
+                if self.answering.swap(false, Ordering::Relaxed) {
+                    tracing::warn!("usage reports are not being kept: {err}");
+                }
+                Err(err)
+            }
+        }
+    }
+
     /// Every report that arrived at `since` or later, oldest first, or
     /// `None` where there are more than `most`: they are all read into
     /// memory, so there is a limit to how many. One whose event this build
     /// can't read is left out.
     pub async fn since(&self, since: i64, most: u32) -> Result<Option<Vec<Kept>>, String> {
-        type Row = (i64, String, String, String, String, String, String);
+        type Row = (
+            i64,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+        );
         let rows: Vec<Row> = within(
             READ_WITHIN,
             sqlx::query_as(
                 "SELECT EXTRACT(EPOCH FROM at)::bigint, install, session, version, platform,
-                        agent, data::text
+                        agent, country, lang, ip_hash, device_hash, data::text
                  FROM events WHERE at >= to_timestamp($1::bigint) ORDER BY at, id LIMIT $2",
             )
             .bind(since)
@@ -188,20 +348,53 @@ impl Store {
         Ok(Some(Self::kept(rows)))
     }
 
-    fn kept(rows: Vec<(i64, String, String, String, String, String, String)>) -> Vec<Kept> {
+    #[allow(clippy::type_complexity)]
+    fn kept(
+        rows: Vec<(
+            i64,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+        )>,
+    ) -> Vec<Kept> {
         rows.into_iter()
-            .filter_map(|(at, install, session, version, platform, agent, data)| {
-                let event = serde_json::from_str::<Event>(&data).ok()?;
-                Some(Kept {
+            .filter_map(
+                |(
                     at,
                     install,
                     session,
                     version,
                     platform,
                     agent,
-                    event,
-                })
-            })
+                    country,
+                    lang,
+                    ip_hash,
+                    device_hash,
+                    data,
+                )| {
+                    let event = serde_json::from_str::<Event>(&data).ok()?;
+                    Some(Kept {
+                        at,
+                        install,
+                        session,
+                        version,
+                        platform,
+                        agent,
+                        country,
+                        lang,
+                        ip_hash,
+                        device_hash,
+                        event,
+                    })
+                },
+            )
             .collect()
     }
 
@@ -254,16 +447,20 @@ impl Store {
         Ok(csv)
     }
 
-    /// Throw away what arrived before `before`; returns how many rows went.
+    /// Throw away what arrived before `before`; returns how many event rows went.
     pub async fn forget_before(&self, before: i64) -> Result<u64, String> {
-        within(
-            READ_WITHIN,
-            sqlx::query("DELETE FROM events WHERE at < to_timestamp($1::bigint)")
+        within(READ_WITHIN, async {
+            let done = sqlx::query("DELETE FROM events WHERE at < to_timestamp($1::bigint)")
                 .bind(before)
-                .execute(&self.pool),
-        )
+                .execute(&self.pool)
+                .await?;
+            sqlx::query("DELETE FROM server_samples WHERE at < to_timestamp($1::bigint)")
+                .bind(before)
+                .execute(&self.pool)
+                .await?;
+            Ok(done.rows_affected())
+        })
         .await
-        .map(|done| done.rows_affected())
     }
 
     /// How many reports are kept.
@@ -313,24 +510,96 @@ pub async fn tend(store: Arc<Store>, keep_days: u32, ask_again: Duration) {
     }
 }
 
-/// The browser and system in a `User-Agent`, as `browser/system`. Only
-/// the family of each: enough to see where the game is played and where it
-/// runs badly, and nothing that picks one player out.
+/// Hash a visitor's canonicalized network prefix (IPv4 itself, IPv6 `/64`)
+/// with `salt`, returning 64 lower-case hexadecimal digits. The raw IP is
+/// never stored.
+pub fn hash_ip(ip: IpAddr, salt: &str) -> String {
+    let network = network_of(ip);
+    let digest: [u8; 32] = Sha256::digest(format!("{salt}:{network}").as_bytes()).into();
+    protocol::history::hex(&digest)
+}
+
+/// Parse the primary language tag from an `Accept-Language` header, lowercased
+/// and capped to 16 characters; empty if missing or invalid.
+pub fn primary_lang(accept_language: &str) -> String {
+    let first = accept_language
+        .split(',')
+        .next()
+        .unwrap_or_default()
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    if first.is_empty()
+        || !first.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
+        || !first
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        || first.split('-').any(str::is_empty)
+    {
+        return String::new();
+    }
+    let capped = if first.len() > 16 {
+        &first[..16]
+    } else {
+        &first
+    };
+    capped.trim_end_matches('-').to_owned()
+}
+
+/// Clean a `CF-IPCountry` header into a two-letter uppercase ISO country code,
+/// or empty if `"XX"` or invalid.
+pub fn clean_country(cf_country: &str) -> String {
+    let upper = cf_country.trim().to_ascii_uppercase();
+    if upper.len() == 2 && upper.bytes().all(|b| b.is_ascii_uppercase()) && upper != "XX" {
+        upper
+    } else {
+        String::new()
+    }
+}
+
+fn major_after<'a>(user_agent: &'a str, prefixes: &[&str]) -> Option<&'a str> {
+    for prefix in prefixes {
+        if let Some((_, rest)) = user_agent.split_once(prefix) {
+            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+            if (1..=4).contains(&digits) {
+                return Some(&rest[..digits]);
+            }
+        }
+    }
+    None
+}
+
+/// The browser, major version (when known), and system in a `User-Agent`, as
+/// `browser/major/system` (or `browser/system` when no version digits are
+/// present). Enough to see where the game is played and where it runs badly,
+/// without fingerprinting individual players.
 pub fn agent_of(user_agent: &str) -> String {
     let has = |text: &str| user_agent.contains(text);
     // Order matters: Edge and Opera also say Chrome, and Chrome says Safari.
-    let browser = if has("Edg/") || has("EdgA/") || has("EdgiOS/") {
-        "edge"
+    let (browser, major) = if has("Edg/") || has("EdgA/") || has("EdgiOS/") {
+        (
+            "edge",
+            major_after(user_agent, &["Edg/", "EdgA/", "EdgiOS/"]),
+        )
     } else if has("OPR/") || has("Opera") {
-        "opera"
+        (
+            "opera",
+            major_after(user_agent, &["OPR/", "Version/", "Opera/"]),
+        )
     } else if has("Firefox/") || has("FxiOS/") {
-        "firefox"
+        ("firefox", major_after(user_agent, &["Firefox/", "FxiOS/"]))
     } else if has("Chrome/") || has("CriOS/") || has("Chromium/") {
-        "chrome"
+        (
+            "chrome",
+            major_after(user_agent, &["Chrome/", "CriOS/", "Chromium/"]),
+        )
     } else if has("Safari/") {
-        "safari"
+        // Safari's real version is in `Version/17.4`, not `Safari/605.1.15`.
+        ("safari", major_after(user_agent, &["Version/"]))
     } else {
-        "other"
+        ("other", None)
     };
     let system = if has("Android") {
         "android"
@@ -347,7 +616,10 @@ pub fn agent_of(user_agent: &str) -> String {
     } else {
         "other"
     };
-    format!("{browser}/{system}")
+    match major {
+        Some(major) => format!("{browser}/{major}/{system}"),
+        None => format!("{browser}/{system}"),
+    }
 }
 
 /// How many reports may come from one address: `BURST` at once, then
@@ -403,6 +675,14 @@ impl Rates {
         address_per_second: 512.0 / 3600.0,
         overall_burst: 20.0 * 1024.0,
         overall_per_second: 50.0 * 1024.0 / 86_400.0,
+    };
+    /// Failed `/stats` authentication attempts: 10 per 15 minutes per network,
+    /// capped overall.
+    pub const STATS_AUTH: Rates = Rates {
+        address_burst: 10.0,
+        address_per_second: 10.0 / 900.0,
+        overall_burst: 100.0,
+        overall_per_second: 1.0,
     };
 }
 
@@ -518,20 +798,80 @@ mod tests {
     fn browsers_and_systems_are_told_by_family() {
         let chrome = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
                       (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
-        assert_eq!(agent_of(chrome), "chrome/windows");
-        assert_eq!(agent_of(&format!("{chrome} Edg/130.0.0.0")), "edge/windows");
+        assert_eq!(agent_of(chrome), "chrome/130/windows");
+        assert_eq!(
+            agent_of(&format!("{chrome} Edg/130.0.0.0")),
+            "edge/130/windows"
+        );
+        assert_eq!(
+            agent_of(&format!("{chrome} OPR/114.0.0.0")),
+            "opera/114/windows"
+        );
         let safari = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 \
                       (KHTML, like Gecko) Version/17.4 Safari/605.1.15";
-        assert_eq!(agent_of(safari), "safari/macos");
+        assert_eq!(agent_of(safari), "safari/17/macos");
+        let safari_no_version = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) \
+                                 AppleWebKit/605.1.15 (KHTML, like Gecko) Safari/605.1.15";
+        assert_eq!(agent_of(safari_no_version), "safari/macos");
         let firefox = "Mozilla/5.0 (X11; Linux x86_64; rv:131.0) Gecko/20100101 Firefox/131.0";
-        assert_eq!(agent_of(firefox), "firefox/linux");
+        assert_eq!(agent_of(firefox), "firefox/131/linux");
         let phone = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 \
                      (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36";
-        assert_eq!(agent_of(phone), "chrome/android");
+        assert_eq!(agent_of(phone), "chrome/130/android");
         let iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 \
                       (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1";
-        assert_eq!(agent_of(iphone), "safari/ios");
+        assert_eq!(agent_of(iphone), "safari/17/ios");
+        let ios_edge = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) \
+                        AppleWebKit/605.1.15 EdgiOS/130.0.0.0 Mobile/15E148 Safari/605.1.15";
+        assert_eq!(agent_of(ios_edge), "edge/130/ios");
+        let ios_chrome = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) \
+                          AppleWebKit/605.1.15 CriOS/131.0.0.0 Mobile/15E148 Safari/604.1";
+        assert_eq!(agent_of(ios_chrome), "chrome/131/ios");
+        let ios_firefox = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) \
+                           AppleWebKit/605.1.15 FxiOS/131.0 Mobile/15E148 Safari/605.1.15";
+        assert_eq!(agent_of(ios_firefox), "firefox/131/ios");
         assert_eq!(agent_of("curl/8.5.0"), "other/other");
+    }
+
+    #[test]
+    fn primary_language_and_country_are_cleaned() {
+        assert_eq!(primary_lang("en-US,en;q=0.9"), "en-us");
+        assert_eq!(primary_lang("  DE;q=0.8, en;q=0.5 "), "de");
+        assert_eq!(primary_lang("zh-Hans-CN,zh;q=0.9"), "zh-hans-cn");
+        assert_eq!(primary_lang("en-us-extra-long-subtag"), "en-us-extra-long");
+        assert_eq!(primary_lang("*"), "");
+        assert_eq!(primary_lang(""), "");
+        assert_eq!(primary_lang("en_US"), "");
+        assert_eq!(primary_lang("en--us"), "");
+        assert_eq!(primary_lang("<script>"), "");
+
+        assert_eq!(clean_country("us"), "US");
+        assert_eq!(clean_country(" de "), "DE");
+        assert_eq!(clean_country("XX"), "");
+        assert_eq!(clean_country("T1"), "");
+        assert_eq!(clean_country("USA"), "");
+        assert_eq!(clean_country("1"), "");
+        assert_eq!(clean_country(""), "");
+    }
+
+    #[test]
+    fn ip_hashes_canonicalize_networks_and_never_store_raw_ip() {
+        let v4: IpAddr = "203.0.113.7".parse().unwrap();
+        let v4_mapped: IpAddr = "::ffff:203.0.113.7".parse().unwrap();
+        let hash = hash_ip(v4, "salt-a");
+        assert_eq!(hash.len(), 64);
+        assert!(hash
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
+        assert_eq!(hash, hash_ip(v4_mapped, "salt-a"));
+        assert_ne!(hash, hash_ip(v4, "salt-b"));
+        assert!(!hash.contains("203"));
+
+        let v6_a: IpAddr = "2001:db8:1:2:aaaa::1".parse().unwrap();
+        let v6_b: IpAddr = "2001:db8:1:2:bbbb::9".parse().unwrap();
+        let v6_other: IpAddr = "2001:db8:1:3::1".parse().unwrap();
+        assert_eq!(hash_ip(v6_a, "salt-a"), hash_ip(v6_b, "salt-a"));
+        assert_ne!(hash_ip(v6_a, "salt-a"), hash_ip(v6_other, "salt-a"));
     }
 
     #[test]
