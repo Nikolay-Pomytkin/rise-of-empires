@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="884" height="1024" viewBox="0 0 442 512">
+  <!-- Render at the intrinsic 2x size with resvg, resolving images relative to this file.
+       The middle strip (y 176..256) stretches to fit the number of actions.
+       All lettering is live. The crest is the top of the title screen wordmark. -->
+  <defs>
+    <linearGradient id="brass" x2=".85" y2="1">
+      <stop stop-color="#a37c49"/><stop offset=".19" stop-color="#ffe29a"/><stop offset=".36" stop-color="#aa7a45"/>
+      <stop offset=".58" stop-color="#ffe39c"/><stop offset=".85" stop-color="#bc8e4c"/><stop offset="1" stop-color="#ffe8af"/>
+    </linearGradient>
+    <linearGradient id="ink" x2=".3" y2="1">
+      <stop stop-color="#192e40"/><stop offset=".57" stop-color="#101f2d"/><stop offset="1" stop-color="#0a1825"/>
+    </linearGradient>
+    <radialGradient id="glow" cy="0" r=".68">
+      <stop stop-color="#355064" stop-opacity=".71"/><stop offset="1" stop-color="#355064" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rule">
+      <stop stop-color="#ce9e56" stop-opacity="0"/><stop offset="1" stop-color="#ce9e56"/>
+    </linearGradient>
+    <linearGradient id="gold" x2="0" y2="1">
+      <stop stop-color="#f4d496"/><stop offset="1" stop-color="#d6a455"/>
+    </linearGradient>
+    <linearGradient id="sheen" x2="1" y2=".24">
+      <stop stop-color="#b98b4d" stop-opacity=".13"/><stop offset=".48" stop-color="#fff5c6" stop-opacity=".28"/>
+      <stop offset="1" stop-color="#9c6a28" stop-opacity=".31"/>
+    </linearGradient>
+    <linearGradient id="red" x2="0" y2="1">
+      <stop stop-color="#974b3c"/><stop offset="1" stop-color="#6d302a"/>
+    </linearGradient>
+    <filter id="shade" x="-.1" y="-.1" width="1.2" height="1.3">
+      <feGaussianBlur stdDeviation="10"/>
+    </filter>
+    <path id="outline" d="M42 25H400L413 38V290L400 303H42L29 290V38Z"/>
+    <path id="diamond" fill="url(#gold)" d="M0 -7L7 0L0 7L-7 0Z"/>
+    <clipPath id="crest"><rect x="172" y="42" width="98" height="38.6"/></clipPath>
+  </defs>
+  <use xlink:href="#outline" transform="translate(0 10)" fill="#020913" opacity=".84" filter="url(#shade)"/>
+  <use xlink:href="#outline" fill="url(#ink)"/>
+  <use xlink:href="#outline" fill="url(#glow)" stroke="url(#brass)" stroke-width="2"/>
+  <use xlink:href="#diamond" x="221" y="25"/>
+  <use xlink:href="#diamond" x="221" y="303"/>
+  <image xlink:href="../../client/assets/menu/wordmark.png" clip-path="url(#crest)" x="126.77" y="36.82" width="188.46" height="141.35"/>
+  <rect x="105" y="61" width="56" height="1" fill="url(#rule)"/>
+  <rect x="105" y="61" width="56" height="1" fill="url(#rule)" transform="translate(442 0) scale(-1 1)"/>
+
+  <!-- Two primary buttons and the divider between action groups. -->
+  <g transform="translate(8 352)">
+    <rect width="326" height="52" rx="3" fill="url(#gold)"/>
+    <rect x=".5" y=".5" width="325" height="51" rx="3" fill="url(#sheen)" stroke="#ffdf95"/>
+    <rect x="3.5" y="3.5" width="319" height="45" fill="none" stroke="#825320" stroke-opacity=".47"/>
+    <path d="M2 50.5H324" stroke="#9f7234"/>
+  </g>
+  <rect x="8.5" y="416.5" width="325" height="51" rx="3" fill="url(#red)" stroke="#cd8d60"/>
+  <g transform="translate(8 480)">
+    <rect width="150" height="1" fill="url(#rule)"/>
+    <rect width="150" height="1" fill="url(#rule)" transform="translate(326 0) scale(-1 1)"/>
+    <use xlink:href="#diamond" transform="translate(163 .5) scale(.71)"/>
+  </g>
+  <!-- Tint these masks at runtime. Each occupies the first 24 of 32 points. -->
+  <g stroke="white" fill="none" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round">
+    <g id="play" transform="translate(8 488)"><path fill="white" stroke="none" d="M6 3.3v17.4L20.5 12Z"/></g>
+    <g id="quick" transform="translate(40 488)"><path d="M17 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8M9 3v6l2-1.75L13 9V3M4 18h8M6.5 3v14.5"/><path fill="white" stroke-width=".75" d="M20 8l-6 7h3.3L16 21l6.4-8h-3.7Z"/></g>
+    <g id="save" transform="translate(72 488)"><path d="M5 7H3v13h18V7h-2M3 14h5l1.5 2h5l1.5-2h5M12 2v10M8 8l4 4 4-4"/></g>
+    <g id="load" transform="translate(104 488)"><path d="M3 19V5h6l2 2h8v3M3 19l3-9h16l-3 9Z"/></g>
+    <g id="settings" transform="translate(136 488)"><circle cx="12" cy="12" r="3.25"/><path d="M10 2h4l.6 2.6 2 .9 2.4-1.3 2.6 3.2-1.8 1.9.4 2.1 2.1 1.4-1 3.8-2.6-.2-1.5 1.6.15 2.5-3.55 1.6-1.7-2h-1.7l-1.7 1.7-3.5-2 .4-2.5-1.3-1.7-2.5-.1-.5-4 2.3-.9.7-2-1.4-2.1 3-2.6L8 5l1.5-.55Z"/></g>
+    <g id="resign" transform="translate(168 488)"><path d="M5 22V3M5 4c6-5 9 3.4 16-.5V14C14 18 11 9 5 14" fill="white" fill-opacity=".18"/><circle cx="5" cy="2" r="1"/></g>
+    <g id="home" transform="translate(200 488)"><path d="m2 9 10-6 10 6ZM3 20h18M1.5 22h21M5 11.5v6m4.5 0v-6m5 0v6m4.5 0v-6"/><circle cx="12" cy="6.6" r=".65"/></g>
+    <g id="exit" transform="translate(232 488)"><path d="M13 3H4v18h9M10 12h12m-4-4 4 4-4 4M7 5v14"/></g>
+    <g id="cancel" transform="translate(264 488)"><path d="m5 6 13 13M5 19 18 6"/></g>
+    <g id="tick" transform="translate(296 488)"><path d="m4 12 5 5L20 5"/></g>
+  </g>
+</svg>

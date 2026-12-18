@@ -1,17 +1,15 @@
-//! Pause menu UI
-//!
-//! In-game pause overlay with options
+//! The pause menu. Only a local match stops while the menu is open.
+
+mod crown;
 
 use bevy::ecs::message::MessageWriter;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts};
+use bevy_egui::{EguiContexts, EguiTextureHandle};
 
-use super::theme::{self, palette};
 use crate::game_state::GameState;
 use crate::save_load::{SaveFrom, SaveGameEvent, SaveReport, AUTOSAVE_MINUTES};
+use crown::{Action, Menu, Mode};
 
-const BUTTON_SIZE: egui::Vec2 = egui::vec2(240.0, 42.0);
-const PLAQUE_WIDTH: f32 = 400.0;
 /// How long the line saying a quick save was made stays, in seconds.
 const NOTE_SECONDS: f32 = 4.0;
 
@@ -29,8 +27,8 @@ fn quick_save_hint(autosave: bool) -> String {
 /// State for the pause menu UI
 #[derive(Resource, Default)]
 pub struct PauseMenuState {
-    /// A line under the two save buttons (the match was saved), and whether
-    /// it is good news.
+    art: Option<Handle<Image>>,
+    /// The last save notification and whether the save succeeded.
     pub save_message: Option<(String, bool)>,
     /// How long the line stays, in seconds.
     pub message_timer: f32,
@@ -39,13 +37,19 @@ pub struct PauseMenuState {
     pub resigning: bool,
 }
 
+/// Start the small sheet during match loading, once per client. The menu
+/// can still be used before the image arrives or if the download fails.
+pub(super) fn prepare(mut menu: ResMut<PauseMenuState>, server: Res<AssetServer>) {
+    menu.art
+        .get_or_insert_with(|| server.load("menu/pause.png"));
+    menu.resigning = false;
+    menu.save_message = None;
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn ui_pause_menu(
     mut contexts: EguiContexts,
     mut next_state: ResMut<NextState<GameState>>,
-    // Only the desktop build quits: in the browser it would leave a dead
-    // tab, and "Main Menu" is the way out of a match.
-    #[cfg_attr(target_arch = "wasm32", allow(unused_mut, unused_variables))]
     mut exit: MessageWriter<AppExit>,
     mut menu_state: ResMut<PauseMenuState>,
     mut saves: ResMut<super::SavesMenu>,
@@ -57,6 +61,8 @@ pub fn ui_pause_menu(
     setup: Res<crate::game_state::GameSetupData>,
     mut session: bevy::ecs::system::NonSendMut<crate::session::SimSession>,
     mut history: ResMut<super::ProfileScreen>,
+    roster: Res<crate::session::MatchRoster>,
+    images: Res<Assets<Image>>,
 ) {
     // A match on a server goes on behind this menu, and is the server's to
     // keep: there is nothing here to save or to load over it.
@@ -66,7 +72,15 @@ pub fn ui_pause_menu(
     let replay = session.watching.as_ref().map(|playback| playback.entry);
     // The tutorial is led by the hand from its first step: a save of it
     // would be a match with nobody leading.
-    let tutorial = setup.tutorial && !remote;
+    let mode = if replay.is_some() {
+        Mode::Replay
+    } else if remote {
+        Mode::Multiplayer
+    } else if setup.tutorial {
+        Mode::Tutorial
+    } else {
+        Mode::Single
+    };
     // How the Quick Save button's save went.
     if let Some(went) = report.quick.take() {
         menu_state.save_message = Some(match went {
@@ -90,180 +104,63 @@ pub fn ui_pause_menu(
         .as_ref()
         .and_then(|snapshot| snapshot.players.iter().find(|p| p.id == session.player))
         .is_some_and(|player| player.status == shared::PlayerStatus::Playing);
-    let may_resign = playing && !tutorial && replay.is_none();
+    let may_resign = playing && matches!(mode, Mode::Single | Mode::Multiplayer);
     if !may_resign {
         menu_state.resigning = false;
     }
 
-    let Ok(ctx) = contexts.ctx_mut() else {
-        return;
+    let atlas = menu_state
+        .art
+        .as_ref()
+        .filter(|art| images.contains(art.id()))
+        .map(|art| contexts.add_image(EguiTextureHandle::Weak(art.id())));
+    let Ok(ctx) = contexts.ctx_mut() else { return };
+    let menu = Menu {
+        mode,
+        desktop: !cfg!(target_arch = "wasm32"),
+        can_resign: may_resign,
+        confirming: menu_state.resigning,
+        autosave: settings.autosave,
+        empire: roster
+            .seats
+            .iter()
+            .find(|seat| seat.player == session.player)
+            .map_or("", |seat| seat.empire.as_str()),
+        map: session
+            .info
+            .as_ref()
+            .map_or(setup.map, |info| info.setup().map)
+            .label(),
+        clock: super::top_bar::clock_label(session.tick() / u64::from(session.tick_rate.max(1))),
     };
 
-    theme::paint_modal_scrim(ctx);
-
-    if menu_state.resigning {
-        match ask_to_resign(ctx, remote) {
-            Some(true) => {
-                menu_state.resigning = false;
-                session.enqueue(shared::GameCommand::Resign);
-                // Back to the match, to see it end.
-                next_state.set(GameState::InGame);
-            }
-            Some(false) => menu_state.resigning = false,
-            None => {}
-        }
+    let Some(action) = menu.show(ctx, atlas, menu_state.save_message.as_ref()) else {
         return;
+    };
+    menu_state.save_message = None;
+    match action {
+        Action::Resume => next_state.set(GameState::InGame),
+        Action::Quick => {
+            save_events.write(SaveGameEvent::quick(SaveFrom::Quick));
+        }
+        Action::Save => saves.open_to_save(),
+        Action::Load => saves.open_to_load(),
+        Action::Settings => settings_menu.open = true,
+        Action::Resign => menu_state.resigning = true,
+        Action::Cancel => menu_state.resigning = false,
+        Action::Confirm => {
+            menu_state.resigning = false;
+            session.enqueue(shared::GameCommand::Resign);
+            next_state.set(GameState::InGame);
+        }
+        Action::Leave => {
+            if let Some(entry) = replay {
+                history.open_after_match(entry);
+            }
+            next_state.set(GameState::MainMenu);
+        }
+        Action::Exit => {
+            exit.write(AppExit::Success);
+        }
     }
-
-    egui::Area::new(egui::Id::new("pause_menu"))
-        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .order(egui::Order::Foreground)
-        .show(ctx, |ui| {
-            let plaque = theme::plaque_frame().show(ui, |ui| {
-                // Wide enough for the heading and its divider, so the anchor
-                // centres the plaque.
-                ui.set_width(PLAQUE_WIDTH);
-                ui.spacing_mut().item_spacing.y = 10.0;
-                ui.vertical_centered(|ui| {
-                    let (title, subtitle) = if remote {
-                        ("Menu", "The match goes on")
-                    } else if replay.is_some() {
-                        ("Replay Paused", "")
-                    } else {
-                        ("Game Paused", "")
-                    };
-                    theme::paint_heading(ui, title, subtitle);
-                    ui.add_space(14.0);
-
-                    let resume = if replay.is_some() {
-                        "Resume Replay"
-                    } else {
-                        "Resume Game"
-                    };
-                    if theme::atlas_button(ui, resume, BUTTON_SIZE, true).clicked() {
-                        next_state.set(GameState::InGame);
-                    }
-
-                    if !remote && replay.is_none() {
-                        // At once, with no name to give: into the one save
-                        // the autosave writes too.
-                        let quick = theme::atlas_button(ui, "Quick Save", BUTTON_SIZE, !tutorial);
-                        if tutorial {
-                            quick.on_hover_text("The tutorial can't be saved");
-                        } else {
-                            let quick = quick.on_hover_text(quick_save_hint(settings.autosave));
-                            if quick.clicked() {
-                                menu_state.save_message = None;
-                                save_events.write(SaveGameEvent::quick(SaveFrom::Quick));
-                            }
-                        }
-                        let save = theme::atlas_button(ui, "Save Game", BUTTON_SIZE, !tutorial);
-                        if tutorial {
-                            save.on_hover_text("The tutorial can't be saved");
-                        } else if save.clicked() {
-                            menu_state.save_message = None;
-                            saves.open_to_save();
-                        }
-                    }
-
-                    if let Some((ref msg, is_success)) = menu_state.save_message {
-                        let color = if is_success {
-                            palette::BONUS
-                        } else {
-                            palette::DANGER
-                        };
-                        ui.colored_label(color, msg);
-                    }
-
-                    if !remote
-                        && replay.is_none()
-                        && theme::atlas_button(ui, "Load Game", BUTTON_SIZE, true).clicked()
-                    {
-                        menu_state.save_message = None;
-                        saves.open_to_load();
-                    }
-                    if theme::atlas_button(ui, "Settings", BUTTON_SIZE, true).clicked() {
-                        settings_menu.open = true;
-                    }
-
-                    if may_resign
-                        && theme::atlas_button(ui, "Resign", BUTTON_SIZE, true)
-                            .on_hover_text("Give up the match, as a defeat")
-                            .clicked()
-                    {
-                        menu_state.save_message = None;
-                        menu_state.resigning = true;
-                    }
-
-                    if let Some(entry) = replay {
-                        if theme::atlas_button(ui, "Leave Replay", BUTTON_SIZE, true)
-                            .on_hover_text("Back to the match in your match history")
-                            .clicked()
-                        {
-                            // By way of the main menu, which tears it down.
-                            history.open_after_match(entry);
-                            next_state.set(GameState::MainMenu);
-                        }
-                    } else {
-                        let leave = if remote { "Leave Match" } else { "Main Menu" };
-                        if theme::atlas_button(ui, leave, BUTTON_SIZE, true).clicked() {
-                            next_state.set(GameState::MainMenu);
-                        }
-                    }
-
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if theme::atlas_button(ui, "Exit Game", BUTTON_SIZE, true).clicked() {
-                        exit.write(AppExit::Success);
-                    }
-
-                    ui.add_space(4.0);
-                    ui.label(
-                        egui::RichText::new("Press Esc to resume")
-                            .size(12.0)
-                            .color(palette::PARCHMENT_DIM),
-                    );
-                });
-            });
-            theme::paint_plaque_ornaments(ui.painter(), plaque.response.rect);
-        });
-}
-
-/// Ask whether the player means to resign. `Some(true)` to resign,
-/// `Some(false)` to think better of it.
-fn ask_to_resign(ctx: &egui::Context, remote: bool) -> Option<bool> {
-    let mut answer = None;
-    egui::Area::new(egui::Id::new("resign_question"))
-        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .order(egui::Order::Foreground)
-        .show(ctx, |ui| {
-            let plaque = theme::plaque_frame().show(ui, |ui| {
-                ui.set_width(PLAQUE_WIDTH);
-                ui.spacing_mut().item_spacing.y = 10.0;
-                ui.vertical_centered(|ui| {
-                    theme::paint_heading(ui, "Resign?", "");
-                    ui.add_space(6.0);
-                    let words = if remote {
-                        "Your empire leaves the map and the match counts as your \
-                         defeat. The others play on, and you can watch."
-                    } else {
-                        "Your empire leaves the map and the match counts as your \
-                         defeat. You can watch the rest."
-                    };
-                    ui.label(
-                        egui::RichText::new(words)
-                            .size(15.0)
-                            .color(palette::PARCHMENT),
-                    );
-                    ui.add_space(8.0);
-                    if theme::atlas_button_primary(ui, "Resign", BUTTON_SIZE, true).clicked() {
-                        answer = Some(true);
-                    }
-                    if theme::atlas_button(ui, "Cancel", BUTTON_SIZE, true).clicked() {
-                        answer = Some(false);
-                    }
-                });
-            });
-            theme::paint_plaque_ornaments(ui.painter(), plaque.response.rect);
-        });
-    answer
 }
