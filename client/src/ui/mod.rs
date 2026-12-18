@@ -59,7 +59,6 @@ pub use empires_panel::*;
 pub use event_log::EventLog;
 pub use hud_bar::*;
 pub use leader_select::*;
-pub use main_menu::*;
 pub use match_settings::*;
 pub use minimap::*;
 pub use multiplayer::*;
@@ -295,12 +294,14 @@ impl Plugin for UiPlugin {
             )
             // Menu fonts (installed once; active from the next egui pass)
             .add_systems(EguiPrimaryContextPass, theme::install_menu_fonts)
+            .init_resource::<main_menu::Gallery>()
+            .add_systems(OnExit(GameState::MainMenu), main_menu::release)
             // Main menu (only in MainMenu state)
             .add_systems(
                 EguiPrimaryContextPass,
                 // (Not for the moment a saved match passes through here on
                 // its way in from another match: see `save_load`.)
-                ui_main_menu.run_if(
+                main_menu::ui_main_menu.run_if(
                     in_state(GameState::MainMenu)
                         .and_then(settings_closed)
                         .and_then(crate::save_load::not_loading)
