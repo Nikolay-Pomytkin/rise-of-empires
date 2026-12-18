@@ -1002,7 +1002,19 @@ fn opponents() -> Page {
         );
     }
     body.push_str("</tbody></table></div>\n");
-    body.push_str("<p>Opponents at one level don't play alike: each has a temperament from the match seed, which sets its pace, army size, workforce split and build order. A patient one attacks a little later.</p>\n");
+    body.push_str("<h2>How they play</h2>\n");
+    body.push_str("<p>On Medium and Hard, hover over an opponent in the empire standings to see its strategy. The match seed and player seat set the strategy. Even opponents with the same strategy can differ in timing, army size and how they divide their workers.</p>\n");
+    body.push_str("<ul>\n");
+    for (strategy, description) in [
+        (sim::systems::Strategy::Expansionist, "Looks for land for a second city early. Watch the space between your borders."),
+        (sim::systems::Strategy::Isolationist, "Invests in fortifications and keeps more soldiers at home. Expect guards even while its army is away."),
+        (sim::systems::Strategy::Merchant, "Builds up trade between cities, even with fishing grounds nearby. Look for caravan routes."),
+        (sim::systems::Strategy::Warmonger, "Starts its barracks early and works toward cavalry. Protect the sides of your army."),
+    ] {
+        let _ = writeln!(body, "<li><b>{}</b> {description}</li>", strategy.label());
+    }
+    body.push_str("</ul>\n<p>On Easy an army marches directly on a city. On Medium and Hard, watch for troops coming around the side. They can raid a staffed workplace if it lacks defenders, then rejoin the main attack. A few soldiers near an exposed farm can deter a raid.</p>\n");
+    body.push_str("<p>Opponents can guard gates and narrow approaches, withdraw wounded troops and call an expedition back to defend the capital. On water maps they can send a warship to cover a landing and wait for most soldiers to get ashore before advancing.</p>\n");
     let _ = writeln!(
         body,
         "<p>In a match won by <a href=\"victory.html#wonders\">wonders</a>, an opponent that raises wonders goes for all {wonders}: one in every city of its that has room, each as soon as it can pay for one (it saves up only for its first), and one that founds cities founds up to {wonders} of them.</p>",

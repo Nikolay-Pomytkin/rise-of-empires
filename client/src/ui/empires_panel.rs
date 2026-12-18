@@ -87,7 +87,7 @@ pub fn ui_empires_panel(
                     .filter(|def| def.is_wonder())
                     .map(|def| def.name.clone())
                     .collect();
-                seat_row(ui, seat, score, age, standing, &wonders);
+                seat_row(ui, seat, score, age, standing, &wonders, session.seed);
             }
         });
 }
@@ -213,6 +213,7 @@ fn seat_row(
     age: u32,
     standing: Standing,
     wonders: &[String],
+    seed: u64,
 ) {
     let (rect, response) = ui.allocate_exact_size(ROW, egui::Sense::hover());
     let y = rect.center().y;
@@ -298,7 +299,12 @@ fn seat_row(
             SeatKind::Human => "Your empire".to_owned(),
             SeatKind::Other => format!("{}'s empire", seat.name),
             SeatKind::Computer(difficulty) => {
-                format!("Computer opponent, {}", difficulty.label().to_lowercase())
+                let strategy = sim::systems::Strategy::for_seat(difficulty, seed, seat.player);
+                if strategy == sim::systems::Strategy::Balanced {
+                    format!("Computer opponent, {}", difficulty.label().to_lowercase())
+                } else {
+                    format!("{} AI · {}", difficulty.label(), strategy.label())
+                }
             }
         };
         ui.label(
