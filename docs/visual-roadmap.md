@@ -138,7 +138,7 @@ Roads follow the tile grid with straight sides and flat ends. A small radius sof
 
 Industrial brick and Modern asphalt run through connected forecourts. Stone landings fill the space between the street and the buildings. Modern streets have broken lines on straight sections and crosswalks on selected junction approaches. Kerbs open where country lanes connect.
 
-A route can arrive behind a building. The surface follows the connected perimeter toward the camera-facing side, using the nearest reachable spot if the approach is blocked. This estimates the entrance from the footprint. The quieter sides fade into the terrain. All road tiles retain their normal speed bonus.
+Paving follows the entire road ring around each finished major building. Buildings that touch share a road around the outside of the block. Open ground beyond the rings stays clear. Rural lanes follow the perimeter only as far as the nearest reachable entrance, with worn ground on the remaining sides. All road tiles retain their normal speed bonus.
 
 #### Reproduce the captures
 

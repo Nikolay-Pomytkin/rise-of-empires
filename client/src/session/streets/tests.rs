@@ -49,6 +49,57 @@ fn draw(lots: &[Lot], trade: &[(u64, u64)], trees: &[Tile]) -> (RoadNetwork, Str
 }
 
 #[test]
+fn major_buildings_pave_the_whole_ring_even_without_an_approach() {
+    for kind in [TownCenter, Temple, Library, University, Market, Barracks] {
+        // A half-tile offset exercises the extra row and column of the footprint.
+        for offset in [0., 0.5] {
+            let building = lot(1, kind, offset, offset);
+            let (roads, finishes) = draw(&[building], &[], &[]);
+            let side = building.0.footprint as usize + usize::from(offset > 0.);
+            assert_eq!(roads.tiles().count(), 4 * (side + 1));
+            for tile in roads.tiles() {
+                assert_eq!(
+                    finishes.get(&tile),
+                    Some(&Finish::Court),
+                    "{kind:?} at {tile:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn touching_lots_share_an_outer_road_and_separate_rings_leave_grass() {
+    let lots = [
+        lot(1, Temple, -6., 0.),
+        lot(2, Library, 0., 0.),
+        lot(3, University, 3., 0.),
+    ];
+    let (roads, finishes) = draw(&lots, &[], &[(0, 2)]);
+    // Grass between temple and library, tree behind library, and the two
+    // touching walls. No paving or extra road tiles in any of these places.
+    for tile in [(-3, 0), (0, 2), (1, 0), (2, 0)] {
+        assert!(!roads.is_road(tile.0, tile.1));
+        assert!(!finishes.contains_key(&tile));
+    }
+    for x in -2..=5 {
+        assert_eq!(finishes[&(x, -2)], Finish::Court);
+    }
+    assert!(roads
+        .tiles()
+        .all(|t| finishes.get(&t) == Some(&Finish::Court)));
+}
+
+#[test]
+fn rural_buildings_keep_their_lane_and_worn_sides() {
+    for kind in [Farm, LumberCamp, Mine, OilWell] {
+        let (roads, finishes) = draw(&[lot(1, kind, 0., 0.)], &[], &[]);
+        assert_eq!(finishes, Streets::from([((0, -2), Finish::Lane)]));
+        assert!(roads.is_road(0, 2));
+    }
+}
+
+#[test]
 fn the_destination_decides_the_entire_approach() {
     let civic = [Temple, Library, Market, Stable, Granary, GreatPyramid];
     let rural = [Farm, LumberCamp, Mine, OilWell];
