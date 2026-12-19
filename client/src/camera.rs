@@ -220,6 +220,7 @@ fn move_camera(
     windows: Query<&Window>,
     mut contexts: EguiContexts,
     mut motion: Local<CameraMotion>,
+    tips: Res<crate::ui::Tips>,
     mut camera: Query<(&mut Transform, &mut Projection, &mut CameraState), With<MainCamera>>,
 ) {
     let (Ok(window), Ok((mut transform, mut projection, mut state))) =
@@ -227,11 +228,13 @@ fn move_camera(
     else {
         return;
     };
-    if game.is_changed() || !window.focused {
+    // A painted tip owns the arrows. A live match still pans normally.
+    let blocked = !window.focused || tips.modal();
+    if game.is_changed() || blocked {
         // Never resume a glide or replay scroll input from a menu.
         *motion = CameraMotion::default();
         scroll_events.clear();
-        if !window.focused {
+        if blocked {
             return;
         }
     }
@@ -515,7 +518,7 @@ fn clamp_camera_to_bounds(
 }
 
 #[cfg(test)]
-mod motion_tests;
+pub(crate) mod motion_tests;
 
 #[cfg(test)]
 mod tests {

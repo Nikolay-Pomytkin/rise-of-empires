@@ -475,7 +475,8 @@ pub(crate) fn handle_pause_input(
     input: Res<crate::input::InputState>,
     console: Res<crate::ui::DevConsole>,
     chat: Res<crate::ui::ChatBox>,
-    tips: Res<crate::ui::Tips>,
+    mut tips: ResMut<crate::ui::Tips>,
+    mut settings: ResMut<crate::settings::Settings>,
     news: Res<crate::ui::BattleNews>,
     session: NonSend<crate::session::SimSession>,
     mut next_state: ResMut<NextState<GameState>>,
@@ -494,10 +495,14 @@ pub(crate) fn handle_pause_input(
         && input.right_press.is_none()
         && !console.open
         && !chat.open
-        && !tips.holds()
-        && (!news.ending_shown() || session.watching())
     {
-        next_state.set(GameState::Paused);
+        // Esc belongs to chat or an order first in a live match. Do not
+        // dismiss a tip or pause in the same press as cancelling one.
+        if tips.open {
+            tips.close(&mut settings);
+        } else if !tips.holds() && (!news.ending_shown() || session.watching()) {
+            next_state.set(GameState::Paused);
+        }
     }
 }
 

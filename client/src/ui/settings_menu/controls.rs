@@ -134,11 +134,8 @@ impl<'a> Rows<'a> {
         let track =
             Rect::from_center_size(r.right_center() - vec2(27. * s, 0.), vec2(54., 26.) * s);
         let hot = response.hovered() || response.has_focus();
-        let (word, bg, fg) = if *value {
-            ("On", Color32::from_rgb(112, 82, 39), PALE)
-        } else {
-            ("Off", theme::palette::INK_DEEP, CAPTION)
-        };
+        let word = if *value { "On" } else { "Off" };
+        let fg = theme::crown_switch(p, track, *value, hot);
         p.text(
             track.left_center() - vec2(13. * s, 0.),
             Align2::RIGHT_CENTER,
@@ -146,19 +143,6 @@ impl<'a> Rows<'a> {
             FontId::proportional(16. * s),
             fg,
         );
-        p.rect(
-            track,
-            (13. * s) as u8,
-            bg,
-            Stroke::new(
-                if hot { 2. } else { 1. },
-                if hot { PALE } else { fg.gamma_multiply(0.7) },
-            ),
-            StrokeKind::Inside,
-        );
-        let at = track.center() + vec2(if *value { 13. } else { -13. } * s, 0.);
-        p.circle_filled(at + vec2(0., s), 10. * s, Color32::from_black_alpha(70));
-        p.circle_filled(at, 9. * s, fg);
     }
 
     pub fn choices<T: PartialEq + Copy>(

@@ -1,5 +1,6 @@
 //! Keep one painting on screen while Bevy loads its successor. Only the
-//! visible pair has strong handles, and neither is kept during a match.
+//! visible pair has strong handles. The gallery releases both at match start.
+//! A painted tip can request its own 1080p copy while visible.
 
 use bevy::{asset::LoadState, prelude::*};
 use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
@@ -12,7 +13,7 @@ const AUTO_FADE: f32 = 3.0;
 const PICK_FADE: f32 = 1.2;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Scene {
+pub(in crate::ui) enum Scene {
     Thebes,
     Rome,
     Lantern,
@@ -35,7 +36,7 @@ impl Scene {
         Self::ALL[(self as isize + by).rem_euclid(Self::ALL.len() as isize) as usize]
     }
 
-    fn path(self, tier: u32) -> String {
+    pub(in crate::ui) fn path(self, tier: u32) -> String {
         let name = match self {
             Self::Thebes => "thebes",
             Self::Rome => "rome",

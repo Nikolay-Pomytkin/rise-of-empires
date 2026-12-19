@@ -239,21 +239,7 @@ impl Layout {
             response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, active, label));
             let hot = active && (response.hovered() || response.has_focus());
             let ink = if primary {
-                if let Some(texture) = art.frame {
-                    theme::crown_sprite(
-                        p,
-                        texture,
-                        r,
-                        Rect::from_min_size(pos2(8., 352.), vec2(326., 52.)),
-                        Color32::WHITE,
-                    );
-                } else {
-                    p.rect_filled(r, 3., GOLD);
-                }
-                if hot {
-                    p.rect_filled(r, 3., Color32::from_white_alpha(30));
-                }
-                Color32::from_rgb(40, 29, 18)
+                theme::crown_primary(p, r, art.frame, hot)
             } else {
                 let accent = if enabled {
                     PALE

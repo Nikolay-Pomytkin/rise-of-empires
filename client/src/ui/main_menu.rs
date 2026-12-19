@@ -6,8 +6,7 @@ mod paintings;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use egui::{pos2, vec2, Color32, Pos2, Rect, Stroke};
-use paintings::Scene;
-pub(super) use paintings::{release, Gallery};
+pub(super) use paintings::{release, Gallery, Scene};
 
 use super::theme::{self, palette};
 use crate::game_state::GameState;

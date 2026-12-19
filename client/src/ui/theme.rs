@@ -1050,6 +1050,56 @@ pub fn paint_medallion(
     painter.circle_stroke(center, radius, Stroke::new(1.25_f32, GOLD));
 }
 
+/// Shared by the Settings rows and the match-start preference on a tip.
+/// Returns the matching foreground color for the state label.
+pub(super) fn crown_switch(p: &Painter, track: Rect, value: bool, hot: bool) -> Color32 {
+    let s = track.height() / 26.;
+    let pale = Color32::from_rgb(255, 225, 166);
+    let (bg, fg) = if value {
+        (Color32::from_rgb(112, 82, 39), pale)
+    } else {
+        (palette::INK_DEEP, Color32::from_rgb(186, 195, 201))
+    };
+    p.rect(
+        track,
+        (13. * s) as u8,
+        bg,
+        Stroke::new(
+            if hot { 2. } else { 1. },
+            if hot { pale } else { fg.gamma_multiply(0.7) },
+        ),
+        egui::StrokeKind::Inside,
+    );
+    let at = track.center() + vec2(if value { 13. } else { -13. } * s, 0.);
+    p.circle_filled(at + vec2(0., s), 10. * s, Color32::from_black_alpha(70));
+    p.circle_filled(at, 9. * s, fg);
+    fg
+}
+
+/// Paint the gold button even before the sheet arrives. Returns its text color.
+pub(super) fn crown_primary(
+    p: &Painter,
+    r: Rect,
+    frame: Option<egui::TextureId>,
+    hot: bool,
+) -> Color32 {
+    if let Some(texture) = frame {
+        crown_sprite(
+            p,
+            texture,
+            r,
+            Rect::from_min_size(pos2(8., 352.), vec2(326., 52.)),
+            Color32::WHITE,
+        );
+    } else {
+        p.rect_filled(r, 3., Color32::from_rgb(227, 182, 104));
+    }
+    if hot {
+        p.rect_filled(r, 3., Color32::from_white_alpha(30));
+    }
+    Color32::from_rgb(40, 29, 18)
+}
+
 /// The shared Crown sheet uses 442 × 512 design points (two texels per point).
 pub fn crown_sprite(
     painter: &Painter,
