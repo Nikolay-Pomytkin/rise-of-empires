@@ -1,0 +1,194 @@
+//! Real egui passes with no images loaded, as on the first web visit.
+use super::*;
+use egui::{Event, Modifiers, Pos2};
+
+struct Screen {
+    ctx: egui::Context,
+    panel: Panel,
+    settings: Settings,
+    preview: AudioPreview,
+    size: egui::Vec2,
+    desktop: bool,
+}
+
+impl Screen {
+    fn new(desktop: bool) -> Self {
+        Self {
+            ctx: default(),
+            panel: default(),
+            settings: default(),
+            preview: default(),
+            size: vec2(1280., 720.),
+            desktop,
+        }
+    }
+
+    fn frame(&mut self, events: Vec<Event>) -> (bool, egui::FullOutput) {
+        self.ctx.begin_pass(egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
+            events,
+            ..default()
+        });
+        let done = self.panel.show(
+            &self.ctx,
+            Art::default(),
+            &mut self.settings,
+            &mut self.preview,
+            false,
+            self.desktop,
+        );
+        (done, self.ctx.end_pass())
+    }
+
+    fn texts(&mut self) -> Vec<(String, Rect)> {
+        self.frame(vec![]).1.drop_without_applying_deltas();
+        let out = self.frame(vec![]).1;
+        let mut result = Vec::new();
+        for clipped in &out.shapes {
+            if let egui::Shape::Text(text) = &clipped.shape {
+                result.push((
+                    text.galley.text().to_owned(),
+                    text.galley.rect.translate(text.pos.to_vec2()),
+                ));
+            }
+        }
+        out.drop_without_applying_deltas();
+        result
+    }
+
+    fn at(&mut self, name: &str) -> Pos2 {
+        self.texts()
+            .into_iter()
+            .find(|(s, _)| s == name)
+            .unwrap_or_else(|| panic!("Missing {name} on {:?}", self.panel.page))
+            .1
+            .center()
+    }
+
+    fn click(&mut self, pos: Pos2) -> bool {
+        self.frame(vec![Event::PointerMoved(pos)])
+            .1
+            .drop_without_applying_deltas();
+        let click = |pressed| Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.frame(vec![click(true)])
+            .1
+            .drop_without_applying_deltas();
+        let (closed, out) = self.frame(vec![click(false)]);
+        out.drop_without_applying_deltas();
+        closed
+    }
+
+    fn choose(&mut self, label: &str) -> bool {
+        let pos = self.at(label);
+        self.click(pos)
+    }
+}
+
+#[test]
+fn all_pages_fit_and_only_desktop_has_window_and_update_controls() {
+    for desktop in [false, true] {
+        let mut view = Screen::new(desktop);
+        view.settings.music_volume = 0.356;
+        view.settings.pan_speed = 1.017;
+        let before = view.settings.clone();
+        for page in Page::ALL {
+            view.panel.page = page;
+            let texts = view.texts();
+            let has = |label: &str| texts.iter().any(|(s, _)| s == label);
+            assert!(has("Defaults") && has("Done"));
+            assert_eq!(has("Fullscreen"), desktop && page == Page::Graphics);
+            assert_eq!(has("Check for updates"), desktop && page == Page::Privacy);
+            let footer = view.at("Done").y - 24.;
+            for (s, r) in texts {
+                if !matches!(
+                    s.as_str(),
+                    "Done" | "Defaults" | "Changes save automatically"
+                ) {
+                    assert!(r.bottom() < footer, "{page:?}: {s} overlaps the footer");
+                }
+            }
+        }
+        assert_eq!(
+            view.settings, before,
+            "Opening a page must not change preferences"
+        );
+    }
+}
+
+#[test]
+fn settings_survive_navigation_and_defaults_keep_both_privacy_choices() {
+    let mut view = Screen::new(true);
+    view.settings.share_usage = false;
+    view.settings.match_history = false;
+    view.choose("Atlas");
+    assert_eq!(view.settings.fog_style, FogStyle::Atlas);
+    view.choose("Audio");
+    assert_eq!(view.panel.page, Page::Audio);
+    let music = view.at("Music");
+    view.click(pos2(737., music.y + 8.));
+    assert!(view.settings.music_volume < 0.5);
+    view.click(pos2(1067., music.y + 8.));
+    assert_eq!(view.preview.active(), Some(Sample::Music));
+    view.choose("Gameplay");
+    assert_eq!(view.preview.active(), None);
+    let volume = view.settings.music_volume;
+    view.choose("Graphics");
+    assert_eq!(view.settings.music_volume, volume);
+    assert_eq!(view.settings.fog_style, FogStyle::Atlas);
+    view.choose("Defaults");
+    assert_eq!(view.settings.fog_style, FogStyle::Clouds);
+    assert!(!view.settings.share_usage && !view.settings.match_history);
+    assert!(view.choose("Done"));
+}
+
+#[test]
+fn footer_remains_reachable_in_short_and_narrow_windows() {
+    for size in [vec2(610., 370.), vec2(390., 844.), vec2(1024., 480.)] {
+        let mut view = Screen::new(false);
+        view.size = size;
+        for page in Page::ALL {
+            view.panel.page = page;
+            let pos = view.at("Done");
+            assert!(Rect::from_min_size(Pos2::ZERO, size).contains(pos));
+            assert!(view.click(pos));
+        }
+    }
+}
+
+#[test]
+fn arrows_wrap_between_sidebar_sections() {
+    let mut view = Screen::new(true);
+    view.texts();
+    for (key, page) in [
+        (egui::Key::ArrowUp, Page::Privacy),
+        (egui::Key::ArrowDown, Page::Graphics),
+        (egui::Key::ArrowDown, Page::Interface),
+    ] {
+        view.frame(vec![Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }])
+        .1
+        .drop_without_applying_deltas();
+        assert_eq!(view.panel.page, page);
+    }
+}
+
+#[test]
+fn fog_choices_fit_a_900_by_600_web_window_at_large_scale() {
+    let mut view = Screen::new(false);
+    view.size = vec2(900., 600.) / 1.2;
+    let fog = view.at("Clouds");
+    let footer = view.at("Done");
+    assert!(fog.y + 12. < footer.y - 32.);
+    view.choose("Shroud");
+    assert_eq!(view.settings.fog_style, FogStyle::Shroud);
+}

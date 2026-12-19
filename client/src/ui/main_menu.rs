@@ -83,7 +83,7 @@ pub(super) fn ui_main_menu(
         0.0
     };
     let interactive = settings.tutorial_offered;
-    if interactive && first_pass {
+    if interactive && !settings_menu.open && first_pass {
         ctx.input(|i| {
             if i.modifiers.is_none() {
                 gallery.controls(i);
@@ -91,6 +91,10 @@ pub(super) fn ui_main_menu(
         });
     }
     let title = gallery.paint(&ctx, &mut contexts, &server, &images, dt);
+    // Settings keeps the painting and its clock, but owns all menu input.
+    if settings_menu.open {
+        return;
+    }
     let menu = Layout::new(screen);
     menu.backdrop(&ctx, title);
     let (label, about) = super::profile_screen::profile_label(&account);
