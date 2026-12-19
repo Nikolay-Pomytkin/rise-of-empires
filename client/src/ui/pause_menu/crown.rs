@@ -246,13 +246,7 @@ struct Paint<'a> {
 impl Paint<'_> {
     fn sprite(&self, dst: Rect, src: Rect, tint: Color32) {
         if let Some(texture) = self.art {
-            let uv = egui::emath::RectTransform::from_to(
-                Rect::from_min_size(egui::Pos2::ZERO, vec2(442., 512.)),
-                Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
-            );
-            self.ui
-                .painter()
-                .image(texture, dst, uv.transform_rect(src), tint);
+            theme::crown_sprite(self.ui.painter(), texture, dst, src, tint);
         }
     }
 

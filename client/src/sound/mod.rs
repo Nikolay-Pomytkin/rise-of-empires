@@ -3,6 +3,7 @@
 mod music;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
+mod preview;
 mod scene;
 #[cfg(target_arch = "wasm32")]
 mod web;
@@ -23,8 +24,9 @@ use crate::game_state::GameState;
 use crate::input::SelectionState;
 use crate::render::MatchArtLoading;
 use crate::session::SimSession;
-use crate::settings::Settings;
+use crate::settings::{Settings, SettingsMenu};
 use crate::ui::{BattleNews, Tips};
+pub(crate) use preview::{AudioPreview, Sample};
 use scene::{Listener, Scene};
 
 pub struct SoundPlugin;
@@ -32,6 +34,7 @@ pub struct SoundPlugin;
 impl Plugin for SoundPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<WorldSound>()
+            .init_resource::<AudioPreview>()
             .init_asset::<Clip>()
             .init_asset_loader::<ClipLoader>()
             .insert_non_send(Mixer::default())
@@ -238,6 +241,7 @@ struct Mixer {
     output: Option<Output>,
     bank: Bank,
     score: music::Score,
+    audition: Option<preview::Audition>,
     scene: Scene,
     requests: Requests,
     voices: Vec<Playing>,
@@ -359,6 +363,8 @@ fn mix(
     session: NonSend<SimSession>,
     time: Res<Time<Real>>,
     settings: Res<Settings>,
+    menu: Res<SettingsMenu>,
+    mut preview: ResMut<AudioPreview>,
     state: Res<State<GameState>>,
     server: Res<AssetServer>,
     clips: Res<Assets<Clip>>,
@@ -376,7 +382,21 @@ fn mix(
     // Unmute can unlock Web Audio during that very gesture.
     #[cfg(target_arch = "wasm32")]
     mixer.output.get_or_insert_with(Output::open);
-    if settings.muted || settings.master_volume == 0.0 {
+    let muted = settings.muted || settings.master_volume == 0.0;
+    if let Some(sample) = preview.active() {
+        if menu.open
+            && !muted
+            && mixer.audition(sample, &settings, time.delta_secs(), &server, &clips)
+        {
+            mixer.quiet();
+            mixer.score.silence();
+            events.clear();
+            return;
+        }
+        preview.stop();
+    }
+    mixer.audition = None;
+    if muted {
         mixer.quiet();
         mixer.score = music::Score::default();
         events.clear();
@@ -433,7 +453,7 @@ fn mix(
         &settings,
         in_game && !loading.0,
     );
-    let level = settings.master_volume * settings.music_volume * if paused { 0.22 } else { 0.58 };
+    let level = music::volume(&settings, paused);
     if let Some(output) = mixer.output.as_mut() {
         mixer.score.update(output, dt, era, level);
     }
@@ -457,8 +477,7 @@ mod tests {
         )
     }
 
-    #[test]
-    fn the_menu_loads_only_its_theme_and_mute_stops_it() {
+    fn menu() -> (App, rodio::mixer::MixerSource) {
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
@@ -468,30 +487,108 @@ mod tests {
         .insert_non_send(SimSession::default())
         .insert_resource(State::new(GameState::MainMenu))
         .init_resource::<Settings>()
+        .init_resource::<SettingsMenu>()
         .init_resource::<MatchArtLoading>()
         .init_resource::<SelectionState>()
         .init_resource::<BattleNews>()
         .init_resource::<Tips>();
-        let (output, mut samples) = Output::offline();
+        let (output, samples) = Output::offline();
         app.world_mut().non_send_mut::<Mixer>().output = Some(output);
+        (app, samples)
+    }
+
+    fn wait_for_clips(app: &mut App, keys: &[&str]) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
             app.update();
             let mixer = app.world().non_send::<Mixer>();
-            assert_eq!(mixer.bank.clips.len(), 1);
-            if mixer.bank.clips[music::theme(1)].is_none() {
+            assert_eq!(mixer.bank.clips.len(), keys.len());
+            if keys.iter().all(|&key| mixer.bank.clips[key].is_none()) {
                 break;
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "menu theme did not load"
+                "clips did not load: {keys:?}"
             );
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
+    }
+
+    #[test]
+    fn the_menu_loads_only_its_theme_and_mute_stops_it() {
+        let (mut app, mut samples) = menu();
+        wait_for_clips(&mut app, &[music::theme(1)]);
         assert!(samples.by_ref().take(64000).any(|s| s != 0.0));
         app.world_mut().resource_mut::<Settings>().muted = true;
         app.update();
         assert!(samples.skip(4096).take(64000).all(|s| s == 0.0));
+    }
+
+    #[test]
+    fn switching_from_master_to_effects_plays_one_chime_then_restores_the_score() {
+        let (mut app, mut samples) = menu();
+        app.world_mut().resource_mut::<SettingsMenu>().open = true;
+        wait_for_clips(&mut app, &["hearth"]);
+        app.world_mut()
+            .resource_mut::<AudioPreview>()
+            .toggle(Sample::Master);
+        wait_for_clips(&mut app, &["hearth", "market", "research"]);
+        app.world_mut()
+            .resource_mut::<AudioPreview>()
+            .toggle(Sample::Effects);
+        app.update();
+        assert!(samples.by_ref().skip(4096).take(64000).any(|s| s != 0.0));
+        // Neither music nor the longer Market cue should be audible after
+        // the chime, until the next mix detects its end and restores music.
+        assert!(samples.by_ref().skip(128000).take(4096).all(|s| s == 0.0));
+        app.update();
+        assert_eq!(app.world().resource::<AudioPreview>().active(), None);
+        assert!(samples.by_ref().take(64000).any(|s| s != 0.0));
+    }
+
+    #[test]
+    fn previews_stop_on_toggle_timeout_close_mute_and_zero_gain() {
+        use bevy::time::TimeUpdateStrategy;
+        use std::time::Duration;
+
+        let (mut app, _samples) = menu();
+        app.world_mut().resource_mut::<SettingsMenu>().open = true;
+        app.world_mut().resource_mut::<Settings>().music_volume = 0.0;
+        let toggle = |app: &mut App| {
+            app.world_mut()
+                .resource_mut::<AudioPreview>()
+                .toggle(Sample::Ambience);
+            app.update();
+        };
+        let active = |app: &App| app.world().resource::<AudioPreview>().active();
+        toggle(&mut app);
+        wait_for_clips(&mut app, &["market"]);
+        assert_eq!(active(&app), Some(Sample::Ambience));
+        toggle(&mut app);
+        assert_eq!(active(&app), None);
+
+        toggle(&mut app);
+        app.world_mut().resource_mut::<SettingsMenu>().open = false;
+        app.update();
+        assert_eq!(active(&app), None);
+        app.world_mut().resource_mut::<SettingsMenu>().open = true;
+
+        toggle(&mut app);
+        app.world_mut().resource_mut::<Settings>().muted = true;
+        app.update();
+        assert_eq!(active(&app), None);
+        app.world_mut().resource_mut::<Settings>().muted = false;
+
+        toggle(&mut app);
+        app.world_mut().resource_mut::<Settings>().ambience_volume = 0.0;
+        app.update();
+        assert_eq!(active(&app), None);
+
+        app.world_mut().resource_mut::<Settings>().ambience_volume = 1.0;
+        toggle(&mut app);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(9)));
+        app.update();
+        assert_eq!(active(&app), None);
     }
 
     #[test]

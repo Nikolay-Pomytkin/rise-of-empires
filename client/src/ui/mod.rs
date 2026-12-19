@@ -67,7 +67,7 @@ pub use play_menu::*;
 pub use profile_screen::ProfileScreen;
 pub use saves::{saves_closed, SavesMenu};
 pub use selection::*;
-pub use settings_menu::*;
+use settings_menu::ui_settings_menu;
 pub use tips::Tips;
 pub(crate) use top_bar::top_bar_depth;
 
@@ -304,7 +304,6 @@ impl Plugin for UiPlugin {
                 // its way in from another match: see `save_load`.)
                 main_menu::ui_main_menu.run_if(
                     in_state(GameState::MainMenu)
-                        .and_then(settings_closed)
                         .and_then(crate::save_load::not_loading)
                         .and_then(profile_screen::not_heading_to_profile),
                 ),
@@ -341,8 +340,9 @@ impl Plugin for UiPlugin {
             // Settings, over the main menu or the pause menu.
             .add_systems(
                 EguiPrimaryContextPass,
-                (theme::backdrop_behind_settings, ui_settings_menu)
-                    .chain()
+                ui_settings_menu
+                    .after(main_menu::ui_main_menu)
+                    .after(ui_pause_menu)
                     .run_if(in_state(GameState::MainMenu).or_else(in_state(GameState::Paused))),
             )
             // In-game UI (in InGame or Paused state - so it shows behind pause menu)

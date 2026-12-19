@@ -17,3 +17,9 @@
 !protocol/src/**/*.rs
 !server/Cargo.toml
 !server/src/**/*.rs
+!server/admin/package.json
+!server/admin/bun.lock
+!server/admin/index.html
+!server/admin/tsconfig.json
+!server/admin/vite.config.ts
+!server/admin/src/**

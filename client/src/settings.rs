@@ -175,8 +175,8 @@ impl FrameLimit {
     pub fn label(self) -> &'static str {
         match self {
             FrameLimit::Display => "Display",
-            FrameLimit::Sixty => "60",
-            FrameLimit::Thirty => "30",
+            FrameLimit::Sixty => "60 FPS",
+            FrameLimit::Thirty => "30 FPS",
         }
     }
 

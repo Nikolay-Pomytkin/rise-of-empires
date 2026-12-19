@@ -1,12 +1,16 @@
 //! One score for the current era. A separate battle cue takes over gradually
 //! and leaves the exploration piece running beneath it, so it can resume mid-phrase.
-use super::{Output, Voice};
+use super::{Output, Settings, Voice};
 
 pub(super) const TRACKS: [&str; 5] = ["hearth", "cloister", "foundry", "meridian", "standards"];
 pub(super) const BATTLE: &str = TRACKS[4];
 
 pub(super) fn theme(era: u8) -> &'static str {
     TRACKS[(era.clamp(1, 4) - 1) as usize]
+}
+
+pub(super) fn volume(settings: &Settings, paused: bool) -> f32 {
+    settings.master_volume * settings.music_volume * if paused { 0.22 } else { 0.58 }
 }
 
 #[derive(Default)]
@@ -24,6 +28,12 @@ struct Part {
 }
 
 impl Score {
+    pub(super) fn silence(&self) {
+        for part in &self.playing {
+            part.voice.set_volume(0.0);
+        }
+    }
+
     pub(super) fn battle(&mut self) {
         self.battle_left = 12.0;
     }
