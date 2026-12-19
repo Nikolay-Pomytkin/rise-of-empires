@@ -189,7 +189,7 @@ The art aims to look like photographs of models: real proportions, real material
   - **Guns** fire on frame 0 of `attack` (a baked muzzle flash, then smoke and recoil), because the game plays one attack per blow and launches the bullet or shell then, and holds the last frame, which is the ready pose.
   - **Farms** stay knee-high everywhere but the front corner: the game draws a farm under everything standing, so anything tall at its back would be drawn under the units behind it.
   - **Smoke, dust and wakes** widen the attack and sail frames, so the guns' and ships' sheets are shrunk to fit 2048 px.
-- **Leader portraits** (`blender/leaders.py`): one bust per leader in `assets/data/empires/*.roe`, dressed from a table of skin, hair, beard, clothing and period headwear. They are stylized game portraits, not likenesses. The HUD shows them clipped to a circle, so they're framed tight on the face.
+- **Leader portraits** use [painted portraits](#painted-leader-portraits) where available. The other leaders use the busts in `blender/leaders.py`. The game draws the circular crop and gold rim.
 
 ## Building damage and collapse
 
@@ -219,6 +219,19 @@ The dockyard stands with water along one side, so it is built with the water tow
 New leaders need an entry in `LEADERS` in `blender/leaders.py`. `cargo test -p client` fails if any leader in the empire data has no portrait. Re-render just the leaders with `-- target/art/raw leaders`.
 
 To use a hand-made or AI-generated model instead (e.g. a GLB from Tripo or Meshy), import it inside its builder with `bpy.ops.import_scene.gltf(filepath=...)`, scale it to tile units, and assign the `team` material to the cloth parts. Animated units need their animation driven per frame, as `Citizen.pose` does now.
+
+### Painted leader portraits
+
+Keep the original paintings outside the game. Export an opaque sRGB square to `tools/art/leader_portraits/leader_<id>.png` at 192 × 192 pixels, with the face inside the inscribed circle. Check it at 72 px in setup and 26 px in the compact HUD. Keep the background and leave out the frame.
+
+For example, from the repository root, rebuild one leader with
+
+```sh
+blender -b --factory-startup --python-exit-code 1 -P tools/art/blender/render_all.py -- target/art/raw portrait:leader_augustus
+python3 tools/art/post.py target/art/raw --only portrait:leader_augustus
+```
+
+Blender skips that bust and the packer copies the painting unchanged to `client/assets/sprites/portraits/`, even when packing an older raw render. Commit both files. They share one Git blob and only the client copy ships. The game, wiki and homepage all use that path. To restore a bust, remove the painting from `tools/art/leader_portraits/` and run both commands again.
 
 ## Licensing
 

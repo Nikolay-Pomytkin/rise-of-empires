@@ -1057,11 +1057,16 @@ def render_doodads(out, meta):
 def render_portraits(out, meta, names=None):
     folder = os.path.join(out, "portrait")
     os.makedirs(folder, exist_ok=True)
+    paintings = Path(__file__).resolve().parents[1] / "leader_portraits"
     # Merge with portraits rendered earlier, so a partial run keeps the rest.
     # Drop portraits whose subject no longer exists (removed leaders).
     info = {k: v for k, v in meta.get("portraits", {}).get("subjects", {}).items() if k in PORTRAITS}
     for name, (builder, target, size, elevation, team) in PORTRAITS.items():
         if names is not None and name not in names:
+            continue
+        if name.startswith("leader_") and (paintings / f"{name}.png").is_file():
+            # post.py installs the finished painting, with no sky or team mask.
+            info[name] = {"team": False, "painted": True}
             continue
         scene = kit.reset_scene()
         engine = scene.render.engine
