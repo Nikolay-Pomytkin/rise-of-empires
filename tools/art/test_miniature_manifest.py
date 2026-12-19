@@ -1,4 +1,4 @@
-"""Selective unit packing and movement metadata. No Blender."""
+"""Selective art packing and movement metadata. No Blender."""
 
 import json
 import os
@@ -16,6 +16,25 @@ import post
 
 
 class ManifestTests(unittest.TestCase):
+    def test_leader_paintings_survive_fresh_and_cached_bakes(self):
+        paintings = sorted(Path(post.LEADER_PAINTINGS).glob("leader_*.png"))
+        self.assertTrue(paintings)
+        manifest = (Path(post.ASSETS) / "data/art.roe").read_text()
+        with tempfile.TemporaryDirectory() as tmp:
+            for source in paintings:
+                name = source.stem
+                path = f"sprites/portraits/{source.name}"
+                self.assertIn(f'"{name}": "{path}"', manifest)
+                self.assertEqual((Path(post.ASSETS) / path).read_bytes(), source.read_bytes())
+                # Raw caches created before the painting have no painted flag.
+                for subject in ({"team": False}, {"team": False, "painted": True}):
+                    with self.subTest(name=name, subject=subject), patch.object(post, "ASSETS", tmp):
+                        paths = post.portrait_images(tmp, {"subjects": {name: subject}}, 2)
+                        self.assertEqual(paths, {name: path})
+                        output = Path(tmp) / path
+                        self.assertEqual(output.read_bytes(), source.read_bytes())
+                        output.unlink()
+
     def test_partial_bake_writes_the_selected_culture_and_all_three_layers(self):
         # Empty margins deliberately differ between frames and directions.
         # The packer must preserve the location of each dot within a shared
