@@ -191,7 +191,7 @@ impl Page {
                 );
                 rows.toggle(
                     "Tips at match start",
-                    "Show a tip before play begins.",
+                    "Show a tip in new matches. Multiplayer keeps running.",
                     &mut s.show_tips,
                 );
                 rows.toggle(

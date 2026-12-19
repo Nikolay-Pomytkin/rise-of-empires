@@ -617,6 +617,7 @@ mod tests {
                 .init_resource::<crate::ui::DevConsole>()
                 .init_resource::<crate::ui::ChatBox>()
                 .init_resource::<crate::ui::Tips>()
+                .init_resource::<crate::settings::Settings>()
                 .insert_resource(crate::ui::BattleNews::at_the_end())
                 .init_resource::<NextState<GameState>>()
                 .insert_non_send(session)
