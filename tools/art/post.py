@@ -26,6 +26,7 @@ from contextlib import ExitStack
 import json
 import math
 import os
+import shutil
 import sys
 
 import numpy as np
@@ -1632,6 +1633,7 @@ def update_doodads(doodads):
 # Painted sky behind portraits: cool blue overhead to a warm haze at the horizon.
 PORTRAIT_SKY_TOP = np.array([0.42, 0.55, 0.7])
 PORTRAIT_SKY_HORIZON = np.array([0.86, 0.8, 0.66])
+LEADER_PAINTINGS = os.path.join(REPO, "tools", "art", "leader_portraits")
 
 
 def portrait_images(raw, info, ss):
@@ -1641,6 +1643,19 @@ def portrait_images(raw, info, ss):
     """
     paths = {}
     for name, subject in info["subjects"].items():
+        # Prefer a painting even when packing a raw cache from before its import.
+        if name.startswith("leader_"):
+            painting = os.path.join(LEADER_PAINTINGS, name + ".png")
+            if subject.get("painted") or os.path.isfile(painting):
+                with Image.open(painting) as image:
+                    if image.format != "PNG" or image.size != (192, 192):
+                        raise ValueError(f"{painting}: expected a 192 × 192 PNG")
+                paths[name] = f"sprites/portraits/{name}.png"
+                dest = os.path.join(ASSETS, paths[name])
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                shutil.copyfile(painting, dest)
+                print(f"[post] painting {name}")
+                continue
         stem = os.path.join(raw, "portrait", name)
         color = load(stem + ".png")
         h, w = color.shape[:2]
