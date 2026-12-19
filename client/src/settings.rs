@@ -193,6 +193,8 @@ impl FrameLimit {
 #[derive(Resource, Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// Only a custom start records these. No seed, saved game or online seats.
+    pub last_match: Option<LastMatch>,
     /// Pan when the cursor is near the screen's left, right or top edge, or
     /// rests just above the bottom bar.
     pub edge_pan: bool,
@@ -276,6 +278,12 @@ pub struct Settings {
     pub ambience_volume: f32,
 }
 
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct LastMatch {
+    pub setup: shared::SkirmishSetup,
+    pub color: u8,
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -293,6 +301,7 @@ impl Default for Settings {
             check_for_updates: true,
             show_tips: true,
             next_tip: 0,
+            last_match: None,
             tutorial_offered: false,
             show_hints: true,
             hints_seen: Vec::new(),
@@ -383,6 +392,7 @@ impl Settings {
     pub fn defaults(&self) -> Self {
         Self {
             next_tip: self.next_tip,
+            last_match: self.last_match.clone(),
             tutorial_offered: self.tutorial_offered,
             hints_seen: self.hints_seen.clone(),
             auto_scale: self.auto_scale,
@@ -557,6 +567,16 @@ mod tests {
             check_for_updates: false,
             show_tips: false,
             next_tip: 7,
+            last_match: Some(LastMatch {
+                setup: shared::SkirmishSetup {
+                    rulers: vec![Some(shared::Ruler {
+                        empire: shared::EmpireId::new("romans"),
+                        leader: shared::LeaderId::new("augustus"),
+                    })],
+                    ..shared::SkirmishSetup::against_ai(3, shared::AiDifficulty::Hard)
+                },
+                color: 2,
+            }),
             tutorial_offered: true,
             show_hints: false,
             hints_seen: vec!["storage_full".to_owned()],
@@ -577,6 +597,7 @@ mod tests {
             effects_volume: 1.0,
             ambience_volume: 0.4,
         };
+        assert_eq!(settings.defaults().last_match, settings.last_match);
         let text = settings.encode().unwrap();
         assert_eq!(Settings::parse(&text), Some(settings));
     }
@@ -588,6 +609,7 @@ mod tests {
         assert_eq!(settings.pan_speed, *Settings::PAN_SPEED_RANGE.end());
         assert_eq!(settings.ui_scale, 1.0);
         assert_eq!(settings.minimap_size, *Settings::PANEL_SIZE_RANGE.end());
+        assert!(settings.last_match.is_none());
         // Settings saved before the panel sizes existed get the defaults.
         assert_eq!(settings.command_panel_size, 1.0);
         assert!(settings.edge_pan);

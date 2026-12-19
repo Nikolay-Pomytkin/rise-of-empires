@@ -23,7 +23,6 @@ impl Plugin for CameraPlugin {
             .add_systems(Startup, setup_camera)
             // A new match starts with the camera over the home town centre.
             .add_systems(OnEnter(GameState::MainMenu), reset_camera)
-            .add_systems(OnEnter(GameState::PlayMenu), reset_camera)
             .add_systems(OnEnter(GameState::Multiplayer), reset_camera)
             .add_systems(OnEnter(GameState::GameSetup), reset_camera)
             .add_systems(

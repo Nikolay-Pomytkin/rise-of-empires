@@ -329,14 +329,6 @@ impl Plugin for PresentationPlugin {
                 ),
             )
             .add_systems(
-                OnEnter(GameState::PlayMenu),
-                (
-                    teardown_match,
-                    teardown_fog,
-                    crate::rare_sites::teardown_rare_sites,
-                ),
-            )
-            .add_systems(
                 OnEnter(GameState::Multiplayer),
                 (
                     teardown_match,

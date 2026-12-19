@@ -108,7 +108,7 @@ pub(super) fn ui_main_menu(
     match action {
         Some(Action::Play) => {
             setup.quick_battle = false;
-            next_state.set(GameState::PlayMenu);
+            next_state.set(GameState::GameSetup);
         }
         Some(Action::QuickBattle) => {
             if let Some(empires) = empires.as_deref() {

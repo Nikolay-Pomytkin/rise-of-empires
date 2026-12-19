@@ -186,7 +186,7 @@ pub fn ui_saves_menu(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    if *state.get() == GameState::PlayMenu {
+    if *state.get() == GameState::GameSetup {
         theme::paint_atlas_backdrop(ctx);
     } else {
         theme::paint_modal_scrim(ctx);

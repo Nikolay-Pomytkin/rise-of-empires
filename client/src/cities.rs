@@ -103,7 +103,6 @@ impl Plugin for CitiesPlugin {
         // Out of a match, nothing is named.
         for state in [
             GameState::MainMenu,
-            GameState::PlayMenu,
             GameState::Multiplayer,
             GameState::GameSetup,
         ] {

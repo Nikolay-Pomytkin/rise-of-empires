@@ -46,7 +46,6 @@ pub(crate) fn match_runs(state: &GameState, remote: bool) -> bool {
         GameState::InGame => true,
         GameState::Paused => remote,
         GameState::MainMenu
-        | GameState::PlayMenu
         | GameState::Multiplayer
         | GameState::GameSetup
         | GameState::Profile => false,
@@ -189,9 +188,8 @@ pub fn apply_pacing(
 mod tests {
     use super::*;
 
-    const MENUS: [GameState; 4] = [
+    const MENUS: [GameState; 3] = [
         GameState::MainMenu,
-        GameState::PlayMenu,
         GameState::Multiplayer,
         GameState::GameSetup,
     ];

@@ -431,11 +431,16 @@ pub(super) fn paint_preview(
         d.corners(0.0).to_vec(),
         Stroke::new(1.0_f32, palette::GOLD_DIM),
     ));
-    for (&(x, z), &color) in starts.iter().zip(colors) {
+    let size = (d.width / 38.).clamp(3.2, 6.8);
+    for (index, (&(x, z), &color)) in starts.iter().zip(colors).enumerate() {
         let at = d.to_minimap(Vec2::new(x, z));
         let [r, g, b] = crate::render::TEAM_RGB[usize::from(color)];
-        theme::paint_diamond(painter, at, 4.5, palette::INK_DEEP);
-        theme::paint_diamond(painter, at, 3.2, Color32::from_rgb(r, g, b));
+        if index == 0 {
+            theme::paint_diamond(painter, at, size + 4., palette::INK_DEEP);
+            theme::paint_diamond(painter, at, size + 3., palette::GOLD_BRIGHT);
+        }
+        theme::paint_diamond(painter, at, size + 1.4, palette::INK_DEEP);
+        theme::paint_diamond(painter, at, size, Color32::from_rgb(r, g, b));
     }
 }
 

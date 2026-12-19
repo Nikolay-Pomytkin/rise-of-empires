@@ -28,7 +28,6 @@ impl Plugin for ControlGroupsPlugin {
             .add_systems(Update, group_keys.run_if(in_state(GameState::InGame)))
             // A new match starts from one of these, with no groups.
             .add_systems(OnEnter(GameState::MainMenu), forget_groups)
-            .add_systems(OnEnter(GameState::PlayMenu), forget_groups)
             .add_systems(OnEnter(GameState::Multiplayer), forget_groups)
             .add_systems(OnEnter(GameState::GameSetup), forget_groups);
     }

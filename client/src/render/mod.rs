@@ -83,7 +83,6 @@ impl Plugin for RenderPlugin {
         // wonders are let go (a culture's art stays loaded, for a next
         // match that has it).
         .add_systems(OnEnter(GameState::MainMenu), reset_art_loading)
-        .add_systems(OnEnter(GameState::PlayMenu), reset_art_loading)
         .add_systems(OnEnter(GameState::Multiplayer), reset_art_loading)
         .add_systems(OnEnter(GameState::GameSetup), reset_art_loading)
         .add_systems(
@@ -157,19 +156,6 @@ impl Plugin for RenderPlugin {
         )
         .add_systems(
             OnEnter(GameState::MainMenu),
-            (
-                teardown_borders,
-                gate_range::teardown_gate_range,
-                teardown_roads,
-                teardown_rally_markers,
-                teardown_move_markers,
-                teardown_formation_preview,
-                walls::teardown_walls,
-                curved_walls::teardown_curved_walls,
-            ),
-        )
-        .add_systems(
-            OnEnter(GameState::PlayMenu),
             (
                 teardown_borders,
                 gate_range::teardown_gate_range,

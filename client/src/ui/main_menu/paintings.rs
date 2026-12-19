@@ -217,7 +217,7 @@ impl Gallery {
     }
 
     /// Returns the wordmark texture for the stationary foreground.
-    pub(super) fn paint(
+    pub(in crate::ui) fn paint(
         &mut self,
         ctx: &egui::Context,
         contexts: &mut EguiContexts,

@@ -287,7 +287,11 @@ Fog of war covers the map. Your units and buildings see around them (`sight` in 
 - **F3**: show or hide the debug readout
 - **~** (single-player only): open or close the developer console (Esc also closes it). `give <resource|all> <amount>` adds to your stock, past the storage limit, for example `give gold 500` or `give all 1000`; `age <number|name>` takes you to that age with all Library research up to it; `fog off` shows the whole map and `fog on` brings the fog of war back (`fog` alone switches between them); `help` lists the commands, and the up and down arrows recall earlier ones. While it is open the keyboard types into it, so hotkeys and camera keys wait. There is no console in a multiplayer match
 
-**Quick Battle** (main menu) starts straight away, leading a random empire under one of its leaders in a random colour, against the opponents last chosen in match settings. **Play Game** lets you choose your empire, leader, colour (eight to pick from; computer players take the others), map, opponents, difficulty, how the match is won, whether buildings have requirements and whether there are goals; the match settings screen scrolls on small windows.
+**Quick Battle** (main menu) starts straight away, leading a random empire under one of its leaders in a random colour, against the opponents last chosen in match settings.
+
+**Play Game** opens **Empire & Leader** the first time. Compare leaders, choose a colour and continue to **Match Setup**. Click the map to compare six layouts with the same opening and player count. Set the opponents, difficulty, victory condition, building requirements and goals, then choose **Start Game**.
+
+Next time, Play Game goes straight to Match Setup with your last custom choices and a new map seed. **Change** lets you switch rulers. **Load Game** is available on either screen. Loading a save, playing a quick battle or leaving without starting keeps the previous custom choices.
 
 Units behind a building, tree or mountain show through as an outline in their empire's colour.
 
