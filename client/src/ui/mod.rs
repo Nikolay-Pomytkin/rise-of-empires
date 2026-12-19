@@ -10,7 +10,6 @@ mod console;
 mod cost;
 mod debug_overlay;
 mod download;
-mod empire_select;
 mod empires_panel;
 mod event_log;
 mod fullscreen;
@@ -21,7 +20,6 @@ mod hints;
 mod hud_bar;
 mod idle_buttons;
 mod leader_medallion;
-mod leader_select;
 mod limits;
 mod loading_note;
 mod loot_text;
@@ -54,16 +52,12 @@ pub use chat::{close_chat, ChatBox};
 pub use command_card::*;
 pub use console::*;
 pub use debug_overlay::*;
-pub use empire_select::*;
 pub use empires_panel::*;
 pub use event_log::EventLog;
 pub use hud_bar::*;
-pub use leader_select::*;
-pub use match_settings::*;
 pub use minimap::*;
 pub use multiplayer::*;
 pub use pause_menu::*;
-pub use play_menu::*;
 pub use profile_screen::ProfileScreen;
 pub use saves::{saves_closed, SavesMenu};
 pub use selection::*;
@@ -113,15 +107,15 @@ impl Plugin for UiPlugin {
         app.init_resource::<PauseMenuState>()
             .add_systems(OnEnter(GameState::InGame), pause_menu::prepare)
             // The Save Game and Load Game screens, over the pause menu or
-            // the play menu.
+            // the match setup screen.
             .init_resource::<SavesMenu>()
             .add_systems(
                 EguiPrimaryContextPass,
                 saves::ui_saves_menu
-                    .run_if(in_state(GameState::Paused).or_else(in_state(GameState::PlayMenu))),
+                    .run_if(in_state(GameState::Paused).or_else(in_state(GameState::GameSetup))),
             )
             .add_systems(OnExit(GameState::Paused), saves::close_saves_menu)
-            .add_systems(OnExit(GameState::PlayMenu), saves::close_saves_menu)
+            .add_systems(OnExit(GameState::GameSetup), saves::close_saves_menu)
             .add_systems(
                 Startup,
                 (build_icons::load_build_icons, unit_icons::load_unit_icons),
@@ -157,8 +151,6 @@ impl Plugin for UiPlugin {
             )
             .add_systems(OnEnter(GameState::MainMenu), event_log::reset_event_log)
             .add_systems(OnEnter(GameState::MainMenu), loot_text::reset_loot_text)
-            .add_systems(OnEnter(GameState::PlayMenu), event_log::reset_event_log)
-            .add_systems(OnEnter(GameState::PlayMenu), loot_text::reset_loot_text)
             .add_systems(OnEnter(GameState::Multiplayer), event_log::reset_event_log)
             .add_systems(OnEnter(GameState::Multiplayer), loot_text::reset_loot_text)
             .add_systems(OnEnter(GameState::GameSetup), event_log::reset_event_log)
@@ -299,7 +291,10 @@ impl Plugin for UiPlugin {
             // Menu fonts (installed once; active from the next egui pass)
             .add_systems(EguiPrimaryContextPass, theme::install_menu_fonts)
             .init_resource::<main_menu::Gallery>()
-            .add_systems(OnExit(GameState::MainMenu), main_menu::release)
+            // Keep the same painting when moving between the main menu and setup.
+            .add_systems(OnEnter(GameState::InGame), main_menu::release)
+            .add_systems(OnEnter(GameState::Multiplayer), main_menu::release)
+            .add_systems(OnEnter(GameState::Profile), main_menu::release)
             // Main menu (only in MainMenu state)
             .add_systems(
                 EguiPrimaryContextPass,
@@ -311,25 +306,16 @@ impl Plugin for UiPlugin {
                         .and_then(profile_screen::not_heading_to_profile),
                 ),
             )
-            // Play menu (choose new game or load)
             .add_systems(
-                EguiPrimaryContextPass,
-                ui_play_menu.run_if(in_state(GameState::PlayMenu).and_then(saves_closed)),
+                OnEnter(GameState::GameSetup),
+                (play_menu::prepare, pause_menu::prepare),
             )
-            // Empire selection (in GameSetup state)
+            .add_systems(OnExit(GameState::GameSetup), play_menu::release)
             .add_systems(
                 EguiPrimaryContextPass,
-                ui_empire_select.run_if(in_state(GameState::GameSetup)),
-            )
-            // Leader selection (in GameSetup state)
-            .add_systems(
-                EguiPrimaryContextPass,
-                ui_leader_select.run_if(in_state(GameState::GameSetup)),
-            )
-            // Opponents and difficulty (in GameSetup state)
-            .add_systems(
-                EguiPrimaryContextPass,
-                ui_match_settings.run_if(in_state(GameState::GameSetup)),
+                play_menu::show
+                    .before(saves::ui_saves_menu)
+                    .run_if(in_state(GameState::GameSetup).and_then(saves_closed)),
             )
             // Pause menu (only in Paused state)
             .add_systems(

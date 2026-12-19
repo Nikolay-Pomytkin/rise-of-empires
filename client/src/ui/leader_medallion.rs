@@ -112,11 +112,45 @@ pub(super) fn show(
         );
         ui.add_space(4.0);
         ui.label(egui::RichText::new(&leader.description).color(palette::PARCHMENT));
-        for line in super::empire_select::empire_bonus_lines(empire)
+        for line in empire_bonus_lines(empire)
             .into_iter()
-            .chain(super::leader_select::bonus_lines(leader))
+            .chain(bonus_lines(leader))
         {
             ui.label(egui::RichText::new(line).color(palette::BONUS).size(12.0));
         }
     });
+}
+
+/// One line per bonus the empire gives its players, and what it adds to
+/// their starting stock.
+pub(super) fn empire_bonus_lines(empire: &shared::EmpireDef) -> Vec<String> {
+    let mut lines: Vec<String> = empire
+        .effects
+        .iter()
+        .filter_map(shared::Effect::describe)
+        .collect();
+    let extra: Vec<String> = shared::ResourceType::ALL
+        .into_iter()
+        .filter(|&resource| empire.starting_resources.get(resource) > 0)
+        .map(|resource| {
+            format!(
+                "{} {}",
+                empire.starting_resources.get(resource),
+                resource.word()
+            )
+        })
+        .collect();
+    if !extra.is_empty() {
+        lines.push(format!("+{} to start", extra.join(" and +")));
+    }
+    lines
+}
+
+/// One line per bonus the leader gives, for the card and the medallion.
+pub(super) fn bonus_lines(leader: &LeaderDef) -> Vec<String> {
+    leader
+        .effects
+        .iter()
+        .filter_map(shared::Effect::describe)
+        .collect()
 }

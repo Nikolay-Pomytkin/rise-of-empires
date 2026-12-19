@@ -39,50 +39,7 @@ impl Layout {
         let s = self.scale;
         let p = ui.painter();
         let r = self.panel;
-        if let Some(texture) = art.frame {
-            // Stretch only the plain bands of pause.png. Keep both corners,
-            // the central crest, and the diamonds at their original aspect.
-            let xs = [
-                r.left() - 28. * s,
-                r.left() + 32. * s,
-                r.center().x - 112. * s,
-                r.center().x + 112. * s,
-                r.right() - 32. * s,
-                r.right() + 28. * s,
-            ];
-            let ys = [
-                r.top() - 21. * s,
-                r.top() + 71. * s,
-                r.bottom() - 48. * s,
-                r.bottom() + 40. * s,
-            ];
-            let u = [0., 60., 95., 347., 382., 442.];
-            let v = [0., 104., 256., 344.];
-            for j in 0..3 {
-                for i in 0..5 {
-                    let dst = Rect::from_min_max(pos2(xs[i], ys[j]), pos2(xs[i + 1], ys[j + 1]));
-                    let src = Rect::from_min_max(pos2(u[i], v[j]), pos2(u[i + 1], v[j + 1]));
-                    theme::crown_sprite(p, texture, dst, src, Color32::WHITE);
-                }
-            }
-        } else {
-            p.rect(
-                r,
-                4.,
-                theme::palette::INK,
-                Stroke::new(1., GOLD),
-                StrokeKind::Inside,
-            );
-        }
-        let title = theme::display_galley(ui, "Settings", 34. * s, 1.6 * s, PALE);
-        let y = if art.frame.is_some() { 73. } else { 49. };
-        let at = r.center_top() + vec2(0., y * s) - title.size() * 0.5;
-        p.galley_with_override_text_color(
-            at + vec2(0., 1.5 * s),
-            title.clone(),
-            Color32::from_black_alpha(140),
-        );
-        p.galley(at, title, PALE);
+        theme::crown_window(ui, r, s, art.frame, "Settings");
         p.rect_filled(
             self.sidebar,
             0.,
