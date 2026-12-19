@@ -37,6 +37,19 @@ pub struct PauseMenuState {
     pub resigning: bool,
 }
 
+impl PauseMenuState {
+    pub(super) fn texture(
+        &self,
+        contexts: &mut EguiContexts,
+        images: &Assets<Image>,
+    ) -> Option<bevy_egui::egui::TextureId> {
+        self.art
+            .as_ref()
+            .filter(|art| images.contains(art.id()))
+            .map(|art| contexts.add_image(EguiTextureHandle::Weak(art.id())))
+    }
+}
+
 /// Start the small sheet during match loading, once per client. The menu
 /// can still be used before the image arrives or if the download fails.
 pub(super) fn prepare(mut menu: ResMut<PauseMenuState>, server: Res<AssetServer>) {
@@ -109,11 +122,7 @@ pub fn ui_pause_menu(
         menu_state.resigning = false;
     }
 
-    let atlas = menu_state
-        .art
-        .as_ref()
-        .filter(|art| images.contains(art.id()))
-        .map(|art| contexts.add_image(EguiTextureHandle::Weak(art.id())));
+    let atlas = menu_state.texture(&mut contexts, &images);
     let Ok(ctx) = contexts.ctx_mut() else { return };
     let menu = Menu {
         mode,

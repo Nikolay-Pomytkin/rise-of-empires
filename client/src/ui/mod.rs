@@ -200,9 +200,12 @@ impl Plugin for UiPlugin {
             .add_systems(OnEnter(GameState::GameSetup), tips::reset_tips)
             .add_systems(
                 EguiPrimaryContextPass,
-                tips::ui_tips.run_if(
-                    in_state(GameState::InGame).and_then(crate::dev_capture::not_capturing),
-                ),
+                tips::ui_tips
+                    .after(tracker::ui_tracker)
+                    .after(goals_panel::ui_goals_panel)
+                    .run_if(
+                        in_state(GameState::InGame).and_then(crate::dev_capture::not_capturing),
+                    ),
             )
             // The tutorial, in its own match.
             .init_resource::<Tutorial>()

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 /// A 1000 × 800 logical pixel window on a 2x display, using the same Bevy
 /// camera projection as handle_pointer without starting the renderer.
-fn camera_app() -> (App, Entity, Entity) {
+pub(crate) fn camera_app() -> (App, Entity, Entity) {
     let mut app = App::new();
     app.add_plugins(TransformPlugin)
         .insert_resource(State::new(GameState::InGame))
@@ -13,6 +13,7 @@ fn camera_app() -> (App, Entity, Entity) {
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<CameraSettings>()
         .init_resource::<crate::settings::Settings>()
+        .init_resource::<crate::ui::Tips>()
         .init_resource::<bevy_egui::EguiUserTextures>()
         .init_resource::<Assets<Image>>()
         .init_resource::<bevy_render::texture::ManualTextureViews>()
@@ -177,4 +178,22 @@ fn acceleration_turns_and_stops_are_consistent_across_frame_rates() {
     for hz in [30, 60, 120, 240] {
         assert!(travel(hz).abs_diff_eq(travel(20), 0.01));
     }
+}
+
+#[test]
+fn browsing_a_painted_tip_does_not_pan_the_map() {
+    let (mut app, _, camera) = camera_app();
+    let before = app.world().get::<Transform>(camera).unwrap().translation;
+    app.world_mut().resource_mut::<crate::ui::Tips>().open = true;
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::ArrowRight);
+    app.update();
+    assert_eq!(
+        app.world().get::<Transform>(camera).unwrap().translation,
+        before
+    );
+    app.world_mut().resource_mut::<crate::ui::Tips>().open = false;
+    app.update();
+    assert!(app.world().get::<Transform>(camera).unwrap().translation.x > before.x);
 }

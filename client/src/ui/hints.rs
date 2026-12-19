@@ -209,7 +209,7 @@ pub fn watch_for_hints(
         past_first_age: first_age.is_some_and(|first| player.current_age.0 != first),
     };
 
-    if hints.shown.is_some() || !settings.show_hints || tips.holds() || tutorial.running() {
+    if hints.shown.is_some() || !settings.show_hints || tips.open || tutorial.running() {
         return;
     }
     if let Some(hint) = due(&facts, &settings.hints_seen) {
