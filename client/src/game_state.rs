@@ -13,8 +13,6 @@ use shared::{
 pub enum GameState {
     #[default]
     MainMenu,
-    /// Play menu - choose new game or load game
-    PlayMenu,
     /// Multiplayer: connect to a server, then find or host a lobby
     Multiplayer,
     /// Game setup - empire, leader, and opponents
@@ -24,17 +22,6 @@ pub enum GameState {
     /// The player's profile: their account and their match history, from
     /// the game's server (`ui::profile_screen`).
     Profile,
-}
-
-/// Sub-states for game setup flow
-#[derive(SubStates, Default, Debug, Clone, PartialEq, Eq, Hash)]
-#[source(GameState = GameState::GameSetup)]
-pub enum SetupState {
-    #[default]
-    EmpireSelect,
-    LeaderSelect,
-    /// How many computer opponents, and how hard they play.
-    MatchSettings,
 }
 
 /// Resource to store the player's game setup choices
@@ -155,7 +142,8 @@ impl GameSetupData {
 
     pub fn select_empire(&mut self, empire: EmpireId) {
         self.selected_empire = Some(empire);
-        self.selected_leader = None; // Reset leader when empire changes
+        self.selected_leader = None;
+        self.player_setup = None;
     }
 
     pub fn select_leader(&mut self, leader: LeaderId) {
@@ -256,14 +244,11 @@ pub struct GameStatePlugin;
 impl Plugin for GameStatePlugin {
     fn build(&self, app: &mut App) {
         app.init_state::<GameState>()
-            .add_sub_state::<SetupState>()
             .init_resource::<GameSetupData>()
             .init_resource::<PlayerCultures>()
             .add_systems(Update, update_cultures)
             .add_systems(OnEnter(GameState::InGame), on_enter_game)
             .add_systems(OnExit(GameState::InGame), on_exit_game)
-            .add_systems(OnEnter(GameState::GameSetup), on_enter_setup)
-            .add_systems(OnExit(GameState::GameSetup), on_exit_setup)
             .add_systems(
                 Update,
                 // Before the pointer handler, which cancels building placement
@@ -280,7 +265,8 @@ impl Plugin for GameStatePlugin {
             // Debug: F1 to skip setup and go directly to game
             .add_systems(
                 Update,
-                debug_skip_setup.run_if(in_state(GameState::GameSetup)),
+                debug_skip_setup
+                    .run_if(in_state(GameState::GameSetup).and_then(crate::ui::saves_closed)),
             );
     }
 }
@@ -455,20 +441,6 @@ fn on_exit_game() {
     info!("Exiting game...");
 }
 
-fn on_enter_setup(
-    mut setup_data: ResMut<GameSetupData>,
-    mut next_setup_state: ResMut<NextState<SetupState>>,
-) {
-    info!("Entering game setup...");
-    setup_data.reset();
-    // Explicitly set the sub-state to EmpireSelect
-    next_setup_state.set(SetupState::EmpireSelect);
-}
-
-fn on_exit_setup() {
-    info!("Exiting game setup...");
-}
-
 pub(crate) fn handle_pause_input(
     keyboard: Res<ButtonInput<KeyCode>>,
     placement: Res<crate::input::BuildingPlacementState>,
@@ -536,6 +508,7 @@ fn debug_skip_setup(
 ) {
     if keyboard.just_pressed(KeyCode::F1) {
         info!("DEBUG: Skipping setup, going directly to game...");
+        setup_data.reset();
         // Set a default empire/leader so the game doesn't crash
         setup_data.selected_empire = Some(shared::EmpireId("romans".to_string()));
         setup_data.selected_leader = Some(shared::LeaderId("julius_caesar".to_string()));

@@ -1,333 +1,23 @@
-//! Match settings UI
-//!
-//! The last setup step: the map, how many computer opponents to face, and
-//! how hard they play.
+//! Seeded map previews for custom games, and map controls for the multiplayer lobby.
 
-use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts};
-use egui::{pos2, vec2, Align2, FontId};
+use super::theme;
+use crate::game_state::GameSetupData;
+use bevy_egui::egui;
+use shared::{Biome, GameMap, MapKind, Opening, Terrain, MAX_AI_OPPONENTS};
 use std::collections::HashMap;
 
-use shared::{
-    AiDifficulty, Biome, GameMap, MapKind, Opening, Terrain, VictoryCondition, MAX_AI_OPPONENTS,
-};
-
-use super::theme::{self, palette};
-use crate::game_state::{GameSetupData, GameState, SetupState};
-use crate::render::{match_colors, TEAM_NAMES, TEAM_RGB};
-use sim::EmpireData;
-
-const CHIP_SIZE: egui::Vec2 = egui::vec2(54.0, 54.0);
-const CHIP_GAP: f32 = 10.0;
-const SWATCH_SIZE: egui::Vec2 = egui::vec2(46.0, 46.0);
-const CARD_SIZE: egui::Vec2 = egui::vec2(210.0, 118.0);
-const CARD_GAP: f32 = 20.0;
-/// Three choices across in both the solo setup and the narrower lobby.
+const CHIP_GAP: f32 = 10.;
 const MAP_CHIP: egui::Vec2 = egui::vec2(136.0, 36.0);
 const MAP_ROW: f32 = 3.0 * MAP_CHIP.x + 2.0 * CHIP_GAP;
-/// Side of a map preview's diamond, corner to corner, in points.
-const PREVIEW_SIZE: f32 = CONTENT_WIDTH - MAP_ROW - CARD_GAP;
 /// Two tiles per texel to keep narrow tributaries visible in the preview.
 const PREVIEW_STRIDE: i32 = 2;
 
 /// The selected landscape and the starting cities in player order.
 type Preview = (egui::TextureHandle, Vec<(f32, f32)>);
 /// At most one texture per layout for the current seed, player count and opening.
-type Previews = HashMap<(u64, MapKind, u8, Opening), Preview>;
-/// Width of the widest row (the difficulty cards), which sets the window's.
-const CONTENT_WIDTH: f32 = 3.0 * CARD_SIZE.x + 2.0 * CARD_GAP;
-/// Space between the victory cards: there are more of them than fit the
-/// row at full width, so they are narrower and closer together.
-const VICTORY_GAP: f32 = 14.0;
-/// A card of the requirements switch: lower than a [`CARD_SIZE`] card, with
-/// no pips to make room for.
-const SWITCH_SIZE: egui::Vec2 = egui::vec2(CARD_SIZE.x, 86.0);
-/// The requirements switch: the setting, its name and what it means.
-const REQUIREMENTS: [(bool, &str, &str); 2] = [
-    (
-        true,
-        "On",
-        "Some wonders and buildings ask for others first, or an army",
-    ),
-    (
-        false,
-        "Off",
-        "Nothing asks for more than its age, research and price",
-    ),
-];
-/// The goals switch: the setting, its name and what it means.
-const GOALS: [(bool, &str, &str); 2] = [
-    (
-        true,
-        "On",
-        "Reaching goals (three cities, a trade road) pays rewards",
-    ),
-    (false, "Off", "No goals and no rewards"),
-];
-
-/// The size of each of `count` cards sharing one row of the window with
-/// `gap` between them: a full card where they fit, narrower where not.
-fn row_card_size(count: usize, gap: f32) -> egui::Vec2 {
-    let count = count.max(1) as f32;
-    let width = (CONTENT_WIDTH - (count - 1.0) * gap) / count;
-    vec2(width.min(CARD_SIZE.x), CARD_SIZE.y)
-}
-
-pub fn ui_match_settings(
-    mut contexts: EguiContexts,
-    mut next_game_state: ResMut<NextState<GameState>>,
-    mut next_setup_state: ResMut<NextState<SetupState>>,
-    mut setup_data: ResMut<GameSetupData>,
-    empire_data: Res<EmpireData>,
-    current_setup_state: Option<Res<State<SetupState>>>,
-    mut previews: Local<Previews>,
-) {
-    // Only show in the MatchSettings sub-state.
-    match &current_setup_state {
-        Some(state) if *state.get() == SetupState::MatchSettings => {}
-        _ => return,
-    }
-
-    let Ok(ctx) = contexts.ctx_mut() else {
-        return;
-    };
-    theme::paint_atlas_backdrop(ctx);
-
-    let empire = setup_data
-        .selected_empire
-        .as_ref()
-        .and_then(|id| empire_data.get_empire(id))
-        .map_or_else(
-            || "your empire".to_owned(),
-            |empire| format!("the {}", empire.name),
-        );
-
-    let screen_height = ctx.viewport_rect().height();
-    let window = egui::Window::new("Choose Your Rivals")
-        .collapsible(false)
-        .resizable(false)
-        .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-        .title_bar(false)
-        .frame(theme::window_frame())
-        .show(ctx, |ui| {
-            ui.set_width(CONTENT_WIDTH);
-            ui.vertical_centered(|ui| {
-                theme::paint_heading(
-                    ui,
-                    "Choose Your Rivals",
-                    &format!("Who stands against {empire}, and where?"),
-                );
-                ui.add_space(18.0);
-
-                // The choices scroll when the window is short; the heading
-                // and the buttons stay put.
-                egui::ScrollArea::vertical()
-                    .max_height((screen_height - 250.0).max(160.0))
-                    .show(ui, |ui| {
-                        ui.set_width(CONTENT_WIDTH);
-                        choices(ui, &mut setup_data, &mut previews);
-                    });
-
-                ui.add_space(20.0);
-                ui.horizontal(|ui| {
-                    if theme::atlas_button(ui, "Back", vec2(140.0, 42.0), true).clicked() {
-                        next_setup_state.set(SetupState::LeaderSelect);
-                    }
-                    ui.add_space((ui.available_width() - 200.0).max(0.0));
-                    let ready = setup_data.is_ready();
-                    let start =
-                        theme::atlas_button_primary(ui, "Start Game", vec2(200.0, 46.0), ready);
-                    if start.clicked() {
-                        next_game_state.set(GameState::InGame);
-                    } else if !ready {
-                        start.on_hover_text("Select an empire and a leader first");
-                    }
-                });
-            });
-        });
-
-    if let Some(window) = window {
-        theme::paint_plaque_ornaments(
-            &ctx.layer_painter(window.response.layer_id),
-            window.response.rect,
-        );
-    }
-}
-
-/// Everything to choose: colour, map, opponents, difficulty, victory,
-/// whether wonders have requirements and whether the match has goals.
-fn choices(ui: &mut egui::Ui, setup_data: &mut GameSetupData, previews: &mut Previews) {
-    ui.vertical_centered(|ui| {
-        section_label(ui, "Your Colour");
-        ui.add_space(10.0);
-        let swatches = TEAM_RGB.len() as f32;
-        centred_row(
-            ui,
-            swatches * SWATCH_SIZE.x + (swatches - 1.0) * CHIP_GAP,
-            CHIP_GAP,
-            |ui| {
-                for color in 0..TEAM_RGB.len() as u8 {
-                    if color_swatch(ui, color, setup_data.color == color).clicked() {
-                        setup_data.color = color;
-                    }
-                }
-            },
-        );
-        ui.add_space(22.0);
-
-        centred_row(ui, CONTENT_WIDTH, CARD_GAP, |ui| {
-            let (rect, _) =
-                ui.allocate_exact_size(vec2(PREVIEW_SIZE, PREVIEW_SIZE), egui::Sense::hover());
-            ui.vertical_centered(|ui| {
-                ui.set_width(MAP_ROW);
-                section_label(ui, "Map");
-                ui.add_space(6.0);
-                map_choices(ui, &mut setup_data.map, true);
-                ui.add_space(4.0);
-                caption(ui, setup_data.map.describe());
-                ui.add_space(10.0);
-                section_label(ui, "Opening");
-                ui.add_space(6.0);
-                opening_choices(ui, &mut setup_data.opening, true);
-                ui.add_space(4.0);
-                caption(ui, setup_data.opening.describe());
-            });
-            // The choice made in this frame is already reflected in the picture.
-            if ui.is_rect_visible(rect) {
-                let (texture, starts) = preview_texture(ui.ctx(), previews, setup_data);
-                super::minimap::paint_preview(
-                    ui.painter(),
-                    rect,
-                    texture.id(),
-                    starts,
-                    &match_colors(setup_data.color),
-                );
-            }
-        });
-        ui.add_space(22.0);
-
-        section_label(ui, "Computer Opponents");
-        ui.add_space(12.0);
-        let chips = f32::from(MAX_AI_OPPONENTS + 1);
-        centred_row(
-            ui,
-            chips * CHIP_SIZE.x + (chips - 1.0) * CHIP_GAP,
-            CHIP_GAP,
-            |ui| {
-                for count in 0..=MAX_AI_OPPONENTS {
-                    let selected = setup_data.ai_opponents == count;
-                    if count_chip(ui, count, selected).clicked() {
-                        setup_data.ai_opponents = count;
-                    }
-                }
-            },
-        );
-        ui.add_space(10.0);
-        caption(ui, &opponents_caption(setup_data.ai_opponents));
-        ui.add_space(22.0);
-
-        section_label(ui, "Difficulty");
-        ui.add_space(12.0);
-        let has_opponents = setup_data.ai_opponents > 0;
-        centred_row(ui, CONTENT_WIDTH, CARD_GAP, |ui| {
-            for difficulty in AiDifficulty::ALL {
-                let selected = setup_data.difficulty == difficulty;
-                if difficulty_card(ui, difficulty, selected, has_opponents).clicked() {
-                    setup_data.difficulty = difficulty;
-                }
-            }
-        });
-        ui.add_space(10.0);
-        caption(
-            ui,
-            if has_opponents {
-                "Every opponent plays at this level, by the same rules as you"
-            } else {
-                "Difficulty applies once there is an opponent to face"
-            },
-        );
-        ui.add_space(22.0);
-
-        section_label(ui, "Victory");
-        ui.add_space(12.0);
-        let ways = VictoryCondition::ALL.len();
-        let card = row_card_size(ways, VICTORY_GAP);
-        let row = ways as f32 * card.x + (ways as f32 - 1.0) * VICTORY_GAP;
-        centred_row(ui, row, VICTORY_GAP, |ui| {
-            for victory in VictoryCondition::ALL {
-                if victory_card(ui, victory, card, setup_data.victory == victory).clicked() {
-                    setup_data.victory = victory;
-                }
-            }
-        });
-        ui.add_space(10.0);
-        caption(
-            ui,
-            "A city brought to nothing is taken, and settles in for a minute: \
-             until then its owner can take it back",
-        );
-        ui.add_space(22.0);
-
-        section_label(ui, "Building Requirements");
-        ui.add_space(12.0);
-        centred_row(ui, 2.0 * SWITCH_SIZE.x + CARD_GAP, CARD_GAP, |ui| {
-            for (on, label, describe) in REQUIREMENTS {
-                let selected = setup_data.requirements == on;
-                if choice_card(ui, SWITCH_SIZE, label, describe, None, selected, true).clicked() {
-                    setup_data.requirements = on;
-                }
-            }
-        });
-        ui.add_space(10.0);
-        caption(
-            ui,
-            "A building's tile on the build menu lists what it asks for, and how far along you are",
-        );
-        ui.add_space(22.0);
-
-        section_label(ui, "Goals");
-        ui.add_space(12.0);
-        centred_row(ui, 2.0 * SWITCH_SIZE.x + CARD_GAP, CARD_GAP, |ui| {
-            for (on, label, describe) in GOALS {
-                let selected = setup_data.goals == on;
-                if choice_card(ui, SWITCH_SIZE, label, describe, None, selected, true).clicked() {
-                    setup_data.goals = on;
-                }
-            }
-        });
-        ui.add_space(10.0);
-        caption(
-            ui,
-            "Some goals go only to the first to reach them. The Goals panel (G) lists them all",
-        );
-        ui.add_space(6.0);
-    });
-}
-
-/// A swatch of one team colour; the chosen one is ringed in gold.
-fn color_swatch(ui: &mut egui::Ui, color: u8, selected: bool) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(SWATCH_SIZE, egui::Sense::click());
-    if ui.is_rect_visible(rect) {
-        let painter = ui.painter();
-        theme::paint_card(painter, rect, response.hovered(), selected);
-        let [r, g, b] = TEAM_RGB[usize::from(color)];
-        let fill = egui::Color32::from_rgb(r, g, b);
-        let swatch = rect.shrink(9.0);
-        painter.rect_filled(swatch, 3.0, fill);
-        painter.rect_stroke(
-            swatch,
-            3.0,
-            egui::Stroke::new(1.0_f32, palette::INK_DEEP),
-            egui::StrokeKind::Outside,
-        );
-    }
-    response
-        .on_hover_text(TEAM_NAMES[usize::from(color)])
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
+pub(super) type Previews = HashMap<(u64, MapKind, u8, Opening), Preview>;
 /// What the chosen number of opponents means, in a sentence.
-fn opponents_caption(count: u8) -> String {
+pub(super) fn opponents_caption(count: u8) -> String {
     match count {
         0 => "No rivals: the map is yours alone".to_owned(),
         1 => "You will face 1 rival empire".to_owned(),
@@ -346,39 +36,6 @@ fn centred_row(ui: &mut egui::Ui, row_width: f32, gap: f32, add: impl FnOnce(&mu
         }
         add(ui);
     });
-}
-
-fn section_label(ui: &mut egui::Ui, text: &str) {
-    let galley = theme::display_galley(ui, text, 17.0, 2.0, palette::GOLD);
-    let (rect, _) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
-    ui.painter().galley(rect.min, galley, palette::GOLD);
-}
-
-fn caption(ui: &mut egui::Ui, text: &str) {
-    ui.label(
-        egui::RichText::new(text)
-            .size(13.0)
-            .color(palette::PARCHMENT_DIM),
-    );
-}
-
-/// A square button showing a number of opponents.
-fn count_chip(ui: &mut egui::Ui, count: u8, selected: bool) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(CHIP_SIZE, egui::Sense::click());
-    if ui.is_rect_visible(rect) {
-        theme::paint_card(ui.painter(), rect, response.hovered(), selected);
-        let color = if selected {
-            palette::GOLD_BRIGHT
-        } else {
-            palette::PARCHMENT
-        };
-        let galley = theme::display_galley(ui, &count.to_string(), 24.0, 0.0, color);
-        ui.painter()
-            .galley(rect.center() - galley.size() * 0.5, galley, color);
-    }
-    response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(opponents_caption(count))
 }
 
 /// Use the same controls in a hosted match. Guests can read the descriptions.
@@ -415,12 +72,13 @@ pub(super) fn opening_choices(ui: &mut egui::Ui, selected: &mut Opening, enabled
 
 /// Generate only the selected map. Random resolves once for the whole match,
 /// so toggling to that same explicit opening can reuse its texture and starts.
-fn preview_texture<'a>(
+pub(super) fn preview_texture<'a>(
     ctx: &egui::Context,
     previews: &'a mut Previews,
     setup: &GameSetupData,
+    kind: MapKind,
 ) -> &'a Preview {
-    let (seed, kind) = (setup.match_seed(), setup.map);
+    let seed = setup.match_seed();
     let players = setup.ai_opponents.min(MAX_AI_OPPONENTS) + 1;
     let opening = setup.opening.resolve(seed);
     previews.retain(|&(s, _, p, o), _| (s, p, o) == (seed, players, opening));
@@ -493,116 +151,6 @@ fn preview_image(map: &GameMap) -> egui::ColorImage {
     egui::ColorImage::new([side, side], pixels)
 }
 
-/// A card for one difficulty level. Dimmed while there is nobody to face.
-fn difficulty_card(
-    ui: &mut egui::Ui,
-    difficulty: AiDifficulty,
-    selected: bool,
-    lit: bool,
-) -> egui::Response {
-    // Pips: one for easy, three for hard.
-    let pips = (difficulty as usize + 1, AiDifficulty::ALL.len());
-    choice_card(
-        ui,
-        CARD_SIZE,
-        difficulty.label(),
-        difficulty.describe(),
-        Some(pips),
-        selected,
-        lit,
-    )
-}
-
-fn victory_card(
-    ui: &mut egui::Ui,
-    victory: VictoryCondition,
-    size: egui::Vec2,
-    selected: bool,
-) -> egui::Response {
-    choice_card(
-        ui,
-        size,
-        victory.label(),
-        victory.describe(),
-        None,
-        selected,
-        true,
-    )
-}
-
-/// A card to choose one of a few options: its name, a row of `pips` (lit,
-/// of all) if given, and a line or two describing it. A card not `lit` is
-/// shown faded, as not applying. One narrower than [`CARD_SIZE`] has a
-/// smaller name and may take a third line.
-fn choice_card(
-    ui: &mut egui::Ui,
-    size: egui::Vec2,
-    label: &str,
-    describe: &str,
-    pips: Option<(usize, usize)>,
-    selected: bool,
-    lit: bool,
-) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    if ui.is_rect_visible(rect) {
-        let painter = ui.painter();
-        theme::paint_card(painter, rect, response.hovered(), selected && lit);
-        let fade = if lit { 1.0 } else { 0.45 };
-        let narrow = size.x < CARD_SIZE.x;
-        let inner = rect.shrink2(vec2(if narrow { 10.0 } else { 14.0 }, 14.0));
-
-        let name_color = if selected {
-            palette::GOLD_BRIGHT
-        } else {
-            palette::PARCHMENT
-        }
-        .gamma_multiply(fade);
-        let name_size = if narrow { 18.0 } else { 22.0 };
-        let name = theme::display_galley(ui, label, name_size, 1.5, name_color);
-        let name_height = name.size().y;
-        painter.galley(
-            pos2(inner.center().x - name.size().x / 2.0, inner.top()),
-            name,
-            name_color,
-        );
-
-        if let Some((lit_pips, all)) = pips {
-            let y = inner.top() + name_height + 10.0;
-            let middle = (all as f32 - 1.0) / 2.0;
-            for pip in 0..all {
-                let x = inner.center().x + (pip as f32 - middle) * 14.0;
-                let color = if pip < lit_pips {
-                    palette::GOLD
-                } else {
-                    palette::GOLD_DIM.gamma_multiply(0.5)
-                };
-                theme::paint_diamond(painter, pos2(x, y), 4.0, color.gamma_multiply(fade));
-            }
-        }
-
-        // Two centred lines along the bottom edge (three on a narrow card).
-        let text_color = palette::PARCHMENT_DIM.gamma_multiply(fade);
-        let mut job = egui::text::LayoutJob::single_section(
-            describe.to_owned(),
-            egui::TextFormat {
-                font_id: FontId::proportional(12.5),
-                color: text_color,
-                ..Default::default()
-            },
-        );
-        job.wrap.max_width = inner.width();
-        job.wrap.max_rows = if narrow { 3 } else { 2 };
-        job.halign = egui::Align::Center;
-        let description = painter.layout_job(job);
-        painter.galley(
-            pos2(inner.center().x, inner.bottom() - description.size().y),
-            description,
-            text_color,
-        );
-    }
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -626,23 +174,31 @@ mod tests {
         };
         let (runtime, _) =
             sim::SimRuntime::start_skirmish(20, data.match_seed(), &data.skirmish_setup());
-        let (texture, starts) = preview_texture(&ctx, &mut previews, &data);
+        let (texture, starts) = preview_texture(&ctx, &mut previews, &data, data.map);
         assert_eq!(starts, runtime.map().starts());
         let id = texture.id();
         data.opening = data.opening.resolve(data.seed);
-        assert_eq!(preview_texture(&ctx, &mut previews, &data).0.id(), id);
+        assert_eq!(
+            preview_texture(&ctx, &mut previews, &data, data.map).0.id(),
+            id
+        );
         data.opening = if data.opening == Opening::Inland {
             Opening::Waterside
         } else {
             Opening::Inland
         };
         assert_ne!(
-            preview_texture(&ctx, &mut previews, &data).1,
+            preview_texture(&ctx, &mut previews, &data, data.map).1,
             runtime.map().starts()
         );
         assert_eq!(previews.len(), 1);
         data.ai_opponents = 0;
-        assert_eq!(preview_texture(&ctx, &mut previews, &data).1.len(), 1);
+        assert_eq!(
+            preview_texture(&ctx, &mut previews, &data, data.map)
+                .1
+                .len(),
+            1
+        );
         assert_eq!(previews.len(), 1);
     }
 }

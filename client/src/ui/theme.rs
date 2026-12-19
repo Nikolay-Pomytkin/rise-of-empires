@@ -582,11 +582,6 @@ pub(super) fn text_chip(
     }
 }
 
-/// Frame for the full-screen setup windows (empire and leader select).
-pub fn window_frame() -> egui::Frame {
-    plaque_frame().inner_margin(egui::Margin::same(30))
-}
-
 /// A plaque button. Disabled buttons are dimmed; callers add their own
 /// tooltip explaining why.
 pub fn atlas_button(
@@ -1050,7 +1045,64 @@ pub fn paint_medallion(
     painter.circle_stroke(center, radius, Stroke::new(1.25_f32, GOLD));
 }
 
-/// Shared by the Settings rows and the match-start preference on a tip.
+/// Shared frame for the larger menus. Stretch plain bands between ornaments.
+pub(super) fn crown_window(
+    ui: &egui::Ui,
+    r: Rect,
+    s: f32,
+    frame: Option<egui::TextureId>,
+    label: &str,
+) {
+    let p = ui.painter();
+    let gold = Color32::from_rgb(227, 182, 104);
+    let pale = Color32::from_rgb(255, 225, 166);
+    if let Some(texture) = frame {
+        // Stretch only the plain bands of pause.png. Keep both corners,
+        // the central crest, and the diamonds at their original aspect.
+        let xs = [
+            r.left() - 28. * s,
+            r.left() + 32. * s,
+            r.center().x - 112. * s,
+            r.center().x + 112. * s,
+            r.right() - 32. * s,
+            r.right() + 28. * s,
+        ];
+        let ys = [
+            r.top() - 21. * s,
+            r.top() + 71. * s,
+            r.bottom() - 48. * s,
+            r.bottom() + 40. * s,
+        ];
+        let u = [0., 60., 95., 347., 382., 442.];
+        let v = [0., 104., 256., 344.];
+        for j in 0..3 {
+            for i in 0..5 {
+                let dst = Rect::from_min_max(pos2(xs[i], ys[j]), pos2(xs[i + 1], ys[j + 1]));
+                let src = Rect::from_min_max(pos2(u[i], v[j]), pos2(u[i + 1], v[j + 1]));
+                crown_sprite(p, texture, dst, src, Color32::WHITE);
+            }
+        }
+    } else {
+        p.rect(
+            r,
+            4.,
+            palette::INK,
+            Stroke::new(1., gold),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let title = display_galley(ui, label, 34. * s, 1.6 * s, pale);
+    let y = if frame.is_some() { 73. } else { 49. };
+    let at = r.center_top() + vec2(0., y * s) - title.size() * 0.5;
+    p.galley_with_override_text_color(
+        at + vec2(0., 1.5 * s),
+        title.clone(),
+        Color32::from_black_alpha(140),
+    );
+    p.galley(at, title, pale);
+}
+
+/// Shared by Settings, match setup and the match-start preference on a tip.
 /// Returns the matching foreground color for the state label.
 pub(super) fn crown_switch(p: &Painter, track: Rect, value: bool, hot: bool) -> Color32 {
     let s = track.height() / 26.;
