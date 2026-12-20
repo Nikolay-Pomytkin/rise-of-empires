@@ -454,7 +454,7 @@ pub(crate) fn handle_pause_input(
     mut next_state: ResMut<NextState<GameState>>,
 ) {
     // While placing a building, Esc cancels placement instead of pausing;
-    // on a page of the build menu, it goes back to the building types;
+    // in the catalog, it returns to the building grid;
     // armed for an attack-move or a patrol, it disarms; in a right-button drag, it
     // calls that off; with the console or the chat
     // open, it closes that, and the tips and the tutorial's plaques too.
@@ -462,7 +462,7 @@ pub(crate) fn handle_pause_input(
     // screen (its controls tell the end), so there it pauses.
     if keyboard.just_pressed(KeyCode::Escape)
         && placement.placing.is_none()
-        && placement.category.is_none()
+        && placement.catalog_focus.is_none()
         && input.armed.is_none()
         && input.right_press.is_none()
         && !console.open

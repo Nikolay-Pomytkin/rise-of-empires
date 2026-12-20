@@ -191,12 +191,10 @@ impl SelectionState {
 #[derive(Resource, Default)]
 pub struct BuildingPlacementState {
     pub placing: Option<BuildingType>,
-    /// The building type whose page of the build menu is open, if one is
-    /// (the menu starts with the types).
-    pub category: Option<shared::BuildingCategory>,
-    /// Which page of that type's buildings is shown, when they need more
-    /// than one (counted on, wrapping round; the menu clamps it).
-    pub page: usize,
+    /// Both the grid and the expanded catalog use this tab.
+    pub category: shared::BuildingCategory,
+    /// The building being inspected, or None while the catalog is closed.
+    pub catalog_focus: Option<BuildingType>,
     /// Why the building can't go under the cursor, if it can't (water,
     /// overlap, cost). Updated every frame by the placement ghost.
     pub blocked: Option<String>,
@@ -303,9 +301,8 @@ pub fn handle_pointer(
         input_state.armed = None;
     } else if keyboard.just_pressed(KeyCode::Escape) && placement.placing.is_some() {
         placement.placing = None;
-    } else if keyboard.just_pressed(KeyCode::Escape) && placement.category.is_some() {
-        // Back from a page of the build menu to the building types.
-        placement.category = None;
+    } else if keyboard.just_pressed(KeyCode::Escape) && placement.catalog_focus.is_some() {
+        placement.catalog_focus = None;
     } else if keyboard.just_pressed(KeyCode::KeyS) && !selection.is_empty() {
         input_state.armed = None;
         session.enqueue(GameCommand::Stop {
@@ -319,11 +316,13 @@ pub fn handle_pointer(
     } else if keyboard.just_pressed(KeyCode::KeyA)
         && !fighters.is_empty()
         && placement.placing.is_none()
+        && placement.catalog_focus.is_none()
     {
         input_state.armed = Some(Armed::AttackMove);
     } else if keyboard.just_pressed(PATROL_KEY)
         && !fighters.is_empty()
         && placement.placing.is_none()
+        && placement.catalog_focus.is_none()
     {
         input_state.armed = Some(Armed::Patrol);
     }
