@@ -111,19 +111,18 @@ fn main() {
     #[cfg(unix)]
     raise_open_file_limit();
 
-    #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
-    let dev_capture = dev_capture::DevCapture::parse_args();
-
     let mut app = App::new();
-    #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
-    if let Some(cfg) = dev_capture.clone() {
-        app.insert_resource(cfg);
-        app.add_plugins(dev_capture::DevCapturePlugin);
-    }
+    let plugins = configured_plugins();
+    #[cfg(not(target_arch = "wasm32"))]
+    let plugins = dev_capture::configure(&mut app, plugins, std::env::args_os().skip(1))
+        .unwrap_or_else(|message| {
+            eprintln!("{message}");
+            std::process::exit(2);
+        });
     // Before the default plugins: the asset plugin keeps this source.
     #[cfg(target_arch = "wasm32")]
     web_assets::register(&mut app);
-    app.add_plugins(configured_plugins())
+    app.add_plugins(plugins)
         .insert_resource(ClearColor(Color::srgb(0.07, 0.1, 0.12)))
         .add_plugins(EguiPlugin::default())
         .add_systems(Startup, load_game_data);
