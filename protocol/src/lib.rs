@@ -32,6 +32,7 @@
 
 pub mod chat;
 pub mod delta;
+pub mod feedback;
 pub mod history;
 pub mod lobby;
 pub mod messages;

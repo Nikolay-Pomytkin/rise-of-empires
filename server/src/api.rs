@@ -87,7 +87,11 @@ pub fn routes(state: AppState) -> Router<AppState> {
 
 /// Let the pages allowed read the answers, and answer a browser asking
 /// whether it may send a request with a key.
-async fn cross_origin(State(state): State<AppState>, request: Request, next: Next) -> Response {
+pub(crate) async fn cross_origin(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Response {
     let origin = request
         .headers()
         .get(ORIGIN)
@@ -122,7 +126,7 @@ async fn cross_origin(State(state): State<AppState>, request: Request, next: Nex
 }
 
 /// Answered by `cross_origin` before it gets here.
-async fn preflight() -> StatusCode {
+pub(crate) async fn preflight() -> StatusCode {
     StatusCode::NO_CONTENT
 }
 

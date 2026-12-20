@@ -136,6 +136,7 @@ impl Plugin for UiPlugin {
                 ),
             )
             .init_resource::<DevConsole>()
+            .add_systems(Update, console::poll_feedback)
             // How fast a match is drawn, for the debug readout.
             .init_resource::<FrameTimes>()
             .add_systems(Update, note_frame)

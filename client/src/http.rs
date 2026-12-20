@@ -4,9 +4,9 @@
 //! it (an `XMLHttpRequest`). Nothing waits on one: a request is a
 //! [`Pending`], which whatever asked looks at once a frame.
 //!
-//! These go to the game's own server only (`account::api_url`), carrying
-//! this copy's key (`account.rs`); the usage reports have their own way out
-//! (`telemetry.rs`).
+//! These go to the game's own server (`account::api_url`). Account and
+//! history requests carry this copy's key. Manual feedback is anonymous;
+//! usage reports have their own way out (`telemetry.rs`).
 
 use std::sync::{Arc, Mutex};
 

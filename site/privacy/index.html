@@ -54,6 +54,9 @@
         <p>Each report carries two random numbers: one made anew every time the game starts, and one made once and kept with the settings. When the copy has an account key, the report also carries the same one-way SHA-256 hash of that key, and the match's id, so the operator can tell how a match ran and look it up among the recorded matches. Switching <em>Usage reports</em> off in Settings stops sending reports and throws the kept number away.</p>
         <p>Usage reports are kept for 400 days unless set otherwise (EVENTS_KEEP_DAYS). The server also keeps samples of how many people were connected at once, as aggregate counts, on the same schedule.</p>
 
+        <h2>Manual feedback</h2>
+        <p>Entering <code>feedback</code> with a message in the single-player console sends that text and a small game-state sample to the game's server. It includes the game version and platform, match settings and map seed, the tick and era, your in-game resources and population, camera position and zoom, and details for up to 16 selected objects. Leave contact details and other personal information out of the message. The report has its own receipt ID and timestamp. It carries no account or install ID and is available to authorized database operators. The Usage reports setting controls automatic reports. Manual feedback is sent only when you submit it.</p>
+
         <h2>Who else handles it</h2>
         <ul>
             <li><strong>Railway</strong> runs the game's server and its database.</li>
@@ -68,6 +71,7 @@
             <li>An account that was never signed in and has not been used for a year: deleted, with its history.</li>
             <li>Sign-in codes: a day (each works for ten minutes).</li>
             <li>Usage reports, and samples of how many people were connected at once: 400 days, unless set otherwise.</li>
+            <li>Manual feedback: kept until removed by a database operator.</li>
         </ul>
         <p>A replay plays only on the version of the game it was recorded with, so after an update an old replay may no longer play; its entry and graphs stay.</p>
 
