@@ -307,6 +307,7 @@ pub(super) fn city_overview(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::hud_bar::show_panel;
 
     #[test]
     fn the_overview_can_be_opened_and_closed_inside_a_narrow_hud() {
@@ -346,7 +347,8 @@ mod tests {
                     events,
                     ..default()
                 });
-                crate::ui::hud_bar::show_panel(&ctx, "selection_panel", section, |ui, width| {
+                let mode = Default::default();
+                show_panel(&ctx, "selection_panel", section, mode, |ui, width| {
                     if open {
                         city_overview(ui, width, "Versailles", &report, None);
                     } else {

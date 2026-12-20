@@ -1,4 +1,4 @@
-//! A tab on the bar's top edge for each control group with anyone in it,
+//! A tab on the panels' top edge for each control group with anyone in it,
 //! showing its number and how many it holds. A click
 //! calls the group up, as its number key does, and a second click soon
 //! after brings the camera to it (`control_groups::call_up`). The tab of
@@ -10,7 +10,7 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use egui::{pos2, vec2, Align2, FontId, Rect, Shape, Stroke};
 
-use super::hud_bar::{bar_layout, BarLayout, BAR_TOP_COLOR};
+use super::hud_bar::{bar_layout, BAR_TOP_COLOR};
 use super::theme::palette;
 use crate::camera::MainCamera;
 use crate::control_groups::{call_up, ControlGroups, KEY_ORDER};
@@ -26,19 +26,6 @@ const NARROWEST: f32 = 30.0;
 const GAP: f32 = 3.0;
 /// How far in each side slants.
 const SLANT: f32 = 6.0;
-
-/// How far right the tabs may reach at height `y` before the minimap's
-/// housing, whose upper left side slopes in from its left corner.
-fn room_before_housing(layout: &BarLayout, y: f32) -> f32 {
-    let [top, _, _, left] = super::minimap::housing_corners(layout);
-    if y >= left.y || left.y <= top.y {
-        return left.x;
-    }
-    if y <= top.y {
-        return top.x;
-    }
-    left.x + (top.x - left.x) * (left.y - y) / (left.y - top.y)
-}
 
 /// How wide each of `count` tabs is in `room`, and how many fit.
 fn fit(count: usize, room: f32) -> (f32, usize) {
@@ -79,10 +66,7 @@ pub fn ui_group_tabs(
     let layout = bar_layout(ctx.viewport_rect(), &settings);
     let height = layout.tabs.height();
     let left = layout.tabs.left();
-    // The housing slopes away going up, so the tabs' bottom edge is the
-    // tightest.
-    let right = room_before_housing(&layout, layout.tabs.bottom()) - GAP;
-    let (width, fits) = fit(shown.len(), right - left);
+    let (width, fits) = fit(shown.len(), layout.tabs.width());
     if fits == 0 {
         return;
     }
@@ -208,14 +192,17 @@ mod tests {
 
     #[test]
     fn the_tabs_stop_before_the_minimap() {
-        let settings = Settings::default();
-        for size in [vec2(1440.0, 900.0), vec2(1024.0, 700.0)] {
-            let layout = bar_layout(Rect::from_min_size(pos2(0.0, 0.0), size), &settings);
-            let [top, _, _, left] = super::super::minimap::housing_corners(&layout);
-            let reach = room_before_housing(&layout, layout.tabs.bottom());
-            // The left slope leaves room for group tabs.
-            assert!(reach > layout.tabs.left(), "{size:?}: {reach}");
-            assert!(reach >= left.x && reach <= top.x, "{size:?}: {reach}");
+        use crate::settings::HudLayout;
+        for hud_layout in [HudLayout::Crown, HudLayout::Classic] {
+            let settings = Settings {
+                hud_layout,
+                ..Default::default()
+            };
+            for size in [vec2(1440.0, 900.0), vec2(1024.0, 700.0)] {
+                let layout = bar_layout(Rect::from_min_size(pos2(0.0, 0.0), size), &settings);
+                assert!(layout.tabs.right() < layout.minimap.left());
+                assert_eq!(fit(10, layout.tabs.width()).1, 10);
+            }
         }
     }
 }

@@ -8,6 +8,7 @@ fn pass(ctx: &egui::Context, compact: bool, events: Vec<Event>) -> (Option<Actio
         events,
         ..Default::default()
     });
+    ui::limits::start_column(ctx, ui::top_bar::height(ctx));
     let panel = Panel {
         compact,
         ..Default::default()
@@ -133,8 +134,12 @@ fn every_tip_fits_the_screen_and_clears_its_footer() {
                         < l.panel.height() - l.header - l.footer
                 );
                 if compact && screen.height() >= 480. {
-                    let bar = ui::bar_layout(screen, &Settings::default()).bar;
-                    assert!(l.panel.bottom() + 6. <= bar.top(), "{}", tip.title);
+                    let hud = ui::bar_layout(screen, &Settings::default());
+                    assert!(
+                        l.panel.bottom() + 6. <= hud.panel_top().min(hud.minimap.top()),
+                        "{}",
+                        tip.title
+                    );
                 }
                 for text in [l.lead, l.detail] {
                     assert!(!text.elided);
@@ -210,6 +215,9 @@ fn only_a_map_click_queues_a_move_for_the_server() {
                 events,
                 ..default()
             });
+            // The live Crown strip resets the right column before tips
+            // and the player list reserve their space on each pass.
+            ui::limits::start_column(&ctx, ui::top_bar::height(&ctx));
             card.show(&ctx, 21, &Settings::default());
             let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
             mouse.clear();

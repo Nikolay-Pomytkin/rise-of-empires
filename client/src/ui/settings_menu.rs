@@ -12,7 +12,7 @@ use super::theme;
 use crate::game_state::GameState;
 use crate::save_load::AUTOSAVE_MINUTES;
 use crate::settings::{
-    FogStyle, FrameLimit, HealthBars, MarkerStyle, RenderScale, Settings, SettingsMenu,
+    FogStyle, FrameLimit, HealthBars, HudLayout, MarkerStyle, RenderScale, Settings, SettingsMenu,
 };
 use crate::sound::{AudioPreview, Sample};
 use controls::Rows;
@@ -93,7 +93,17 @@ impl Page {
                 rows.fog(&mut s.fog_style);
             }
             Self::Interface => {
-                rows.section("SCALE");
+                rows.section("LAYOUT AND SCALE");
+                let hint = match s.hud_layout {
+                    HudLayout::Crown => "Floating panels with the minimap on the right.",
+                    HudLayout::Classic => "One bar with the minimap between the panels.",
+                };
+                rows.choices(
+                    "HUD layout",
+                    hint,
+                    &mut s.hud_layout,
+                    &[("Crown", HudLayout::Crown), ("Classic", HudLayout::Classic)],
+                );
                 rows.choices(
                     "Interface size",
                     "",
