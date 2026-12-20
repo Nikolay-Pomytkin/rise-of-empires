@@ -136,7 +136,7 @@ Buildings that train units can queue up to 10 orders, including the one in progr
 
 Citizens build everything and work in what they build:
 
-- **Building:** select citizens, pick a type of building from the command bar (Civilian, Military or Wonders), then a building of that type (hover a picture for its name, what it does and its cost; Back or Esc returns to the types), and click the map. That lays a foundation and pays its cost, and the selected citizens build it, faster with more builders: some kneel and saw planks, sawdust falling, others hammer at a trestle.
+- **Building:** select citizens and choose a building under Civilian, Military or Wonders. Hover over a picture for details, or expand **Catalog** with the up arrow to compare names, costs and requirements. Pick a building in either view and click the map. That lays a foundation and pays its cost, and the selected citizens build it, faster with more builders: some kneel and saw planks, sawdust falling, others hammer at a trestle.
 - **Where you can build:** on dry land, inside your borders, and clear of other buildings and resources. Everything except mines, lumber camps, barracks, stables, siege factories and cities must also have its centre inside a city's borders, so it may straddle the city line. Buildings snap to half tiles. The placement ghost turns red and says why when a spot is refused.
   - **[Plan a building](docs/city-planning/README.md).** Gold lines preview its streets on explored ground. Green outlines mark workplaces that would gain a bonus. The placement panel shows jobs, estimated output at full staffing and progress toward the next city size. The route can change as new obstacles appear.
   - **Inspect a city.** Select your city and click **Overview** for local employment, bonuses and workplace output per minute. Assigned workers include those on the way. Only workers who have arrived contribute to current output. Estimates are before storage limits and exclude trade, fishing and empire-wide income. Outlying workplaces appear under the city holding the land, but only distinct types inside the dashed circle count toward growth.
@@ -279,7 +279,7 @@ Fog of war covers the map. Your units and buildings see around them (`sight` in 
 - **P**, then left click (soldiers or warships selected): patrol. They go back and forth between where they stand and there, and stay selected. Right click or Esc puts it away
 - **Stance tiles** (soldiers or warships selected, on their card beside the orders): Aggressive, Defensive, Hold ground. The one they all have is lit
 - **E** (scouts selected): explore. Press it again, or give any other order, to call them off
-- **Esc**: pause; while placing a building, cancel it; on a page of the build menu, back to the building types. In the browser's full screen Chrome and Edge leave Esc to the game: to leave full screen, press Esc twice within a second, hold it down for a second or two, or use the button in the top right corner; while a sign-in waits for an emailed code, one press leaves full screen, and never gives the code up. Firefox and Safari keep Esc for leaving full screen, and the game can't have it there
+- **Esc**: pause; while placing a building, cancel it; in the building catalog, return to the grid on the same tab. In the browser's full screen Chrome and Edge leave Esc to the game: to leave full screen, press Esc twice within a second, hold it down for a second or two, or use the button in the top right corner; while a sign-in waits for an emailed code, one press leaves full screen, and never gives the code up. Firefox and Safari keep Esc for leaving full screen, and the game can't have it there
 - **C** (city selected): train a citizen. Right click the Citizen button to cancel one; its cost is refunded
 - **I**, **H** (barracks selected): train infantry, an archer. **V**, **M** (stable selected): train cavalry, a mounted archer
 - **Right click** with only a city, barracks or dockyard selected: set its rally point. On the ground (or water, for ships), new units go there; on a farm, lumber camp or mine, new citizens go straight to work (or help build it). Right click the building itself to clear it. A university has none: its scholars stay inside
@@ -389,7 +389,7 @@ Opponents at one level do not play alike. Each has a temperament, drawn from the
 ### Buildings
 
 1. Add the variant to `BuildingType` (and `BuildingType::ALL`)
-2. Add exactly one definition for it to `assets/data/buildings.roe`, with its `category` (Civilian, Military or Wonder: the page of the build menu it is on) and, if it waits for an age, its `required_age`
+2. Add exactly one definition for it to `assets/data/buildings.roe`, with its `category` (Civilian, Military or Wonder: the tab it appears under) and, if it waits for an age, its `required_age`
 3. Add the component and spawn path in `sim`
 4. Add it to `BUILD_MENU` in `client/src/ui/command_card.rs`, and map the sprite in `client/src/render/art.rs`. A wonder has one look for every culture (`tools/art/blender/wonders.py`); any other building has one per culture
 

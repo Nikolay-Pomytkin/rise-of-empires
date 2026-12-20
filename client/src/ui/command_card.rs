@@ -1,7 +1,6 @@
 //! The command card changes with the selection in either HUD layout.
 //!
-//! - Citizens selected: the build menu, in two steps: a building type
-//!   (civilian, military, wonders), then a building of that type.
+//! - Citizens selected: a tabbed building grid and an expandable catalog.
 //! - A town center or barracks: units to train.
 //! - A library: a table of research, a row per line (and the ages) and a
 //!   column per level, everything shown whether it can be researched yet
@@ -11,6 +10,7 @@
 //!
 //! - A building under construction or a workplace: what's going on there.
 
+mod build;
 mod floating;
 
 use std::collections::HashMap;
@@ -51,7 +51,7 @@ fn queued_population(snapshot: &WorldSnapshot, session: &SimSession, player: Pla
         .sum()
 }
 
-/// The build menu, in the order it is shown: each building type's page
+/// The build menu, in the order it is shown: each building tab
 /// shows its own, in this order (see [`BuildingCategory`]).
 const BUILD_MENU: [BuildingType; 36] = [
     BuildingType::Farm,
@@ -91,32 +91,6 @@ const BUILD_MENU: [BuildingType; 36] = [
     BuildingType::HadronCollider,
     BuildingType::Cosmodrome,
 ];
-
-/// The building whose art stands for a building type in the menu.
-fn category_art(category: BuildingCategory) -> BuildingType {
-    match category {
-        BuildingCategory::Civilian => BuildingType::TownCenter,
-        BuildingCategory::Military => BuildingType::Barracks,
-        BuildingCategory::Wonder => BuildingType::GreatPyramid,
-    }
-}
-
-/// What a building type's page holds, for its tile's tooltip.
-fn category_about(category: BuildingCategory) -> &'static str {
-    match category {
-        BuildingCategory::Civilian => {
-            "Town centers, workplaces, storehouses and places of learning."
-        }
-        BuildingCategory::Military => {
-            "Where soldiers, siege engines and ships are made, and castles."
-        }
-        BuildingCategory::Wonder => {
-            "Huge, costly and slow to raise, each with a bonus of its own. There is only one \
-             of each in the world: the first empire to finish one keeps it, and everyone \
-             else's foundation of it is lost."
-        }
-    }
-}
 
 /// What the card shows for the current selection.
 enum Card {
@@ -327,7 +301,7 @@ struct Tile {
     icon: Option<theme::Portrait>,
     /// Why it can't be used now besides the price, for the tooltip.
     blocker: Option<String>,
-    /// A name written across the bottom of an icon tile (a building type).
+    /// A name written across the bottom of an icon tile.
     caption: Option<String>,
     /// A picture at the top of the tooltip: a unit upgrade's new unit.
     picture: Option<theme::Portrait>,
@@ -423,7 +397,7 @@ pub fn ui_command_card(
     if session.watching() {
         return;
     }
-    // The building the tutorial's step wants laid, and its page.
+    // The building the tutorial's step wants laid, and its tab.
     let focus = tutorial.focus();
     let wanted = focus.and_then(|focus| focus.building());
     let wanted_category =
@@ -507,11 +481,7 @@ pub fn ui_command_card(
             }
             let info = session.info.as_ref()?;
             let category = info.building_def(building)?.category;
-            let visible = match placement.category {
-                Some(page) => category == page,
-                None => building == category_art(category),
-            };
-            if !visible {
+            if category != placement.category {
                 return None;
             }
             if let Some(image) = build_icons.0.get(&building) {
@@ -534,174 +504,100 @@ pub fn ui_command_card(
         return;
     };
     let mode = settings.hud_layout;
-    let well = super::bar_layout(ctx.viewport_rect(), &settings).commands;
+    let hud = super::bar_layout(ctx.viewport_rect(), &settings);
     // Leaving the citizens' build menu cancels placement and starts the
     // menu over.
-    if !matches!(card, Card::Build) && (placement.placing.is_some() || placement.category.is_some())
+    if !matches!(card, Card::Build)
+        && (placement.placing.is_some()
+            || placement.catalog_focus.is_some()
+            || placement.category != BuildingCategory::Civilian)
     {
         placement.placing = None;
-        placement.category = None;
+        placement.category = BuildingCategory::Civilian;
+        placement.catalog_focus = None;
     }
-
+    // The card stays visible behind the pause menu, but takes no orders
+    // there: the snapshot doesn't move while paused, so repeated presses
+    // would all look affordable and pile up for when the game resumes. The
+    // same while a local match waits for its art or its tips.
+    let waiting = (art_loading.0 || tips.holds()) && !session.remote;
+    let running = *state.get() == crate::game_state::GameState::InGame && !waiting;
     let mut order: Option<GameCommand> = None;
     let selected = selection.selected.first().copied();
-    floating::show_card(ctx, well, mode, &card, selected, |ui, width| {
+    floating::show_card(ctx, hud.commands, mode, &card, selected, |ui, width| {
         match &card {
-            Card::Build => match placement.category {
-                // First the building type.
-                None => {
-                    let tiles: Vec<(BuildingCategory, Tile)> = BuildingCategory::ALL
-                        .iter()
-                        .map(|&category| {
-                            let tile = Tile {
-                                title: category.name().to_owned(),
-                                tooltip: category_about(category).to_owned(),
-                                enabled: true,
-                                icon: icons.get(&category_art(category)).copied(),
-                                caption: Some(category.name().to_owned()),
-                                glow: wanted_category == Some(category),
-                                ..Default::default()
-                            };
-                            (category, tile)
-                        })
-                        .collect();
-                    if let Some(index) = floating::categories(ui, &tiles) {
-                        placement.category = Some(tiles[index].0);
-                        placement.page = 0;
-                    }
+            Card::Build => {
+                if !running {
+                    ui.disable();
                 }
-                // Then a building of that type, or back.
-                Some(category) => {
-                    heading(ui, category.name(), width);
-                    // What the player holds, for what the buildings here
-                    // require of them.
-                    let holdings = session
-                        .info
-                        .as_ref()
-                        .map(|info| info.holdings(player.id, &snapshot));
-                    let mut tiles: Vec<(BuildingType, Tile)> = BUILD_MENU
-                        .iter()
-                        .filter_map(|&building| {
-                            let info = session.info.as_ref()?;
-                            let def = info.building_def(building)?;
-                            if def.category != category {
-                                return None;
-                            }
-                            let mut tile = build_tile(def, &player, &placement);
-                            tile.icon = icons.get(&building).copied();
-                            tile.glow = wanted == Some(building);
-                            let blocker = info
-                                .locked_because(building, &player.researched_techs)
-                                .or_else(|| {
-                                    (building == BuildingType::TownCenter)
-                                        .then(|| city_limit_reached(&session, &snapshot, &player))
-                                        .flatten()
-                                })
-                                .or_else(|| build_blocker(def, &player, &snapshot, info, &roster));
-                            if def.is_wonder() {
-                                tile.time = crew_time(def, session.tick_rate);
-                            }
-                            if let Some(blocker) = blocker {
+                // What the player holds, for what the buildings here
+                // require of them.
+                let holdings = session
+                    .info
+                    .as_ref()
+                    .map(|info| info.holdings(player.id, &snapshot));
+                let tiles: Vec<_> = BUILD_MENU
+                    .iter()
+                    .filter_map(|&building| {
+                        let info = session.info.as_ref()?;
+                        let def = info.building_def(building)?;
+                        if def.category != placement.category {
+                            return None;
+                        }
+                        let mut tile = build_tile(def, &player, &placement);
+                        tile.icon = icons.get(&building).copied();
+                        if def.category == BuildingCategory::Military {
+                            tile.caption = Some(if building == BuildingType::SiegeFactory {
+                                "Siege".to_owned()
+                            } else {
+                                def.name.clone()
+                            });
+                        }
+                        tile.glow = wanted == Some(building);
+                        let blocker = info
+                            .locked_because(building, &player.researched_techs)
+                            .or_else(|| {
+                                (building == BuildingType::TownCenter)
+                                    .then(|| city_limit_reached(&session, &snapshot, &player))
+                                    .flatten()
+                            })
+                            .or_else(|| build_blocker(def, &player, &snapshot, info, &roster));
+                        if def.is_wonder() {
+                            tile.time = crew_time(def, session.tick_rate);
+                        }
+                        if let Some(blocker) = blocker {
+                            tile.enabled = false;
+                            tile.blocker = Some(blocker);
+                            // The blocker says why; a red "Need 600
+                            // stone" under "Built by the Romans" only
+                            // misleads.
+                            tile.short = ResourceBundle::ZERO;
+                        }
+                        // What it requires, ticked off, unless it is no
+                        // longer theirs to build at all.
+                        if wonder_taken(def, &player, &snapshot, &roster).is_none() {
+                            tile.checklist = holdings
+                                .as_ref()
+                                .map(|holdings| info.checklist(building, holdings))
+                                .unwrap_or_default();
+                            if tile.checklist.iter().any(|line| !line.met) {
                                 tile.enabled = false;
-                                tile.blocker = Some(blocker);
-                                // The blocker says why; a red "Need 600
-                                // stone" under "Built by the Romans" only
-                                // misleads.
-                                tile.short = ResourceBundle::ZERO;
+                                tile.pin = Some(pins.is_pinned(&super::Pin::Building(building)));
                             }
-                            // What it requires, ticked off, unless it is no
-                            // longer theirs to build at all.
-                            if wonder_taken(def, &player, &snapshot, &roster).is_none() {
-                                tile.checklist = holdings
-                                    .as_ref()
-                                    .map(|holdings| info.checklist(building, holdings))
-                                    .unwrap_or_default();
-                                if tile.checklist.iter().any(|line| !line.met) {
-                                    tile.enabled = false;
-                                    tile.pin =
-                                        Some(pins.is_pinned(&super::Pin::Building(building)));
-                                }
-                            }
-                            Some((building, tile))
+                        }
+                        Some(build::Entry {
+                            kind: building,
+                            footprint: def.footprint,
+                            tile,
                         })
-                        .collect();
-                    // More than fit at a size that can be told apart are
-                    // shown a page at a time.
-                    let page = page_of(tiles.len(), tiles_that_fit(ui, width), placement.page);
-                    placement.page = page.index;
-                    // The building wanted is on another page, or another
-                    // menu: the way there glows instead.
-                    let elsewhere = wanted.is_some()
-                        && !tiles[page.shown.clone()]
-                            .iter()
-                            .any(|(building, _)| Some(*building) == wanted);
-                    let on_this_menu = wanted_category == Some(category);
-                    let mut tiles: Vec<(MenuTile, Tile)> = tiles
-                        .drain(page.shown.clone())
-                        .map(|(building, tile)| (MenuTile::Building(building), tile))
-                        .collect();
-                    if page.count > 1 {
-                        tiles.push((
-                            MenuTile::More,
-                            Tile {
-                                title: "More".to_owned(),
-                                subtitle: format!("{} of {}", page.index + 1, page.count),
-                                tooltip: format!(
-                                    "The next page of {} (page {} of {})",
-                                    category.name().to_lowercase(),
-                                    page.index + 1,
-                                    page.count
-                                ),
-                                enabled: true,
-                                glow: elsewhere && on_this_menu,
-                                ..Default::default()
-                            },
-                        ));
-                    }
-                    tiles.push((
-                        MenuTile::Back,
-                        Tile {
-                            title: "Back".to_owned(),
-                            subtitle: "Esc".to_owned(),
-                            tooltip: "Back to the building types".to_owned(),
-                            enabled: true,
-                            glow: elsewhere && !on_this_menu,
-                            ..Default::default()
-                        },
-                    ));
-                    let click = icon_grid_clicks(ui, tiles.iter().map(|(_, t)| t), width);
-                    // A right click pins (or unpins) what a building
-                    // requires.
-                    if let Some(TileClick::Secondary(index)) = click {
-                        if let (MenuTile::Building(building), Some(_)) =
-                            (&tiles[index].0, tiles[index].1.pin)
-                        {
-                            pins.toggle(super::Pin::Building(*building));
-                        }
-                    }
-                    let picked = match click {
-                        Some(TileClick::Primary(index)) => Some(index),
-                        _ => None,
-                    };
-                    if let Some(index) = picked {
-                        match tiles[index].0 {
-                            MenuTile::Building(building) => {
-                                placement.placing = if placement.placing == Some(building) {
-                                    None
-                                } else {
-                                    Some(building)
-                                };
-                            }
-                            MenuTile::More => placement.page = page.index + 1,
-                            MenuTile::Back => {
-                                placement.category = None;
-                                placement.placing = None;
-                                placement.page = 0;
-                            }
-                        }
+                    })
+                    .collect();
+                if let Some(action) = build::show(ui, &hud, &placement, &tiles, wanted_category) {
+                    if running {
+                        action.apply(&mut placement, &mut pins, &mut input);
                     }
                 }
-            },
+            }
             Card::Train {
                 building,
                 units,
@@ -1180,12 +1076,6 @@ pub fn ui_command_card(
             }
         }
     });
-    // The card stays visible behind the pause menu, but takes no orders
-    // there: the snapshot doesn't move while paused, so repeated presses
-    // would all look affordable and pile up for when the game resumes. The
-    // same while a local match waits for its art or its tips.
-    let waiting = (art_loading.0 || tips.holds()) && !session.remote;
-    let running = *state.get() == crate::game_state::GameState::InGame && !waiting;
     if let (Some(order), true) = (order, running) {
         session.enqueue(order);
     }
@@ -2389,60 +2279,9 @@ fn note_line(ui: &mut egui::Ui, text: &str) {
     );
 }
 
-/// Tiles in rows of [`COLUMNS`]. Returns the index of the one clicked.
 /// Largest and smallest side of an art cell, in points.
 const ICON_MAX: f32 = 72.0;
 const ICON_MIN: f32 = 40.0;
-
-/// The smallest side a build menu tile is drawn at before its page is
-/// split ([`page_of`]): smaller, its picture can't be made out.
-const PAGE_ICON_MIN: f32 = 52.0;
-
-/// How many cells of [`PAGE_ICON_MIN`] fit in `width` and the height left.
-fn tiles_that_fit(ui: &egui::Ui, width: f32) -> usize {
-    let columns = (width / PAGE_ICON_MIN).floor().max(1.0) as usize;
-    let rows = (ui.available_height() / PAGE_ICON_MIN).floor().max(1.0) as usize;
-    columns * rows
-}
-
-/// A tile of a building type's page: a building, the next page, or back.
-#[derive(Clone, Copy)]
-enum MenuTile {
-    Building(BuildingType),
-    More,
-    Back,
-}
-
-/// Which of a page's buildings are shown.
-#[derive(Debug, PartialEq)]
-struct Page {
-    /// The buildings shown, by their place in the page's list.
-    shown: std::ops::Range<usize>,
-    /// This page, from 0, and how many there are.
-    index: usize,
-    count: usize,
-}
-
-/// The page `wanted` (wrapping round) of `buildings` buildings, when `fits`
-/// tiles fit: all of them and Back if they fit, or else as many as fit
-/// beside a More tile and Back, page by page (at least one each).
-fn page_of(buildings: usize, fits: usize, wanted: usize) -> Page {
-    if buildings < fits {
-        return Page {
-            shown: 0..buildings,
-            index: 0,
-            count: 1,
-        };
-    }
-    let per = fits.saturating_sub(2).max(1);
-    let count = buildings.div_ceil(per).max(1);
-    let index = wanted % count;
-    Page {
-        shown: index * per..((index + 1) * per).min(buildings),
-        index,
-        count,
-    }
-}
 
 /// The side of square cells that fits `count` of them, edge to edge, in
 /// `width` and the height left in the well.
@@ -2479,9 +2318,8 @@ fn gate_upgrade_grid<'a>(
     }
 }
 
-/// Square art cells in a grid with no gaps (the build menu, units to
-/// train). Hovering one shows its name, description and cost. Returns the
-/// index of the one clicked.
+/// Square art cells for units to train. Hover for name, description and cost.
+/// Returns the index of the one clicked.
 fn icon_grid<'a>(
     ui: &mut egui::Ui,
     tiles: impl Iterator<Item = &'a Tile>,
@@ -2918,18 +2756,23 @@ fn paint_cell(ui: &egui::Ui, rect: egui::Rect, tile: &Tile, hovered: bool) {
         egui::StrokeKind::Inside,
     );
     if tile.glow {
-        // The tutorial's tile: a bright edge breathing in and out.
-        let time = ui.ctx().input(|input| input.time) as f32;
-        let pulse = 0.5 + 0.5 * (time * 4.0).sin();
-        let colour = theme::with_alpha(palette::GOLD_BRIGHT, (140.0 + 115.0 * pulse) as u8);
-        painter.rect_stroke(
-            rect.shrink(1.0),
-            0.0,
-            Stroke::new(2.0 + 1.5 * pulse, colour),
-            egui::StrokeKind::Inside,
-        );
-        ui.ctx().request_repaint();
+        tutorial_glow(ui, rect);
     }
+}
+
+fn tutorial_glow(ui: &egui::Ui, rect: egui::Rect) {
+    let painter = ui.painter();
+    // The tutorial's tile: a bright edge breathing in and out.
+    let time = ui.ctx().input(|input| input.time) as f32;
+    let pulse = 0.5 + 0.5 * (time * 4.0).sin();
+    let colour = theme::with_alpha(palette::GOLD_BRIGHT, (140.0 + 115.0 * pulse) as u8);
+    painter.rect_stroke(
+        rect.shrink(1.0),
+        0.0,
+        Stroke::new(2.0 + 1.5 * pulse, colour),
+        egui::StrokeKind::Inside,
+    );
+    ui.ctx().request_repaint();
 }
 
 fn icon_tooltip(ui: &mut egui::Ui, tile: &Tile) {
@@ -3074,32 +2917,6 @@ mod tests {
     }
 
     #[test]
-    fn a_page_too_full_to_tell_apart_is_split_with_a_more_tile() {
-        use super::{page_of, Page};
-        // All fit, with Back: one page.
-        assert_eq!(
-            page_of(7, 12, 0),
-            Page {
-                shown: 0..7,
-                index: 0,
-                count: 1
-            }
-        );
-        assert_eq!(page_of(11, 12, 3).count, 1);
-        // Seventeen wonders where twelve tiles fit: ten a page, beside More
-        // and Back, and every one on some page.
-        let first = page_of(17, 12, 0);
-        let second = page_of(17, 12, 1);
-        assert_eq!((first.shown.clone(), first.count), (0..10, 2));
-        assert_eq!(second.shown, 10..17);
-        // Past the last page it wraps round to the first.
-        assert_eq!(page_of(17, 12, 2), first);
-        // However little room there is, a page shows a building.
-        assert_eq!(page_of(17, 1, 0).shown, 0..1);
-        assert_eq!(page_of(17, 1, 16).shown, 16..17);
-    }
-
-    #[test]
     fn the_build_menu_has_every_building_once_and_every_type_some() {
         // A gate is laid with its wall, never by itself.
         for building in BuildingType::ALL {
@@ -3118,11 +2935,6 @@ mod tests {
                     .for_type(b)
                     .is_some_and(|def| def.category == category)),
                 "{category:?} is empty"
-            );
-            let art = data.building_defs.for_type(category_art(category)).unwrap();
-            assert_eq!(
-                art.category, category,
-                "{category:?}'s tile shows another type"
             );
         }
     }
@@ -3523,32 +3335,6 @@ mod tests {
         assert!(ctx.egui_wants_pointer_input());
         frame(vec![button(false)]);
         frame(Vec::new());
-    }
-
-    #[test]
-    fn each_painted_category_has_its_own_click_area_in_a_narrow_card() {
-        let tiles = BuildingCategory::ALL.map(|category| {
-            (
-                category,
-                Tile {
-                    enabled: true,
-                    title: category.name().to_owned(),
-                    ..Default::default()
-                },
-            )
-        });
-        for (index, x) in [25., 80., 135.].into_iter().enumerate() {
-            let mut clicked = None;
-            click_card(
-                vec2(160., 110.),
-                egui::pos2(x, 55.),
-                egui::PointerButton::Primary,
-                |ui| {
-                    clicked = floating::categories(ui, &tiles).or(clicked);
-                },
-            );
-            assert_eq!(clicked, Some(index));
-        }
     }
 
     #[test]
