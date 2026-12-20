@@ -3,9 +3,8 @@
 //! unit nearest the middle of the screen; a double click selects them all.
 //! Each shows how many are idle, and dims when there are none.
 //!
-//! They are drawn in the minimap's area ([`show`], from `ui_minimap`), as
-//! part of the bar: over the minimap for the pointer, and dimmed with the
-//! rest of the bar under the pause menu, where they take no clicks.
+//! Both controls follow the lower slopes as the map resizes. Crown gives
+//! them separate input areas so the ground between them stays playable.
 
 use bevy::prelude::*;
 use bevy_egui::egui;
@@ -116,7 +115,7 @@ fn idle_units(session: &SimSession, kind: Idle, player: PlayerId) -> Vec<(Entity
         .collect()
 }
 
-/// Draw the buttons into the minimap's area `ui`, laid out for `layout`,
+/// Draw the two idle buttons next to the lower point of the map,
 /// and while `interactive` (the match isn't paused) act on clicks: the idle
 /// unit nearest `looking_at` (grid), or on a double click every idle one.
 pub fn show(
@@ -128,23 +127,30 @@ pub fn show(
     interactive: bool,
 ) {
     let player = selection.active_player;
-    let [_, right, _, left] = super::minimap::housing_corners(layout);
-    let radius = RADIUS * layout.minimap_scale.max(0.6);
-    let y = layout.minimap.bottom() - radius - 8.0;
-    let spots = [
-        (Idle::Citizens, pos2(left.x + radius - 2.0, y)),
-        (Idle::Military, pos2(right.x - radius + 2.0, y)),
-    ];
-    for (kind, at) in spots {
+    for (kind, rect) in button_rects(layout) {
         let idle = idle_units(session, kind, player);
-        let rect = egui::Rect::from_center_size(at, vec2(2.0 * radius, 2.0 * radius));
+        let id = egui::Id::new(("idle_button", kind as u8));
+        let response = if layout.map_slot.is_some() {
+            ui.interact(rect, id, egui::Sense::click())
+        } else {
+            egui::Area::new(id)
+                .fixed_pos(rect.min)
+                .constrain(false)
+                .show(ui.ctx(), |ui| {
+                    ui.allocate_exact_size(rect.size(), egui::Sense::click()).1
+                })
+                .inner
+        };
+        paint_button(
+            ui.painter(),
+            rect,
+            kind,
+            idle.len(),
+            interactive && response.hovered(),
+        );
         if !interactive {
-            paint_button(ui.painter(), rect, kind, idle.len(), false);
             continue;
         }
-        let id = ui.id().with(("idle_button", kind as u8));
-        let response = ui.interact(rect, id, egui::Sense::click());
-        paint_button(ui.painter(), rect, kind, idle.len(), response.hovered());
         let response = response.on_hover_text(format!(
             "Idle {} ({}): click for the nearest, double-click for all",
             kind.label(),
@@ -163,8 +169,26 @@ pub fn show(
     }
 }
 
+/// Put the medallions just outside the lower two edges. The distance
+/// along the edge normal includes a narrow ink rim. Move them outwards
+/// when necessary to keep their bottoms inside the map's bounding box.
+pub(super) fn button_rects(layout: &BarLayout) -> [(Idle, egui::Rect); 2] {
+    let map = layout.minimap;
+    let aspect = map.height() / map.width();
+    let r = (RADIUS * layout.minimap_scale.clamp(0.72, 1.3)).min(map.height() * 0.15);
+    let offset = (r + 2.) * (1. + aspect * aspect).sqrt();
+    let dx = (map.width() * 0.29)
+        .max((offset + r + 2.) / aspect)
+        .min(map.width() / 2. - r);
+    let y = map.bottom() - (aspect * dx - offset).max(r);
+    let rect = |sign: f32| {
+        egui::Rect::from_center_size(pos2(map.center().x + sign * dx, y), vec2(2. * r, 2. * r))
+    };
+    [(Idle::Citizens, rect(-1.)), (Idle::Military, rect(1.))]
+}
+
 /// A round button: a dark disc in a gold ring, the kind's emblem, and how
-/// many are idle on a small plaque at its upper right.
+/// many are idle on a small plaque facing away from the diamond.
 fn paint_button(
     painter: &egui::Painter,
     rect: egui::Rect,
@@ -179,6 +203,7 @@ fn paint_button(
     } else {
         palette::INK_DEEP
     };
+    painter.circle_filled(centre, r + 3., palette::INK_DEEP);
     painter.circle_filled(centre, r, fill);
     painter.circle_stroke(centre, r - 1.0, Stroke::new(2.0_f32, palette::GOLD));
     painter.circle_stroke(centre, r - 4.0, Stroke::new(1.0_f32, palette::GOLD_DIM));
@@ -193,7 +218,8 @@ fn paint_button(
     }
     if count > 0 {
         let text = count.to_string();
-        let corner = centre + vec2(r * 0.72, -r * 0.72);
+        let sign = if kind == Idle::Citizens { -1. } else { 1. };
+        let corner = centre + vec2(sign * r * 0.68, -r * 0.68);
         let galley = painter.layout_no_wrap(text, FontId::proportional(11.0), palette::GOLD_BRIGHT);
         let plaque = egui::Rect::from_center_size(corner, galley.size() + vec2(8.0, 2.0));
         painter.rect(
@@ -212,7 +238,7 @@ fn paint_button(
 }
 
 /// Two swords crossed, blades up, `reach` from the middle to each tip.
-fn paint_swords(painter: &egui::Painter, centre: Pos2, reach: f32, color: Color32) {
+pub(super) fn paint_swords(painter: &egui::Painter, centre: Pos2, reach: f32, color: Color32) {
     for side in [-1.0f32, 1.0] {
         let tip = centre + vec2(side * reach, -reach);
         let pommel = centre + vec2(-side * reach * 0.8, reach * 0.8);

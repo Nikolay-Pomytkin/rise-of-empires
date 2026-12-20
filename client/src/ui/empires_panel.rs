@@ -1,5 +1,5 @@
 //! The empires in the match: a list at the bottom right, just above the
-//! bar, one row each on a band of its team colour: the empire, its age and
+//! minimap, one row each on a band of its team colour: the empire, its age and
 //! its score, with who plays it (or how it stands) beside the name.
 //!
 //! Opponents often start across the sea, out of sight; this is where the
@@ -11,7 +11,7 @@ use bevy_egui::{egui, EguiContexts};
 use egui::{pos2, vec2, Align2, Color32, FontId, Mesh, Rect, Stroke};
 use shared::PlayerStatus;
 
-use super::hud_bar::bar_height;
+use super::hud_bar::bar_layout;
 use super::score::Score;
 use super::theme::{self, palette};
 use crate::session::{MatchRoster, Seat, SeatKind, SimSession};
@@ -22,8 +22,8 @@ const ROW: egui::Vec2 = egui::vec2(320.0, 22.0);
 const SCORE_WIDTH: f32 = 40.0;
 /// The age's column, left of the score.
 const AGE_WIDTH: f32 = 30.0;
-/// Space between the list and the top of the bar.
-const ABOVE_BAR: f32 = 12.0;
+/// Keep the upper tip of the minimap clear.
+const MAP_GAP: f32 = 12.0;
 
 pub fn ui_empires_panel(
     mut contexts: EguiContexts,
@@ -42,53 +42,68 @@ pub fn ui_empires_panel(
         return;
     };
 
+    let screen = ctx.viewport_rect();
+    let hud = bar_layout(screen, &settings);
+    let bottom = hud.minimap.top().min(hud.panel_top()) - MAP_GAP;
+    let top = super::limits::below_column(ctx, screen.top() + super::top_bar::height(ctx) + 8.);
+    let room = bottom - top;
+    if room < ROW.y {
+        // A tip or open goals panel temporarily occupies the space.
+        return;
+    }
     egui::Area::new(egui::Id::new("empires_panel"))
-        .anchor(
-            Align2::RIGHT_BOTTOM,
-            [0.0, -(bar_height(&settings) + ABOVE_BAR)],
-        )
+        .pivot(Align2::RIGHT_BOTTOM)
+        .fixed_pos(pos2(screen.right(), bottom))
+        .constrain(false)
         .show(ctx, |ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            let victory = session.info.as_ref().map(|info| info.victory());
-            let territory = victory == Some(shared::VictoryCondition::Territory);
-            let wonder_race = victory == Some(shared::VictoryCondition::Wonders);
-            for seat in &roster.seats {
-                let player = snapshot
-                    .players
-                    .iter()
-                    .find(|player| player.id == seat.player);
-                let info = session.info.as_ref();
-                let standing = Standing {
-                    status: player.map_or(PlayerStatus::Playing, |p| p.status),
-                    land: territory.then(|| player.map_or(0, |p| p.land_share)),
-                    wonders: wonder_race
-                        .then(|| info.map_or(0, |info| info.wonders_held(seat.player, snapshot))),
-                };
-                let age = player
-                    .and_then(|p| info?.tech_tree().get_age(&p.current_age.0))
-                    .map_or(1, |age| age.order);
-                let score = player.map(|player| {
-                    Score::of(
-                        player,
-                        &snapshot.entities,
-                        |building| Some(info?.building_def(building)?.cost),
-                        age,
-                    )
+            ui.set_width(ROW.x);
+            egui::ScrollArea::vertical()
+                .max_height(room)
+                .min_scrolled_height(ROW.y)
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    let victory = session.info.as_ref().map(|info| info.victory());
+                    let territory = victory == Some(shared::VictoryCondition::Territory);
+                    let wonder_race = victory == Some(shared::VictoryCondition::Wonders);
+                    for seat in &roster.seats {
+                        let player = snapshot
+                            .players
+                            .iter()
+                            .find(|player| player.id == seat.player);
+                        let info = session.info.as_ref();
+                        let standing = Standing {
+                            status: player.map_or(PlayerStatus::Playing, |p| p.status),
+                            land: territory.then(|| player.map_or(0, |p| p.land_share)),
+                            wonders: wonder_race.then(|| {
+                                info.map_or(0, |info| info.wonders_held(seat.player, snapshot))
+                            }),
+                        };
+                        let age = player
+                            .and_then(|p| info?.tech_tree().get_age(&p.current_age.0))
+                            .map_or(1, |age| age.order);
+                        let score = player.map(|player| {
+                            Score::of(
+                                player,
+                                &snapshot.entities,
+                                |building| Some(info?.building_def(building)?.cost),
+                                age,
+                            )
+                        });
+                        // The wonders it holds, finished.
+                        let wonders: Vec<String> = snapshot
+                            .entities
+                            .iter()
+                            .filter(|e| e.owner == Some(seat.player) && e.construction.is_none())
+                            .filter_map(|e| match e.entity_type {
+                                shared::EntityType::Building(kind) => info?.building_def(kind),
+                                _ => None,
+                            })
+                            .filter(|def| def.is_wonder())
+                            .map(|def| def.name.clone())
+                            .collect();
+                        seat_row(ui, seat, score, age, standing, &wonders, session.seed);
+                    }
                 });
-                // The wonders it holds, finished.
-                let wonders: Vec<String> = snapshot
-                    .entities
-                    .iter()
-                    .filter(|e| e.owner == Some(seat.player) && e.construction.is_none())
-                    .filter_map(|e| match e.entity_type {
-                        shared::EntityType::Building(kind) => info?.building_def(kind),
-                        _ => None,
-                    })
-                    .filter(|def| def.is_wonder())
-                    .map(|def| def.name.clone())
-                    .collect();
-                seat_row(ui, seat, score, age, standing, &wonders, session.seed);
-            }
         });
 }
 

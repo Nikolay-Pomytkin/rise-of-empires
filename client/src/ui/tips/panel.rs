@@ -44,7 +44,8 @@ impl Panel {
             // The goals panel and pinned research have priority in this column.
             let strip = ui::top_bar::height(ctx) + 12.;
             let top = ui::limits::below_column(ctx, strip);
-            let height = screen.height() - ui::hud_height(settings) - top - 10.;
+            let hud = ui::bar_layout(screen, settings);
+            let height = hud.minimap.top().min(hud.panel_top()) - screen.top() - top - 10.;
             if top > strip && height < 240. {
                 return None;
             }
@@ -122,6 +123,7 @@ impl Panel {
         let layout = self.layout(ctx, tip, settings)?;
         let draw = |ui: &mut Ui| self.draw(ui, &layout, index, settings.show_tips);
         if self.compact {
+            ui::limits::column_reaches(ctx, layout.panel.bottom());
             // No screen-sized area, scrim, keyboard grab or modal layer online.
             return egui::Area::new(egui::Id::new("compact_tip"))
                 .fixed_pos(layout.panel.min)

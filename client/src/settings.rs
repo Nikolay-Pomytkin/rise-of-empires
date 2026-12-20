@@ -34,6 +34,16 @@ pub enum MarkerStyle {
     Ripple,
 }
 
+/// Placement of the lower match panels. Both layouts use the Crown top bar.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum HudLayout {
+    /// Floating selection and orders on the left, minimap on the right.
+    #[default]
+    Crown,
+    /// A single bar with the minimap between orders and selection.
+    Classic,
+}
+
 /// When unit and building health bars are drawn.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub enum HealthBars {
@@ -196,7 +206,7 @@ pub struct Settings {
     /// Only a custom start records these. No seed, saved game or online seats.
     pub last_match: Option<LastMatch>,
     /// Pan when the cursor is near the screen's left, right or top edge, or
-    /// rests just above the bottom bar.
+    /// rests above a lower panel or along the exposed bottom edge.
     pub edge_pan: bool,
     /// Camera pan speed, as a multiple of the default.
     pub pan_speed: f32,
@@ -207,12 +217,12 @@ pub struct Settings {
     pub fullscreen: bool,
     /// The developer readout in the top-right corner (F3).
     pub show_debug: bool,
-    /// Size of the command panel (bottom left), as a multiple of the default.
+    pub hud_layout: HudLayout,
+    /// Size of the command panel, as a multiple of the default.
     pub command_panel_size: f32,
-    /// Size of the minimap (bottom centre), as a multiple of the default.
+    /// Size of the minimap, as a multiple of the default.
     pub minimap_size: f32,
-    /// Size of the selection panel (bottom right), as a multiple of the
-    /// default.
+    /// Size of the selection panel, as a multiple of the default.
     pub selection_panel_size: f32,
     /// The name other players see in multiplayer.
     pub player_name: String,
@@ -293,6 +303,7 @@ impl Default for Settings {
             ui_scale: 1.0,
             fullscreen: false,
             show_debug: false,
+            hud_layout: HudLayout::default(),
             command_panel_size: 1.0,
             minimap_size: 1.0,
             selection_panel_size: 1.0,
@@ -559,6 +570,7 @@ mod tests {
             ui_scale: 1.25,
             fullscreen: true,
             show_debug: true,
+            hud_layout: HudLayout::Classic,
             command_panel_size: 1.2,
             minimap_size: 0.85,
             selection_panel_size: 1.0,
@@ -598,6 +610,7 @@ mod tests {
             ambience_volume: 0.4,
         };
         assert_eq!(settings.defaults().last_match, settings.last_match);
+        assert_eq!(settings.defaults().hud_layout, HudLayout::Crown);
         let text = settings.encode().unwrap();
         assert_eq!(Settings::parse(&text), Some(settings));
     }
@@ -609,6 +622,7 @@ mod tests {
         assert_eq!(settings.pan_speed, *Settings::PAN_SPEED_RANGE.end());
         assert_eq!(settings.ui_scale, 1.0);
         assert_eq!(settings.minimap_size, *Settings::PANEL_SIZE_RANGE.end());
+        assert_eq!(settings.hud_layout, HudLayout::Crown);
         assert!(settings.last_match.is_none());
         // Settings saved before the panel sizes existed get the defaults.
         assert_eq!(settings.command_panel_size, 1.0);

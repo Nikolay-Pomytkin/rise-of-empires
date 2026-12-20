@@ -1,5 +1,4 @@
-//! Selection, in the command bar's right section. Fed by snapshot fields,
-//! not sim components.
+//! Selection details in the lower HUD, fed by snapshot fields.
 //!
 //! One selected entity shows a large portrait with its health and what it is
 //! doing. Several show a grid of small portraits; clicking one narrows the
@@ -7,7 +6,7 @@
 
 use bevy::ecs::system::NonSendMut;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts};
+use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Stroke};
 use shared::{
     CitizenActivity, EntityId, EntitySnapshot, EntityType, GameCommand, QueueKind, ResourceType,
@@ -22,10 +21,8 @@ use crate::session::SimSession;
 /// Portrait size for a single selection.
 const LARGE: f32 = 116.0;
 /// Portrait size in the multi-selection grid, and the gap between cells.
-const SMALL: f32 = 52.0;
+const SMALL: f32 = 39.0;
 const GAP: f32 = 6.0;
-/// Grid rows that fit in the well under the title.
-const GRID_ROWS: usize = 2;
 /// The Delete button, in the panel's top right corner.
 const DELETE_SIDE: f32 = 20.0;
 const DELETE_TIP: &str = "Delete (Delete key): kill the selected units at once, to make room \
@@ -36,6 +33,9 @@ pub fn ui_selection_panel(
     mut selection: ResMut<SelectionState>,
     mut session: NonSendMut<SimSession>,
     art: Option<Res<ArtAssets>>,
+    unit_icons: Res<super::UnitIcons>,
+    build_icons: Res<super::BuildIcons>,
+    images: Res<Assets<Image>>,
     cultures: Res<crate::game_state::PlayerCultures>,
     settings: Res<crate::settings::Settings>,
     cities: Res<crate::cities::CityNames>,
@@ -69,6 +69,23 @@ pub fn ui_selection_panel(
         .map(|entity| {
             let culture = cultures.of(entity.owner);
             let shown = shown_as(entity);
+            // Resolve by the selected owner's tier, including in replays.
+            // Looking up an icon starts its download on the web. Let the
+            // medallion show the compass until it arrives.
+            let painted = match shown {
+                EntityType::Unit(unit) => session
+                    .info
+                    .as_ref()
+                    .and_then(|info| unit_icons.0.get(&(unit, info.tier_of(entity.owner, unit)))),
+                EntityType::Building(building) => build_icons.0.get(&building),
+                EntityType::ResourceNode(_) => None,
+            };
+            if let Some(image) = painted {
+                return images.contains(image.id()).then(|| theme::Portrait {
+                    base: contexts.add_image(EguiTextureHandle::Strong(Handle::clone(image))),
+                    team: None,
+                });
+            }
             let era = match (shown, session.info.as_ref()) {
                 (EntityType::Unit(unit), Some(info)) => info.look_era(entity.owner, unit),
                 (_, Some(info)) => info.era_of(entity.owner),
@@ -188,11 +205,12 @@ pub fn ui_selection_panel(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
+    let mode = settings.hud_layout;
     let well = super::bar_layout(ctx.viewport_rect(), &settings).selection;
 
     let mut delete = false;
     let watching = session.watching();
-    super::hud_bar::show_panel(ctx, "selection_panel", well, |ui, width| {
+    super::hud_bar::show_panel(ctx, "selection_panel", well, mode, |ui, width| {
         if let Some(report) = overview.as_ref().filter(|_| ledger.is_some()) {
             super::planning::city_overview(
                 ui,
@@ -207,7 +225,12 @@ pub fn ui_selection_panel(
             return;
         }
         match selected.as_slice() {
-            [] => empty_state(ui, width, watching),
+            [] => {
+                scroll("no_selection").show(ui, |ui| {
+                    let width = ui.available_width();
+                    empty_state(ui, width, watching);
+                });
+            }
             [one] => single(
                 ui,
                 one,
@@ -218,7 +241,7 @@ pub fn ui_selection_panel(
                     city: city.as_deref(),
                     overview: town_id.is_some(),
                     city_name: city_name.as_deref(),
-                    stats: stats.as_deref(),
+                    stats,
                     fight: fight.as_deref(),
                     rival: rival(one).as_deref(),
                     trade: trade.as_deref(),
@@ -227,8 +250,8 @@ pub fn ui_selection_panel(
                 },
             ),
             many => {
-                if let Some(index) = grid(ui, many, &portraits, width, &names) {
-                    selection.select(vec![many[index].id]);
+                if let Some(ids) = grid(ui, many, &portraits, &names) {
+                    selection.select(ids);
                 }
             }
         }
@@ -282,7 +305,7 @@ fn delete_button(ui: &mut egui::Ui) -> bool {
 }
 
 fn title(ui: &mut egui::Ui, text: &str, width: f32, color: Color32) {
-    let galley = theme::display_galley(ui, text, 15.0, 1.0, color);
+    let galley = theme::display_galley_within(ui, text, 15.0, 1.0, color, width);
     let (rect, _) = ui.allocate_exact_size(vec2(width, 22.0), egui::Sense::hover());
     ui.painter().galley(
         rect.left_center() - vec2(0.0, galley.size().y / 2.0),
@@ -334,7 +357,7 @@ struct Lines<'a> {
     /// A town center's city: its name, which titles the panel.
     city_name: Option<&'a str>,
     /// Attack, armour and range.
-    stats: Option<&'a str>,
+    stats: Option<Stats<'a>>,
     /// Fighting, or settling in after capture.
     fight: Option<&'a str>,
     /// Whose it is, when it is a rival's.
@@ -372,7 +395,109 @@ fn back_inside_note(session: &SimSession, entity: &EntitySnapshot) -> Option<Str
     ))
 }
 
-/// Large portrait on the left; name, health and activity on the right.
+/// Keep the name, health, and action (Overview or Delete) fixed. Reports
+/// can extend below the viewport in small windows or at large font scales.
+fn scroll(salt: impl egui::AsIdSalt) -> egui::ScrollArea {
+    egui::ScrollArea::vertical()
+        .id_salt(salt)
+        .min_scrolled_height(0.)
+        .auto_shrink([false, false])
+}
+
+/// Reserve text space before sizing the medallion. At the narrowest sizes
+/// use the whole panel for the report.
+fn details_rect(
+    ui: &egui::Ui,
+    entity: &EntitySnapshot,
+    portrait: Option<theme::Portrait>,
+    kind: &str,
+) -> Rect {
+    let mut rect = ui.available_rect_before_wrap();
+    let side = (rect.width() - 220.).min(rect.height()).min(LARGE);
+    if side >= 54. {
+        let center = pos2(rect.left() + side / 2., rect.center().y);
+        if portrait.is_some_and(|p| p.team.is_some()) {
+            // Gates have layered art rather than a painted command icon.
+            let frame = Rect::from_center_size(center, vec2(side, side)).shrink(4.);
+            paint_portrait(ui.painter(), frame, entity, portrait, true, kind);
+        } else {
+            theme::paint_medallion(
+                ui.painter(),
+                center,
+                side / 2. - 10.,
+                portrait.map(|p| p.base),
+                false,
+            );
+        }
+        rect.min.x += side + 12.;
+    }
+    rect
+}
+
+/// Fit the short activity (or the city's size) beside the title only if
+/// both fit at full size. Return whether the activity was drawn here.
+fn heading(
+    ui: &mut egui::Ui,
+    name: &str,
+    subtitle: Option<&str>,
+    overview: bool,
+    tooltip: String,
+) -> bool {
+    let width = (ui.available_width() - if overview { 98. } else { DELETE_SIDE + GAP }).max(1.);
+    let size = if overview && width >= 180. {
+        19.
+    } else if width >= 190. {
+        22.
+    } else {
+        17.
+    };
+    let title = theme::display_galley_within(ui, name, size, 0.55, palette::GOLD_BRIGHT, width);
+    let (r, response) = ui.allocate_exact_size(vec2(width, 28.), egui::Sense::hover());
+    response.on_hover_text(tooltip);
+    let p = ui.painter();
+    let x = r.left() + title.size().x;
+    let at = |height| r.center().y - height / 2.;
+    p.galley(
+        pos2(r.left(), at(title.size().y)),
+        title,
+        palette::GOLD_BRIGHT,
+    );
+    let Some(label) = subtitle else { return false };
+    let text = p.layout_no_wrap(
+        label.to_owned(),
+        FontId::proportional(14.),
+        palette::PARCHMENT,
+    );
+    if x + 22. + text.size().x > r.right() {
+        return false;
+    }
+    p.vline(
+        x + 11.,
+        r.center().y - 7. ..=r.center().y + 7.,
+        Stroke::new(1., palette::GOLD_DIM),
+    );
+    p.galley(pos2(x + 22., at(text.size().y)), text, palette::PARCHMENT);
+    true
+}
+
+fn health(ui: &mut egui::Ui, current: u32, max: u32) {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 21.), egui::Sense::hover());
+    let hp = ui.painter().text(
+        r.right_center(),
+        Align2::RIGHT_CENTER,
+        format!("{current} / {max}"),
+        FontId::proportional(14.),
+        palette::PARCHMENT,
+    );
+    let width = hp.left() - r.left() - 12.;
+    if width > 8. {
+        let meter = Rect::from_min_size(r.left_center() + vec2(1., -3.5), vec2(width, 7.));
+        theme::paint_meter(ui.painter(), meter, current as f32 / max.max(1) as f32);
+    }
+}
+
+/// A single live selection. A busy town or an army under fire has more
+/// lines than an idle citizen, so only short reports get extra space.
 fn single(
     ui: &mut egui::Ui,
     entity: &EntitySnapshot,
@@ -381,113 +506,84 @@ fn single(
     names: &Names,
     lines: Lines,
 ) {
-    let (rect, _) = ui.allocate_exact_size(vec2(width, LARGE + 8.0), egui::Sense::hover());
-    let side = if lines.overview {
-        (width - 218.).clamp(0., LARGE)
-    } else {
-        LARGE
-    };
-    let frame = Rect::from_min_size(rect.min + vec2(0.0, 4.0), vec2(side, side));
     let kind = (names.thing)(shown_as(entity), entity);
-    if side > 30. {
-        paint_portrait(ui.painter(), frame, entity, portrait, true, &kind);
-    }
-
-    let painter = ui.painter();
-    let left = if side > 30. {
-        frame.right() + 14.0
-    } else {
-        rect.left()
-    };
-    let text_width = rect.right() - left;
-    let galley = theme::display_galley_within(
-        ui,
-        lines.city_name.unwrap_or(&kind),
-        16.0,
-        1.0,
-        palette::GOLD_BRIGHT,
-        if lines.overview {
-            (text_width - 98.).max(1.)
-        } else {
-            text_width
-        },
-    );
-    painter.galley(pos2(left, frame.top()), galley, palette::GOLD_BRIGHT);
-    // What it is, when it goes by another name: a town center under its
-    // city's, a citizen who is a scholar.
+    let mut rect = details_rect(ui, entity, portrait, &kind);
+    let status = status_line(entity, names);
+    let activity = status.as_deref().or(lines.trade).or(lines.standing);
     let is_a = match (lines.city_name, entity.vocation) {
         (Some(_), _) => Some(kind.clone()),
         (None, Some(_)) => Some((names.thing)(entity.entity_type, entity)),
-        (None, None) => None,
+        _ => None,
     };
-    let id = match is_a {
-        Some(is_a) => format!("{is_a} · #{}", entity.id.0),
-        None => format!("#{}", entity.id.0),
-    };
-    let (tag, tag_colour) = match lines.rival {
-        Some(owner) => (format!("{owner}'s · {id}"), theme::team_color(entity.owner)),
-        None => (id, palette::PARCHMENT_DIM),
-    };
-    painter.text(
-        pos2(left, frame.top() + 24.0),
-        Align2::LEFT_TOP,
-        tag,
-        FontId::proportional(11.0),
-        tag_colour,
-    );
-
-    let mut y = frame.top() + 46.0;
-    if let Some((current, max)) = entity.health {
-        let meter = Rect::from_min_size(pos2(left, y), vec2((text_width - 70.0).max(40.0), 7.0));
-        theme::paint_meter(painter, meter, current as f32 / max.max(1) as f32);
-        painter.text(
-            pos2(meter.right() + 8.0, meter.center().y),
-            Align2::LEFT_CENTER,
-            format!("{current} / {max}"),
-            FontId::proportional(11.5),
-            palette::PARCHMENT,
+    let subtitle = is_a.as_deref().or(activity);
+    let simple = width >= 300.
+        && lines.fight.is_none()
+        && lines.rival.is_none()
+        && lines.note.is_none()
+        && lines.city.is_none()
+        && activity.is_none_or(|s| s.len() <= 16)
+        && production_progress(entity).is_none();
+    if simple {
+        rect.min.y += ((rect.height() - 94.) / 2.).max(0.);
+    }
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+        ui.spacing_mut().item_spacing.y = if simple { 7. } else { 1. };
+        let tooltip = match lines.city_name {
+            Some(name) => format!("{name} · {kind} #{}", entity.id.0),
+            None => format!("{kind} #{}", entity.id.0),
+        };
+        let shown = heading(
+            ui,
+            lines.city_name.unwrap_or(&kind),
+            subtitle,
+            lines.overview,
+            tooltip,
         );
-        y += 18.0;
-    }
-
-    if let Some(fight) = lines.fight {
-        painter.text(
-            pos2(left, y),
-            Align2::LEFT_TOP,
-            fight,
-            FontId::proportional(12.0),
-            palette::DANGER,
-        );
-        y += 18.0;
-    }
-    if let Some(status) = status_line(entity, names)
-        .or(lines.trade.map(str::to_owned))
-        .or(lines.standing.map(str::to_owned))
-    {
-        painter.text(
-            pos2(left, y),
-            Align2::LEFT_TOP,
-            status,
-            FontId::proportional(12.0),
-            palette::BONUS,
-        );
-        y += 18.0;
-    }
-    if let Some(progress) = production_progress(entity) {
-        let bar = Rect::from_min_size(pos2(left, y + 2.0), vec2(text_width.min(160.0), 5.0));
-        theme::paint_meter(painter, bar, progress);
-        y += 12.0;
-    }
-    for line in [lines.stats, lines.city, lines.note].into_iter().flatten() {
-        painter.text(
-            pos2(left, y),
-            Align2::LEFT_TOP,
-            line,
-            FontId::proportional(12.0),
-            palette::PARCHMENT,
-        );
-        y += 18.0;
-    }
+        if let Some((current, max)) = entity.health {
+            health(ui, current, max);
+        }
+        scroll(("details", entity.id.0)).show(ui, |ui| {
+            let line = |ui: &mut egui::Ui, text: &str, color| {
+                ui.label(
+                    egui::RichText::new(text)
+                        .size(if simple { 15. } else { 13. })
+                        .color(color),
+                );
+            };
+            if let Some(owner) = lines.rival {
+                line(ui, owner, theme::team_color(entity.owner));
+            }
+            if let Some(fight) = lines.fight {
+                line(ui, fight, palette::DANGER);
+            }
+            match (is_a.as_deref(), activity) {
+                (Some(label), Some(status)) if !shown => {
+                    line(ui, &format!("{label} · {status}"), palette::BONUS);
+                }
+                (Some(label), None) if !shown => line(ui, label, palette::PARCHMENT),
+                (kind, Some(status)) if !shown || kind.is_some() => {
+                    line(ui, status, palette::BONUS)
+                }
+                _ => {}
+            }
+            if let Some(progress) = production_progress(entity) {
+                let (bar, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 8.), egui::Sense::hover());
+                theme::paint_meter(ui.painter(), bar.shrink(1.5), progress);
+            }
+            match lines.stats {
+                Some(Stats::Fighter(def)) => unit_traits(ui, def),
+                Some(Stats::Building(report)) => line(ui, &report, palette::PARCHMENT),
+                None => {}
+            }
+            if let Some(summary) = lines.city {
+                line(ui, summary, palette::PARCHMENT);
+            }
+            if let Some(note) = lines.note {
+                line(ui, note, palette::GOLD_BRIGHT);
+            }
+        });
+    });
 }
 
 /// A merchant's camp: "Camped at Salt · 22 food a minute", on its way to
@@ -574,54 +670,153 @@ fn trade_line(
     })
 }
 
-/// "Attack 6 · Armour 1 · Range 5" for a unit that fights (at its tier);
-/// a building's armour.
-fn stats_line(session: &SimSession, entity: &EntitySnapshot) -> Option<String> {
+/// Three labelled traits at normal widths, a wrapping sentence when narrow.
+fn unit_traits(ui: &mut egui::Ui, def: &sim::UnitDef) {
+    let ranged = def.is_ranged();
+    let (last, tiles) = if ranged {
+        ("Range", def.attack_range)
+    } else {
+        ("Sight", def.sight)
+    };
+    let ink = palette::PARCHMENT;
+    let gold = palette::GOLD;
+    let width = ui.available_width();
+    let traits = [
+        ("Attack", def.attack.to_string()),
+        ("Armour", def.armor.to_string()),
+        (last, tiles.to_string()),
+    ]
+    .map(|(label, value)| {
+        (
+            ui.painter()
+                .layout_no_wrap(label.into(), FontId::proportional(13.), ink),
+            ui.painter()
+                .layout_no_wrap(value, FontId::proportional(16.), palette::GOLD_BRIGHT),
+        )
+    });
+    let used = traits
+        .iter()
+        .map(|(name, value)| 24. + name.size().x + value.size().x)
+        .sum::<f32>();
+    let gap = ((width - used) / 2.).min(28.);
+    if gap < 7. {
+        ui.label(
+            egui::RichText::new(format!(
+                "Attack {} · Armour {} · {last} {tiles}",
+                def.attack, def.armor
+            ))
+            .size(13.)
+            .color(ink),
+        );
+        return;
+    }
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 22.), egui::Sense::hover());
+    let p = ui.painter();
+    let mut at = rect.left_center() + vec2(8., 0.);
+    for (i, (name, value)) in traits.into_iter().enumerate() {
+        match i {
+            0 => super::idle_buttons::paint_swords(p, at, 6., gold),
+            1 => {
+                let shield = [
+                    (-6., -5.),
+                    (0., -7.),
+                    (6., -5.),
+                    (5., 3.),
+                    (0., 8.),
+                    (-5., 3.),
+                ];
+                p.add(egui::Shape::convex_polygon(
+                    shield.map(|(x, y)| at + vec2(x, y)).to_vec(),
+                    gold,
+                    Stroke::NONE,
+                ));
+                p.line_segment(
+                    [at - vec2(0., 5.), at + vec2(0., 5.)],
+                    Stroke::new(1., palette::GOLD_DIM),
+                );
+            }
+            _ => {
+                if ranged {
+                    p.circle_stroke(at, 7., Stroke::new(1.5, gold));
+                    p.circle_stroke(at, 4., Stroke::new(1., gold));
+                } else {
+                    let eye = [
+                        (-8., 0.),
+                        (-4., -4.),
+                        (0., -5.),
+                        (4., -4.),
+                        (8., 0.),
+                        (4., 4.),
+                        (0., 5.),
+                        (-4., 4.),
+                    ];
+                    p.add(egui::Shape::closed_line(
+                        eye.map(|(x, y)| at + vec2(x, y)).to_vec(),
+                        Stroke::new(1.5, gold),
+                    ));
+                }
+                p.circle_filled(at, 2., gold);
+            }
+        }
+        let x = at.x + 12.;
+        let number = x + name.size().x + 4.;
+        at.x = number + value.size().x + gap + 8.;
+        p.galley(pos2(x, at.y - name.size().y / 2.), name, ink);
+        p.galley(
+            pos2(number, at.y - value.size().y / 2.),
+            value,
+            palette::GOLD_BRIGHT,
+        );
+    }
+}
+
+enum Stats<'a> {
+    Fighter(&'a sim::UnitDef),
+    Building(String),
+}
+
+fn stats_line<'a>(session: &'a SimSession, entity: &EntitySnapshot) -> Option<Stats<'a>> {
     let info = session.info.as_ref()?;
     match entity.entity_type {
         EntityType::Unit(unit) => {
             let def = info.unit_def_of(entity.owner, unit)?;
-            if !def.fights() {
-                return None;
-            }
-            let mut parts = vec![
-                format!("Attack {}", def.attack),
-                format!("Armour {}", def.armor),
-            ];
-            if def.is_ranged() {
-                parts.push(format!("Range {}", def.attack_range));
-            }
-            Some(parts.join(" · "))
+            def.fights().then_some(Stats::Fighter(def))
         }
-        EntityType::Building(building) => {
-            let def = info.building_def(building)?;
-            if def.is_wonder() && entity.construction.is_none() {
-                return Some("Wonder · can't be attacked".to_owned());
-            }
-            // Soldiers garrisoned in it (a castle's).
-            let inside = session.current.as_ref().map(|snapshot| {
-                snapshot
-                    .entities
-                    .iter()
-                    .filter(|e| e.inside == Some(entity.id))
-                    .count() as u32
-            });
-            let stats = building_stats(def, inside);
-            match armed_range(session, entity).or_else(|| gate_range(session, entity)) {
-                Some(range) => Some(
-                    stats
-                        .into_iter()
-                        .chain([format!(
-                            "Shoots · Range {}",
-                            super::command_card::format_range_tiles(range)
-                        )])
-                        .collect::<Vec<_>>()
-                        .join(" · "),
-                ),
-                None => stats,
-            }
-        }
+        EntityType::Building(_) => building_report(session, entity).map(Stats::Building),
         EntityType::ResourceNode(_) => None,
+    }
+}
+
+fn building_report(session: &SimSession, entity: &EntitySnapshot) -> Option<String> {
+    let info = session.info.as_ref()?;
+    let EntityType::Building(building) = entity.entity_type else {
+        return None;
+    };
+    let def = info.building_def(building)?;
+    if def.is_wonder() && entity.construction.is_none() {
+        return Some("Wonder · can't be attacked".to_owned());
+    }
+    // Soldiers garrisoned in it (a castle's).
+    let inside = session.current.as_ref().map(|snapshot| {
+        snapshot
+            .entities
+            .iter()
+            .filter(|e| e.inside == Some(entity.id))
+            .count() as u32
+    });
+    let stats = building_stats(def, inside);
+    match armed_range(session, entity).or_else(|| gate_range(session, entity)) {
+        Some(range) => Some(
+            stats
+                .into_iter()
+                .chain([format!(
+                    "Shoots · Range {}",
+                    super::command_card::format_range_tiles(range)
+                )])
+                .collect::<Vec<_>>()
+                .join(" · "),
+        ),
+        None => stats,
     }
 }
 
@@ -756,88 +951,137 @@ fn city_summary(
     Some(parts.join(" · "))
 }
 
-/// Grid of small portraits with health bars. Returns the index clicked.
+/// A mixed army can be narrowed by troop type without losing the ability
+/// to pick an individual. Group in selection order, never across owners.
+fn troops(entities: &[EntitySnapshot]) -> Vec<(UnitType, usize)> {
+    let mut groups: Vec<(UnitType, usize)> = Vec::new();
+    for entity in entities {
+        let EntityType::Unit(unit) = shown_as(entity) else {
+            return vec![];
+        };
+        if !unit.is_military_or_scout() || entity.owner != entities[0].owner {
+            return vec![];
+        }
+        if let Some((_, count)) = groups.iter_mut().find(|(kind, _)| *kind == unit) {
+            *count += 1;
+        } else {
+            groups.push((unit, 1));
+        }
+    }
+    groups
+}
+
+/// Keep every health bar and portrait accessible, including large armies.
 fn grid(
     ui: &mut egui::Ui,
     entities: &[EntitySnapshot],
     portraits: &[Option<theme::Portrait>],
-    width: f32,
     names: &Names,
-) -> Option<usize> {
-    title(
-        ui,
-        &format!("{} Selected", entities.len()),
-        width,
-        palette::GOLD_BRIGHT,
-    );
-    ui.add_space(4.0);
-
-    let columns = (((width + GAP) / (SMALL + GAP)).floor() as usize).max(1);
-    let capacity = columns * GRID_ROWS;
-    // When everything doesn't fit, the last cell counts the rest.
-    let shown = if entities.len() > capacity {
-        capacity - 1
+) -> Option<Vec<EntityId>> {
+    let first = &entities[0];
+    let groups = troops(entities);
+    let rect = if groups.is_empty() {
+        ui.available_rect_before_wrap()
     } else {
-        entities.len()
+        details_rect(
+            ui,
+            first,
+            portraits[0],
+            &(names.thing)(shown_as(first), first),
+        )
     };
-    let cell = vec2(SMALL, SMALL + 7.0);
-    let (area, _) = ui.allocate_exact_size(
-        vec2(width, GRID_ROWS as f32 * (cell.y + GAP)),
-        egui::Sense::hover(),
-    );
-
-    let mut clicked = None;
-    for (index, entity) in entities.iter().take(shown).enumerate() {
-        let (row, col) = (index / columns, index % columns);
-        let min = area.min + vec2(col as f32 * (SMALL + GAP), row as f32 * (cell.y + GAP));
-        let rect = Rect::from_min_size(min, vec2(SMALL, SMALL));
-        let kind = (names.thing)(shown_as(entity), entity);
-        let response = ui
-            .interact(
-                rect,
-                ui.id().with(("portrait", entity.id.0)),
-                egui::Sense::click(),
-            )
-            .on_hover_text(format!("{kind} #{}", entity.id.0))
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        paint_portrait(
-            ui.painter(),
-            rect,
-            entity,
-            portraits[index],
-            response.hovered(),
-            &kind,
-        );
-        if let Some((current, max)) = entity.health {
-            let bar = Rect::from_min_size(rect.left_bottom() + vec2(0.0, 3.0), vec2(SMALL, 4.0));
-            theme::paint_meter(ui.painter(), bar, current as f32 / max.max(1) as f32);
+    let mut picked = None;
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+        let count = format!("{} selected", entities.len());
+        if !groups.is_empty() && rect.width() >= 252. {
+            heading(ui, "Field Army", Some(&count), false, count.clone());
+        } else {
+            title(
+                ui,
+                &count,
+                (rect.width() - DELETE_SIDE - GAP).max(1.),
+                palette::GOLD_BRIGHT,
+            );
         }
-        if response.clicked() {
-            clicked = Some(index);
-        }
-    }
-
-    if shown < entities.len() {
-        let index = shown;
-        let (row, col) = (index / columns, index % columns);
-        let min = area.min + vec2(col as f32 * (SMALL + GAP), row as f32 * (cell.y + GAP));
-        let rect = Rect::from_min_size(min, vec2(SMALL, SMALL));
-        ui.painter().rect(
-            rect,
-            2.0,
-            palette::INK_DEEP,
-            Stroke::new(1.0_f32, palette::GOLD_DIM),
-            egui::StrokeKind::Inside,
-        );
-        ui.painter().text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            format!("+{}", entities.len() - shown),
-            FontId::proportional(13.0),
-            palette::PARCHMENT,
-        );
-    }
-    clicked
+        scroll(("members", first.id)).show(ui, |ui| {
+            if groups.len() > 1 {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(GAP, GAP);
+                    for &(unit, count) in &groups {
+                        let name = (names.thing)(EntityType::Unit(unit), first);
+                        let text = egui::RichText::new(format!("{name}  ×{count}"))
+                            .color(palette::GOLD_BRIGHT)
+                            .size(13.);
+                        if ui
+                            .button(text)
+                            .on_hover_text(format!("Select {name} units"))
+                            .clicked()
+                        {
+                            picked = Some(
+                                entities
+                                    .iter()
+                                    .filter(|e| shown_as(e) == EntityType::Unit(unit))
+                                    .map(|e| e.id)
+                                    .collect(),
+                            );
+                        }
+                    }
+                });
+                ui.add_space(3.);
+            }
+            let available = ui.available_width();
+            // Shrink the portraits a little if it saves a row. In particular
+            // keep a six-unit squad together on compact displays.
+            let fit = |side: f32| (((available + GAP) / (side + GAP)).floor() as usize).max(1);
+            let columns = if entities.len().div_ceil(fit(32.)) < entities.len().div_ceil(fit(SMALL))
+            {
+                fit(32.).min(entities.len())
+            } else {
+                fit(SMALL)
+            };
+            let side = ((available + GAP) / columns as f32 - GAP).clamp(1., SMALL);
+            let stride = side + 7. + GAP;
+            let rows = entities.len().div_ceil(columns);
+            let (area, _) = ui.allocate_exact_size(
+                vec2(available, stride * rows as f32 - GAP),
+                egui::Sense::hover(),
+            );
+            for (index, entity) in entities.iter().enumerate() {
+                let (row, col) = (index / columns, index % columns);
+                let min = area.min + vec2(col as f32 * (side + GAP), row as f32 * stride);
+                let rect = Rect::from_min_size(min, vec2(side, side));
+                if !ui.is_rect_visible(rect.expand(7.)) {
+                    continue;
+                }
+                let kind = (names.thing)(shown_as(entity), entity);
+                let response = ui
+                    .interact(
+                        rect,
+                        ui.id().with(("portrait", entity.id.0)),
+                        egui::Sense::click(),
+                    )
+                    .on_hover_text(format!("{kind} #{}", entity.id.0))
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                paint_portrait(
+                    ui.painter(),
+                    rect,
+                    entity,
+                    portraits[index],
+                    response.hovered(),
+                    &kind,
+                );
+                if let Some((current, max)) = entity.health {
+                    let bar =
+                        Rect::from_min_size(rect.left_bottom() + vec2(0.0, 3.0), vec2(side, 4.0));
+                    theme::paint_meter(ui.painter(), bar, current as f32 / max.max(1) as f32);
+                }
+                if response.clicked() {
+                    picked = Some(vec![entity.id]);
+                }
+            }
+        });
+    });
+    picked
 }
 
 /// A portrait in a thin gold frame, or a team-coloured placeholder when the
@@ -1051,6 +1295,7 @@ fn kind_label(kind: EntityType) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::hud_bar::show_panel;
     use shared::{CitizenState, EntityId, ProductionQueueState, QueueItem, WorkplaceState};
 
     fn entity(kind: EntityType) -> EntitySnapshot {
@@ -1091,6 +1336,63 @@ mod tests {
         tech: &tech,
         thing: &thing,
     };
+
+    #[test]
+    fn army_groups_preserve_order_and_never_mix_owners_or_civilians() {
+        let archer = entity(EntityType::Unit(UnitType::Archer));
+        let infantry = entity(EntityType::Unit(UnitType::Infantry));
+        let mut other = archer.clone();
+        other.owner = None;
+        assert_eq!(
+            troops(&[archer.clone(), infantry.clone(), archer.clone()]),
+            vec![(UnitType::Archer, 2), (UnitType::Infantry, 1)]
+        );
+        assert!(troops(&[infantry, other]).is_empty());
+        assert!(troops(&[archer, entity(EntityType::Unit(UnitType::Citizen))]).is_empty());
+    }
+
+    #[test]
+    fn compact_selection_can_pick_a_portrait_or_a_troop_type() {
+        let section = Rect::from_min_size(pos2(24., 400.), vec2(170., 150.));
+        let mut army = vec![entity(EntityType::Unit(UnitType::Archer)); 3];
+        army[1].id = EntityId::new(8);
+        army[2].id = EntityId::new(9);
+        let click = |army: &[EntitySnapshot], offset| {
+            let ctx = egui::Context::default();
+            let at = section.min + crate::ui::hud_bar::WELL_MARGIN + offset;
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: default(),
+            };
+            let mut picked = None;
+            for event in [None, None, Some(button(true)), Some(button(false))] {
+                let mut events = vec![egui::Event::PointerMoved(at)];
+                events.extend(event);
+                ctx.begin_pass(egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800., 600.))),
+                    events,
+                    ..default()
+                });
+                let mode = Default::default();
+                show_panel(&ctx, "selection_panel", section, mode, |ui, _| {
+                    if let Some(ids) = grid(ui, army, &[None; 3], &NAMES) {
+                        picked = Some(ids);
+                    }
+                    assert!(!delete_button(ui));
+                });
+                ctx.end_pass().drop_without_applying_deltas();
+            }
+            picked
+        };
+        assert_eq!(click(&army, vec2(62., 43.)), Some(vec![army[1].id]));
+        army[1].entity_type = EntityType::Unit(UnitType::Infantry);
+        assert_eq!(
+            click(&army, vec2(24., 34.)),
+            Some(vec![army[0].id, army[2].id])
+        );
+    }
 
     #[test]
     fn a_heavy_warships_fallback_name_is_its_first_tier() {
@@ -1259,7 +1561,7 @@ mod tests {
         gate.gate_upgrades = vec![shared::GateUpgrade::Arrows];
         assert_eq!(gate_range(&session, &gate), Some(6.0));
         assert_eq!(
-            stats_line(&session, &gate).as_deref(),
+            building_report(&session, &gate).as_deref(),
             Some("Armour 3 · Shoots · Range 6")
         );
     }

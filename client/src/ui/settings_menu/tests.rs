@@ -147,6 +147,23 @@ fn settings_survive_navigation_and_defaults_keep_both_privacy_choices() {
 }
 
 #[test]
+fn hud_layout_can_be_changed_and_reset_in_a_short_window() {
+    for (desktop, size) in [(true, vec2(1280., 720.)), (false, vec2(610., 370.))] {
+        let mut view = Screen::new(desktop);
+        view.size = size;
+        view.panel.page = Page::Interface;
+        assert_eq!(view.settings.hud_layout, HudLayout::Crown);
+        view.choose("Classic");
+        assert_eq!(view.settings.hud_layout, HudLayout::Classic);
+        view.choose("Crown");
+        assert_eq!(view.settings.hud_layout, HudLayout::Crown);
+        view.choose("Classic");
+        view.choose("Defaults");
+        assert_eq!(view.settings.hud_layout, HudLayout::Crown);
+    }
+}
+
+#[test]
 fn footer_remains_reachable_in_short_and_narrow_windows() {
     for size in [vec2(610., 370.), vec2(390., 844.), vec2(1024., 480.)] {
         let mut view = Screen::new(false);

@@ -1,9 +1,8 @@
-//! Minimap: the square map drawn as a diamond in its housing on the bottom
-//! bar, beside the commands.
+//! The minimap floats at lower right or sits in the Classic bottom bar.
 //!
 //! The map is square in grid space. The isometric camera shows it rotated
 //! 45° and squashed to half its height. The minimap keeps the same
-//! orientation in an unsquashed diamond. Grid +x runs to the upper
+//! orientation at both aspect ratios. Grid +x runs to the upper
 //! right and grid +z to the upper left, matching the world view.
 //!
 //! Left click or drag moves the camera. Right click orders the selection to
@@ -18,7 +17,7 @@ use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
 use egui::{pos2, vec2, Color32, Mesh, Pos2, Rect, Shape, Stroke};
 use shared::{Biome, EntityType, GameCommand, GameMap, ResourceType};
 
-use super::hud_bar::BAR_TOP_COLOR;
+use super::hud_bar::{BarLayout, BAR_TOP_COLOR};
 use super::theme::{self, palette};
 use crate::camera::{CameraState, MainCamera};
 use crate::fog::FogOfWar;
@@ -27,36 +26,24 @@ use crate::input::SelectionState;
 use crate::iso::{grid_to_screen, screen_to_grid, MAP_HALF};
 use crate::render::{border_segments, layer_of, value_noise, BiomeField, DepthField, TerrainLayer};
 use crate::session::SimSession;
+use crate::settings::HudLayout;
 
-/// Width of the minimap diamond at its normal size, in logical pixels.
-const BASE_WIDTH: f32 = 230.0;
-/// The diamond's height over its width: 1, the map's square turned on its
-/// corner, so north and south read as far as east and west (the world view
-/// squashes it to half that).
-const ASPECT: f32 = 1.0;
-
-/// Width of the minimap diamond, in logical pixels, at `scale` times its
-/// normal size ([`crate::settings::Settings::minimap_size`]).
-pub fn minimap_width(scale: f32) -> f32 {
-    BASE_WIDTH * scale
-}
-/// Frame around the diamond, measured square to its edges.
-const FRAME: f32 = 7.0;
-/// Raised housing around the frame.
-const CREST: f32 = 12.0;
-/// Gap between the housing's bottom point and the bottom of the screen.
-const BOTTOM_GAP: f32 = 4.0;
-
-/// Width and height of the minimap's housing, at `scale` times its normal
-/// size.
-pub fn minimap_extent(scale: f32) -> egui::Vec2 {
-    let width = minimap_width(scale);
-    let [bottom, right, top, left] = Diamond {
-        center: Pos2::ZERO,
-        width,
+/// Terrain size at the default setting, before adding the narrow frame.
+/// Classic mirrors the isometric camera. Crown is closer to square to
+/// make it easier to aim at distant sites in the corner of the window.
+pub(super) fn map_size(mode: HudLayout) -> egui::Vec2 {
+    match mode {
+        HudLayout::Crown => vec2(232., 186.),
+        HudLayout::Classic => vec2(252., 130.),
     }
-    .corners(FRAME + CREST);
-    vec2(right.x - left.x, bottom.y - top.y)
+}
+
+const FRAME: f32 = 4.;
+const CREST: f32 = 4.;
+
+pub(super) fn minimap_extent(mode: HudLayout, scale: f32) -> egui::Vec2 {
+    let size = map_size(mode);
+    size * scale + corner_out(size.y / size.x) * (2. * (FRAME + CREST))
 }
 
 const TREE: Color32 = Color32::from_rgb(22, 48, 20);
@@ -76,26 +63,27 @@ fn map_half_side() -> f32 {
     MAP_HALF as f32 + 0.5
 }
 
-/// The map's diamond as drawn this frame: where its centre is on screen,
-/// and its width. It is [`ASPECT`] times as tall as it is wide.
+/// Shared by terrain, symbols, the view rectangle and pointer conversion.
+/// The setup preview keeps its square projection in either HUD layout.
 #[derive(Clone, Copy)]
 struct Diamond {
     center: Pos2,
     width: f32,
+    aspect: f32,
 }
 
 /// How much further out a corner of the diamond moves when its edges move
 /// out by one pixel: across and up and down. (A diamond with half-axes 1
-/// and `ASPECT`: its edge's normal tilts by sqrt(1 + ASPECT^2).)
-fn corner_out() -> egui::Vec2 {
-    let tilt = (1.0 + ASPECT * ASPECT).sqrt();
-    vec2(tilt / ASPECT, tilt)
+/// and `aspect`: its edge's normal tilts by sqrt(1 + aspect^2).)
+fn corner_out(aspect: f32) -> egui::Vec2 {
+    let tilt = (1.0 + aspect * aspect).sqrt();
+    vec2(tilt / aspect, tilt)
 }
 
 impl Diamond {
     /// Half the diamond's width and height.
     fn half(self) -> egui::Vec2 {
-        vec2(self.width * 0.5, self.width * 0.5 * ASPECT)
+        vec2(self.width * 0.5, self.width * 0.5 * self.aspect)
     }
 
     /// Screen pixels per grid unit along each of the diamond's axes, across
@@ -133,7 +121,7 @@ impl Diamond {
     /// The four corners, with the edges moved out by `pad`: bottom, right,
     /// top, left.
     fn corners(self, pad: f32) -> [Pos2; 4] {
-        let r = self.half() + corner_out() * pad;
+        let r = self.half() + corner_out(self.aspect) * pad;
         [
             self.center + vec2(0.0, r.y),
             self.center + vec2(r.x, 0.0),
@@ -143,23 +131,17 @@ impl Diamond {
     }
 }
 
-/// The minimap's diamond in its section of the bar: its housing's bottom
-/// point just above the screen's edge.
-fn diamond_in(layout: &super::hud_bar::BarLayout) -> Diamond {
-    let extent = minimap_extent(layout.minimap_scale);
+fn diamond_in(layout: &BarLayout) -> Diamond {
+    let size = map_size(if layout.map_slot.is_some() {
+        HudLayout::Classic
+    } else {
+        HudLayout::Crown
+    });
     Diamond {
-        center: pos2(
-            layout.minimap.center().x,
-            layout.minimap.bottom() - BOTTOM_GAP - extent.y * 0.5,
-        ),
-        width: minimap_width(layout.minimap_scale),
+        center: layout.minimap.center(),
+        width: size.x * layout.minimap_scale,
+        aspect: size.y / size.x,
     }
-}
-
-/// The minimap housing's corners as laid out in `layout`: bottom, right,
-/// top, left.
-pub fn housing_corners(layout: &super::hud_bar::BarLayout) -> [Pos2; 4] {
-    diamond_in(layout).corners(FRAME + CREST)
 }
 
 pub fn ui_minimap(
@@ -213,120 +195,81 @@ pub fn ui_minimap(
     });
 
     let interactive = *state.get() == GameState::InGame;
-    // In its section of the bar, its housing's bottom point just above the
-    // screen's edge; the top rises above the bar.
     let layout = super::hud_bar::bar_layout(ctx.viewport_rect(), &settings);
-    let section = layout.minimap;
-    let extent = minimap_extent(layout.minimap_scale);
     let d = diamond_in(&layout);
-    let housing = Rect::from_center_size(d.center, extent);
+    if d.width <= 0. {
+        return;
+    }
     // Where the camera looks, for the idle buttons' nearest unit.
     let looking_at = camera.single().map_or(Vec2::ZERO, |(transform, _)| {
         screen_to_grid(transform.translation.truncate())
     });
-    let mut responses = Vec::new();
-    egui::Area::new(egui::Id::new("minimap"))
-        .fixed_pos(section.min)
-        .constrain(false)
-        .show(ctx, |ui| {
-            let (rect, response) =
-                ui.allocate_exact_size(section.size(), egui::Sense::click_and_drag());
-            responses.push(response);
-            // Room for the housing above the bar and its ornaments.
-            let painter = ui.painter_at(rect.union(housing).expand(6.0));
-
-            super::hud_bar::paint_section(&painter, rect);
-            // Just inside each edge, so the sections beside it never draw
-            // over them.
-            for x in [rect.left() + 4.0, rect.right() - 4.0] {
-                super::hud_bar::paint_divider(&painter, x, layout.bar);
-            }
-            paint_crest(&painter, d);
-            paint_frame(&painter, d);
-            paint_map_layer(&painter, d, texture, Color32::WHITE);
-            if let Some(roads) = road_texture {
-                paint_map_layer(&painter, d, roads, Color32::WHITE);
-            }
-            if let Some(overlay) = fog_overlay {
-                // Only alpha carries minimap fog. RGB is the world shader's data.
-                paint_map_layer(&painter, d, overlay, Color32::BLACK);
-            }
+    let response = map_surface(ctx, &layout, d, |ui| {
+        let painter = ui.painter_at(layout.minimap.expand(6.0));
+        paint_crest(&painter, d);
+        paint_frame(&painter, d);
+        paint_map_layer(&painter, d, texture, Color32::WHITE);
+        if let Some(roads) = road_texture {
+            paint_map_layer(&painter, d, roads, Color32::WHITE);
+        }
+        if let Some(overlay) = fog_overlay {
+            // Only alpha carries minimap fog. RGB is the world shader's data.
+            paint_map_layer(&painter, d, overlay, Color32::BLACK);
+        }
+        if let Some(info) = session.info.as_ref() {
+            paint_borders(
+                &painter,
+                d,
+                info.territory(),
+                selection.active_player,
+                fog.as_deref(),
+            );
+        }
+        if let Some(snapshot) = session.current.as_ref() {
+            // Resources first, so units and buildings draw on top of them.
             if let Some(info) = session.info.as_ref() {
-                paint_borders(
+                paint_nodes(&painter, d, info.nodes(), &selection, fog.as_deref());
+                paint_rares(&painter, d, info.rares(), &selection, fog.as_deref());
+            }
+            paint_entities(&painter, d, snapshot, &selection, fog.as_deref());
+        }
+        painter.add(Shape::closed_line(
+            d.corners(0.0).to_vec(),
+            Stroke::new(1.0_f32, palette::GOLD),
+        ));
+        if let (Ok(window), Ok((transform, camera_state))) = (windows.single(), camera.single()) {
+            paint_view(&painter, d, window, transform, camera_state.zoom);
+        }
+        // Where the player is under attack, over everything on the map.
+        if let Some((sites, age, fade)) = news.alarm() {
+            for site in sites {
+                paint_alarm(
                     &painter,
-                    d,
-                    info.territory(),
-                    selection.active_player,
-                    fog.as_deref(),
+                    d.to_minimap(*site),
+                    layout.minimap_scale,
+                    age,
+                    fade,
                 );
             }
-            if let Some(snapshot) = session.current.as_ref() {
-                // Resources first, so units and buildings draw on top of them.
-                if let Some(info) = session.info.as_ref() {
-                    paint_nodes(&painter, d, info.nodes(), &selection, fog.as_deref());
-                    paint_rares(&painter, d, info.rares(), &selection, fog.as_deref());
-                }
-                paint_entities(&painter, d, snapshot, &selection, fog.as_deref());
-            }
-            painter.add(Shape::closed_line(
-                d.corners(0.0).to_vec(),
-                Stroke::new(1.0_f32, palette::GOLD),
-            ));
-            if let (Ok(window), Ok((transform, camera_state))) = (windows.single(), camera.single())
-            {
-                paint_view(&painter, d, window, transform, camera_state.zoom);
-            }
-            // Where the player is under attack, over everything on the map.
-            if let Some((sites, age, fade)) = news.alarm() {
-                for site in sites {
-                    paint_alarm(
-                        &painter,
-                        d.to_minimap(*site),
-                        layout.minimap_scale,
-                        age,
-                        fade,
-                    );
-                }
-            }
-            // The idle buttons belong to the bar: in its area, so they sit
-            // over the minimap for the pointer and the pause menu's scrim
-            // dims them with the rest of it.
-            super::idle_buttons::show(
-                ui,
-                &layout,
-                &session,
-                &mut selection,
-                looking_at,
-                interactive,
-            );
-        });
-    // The housing's top rises above the bar. An area is a rectangle, and one
-    // over the whole top would block clicks on the map either side of its
-    // point, so thin strips following its sloping sides take the pointer
-    // there instead.
-    for (k, strip) in housing_strips(housing_corners(&layout), section.top(), STRIP)
-        .into_iter()
-        .enumerate()
-    {
-        egui::Area::new(egui::Id::new(("minimap_top", k)))
-            .fixed_pos(strip.min)
-            .constrain(false)
-            .show(ctx, |ui| {
-                let (_, response) =
-                    ui.allocate_exact_size(strip.size(), egui::Sense::click_and_drag());
-                responses.push(response);
-            });
-    }
-
+        }
+        super::idle_buttons::show(
+            ui,
+            &layout,
+            &session,
+            &mut selection,
+            looking_at,
+            interactive,
+        );
+    });
     if !interactive {
         return;
     }
-    for response in responses {
-        let Some(pointer) = response.interact_pointer_pos() else {
-            continue;
-        };
-        let held_primary = ctx.input(|input| input.pointer.primary_down());
-        if held_primary && (response.dragged() || d.contains(pointer)) {
+    if let Some((response, pointer)) = response {
+        let panning = ctx.input(|input| {
+            input.pointer.primary_down()
+                && input.pointer.press_origin().is_some_and(|p| d.contains(p))
+        });
+        if panning {
             // Dragging may leave the diamond; keep the view on the map.
             let grid = d
                 .to_grid(pointer)
@@ -350,14 +293,68 @@ pub fn ui_minimap(
     }
 }
 
-/// Height of the strips that take the pointer over the housing's top, in
-/// logical pixels.
+/// Classic consumes input across the bar. Crown leaves the ground around
+/// the diamond and the two separate idle buttons open to world orders.
+fn map_surface(
+    ctx: &egui::Context,
+    layout: &BarLayout,
+    d: Diamond,
+    paint: impl FnOnce(&mut egui::Ui),
+) -> Option<(egui::Response, Pos2)> {
+    let response = egui::Area::new(egui::Id::new(("minimap", layout.map_slot.is_some())))
+        .fixed_pos(layout.map_slot.unwrap_or(layout.minimap).min)
+        .constrain(false)
+        .interactable(layout.map_slot.is_some())
+        .show(ctx, |ui| {
+            let slot_response = layout.map_slot.map(|slot| {
+                let (rect, response) =
+                    ui.allocate_exact_size(slot.size(), egui::Sense::click_and_drag());
+                super::hud_bar::paint_strip(ui.painter(), rect);
+                for x in [rect.left() + 2., rect.right() - 2.] {
+                    ui.painter().vline(
+                        x,
+                        rect.top() + 5. ..=rect.bottom() - 6.,
+                        Stroke::new(1., palette::GOLD_DIM),
+                    );
+                    theme::paint_diamond(ui.painter(), pos2(x, rect.top() + 5.), 3., palette::GOLD);
+                }
+                response
+            });
+            paint(ui);
+            slot_response
+        })
+        .inner;
+    match response {
+        Some(r) => r.interact_pointer_pos().map(|p| (r, p)),
+        None => map_response(ctx, d),
+    }
+}
+
+/// A drag still belongs to its original band when it crosses the diamond.
+fn map_response(ctx: &egui::Context, d: Diamond) -> Option<(egui::Response, Pos2)> {
+    let mut active = None;
+    for (k, strip) in housing_strips(d.corners(FRAME + CREST), STRIP)
+        .into_iter()
+        .enumerate()
+    {
+        egui::Area::new(egui::Id::new(("minimap_band", k)))
+            .fixed_pos(strip.min)
+            .constrain(false)
+            .show(ctx, |ui| {
+                let (_, response) =
+                    ui.allocate_exact_size(strip.size(), egui::Sense::click_and_drag());
+                if let Some(pointer) = response.interact_pointer_pos() {
+                    active = Some((response, pointer));
+                }
+            });
+    }
+    active
+}
+
+/// Thin bands follow both slopes, leaving the ground beside the map clickable.
 const STRIP: f32 = 6.0;
 
-/// Rectangles covering the part of a diamond (its `corners`: bottom, right,
-/// top, left) above `above`, in bands `step` high, each as wide as the
-/// diamond is anywhere in its band.
-fn housing_strips(corners: [Pos2; 4], above: f32, step: f32) -> Vec<Rect> {
+fn housing_strips(corners: [Pos2; 4], step: f32) -> Vec<Rect> {
     let [bottom, right, top, left] = corners;
     let (mid, half) = ((left.y + right.y) / 2.0, (right.x - left.x) / 2.0);
     let width_at = |y: f32| {
@@ -370,8 +367,8 @@ fn housing_strips(corners: [Pos2; 4], above: f32, step: f32) -> Vec<Rect> {
     };
     let mut strips = Vec::new();
     let mut y0 = top.y;
-    while y0 < above.min(bottom.y) {
-        let y1 = (y0 + step).min(above);
+    while y0 < bottom.y {
+        let y1 = (y0 + step).min(bottom.y);
         let widest = width_at(mid.clamp(y0, y1));
         if widest > 0.0 {
             strips.push(Rect::from_min_max(
@@ -395,10 +392,6 @@ fn paint_crest(painter: &egui::Painter, d: Diamond) {
     painter.add(Shape::closed_line(
         d.corners(FRAME + CREST).to_vec(),
         Stroke::new(1.5_f32, palette::GOLD),
-    ));
-    painter.add(Shape::closed_line(
-        d.corners(FRAME + CREST - 4.5).to_vec(),
-        Stroke::new(1.0_f32, palette::GOLD_DIM),
     ));
     theme::paint_diamond(painter, d.corners(FRAME + CREST)[2], 4.0, palette::GOLD);
 }
@@ -425,6 +418,7 @@ pub(super) fn paint_preview(
     let d = Diamond {
         center: rect.center(),
         width: rect.width() - 12.0,
+        aspect: 1.,
     };
     paint_map_layer(painter, d, texture, Color32::WHITE);
     painter.add(Shape::closed_line(
@@ -847,33 +841,156 @@ mod tests {
     use super::*;
 
     #[test]
-    fn strips_cover_the_housing_above_the_bar_and_nothing_beside_it() {
-        // A diamond 200 wide and 200 tall, centred at (300, 300); the bar's
-        // top at y = 260, so its top 60 px stand above the bar.
+    fn both_projections_fill_the_frame_and_target_the_same_grid_tiles() {
+        for hud_layout in [HudLayout::Crown, HudLayout::Classic] {
+            for (w, h, minimap_size) in [(720., 480., 1.5), (1600., 900., 1.), (1600., 900., 0.7)] {
+                let layout = super::super::bar_layout(
+                    Rect::from_min_size(Pos2::ZERO, vec2(w, h)),
+                    &crate::settings::Settings {
+                        hud_layout,
+                        minimap_size,
+                        ..Default::default()
+                    },
+                );
+                let d = diamond_in(&layout);
+                let [bottom, right, top, left] = d.corners(FRAME + CREST);
+                assert!(top.distance(layout.minimap.center_top()) < 0.001);
+                assert!(bottom.distance(layout.minimap.center_bottom()) < 0.001);
+                assert!(left.distance(layout.minimap.left_center()) < 0.001);
+                assert!(right.distance(layout.minimap.right_center()) < 0.001);
+                for grid in [
+                    Vec2::new(21., -37.),
+                    Vec2::ZERO,
+                    Vec2::splat(map_half_side()),
+                    Vec2::new(-1., 1.) * map_half_side(),
+                ] {
+                    let at = d.to_minimap(grid);
+                    assert!(d.contains(at));
+                    assert!(d.to_grid(at).distance(grid) < 0.002);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn both_layouts_handle_idle_clicks_drags_orders_and_the_corners_of_the_map() {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1600., 900.));
+        let ctx = egui::Context::default();
+        let mut session = SimSession::default();
+        session.start_skirmish(20, 101, &Default::default());
+        session.previous.clone_from(&session.current);
+        for hud_layout in [HudLayout::Crown, HudLayout::Classic] {
+            let mut selection = SelectionState::default();
+            let layout = super::super::bar_layout(
+                screen,
+                &crate::settings::Settings {
+                    hud_layout,
+                    ..Default::default()
+                },
+            );
+            let d = diamond_in(&layout);
+            let [(_, citizens), (_, army)] = super::super::idle_buttons::button_rects(&layout);
+            let start = d.center - vec2(0., 52.);
+            let end = d.center + vec2(0., 58.);
+            let mut pass = |pos, button| {
+                let mut events = vec![egui::Event::PointerMoved(pos)];
+                if let Some((button, pressed)) = button {
+                    events.push(egui::Event::PointerButton {
+                        pos,
+                        button,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                }
+                ctx.begin_pass(egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                });
+                let active = map_surface(&ctx, &layout, d, |ui| {
+                    super::super::idle_buttons::show(
+                        ui,
+                        &layout,
+                        &session,
+                        &mut selection,
+                        Vec2::ZERO,
+                        true,
+                    )
+                });
+                ctx.end_pass().drop_without_applying_deltas();
+                active
+            };
+            use egui::PointerButton::{Primary, Secondary};
+            for (pointer, blocked) in [
+                (d.center + vec2(0., -55.), true),
+                (d.center + vec2(0., 55.), true),
+                (d.center + vec2(90., 0.), true),
+                (citizens.center(), true),
+                (army.center(), true),
+                (
+                    layout.minimap.left_top() + vec2(8., 8.),
+                    hud_layout == HudLayout::Classic,
+                ),
+                (
+                    layout.minimap.right_bottom() - vec2(8., 8.),
+                    hud_layout == HudLayout::Classic,
+                ),
+            ] {
+                pass(pointer, None);
+                pass(pointer, None);
+                assert_eq!(
+                    crate::ui::pointer_over_ui(&ctx),
+                    blocked,
+                    "{hud_layout:?} {pointer:?}"
+                );
+            }
+            pass(start, None);
+            pass(start, None);
+            pass(start, Some((Secondary, true)));
+            let (click, at) = pass(start, Some((Secondary, false))).unwrap();
+            assert!(click.secondary_clicked());
+            assert_eq!(at, start);
+            pass(start, Some((Primary, true)));
+            let (drag, at) = pass(end, None).unwrap();
+            assert!(drag.dragged());
+            assert_eq!(at, end);
+            pass(end, Some((Primary, false)));
+            pass(citizens.center(), None);
+            pass(citizens.center(), Some((Primary, true)));
+            pass(citizens.center(), Some((Primary, false)));
+            assert_eq!(selection.selected.len(), 1, "{hud_layout:?}");
+        }
+    }
+
+    #[test]
+    fn strips_cover_both_halves_and_leave_the_corners_clear() {
+        // A diamond 200 wide and 200 tall, centred at (300, 300).
         let corners = [
             pos2(300.0, 400.0),
             pos2(400.0, 300.0),
             pos2(300.0, 200.0),
             pos2(200.0, 300.0),
         ];
-        let strips = housing_strips(corners, 260.0, STRIP);
+        let strips = housing_strips(corners, STRIP);
         let covered = |p: Pos2| strips.iter().any(|strip| strip.contains(p));
-        // Inside the diamond, above the bar: covered, to the edges.
+        // Inside the diamond: covered, to the edges.
         for p in [
             pos2(300.0, 203.0),
             pos2(300.0, 259.0),
             pos2(250.0, 255.0),
             pos2(343.0, 245.0),
+            pos2(300., 397.),
+            pos2(350., 348.),
         ] {
             assert!(covered(p), "{p:?}");
         }
         // Beside it (outside the sloping sides, by more than a strip's
-        // slope) and below the bar's top: not.
+        // slope).
         for p in [
             pos2(230.0, 215.0),
             pos2(370.0, 215.0),
             pos2(205.0, 255.0),
-            pos2(300.0, 270.0),
+            pos2(220.0, 370.0),
         ] {
             assert!(!covered(p), "{p:?}");
         }
@@ -882,7 +999,8 @@ mod tests {
     fn diamond_at(center: Pos2) -> Diamond {
         Diamond {
             center,
-            width: minimap_width(1.0),
+            width: 214.,
+            aspect: 1.,
         }
     }
 
@@ -899,11 +1017,11 @@ mod tests {
         assert!(near(d.to_minimap(Vec2::new(l, l)), top));
         assert!(near(d.to_minimap(Vec2::new(-l, l)), left));
         // A square on its corner: as tall as it is wide.
-        assert!(((right.x - left.x) - (bottom.y - top.y) / ASPECT).abs() < 1e-3);
+        assert!(((right.x - left.x) - (bottom.y - top.y) / d.aspect).abs() < 1e-3);
     }
 
     #[test]
-    fn minimap_is_the_map_square_turned_on_its_corner() {
+    fn setup_preview_is_the_map_square_turned_on_its_corner() {
         // A step along grid x is as long as one along z, at right angles:
         // the map isn't squashed as the world view squashes it.
         let d = diamond_at(pos2(0.0, 0.0));
@@ -951,10 +1069,10 @@ mod tests {
 
     #[test]
     fn the_size_setting_scales_the_diamond() {
-        assert_eq!(minimap_width(0.5), minimap_width(1.0) * 0.5);
-        let (normal, large) = (minimap_extent(1.0), minimap_extent(1.2));
-        assert!(large.x > normal.x && large.y > normal.y);
-        // The housing is the diamond plus its frame and crest all round.
-        assert!(normal.x > minimap_width(1.0) && normal.y > minimap_width(1.0) / 2.0);
+        for mode in [HudLayout::Crown, HudLayout::Classic] {
+            let (normal, large) = (minimap_extent(mode, 1.), minimap_extent(mode, 1.2));
+            assert!(large.x > normal.x && large.y > normal.y);
+            assert!(normal.x > map_size(mode).x && normal.y > map_size(mode).y);
+        }
     }
 }
