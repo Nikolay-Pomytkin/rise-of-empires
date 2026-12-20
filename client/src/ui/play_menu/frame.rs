@@ -1,7 +1,7 @@
 use super::*;
 
 #[derive(Clone, Copy)]
-pub(super) struct Canvas {
+pub(in crate::ui) struct Canvas {
     pub origin: egui::Pos2,
     pub scale: f32,
 }
@@ -21,7 +21,7 @@ impl Canvas {
     }
 }
 
-pub(super) fn button(ui: &Ui, r: Rect, name: &str) -> Response {
+pub(in crate::ui) fn button(ui: &Ui, r: Rect, name: &str) -> Response {
     let response = ui
         .interact(r, ui.id().with(name), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -36,7 +36,7 @@ pub(super) fn button(ui: &Ui, r: Rect, name: &str) -> Response {
     response
 }
 
-pub(super) fn title(ui: &Ui, r: Rect, text: &str, pt: f32, ink: Color32, center: bool) {
+pub(in crate::ui) fn title(ui: &Ui, r: Rect, text: &str, pt: f32, ink: Color32, center: bool) {
     let g = theme::display_galley_within(ui, text, pt, pt * 0.022, ink, r.width());
     let x = if center {
         r.center().x - g.size().x / 2.
@@ -47,7 +47,7 @@ pub(super) fn title(ui: &Ui, r: Rect, text: &str, pt: f32, ink: Color32, center:
         .galley(pos2(x, r.center().y - g.size().y / 2.), g, ink);
 }
 
-pub(super) fn notice(ui: &Ui, r: Rect, text: &str, pt: f32) {
+pub(in crate::ui) fn notice(ui: &Ui, r: Rect, text: &str, pt: f32) {
     let mut job =
         egui::text::LayoutJob::simple(text.into(), FontId::proportional(pt), MUTED, r.width());
     job.halign = egui::Align::Center;
@@ -56,7 +56,7 @@ pub(super) fn notice(ui: &Ui, r: Rect, text: &str, pt: f32) {
         .galley(r.center() - vec2(0., g.size().y / 2.), g, MUTED);
 }
 
-pub(super) fn heading(ui: &Ui, r: Rect, name: &str, s: f32, center: bool) {
+pub(in crate::ui) fn heading(ui: &Ui, r: Rect, name: &str, s: f32, center: bool) {
     let g = theme::display_galley(ui, name, 17. * s, 1.65 * s, GOLD);
     let at = if center {
         r.center() - g.size() / 2.
@@ -74,20 +74,35 @@ pub(super) fn heading(ui: &Ui, r: Rect, name: &str, s: f32, center: bool) {
 }
 
 pub(super) fn colors(ui: &Ui, r: Rect, chosen: &mut u8) {
+    available_colors(ui, r, chosen, |_| true);
+}
+
+pub(in crate::ui) fn available_colors(
+    ui: &Ui,
+    r: Rect,
+    chosen: &mut u8,
+    available: impl Fn(u8) -> bool,
+) {
     let p = ui.painter();
     let step = r.width() / TEAM_RGB.len() as f32;
     for (i, [red, green, blue]) in TEAM_RGB.into_iter().enumerate() {
         let at = pos2(r.left() + (i as f32 + 0.5) * step, r.center().y);
         let cell = Rect::from_center_size(at, vec2(step, r.height()));
-        let response = button(ui, cell, TEAM_NAMES[i]).on_hover_text(TEAM_NAMES[i]);
-        if response.clicked() {
+        let enabled = available(i as u8);
+        let response = if enabled {
+            button(ui, cell, TEAM_NAMES[i]).on_hover_text(TEAM_NAMES[i])
+        } else {
+            ui.interact(cell, ui.id().with(TEAM_NAMES[i]), Sense::hover())
+                .on_hover_text(format!("{} is taken", TEAM_NAMES[i]))
+        };
+        if enabled && response.clicked() {
             *chosen = i as u8;
         }
         let radius = step * 0.36;
         p.circle(
             at,
             radius,
-            Color32::from_rgb(red, green, blue),
+            Color32::from_rgb(red, green, blue).gamma_multiply(if enabled { 1. } else { 0.25 }),
             Stroke::new(1., theme::palette::INK_DEEP),
         );
         if i as u8 == *chosen {
@@ -96,10 +111,47 @@ pub(super) fn colors(ui: &Ui, r: Rect, chosen: &mut u8) {
             let mid = at + vec2(-0.12, 0.29) * radius;
             p.line_segment([at - vec2(0.42, 0.04) * radius, mid], line);
             p.line_segment([mid, at + vec2(0.46, -0.36) * radius], line);
-        } else if response.hovered() {
+        } else if enabled && response.hovered() {
             p.circle_stroke(at, radius, Stroke::new(1.5_f32, PALE));
         }
     }
+}
+
+pub(in crate::ui) fn action_button(
+    ui: &Ui,
+    r: Rect,
+    name: &str,
+    frame: Option<TextureId>,
+    primary: bool,
+    active: bool,
+) -> bool {
+    let p = ui.painter();
+    let response = active.then(|| button(ui, r, name));
+    let hot = response
+        .as_ref()
+        .is_some_and(|b| b.hovered() || b.has_focus());
+    let ink = if primary && active {
+        theme::crown_primary(p, r, frame, hot)
+    } else {
+        p.rect(
+            r,
+            3.,
+            if hot {
+                GOLD.gamma_multiply(0.13)
+            } else {
+                theme::palette::BUTTON
+            },
+            Stroke::new(1., GOLD.gamma_multiply(0.6)),
+            StrokeKind::Inside,
+        );
+        if active {
+            PALE
+        } else {
+            MUTED
+        }
+    };
+    title(ui, r, name, r.height() * 20. / 46., ink, true);
+    response.is_some_and(|r| r.clicked())
 }
 
 struct Layout {
@@ -200,7 +252,7 @@ impl Setup {
                             };
                             let height = match self.page {
                                 Page::Empire | Page::Change(_) => {
-                                    self.rulers(ui, c, slim, empires, art)
+                                    art.rulers(ui, c, slim, empires, &mut self.draft, true)
                                 }
                                 Page::Match => {
                                     if let Some(pick) = self.overview(ui, c, slim, empires, art) {
@@ -240,32 +292,7 @@ impl Setup {
                     };
                     let r = Rect::from_center_size(pos2(x, y), vec2(w, 46. * s));
                     let active = !primary || self.draft.is_ready();
-                    let response = active.then(|| button(ui, r, name));
-                    let hot = response
-                        .as_ref()
-                        .is_some_and(|b| b.hovered() || b.has_focus());
-                    let ink = if primary && active {
-                        theme::crown_primary(&p, r, art.frame, hot)
-                    } else {
-                        p.rect(
-                            r,
-                            3.,
-                            if hot {
-                                GOLD.gamma_multiply(0.13)
-                            } else {
-                                theme::palette::BUTTON
-                            },
-                            Stroke::new(1., GOLD.gamma_multiply(0.6)),
-                            StrokeKind::Inside,
-                        );
-                        if active {
-                            PALE
-                        } else {
-                            MUTED
-                        }
-                    };
-                    title(ui, r, name, 20. * s, ink, true);
-                    if response.is_some_and(|r| r.clicked()) {
+                    if action_button(ui, r, name, art.frame, primary, active) {
                         action = Some(command)
                     }
                 }

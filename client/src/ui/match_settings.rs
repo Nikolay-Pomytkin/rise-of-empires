@@ -1,14 +1,10 @@
-//! Seeded map previews for custom games, and map controls for the multiplayer lobby.
+//! Seeded map previews for custom games and multiplayer lobbies.
 
-use super::theme;
 use crate::game_state::GameSetupData;
 use bevy_egui::egui;
 use shared::{Biome, GameMap, MapKind, Opening, Terrain, MAX_AI_OPPONENTS};
 use std::collections::HashMap;
 
-const CHIP_GAP: f32 = 10.;
-const MAP_CHIP: egui::Vec2 = egui::vec2(136.0, 36.0);
-const MAP_ROW: f32 = 3.0 * MAP_CHIP.x + 2.0 * CHIP_GAP;
 /// Two tiles per texel to keep narrow tributaries visible in the preview.
 const PREVIEW_STRIDE: i32 = 2;
 
@@ -25,51 +21,6 @@ pub(super) fn opponents_caption(count: u8) -> String {
     }
 }
 
-/// Lay out a row of fixed-size widgets centred in the available width.
-fn centred_row(ui: &mut egui::Ui, row_width: f32, gap: f32, add: impl FnOnce(&mut egui::Ui)) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-        // The leading space is an item too, so take its gap back off.
-        let lead = (ui.available_width() - row_width) / 2.0 - gap;
-        if lead > 0.0 {
-            ui.add_space(lead);
-        }
-        add(ui);
-    });
-}
-
-/// Use the same controls in a hosted match. Guests can read the descriptions.
-pub(super) fn map_choices(ui: &mut egui::Ui, selected: &mut MapKind, enabled: bool) {
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = CHIP_GAP;
-        for row in MapKind::CHOICES.chunks(3) {
-            centred_row(ui, MAP_ROW, CHIP_GAP, |ui| {
-                for &map in row {
-                    if theme::text_chip(ui, map.label(), *selected == map, enabled, MAP_CHIP)
-                        .on_hover_text(map.describe())
-                        .clicked()
-                    {
-                        *selected = map;
-                    }
-                }
-            });
-        }
-    });
-}
-
-pub(super) fn opening_choices(ui: &mut egui::Ui, selected: &mut Opening, enabled: bool) {
-    centred_row(ui, MAP_ROW, CHIP_GAP, |ui| {
-        for opening in Opening::ALL {
-            if theme::text_chip(ui, opening.label(), *selected == opening, enabled, MAP_CHIP)
-                .on_hover_text(opening.describe())
-                .clicked()
-            {
-                *selected = opening;
-            }
-        }
-    });
-}
-
 /// Generate only the selected map. Random resolves once for the whole match,
 /// so toggling to that same explicit opening can reuse its texture and starts.
 pub(super) fn preview_texture<'a>(
@@ -80,7 +31,18 @@ pub(super) fn preview_texture<'a>(
 ) -> &'a Preview {
     let seed = setup.match_seed();
     let players = setup.ai_opponents.min(MAX_AI_OPPONENTS) + 1;
-    let opening = setup.opening.resolve(seed);
+    preview_for_players(ctx, previews, kind, seed, players, setup.opening)
+}
+
+pub(super) fn preview_for_players<'a>(
+    ctx: &egui::Context,
+    previews: &'a mut Previews,
+    kind: MapKind,
+    seed: u64,
+    players: u8,
+    opening: Opening,
+) -> &'a Preview {
+    let opening = opening.resolve(seed);
     previews.retain(|&(s, _, p, o), _| (s, p, o) == (seed, players, opening));
     previews
         .entry((seed, kind, players, opening))
