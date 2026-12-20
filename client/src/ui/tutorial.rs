@@ -40,7 +40,7 @@ pub enum Goal {
 /// The command card tile a step needs, outlined there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Focus {
-    /// A building on the build menu, and its page's tile before it.
+    /// A building in the grid or catalog, or its tab when another is open.
     Building(BuildingType),
     /// A unit on a training card.
     Train(UnitType),
@@ -88,9 +88,9 @@ pub const STEPS: &[Step] = &[
     },
     Step {
         title: "Build a farm",
-        text: "With citizens selected, pick Civilian on the command card at the bottom left, \
-               then the farm, and click open ground near your Small City. Your citizens \
-               build it, then work it for food.",
+        text: "With citizens selected, choose Farm under Civilian and click open ground \
+               near your Small City. Your citizens build it, then work it for food. \
+               Open the catalog to see names and prices together.",
         goal: Goal::Placed(BuildingType::Farm),
         focus: Some(Focus::Building(BuildingType::Farm)),
     },

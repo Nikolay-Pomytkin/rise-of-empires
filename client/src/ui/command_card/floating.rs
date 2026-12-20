@@ -4,7 +4,7 @@
 use bevy_egui::egui::{
     self, pos2, vec2, Align2, Color32, FontId, Painter, Rect, Sense, Stroke, Ui,
 };
-use shared::{BuildingCategory, EntityId, PRODUCTION_QUEUE_SIZE};
+use shared::{EntityId, PRODUCTION_QUEUE_SIZE};
 
 use super::{icon_tooltip, paint_cell, palette, Card, Tile, TileClick};
 
@@ -17,6 +17,11 @@ pub(super) fn show_card(
     contents: impl FnOnce(&mut Ui, f32),
 ) {
     super::super::hud_bar::show_panel(ctx, "command_card", well, mode, |ui, _| {
+        if matches!(card, Card::Build) {
+            // The grid always fits the well, even at the smallest panel size.
+            contents(ui, ui.available_width());
+            return;
+        }
         // Some research tables have more columns than fit in a small
         // window. Keep the player able to reach every tile and note.
         egui::ScrollArea::both()
@@ -43,25 +48,6 @@ fn row_button(row: Rect, count: usize, index: usize) -> Rect {
         row.min + vec2(step * index as f32, 0.),
         vec2(step - gap, row.height()),
     )
-}
-
-pub(super) fn categories(ui: &mut Ui, tiles: &[(BuildingCategory, Tile)]) -> Option<usize> {
-    let (row, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
-    let mut picked = None;
-    for (index, (_, tile)) in tiles.iter().enumerate() {
-        let button = row_button(row, tiles.len(), index);
-        let height = button.height().min(button.width() * 1.3);
-        let rect = Rect::from_center_size(button.center(), vec2(button.width(), height));
-        let response = ui.interact(rect, ui.id().with(("category", index)), Sense::click());
-        paint_cell(ui, rect, tile, response.hovered());
-        if response.clicked() {
-            picked = Some(index);
-        }
-        response
-            .on_hover_ui(|ui| icon_tooltip(ui, tile))
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-    }
-    picked
 }
 
 /// Fit the caption on a single line even when the user shrinks the panel.
