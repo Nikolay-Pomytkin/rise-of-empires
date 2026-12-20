@@ -1,4 +1,4 @@
-//! Replay controls replace orders in the floating command panel.
+//! Replay controls replace orders in the command panel.
 //! Restart, pause, adjust the speed, seek along the timeline or change
 //! which player the match is seen through.
 
@@ -83,8 +83,9 @@ pub fn ui_replay_bar(
     let mut new_speed = None;
     let mut seek = None;
     let mut view = None;
+    let mode = settings.hud_layout;
     let section = super::bar_layout(ctx.viewport_rect(), &settings).commands;
-    super::hud_bar::show_panel(ctx, "replay_controls", section, |ui, width| {
+    super::hud_bar::show_panel(ctx, "replay_controls", section, mode, |ui, width| {
         if held {
             ui.disable();
         }

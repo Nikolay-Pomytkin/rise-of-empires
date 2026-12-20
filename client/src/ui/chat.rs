@@ -147,7 +147,7 @@ pub fn ui_chat(
     let mut said = None;
     egui::Area::new(egui::Id::new("chat"))
         .fixed_pos(egui::pos2(
-            layout.selection.left() + 8.0,
+            layout.left_panel().left() + 8.0,
             layout.tabs.top() - 8.0,
         ))
         .pivot(egui::Align2::LEFT_BOTTOM)

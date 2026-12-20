@@ -192,11 +192,17 @@ mod tests {
 
     #[test]
     fn the_tabs_stop_before_the_minimap() {
-        let settings = Settings::default();
-        for size in [vec2(1440.0, 900.0), vec2(1024.0, 700.0)] {
-            let layout = bar_layout(Rect::from_min_size(pos2(0.0, 0.0), size), &settings);
-            assert!(layout.tabs.right() < layout.minimap.left());
-            assert_eq!(fit(10, layout.tabs.width()).1, 10);
+        use crate::settings::HudLayout;
+        for hud_layout in [HudLayout::Crown, HudLayout::Classic] {
+            let settings = Settings {
+                hud_layout,
+                ..Default::default()
+            };
+            for size in [vec2(1440.0, 900.0), vec2(1024.0, 700.0)] {
+                let layout = bar_layout(Rect::from_min_size(pos2(0.0, 0.0), size), &settings);
+                assert!(layout.tabs.right() < layout.minimap.left());
+                assert_eq!(fit(10, layout.tabs.width()).1, 10);
+            }
         }
     }
 }

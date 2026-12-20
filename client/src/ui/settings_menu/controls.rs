@@ -79,6 +79,7 @@ impl<'a> Rows<'a> {
             Page::Privacy => 94.,
             Page::Audio | Page::Gameplay => 80.,
             _ if self.short => 44.,
+            Page::Interface => 48.,
             _ => 51.,
         } * s;
         let content = if stacked {

@@ -18,9 +18,9 @@ use crate::fog::FogOfWar;
 use crate::session::SimSession;
 use crate::settings::Settings;
 
-/// The console is as wide as the selection panel below it. On a
+/// The console is as wide as the left panel below it. On a
 /// small window it is no narrower than this, wide enough for most lines not
-/// to wrap, and can extend above the command panel.
+/// to wrap, and can extend above the next panel.
 const MIN_WIDTH: f32 = 420.0;
 /// The log shows this many lines; older ones are dropped.
 const LOG_LINES: usize = 8;
@@ -349,10 +349,10 @@ pub fn ui_console(
     });
 
     let console = &mut *console;
-    // Above the selection panel and as wide, clear of the
+    // Above the left panel and as wide, clear of the
     // control group tabs on the bar's edge.
     let layout = bar_layout(ctx.viewport_rect(), &settings);
-    let below = layout.selection;
+    let below = layout.left_panel();
     egui::Area::new(egui::Id::new("dev_console"))
         .fixed_pos(egui::pos2(below.left() + 8.0, layout.tabs.top() - 8.0))
         .pivot(egui::Align2::LEFT_BOTTOM)

@@ -11,11 +11,12 @@ use super::{icon_tooltip, paint_cell, palette, Card, Tile, TileClick};
 pub(super) fn show_card(
     ctx: &egui::Context,
     well: Rect,
+    mode: crate::settings::HudLayout,
     card: &Card,
     selected: Option<EntityId>,
     contents: impl FnOnce(&mut Ui, f32),
 ) {
-    super::super::hud_bar::show_panel(ctx, "command_card", well, |ui, _| {
+    super::super::hud_bar::show_panel(ctx, "command_card", well, mode, |ui, _| {
         // Some research tables have more columns than fit in a small
         // window. Keep the player able to reach every tile and note.
         egui::ScrollArea::both()

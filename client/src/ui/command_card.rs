@@ -1,4 +1,4 @@
-//! The command card floats beside the selection and changes with it.
+//! The command card changes with the selection in either HUD layout.
 //!
 //! - Citizens selected: the build menu, in two steps: a building type
 //!   (civilian, military, wonders), then a building of that type.
@@ -533,6 +533,7 @@ pub fn ui_command_card(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
+    let mode = settings.hud_layout;
     let well = super::bar_layout(ctx.viewport_rect(), &settings).commands;
     // Leaving the citizens' build menu cancels placement and starts the
     // menu over.
@@ -544,7 +545,7 @@ pub fn ui_command_card(
 
     let mut order: Option<GameCommand> = None;
     let selected = selection.selected.first().copied();
-    floating::show_card(ctx, well, &card, selected, |ui, width| {
+    floating::show_card(ctx, well, mode, &card, selected, |ui, width| {
         match &card {
             Card::Build => match placement.category {
                 // First the building type.

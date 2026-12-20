@@ -1,4 +1,4 @@
-//! Selection in the lower-left floating panel, fed by snapshot fields.
+//! Selection details in the lower HUD, fed by snapshot fields.
 //!
 //! One selected entity shows a large portrait with its health and what it is
 //! doing. Several show a grid of small portraits; clicking one narrows the
@@ -205,11 +205,12 @@ pub fn ui_selection_panel(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
+    let mode = settings.hud_layout;
     let well = super::bar_layout(ctx.viewport_rect(), &settings).selection;
 
     let mut delete = false;
     let watching = session.watching();
-    super::hud_bar::show_panel(ctx, "selection_panel", well, |ui, width| {
+    super::hud_bar::show_panel(ctx, "selection_panel", well, mode, |ui, width| {
         if let Some(report) = overview.as_ref().filter(|_| ledger.is_some()) {
             super::planning::city_overview(
                 ui,
@@ -1294,6 +1295,7 @@ fn kind_label(kind: EntityType) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::hud_bar::show_panel;
     use shared::{CitizenState, EntityId, ProductionQueueState, QueueItem, WorkplaceState};
 
     fn entity(kind: EntityType) -> EntitySnapshot {
@@ -1373,7 +1375,8 @@ mod tests {
                     events,
                     ..default()
                 });
-                crate::ui::hud_bar::show_panel(&ctx, "selection_panel", section, |ui, _| {
+                let mode = Default::default();
+                show_panel(&ctx, "selection_panel", section, mode, |ui, _| {
                     if let Some(ids) = grid(ui, army, &[None; 3], &NAMES) {
                         picked = Some(ids);
                     }
