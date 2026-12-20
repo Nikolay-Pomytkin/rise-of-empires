@@ -454,12 +454,12 @@ impl Plugin for SettingsPlugin {
                 (
                     toggle_debug,
                     apply_camera,
-                    apply_window,
+                    apply_window.run_if(crate::dev_capture::not_capturing),
                     apply_ui_scale,
                     crate::render::watch_frames,
                     crate::render::apply_render_scale,
-                    crate::pacing::apply_pacing,
-                    save,
+                    crate::pacing::apply_pacing.run_if(crate::dev_capture::not_capturing),
+                    save.run_if(crate::dev_capture::not_capturing),
                 )
                     .chain(),
             );

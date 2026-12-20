@@ -30,7 +30,7 @@ Use the occupied university benches as a model. Tie activity to existing game st
 
 [Watch a barracks go up](construction.webp) in an accelerated native capture. The foundation gives way to a timber frame around 25% and full scaffolding around 55%. The scaffold and its shadow fade together from 72%. The surrounding road appears on completion. These stages show actual progress with Scenery on or off. Walls and gates keep their own construction treatment.
 
-To inspect both at normal gameplay zoom, run from the repository root in a debug build.
+To inspect both at normal gameplay zoom, run from the repository root in a debug build. The native `--dev-capture` runner renders to an image without opening a window. It still needs a working graphics backend. The optional final `WIDTHxHEIGHT` sets the logical layout size. The PNG uses one pixel per point by default, independent of the monitor. Set `ROE_CAPTURE_SCALE=2` for a double-resolution PNG with the same layout.
 
 ```bash
 ROE_SCENERY=1 ROE_HOUR=14.7 ROE_CAPTURE_TICK=17 cargo run -p client -- --dev-capture breeze target/breeze.png
