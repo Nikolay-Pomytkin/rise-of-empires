@@ -340,7 +340,7 @@ impl Plugin for UiPlugin {
                 (
                     top_bar::ui_top_bar,
                     event_log::ui_event_log,
-                    ui_empires_panel,
+                    ui_empires_panel.after(tips::ui_tips),
                     goals_panel::ui_goals_panel.after(top_bar::ui_top_bar),
                     tracker::ui_tracker.after(top_bar::ui_top_bar),
                     ui_selection_panel,

@@ -6,7 +6,7 @@
 //!
 //! In a match, Enter opens a line to type in over the map, Enter again sends
 //! it and Esc puts it away. While it is open it has the keyboard: hotkeys
-//! and camera keys wait. Lines that arrive show above the bottom bar for a
+//! and camera keys wait. Lines that arrive show above the panels for a
 //! while, then fade. The lobby shows the chat in its own section
 //! (`multiplayer::lobby_view`).
 
@@ -147,7 +147,7 @@ pub fn ui_chat(
     let mut said = None;
     egui::Area::new(egui::Id::new("chat"))
         .fixed_pos(egui::pos2(
-            layout.commands.left() + 8.0,
+            layout.selection.left() + 8.0,
             layout.tabs.top() - 8.0,
         ))
         .pivot(egui::Align2::LEFT_BOTTOM)

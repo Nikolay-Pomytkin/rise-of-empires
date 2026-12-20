@@ -196,7 +196,7 @@ pub struct Settings {
     /// Only a custom start records these. No seed, saved game or online seats.
     pub last_match: Option<LastMatch>,
     /// Pan when the cursor is near the screen's left, right or top edge, or
-    /// rests just above the bottom bar.
+    /// rests above a lower panel or along the exposed bottom edge.
     pub edge_pan: bool,
     /// Camera pan speed, as a multiple of the default.
     pub pan_speed: f32,
@@ -207,11 +207,11 @@ pub struct Settings {
     pub fullscreen: bool,
     /// The developer readout in the top-right corner (F3).
     pub show_debug: bool,
-    /// Size of the command panel (bottom left), as a multiple of the default.
+    /// Size of the command panel beside the selection, as a multiple of the default.
     pub command_panel_size: f32,
-    /// Size of the minimap (bottom centre), as a multiple of the default.
+    /// Size of the minimap (bottom right), as a multiple of the default.
     pub minimap_size: f32,
-    /// Size of the selection panel (bottom right), as a multiple of the
+    /// Size of the selection panel (bottom left), as a multiple of the
     /// default.
     pub selection_panel_size: f32,
     /// The name other players see in multiplayer.

@@ -1,8 +1,6 @@
-//! A replay's controls (`crate::replay`), in the bottom bar's command
-//! section while a replay is watched (it takes no orders, so the command
-//! card is not there): restart, pause, the speed, the match's timeline to
-//! jump along (ahead by running on, back by starting over), and whose eyes
-//! the match is seen through.
+//! Replay controls replace orders in the floating command panel.
+//! Restart, pause, adjust the speed, seek along the timeline or change
+//! which player the match is seen through.
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
@@ -85,101 +83,114 @@ pub fn ui_replay_bar(
     let mut new_speed = None;
     let mut seek = None;
     let mut view = None;
-    // In the bottom bar, where the command card would be: a replay takes
-    // no orders.
     let section = super::bar_layout(ctx.viewport_rect(), &settings).commands;
     super::hud_bar::show_panel(ctx, "replay_controls", section, |ui, width| {
         if held {
             ui.disable();
         }
-        ui.spacing_mut().item_spacing = vec2(GAP, GAP);
-        // The heading, and how far the replay has come.
-        let (row, _) = ui.allocate_exact_size(vec2(width, 22.0), egui::Sense::hover());
-        let galley = theme::display_galley(ui, "Replay", 15.0, 1.5, palette::GOLD);
-        ui.painter().galley(
-            row.left_center() - vec2(0.0, galley.size().y / 2.0),
-            galley,
-            palette::GOLD,
-        );
-        ui.painter().text(
-            row.right_center(),
-            egui::Align2::RIGHT_CENTER,
-            format!("{} / {}", clock(seconds(now)), clock(seconds(end))),
-            egui::FontId::proportional(13.5),
-            palette::PARCHMENT,
-        );
-        // Restart and pause at twice the width of the speeds.
-        let unit = ((width - 6.0 * GAP) / 9.0).max(24.0);
-        let (main, small) = (vec2(2.0 * unit, BUTTON_HEIGHT), vec2(unit, BUTTON_HEIGHT));
-        ui.horizontal(|ui| {
-            if theme::atlas_button(ui, "Restart", main, jump.is_none())
-                .on_hover_text("From the start of the match")
-                .clicked()
-            {
-                restart = true;
-            }
-            let word = if paused { "Play" } else { "Pause" };
-            let can = jump.is_none() && broken.is_none() && now < end;
-            if theme::atlas_button(ui, word, main, can).clicked() {
-                pause = Some(!paused);
-            }
-            for (index, word) in SPEED_WORDS.iter().enumerate() {
-                let lit = index == speed;
-                let button = if lit {
-                    theme::atlas_button_primary(ui, word, small, true)
+        ui.spacing_mut().item_spacing = vec2(GAP, 3.);
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .min_scrolled_height(0.)
+            .show(ui, |ui| {
+                let width = width.min(ui.available_width());
+                // The heading, and how far the replay has come.
+                let (row, _) = ui.allocate_exact_size(vec2(width, 22.0), egui::Sense::hover());
+                if width > 200. {
+                    let galley = theme::display_galley(ui, "Replay", 15.0, 1.5, palette::GOLD);
+                    ui.painter().galley(
+                        row.left_center() - vec2(0.0, galley.size().y / 2.0),
+                        galley,
+                        palette::GOLD,
+                    );
+                }
+                ui.painter().text(
+                    row.right_center(),
+                    egui::Align2::RIGHT_CENTER,
+                    format!("{} / {}", clock(seconds(now)), clock(seconds(end))),
+                    egui::FontId::proportional(13.5),
+                    palette::PARCHMENT,
+                );
+                // In a narrow card put the five speeds below Restart and Pause.
+                let (main, small) = if width < 324. {
+                    ((width - GAP) * 0.5, (width - 4. * GAP) / 5.)
                 } else {
-                    theme::atlas_button(ui, word, small, true)
-                }
-                .on_hover_text(SPEED_ABOUT[index]);
-                if button.clicked() && !lit {
-                    new_speed = Some(index);
-                }
-            }
-        });
-        seek = timeline(ui, width, now, end, broken, jump, &seconds);
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new("Seen by")
-                    .size(13.0)
-                    .color(palette::PARCHMENT_DIM),
-            );
-            let shown = if whole_map {
-                "Whole map".to_owned()
-            } else {
-                players
-                    .iter()
-                    .find(|(player, _)| *player == viewed)
-                    .map_or_else(|| "Whole map".to_owned(), |(_, name)| name.clone())
-            };
-            egui::ComboBox::from_id_salt("replay_view")
-                .selected_text(shown)
-                .width((ui.available_width() - 4.0).max(80.0))
-                .show_ui(ui, |ui| {
-                    if ui.selectable_label(whole_map, "Whole map").clicked() {
-                        view = Some(None);
+                    let unit = (width - 6. * GAP) / 9.;
+                    (2. * unit, unit)
+                };
+                let main = vec2(main.floor(), BUTTON_HEIGHT);
+                let small = vec2(small.floor().max(24.), BUTTON_HEIGHT);
+                ui.horizontal_wrapped(|ui| {
+                    if theme::atlas_button(ui, "Restart", main, jump.is_none())
+                        .on_hover_text("From the start of the match")
+                        .clicked()
+                    {
+                        restart = true;
                     }
-                    for (player, name) in &players {
-                        let lit = !whole_map && *player == viewed;
-                        if ui.selectable_label(lit, name).clicked() {
-                            view = Some(Some(*player));
+                    let word = if paused { "Play" } else { "Pause" };
+                    let can = jump.is_none() && broken.is_none() && now < end;
+                    if theme::atlas_button(ui, word, main, can).clicked() {
+                        pause = Some(!paused);
+                    }
+                    for (index, word) in SPEED_WORDS.iter().enumerate() {
+                        let lit = index == speed;
+                        let button = if lit {
+                            theme::atlas_button_primary(ui, word, small, true)
+                        } else {
+                            theme::atlas_button(ui, word, small, true)
+                        }
+                        .on_hover_text(SPEED_ABOUT[index]);
+                        if button.clicked() && !lit {
+                            new_speed = Some(index);
                         }
                     }
-                })
-                .response
-                .on_hover_text("The whole map, or the match as one player saw it");
-        });
-        if let Some(note) = note(now, end, broken, jump, &version, &seconds) {
-            let line = ui.label(egui::RichText::new(&note.line).size(13.0).color(
-                if broken.is_some() {
-                    palette::DANGER
-                } else {
-                    palette::PARCHMENT
-                },
-            ));
-            if let Some(more) = &note.more {
-                line.on_hover_text(more);
-            }
-        }
+                });
+                seek = timeline(ui, width, now, end, broken, jump, &seconds);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("Seen by")
+                            .size(13.0)
+                            .color(palette::PARCHMENT_DIM),
+                    );
+                    let shown = if whole_map {
+                        "Whole map".to_owned()
+                    } else {
+                        players
+                            .iter()
+                            .find(|(player, _)| *player == viewed)
+                            .map_or_else(|| "Whole map".to_owned(), |(_, name)| name.clone())
+                    };
+                    egui::ComboBox::from_id_salt("replay_view")
+                        .selected_text(shown)
+                        .truncate()
+                        .width((ui.available_width() - 4.0).max(80.0))
+                        .show_ui(ui, |ui| {
+                            if ui.selectable_label(whole_map, "Whole map").clicked() {
+                                view = Some(None);
+                            }
+                            for (player, name) in &players {
+                                let lit = !whole_map && *player == viewed;
+                                if ui.selectable_label(lit, name).clicked() {
+                                    view = Some(Some(*player));
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text("The whole map, or the match as one player saw it");
+                });
+                if let Some(note) = note(now, end, broken, jump, &version, &seconds) {
+                    let line = ui.label(egui::RichText::new(&note.line).size(13.0).color(
+                        if broken.is_some() {
+                            palette::DANGER
+                        } else {
+                            palette::PARCHMENT
+                        },
+                    ));
+                    if let Some(more) = &note.more {
+                        line.on_hover_text(more);
+                    }
+                }
+            });
     });
 
     if restart {

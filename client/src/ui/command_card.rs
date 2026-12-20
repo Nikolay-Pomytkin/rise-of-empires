@@ -1,5 +1,4 @@
-//! The command card: the command bar's left section, which changes with the
-//! selection, plus the "placing" prompt.
+//! The command card floats beside the selection and changes with it.
 //!
 //! - Citizens selected: the build menu, in two steps: a building type
 //!   (civilian, military, wonders), then a building of that type.
@@ -10,9 +9,9 @@
 //! - A granary, lumber mill or smelter: its upgrades, the same way.
 //! - Scouts: the Explore order.
 //!
-//! Everything on the card is one grid of touching cells: art for buildings
-//! and units, names for research. Hover a cell for what it is and costs.
 //! - A building under construction or a workplace: what's going on there.
+
+mod floating;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -180,12 +179,6 @@ const ATTACK_MOVE_KEY: &str = "A";
 const PATROL_KEY: &str = "P";
 const STOP_KEY: &str = "S";
 
-/// The army card's two rows of tiles (orders, stances): the room their
-/// names take before them, a tile's height, and the gap between the rows.
-const ARMY_LABEL: f32 = 66.0;
-const ARMY_TILE_HEIGHT: f32 = 56.0;
-const ARMY_ROW_GAP: f32 = 4.0;
-
 /// The army card's orders, in the order of their tiles: the two that wait
 /// for a click on the map, then stop.
 fn order_tiles(armed: Option<Armed>) -> [Tile; 3] {
@@ -202,7 +195,8 @@ fn order_tiles(armed: Option<Armed>) -> [Tile; 3] {
             title: "Attack-move".to_owned(),
             subtitle: waiting(Armed::AttackMove, "Fight on the way"),
             tooltip: "Then click the map: they go there, fighting whatever \
-                      they meet on the way."
+                      they meet on the way. Right click a rival's unit or building to attack it. \
+                      A plain move walks past enemies."
                 .to_owned(),
             enabled: true,
             selected: armed == Some(Armed::AttackMove),
@@ -549,12 +543,12 @@ pub fn ui_command_card(
     }
 
     let mut order: Option<GameCommand> = None;
-    super::hud_bar::show_panel(ctx, "command_card", well, |ui, width| {
+    let selected = selection.selected.first().copied();
+    floating::show_card(ctx, well, &card, selected, |ui, width| {
         match &card {
             Card::Build => match placement.category {
                 // First the building type.
                 None => {
-                    heading(ui, "Build", width);
                     let tiles: Vec<(BuildingCategory, Tile)> = BuildingCategory::ALL
                         .iter()
                         .map(|&category| {
@@ -570,7 +564,7 @@ pub fn ui_command_card(
                             (category, tile)
                         })
                         .collect();
-                    if let Some(index) = icon_grid(ui, tiles.iter().map(|(_, t)| t), width) {
+                    if let Some(index) = floating::categories(ui, &tiles) {
                         placement.category = Some(tiles[index].0);
                         placement.page = 0;
                     }
@@ -714,27 +708,31 @@ pub fn ui_command_card(
                 upgrades,
                 exchange,
             } => {
-                // With upgrades or an exchange, the units on the left and
-                // the table on the right: stacked, it falls off the bottom.
-                let (train_width, upgrades_width) = match upgrades.is_some() || *exchange {
-                    true => {
-                        // Room for a line of note under a market's one unit.
-                        let least = if *exchange {
-                            width * EXCHANGE_NOTE_SHARE
-                        } else {
-                            0.0
-                        };
-                        let left = (units.len() as f32 * ICON_MAX)
-                            .max(least)
-                            .min(width * TRAIN_SHARE);
-                        (left, width - left - SIDE_GAP)
-                    }
-                    false => (width, 0.0),
+                // Stack a compact row of recruits above the table if the
+                // price pairs or the upgrade tiers would be off screen.
+                let table = if *exchange {
+                    ROW_LABEL_WIDTH + 2. * NAMED_CELL
+                } else if upgrades.is_some() {
+                    ROW_LABEL_WIDTH + 3. * NUMBER_CELL
+                } else {
+                    0.
                 };
-                ui.horizontal_top(|ui| {
+                let left = (units.len() as f32 * ICON_MAX).min(width * TRAIN_SHARE);
+                let stacked = table > 0. && width < left + SIDE_GAP + table;
+                let train_width = if stacked || table == 0. { width } else { left };
+                let upgrades_width = if stacked {
+                    width
+                } else {
+                    width - left - SIDE_GAP
+                };
+                let citizen = units.as_slice() == [UnitType::Citizen];
+                let content = |ui: &mut egui::Ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
                     ui.vertical(|ui| {
                         ui.set_width(train_width);
-                        heading(ui, "Train", train_width);
+                        if !citizen && !stacked {
+                            heading(ui, "Train", train_width);
+                        }
                         let trainer = snapshot.entities.iter().find(|e| e.id == *building);
                         let queue = trainer
                             .and_then(|e| e.production_queue.clone())
@@ -846,7 +844,27 @@ pub fn ui_command_card(
                             .map(|(_, t)| t)
                             .chain(let_out.iter())
                             .chain(call_back.iter().map(|(tile, _)| tile));
-                        match icon_grid_clicks(ui, shown, train_width) {
+                        let click = match tiles.as_slice() {
+                            [(UnitType::Citizen, tile)] if inside.is_none() => {
+                                floating::training(ui, tile)
+                            }
+                            _ if stacked => {
+                                let tiles: Vec<_> = shown.collect();
+                                ui.horizontal_top(|ui| {
+                                    let cols = (train_width / ICON_MIN).floor().max(1.) as usize;
+                                    let click = cells(ui, &tiles, vec2(ICON_MIN, ICON_MIN), cols);
+                                    if ui.available_width() >= 78. {
+                                        ui.add_space(SIDE_GAP);
+                                        ui.vertical(|ui| note_line(ui, note));
+                                    } else {
+                                        ui.response().on_hover_text(note);
+                                    }
+                                    click
+                                }).inner
+                            }
+                            _ => icon_grid_clicks(ui, shown, train_width),
+                        };
+                        match click {
                             Some(TileClick::Primary(index)) if index == tiles.len() => {
                                 if let_out.as_ref().is_some_and(|tile| tile.enabled) {
                                     order = Some(GameCommand::Ungarrison {
@@ -900,15 +918,20 @@ pub fn ui_command_card(
                                 }
                             }
                         }
-                        ui.add_space(6.0);
-                        note_line(ui, note);
+                        if !stacked {
+                            ui.add_space(3.0);
+                            note_line(ui, note);
+                        }
                     });
                     if let Some(here) = upgrades {
-                        ui.add_space(SIDE_GAP);
+                        if !stacked {
+                            ui.add_space(SIDE_GAP);
+                        }
                         ui.vertical(|ui| {
                             ui.set_width(upgrades_width);
                             heading(ui, "Upgrades", upgrades_width);
-                            let queue_full = research_full(&snapshot, me, *here, PRODUCTION_QUEUE_SIZE);
+                            let queue_full =
+                                research_full(&snapshot, me, *here, PRODUCTION_QUEUE_SIZE);
                             let rows = research_rows(
                                 &session,
                                 &snapshot,
@@ -926,12 +949,14 @@ pub fn ui_command_card(
                         });
                     }
                     if *exchange {
-                        ui.add_space(SIDE_GAP);
+                        if !stacked {
+                            ui.add_space(SIDE_GAP);
+                        }
                         ui.vertical(|ui| {
                             ui.set_width(upgrades_width);
                             heading(
                                 ui,
-                                &format!("Exchange · gold per {}", shared::LOT),
+                                &format!("Market · gold per {}", shared::LOT),
                                 upgrades_width,
                             );
                             let rows = exchange_rows(&session, &snapshot.market, &player);
@@ -940,7 +965,12 @@ pub fn ui_command_card(
                             }
                         });
                     }
-                });
+                };
+                if stacked {
+                    ui.vertical(content);
+                } else {
+                    ui.horizontal_top(content);
+                }
             }
             Card::Research {
                 building,
@@ -1033,6 +1063,7 @@ pub fn ui_command_card(
                 // The notes beside the tile: under it, they fall off the
                 // bottom.
                 ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
                     if icon_grid(ui, std::iter::once(&tile), ICON_MAX).is_some() && *inside > 0 {
                         order = Some(GameCommand::Ungarrison {
                             building: *building,
@@ -1117,18 +1148,9 @@ pub fn ui_command_card(
                 armed,
                 stance,
             } => {
-                // Two rows of wide tiles, each with its name before it:
-                // what to do, and how far to chase.
-                let size = vec2(
-                    ((width - ARMY_LABEL) / 3.0).floor(),
-                    ARMY_TILE_HEIGHT.min(ICON_MAX),
-                );
                 let orders = order_tiles(*armed);
                 let stances = Stance::ALL.map(|each| stance_tile(each, *stance == Some(each)));
-                let mut picked = (None, None);
-                picked.0 = labelled_row(ui, "Orders", &orders, size);
-                ui.add_space(ARMY_ROW_GAP);
-                picked.1 = labelled_row(ui, "Stance", &stances, size);
+                let picked = floating::army(ui, &orders, &stances);
                 let toggled =
                     |order: Armed, armed: Option<Armed>| (armed != Some(order)).then_some(order);
                 match picked.0 {
@@ -1148,12 +1170,6 @@ pub fn ui_command_card(
                         stance: Stance::ALL[index],
                     });
                 }
-                ui.add_space(6.0);
-                note_line(
-                    ui,
-                    "Right click a rival's unit or building to attack it. \
-                     A plain move walks past enemies.",
-                );
             }
             Card::Note { title, lines } => {
                 heading(ui, title, width);
@@ -1343,14 +1359,17 @@ fn choose_card(
                  to set a rally point."
                     .to_owned()
             }
-            _ if def.exchange => "Every player trades at the same prices.".to_owned(),
+            _ if def.exchange => "Prices are shared.".to_owned(),
             _ if def.trains.iter().any(|&unit| trades(session, unit)) => {
                 "A caravan sets out at once for your farthest city. Select caravans and right \
                  click another city or its market to trade with it: they are \
                  paid gold at each end, more the farther apart the cities are."
                     .to_owned()
             }
-            _ => "Right click the map or a farm, camp or mine to set a rally point.".to_owned(),
+            _ if def.trains.contains(&UnitType::Citizen) => {
+                "Right click the map or a farm, camp or mine to set a rally point.".to_owned()
+            }
+            _ => "Right click to set a rally point.".to_owned(),
         };
         return Card::Train {
             building: one.id,
@@ -2212,10 +2231,6 @@ const TOOLTIP_PICTURE: f32 = 96.0;
 /// its ladders' cells.
 const COLUMNS_WITH_NAMES: usize = 4;
 
-/// The least share of the card a market's training column takes, so its
-/// note reads beside the exchange.
-const EXCHANGE_NOTE_SHARE: f32 = 0.3;
-
 /// The most of the card a trainer's units take beside their upgrades.
 const TRAIN_SHARE: f32 = 0.5;
 /// Between the units and their upgrades.
@@ -2243,27 +2258,28 @@ fn research_full(
 /// Width of the research table's row labels.
 const ROW_LABEL_WIDTH: f32 = 92.0;
 /// The narrowest cell a name goes in; narrower ones show numerals.
-const NAMED_CELL: f32 = 40.0;
+const NAMED_CELL: f32 = 60.0;
+const NUMBER_CELL: f32 = 26.0;
 /// Height bounds of a research row.
 const ROW_MAX: f32 = 44.0;
-const ROW_MIN: f32 = 20.0;
+const ROW_MIN: f32 = 17.0;
 
 /// The research table: a label cell, then a cell per level, rows touching.
 /// Rows share the height left in the well. Returns the id clicked.
 fn research_grid(ui: &mut egui::Ui, rows: &[ResearchRow], width: f32) -> Option<String> {
     let columns = rows.iter().map(|r| r.cells.len()).max().unwrap_or(0).max(1);
-    let room = ui.clip_rect().bottom() - (super::hud_bar::WELL_MARGIN.y - 1.0) - ui.cursor().top();
+    let room = ui.available_height();
     let height = (room / rows.len().max(1) as f32).clamp(ROW_MIN, ROW_MAX);
     // Past four columns names don't fit: ladders show their levels in
     // numerals (the tooltip names them), and cells may be narrower.
-    let numbered =
-        columns > COLUMNS_WITH_NAMES || (width - ROW_LABEL_WIDTH) / (columns as f32) < NAMED_CELL;
-    let least = if numbered { 26.0 } else { NAMED_CELL };
-    let cell_width = ((width - ROW_LABEL_WIDTH) / columns as f32).max(least);
+    let labels = ROW_LABEL_WIDTH.min(width * 0.44);
+    let numbered = columns > COLUMNS_WITH_NAMES || (width - labels) / (columns as f32) < NAMED_CELL;
+    let least = if numbered { NUMBER_CELL } else { NAMED_CELL };
+    let cell_width = ((width - labels) / columns as f32).max(least);
     let origin = ui.cursor().min;
     ui.allocate_exact_size(
         vec2(
-            ROW_LABEL_WIDTH + cell_width * columns as f32,
+            labels + cell_width * columns as f32,
             height * rows.len() as f32,
         ),
         egui::Sense::hover(),
@@ -2271,12 +2287,21 @@ fn research_grid(ui: &mut egui::Ui, rows: &[ResearchRow], width: f32) -> Option<
     let mut clicked = None;
     for (r, row) in rows.iter().enumerate() {
         let top = origin.y + r as f32 * height;
-        let label =
-            egui::Rect::from_min_size(egui::pos2(origin.x, top), vec2(ROW_LABEL_WIDTH, height));
+        let label = egui::Rect::from_min_size(egui::pos2(origin.x, top), vec2(labels, height));
         paint_row_label(ui, label, &row.label);
+        // Independent technologies do not need to align to the tiers
+        // above. Use the empty cells to show their names in full.
+        let (columns, cell_width) = if row.first_level.is_none() && !row.cells.is_empty() {
+            (
+                row.cells.len(),
+                cell_width * columns as f32 / row.cells.len() as f32,
+            )
+        } else {
+            (columns, cell_width)
+        };
         for col in 0..columns {
             let rect = egui::Rect::from_min_size(
-                egui::pos2(origin.x + ROW_LABEL_WIDTH + col as f32 * cell_width, top),
+                egui::pos2(origin.x + labels + col as f32 * cell_width, top),
                 vec2(cell_width, height),
             );
             let Some((id, tile)) = row.cells.get(col) else {
@@ -2346,14 +2371,13 @@ fn paint_empty_cell(ui: &egui::Ui, rect: egui::Rect) {
 }
 
 fn heading(ui: &mut egui::Ui, title: &str, width: f32) {
-    let galley = theme::display_galley(ui, title, 15.0, 1.5, palette::GOLD);
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 22.0), egui::Sense::hover());
+    let galley = theme::display_galley_within(ui, title, 15.0, 1.5, palette::GOLD, width);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 20.0), egui::Sense::hover());
     ui.painter().galley(
         rect.left_center() - vec2(0.0, galley.size().y / 2.0),
         galley,
         palette::GOLD,
     );
-    ui.add_space(2.0);
 }
 
 fn note_line(ui: &mut egui::Ui, text: &str) {
@@ -2373,15 +2397,10 @@ const ICON_MIN: f32 = 40.0;
 /// split ([`page_of`]): smaller, its picture can't be made out.
 const PAGE_ICON_MIN: f32 = 52.0;
 
-/// The height left in the well below the cursor.
-fn well_room(ui: &egui::Ui) -> f32 {
-    ui.clip_rect().bottom() - (super::hud_bar::WELL_MARGIN.y - 1.0) - ui.cursor().top()
-}
-
 /// How many cells of [`PAGE_ICON_MIN`] fit in `width` and the height left.
 fn tiles_that_fit(ui: &egui::Ui, width: f32) -> usize {
     let columns = (width / PAGE_ICON_MIN).floor().max(1.0) as usize;
-    let rows = (well_room(ui) / PAGE_ICON_MIN).floor().max(1.0) as usize;
+    let rows = (ui.available_height() / PAGE_ICON_MIN).floor().max(1.0) as usize;
     columns * rows
 }
 
@@ -2427,7 +2446,7 @@ fn page_of(buildings: usize, fits: usize, wanted: usize) -> Page {
 /// The side of square cells that fits `count` of them, edge to edge, in
 /// `width` and the height left in the well.
 fn icon_side(ui: &egui::Ui, count: usize, width: f32) -> f32 {
-    let room = well_room(ui);
+    let room = ui.available_height();
     let mut side = ICON_MAX;
     while side > ICON_MIN {
         let columns = ((width / side).floor() as usize).max(1);
@@ -2483,31 +2502,6 @@ fn icon_grid_clicks<'a>(
     let side = icon_side(ui, tiles.len(), width);
     let columns = ((width / side).floor() as usize).max(1);
     cells(ui, &tiles, vec2(side, side), columns)
-}
-
-/// One row of text cells of `size`, with `label` before it, in the middle
-/// of the row's height. Returns the index of the cell clicked. Each row has
-/// its own ids, by its label: two rows' cells would otherwise share them,
-/// and a pointer on one row would count for the other.
-fn labelled_row(ui: &mut egui::Ui, label: &str, tiles: &[Tile], size: egui::Vec2) -> Option<usize> {
-    let mut picked = None;
-    ui.push_id(label, |ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            let galley = theme::display_galley(ui, label, 13.0, 1.2, palette::GOLD);
-            let (rect, _) = ui.allocate_exact_size(vec2(ARMY_LABEL, size.y), egui::Sense::hover());
-            ui.painter().galley(
-                rect.left_center() - vec2(0.0, galley.size().y / 2.0),
-                galley,
-                palette::GOLD,
-            );
-            let tiles: Vec<&Tile> = tiles.iter().collect();
-            if let Some(TileClick::Primary(index)) = cells(ui, &tiles, size, tiles.len().max(1)) {
-                picked = Some(index);
-            }
-        });
-    });
-    picked
 }
 
 /// Cells of `size`, `columns` to a row, with no gaps. Reports a click on
@@ -2725,7 +2719,15 @@ fn paint_cell(ui: &egui::Ui, rect: egui::Rect, tile: &Tile, hovered: bool) {
                 (true, true) => Color32::WHITE,
                 (true, false) => Color32::from_gray(215),
             };
-            portrait.paint(painter, rect.shrink(1.0), tint);
+            // Keep the painted square in proportion when a category
+            // grows wider or taller than the original building tile.
+            let image = rect.shrink(1.);
+            let side = image.width().max(image.height());
+            portrait.paint(
+                &painter.with_clip_rect(image),
+                egui::Rect::from_center_size(rect.center(), vec2(side, side)),
+                tint,
+            );
             // A name across the bottom, on a dark strip.
             if let Some(caption) = &tile.caption {
                 let color = if hovered {
@@ -2733,20 +2735,13 @@ fn paint_cell(ui: &egui::Ui, rect: egui::Rect, tile: &Tile, hovered: bool) {
                 } else {
                     palette::PARCHMENT
                 };
-                let galley = theme::display_galley(ui, caption, 11.0, 0.4, color);
+                let size = (rect.width() * 0.16).clamp(10., 17.);
                 let strip = egui::Rect::from_min_max(
-                    egui::pos2(rect.left() + 1.0, rect.bottom() - galley.size().y - 4.0),
+                    egui::pos2(rect.left() + 1.0, rect.bottom() - size * 1.65),
                     rect.right_bottom() - vec2(1.0, 1.0),
                 );
-                painter.rect_filled(strip, 0.0, Color32::from_black_alpha(150));
-                painter.galley(
-                    egui::pos2(
-                        strip.center().x - galley.size().x / 2.0,
-                        strip.center().y - galley.size().y / 2.0,
-                    ),
-                    galley,
-                    color,
-                );
+                painter.rect_filled(strip, 0.0, Color32::from_black_alpha(177));
+                floating::label(painter, strip, caption, size, color);
             }
         }
         None => {
@@ -3489,16 +3484,13 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_click_on_a_stance_tile_counts_for_its_own_row_only() {
-        // The army card's two rows, with the pointer pressed and let go on
-        // the second row's first tile.
-        let size = vec2(100.0, 56.0);
-        let on_stance = egui::pos2(ARMY_LABEL + 50.0, size.y + ARMY_ROW_GAP + 28.0);
-        let orders = order_tiles(None);
-        let stances = Stance::ALL.map(|each| stance_tile(each, false));
+    fn click_card(
+        size: egui::Vec2,
+        pos: egui::Pos2,
+        button: egui::PointerButton,
+        mut draw: impl FnMut(&mut egui::Ui),
+    ) {
         let ctx = egui::Context::default();
-        let mut picked = (None, None);
         let mut frame = |events: Vec<egui::Event>| {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -3512,31 +3504,99 @@ mod tests {
             egui::Area::new(egui::Id::new("card"))
                 .fixed_pos(egui::pos2(0.0, 0.0))
                 .show(&ctx, |ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    if let Some(index) = labelled_row(ui, "Orders", &orders, size) {
-                        picked.0 = Some(index);
-                    }
-                    ui.add_space(ARMY_ROW_GAP);
-                    if let Some(index) = labelled_row(ui, "Stance", &stances, size) {
-                        picked.1 = Some(index);
-                    }
+                    ui.set_max_size(size);
+                    draw(ui);
                 });
             ctx.end_pass().drop_without_applying_deltas();
         };
         let button = |pressed| egui::Event::PointerButton {
-            pos: on_stance,
-            button: egui::PointerButton::Primary,
+            pos,
+            button,
             pressed,
             modifiers: egui::Modifiers::NONE,
         };
-        frame(vec![egui::Event::PointerMoved(on_stance)]);
-        frame(vec![egui::Event::PointerMoved(on_stance)]);
+        frame(vec![egui::Event::PointerMoved(pos)]);
+        frame(vec![egui::Event::PointerMoved(pos)]);
         frame(vec![button(true)]);
         // The interface has the press: it doesn't fall through to the map.
         assert!(ctx.egui_wants_pointer_input());
         frame(vec![button(false)]);
         frame(Vec::new());
-        assert_eq!(picked, (None, Some(0)));
+    }
+
+    #[test]
+    fn each_painted_category_has_its_own_click_area_in_a_narrow_card() {
+        let tiles = BuildingCategory::ALL.map(|category| {
+            (
+                category,
+                Tile {
+                    enabled: true,
+                    title: category.name().to_owned(),
+                    ..Default::default()
+                },
+            )
+        });
+        for (index, x) in [25., 80., 135.].into_iter().enumerate() {
+            let mut clicked = None;
+            click_card(
+                vec2(160., 110.),
+                egui::pos2(x, 55.),
+                egui::PointerButton::Primary,
+                |ui| {
+                    clicked = floating::categories(ui, &tiles).or(clicked);
+                },
+            );
+            assert_eq!(clicked, Some(index));
+        }
+    }
+
+    #[test]
+    fn a_click_on_a_stance_tile_counts_for_its_own_row_only() {
+        let orders = order_tiles(None);
+        let stances = Stance::ALL.map(|each| stance_tile(each, false));
+        for size in [vec2(364., 130.), vec2(160., 110.)] {
+            let on_stance = egui::pos2(size.x / 6., size.y - 20.);
+            let mut picked = (None, None);
+            click_card(size, on_stance, egui::PointerButton::Primary, |ui| {
+                let clicked = floating::army(ui, &orders, &stances);
+                if clicked != (None, None) {
+                    picked = clicked;
+                }
+            });
+            assert_eq!(picked, (None, Some(0)));
+        }
+    }
+
+    #[test]
+    fn compact_city_has_room_to_queue_and_refund_even_when_full() {
+        let click = |enabled, button, x| {
+            let tile = Tile {
+                title: "Citizen".to_owned(),
+                badge: Some(if enabled { 0 } else { PRODUCTION_QUEUE_SIZE }),
+                enabled,
+                ..Default::default()
+            };
+            let mut result = None;
+            click_card(vec2(160., 110.), egui::pos2(x, 32.), button, |ui| {
+                if let Some(clicked) = floating::training(ui, &tile) {
+                    result = Some(clicked);
+                }
+            });
+            result
+        };
+        use egui::PointerButton::{Primary, Secondary};
+        assert!(matches!(
+            click(true, Primary, 25.),
+            Some(TileClick::Primary(0))
+        ));
+        assert!(click(false, Primary, 25.).is_none());
+        assert!(click(true, Primary, 110.).is_none());
+        for x in [25., 110.] {
+            assert!(matches!(
+                click(false, Secondary, x),
+                Some(TileClick::Secondary(0))
+            ));
+        }
     }
 
     #[test]

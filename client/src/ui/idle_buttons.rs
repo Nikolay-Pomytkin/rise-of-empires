@@ -3,9 +3,8 @@
 //! unit nearest the middle of the screen; a double click selects them all.
 //! Each shows how many are idle, and dims when there are none.
 //!
-//! They are drawn in the minimap's area ([`show`], from `ui_minimap`), as
-//! part of the bar: over the minimap for the pointer, and dimmed with the
-//! rest of the bar under the pause menu, where they take no clicks.
+//! Each button owns its own input area, leaving the surrounding ground
+//! available for orders. Neither takes clicks while paused.
 
 use bevy::prelude::*;
 use bevy_egui::egui;
@@ -116,11 +115,11 @@ fn idle_units(session: &SimSession, kind: Idle, player: PlayerId) -> Vec<(Entity
         .collect()
 }
 
-/// Draw the buttons into the minimap's area `ui`, laid out for `layout`,
+/// Draw the two idle buttons next to the lower point of the map,
 /// and while `interactive` (the match isn't paused) act on clicks: the idle
 /// unit nearest `looking_at` (grid), or on a double click every idle one.
 pub fn show(
-    ui: &mut egui::Ui,
+    ctx: &egui::Context,
     layout: &BarLayout,
     session: &SimSession,
     selection: &mut SelectionState,
@@ -128,23 +127,34 @@ pub fn show(
     interactive: bool,
 ) {
     let player = selection.active_player;
-    let [_, right, _, left] = super::minimap::housing_corners(layout);
-    let radius = RADIUS * layout.minimap_scale.max(0.6);
-    let y = layout.minimap.bottom() - radius - 8.0;
+    let map = layout.minimap;
+    let radius = RADIUS * layout.minimap_scale.clamp(0.72, 1.3);
+    let y = map.bottom() - radius;
     let spots = [
-        (Idle::Citizens, pos2(left.x + radius - 2.0, y)),
-        (Idle::Military, pos2(right.x - radius + 2.0, y)),
+        (Idle::Citizens, pos2(map.left() + radius, y)),
+        (Idle::Military, pos2(map.right() - radius, y)),
     ];
     for (kind, at) in spots {
         let idle = idle_units(session, kind, player);
         let rect = egui::Rect::from_center_size(at, vec2(2.0 * radius, 2.0 * radius));
+        let response = egui::Area::new(egui::Id::new(("idle_button", kind as u8)))
+            .fixed_pos(rect.min)
+            .constrain(false)
+            .show(ctx, |ui| {
+                let (rect, response) = ui.allocate_exact_size(rect.size(), egui::Sense::click());
+                paint_button(
+                    ui.painter(),
+                    rect,
+                    kind,
+                    idle.len(),
+                    interactive && response.hovered(),
+                );
+                response
+            })
+            .inner;
         if !interactive {
-            paint_button(ui.painter(), rect, kind, idle.len(), false);
             continue;
         }
-        let id = ui.id().with(("idle_button", kind as u8));
-        let response = ui.interact(rect, id, egui::Sense::click());
-        paint_button(ui.painter(), rect, kind, idle.len(), response.hovered());
         let response = response.on_hover_text(format!(
             "Idle {} ({}): click for the nearest, double-click for all",
             kind.label(),
@@ -212,7 +222,7 @@ fn paint_button(
 }
 
 /// Two swords crossed, blades up, `reach` from the middle to each tip.
-fn paint_swords(painter: &egui::Painter, centre: Pos2, reach: f32, color: Color32) {
+pub(super) fn paint_swords(painter: &egui::Painter, centre: Pos2, reach: f32, color: Color32) {
     for side in [-1.0f32, 1.0] {
         let tip = centre + vec2(side * reach, -reach);
         let pommel = centre + vec2(-side * reach * 0.8, reach * 0.8);

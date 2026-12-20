@@ -9,7 +9,7 @@ use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 
 use bevy::ecs::system::NonSend;
-use bevy_egui::{EguiContexts, PrimaryEguiContext};
+use bevy_egui::{egui, EguiContexts, PrimaryEguiContext};
 
 use crate::game_state::GameState;
 use crate::presentation::MapExtents;
@@ -65,11 +65,10 @@ pub struct CameraSettings {
     /// screen edge stay clickable.
     pub edge_pan_margin_over_ui: f32,
     /// Height of the band that pans the camera down, in pixels. It lies
-    /// along the top of the bottom bar, over the last of the map to be seen,
-    /// since the bar covers the screen's own bottom edge.
+    /// above the floating panels, or along the exposed bottom edge.
     pub edge_pan_bottom_band: f32,
     /// How long the cursor must stay in the bottom band before it pans, in
-    /// seconds: the cursor crosses that band every time it goes to the bar.
+    /// seconds: the cursor crosses that band every time it goes to a panel.
     pub edge_pan_bottom_delay: f32,
     /// Enable edge panning
     pub edge_pan_enabled: bool,
@@ -250,7 +249,9 @@ fn move_camera(
     });
     let dt = time.delta_secs();
     let size = window.size();
-    let bar = crate::ui::hud_height(&game_settings) * game_settings.ui_scale;
+    let scale = game_settings.ui_scale;
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size.x, size.y) / scale);
+    let hud = crate::ui::bar_layout(screen, &game_settings);
     let cursor = window.cursor_position();
     let steps: f32 = scroll_events
         .read()
@@ -283,14 +284,23 @@ fn move_camera(
             ortho.scale = state.zoom;
         }
     } else if let Some(pos) = cursor.filter(|_| settings.edge_pan_enabled) {
-        direction += camera_edge_pan(pos, size, bar, over_ui, &settings, &mut motion.bottom, dt);
+        let pan_depth = hud.pan_depth(pos.x / scale, screen.bottom()) * scale;
+        direction += camera_edge_pan(
+            pos,
+            size,
+            pan_depth,
+            over_ui,
+            &settings,
+            &mut motion.bottom,
+            dt,
+        );
     } else {
         motion.bottom = BottomRest::default();
     }
     let pan = motion.pan(direction.clamp_length_max(1.0), dt);
     center += pan * (settings.pan_speed * state.zoom);
     if let Some(extents) = extents {
-        let scale = game_settings.ui_scale;
+        let bar = (screen.bottom() - hud.panel_top()) * scale;
         let top = crate::ui::top_bar_depth(size.x / scale) * scale;
         clamp_camera_to_bounds(&mut center, state.zoom, size, top, bar, &extents);
     }
@@ -320,11 +330,11 @@ fn keyboard_pan(keyboard: &ButtonInput<KeyCode>) -> Vec2 {
 }
 
 /// Handle the left, right and top of the screen, and the strip of map
-/// just above the bottom bar.
+/// above each panel or at the exposed bottom edge.
 fn camera_edge_pan(
     cursor_pos: Vec2,
     window_size: Vec2,
-    bar: f32,
+    panel_depth: f32,
     over_ui: bool,
     settings: &CameraSettings,
     rest: &mut BottomRest,
@@ -335,21 +345,20 @@ fn camera_edge_pan(
     } else {
         settings.edge_pan_margin
     };
-    // The bottom band is map: a panel there (group tabs, the minimap's
-    // housing) pans nothing down, and neither does the bar itself.
+    // Group tabs, the minimap and other UI in the band suppress panning.
     let bottom_band = if over_ui {
         0.0
     } else {
         settings.edge_pan_bottom_band
     };
-    let down = bottom_pan(cursor_pos.y, window_size.y - bar, bottom_band);
+    let down = bottom_pan(cursor_pos.y, window_size.y - panel_depth, bottom_band);
     let down = rest.settle(down, dt, settings.edge_pan_bottom_delay);
     edge_pan_vector(cursor_pos, window_size, margin, down)
 }
 
 /// How far into the bottom band a cursor at height `y` is: 0 above the band
-/// and at its upper edge, 1 just above `floor`, the top of the bottom bar,
-/// and 0 again from there down, where the cursor is on the bar.
+/// and at its upper edge, 1 just above `floor`, the local lower edge,
+/// and 0 again from there down, where a panel covers the map.
 fn bottom_pan(y: f32, floor: f32, band: f32) -> f32 {
     if band <= 0.0 || y >= floor {
         return 0.0;
@@ -357,9 +366,8 @@ fn bottom_pan(y: f32, floor: f32, band: f32) -> f32 {
     ((band - (floor - y)) / band).clamp(0.0, 1.0)
 }
 
-/// How long the cursor has stayed in the bottom band. The band lies between
-/// the map and the bar, so the cursor crosses it on its way to every button
-/// there: it pans only once the cursor has rested in it.
+/// Wait for the pointer to rest in the bottom band so crossing it on the
+/// way to a button does not move the map.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 struct BottomRest(f32);
 
@@ -386,8 +394,7 @@ impl BottomRest {
 ///
 /// The left, right and top bands lie along the window's edges, `margin`
 /// wide. `down` is how far the cursor is into the bottom band (0..=1), which
-/// lies elsewhere ([`bottom_pan`]) and waits ([`BottomRest`]); the window's
-/// own bottom edge pans nothing.
+/// follows the panels and waits for the cursor to rest ([`BottomRest`]).
 ///
 /// Strength ramps from 30% at a band's inner edge to 100% at its outer one,
 /// so a wide band does not lurch the moment the cursor enters it.
@@ -499,14 +506,14 @@ fn clamp_camera_to_bounds(
     zoom: f32,
     size: Vec2,
     top: f32,
-    bar: f32,
+    panel_depth: f32,
     extents: &MapExtents,
 ) {
     let half_view = size * (0.5 * zoom);
     let min_x = -extents.half_x + half_view.x;
     let max_x = extents.half_x - half_view.x;
     // Let both tips of the map scroll clear of the HUD.
-    let min_y = -extents.half_y + half_view.y - bar * zoom;
+    let min_y = -extents.half_y + half_view.y - panel_depth * zoom;
     let max_y = extents.half_y - half_view.y + top * zoom;
     if max_x > min_x {
         center.x = center.x.clamp(min_x, max_x);
@@ -524,7 +531,7 @@ mod tests {
     use super::*;
 
     const WINDOW: Vec2 = Vec2::new(1000.0, 800.0);
-    /// The top of the bottom bar in these tests.
+    /// The top of the panel in these tests.
     const FLOOR: f32 = 616.0;
 
     #[test]
@@ -560,8 +567,8 @@ mod tests {
     }
 
     #[test]
-    fn the_bottom_of_the_screen_pans_nothing() {
-        // On the bar, down to the window's last pixel, with the narrow band
+    fn down_panning_stops_at_a_panel() {
+        // On the panel, down to the window's last pixel, with the narrow band
         // a cursor over a panel gets and with the wide one.
         for y in [FLOOR, FLOOR + 90.0, 794.0, 799.5] {
             assert_eq!(bottom_pan(y, FLOOR, 48.0), 0.0, "{y}");
@@ -570,17 +577,17 @@ mod tests {
                 assert_eq!(pan, Vec2::ZERO, "{y} {margin}");
             }
         }
-        // The sides still pan beside the bar.
+        // The sides still pan beside the panel.
         let left = edge_pan_vector(Vec2::new(2.0, 700.0), WINDOW, 6.0, 0.0);
         assert!(left.x < 0.0 && left.y == 0.0);
     }
 
     #[test]
-    fn the_band_above_the_bar_pans_down() {
+    fn the_band_above_the_panel_pans_down() {
         // Nothing above the band or at its upper edge.
         assert_eq!(bottom_pan(400.0, FLOOR, 48.0), 0.0);
         assert_eq!(bottom_pan(FLOOR - 48.0, FLOOR, 48.0), 0.0);
-        // More the nearer the bar, and all of it right above the bar.
+        // More the nearer the panel, and all of it right above the panel.
         let high = bottom_pan(FLOOR - 40.0, FLOOR, 48.0);
         let low = bottom_pan(FLOOR - 4.0, FLOOR, 48.0);
         assert!(0.0 < high && high < low && low < 1.0, "{high} {low}");
@@ -595,15 +602,42 @@ mod tests {
     }
 
     #[test]
+    fn down_panning_uses_the_exposed_bottom_edge_between_cards_and_map() {
+        let size = Vec2::new(1600., 900.);
+        let screen = bevy_egui::egui::Rect::from_min_size(
+            bevy_egui::egui::Pos2::ZERO,
+            bevy_egui::egui::vec2(size.x, size.y),
+        );
+        let hud = crate::ui::bar_layout(screen, &Default::default());
+        let settings = CameraSettings::default();
+        let pan = |x, over_ui| {
+            camera_edge_pan(
+                Vec2::new(x, size.y - 1.),
+                size,
+                hud.pan_depth(x, size.y),
+                over_ui,
+                &settings,
+                &mut BottomRest(1.),
+                0.016,
+            )
+        };
+        let gap = (hud.commands.right() + hud.minimap.left()) / 2.;
+        assert!(pan(gap, false).y < 0.);
+        assert_eq!(pan(gap, true), Vec2::ZERO);
+        assert_eq!(pan(hud.commands.center().x, false), Vec2::ZERO);
+        assert_eq!(pan(hud.minimap.center().x, false), Vec2::ZERO);
+    }
+
+    #[test]
     fn the_bottom_band_waits_for_the_cursor_to_rest() {
         const DELAY: f32 = 0.25;
         const FRAME: f32 = 1.0 / 60.0;
-        // A cursor on its way to the bar is in the band for a few frames.
+        // A cursor on its way to the panel is in the band for a few frames.
         let mut rest = BottomRest::default();
         for _ in 0..8 {
             assert_eq!(rest.settle(0.6, FRAME, DELAY), 0.0);
         }
-        // On the bar it is out of the band, and the wait starts over.
+        // On the panel it is out of the band, and the wait starts over.
         assert_eq!(rest.settle(0.0, FRAME, DELAY), 0.0);
         assert_eq!(rest, BottomRest::default());
         // One that stays pans once the delay has passed, and goes on.

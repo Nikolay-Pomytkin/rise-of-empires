@@ -1,5 +1,4 @@
-//! Minimap: the square map drawn as a diamond in its housing on the bottom
-//! bar, beside the commands.
+//! Minimap: the square map drawn as a diamond above the lower right corner.
 //!
 //! The map is square in grid space. The isometric camera shows it rotated
 //! 45° and squashed to half its height. The minimap keeps the same
@@ -29,7 +28,7 @@ use crate::render::{border_segments, layer_of, value_noise, BiomeField, DepthFie
 use crate::session::SimSession;
 
 /// Width of the minimap diamond at its normal size, in logical pixels.
-const BASE_WIDTH: f32 = 230.0;
+const BASE_WIDTH: f32 = 214.0;
 /// The diamond's height over its width: 1, the map's square turned on its
 /// corner, so north and south read as far as east and west (the world view
 /// squashes it to half that).
@@ -41,11 +40,9 @@ pub fn minimap_width(scale: f32) -> f32 {
     BASE_WIDTH * scale
 }
 /// Frame around the diamond, measured square to its edges.
-const FRAME: f32 = 7.0;
+const FRAME: f32 = 6.0;
 /// Raised housing around the frame.
-const CREST: f32 = 12.0;
-/// Gap between the housing's bottom point and the bottom of the screen.
-const BOTTOM_GAP: f32 = 4.0;
+const CREST: f32 = 8.0;
 
 /// Width and height of the minimap's housing, at `scale` times its normal
 /// size.
@@ -143,23 +140,11 @@ impl Diamond {
     }
 }
 
-/// The minimap's diamond in its section of the bar: its housing's bottom
-/// point just above the screen's edge.
 fn diamond_in(layout: &super::hud_bar::BarLayout) -> Diamond {
-    let extent = minimap_extent(layout.minimap_scale);
     Diamond {
-        center: pos2(
-            layout.minimap.center().x,
-            layout.minimap.bottom() - BOTTOM_GAP - extent.y * 0.5,
-        ),
+        center: layout.minimap.center(),
         width: minimap_width(layout.minimap_scale),
     }
-}
-
-/// The minimap housing's corners as laid out in `layout`: bottom, right,
-/// top, left.
-pub fn housing_corners(layout: &super::hud_bar::BarLayout) -> [Pos2; 4] {
-    diamond_in(layout).corners(FRAME + CREST)
 }
 
 pub fn ui_minimap(
@@ -213,34 +198,23 @@ pub fn ui_minimap(
     });
 
     let interactive = *state.get() == GameState::InGame;
-    // In its section of the bar, its housing's bottom point just above the
-    // screen's edge; the top rises above the bar.
     let layout = super::hud_bar::bar_layout(ctx.viewport_rect(), &settings);
-    let section = layout.minimap;
-    let extent = minimap_extent(layout.minimap_scale);
     let d = diamond_in(&layout);
-    let housing = Rect::from_center_size(d.center, extent);
+    if d.width <= 0. {
+        return;
+    }
     // Where the camera looks, for the idle buttons' nearest unit.
     let looking_at = camera.single().map_or(Vec2::ZERO, |(transform, _)| {
         screen_to_grid(transform.translation.truncate())
     });
-    let mut responses = Vec::new();
+    // Paint without claiming the transparent corners. The sloped hit
+    // region and each idle button take input separately below.
     egui::Area::new(egui::Id::new("minimap"))
-        .fixed_pos(section.min)
+        .fixed_pos(layout.minimap.min)
         .constrain(false)
+        .interactable(false)
         .show(ctx, |ui| {
-            let (rect, response) =
-                ui.allocate_exact_size(section.size(), egui::Sense::click_and_drag());
-            responses.push(response);
-            // Room for the housing above the bar and its ornaments.
-            let painter = ui.painter_at(rect.union(housing).expand(6.0));
-
-            super::hud_bar::paint_section(&painter, rect);
-            // Just inside each edge, so the sections beside it never draw
-            // over them.
-            for x in [rect.left() + 4.0, rect.right() - 4.0] {
-                super::hud_bar::paint_divider(&painter, x, layout.bar);
-            }
+            let painter = ui.painter_at(layout.minimap.expand(6.0));
             paint_crest(&painter, d);
             paint_frame(&painter, d);
             paint_map_layer(&painter, d, texture, Color32::WHITE);
@@ -288,43 +262,20 @@ pub fn ui_minimap(
                     );
                 }
             }
-            // The idle buttons belong to the bar: in its area, so they sit
-            // over the minimap for the pointer and the pause menu's scrim
-            // dims them with the rest of it.
-            super::idle_buttons::show(
-                ui,
-                &layout,
-                &session,
-                &mut selection,
-                looking_at,
-                interactive,
-            );
         });
-    // The housing's top rises above the bar. An area is a rectangle, and one
-    // over the whole top would block clicks on the map either side of its
-    // point, so thin strips following its sloping sides take the pointer
-    // there instead.
-    for (k, strip) in housing_strips(housing_corners(&layout), section.top(), STRIP)
-        .into_iter()
-        .enumerate()
-    {
-        egui::Area::new(egui::Id::new(("minimap_top", k)))
-            .fixed_pos(strip.min)
-            .constrain(false)
-            .show(ctx, |ui| {
-                let (_, response) =
-                    ui.allocate_exact_size(strip.size(), egui::Sense::click_and_drag());
-                responses.push(response);
-            });
-    }
-
+    let response = map_response(ctx, d);
+    super::idle_buttons::show(
+        ctx,
+        &layout,
+        &session,
+        &mut selection,
+        looking_at,
+        interactive,
+    );
     if !interactive {
         return;
     }
-    for response in responses {
-        let Some(pointer) = response.interact_pointer_pos() else {
-            continue;
-        };
+    if let Some((response, pointer)) = response {
         let held_primary = ctx.input(|input| input.pointer.primary_down());
         if held_primary && (response.dragged() || d.contains(pointer)) {
             // Dragging may leave the diamond; keep the view on the map.
@@ -350,14 +301,31 @@ pub fn ui_minimap(
     }
 }
 
-/// Height of the strips that take the pointer over the housing's top, in
-/// logical pixels.
+/// A drag still belongs to its original band when it crosses the diamond.
+fn map_response(ctx: &egui::Context, d: Diamond) -> Option<(egui::Response, Pos2)> {
+    let mut active = None;
+    for (k, strip) in housing_strips(d.corners(FRAME + CREST), STRIP)
+        .into_iter()
+        .enumerate()
+    {
+        egui::Area::new(egui::Id::new(("minimap_band", k)))
+            .fixed_pos(strip.min)
+            .constrain(false)
+            .show(ctx, |ui| {
+                let (_, response) =
+                    ui.allocate_exact_size(strip.size(), egui::Sense::click_and_drag());
+                if let Some(pointer) = response.interact_pointer_pos() {
+                    active = Some((response, pointer));
+                }
+            });
+    }
+    active
+}
+
+/// Thin bands follow both slopes, leaving the ground beside the map clickable.
 const STRIP: f32 = 6.0;
 
-/// Rectangles covering the part of a diamond (its `corners`: bottom, right,
-/// top, left) above `above`, in bands `step` high, each as wide as the
-/// diamond is anywhere in its band.
-fn housing_strips(corners: [Pos2; 4], above: f32, step: f32) -> Vec<Rect> {
+fn housing_strips(corners: [Pos2; 4], step: f32) -> Vec<Rect> {
     let [bottom, right, top, left] = corners;
     let (mid, half) = ((left.y + right.y) / 2.0, (right.x - left.x) / 2.0);
     let width_at = |y: f32| {
@@ -370,8 +338,8 @@ fn housing_strips(corners: [Pos2; 4], above: f32, step: f32) -> Vec<Rect> {
     };
     let mut strips = Vec::new();
     let mut y0 = top.y;
-    while y0 < above.min(bottom.y) {
-        let y1 = (y0 + step).min(above);
+    while y0 < bottom.y {
+        let y1 = (y0 + step).min(bottom.y);
         let widest = width_at(mid.clamp(y0, y1));
         if widest > 0.0 {
             strips.push(Rect::from_min_max(
@@ -847,33 +815,99 @@ mod tests {
     use super::*;
 
     #[test]
-    fn strips_cover_the_housing_above_the_bar_and_nothing_beside_it() {
-        // A diamond 200 wide and 200 tall, centred at (300, 300); the bar's
-        // top at y = 260, so its top 60 px stand above the bar.
+    fn map_input_covers_the_diamond_but_not_the_ground_beside_it() {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(pos2(0., 0.), vec2(1600., 900.));
+        let layout = super::super::bar_layout(screen, &Default::default());
+        let d = diamond_in(&layout);
+        for (offset, blocked) in [
+            (vec2(0., -75.), true),
+            (vec2(0., 75.), true),
+            (vec2(90., 0.), true),
+            (vec2(-88., -85.), false),
+            (vec2(88., 85.), false),
+        ] {
+            for _ in 0..2 {
+                ctx.begin_pass(egui::RawInput {
+                    screen_rect: Some(screen),
+                    events: vec![egui::Event::PointerMoved(d.center + offset)],
+                    ..Default::default()
+                });
+                map_response(&ctx, d);
+                ctx.end_pass().drop_without_applying_deltas();
+            }
+            assert_eq!(crate::ui::pointer_over_ui(&ctx), blocked, "{offset:?}");
+        }
+    }
+
+    #[test]
+    fn map_clicks_and_drags_survive_crossing_bands() {
+        let ctx = egui::Context::default();
+        let d = diamond_at(pos2(300., 300.));
+        let start = pos2(300., 238.);
+        let end = pos2(300., 370.);
+        let pass = |pos, button| {
+            let mut events = vec![egui::Event::PointerMoved(pos)];
+            if let Some((button, pressed)) = button {
+                events.push(egui::Event::PointerButton {
+                    pos,
+                    button,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            ctx.begin_pass(egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(700., 650.))),
+                events,
+                ..Default::default()
+            });
+            let active = map_response(&ctx, d);
+            ctx.end_pass().drop_without_applying_deltas();
+            active
+        };
+        use egui::PointerButton::{Primary, Secondary};
+        pass(start, None);
+        pass(start, None);
+        pass(start, Some((Secondary, true)));
+        let (click, at) = pass(start, Some((Secondary, false))).unwrap();
+        assert!(click.secondary_clicked());
+        assert_eq!(at, start);
+        pass(start, Some((Primary, true)));
+        let (drag, at) = pass(end, None).unwrap();
+        assert!(drag.dragged());
+        assert_eq!(at, end);
+        pass(end, Some((Primary, false)));
+    }
+
+    #[test]
+    fn strips_cover_both_halves_and_leave_the_corners_clear() {
+        // A diamond 200 wide and 200 tall, centred at (300, 300).
         let corners = [
             pos2(300.0, 400.0),
             pos2(400.0, 300.0),
             pos2(300.0, 200.0),
             pos2(200.0, 300.0),
         ];
-        let strips = housing_strips(corners, 260.0, STRIP);
+        let strips = housing_strips(corners, STRIP);
         let covered = |p: Pos2| strips.iter().any(|strip| strip.contains(p));
-        // Inside the diamond, above the bar: covered, to the edges.
+        // Inside the diamond: covered, to the edges.
         for p in [
             pos2(300.0, 203.0),
             pos2(300.0, 259.0),
             pos2(250.0, 255.0),
             pos2(343.0, 245.0),
+            pos2(300., 397.),
+            pos2(350., 348.),
         ] {
             assert!(covered(p), "{p:?}");
         }
         // Beside it (outside the sloping sides, by more than a strip's
-        // slope) and below the bar's top: not.
+        // slope).
         for p in [
             pos2(230.0, 215.0),
             pos2(370.0, 215.0),
             pos2(205.0, 255.0),
-            pos2(300.0, 270.0),
+            pos2(220.0, 370.0),
         ] {
             assert!(!covered(p), "{p:?}");
         }
