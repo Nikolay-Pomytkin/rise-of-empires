@@ -112,6 +112,7 @@ async fn through_cloudflare(
 #[derive(Serialize)]
 struct Health {
     status: &'static str,
+    game_version: &'static str,
     protocol_version: u16,
     connections: usize,
     sessions: usize,
@@ -135,6 +136,7 @@ async fn health(State(state): State<AppState>) -> Json<Health> {
     let (lobbies, sessions) = hub::lock(&state.hub).counts();
     Json(Health {
         status: "ok",
+        game_version: protocol::GAME_VERSION,
         protocol_version: protocol::PROTOCOL_VERSION,
         connections: state.config.max_connections - state.connections.available_permits(),
         sessions,

@@ -964,6 +964,14 @@ async fn a_match_everyone_has_left_is_shut_down() {
 }
 
 #[tokio::test]
+async fn health_reports_the_release_and_wire_version_separately() {
+    let server = start(quick()).await;
+    let (_, health) = get(server.addr, "/healthz", None).await;
+    assert_eq!(health["game_version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(health["protocol_version"], PROTOCOL_VERSION);
+}
+
+#[tokio::test]
 async fn clients_that_break_the_protocol_are_turned_away() {
     let server = start(quick()).await;
 
