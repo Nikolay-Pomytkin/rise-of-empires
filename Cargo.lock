@@ -2291,7 +2291,7 @@ dependencies = [
 
 [[package]]
 name = "client"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "base64 0.22.1",
  "bevy",
@@ -5245,7 +5245,7 @@ checksum = "3eb8486b569e12e2c32ad3e204dbaba5e4b5b216e9367044f25f1dba42341773"
 
 [[package]]
 name = "protocol"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "miniz_oxide",
  "postcard",
@@ -5536,7 +5536,7 @@ dependencies = [
 
 [[package]]
 name = "rise-server"
-version = "0.1.0"
+version = "0.13.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -5870,7 +5870,7 @@ dependencies = [
 
 [[package]]
 name = "shared"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "ron 0.8.1",
  "serde",
@@ -5894,7 +5894,7 @@ dependencies = [
 
 [[package]]
 name = "sim"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -6612,7 +6612,7 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "tools"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "ron 0.8.1",
  "serde",

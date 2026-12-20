@@ -22,6 +22,10 @@ cargo run --locked -p rise-server --bin bot -- --name Ada --seconds 10 host --ai
 curl -fsS http://127.0.0.1:8080/healthz
 ```
 
+`/healthz` reports the workspace release as `game_version` and the multiplayer
+wire version as `protocol_version`. The server and desktop builds inherit the
+workspace version. Clients can connect across releases that share a protocol.
+
 Matches and lobbies live in memory. Stopping the process ends them.
 PostgreSQL is optional. Without it, accounts, match history and persistent
 usage reports are off. With it, the server creates its tables at startup.
