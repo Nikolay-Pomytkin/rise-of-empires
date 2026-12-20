@@ -37,7 +37,7 @@ Never commit a database URL, service credential or player record.
 | `MAX_CONNECTIONS`, `MAX_CONNECTIONS_PER_ADDRESS` | Default limits of 1000 total and 64 per address. |
 | `MAX_LOBBIES`, `MAX_MATCHES` | Defaults of 200 lobbies and 50 simultaneous matches. |
 | `RECONNECT_GRACE_SECS`, `TICK_RATE` | Defaults of 300 seconds to reconnect and 20 simulation ticks per second. |
-| `DATABASE_URL` | PostgreSQL connection string for accounts, histories and usage reports. |
+| `DATABASE_URL` | PostgreSQL connection string for accounts, histories, usage reports and manual feedback. |
 | `STATS_TOKEN`, `EVENTS_KEEP_DAYS` | Password for optional stats access and usage report retention in days. Stats access defaults to off. Retention defaults to 400 days. |
 | `SIGNIN_FROM`, `SIGNIN_LINK` | Verified sender and the URL of your own sign-in page. Set your own link before enabling email on a fork. |
 | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Sign-in mail provider. `RESEND_API_KEY` selects the fallback provider if Cloudflare is unconfigured. |
@@ -45,6 +45,30 @@ Never commit a database URL, service credential or player record.
 
 See [config.rs](src/config.rs) for validation and provider URL overrides.
 Tests use a local mail service stand-in.
+
+## Manual game feedback
+
+In a single-player match, open the console with `~` and enter `feedback Show a rally marker near the Town Center`. The game posts up to 2,000 UTF-8 bytes of text with a compact state sample to its configured game server. A saved report has a receipt ID. If delivery fails, `retry-feedback` resends the last report from the current game process with its original ID and context.
+
+The server adds `player_feedback` at startup when `DATABASE_URL` is configured. Its database role must be able to create the table and index. Use the existing browser `ALLOWED_ORIGINS` setting for the game's web origin. A missing or unavailable database returns an error. Writes use separate per-network and server-wide quotas and store the report ID, receipt time, text and state. Accounts, install IDs, and addresses are excluded from the row.
+
+Read reports using an authorized database connection. The table revokes access from `PUBLIC`. Keep access limited to the server and trusted operators. The HTTP endpoint accepts submissions and returns only their receipt IDs.
+
+```sql
+-- Most recent reports with enough context to triage.
+SELECT id, received_at, message, context->>'version' AS version,
+       context->>'map' AS map, context->>'tick' AS tick
+FROM player_feedback
+ORDER BY received_at DESC
+LIMIT 25;
+
+-- Full state sample for a receipt from the console or the query above.
+SELECT message, jsonb_pretty(context)
+FROM player_feedback
+WHERE id = 'ad8f1ee4793b414abaea546ba3095390';
+```
+
+Feedback is excluded from `/stats` and automatic usage report retention. Operators can remove reviewed reports from `player_feedback` by receipt ID.
 
 ## Verify
 

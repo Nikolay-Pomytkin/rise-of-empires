@@ -24,7 +24,7 @@ use protocol::telemetry::{Report, EVENTS_PATH, MAX_REPORT_BYTES};
 use protocol::MAX_CLIENT_FRAME_BYTES;
 use serde::Serialize;
 
-use crate::{api, connection, edge, events, hub, stats_api, unix_now, AppState, Events};
+use crate::{api, connection, edge, events, feedback, hub, stats_api, unix_now, AppState, Events};
 
 /// The one path answered whoever asks, with `CLOUDFLARE_ONLY` too: the
 /// host's own health check comes from inside, through no proxy.
@@ -41,6 +41,7 @@ pub fn router(state: AppState) -> Router {
         )
         .merge(stats_api::routes(state.clone()))
         .merge(api::routes(state.clone()))
+        .merge(feedback::routes(state.clone()))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             through_cloudflare,

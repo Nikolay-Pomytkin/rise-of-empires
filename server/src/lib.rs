@@ -17,6 +17,7 @@ pub mod config;
 pub mod connection;
 pub mod edge;
 pub mod events;
+mod feedback;
 pub mod http;
 pub mod hub;
 pub mod mail;
@@ -55,6 +56,8 @@ pub struct AppState {
     pub events: Events,
     /// How fast they are taken.
     pub limiter: Arc<events::Limiter>,
+    /// Manual feedback has its own network and global quotas.
+    feedback_limiter: Arc<events::Limiter>,
     /// Where accounts and match histories are kept, if they are.
     pub accounts: Accounts,
     /// How fast requests about them are taken.
@@ -210,6 +213,7 @@ pub async fn serve(
         live_matches: live_matches.clone(),
         events,
         limiter: Arc::new(events::Limiter::default()),
+        feedback_limiter: Arc::new(events::Limiter::new(feedback::RATES)),
         accounts,
         api_limiter: Arc::new(events::Limiter::new(events::Rates::REQUESTS)),
         single_limiter: Arc::new(events::Limiter::new(events::Rates::SINGLE_KILOBYTES)),
@@ -237,6 +241,11 @@ pub async fn serve(
         .store()
         .cloned()
         .map(|store| tokio::spawn(accounts::tend(store, state.config.database_retry)));
+    let preparing_feedback = state
+        .events
+        .store()
+        .cloned()
+        .map(|store| tokio::spawn(feedback::prepare(store, state.config.database_retry)));
 
     // Record concurrency and operational deltas every 5 minutes when the
     // events database is answering.
@@ -318,6 +327,9 @@ pub async fn serve(
     }
     if let Some(tending) = tending_accounts {
         tending.abort();
+    }
+    if let Some(preparing) = preparing_feedback {
+        preparing.abort();
     }
     if let Some(writer) = writer {
         writer.abort();

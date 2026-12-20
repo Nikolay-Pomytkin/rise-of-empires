@@ -6,15 +6,21 @@
 //! itself. One that changes only what this player is shown (`fog`) is done
 //! here on the client, which is all the fog of war is.
 
+mod feedback;
+
 use bevy::ecs::system::{NonSend, NonSendMut};
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
+use protocol::feedback::{validate_message, CameraView};
 use shared::{AgeId, GameCommand, ResourceBundle, ResourceType};
 use sim::AgeDef;
 
 use super::hud_bar::bar_layout;
 use super::theme::{self, palette};
+use crate::camera::{CameraState, MainCamera};
 use crate::fog::FogOfWar;
+use crate::game_state::GameSetupData;
+use crate::input::SelectionState;
 use crate::session::SimSession;
 use crate::settings::Settings;
 
@@ -23,7 +29,7 @@ use crate::settings::Settings;
 /// to wrap, and can extend above the next panel.
 const MIN_WIDTH: f32 = 420.0;
 /// The log shows this many lines; older ones are dropped.
-const LOG_LINES: usize = 8;
+const LOG_LINES: usize = 9;
 
 #[derive(Resource, Default)]
 pub struct DevConsole {
@@ -36,6 +42,7 @@ pub struct DevConsole {
     history: Vec<String>,
     /// The entry of `history` being recalled, if any.
     recalled: Option<usize>,
+    feedback: Option<feedback::Delivery>,
     /// How many commands have changed a match so far, this run: a match
     /// whose count moves is marked in the player's history
     /// (`crate::history`).
@@ -77,12 +84,24 @@ enum ConsoleCommand {
     /// The fog of war on (`Some(true)`) or off, or the other way from how
     /// it is (`None`).
     Fog(Option<bool>),
+    Feedback(String),
+    RetryFeedback,
     Help,
 }
 
 const GIVE_USAGE: &str = "give <resource|all> <amount>";
 const AGE_USAGE: &str = "age <number|name>";
 const FOG_USAGE: &str = "fog [on|off]";
+const FEEDBACK_USAGE: &str = "feedback <sentence>";
+const FEEDBACK_NOTICE: &str = "Sends your text, game version, match setup and state, camera, and selection to the developers. Leave out personal information.";
+
+fn feedback_text(line: &str) -> Option<&str> {
+    let line = line.trim();
+    let end = line.find(char::is_whitespace).unwrap_or(line.len());
+    line[..end]
+        .eq_ignore_ascii_case("feedback")
+        .then(|| line[end..].trim_start())
+}
 
 /// Every age by number and name, for the help and for a mistyped one:
 /// "Ages: 1 ancient, 2 classical, …".
@@ -119,10 +138,15 @@ fn resource_list() -> String {
 /// Read one line typed into the console, in a match with `ages`. The error
 /// is what to tell the player, one log line per line of text.
 fn parse(line: &str, ages: &[AgeDef]) -> Result<ConsoleCommand, String> {
+    if let Some(message) = feedback_text(line) {
+        validate_message(message).map_err(str::to_owned)?;
+        return Ok(ConsoleCommand::Feedback(message.to_owned()));
+    }
     let line = line.to_lowercase();
     let words: Vec<&str> = line.split_whitespace().collect();
     match words.as_slice() {
         ["help"] => Ok(ConsoleCommand::Help),
+        ["retry-feedback"] => Ok(ConsoleCommand::RetryFeedback),
         ["give", what, amount] => {
             let wanted: Vec<ResourceType> = ResourceType::ALL
                 .into_iter()
@@ -191,23 +215,40 @@ fn set_fog(fog: &mut FogOfWar, wanted: Option<bool>) -> &'static str {
 
 /// Run a line the player entered: echo it, act on it, and say what happened.
 /// `fog` is the match's fog of war, if there is a map yet.
-fn submit(console: &mut DevConsole, session: &mut SimSession, fog: Option<&mut FogOfWar>) {
-    let line = console.input.trim().to_owned();
-    console.input.clear();
+fn submit(
+    console: &mut DevConsole,
+    session: &mut SimSession,
+    fog: Option<&mut FogOfWar>,
+    view: Option<feedback::View<'_>>,
+) {
+    if session.remote || session.watching() {
+        return;
+    }
+    let input = std::mem::take(&mut console.input);
+    let line = input.trim();
     console.recalled = None;
     if line.is_empty() {
         return;
     }
-    console.print(format!("> {line}"), palette::PARCHMENT_DIM);
-    if console.history.last() != Some(&line) {
-        console.history.push(line.clone());
+    let is_feedback = feedback_text(line).is_some();
+    if is_feedback {
+        console.print("> feedback", palette::PARCHMENT_DIM);
+    } else {
+        console.print(format!("> {line}"), palette::PARCHMENT_DIM);
+        if console
+            .history
+            .last()
+            .is_none_or(|previous| previous != line)
+        {
+            console.history.push(line.to_owned());
+        }
     }
     // The ages of the match, or of the game's own data before one starts.
     let ages = session.info.as_ref().map_or_else(
         || sim::GameData::embedded().tech_tree.ages,
         |info| info.tech_tree().ages.clone(),
     );
-    match parse(&line, &ages) {
+    match parse(line, &ages) {
         Ok(ConsoleCommand::Give(resources)) => {
             // An amount of 0 is nothing to send.
             if resources != ResourceBundle::ZERO {
@@ -258,6 +299,32 @@ fn submit(console: &mut DevConsole, session: &mut SimSession, fog: Option<&mut F
             }
             None => console.print("There is no map to show yet.", palette::DANGER),
         },
+        Ok(ConsoleCommand::Feedback(message)) => {
+            let result = if console.feedback.as_ref().is_some_and(feedback::Delivery::sending) {
+                Err("Feedback is already sending. Wait for the result.")
+            } else {
+                feedback::Delivery::new(message, view, session, fog.as_deref())
+            };
+            match result {
+                Ok(mut delivery) => {
+                    delivery.send();
+                    console.feedback = Some(delivery);
+                    console.print("Sending feedback and match details…", palette::PARCHMENT);
+                }
+                Err(problem) => {
+                    console.input = input;
+                    console.print(problem, palette::DANGER);
+                }
+            }
+        }
+        Ok(ConsoleCommand::RetryFeedback) => match console.feedback.as_mut() {
+            Some(delivery) if !delivery.sending() => {
+                delivery.send();
+                console.print("Retrying feedback…", palette::PARCHMENT);
+            }
+            Some(_) => console.print("Feedback is already sending.", palette::PARCHMENT),
+            None => console.print("There is no unsaved feedback to retry.", palette::PARCHMENT),
+        },
         Ok(ConsoleCommand::Help) => {
             for text in [
                 format!("{GIVE_USAGE}: add to your stock"),
@@ -265,6 +332,7 @@ fn submit(console: &mut DevConsole, session: &mut SimSession, fog: Option<&mut F
                 format!("{AGE_USAGE}: go to that age, with all Library research up to it"),
                 age_list(&ages),
                 format!("{FOG_USAGE}: show the whole map, or bring the fog of war back"),
+                format!("{FEEDBACK_USAGE} sends text and match details privately. Use retry-feedback after an error."),
                 "help: list the commands".to_owned(),
                 "Up and Down recall commands. ~ or Esc closes.".to_owned(),
             ] {
@@ -272,10 +340,30 @@ fn submit(console: &mut DevConsole, session: &mut SimSession, fog: Option<&mut F
             }
         }
         Err(problem) => {
+            if is_feedback {
+                console.input = input;
+            }
             for text in problem.lines() {
                 console.print(text, palette::DANGER);
             }
         }
+    }
+}
+
+/// Keep listening for the receipt while the console is closed or the match ends.
+pub(super) fn poll_feedback(mut console: ResMut<DevConsole>) {
+    let console = console.bypass_change_detection();
+    match console.feedback.as_mut().and_then(feedback::Delivery::poll) {
+        Some(Ok(id)) => {
+            let message = format!("Feedback saved. Report ID {id}");
+            console.feedback = None;
+            console.print(message, palette::BONUS);
+        }
+        Some(Err(problem)) => console.print(
+            format!("Could not confirm feedback. {problem} Type retry-feedback to resend."),
+            palette::DANGER,
+        ),
+        None => {}
     }
 }
 
@@ -322,6 +410,9 @@ pub fn ui_console(
     mut console: ResMut<DevConsole>,
     mut session: NonSendMut<SimSession>,
     mut fog: Option<ResMut<FogOfWar>>,
+    setup: Res<GameSetupData>,
+    selection: Res<SelectionState>,
+    camera: Query<(&Transform, &CameraState), With<MainCamera>>,
 ) {
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
@@ -373,6 +464,13 @@ pub fn ui_console(
                 if !console.log.is_empty() {
                     theme::paint_divider(ui, width);
                 }
+                if feedback_text(&console.input).is_some() {
+                    ui.label(
+                        egui::RichText::new(FEEDBACK_NOTICE)
+                            .size(13.0)
+                            .color(palette::PARCHMENT),
+                    );
+                }
                 ui.horizontal(|ui| {
                     ui.label(
                         egui::RichText::new(">")
@@ -391,7 +489,16 @@ pub fn ui_console(
                             .lock_focus(true),
                     );
                     if enter {
-                        submit(console, &mut session, fog.as_deref_mut());
+                        let view = feedback::View {
+                            setup: &setup,
+                            selected: &selection.selected,
+                            camera: camera.single().ok().map(|(transform, state)| CameraView {
+                                grid: crate::iso::screen_to_grid(transform.translation.truncate())
+                                    .to_array(),
+                                zoom: state.zoom,
+                            }),
+                        };
+                        submit(console, &mut session, fog.as_deref_mut(), Some(view));
                     } else if up || down {
                         console.recall(if up { -1 } else { 1 });
                         // Leave the cursor after the recalled command.
@@ -491,7 +598,7 @@ mod tests {
             input: "age medieval".to_owned(),
             ..Default::default()
         };
-        submit(&mut console, &mut session, None);
+        submit(&mut console, &mut session, None, None);
         session.runtime.as_mut().unwrap().step();
         let me = mine(&session);
         assert_eq!(me.current_age, AgeId::new("medieval_age"));
@@ -505,7 +612,7 @@ mod tests {
         session.current = session.runtime.as_ref().unwrap().get_snapshot().cloned();
         let sent = session.next_sequence;
         console.input = "age 2".to_owned();
-        submit(&mut console, &mut session, None);
+        submit(&mut console, &mut session, None, None);
         assert_eq!(session.next_sequence, sent);
         let last = console.log.last().unwrap();
         assert_eq!(last.text, "You are past the Classical Age already.");
@@ -557,7 +664,7 @@ mod tests {
             input: "fog off".to_owned(),
             ..Default::default()
         };
-        submit(&mut console, &mut session, Some(&mut fog));
+        submit(&mut console, &mut session, Some(&mut fog), None);
         assert!(fog.reveal_all);
         assert_eq!(session.next_sequence, 0);
         let log: Vec<&str> = console.log.iter().map(|line| line.text.as_str()).collect();
@@ -569,7 +676,7 @@ mod tests {
 
         // With no map yet there is no fog to take off.
         console.input = "fog".to_owned();
-        submit(&mut console, &mut session, None);
+        submit(&mut console, &mut session, None, None);
         let last = console.log.last().unwrap();
         assert_eq!(last.text, "There is no map to show yet.");
         assert_eq!(last.color, palette::DANGER);
@@ -582,16 +689,76 @@ mod tests {
             input: "help".to_owned(),
             ..Default::default()
         };
-        submit(&mut console, &mut session, None);
+        submit(&mut console, &mut session, None, None);
         // Nothing scrolled off: the line typed is still the first.
         assert_eq!(console.log[0].text, "> help");
         let log: Vec<&str> = console.log.iter().map(|line| line.text.as_str()).collect();
-        for usage in [GIVE_USAGE, AGE_USAGE, FOG_USAGE, "help"] {
+        for usage in [GIVE_USAGE, AGE_USAGE, FOG_USAGE, FEEDBACK_USAGE, "help"] {
             assert!(
                 log.iter().skip(1).any(|line| line.starts_with(usage)),
                 "{usage}: {log:?}"
             );
         }
+    }
+
+    #[test]
+    fn feedback_preserves_free_text_and_rejects_empty_or_oversize_messages() {
+        let message = "Move the Town Center  panel closer — merci!";
+        assert_eq!(
+            parse(&format!("  FeEdBaCk  {message}  "), &[]),
+            Ok(ConsoleCommand::Feedback(message.to_owned()))
+        );
+        assert_eq!(
+            parse("feedback Retry", &[]),
+            Ok(ConsoleCommand::Feedback("Retry".to_owned()))
+        );
+        assert_eq!(
+            parse("retry-feedback", &[]),
+            Ok(ConsoleCommand::RetryFeedback)
+        );
+        assert!(parse("feedback   ", &[]).is_err());
+        let at_limit = "é".repeat(protocol::feedback::MAX_MESSAGE_BYTES / 2);
+        assert!(parse(&format!("feedback {at_limit}"), &[]).is_ok());
+        assert!(parse(&format!("feedback {at_limit}!"), &[]).is_err());
+        assert!(parse("feedback hello\nworld", &[]).is_err());
+    }
+
+    #[test]
+    fn feedback_sends_without_changing_the_match_or_storing_text_in_console_history() {
+        let mut session = SimSession::default();
+        session.start_skirmish(20, 57, &shared::SkirmishSetup::default());
+        let mut console = DevConsole {
+            input: "feedback Add a rally marker".to_owned(),
+            ..DevConsole::default()
+        };
+        let setup = GameSetupData::default();
+        let view = || {
+            Some(feedback::View {
+                setup: &setup,
+                selected: &[],
+                camera: None,
+            })
+        };
+        submit(&mut console, &mut session, None, view());
+        assert!(console.feedback.as_ref().unwrap().sending());
+        assert!(console
+            .log
+            .last()
+            .unwrap()
+            .text
+            .starts_with("Sending feedback"));
+        assert!(!console
+            .log
+            .iter()
+            .any(|line| line.text.contains("rally marker")));
+        assert!(console.history.is_empty());
+        assert_eq!(console.changes, 0);
+        assert_eq!(session.next_sequence, 0);
+
+        console.input = "feedback A second idea".to_owned();
+        submit(&mut console, &mut session, None, view());
+        assert_eq!(console.input, "feedback A second idea");
+        assert!(console.log.last().unwrap().text.contains("already sending"));
     }
 
     #[test]
@@ -650,7 +817,7 @@ mod tests {
             input: "give wood 250".to_owned(),
             ..Default::default()
         };
-        submit(&mut console, &mut session, None);
+        submit(&mut console, &mut session, None, None);
         // Nothing changes until the sim runs the command on its next tick.
         assert_eq!(stock(&session), before);
         session.runtime.as_mut().unwrap().step();
@@ -663,7 +830,7 @@ mod tests {
         // An amount of 0 sends no command.
         let sent = session.next_sequence;
         console.input = "give all 0".to_owned();
-        submit(&mut console, &mut session, None);
+        submit(&mut console, &mut session, None, None);
         assert_eq!(session.next_sequence, sent);
         assert_eq!(console.log.last().unwrap().text, "Gave you nothing.");
     }
@@ -692,7 +859,7 @@ mod tests {
             input: "give silver 5".to_owned(),
             ..Default::default()
         };
-        submit(&mut console, &mut session, None);
+        submit(&mut console, &mut session, None, None);
         assert_eq!(session.next_sequence, 0);
         let log: Vec<&str> = console.log.iter().map(|line| line.text.as_str()).collect();
         assert_eq!(
@@ -707,7 +874,7 @@ mod tests {
 
         // A blank line is ignored.
         console.input = "   ".to_owned();
-        submit(&mut console, &mut session, None);
+        submit(&mut console, &mut session, None, None);
         assert_eq!(console.log.len(), 3);
         assert_eq!(console.history, ["give silver 5"]);
     }
@@ -718,7 +885,7 @@ mod tests {
         let mut console = DevConsole::default();
         for line in ["give food 1", "give wood 2", "give wood 2"] {
             console.input = line.to_owned();
-            submit(&mut console, &mut session, None);
+            submit(&mut console, &mut session, None, None);
         }
         // The same command twice in a row is kept once.
         assert_eq!(console.history, ["give food 1", "give wood 2"]);
