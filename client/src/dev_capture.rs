@@ -1,6 +1,8 @@
-//! Dev-only: capture a fixed scene to PNG and exit (native debug).
+//! Capture a fixed scene to PNG without creating a native window (native debug).
 //!
-//!   `roe_client --dev-capture <scene> <output.png> [WIDTHxHEIGHT]`
+//!   `cargo run -p client -- --dev-capture <scene> <output.png> [WIDTHxHEIGHT]`
+//!
+//! One pixel per logical point by default. Set ROE_CAPTURE_SCALE=2 for HiDPI.
 //!
 //! `streets` compares the same lots and farm approach on real terrain.
 //! ROE_ERA selects antiquity, medieval (default), industrial or modern.
@@ -11,6 +13,30 @@
 use shared::{
     AgeId, EntityId, EntitySnapshot, EntityType, PlayerId, PlayerSnapshot, ResourceBundle,
 };
+
+/// Decide before adding any plugins. A malformed or unsupported capture
+/// request must never fall through to a normal interactive launch.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn configure(
+    app: &mut bevy::prelude::App,
+    plugins: bevy::app::PluginGroupBuilder,
+    mut args: impl Iterator<Item = std::ffi::OsString>,
+) -> Result<bevy::app::PluginGroupBuilder, &'static str> {
+    if !args.any(|arg| arg == "--dev-capture") {
+        return Ok(plugins);
+    }
+    #[cfg(debug_assertions)]
+    {
+        let capture = DevCapture::parse_args(args)
+            .ok_or("Usage: --dev-capture <scene> <output.png> [WIDTHxHEIGHT]")?;
+        Ok(capture.install(app, plugins))
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        let _ = app;
+        Err("--dev-capture requires a debug build")
+    }
+}
 
 #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
 pub(crate) fn people_roster(scene: &str) -> crate::session::MatchRoster {
@@ -619,13 +645,11 @@ mod imp {
         pub shots: Vec<(f32, std::path::PathBuf)>,
         /// Show the in-game HUD (command card) during capture.
         pub show_hud: bool,
-        /// Override the window resolution for this capture (defaults to 1280×720).
-        pub window_size: Option<(u32, u32)>,
+        /// Logical layout size, independent of the desktop and monitor.
+        window_size: (u32, u32),
         shot_index: usize,
         awaiting_save: bool,
-        /// Off-screen target the shot is read from. The window swap chain is
-        /// not required, so a capture still has pixels when the window is
-        /// occluded.
+        /// Off-screen target shared by the camera and screenshot reader.
         capture_target: Option<Handle<Image>>,
         capture_scale: f32,
         phase: Phase,
@@ -643,11 +667,28 @@ mod imp {
         name.starts_with("gatehouse_late") || name.starts_with("gates_stepped_late")
     }
 
-    pub struct DevCapturePlugin;
-
-    impl Plugin for DevCapturePlugin {
-        fn build(&self, app: &mut App) {
-            app.add_systems(Startup, boot_dev_capture)
+    impl DevCapture {
+        /// The HUD and game camera still need a primary Window for layout.
+        /// Keep that ECS entity, but never create an OS window or activate
+        /// the application. A timer drives frames without a window event loop.
+        pub(super) fn install(
+            self,
+            app: &mut App,
+            plugins: bevy::app::PluginGroupBuilder,
+        ) -> bevy::app::PluginGroupBuilder {
+            let (width, height) = self.window_size;
+            let mut resolution = bevy::window::WindowResolution::new(width, height);
+            if std::env::var("ROE_CAPTURE_SCALE").as_deref() == Ok("2") {
+                resolution.set_scale_factor(2.0);
+                resolution.set(width as f32, height as f32);
+            }
+            app.insert_resource(self)
+                // The text input system would look for a native window every frame.
+                .insert_resource(bevy_egui::EguiGlobalSettings {
+                    enable_ime: false,
+                    ..default()
+                })
+                .add_systems(Startup, boot_dev_capture)
                 .add_systems(Update, prep_capture.before(crate::session::drive_sim))
                 .add_systems(
                     Update,
@@ -661,6 +702,21 @@ mod imp {
                         .run_if(resource_exists::<DevCapture>),
                 )
                 .add_systems(Update, point_camera_at_capture_target);
+
+            plugins
+                .disable::<bevy::winit::WinitPlugin>()
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        visible: false,
+                        focused: false,
+                        resolution,
+                        ..default()
+                    }),
+                    ..default()
+                })
+                .add(bevy::app::ScheduleRunnerPlugin::run_loop(
+                    std::time::Duration::from_secs_f64(1.0 / 60.0),
+                ))
         }
     }
 
@@ -826,22 +882,26 @@ mod imp {
     }
 
     impl DevCapture {
-        pub fn parse_args() -> Option<Self> {
-            let mut args = std::env::args().skip(1);
-            if args.next()? != "--dev-capture" {
+        pub(super) fn parse_args(
+            mut args: impl Iterator<Item = std::ffi::OsString>,
+        ) -> Option<Self> {
+            let scene = args.next()?.into_string().ok()?;
+            let output: std::path::PathBuf = args.next()?.into();
+            if scene.is_empty() || output.as_os_str().is_empty() {
                 return None;
             }
-            let scene = args.next()?;
-            let output: std::path::PathBuf = args.next()?.into();
-            let window_size = args
-                .next()
-                .and_then(parse_window_size)
-                .or(match scene.as_str() {
-                    "worksites" => Some((1300, 318)),
-                    "breeze" => Some((920, 370)),
-                    "streets" | "streets_ai" => Some((1300, 790)),
-                    _ => None,
-                });
+            let window_size = match args.next() {
+                Some(spec) => parse_window_size(spec.to_str()?)?,
+                None => match scene.as_str() {
+                    "worksites" => (1300, 318),
+                    "breeze" => (920, 370),
+                    "streets" | "streets_ai" => (1300, 790),
+                    _ => (1280, 720),
+                },
+            };
+            if args.next().is_some() {
+                return None;
+            }
             Some(Self {
                 scene: scene.clone(),
                 shots: capture_shots(&scene, &output),
@@ -858,9 +918,10 @@ mod imp {
         }
     }
 
-    fn parse_window_size(spec: String) -> Option<(u32, u32)> {
+    fn parse_window_size(spec: &str) -> Option<(u32, u32)> {
         let (w, h) = spec.split_once('x')?;
-        Some((w.parse().ok()?, h.parse().ok()?))
+        let size = (w.parse().ok()?, h.parse().ok()?);
+        (size.0 > 0 && size.1 > 0).then_some(size)
     }
 
     fn boot_dev_capture(
@@ -868,15 +929,9 @@ mod imp {
         mut setup: ResMut<GameSetupData>,
         mut settings: ResMut<crate::settings::Settings>,
         mut next: ResMut<NextState<GameState>>,
-        mut window: Query<&mut Window>,
     ) {
         if capture.is_none() {
             return;
-        }
-        if let (Some(cfg), Ok(mut win)) = (capture.as_ref(), window.single_mut()) {
-            if let Some((w, h)) = cfg.window_size {
-                win.resolution.set(w as f32, h as f32);
-            }
         }
         // Romans are Mediterranean. These reviews need European sprites.
         let european = capture
@@ -2277,6 +2332,52 @@ mod imp {
         use super::*;
 
         #[test]
+        fn capture_replaces_the_native_event_loop_before_startup() {
+            let mut app = App::new();
+            let launch = |app: &mut App, args: &[&str]| {
+                crate::dev_capture::configure(
+                    app,
+                    crate::configured_plugins(),
+                    args.iter().map(std::ffi::OsString::from),
+                )
+            };
+            let normal = launch(&mut app, &[]).unwrap();
+            assert!(normal.enabled::<bevy::winit::WinitPlugin>());
+            assert!(!normal.enabled::<bevy::app::ScheduleRunnerPlugin>());
+            assert!(!app.world().contains_resource::<DevCapture>());
+
+            let headless = launch(
+                &mut app,
+                &["--dev-capture", "army_afloat", "hud.png", "800x600"],
+            )
+            .unwrap();
+            assert!(!headless.enabled::<bevy::winit::WinitPlugin>());
+            assert!(headless.enabled::<bevy::app::ScheduleRunnerPlugin>());
+            assert!(headless.enabled::<WindowPlugin>());
+            let capture = app.world().resource::<DevCapture>();
+            assert_eq!(capture.window_size, (800, 600));
+            assert!(capture.show_hud);
+            assert_eq!(capture.shots.len(), 2);
+        }
+
+        #[test]
+        fn incomplete_capture_commands_never_start_interactive_play() {
+            for args in [
+                &["--dev-capture"][..],
+                &["--dev-capture", "breeze"],
+                &["--dev-capture", "breeze", "shot.png", "0x600"],
+                &["--dev-capture", "breeze", "shot.png", "bad"],
+            ] {
+                assert!(crate::dev_capture::configure(
+                    &mut App::new(),
+                    crate::configured_plugins(),
+                    args.iter().map(std::ffi::OsString::from),
+                )
+                .is_err());
+            }
+        }
+
+        #[test]
         fn street_study_sits_in_each_biome_with_trees_off_the_roads() {
             use shared::{AiDifficulty, Biome, SkirmishSetup};
             let setup = SkirmishSetup {
@@ -2458,12 +2559,6 @@ mod imp {
 mod imp {
     use bevy::prelude::*;
 
-    pub struct DevCapturePlugin;
-
-    impl Plugin for DevCapturePlugin {
-        fn build(&self, _app: &mut App) {}
-    }
-
     pub fn not_capturing(_capture: Option<Res<DevCapture>>) -> bool {
         true
     }
@@ -2471,20 +2566,12 @@ mod imp {
     #[derive(Resource, Clone)]
     pub struct DevCapture;
 
-    impl DevCapture {
-        pub fn parse_args() -> Option<Self> {
-            None
-        }
-    }
-
     #[allow(dead_code)]
     pub(crate) fn snapshot_for_scene(_name: &str) -> shared::WorldSnapshot {
         shared::WorldSnapshot::new(0)
     }
 }
 
-#[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
-pub use imp::DevCapturePlugin;
 #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
 pub use imp::{hud_allowed, not_capturing, DevCapture, AFLOAT_DOCK, DEV_CAPTURE_SEED, PANEL_GATE};
 
