@@ -62,9 +62,15 @@ fn visible(chat: &[ChatLine], now: f64, open: bool) -> Vec<(&ChatLine, f32)> {
 }
 
 /// One line: the sender's name in their colour, then what they said.
-pub fn paint_line(ui: &mut egui::Ui, line: &ChatLine, name_color: egui::Color32, alpha: f32) {
+pub fn paint_line(
+    ui: &mut egui::Ui,
+    line: &ChatLine,
+    name_color: egui::Color32,
+    alpha: f32,
+    size: f32,
+) {
     let mut job = egui::text::LayoutJob::default();
-    let font = egui::FontId::proportional(13.5);
+    let font = egui::FontId::proportional(size);
     job.append(
         &format!("{}: ", line.name),
         0.0,
@@ -87,13 +93,19 @@ pub fn chat_field(
     id: egui::Id,
     hint: &str,
 ) -> Option<String> {
-    let field = ui.add(
+    let field = ui.add_sized(
+        ui.available_size(),
         egui::TextEdit::singleline(draft)
+            .margin(egui::Margin::symmetric(9, 3))
+            .vertical_align(egui::Align::Center)
             .id(id)
             .char_limit(MAX_CHAT_CHARS)
             .hint_text(hint)
             .desired_width(f32::INFINITY),
     );
+    if field.gained_focus() {
+        field.scroll_to_me(None);
+    }
     let sent = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
     if !sent {
         return None;
@@ -164,7 +176,7 @@ pub fn ui_chat(
                     ui.set_width(WIDTH);
                     ui.spacing_mut().item_spacing.y = 2.0;
                     for (line, alpha) in &lines {
-                        paint_line(ui, line, theme::team_color(Some(line.from)), *alpha);
+                        paint_line(ui, line, theme::team_color(Some(line.from)), *alpha, 13.5);
                     }
                     if !chat.open {
                         return;

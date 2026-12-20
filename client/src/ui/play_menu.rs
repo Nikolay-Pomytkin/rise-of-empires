@@ -1,9 +1,10 @@
 //! Single-player setup. Keep the draft (including its seed) while browsing
 //! rulers, maps and saves. Only Start Game publishes it to the session.
 
-mod frame;
+pub(super) mod frame;
 mod rulers;
 mod world;
+pub(super) use world::{segments, toggle};
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
@@ -25,11 +26,11 @@ use crate::render::{ArtAssets, TEAM_NAMES, TEAM_RGB};
 use crate::settings::{LastMatch, Settings};
 use frame::{button, colors, heading, notice, title};
 
-const GOLD: Color32 = Color32::from_rgb(227, 182, 104);
-const PALE: Color32 = Color32::from_rgb(255, 225, 166);
-const TEXT: Color32 = Color32::from_rgb(246, 235, 215);
-const MUTED: Color32 = Color32::from_rgb(189, 202, 211);
-const LINE: Color32 = Color32::from_rgba_premultiplied(57, 46, 30, 68);
+pub(super) const GOLD: Color32 = Color32::from_rgb(227, 182, 104);
+pub(super) const PALE: Color32 = Color32::from_rgb(255, 225, 166);
+pub(super) const TEXT: Color32 = Color32::from_rgb(246, 235, 215);
+pub(super) const MUTED: Color32 = Color32::from_rgb(189, 202, 211);
+pub(super) const LINE: Color32 = Color32::from_rgba_premultiplied(57, 46, 30, 68);
 
 enum Page {
     Empire,
@@ -140,10 +141,47 @@ pub(super) fn release(mut commands: Commands) {
 }
 
 #[derive(Default)]
-struct Art {
-    frame: Option<TextureId>,
+pub(super) struct Art {
+    pub(super) frame: Option<TextureId>,
     banner: Option<TextureId>,
     portraits: Vec<(LeaderId, TextureId)>,
+}
+
+impl Art {
+    pub(super) fn load_empire(
+        &mut self,
+        empire: &EmpireDef,
+        banner: &mut Option<(Scene, Handle<Image>)>,
+        server: &AssetServer,
+        images: &Assets<Image>,
+        contexts: &mut EguiContexts,
+        sprites: Option<&ArtAssets>,
+    ) {
+        let scene = match empire.culture {
+            Culture::European => Scene::Harbor,
+            Culture::Mediterranean => Scene::Rome,
+            Culture::Asian => Scene::Lantern,
+        };
+        if banner.as_ref().is_none_or(|(old, _)| *old != scene) {
+            *banner = Some((scene, server.load(scene.path(1080))));
+        }
+        let mut texture = |handle: &Handle<Image>| {
+            images
+                .contains(handle.id())
+                .then(|| contexts.add_image(EguiTextureHandle::Weak(handle.id())))
+        };
+        self.banner = banner.as_ref().and_then(|(_, h)| texture(h));
+        for leader in &empire.leaders {
+            if let Some(id) = sprites
+                .as_ref()
+                .and_then(|s| s.leader_portrait(&leader.id))
+                .as_ref()
+                .and_then(&mut texture)
+            {
+                self.portraits.push((leader.id.clone(), id));
+            }
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -175,30 +213,14 @@ pub(super) fn show(
         .as_ref()
         .and_then(|id| empires.get_empire(id))
     {
-        let scene = match empire.culture {
-            Culture::European => Scene::Harbor,
-            Culture::Mediterranean => Scene::Rome,
-            Culture::Asian => Scene::Lantern,
-        };
-        if panel.banner.as_ref().is_none_or(|(old, _)| *old != scene) {
-            panel.banner = Some((scene, server.load(scene.path(1080))));
-        }
-        let mut texture = |handle: &Handle<Image>| {
-            images
-                .contains(handle.id())
-                .then(|| contexts.add_image(EguiTextureHandle::Weak(handle.id())))
-        };
-        art.banner = panel.banner.as_ref().and_then(|(_, h)| texture(h));
-        for leader in &empire.leaders {
-            if let Some(id) = sprites
-                .as_ref()
-                .and_then(|s| s.leader_portrait(&leader.id))
-                .as_ref()
-                .and_then(&mut texture)
-            {
-                art.portraits.push((leader.id.clone(), id));
-            }
-        }
+        art.load_empire(
+            empire,
+            &mut panel.banner,
+            &server,
+            &images,
+            &mut contexts,
+            sprites.as_deref(),
+        );
     }
     let Some(action) = panel.draw(&ctx, &empires, &art) else {
         return;

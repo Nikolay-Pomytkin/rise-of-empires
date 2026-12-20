@@ -270,7 +270,7 @@ impl Plugin for UiPlugin {
             )
             .add_systems(
                 OnExit(GameState::Multiplayer),
-                account_panel::close_account_panel,
+                (account_panel::close_account_panel, multiplayer::release),
             )
             .add_systems(
                 EguiPrimaryContextPass,
@@ -294,7 +294,7 @@ impl Plugin for UiPlugin {
             .init_resource::<main_menu::Gallery>()
             // Keep the same painting when moving between the main menu and setup.
             .add_systems(OnEnter(GameState::InGame), main_menu::release)
-            .add_systems(OnEnter(GameState::Multiplayer), main_menu::release)
+            .add_systems(OnEnter(GameState::Multiplayer), pause_menu::prepare)
             .add_systems(OnEnter(GameState::Profile), main_menu::release)
             // Main menu (only in MainMenu state)
             .add_systems(
