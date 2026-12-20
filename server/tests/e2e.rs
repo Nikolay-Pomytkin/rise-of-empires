@@ -1478,8 +1478,11 @@ async fn exchange(
         request.push_str(&format!("{name}: {value}\r\n"));
     }
     request.push_str(&format!("Content-Length: {}\r\n\r\n", body.len()));
-    stream.write_all(request.as_bytes()).await.unwrap();
-    stream.write_all(body).await.unwrap();
+    // An origin check can return 403 before it reads a body. Send the
+    // request together so a late body write doesn't reset the closing socket.
+    let mut request = request.into_bytes();
+    request.extend_from_slice(body);
+    stream.write_all(&request).await.unwrap();
     let mut response = Vec::new();
     timeout(PATIENCE, stream.read_to_end(&mut response))
         .await
@@ -1653,6 +1656,225 @@ impl Scratch {
         pool.close().await;
         number
     }
+}
+
+fn feedback_fixture() -> protocol::feedback::Report {
+    use protocol::feedback::{CameraView, GameContext, Mode, Report, SelectedEntity};
+    Report {
+        id: "ad8f1ee4793b414abaea546ba3095390".to_owned(),
+        message: "Show a Rally marker  near Town Centers — merci!".to_owned(),
+        context: GameContext {
+            version: "0.12.0".to_owned(),
+            protocol_version: PROTOCOL_VERSION,
+            platform: "web".to_owned(),
+            mode: Mode::Skirmish,
+            seed: u64::MAX,
+            map: MapKind::Open,
+            opening: shared::Opening::Waterside,
+            opponents: 2,
+            difficulty: AiDifficulty::Easy,
+            victory: shared::VictoryCondition::Capital,
+            requirements: true,
+            goals: false,
+            tick: 245,
+            tick_rate: 20,
+            age: "ancient_age".to_owned(),
+            ruler: None,
+            resources: ResourceBundle::new(70, 120, 40),
+            population: 4,
+            population_cap: 20,
+            camera: Some(CameraView {
+                grid: [1.5, -3.0],
+                zoom: 1.0,
+            }),
+            selected: vec![SelectedEntity {
+                id: EntityId(1),
+                kind: EntityType::Unit(UnitType::Citizen),
+                owner: Some(PlayerId::PLAYER_1),
+                grid: [0.0, 0.0],
+                health: Some((10, 10)),
+                construction: None,
+            }],
+        },
+    }
+}
+
+#[tokio::test]
+async fn feedback_requires_storage_and_applies_browser_and_body_limits() {
+    use protocol::feedback::{MAX_BODY_BYTES, MAX_MESSAGE_BYTES, PATH};
+
+    let server = start(Config {
+        allowed_origins: vec!["https://game.example".to_owned()],
+        ..quick()
+    })
+    .await;
+    let addr = server.addr;
+    let browser = [
+        ("Origin", "https://game.example"),
+        ("Content-Type", "application/json"),
+    ];
+    let (status, head, _) = exchange(
+        addr,
+        "OPTIONS",
+        PATH,
+        &[
+            browser[0],
+            ("Access-Control-Request-Method", "POST"),
+            ("Access-Control-Request-Headers", "content-type"),
+        ],
+        b"",
+    )
+    .await;
+    assert_eq!(status, 204);
+    assert_eq!(
+        header_line(&head, "access-control-allow-origin"),
+        Some("https://game.example")
+    );
+    assert!(header_line(&head, "access-control-allow-headers")
+        .unwrap()
+        .contains("content-type"));
+    assert!(header_line(&head, "access-control-allow-methods")
+        .unwrap()
+        .contains("POST"));
+
+    let mut report = feedback_fixture();
+    let good = serde_json::to_string(&report).unwrap();
+    assert_eq!(
+        exchange(
+            addr,
+            "POST",
+            PATH,
+            &[("Origin", "https://other.example")],
+            good.as_bytes()
+        )
+        .await
+        .0,
+        403
+    );
+    assert_eq!(exchange(addr, "GET", PATH, &[], b"").await.0, 405);
+    assert_eq!(
+        exchange(
+            addr,
+            "POST",
+            PATH,
+            &browser,
+            &vec![b'x'; MAX_BODY_BYTES + 1]
+        )
+        .await
+        .0,
+        413
+    );
+    let (status, head, response) = stats_json(addr, "POST", PATH, &browser, &good).await;
+    assert_eq!(status, 503);
+    assert_eq!(response["code"], "feedback_unavailable");
+    assert_eq!(
+        header_line(&head, "access-control-allow-origin"),
+        Some("https://game.example")
+    );
+
+    for message in ["  ".to_owned(), "x".repeat(MAX_MESSAGE_BYTES + 1)] {
+        report.message = message;
+        let body = serde_json::to_vec(&report).unwrap();
+        assert_eq!(exchange(addr, "POST", PATH, &browser, &body).await.0, 400);
+    }
+    report.message = "Please allow a wider camera zoom.".to_owned();
+    report.context.selected = report
+        .context
+        .selected
+        .repeat(protocol::feedback::MAX_SELECTION + 1);
+    let body = serde_json::to_vec(&report).unwrap();
+    assert_eq!(exchange(addr, "POST", PATH, &browser, &body).await.0, 400);
+    assert_eq!(
+        exchange(addr, "POST", PATH, &browser, good.as_bytes())
+            .await
+            .0,
+        429
+    );
+    server.stop.send(()).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
+async fn feedback_is_kept_privately_and_a_retry_does_not_duplicate_it() {
+    use protocol::feedback::{GameContext, PATH};
+
+    let scratch = Scratch::new("feedback").await;
+    let server = start(Config {
+        database_url: Some(scratch.url()),
+        ..quick()
+    })
+    .await;
+    let addr = server.addr;
+    let pool = sqlx::PgPool::connect(&scratch.url()).await.unwrap();
+    timeout(PATIENCE, async {
+        while !sqlx::query_scalar::<_, bool>("SELECT to_regclass('player_feedback') IS NOT NULL")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the server prepares the feedback table");
+    health_until(addr, |health| health["events"] == "kept").await;
+
+    let mut report = feedback_fixture();
+    let good = serde_json::to_string(&report).unwrap();
+    let (first, retry) = tokio::join!(
+        stats_json(addr, "POST", PATH, &[], &good),
+        stats_json(addr, "POST", PATH, &[], &good),
+    );
+    for (status, head, receipt) in [first, retry] {
+        assert_eq!(status, 200, "{receipt}");
+        assert_eq!(receipt, serde_json::json!({"id": report.id}));
+        assert_eq!(header_line(&head, "cache-control"), Some("no-store"));
+    }
+    let (message, context) = sqlx::query_as::<_, (String, String)>(
+        "SELECT message, context::text FROM player_feedback WHERE id = $1",
+    )
+    .bind(&report.id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(message, report.message);
+    assert_eq!(
+        serde_json::from_str::<GameContext>(&context).unwrap(),
+        report.context
+    );
+    assert_eq!(
+        scratch.number("SELECT COUNT(*) FROM player_feedback").await,
+        1
+    );
+    assert_eq!(scratch.number("SELECT COUNT(*) FROM events").await, 0);
+
+    report.message.push_str(" Changed.");
+    let conflict = serde_json::to_string(&report).unwrap();
+    assert_eq!(stats_json(addr, "POST", PATH, &[], &conflict).await.0, 409);
+    scratch
+        .run("ALTER TABLE player_feedback ADD CHECK (message <> 'Reject this fixture')".to_owned())
+        .await;
+    report.id = "bd8f1ee4793b414abaea546ba3095390".to_owned();
+    report.message = "Reject this fixture".to_owned();
+    let rejected = serde_json::to_string(&report).unwrap();
+    assert_eq!(stats_json(addr, "POST", PATH, &[], &rejected).await.0, 503);
+    assert_eq!(
+        scratch.number("SELECT COUNT(*) FROM player_feedback").await,
+        1
+    );
+
+    scratch.run("DROP TABLE player_feedback".to_owned()).await;
+    let another_network = [("X-Real-IP", "203.0.113.7")];
+    assert_eq!(
+        stats_json(addr, "POST", PATH, &another_network, &good)
+            .await
+            .0,
+        503
+    );
+    assert_eq!(exchange(addr, "GET", PATH, &[], b"").await.0, 405);
+    server.stop.send(()).unwrap();
+    pool.close().await;
+    scratch.remove().await;
 }
 
 /// An address no database answers at: nothing listens on port 1.
