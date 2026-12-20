@@ -36,7 +36,7 @@ const LINKS_GAP: f32 = 12.0;
 const LINKS_WIDTH: f32 = SMALL_BUTTON.x * 2.0 + LINKS_GAP;
 
 /// Where the panel is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 enum Step {
     #[default]
     Overview,
@@ -361,6 +361,8 @@ fn hear(panel: &mut AccountPanel, account: &mut Account) {
 
 pub fn ui_account_panel(
     mut contexts: EguiContexts,
+    sheet: Res<super::PauseMenuState>,
+    images: Res<Assets<Image>>,
     mut panel: ResMut<AccountPanel>,
     mut account: ResMut<Account>,
     keyboard: Res<ButtonInput<KeyCode>>,
@@ -385,40 +387,55 @@ pub fn ui_account_panel(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    // A shade over the screen that takes the pointer, so nothing under the
-    // panel takes a click; the panel kept above it.
-    let screen = ctx.viewport_rect();
-    egui::Area::new(egui::Id::new("account_panel_shade"))
-        .fixed_pos(screen.min)
-        .order(egui::Order::Foreground)
-        .show(ctx, |ui| {
-            let (rect, _) = ui.allocate_exact_size(screen.size(), egui::Sense::click_and_drag());
-            ui.painter()
-                .rect_filled(rect, 0.0, theme::with_alpha(palette::INK_DEEP, 200));
-        });
-    ctx.move_to_top(egui::LayerId::new(
-        egui::Order::Foreground,
-        egui::Id::new("account_panel"),
-    ));
-    let mut close = false;
-    egui::Area::new(egui::Id::new("account_panel"))
-        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .order(egui::Order::Foreground)
-        .show(ctx, |ui| {
-            let plaque = theme::plaque_frame().show(ui, |ui| {
-                ui.set_width(WIDTH);
-                ui.spacing_mut().item_spacing.y = 9.0;
-                let subtitle = match account.email() {
-                    Some(email) => format!("Signed in as {email}"),
-                    None => "Guest".to_owned(),
-                };
-                ui.vertical_centered(|ui| theme::paint_heading(ui, "Account", &subtitle));
-                ui.add_space(4.0);
-                close = body(ui, &mut panel, &mut account, true);
-                notes(ui, &panel);
-            });
-            theme::paint_plaque_ornaments(ui.painter(), plaque.response.rect);
-        });
+    let ctx = ctx.clone();
+    let texture = sheet.texture(&mut contexts, &images);
+    let screen = ctx.content_rect();
+    let size = egui::vec2(
+        WIDTH + 60.,
+        if panel.step == Step::SignInAddress {
+            324.
+        } else {
+            540.
+        },
+    );
+    let frame = egui::Rect::from_center_size(
+        screen.center(),
+        size.min((screen.size() - egui::vec2(20., 26.)).max(egui::vec2(1., 1.))),
+    );
+    let scale = (frame.width() / size.x).min(frame.height() / 245.);
+    let id = egui::Id::new("account_panel");
+    let close = egui::Modal::new(id)
+        .area(
+            egui::Modal::default_area(id)
+                .anchor(egui::Align2::LEFT_TOP, egui::Vec2::ZERO)
+                .constrain(false)
+                .fade_in(false),
+        )
+        .frame(egui::Frame::NONE)
+        .backdrop_color(egui::Color32::from_black_alpha(83))
+        .show(&ctx, |ui| {
+            ui.set_min_size(screen.size());
+            let title = match panel.step {
+                Step::SignInAddress | Step::SignInCode => "Sign in",
+                _ => "Account",
+            };
+            theme::crown_window(ui, frame, scale, texture, title);
+            let mut rect = frame.shrink2(egui::vec2(30., 24.) * scale);
+            rect.min.y = frame.top() + 110. * scale;
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).id_salt(panel.step));
+            child.set_clip_rect(rect);
+            child.spacing_mut().item_spacing.y = 9.;
+            egui::ScrollArea::vertical()
+                .auto_shrink(false)
+                .min_scrolled_height(0.)
+                .show(&mut child, |ui| {
+                    let close = body(ui, &mut panel, &mut account, true);
+                    notes(ui, &panel);
+                    close
+                })
+                .inner
+        })
+        .inner;
     if close {
         *panel = AccountPanel::default();
     }

@@ -46,7 +46,7 @@ impl Art {
         );
     }
 
-    pub(super) fn summary(
+    pub(in crate::ui) fn summary(
         &self,
         ui: &Ui,
         c: Canvas,
@@ -91,14 +91,15 @@ impl Art {
     }
 }
 
-impl Setup {
-    pub(super) fn rulers(
-        &mut self,
+impl Art {
+    pub(in crate::ui) fn rulers(
+        &self,
         ui: &Ui,
         c: Canvas,
         slim: bool,
         empires: &EmpireData,
-        art: &Art,
+        draft: &mut GameSetupData,
+        show_colors: bool,
     ) -> f32 {
         let s = c.scale;
         let p = ui.painter();
@@ -128,7 +129,7 @@ impl Setup {
             if response.clicked() {
                 pick = Some(e);
             }
-            let selected = Some(&e.id) == self.draft.selected_empire.as_ref();
+            let selected = Some(&e.id) == draft.selected_empire.as_ref();
             if selected || response.hovered() {
                 p.rect_filled(
                     row,
@@ -177,13 +178,12 @@ impl Setup {
         };
         let body = c.offset(x, y);
         let mut height = if slim { nav_h + 14. } else { 19. };
-        if let Some(e) = self
-            .draft
+        if let Some(e) = draft
             .selected_empire
             .as_ref()
             .and_then(|id| empires.get_empire(id))
         {
-            art.paint_banner(ui, body.at(0., 0., w, 148.));
+            self.paint_banner(ui, body.at(0., 0., w, 148.));
             title(
                 ui,
                 body.at(23., 13., w - 40., 40.),
@@ -228,12 +228,12 @@ impl Setup {
                     let card = body.at(x, height - y, width, h);
                     let response = button(ui, card, &l.name).on_hover_text(&l.description);
                     if response.clicked() {
-                        self.draft.select_leader(l.id.clone());
+                        draft.select_leader(l.id.clone());
                     }
-                    let selected = self.draft.selected_leader.as_ref() == Some(&l.id);
+                    let selected = draft.selected_leader.as_ref() == Some(&l.id);
                     card_surface(ui, card, s, selected, response.hovered());
                     let top = card.center_top();
-                    art.medallion(ui, &l.id, top + vec2(0., 55. * s), 36. * s);
+                    self.medallion(ui, &l.id, top + vec2(0., 55. * s), 36. * s);
                     title(
                         ui,
                         Rect::from_center_size(
@@ -257,7 +257,7 @@ impl Setup {
                 height += row_h + 15.;
             }
         }
-        if slim {
+        if slim && show_colors {
             let cell = c.at(23., height, 500., 46.);
             p.text(
                 cell.left_center(),
@@ -266,11 +266,11 @@ impl Setup {
                 FontId::proportional(17. * s),
                 MUTED,
             );
-            colors(ui, c.at(177., height, 334., 46.), &mut self.draft.color);
+            colors(ui, c.at(177., height, 334., 46.), &mut draft.color);
             height += 60.;
         }
         if let Some(e) = pick {
-            choose(&mut self.draft, e);
+            choose(draft, e);
         }
         if slim {
             height

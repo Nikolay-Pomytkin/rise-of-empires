@@ -166,29 +166,8 @@ impl Setup {
         .enumerate()
         {
             let r = rules.at(0., 393. + i as f32 * 44., 524., 44.);
-            let response = button(ui, r, name).on_hover_text(hint);
-            if response.clicked() {
-                *value = !*value;
-            }
             p.hline(r.x_range(), r.top(), Stroke::new(1., LINE));
-            p.text(
-                r.left_center(),
-                Align2::LEFT_CENTER,
-                name,
-                FontId::proportional(18. * s),
-                TEXT,
-            );
-            let track =
-                Rect::from_center_size(r.right_center() - vec2(27. * s, 0.), vec2(54., 26.) * s);
-            let color =
-                theme::crown_switch(p, track, *value, response.hovered() || response.has_focus());
-            p.text(
-                track.left_center() - vec2(13. * s, 0.),
-                Align2::RIGHT_CENTER,
-                if *value { "On" } else { "Off" },
-                FontId::proportional(16. * s),
-                color,
-            );
+            toggle(ui, r, name, value, s).on_hover_text(hint);
         }
 
         let left = c.offset(if slim { 68.5 } else { 0. }, 0.);
@@ -278,7 +257,7 @@ impl Setup {
     }
 }
 
-fn segments<T: Copy + Eq, S: AsRef<str>>(
+pub(in crate::ui) fn segments<T: Copy + Eq, S: AsRef<str>>(
     ui: &Ui,
     r: Rect,
     options: &[(T, S, S)],
@@ -334,4 +313,30 @@ fn segments<T: Copy + Eq, S: AsRef<str>>(
             if on || hot { PALE } else { TEXT },
         );
     }
+}
+
+pub(in crate::ui) fn toggle(ui: &Ui, r: Rect, name: &str, value: &mut bool, s: f32) -> Response {
+    let p = ui.painter();
+    let response = button(ui, r, name);
+    if response.clicked() {
+        *value = !*value;
+    }
+
+    p.text(
+        r.left_center(),
+        Align2::LEFT_CENTER,
+        name,
+        FontId::proportional(18. * s),
+        TEXT,
+    );
+    let track = Rect::from_center_size(r.right_center() - vec2(27. * s, 0.), vec2(54., 26.) * s);
+    let color = theme::crown_switch(p, track, *value, response.hovered() || response.has_focus());
+    p.text(
+        track.left_center() - vec2(13. * s, 0.),
+        Align2::RIGHT_CENTER,
+        if *value { "On" } else { "Off" },
+        FontId::proportional(16. * s),
+        color,
+    );
+    response
 }
