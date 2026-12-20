@@ -1478,8 +1478,11 @@ async fn exchange(
         request.push_str(&format!("{name}: {value}\r\n"));
     }
     request.push_str(&format!("Content-Length: {}\r\n\r\n", body.len()));
-    stream.write_all(request.as_bytes()).await.unwrap();
-    stream.write_all(body).await.unwrap();
+    // An origin check can return 403 before it reads a body. Send the
+    // request together so a late body write doesn't reset the closing socket.
+    let mut request = request.into_bytes();
+    request.extend_from_slice(body);
+    stream.write_all(&request).await.unwrap();
     let mut response = Vec::new();
     timeout(PATIENCE, stream.read_to_end(&mut response))
         .await
