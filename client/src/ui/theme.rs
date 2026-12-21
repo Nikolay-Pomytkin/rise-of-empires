@@ -1,9 +1,4 @@
-//! "Cartographer's atlas" menu theme.
-//!
-//! Shared palette, display font, painted map backdrop, compass rose, and
-//! plaque buttons. Everything is drawn with the egui painter, so it stays
-//! crisp at any resolution and needs no image assets. A painted map texture
-//! can replace `paint_atlas_backdrop` later without touching the menus.
+//! Shared Crown palette, fonts, painted backdrop fallback and HUD widgets.
 
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 use std::sync::Arc;
@@ -181,6 +176,8 @@ fn apply_atlas_style(ctx: &egui::Context) {
     // Tooltips name buttons and explain costs, so they come up soon after
     // the pointer settles on something (egui waits half a second).
     style.interaction.tooltip_delay = TOOLTIP_DELAY;
+    style.spacing.tooltip_width = 320.;
+    style.spacing.menu_margin = egui::Margin::symmetric(12, 10);
 
     let w = &mut v.widgets;
     let radius = egui::CornerRadius::same(2);
@@ -420,34 +417,6 @@ pub fn paint_compass_rose(painter: &Painter, center: Pos2, radius: f32, sway: f3
     painter.circle_stroke(center, radius * 0.07, Stroke::new(1.0_f32, GOLD));
 }
 
-/// Draw the plaque ornaments (inner gold rule and corner diamonds) on a frame.
-pub fn paint_plaque_ornaments(painter: &Painter, rect: Rect) {
-    let inner = rect.shrink(6.0);
-    painter.rect_stroke(
-        inner,
-        2.0,
-        Stroke::new(1.0_f32, with_alpha(GOLD, 110)),
-        egui::StrokeKind::Inside,
-    );
-    for corner in [
-        inner.left_top(),
-        inner.right_top(),
-        inner.left_bottom(),
-        inner.right_bottom(),
-    ] {
-        paint_diamond(painter, corner, 4.0, GOLD);
-    }
-}
-
-/// The outer frame for a menu plaque.
-pub fn plaque_frame() -> egui::Frame {
-    egui::Frame::NONE
-        .fill(PLAQUE)
-        .stroke(Stroke::new(1.0_f32, GOLD_DIM))
-        .corner_radius(egui::CornerRadius::same(3))
-        .inner_margin(egui::Margin::symmetric(32, 26))
-}
-
 /// Gold rule with a centre diamond.
 pub fn paint_divider(ui: &mut egui::Ui, width: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, 12.0), egui::Sense::hover());
@@ -457,216 +426,6 @@ pub fn paint_divider(ui: &mut egui::Ui, width: f32) {
     painter.line_segment([pos2(rect.left(), c.y), pos2(c.x - 10.0, c.y)], stroke);
     painter.line_segment([pos2(c.x + 10.0, c.y), pos2(rect.right(), c.y)], stroke);
     paint_diamond(painter, c, 4.0, GOLD);
-}
-
-/// How wide [`paint_heading`] draws `title` and `subtitle`. A column
-/// narrower than this has the heading run out of its side, so a plaque that
-/// may hold a long one takes its width from here.
-pub fn heading_width(ui: &egui::Ui, title: &str, subtitle: &str) -> f32 {
-    let title = display_galley(ui, title, 40.0, 3.0, GOLD_BRIGHT).size().x;
-    let subtitle = if subtitle.is_empty() {
-        0.0
-    } else {
-        display_galley(ui, subtitle, 15.0, 1.0, PARCHMENT_DIM)
-            .size()
-            .x
-    };
-    heading_divider(title).max(subtitle)
-}
-
-/// The width of the divider under a heading whose title is `title` wide.
-fn heading_divider(title: f32) -> f32 {
-    (title + 80.0).max(320.0)
-}
-
-/// Screen heading: display-font title, gold divider, and a muted subtitle.
-pub fn paint_heading(ui: &mut egui::Ui, title: &str, subtitle: &str) {
-    let galley = display_galley(ui, title, 40.0, 3.0, GOLD_BRIGHT);
-    let (rect, _) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
-    ui.painter().galley_with_override_text_color(
-        rect.min + vec2(0.0, 2.0),
-        galley.clone(),
-        Color32::from_black_alpha(170),
-    );
-    ui.painter().galley(rect.min, galley, GOLD_BRIGHT);
-    ui.add_space(4.0);
-    paint_divider(ui, heading_divider(rect.width()));
-    if !subtitle.is_empty() {
-        ui.add_space(2.0);
-        let galley = display_galley(ui, subtitle, 15.0, 1.0, PARCHMENT_DIM);
-        let (rect, _) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
-        ui.painter().galley(rect.min, galley, PARCHMENT_DIM);
-    }
-}
-
-/// Darken whatever is behind a modal menu (used over the paused game).
-pub fn paint_modal_scrim(ctx: &egui::Context) {
-    let rect = ctx.viewport_rect();
-    egui::Area::new(egui::Id::new("atlas_scrim"))
-        .fixed_pos(rect.min)
-        .order(egui::Order::Middle)
-        .show(ctx, |ui| {
-            ui.painter()
-                .rect_filled(rect, 0.0, with_alpha(INK_DEEP, 215));
-        });
-}
-
-/// Paint a selectable card (empire, leader). Selected cards get a bright
-/// double border, a glow, and corner diamonds.
-pub fn paint_card(painter: &Painter, rect: Rect, hovered: bool, selected: bool) {
-    if selected || hovered {
-        let alpha = if selected { 45 } else { 25 };
-        painter.rect_stroke(
-            rect.expand(3.0),
-            4.0,
-            Stroke::new(3.0_f32, with_alpha(GOLD, alpha)),
-            egui::StrokeKind::Outside,
-        );
-    }
-    let fill = match (selected, hovered) {
-        (true, _) => CARD_SELECTED,
-        (false, true) => BUTTON_HOVER,
-        (false, false) => BUTTON,
-    };
-    let border = match (selected, hovered) {
-        (true, _) => GOLD_BRIGHT,
-        (false, true) => GOLD,
-        (false, false) => GOLD_DIM,
-    };
-    painter.rect(
-        rect,
-        3.0,
-        fill,
-        Stroke::new(if selected { 1.5 } else { 1.0_f32 }, border),
-        egui::StrokeKind::Inside,
-    );
-    if selected {
-        paint_plaque_ornaments(painter, rect);
-    }
-}
-
-/// A card with a word or a number on it, as wide as the text needs. When
-/// not `enabled` it only shows the choice.
-pub(super) fn text_chip(
-    ui: &mut egui::Ui,
-    text: &str,
-    selected: bool,
-    enabled: bool,
-    min_size: egui::Vec2,
-) -> egui::Response {
-    let color = if selected {
-        GOLD_BRIGHT
-    } else if enabled {
-        PARCHMENT
-    } else {
-        PARCHMENT_DIM
-    };
-    let font_size = (min_size.y * 0.375).round();
-    let galley = display_galley(ui, text, font_size, 0.5, color);
-    let size = egui::vec2((galley.size().x + 22.0).max(min_size.x), min_size.y);
-    let sense = if enabled {
-        egui::Sense::click()
-    } else {
-        egui::Sense::hover()
-    };
-    let (rect, response) = ui.allocate_exact_size(size, sense);
-    if ui.is_rect_visible(rect) {
-        paint_card(ui.painter(), rect, enabled && response.hovered(), selected);
-        ui.painter()
-            .galley(rect.center() - galley.size() * 0.5, galley, color);
-    }
-    if enabled {
-        response.on_hover_cursor(egui::CursorIcon::PointingHand)
-    } else {
-        response
-    }
-}
-
-/// A plaque button. Disabled buttons are dimmed; callers add their own
-/// tooltip explaining why.
-pub fn atlas_button(
-    ui: &mut egui::Ui,
-    text: &str,
-    size: egui::Vec2,
-    enabled: bool,
-) -> egui::Response {
-    button_impl(ui, text, size, enabled, false)
-}
-
-/// A call-to-action plaque button (start, continue): gold border and text at rest.
-pub fn atlas_button_primary(
-    ui: &mut egui::Ui,
-    text: &str,
-    size: egui::Vec2,
-    enabled: bool,
-) -> egui::Response {
-    button_impl(ui, text, size, enabled, true)
-}
-
-fn button_impl(
-    ui: &mut egui::Ui,
-    text: &str,
-    size: egui::Vec2,
-    enabled: bool,
-    primary: bool,
-) -> egui::Response {
-    let sense = if enabled {
-        egui::Sense::click()
-    } else {
-        egui::Sense::hover()
-    };
-    let (rect, response) = ui.allocate_exact_size(size, sense);
-    let hovered = enabled && response.hovered();
-    let pressed = hovered && response.is_pointer_button_down_on();
-    let lit = hovered || (primary && enabled);
-    let painter = ui.painter();
-
-    if lit {
-        let strength = if hovered { 1.0 } else { 0.6 };
-        for (grow, alpha) in [(4.0, 18.0), (2.0, 40.0)] {
-            painter.rect_stroke(
-                rect.expand(grow),
-                3.0,
-                Stroke::new(2.0_f32, with_alpha(GOLD, (alpha * strength) as u8)),
-                egui::StrokeKind::Outside,
-            );
-        }
-    }
-    let fill = if hovered || (primary && enabled) {
-        BUTTON_HOVER
-    } else {
-        BUTTON
-    };
-    painter.rect(
-        rect,
-        2.0,
-        fill,
-        Stroke::new(1.0_f32, if lit { GOLD } else { GOLD_DIM }),
-        egui::StrokeKind::Inside,
-    );
-
-    let color = match (enabled, lit) {
-        (false, _) => with_alpha(PARCHMENT_DIM, 140),
-        (true, true) => GOLD_BRIGHT,
-        (true, false) => PARCHMENT,
-    };
-    let text_size = (size.y * 0.41).clamp(13.0, 24.0);
-    let galley = display_galley(ui, text, text_size, text_size * 0.1, color);
-    let offset = if pressed { 1.0 } else { 0.0 };
-    let text_pos = rect.center() - galley.size() * 0.5 + vec2(0.0, offset);
-    let gap = galley.size().x * 0.5 + 16.0;
-    if hovered && gap + 6.0 < rect.width() * 0.5 {
-        let y = rect.center().y + offset;
-        paint_diamond(painter, pos2(rect.center().x - gap, y), 3.5, GOLD);
-        paint_diamond(painter, pos2(rect.center().x + gap, y), 3.5, GOLD);
-    }
-    painter.galley(text_pos, galley, color);
-
-    if enabled {
-        response.on_hover_cursor(egui::CursorIcon::PointingHand)
-    } else {
-        response
-    }
 }
 
 /// Lay out body text wrapped to `width`, cut to `max_rows` with an ellipsis.

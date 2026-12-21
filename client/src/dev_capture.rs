@@ -2191,7 +2191,7 @@ mod imp {
             return;
         }
         if capture.phase == Phase::WaitingArt {
-            if loading.0 || art.is_none() || terrain.is_empty() {
+            if loading.waiting() || art.is_none() || terrain.is_empty() {
                 return;
             }
             if capture.show_hud {

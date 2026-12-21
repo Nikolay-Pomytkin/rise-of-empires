@@ -4,17 +4,21 @@
 //! `Settings::show_hints` is on.
 //!
 //! Presentation only, from the snapshots. Unlike the tips, a hint never
-//! holds the match: it sits in the top right corner until put away or
-//! [`SHOWN_SECONDS`] pass. None come up in the tutorial, which explains
-//! things its own way, or while the tips are open.
+//! holds the match. It uses the compact guide card in the top right until
+//! put away or [`SHOWN_SECONDS`] pass. The card stays below the top bar and
+//! any pins, and above the Classic and Crown HUDs; when that column is too
+//! short, or a tip or the tutorial is up, the hint waits and does not spend
+//! those seconds. None come up in the tutorial, which explains things its
+//! own way, or while the tips are open.
+
+mod card;
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts};
+use bevy_egui::EguiContexts;
 use shared::{PlayerSnapshot, ResourceType};
 
 use super::idle_buttons::{is_idle, Idle};
-use super::theme::{self, palette};
 use crate::session::SimSession;
 use crate::settings::Settings;
 
@@ -59,30 +63,43 @@ impl Hint {
         }
     }
 
-    pub fn text(self) -> &'static str {
+    /// The first paragraph of the compact card. The middle span is emphasized.
+    pub fn lead(self) -> [&'static str; 3] {
+        match self {
+            Hint::IdleCitizens => ["Some of your citizens have ", "nothing to do", "."],
+            Hint::StorageFull => ["Whatever comes in past the ", "storage cap", " is lost."],
+            Hint::PopulationCap => [
+                "You can't train more until the ",
+                "population cap",
+                " rises.",
+            ],
+            Hint::UnderAttack => ["The minimap rings where the ", "fighting", " is."],
+            Hint::NewAge => [
+                "A new age brings new ",
+                "buildings, units and research",
+                ".",
+            ],
+        }
+    }
+
+    pub fn detail(self) -> &'static str {
         match self {
             Hint::IdleCitizens => {
-                "Some of your citizens have nothing to do. The button under the left of the \
-                 minimap selects one (double click for all): right click a building to send \
-                 them to work, or build something new."
+                "The button under the left of the minimap selects one (double click for all): \
+                 right click a building to send them to work, or build something new."
             }
             Hint::StorageFull => {
-                "Whatever comes in past the cap is lost. A granary, lumber mill, smelter or \
-                 market holds more of its resource, and a market sells what you have too \
-                 much of. Or spend it."
+                "A granary, lumber mill, smelter or market holds more of its resource, and a \
+                 market sells what you have too much of. Or spend it."
             }
             Hint::PopulationCap => {
-                "You can't train more until the cap rises. Each new age raises it, and so \
-                 does the military research at the library."
+                "Each new age raises it, and so does the military research at the library."
             }
             Hint::UnderAttack => {
-                "The minimap rings where the fighting is. Select your soldiers and right \
-                 click the attackers, or press A and click to fight everyone on the way."
+                "Select your soldiers and right click the attackers, or press A and click to \
+                 fight everyone on the way."
             }
-            Hint::NewAge => {
-                "A new age brings new buildings, units and research. Look over the build \
-                 menu, and your barracks and library for upgrades."
-            }
+            Hint::NewAge => "Look over the build menu, and your barracks and library for upgrades.",
         }
     }
 }
@@ -135,7 +152,7 @@ pub fn storage_full(player: &PlayerSnapshot) -> bool {
 /// The hint up now, and what has been seen of this match.
 #[derive(Resource, Default)]
 pub struct Hints {
-    /// The hint up, and how long it has been.
+    /// The pending or visible hint, and seconds actually on screen.
     shown: Option<(Hint, f32)>,
     /// The tick citizens were first seen idle, of a run still going on.
     idle_since: Option<u64>,
@@ -147,23 +164,15 @@ pub fn reset_hints(mut hints: ResMut<Hints>) {
     *hints = Hints::default();
 }
 
-/// Look at each new snapshot for something a hint explains, and bring it
-/// up (marking it seen) when nothing else is.
+/// Reserve the first eligible hint. Only the UI knows when it becomes visible.
 pub fn watch_for_hints(
-    time: Res<Time>,
     session: NonSend<SimSession>,
     news: Res<super::BattleNews>,
     tips: Res<super::Tips>,
     tutorial: Res<super::Tutorial>,
-    mut settings: ResMut<Settings>,
+    settings: Res<Settings>,
     mut hints: ResMut<Hints>,
 ) {
-    if let Some((_, age)) = hints.shown.as_mut() {
-        *age += time.delta_secs();
-        if *age > SHOWN_SECONDS {
-            hints.shown = None;
-        }
-    }
     let Some(snapshot) = session.current.as_ref() else {
         return;
     };
@@ -213,64 +222,61 @@ pub fn watch_for_hints(
         return;
     }
     if let Some(hint) = due(&facts, &settings.hints_seen) {
-        settings.hints_seen.push(hint.key().to_owned());
         hints.shown = Some((hint, 0.0));
     }
 }
 
-const WIDTH: f32 = 290.0;
+impl Hints {
+    /// Return the hint to record on its first visible frame. A blocked card
+    /// returns None from draw, leaving both its timer and the settings alone.
+    fn show(
+        &mut self,
+        settings: &Settings,
+        dt: f32,
+        draw: impl FnOnce(Hint, f32) -> Option<bool>,
+    ) -> Option<Hint> {
+        let (hint, age) = self.shown?;
+        if !settings.show_hints {
+            self.shown = None;
+            return None;
+        }
+        // Fade in over a third of a second and out over the final second.
+        let opacity = ((age + dt) * 3.).min(SHOWN_SECONDS - age).clamp(0., 1.);
+        let dismissed = draw(hint, opacity)?;
+        self.shown = (!dismissed && age + dt < SHOWN_SECONDS).then_some((hint, age + dt));
+        (!settings.hints_seen.iter().any(|key| key == hint.key())).then_some(hint)
+    }
+}
 
-pub fn ui_hints(mut contexts: EguiContexts, mut hints: ResMut<Hints>) {
-    let Some((hint, age)) = hints.shown else {
-        return;
-    };
-    let Ok(ctx) = contexts.ctx_mut() else {
-        return;
-    };
-    // Fades in, and out over the last second.
-    let fade = (age * 3.0)
-        .min(1.0)
-        .min(SHOWN_SECONDS - age)
-        .clamp(0.0, 1.0);
-    let mut close = false;
-    // Under the goals panel or the pins, if they are up.
-    let top = super::limits::below_column(ctx, 58.0);
-    egui::Area::new(egui::Id::new("hint"))
-        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, top))
-        .order(egui::Order::Middle)
-        .show(ctx, |ui| {
-            ui.set_opacity(fade);
-            theme::plaque_frame()
-                .inner_margin(egui::Margin::symmetric(14, 10))
-                .show(ui, |ui| {
-                    ui.set_width(WIDTH);
-                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                    ui.label(
-                        egui::RichText::new("Hint")
-                            .size(11.0)
-                            .color(palette::PARCHMENT_DIM),
-                    );
-                    let title = theme::display_galley(ui, hint.title(), 16.0, 0.8, palette::GOLD);
-                    let (rect, _) = ui.allocate_exact_size(title.size(), egui::Sense::hover());
-                    ui.painter().galley(rect.min, title, palette::GOLD);
-                    let text = theme::wrapped_galley(
-                        ui,
-                        hint.text(),
-                        egui::FontId::proportional(12.5),
-                        palette::PARCHMENT,
-                        WIDTH,
-                        usize::MAX,
-                    );
-                    let (rect, _) = ui.allocate_exact_size(text.size(), egui::Sense::hover());
-                    ui.painter().galley(rect.min, text, palette::PARCHMENT);
-                    close =
-                        theme::atlas_button(ui, "Got it", egui::vec2(96.0, 26.0), true).clicked();
-                });
-        });
-    if close {
-        hints.shown = None;
-    } else {
-        ctx.request_repaint();
+#[allow(clippy::too_many_arguments)]
+pub fn ui_hints(
+    mut contexts: EguiContexts,
+    mut hints: ResMut<Hints>,
+    mut settings: ResMut<Settings>,
+    images: Res<Assets<Image>>,
+    buildings: Res<super::BuildIcons>,
+    units: Res<super::UnitIcons>,
+    pause: Res<super::PauseMenuState>,
+    tips: Res<super::Tips>,
+    tutorial: Res<super::Tutorial>,
+    time: Res<Time>,
+) {
+    let seen = hints.show(&settings, time.delta_secs(), |hint, opacity| {
+        if tips.open || tutorial.running() {
+            return None;
+        }
+        let frame = pause.texture(&mut contexts, &images);
+        let picture = card::picture(hint, &mut contexts, &images, &buildings, &units);
+        let ctx = contexts.ctx_mut().ok()?;
+        let dismissed = card::show(ctx, hint, &settings, frame, picture, opacity);
+        if dismissed != Some(true) {
+            ctx.request_repaint();
+        }
+        dismissed
+    });
+    // Mutably touching Settings schedules a save, so do this only once.
+    if let Some(hint) = seen {
+        settings.hints_seen.push(hint.key().to_owned());
     }
 }
 
@@ -340,19 +346,71 @@ mod tests {
     }
 
     #[test]
-    fn every_hint_fits_its_panel_and_has_its_own_key() {
+    fn every_hint_keeps_its_advice_and_its_own_key() {
         for hint in Hint::ALL {
             assert!(hint.title().len() <= 26, "{}", hint.title());
-            assert!(
-                hint.text().len() <= 240,
-                "{:?}: {}",
-                hint,
-                hint.text().len()
-            );
+            assert!(!hint.lead()[1].is_empty(), "{}", hint.title());
+            let copy = format!("{}{}", hint.lead().concat(), hint.detail());
+            assert!(copy.len() <= 320, "{hint:?}: {}", copy.len());
         }
+        assert!(Hint::IdleCitizens.detail().contains("minimap"));
+        assert!(Hint::IdleCitizens.detail().contains("double click"));
+        assert!(Hint::StorageFull.detail().contains("granary"));
+        assert!(Hint::StorageFull.lead()[1].contains("storage cap"));
+        assert!(Hint::PopulationCap.detail().contains("library"));
+        assert!(Hint::UnderAttack.detail().contains("press A"));
+        assert!(Hint::NewAge.detail().contains("barracks"));
         let mut keys: Vec<_> = Hint::ALL.iter().map(|hint| hint.key()).collect();
         keys.sort_unstable();
         keys.dedup();
         assert_eq!(keys.len(), Hint::ALL.len());
+    }
+
+    #[test]
+    fn turning_hints_off_cancels_an_unseen_hint() {
+        let mut hints = Hints {
+            shown: Some((Hint::UnderAttack, 0.)),
+            ..Default::default()
+        };
+        let mut settings = Settings {
+            show_hints: false,
+            ..Default::default()
+        };
+        let seen = hints.show(&settings, 1., |_, _| panic!("disabled hint drawn"));
+        assert_eq!(seen, None);
+        assert_eq!(hints.shown, None);
+        settings.show_hints = true;
+        assert_eq!(
+            hints.show(&settings, 1., |_, _| panic!("stale hint drawn")),
+            None
+        );
+    }
+
+    #[test]
+    fn fade_and_expiry_count_only_visible_time() {
+        let hint = Hint::IdleCitizens;
+        let mut hints = Hints {
+            shown: Some((hint, 0.)),
+            ..Default::default()
+        };
+        let mut settings = Settings::default();
+        let first = hints.show(&settings, 0.125, |_, fade| {
+            assert_eq!(fade, 0.375);
+            Some(false)
+        });
+        assert_eq!(first, Some(hint));
+        settings.hints_seen.push(first.unwrap().key().into());
+        let again = hints.show(&settings, SHOWN_SECONDS - 0.625, |_, fade| {
+            assert_eq!(fade, 1.);
+            Some(false)
+        });
+        assert_eq!(again, None);
+        assert_eq!(hints.show(&settings, 5., |_, _| None), None);
+        assert_eq!(hints.shown, Some((hint, SHOWN_SECONDS - 0.5)));
+        hints.show(&settings, 0.5, |_, fade| {
+            assert_eq!(fade, 0.5);
+            Some(false)
+        });
+        assert_eq!(hints.shown, None);
     }
 }

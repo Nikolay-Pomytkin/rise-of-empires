@@ -1,7 +1,7 @@
-//! What has been happening, in a light see-through list at the top left
-//! under the resources: citizens and militia trained or lost, buildings
-//! finished or destroyed, a workplace's first load of its resource, cities
-//! founded, research done and ages reached. Each line fades after a while.
+//! What has been happening, in a Crown plaque at the top left under the
+//! resources: citizens and militia trained or lost, buildings finished or
+//! destroyed, a workplace's first load of its resource, cities founded,
+//! research done and ages reached. Each line fades after a while.
 //!
 //! Presentation only: the client tells what happened by comparing each new
 //! snapshot with the last one it looked at, for the local player. Lines age
@@ -16,9 +16,10 @@ use bevy_egui::{egui, EguiContexts};
 use egui::{pos2, Color32};
 use shared::{BuildingType, EntityId, EntityType, PlayerId, ResourceBundle, WorldSnapshot};
 
-use super::theme::palette;
+use super::theme::{self, palette};
 use crate::cities::CityNames;
 use crate::session::SimSession;
+use crate::settings::Settings;
 
 /// The most lines shown at once.
 const LINES: usize = 6;
@@ -26,6 +27,12 @@ const LINES: usize = 6;
 const SHOWN: f32 = 14.0;
 /// Seconds it takes to fade at the end.
 const FADE: f32 = 3.0;
+/// Goals and pins take this much of the right edge, including their inset.
+pub(super) use super::goals_panel::RIGHT_RESERVE;
+/// Open ground left of that column for the reconnect warning.
+const WARNING_CHANNEL: f32 = 216.0;
+/// Widest the plaque grows, so a wide monitor keeps it under the resources.
+const LOG_MAX: f32 = 372.0;
 
 /// What kind of thing happened: it picks the line's colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,11 +52,53 @@ impl Happening {
             Happening::Built => palette::GOLD_BRIGHT,
             Happening::Trained => palette::PARCHMENT,
             Happening::Gain => palette::BONUS,
-            Happening::Research => Color32::from_rgb(160, 196, 236),
+            Happening::Research => palette::KNOWLEDGE,
             Happening::Loss => palette::DANGER,
             Happening::Note => palette::PARCHMENT_DIM,
         }
     }
+
+    /// Diamond on the line: losses read first, notes stay quiet.
+    fn mark(self) -> f32 {
+        match self {
+            Happening::Loss => 3.1,
+            Happening::Note => 2.0,
+            _ => 2.6,
+        }
+    }
+}
+
+/// Outer width of the plaque. It stays left of the goals column, and on a
+/// roomy window it also leaves a channel for the reconnect warning.
+pub(super) fn column_width(screen_width: f32) -> f32 {
+    let clear = (screen_width - RIGHT_RESERVE - 10.0).max(0.0);
+    let beside = (screen_width - RIGHT_RESERVE - WARNING_CHANNEL - 12.0).max(0.0);
+    let width = beside.min(LOG_MAX).min(clear);
+    if width >= 96.0 {
+        width
+    } else {
+        clear.min(168.0)
+    }
+}
+
+/// First line to draw so the newest lines fit in `budget`. A single line
+/// that is itself too tall is still returned; the caller skips it.
+fn visible_from(heights: &[f32], spacing: f32, budget: f32) -> usize {
+    let mut used = 0.0;
+    let mut start = heights.len();
+    for (index, height) in heights.iter().enumerate().rev() {
+        let step = if start == heights.len() {
+            *height
+        } else {
+            *height + spacing
+        };
+        if start != heights.len() && used + step > budget {
+            break;
+        }
+        used += step;
+        start = index;
+    }
+    start
 }
 
 /// What the log last saw of the local player's things.
@@ -371,60 +420,175 @@ pub fn track_events(
 }
 
 /// Show the log's lines under the resources, fading as they age.
-pub fn ui_event_log(mut contexts: EguiContexts, log: Res<EventLog>) {
+pub fn ui_event_log(mut contexts: EguiContexts, settings: Res<Settings>, log: Res<EventLog>) {
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
     let now = log.clock;
-    let shown: Vec<(&String, Happening, f32)> = log
+    let shown: Vec<(&str, Happening, f32)> = log
         .lines
         .iter()
         .filter_map(|(text, kind, at)| {
             let age = (now - at) as f32;
             let alpha = ((SHOWN - age) / FADE).clamp(0.0, 1.0);
-            (alpha > 0.0).then_some((text, *kind, alpha))
+            (alpha > 0.0).then_some((text.as_str(), *kind, alpha))
         })
         .collect();
     if shown.is_empty() {
         return;
     }
+    let screen = ctx.viewport_rect();
     let top = super::top_bar::height(ctx) + 8.0;
-    let strongest = shown.iter().map(|(_, _, a)| *a).fold(0.0, f32::max);
+    // Above the command tabs in either HUD, so a short window clips the
+    // oldest lines instead of covering the bar.
+    let floor = super::hud_bar::bar_layout(screen, &settings).tabs.top() - 8.0;
+    let budget = floor - top - 12.0;
+    let outer = column_width(screen.width());
+    if budget < 14.0 || outer < 72.0 {
+        return;
+    }
+    let strongest = shown
+        .iter()
+        .map(|(_, _, alpha)| *alpha)
+        .fold(0.0_f32, f32::max);
     egui::Area::new(egui::Id::new("event_log"))
         .order(egui::Order::Background)
         .interactable(false)
-        // Against the screen's left edge, like the resource bar above it,
-        // its lines starting where the bar's do.
+        // Against the screen's left edge, like the resource bar above it.
         .fixed_pos(pos2(0.0, top))
+        .constrain(false)
         .show(ctx, |ui| {
-            egui::Frame::new()
-                .fill(Color32::from_black_alpha((95.0 * strongest) as u8))
-                .corner_radius(egui::CornerRadius {
-                    nw: 0,
-                    sw: 0,
-                    ne: 3,
-                    se: 3,
+            let limit = egui::Rect::from_min_max(pos2(0.0, top), pos2(outer, floor));
+            ui.set_clip_rect(ui.clip_rect().intersect(limit));
+            let inner = (outer - 22.0).max(64.0);
+            let text_width = (inner - 16.0).max(48.0);
+            let mut rows: Vec<(Happening, f32, _)> = shown
+                .iter()
+                .map(|(text, kind, alpha)| {
+                    let color = kind.color().gamma_multiply(*alpha);
+                    (*kind, *alpha, line_galley(ui, text, color, text_width))
                 })
-                .inner_margin(egui::Margin {
-                    left: 12,
-                    right: 8,
-                    top: 5,
-                    bottom: 5,
-                })
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 1.0;
-                    for (text, kind, alpha) in shown {
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(text.as_str())
-                                    .size(12.5)
-                                    .color(kind.color().gamma_multiply(alpha)),
-                            )
-                            .wrap_mode(egui::TextWrapMode::Extend),
-                        );
-                    }
-                });
+                .collect();
+            let heights: Vec<f32> = rows.iter().map(|(_, _, galley)| galley.size().y).collect();
+            let from = visible_from(&heights, 3.0, budget);
+            let rows = rows.split_off(from);
+            let tall = rows
+                .iter()
+                .map(|(_, _, galley)| galley.size().y)
+                .sum::<f32>()
+                + 3.0 * rows.len().saturating_sub(1) as f32;
+            if rows.is_empty() || tall > budget + 2.0 {
+                return;
+            }
+            paint_log(ui, inner, strongest, &rows);
         });
+}
+
+fn line_galley(
+    ui: &egui::Ui,
+    text: &str,
+    color: Color32,
+    width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::default();
+    job.append(
+        text,
+        0.0,
+        egui::TextFormat {
+            font_id: theme::display_font(ui.ctx(), 13.0),
+            extra_letter_spacing: 0.35,
+            color,
+            ..Default::default()
+        },
+    );
+    job.wrap = egui::text::TextWrapping {
+        max_width: width,
+        max_rows: 2,
+        break_anywhere: false,
+        overflow_character: Some('…'),
+    };
+    ui.painter().layout_job(job)
+}
+
+fn paint_log(
+    ui: &mut egui::Ui,
+    inner: f32,
+    strongest: f32,
+    rows: &[(Happening, f32, std::sync::Arc<egui::Galley>)],
+) {
+    let ink = theme::with_alpha(palette::INK, (188.0 * strongest) as u8);
+    let brass = theme::with_alpha(palette::GOLD_DIM, (220.0 * strongest) as u8);
+    let panel = egui::Frame::new()
+        .fill(ink)
+        .stroke(egui::Stroke::new(1.0, brass))
+        .corner_radius(egui::CornerRadius {
+            nw: 0,
+            sw: 0,
+            ne: 3,
+            se: 3,
+        })
+        .inner_margin(egui::Margin {
+            left: 12,
+            right: 10,
+            top: 6,
+            bottom: 6,
+        })
+        .show(ui, |ui| {
+            ui.set_width(inner);
+            ui.spacing_mut().item_spacing.y = 3.0;
+            for (kind, alpha, galley) in rows {
+                paint_line(ui, *kind, *alpha, galley);
+            }
+        });
+    let rect = panel.response.rect;
+    let gold = theme::with_alpha(palette::GOLD, (200.0 * strongest) as u8);
+    let painter = ui.painter();
+    painter.hline(
+        rect.x_range(),
+        rect.top() + 1.0,
+        egui::Stroke::new(1.0, gold),
+    );
+    theme::paint_diamond(painter, rect.right_top() + egui::vec2(-2.0, 2.0), 2.4, gold);
+    theme::paint_diamond(
+        painter,
+        rect.right_bottom() + egui::vec2(-2.0, -2.0),
+        2.4,
+        gold,
+    );
+}
+
+fn paint_line(
+    ui: &mut egui::Ui,
+    kind: Happening,
+    alpha: f32,
+    galley: &std::sync::Arc<egui::Galley>,
+) {
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), galley.size().y),
+        egui::Sense::hover(),
+    );
+    let painter = ui.painter().with_clip_rect(rect);
+    if kind == Happening::Loss {
+        painter.rect_filled(
+            rect,
+            2.0,
+            theme::with_alpha(palette::DANGER, (42.0 * alpha) as u8),
+        );
+    }
+    let color = kind.color().gamma_multiply(alpha);
+    theme::paint_diamond(
+        &painter,
+        pos2(rect.left() + 7.0, rect.top() + 8.0),
+        kind.mark(),
+        color,
+    );
+    let at = pos2(rect.left() + 16.0, rect.top());
+    painter.galley_with_override_text_color(
+        at + egui::vec2(0.0, 1.0),
+        galley.clone(),
+        Color32::from_black_alpha((110.0 * alpha) as u8),
+    );
+    painter.galley(at, galley.clone(), color);
 }
 
 #[cfg(test)]
@@ -628,5 +792,25 @@ mod tests {
                 ("age feudal reached".to_owned(), Happening::Research),
             ]
         );
+    }
+
+    #[test]
+    fn the_plaque_stays_left_of_the_goals_column() {
+        for width in [480.0, 640.0, 800.0, 999.0, 1000.0, 1280.0, 1920.0] {
+            let log = column_width(width);
+            assert!(log <= width - RIGHT_RESERVE - 8.0 + 0.5, "{width} -> {log}");
+            assert!(log <= LOG_MAX);
+            if width >= 800.0 {
+                assert!(log >= 200.0, "{width} -> {log}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_short_window_keeps_the_newest_lines() {
+        assert_eq!(visible_from(&[20.0, 20.0, 20.0], 4.0, 44.0), 1);
+        assert_eq!(visible_from(&[20.0, 20.0, 20.0], 4.0, 200.0), 0);
+        assert_eq!(visible_from(&[40.0], 4.0, 10.0), 0);
+        assert_eq!(visible_from(&[], 4.0, 40.0), 0);
     }
 }

@@ -239,7 +239,7 @@ pub fn handle_pointer(
     input_state.box_preview.clear();
     // A local match waiting for its art takes no orders: there is nothing
     // to see to give them by. Nor one held for its tips (`Tips::holds`).
-    if (art_loading.0 || tips.holds()) && !session.remote {
+    if (art_loading.waiting() || tips.holds()) && !session.remote {
         return;
     }
     let Ok(window) = windows.single() else {
@@ -252,7 +252,7 @@ pub fn handle_pointer(
     let (pointer_blocked, keyboard_blocked) = match egui.ctx_mut() {
         Ok(ctx) => (
             crate::ui::ui_wants_pointer(ctx),
-            ctx.egui_wants_keyboard_input(),
+            crate::ui::blocks_shortcuts(ctx),
         ),
         Err(_) => (false, false),
     };

@@ -1,5 +1,5 @@
 //! Keep one painting on screen while Bevy loads its successor. Only the
-//! visible pair has strong handles. The gallery releases both at match start.
+//! visible pair has strong handles. The current painting can cover the opening wait.
 //! A painted tip can request its own 1080p copy while visible.
 
 use bevy::{asset::LoadState, prelude::*};
@@ -106,17 +106,17 @@ impl Default for Gallery {
     }
 }
 
-pub(in crate::ui) fn release(mut gallery: ResMut<Gallery>) {
-    gallery.visible = None;
-    gallery.incoming = None;
-    gallery.wordmark = None;
-    gallery.failed.fill(false);
-    gallery.reset_transition();
-}
-
 const UV: Rect = Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(1., 1.));
 
 impl Gallery {
+    pub(in crate::ui) fn take_painting(&mut self) -> Option<Handle<Image>> {
+        self.wordmark = None;
+        self.failed.fill(false);
+        self.reset_transition();
+        let next = self.incoming.take();
+        self.visible.take().or(next).map(|layer| layer.image)
+    }
+
     fn reset_transition(&mut self) {
         self.fade = 0.0;
         self.held_for = 0.0;

@@ -135,7 +135,7 @@ pub fn ui_chat(
     let enter =
         keyboard.just_pressed(KeyCode::Enter) || keyboard.just_pressed(KeyCode::NumpadEnter);
     // Enter opens it, unless something else is being typed into.
-    let opened = !chat.open && enter && !ctx.egui_wants_keyboard_input();
+    let opened = !chat.open && enter && !crate::ui::blocks_shortcuts(ctx);
     if opened {
         chat.open = true;
     }

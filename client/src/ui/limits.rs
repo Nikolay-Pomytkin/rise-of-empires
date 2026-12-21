@@ -95,7 +95,7 @@ pub(super) fn show(
         },
     );
     population.on_hover_ui(|ui| {
-        title(ui, "Population");
+        super::tooltip::heading(ui, "Population", None);
         line(
             ui,
             &format!("{} of {}", player.population, player.population_cap),
@@ -123,7 +123,7 @@ pub(super) fn show(
             },
         )
         .on_hover_ui(|ui| {
-            title(ui, "Cities");
+            super::tooltip::heading(ui, "Cities", None);
             line(ui, &format!("{towns} of {limit}"));
             if towns >= limit {
                 warning(
@@ -151,7 +151,7 @@ pub(super) fn show(
         },
     );
     response.on_hover_ui(|ui| {
-        title(ui, "Rare resources");
+        super::tooltip::heading(ui, "Rare resources", None);
         let Some(info) = session.info.as_ref() else {
             return;
         };
@@ -199,15 +199,9 @@ pub(super) fn show(
             },
         );
         let flag = response.on_hover_ui(|ui| {
-            title(ui, "Goals");
+            super::tooltip::heading(ui, "Goals", Some(super::goals_panel::GOALS_KEY.1));
             line(ui, &format!("{reached} of {all} reached"));
-            line(
-                ui,
-                &format!(
-                    "Click, or press {}, for the list.",
-                    super::goals_panel::GOALS_KEY.1
-                ),
-            );
+            line(ui, "Click to toggle the list.");
         });
         if flag.clicked() {
             goals.open = !goals.open;
@@ -308,22 +302,10 @@ fn paint_gem(painter: &egui::Painter, at: egui::Pos2, colour: Color32) {
     );
 }
 
-fn title(ui: &mut egui::Ui, text: &str) {
-    ui.label(
-        egui::RichText::new(text)
-            .color(palette::GOLD_BRIGHT)
-            .strong(),
-    );
-}
-
 fn line(ui: &mut egui::Ui, text: &str) {
-    ui.label(
-        egui::RichText::new(text)
-            .color(palette::PARCHMENT)
-            .size(12.0),
-    );
+    super::tooltip::line(ui, text, palette::PARCHMENT);
 }
 
 fn warning(ui: &mut egui::Ui, text: &str) {
-    ui.label(egui::RichText::new(text).color(palette::DANGER).size(12.0));
+    super::tooltip::line(ui, text, palette::DANGER);
 }

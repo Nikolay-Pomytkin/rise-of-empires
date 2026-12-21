@@ -149,6 +149,19 @@ impl Card<'_> {
         reserve: f32,
         controls: impl FnOnce(&Ui, &Layout) -> Option<T>,
     ) -> Option<T> {
+        self.show_faded(ctx, id, reserve, 1., controls)
+    }
+
+    /// Fade the compact card and its controls together. As with `show`,
+    /// the controls do not run if the column has no room for this card.
+    pub fn show_faded<T>(
+        &self,
+        ctx: &egui::Context,
+        id: &'static str,
+        reserve: f32,
+        opacity: f32,
+        controls: impl FnOnce(&Ui, &Layout) -> Option<T>,
+    ) -> Option<T> {
         let layout = self.layout(ctx)?;
         let draw = |ui: &Ui| {
             self.paint(ui, &layout, reserve);
@@ -167,6 +180,7 @@ impl Card<'_> {
                 .fade_in(false)
                 .show(ctx, |ui| {
                     ui.set_min_size(layout.panel.size());
+                    ui.multiply_opacity(opacity);
                     draw(ui)
                 })
                 .inner;
@@ -195,7 +209,7 @@ impl Card<'_> {
         let inner = r.shrink2(vec2(layout.inset, 0.));
         let y = r.top() + layout.header;
         let line = Stroke::new(1., GOLD.gamma_multiply(0.34));
-        self.frame(p, r, s);
+        frame(p, r, s, self.frame);
         let mut x = inner.left();
         if compact {
             theme::paint_medallion(
@@ -275,37 +289,37 @@ impl Card<'_> {
         );
         p.hline(inner.x_range(), r.bottom() - layout.footer, line);
     }
+}
 
-    fn frame(&self, p: &Painter, r: Rect, s: f32) {
-        let Some(texture) = self.frame else {
-            p.rect(r, 4., INK, Stroke::new(1., GOLD), StrokeKind::Inside);
-            return;
-        };
-        // The same sheet as Pause. Skip the crest between rows 42 and 90.
-        let xs = [
-            r.left() - 28. * s,
-            r.left() + 32. * s,
-            r.right() - 32. * s,
-            r.right() + 28. * s,
-        ];
-        let us = [0., 60., 382., 442.];
-        for (a, b, y, z) in [
-            (0., 42., r.top() - 24. * s, r.top() + 18. * s),
-            (90., 256., r.top() + 18. * s, r.bottom() - 48. * s),
-            (256., 344., r.bottom() - 48. * s, r.bottom() + 40. * s),
-        ] {
-            for i in 0..3 {
-                let dst = Rect::from_min_max(pos2(xs[i], y), pos2(xs[i + 1], z));
-                let src = Rect::from_min_max(pos2(us[i], a), pos2(us[i + 1], b));
-                theme::crown_sprite(p, texture, dst, src, Color32::WHITE);
-            }
+pub(super) fn frame(p: &Painter, r: Rect, s: f32, sheet: Option<TextureId>) {
+    let Some(texture) = sheet else {
+        p.rect(r, 4., INK, Stroke::new(1., GOLD), StrokeKind::Inside);
+        return;
+    };
+    // The same sheet as Pause. Skip the crest between rows 42 and 90.
+    let xs = [
+        r.left() - 28. * s,
+        r.left() + 32. * s,
+        r.right() - 32. * s,
+        r.right() + 28. * s,
+    ];
+    let us = [0., 60., 382., 442.];
+    for (a, b, y, z) in [
+        (0., 42., r.top() - 24. * s, r.top() + 18. * s),
+        (90., 256., r.top() + 18. * s, r.bottom() - 48. * s),
+        (256., 344., r.bottom() - 48. * s, r.bottom() + 40. * s),
+    ] {
+        for i in 0..3 {
+            let dst = Rect::from_min_max(pos2(xs[i], y), pos2(xs[i + 1], z));
+            let src = Rect::from_min_max(pos2(us[i], a), pos2(us[i + 1], b));
+            theme::crown_sprite(p, texture, dst, src, Color32::WHITE);
         }
     }
 }
 
 /// Match the 16:9 paintings to a wide banner. The top two rows cut the corners
 /// inside the brass frame. The lower rows fade to ink behind the live title.
-fn panorama(p: &Painter, texture: TextureId, r: Rect, scene: Scene, s: f32) {
+pub(super) fn panorama(p: &Painter, texture: TextureId, r: Rect, scene: Scene, s: f32) {
     let focus = match scene {
         Scene::Harbor => 0.53,
         Scene::Rome | Scene::Lantern | Scene::Thebes | Scene::Terrace => 0.58,

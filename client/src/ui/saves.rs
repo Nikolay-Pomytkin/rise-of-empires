@@ -4,25 +4,19 @@
 //! The screen only asks: `crate::save_load` writes and reads the saves, and
 //! says how it went in [`SaveReport`].
 
+mod crown;
+
 use bevy::ecs::message::MessageWriter;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts};
+use bevy_egui::{EguiContexts, EguiTextureHandle};
 
-use super::theme::{self, palette};
-use super::PauseMenuState;
+use super::{main_menu::Gallery, PauseMenuState};
 use crate::game_state::GameState;
+use crate::render::ArtAssets;
 use crate::save_load::{
-    ago, clean_name, key_of, now_seconds, store, LoadGameEvent, SaveGameEvent, SaveReport,
-    NAME_CHARS,
+    clean_name, key_of, now_seconds, store, LoadGameEvent, SaveGameEvent, SaveHeader, SaveReport,
 };
 
-const WIDTH: f32 = 560.0;
-const ROW_HEIGHT: f32 = 70.0;
-const SAVE_BUTTON: egui::Vec2 = egui::vec2(96.0, 30.0);
-const BUTTON_SIZE: egui::Vec2 = egui::vec2(150.0, 38.0);
-const BUTTON_GAP: f32 = 12.0;
-/// The least height the list is given, however short the window.
-const MIN_LIST_HEIGHT: f32 = ROW_HEIGHT + 8.0;
 /// How long the pause menu says a match was saved.
 const SAVED_NOTE_SECONDS: f32 = 4.0;
 
@@ -42,6 +36,15 @@ enum Asking {
     Delete(String),
 }
 
+/// Only a confirmed replacement or deletion may leave the menu.
+#[derive(Debug, PartialEq, Eq)]
+enum Action {
+    Save(String),
+    Load(String),
+    Delete(String),
+    Back,
+}
+
 /// The Save Game or Load Game screen, while it is open.
 #[derive(Resource, Default)]
 pub struct SavesMenu {
@@ -53,6 +56,8 @@ pub struct SavesMenu {
     read_at: Option<u32>,
     /// When they were read, for "5 minutes ago".
     now: u64,
+    /// A new visit starts at the newest match, even after scrolling last time.
+    scroll_to_top: bool,
     /// The save picked to load, by its key.
     picked: Option<String>,
     /// The name typed, when saving.
@@ -69,6 +74,7 @@ impl SavesMenu {
     pub fn open_to_save(&mut self) {
         *self = Self {
             open: Some(SavesMode::Save),
+            scroll_to_top: true,
             focus_name: true,
             ..Self::default()
         };
@@ -78,6 +84,7 @@ impl SavesMenu {
     pub fn open_to_load(&mut self) {
         *self = Self {
             open: Some(SavesMode::Load),
+            scroll_to_top: true,
             ..Self::default()
         };
     }
@@ -94,6 +101,8 @@ impl SavesMenu {
     /// while there is one to load and a name offered while there is none
     /// typed.
     fn read(&mut self, listed: Vec<store::Listed>, now: u64) {
+        // A refreshed list may have a different match under the same name.
+        self.asking = None;
         self.listed = listed;
         self.now = now;
         match self.open {
@@ -116,9 +125,23 @@ impl SavesMenu {
     fn chosen(&self) -> Option<&store::Listed> {
         let key = match self.open? {
             SavesMode::Load => self.picked.clone()?,
+            SavesMode::Save if clean_name(&self.name).is_empty() => return None,
             SavesMode::Save => key_of(&self.name),
         };
         self.listed.iter().find(|save| save.key == key)
+    }
+
+    fn request_save(&mut self) -> Option<Action> {
+        let name = clean_name(&self.name);
+        if name.is_empty() {
+            return None;
+        }
+        if let Some(save) = self.chosen() {
+            self.asking = Some(Asking::Replace(save.key.clone()));
+            None
+        } else {
+            Some(Action::Save(name))
+        }
     }
 }
 
@@ -145,13 +168,29 @@ fn free_name(listed: &[store::Listed]) -> String {
         .unwrap_or_default()
 }
 
+// A header holds display names, not IDs. Older names with no exact
+// match get the standard compass medallion.
+fn ruler<'a>(data: &'a sim::EmpireData, header: &SaveHeader) -> Option<&'a shared::LeaderId> {
+    let empire = data.empires.values().find(|e| e.name == header.empire)?;
+    empire
+        .leaders
+        .iter()
+        .find(|l| l.name == header.leader)
+        .map(|l| &l.id)
+}
+
 #[allow(clippy::too_many_arguments)]
-pub fn ui_saves_menu(
+pub(super) fn ui_saves_menu(
     mut contexts: EguiContexts,
     mut menu: ResMut<SavesMenu>,
     mut report: ResMut<SaveReport>,
     mut pause_menu: ResMut<PauseMenuState>,
     state: Res<State<GameState>>,
+    mut gallery: ResMut<Gallery>,
+    server: Res<AssetServer>,
+    images: Res<Assets<Image>>,
+    sprites: Option<Res<ArtAssets>>,
+    empires: Res<sim::EmpireData>,
     keyboard: Res<ButtonInput<KeyCode>>,
     mut save_events: MessageWriter<SaveGameEvent>,
     mut load_events: MessageWriter<LoadGameEvent>,
@@ -186,316 +225,47 @@ pub fn ui_saves_menu(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
+    let ctx = ctx.clone();
     if *state.get() == GameState::GameSetup {
-        theme::paint_atlas_backdrop(ctx);
-    } else {
-        theme::paint_modal_scrim(ctx);
+        // Hold the setup painting in place. Over pause, keep the match visible.
+        gallery.paint(&ctx, &mut contexts, &server, &images, 0.);
     }
-
-    // What the player asked for this frame, done once the list is drawn.
-    let mut save_as: Option<String> = None;
-    let mut load: Option<String> = None;
-    let mut delete: Option<String> = None;
-    let mut close = false;
-
-    // The list scrolls when the window is too short for it, between a
-    // heading and buttons that stay put. How tall those are is measured as
-    // they are laid out, a frame behind.
-    let around_id = egui::Id::new("saves_menu_around_list");
-    let around: f32 = ctx.data(|data| data.get_temp(around_id)).unwrap_or(300.0);
-    let room = (ctx.viewport_rect().height() - around).max(MIN_LIST_HEIGHT);
-
-    egui::Area::new(egui::Id::new("saves_menu"))
-        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .order(egui::Order::Foreground)
-        .show(ctx, |ui| {
-            let plaque = theme::plaque_frame().show(ui, |ui| {
-                ui.set_width(WIDTH);
-                ui.spacing_mut().item_spacing.y = 8.0;
-                let (title, subtitle) = match mode {
-                    SavesMode::Save => ("Save Game", ""),
-                    SavesMode::Load => ("Load Game", "Carry on a saved match"),
-                };
-                ui.vertical_centered(|ui| theme::paint_heading(ui, title, subtitle));
-                ui.add_space(6.0);
-
-                if mode == SavesMode::Save {
-                    if let Some(name) = name_row(ui, &mut menu) {
-                        // A name that is taken is asked about first.
-                        let key = key_of(&name);
-                        if menu.listed.iter().any(|save| save.key == key) {
-                            menu.asking = Some(Asking::Replace(key));
-                        } else {
-                            save_as = Some(name);
-                        }
-                    }
-                }
-                if let Some(problem) = &menu.problem {
-                    note(ui, problem, palette::DANGER);
-                }
-                if let Some(failed) = &report.load_failed {
-                    note(ui, failed.message(), palette::DANGER);
-                }
-
-                let list_top = ui.cursor().top();
-                if menu.listed.is_empty() {
-                    ui.add_space(10.0);
-                    ui.vertical_centered(|ui| {
-                        note(ui, "No saved matches yet.", palette::PARCHMENT_DIM);
-                    });
-                    ui.add_space(10.0);
-                } else {
-                    let chosen = menu.chosen().map(|save| save.key.clone());
-                    egui::ScrollArea::vertical()
-                        .max_height(room)
-                        .show(ui, |ui| {
-                            ui.set_width(WIDTH);
-                            ui.spacing_mut().item_spacing.y = 6.0;
-                            for index in 0..menu.listed.len() {
-                                let save = &menu.listed[index];
-                                let lit = chosen.as_ref() == Some(&save.key);
-                                let row = save_row(ui, save, menu.now, lit);
-                                let (key, name) = (save.key.clone(), save.header.name.clone());
-                                if row.double_clicked() && mode == SavesMode::Load {
-                                    load = Some(key.clone());
-                                }
-                                if row.clicked() {
-                                    menu.asking = None;
-                                    report.load_failed = None;
-                                    match mode {
-                                        SavesMode::Load => menu.picked = Some(key),
-                                        // Saving over it: its name, to save
-                                        // under or to change.
-                                        SavesMode::Save => {
-                                            menu.name = name;
-                                            menu.problem = None;
-                                        }
-                                    }
-                                }
-                            }
-                        });
-                }
-                let list_height = ui.cursor().top() - list_top;
-
-                if cfg!(target_arch = "wasm32") {
-                    ui.vertical_centered(|ui| {
-                        note(
-                            ui,
-                            "Saved matches are kept by this browser, for this site.",
-                            palette::PARCHMENT_DIM,
-                        );
-                    });
-                }
-                ui.add_space(6.0);
-
-                let chosen = menu
-                    .chosen()
-                    .map(|save| (save.key.clone(), save.header.name.clone()));
-                match menu.asking.clone() {
-                    Some(Asking::Replace(key)) => {
-                        let kept = menu
-                            .listed
-                            .iter()
-                            .find(|save| save.key == key)
-                            .map_or_else(|| key.clone(), |save| save.header.name.clone());
-                        let question = format!("Replace the save \u{201c}{kept}\u{201d}?");
-                        match ask(ui, &question, "Replace", "Cancel") {
-                            Some(true) => {
-                                // Under the name as typed, which may spell
-                                // it another way.
-                                save_as = Some(clean_name(&menu.name));
-                                menu.asking = None;
-                            }
-                            Some(false) => menu.asking = None,
-                            None => {}
-                        }
-                    }
-                    Some(Asking::Delete(key)) => {
-                        let name = menu
-                            .listed
-                            .iter()
-                            .find(|save| save.key == key)
-                            .map_or_else(|| key.clone(), |save| save.header.name.clone());
-                        let question = format!("Delete the save \u{201c}{name}\u{201d}?");
-                        match ask(ui, &question, "Delete", "Keep") {
-                            Some(true) => delete = Some(key),
-                            Some(false) => menu.asking = None,
-                            None => {}
-                        }
-                    }
-                    None => {
-                        let picked = chosen.is_some();
-                        let mut buttons: Vec<(&str, bool, bool)> = Vec::new();
-                        if mode == SavesMode::Load {
-                            buttons.push(("Load", picked, true));
-                        }
-                        buttons.push(("Delete", picked, false));
-                        buttons.push(("Back", true, false));
-                        match button_row(ui, &buttons) {
-                            Some("Load") => load = chosen.map(|(key, _)| key),
-                            Some("Delete") => {
-                                menu.asking = chosen.map(|(key, _)| Asking::Delete(key));
-                            }
-                            Some("Back") => close = true,
-                            _ => {}
-                        }
-                    }
-                }
-                // Everything but the list, and the room the plaque wants
-                // above and below it.
-                let around = ui.min_rect().height() - list_height + 120.0;
-                ui.ctx()
-                    .data_mut(|data| data.insert_temp(around_id, around));
-            });
-            theme::paint_plaque_ornaments(ui.painter(), plaque.response.rect);
-        });
-
-    if let Some(name) = save_as {
-        menu.problem = None;
-        save_events.write(SaveGameEvent::named(name));
-    }
-    if let Some(key) = load {
-        report.load_failed = None;
-        load_events.write(LoadGameEvent { key });
-    }
-    if let Some(key) = delete {
-        store::delete(&key);
-        menu.asking = None;
-        report.load_failed = None;
-        report.changed = report.changed.wrapping_add(1);
-    }
-    if close {
-        report.load_failed = None;
-        menu.close();
-    }
-}
-
-/// The name box and its Save button. Returns the name to save under when
-/// the player asks to.
-fn name_row(ui: &mut egui::Ui, menu: &mut SavesMenu) -> Option<String> {
-    let mut wanted = false;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
-        ui.label(
-            egui::RichText::new("Name")
-                .size(15.0)
-                .color(palette::PARCHMENT),
-        );
-        let width = ui.available_width() - SAVE_BUTTON.x - 10.0;
-        let before = menu.name.clone();
-        let edit = ui.add_sized(
-            egui::vec2(width, SAVE_BUTTON.y),
-            egui::TextEdit::singleline(&mut menu.name)
-                .char_limit(NAME_CHARS)
-                .font(egui::FontId::proportional(15.0)),
-        );
-        if menu.focus_name {
-            edit.request_focus();
-            menu.focus_name = false;
-        }
-        if menu.name != before {
-            // Another name: whatever was asked about the old one is moot.
-            menu.asking = None;
+    let frame = pause_menu.texture(&mut contexts, &images);
+    let action = menu.draw(&ctx, mode, &mut report, frame, |header| {
+        let handle = sprites
+            .as_ref()?
+            .leader_portrait(ruler(&empires, header)?)?;
+        images
+            .contains(handle.id())
+            .then(|| contexts.add_image(EguiTextureHandle::Weak(handle.id())))
+    });
+    match action {
+        Some(Action::Save(name)) => {
             menu.problem = None;
+            save_events.write(SaveGameEvent::named(name));
         }
-        let named = !clean_name(&menu.name).is_empty();
-        let entered = edit.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-        let clicked = theme::atlas_button_primary(ui, "Save", SAVE_BUTTON, named).clicked();
-        wanted = named && (clicked || entered);
-    });
-    wanted.then(|| clean_name(&menu.name))
-}
-
-/// Buttons in a row, centred: (label, enabled, primary). Returns the one
-/// clicked.
-fn button_row<'a>(ui: &mut egui::Ui, buttons: &[(&'a str, bool, bool)]) -> Option<&'a str> {
-    let mut clicked = None;
-    let count = buttons.len() as f32;
-    let width = count * BUTTON_SIZE.x + (count - 1.0).max(0.0) * BUTTON_GAP;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = BUTTON_GAP;
-        ui.add_space(((ui.available_width() - width) / 2.0).max(0.0));
-        for &(label, enabled, primary) in buttons {
-            let button = if primary {
-                theme::atlas_button_primary(ui, label, BUTTON_SIZE, enabled)
-            } else {
-                theme::atlas_button(ui, label, BUTTON_SIZE, enabled)
-            };
-            if button.clicked() {
-                clicked = Some(label);
-            }
+        Some(Action::Load(key)) => {
+            report.load_failed = None;
+            load_events.write(LoadGameEvent { key });
         }
-    });
-    clicked
-}
-
-/// A question over its two answers. `Some(true)` for yes.
-fn ask(ui: &mut egui::Ui, question: &str, yes: &str, no: &str) -> Option<bool> {
-    ui.vertical_centered(|ui| {
-        ui.label(
-            egui::RichText::new(question)
-                .size(15.0)
-                .color(palette::GOLD_BRIGHT),
-        );
-    });
-    button_row(ui, &[(yes, true, true), (no, true, false)]).map(|answer| answer == yes)
-}
-
-fn note(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
-    ui.label(egui::RichText::new(text).size(13.0).color(color));
-}
-
-/// One save in the list: its name and when it was saved, whose match it is
-/// and how far along, and what it is played on. Clicked to pick it.
-fn save_row(ui: &mut egui::Ui, save: &store::Listed, now: u64, lit: bool) -> egui::Response {
-    let size = egui::vec2(ui.available_width(), ROW_HEIGHT);
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    let hovered = response.hovered();
-    let (fill, border) = match (lit, hovered) {
-        (true, _) => (palette::CARD_SELECTED, palette::GOLD_BRIGHT),
-        (false, true) => (palette::BUTTON_HOVER, palette::GOLD),
-        (false, false) => (palette::BUTTON, palette::GOLD_DIM),
-    };
-    ui.painter().rect(
-        rect,
-        2.0,
-        fill,
-        egui::Stroke::new(1.0_f32, border),
-        egui::StrokeKind::Inside,
-    );
-
-    let header = &save.header;
-    let inner = rect.shrink2(egui::vec2(14.0, 9.0));
-    let small = egui::FontId::proportional(13.0);
-    let dim = palette::PARCHMENT_DIM;
-    // When it was saved, at the end of the name's line.
-    let when = ago(header.saved_at, now);
-    let when = theme::wrapped_galley(ui, &when, small.clone(), dim, inner.width(), 1);
-    let when_at = egui::pos2(inner.right() - when.size().x, inner.top() + 3.0);
-    let name_room = (inner.width() - when.size().x - 14.0).max(0.0);
-    let name_color = if lit {
-        palette::GOLD_BRIGHT
-    } else {
-        palette::PARCHMENT
-    };
-    let name_font = egui::FontId::proportional(16.0);
-    let name = theme::wrapped_galley(ui, &header.name, name_font, name_color, name_room, 1);
-    let whose = format!("{} \u{b7} {}", header.who(), header.progress());
-    let whose = theme::wrapped_galley(ui, &whose, small.clone(), dim, inner.width(), 1);
-    let setting = theme::wrapped_galley(ui, &header.setting(), small, dim, inner.width(), 1);
-
-    let painter = ui.painter();
-    painter.galley(inner.left_top(), name, name_color);
-    painter.galley(when_at, when, dim);
-    painter.galley(inner.left_top() + egui::vec2(0.0, 22.0), whose, dim);
-    painter.galley(inner.left_top() + egui::vec2(0.0, 38.0), setting, dim);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+        Some(Action::Delete(key)) => {
+            store::delete(&key);
+            report.load_failed = None;
+            report.changed = report.changed.wrapping_add(1);
+        }
+        Some(Action::Back) => {
+            report.load_failed = None;
+            menu.close();
+        }
+        None => {}
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::save_load::{SaveHeader, FORMAT};
+    use crate::save_load::FORMAT;
+    use bevy_egui::egui::{self, vec2, Event, Modifiers};
     use shared::{AiDifficulty, MapKind};
 
     fn listed(name: &str) -> store::Listed {
@@ -578,5 +348,172 @@ mod tests {
         // A name typed is left alone when the list is read again.
         menu.read(saves, 20);
         assert_eq!(menu.name, " OLDER ");
+    }
+
+    #[test]
+    fn portraits_require_both_saved_display_names() {
+        let empires = sim::load_empire_data();
+        let mut record = listed("Before winter").header;
+        record.empire = "Roman Empire".into();
+        record.leader = "Julius Caesar".into();
+        assert_eq!(
+            ruler(&empires, &record),
+            Some(&shared::LeaderId::new("julius_caesar"))
+        );
+        record.empire = "British Empire".into();
+        assert!(ruler(&empires, &record).is_none());
+    }
+
+    #[test]
+    fn a_blank_field_never_targets_a_slot_called_save() {
+        let mut menu = SavesMenu::default();
+        menu.open_to_save();
+        menu.read(vec![listed("Save")], 0);
+        menu.name = "  ".into();
+        assert!(menu.chosen().is_none());
+        assert_eq!(menu.request_save(), None);
+        assert!(menu.asking.is_none());
+    }
+
+    /// Real menu clicks stop at the intent. No saves on disk are touched.
+    struct Screen {
+        menu: SavesMenu,
+        ctx: egui::Context,
+        size: egui::Vec2,
+        report: SaveReport,
+    }
+
+    impl Screen {
+        fn new(mode: SavesMode, size: egui::Vec2) -> Self {
+            let mut menu = SavesMenu::default();
+            match mode {
+                SavesMode::Save => menu.open_to_save(),
+                SavesMode::Load => menu.open_to_load(),
+            }
+            menu.read(vec![listed("Quick Save"), listed("Older")], 240);
+            Self {
+                menu,
+                ctx: default(),
+                size,
+                report: default(),
+            }
+        }
+
+        fn frame(&mut self, events: Vec<Event>) -> (Option<Action>, Vec<(String, egui::Pos2)>) {
+            let view = egui::Rect::from_min_size(egui::Pos2::ZERO, self.size);
+            self.ctx.begin_pass(egui::RawInput {
+                screen_rect: Some(view),
+                events,
+                ..default()
+            });
+            let action = self.menu.draw(
+                &self.ctx,
+                self.menu.open.unwrap(),
+                &mut self.report,
+                None,
+                |_| None,
+            );
+            let output = self.ctx.end_pass();
+            let mut labels = Vec::new();
+            for shape in &output.shapes {
+                if let egui::Shape::Text(t) = &shape.shape {
+                    let center = t.galley.rect.translate(t.pos.to_vec2()).center();
+                    if view.contains(center) && shape.clip_rect.contains(center) {
+                        labels.push((t.galley.text().to_owned(), center));
+                    }
+                }
+            }
+            output.drop_without_applying_deltas();
+            (action, labels)
+        }
+
+        fn click(&mut self, label: &str) -> Option<Action> {
+            self.frame(vec![]);
+            let labels = self.frame(vec![]).1;
+            let pos = labels
+                .iter()
+                .find(|(text, _)| text == label)
+                .unwrap_or_else(|| panic!("Missing {label} in {labels:?}"))
+                .1;
+            let click = |pressed| Event::PointerButton {
+                pos,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: Modifiers::NONE,
+            };
+            self.frame(vec![Event::PointerMoved(pos)]);
+            self.frame(vec![click(true)]);
+            self.frame(vec![click(false)]).0
+        }
+    }
+
+    #[test]
+    fn replacements_and_deletions_ask_first_at_both_sizes() {
+        for size in [vec2(1440., 900.), vec2(320., 385.)] {
+            let mut view = Screen::new(SavesMode::Save, size);
+            assert_eq!(view.click("Quick Save"), None);
+            assert_eq!(view.click("Save"), None);
+            assert_eq!(view.menu.asking, Some(Asking::Replace("quick-save".into())));
+            let labels = view.frame(vec![]).1;
+            assert!(labels.iter().any(|(text, _)| text == "Autosave slot"));
+            assert!(labels
+                .iter()
+                .any(|(text, _)| text.contains("Replace “Quick Save”?")));
+            assert_eq!(view.click("Cancel"), None);
+            assert!(view.menu.asking.is_none());
+            view.menu.name = "  QUICK-save  ".into();
+            assert_eq!(view.click("Save"), None);
+            assert_eq!(
+                view.click("Replace"),
+                Some(Action::Save("QUICK-save".into()))
+            );
+            assert_eq!(view.click("Delete"), None);
+            assert_eq!(view.click("Keep"), None);
+            assert!(view.menu.asking.is_none());
+            assert_eq!(view.click("Delete"), None);
+            assert_eq!(
+                view.click("Delete"),
+                Some(Action::Delete("quick-save".into()))
+            );
+        }
+    }
+
+    #[test]
+    fn the_name_starts_focused_and_enter_submits_it() {
+        let mut view = Screen::new(SavesMode::Save, vec2(720., 480.));
+        view.frame(vec![]);
+        view.frame(vec![]);
+        let enter = Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        assert_eq!(
+            view.frame(vec![enter]).0,
+            Some(Action::Save("Save 1".into()))
+        );
+    }
+
+    #[test]
+    fn load_uses_the_picked_slot_and_double_click_still_loads() {
+        let mut view = Screen::new(SavesMode::Load, vec2(720., 480.));
+        view.report.load_failed = Some(crate::save_load::LoadError::Damaged);
+        assert_eq!(view.click("Older"), None);
+        assert!(view.report.load_failed.is_none());
+        assert_eq!(view.click("Load"), Some(Action::Load("older".into())));
+
+        // Loading ends that visit. Start the next with fresh pointer history
+        // so egui doesn't count the button press and the pair as a triple click.
+        let mut view = Screen::new(SavesMode::Load, vec2(720., 480.));
+        assert_eq!(view.click("Quick Save"), None);
+        assert_eq!(
+            view.click("Quick Save"),
+            Some(Action::Load("quick-save".into()))
+        );
+        view.menu.read(vec![], 0);
+        assert_eq!(view.click("Load"), None);
+        assert_eq!(view.click("Back"), Some(Action::Back));
     }
 }
