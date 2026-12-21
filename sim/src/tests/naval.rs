@@ -421,24 +421,24 @@ fn better_tools_make_fishing_boats_catch_more() {
     assert_eq!(me(&runtime).income.food, 24);
 
     let (_, library) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Library);
-    // Two of the Ancient Age's Library techs, the Classical Age, then the
-    // tools.
-    for (sequence, id, ticks) in [
-        (2, "military_1", 400),
-        (3, "science_1", 400),
-        (4, "classical_age", 400),
-        (5, "tools", 400),
+    // Three tracks and the advance at the Library, then Better Tools at the city.
+    for (sequence, building, id) in [
+        (2, library, "military_1"),
+        (3, library, "science_1"),
+        (4, library, "civic_1"),
+        (5, library, "classical_age"),
+        (6, layout.town_center, "tools"),
     ] {
         let tick = runtime.current_tick();
         runtime.enqueue_commands(vec![command(
             tick + 1,
             sequence,
             GameCommand::ResearchTech {
-                building: library,
+                building,
                 tech_id: TechId::new(id),
             },
         )]);
-        step(&mut runtime, ticks + 2);
+        step(&mut runtime, 402);
     }
     assert!(me(&runtime).researched_techs.contains(&"tools".to_string()));
     // 10% more: 26.4 food a minute.

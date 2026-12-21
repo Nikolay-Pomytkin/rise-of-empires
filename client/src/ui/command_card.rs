@@ -1,7 +1,7 @@
 //! The command card changes with the selection in either HUD layout.
 //!
 //! - Citizens selected: a tabbed building grid and an expandable catalog.
-//! - A town center or barracks: units to train.
+//! - A town center or barracks: units to train and improvements to research.
 //! - A library: a table of research, a row per line (and the ages) and a
 //!   column per level, everything shown whether it can be researched yet
 //!   or not.
@@ -100,8 +100,7 @@ enum Card {
         units: Vec<UnitType>,
         /// What the building does with them, under the tiles.
         note: String,
-        /// Its units' upgrades are researched here (a barracks): shown under
-        /// the tiles, as a research table.
+        /// Research alongside training, including city improvements.
         upgrades: Option<BuildingType>,
         /// Resources are bought and sold here (a market): shown beside the
         /// tiles, as a table of prices.
@@ -615,14 +614,15 @@ pub fn ui_command_card(
                     0.
                 };
                 let left = (units.len() as f32 * ICON_MAX).min(width * TRAIN_SHARE);
-                let stacked = table > 0. && width < left + SIDE_GAP + table;
+                // The citizen portrait and ten queue slots use a full row.
+                let citizen = units.as_slice() == [UnitType::Citizen];
+                let stacked = citizen || (table > 0. && width < left + SIDE_GAP + table);
                 let train_width = if stacked || table == 0. { width } else { left };
                 let upgrades_width = if stacked {
                     width
                 } else {
                     width - left - SIDE_GAP
                 };
-                let citizen = units.as_slice() == [UnitType::Citizen];
                 let content = |ui: &mut egui::Ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     ui.vertical(|ui| {
@@ -679,6 +679,10 @@ pub fn ui_command_card(
                                     ),
                                     _ => format!("Train a {}", def.name),
                                 };
+                                if citizen {
+                                    tooltip.push('\n');
+                                    tooltip.push_str(note);
+                                }
                                 let step: ResourceBundle = def.cost_step.clone().into();
                                 if here > 0 {
                                     tooltip.push_str("\nRight click to cancel one (refunded)");
@@ -743,7 +747,7 @@ pub fn ui_command_card(
                             .chain(call_back.iter().map(|(tile, _)| tile));
                         let click = match tiles.as_slice() {
                             [(UnitType::Citizen, tile)] if inside.is_none() => {
-                                floating::training(ui, tile)
+                                floating::training(ui, tile, &queue.items)
                             }
                             _ if stacked => {
                                 let tiles: Vec<_> = shown.collect();
@@ -826,7 +830,11 @@ pub fn ui_command_card(
                         }
                         ui.vertical(|ui| {
                             ui.set_width(upgrades_width);
-                            heading(ui, "Upgrades", upgrades_width);
+                            if *here == BuildingType::TownCenter {
+                                heading(ui, "City Improvements", upgrades_width);
+                            } else {
+                                heading(ui, "Upgrades", upgrades_width);
+                            }
                             let queue_full =
                                 research_full(&snapshot, me, *here, PRODUCTION_QUEUE_SIZE);
                             let rows = research_rows(
@@ -874,13 +882,15 @@ pub fn ui_command_card(
                 building_type,
                 notes,
             } => {
-                let title = if matches!(building_type, BuildingType::Library | BuildingType::Temple)
-                {
-                    "Research"
-                } else {
-                    "Upgrades"
+                let title = match building_type {
+                    BuildingType::Library => session.info.as_ref().map_or_else(
+                        || "Research".to_owned(),
+                        |info| library_heading(info.tech_tree(), &player),
+                    ),
+                    BuildingType::Temple => "Research".to_owned(),
+                    _ => "Upgrades".to_owned(),
                 };
-                heading(ui, title, width);
+                heading(ui, &title, width);
                 let queue_full = research_full(&snapshot, me, *building_type, RESEARCH_QUEUE_SIZE);
                 let rows = research_rows(
                     &session,
@@ -1266,8 +1276,6 @@ fn choose_card(
             building: one.id,
             units: def.trains.clone(),
             note,
-            // A building that trains and researches (a barracks) researches
-            // its units' upgrades.
             upgrades: def.researches.then_some(building),
             exchange: def.exchange,
         };
@@ -1856,6 +1864,9 @@ fn line_label(line: &str) -> String {
 /// (buildings, wonders, unit upgrades, the next Library level).
 fn age_about(info: &crate::session::MatchInfo, age: &sim::AgeDef, raise: u32) -> String {
     let tree = info.tech_tree();
+    if age.order == 1 {
+        return format!("Every empire starts in the {}.", age.name);
+    }
     let mut lines = vec![format!("Advance to the {}.", age.name)];
     let new_era = tree
         .age_before(age)
@@ -1894,6 +1905,20 @@ fn age_about(info: &crate::session::MatchInfo, age: &sim::AgeDef, raise: u32) ->
     if !wonders.is_empty() {
         lines.push(format!("Wonders: {}.", wonders.join(", ")));
     }
+    let improvements: Vec<_> = tree
+        .techs
+        .iter()
+        .filter(|tech| {
+            tech.researched_at == BuildingType::TownCenter && tree.age_of_tech(tech).id == age.id
+        })
+        .map(|tech| tech.name.as_str())
+        .collect();
+    if !improvements.is_empty() {
+        lines.push(format!(
+            "Cities can research {}.",
+            improvements.join(" and ")
+        ));
+    }
     let upgrades: Vec<String> = tree
         .techs
         .iter()
@@ -1921,6 +1946,17 @@ fn roman(n: usize) -> String {
     let mut out = "X".repeat(n / 10);
     out.push_str(["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX"][n % 10]);
     out
+}
+
+/// Only completed levels in this age count, just as in the sim.
+fn library_heading(tree: &sim::TechTree, player: &PlayerSnapshot) -> String {
+    let current = &player.current_age.0;
+    let Some(next) = tree.next_age(current) else {
+        return "Research".to_owned();
+    };
+    let done = tree.researched_in(current, &player.researched_techs);
+    let total = tree.library_tracks_in(current).count();
+    format!("{done}/{total} tracks · {} required", next.needs_research)
 }
 
 /// Everything researched at `building_type`, as a table: the ages (at a
@@ -2021,7 +2057,7 @@ fn research_rows(
     let mut ages: Vec<_> = tree
         .ages
         .iter()
-        .filter(|a| a.researched_at == building_type && a.order > 1)
+        .filter(|a| a.researched_at == building_type)
         .collect();
     ages.sort_by_key(|a| a.order);
     if !ages.is_empty() {
@@ -2048,8 +2084,8 @@ fn research_rows(
         rows.push(ResearchRow {
             label: "Ages".to_owned(),
             cells,
-            // The first age everyone starts in has no cell.
-            first_level: Some(2),
+            // Include the starting age so each track lines up with its age.
+            first_level: Some(1),
         });
     }
     let here: Vec<_> = tree
@@ -2107,7 +2143,12 @@ fn research_rows(
         .collect();
     if !others.is_empty() {
         rows.push(ResearchRow {
-            label: "Other".to_owned(),
+            // City improvements already have a heading above their single row.
+            label: if building_type == BuildingType::TownCenter {
+                String::new()
+            } else {
+                "Other".to_owned()
+            },
             cells: others,
             first_level: None,
         });
@@ -2163,7 +2204,14 @@ fn research_grid(ui: &mut egui::Ui, rows: &[ResearchRow], width: f32) -> Option<
     let height = (room / rows.len().max(1) as f32).clamp(ROW_MIN, ROW_MAX);
     // Past four columns names don't fit: ladders show their levels in
     // numerals (the tooltip names them), and cells may be narrower.
-    let labels = ROW_LABEL_WIDTH.min(width * 0.44);
+    let labels = if rows.iter().all(|row| row.label.is_empty()) {
+        0.
+    } else if columns > COLUMNS_WITH_NAMES {
+        // Spend spare space on the labels after fitting all eight levels.
+        (width - columns as f32 * NUMBER_CELL).clamp(68., ROW_LABEL_WIDTH)
+    } else {
+        ROW_LABEL_WIDTH.min(width * 0.44)
+    };
     let numbered = columns > COLUMNS_WITH_NAMES || (width - labels) / (columns as f32) < NAMED_CELL;
     let least = if numbered { NUMBER_CELL } else { NAMED_CELL };
     let cell_width = ((width - labels) / columns as f32).max(least);
@@ -2179,7 +2227,9 @@ fn research_grid(ui: &mut egui::Ui, rows: &[ResearchRow], width: f32) -> Option<
     for (r, row) in rows.iter().enumerate() {
         let top = origin.y + r as f32 * height;
         let label = egui::Rect::from_min_size(egui::pos2(origin.x, top), vec2(labels, height));
-        paint_row_label(ui, label, &row.label);
+        if labels > 0. {
+            paint_row_label(ui, label, &row.label);
+        }
         // Independent technologies do not need to align to the tiers
         // above. Use the empty cells to show their names in full.
         let (columns, cell_width) = if row.first_level.is_none() && !row.cells.is_empty() {
@@ -2674,11 +2724,12 @@ fn paint_cell(ui: &egui::Ui, rect: egui::Rect, tile: &Tile, hovered: bool) {
         }
     }
     if tile.done {
-        // A tick in the corner.
-        let c = rect.right_top() + vec2(-8.0, 8.0);
-        let tick = Stroke::new(1.8_f32, palette::GOLD_BRIGHT);
-        painter.line_segment([c + vec2(-4.0, 0.0), c + vec2(-1.2, 3.0)], tick);
-        painter.line_segment([c + vec2(-1.2, 3.0), c + vec2(4.0, -3.5)], tick);
+        // Keep the check clear of the numeral in compact research cells.
+        let scale = (rect.width() / 44.).clamp(0.64, 1.);
+        let corner = |x, y| rect.right_top() + vec2(x, y) * scale;
+        let tick = Stroke::new(1.8 * scale, palette::GOLD_BRIGHT);
+        painter.line_segment([corner(-12., 8.), corner(-9.2, 11.)], tick);
+        painter.line_segment([corner(-9.2, 11.), corner(-4., 4.5)], tick);
     } else if let Some(progress) = tile.progress {
         let strip = egui::Rect::from_min_max(
             rect.left_bottom() + vec2(1.0, -4.0),
@@ -3033,6 +3084,47 @@ mod tests {
     }
 
     #[test]
+    fn library_and_city_cards_keep_tracks_and_improvements_separate() {
+        let mut session = SimSession::default();
+        session.start_skirmish(20, 1, &shared::SkirmishSetup::default());
+        let snapshot = session.current.as_ref().unwrap();
+        let mut player = snapshot.players[0].clone();
+        player.resources = ResourceBundle::splat(2000);
+        let tree = session.info.as_ref().unwrap().tech_tree();
+        let rows = |player: &PlayerSnapshot, place| {
+            research_rows(&session, snapshot, player, place, false, &HashMap::new())
+        };
+        let city = rows(&player, BuildingType::TownCenter);
+        assert_eq!(city.len(), 1);
+        assert!(city[0].cells.iter().all(|(_, t)| !t.enabled));
+        player.researched_techs = ["military_1", "commerce_1"].map(String::from).to_vec();
+        let library = rows(&player, BuildingType::Library);
+        assert_eq!(library.len(), 5);
+        assert_eq!(library_heading(tree, &player), "2/4 tracks · 3 required");
+        assert!(library.iter().all(|row| row.cells.len() == tree.ages.len()));
+        assert!(library[0].cells[0].1.done);
+        assert!(!library[0].cells[1].1.enabled);
+        player.researched_techs.push("civic_1".into());
+        assert!(rows(&player, BuildingType::Library)[0].cells[1].1.enabled);
+
+        player.current_age = shared::AgeId::new("classical_age");
+        let city = rows(&player, BuildingType::TownCenter);
+        assert_eq!(
+            city[0]
+                .cells
+                .iter()
+                .map(|(id, _)| id.as_str())
+                .collect::<Vec<_>>(),
+            ["masonry", "tools"]
+        );
+        assert!(city[0].cells.iter().all(|(_, t)| t.enabled));
+        player
+            .researched_techs
+            .extend(["masonry".into(), "tools".into(), "science_1".into()]);
+        assert_eq!(library_heading(tree, &player), "0/4 tracks · 3 required");
+    }
+
+    #[test]
     fn a_research_says_what_it_unlocks() {
         let info = crate::session::MatchInfo::new(
             1,
@@ -3355,6 +3447,37 @@ mod tests {
     }
 
     #[test]
+    fn compact_library_fits_the_last_level_without_scrolling() {
+        let row = ResearchRow {
+            label: "Commerce".to_owned(),
+            cells: (1..=8)
+                .map(|i| {
+                    (
+                        i.to_string(),
+                        Tile {
+                            enabled: true,
+                            ..Default::default()
+                        },
+                    )
+                })
+                .collect(),
+            first_level: Some(1),
+        };
+        let mut clicked = None;
+        click_card(
+            vec2(280., 110.),
+            egui::pos2(266., 20.),
+            egui::PointerButton::Primary,
+            |ui| {
+                if let Some(id) = research_grid(ui, std::slice::from_ref(&row), 280.) {
+                    clicked = Some(id);
+                }
+            },
+        );
+        assert_eq!(clicked.as_deref(), Some("8"));
+    }
+
+    #[test]
     fn compact_city_has_room_to_queue_and_refund_even_when_full() {
         let click = |enabled, button, x| {
             let tile = Tile {
@@ -3364,8 +3487,16 @@ mod tests {
                 ..Default::default()
             };
             let mut result = None;
+            let queue = vec![
+                shared::QueueItem {
+                    kind: QueueKind::Unit(UnitType::Citizen),
+                    ticks_remaining: 12,
+                    total_ticks: 24,
+                };
+                tile.badge.unwrap()
+            ];
             click_card(vec2(160., 110.), egui::pos2(x, 32.), button, |ui| {
-                if let Some(clicked) = floating::training(ui, &tile) {
+                if let Some(clicked) = floating::training(ui, &tile, &queue) {
                     result = Some(clicked);
                 }
             });

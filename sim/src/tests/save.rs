@@ -412,8 +412,16 @@ fn saved_training_queues_use_the_current_capacity_without_losing_progress() {
     assert_eq!(queue.max_size, 10);
     assert_eq!(queue.items.len(), 1);
     queue.max_size = 5;
-    let restored = SimRuntime::restore(&through_a_file(&saved)).unwrap();
+    city.researcher = None;
+    let mut restored = SimRuntime::restore(&through_a_file(&saved)).unwrap();
     assert_eq!(hash(&runtime), hash(&restored));
+    let again = restored.save().unwrap();
+    let city = again
+        .entities
+        .iter()
+        .find(|e| e.id == base.town_center.0)
+        .unwrap();
+    assert!(city.researcher.is_some());
 }
 
 #[test]

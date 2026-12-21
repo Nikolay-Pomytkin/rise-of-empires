@@ -238,16 +238,19 @@ fn validate_ages(tree: &TechTree) -> Result<(), String> {
                 ));
             }
         }
-        let offered = previous.map_or(0, |p| {
-            tree.techs
-                .iter()
-                .filter(|tech| tech.researched_at == BuildingType::Library)
-                .filter(|tech| tree.age_of_tech(tech).id == p.id)
-                .count()
-        });
+        let mut tracks = std::collections::BTreeSet::new();
+        for tech in tree.library_tracks_in(&age.id) {
+            if !tracks.insert(&tech.line) {
+                return Err(format!(
+                    "techs: '{}' repeats a Library track in '{}'",
+                    tech.id, age.id
+                ));
+            }
+        }
+        let offered = previous.map_or(0, |p| tree.library_tracks_in(&p.id).count());
         if age.needs_research as usize > offered {
             return Err(format!(
-                "techs: '{}' needs {} techs of the age before, which offers {offered}",
+                "techs: '{}' needs {} Library tracks of the age before, which offers {offered}",
                 age.id, age.needs_research
             ));
         }
@@ -1011,7 +1014,7 @@ mod tests {
         );
         assert!(tree.next_age("information_age").is_none());
         for age in tree.ages.iter().skip(1) {
-            assert_eq!(age.needs_research, 2, "{}", age.id);
+            assert_eq!(age.needs_research, 3, "{}", age.id);
         }
     }
 
@@ -1116,42 +1119,63 @@ mod tests {
                 );
             }
         }
-        // Each age offers at least what its advance needs.
-        for age in tree.ages.iter().skip(1) {
-            let before = tree.age_before(age).unwrap();
-            let all: Vec<String> = tree.techs.iter().map(|t| t.id.clone()).collect();
-            assert!(tree.researched_in(&before.id, &all) >= age.needs_research);
+    }
+
+    #[test]
+    fn any_three_current_tracks_unlock_the_next_age() {
+        let tree = GameData::embedded().tech_tree;
+        for next in tree.ages.iter().skip(1) {
+            let before = tree.age_before(next).unwrap();
+            let tracks: Vec<_> = tree.library_tracks_in(&before.id).collect();
+            assert_eq!(tracks.len(), 4);
+            for skip in &tracks {
+                // An earlier level, even if completed late, earns no credit here.
+                let mut done: Vec<_> = tree
+                    .techs
+                    .iter()
+                    .filter(|t| tree.age_of_tech(t).order < before.order)
+                    .map(|t| t.id.clone())
+                    .collect();
+                for (n, tech) in tracks.iter().filter(|t| t.id != skip.id).enumerate() {
+                    assert_eq!(tree.researched_in(&before.id, &done), n as u32);
+                    assert!(tree.advance_needs(&before.id, next, &done).is_some());
+                    assert!(tree.can_research(&tech.id, &before.id, &done));
+                    done.push(tech.id.clone());
+                }
+                assert_eq!(tree.advance_needs(&before.id, next, &done), None);
+                assert!(tree.can_research(&skip.id, &next.id, &done));
+            }
         }
     }
 
     #[test]
-    fn an_advance_waits_for_two_of_the_ages_library_research() {
-        let tree = GameData::embedded().tech_tree;
-        let classical = tree.get_age("classical_age").unwrap();
-        let done = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
-        assert_eq!(
-            tree.advance_needs("ancient_age", classical, &done(&["military_1"]))
-                .as_deref(),
-            Some("Needs 2 of the Ancient Age's Library research (1 done)")
-        );
-        // A granary's upgrade is not Library research.
-        assert!(tree
-            .advance_needs(
-                "ancient_age",
-                classical,
-                &done(&["military_1", "granary_1"])
-            )
-            .is_some());
-        assert_eq!(
-            tree.advance_needs("ancient_age", classical, &done(&["military_1", "civic_1"])),
-            None
-        );
-        // Masonry belongs to the Classical Age, whose advance it counts for.
+    fn only_distinct_library_tracks_count_for_advancement() {
+        let mut tree = GameData::embedded().tech_tree;
+        let done = [
+            "military_2",
+            "science_2",
+            "science_2",
+            "granary_1",
+            "masonry",
+            "tools",
+        ]
+        .map(String::from);
+        for id in ["masonry", "tools"] {
+            assert_eq!(tree.researched_at(id), Some(BuildingType::TownCenter));
+        }
         let medieval = tree.get_age("medieval_age").unwrap();
         assert_eq!(
-            tree.advance_needs("classical_age", medieval, &done(&["masonry", "tools"])),
-            None
+            tree.advance_needs("classical_age", medieval, &done)
+                .as_deref(),
+            Some("Complete 3 of 4 Classical Age tracks (2 done)")
         );
+        // Even a standalone upgrade offered at a Library isn't a track.
+        tree.techs
+            .iter_mut()
+            .find(|t| t.id == "tools")
+            .unwrap()
+            .researched_at = BuildingType::Library;
+        assert_eq!(tree.researched_in("classical_age", &done), 2);
     }
 
     #[test]
@@ -1226,7 +1250,12 @@ mod tests {
             "effects: [PopulationCapBonus(amount: 100)]"
         ));
         // More research than the age before offers.
-        assert!(refused("needs_research: 2,", "needs_research: 9,"));
+        assert!(refused("needs_research: 3,", "needs_research: 5,"));
+        // A second level of the same track cannot count as another choice.
+        assert!(refused(
+            r#"line: Some("civic")"#,
+            r#"line: Some("military")"#
+        ));
         // Not requiring the age before.
         assert!(refused(
             "requires: Some(\"ancient_age\")",

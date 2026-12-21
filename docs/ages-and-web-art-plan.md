@@ -8,8 +8,8 @@ as they come near explored ground (A1.4; biomes still load with the map).
 Part B's framework is built, in a changed shape (December 2026): Rise of
 Nations' eight ages (Ancient, Classical | Medieval, Gunpowder |
 Enlightenment, Industrial | Modern, Information) in four eras of two, so
-antiquity opens and today's art is the Middle Ages' look; an advance needs two
-of the age before's Library techs; storage per age; Library lines to VIII and
+antiquity opens and today's art is the Middle Ages' look; an advance needs three
+of the four current-age Library tracks; storage per age; Library lines to VIII and
 the city buildings' to IV; unit tiers per era that promote the units a player
 has; oil (a sixth resource, from the Industrial Age) instead of coal; the
 Castle, the Market with caravans, and roads per era; opponents that climb every

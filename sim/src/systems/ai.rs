@@ -2301,7 +2301,7 @@ impl<'a> Turn<'a> {
             .offered_at(BuildingType::Library, researched)
             .into_iter()
             .filter(|tech| tree.can_research(&tech.id, current, researched))
-            .filter(|tech| tree.age_of_tech(tech).id == current || tech.line.is_some())
+            .filter(|tech| tech.line.is_some())
             .filter_map(|tech| {
                 let (cost, _) = tree.research_price(&tech.id, discount)?;
                 let step = u32::from(tree.age_of_tech(tech).id != current);
@@ -3616,9 +3616,8 @@ impl<'a> Turn<'a> {
         Progress::Ordered
     }
 
-    /// Research the next upgrade at a finished granary, lumber mill or
-    /// smelter (oldest first) if it can be paid for. One piece of research
-    /// at a time.
+    /// Research an affordable city improvement or production boost at a
+    /// finished building (oldest first). Leave busy cities to train citizens.
     fn research_an_upgrade(&mut self) -> bool {
         let researching = self.own_buildings().any(|b| {
             b.queue
@@ -3635,8 +3634,11 @@ impl<'a> Turn<'a> {
             .own_buildings()
             .filter(|b| !b.under_construction && !b.assimilating && !b.queue_full)
             .filter(|b| {
-                self.def(b.building_type)
-                    .is_some_and(|def| def.researches && def.boost.is_some())
+                self.def(b.building_type).is_some_and(|def| {
+                    def.researches
+                        && (def.boost.is_some()
+                            || (b.building_type == BuildingType::TownCenter && b.queue.is_empty()))
+                })
             })
             .collect();
         for place in places {
@@ -4814,15 +4816,18 @@ mod tests {
     fn in_age_with_research_done(table: &mut Table, age: &str) {
         in_age(table, age);
         let tree = &table.data.tech_tree;
-        let done: Vec<String> = tree
-            .techs
-            .iter()
-            .filter(|tech| tech.researched_at == BuildingType::Library)
-            .filter(|tech| tree.age_of_tech(tech).id == age)
-            .take(2)
-            .map(|tech| tech.id.clone())
-            .collect();
-        table.state.researched_techs.extend(done);
+        let Some(next) = tree.next_age(age) else {
+            return;
+        };
+        let done = &mut table.state.researched_techs;
+        for tech in tree.library_tracks_in(age) {
+            if tree.researched_in(age, done) >= next.needs_research {
+                break;
+            }
+            if !done.contains(&tech.id) {
+                done.push(tech.id.clone());
+            }
+        }
     }
 
     /// No gold and no knowledge, and no way to gather either (the table's
@@ -4830,6 +4835,33 @@ mod tests {
     fn without_gold_or_knowledge(table: &mut Table) {
         table.state.resources.gold = 0;
         table.state.resources.knowledge = 0;
+    }
+
+    #[test]
+    fn city_improvements_wait_for_an_idle_city_and_do_not_advance_the_age() {
+        let mut table = Table::new();
+        table.state.resources = ResourceBundle::splat(500);
+        let upgrades = |table: &Table| {
+            turn_orders(table, |turn| {
+                turn.research_an_upgrade();
+            })
+        };
+        assert!(upgrades(&table).is_empty());
+        in_age(&mut table, "classical_age");
+        table.view.buildings[0]
+            .queue
+            .push((QueueKind::Unit(UnitType::Citizen), 1));
+        assert!(upgrades(&table).is_empty());
+        table.view.buildings[0].queue.clear();
+        for id in ["masonry", "tools"] {
+            assert_eq!(researches(&upgrades(&table)), [id]);
+            table.state.researched_techs.push(id.to_owned());
+        }
+        assert!(upgrades(&table).is_empty());
+        let commands = turn_orders(&table, |turn| {
+            assert!(!turn.research_done_for(turn.next_age().unwrap()));
+        });
+        assert!(commands.is_empty());
     }
 
     #[test]
@@ -4851,8 +4883,13 @@ mod tests {
         let commands = table.decide(AiDifficulty::Medium);
         assert_eq!(researches(&commands), vec!["science_1".to_owned()]);
 
-        // With two of the age's techs done, the Classical Age.
+        // Two tracks are still short. Military I unlocks the stable.
         table.state.researched_techs.push("science_1".to_owned());
+        let commands = table.decide(AiDifficulty::Medium);
+        assert_eq!(researches(&commands), vec!["military_1".to_owned()]);
+
+        // With three tracks complete, the Classical Age.
+        table.state.researched_techs.push("military_1".to_owned());
         let commands = table.decide(AiDifficulty::Medium);
         assert!(commands.iter().any(|command| matches!(
             command,
@@ -5282,7 +5319,8 @@ mod tests {
     fn a_price_too_big_to_store_means_commerce_first() {
         let mut table = advancing(AiDifficulty::Medium);
         table.building(BuildingType::Library, (-6.0, 6.0), false);
-        in_age_with_research_done(&mut table, "classical_age");
+        // Leave Commerce II available for the storage upgrade below.
+        in_age(&mut table, "classical_age");
         without_gold_or_knowledge(&mut table);
         // The Hanging Gardens need 600 wood.
         table.state.storage = ResourceBundle::splat(500);
@@ -5469,8 +5507,6 @@ mod tests {
                     "scout_2",
                     "cavalry_2",
                     "mounted_archer_2",
-                    // The Classical research its advance needs, done, so
-                    // it is not spent on Masonry instead.
                     "masonry",
                     "tools",
                 ]
