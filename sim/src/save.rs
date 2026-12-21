@@ -402,11 +402,13 @@ impl SimRuntime {
             // the current order, waiting items and rally point intact.
             if let (Some(building), Some(queue)) = (&restored.building, &mut restored.queue) {
                 let defs = &world.resource::<crate::GameData>().building_defs;
-                if let Some(capacity) = defs
-                    .for_type(building.building_type)
-                    .and_then(|def| def.queue_capacity())
-                {
-                    queue.max_size = capacity;
+                if let Some(def) = defs.for_type(building.building_type) {
+                    if let Some(capacity) = def.queue_capacity() {
+                        queue.max_size = capacity;
+                    }
+                    // Cities in older saves could train citizens but lacked
+                    // the marker needed to accept city improvements.
+                    restored.researcher = def.researches.then_some(Researcher);
                 }
             }
             // Base speed is cached in saves. Use the current tier's value

@@ -81,8 +81,8 @@ pub struct AgeDef {
     /// (storage and borders only; see `GameData::load`).
     #[serde(default)]
     pub effects: Vec<TechEffect>,
-    /// How many Library techs of the age before must be researched before
-    /// advancing into this one ([`TechTree::age_of_tech`]).
+    /// Number of distinct Library tracks to complete at the preceding
+    /// age's level before advancing into this one ([`TechTree::age_of_tech`]).
     #[serde(default)]
     pub needs_research: u32,
 }
@@ -167,15 +167,21 @@ impl TechTree {
             .unwrap_or_else(|| self.first_age())
     }
 
-    /// How many of `age`'s Library techs (by [`Self::age_of_tech`]) are among
-    /// `researched`: an advance out of `age` needs the next age's
-    /// [`AgeDef::needs_research`] of them.
+    /// Each Library track offers one level per age. Standalone upgrades
+    /// and research at other buildings never contribute to an advance.
+    pub fn library_tracks_in<'a>(&'a self, age: &'a str) -> impl Iterator<Item = &'a TechDef> {
+        self.techs.iter().filter(move |tech| {
+            tech.researched_at == BuildingType::Library
+                && tech.line.is_some()
+                && self.age_of_tech(tech).id == age
+        })
+    }
+
+    /// Count completed levels, once per track even if an id is repeated.
     pub fn researched_in(&self, age: &str, researched: &[String]) -> u32 {
-        let count = researched
-            .iter()
-            .filter_map(|id| self.get_tech(id))
-            .filter(|tech| tech.researched_at == BuildingType::Library)
-            .filter(|tech| self.age_of_tech(tech).id == age)
+        let count = self
+            .library_tracks_in(age)
+            .filter(|tech| researched.contains(&tech.id))
             .count();
         u32::try_from(count).unwrap_or(u32::MAX)
     }
@@ -193,8 +199,10 @@ impl TechTree {
         let age = self.get_age(current)?;
         (done < next.needs_research).then(|| {
             format!(
-                "Needs {} of the {}'s Library research ({done} done)",
-                next.needs_research, age.name
+                "Complete {} of {} {} tracks ({done} done)",
+                next.needs_research,
+                self.library_tracks_in(current).count(),
+                age.name
             )
         })
     }

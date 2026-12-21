@@ -229,7 +229,9 @@ fn main_page(data: &Data) -> Page {
             unit_of(data, UnitType::Scout)
         ),
         format!(
-            "Research two things at the {}, then advance to the {} for a higher population cap, more storage and the next research.",
+            "Complete any {} of the {} starting tracks at the {}, then advance to the {} for a higher population cap, more storage and the next research.",
+            ages.get(1).map_or(0, |age| age.needs_research),
+            data.game.tech_tree.library_tracks_in(&data.game.tech_tree.first_age().id).count(),
             name_of(data, BuildingType::Library),
             esc(ages.get(1).map_or("next age", |age| age.name.as_str()))
         ),

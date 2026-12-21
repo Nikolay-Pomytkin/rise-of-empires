@@ -4,7 +4,7 @@
 use bevy_egui::egui::{
     self, pos2, vec2, Align2, Color32, FontId, Painter, Rect, Sense, Stroke, Ui,
 };
-use shared::{EntityId, PRODUCTION_QUEUE_SIZE};
+use shared::{EntityId, QueueItem, QueueKind, PRODUCTION_QUEUE_SIZE};
 
 use super::{icon_tooltip, paint_cell, palette, Card, Tile, TileClick};
 
@@ -177,10 +177,11 @@ fn order_mark(painter: &Painter, center: egui::Pos2, radius: f32, index: usize) 
 
 /// The town's sole trainable unit and its live queue. Right-click remains
 /// available on a full or unaffordable queue, as for other production tiles.
-pub(super) fn training(ui: &mut Ui, tile: &Tile) -> Option<TileClick> {
+pub(super) fn training(ui: &mut Ui, tile: &Tile, items: &[QueueItem]) -> Option<TileClick> {
     let width = ui.available_width();
-    let side = (ui.available_height() - 36.)
-        .clamp(60., 110.)
+    // Leave room below the queue for the two city improvements.
+    let side = (ui.available_height() - 70.)
+        .clamp(56., 110.)
         .min(width * 0.33);
     let (rect, _) = ui.allocate_exact_size(vec2(width, side.max(56.)), Sense::hover());
     let art = Rect::from_center_size(rect.left_center() + vec2(side * 0.5, 0.), vec2(side, side));
@@ -204,12 +205,23 @@ pub(super) fn training(ui: &mut Ui, tile: &Tile) -> Option<TileClick> {
     let info = rect.with_min_x(art.right() + width * 0.05);
     let queue = ui.interact(info, ui.id().with("queue"), Sense::click());
     let font = (info.width() * 0.09).clamp(10., 17.);
-    let count = tile.badge.unwrap_or_default();
-    let progress = tile.progress.unwrap_or(0.).clamp(0., 1.);
+    // Training and city research share the same queue. The portrait's
+    // badge and right-click refund still refer to citizens alone.
+    let count = items.len();
+    let progress = items
+        .first()
+        .map_or(0., |item| {
+            1. - item.ticks_remaining as f32 / item.total_ticks.max(1) as f32
+        })
+        .clamp(0., 1.);
+    let title = match items.first().map(|item| &item.kind) {
+        Some(QueueKind::Research(_)) => "Research",
+        _ => &tile.title,
+    };
     painter.text(
         info.left_top(),
         Align2::LEFT_TOP,
-        &tile.title,
+        title,
         FontId::proportional(font),
         palette::PARCHMENT,
     );
