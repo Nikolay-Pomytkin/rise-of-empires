@@ -572,7 +572,7 @@ fn entry_view(
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
-        if theme::atlas_button(ui, "Back", back_size, true).clicked() {
+        if crate::ui::play_menu::frame::flow_button(ui, "Back", back_size, false, true).clicked() {
             back = Back::ToList;
         }
         // A multiplayer match's replay, while it is kept.
@@ -608,12 +608,18 @@ fn entry_view(
         } else {
             "Download replay"
         };
-        if theme::atlas_button(ui, download, download_size, fetching.is_none())
-            .on_hover_text(format!(
-                "Save the original replay file ({} KB), not a video",
-                bytes.div_ceil(1024)
-            ))
-            .clicked()
+        if crate::ui::play_menu::frame::flow_button(
+            ui,
+            download,
+            download_size,
+            false,
+            fetching.is_none(),
+        )
+        .on_hover_text(format!(
+            "Save the original replay file ({} KB), not a video",
+            bytes.div_ceil(1024)
+        ))
+        .clicked()
         {
             back = Back::Replay(ReplayAction::Download);
         }

@@ -14,6 +14,7 @@ use shared::{
 };
 
 use super::theme::{self, palette};
+use super::tooltip;
 use crate::input::SelectionState;
 use crate::render::ArtAssets;
 use crate::session::SimSession;
@@ -25,8 +26,6 @@ const SMALL: f32 = 39.0;
 const GAP: f32 = 6.0;
 /// The Delete button, in the panel's top right corner.
 const DELETE_SIDE: f32 = 20.0;
-const DELETE_TIP: &str = "Delete (Delete key): kill the selected units at once, to make room \
-     under the population limit. Nothing is refunded.";
 
 pub fn ui_selection_panel(
     mut contexts: EguiContexts,
@@ -250,7 +249,7 @@ pub fn ui_selection_panel(
                 },
             ),
             many => {
-                if let Some(ids) = grid(ui, many, &portraits, &names) {
+                if let Some(ids) = grid(ui, many, &portraits, &names, &session) {
                     selection.select(ids);
                 }
             }
@@ -265,7 +264,7 @@ pub fn ui_selection_panel(
     });
     // Behind the pause menu, or while a local match waits for its art or
     // its tips, it takes no orders (as the command card).
-    let waiting = (art_loading.0 || tips.holds()) && !session.remote;
+    let waiting = (art_loading.waiting() || tips.holds()) && !session.remote;
     let running = *state.get() == crate::game_state::GameState::InGame && !waiting;
     if delete && running {
         session.enqueue(GameCommand::Delete { entities: doomed });
@@ -282,7 +281,15 @@ fn delete_button(ui: &mut egui::Ui) -> bool {
     );
     let response = ui
         .interact(rect, ui.id().with("delete"), egui::Sense::click())
-        .on_hover_text(DELETE_TIP)
+        .on_hover_ui(|ui| {
+            tooltip::heading(ui, "Delete units", Some("Delete"));
+            tooltip::line(
+                ui,
+                "Immediately kill your selected units to free up population. Backspace also works.",
+                palette::PARCHMENT,
+            );
+            tooltip::line(ui, "Nothing is refunded.", palette::DANGER);
+        })
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     let (ink, edge) = if response.hovered() {
         (palette::DANGER, palette::DANGER)
@@ -357,7 +364,7 @@ struct Lines<'a> {
     /// A town center's city: its name, which titles the panel.
     city_name: Option<&'a str>,
     /// Attack, armour and range.
-    stats: Option<Stats<'a>>,
+    stats: Option<Stats>,
     /// Fighting, or settling in after capture.
     fight: Option<&'a str>,
     /// Whose it is, when it is a rival's.
@@ -411,15 +418,25 @@ fn details_rect(
     entity: &EntitySnapshot,
     portrait: Option<theme::Portrait>,
     kind: &str,
+    tooltip: impl FnOnce(&mut egui::Ui),
 ) -> Rect {
     let mut rect = ui.available_rect_before_wrap();
     let side = (rect.width() - 220.).min(rect.height()).min(LARGE);
     if side >= 54. {
         let center = pos2(rect.left() + side / 2., rect.center().y);
+        let bounds = Rect::from_center_size(center, vec2(side, side));
+        ui.interact(bounds, ui.id().with("medallion"), egui::Sense::hover())
+            .on_hover_ui(tooltip);
         if portrait.is_some_and(|p| p.team.is_some()) {
             // Gates have layered art rather than a painted command icon.
-            let frame = Rect::from_center_size(center, vec2(side, side)).shrink(4.);
-            paint_portrait(ui.painter(), frame, entity, portrait, true, kind);
+            paint_portrait(
+                ui.painter(),
+                bounds.shrink(4.),
+                entity,
+                portrait,
+                true,
+                kind,
+            );
         } else {
             theme::paint_medallion(
                 ui.painter(),
@@ -441,7 +458,7 @@ fn heading(
     name: &str,
     subtitle: Option<&str>,
     overview: bool,
-    tooltip: String,
+    tooltip: impl FnOnce(&mut egui::Ui),
 ) -> bool {
     let width = (ui.available_width() - if overview { 98. } else { DELETE_SIDE + GAP }).max(1.);
     let size = if overview && width >= 180. {
@@ -453,7 +470,7 @@ fn heading(
     };
     let title = theme::display_galley_within(ui, name, size, 0.55, palette::GOLD_BRIGHT, width);
     let (r, response) = ui.allocate_exact_size(vec2(width, 28.), egui::Sense::hover());
-    response.on_hover_text(tooltip);
+    response.on_hover_ui(tooltip);
     let p = ui.painter();
     let x = r.left() + title.size().x;
     let at = |height| r.center().y - height / 2.;
@@ -507,9 +524,19 @@ fn single(
     lines: Lines,
 ) {
     let kind = (names.thing)(shown_as(entity), entity);
-    let mut rect = details_rect(ui, entity, portrait, &kind);
     let status = status_line(entity, names);
     let activity = status.as_deref().or(lines.trade).or(lines.standing);
+    let tooltip = |ui: &mut egui::Ui| {
+        let name = match lines.city_name {
+            Some(city) => format!("{city} · {kind}"),
+            None => kind.clone(),
+        };
+        entity_tooltip(ui, entity, &name, lines.stats.as_ref());
+        if let Some(activity) = activity {
+            tooltip::line(ui, activity, palette::BONUS);
+        }
+    };
+    let mut rect = details_rect(ui, entity, portrait, &kind, tooltip);
     let is_a = match (lines.city_name, entity.vocation) {
         (Some(_), _) => Some(kind.clone()),
         (None, Some(_)) => Some((names.thing)(entity.entity_type, entity)),
@@ -528,10 +555,6 @@ fn single(
     }
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
         ui.spacing_mut().item_spacing.y = if simple { 7. } else { 1. };
-        let tooltip = match lines.city_name {
-            Some(name) => format!("{name} · {kind} #{}", entity.id.0),
-            None => format!("{kind} #{}", entity.id.0),
-        };
         let shown = heading(
             ui,
             lines.city_name.unwrap_or(&kind),
@@ -571,9 +594,9 @@ fn single(
                     ui.allocate_exact_size(vec2(ui.available_width(), 8.), egui::Sense::hover());
                 theme::paint_meter(ui.painter(), bar.shrink(1.5), progress);
             }
-            match lines.stats {
-                Some(Stats::Fighter(def)) => unit_traits(ui, def),
-                Some(Stats::Building(report)) => line(ui, &report, palette::PARCHMENT),
+            match &lines.stats {
+                Some(Stats::Unit(stats)) => unit_traits(ui, stats),
+                Some(Stats::Building(report)) => line(ui, report, palette::PARCHMENT),
                 None => {}
             }
             if let Some(summary) = lines.city {
@@ -670,13 +693,59 @@ fn trade_line(
     })
 }
 
+/// Training and selection use the same tier and owner's combat modifiers.
+#[derive(Clone, Copy)]
+pub(super) struct UnitStats {
+    health: u32,
+    population: u32,
+    attack: u32,
+    armor: u32,
+    range: Option<f32>,
+    sight: f32,
+}
+
+impl UnitStats {
+    pub(super) fn new(def: &sim::UnitDef, mods: &sim::Modifiers) -> Self {
+        let unit = def.unit_type;
+        Self {
+            health: def.hp,
+            population: def.population,
+            attack: if def.fights() {
+                def.attack
+                    .saturating_add_signed(mods.attack_bonus(unit, def.attack))
+            } else {
+                0
+            },
+            armor: def.armor + mods.armor(unit),
+            range: def.is_ranged().then_some(def.attack_range),
+            sight: def.sight,
+        }
+    }
+
+    pub(super) fn show(&self, ui: &mut egui::Ui, health: Option<(u32, u32)>) {
+        let hp = match health {
+            Some((current, max)) => format!("{current} / {max}"),
+            None => self.health.to_string(),
+        };
+        let mut text = format!("Health {hp}  ·  Population {}", self.population);
+        if self.attack == 0 && self.armor > 0 {
+            text.push_str(&format!("\nArmour {}  ·  Sight {}", self.armor, self.sight));
+        } else if self.range.is_some() || self.attack == 0 {
+            text.push_str(&format!("  ·  Sight {}", self.sight));
+        }
+        tooltip::line(ui, &text, palette::PARCHMENT);
+        unit_traits(ui, self);
+    }
+}
+
 /// Three labelled traits at normal widths, a wrapping sentence when narrow.
-fn unit_traits(ui: &mut egui::Ui, def: &sim::UnitDef) {
-    let ranged = def.is_ranged();
-    let (last, tiles) = if ranged {
-        ("Range", def.attack_range)
-    } else {
-        ("Sight", def.sight)
+fn unit_traits(ui: &mut egui::Ui, def: &UnitStats) {
+    if def.attack == 0 {
+        return;
+    }
+    let (last, tiles) = match def.range {
+        Some(range) => ("Range", range),
+        None => ("Sight", def.sight),
     };
     let ink = palette::PARCHMENT;
     let gold = palette::GOLD;
@@ -736,7 +805,7 @@ fn unit_traits(ui: &mut egui::Ui, def: &sim::UnitDef) {
                 );
             }
             _ => {
-                if ranged {
+                if def.range.is_some() {
                     p.circle_stroke(at, 7., Stroke::new(1.5, gold));
                     p.circle_stroke(at, 4., Stroke::new(1., gold));
                 } else {
@@ -770,20 +839,43 @@ fn unit_traits(ui: &mut egui::Ui, def: &sim::UnitDef) {
     }
 }
 
-enum Stats<'a> {
-    Fighter(&'a sim::UnitDef),
+enum Stats {
+    Unit(UnitStats),
     Building(String),
 }
 
-fn stats_line<'a>(session: &'a SimSession, entity: &EntitySnapshot) -> Option<Stats<'a>> {
+fn stats_line(session: &SimSession, entity: &EntitySnapshot) -> Option<Stats> {
     let info = session.info.as_ref()?;
     match entity.entity_type {
         EntityType::Unit(unit) => {
             let def = info.unit_def_of(entity.owner, unit)?;
-            def.fights().then_some(Stats::Fighter(def))
+            let mods = session
+                .current
+                .as_ref()
+                .and_then(|snapshot| {
+                    let owner = entity.owner?;
+                    let player = snapshot.players.iter().find(|p| p.id == owner)?;
+                    Some(info.modifiers(player, snapshot))
+                })
+                .unwrap_or_default();
+            Some(Stats::Unit(UnitStats::new(def, &mods)))
         }
         EntityType::Building(_) => building_report(session, entity).map(Stats::Building),
         EntityType::ResourceNode(_) => None,
+    }
+}
+
+fn entity_tooltip(ui: &mut egui::Ui, entity: &EntitySnapshot, name: &str, stats: Option<&Stats>) {
+    tooltip::heading(ui, &format!("{name} #{}", entity.id.0), None);
+    if let Some(Stats::Unit(unit)) = stats {
+        unit.show(ui, entity.health);
+    } else {
+        if let Some((current, max)) = entity.health {
+            tooltip::line(ui, &format!("Health {current} / {max}"), palette::PARCHMENT);
+        }
+        if let Some(Stats::Building(report)) = stats {
+            tooltip::line(ui, report, palette::PARCHMENT);
+        }
     }
 }
 
@@ -977,9 +1069,19 @@ fn grid(
     entities: &[EntitySnapshot],
     portraits: &[Option<theme::Portrait>],
     names: &Names,
+    session: &SimSession,
 ) -> Option<Vec<EntityId>> {
     let first = &entities[0];
     let groups = troops(entities);
+    let count = format!("{} selected", entities.len());
+    let tooltip = |ui: &mut egui::Ui| {
+        tooltip::heading(ui, "Field Army", None);
+        tooltip::line(ui, &count, palette::PARCHMENT);
+        for &(unit, count) in &groups {
+            let name = (names.thing)(EntityType::Unit(unit), first);
+            tooltip::line(ui, &format!("{name}  ×{count}"), palette::GOLD_BRIGHT);
+        }
+    };
     let rect = if groups.is_empty() {
         ui.available_rect_before_wrap()
     } else {
@@ -988,13 +1090,13 @@ fn grid(
             first,
             portraits[0],
             &(names.thing)(shown_as(first), first),
+            tooltip,
         )
     };
     let mut picked = None;
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
-        let count = format!("{} selected", entities.len());
         if !groups.is_empty() && rect.width() >= 252. {
-            heading(ui, "Field Army", Some(&count), false, count.clone());
+            heading(ui, "Field Army", Some(&count), false, tooltip);
         } else {
             title(
                 ui,
@@ -1060,7 +1162,11 @@ fn grid(
                         ui.id().with(("portrait", entity.id.0)),
                         egui::Sense::click(),
                     )
-                    .on_hover_text(format!("{kind} #{}", entity.id.0))
+                    .on_hover_ui(|ui| {
+                        let stats = stats_line(session, entity);
+                        entity_tooltip(ui, entity, &kind, stats.as_ref());
+                        tooltip::line(ui, "Click to select only this one.", palette::GOLD);
+                    })
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
                 paint_portrait(
                     ui.painter(),
@@ -1338,6 +1444,24 @@ mod tests {
     };
 
     #[test]
+    fn tooltip_stats_use_the_given_tier_and_do_not_arm_noncombatants() {
+        let data = sim::GameData::embedded();
+        let mut mods = sim::Modifiers {
+            unit_attack_bonus: 2,
+            ..Default::default()
+        };
+        mods.armor_bonus.insert(UnitType::Archer, 1);
+        let def = data.unit_defs.for_tier(UnitType::Archer, 2).unwrap();
+        let stats = UnitStats::new(def, &mods);
+        assert_eq!(stats.health, def.hp);
+        assert_eq!(stats.attack, def.attack + 2);
+        assert_eq!(stats.armor, def.armor + 1);
+        assert_eq!(stats.range, Some(def.attack_range));
+        let trader = data.unit_defs.for_type(UnitType::Caravan).unwrap();
+        assert_eq!(UnitStats::new(trader, &mods).attack, 0);
+    }
+
+    #[test]
     fn army_groups_preserve_order_and_never_mix_owners_or_civilians() {
         let archer = entity(EntityType::Unit(UnitType::Archer));
         let infantry = entity(EntityType::Unit(UnitType::Infantry));
@@ -1377,7 +1501,7 @@ mod tests {
                 });
                 let mode = Default::default();
                 show_panel(&ctx, "selection_panel", section, mode, |ui, _| {
-                    if let Some(ids) = grid(ui, army, &[None; 3], &NAMES) {
+                    if let Some(ids) = grid(ui, army, &[None; 3], &NAMES, &SimSession::default()) {
                         picked = Some(ids);
                     }
                     assert!(!delete_button(ui));

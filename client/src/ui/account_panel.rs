@@ -21,7 +21,7 @@ use protocol::history::{
 };
 
 use super::play_menu::{
-    frame::{action_button, heading},
+    frame::{action_button, flow_button, heading},
     MUTED, TEXT,
 };
 use super::theme::{self, palette};
@@ -336,7 +336,8 @@ pub fn ui_account_panel(
     let size = egui::vec2(
         WIDTH + 60.,
         match panel.step {
-            Step::SignInAddress => 324.,
+            Step::SignInAddress | Step::SignOut { .. } | Step::Delete => 324.,
+            Step::DeleteCode => 350.,
             Step::Overview if account.email().is_none() => 430.,
             Step::Overview => 488.,
             _ => 540.,
@@ -361,7 +362,10 @@ pub fn ui_account_panel(
             ui.set_min_size(screen.size());
             let title = match panel.step {
                 Step::SignInAddress | Step::SignInCode => "Sign in",
-                _ => "Account",
+                Step::ChangeAddress | Step::ChangeCodes => "Change address",
+                Step::SignOut { .. } => "Sign out",
+                Step::Delete | Step::DeleteCode => "Delete account",
+                Step::Overview => "Account",
             };
             theme::crown_window(ui, frame, scale, texture, title);
             let mut rect = frame.shrink2(egui::vec2(30., 24.) * scale);
@@ -700,10 +704,11 @@ fn overview(ui: &mut egui::Ui, panel: &mut AccountPanel, account: &mut Account) 
         }
     } else if known {
         ui.vertical_centered(|ui| {
-            let button = theme::atlas_button_primary(
+            let button = flow_button(
                 ui,
                 "Sign in with email",
                 BUTTON,
+                true,
                 account.can_sign_in() && !busy,
             );
             if !account.can_sign_in() {
@@ -715,7 +720,7 @@ fn overview(ui: &mut egui::Ui, panel: &mut AccountPanel, account: &mut Account) 
         });
     } else if !busy && !matches!(account.standing, Standing::Unknown) {
         ui.vertical_centered(|ui| {
-            if theme::atlas_button(ui, "Try again", BUTTON, true).clicked() {
+            if flow_button(ui, "Try again", BUTTON, false, true).clicked() {
                 account.refresh();
             }
         });
@@ -835,11 +840,7 @@ fn buttons<'a>(ui: &mut egui::Ui, row: &[(&'a str, bool, bool)]) -> Option<&'a s
         ui.vertical_centered(|ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             for &(word, enabled, primary) in row {
-                let button = if primary {
-                    theme::atlas_button_primary(ui, word, size, enabled)
-                } else {
-                    theme::atlas_button(ui, word, size, enabled)
-                };
+                let button = flow_button(ui, word, size, primary, enabled);
                 if button.clicked() {
                     clicked = Some(word);
                 }
@@ -852,11 +853,7 @@ fn buttons<'a>(ui: &mut egui::Ui, row: &[(&'a str, bool, bool)]) -> Option<&'a s
         ui.spacing_mut().item_spacing.x = gap;
         ui.add_space(((ui.available_width() - width) / 2.0).max(0.0));
         for &(word, enabled, primary) in row {
-            let button = if primary {
-                theme::atlas_button_primary(ui, word, size, enabled)
-            } else {
-                theme::atlas_button(ui, word, size, enabled)
-            };
+            let button = flow_button(ui, word, size, primary, enabled);
             if button.clicked() {
                 clicked = Some(word);
             }

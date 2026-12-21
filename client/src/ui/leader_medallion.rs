@@ -99,24 +99,15 @@ pub(super) fn show(
             ui.label(format!("{name} · {subtitle}"));
             return;
         };
-        ui.set_max_width(280.0);
-        ui.label(
-            egui::RichText::new(format!("{} {}", leader.name, leader.title))
-                .color(palette::GOLD_BRIGHT)
-                .strong(),
-        );
-        ui.label(
-            egui::RichText::new(subtitle)
-                .color(palette::PARCHMENT_DIM)
-                .size(11.5),
-        );
+        super::tooltip::heading(ui, &format!("{} {}", leader.name, leader.title), None);
+        super::tooltip::line(ui, &subtitle, MUTED);
         ui.add_space(4.0);
-        ui.label(egui::RichText::new(&leader.description).color(palette::PARCHMENT));
+        super::tooltip::line(ui, &leader.description, palette::PARCHMENT);
         for line in empire_bonus_lines(empire)
             .into_iter()
             .chain(bonus_lines(leader))
         {
-            ui.label(egui::RichText::new(line).color(palette::BONUS).size(12.0));
+            super::tooltip::line(ui, &line, palette::BONUS);
         }
     });
 }

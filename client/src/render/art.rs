@@ -941,7 +941,7 @@ impl ArtAssets {
     /// of the pairs' eras and of `unit_eras`. A culture is loaded only in
     /// its own players' eras: with a rival three eras ahead, neither's
     /// buildings load in the other's era. The handles exist at once; the
-    /// images arrive over the next frames ([`ArtAssets::match_art_ready`]).
+    /// images arrive over the next frames ([`ArtAssets::check_match_art`]).
     /// Returns whether anything changed.
     pub fn load_looks(
         &mut self,
@@ -1142,25 +1142,32 @@ impl ArtAssets {
         self.biomes = wanted;
     }
 
-    /// Whether every image of the loaded climates and of the `waited_for`
-    /// cultures has arrived (or failed to, so a missing file can't hold a
-    /// match up for ever). Other cultures (rivals met during the match),
-    /// units and wonders are not waited for.
-    pub fn match_art_ready(&mut self, asset_server: &AssetServer, waited_for: &[Culture]) -> bool {
+    /// Count just the local and shared requests that hold the simulation.
+    /// Settled includes failures, so a missing file cannot block a match.
+    fn check_match_art(
+        &mut self,
+        asset_server: &AssetServer,
+        local: Culture,
+        loading: &mut MatchArtLoading,
+    ) {
         let waiting = |id| {
             !matches!(
                 asset_server.load_state(id),
                 LoadState::Loaded | LoadState::Failed(_)
             )
         };
-        for images in self.pending.values_mut() {
+        let mut requests = 0;
+        let mut pending = 0;
+        for (group, images) in &mut self.pending {
+            let before = images.len();
             images.retain(|&id| waiting(id));
+            if !matches!(group, Group::Culture(culture) if *culture != local) {
+                requests += before;
+                pending += images.len();
+            }
         }
-        let ready = self.pending.iter().all(|(group, images)| {
-            images.is_empty()
-                || matches!(group, Group::Culture(culture) if !waited_for.contains(culture))
-        });
-        if ready {
+        loading.observe(requests, pending);
+        if !loading.waiting() {
             // Keep bandwidth available for the next command. Prefetch in
             // manifest name order, independently of enemies under fog.
             // Placement can request any building ahead of this queue.
@@ -1179,7 +1186,6 @@ impl ArtAssets {
                 false
             });
         }
-        ready
     }
 
     /// Load what `needs` asks for that isn't loaded, and let go of units and
@@ -2054,15 +2060,45 @@ fn load_terrain(asset_server: &AssetServer, path: &str, wave_data: bool) -> Hand
 /// Whether the match's art is still arriving. A match the client runs
 /// waits for it (`session::drive_sim`), so nobody plays with half the map
 /// unseen; one a server runs goes on, and its sprites appear as they load.
-#[derive(Resource, Default)]
-pub struct MatchArtLoading(pub bool);
+#[derive(Resource, Default, PartialEq, Eq, Clone, Copy, Debug)]
+pub struct MatchArtLoading {
+    pending: usize,
+    settled: usize,
+    opened: bool,
+}
+
+impl MatchArtLoading {
+    fn observe(&mut self, requested: usize, pending: usize) {
+        // The queue is drained in place. Count completions once even if
+        // another group (e.g. a biome) joins the wait on the next frame.
+        self.pending = pending;
+        if pending == 0 {
+            self.opened = true;
+            self.settled = 0;
+        } else {
+            self.settled += requested - pending;
+        }
+    }
+
+    pub fn waiting(&self) -> bool {
+        self.pending != 0
+    }
+
+    pub fn opening(&self) -> bool {
+        !self.opened
+    }
+
+    pub fn progress(&self) -> (usize, usize) {
+        (self.settled, self.settled + self.pending)
+    }
+}
 
 /// Out of a match: nothing is waited for, and the units and wonders it
 /// needed are let go (`load_needed_art` doesn't run in the menus to let
 /// them go itself). A culture's art and the map's climates stay loaded, for
 /// a next match that has them.
 pub fn reset_art_loading(mut loading: ResMut<MatchArtLoading>, art: Option<ResMut<ArtAssets>>) {
-    loading.0 = false;
+    *loading = MatchArtLoading::default();
     if let Some(mut art) = art {
         // A different match can have the same culture and era but start
         // with a whole city from a save. Recheck its required images.
@@ -2241,12 +2277,10 @@ pub fn load_match_cultures(
         art.set_changed();
     }
     // Only bookkeeping: nothing drawn changes, so don't mark the art changed.
-    let ready = art
-        .bypass_change_detection()
-        .match_art_ready(&asset_server, &[local]);
-    if loading.0 == ready {
-        loading.0 = !ready;
-    }
+    let mut observed = *loading;
+    art.bypass_change_detection()
+        .check_match_art(&asset_server, local, &mut observed);
+    loading.set_if_neq(observed);
 }
 
 /// What a match needs drawn of the art loaded on demand: every unit type
@@ -2566,6 +2600,23 @@ mod tests {
                     .all(|id| pending.contains(&id)));
             }
         }
+    }
+
+    #[test]
+    fn loading_counts_only_new_completions_and_separates_later_waits() {
+        let mut loading = MatchArtLoading::default();
+        assert!(!loading.waiting());
+        loading.observe(30, 18);
+        loading.observe(18, 18);
+        assert_eq!(loading.progress(), (12, 30));
+        loading.observe(20, 2);
+        assert_eq!(loading.progress(), (30, 32));
+        assert!(loading.opening() && loading.waiting());
+        loading.observe(2, 0);
+        assert!(!loading.opening() && !loading.waiting());
+        loading.observe(7, 3);
+        assert!(!loading.opening() && loading.waiting());
+        assert_eq!(loading.progress(), (4, 7));
     }
 
     #[test]

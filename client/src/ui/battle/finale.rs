@@ -1,0 +1,372 @@
+//! Freeze the player's highlights at the outcome, even if the match goes on.
+//! The banner uses the same sheet, paintings and controls as the tutorial.
+use bevy::prelude::{Handle, Image};
+use bevy_egui::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, Stroke, TextureId, Ui};
+use protocol::history::MatchId;
+use shared::{PlayerId, PlayerStatus, VictoryCondition, TERRITORY_WIN_PERMILLE};
+
+use super::{capitalised, ending_words, Ending};
+use crate::session::{MatchRoster, SimSession};
+use crate::ui::{
+    guide_card::{self, MUTED, PALE, TEXT},
+    main_menu::Scene,
+    play_menu::frame,
+    theme::{self, palette},
+    top_bar,
+};
+
+pub(super) struct Report {
+    pub outcome: Ending,
+    pub title: &'static str,
+    pub reason: String,
+    pub stay: &'static str,
+    pub stats: [(&'static str, String); 4],
+    pub painting: Option<Handle<Image>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Action {
+    Stay,
+    Leave,
+    Results(MatchId),
+}
+
+impl Report {
+    pub fn new(
+        outcome: Ending,
+        session: &SimSession,
+        roster: &MatchRoster,
+        me: PlayerId,
+        by_wonders: Option<PlayerId>,
+    ) -> Self {
+        let info = session.info.as_ref();
+        let players = session
+            .current
+            .as_ref()
+            .map_or(&[][..], |s| s.players.as_slice());
+        let mine = players.iter().find(|p| p.id == me);
+        let resigned = mine.is_some_and(|p| p.resigned);
+        let (title, mut reason, stay) =
+            ending_words(outcome, by_wonders, resigned, |id| roster.empire_name(id));
+        // A territory game can also end with one player left standing.
+        // Never credit the land threshold unless the winning snapshot shows it.
+        if info.is_some_and(|i| i.victory() == VictoryCondition::Territory)
+            && !(outcome == Ending::Defeat && resigned)
+        {
+            if let Some(winner) = players
+                .iter()
+                .find(|p| p.status == PlayerStatus::Won && p.land_share >= TERRITORY_WIN_PERMILLE)
+            {
+                let share = winner.land_share as f32 / 10.;
+                reason = if winner.id == me {
+                    format!("You control {share}% of the land.")
+                } else {
+                    let name = capitalised(&roster.empire_name(winner.id));
+                    format!("{name} controls {share}% of the land and has won the match.")
+                };
+            }
+        }
+
+        // Unlike population and cities, these survive defeat and resignation.
+        let clock = top_bar::clock_label(session.tick() / u64::from(session.tick_rate.max(1)));
+        let age = mine
+            .and_then(|p| info?.tech_tree().get_age(&p.current_age.0))
+            .map_or("—", |age| &age.name);
+        let techs = mine.map_or_else(|| "—".into(), |p| p.researched_techs.len().to_string());
+        let last = if info.is_some_and(|info| !info.goals().is_empty()) {
+            (
+                "Goals reached",
+                mine.map_or_else(|| "—".into(), |p| p.goals.len().to_string()),
+            )
+        } else {
+            (
+                "Loot taken",
+                mine.map_or_else(|| "—".into(), |p| p.looted.total().to_string()),
+            )
+        };
+        Self {
+            outcome,
+            title,
+            reason,
+            stay,
+            stats: [
+                ("Match time", clock),
+                ("Age reached", age.to_owned()),
+                ("Technologies", techs),
+                last,
+            ],
+            painting: None,
+        }
+    }
+
+    pub fn scene(&self) -> Scene {
+        match self.outcome {
+            Ending::Victory => Scene::Rome,
+            Ending::Defeat => Scene::Lantern,
+            Ending::Finished { .. } => Scene::Harbor,
+        }
+    }
+
+    pub fn show(
+        &self,
+        ctx: &egui::Context,
+        sheet: Option<TextureId>,
+        picture: Option<TextureId>,
+        remote: bool,
+        entry: Option<MatchId>,
+    ) -> Option<Action> {
+        let id = egui::Id::new("match_end");
+        egui::Modal::new(id)
+            .area(
+                egui::Modal::default_area(id)
+                    .anchor(Align2::LEFT_TOP, egui::Vec2::ZERO)
+                    .constrain(false)
+                    .fade_in(false),
+            )
+            .frame(egui::Frame::NONE)
+            .backdrop_color(Color32::from_rgba_unmultiplied(4, 12, 22, 164))
+            .show(ctx, |ui| {
+                let screen = ctx.content_rect();
+                ui.set_min_size(screen.size());
+                let layout = Layout::new(screen, remote && entry.is_some());
+                self.paint(ui, &layout, sheet, picture);
+                self.actions(ui, &layout, remote, entry, sheet)
+            })
+            .inner
+    }
+
+    fn paint(
+        &self,
+        ui: &Ui,
+        layout: &Layout,
+        sheet: Option<TextureId>,
+        picture: Option<TextureId>,
+    ) {
+        let p = ui.painter();
+        let s = layout.scale;
+        let r = layout.panel;
+        let inner = r.shrink2(vec2(INSET * s, 0.));
+        let y = r.top() + layout.banner;
+        guide_card::frame(p, r, s, sheet);
+        let mut banner = r.shrink(2. * s);
+        banner.max.y = y;
+        if let Some(texture) = picture {
+            guide_card::panorama(p, texture, banner, self.scene(), s);
+        } else {
+            theme::paint_compass_rose(
+                p,
+                banner.right_center() - vec2(125. * s, 0.),
+                banner.height() * 0.4,
+                0.,
+            );
+        }
+        theme::paint_diamond(
+            p,
+            r.center_top() + vec2(0., s),
+            6. * s,
+            palette::GOLD_BRIGHT,
+        );
+        let title_color = match self.outcome {
+            Ending::Victory => PALE,
+            Ending::Defeat => Color32::from_rgb(255, 174, 146),
+            Ending::Finished { .. } => TEXT,
+        };
+        let reason = theme::wrapped_galley(
+            ui,
+            &self.reason,
+            FontId::proportional(18. * s),
+            TEXT,
+            inner.width(),
+            usize::MAX,
+        );
+        let reason_at = pos2(inner.left(), y - 19. * s - reason.size().y);
+        let title = theme::display_galley(ui, self.title, 48. * s, 1.5 * s, title_color);
+        let title_at = reason_at - vec2(0., 3. * s + title.size().y);
+        for (at, text, ink) in [(title_at, title, title_color), (reason_at, reason, TEXT)] {
+            p.galley_with_override_text_color(
+                at + vec2(0., 2. * s),
+                text.clone(),
+                Color32::from_black_alpha(190),
+            );
+            p.galley(at, text, ink);
+        }
+
+        let line = Stroke::new(1., palette::GOLD.gamma_multiply(0.36));
+        p.hline(inner.x_range(), y, line);
+        p.hline(inner.x_range(), y + STATS * s, line);
+        let mut left = inner.left();
+        // Reserve enough space for "Enlightenment Age".
+        for ((label, value), width) in self.stats.iter().zip([125., 202., 147., 146.]) {
+            let x = left + width * 0.5 * s;
+            let center = pos2(x, y + STATS * 0.5 * s);
+            let heading = theme::display_galley(ui, label, 13. * s, 0.6 * s, palette::GOLD_BRIGHT);
+            p.galley(
+                center - vec2(0., 15. * s) - heading.size() * 0.5,
+                heading,
+                palette::GOLD_BRIGHT,
+            );
+            p.text(
+                center + vec2(0., 11. * s),
+                Align2::CENTER_CENTER,
+                value,
+                FontId::proportional(19. * s),
+                TEXT,
+            );
+            left += width * s;
+            if left < inner.right() - s {
+                p.vline(left, y + 20. * s..=y + (STATS - 20.) * s, line);
+            }
+        }
+    }
+
+    fn actions(
+        &self,
+        ui: &Ui,
+        layout: &Layout,
+        remote: bool,
+        entry: Option<MatchId>,
+        sheet: Option<TextureId>,
+    ) -> Option<Action> {
+        let s = layout.scale;
+        let r = layout.panel;
+        let y = r.top() + layout.banner + (STATS + FOOTER * 0.5) * s;
+        let gap = 12. * s;
+        let count = if entry.is_some() { 3. } else { 2. };
+        let width = (r.width() - 2. * INSET * s - (count - 1.) * gap) / count;
+        let button = |index: f32, name: &str, primary| {
+            let x = r.left() + INSET * s + width * 0.5 + index * (width + gap);
+            let rect = Rect::from_center_size(pos2(x, y), vec2(width, 44. * s));
+            frame::action_button(ui, rect, name, sheet, primary, true)
+        };
+        let leave = if remote { "Leave Match" } else { "Main Menu" };
+        if button(0., leave, false) {
+            return Some(Action::Leave);
+        }
+        if let Some(id) = entry {
+            if button(1., "Results", false) {
+                return Some(Action::Results(id));
+            }
+            if let Some(response) = ui.ctx().read_response(ui.id().with("Results")) {
+                response.on_hover_text("Leave the match for its results and graphs");
+            }
+            // The server only confirms replay availability in the match record.
+            if remote {
+                ui.painter().text(
+                    r.center_bottom() - vec2(0., 22. * s),
+                    Align2::CENTER_CENTER,
+                    "Open Results to watch or download a replay when available.",
+                    FontId::proportional(14. * s),
+                    MUTED,
+                );
+            }
+        }
+        button(count - 1., self.stay, true).then_some(Action::Stay)
+    }
+}
+
+const INSET: f32 = 28.;
+const STATS: f32 = 84.;
+const FOOTER: f32 = 86.;
+
+struct Layout {
+    panel: Rect,
+    scale: f32,
+    banner: f32,
+}
+
+impl Layout {
+    fn new(screen: Rect, replay_note: bool) -> Self {
+        let width = 620. + 2. * INSET;
+        let fixed = STATS + FOOTER + if replay_note { 28. } else { 0. };
+        let available = (screen.height() - 30.).max(1.);
+        // Shorten the painting first, then scale everything together.
+        let scale = ((screen.width() - 24.) / width)
+            .min(available / (fixed + 160.))
+            .clamp(0.05, 1.);
+        let banner = (available / scale - fixed).clamp(160., 250.);
+        let size = vec2(width, banner + fixed) * scale;
+        Self {
+            panel: Rect::from_center_size(screen.center(), size),
+            scale,
+            banner: banner * scale,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, Modifiers, PointerButton, Pos2};
+
+    #[test]
+    fn the_modal_blocks_map_orders_and_only_retained_matches_have_results() {
+        let id = MatchId(13);
+        for (outcome, remote, entry, size) in [
+            (Ending::Victory, false, Some(id), vec2(1280., 720.)),
+            (Ending::Defeat, false, None, vec2(720., 480.)),
+            (Ending::Defeat, true, None, vec2(600., 400.)),
+            (
+                Ending::Finished {
+                    winner: PlayerId(2),
+                },
+                true,
+                Some(id),
+                vec2(420., 340.),
+            ),
+        ] {
+            let report = Report::new(
+                outcome,
+                &SimSession::default(),
+                &MatchRoster::default(),
+                PlayerId(1),
+                None,
+            );
+            let ctx = egui::Context::default();
+            let screen = Rect::from_min_size(Pos2::ZERO, size);
+            let layout = Layout::new(screen, remote && entry.is_some());
+            assert!(screen.contains_rect(layout.panel));
+            let pass = |events| {
+                ctx.begin_pass(egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                });
+                let action = report.show(&ctx, None, None, remote, entry);
+                let blocked = crate::ui::ui_wants_pointer(&ctx);
+                ctx.end_pass().drop_without_applying_deltas();
+                (action, blocked)
+            };
+            pass(vec![]);
+            pass(vec![]);
+            assert!(crate::ui::blocks_shortcuts(&ctx));
+            let y = layout.panel.top() + layout.banner + (STATS + FOOTER / 2.) * layout.scale;
+            let x = layout.panel.center().x;
+            let offset = 190. * layout.scale;
+            for (pos, expected) in [
+                (pos2(5., 5.), None),
+                (pos2(x - offset, y), Some(Action::Leave)),
+                (pos2(x + offset, y), Some(Action::Stay)),
+                (pos2(x, y), entry.map(Action::Results)),
+            ] {
+                let press = |pressed| {
+                    vec![
+                        Event::PointerMoved(pos),
+                        Event::PointerButton {
+                            pos,
+                            button: PointerButton::Primary,
+                            pressed,
+                            modifiers: Modifiers::NONE,
+                        },
+                    ]
+                };
+                pass(vec![Event::PointerMoved(pos)]);
+                assert_eq!(pass(press(true)), (None, true));
+                assert_eq!(
+                    pass(press(false)).0,
+                    expected,
+                    "{outcome:?} {entry:?} {size:?}"
+                );
+            }
+        }
+    }
+}
