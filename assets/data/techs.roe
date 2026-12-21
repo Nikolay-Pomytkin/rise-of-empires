@@ -8,10 +8,9 @@
 //
 // Ages are researched at a Library, one after another. Each names its era,
 // the population cap a player has in it, and may have `effects` (storage and
-// borders, on top of the ages before). An advance also needs
-// `needs_research` of the age before's Library technologies researched: a
-// technology belongs to the age it needs (`required_age`), or the first age
-// if it needs none.
+// borders, on top of the ages before). An advance needs the current level
+// of `needs_research` distinct Library tracks. A level belongs to the age
+// it needs (`required_age`), or the first age if it needs none.
 //
 // Each technology names where it is researched (`researched_at`, a Library
 // unless it says otherwise) and may belong to a `line`: a ladder of levels,
@@ -69,7 +68,7 @@ TechTree(
             requires: Some("ancient_age"),
             population_cap: 40,
             effects: [StorageBonus(amount: 100)],
-            needs_research: 2,
+            needs_research: 3,
         ),
         (
             id: "medieval_age",
@@ -81,7 +80,7 @@ TechTree(
             requires: Some("classical_age"),
             population_cap: 55,
             effects: [StorageBonus(amount: 200)],
-            needs_research: 2,
+            needs_research: 3,
         ),
         (
             id: "gunpowder_age",
@@ -93,7 +92,7 @@ TechTree(
             requires: Some("medieval_age"),
             population_cap: 70,
             effects: [StorageBonus(amount: 200)],
-            needs_research: 2,
+            needs_research: 3,
         ),
         (
             id: "enlightenment_age",
@@ -105,7 +104,7 @@ TechTree(
             requires: Some("gunpowder_age"),
             population_cap: 85,
             effects: [StorageBonus(amount: 300)],
-            needs_research: 2,
+            needs_research: 3,
         ),
         (
             id: "industrial_age",
@@ -117,7 +116,7 @@ TechTree(
             requires: Some("enlightenment_age"),
             population_cap: 100,
             effects: [StorageBonus(amount: 300)],
-            needs_research: 2,
+            needs_research: 3,
         ),
         (
             id: "modern_age",
@@ -129,7 +128,7 @@ TechTree(
             requires: Some("industrial_age"),
             population_cap: 115,
             effects: [StorageBonus(amount: 400)],
-            needs_research: 2,
+            needs_research: 3,
         ),
         (
             id: "information_age",
@@ -141,7 +140,7 @@ TechTree(
             requires: Some("modern_age"),
             population_cap: 130,
             effects: [StorageBonus(amount: 400)],
-            needs_research: 2,
+            needs_research: 3,
         ),
     ],
     techs: [
@@ -575,7 +574,7 @@ TechTree(
             required_age: Some("information_age"),
             line: Some("science"),
         ),
-        // Library technologies outside the lines.
+        // Optional city improvements. Their benefits apply to the whole empire.
         (
             id: "masonry",
             name: "Masonry",
@@ -585,6 +584,7 @@ TechTree(
             effects: [
                 BuildSpeedBonus(percent: 25),
             ],
+            researched_at: TownCenter,
             requires: [],
             required_age: Some("classical_age"),
         ),
@@ -599,6 +599,7 @@ TechTree(
                 GatherRateBonus(resource: Wood, percent: 10),
                 GatherRateBonus(resource: Stone, percent: 10),
             ],
+            researched_at: TownCenter,
             requires: [],
             required_age: Some("classical_age"),
         ),

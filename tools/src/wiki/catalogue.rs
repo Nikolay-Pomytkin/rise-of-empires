@@ -1293,7 +1293,7 @@ fn technologies(data: &Data) -> Page {
 
     let _ = writeln!(
         body,
-        "<h2 id=\"ages\">Ages</h2>\n<p>{} ages, advanced one after another at a <a href=\"library.html\">Library</a>. Each needs some of the age before's Library research done, raises the population cap and storage, and opens the next level of every Library line. Every {} ages make an era, which changes how your buildings, soldiers and roads look and opens your soldiers' next upgrades.</p>",
+        "<h2 id=\"ages\">Ages</h2>\n<p>{} ages, advanced one after another at a <a href=\"library.html\">Library</a>. Only the current level of each track counts toward advancement. Each new age raises the population cap and storage and opens the next level of every Library track. Every {} ages make an era, which changes how your buildings, soldiers and roads look and opens your soldiers' next upgrades.</p>",
         capitalised(number_word(tree.ages.len())),
         number_word(tree.ages.len() / tree.eras.len().max(1))
     );
@@ -1309,8 +1309,9 @@ fn technologies(data: &Data) -> Page {
         };
         let needs = match tree.age_before(age) {
             Some(before) if age.needs_research > 0 => format!(
-                "{} of the {}'s Library research",
+                "{} of {} {} tracks",
                 age.needs_research,
+                tree.library_tracks_in(&before.id).count(),
                 esc(&before.name)
             ),
             _ => "—".to_owned(),
@@ -1342,7 +1343,7 @@ fn technologies(data: &Data) -> Page {
     let levels = line_levels(data, LINES[0].0).len();
     let _ = writeln!(
         body,
-        "<h2 id=\"library\">Library research</h2>\n<p>Four lines, a level for every age. Each level needs the one before, and its age.</p>"
+        "<h2 id=\"library\">Library research</h2>\n<p>Each of the four tracks has one level per age. You can return to a skipped track later. Finish its earlier levels in order to catch up.</p>"
     );
     body.push_str(
         "<div class=\"table-wrap\"><table class=\"tech-grid\">\n<thead><tr><th>Line</th>",
@@ -1368,17 +1369,20 @@ fn technologies(data: &Data) -> Page {
     }
     body.push_str("</tbody></table></div>\n");
 
-    let others: Vec<&sim::TechDef> = tree
+    let improvements: Vec<_> = tree
         .techs
         .iter()
-        .filter(|tech| tech.line.is_none())
+        .filter(|tech| tech.researched_at == BuildingType::TownCenter)
         .collect();
-    if !others.is_empty() {
-        body.push_str("<h3 id=\"other\">Other library research</h3>\n");
-        for tech in &others {
+    if !improvements.is_empty() {
+        let _ = writeln!(body,
+            "<h2 id=\"other\">City improvements</h2>\n<p>Research these optional improvements at any city, starting with the {}. They share the citizen training queue and benefit your whole empire. They give no credit toward the next age.</p>",
+            building_link(data, BuildingType::TownCenter)
+        );
+        for tech in &improvements {
             let _ = write!(body, "<span id=\"{}\"></span>", tech.id);
         }
-        body.push_str(&tech_table(data, &others));
+        body.push_str(&tech_table(data, &improvements));
     }
 
     body.push_str("<h2 id=\"upgrades\">City upgrades</h2>\n<p>Each level raises the boost of every granary, lumber mill, smelter or refinery you have.</p>\n");

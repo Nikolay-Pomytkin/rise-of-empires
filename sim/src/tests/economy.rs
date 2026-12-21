@@ -660,11 +660,10 @@ fn libraries_research_techs_and_ages() {
         research(tick + 1, 0, "military_1"),
         research(tick + 1, 1, "science_1"),
         // Not yet: it needs the Classical Age.
-        research(tick + 1, 2, "masonry"),
+        research_at(tick + 1, 2, layout.town_center, "masonry"),
         // Ages advance one at a time,
         research(tick + 1, 3, "medieval_age"),
-        // and only once two of this age's Library techs are researched
-        // (queued is not enough).
+        // and only once three of this age's tracks are complete.
         research(tick + 1, 4, "classical_age"),
     ]);
     step(&mut runtime, 2);
@@ -682,7 +681,20 @@ fn libraries_research_techs_and_ages() {
         ]
     );
 
+    assert!(queued_research(&runtime, layout.town_center).is_empty());
     step(&mut runtime, 400 + 400);
+    // Two finished and a third in the queue still don't count as three.
+    let tick = runtime.current_tick();
+    runtime.enqueue_commands(vec![
+        research(tick + 1, 0, "civic_1"),
+        research(tick + 1, 1, "classical_age"),
+    ]);
+    step(&mut runtime, 2);
+    assert_eq!(
+        queued_research(&runtime, library),
+        vec![research_of("civic_1")]
+    );
+    step(&mut runtime, 400);
     let storage_before = player_state(&runtime).storage;
     let tick = runtime.current_tick();
     runtime.enqueue_commands(vec![research(tick + 1, 0, "classical_age")]);
@@ -690,13 +702,42 @@ fn libraries_research_techs_and_ages() {
     let me = player_state(&runtime);
     assert_eq!(
         me.researched_techs,
-        vec!["military_1".to_string(), "science_1".to_string()]
+        vec![
+            "military_1".to_string(),
+            "science_1".to_string(),
+            "civic_1".to_string()
+        ]
     );
     assert_eq!(me.current_age, AgeId::new("classical_age"));
     // 30, plus 10 for Military I, plus ten more for the new age.
     assert_eq!(me.population_cap, 50);
     // And the age raises storage.
     assert_eq!(me.storage.food, storage_before.food + 100);
+
+    // Only a city can accept these orders. They share its training queue.
+    let tick = runtime.current_tick();
+    let town = layout.town_center;
+    runtime.enqueue_commands(vec![
+        research(tick + 1, 0, "masonry"),
+        research(tick + 1, 1, "tools"),
+        research_at(tick + 1, 2, town, "masonry"),
+        research_at(tick + 1, 3, town, "tools"),
+    ]);
+    step(&mut runtime, 2);
+    assert!(queued_research(&runtime, library).is_empty());
+    assert_eq!(
+        queued_research(&runtime, town),
+        vec![research_of("masonry"), research_of("tools")]
+    );
+    step(&mut runtime, 750);
+    let researched = &player_state(&runtime).researched_techs;
+    assert!(researched.contains(&"masonry".to_owned()) && researched.contains(&"tools".to_owned()));
+    assert_eq!(
+        runtime
+            .tech_tree()
+            .researched_in("classical_age", researched),
+        0
+    );
 }
 
 fn research_of(id: &str) -> QueueKind {

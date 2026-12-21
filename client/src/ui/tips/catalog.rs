@@ -55,12 +55,12 @@ pub(super) const TIPS: &[Tip] = &[
     Tip {
         title: "Advancing an age",
         lead: [
-            "Research two technologies from your current age at a ",
-            "library",
+            "At a library, complete the current level of ",
+            "three of the four tracks",
             " to unlock the next age.",
         ],
-        detail: "Each age raises your population and storage limits. Build a second library to \
-                 run two research projects at once.",
+        detail: "You can catch up on a skipped track later. City improvements are optional. \
+                 Build a second library to run two projects at once.",
         scene: Scene::Terrace,
         icon: Icon::Building(BuildingType::Library),
     },
