@@ -113,15 +113,13 @@ A new order, `GameCommand::Resign`, in single-player and multiplayer, from the p
 
 ### The Profile page
 
-The button at the bottom of the main menu (the address signed in, or "Profile") opens the player's profile, a page of its own: the account on the left (who the player is, signing in, and everything else done with an account, each step in place) and the match history on the right. A window too narrow for both shows one at a time, by a tab, and there a guest is asked to sign in over the list. The main menu has no History button: the first build had one, and the account in a panel over the screen; only the Multiplayer screen, which a player in a lobby can't leave for another page, still opens the account as a panel.
+Open **Profile** from the main menu. The button shows the email address when signed in. The sidebar shows the account and a record for each mode with matches, wins, time played and most-played empire. On smaller screens these move to **Stats & account** beside the **Match history** tab.
 
-The match history:
+**Manage account** opens the same panel as Multiplayer. Guests can choose **Sign in** to go directly to the email field. Closing the panel returns to the same history view. Changing accounts resets the list to the newest page.
 
-- **Top:** the summary, multiplayer and single-player side by side: matches, wins, time played, most-played empire.
-- **List:** newest first, with a filter (all, multiplayer, single-player). A row has the date, map, how the match was won, its length, the outcome, the player's empire and leader, and who else was in it.
-- **An entry opened:** the results table (each player's name, empire, leader, outcome, age reached, population, land, wonders, goals reached, loot), the graphs while they are kept, and Watch replay where there is one.
-- The end-of-match screen gets a Results button that opens the entry, on the Profile page.
-- When the server cannot be reached the page says so; nothing else in the game waits on it.
+The history lists matches newest first, with filters for multiplayer and single-player. Each row shows the ruler portrait, empire, leader, match settings, opponents, mode, duration, outcome and date. Hover for truncated details. Newer and Older appear when there are multiple pages. If the server is unreachable, the player can retry.
+
+Selecting a match or choosing **Results** after a match opens the results table and graphs. While a replay is available, **Watch replay** and **Download replay** stay below the results.
 
 ### Graphs
 
