@@ -216,6 +216,18 @@ impl Gallery {
         }
     }
 
+    /// Borrow the current scene for the first-run invitation without
+    /// requesting a second painting or retaining it beyond the menu.
+    pub(super) fn banner(&self, contexts: &mut EguiContexts) -> (Scene, Option<egui::TextureId>) {
+        let Some(layer) = self.visible.as_ref() else {
+            return (self.scene, None);
+        };
+        (
+            layer.scene,
+            Some(contexts.add_image(EguiTextureHandle::Weak(layer.image.id()))),
+        )
+    }
+
     /// Returns the wordmark texture for the stationary foreground.
     pub(in crate::ui) fn paint(
         &mut self,

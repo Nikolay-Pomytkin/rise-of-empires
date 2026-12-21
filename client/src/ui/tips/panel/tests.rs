@@ -1,5 +1,6 @@
 //! Exercise both input paths with real egui passes before any assets arrive.
 use super::*;
+use crate::ui;
 use egui::{Event, Modifiers, PointerButton, Pos2};
 
 fn pass(ctx: &egui::Context, compact: bool, events: Vec<Event>) -> (Option<Action>, bool) {
@@ -120,8 +121,11 @@ fn every_tip_fits_the_screen_and_clears_its_footer() {
                 compact,
                 ..Default::default()
             };
-            for tip in TIPS {
-                let l = panel.layout(&ctx, tip, &Settings::default()).unwrap();
+            for (index, tip) in TIPS.iter().enumerate() {
+                let l = panel
+                    .card(index, tip, &Settings::default())
+                    .layout(&ctx)
+                    .unwrap();
                 assert!(
                     screen.contains_rect(l.panel),
                     "{} {:?} {:?}",
