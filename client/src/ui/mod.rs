@@ -16,6 +16,7 @@ mod fullscreen;
 mod goals_panel;
 mod graphs;
 mod group_tabs;
+mod guide_card;
 mod hints;
 mod hud_bar;
 mod idle_buttons;
@@ -106,6 +107,11 @@ impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PauseMenuState>()
             .add_systems(OnEnter(GameState::InGame), pause_menu::prepare)
+            .add_systems(
+                OnEnter(GameState::MainMenu),
+                pause_menu::prepare
+                    .run_if(|settings: Res<crate::settings::Settings>| !settings.tutorial_offered),
+            )
             // The Save Game and Load Game screens, over the pause menu or
             // the match setup screen.
             .init_resource::<SavesMenu>()
@@ -215,6 +221,7 @@ impl Plugin for UiPlugin {
                 EguiPrimaryContextPass,
                 tutorial::ui_tutorial
                     .after(tracker::ui_tracker)
+                    .after(goals_panel::ui_goals_panel)
                     .run_if(in_state(GameState::InGame)),
             )
             // Hints when something happens in a match that they explain.
@@ -342,7 +349,9 @@ impl Plugin for UiPlugin {
                 (
                     top_bar::ui_top_bar,
                     event_log::ui_event_log,
-                    ui_empires_panel.after(tips::ui_tips),
+                    ui_empires_panel
+                        .after(tips::ui_tips)
+                        .after(tutorial::ui_tutorial),
                     goals_panel::ui_goals_panel.after(top_bar::ui_top_bar),
                     tracker::ui_tracker.after(top_bar::ui_top_bar),
                     ui_selection_panel,

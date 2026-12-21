@@ -226,8 +226,8 @@ fn move_camera(
     else {
         return;
     };
-    // A painted tip owns the arrows. A live match still pans normally.
-    let blocked = !window.focused || tips.modal();
+    // The map stays still under painted tips and tutorial cards.
+    let blocked = !window.focused || tips.holds();
     if game.is_changed() || blocked {
         // Never resume a glide or replay scroll input from a menu.
         *motion = CameraMotion::default();

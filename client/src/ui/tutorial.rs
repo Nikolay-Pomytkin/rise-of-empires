@@ -5,22 +5,26 @@
 //! Presentation only. Each goal is checked off from the snapshots and the
 //! selection ([`Facts`], [`reached`]), never from the sim, and the steps
 //! only say what to do: the player does it with the game's own controls. A
-//! plaque opens the match and another closes the tutorial; while either is
+//! painted card opens the match and another closes the tutorial; while either is
 //! up a match the client runs waits, as for the tips (`Tips::holds`). In
 //! between, the goal sits in the top right corner, and the command card
 //! outlines the tile it needs ([`Tutorial::focus`]).
+
+mod cards;
 
 use std::collections::BTreeSet;
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts};
+use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
+use cards::{Choice, Page};
 use shared::{BuildingType, EntityId, EntityType, PlayerId, UnitType, WorldSnapshot};
 
-use super::theme::{self, palette};
+use super::{main_menu::Scene, BuildIcons, PauseMenuState, UnitIcons};
 use crate::game_state::{GameSetupData, GameState};
 use crate::input::SelectionState;
 use crate::session::SimSession;
+use crate::settings::Settings;
 
 /// What a step asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,7 +74,9 @@ impl Focus {
 /// One step of the tutorial.
 pub struct Step {
     pub title: &'static str,
-    /// What to do, and why. `{rival}` is replaced by the way to the rival's
+    /// The middle span highlights the action or target.
+    pub instruction: [&'static str; 3],
+    /// Why it matters or where to look. `{rival}` is replaced by the way to the rival's
     /// town, as a direction on the screen.
     pub text: &'static str,
     pub goal: Goal,
@@ -81,60 +87,57 @@ pub struct Step {
 pub const STEPS: &[Step] = &[
     Step {
         title: "Select your citizens",
-        text: "Your citizens stand beside your Small City. Hold the left button and drag a \
-               box around them to select them.",
+        instruction: ["Hold the left mouse button and ", "drag a box", " around your citizens."],
+        text: "Find them beside your Small City, dressed in your team color.",
         goal: Goal::SelectCitizens,
         focus: None,
     },
     Step {
         title: "Build a farm",
-        text: "With citizens selected, choose Farm under Civilian and click open ground \
-               near your Small City. Your citizens build it, then work it for food. \
-               Open the catalog to see names and prices together.",
+        instruction: ["Choose ", "Farm under Civilian", " and click open ground near your Small City."],
+        text: "Citizens build the farm, then work it for food. Open the catalog to see names and prices.",
         goal: Goal::Placed(BuildingType::Farm),
         focus: Some(Focus::Building(BuildingType::Farm)),
     },
     Step {
         title: "Cut wood",
-        text: "Select a citizen and build a lumber camp at the edge of a forest. The more \
-               trees beside it, the more woodcutters it takes.",
+        instruction: ["Select a citizen and build a ", "lumber camp", " beside a forest."],
+        text: "The more trees along its edge, the more woodcutters can work there.",
         goal: Goal::Placed(BuildingType::LumberCamp),
         focus: Some(Focus::Building(BuildingType::LumberCamp)),
     },
     Step {
         title: "Quarry stone",
-        text: "Stone comes from mountains. Build a mine right against one, and your \
-               quarrymen work its peaks.",
+        instruction: ["Build a ", "mine", " against the foot of a mountain."],
+        text: "Your citizens quarry stone from the peaks that touch the mine.",
         goal: Goal::Placed(BuildingType::Mine),
         focus: Some(Focus::Building(BuildingType::Mine)),
     },
     Step {
         title: "Train citizens",
-        text: "More hands bring in more. Click your Small City and train citizens until \
-               you have six. New ones find work by themselves, or right click a building \
-               to send them.",
+        instruction: ["Select your Small City and train citizens until you have ", "six in total", "."],
+        text: "New citizens find work on their own. To assign one, select them and right-click a workplace.",
         goal: Goal::Citizens(6),
         focus: Some(Focus::Train(UnitType::Citizen)),
     },
     Step {
         title: "Build a barracks",
-        text: "Soldiers are trained at a barracks. Select a citizen, pick Military on the \
-               command card, then the barracks, and place it in your town.",
+        instruction: ["Select a citizen, choose ", "Barracks under Military", " and place it in town."],
+        text: "When construction finishes, you can train soldiers there.",
         goal: Goal::Placed(BuildingType::Barracks),
         focus: Some(Focus::Building(BuildingType::Barracks)),
     },
     Step {
         title: "Raise an army",
-        text: "Once the barracks stands, click it and train three soldiers: hoplites hold \
-               the line, slingers strike from behind them.",
+        instruction: ["Select the barracks and train ", "three soldiers", "."],
+        text: "Hoplites hold the line while slingers attack from behind them.",
         goal: Goal::Soldiers(3),
         focus: Some(Focus::TrainSoldiers),
     },
     Step {
         title: "Attack",
-        text: "Your rival's town lies to the {rival}. Select your soldiers, press A, then \
-               click toward it: they fight everything they meet on the way. Bring down one \
-               of their soldiers or buildings.",
+        instruction: ["Select your soldiers, press ", "A", " and click toward the rival town."],
+        text: "Head {rival} and bring down one enemy unit or building. Your soldiers attack as they march.",
         goal: Goal::RivalFalls,
         focus: None,
     },
@@ -231,11 +234,11 @@ enum Phase {
     /// Not in a tutorial match.
     #[default]
     Off,
-    /// The opening plaque.
+    /// The opening card.
     Welcome,
     /// Working through [`STEPS`].
     Goals,
-    /// The closing plaque.
+    /// The closing card.
     Finished,
     /// Done or skipped: the match goes on as any other.
     Over,
@@ -249,12 +252,14 @@ pub struct Tutorial {
     step: usize,
     /// The facts last looked at, and their tick.
     seen: Option<(u64, Facts)>,
+    /// One 1080p painting, released as soon as its card closes.
+    painting: Option<Handle<Image>>,
     /// The way to the rival's town, for the attack step.
     rival: &'static str,
 }
 
 impl Tutorial {
-    /// Whether a plaque is up, which a match the client runs waits for.
+    /// Whether a card is up, which a match the client runs waits for.
     pub fn holds(&self) -> bool {
         matches!(self.phase, Phase::Welcome | Phase::Finished)
     }
@@ -298,7 +303,7 @@ pub fn reset_tutorial(mut tutorial: ResMut<Tutorial>) {
 }
 
 /// Start the tutorial once its match has begun, and check the goals off
-/// with each new snapshot. Keeps the tips' hold in step with its plaques.
+/// with each new snapshot. Keeps the tips' hold in step with its cards.
 pub fn track_tutorial(
     session: NonSend<SimSession>,
     setup: Res<GameSetupData>,
@@ -350,183 +355,83 @@ pub fn track_tutorial(
         _ => None,
     };
     tutorial.advance(&now, before.as_ref());
+    if tutorial.holds() {
+        tips.tutorial_holds = true;
+    }
     tutorial.seen = Some((snapshot.tick, now));
 }
 
-const PLAQUE_WIDTH: f32 = 380.0;
-const PANEL_WIDTH: f32 = 300.0;
-const BUTTON_SIZE: egui::Vec2 = egui::vec2(180.0, 30.0);
-
+#[allow(clippy::too_many_arguments)]
 pub fn ui_tutorial(
     mut contexts: EguiContexts,
     keyboard: Res<ButtonInput<KeyCode>>,
     mut tutorial: ResMut<Tutorial>,
     mut next_state: ResMut<NextState<GameState>>,
+    settings: Res<Settings>,
+    server: Res<AssetServer>,
+    images: Res<Assets<Image>>,
+    pause: Res<PauseMenuState>,
+    buildings: Res<BuildIcons>,
+    units: Res<UnitIcons>,
 ) {
-    let Ok(ctx) = contexts.ctx_mut() else {
+    let (page, scene) = match tutorial.phase {
+        Phase::Off | Phase::Over => return,
+        Phase::Welcome => (Page::Welcome, Scene::Rome),
+        Phase::Finished => (Page::Finished, Scene::Harbor),
+        Phase::Goals => {
+            let sheet = pause.texture(&mut contexts, &images);
+            let icon = match STEPS[tutorial.step].goal {
+                Goal::Placed(kind) => buildings.0.get(&kind),
+                Goal::SelectCitizens | Goal::Citizens(_) => units.0.get(&(UnitType::Citizen, 1)),
+                Goal::Soldiers(_) => units.0.get(&(UnitType::Infantry, 1)),
+                Goal::RivalFalls => units.0.get(&(UnitType::Archer, 1)),
+            };
+            let picture = icon
+                .filter(|h| images.contains(h.id()))
+                .map(|h| contexts.add_image(EguiTextureHandle::Weak(h.id())));
+            let Ok(ctx) = contexts.ctx_mut() else { return };
+            if cards::objective(ctx, &tutorial, &settings, sheet, picture) {
+                tutorial.phase = Phase::Over;
+            }
+            return;
+        }
+    };
+    let sheet = pause.texture(&mut contexts, &images);
+    let painting = tutorial
+        .painting
+        .get_or_insert_with(|| server.load(scene.path(1080)));
+    let picture = images
+        .contains(painting.id())
+        .then(|| contexts.add_image(EguiTextureHandle::Weak(painting.id())));
+    let Ok(ctx) = contexts.ctx_mut() else { return };
+    let Some(choice) = page
+        .show(ctx, scene, sheet, picture)
+        .or_else(|| page.shortcut(&keyboard))
+    else {
         return;
     };
-    match tutorial.phase {
-        Phase::Off | Phase::Over => {}
-        Phase::Welcome => {
-            let (begin, skip) = plaque(
-                ctx,
-                "Welcome to Rise of Empires",
-                "This short tutorial walks you through building a town and winning your \
-                 first fight. Each goal waits in the top right corner and moves on as soon \
-                 as you have done it, and the command card outlines what you need. Your \
-                 rival here is peaceful: take your time.",
-                ("Begin", "Skip the tutorial"),
-            );
-            if begin || keyboard.just_pressed(KeyCode::Enter) {
-                tutorial.phase = Phase::Goals;
-            } else if skip || keyboard.just_pressed(KeyCode::Escape) {
-                tutorial.phase = Phase::Over;
-            }
-        }
-        Phase::Goals => {
-            if goal_panel(ctx, &tutorial) {
-                tutorial.phase = Phase::Over;
-            }
-        }
-        Phase::Finished => {
-            let (play_on, leave) = plaque(
-                ctx,
-                "Well done",
-                "You have built a town, raised an army and won your first fight. From \
-                 here, build a library to research and advance through the ages, found \
-                 more cities, and trade. Tips and hints will keep you company in every \
-                 match.",
-                ("Keep playing", "Main menu"),
-            );
-            if play_on || keyboard.just_pressed(KeyCode::Escape) {
-                tutorial.phase = Phase::Over;
-            } else if leave {
-                tutorial.phase = Phase::Over;
-                next_state.set(GameState::MainMenu);
-            }
-        }
-    }
-}
-
-/// The tutorial offered on the main menu, the first time the game starts.
-/// `Some(true)` to play it, `Some(false)` not to.
-pub fn offer(ctx: &egui::Context, keyboard: &ButtonInput<KeyCode>) -> Option<bool> {
-    let (play, not_now) = plaque(
-        ctx,
-        "New to Rise of Empires?",
-        "A short tutorial teaches the basics: gathering, building, training and \
-         fighting. You can play it at any time from the main menu.",
-        ("Play the tutorial", "Not now"),
-    );
-    if play || keyboard.just_pressed(KeyCode::Enter) {
-        Some(true)
-    } else if not_now || keyboard.just_pressed(KeyCode::Escape) {
-        Some(false)
+    tutorial.painting = None;
+    tutorial.phase = if page == Page::Welcome && choice == Choice::Primary {
+        Phase::Goals
     } else {
-        None
-    }
-}
-
-/// A plaque in the middle of the screen over a shade that takes the
-/// pointer, with a main button and a second one. Returns which was clicked.
-fn plaque(ctx: &egui::Context, title: &str, text: &str, buttons: (&str, &str)) -> (bool, bool) {
-    let screen = ctx.viewport_rect();
-    egui::Area::new(egui::Id::new("tutorial_scrim"))
-        .order(egui::Order::Foreground)
-        .fixed_pos(screen.min)
-        .show(ctx, |ui| {
-            let (rect, _) = ui.allocate_exact_size(screen.size(), egui::Sense::click_and_drag());
-            ui.painter()
-                .rect_filled(rect, 0.0, theme::with_alpha(palette::INK_DEEP, 110));
-        });
-    ctx.move_to_top(egui::LayerId::new(
-        egui::Order::Foreground,
-        egui::Id::new("tutorial_plaque"),
-    ));
-    let (mut first, mut second) = (false, false);
-    egui::Area::new(egui::Id::new("tutorial_plaque"))
-        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .order(egui::Order::Foreground)
-        .show(ctx, |ui| {
-            let frame = theme::plaque_frame()
-                .inner_margin(egui::Margin::symmetric(20, 16))
-                .show(ui, |ui| {
-                    ui.set_width(PLAQUE_WIDTH);
-                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 10.0);
-                    let heading = theme::display_galley(ui, title, 19.0, 1.0, palette::GOLD);
-                    let (rect, _) = ui.allocate_exact_size(heading.size(), egui::Sense::hover());
-                    ui.painter().galley(rect.min, heading, palette::GOLD);
-                    body(ui, text, PLAQUE_WIDTH, 13.5);
-                    ui.horizontal(|ui| {
-                        first =
-                            theme::atlas_button_primary(ui, buttons.0, BUTTON_SIZE, true).clicked();
-                        let gap = PLAQUE_WIDTH - 2.0 * BUTTON_SIZE.x - 8.0;
-                        ui.add_space(gap.max(0.0));
-                        second = theme::atlas_button(ui, buttons.1, BUTTON_SIZE, true).clicked();
-                    });
-                });
-            theme::paint_plaque_ornaments(ui.painter(), frame.response.rect);
-        });
-    (first, second)
-}
-
-/// The current goal, in the top right corner under the limits panel.
-/// Returns whether the player skipped the rest.
-fn goal_panel(ctx: &egui::Context, tutorial: &Tutorial) -> bool {
-    let Some(step) = STEPS.get(tutorial.step) else {
-        return false;
+        if page == Page::Finished && choice == Choice::Secondary {
+            next_state.set(GameState::MainMenu);
+        }
+        Phase::Over
     };
-    let text = step.text.replace("{rival}", tutorial.rival);
-    let mut skip = false;
-    // Under the pins, if any are up.
-    let top = super::limits::below_column(ctx, 58.0);
-    egui::Area::new(egui::Id::new("tutorial_goal"))
-        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, top))
-        .order(egui::Order::Middle)
-        .show(ctx, |ui| {
-            theme::plaque_frame()
-                .inner_margin(egui::Margin::symmetric(14, 10))
-                .show(ui, |ui| {
-                    ui.set_width(PANEL_WIDTH);
-                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                    let count = format!("Tutorial · {} of {}", tutorial.step + 1, STEPS.len());
-                    ui.label(
-                        egui::RichText::new(count)
-                            .size(11.0)
-                            .color(palette::PARCHMENT_DIM),
-                    );
-                    let title = theme::display_galley(ui, step.title, 16.0, 0.8, palette::GOLD);
-                    let (rect, _) = ui.allocate_exact_size(title.size(), egui::Sense::hover());
-                    ui.painter().galley(rect.min, title, palette::GOLD);
-                    body(ui, &text, PANEL_WIDTH, 12.5);
-                    skip = ui
-                        .add(
-                            egui::Label::new(
-                                egui::RichText::new("Skip the tutorial")
-                                    .size(11.0)
-                                    .underline()
-                                    .color(palette::PARCHMENT_DIM),
-                            )
-                            .sense(egui::Sense::click()),
-                        )
-                        .clicked();
-                });
-        });
-    skip
 }
 
-fn body(ui: &mut egui::Ui, text: &str, width: f32, size: f32) {
-    let galley = theme::wrapped_galley(
-        ui,
-        text,
-        egui::FontId::proportional(size),
-        palette::PARCHMENT,
-        width,
-        usize::MAX,
-    );
-    let (rect, _) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
-    ui.painter().galley(rect.min, galley, palette::PARCHMENT);
+/// Use the already loaded menu painting for the one-time invitation.
+pub(super) fn offer(
+    ctx: &egui::Context,
+    keyboard: &ButtonInput<KeyCode>,
+    sheet: Option<egui::TextureId>,
+    (scene, picture): (Scene, Option<egui::TextureId>),
+) -> Option<bool> {
+    Page::Invitation
+        .show(ctx, scene, sheet, picture)
+        .or_else(|| Page::Invitation.shortcut(keyboard))
+        .map(|choice| choice == Choice::Primary)
 }
 
 #[cfg(test)]
@@ -545,12 +450,13 @@ mod tests {
         for step in STEPS {
             assert!(step.title.len() <= 24, "{}", step.title);
             assert!(
-                step.text.len() <= 260,
+                step.instruction.concat().len() + step.text.len() <= 260,
                 "{}: {}",
                 step.title,
                 step.text.len()
             );
             assert!(!step.text.contains("  "), "{}", step.title);
+            assert!(!step.instruction[1].is_empty());
         }
         assert!(STEPS
             .iter()
