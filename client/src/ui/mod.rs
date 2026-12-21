@@ -287,7 +287,8 @@ impl Plugin for UiPlugin {
                 EguiPrimaryContextPass,
                 account_panel::ui_account_panel
                     .after(ui_multiplayer)
-                    .run_if(in_state(GameState::Multiplayer)),
+                    .after(profile_screen::ui_profile_screen)
+                    .run_if(in_state(GameState::Multiplayer).or_else(in_state(GameState::Profile))),
             )
             // Menu fonts (installed once; active from the next egui pass)
             .add_systems(EguiPrimaryContextPass, theme::install_menu_fonts)
@@ -295,7 +296,7 @@ impl Plugin for UiPlugin {
             // Keep the same painting when moving between the main menu and setup.
             .add_systems(OnEnter(GameState::InGame), main_menu::release)
             .add_systems(OnEnter(GameState::Multiplayer), pause_menu::prepare)
-            .add_systems(OnEnter(GameState::Profile), main_menu::release)
+            .add_systems(OnEnter(GameState::Profile), pause_menu::prepare)
             // Main menu (only in MainMenu state)
             .add_systems(
                 EguiPrimaryContextPass,
