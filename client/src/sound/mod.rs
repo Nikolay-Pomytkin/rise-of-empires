@@ -423,7 +423,7 @@ fn mix(
     } else {
         1
     };
-    if !in_game || paused || loading.0 || news.ending_shown() {
+    if !in_game || paused || loading.waiting() || news.ending_shown() {
         mixer.quiet();
     } else if let Ok((transform, Projection::Orthographic(projection))) = camera.single() {
         let listener = Listener {
@@ -451,7 +451,7 @@ fn mix(
         &clips,
         music::theme(era),
         &settings,
-        in_game && !loading.0,
+        in_game && !loading.waiting(),
     );
     let level = music::volume(&settings, paused);
     if let Some(output) = mixer.output.as_mut() {

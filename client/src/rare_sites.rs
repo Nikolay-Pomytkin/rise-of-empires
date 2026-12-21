@@ -18,7 +18,10 @@ use crate::input::{BuildingPlacementState, InputState, SelectionState};
 use crate::iso::grid_to_screen;
 use crate::render::ArtAssets;
 use crate::session::{MatchInfo, SimSession};
-use crate::ui::theme::{self, palette};
+use crate::ui::{
+    theme::{self, palette},
+    tooltip,
+};
 
 /// How far from a site's middle the pointer may be, along each axis, for it
 /// to be the site under the pointer, in tiles: its square and a little.
@@ -276,51 +279,49 @@ pub fn ui_rare_site_tooltip(
         .fixed_pos(at)
         .show(ctx, |ui| {
             theme::hud_frame().show(ui, |ui| {
-                ui.set_max_width(280.0);
-                ui.horizontal_top(|ui| {
-                    if let Some(texture) = portrait {
-                        ui.add(egui::Image::new((texture, egui::vec2(56.0, 56.0))));
+                let picture = portrait.map(|base| theme::Portrait { base, team: None });
+                tooltip::heading_with_picture(
+                    ui,
+                    if revealed { &def.name } else { "Rare resource" },
+                    None,
+                    picture,
+                );
+                if !revealed {
+                    let age = info
+                        .tech_tree()
+                        .get_age(&def.revealed_in)
+                        .map_or(def.revealed_in.as_str(), |age| age.name.as_str());
+                    line(ui, &format!("What it is shows in the {age}."));
+                    return;
+                }
+
+                dim(ui, &def.description);
+                line(
+                    ui,
+                    &format!(
+                        "Each merchant camped here: +{} {} a minute, more inside your borders",
+                        def.per_minute,
+                        def.resource.word()
+                    ),
+                );
+                for effect in &def.effects {
+                    if let Some(text) = effect.describe() {
+                        line(ui, &format!("• {text}"));
                     }
-                    ui.vertical(|ui| {
-                        if !revealed {
-                            title(ui, "Rare resource");
-                            let age = info
-                                .tech_tree()
-                                .get_age(&def.revealed_in)
-                                .map_or(def.revealed_in.as_str(), |age| age.name.as_str());
-                            line(ui, &format!("What it is shows in the {age}."));
-                            return;
-                        }
-                        title(ui, &def.name);
-                        dim(ui, &def.description);
-                        line(
-                            ui,
-                            &format!(
-                                "Each merchant camped here: +{} {} a minute, more inside your borders",
-                                def.per_minute,
-                                def.resource.word()
-                            ),
-                        );
-                        for effect in &def.effects {
-                            if let Some(text) = effect.describe() {
-                                line(ui, &format!("• {text}"));
-                            }
-                        }
-                        if let Some(text) = hold_line(player.rares.contains(&site.rare), mine) {
-                            good(ui, &text);
-                        }
-                        // How to camp here, while nobody of theirs has.
-                        if mine == 0 {
-                            dim(
-                                ui,
-                                &format!(
-                                    "Right-click it with merchants to camp ({} places)",
-                                    shared::MERCHANT_SPOTS
-                                ),
-                            );
-                        }
-                    });
-                });
+                }
+                if let Some(text) = hold_line(player.rares.contains(&site.rare), mine) {
+                    good(ui, &text);
+                }
+                // How to camp here, while nobody of theirs has.
+                if mine == 0 {
+                    dim(
+                        ui,
+                        &format!(
+                            "Right-click it with merchants to camp ({} places)",
+                            shared::MERCHANT_SPOTS
+                        ),
+                    );
+                }
             });
         });
 }
@@ -339,32 +340,16 @@ fn hold_line(held: bool, mine: usize) -> Option<String> {
     }
 }
 
-fn title(ui: &mut egui::Ui, text: &str) {
-    ui.label(
-        egui::RichText::new(text)
-            .color(palette::GOLD_BRIGHT)
-            .strong(),
-    );
-}
-
 fn line(ui: &mut egui::Ui, text: &str) {
-    ui.label(
-        egui::RichText::new(text)
-            .color(palette::PARCHMENT)
-            .size(12.0),
-    );
+    tooltip::line(ui, text, palette::PARCHMENT);
 }
 
 fn dim(ui: &mut egui::Ui, text: &str) {
-    ui.label(
-        egui::RichText::new(text)
-            .color(palette::PARCHMENT_DIM)
-            .size(12.0),
-    );
+    tooltip::line(ui, text, egui::Color32::from_rgb(193, 203, 211));
 }
 
 fn good(ui: &mut egui::Ui, text: &str) {
-    ui.label(egui::RichText::new(text).color(palette::BONUS).size(12.0));
+    tooltip::line(ui, text, palette::BONUS);
 }
 
 #[cfg(test)]

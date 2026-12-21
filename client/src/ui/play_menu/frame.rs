@@ -125,11 +125,43 @@ pub(in crate::ui) fn action_button(
     primary: bool,
     active: bool,
 ) -> bool {
-    let p = ui.painter();
     let response = active.then(|| button(ui, r, name));
     let hot = response
         .as_ref()
         .is_some_and(|b| b.hovered() || b.has_focus());
+    paint_action(ui, r, name, frame, primary, active, hot);
+    response.is_some_and(|r| r.clicked())
+}
+
+/// Same buttons inside flowing layouts, including tooltips on disabled options.
+pub(in crate::ui) fn flow_button(
+    ui: &mut Ui,
+    name: &str,
+    size: egui::Vec2,
+    primary: bool,
+    active: bool,
+) -> Response {
+    let (_, r) = ui.allocate_space(size);
+    let response = if active {
+        button(ui, r, name)
+    } else {
+        ui.interact(r, ui.id().with(name), Sense::hover())
+    };
+    let hot = active && (response.hovered() || response.has_focus());
+    paint_action(ui, r, name, None, primary, active, hot);
+    response
+}
+
+fn paint_action(
+    ui: &Ui,
+    r: Rect,
+    name: &str,
+    frame: Option<TextureId>,
+    primary: bool,
+    active: bool,
+    hot: bool,
+) {
+    let p = ui.painter();
     let ink = if primary && active {
         theme::crown_primary(p, r, frame, hot)
     } else {
@@ -150,8 +182,14 @@ pub(in crate::ui) fn action_button(
             MUTED
         }
     };
-    title(ui, r, name, r.height() * 20. / 46., ink, true);
-    response.is_some_and(|r| r.clicked())
+    title(
+        ui,
+        r.shrink2(vec2(6., 0.)),
+        name,
+        r.height() * 20. / 46.,
+        ink,
+        true,
+    );
 }
 
 struct Layout {

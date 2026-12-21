@@ -427,16 +427,6 @@ impl MatchInfo {
         self.goals().iter().find(|goal| goal.id == id)
     }
 
-    /// What `goal` asks of a player with `holdings`, line by line, each
-    /// with whether they have it, as a building's [`Self::checklist`].
-    pub fn goal_checklist(
-        &self,
-        goal: &shared::GoalDef,
-        holdings: &shared::Holdings,
-    ) -> Vec<Checked> {
-        checked(&goal.requires, holdings)
-    }
-
     /// The first thing `building` requires that `player` lacks, as the
     /// placement ghost says it: "Requires 6 farms (4 of 6)".
     pub fn requires_first(
@@ -1535,7 +1525,7 @@ pub fn drive_sim(
         .current
         .as_ref()
         .is_some_and(|snapshot| snapshot.tick > 0);
-    let waiting = (art_loading.0 || tips.holds()) && !session.remote;
+    let waiting = (art_loading.waiting() || tips.holds()) && !session.remote;
     if waiting && begun {
         // And doesn't make up the time when it comes.
         session.accumulator = 0.0;

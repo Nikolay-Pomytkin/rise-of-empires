@@ -27,7 +27,9 @@ use shared::{
 };
 
 use super::cost;
+use super::selection::UnitStats;
 use super::theme::{self, palette};
+use super::tooltip;
 use crate::input::{Armed, BuildingPlacementState, SelectionState};
 use crate::render::ArtAssets;
 use crate::session::SimSession;
@@ -167,8 +169,8 @@ fn order_tiles(armed: Option<Armed>) -> [Tile; 3] {
         Tile {
             title: "Attack-move".to_owned(),
             subtitle: waiting(Armed::AttackMove, "Fight on the way"),
-            tooltip: "Then click the map: they go there, fighting whatever \
-                      they meet on the way. Right click a rival's unit or building to attack it. \
+            tooltip: "Click a destination to fight enemies along the way. \
+                      Right-click an enemy unit or building to attack it directly. \
                       A plain move walks past enemies."
                 .to_owned(),
             enabled: true,
@@ -179,9 +181,9 @@ fn order_tiles(armed: Option<Armed>) -> [Tile; 3] {
         Tile {
             title: "Patrol".to_owned(),
             subtitle: waiting(Armed::Patrol, "Back and forth"),
-            tooltip: "Then click the map: they walk back and forth between where \
-                      they stand and there, fighting what they meet as their \
-                      stance allows, until they are given another order."
+            tooltip: "Click a destination. Your units patrol between here and there \
+                      until you give another order. Their stance determines which \
+                      enemies they fight."
                 .to_owned(),
             enabled: true,
             selected: armed == Some(Armed::Patrol),
@@ -229,10 +231,7 @@ fn stance_tile(stance: Stance, chosen: bool) -> Tile {
     Tile {
         title: stance.label().to_owned(),
         subtitle: subtitle.to_owned(),
-        tooltip: format!(
-            "{tooltip} It is for enemies they take on by themselves: an order \
-             to attack something is always carried out."
-        ),
+        tooltip: format!("{tooltip} Direct attack orders override this stance."),
         enabled: true,
         selected: chosen,
         ..Default::default()
@@ -294,6 +293,8 @@ struct Tile {
     progress: Option<f32>,
     /// How many are queued, drawn as a count in the corner.
     badge: Option<usize>,
+    /// The unit this building can train, at its owner's current tier.
+    recruit: Option<UnitStats>,
     /// Keyboard shortcut, drawn in the other corner.
     hotkey: Option<&'static str>,
     /// Art for icon tiles (the build menu).
@@ -519,11 +520,20 @@ pub fn ui_command_card(
     // there: the snapshot doesn't move while paused, so repeated presses
     // would all look affordable and pile up for when the game resumes. The
     // same while a local match waits for its art or its tips.
-    let waiting = (art_loading.0 || tips.holds()) && !session.remote;
+    let waiting = (art_loading.waiting() || tips.holds()) && !session.remote;
     let running = *state.get() == crate::game_state::GameState::InGame && !waiting;
     let mut order: Option<GameCommand> = None;
     let selected = selection.selected.first().copied();
     floating::show_card(ctx, hud.commands, mode, &card, selected, |ui, width| {
+        // A trainer and its upgrade table use the same player bonuses. Other
+        // cards needn't scan the snapshot for wonders.
+        let modifiers = std::cell::LazyCell::new(|| {
+            session
+                .info
+                .as_ref()
+                .map(|info| info.modifiers(&player, &snapshot))
+                .unwrap_or_default()
+        });
         match &card {
             Card::Build => {
                 if !running {
@@ -667,26 +677,16 @@ pub fn ui_command_card(
                                     .map(|(_, now, slots)| (now + here as u32, slots));
                                 let blocker = train_blocker(queue.items.len(), places, room);
                                 let short = cost::shortfall(&cost, &player.resources);
-                                let mut tooltip = match unit {
-                                    UnitType::Warship => format!(
-                                        "Fast ship for fleet battles.\nPopulation {} · Range {}",
-                                        def.population, def.attack_range
-                                    ),
+                                let tooltip = match unit {
+                                    UnitType::Warship => "Fast ship for fleet battles.".to_owned(),
                                     UnitType::HeavyWarship => format!(
-                                        "Slow ship for coastal sieges.\nPopulation {} · Range {}\n{}% damage to buildings · {}% to units",
-                                        def.population, def.attack_range,
+                                        "Slow ship for coastal sieges.\n{}% damage to buildings · {}% to units",
                                         def.vs_buildings, def.vs_units
                                     ),
-                                    _ => format!("Train a {}", def.name),
+                                    UnitType::Citizen if citizen => note.clone(),
+                                    _ => String::new(),
                                 };
-                                if citizen {
-                                    tooltip.push('\n');
-                                    tooltip.push_str(note);
-                                }
-                                let step: ResourceBundle = def.cost_step.clone().into();
-                                if here > 0 {
-                                    tooltip.push_str("\nRight click to cancel one (refunded)");
-                                }
+                                let step = def.cost_step;
                                 // The one being trained now.
                                 let progress = queue
                                     .items
@@ -702,6 +702,8 @@ pub fn ui_command_card(
                                         title: def.name.clone(),
                                         subtitle: blocker.clone().unwrap_or_default(),
                                         tooltip,
+                                        recruit: Some(UnitStats::new(def, &modifiers)),
+                                        time: training_time(def, &modifiers, session.tick_rate),
                                         price: Some(cost),
                                         price_step: (step != ResourceBundle::ZERO).then_some(step),
                                         short,
@@ -807,7 +809,7 @@ pub fn ui_command_card(
                         }
                         // Keyboard shortcuts, unless a text field has the keyboard.
                         // (Orders are dropped while paused; see below.)
-                        if !ctx.egui_wants_keyboard_input() {
+                        if !crate::ui::blocks_shortcuts(ctx) {
                             for (unit, tile) in &tiles {
                                 let pressed = train_hotkey(*unit)
                                     .is_some_and(|(key, _)| keyboard.just_pressed(key));
@@ -841,6 +843,7 @@ pub fn ui_command_card(
                                 &session,
                                 &snapshot,
                                 &player,
+                                modifiers.research_discount(),
                                 *here,
                                 queue_full,
                                 &tier_pictures,
@@ -896,6 +899,7 @@ pub fn ui_command_card(
                     &session,
                     &snapshot,
                     &player,
+                    modifiers.research_discount(),
                     *building_type,
                     queue_full,
                     &tier_pictures,
@@ -938,7 +942,7 @@ pub fn ui_command_card(
                 let clicked = icon_grid(ui, std::iter::once(&tile), width).is_some();
                 // Unless a text field has the keyboard.
                 let pressed =
-                    !ctx.egui_wants_keyboard_input() && keyboard.just_pressed(EXPLORE_KEY.0);
+                    !crate::ui::blocks_shortcuts(ctx) && keyboard.just_pressed(EXPLORE_KEY.0);
                 if clicked || pressed {
                     order = Some(explore_toggle(scouts, *exploring));
                 }
@@ -1020,15 +1024,16 @@ pub fn ui_command_card(
                                 lock.clone().unwrap_or_default()
                             },
                             tooltip: if fitted {
-                                format!("{} unlocked for all your gates.", fitting.kind.label())
-                            } else if let Some(why) = &lock {
-                                format!("{why}. Each gate {what}.")
+                                "Available on all your gates.".to_owned()
                             } else {
-                                format!("Buy {} once for all current and future gates. Each gate {what}.", fitting.kind.label())
+                                format!(
+                                    "Buy once for all current and future gates. Each gate {what}."
+                                )
                             },
                             price: (!fitted).then_some(fitting.cost.clone()),
                             short,
                             enabled: !fitted && lock.is_none() && short == ResourceBundle::ZERO,
+                            blocker: lock,
                             done: fitted,
                             wrap: true,
                             ..Default::default()
@@ -1610,6 +1615,13 @@ fn seconds_label(ticks: u32, tick_rate: u32) -> String {
     }
 }
 
+/// ProductionItem::advance carries hundredths of a tick between updates.
+/// Show the duration of a new order at the current production speed.
+fn training_time(def: &sim::UnitDef, mods: &sim::Modifiers, tick_rate: u32) -> String {
+    let speed = 100 + mods.production_speed_bonus.max(0) as u32;
+    seconds_label((def.train_time_ticks * 100).div_ceil(speed), tick_rate)
+}
+
 fn resource_word(resource: shared::ResourceType) -> &'static str {
     resource.word()
 }
@@ -1969,6 +1981,7 @@ fn research_rows(
     session: &SimSession,
     snapshot: &WorldSnapshot,
     player: &PlayerSnapshot,
+    discount: u32,
     building_type: BuildingType,
     queue_full: bool,
     tier_pictures: &HashMap<(UnitType, u8), theme::Portrait>,
@@ -1995,7 +2008,6 @@ fn research_rows(
             }
         }
     }
-    let discount = info.modifiers(player, snapshot).research_discount();
     let current = tree.get_age(&player.current_age.0).map_or(0, |a| a.order);
 
     let cell = |id: &str, title: &str, about: &str, done: bool, locked: Option<String>| {
@@ -2155,9 +2167,6 @@ fn research_rows(
     }
     rows
 }
-
-/// The side of the picture at the top of an upgrade's tooltip.
-const TOOLTIP_PICTURE: f32 = 96.0;
 
 /// The most columns a research table shows names in; a wider one numbers
 /// its ladders' cells.
@@ -2827,97 +2836,72 @@ fn tutorial_glow(ui: &egui::Ui, rect: egui::Rect) {
 }
 
 fn icon_tooltip(ui: &mut egui::Ui, tile: &Tile) {
-    ui.set_max_width(260.0);
-    if let Some(picture) = tile.picture {
-        let (rect, _) =
-            ui.allocate_exact_size(vec2(TOOLTIP_PICTURE, TOOLTIP_PICTURE), egui::Sense::hover());
-        picture.paint(ui.painter(), rect, Color32::WHITE);
-    }
-    ui.label(
-        egui::RichText::new(&tile.title)
-            .color(palette::GOLD_BRIGHT)
-            .strong(),
-    );
-    if !tile.tooltip.is_empty() {
-        ui.label(
-            egui::RichText::new(&tile.tooltip)
-                .color(palette::PARCHMENT)
-                .size(12.0),
-        );
+    if tile.recruit.is_some() {
+        tooltip::heading(ui, &format!("Train {}", tile.title), tile.hotkey);
+    } else {
+        tooltip::heading_with_picture(ui, &tile.title, tile.hotkey, tile.picture);
     }
     if let Some(price) = tile.price.filter(|_| !tile.done) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            tooltip_note(ui, "Cost", palette::PARCHMENT);
-            cost::line(ui, &price, 12.0, palette::PARCHMENT, &tile.short);
-            if !tile.time.is_empty() {
-                tooltip_note(ui, &format!("· {}", tile.time), palette::PARCHMENT);
-            }
-        });
-    }
-    if let Some(step) = tile.price_step {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            tooltip_note(ui, "Each one ordered adds", palette::PARCHMENT_DIM);
-            cost::line(
+        cost::row(ui, "Cost", &price, palette::GOLD, &tile.short);
+        if let Some(step) = tile.price_step {
+            cost::row(
                 ui,
+                "Each order adds",
                 &step,
-                11.5,
-                palette::PARCHMENT_DIM,
+                palette::GOLD,
                 &ResourceBundle::ZERO,
             );
-        });
+        }
+        if !tile.time.is_empty() {
+            tooltip::line(ui, &format!("Time  ·  {}", tile.time), palette::PARCHMENT);
+        }
+    }
+    if let Some(recruit) = tile.recruit {
+        recruit.show(ui, None);
+    }
+    if !tile.tooltip.is_empty() {
+        tooltip::line(ui, &tile.tooltip, palette::PARCHMENT);
     }
     if tile.done {
-        ui.label(
-            egui::RichText::new("Researched")
-                .color(palette::GOLD)
-                .size(12.0),
-        );
+        tooltip::line(ui, &tile.subtitle, palette::BONUS);
         return;
     }
-    if tile.progress.is_some() {
-        ui.label(
-            egui::RichText::new("In progress")
-                .color(palette::GOLD)
-                .size(12.0),
+    if let Some(progress) = tile.progress {
+        let percent = progress.clamp(0., 1.) * 100.;
+        tooltip::line(
+            ui,
+            &format!("In progress  ·  {percent:.0}%"),
+            palette::GOLD_BRIGHT,
         );
     }
     if !tile.checklist.is_empty() {
-        tooltip_note(ui, "Requires", palette::PARCHMENT);
+        ui.separator();
+        tooltip::line(ui, "Requires", palette::GOLD);
         for line in &tile.checklist {
             checklist_line(ui, line);
         }
     }
-    match tile.pin {
-        Some(true) => tooltip_note(ui, "Pinned. Right-click to unpin it", palette::GOLD),
-        Some(false) => tooltip_note(
-            ui,
-            "Right-click to pin what it requires on screen",
-            palette::PARCHMENT_DIM,
-        ),
-        None => {}
-    }
     // Training one now doesn't stop it saying why another can't be.
     if let Some(blocker) = &tile.blocker {
-        ui.label(
-            egui::RichText::new(blocker)
-                .color(palette::DANGER)
-                .size(12.0),
-        );
+        tooltip::line(ui, blocker, palette::DANGER);
     }
     if tile.unaffordable() {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            tooltip_note(ui, "Need", palette::DANGER);
-            cost::line(
-                ui,
-                &tile.short,
-                12.0,
-                palette::DANGER,
-                &ResourceBundle::ZERO,
-            );
-        });
+        cost::row(ui, "Short by", &tile.short, palette::DANGER, &tile.short);
+    }
+    if let Some(pinned) = tile.pin {
+        let action = if pinned {
+            "Pinned  ·  Right-click to unpin"
+        } else {
+            "Right-click to pin these requirements"
+        };
+        tooltip::line(ui, action, palette::GOLD_BRIGHT);
+    }
+    if tile.badge.is_some_and(|n| n > 0) {
+        tooltip::line(
+            ui,
+            "Right-click to cancel one for a full refund.",
+            palette::GOLD_BRIGHT,
+        );
     }
 }
 
@@ -2950,16 +2934,80 @@ fn checklist_line(ui: &mut egui::Ui, line: &crate::session::Checked) {
                 egui::StrokeKind::Inside,
             );
         }
-        tooltip_note(ui, &line.text, colour);
+        tooltip::line(ui, &line.text, colour);
     });
-}
-
-fn tooltip_note(ui: &mut egui::Ui, text: &str, colour: Color32) {
-    ui.label(egui::RichText::new(text).color(colour).size(12.0));
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn training_tooltip_time_tracks_the_speed_used_by_the_queue() {
+        let data = sim::GameData::embedded();
+        let def = data.unit_defs.for_type(UnitType::Infantry).unwrap();
+        for bonus in [0, 25, 40] {
+            let mods = sim::Modifiers {
+                production_speed_bonus: bonus,
+                ..Default::default()
+            };
+            let mut item = sim::ProductionItem::unit(def, def.cost);
+            let mut ticks = 1;
+            while !item.advance(bonus as u32) {
+                ticks += 1;
+            }
+            assert_eq!(training_time(def, &mods, 20), seconds_label(ticks, 20));
+        }
+    }
+
+    #[test]
+    fn a_narrow_tooltip_wraps_the_price_and_keeps_the_pin_action() {
+        let ctx = egui::Context::default();
+        let tile = Tile {
+            title: "Hanging Gardens".into(),
+            time: "2.5 minutes with 10 builders".into(),
+            price: Some(ResourceBundle::splat(1000)),
+            short: ResourceBundle::splat(120),
+            checklist: vec![crate::session::Checked {
+                text: "6 farms (4 of 6)".into(),
+                met: false,
+            }],
+            pin: Some(false),
+            ..Default::default()
+        };
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(300., 480.));
+        let frame = || {
+            ctx.begin_pass(egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            });
+            egui::Area::new(egui::Id::new("tooltip"))
+                .fixed_pos(egui::pos2(10., 10.))
+                .show(&ctx, |ui| icon_tooltip(ui, &tile));
+            ctx.end_pass()
+        };
+        frame().drop_without_applying_deltas();
+        let output = frame();
+        let mut lines = Vec::new();
+        for shape in &output.shapes {
+            if let egui::Shape::Text(t) = &shape.shape {
+                let bounds = t.galley.rect.translate(t.pos.to_vec2());
+                assert!(
+                    screen.contains_rect(bounds),
+                    "{bounds:?} {:?}",
+                    t.galley.text()
+                );
+                lines.push(t.galley.text());
+            }
+        }
+        assert_eq!(
+            lines.iter().filter(|&&s| s == "1000").count(),
+            ResourceType::ALL.len()
+        );
+        assert!(lines.contains(&"6 farms (4 of 6)"));
+        assert!(lines.contains(&"Short by"));
+        assert!(lines.iter().any(|s| s.contains("Right-click to pin")));
+        output.drop_without_applying_deltas();
+    }
+
     #[test]
     fn a_heavy_warship_has_no_train_hotkey() {
         assert_eq!(train_hotkey(UnitType::HeavyWarship), None);
@@ -3092,7 +3140,7 @@ mod tests {
         player.resources = ResourceBundle::splat(2000);
         let tree = session.info.as_ref().unwrap().tech_tree();
         let rows = |player: &PlayerSnapshot, place| {
-            research_rows(&session, snapshot, player, place, false, &HashMap::new())
+            research_rows(&session, snapshot, player, 0, place, false, &HashMap::new())
         };
         let city = rows(&player, BuildingType::TownCenter);
         assert_eq!(city.len(), 1);

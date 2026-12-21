@@ -8,11 +8,13 @@
 //!
 //! Everything here is read from snapshots; nothing is sent to the sim.
 
+mod finale;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts};
+use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
 use shared::{
     BuildingType, EntityId, EntityType, PlayerId, PlayerStatus, VictoryCondition, WONDERS_TO_WIN,
 };
@@ -21,7 +23,7 @@ use super::theme::{self, palette};
 use crate::camera::MainCamera;
 use crate::fog::FogOfWar;
 use crate::game_state::GameState;
-use crate::input::SelectionState;
+use crate::input::{BuildingPlacementState, SelectionState};
 use crate::iso::grid_to_screen;
 use crate::presentation::VisualMap;
 use crate::session::SimSession;
@@ -41,7 +43,6 @@ const MOST_NOTICES: usize = 4;
 /// minimap. An alarm's ring is a little narrower than this there, so a ring
 /// goes round its fights and two rings seldom sit on top of each other.
 const SITE_APART: f32 = 64.0;
-const BUTTON_SIZE: egui::Vec2 = egui::vec2(240.0, 42.0);
 
 /// One notice, with the seconds it has left.
 struct Notice {
@@ -376,8 +377,6 @@ pub struct BattleNews {
     /// In a match won by wonders, the wonders each player held that count
     /// towards the win, as last seen.
     wonders_held: BTreeMap<PlayerId, u32>,
-    /// Who has won the match by their wonders, if that is how it was won.
-    won_by_wonders: Option<PlayerId>,
     statuses: BTreeMap<PlayerId, PlayerStatus>,
     /// Every player's age, as last seen.
     ages: BTreeMap<PlayerId, String>,
@@ -389,7 +388,7 @@ pub struct BattleNews {
     alarm: Option<Alarm>,
     /// The end of the match for the local player: won, lost, or (after
     /// losing and watching on) won by someone else.
-    ending: Option<Ending>,
+    ending: Option<finale::Report>,
     /// Whether the player has closed the end-of-match screen to watch on.
     /// A new ending brings it up again.
     dismissed: bool,
@@ -407,7 +406,13 @@ impl BattleNews {
     #[cfg(test)]
     pub(crate) fn at_the_end() -> Self {
         Self {
-            ending: Some(Ending::Defeat),
+            ending: Some(finale::Report::new(
+                Ending::Defeat,
+                &SimSession::default(),
+                &crate::session::MatchRoster::default(),
+                PlayerId::PLAYER_1,
+                None,
+            )),
             ..Self::default()
         }
     }
@@ -554,6 +559,7 @@ pub fn watch_the_war(
 
     // A match won by wonders: who is one short of the win, and whose
     // wonders have won it.
+    let mut won_by_wonders = None;
     if victory == VictoryCondition::Wonders {
         if let Some(info) = session.info.as_ref() {
             let held: BTreeMap<PlayerId, u32> = snapshot
@@ -568,7 +574,7 @@ pub fn watch_the_war(
                     news.tell(text, tone.colour());
                 }
             }
-            news.won_by_wonders = snapshot
+            won_by_wonders = snapshot
                 .players
                 .iter()
                 .find(|p| p.status == PlayerStatus::Won)
@@ -641,7 +647,13 @@ pub fn watch_the_war(
         }
     }
     if let Some(ending) = ending(&news.statuses, &statuses, me) {
-        news.ending = Some(ending);
+        news.ending = Some(finale::Report::new(
+            ending,
+            &session,
+            &roster,
+            me,
+            won_by_wonders,
+        ));
         news.dismissed = false;
     }
     news.statuses = statuses;
@@ -658,51 +670,68 @@ pub fn watch_the_war(
     }
 }
 
-/// The notices, in a strip under the leader's medallion.
-pub fn ui_battle_news(mut contexts: EguiContexts, news: Res<BattleNews>) {
-    if news.notices.is_empty() {
+/// Keep the strip below the portrait and any current placement instructions.
+pub fn ui_battle_news(
+    mut contexts: EguiContexts,
+    news: Res<BattleNews>,
+    placement: Res<BuildingPlacementState>,
+    session: NonSend<SimSession>,
+) {
+    if news.notices.is_empty() || (news.ending_shown() && !session.watching()) {
         return;
     }
-    let Ok(ctx) = contexts.ctx_mut() else {
-        return;
-    };
-    egui::Area::new(egui::Id::new("battle_news"))
-        .anchor(
-            egui::Align2::CENTER_TOP,
-            egui::vec2(0.0, super::top_bar::below_center(ctx)),
-        )
-        .order(egui::Order::Foreground)
-        .interactable(false)
+    let Ok(ctx) = contexts.ctx_mut() else { return };
+    let plaque = placement
+        .placing
+        .filter(|_| !session.watching())
+        .and_then(|_| ctx.memory(|m| m.area_rect(egui::Id::new("placement_indicator"))));
+    show_notices(ctx, &news.notices, plaque);
+}
+
+fn show_notices(ctx: &egui::Context, notices: &[Notice], plaque: Option<egui::Rect>) {
+    use egui::{vec2, Align2, FontId, Sense, Stroke, StrokeKind};
+    let top = super::top_bar::below_center(ctx);
+    let top = plaque.map_or(top, |r| top.max(r.bottom() + 6.));
+    let width = (ctx.content_rect().width() - 24.).clamp(56., NEWS_WIDTH);
+    theme::map_label("battle_news")
+        .anchor(Align2::CENTER_TOP, vec2(0., top))
+        .constrain(false)
+        .default_width(width)
         .show(ctx, |ui| {
-            // Wide enough for a new era's notice on one line.
-            ui.set_width(NEWS_WIDTH);
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing.y = 4.;
             ui.vertical_centered(|ui| {
-                for notice in &news.notices {
-                    // Fades over its last second.
-                    let fade = notice.left.clamp(0.0, 1.0);
-                    let colour = notice.colour.gamma_multiply(fade);
-                    // As wide as its line, centred in the strip.
-                    let line = ui
-                        .painter()
-                        .layout_no_wrap(
-                            notice.text.clone(),
-                            egui::FontId::proportional(NEWS_TEXT),
-                            colour,
-                        )
-                        .size()
-                        .x;
-                    let frame = theme::hud_frame().multiply_with_opacity(fade);
-                    let width = (line + frame.total_margin().sum().x + 4.0).min(NEWS_WIDTH);
-                    ui.allocate_ui(egui::vec2(width, 0.0), |ui| {
-                        frame.show(ui, |ui| {
-                            ui.label(
-                                egui::RichText::new(&notice.text)
-                                    .size(NEWS_TEXT)
-                                    .color(colour),
-                            );
-                        });
-                    });
-                    ui.add_space(4.0);
+                for notice in notices {
+                    let mut p = ui.painter().clone();
+                    p.multiply_opacity(notice.left.clamp(0., 1.));
+                    let mut job = egui::text::LayoutJob::simple(
+                        notice.text.clone(),
+                        FontId::proportional(NEWS_TEXT),
+                        notice.colour,
+                        width - 48.,
+                    );
+                    job.halign = egui::Align::Center;
+                    let text = p.layout_job(job);
+                    let size = text.size() + vec2(48., 14.);
+                    let (r, _) = ui.allocate_exact_size(size, Sense::hover());
+                    p.rect(
+                        r,
+                        7.,
+                        palette::HUD,
+                        Stroke::new(1., notice.colour.gamma_multiply(0.75)),
+                        StrokeKind::Inside,
+                    );
+                    for at in [
+                        r.left_center() + vec2(12., 0.),
+                        r.right_center() - vec2(12., 0.),
+                    ] {
+                        theme::paint_diamond(&p, at, 3.5, notice.colour);
+                    }
+                    p.galley(
+                        r.center() - vec2(0., text.size().y * 0.5),
+                        text,
+                        notice.colour,
+                    );
                 }
             });
         });
@@ -755,19 +784,36 @@ pub fn ui_assimilating_labels(
             continue;
         };
         let at = viewport / settings.ui_scale.max(0.1);
-        egui::Area::new(egui::Id::new(("assimilating", entity.id.0)))
+        theme::map_label(("assimilating", entity.id.0))
             .order(egui::Order::Background)
-            .interactable(false)
+            .constrain(false)
             .pivot(egui::Align2::CENTER_BOTTOM)
             .fixed_pos(egui::pos2(at.x, at.y))
             .show(ctx, |ui| {
-                theme::hud_frame().show(ui, |ui| {
-                    ui.label(
-                        egui::RichText::new(format!("Assimilating · {} s", left.div_ceil(rate)))
-                            .size(12.5)
-                            .color(theme::team_color(entity.owner)),
-                    );
-                });
+                // Keep the team colour on the marker so the countdown remains
+                // legible even for a player with a dark banner.
+                let text = ui.painter().layout_no_wrap(
+                    format!("Assimilating · {} s", left.div_ceil(rate)),
+                    egui::FontId::proportional(12.5),
+                    super::top_bar::IVORY,
+                );
+                let (r, _) = ui
+                    .allocate_exact_size(text.size() + egui::vec2(32., 10.), egui::Sense::hover());
+                let p = ui.painter();
+                p.rect(
+                    r,
+                    5.,
+                    palette::HUD,
+                    egui::Stroke::new(1., palette::GOLD_DIM),
+                    egui::StrokeKind::Inside,
+                );
+                theme::paint_diamond(
+                    p,
+                    r.left_center() + egui::vec2(11., 0.),
+                    5.,
+                    theme::team_color(entity.owner),
+                );
+                p.galley(r.min + egui::vec2(22., 5.), text, super::top_bar::IVORY);
             });
     }
 }
@@ -823,84 +869,50 @@ fn ending_words(
 }
 
 /// Victory or defeat, once, and once more when a match the player lost and
-/// went on watching is won: keep watching, or back to the main menu.
+/// went on watching is won.
+#[allow(clippy::too_many_arguments)]
 pub fn ui_match_end(
     mut contexts: EguiContexts,
     mut news: ResMut<BattleNews>,
     mut next_state: ResMut<NextState<GameState>>,
     session: NonSend<SimSession>,
-    roster: Res<crate::session::MatchRoster>,
     record: Res<crate::history::MatchRecord>,
     mut history: ResMut<super::ProfileScreen>,
-    settings: Res<crate::settings::Settings>,
+    settings: Res<Settings>,
+    pause: Res<super::PauseMenuState>,
+    server: Res<AssetServer>,
+    images: Res<Assets<Image>>,
 ) {
-    let Some(ending) = news.ending else {
-        return;
-    };
     // A replay's end is told by its controls.
     if news.dismissed || session.watching() {
         return;
     }
-    let Ok(ctx) = contexts.ctx_mut() else {
+    let Some(report) = news.ending.as_mut() else {
         return;
     };
-    let resigned = session.current.as_ref().is_some_and(|snapshot| {
-        snapshot
-            .players
-            .iter()
-            .any(|player| player.id == session.player && player.resigned)
-    });
-    let (title, line, stay) = ending_words(ending, news.won_by_wonders, resigned, |player| {
-        roster.empire_name(player)
-    });
-    theme::paint_modal_scrim(ctx);
-    // Nothing behind the screen takes a click.
-    let screen = ctx.viewport_rect();
-    egui::Area::new(egui::Id::new("match_end_shield"))
-        .fixed_pos(screen.min)
-        .order(egui::Order::Middle)
-        .show(ctx, |ui| {
-            ui.allocate_rect(screen, egui::Sense::click());
-        });
-    egui::Area::new(egui::Id::new("match_end"))
-        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .order(egui::Order::Foreground)
-        .show(ctx, |ui| {
-            theme::plaque_frame().show(ui, |ui| {
-                // As wide as its heading: a winner's name can be long.
-                ui.set_width(theme::heading_width(ui, title, &line));
-                ui.spacing_mut().item_spacing.y = 10.0;
-                ui.vertical_centered(|ui| {
-                    theme::paint_heading(ui, title, &line);
-                    ui.add_space(14.0);
-                    if theme::atlas_button(ui, stay, BUTTON_SIZE, true).clicked() {
-                        news.dismissed = true;
-                    }
-                    let leave = if session.remote {
-                        "Leave Match"
-                    } else {
-                        "Main Menu"
-                    };
-                    if theme::atlas_button(ui, leave, BUTTON_SIZE, true).clicked() {
-                        news.dismissed = true;
-                        next_state.set(GameState::MainMenu);
-                    }
-                    // The match in the player's history: leave it for its
-                    // entry, by way of the main menu, which tears it down.
-                    let kept = session.remote || settings.match_history;
-                    if let Some(id) = record.entry.filter(|_| kept) {
-                        if theme::atlas_button(ui, "Results", BUTTON_SIZE, true)
-                            .on_hover_text("Leave the match for its results and graphs")
-                            .clicked()
-                        {
-                            news.dismissed = true;
-                            history.open_after_match(id);
-                            next_state.set(GameState::MainMenu);
-                        }
-                    }
-                });
-            });
-        });
+    let scene = report.scene();
+    let painting = report
+        .painting
+        .get_or_insert_with(|| server.load(scene.path(1080)));
+    let picture = images
+        .contains(painting.id())
+        .then(|| contexts.add_image(EguiTextureHandle::Weak(painting.id())));
+    let frame = pause.texture(&mut contexts, &images);
+    let Ok(ctx) = contexts.ctx_mut() else { return };
+    let remote = session.remote;
+    let entry = record.entry.filter(|_| remote || settings.match_history);
+    match report.show(ctx, frame, picture, remote, entry) {
+        None => return,
+        Some(finale::Action::Stay) => (),
+        Some(finale::Action::Leave) => next_state.set(GameState::MainMenu),
+        Some(finale::Action::Results(id)) => {
+            // The main menu tears down the match before opening its record.
+            history.open_after_match(id);
+            next_state.set(GameState::MainMenu);
+        }
+    }
+    report.painting = None;
+    news.dismissed = true;
 }
 
 #[cfg(test)]
@@ -1058,6 +1070,71 @@ mod tests {
     }
 
     #[test]
+    fn the_report_keeps_the_deciding_snapshot_and_only_credits_land_when_earned() {
+        use PlayerStatus::{Defeated, Won};
+        let mut session = SimSession::default();
+        let setup = shared::SkirmishSetup {
+            victory: VictoryCondition::Territory,
+            goals: false,
+            ..default()
+        };
+        session.start_remote(20, 1, &setup, ME);
+        let roster = crate::session::MatchRoster::default();
+        let mut snapshot = world(20 * 3790, &[(ME, Defeated), (RIVAL, Won)]);
+        snapshot.players[0]
+            .researched_techs
+            .push("irrigation".into());
+        snapshot.players[0].looted = shared::ResourceBundle::new(12, 3, 5);
+        snapshot.players[1].land_share = shared::TERRITORY_WIN_PERMILLE;
+        session.current = Some(snapshot.clone());
+        let report = finale::Report::new(Ending::Defeat, &session, &roster, ME, None);
+        snapshot.tick += 60;
+        snapshot.players[0].resigned = true;
+        session.current = Some(snapshot.clone());
+        let resigned = finale::Report::new(Ending::Defeat, &session, &roster, ME, None);
+        assert_eq!(resigned.reason, "You resigned the match.");
+        assert_eq!(report.stats[0].1, "1:03:10");
+        assert_eq!(report.stats[1].1, "Ancient Age");
+        assert_eq!(report.stats[2].1, "1");
+        assert_eq!(report.stats[3], ("Loot taken", "20".into()));
+        assert!(report.reason.contains("Player 2 controls 60%"));
+        snapshot.players[0].resigned = false;
+        snapshot.players[1].land_share -= 1;
+        session.current = Some(snapshot);
+        let conquest = finale::Report::new(Ending::Defeat, &session, &roster, ME, None);
+        assert_eq!(conquest.reason, "Your empire has fallen.");
+    }
+
+    #[test]
+    fn notices_wrap_below_placement_and_leave_the_map_clickable() {
+        use egui::{pos2, vec2, Event, Rect};
+        let mut news = BattleNews::default();
+        news.tell(
+            "Your capital has fallen! Take it back within a minute or lose the match.",
+            palette::DANGER,
+        );
+        for width in [420., 1280.] {
+            let ctx = egui::Context::default();
+            let plaque = Rect::from_min_size(pos2(18., 110.), vec2(360., 100.));
+            let point = pos2(width / 2., plaque.bottom() + 21.);
+            let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 600.));
+            for _ in 0..2 {
+                ctx.begin_pass(egui::RawInput {
+                    screen_rect: Some(screen),
+                    events: vec![Event::PointerMoved(point)],
+                    ..default()
+                });
+                show_notices(&ctx, &news.notices, Some(plaque));
+                ctx.end_pass().drop_without_applying_deltas();
+            }
+            let strip = ctx.memory(|m| m.area_rect(egui::Id::new("battle_news")).unwrap());
+            assert!(screen.contains_rect(strip));
+            assert!(strip.top() > plaque.bottom() && strip.contains(point));
+            assert!(!crate::ui::pointer_over_ui(&ctx));
+        }
+    }
+
+    #[test]
     fn the_finished_screen_comes_up_over_a_match_being_watched() {
         use PlayerStatus::{Defeated, Playing, Won};
         let mut app = App::new();
@@ -1072,7 +1149,7 @@ mod tests {
             app.world_mut().non_send_mut::<SimSession>().current = Some(world(tick, players));
             app.update();
             let news = app.world().resource::<BattleNews>();
-            (news.ending, news.ending_shown())
+            (news.ending.as_ref().map(|e| e.outcome), news.ending_shown())
         };
         let playing = [(ME, Playing), (RIVAL, Playing), (THIRD, Playing)];
         let out = [(ME, Defeated), (RIVAL, Playing), (THIRD, Playing)];

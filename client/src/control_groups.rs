@@ -256,12 +256,12 @@ fn group_keys(
 ) {
     // As for the pointer: nothing while a local match waits for its art or
     // its tips, nor while a text field (the console, chat) has the keys.
-    if (art_loading.0 || tips.holds()) && !session.remote {
+    if (art_loading.waiting() || tips.holds()) && !session.remote {
         return;
     }
     if contexts
         .ctx_mut()
-        .is_ok_and(|ctx| ctx.egui_wants_keyboard_input())
+        .is_ok_and(|ctx| crate::ui::blocks_shortcuts(ctx))
     {
         return;
     }

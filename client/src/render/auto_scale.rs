@@ -534,7 +534,7 @@ pub fn watch_frames(
     // anything else draws at another pace, or for another reason.
     let playing = settings.render_scale == RenderScale::Auto
         && *state.get() == GameState::InGame
-        && !art_loading.0
+        && !art_loading.waiting()
         && !tips.holds();
     let (Some(window), true) = (window, playing) else {
         auto.pause();

@@ -418,7 +418,9 @@ fn history(
             say(ui, note, MUTED);
             if retry {
                 ui.add_space(16. * s);
-                if theme::atlas_button(ui, "Try again", BUTTON, true).clicked() {
+                if crate::ui::play_menu::frame::flow_button(ui, "Try again", BUTTON, false, true)
+                    .clicked()
+                {
                     back = Back::Retry;
                 }
             }

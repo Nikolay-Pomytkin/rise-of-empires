@@ -6,7 +6,7 @@ mod paintings;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use egui::{pos2, vec2, Color32, Pos2, Rect, Stroke};
-pub(super) use paintings::{release, Gallery, Scene};
+pub(super) use paintings::{Gallery, Scene};
 
 use super::theme::{self, palette};
 use crate::game_state::GameState;
@@ -159,12 +159,18 @@ pub(super) fn ui_main_menu(
             .anchor(egui::Align2::RIGHT_BOTTOM, vec2(-20.0, -31.0))
             .show(&ctx, |ui| {
                 let label = format!("Download version {version}");
-                if theme::atlas_button_primary(ui, &label, UPDATE_BUTTON_SIZE, true)
-                    .on_hover_text(
-                        "A newer version of Rise of Empires is out.\n\
+                if crate::ui::play_menu::frame::flow_button(
+                    ui,
+                    &label,
+                    UPDATE_BUTTON_SIZE,
+                    true,
+                    true,
+                )
+                .on_hover_text(
+                    "A newer version of Rise of Empires is out.\n\
                          Opens its page in your browser.",
-                    )
-                    .clicked()
+                )
+                .clicked()
                 {
                     ui.ctx()
                         .open_url(egui::OpenUrl::new_tab(crate::update::DOWNLOAD_URL));

@@ -300,15 +300,9 @@ fn seat_row(
     );
 
     response.on_hover_ui(|ui| {
-        ui.label(
-            egui::RichText::new(&seat.empire)
-                .color(palette::GOLD_BRIGHT)
-                .strong(),
-        );
+        super::tooltip::heading(ui, &seat.empire, None);
         if !seat.leader.is_empty() {
-            ui.label(
-                egui::RichText::new(format!("Led by {}", seat.leader)).color(palette::PARCHMENT),
-            );
+            super::tooltip::line(ui, &format!("Led by {}", seat.leader), palette::PARCHMENT);
         }
         let who = match seat.kind {
             SeatKind::Human => "Your empire".to_owned(),

@@ -40,6 +40,7 @@ mod selection;
 mod settings_menu;
 pub mod theme;
 mod tips;
+pub(crate) mod tooltip;
 mod top_bar;
 mod tracker;
 pub mod tutorial;
@@ -99,6 +100,12 @@ pub fn pointer_over_ui(ctx: &bevy_egui::egui::Context) -> bool {
 pub fn ui_wants_pointer(ctx: &bevy_egui::egui::Context) -> bool {
     ctx.egui_is_using_pointer()
         || (pointer_over_ui(ctx) && !ctx.input(|input| input.pointer.any_down()))
+}
+
+/// A click-only modal does not automatically take keyboard focus. Do not
+/// let commands such as Delete reach the match underneath a report.
+pub(crate) fn blocks_shortcuts(ctx: &bevy_egui::egui::Context) -> bool {
+    ctx.egui_wants_keyboard_input() || ctx.memory(|m| m.top_modal_layer().is_some())
 }
 
 pub struct UiPlugin;
@@ -300,8 +307,14 @@ impl Plugin for UiPlugin {
             // Menu fonts (installed once; active from the next egui pass)
             .add_systems(EguiPrimaryContextPass, theme::install_menu_fonts)
             .init_resource::<main_menu::Gallery>()
-            // Keep the same painting when moving between the main menu and setup.
-            .add_systems(OnEnter(GameState::InGame), main_menu::release)
+            // Hand the menu painting to the opening wait. The HUD never
+            // needs to download its own copy or keep one during play.
+            .init_resource::<loading_note::Backdrop>()
+            .add_systems(OnEnter(GameState::InGame), loading_note::take_painting)
+            .add_systems(
+                Update,
+                loading_note::release_painting.after(crate::render::load_match_cultures),
+            )
             .add_systems(OnEnter(GameState::Multiplayer), pause_menu::prepare)
             .add_systems(OnEnter(GameState::Profile), pause_menu::prepare)
             // Main menu (only in MainMenu state)
@@ -351,7 +364,8 @@ impl Plugin for UiPlugin {
                     event_log::ui_event_log,
                     ui_empires_panel
                         .after(tips::ui_tips)
-                        .after(tutorial::ui_tutorial),
+                        .after(tutorial::ui_tutorial)
+                        .after(hints::ui_hints),
                     goals_panel::ui_goals_panel.after(top_bar::ui_top_bar),
                     tracker::ui_tracker.after(top_bar::ui_top_bar),
                     ui_selection_panel,
@@ -364,7 +378,7 @@ impl Plugin for UiPlugin {
                     loading_note::ui_loading_note,
                     group_tabs::ui_group_tabs,
                     ui_connection_banner,
-                    ui_battle_news,
+                    ui_battle_news.after(planning::placement_prompt),
                     ui_assimilating_labels,
                     ui_debug_overlay.run_if(debug_enabled),
                 )

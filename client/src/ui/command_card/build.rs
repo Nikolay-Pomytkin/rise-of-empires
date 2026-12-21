@@ -4,7 +4,9 @@
 use bevy_egui::egui::{self, pos2, vec2, Color32, FontId, Rect, Sense, Stroke, Ui};
 use shared::{BuildingCategory, BuildingType};
 
-use super::{cost, floating, icon_tooltip, paint_cell, palette, theme, tutorial_glow, Tile};
+use super::{
+    cost, floating, icon_tooltip, paint_cell, palette, theme, tooltip, tutorial_glow, Tile,
+};
 use crate::input::{BuildingPlacementState, InputState};
 use crate::ui::{BarLayout, Pin, Pins};
 
@@ -565,8 +567,7 @@ fn detail(ui: &mut Ui, rect: Rect, focus: &Entry) {
             ui.horizontal_wrapped(|ui| {
                 ui.label(
                     egui::RichText::new(&tile.title)
-                        .size(18.)
-                        .strong()
+                        .font(theme::display_font(ui.ctx(), 17.))
                         .color(palette::GOLD_BRIGHT),
                 );
                 let footprint = if focus.kind == BuildingType::Wall {
@@ -587,26 +588,23 @@ fn detail(ui: &mut Ui, rect: Rect, focus: &Entry) {
                     } else {
                         "Right-click to pin"
                     };
-                    ui.label(egui::RichText::new(label).size(12.).color(palette::GOLD));
+                    ui.label(
+                        egui::RichText::new(label)
+                            .size(14.)
+                            .color(palette::GOLD_BRIGHT),
+                    );
                 }
             });
             if let Some(reason) = &tile.blocker {
-                ui.colored_label(palette::DANGER, reason);
+                tooltip::line(ui, reason, palette::DANGER);
             }
             if tile.unaffordable() {
-                ui.horizontal(|ui| {
-                    ui.colored_label(palette::DANGER, "Short by");
-                    cost::line(ui, &tile.short, 13., palette::DANGER, &tile.short);
-                });
+                cost::row(ui, "Short by", &tile.short, palette::DANGER, &tile.short);
             }
             for line in &tile.checklist {
                 super::checklist_line(ui, line);
             }
-            ui.label(
-                egui::RichText::new(&tile.tooltip)
-                    .size(14.)
-                    .color(palette::PARCHMENT),
-            );
+            tooltip::line(ui, &tile.tooltip, palette::PARCHMENT);
         });
 }
 

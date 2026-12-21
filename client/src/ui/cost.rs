@@ -196,6 +196,36 @@ pub fn line(
     response
 }
 
+/// Rich tooltips have room to wrap. Keep each resource and its amount
+/// together, even when a late-game price needs a second row.
+pub(super) fn row(
+    ui: &mut egui::Ui,
+    label: &str,
+    cost: &ResourceBundle,
+    colour: Color32,
+    short: &ResourceBundle,
+) {
+    const SIZE: f32 = 14.;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(9., 2.);
+        ui.label(egui::RichText::new(label).size(SIZE).color(colour));
+        let amounts = amounts(ui.painter(), &parts(cost), SIZE, palette::PARCHMENT, short);
+        if amounts.is_empty() {
+            ui.label(
+                egui::RichText::new("Free")
+                    .size(SIZE)
+                    .color(palette::PARCHMENT),
+            );
+        }
+        for item in &amounts {
+            let part = std::slice::from_ref(item);
+            let size = vec2(line_width(part, SIZE), glyph(SIZE).max(item.1.size().y));
+            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            paint_line(ui.painter(), rect.left_center(), part, SIZE);
+        }
+    });
+}
+
 fn amounts(
     painter: &Painter,
     parts: &[(ResourceType, u32)],

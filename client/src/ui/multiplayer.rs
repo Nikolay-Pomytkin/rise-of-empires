@@ -699,27 +699,162 @@ impl MultiplayerScreen {
     }
 }
 
-/// A small banner over the game while the connection is down.
-pub fn ui_connection_banner(mut contexts: EguiContexts, net: NonSend<NetClient>) {
+/// The two sentences of the in-match reconnect warning, unchanged.
+const BANNER_WARNING: &str = "Connection lost.";
+const BANNER_STATUS: &str = "Reconnecting; the match goes on without you...";
+/// Room left under the strip so the first centre notice keeps its line.
+const BANNER_CLEARANCE: f32 = 44.0;
+
+struct BannerPlace {
+    center_x: f32,
+    y: f32,
+    width: f32,
+    rows: usize,
+}
+
+/// Where the warning sits: under the strip, left of the goals column, and
+/// above the command tabs. `None` when that band is too short to read.
+fn banner_place(screen: Rect, below_strip: f32, floor: f32) -> Option<BannerPlace> {
+    if floor - below_strip < 30.0 {
+        return None;
+    }
+    let mut y = below_strip + BANNER_CLEARANCE;
+    if y + 72.0 > floor {
+        y = (floor - 72.0).max(below_strip);
+    }
+    if y + 28.0 > floor {
+        return None;
+    }
+    let room = (floor - y - 20.0).max(16.0);
+    let rows = ((room / 18.0).floor() as usize).clamp(1, 3);
+    let log = super::event_log::column_width(screen.width());
+    let left = screen.left() + log + 10.0;
+    let right = screen.right() - super::event_log::RIGHT_RESERVE - 6.0;
+    let gap = right - left;
+    let (center_x, width) = if gap >= 168.0 {
+        let width = gap.min(420.0);
+        let half = width * 0.5;
+        let center = screen
+            .center()
+            .x
+            .clamp(left + half, (right - half).max(left + half));
+        (center, width)
+    } else {
+        // No open channel. Stay on the map side of the goals column,
+        // covering the log if that is the only room left.
+        let edge = screen.right() - super::event_log::RIGHT_RESERVE - 6.0;
+        let available = (edge - screen.left() - 12.0).max(0.0);
+        let width = available.min(220.0);
+        (edge - width * 0.5, width)
+    };
+    if width < 120.0 {
+        return None;
+    }
+    Some(BannerPlace {
+        center_x,
+        y,
+        width,
+        rows,
+    })
+}
+
+fn banner_galley(ui: &egui::Ui, width: f32, rows: usize) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::default();
+    let lead = format!("{BANNER_WARNING}\n");
+    job.append(
+        &lead,
+        0.0,
+        egui::TextFormat {
+            font_id: theme::display_font(ui.ctx(), 15.0),
+            extra_letter_spacing: 0.5,
+            color: palette::DANGER,
+            ..Default::default()
+        },
+    );
+    job.append(
+        BANNER_STATUS,
+        0.0,
+        egui::TextFormat {
+            font_id: theme::display_font(ui.ctx(), 13.5),
+            extra_letter_spacing: 0.3,
+            color: palette::PARCHMENT,
+            ..Default::default()
+        },
+    );
+    job.wrap = egui::text::TextWrapping {
+        max_width: width,
+        max_rows: rows,
+        break_anywhere: false,
+        overflow_character: Some('…'),
+    };
+    ui.painter().layout_job(job)
+}
+
+/// A Crown warning over the match while the connection is down.
+/// Clicks pass through. It stays off the goals column and the command tabs,
+/// and leaves the first centre notice its line.
+pub fn ui_connection_banner(
+    mut contexts: EguiContexts,
+    settings: Res<Settings>,
+    net: NonSend<NetClient>,
+) {
     if !net.reconnecting() {
         return;
     }
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
+    let screen = ctx.viewport_rect();
+    let below = super::top_bar::below_center(ctx);
+    let floor = super::hud_bar::bar_layout(screen, &settings).tabs.top() - 8.0;
+    let Some(place) = banner_place(screen, below, floor) else {
+        return;
+    };
     egui::Area::new(egui::Id::new("connection_banner"))
-        .anchor(
-            egui::Align2::CENTER_TOP,
-            egui::vec2(0.0, super::top_bar::below_center(ctx)),
-        )
-        .order(egui::Order::Foreground)
+        .order(egui::Order::Background)
+        .interactable(false)
+        .pivot(Align2::CENTER_TOP)
+        .fixed_pos(egui::pos2(place.center_x, place.y))
+        .constrain(false)
         .show(ctx, |ui| {
-            theme::hud_frame().show(ui, |ui| {
-                ui.colored_label(
-                    palette::DANGER,
-                    "Connection lost. Reconnecting; the match goes on without you...",
-                );
+            let limit = Rect::from_min_max(
+                egui::pos2(place.center_x - place.width * 0.5, place.y),
+                egui::pos2(place.center_x + place.width * 0.5, floor),
+            );
+            ui.set_clip_rect(ui.clip_rect().intersect(limit));
+            let text_width = place.width - 42.0;
+            let galley = banner_galley(ui, text_width, place.rows);
+            let panel = theme::hud_frame().show(ui, |ui| {
+                ui.set_width(text_width + 18.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let (mark, _) = ui.allocate_exact_size(
+                        vec2(12.0, galley.size().y.max(16.0)),
+                        egui::Sense::hover(),
+                    );
+                    theme::paint_diamond(
+                        ui.painter(),
+                        egui::pos2(mark.center().x, mark.top() + 8.0),
+                        3.2,
+                        palette::DANGER,
+                    );
+                    let (rect, _) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
+                    let painter = ui.painter();
+                    painter.galley_with_override_text_color(
+                        rect.min + vec2(0.0, 1.0),
+                        galley.clone(),
+                        Color32::from_black_alpha(130),
+                    );
+                    painter.galley(rect.min, galley, palette::PARCHMENT);
+                });
             });
+            let rect = panel.response.rect;
+            theme::paint_hud_ornaments(ui.painter(), rect);
+            ui.painter().vline(
+                rect.left() + 2.5,
+                rect.shrink(5.0).y_range(),
+                Stroke::new(2.0, palette::DANGER),
+            );
         });
 }
 
@@ -737,6 +872,52 @@ fn seats_caption(humans: u8, computers: u8) -> String {
             "{players}, {computers} computer{}",
             if computers == 1 { "" } else { "s" }
         )
+    }
+}
+
+#[cfg(test)]
+mod connection_banner_layout {
+    use super::{banner_place, BANNER_STATUS, BANNER_WARNING};
+    use bevy_egui::egui::{self, Rect};
+
+    fn screen(width: f32, height: f32) -> Rect {
+        Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height))
+    }
+
+    #[test]
+    fn wide_and_compact_plaques_miss_the_goals_column() {
+        for (width, height) in [
+            (1920.0, 1080.0),
+            (1280.0, 720.0),
+            (1000.0, 640.0),
+            (800.0, 600.0),
+            (640.0, 480.0),
+            (480.0, 360.0),
+        ] {
+            let place = banner_place(screen(width, height), 80.0, height - 150.0)
+                .unwrap_or_else(|| panic!("{width}"));
+            let right = place.center_x + place.width * 0.5;
+            let goals = width - super::super::event_log::RIGHT_RESERVE;
+            assert!(
+                right <= goals + 0.5,
+                "{width}: plaque ends at {right}, goals at {goals}"
+            );
+            assert!(place.y + 20.0 < height - 150.0, "{width}");
+            assert!(place.center_x - place.width * 0.5 >= -0.5, "{width}");
+        }
+    }
+
+    #[test]
+    fn no_room_above_the_tabs_draws_nothing() {
+        assert!(banner_place(screen(1280.0, 200.0), 120.0, 140.0).is_none());
+    }
+
+    #[test]
+    fn the_warning_keeps_its_words() {
+        assert_eq!(
+            format!("{BANNER_WARNING} {BANNER_STATUS}"),
+            "Connection lost. Reconnecting; the match goes on without you..."
+        );
     }
 }
 

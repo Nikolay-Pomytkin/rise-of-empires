@@ -116,14 +116,14 @@ pub(super) fn show(ui: &egui::Ui, rect: Rect, session: &SimSession, player: &Pla
         painter.galley(pos2(x, y - line.size().y * 0.5), line, ink);
         response.on_hover_ui(|ui| {
             let more = storehouses(resource);
-            tooltip_title(ui, resource_name(resource));
+            super::tooltip::heading(ui, resource_name(resource), None);
             tooltip_line(ui, &format!("{amount} stored of {limit}"));
             tooltip_line(ui, &format!("+{rate} per minute"));
             if full {
-                ui.label(
-                    egui::RichText::new("Storage full: anything more is lost.")
-                        .color(palette::DANGER)
-                        .size(12.0),
+                super::tooltip::line(
+                    ui,
+                    "Storage full. Excess production is lost.",
+                    palette::DANGER,
                 );
             }
             if !more.is_empty() {
@@ -144,18 +144,6 @@ fn resource_name(resource: ResourceType) -> &'static str {
     }
 }
 
-fn tooltip_title(ui: &mut egui::Ui, text: &str) {
-    ui.label(
-        egui::RichText::new(text)
-            .color(palette::GOLD_BRIGHT)
-            .strong(),
-    );
-}
-
 fn tooltip_line(ui: &mut egui::Ui, text: &str) {
-    ui.label(
-        egui::RichText::new(text)
-            .color(palette::PARCHMENT)
-            .size(12.0),
-    );
+    super::tooltip::line(ui, text, palette::PARCHMENT);
 }
