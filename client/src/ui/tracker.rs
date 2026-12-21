@@ -24,7 +24,7 @@ use crate::session::{Checked, MatchInfo, SimSession};
 /// The most things pinned at once. Pinning another lets the oldest go.
 pub const MOST_PINS: usize = 3;
 /// The tracker's width.
-const WIDTH: f32 = 240.0;
+pub(super) const WIDTH: f32 = 240.0;
 /// Space between the limits strip and the tracker.
 const BELOW_STRIP: f32 = 6.0;
 

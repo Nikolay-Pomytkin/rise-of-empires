@@ -69,6 +69,7 @@ pub(super) fn ui_main_menu(
     server: Res<AssetServer>,
     images: Res<Assets<Image>>,
     mut gallery: ResMut<Gallery>,
+    pause: Res<super::PauseMenuState>,
     mut selected: Local<Action>,
     time: Res<Time<Real>>,
 ) {
@@ -99,7 +100,9 @@ pub(super) fn ui_main_menu(
     let (label, about) = super::profile_screen::profile_label(&account);
     let mut action = menu.choices(&ctx, &mut selected, (&label, &about), interactive);
     if !interactive {
-        match super::tutorial::offer(&ctx, &keyboard) {
+        let sheet = pause.texture(&mut contexts, &images);
+        let banner = gallery.banner(&mut contexts);
+        match super::tutorial::offer(&ctx, &keyboard, sheet, banner) {
             Some(true) => action = Some(Action::Tutorial),
             Some(false) => settings.tutorial_offered = true,
             None => {}

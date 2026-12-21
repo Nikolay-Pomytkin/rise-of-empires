@@ -20,7 +20,7 @@ pub fn ui_loading_note(
 ) {
     // Under the tips, the match waits all the same; the note comes once
     // they are put away.
-    if !loading.0 || tips.open || session.remote || *state.get() != GameState::InGame {
+    if !loading.0 || tips.holds() || session.remote || *state.get() != GameState::InGame {
         return;
     }
     let Ok(ctx) = contexts.ctx_mut() else {
