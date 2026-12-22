@@ -24,6 +24,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import bpy  # noqa: E402
+import companies  # noqa: E402
 import army  # noqa: E402
 import building_finish  # noqa: E402
 import caravan  # noqa: E402
@@ -69,7 +70,7 @@ STATIC = {
     "stable": (models.stable, (-1.9, -1.9, 0), (1.9, 1.9, 1.9), True),
     "siege_factory": (models.siege_factory, (-1.9, -1.9, 0), (1.9, 1.9, 2.1), True),
     "castle": (models.castle, (-2.1, -2.1, 0), (2.1, 2.1, 3.45), True),
-    # Trees: three species per biome (flora.py), `tree_<n>` temperate and
+    # Trees: six groves per biome (flora.py), `tree_<n>` temperate and
     # `tree_<n>_<biome>` for the others.
     **{
         f"tree_{n}{'' if biome == 'temperate' else '_' + biome}": (
@@ -79,7 +80,7 @@ STATIC = {
             False,
         )
         for biome, (lo, hi) in (("temperate", (1.75, 2.8)), ("winter", (1.55, 3.0)), ("desert", (2.0, 2.8)))
-        for n in range(3)
+        for n in range(6)
     },
     "stone_quarry": (models.stone_quarry, (-1.15, -1.1, 0), (1.15, 1.1, 1.0), False),
     "fish": (models.fish, (-0.8, -0.8, 0), (0.8, 0.8, 0.65), False),
@@ -747,6 +748,29 @@ for _count in range(1, len(medieval_asian.SEATS) + 1):
         lambda n=_count: medieval_asian.classroom(n),
         (-1.63, -1.63, 0), (1.63, 1.63, 1.1), False,
     )
+
+
+# Regional kit uses the same weapons, choreography and atlas contract.
+for _role in ("infantry", "cavalry", "archer", "mounted_archer"):
+    _base_rig, *_opts = UNITS[_role]
+    for _culture in ("european", *CULTURES):
+        _key = _role if _culture == "european" else f"{_role}_{_culture}"
+        UNITS[_key] = (companies.regiment(_base_rig, _culture, _role), *_opts)
+        PORTRAITS[_key] = PORTRAITS[_role]
+
+
+for _era, _mounted in (
+    ("ancient", ("cavalry",)),
+    ("industrial", ("cavalry", "mounted_archer")),
+    ("modern", ()),
+):
+    for _role in ("infantry", "archer", *_mounted):
+        _source = f"{_role}_{_era}"
+        _base_rig, *_opts = UNITS[_source]
+        for _culture in CULTURES:
+            _key = f"{_role}_{_culture}_{_era}"
+            UNITS[_key] = (companies.field_uniform(_base_rig, _culture, _era), *_opts)
+            PORTRAITS[_key] = PORTRAITS[_source]
 
 
 # Fit the same actor for the map and the HUD, after era-specific choices

@@ -9,7 +9,7 @@ The game uses a fixed isometric camera and a 2.5D art pipeline. Artists build 3D
 Consider a temple at sunset.
 
 1. **In Blender**, the [lighting baker](../tools/art/blender/sunlight.py) traces the temple's surfaces and its ground shadow at seven sun angles. It also records contact shade, visible lamps and the light that spills around them. These values share a texture with a measured position relative to the building.
-2. **In Bevy**, the [match clock](../client/src/render/sunlight/clock.rs) gives every building the same time of day. Pausing stops the sun and seeking through a replay restores the light for that tick. An eight-minute day, two thirty-second transitions and a one-minute night make up a ten-minute cycle.
+2. **In Bevy**, the [match clock](../client/src/render/sunlight/clock.rs) gives every building the same time of day. Pausing stops the sun and seeking through a replay restores the light for that tick. Each ten-minute cycle gives seven minutes to daylight and one minute each to dusk, night and dawn.
 3. **On the GPU**, the [lighting shader](../client/assets/shaders/sunlight.wesl) blends nearby shadow directions, shades the sunlit surfaces and brings up the lamps as daylight fades. At night only the contact shadow remains. The temple keeps its original sprite throughout.
 4. **Across the whole map**, the [colour grade](../client/assets/shaders/grade.wesl) shifts the scene toward warm sunset or cool night. Bevy records where team colours, silhouettes, health bars, selection rings and lights remain visible so they keep more of their colour. The HUD is drawn separately.
 
@@ -19,7 +19,7 @@ This gives the world moving light without tracing every building's geometry each
 
 | Area | How it works |
 | --- | --- |
-| Buildings and terrain | 279 building maps and 18 tree and mountain maps cover all three biomes. Ground shaders vary grass, sand, snow and wet shorelines. |
+| Buildings and terrain | 279 building maps and 27 tree and mountain maps cover all three biomes. Ground shaders vary grass, sand, snow and wet shorelines. |
 | Local lights | Paper screens, glass, lanterns and furnaces emit light where the model exposes them. Modern electric lights are cooler and steadier than flames. |
 | Water | Waves catch sunlight and break over shallow water. Ripples scatter the baked reflections of dockyards and their lamps. Hulls displace water as they move and the trail bends through turns. |
 | Occupied buildings | Each occupied university seat gets an independently timed reader. The original still stays visible until the matching sheet loads. |

@@ -31,6 +31,7 @@ def roster(assets):
     # Read just the fields emitted by post.py. Shared transport overrides
     # the sheet path, and movement can override density and direction count.
     source = (assets / "data/art.roe").read_text()
+    falls = json.loads((assets / "data/falls.json").read_text())
     defs = definitions()
     entries = {}
     for block in source.split('sheet: "sprites/units/')[1:]:
@@ -49,7 +50,16 @@ def roster(assets):
                                  frames=int(count), fps=fps, w=int(width), h=int(height), x=x, y=y,
                                  density=float(extra.get("density", default)),
                                  rows=int(extra.get("directions", directions)), stride=float(extra.get("stride", 0)))
+        fall = falls.pop(f"sprites/units/{key}_{{anim}}_{{layer}}.png", None)
+        if fall:
+            w, h = fall["frame"]
+            x, y = fall["anchor"]
+            clips["fall"] = dict(path=f"{key}_fall", frames=fall["frames"], fps=fall["fps"],
+                                 w=w, h=h, x=x, y=y, density=fall["density"],
+                                 rows=fall["directions"], stride=0)
         entries[key] = clips
+    if falls:
+        raise ValueError(f"Unreferenced falls {sorted(falls)}")
     for suffix in ("", "_asian", "_mediterranean"):
         entries["scholar" + suffix] = {}
     result = []
@@ -57,8 +67,9 @@ def roster(assets):
         era = next((s for s in ERAS if key.endswith("_" + s)), "medieval")
         role = key.removesuffix("_" + era).removesuffix("_asian").removesuffix("_mediterranean")
         name, speed = defs.get((role, era), defs[role, ERAS[0]])
+        variant = f"{role}_asian" + ("" if era == "medieval" else "_" + era)
         culture = "Asian" if "_asian" in key else "Mediterranean" if "_mediterranean" in key else (
-            "European" if role == "scholar" or (role == "citizen" and era in ERAS[:2]) else "")
+            "European" if variant in entries else "")
         if role in ("merchant", "fishing_boat", "caravan") and era == "medieval":
             era = "early"
         if role == "scholar":
@@ -83,10 +94,10 @@ def check(assets, units):
             travel = clips.get("walk") or clips["sail"]
             if travel["rows"] != 16 or clips["idle"]["rows"] != 8:
                 raise ValueError(f"Bad heading count for {key}")
-        for clip in clips.values():
+        for action, clip in clips.items():
             w, h = clip["w"], clip["h"]
             expected = w * clip["frames"], h * clip["rows"]
-            for layer in ("base", "team", "silhouette"):
+            for layer in (("base", "team") if action == "fall" else ("base", "team", "silhouette")):
                 path = sprites / "units" / (clip["path"] + "_" + layer + ".png")
                 if path in files:
                     continue

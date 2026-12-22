@@ -418,6 +418,12 @@ fn detach_changed(
     }
 }
 
+// Local Z is relative to the sprite. Fields sit below the normal
+// shadow plane, including on the first frame of a new crop stage.
+fn ground_z(depth: f32) -> f32 {
+    (0.7 - depth).min(-0.001)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn attach(
     mut commands: Commands,
@@ -516,11 +522,11 @@ fn attach(
                 // Under the selection ring for ground, over the team stripe for
                 // the facade. One grid step changes depth by 0.003.
                 let depth = transform.translation.z;
-                for (handle, z) in
-                    layers
-                        .iter()
-                        .zip([0.7 - depth, 0.000016, super::terrain::REFLECTION_Z - depth])
-                {
+                for (handle, z) in layers.iter().zip([
+                    ground_z(depth),
+                    0.000016,
+                    super::terrain::REFLECTION_Z - depth,
+                ]) {
                     let mut layer = children.spawn((
                         LotLayer,
                         Mesh2d(quad.clone()),
@@ -621,6 +627,14 @@ fn show_lots(
 mod tests {
     use super::*;
     use std::io::Read;
+
+    #[test]
+    fn soil_stays_below_fields_and_ordinary_buildings() {
+        for depth in [0.5, 0.7, 1.0, 10.0] {
+            let z = depth + ground_z(depth);
+            assert!(z < depth && z <= 0.700001);
+        }
+    }
 
     #[test]
     fn only_markings_get_protection_and_the_switch_restores_the_sprite() {

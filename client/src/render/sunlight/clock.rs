@@ -7,8 +7,8 @@ use bevy::prelude::*;
 use crate::session::SimSession;
 use crate::settings::Settings;
 
-const DAY: u64 = 8 * 60;
-const TWILIGHT: u64 = 30;
+const DAY: u64 = 7 * 60;
+const TWILIGHT: u64 = 60;
 const NIGHT: u64 = 60;
 const PERIOD: u64 = DAY + TWILIGHT + NIGHT + TWILIGHT;
 const AFTERNOON: f32 = 16.8;
@@ -146,13 +146,13 @@ mod tests {
         for rate in [1, 20, 60] {
             for (seconds, hour) in [
                 (0, 7.5),
-                (240, 12.),
-                (480, 16.5),
-                (495, 18.),
-                (510, 19.5),
-                (540, 0.),
-                (570, 4.5),
-                (585, 6.),
+                (210, 12.),
+                (420, 16.5),
+                (450, 18.),
+                (480, 19.5),
+                (510, 0.),
+                (540, 4.5),
+                (570, 6.),
                 (600, 7.5),
             ] {
                 let ticks = seconds * u64::from(rate);
@@ -184,15 +184,15 @@ mod tests {
         let mut settings = Settings::default();
         let at = |s: &Settings, seconds: u64| Sunlight::for_match(s, seconds * 20, 20);
         assert!(at(&settings, 0).enabled);
-        assert_eq!(at(&settings, 540).hour, 0.);
+        assert_eq!(at(&settings, 510).hour, 0.);
         settings.day_night_cycle = false;
-        assert_eq!(at(&settings, 540).hour, AFTERNOON);
-        assert_eq!(at(&settings, 0), at(&settings, 545));
+        assert_eq!(at(&settings, 510).hour, AFTERNOON);
+        assert_eq!(at(&settings, 0), at(&settings, 515));
         settings.scenery = false;
-        assert!(!at(&settings, 545).enabled);
+        assert!(!at(&settings, 515).enabled);
         settings.day_night_cycle = true;
-        assert!(at(&settings, 545).enabled);
-        assert_eq!(at(&settings, 545).hour, 0.75);
+        assert!(at(&settings, 515).enabled);
+        assert_eq!(at(&settings, 515).hour, 0.75);
         assert_eq!(at(&settings, 120), at(&settings, 720));
     }
 }

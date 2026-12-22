@@ -73,6 +73,24 @@ class Swell:
         self.rig = rig
         self.length, self.beam = ((1.42, .54) if key.startswith("fishing") else
                                   (2.78, .77) if key.startswith("heavy") else (2.1, .65))
+        # Thin the rigid white waterline on every hull. Keep a translucent
+        # contact under the animated crests, broken by object-space noise.
+        for mat in bpy.data.materials:
+            if "foam" not in mat.name.lower() or mat.node_tree is None:
+                continue
+            tree = mat.node_tree
+            surface = tree.nodes.get("Principled BSDF")
+            if surface is None or surface.inputs["Alpha"].is_linked:
+                continue
+            noise = tree.nodes.new("ShaderNodeTexNoise")
+            noise.inputs["Scale"].default_value = 14
+            tree.links.new(tree.nodes.new("ShaderNodeTexCoord").outputs["Object"], noise.inputs[0])
+            coverage = tree.nodes.new("ShaderNodeMapRange")
+            coverage.inputs["From Min"].default_value = .42
+            coverage.inputs["From Max"].default_value = .66
+            coverage.inputs["To Max"].default_value = .58
+            tree.links.new(noise.outputs["Fac"], coverage.inputs[0])
+            tree.links.new(coverage.outputs[0], surface.inputs["Alpha"])
         self.crests = []
         for side in (-1, 1):
             for i in range(5):
@@ -101,7 +119,7 @@ class Swell:
             strength = math.sin(math.pi*u)
             obj.location = (self.length*(.42 - .97*u),
                             side*self.beam*(.34 + .5*u + .078*math.sin(i*7.3)), .004)
-            obj.scale = (strength*self.length*.74, strength, strength)
+            obj.scale = (strength*self.length*.53, strength*.72, strength*.72)
 
 
 class Road:
