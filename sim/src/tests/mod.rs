@@ -4,6 +4,7 @@ mod ai;
 mod castle;
 mod combat;
 mod command_ordering;
+mod counters;
 mod determinism;
 mod diagonal_walls;
 mod dockyard_shore;
