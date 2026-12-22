@@ -144,14 +144,7 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
         let shadow = (1.-woods*0.30-rock*0.19) * mix(vec3(1.), vec3(0.82,0.91,1.), woods);
         color = vec4(snowfield * shadow, color.a);
     } else if look.y == 0.0 && look.w == 0.0 {
-        var grass = surface.rgb * vertex.g;
-        if look.z > 0.5 {
-            let shade = dot(grass,vec3(0.24,0.66,0.10));
-            let dry = smoothstep(0.26,0.74,0.58*broad+0.31*patches+0.11*fine);
-            let blade = 1.0+0.155*(fine-0.5);
-            let meadow = mix(vec3(0.46,1.015,0.48),vec3(1.08,1.28,0.38),dry);
-            grass = mix(grass, shade*meadow*1.44*blade, 0.82);
-        }
+        let grass = surface.rgb * vertex.g;
         let tone = dot(grass, vec3(0.24,0.66,0.10));
         let turf = grass*vec3(1.12,1.11,0.96) + tone*vec3(0.08,0.044,0.033);
         let sward = smoothstep(0.21,0.8,0.36*broad+0.51*patches+0.13*fine);

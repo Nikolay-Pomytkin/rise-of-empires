@@ -79,7 +79,9 @@ async function refresh(){
  stage.clearRect(0,0,1600,640);portrait.clearRect(0,0,192,192);
  try{
   const paths=["base","team"].map(k=>"portraits/"+current.key+"_"+k);
-  if(clip)paths.push(...["base","team","silhouette"].map(k=>"units/"+clip.path+"_"+k));
+  const fall=get("action").value==="fall";
+  get("cut").disabled=fall;
+  if(clip)paths.push(...(fall?["base","team"]:["base","team","silhouette"]).map(k=>"units/"+clip.path+"_"+k));
   const art=await Promise.all(paths.map(load));
   if(id!==loading)return;
   photo=art.slice(0,2);layers=art.slice(2);
@@ -109,7 +111,7 @@ function paint(){
  const zoom=get("scale").checked?2/density:Math.min(248/Math.max(x,w-x),412/(h-y),190/Math.max(1,y));
  for(let i=-1;i<=1;i++){
   const d=(heading+rows+i*rows/4)%rows;
-  draw(stage,layers,[frame*w,d*h,w,h],800+i*520-x*zoom,426-(h-y)*zoom,w*zoom,h*zoom,get("cut").checked);
+  draw(stage,layers,[frame*w,d*h,w,h],800+i*520-x*zoom,426-(h-y)*zoom,w*zoom,h*zoom,get("cut").checked && layers.length===3);
  }
  get("status").textContent="Frame "+(frame+1)+" / "+frames+"   ·   Heading "+(heading+1)+" / "+rows+"   ·   "+w+" × "+h+" px"+(clip.stride?"   ·   "+clip.stride+" tiles per cycle":"");
 }

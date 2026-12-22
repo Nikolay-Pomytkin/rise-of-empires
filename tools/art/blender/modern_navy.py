@@ -199,7 +199,7 @@ class _Wash:
         self.foam = _Smoke(parent, mat, 5 + 7 * self.ROW, seed=47, flat=True)
 
     def _put(self, i, at, radius, alpha, shape, heading):
-        self.foam.put(i, at, radius, alpha, shape)
+        self.foam.put(i, at, radius * .79, alpha, shape)
         self.foam.puffs[i].rotation_euler = (0, 0, heading)
 
     def pose(self, t):
@@ -733,9 +733,9 @@ class Destroyer:
                 size = 0.75 + 0.5 * ((i * 0.618 + k * 0.31) % 1.0)
                 side = ((i * 0.382 + k * 0.5) % 1.0) - 0.5
                 age = (t + (i + 0.5 * k) / n) % 1.0
-                wob = 0.02 * math.sin(2 * math.pi * (age * 1.3 + i * 0.37 + k * 0.2)) + 0.05 * side * age
+                wob = 0.046 * math.sin(2 * math.pi * (age * 1.3 + i * 0.37 + k * 0.2)) + 0.18 * side * age
                 at = top + Vector((drift * age**0.9 + 0.03 * side * age, wob, 0.015 + rise * age**0.8 * (0.85 + 0.3 * size - 0.15)))
-                radius = (0.024 + spread * age**0.7) * size
+                radius = (0.018 + spread * age**0.8) * size
                 alpha = 0.2 * _smooth(age / 0.1) * (1.0 - age) ** 1.4
                 smoke.put(i, at, radius, alpha, (1.0, 1.0, 0.8))
 
@@ -746,7 +746,7 @@ class Destroyer:
             self.wash.pose(t)
             f.location = (0, 0, 0.008 * s)
             f.rotation_euler = (0.005 * math.sin(2 * math.pi * t + 0.8), -0.006 - 0.008 * math.cos(2 * math.pi * t), 0)
-            self._exhaust(t, -0.85, 0.24, 0.12)
+            self._exhaust(t, -1.18, 0.32, 0.13)
             self.pennant.pose(t, amp=0.15)
             self.ensign.pose(t, amp=0.18, droop=-0.06)
             self.jack.pose(t + 0.3, amp=0.2, droop=-0.04)

@@ -16,7 +16,7 @@ import bevy_render::color_operations::linear_to_srgb;
 import bevy_render::color_operations::linear_rgb_to_oklab;
 
 // params.x: 0.0 = textured wall strip, 1.0 = soft ground shadow strip
-// params.y: shadow peak alpha (for shadow mode)
+// params.y: shadow peak alpha, params.z: upright masonry
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> params: vec4<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var strip: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var strip_sampler: sampler;
@@ -35,7 +35,7 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
         // Soft ground shadow strip: crisp along the wall base (uv.y = 0),
         // softening across the outer penumbra toward uv.y = 1.
         let base_cover = clamp(mesh.uv.y / px + 0.5, 0.0, 1.0);
-        let tip_fade = 1.0 - smoothstep(0.75, 1.0, mesh.uv.y);
+        let tip_fade = 1.0 - smoothstep(0.32, 1.0, mesh.uv.y);
         let alpha = params.y * base_cover * tip_fade * vcol.a;
         var color = vec4(vec3(0.04, 0.06, 0.10), alpha);
 @if(TONEMAP_IN_SHADER)
@@ -56,7 +56,19 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     let high = clamp((1.0 - mesh.uv.y) / px + 0.5, 0.0, 1.0);
     let cover = max(low + high - 1.0, 0.0);
 
-    var color = vec4(texel.rgb * vcol.rgb, texel.a * vcol.a * cover);
+    // World-aligned courses continue through every bend. A projecting
+    // coping and two heavier footing courses ground the wall at play zoom.
+    let row = sample_uv.y * 8.0;
+    let joint = fract(vec2(sample_uv.x * 7.0 + floor(row)*0.5, row));
+    let seam = min(min(joint.x, 1.0-joint.x), min(joint.y, 1.0-joint.y));
+    let resolve = 1.0-smoothstep(0.018,0.085,px);
+    let mortar = 0.68+0.32*smoothstep(0.01,0.115,seam);
+    let lip = 0.24*(1.0-smoothstep(0.0,0.19,joint.y));
+    let face = mix(1.0, mortar+lip, resolve)
+        * (0.52+0.48*smoothstep(0.02,0.17,sample_uv.y))
+        * (1.0-0.42*smoothstep(0.71,1.0,sample_uv.y));
+    let cap = 0.74 + 0.26*smoothstep(0.0,0.13,min(sample_uv.y,1.0-sample_uv.y));
+    var color = vec4(texel.rgb * vcol.rgb * mix(cap,face,params.z), texel.a * vcol.a * cover);
 @if(TONEMAP_IN_SHADER)
     color = tonemapping::tone_mapping(color, view.color_grading);
 @if(SRGB_OUTPUT)

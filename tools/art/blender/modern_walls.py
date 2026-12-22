@@ -31,6 +31,7 @@ import modern_military
 from kit import MeshBuilder, box, cylinder, paint, solid_emission, sphere, tint
 from models import _root, rotated
 from walls import (
+    emplacement,
     DIAG_HALF,
     DIAG_OVERLAP,
     FACADE,
@@ -409,18 +410,9 @@ def gate(axis="x", at=(0.0, 0.0), seed=0, tier=0, wings=True):
             for u in (-0.48, 0.48):
                 run.box((u - 0.07, u + 0.07), (-d + 0.02, d - 0.02), (0.9, 1.04), m["steel"], bevel=False)
     else:
-        g = GATE_HALF
-        if tier >= 1:
-            _boom(m, run, -0.12, -f - 0.03)
-        if tier >= 2:
-            run.box((-g + 0.02, g - 0.02), (-f - 0.06, -d + 0.06), (deck, deck + 0.18), m["steel"], bevel=False)
-            _slit(m, run.face("-v", -f), 0.0, 0.88, w=0.12)
-        if tier >= 3:
-            run.box((-0.26, 0.26), (-f + 0.02, -d + 0.02), (deck + 0.18, deck + 0.32), m["steel"], bevel=False)
-            run.box((-0.05, 0.05), (-f - 0.14, -f - 0.04), (deck + 0.26, deck + 0.36), m["mullion"], bevel=False)
-        if tier >= 4:
-            run.box((-g + 0.04, g - 0.04), (-f - 0.06, -d + 0.04), (deck + 0.18, deck + 0.44), m["concrete"], bevel=False)
-            run.box((-0.1, 0.1), (-f - 0.14, -f - 0.02), (deck + 0.38, deck + 0.48), m["steel"], bevel=False)
+        emplacement(run, tier, deck, m["steel"], m["concrete"], m["mullion"], late=True)
+
+
     # Yellow bollards guarding the passage's corners.
     for s in (-1, 1):
         x, y, _ = run.p(s * (p + 0.02), -tf - 0.03)

@@ -922,7 +922,7 @@ pub fn setup_curved_wall_art(
         let top_handle = images.add(load_mipmapped_strip(top_bytes));
         EraStripMaterials {
             side: materials.add(CurvedWallMaterial {
-                params: Vec4::new(0.0, 0.0, 0.0, 0.0),
+                params: Vec4::new(0.0, 0.0, 1.0, 0.0),
                 texture: side_handle,
                 tint: Vec4::ONE,
             }),
@@ -960,7 +960,7 @@ pub fn setup_curved_wall_art(
     );
     let shadow_handle = images.add(dummy_shadow);
     let shadow = materials.add(CurvedWallMaterial {
-        params: Vec4::new(1.0, 0.48, 0.0, 0.0),
+        params: Vec4::new(1.0, 0.62, 0.0, 0.0),
         texture: shadow_handle,
         tint: Vec4::ONE,
     });
@@ -1278,7 +1278,7 @@ impl StripBuffers {
         ua: f32,
         ub: f32,
         origin: Vec2,
-        clip_front: Option<GateBox>,
+        gates: &[GateBox],
         emit_shadow: bool,
         piece_tint: [f32; 4],
     ) {
@@ -1295,10 +1295,7 @@ impl StripBuffers {
         if -(nf_mid.x + nf_mid.y) > 0.002 {
             let e0 = p0 + nf0 * WALL_HALF_THICK;
             let e1 = p1 + nf1 * WALL_HALF_THICK;
-            let intervals = match clip_front {
-                Some(gb) => gb.clip_segment_exterior(e0, e1),
-                None => vec![(0.0, 1.0)],
-            };
+            let intervals = visible_intervals(gates, e0, e1);
             for (fa, fb) in intervals {
                 let ce0 = e0.lerp(e1, fa);
                 let ce1 = e0.lerp(e1, fb);
@@ -1374,10 +1371,13 @@ impl StripBuffers {
                 uv: Vec2::new(ua, 1.0 + pad0),
             },
         ];
-        let polys = match clip_front {
-            Some(gb) => gb.clip_quad_exterior(&raw_quad),
-            None => vec![raw_quad.to_vec()],
-        };
+        let mut polys = vec![raw_quad.to_vec()];
+        for gate in gates {
+            polys = polys
+                .into_iter()
+                .flat_map(|p| gate.clip_quad_exterior(&p))
+                .collect();
+        }
         for poly in polys {
             if poly.len() < 3 {
                 continue;
@@ -1443,29 +1443,43 @@ impl StripBuffers {
     }
 }
 
-/// Build back-depth `(side, top, shadow)` and optional front-of-tower `(side,
-/// top)` meshes for one piece in local coordinates relative to `anchor_grid`.
-///
-/// For a gate piece, any half approaching from in front of `tower_pos`
-/// (`M.x + M.y < tower_pos.x + tower_pos.y - 0.05`) is clipped flush against
-/// the tower's front brick planes (`x = x_lo` / `z = z_lo`) and returned in
-/// the front layer so it joins seamlessly with the neighbour in front without
-/// a depth cliff or flat cut over the tower.
+// Two gatehouses can share a short span. Keep the original texture
+// coordinates when subtracting each footprint in turn.
+fn visible_intervals(gates: &[GateBox], a: Vec2, b: Vec2) -> Vec<(f32, f32)> {
+    let mut spans = vec![(0., 1.)];
+    for gate in gates {
+        spans = spans
+            .into_iter()
+            .flat_map(|(lo, hi)| {
+                gate.clip_segment_exterior(a.lerp(b, lo), a.lerp(b, hi))
+                    .into_iter()
+                    .map(move |(x, y)| (lo + (hi - lo) * x, lo + (hi - lo) * y))
+            })
+            .collect();
+    }
+    spans
+}
+
+// A bend can be outside the tower in grid space but project across
+// its door. Keep both courses and coping behind every adjoining facade.
+fn strip_depth(anchor: Vec2, gates: &[GateBox]) -> f32 {
+    gates
+        .iter()
+        .fold(depth(anchor), |z, gate| z.min(depth(gate.tower_pos)))
+        - depth(anchor)
+        - 0.12 * layers::DEPTH_PER_TILE
+}
+
 fn build_piece_meshes(
     geom: &PieceGeometry,
     part_us: &[(f32, f32)],
     anchor_grid: Vec2,
-    own_gate_box: Option<GateBox>,
-    neighbour_gate_boxes: &[GateBox],
+    gates: &[GateBox],
     piece_tint: [f32; 4],
     with_shadow: bool,
-) -> (
-    (Option<Mesh>, Option<Mesh>, Option<Mesh>),
-    (Option<Mesh>, Option<Mesh>),
-) {
+) -> (Option<Mesh>, Option<Mesh>, Option<Mesh>) {
     let origin = grid_to_screen(anchor_grid.x, anchor_grid.y);
     let mut back = StripBuffers::default();
-    let mut front = StripBuffers::default();
 
     for (part_idx, part) in geom.parts.iter().enumerate() {
         let samples = match part {
@@ -1477,7 +1491,6 @@ fn build_piece_meshes(
         let mut pts: Vec<Vec2> = Vec::with_capacity(samples + 1);
         let mut norms: Vec<Vec2> = Vec::with_capacity(samples + 1);
         let mut cum: Vec<f32> = Vec::with_capacity(samples + 1);
-        let mut ts: Vec<f32> = Vec::with_capacity(samples + 1);
         let mut total_len = 0.0f32;
         for k in 0..=samples {
             let t = k as f32 / samples as f32;
@@ -1494,23 +1507,10 @@ fn build_piece_meshes(
             pts.push(p);
             norms.push(n);
             cum.push(total_len);
-            ts.push(t);
         }
         if total_len < 1e-5 {
             continue;
         }
-
-        // For a 2-link gate, check whether each half genuinely approaches from
-        // in front of the tower (`m.x + m.y < tower_pos.x + tower_pos.y - 0.15`,
-        // excluding face-on approaches which sit beside/behind the tower).
-        let (half0_in_front, half1_in_front) = if let Some(gb) = own_gate_box {
-            let m0 = pts[0];
-            let m1 = pts[samples];
-            let tz = gb.tower_pos.x + gb.tower_pos.y;
-            (m0.x + m0.y < tz - 0.15, m1.x + m1.y < tz - 0.15)
-        } else {
-            (false, false)
-        };
 
         let mut segs: Vec<usize> = (0..samples).collect();
         segs.sort_by(|&a, &b| {
@@ -1529,91 +1529,7 @@ fn build_piece_meshes(
             let n0 = norms[k];
             let n1 = norms[k + 1];
             let mid = (p0 + p1) * 0.5;
-            let t_mid = (ts[k] + ts[k + 1]) * 0.5;
-
             let emit_shadow = with_shadow && !(geom.is_gate && mid.distance(geom.tower_pos) < 0.34);
-
-            if let Some(gb) = own_gate_box {
-                let in_front_half = if t_mid < geom.tower_t {
-                    half0_in_front
-                } else {
-                    half1_in_front
-                };
-                if in_front_half {
-                    front.push_subsegment(
-                        p0,
-                        p1,
-                        n0,
-                        n1,
-                        ua,
-                        ub,
-                        origin,
-                        Some(gb),
-                        false,
-                        piece_tint,
-                    );
-                    if emit_shadow {
-                        // Ground shadow still goes on the ground layer.
-                        let sh_reach = SHADOW_OFFSET_GRID * 1.15;
-                        let sh_a0 = project_rel(p0, 0.0, origin);
-                        let sh_a1 = project_rel(p1, 0.0, origin);
-                        let sh_b0 = project_rel(p0 + sh_reach, 0.0, origin);
-                        let sh_b1 = project_rel(p1 + sh_reach, 0.0, origin);
-                        let sh_len = (sh_b0 - sh_a0).length().max(1.0);
-                        let sh_dir = (sh_b0 - sh_a0) / sh_len;
-                        let sh_pad = EDGE_OVERHANG_PX / sh_len;
-                        let base = back.sh_pos.len() as u32;
-                        back.sh_pos.extend_from_slice(&[
-                            [
-                                sh_a0.x - sh_dir.x * EDGE_OVERHANG_PX,
-                                sh_a0.y - sh_dir.y * EDGE_OVERHANG_PX,
-                                0.0,
-                            ],
-                            [
-                                sh_a1.x - sh_dir.x * EDGE_OVERHANG_PX,
-                                sh_a1.y - sh_dir.y * EDGE_OVERHANG_PX,
-                                0.0,
-                            ],
-                            [
-                                sh_b1.x + sh_dir.x * EDGE_OVERHANG_PX,
-                                sh_b1.y + sh_dir.y * EDGE_OVERHANG_PX,
-                                0.0,
-                            ],
-                            [
-                                sh_b0.x + sh_dir.x * EDGE_OVERHANG_PX,
-                                sh_b0.y + sh_dir.y * EDGE_OVERHANG_PX,
-                                0.0,
-                            ],
-                        ]);
-                        back.sh_uv.extend_from_slice(&[
-                            [ua, -sh_pad],
-                            [ub, -sh_pad],
-                            [ub, 1.0 + sh_pad],
-                            [ua, 1.0 + sh_pad],
-                        ]);
-                        let sh_col = [1.0, 1.0, 1.0, piece_tint[3]];
-                        back.sh_col.extend_from_slice(&[sh_col; 4]);
-                        back.sh_idx.extend_from_slice(&[
-                            base,
-                            base + 1,
-                            base + 2,
-                            base,
-                            base + 2,
-                            base + 3,
-                        ]);
-                    }
-                    continue;
-                }
-            }
-
-            // If this non-gate wall piece draws in front of a neighbouring
-            // gate tower (`anchor.x + anchor.y < tower.x + tower.y`), always
-            // clip against that tower's footprint so no coping or brick lies
-            // over the tower's faces.
-            let clip_nb = neighbour_gate_boxes.iter().copied().find(|gb| {
-                let tz = gb.tower_pos.x + gb.tower_pos.y;
-                anchor_grid.x + anchor_grid.y < tz
-            });
             back.push_subsegment(
                 p0,
                 p1,
@@ -1622,16 +1538,14 @@ fn build_piece_meshes(
                 ua,
                 ub,
                 origin,
-                clip_nb,
+                gates,
                 emit_shadow,
                 piece_tint,
             );
         }
     }
 
-    let (b_side, b_top, b_sh) = back.into_meshes();
-    let (f_side, f_top, _) = front.into_meshes();
-    ((b_side, b_top, b_sh), (f_side, f_top))
+    back.into_meshes()
 }
 
 /// Build `(side, top)` meshes for a single piece of a curved placement ghost
@@ -1644,20 +1558,12 @@ pub fn build_ghost_piece_meshes(
     tint: [f32; 4],
 ) -> (Option<Mesh>, Option<Mesh>) {
     let own_box = own_gate_kind.map(|k| GateBox::new(geom.tower_pos, k));
-    let nb_boxes: Vec<GateBox> = neighbour_gates
-        .iter()
-        .map(|&(pos, k)| GateBox::new(pos, k))
+    let nb_boxes: Vec<GateBox> = own_box
+        .into_iter()
+        .chain(neighbour_gates.iter().map(|&(pos, k)| GateBox::new(pos, k)))
         .collect();
-    let ((b_side, b_top, _), (f_side, f_top)) = build_piece_meshes(
-        geom,
-        part_us,
-        geom.tower_pos,
-        own_box,
-        &nb_boxes,
-        tint,
-        false,
-    );
-    (b_side.or(f_side), b_top.or(f_top))
+    let (side, top, _) = build_piece_meshes(geom, part_us, geom.tower_pos, &nb_boxes, tint, false);
+    (side, top)
 }
 
 /// Marker for curved wall child mesh entities.
@@ -1792,24 +1698,25 @@ pub fn sync_curved_walls(
             continue;
         };
         let anchor_grid = geom.tower_pos;
-        let nb_boxes: Vec<_> = geom.links.iter().filter_map(gate_box).collect();
-        let ((side_mesh, top_mesh, shadow_mesh), (front_side, front_top)) = build_piece_meshes(
+        let nb_boxes: Vec<_> = std::iter::once(&tile)
+            .chain(geom.links.iter())
+            .filter_map(gate_box)
+            .collect();
+        let (side_mesh, top_mesh, shadow_mesh) = build_piece_meshes(
             geom,
             &network.arc_us[&tile],
             anchor_grid,
-            gate_box(&tile),
             &nb_boxes,
             [1.0; 4],
             true,
         );
         let parent_z = depth(anchor_grid);
+        let z = strip_depth(anchor_grid, &nb_boxes);
         let mut children = Vec::new();
         for (mesh, strip, z) in [
             (shadow_mesh, Strip::Shadow, layers::ROADS + 0.1 - parent_z),
-            (side_mesh, Strip::Side, -0.12 * layers::DEPTH_PER_TILE),
-            (top_mesh, Strip::Top, -0.115 * layers::DEPTH_PER_TILE),
-            (front_side, Strip::Side, 0.05 * layers::DEPTH_PER_TILE),
-            (front_top, Strip::Top, 0.055 * layers::DEPTH_PER_TILE),
+            (side_mesh, Strip::Side, z),
+            (top_mesh, Strip::Top, z + 0.005 * layers::DEPTH_PER_TILE),
         ] {
             let Some(mesh) = mesh else { continue };
             let e = commands
@@ -2485,8 +2392,8 @@ mod tests {
         // Every arc length and mesh builds cleanly with non-empty geometry.
         let arc_us = assign_arc_lengths(&geoms);
         for (&tile, g) in &geoms {
-            let ((side, top, shadow), _) =
-                build_piece_meshes(g, &arc_us[&tile], g.tower_pos, None, &[], [1.0; 4], true);
+            let (side, top, shadow) =
+                build_piece_meshes(g, &arc_us[&tile], g.tower_pos, &[], [1.0; 4], true);
             assert!(side.is_some() || top.is_some());
             assert!(shadow.is_some());
         }
@@ -2513,13 +2420,11 @@ mod tests {
         let arc_us = assign_arc_lengths(&geoms);
         let mut mesh_count = 0usize;
         for (&tile, g) in &geoms {
-            let ((side, top, sh), (fs, ft)) =
-                build_piece_meshes(g, &arc_us[&tile], g.tower_pos, None, &[], [1.0; 4], true);
+            let (side, top, sh) =
+                build_piece_meshes(g, &arc_us[&tile], g.tower_pos, &[], [1.0; 4], true);
             mesh_count += usize::from(side.is_some())
                 + usize::from(top.is_some())
-                + usize::from(sh.is_some())
-                + usize::from(fs.is_some())
-                + usize::from(ft.is_some());
+                + usize::from(sh.is_some());
         }
         let elapsed = t0.elapsed();
         assert!(geoms.len() > 600);
@@ -2533,6 +2438,20 @@ mod tests {
             geoms.len(),
             elapsed
         );
+    }
+
+    #[test]
+    fn short_bends_clear_both_gatehouses_and_draw_below_the_doors() {
+        let gates = [
+            GateBox::new(Vec2::ZERO, GateTowerKind::X),
+            GateBox::new(Vec2::X, GateTowerKind::X),
+        ];
+        let spans = visible_intervals(&gates, Vec2::ZERO, Vec2::X);
+        assert_eq!(spans.len(), 1);
+        assert!((spans[0].0 - 0.275).abs() < 0.001 && (spans[0].1 - 0.725).abs() < 0.001);
+        let anchor = Vec2::new(0.3, -0.46);
+        let top = depth(anchor) + strip_depth(anchor, &gates) + 0.005 * layers::DEPTH_PER_TILE;
+        assert!(gates.iter().all(|g| top < depth(g.tower_pos)));
     }
 
     #[test]

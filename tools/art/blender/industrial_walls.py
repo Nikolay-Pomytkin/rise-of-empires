@@ -29,6 +29,7 @@ import industrial as ind
 import models as mdl
 from kit import MeshBuilder, cylinder, masonry, paint, quoins, sphere, tint
 from walls import (
+    emplacement,
     DIAG_HALF,
     DIAG_OVERLAP,
     FACADE,
@@ -507,20 +508,7 @@ def gate(axis="x", at=(0.0, 0.0), seed=0, tier=0, wings=True, run_half=GATEHOUSE
                 front.box(s * 0.62, deck + 0.46, 0.16, 0.2, 0.06, m["cast_iron"], out=-0.02, bevel=False)
                 cylinder(0.04, 0.32, run.p(s * 0.62, -f - 0.12, deck + 0.5), m["cast_iron"], verts=10)
     else:
-        g = GATE_HALF
-        if tier >= 1:
-            run.box((-g + 0.02, g - 0.02), (-f - 0.12, -f - 0.02), (deck, deck + 0.12), m["wood"], bevel=False)
-            run.box((-g + 0.04, g - 0.04), (-f - 0.1, -f - 0.04), (deck + 0.12, deck + 0.22), m["cast_iron"], bevel=False)
-        if tier >= 2:
-            run.box((-g + 0.03, g - 0.03), (-f - 0.06, -d + 0.06), (deck + 0.1, deck + 0.28), m["cast_iron"], bevel=False)
-            front.box(0.0, deck + 0.24, 0.1, 0.1, 0.035, m["cast_iron"], out=-0.02, bevel=False)
-        if tier >= 3:
-            run.box((-0.28, 0.28), (-f + 0.02, -d + 0.02), (deck + 0.28, deck + 0.42), m["cast_iron"], bevel=False)
-            cylinder(0.035, 0.18, run.p(0.0, -f - 0.08, deck + 0.36), m["cast_iron"], verts=10)
-        if tier >= 4:
-            run.box((-g + 0.04, g - 0.04), (-f - 0.08, -d + 0.04), (deck + 0.28, deck + 0.48), tint(m["cast_iron"], 0.88), bevel=False)
-            for s in (-1, 1):
-                front.box(s * 0.2, deck + 0.38, 0.12, 0.16, 0.05, m["cast_iron"], out=-0.02, bevel=False)
+        emplacement(run, tier, deck, m["wood"], m["cast_iron"], m["cast_iron"], late=True)
 
 
 # Sprites and portraits ---------------------------------------------------------

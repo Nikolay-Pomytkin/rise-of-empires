@@ -133,8 +133,8 @@ def _haze(name, base, shade):
     wisp = nodes.new("ShaderNodeMapRange")
     wisp.inputs["From Min"].default_value = 0.3
     wisp.inputs["From Max"].default_value = 0.65
-    wisp.inputs["To Min"].default_value = 0.35
-    wisp.inputs["To Max"].default_value = 1.0
+    wisp.inputs["To Min"].default_value = 0.0
+    wisp.inputs["To Max"].default_value = 0.14
     links.new(noise.outputs["Fac"], wisp.inputs["Value"])
     info = nodes.new("ShaderNodeObjectInfo")
     a = nodes.new("ShaderNodeMath")
@@ -186,8 +186,8 @@ def _froth(name, colour):
     blotch = nodes.new("ShaderNodeMapRange")
     blotch.inputs["From Min"].default_value = 0.4
     blotch.inputs["From Max"].default_value = 0.62
-    blotch.inputs["To Min"].default_value = 0.25
-    blotch.inputs["To Max"].default_value = 1.0
+    blotch.inputs["To Min"].default_value = 0.0
+    blotch.inputs["To Max"].default_value = 0.19
     links.new(noise.outputs["Fac"], blotch.inputs["Value"])
     info = nodes.new("ShaderNodeObjectInfo")
     a = nodes.new("ShaderNodeMath")

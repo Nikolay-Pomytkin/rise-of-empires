@@ -295,7 +295,8 @@ class _Exhaust:
             for i in range(n):
                 age = (t + (i + 0.37 * j) / n) % 1.0
                 at = o + self.dir * (0.02 + drift * age**0.8) + Vector((0.0, 0.0, rise * age**1.2))
-                radius = size * (0.03 + 0.1 * age**0.6)
+                at.y += 0.07 * math.sin(i * 2.4 + t * math.tau) * age
+                radius = size * (0.019 + 0.093 * age**0.8)
                 alpha = 0.55 * strength * _smooth(age / 0.12) * (1.0 - age) ** 1.6
                 self.smoke.put(j * n + i, at, radius, alpha)
 
@@ -849,7 +850,7 @@ class Tank(_Vehicle):
             x = 0.92 - k * 0.07
             mb.box((x, 0.22, glacis_z(x) + 0.012), (0.05, 0.2, 0.02), m["track"], rot=(0, slope, 0))
             mb.box((x + 0.008, 0.22, glacis_z(x) + 0.025), (0.012, 0.18, 0.008), m["worn"], rot=(0, slope, 0))
-        mb.box((0.84, -0.26, glacis_z(0.84) + 0.004), (0.15, 0.14, 0.004), m["team"], rot=(0, slope, 0))
+        mb.box((0.84, -0.26, glacis_z(0.84) + 0.004), (0.31, 0.30, 0.004), m["team"], rot=(0, slope, 0))
         # The driver's hatch under the gun, with periscopes ahead of it.
         mb.box((0.47, 0.0, 0.545), (0.15, 0.2, 0.02), m["olive_dark"])
         mb.box((0.47, 0.11, 0.548), (0.04, 0.02, 0.02), m["black"])  # hinge
@@ -874,7 +875,7 @@ class Tank(_Vehicle):
             _jerrycan(mb, m, (-1.05, sgn * 0.15, 0.22), rot=math.pi / 2)
             mb.box((-1.03, sgn * 0.15, 0.36), (0.03, 0.12, 0.012), m["black"])  # strap
         mb.box((-1.035, 0.0, 0.475), (0.06, 0.36, 0.1), m["olive"])
-        mb.box((-1.066, 0.0, 0.475), (0.004, 0.16, 0.06), m["team"])
+        mb.box((-1.066, 0.0, 0.475), (0.004, 0.36, 0.105), m["team"])
         mb.box((-1.03, 0.0, 0.18), (0.05, 0.06, 0.04), m["black"])
         # Kit on the track guards: tools on the left, bins and the tow cable
         # on the right.
@@ -908,7 +909,7 @@ class Tank(_Vehicle):
         shell = MeshBuilder("turret_shell")
         _lofted_shell(shell, self.TURRET_LEVELS, m["olive"])
         # The team band round the flanks and the back.
-        _shell_band(shell, self.TURRET_LEVELS, 0.075, 0.135, m["team"], math.radians(36), math.radians(324))
+        _shell_band(shell, self.TURRET_LEVELS, 0.033, 0.197, m["team"], math.radians(23), math.radians(337))
         shell.finish(parent=t)
         cylinder(0.35, 0.03, (0, 0, -0.005), m["olive_dark"], verts=32, parent=t)  # turret ring collar
 
@@ -953,7 +954,7 @@ class Tank(_Vehicle):
         for sgn in (1, -1):
             _dischargers(m, t, (0.28, sgn * 0.345, 0.11), sgn)
         cylinder(0.005, 0.55, (-0.4, 0.22, 0.48), m["black"], verts=6, parent=t)
-        self.pennant = Streamer(m["team"], t, (-0.4, 0.22, 0.745), length=0.2, height=0.075, segments=4)
+        self.pennant = Streamer(m["team"], t, (-0.4, 0.22, 0.745), length=0.27, height=0.125, segments=4)
 
         # The cradle: mantlet and sleeve; the barrel slides in it.
         self.cradle = c = empty("cradle", self.TRUNNION, parent=t)
@@ -1112,7 +1113,7 @@ class ArmouredCar(_Vehicle):
                 n = Vector((0.0, 0.894, 0.447))
                 return (x, sgn * (y + n.y * out), z + n.z * out)
 
-            mb.box(side_pt(0.22, 0.45), (0.24, 0.006, 0.1), m["team"], rot=(tilt, 0, 0))
+            mb.box(side_pt(0.22, 0.45), (0.41, 0.006, 0.163), m["team"], rot=(tilt, 0, 0))
             mb.box(side_pt(-0.32, 0.45, 0.003), (0.22, 0.006, 0.17), m["olive_dark"], rot=(tilt, 0, 0))
             mb.box(side_pt(-0.4, 0.45, 0.01), (0.012, 0.012, 0.05), m["black"], rot=(tilt, 0, 0))
             # Wheel guards' lips over each wheel.
@@ -1162,7 +1163,7 @@ class ArmouredCar(_Vehicle):
         levels = [(0.0, 0.22, 0.24, 0.21), (0.1, 0.19, 0.22, 0.19), (0.135, 0.14, 0.19, 0.15)]
         sh = MeshBuilder("car_turret")
         _lofted_shell(sh, levels, m["olive"], n=2.0, segs=12, smooth=False)
-        _shell_band(sh, levels, 0.035, 0.075, m["team"], math.radians(40), math.radians(320), n=2.0, out=1.012, segs=12)
+        _shell_band(sh, levels, 0.016, 0.112, m["team"], math.radians(40), math.radians(320), n=2.0, out=1.012, segs=12)
         sh.loft([[(0.24 * math.cos(TAU * k / 24) * 0.95, 0.22 * math.sin(TAU * k / 24), z) for k in range(24)] for z in (-0.02, 0.005)], m["olive_dark"])
         # Commander's hatch, sight, periscopes, the antenna base.
         sh.loft([[(-0.06 + r * math.cos(TAU * k / 14), -0.04 + r * math.sin(TAU * k / 14), z) for k in range(14)] for z, r in ((0.13, 0.07), (0.15, 0.065), (0.155, 0.055))], m["olive_dark"])

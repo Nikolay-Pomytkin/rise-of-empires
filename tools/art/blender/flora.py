@@ -520,26 +520,35 @@ GROVES = {
         ((0, 0.12, 0.16, 0.95), (1, -0.42, -0.2, 0.78), (0, 0.42, -0.42, 0.62)),
         ((1, 0.05, 0.2, 1.0), (1, 0.42, -0.22, 0.82), (2, -0.4, -0.32, 0.7)),
         ((2, 0.1, 0.18, 1.0), (2, -0.38, -0.12, 0.8), (2, 0.36, -0.4, 0.66)),
+        ((1, -.24, .12, .92), (2, .38, -.23, .76)),
+        ((0, -.18, -.1, .82), (2, .34, .29, .94), (1, .17, -.46, .57)),
+        ((2, -.36, .23, .83), (0, .36, -.02, .98)),
     ),
     "winter": (
         ((0, 0.1, 0.16, 1.0), (1, -0.4, -0.18, 0.8), (2, 0.38, -0.4, 0.68)),
         ((1, 0.05, 0.2, 1.0), (0, 0.42, -0.2, 0.78), (1, -0.38, -0.34, 0.66)),
         ((2, 0.1, 0.16, 1.0), (2, -0.4, -0.14, 0.82), (0, 0.36, -0.42, 0.64)),
+        ((2, -.26, .04, .9), (1, .38, -.23, .75)),
+        ((0, -.33, .14, .86), (0, .28, .22, .98), (2, .14, -.43, .62)),
+        ((1, .29, .16, .95), (2, -.36, -.25, .89)),
     ),
     "desert": (
         ((0, 0.1, 0.15, 1.0), (0, -0.4, -0.25, 0.72)),
         ((1, 0.05, 0.12, 1.0), (0, 0.42, -0.36, 0.66)),
         ((2, 0.08, 0.12, 0.95), (1, -0.42, -0.38, 0.55)),
+        ((1, -.26, .1, .84), (2, .43, -.31, .66)),
+        ((0, -.38, -.12, .71), (0, .22, .23, .94), (1, .32, -.41, .52)),
+        ((2, .18, .08, .94), (0, -.36, -.36, .7)),
     ),
 }
 
 
 def grove(variant, biome="temperate"):
-    """Grove `variant` (0, 1 or 2) of a biome: two or three trees standing
+    """Grove `variant` of a biome: two or three trees standing
     close together on one forest tile, their crowns reaching into the
     neighbours' so a forest closes into a canopy."""
     scene = bpy.context.scene
-    for k, (species, dx, dy, scale) in enumerate(GROVES[biome][variant % 3]):
+    for k, (species, dx, dy, scale) in enumerate(GROVES[biome][variant]):
         before = set(scene.objects)
         rng = random.Random(1000 + 17 * variant + 101 * k + {"temperate": 0, "winter": 1, "desert": 2}[biome])
         SPECIES[biome][species](rng)

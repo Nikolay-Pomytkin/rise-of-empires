@@ -4,10 +4,10 @@ The day and night cycle is on by default, including for players with an older se
 
 | Match time | Local light | Duration |
 | --- | --- | --- |
-| 0:00 to 8:00 | 07:30 to 16:30 | 8 minutes |
-| 8:00 to 8:30 | Sunset to 19:30 | 30 seconds |
-| 8:30 to 9:30 | Night to 04:30 | 1 minute |
-| 9:30 to 10:00 | Dawn to 07:30 | 30 seconds |
+| 0:00 to 7:00 | 07:30 to 16:30 | 7 minutes |
+| 7:00 to 8:00 | Sunset to 19:30 | 1 minute |
+| 8:00 to 9:00 | Night to 04:30 | 1 minute |
+| 9:00 to 10:00 | Dawn to 07:30 | 1 minute |
 
 Switch off **Day and night cycle** in Settings to stay at 16:48. Enabling it again rejoins the current match time. Turn off **Scenery and building effects** as well to skip the local lighting passes and colour grade. The interface and minimap stay independent of the world lighting.
 

@@ -1,6 +1,6 @@
 # Unit review
 
-The roster covers 53 animated looks across four eras. The scholar appears in three cultural portraits. A look is one set of map sheets, so the same unit type can have several looks. The 41 training emblems identify unit tiers across cultures.
+The roster covers 79 animated looks across four eras. The scholar appears in three cultural portraits. A look is one set of map sheets, so the same unit type can have several looks. The 41 training emblems identify unit tiers across cultures.
 
 ## Inspect every look
 
@@ -19,6 +19,12 @@ python3 tools/art/roster_review.py target/web-roster.html --assets client/dist/p
 ```
 
 For the original five studies and the motion source see [Medieval people](medieval-people.md).
+
+## Regional uniforms and casualties
+
+Infantry and the archer line have regional uniforms in all four eras. Horsemen, knights, cuirassiers, horse archers and dragoons use regional kit too. The chariot, vehicles, siege engines and ships use shared designs. The [capture gallery](reviews/graphics-200/) shows the three cultures together.
+
+A fall is an eight-frame, eight-heading clip with separate base and team layers. Select `fall` in the roster viewer to inspect it. The client plays it once, then holds the last pose on the ground. Falling units lose picking, bars and occlusion overlays immediately. Ships and embarked units sink using their last displayed atlas cell. Vehicles leave a smoking wreck.
 
 ## Check in a match
 

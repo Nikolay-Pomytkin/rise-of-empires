@@ -73,9 +73,9 @@ SPAN_X_BOUNDS = ((SPAN_FROM - 0.01, -0.27, 0.0), (SPAN_TO + 0.01, 0.27, 1.16))
 SPAN_Z_BOUNDS = ((-0.27, SPAN_FROM - 0.01, 0.0), (0.27, SPAN_TO + 0.01, 1.16))
 GATE_X_BOUNDS = ((-1.42, -0.52, 0.0), (1.42, 0.36, 1.7))
 GATE_Z_BOUNDS = ((-0.52, -1.42, 0.0), (0.36, 1.42, 1.7))
-GATE_SMALL_X_BOUNDS = ((-0.37, -0.52, 0.0), (0.37, 0.36, 1.7))
-GATE_SMALL_Z_BOUNDS = ((-0.52, -0.37, 0.0), (0.36, 0.37, 1.7))
-GATE_SMALL_DIAG_BOUNDS = ((-0.62, -0.62, 0.0), (0.62, 0.62, 1.75))
+GATE_SMALL_X_BOUNDS = ((-0.5, -0.88, 0.0), (0.5, 0.36, 2.15))
+GATE_SMALL_Z_BOUNDS = ((-0.88, -0.5, 0.0), (0.36, 0.5, 2.15))
+GATE_SMALL_DIAG_BOUNDS = ((-.94, -.94, 0.0), (.62, .62, 2.15))
 SPAN_DIAG_BOUNDS = ((-0.85, -0.85, 0.0), (0.85, 0.85, 1.18))
 PIER_BOUNDS = ((-0.4, -0.4, 0.0), (0.4, 0.4, 1.55))
 GATE_DIAG_BOUNDS = ((-1.55, -1.55, 0.0), (1.55, 1.55, 1.75))
@@ -378,31 +378,65 @@ def _cap(m, run, u, v, z, h=0.12, size=0.12):
     return deck
 
 
-def _gate_tier_ornaments_small(m, run, tier, ti, to, tf, f, d, dressed, stone):
-    """Fitted tiers on a one-tile small gate: stay on the tower footprint."""
-    wood = m["door"]
-    iron = m["iron"]
-    g = GATE_HALF
-    if tier < 1:
+def emplacement(run, tier, base, rail, facing, iron, *, late=False):
+    """The fitted gate is visible from either side. Build on the roof so
+    even an end-on view shows a parapet, firing platform or gun carriage."""
+    if not tier:
         return
-    deck = GATE_BODY + 0.06
-    # Tier 1: hoarding on the facade only, within the arch towers.
-    run.box((-g + 0.02, g - 0.02), (-f - 0.14, -f - 0.02), (deck, deck + 0.1), tint(wood, 0.95), bevel=False)
-    run.box((-0.12, 0.12), (-f - 0.17, -f - 0.05), (deck + 0.1, deck + 0.28), tint(wood, 1.0), bevel=False)
-    if tier >= 2:
-        run.box((-g + 0.03, g - 0.03), (-f - 0.06, -d + 0.06), (deck + 0.32, deck + 0.48), tint(stone, 0.58), bevel=False)
-        face = run.face("-v", -f)
-        face.box(0.0, deck + 0.42, 0.05, 0.12, 0.03, dressed, out=-0.01, bevel=False)
-    if tier >= 3:
-        plat = deck + 0.46
-        run.box((-0.32, 0.32), (-f + 0.02, -d + 0.02), (plat, plat + 0.08), dressed, bevel=False)
-        run.box((-0.08, 0.08), (-f - 0.08, -f - 0.02), (plat, plat + 0.12), iron, bevel=False)
-        cylinder(0.024, 0.08, run.p(0.0, -f - 0.04, plat + 0.06), iron, verts=10)
-    if tier >= 4:
-        run.box((-g + 0.04, g - 0.04), (-f - 0.06, -d + 0.04), (deck + 0.32, deck + 0.48), tint(stone, 0.52), bevel=False)
-        for s in (-1, 1):
-            u = s * 0.17
-            run.box((u - 0.05, u + 0.05), (-f - 0.08, -f - 0.02), (deck + 0.38, deck + 0.54), iron, bevel=False)
+    brass = paint("gate_bronze", (.62, .38, .14), (.26, .13, .05))
+    dark = tint(iron, .43)
+    y = -.18
+
+    def beam(a, b, radius, mat):
+        mesh = MeshBuilder("gate_arm")
+        mesh.tube([run.p(*a), run.p(*b)], radius, mat, sides=10)
+        mesh.finish()
+
+    # Cantilevered watch platform with bronze fasteners and an open rail.
+    for u in (-.29, .29):
+        beam((u, -.37, base-.14), (u, -.55, base+.13), .027, rail)
+    for i in range(6):
+        v = -.55 + i*.108
+        run.box((-.35, .35), (v, v+.102), (base+.11, base+.18), tint(rail, .88+.06*(i%3)))
+    if tier == 1:
+        for u in (-.30, -.10, .10, .30):
+            run.box((u-.022, u+.022), (-.54, -.49), (base+.18, base+.38), rail)
+            sphere(.025, run.p(u, -.546, base+.32), brass)
+        run.box((-.36, .36), (-.56, -.48), (base+.32, base+.37), rail)
+        return
+
+    # Raised stone apron and individual corbels cast shadows on the facade.
+    run.box((-.37, .37), (-.57, .08), (base+.18, base+.25), facing)
+    for i in range(5):
+        u = -.30 + .15*i
+        run.box((u-.058, u+.058), (-.59, -.47), (base+.12, base+.22), facing)
+        if tier == 2:
+            run.box((u-.07, u+.07), (-.57, -.39),
+                    (base+.25, base+(.49 if i%2 == 0 else .32)), tint(facing, .94+.06*(i%3)))
+    deck = base+(.32 if tier == 2 else .25)
+    cylinder(.26, .09, run.p(0, y, deck+.045), dark, verts=16)
+    cylinder(.24, .045, run.p(0, y, deck+.11), brass, verts=16)
+    h = deck+.22
+    if tier == 2:
+        # Bow limbs and taut cord, a bolt protruding past the stock.
+        run.box((-.065, .065), (-.68, .19), (h-.10, h), rail)
+        for side in (-1, 1):
+            beam((0, -.45, h), (side*.43, -.25, h+.08), .045, rail)
+            beam((side*.43, -.25, h+.08), (0, .10, h+.03), .013, brass)
+        beam((0, .06, h+.025), (0, -.78, h+.07), .023, iron)
+        sphere(.045, run.p(0, -.79, h+.07), brass)
+        return
+    # Gun ports (3) give way to a pair of shielded machine guns (4).
+    for u in ((-.19, .19) if tier == 4 else (0.,)):
+        run.box((u-.125, u+.125), (-.37, .05), (h-.11, h+.055), iron if late else rail)
+        radius = .083 if tier == 3 else .044
+        if tier == 4:
+            run.box((u-.146, u+.146), (-.39, -.31), (h-.084, h+.196), iron)
+            run.box((u-.15, u+.15), (-.402, -.30), (h+.176, h+.204), brass)
+        beam((u, 0, h+.04), (u, -.77, h+.19), radius, iron)
+        for v in (-.34, -.71):
+            beam((u, v+.035, h+.04-.195*v), (u, v-.035, h+.04-.195*v), radius*1.15, brass)
+        beam((u, -.769, h+.19), (u, -.785, h+.193), radius*.80, dark)
 
 
 def _gate_tier_ornaments(m, run, tier, ti, to, tf, f, d, dressed, stone):
@@ -563,7 +597,7 @@ def gate(axis="x", at=(0.0, 0.0), seed=0, tier=0, wings=True, run_half=GATEHOUSE
     if wings:
         _gate_tier_ornaments(m, run, tier, ti, to, tf, f, d, dressed, stone)
     else:
-        _gate_tier_ornaments_small(m, run, tier, ti, to, tf, f, d, dressed, stone)
+        emplacement(run, tier, GATE_BODY, m["door"], dressed, m["iron"])
     _moss(m, run, -ti, -p, -f - 0.02, rng, count=1)
     _moss(m, run, p, ti, -f - 0.02, rng, count=1)
     _moss(m, run, -to, -ti, -tf - 0.02, rng, count=2)

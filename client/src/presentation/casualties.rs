@@ -1,0 +1,308 @@
+//! Visible casualties are detached from picking, commands and health bars.
+//! The body, team paint and any smoke share a lifetime and a fog check.
+use super::{
+    destruction, layers, locomotion, show_frame, ArtAssets, CitizenVisual, FogOfWar, GameState,
+    SelectionState, TeamLayer,
+};
+use bevy::{prelude::*, sprite::Anchor};
+use shared::PlayerId;
+
+#[derive(Component)]
+pub(crate) struct Casualty {
+    elapsed: f32,
+    owner: Option<PlayerId>,
+    grid: Vec2,
+    pose: Pose,
+    position: Vec3,
+    size: Vec2,
+    anchor: Anchor,
+    colour: Color,
+    smoke: Option<Entity>,
+}
+
+enum Pose {
+    Fall(crate::render::SheetAnim, usize),
+    Wreck,
+    Sink(Option<TextureAtlas>),
+}
+
+impl Casualty {
+    pub(super) fn new(
+        actor: &CitizenVisual,
+        art: &ArtAssets,
+        transform: &Transform,
+        sprite: &Sprite,
+        anchor: &Anchor,
+        owner: Option<PlayerId>,
+    ) -> Self {
+        let fall = actor.looks(art).and_then(|look| look.fall.as_ref());
+        let pose = if actor.afloat() {
+            Pose::Sink(sprite.texture_atlas.clone())
+        } else if let Some(sheet) = fall {
+            Pose::Fall(
+                sheet.clone(),
+                locomotion::direction_of(actor.displayed_heading(), sheet.directions),
+            )
+        } else {
+            Pose::Wreck
+        };
+        Self {
+            elapsed: 0.,
+            owner,
+            grid: actor.last_grid,
+            pose,
+            position: transform.translation,
+            size: sprite.custom_size.unwrap_or_default(),
+            anchor: *anchor,
+            colour: sprite.color,
+            smoke: None,
+        }
+    }
+
+    fn duration(&self) -> f32 {
+        match self.pose {
+            Pose::Fall(..) => 4.2,
+            Pose::Wreck => 5.0,
+            Pose::Sink(_) => 1.65,
+        }
+    }
+
+    fn draw(
+        &self,
+        sprite: &mut Sprite,
+        anchor: &mut Anchor,
+        transform: &mut Transform,
+        layouts: &Assets<TextureAtlasLayout>,
+    ) -> f32 {
+        let t = self.elapsed;
+        let mut opacity = ((self.duration() - t) / 0.85).clamp(0., 1.);
+        transform.translation = self.position;
+        match &self.pose {
+            Pose::Fall(sheet, row) => {
+                let frame = ((t * sheet.fps) as usize).min(sheet.frames - 1);
+                show_frame(sprite, anchor, sheet, *row, frame);
+                if frame + 1 == sheet.frames {
+                    transform.translation.z = layers::GROUND_DECAL + 0.1;
+                }
+            }
+            Pose::Wreck => {
+                let hit = (t / 0.42).min(1.);
+                transform.rotation = Quat::from_rotation_z(-0.14 * hit);
+                transform.translation.y -= 0.06 * self.size.y * hit;
+                sprite.color = Color::srgb(1. - 0.56 * hit, 1. - 0.62 * hit, 1. - 0.66 * hit);
+            }
+            Pose::Sink(atlas) => {
+                // List, then disappear behind a rising waterline. Crop the
+                // original atlas cell so a neighbouring ship never leaks in.
+                let q = (t / self.duration()).min(1.);
+                transform.rotation = Quat::from_rotation_z(0.24 * q);
+                transform.translation.y -= self.size.y * q * q;
+                if let Some(cell) = atlas
+                    .as_ref()
+                    .and_then(|a| layouts.get(&a.layout)?.textures.get(a.index))
+                {
+                    let remain = (1. - q * q).max(0.01);
+                    let mut rect = cell.as_rect();
+                    rect.max.y = rect.min.y + rect.height() * remain;
+                    sprite.rect = Some(rect);
+                    sprite.texture_atlas = None;
+                    sprite.custom_size = Some(self.size * Vec2::new(1., remain));
+                    anchor.0.y = 0.5 - (0.5 - self.anchor.0.y) / remain;
+                }
+                opacity *= 1.0 - 0.45 * q;
+            }
+        }
+        if !matches!(self.pose, Pose::Wreck) {
+            sprite.color = self.colour;
+        }
+        sprite.color.set_alpha(opacity);
+        opacity
+    }
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(super) fn animate(
+    mut commands: Commands,
+    time: Res<Time>,
+    #[cfg(all(not(target_arch = "wasm32"), debug_assertions))] capture: Option<
+        Res<crate::dev_capture::DevCapture>,
+    >,
+    state: Res<State<GameState>>,
+    fog: Option<Res<FogOfWar>>,
+    selection: Res<SelectionState>,
+    layouts: Res<Assets<TextureAtlasLayout>>,
+    server: Res<AssetServer>,
+    mut damage: ResMut<destruction::DamageArt>,
+    mut dying: Query<(
+        Entity,
+        &mut Casualty,
+        &mut Sprite,
+        &mut Anchor,
+        &mut Transform,
+        Option<&Children>,
+    )>,
+    mut paint: Query<(&mut Sprite, &mut Anchor, &TeamLayer), Without<Casualty>>,
+    mut smoke: Query<&mut Sprite, (Without<Casualty>, Without<TeamLayer>)>,
+) {
+    for (entity, mut death, mut body, mut anchor, mut transform, children) in &mut dying {
+        // Keep each column at a repeatable point in the animation for QA.
+        #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+        if capture
+            .as_ref()
+            .is_some_and(|cfg| cfg.scene == "losses" && !cfg.sequence)
+        {
+            let column = death.grid.x - death.grid.y;
+            death.elapsed = if column < 0. {
+                0.24
+            } else if column < 4. {
+                0.47
+            } else {
+                1.45
+            };
+        }
+        if death.elapsed >= death.duration()
+            || fog.as_ref().is_some_and(|fog| {
+                !fog.shows(
+                    selection.active_player,
+                    death.owner,
+                    death.grid.x,
+                    death.grid.y,
+                )
+            })
+        {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        let alpha = death.draw(&mut body, &mut anchor, &mut transform, &layouts);
+        let t = death.elapsed;
+        for child in children.into_iter().flatten() {
+            if let Ok((mut layer, mut pivot, team)) = paint.get_mut(*child) {
+                if let Pose::Fall(sheet, _) = &death.pose {
+                    if let Some(image) = &sheet.layers.team {
+                        layer.image = image.clone();
+                    }
+                }
+                layer.rect = body.rect;
+                layer.custom_size = body.custom_size;
+                layer.texture_atlas = body.texture_atlas.clone();
+                *pivot = *anchor;
+                let marking = if matches!(death.pose, Pose::Wreck) {
+                    (1. - t * 2.5).max(0.)
+                } else {
+                    1.
+                };
+                layer.color = team.tint.with_alpha(alpha * marking);
+            }
+        }
+        if matches!(death.pose, Pose::Wreck) {
+            let rect = destruction::frame(
+                if t < 1.6 { 1280 } else { 1024 },
+                128,
+                (t * 19.) as u32 % 32,
+            );
+            if let Some(plume) = death.smoke {
+                if let Ok(mut sprite) = smoke.get_mut(plume) {
+                    sprite.rect = Some(rect);
+                    sprite.color.set_alpha(alpha);
+                }
+            } else {
+                death.smoke = Some(
+                    commands
+                        .spawn((
+                            Sprite {
+                                image: damage.load(&server),
+                                rect: Some(rect),
+                                custom_size: Some(Vec2::splat(46.)),
+                                ..default()
+                            },
+                            Anchor(Vec2::new(0., -0.33)),
+                            Transform::from_xyz(0., 13., 0.0003),
+                            ChildOf(entity),
+                        ))
+                        .id(),
+                );
+            }
+        }
+        if *state.get() != GameState::Paused {
+            death.elapsed += time.delta_secs();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn casualty(pose: Pose, elapsed: f32) -> Casualty {
+        Casualty {
+            pose,
+            elapsed,
+            owner: None,
+            grid: Vec2::ZERO,
+            position: Vec3::new(2., 3., 12.),
+            size: Vec2::splat(40.),
+            anchor: Anchor::CENTER,
+            colour: Color::WHITE,
+            smoke: None,
+        }
+    }
+
+    #[test]
+    fn a_body_keeps_its_direction_and_final_contact_pose_until_the_fade() {
+        let sheet = crate::render::SheetAnim {
+            layers: crate::render::Layered {
+                base: default(),
+                team: None,
+                silhouette: None,
+            },
+            layout: default(),
+            frames: 8,
+            fps: 13.,
+            size: Vec2::splat(42.),
+            anchor: Anchor(Vec2::new(0.1, -0.2)),
+            directions: 8,
+            stride: None,
+        };
+        let mut body = casualty(Pose::Fall(sheet, 3), 0.);
+        let layouts = Assets::default();
+        let mut sprite = Sprite::default();
+        let mut pivot = Anchor::CENTER;
+        let mut transform = Transform::default();
+        for (t, index) in [(0., 24), (0.24, 27), (0.62, 31), (3., 31)] {
+            body.elapsed = t;
+            assert_eq!(
+                body.draw(&mut sprite, &mut pivot, &mut transform, &layouts),
+                1.
+            );
+            assert_eq!(sprite.texture_atlas.as_ref().unwrap().index, index);
+        }
+        assert_eq!(pivot.0, Vec2::new(0.1, -0.2));
+        assert!(transform.translation.z < body.position.z);
+        body.elapsed = body.duration();
+        assert_eq!(
+            body.draw(&mut sprite, &mut pivot, &mut transform, &layouts),
+            0.
+        );
+    }
+
+    #[test]
+    fn sinking_only_crops_the_displayed_atlas_cell_from_below() {
+        let mut layouts = Assets::default();
+        let layout = layouts.add(TextureAtlasLayout::from_grid(
+            UVec2::splat(40),
+            4,
+            2,
+            None,
+            None,
+        ));
+        let mut ship = casualty(Pose::Sink(Some(TextureAtlas { layout, index: 5 })), 0.);
+        ship.elapsed = ship.duration() / 2.;
+        let mut sprite = Sprite::default();
+        let mut pivot = Anchor::CENTER;
+        let mut transform = Transform::default();
+        ship.draw(&mut sprite, &mut pivot, &mut transform, &layouts);
+        assert_eq!(sprite.rect, Some(Rect::new(40., 40., 80., 70.)));
+        assert_eq!(sprite.custom_size, Some(Vec2::new(40., 30.)));
+        assert_eq!(transform.translation.y, -7.);
+    }
+}

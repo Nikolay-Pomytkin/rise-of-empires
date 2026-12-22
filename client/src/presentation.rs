@@ -29,6 +29,7 @@ use crate::render::{
 };
 use crate::session::SimSession;
 
+mod casualties;
 mod construction;
 mod destruction;
 pub(crate) mod locomotion;
@@ -358,6 +359,7 @@ impl Plugin for PresentationPlugin {
                     sync_team_layers,
                     seat_scholars,
                     update_silhouettes,
+                    casualties::animate,
                     fade_the_dead,
                     crate::arrows::loose_arrows,
                     crate::arrows::fly_arrows,
@@ -481,6 +483,7 @@ pub(crate) fn teardown_match(
             With<Scaffold>,
             With<Silhouette>,
             With<Fading>,
+            With<casualties::Casualty>,
             With<crate::arrows::Arrow>,
             With<crate::arrows::Effect>,
         )>,
@@ -663,7 +666,7 @@ pub fn sync_presentation(
         };
         if map.entities.get(&entity.id).is_some_and(redraw) {
             if let Some(link) = map.entities.remove(&entity.id) {
-                despawn_link(&mut commands, entity.id, link, false);
+                despawn_link(&mut commands, entity.id, link, false, None);
             }
         }
         // During a drag, dim new picks and hide the rings a release would
@@ -808,9 +811,9 @@ pub fn sync_presentation(
             if !revealed {
                 // Hidden from the first frame, so nothing flashes up in the fog.
                 commands.entity(link.root).insert(Visibility::Hidden);
-                if let Some(bar) = link.bar {
-                    commands.entity(bar).insert(Visibility::Hidden);
-                }
+            }
+            if let Some(bar) = link.bar.filter(|_| !show_bar) {
+                commands.entity(bar).insert(Visibility::Hidden);
             }
             if matches!(entity.entity_type, EntityType::Building(b) if b.is_wall()) {
                 map.wall_revision = map.wall_revision.wrapping_add(1);
@@ -833,6 +836,7 @@ pub fn sync_presentation(
                 // Promoted: the new tier's look, from this frame on.
                 if citizen.era != era {
                     citizen.era = era;
+                    sprite.color = mount_tint(citizen.kind, era, entity.id);
                 }
                 let on_water = session
                     .info
@@ -922,10 +926,32 @@ pub fn sync_presentation(
         .collect();
     for id in stale {
         if let Some(link) = map.entities.remove(&id) {
-            let seen = roots
-                .get(link.root)
-                .is_ok_and(|(visual, ..)| visual.revealed);
-            despawn_link(&mut commands, id, link, link.fades && seen);
+            let root = roots.get(link.root).ok();
+            let seen = root.as_ref().is_some_and(|(visual, ..)| visual.revealed);
+            // Replacing a snapshot (seek or load) isn't a battle. Neither is
+            // walking out of sight or changing appearance at a promotion.
+            let advanced = session
+                .previous
+                .as_ref()
+                .is_some_and(|p| p.tick < current.tick);
+            let unit = matches!(link.kind, EntityType::Unit(_));
+            let fade = link.fades && seen && (!unit || advanced);
+            let casualty = if fade {
+                root.and_then(|(_, transform, sprite, _, actor)| {
+                    let (actor, anchor) = actor?;
+                    Some(casualties::Casualty::new(
+                        actor,
+                        art.as_deref()?,
+                        transform,
+                        sprite,
+                        anchor,
+                        link.owner,
+                    ))
+                })
+            } else {
+                None
+            };
+            despawn_link(&mut commands, id, link, fade, casualty);
         }
     }
 }
@@ -1261,6 +1287,11 @@ fn animate_citizen(
     };
     if let (Some(stride), Some(walk)) = (stride, walk) {
         if matches!(anim, CitizenAnim::Walk | CitizenAnim::Idle) {
+            // Choose a lead foot and start phase once on departure. The
+            // rest of the stride remains locked to actual distance travelled.
+            if stepping && citizen.anim != CitizenAnim::Walk {
+                citizen.gait = locomotion::beat_offset(entity.id.0, 1.0);
+            }
             let tick = locomotion::tick_stride(
                 citizen.gait,
                 citizen.settle,
@@ -1292,7 +1323,7 @@ fn animate_citizen(
     let entered = anim != citizen.anim || (struck && anim == CitizenAnim::Attack);
     if entered {
         citizen.anim = anim;
-        if opted && phased_beat(anim) {
+        if opted && (phased_beat(anim) || (anim == CitizenAnim::Walk && stride.is_none())) {
             let period = sheet.frames as f32 / sheet.fps.max(f32::MIN_POSITIVE);
             citizen.clock = locomotion::beat_offset(entity.id.0, period);
         } else if !(anim == CitizenAnim::Walk && sheet.stride.is_some()) {
@@ -1378,8 +1409,22 @@ fn show_frame(
     }
 }
 
+/// Vary the warmth and value of the baked coat. The team layer is independent.
+fn mount_tint(kind: UnitType, era: u8, id: EntityId) -> Color {
+    if era < 4 && matches!(kind, UnitType::Cavalry | UnitType::MountedArcher) {
+        match (locomotion::beat_offset(id.0, 4.) as u8) % 4 {
+            0 => Color::srgb(0.67, 0.65, 0.67),
+            1 => Color::srgb(1.0, 0.86, 0.74),
+            2 => Color::srgb(0.81, 0.84, 0.91),
+            _ => Color::WHITE,
+        }
+    } else {
+        Color::WHITE
+    }
+}
+
 /// Idle and work loops. Neighbours start at different points of the same
-/// cycle. Attacks, travel and boats are not shifted.
+/// cycle. Movement chooses its own start phase and attacks always start at zero.
 fn phased_beat(anim: CitizenAnim) -> bool {
     matches!(
         anim,
@@ -1569,6 +1614,7 @@ fn spawn_visual(
         let frame = (clock * sheet.fps) as usize;
         footprint = looks.footprint;
         let root_sprite = Sprite {
+            color: mount_tint(kind, era, entity.id),
             image: sheet.layers.base.clone(),
             texture_atlas: Some(TextureAtlas {
                 layout: sheet.layout.clone(),
@@ -1626,6 +1672,7 @@ fn spawn_visual(
                     .spawn((
                         Silhouette {
                             unit: root,
+                            detail: [None; 2],
                             tint: silhouette_tint(entity.owner),
                         },
                         Sprite {
@@ -1895,11 +1942,19 @@ pub(crate) fn show_wonder_tops(
 
 /// Remove a visual and everything drawn with it. One that was in view
 /// and `fades` is left to fade out instead of vanishing.
-fn despawn_link(commands: &mut Commands, id: EntityId, link: VisualLink, fade: bool) {
+fn despawn_link(
+    commands: &mut Commands,
+    id: EntityId,
+    link: VisualLink,
+    fade: bool,
+    casualty: Option<casualties::Casualty>,
+) {
     if fade {
         let mut root = commands.entity(link.root);
         root.remove::<(SimVisual, CitizenVisual)>();
-        if let Some(fall) = destruction::Falling::from_link(id, &link) {
+        if let Some(unit) = casualty {
+            root.insert(unit);
+        } else if let Some(fall) = destruction::Falling::from_link(id, &link) {
             root.insert(fall);
         } else {
             root.insert(Fading { left: FADE_SECONDS });
