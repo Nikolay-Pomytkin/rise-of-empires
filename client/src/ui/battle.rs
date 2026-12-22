@@ -818,16 +818,14 @@ pub fn ui_assimilating_labels(
     }
 }
 
-/// What the end-of-match screen says: its title, the line under it, and
-/// the button that closes it. `by_wonders` is who won the match by their
-/// wonders, if that is how it was won, `resigned` whether the player gave
-/// the match up, and `winner` names a player's empire.
+/// The title and reason on the end-of-match screen. `by_wonders` names
+/// a winner only when their wonders decided the match.
 fn ending_words(
     ending: Ending,
     by_wonders: Option<PlayerId>,
     resigned: bool,
     winner: impl Fn(PlayerId) -> String,
-) -> (&'static str, String, &'static str) {
+) -> (&'static str, String) {
     let their_wonders = |player: PlayerId| {
         format!(
             "{} holds {WONDERS_TO_WIN} wonders and has won the match.",
@@ -838,32 +836,15 @@ fn ending_words(
         (Ending::Victory, Some(_)) => (
             "Victory",
             format!("Your {WONDERS_TO_WIN} wonders have won you the match."),
-            "Keep Playing",
         ),
-        (Ending::Victory, None) => (
-            "Victory",
-            "Every rival has fallen before you.".to_owned(),
-            "Keep Playing",
-        ),
-        // Out of the match, there is nothing left to play with.
-        (Ending::Defeat, _) if resigned => (
-            "Defeat",
-            "You resigned the match.".to_owned(),
-            "Keep Watching",
-        ),
-        (Ending::Defeat, Some(player)) => ("Defeat", their_wonders(player), "Keep Watching"),
-        (Ending::Defeat, None) => (
-            "Defeat",
-            "Your empire has fallen.".to_owned(),
-            "Keep Watching",
-        ),
-        (Ending::Finished { winner: player }, Some(_)) => {
-            ("Game Finished", their_wonders(player), "Keep Watching")
-        }
+        (Ending::Victory, None) => ("Victory", "Every rival has fallen before you.".to_owned()),
+        (Ending::Defeat, _) if resigned => ("Defeat", "You resigned the match.".to_owned()),
+        (Ending::Defeat, Some(player)) => ("Defeat", their_wonders(player)),
+        (Ending::Defeat, None) => ("Defeat", "Your empire has fallen.".to_owned()),
+        (Ending::Finished { winner: player }, Some(_)) => ("Game Finished", their_wonders(player)),
         (Ending::Finished { winner: player }, None) => (
             "Game Finished",
             format!("{} has won the match.", capitalised(&winner(player))),
-            "Keep Watching",
         ),
     }
 }
@@ -899,11 +880,12 @@ pub fn ui_match_end(
         .then(|| contexts.add_image(EguiTextureHandle::Weak(painting.id())));
     let frame = pause.texture(&mut contexts, &images);
     let Ok(ctx) = contexts.ctx_mut() else { return };
-    let remote = session.remote;
-    let entry = record.entry.filter(|_| remote || settings.match_history);
-    match report.show(ctx, frame, picture, remote, entry) {
+    let entry = record
+        .entry
+        .filter(|_| session.remote || settings.match_history);
+    match report.show(ctx, frame, picture, &session, entry) {
         None => return,
-        Some(finale::Action::Stay) => (),
+        Some(finale::Action::Watch) => (),
         Some(finale::Action::Leave) => next_state.set(GameState::MainMenu),
         Some(finale::Action::Results(id)) => {
             // The main menu tears down the match before opening its record.
@@ -1041,7 +1023,7 @@ mod tests {
     }
 
     /// A snapshot at `tick` with these players and nothing else.
-    fn world(tick: u64, players: &[(PlayerId, PlayerStatus)]) -> shared::WorldSnapshot {
+    pub(super) fn world(tick: u64, players: &[(PlayerId, PlayerStatus)]) -> shared::WorldSnapshot {
         let mut snapshot = shared::WorldSnapshot::new(tick);
         snapshot.players = players
             .iter()
@@ -1169,7 +1151,7 @@ mod tests {
     }
 
     #[test]
-    fn the_screen_names_the_winner_and_offers_to_watch_on() {
+    fn the_screen_names_the_winner_or_explains_a_resignation() {
         let name = |player: PlayerId| match player {
             THIRD => "the Russian Empire".to_owned(),
             _ => format!("Player {}", player.0),
@@ -1179,25 +1161,11 @@ mod tests {
             (
                 "Game Finished",
                 "The Russian Empire has won the match.".to_owned(),
-                "Keep Watching"
             )
-        );
-        // A defeated player has nothing left to play with.
-        assert_eq!(
-            ending_words(Ending::Defeat, None, false, name).2,
-            "Keep Watching"
         );
         assert_eq!(
             ending_words(Ending::Defeat, Some(THIRD), true, name),
-            (
-                "Defeat",
-                "You resigned the match.".to_owned(),
-                "Keep Watching"
-            )
-        );
-        assert_eq!(
-            ending_words(Ending::Victory, None, false, name).2,
-            "Keep Playing"
+            ("Defeat", "You resigned the match.".to_owned())
         );
     }
 
@@ -1212,18 +1180,17 @@ mod tests {
         // Nobody attacked the loser: the screen says what beat them.
         assert_eq!(
             ending_words(Ending::Defeat, Some(THIRD), false, name),
-            ("Defeat", theirs.clone(), "Keep Watching")
+            ("Defeat", theirs.clone())
         );
         assert_eq!(
             ending_words(Ending::Finished { winner: THIRD }, Some(THIRD), false, name),
-            ("Game Finished", theirs, "Keep Watching")
+            ("Game Finished", theirs)
         );
         assert_eq!(
             ending_words(Ending::Victory, Some(ME), false, name),
             (
                 "Victory",
                 format!("Your {WONDERS_TO_WIN} wonders have won you the match."),
-                "Keep Playing"
             )
         );
     }

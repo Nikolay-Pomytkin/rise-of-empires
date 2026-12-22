@@ -389,11 +389,7 @@ impl Paint<'_> {
             }
         }
         if menu.confirming {
-            let message = if menu.mode == Mode::Multiplayer {
-                "Your empire leaves the map and this counts as a defeat. The others keep playing. You can stay and watch."
-            } else {
-                "Your empire leaves the map and this counts as a defeat. You can watch the rest of the match."
-            };
+            let message = "Your empire leaves the map and this counts as a defeat. You can watch if two or more rivals remain.";
             let mut job = egui::text::LayoutJob::simple(
                 message.into(),
                 FontId::proportional(19. * s),
