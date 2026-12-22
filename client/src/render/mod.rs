@@ -139,7 +139,7 @@ impl Plugin for RenderPlugin {
         .add_systems(
             Update,
             (
-                update_borders,
+                update_borders.after(crate::session::drive_sim),
                 update_city_borders,
                 update_roads,
                 update_rally_markers,
