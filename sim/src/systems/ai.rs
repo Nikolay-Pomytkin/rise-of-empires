@@ -3253,9 +3253,8 @@ impl<'a> Turn<'a> {
                     .is_some()
         });
         let Some(town) = town else {
-            // So many to a city, and its cities too few to hold what is
-            // asked (three castles, one to a city): a new city, as for a
-            // building asked city by city.
+            // A per-city limit can force the AI to found another city
+            // even when the requirement only asks for a total count.
             let towns = self.towns().count() as u32;
             let short = matches!(
                 requirement,
@@ -5927,15 +5926,8 @@ mod tests {
         assert!(commands.is_empty(), "{commands:?}");
     }
 
-    /// Three castles, one to a city (the Kremlin): an opponent that founds
-    /// cities can get there from one city, by founding more; one that
-    /// doesn't can't.
     #[test]
-    fn an_opponent_that_founds_cities_founds_one_for_castles_it_has_no_city_for() {
-        let castles = Requirement::Buildings {
-            building: BuildingType::Castle,
-            count: 3,
-        };
+    fn only_per_city_limits_force_expansion_for_a_building_count() {
         let mut table = Table::new();
         in_age(&mut table, "medieval_age");
         table.state.resources = ResourceBundle::splat(5000);
@@ -5945,39 +5937,56 @@ mod tests {
         table.building(BuildingType::Barracks, (6.0, -6.0), false);
         table.building(BuildingType::Castle, (-6.0, 6.0), false);
         let citizen = table.citizen(Task::Idle);
-        let toward = |table: &Table, difficulty: AiDifficulty| {
+        let toward = |table: &Table, difficulty: AiDifficulty, requirement: Requirement| {
             let profile = AiProfile::for_difficulty(difficulty);
             let mut can = false;
             let mut progress = Progress::OutOfReach;
             let commands = turn_orders_as(table, &profile, |turn| {
                 turn.idle.push(citizen);
-                can = turn.can_build_toward(&castles);
-                progress = turn.meet_requirements(&[castles]);
+                can = turn.can_build_toward(&requirement);
+                progress = turn.meet_requirements(&[requirement]);
             });
             (can, progress, laid(table, &commands))
         };
 
-        // Its one city has its castle.
+        // The Kremlin's three castles can all stand in the first city.
+        let castles = Requirement::Buildings {
+            building: BuildingType::Castle,
+            count: 3,
+        };
+        for difficulty in [AiDifficulty::Medium, AiDifficulty::Hard] {
+            assert_eq!(
+                toward(&table, difficulty, castles),
+                (true, Progress::Ordered, vec![BuildingType::Castle])
+            );
+        }
+
+        // Three markets still need three cities.
+        let markets = Requirement::Buildings {
+            building: BuildingType::Market,
+            count: 3,
+        };
+        table.building(BuildingType::Market, (6.0, 6.0), false);
         assert_eq!(
-            toward(&table, AiDifficulty::Medium),
+            toward(&table, AiDifficulty::Medium, markets),
             (false, Progress::OutOfReach, vec![])
         );
         assert_eq!(
-            toward(&table, AiDifficulty::Hard),
+            toward(&table, AiDifficulty::Hard, markets),
             (true, Progress::Ordered, vec![BuildingType::TownCenter])
         );
-        // A city without one gets its castle before another city is founded.
+        // A city without one gets its market before another city is founded.
         second_city(&mut table, (20.0, 0.0));
         assert_eq!(
-            toward(&table, AiDifficulty::Hard),
-            (true, Progress::Ordered, vec![BuildingType::Castle])
+            toward(&table, AiDifficulty::Hard, markets),
+            (true, Progress::Ordered, vec![BuildingType::Market])
         );
         // At its city limit, the research that allows another city.
-        table.building(BuildingType::Castle, (26.0, 6.0), false);
+        table.building(BuildingType::Market, (26.0, 6.0), false);
         table.building(BuildingType::Library, (-6.0, -6.0), false);
         let profile = AiProfile::for_difficulty(AiDifficulty::Hard);
         let commands = turn_orders_as(&table, &profile, |turn| {
-            turn.meet_requirements(&[castles]);
+            turn.meet_requirements(&[markets]);
         });
         assert_eq!(researches(&commands), vec!["civic_2".to_owned()]);
     }

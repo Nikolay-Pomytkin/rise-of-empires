@@ -1245,7 +1245,12 @@ fn choose_card(
         };
     }
     if let Some(garrison) = &def.garrison {
-        return garrison_card(snapshot, one, def, garrison, session.tick_rate);
+        let in_city = session.info.as_ref().is_some_and(|info| {
+            info.territory()
+                .city_at(selection.active_player, one.position[0], one.position[2])
+                .is_some()
+        });
+        return garrison_card(snapshot, one, def, garrison, session.tick_rate, in_city);
     }
     if building == BuildingType::Gate && !def.gate_upgrades.is_empty() {
         return gate_card(one, def, session.tick_rate);
@@ -1448,6 +1453,7 @@ fn garrison_card(
     def: &BuildingDef,
     garrison: &shared::GarrisonDef,
     tick_rate: u32,
+    in_city: bool,
 ) -> Card {
     let inside = snapshot
         .entities
@@ -1469,10 +1475,17 @@ fn garrison_card(
         ));
     }
     if def.border_push > 0 {
-        notes.push(format!(
-            "Pushes this city's border {} tiles further out.",
-            def.border_push
-        ));
+        notes.push(if in_city {
+            format!(
+                "Extends this city's border by {} tiles. Only the largest bonus applies.",
+                def.border_push
+            )
+        } else {
+            format!(
+                "Can push the nearby border up to {} tiles into neutral ground.",
+                shared::FRONTIER_PUSH
+            )
+        });
     }
     Card::Garrison {
         building: one.id,
