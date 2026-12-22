@@ -379,4 +379,169 @@ mod tests {
             assert_eq!(click(bar.clock.center()), (false, true));
         }
     }
+
+    #[test]
+    fn rare_count_and_hover_list_are_visible() {
+        use crate::dev_capture::{scene_piece, scene_player};
+        use crate::session::MatchInfo;
+        use egui::{Event, Modifiers};
+        use shared::{
+            EntityId, EntityType, MapRare, MerchantState, PlayerId, Rare, UnitType, WorldSnapshot,
+        };
+
+        let me = PlayerId::PLAYER_1;
+        let mut sites: Vec<_> = Rare::ALL
+            .iter()
+            .enumerate()
+            .map(|(i, &rare)| MapRare {
+                id: EntityId(i as u64 + 1),
+                rare,
+                position: [i as f32 * 5., 0., 0.],
+            })
+            .collect();
+        let second_salt = EntityId(100);
+        sites.push(MapRare {
+            id: second_salt,
+            rare: Rare::Salt,
+            position: [100., 0., 0.],
+        });
+        let session = SimSession {
+            info: Some(MatchInfo::new(1, &default(), (vec![], sites))),
+            ..default()
+        };
+        let info = session.info.as_ref().unwrap();
+
+        for (w, h, types) in [
+            (1366., 768., 3),
+            (800., 480., 2),
+            (800., 480., Rare::ALL.len()),
+            (533., 400., Rare::ALL.len()),
+        ] {
+            let ctx = egui::Context::default();
+            let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(w, h));
+            let bar = layout(w, 34.);
+            let mut world = WorldSnapshot::new(1);
+            let mut player = scene_player(me, "modern_age");
+            player.rares = Rare::ALL[..types].to_vec();
+            let mut add = |owner, site, deployed| {
+                let id = EntityId(world.entities.len() as u64 + 500);
+                let mut m = scene_piece(id, owner, EntityType::Unit(UnitType::Merchant), 0., 0.);
+                m.merchant = Some(MerchantState { site, deployed });
+                world.entities.push(m);
+            };
+            for site in &info.rares()[..types] {
+                add(me, site.id, true);
+            }
+            if types == 2 {
+                // Three sites, two supplying salt. Exclude incoming and rival merchants.
+                add(me, second_salt, true);
+                add(me, second_salt, true);
+                add(me, EntityId(3), false);
+                add(PlayerId(2), EntityId(4), true);
+            }
+            world.players.push(player);
+
+            let mut time = 0.;
+            let mut frame = |events| {
+                time += 0.1;
+                ctx.begin_pass(egui::RawInput {
+                    screen_rect: Some(screen),
+                    time: Some(time),
+                    events,
+                    ..default()
+                });
+                egui::Area::new(egui::Id::new("test_bar"))
+                    .fixed_pos(egui::Pos2::ZERO)
+                    .show(&ctx, |ui| {
+                        ui.allocate_exact_size(bar.strip.size(), egui::Sense::hover());
+                        limits::show(
+                            ui,
+                            bar.limits,
+                            &session,
+                            &world,
+                            &world.players[0],
+                            &mut GoalsPanel::default(),
+                        );
+                    });
+                let out = ctx.end_pass();
+                let mut visible = Vec::new();
+                for shape in &out.shapes {
+                    if let egui::Shape::Text(t) = &shape.shape {
+                        let bounds = t.galley.rect.translate(t.pos.to_vec2());
+                        if screen.contains_rect(bounds)
+                            && shape.clip_rect.expand(1.).contains_rect(bounds)
+                        {
+                            visible.push((t.galley.text().to_owned(), bounds));
+                        }
+                    }
+                }
+                out.drop_without_applying_deltas();
+                visible
+            };
+            frame(vec![]);
+            let bar_text = frame(vec![]);
+            let pos = bar_text
+                .iter()
+                .find(|(s, r)| s == &types.to_string() && bar.limits.contains(r.center()))
+                .unwrap()
+                .1
+                .center();
+            frame(vec![Event::PointerMoved(pos)]);
+            for _ in 0..10 {
+                frame(vec![]);
+            }
+            let hover = frame(vec![]);
+            for &rare in &world.players[0].rares {
+                let name = &info.rare_def(rare).unwrap().name;
+                assert!(
+                    hover.iter().any(|(s, _)| s.contains(name)),
+                    "{name} missing at {w}x{h}: {hover:?}"
+                );
+            }
+            if types == 2 {
+                assert!(bar_text.iter().any(|(s, _)| s == "3 sites"));
+                assert!(hover
+                    .iter()
+                    .any(|(s, _)| s == "2 types · 3 sites · 4 merchants"));
+                assert!(hover.iter().any(|(s, _)| s.contains("Salt (2 sites)")));
+            }
+            if types == Rare::ALL.len() {
+                let bonus = |rare| info.rare_def(rare).unwrap().effects[0].describe().unwrap();
+                let first_bonus = bonus(Rare::ALL[0]);
+                let last_bonus = bonus(*Rare::ALL.last().unwrap());
+                for pressed in [true, false] {
+                    frame(vec![Event::PointerButton {
+                        pos,
+                        pressed,
+                        button: egui::PointerButton::Primary,
+                        modifiers: Modifiers::NONE,
+                    }]);
+                }
+                frame(vec![]);
+                let rows = frame(vec![]);
+                let first = rows
+                    .iter()
+                    .find(|(s, _)| s.contains(&first_bonus))
+                    .unwrap_or_else(|| panic!("{rows:?}"))
+                    .1;
+                frame(vec![
+                    Event::PointerMoved(first.center()),
+                    Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: vec2(0., -1000.),
+                        phase: egui::TouchPhase::Move,
+                        modifiers: Modifiers::NONE,
+                    },
+                ]);
+                for _ in 0..18 {
+                    frame(vec![]);
+                }
+                let last = frame(vec![]);
+                assert!(
+                    last.iter().any(|(s, _)| s.contains(&last_bonus)),
+                    "{w}x{h}: {last:?}"
+                );
+            }
+        }
+    }
 }
