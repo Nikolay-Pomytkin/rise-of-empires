@@ -4,10 +4,24 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Rise of Empires: a real-time strategy game</title>
-    <meta name="description" content="Rise of Empires (Rise RTS): real-time strategy for the browser, Windows, macOS and Linux. Nine empires, up to eight players.">
-    <meta property="og:title" content="Rise of Empires">
-    <meta property="og:description" content="Real-time strategy for the browser, Windows, macOS and Linux. Nine empires, up to eight players.">
-    <meta property="og:image" content="img/hero.webp">
+    <meta name="description" content="Rise of Empires (Rise RTS): free real-time strategy for the browser, Windows, macOS and Linux. Eight ages, seventeen wonders, nine empires, up to eight players.">
+    <link rel="canonical" href="https://rise-of-empires.com/">
+    <!-- Link previews. Sites that unfurl a link read these from outside the
+         page, so every address is a full one. -->
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Rise of Empires">
+    <meta property="og:url" content="https://rise-of-empires.com/">
+    <meta property="og:title" content="Rise of Empires: a real-time strategy game">
+    <meta property="og:description" content="Free, in your browser or on Windows, macOS and Linux. Eight ages, seventeen wonders, nine empires, up to eight players.">
+    <meta property="og:image" content="https://rise-of-empires.com/img/preview.jpg">
+    <meta property="og:image:type" content="image/jpeg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="The words Rise of Empires over a harbour at evening. A port of red roofs and green domes stands on the shore, and red and blue sailing warships are in the bay.">
+    <!-- X reads the title, description and picture from the tags above, but
+         not the picture's description. -->
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:image:alt" content="The words Rise of Empires over a harbour at evening. A port of red roofs and green domes stands on the shore, and red and blue sailing warships are in the bay.">
     <link rel="icon" href="play/assets/favicon.ico">
     <link rel="preload" href="play/assets/fonts/Cinzel.ttf" as="font" type="font/ttf" crossorigin>
     <link rel="stylesheet" href="style.css">
@@ -36,7 +50,7 @@
                 <h1>Rise <small>of</small> Empires</h1>
                 <div class="divider" aria-hidden="true"><span></span></div>
                 <p class="tagline">Forge an empire across the ages</p>
-                <p class="lede">Real-time strategy. Nine empires, up to eight players, a new map every match.</p>
+                <p class="lede">Real-time strategy, from hoplites to tanks. Nine empires, up to eight players, a new map every match.</p>
                 <div class="actions">
                     <a class="button primary" href="play/">Play in your browser</a>
                     <a class="button" id="hero-download" href="#download">Download for desktop</a>
@@ -49,8 +63,8 @@
             <h2>The game</h2>
             <div class="divider" aria-hidden="true"><span></span></div>
             <figure class="shot">
-                <img src="img/town.webp" alt="A Roman town on a coast: a town center, library, granary, barracks with infantry outside, a farm, a lumber camp and a mine joined by roads, a dockyard with fishing boats and a galley offshore. Resources are listed at the top left, and the command bar, minimap and every empire's score run along the bottom." width="1600" height="900">
-                <figcaption>Roma, eight minutes in.</figcaption>
+                <img src="img/versailles.webp" alt="A French city in the Enlightenment Age, seen in play. Brick streets join a clock tower, a library, a church, a university, farms and a dockyard on the shore, and the Colossus stands on the left. Resources and the ruler, Louis XIV, run along the top. The city's panel and orders are at the bottom, and every empire's age, score and wonders are listed above the minimap." loading="lazy" width="1600" height="900">
+                <figcaption>Versailles, forty-six minutes in.</figcaption>
             </figure>
             <div class="feature-grid">
                 <article class="feature">
@@ -58,46 +72,59 @@
                     <p>Farms, lumber camps, mines and fishing boats. Roads lay themselves, and idle citizens find work.</p>
                 </article>
                 <article class="feature">
-                    <h3>Research</h3>
-                    <p>Three ages. Four lines: military, civic, commerce and science.</p>
+                    <h3>Trade</h3>
+                    <p>Caravans between your cities, and a market where every deal moves the price. Merchants work sixteen rare resources, from salt to uranium.</p>
+                </article>
+                <article class="feature">
+                    <h3>Ages</h3>
+                    <p>Eight ages in four eras. Horsemen become knights, then cuirassiers, then tanks. Four lines of research: military, civic, commerce and science.</p>
+                </article>
+                <article class="feature">
+                    <h3>Wonders</h3>
+                    <p>Seventeen, from the Hanging Gardens to the Cosmodrome. There is only one of each in the world, so finish yours first.</p>
                 </article>
                 <article class="feature">
                     <h3>Armies</h3>
-                    <p>Infantry, archers, cavalry and mounted archers, each strong against another. Galleys at sea.</p>
+                    <p>Infantry, archers, cavalry and mounted archers, each strong against another. Siege engines break walls, and heavy warships pound the coast.</p>
+                </article>
+                <article class="feature">
+                    <h3>Walls</h3>
+                    <p>Click two points on your border and citizens build the wall between them. Gates appear where roads cross. Arm them with arrow slits, and later machine guns.</p>
                 </article>
                 <article class="feature">
                     <h3>Conquest</h3>
-                    <p>Cities are captured, not razed. Win by capitals, by taking every city, or by holding 60% of the land.</p>
+                    <p>Cities are captured, not razed. Four ways to win: take the capitals, take every city, hold 60% of the land, or hold six wonders.</p>
                 </article>
                 <article class="feature">
                     <h3>Maps</h3>
-                    <p>Six maps with islands, winding rivers and inland seas. Start inland or by the water.</p>
+                    <p>Six maps with islands, winding rivers and inland seas, over grass, snow and sand. Night falls every ten minutes.</p>
                 </article>
                 <article class="feature">
                     <h3>Opponents</h3>
-                    <p>Up to seven computer empires at three difficulties, or other players online.</p>
+                    <p>Up to seven computer empires, or other players online. Online matches can be watched again, from any player's side.</p>
                 </article>
             </div>
         </section>
 
         <section class="gallery" aria-label="Screenshots">
             <figure>
-                <img src="img/siege.webp" alt="British infantry in white attack the pagoda-roofed town center of Kamakura in the desert; its health bar is nearly empty." loading="lazy" width="800" height="450">
-                <figcaption>The British reach Kamakura.</figcaption>
+                <img src="img/crossing.webp" alt="Soldiers in blue fill a cluster of rowing boats on a wide river. On the other bank a block of spearmen in orange waits for them." loading="lazy" width="1120" height="630">
+                <figcaption>No bridge, so everyone rows.</figcaption>
             </figure>
             <figure>
-                <img src="img/captured.webp" alt="The same city moments later, now flying white flags and rebuilt in timber-framed British style, under a label reading: Assimilating, 54 seconds." loading="lazy" width="800" height="450">
-                <figcaption>Kamakura, taken.</figcaption>
+                <img src="img/gate.webp" alt="Infantry in red press up to the gate of a stone wall, with archers, knights and trebuchets behind them. Defenders in teal hold the gate and shoot from inside, where a tiered castle and a barracks are burning." loading="lazy" width="1120" height="630">
+                <figcaption>A walled town holds its gate.</figcaption>
             </figure>
             <figure>
-                <img src="img/desert.webp" alt="A Russian town in the desert below red rock peaks: a timber-framed town center, a barracks, two farms, a mine and a lumber mill, with citizens at work." loading="lazy" width="800" height="450">
-                <figcaption>Moscow, in the desert.</figcaption>
+                <img src="img/night.webp" alt="A modern city in the snow at night. Lit towers with curved tiled eaves, a pagoda and a clock tower stand along paved roads, and the Taj Mahal is in its garden on the left." loading="lazy" width="1120" height="630">
+                <figcaption>The Taj Mahal, in the snow.</figcaption>
             </figure>
         </section>
 
         <section class="empires" id="empires">
             <h2>Nine empires</h2>
             <div class="divider" aria-hidden="true"><span></span></div>
+            <p class="section-note">Each has bonuses of its own, and each leader adds more.</p>
             <div class="empire-grid">
                 <article class="empire">
                     <div class="leaders">
