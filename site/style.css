@@ -117,6 +117,10 @@ nav a {
     text-decoration: none;
 }
 
+.topbar nav a {
+    white-space: nowrap;
+}
+
 nav a:hover {
     color: var(--gold-bright);
 }
@@ -208,11 +212,13 @@ nav .nav-play {
     border-bottom: 1px solid var(--gold-dim);
 }
 
+/* Darkest behind the words, and lighter towards the edges, where the picture
+   is. */
 .hero-art {
     position: absolute;
     inset: 0;
     background:
-        radial-gradient(ellipse at 50% 45%, rgba(7, 13, 20, 0.5) 0%, rgba(7, 13, 20, 0.88) 70%),
+        radial-gradient(ellipse at 50% 50%, rgba(7, 13, 20, 0.78) 0%, rgba(7, 13, 20, 0.68) 35%, rgba(7, 13, 20, 0.4) 85%),
         url('img/hero.webp') center / cover no-repeat;
 }
 
@@ -242,6 +248,7 @@ nav .nav-play {
     letter-spacing: 0.14em;
     color: var(--parchment-dim);
     text-transform: uppercase;
+    text-shadow: 0 2px 6px rgba(0, 0, 0, 0.8);
 }
 
 .lede {
@@ -265,6 +272,7 @@ nav .nav-play {
     font-size: 0.85rem;
     letter-spacing: 0.12em;
     color: var(--parchment-dim);
+    text-shadow: 0 2px 6px rgba(0, 0, 0, 0.8);
 }
 
 /* ------------------------------------------------------------------ */
@@ -379,6 +387,10 @@ section > h2 {
     padding-top: 0;
 }
 
+.empires .section-note {
+    margin-bottom: 2.2rem;
+}
+
 .empire-grid {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
@@ -487,6 +499,33 @@ footer p {
     margin: 0.3rem 0;
 }
 
+/* Below this the cards and screenshots stand two to a row: an odd one out
+   takes the whole of the last one. */
+@media (max-width: 983px) {
+    .feature:last-child:nth-child(odd),
+    .gallery figure:last-child:nth-child(odd) {
+        grid-column: 1 / -1;
+    }
+}
+
+/* Wider than a phone's, the header shows every link, and here they only just
+   fit beside the name. */
+@media (min-width: 641px) and (max-width: 760px) {
+    .topbar {
+        padding-inline: 1rem;
+    }
+
+    .brand span {
+        font-size: 0.9rem;
+    }
+
+    .topbar nav {
+        gap: 0.7rem;
+        font-size: 0.8rem;
+        letter-spacing: 0.05em;
+    }
+}
+
 @media (max-width: 640px) {
     .empire-grid {
         grid-template-columns: repeat(2, 1fr);
@@ -500,6 +539,13 @@ footer p {
 
     .empire h3 {
         font-size: 0.95rem;
+    }
+
+    /* The words run edge to edge here. */
+    .hero-art {
+        background:
+            linear-gradient(rgba(7, 13, 20, 0.4) 0%, rgba(7, 13, 20, 0.76) 38%, rgba(7, 13, 20, 0.72) 80%, rgba(7, 13, 20, 0.4) 100%),
+            url('img/hero.webp') center / cover no-repeat;
     }
 
     nav a:not(.nav-play) {
