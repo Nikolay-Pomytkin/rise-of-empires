@@ -15,9 +15,12 @@ use super::hud_bar::bar_layout;
 use super::score::Score;
 use super::theme::{self, palette};
 use crate::session::{MatchRoster, Seat, SeatKind, SimSession};
+use crate::settings::Settings;
 
 /// One row: wide enough for a long empire name, its note, age and score.
 const ROW: egui::Vec2 = egui::vec2(320.0, 22.0);
+const ROW_GAP: f32 = 2.0;
+const MIN_ROW_HEIGHT: f32 = 18.0;
 /// The score's column, from the row's right edge.
 const SCORE_WIDTH: f32 = 40.0;
 /// The age's column, left of the score.
@@ -29,8 +32,16 @@ pub fn ui_empires_panel(
     mut contexts: EguiContexts,
     session: NonSend<SimSession>,
     roster: Res<MatchRoster>,
-    settings: Res<crate::settings::Settings>,
+    settings: Res<Settings>,
 ) {
+    let Ok(ctx) = contexts.ctx_mut() else {
+        return;
+    };
+
+    show(ctx, &session, &roster, &settings);
+}
+
+fn show(ctx: &egui::Context, session: &SimSession, roster: &MatchRoster, settings: &Settings) {
     // Alone on the map there is nothing to compare.
     if roster.seats.len() < 2 {
         return;
@@ -38,72 +49,85 @@ pub fn ui_empires_panel(
     let Some(snapshot) = session.current.as_ref() else {
         return;
     };
-    let Ok(ctx) = contexts.ctx_mut() else {
-        return;
-    };
-
     let screen = ctx.viewport_rect();
-    let hud = bar_layout(screen, &settings);
+    let hud = bar_layout(screen, settings);
     let bottom = hud.minimap.top().min(hud.panel_top()) - MAP_GAP;
     let top = super::limits::below_column(ctx, screen.top() + super::top_bar::height(ctx) + 8.);
     let room = bottom - top;
-    if room < ROW.y {
+    if room < MIN_ROW_HEIGHT {
         // A tip or open goals panel temporarily occupies the space.
         return;
     }
+
+    // A bottom-pivoted Area offers its previous height to the scroller.
+    // After a multiplayer tip closes, that can leave only the human rows
+    // showing. Size and place the list from this frame's free space instead.
+    let rows = roster.seats.len() as f32;
+    let row_height = (room / rows).floor().clamp(MIN_ROW_HEIGHT, ROW.y);
+    let gap = ((room - rows * row_height) / (rows - 1.))
+        .floor()
+        .clamp(0., ROW_GAP);
+    let content_height = rows * row_height + (rows - 1.) * gap;
+    let height = content_height.min(room);
     egui::Area::new(egui::Id::new("empires_panel"))
-        .pivot(Align2::RIGHT_BOTTOM)
-        .fixed_pos(pos2(screen.right(), bottom))
+        .fixed_pos(pos2(screen.right() - ROW.x, bottom - height))
         .constrain(false)
         .show(ctx, |ui| {
             ui.set_width(ROW.x);
-            egui::ScrollArea::vertical()
-                .max_height(room)
-                .min_scrolled_height(ROW.y)
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    let victory = session.info.as_ref().map(|info| info.victory());
-                    let territory = victory == Some(shared::VictoryCondition::Territory);
-                    let wonder_race = victory == Some(shared::VictoryCondition::Wonders);
-                    for seat in &roster.seats {
-                        let player = snapshot
-                            .players
-                            .iter()
-                            .find(|player| player.id == seat.player);
-                        let info = session.info.as_ref();
-                        let standing = Standing {
-                            status: player.map_or(PlayerStatus::Playing, |p| p.status),
-                            land: territory.then(|| player.map_or(0, |p| p.land_share)),
-                            wonders: wonder_race.then(|| {
-                                info.map_or(0, |info| info.wonders_held(seat.player, snapshot))
-                            }),
-                        };
-                        let age = player
-                            .and_then(|p| info?.tech_tree().get_age(&p.current_age.0))
-                            .map_or(1, |age| age.order);
-                        let score = player.map(|player| {
-                            Score::of(
-                                player,
-                                &snapshot.entities,
-                                |building| Some(info?.building_def(building)?.cost),
-                                age,
-                            )
-                        });
-                        // The wonders it holds, finished.
-                        let wonders: Vec<String> = snapshot
-                            .entities
-                            .iter()
-                            .filter(|e| e.owner == Some(seat.player) && e.construction.is_none())
-                            .filter_map(|e| match e.entity_type {
-                                shared::EntityType::Building(kind) => info?.building_def(kind),
-                                _ => None,
-                            })
-                            .filter(|def| def.is_wonder())
-                            .map(|def| def.name.clone())
-                            .collect();
-                        seat_row(ui, seat, score, age, standing, &wonders, session.seed);
-                    }
-                });
+            ui.set_height(height);
+            let mut scroll = egui::ScrollArea::vertical();
+            if content_height > room {
+                // Make the remaining opponents discoverable even before hover.
+                ui.spacing_mut().scroll.dormant_handle_opacity = 1.;
+            } else {
+                // Restore the first seats immediately if the player scrolled.
+                scroll = scroll.vertical_scroll_offset(0.);
+            }
+            scroll.min_scrolled_height(MIN_ROW_HEIGHT).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = gap;
+                ui.spacing_mut().interact_size.y = row_height;
+                let victory = session.info.as_ref().map(|info| info.victory());
+                let territory = victory == Some(shared::VictoryCondition::Territory);
+                let wonder_race = victory == Some(shared::VictoryCondition::Wonders);
+                for seat in &roster.seats {
+                    let player = snapshot
+                        .players
+                        .iter()
+                        .find(|player| player.id == seat.player);
+                    let info = session.info.as_ref();
+                    let standing = Standing {
+                        status: player.map_or(PlayerStatus::Playing, |p| p.status),
+                        land: territory.then(|| player.map_or(0, |p| p.land_share)),
+                        wonders: wonder_race.then(|| {
+                            info.map_or(0, |info| info.wonders_held(seat.player, snapshot))
+                        }),
+                    };
+                    let age = player
+                        .and_then(|p| info?.tech_tree().get_age(&p.current_age.0))
+                        .map_or(1, |age| age.order);
+                    let score = player.map(|player| {
+                        Score::of(
+                            player,
+                            &snapshot.entities,
+                            |building| Some(info?.building_def(building)?.cost),
+                            age,
+                        )
+                    });
+                    // The wonders it holds, finished.
+                    let wonders: Vec<String> = snapshot
+                        .entities
+                        .iter()
+                        .filter(|e| e.owner == Some(seat.player) && e.construction.is_none())
+                        .filter_map(|e| match e.entity_type {
+                            shared::EntityType::Building(kind) => info?.building_def(kind),
+                            _ => None,
+                        })
+                        .filter(|def| def.is_wonder())
+                        .map(|def| def.name.clone())
+                        .collect();
+                    seat_row(ui, seat, score, age, standing, &wonders, session.seed);
+                }
+            });
         });
 }
 
@@ -230,7 +254,8 @@ fn seat_row(
     wonders: &[String],
     seed: u64,
 ) {
-    let (rect, response) = ui.allocate_exact_size(ROW, egui::Sense::hover());
+    let size = vec2(ROW.x, ui.spacing().interact_size.y);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
     let y = rect.center().y;
     let human = seat.kind == SeatKind::Human;
     let out = standing.status == PlayerStatus::Defeated;
@@ -368,6 +393,111 @@ fn seat_row(
 mod tests {
     use super::*;
     use shared::{AiDifficulty, PlayerId};
+
+    #[test]
+    fn multiplayer_standings_expand_again_when_a_tip_closes() {
+        use crate::{
+            session::computer_players,
+            settings::HudLayout,
+            ui::{limits, top_bar},
+        };
+        use egui::{Event, MouseWheelUnit, TouchPhase};
+        use shared::{SkirmishSetup, WorldSnapshot};
+
+        let setup = SkirmishSetup {
+            extra_humans: 1,
+            ai_opponents: 6,
+            difficulty: AiDifficulty::Hard,
+            ..default()
+        };
+        let humans = [1, 2].map(|id| protocol::SeatInfo {
+            player: PlayerId(id),
+            name: format!("Player {id}"),
+            choice: default(),
+            connected: true,
+        });
+        let roster = MatchRoster::multiplayer(
+            &humans,
+            PlayerId(2),
+            &computer_players(&setup),
+            &sim::load_empire_data(),
+        );
+        let mut snapshot = WorldSnapshot::new(1);
+        snapshot.players = roster
+            .seats
+            .iter()
+            .map(|s| crate::dev_capture::scene_player(s.player, "ancient_age"))
+            .collect();
+        let mut session = SimSession::default();
+        session.remote = true;
+        session.player = PlayerId(2);
+        session.keyframe(snapshot);
+
+        for hud_layout in [HudLayout::Crown, HudLayout::Classic] {
+            let settings = Settings {
+                hud_layout,
+                ..default()
+            };
+            let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(800., 450.));
+            let hud = bar_layout(screen, &settings);
+            let bottom = hud.minimap.top().min(hud.panel_top()) - MAP_GAP;
+            let ctx = egui::Context::default();
+            let frame = |tip, events| {
+                ctx.begin_pass(egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..default()
+                });
+                limits::start_column(&ctx, top_bar::height(&ctx));
+                if tip {
+                    // The tip leaves room for exactly the two human seats.
+                    limits::column_reaches(&ctx, bottom - 8. - 2. * MIN_ROW_HEIGHT);
+                }
+                show(&ctx, &session, &roster, &settings);
+                let output = ctx.end_pass();
+                let mut roles = vec![];
+                for shape in &output.shapes {
+                    if let egui::Shape::Text(t) = &shape.shape {
+                        let bounds = t.galley.rect.translate(t.pos.to_vec2());
+                        let text = t.galley.text();
+                        if t.override_text_color.is_none()
+                            && matches!(text, "You" | "Player 1" | "Hard AI")
+                            && shape.clip_rect.contains_rect(bounds)
+                        {
+                            assert!(screen.contains_rect(bounds) && bounds.bottom() <= bottom);
+                            roles.push(text.to_owned());
+                        }
+                    }
+                }
+                output.drop_without_applying_deltas();
+                roles
+            };
+
+            frame(true, vec![]);
+            assert_eq!(frame(true, vec![]), ["Player 1", "You"]);
+            // Even while the tip is open the other seats are reachable.
+            frame(
+                true,
+                vec![
+                    Event::PointerMoved(pos2(screen.right() - 80., bottom - 10.)),
+                    Event::MouseWheel {
+                        unit: MouseWheelUnit::Point,
+                        delta: vec2(0., -400.),
+                        phase: TouchPhase::Move,
+                        modifiers: default(),
+                    },
+                ],
+            );
+            for _ in 0..20 {
+                frame(true, vec![]);
+            }
+            assert_eq!(frame(true, vec![]), ["Hard AI", "Hard AI"]);
+            let all = frame(false, vec![]);
+            assert_eq!(all.len(), 8);
+            assert_eq!(all[..2], ["Player 1", "You"]);
+            assert!(all[2..].iter().all(|role| role == "Hard AI"));
+        }
+    }
 
     #[test]
     fn roles_name_the_player_and_the_difficulty() {
