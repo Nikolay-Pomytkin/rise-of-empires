@@ -689,6 +689,10 @@ pub struct SimSession {
     /// begun: nothing introduces it, and the fog starts from what the
     /// player had explored.
     pub loaded: bool,
+    /// The match was played on before it was first shown (the town a later
+    /// part of the tutorial starts from): the fog starts from what the
+    /// player's units saw meanwhile.
+    pub prepared: bool,
     /// A replay being watched (`crate::replay`): the sim plays a recorded
     /// match again, takes no orders, and the match is neither saved nor
     /// reported.
@@ -713,6 +717,7 @@ impl Default for SimSession {
             started: false,
             seed: 0,
             loaded: false,
+            prepared: false,
             watching: None,
         }
     }
@@ -1495,6 +1500,7 @@ pub fn begin_match(
     // settings screen showed the map for.
     let seed = setup.match_seed();
     session.start_skirmish(DEFAULT_TICK_RATE, seed, &skirmish);
+    crate::ui::tutorial::prepare(&mut session, &setup);
     record.begin(&session, None, reported, console.changes);
 
     let opponents = computer_players(&skirmish);

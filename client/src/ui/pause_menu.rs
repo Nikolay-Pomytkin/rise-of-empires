@@ -48,13 +48,18 @@ impl PauseMenuState {
             .filter(|art| images.contains(art.id()))
             .map(|art| contexts.add_image(EguiTextureHandle::Weak(art.id())))
     }
+
+    /// Load the sheet, once per client.
+    pub(super) fn load(&mut self, server: &AssetServer) {
+        self.art
+            .get_or_insert_with(|| server.load("menu/pause.png"));
+    }
 }
 
 /// Start the small sheet during match loading, once per client. The menu
 /// can still be used before the image arrives or if the download fails.
 pub(super) fn prepare(mut menu: ResMut<PauseMenuState>, server: Res<AssetServer>) {
-    menu.art
-        .get_or_insert_with(|| server.load("menu/pause.png"));
+    menu.load(&server);
     menu.resigning = false;
     menu.save_message = None;
 }

@@ -69,10 +69,12 @@ pub(super) fn ui_main_menu(
     server: Res<AssetServer>,
     images: Res<Assets<Image>>,
     mut gallery: ResMut<Gallery>,
-    pause: Res<super::PauseMenuState>,
-    mut selected: Local<Action>,
+    mut pause: ResMut<super::PauseMenuState>,
+    // The choice marked, and the tutorial part marked while its list is up.
+    mut marked: Local<(Action, Option<usize>)>,
     time: Res<Time<Real>>,
 ) {
+    let (selected, parts) = &mut *marked;
     let Ok(ctx) = contexts.ctx_mut() else { return };
     let ctx = ctx.clone();
     let screen = ctx.viewport_rect();
@@ -82,7 +84,7 @@ pub(super) fn ui_main_menu(
     } else {
         0.0
     };
-    let interactive = settings.tutorial_offered;
+    let interactive = settings.tutorial_offered && parts.is_none();
     if interactive && !settings_menu.open && first_pass {
         ctx.input(|i| {
             if i.modifiers.is_none() {
@@ -98,15 +100,32 @@ pub(super) fn ui_main_menu(
     let menu = Layout::new(screen);
     menu.backdrop(&ctx, title);
     let (label, about) = super::profile_screen::profile_label(&account);
-    let mut action = menu.choices(&ctx, &mut selected, (&label, &about), interactive);
+    let mut action = menu.choices(&ctx, selected, (&label, &about), interactive);
+    let mut part = None;
     if !interactive {
+        use super::tutorial::{choose, offer, Pick};
         let sheet = pause.texture(&mut contexts, &images);
         let banner = gallery.banner(&mut contexts);
-        match super::tutorial::offer(&ctx, &keyboard, sheet, banner) {
-            Some(true) => action = Some(Action::Tutorial),
-            Some(false) => settings.tutorial_offered = true,
-            None => {}
+        if let Some(chosen) = parts {
+            // Keys are read once a frame, not once a pass.
+            let keys = if first_pass { &*keyboard } else { &default() };
+            match choose(&ctx, keys, &settings, chosen, sheet, banner) {
+                Some(Pick::Part(index)) => part = Some(index),
+                Some(Pick::Back) => *parts = None,
+                None => {}
+            }
+        } else {
+            match offer(&ctx, &keyboard, sheet, banner) {
+                Some(true) => part = Some(0),
+                Some(false) => settings.tutorial_offered = true,
+                None => {}
+            }
         }
+    }
+    if let Some(part) = part {
+        *parts = None;
+        action = None;
+        start_tutorial(part, &mut setup, &mut settings, &mut next_state);
     }
     match action {
         Some(Action::Play) => {
@@ -124,7 +143,11 @@ pub(super) fn ui_main_menu(
             setup.quick_battle = false;
             next_state.set(GameState::Multiplayer);
         }
-        Some(Action::Tutorial) => start_tutorial(&mut setup, &mut settings, &mut next_state),
+        Some(Action::Tutorial) => {
+            // The list's frame, which the menu itself has no use for.
+            pause.load(&server);
+            *parts = Some(super::tutorial::next_part(&settings));
+        }
         Some(Action::Settings) => settings_menu.open = true,
         Some(Action::Profile) => next_state.set(GameState::Profile),
         Some(Action::Platform) => {
@@ -179,13 +202,15 @@ pub(super) fn ui_main_menu(
     }
 }
 
-/// Start the tutorial's match, and never offer it again.
+/// Start the tutorial's match from one of its parts, and never offer it
+/// again.
 fn start_tutorial(
+    part: usize,
     setup: &mut crate::game_state::GameSetupData,
     settings: &mut crate::settings::Settings,
     next_state: &mut NextState<GameState>,
 ) {
-    setup.start_tutorial();
+    setup.start_tutorial(part);
     setup.quick_battle = false;
     if !settings.tutorial_offered {
         settings.tutorial_offered = true;
@@ -339,8 +364,9 @@ impl Layout {
                     self.choice(ui, item, item.label(label), item == *selected);
                     match item {
                         Action::Tutorial => {
-                            response
-                                .on_hover_text("Learn to play: build a town and win a first fight");
+                            response.on_hover_text(
+                                "Learn to play: the basics, then an empire and a conquest",
+                            );
                         }
                         Action::Profile => {
                             response.on_hover_text(about);

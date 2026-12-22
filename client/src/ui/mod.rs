@@ -219,6 +219,8 @@ impl Plugin for UiPlugin {
                 Update,
                 tutorial::track_tutorial
                     .after(crate::session::drive_sim)
+                    // The last step ends on the victory it has just told.
+                    .after(watch_the_war)
                     .run_if(in_state(GameState::InGame)),
             )
             .add_systems(OnEnter(GameState::MainMenu), tutorial::reset_tutorial)
