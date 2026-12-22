@@ -1,13 +1,17 @@
-//! How much searching for paths a player's units get (`PathWork`).
+//! How much searching for paths a player's units get (`PathWork`), and
+//! whether an order gets them to the other side of the map.
 
 use bevy_ecs::prelude::*;
-use shared::{EntityId, GameCommand, MapKind, PlayerId, SkirmishSetup, StampedCommand, UnitType};
+use shared::{
+    AiDifficulty, Domain, EntityId, GameCommand, GameMap, MapKind, PlayerId, SkirmishSetup,
+    StampedCommand, UnitType,
+};
 
 use super::spawn_unit_at;
-use crate::components::{MoveTarget, PathDue, SimEntity, SimPosition, Unreached};
+use crate::components::{MoveTarget, Path, PathDue, SimEntity, SimPosition, Unreached};
 use crate::systems::{
-    PathWork, MAX_EXPANSIONS, WORK_AT_ONCE, WORK_FOR_UNREACHED, WORK_IN_A_TICK, WORK_PER_TICK,
-    WORK_TO_PLAN,
+    cell_of, find_path, Obstacles, PathWork, Roads, Walker, MAX_EXPANSIONS, WORK_AT_ONCE,
+    WORK_FOR_UNREACHED, WORK_IN_A_TICK, WORK_PER_TICK, WORK_TO_PLAN,
 };
 use crate::SimRuntime;
 
@@ -773,4 +777,333 @@ fn a_unit_that_waits_at_the_water_keeps_its_order_until_its_turn() {
     let at = place(&mut runtime, runner);
     assert!(runtime.map().is_land(at.0, at.1));
     assert!(water_ahead(&runtime, at, across, 6.0).is_some_and(|ahead| ahead <= 1.0));
+}
+
+/// A match on `map` against one opponent who never attacks, with `count` of
+/// my units by my town center: also somewhere a little short of the
+/// opponent's, on the same land and with water across the way.
+fn an_army_and_the_far_side(
+    map: MapKind,
+    seed: u64,
+    kind: UnitType,
+    count: usize,
+) -> (SimRuntime, Vec<EntityId>, (f32, f32)) {
+    let setup = SkirmishSetup {
+        map,
+        ..SkirmishSetup::against_ai(1, AiDifficulty::Peaceful)
+    };
+    let (mut runtime, bases) = SimRuntime::start_match(TICK_RATE, seed, &setup);
+    let (mine, theirs) = (bases[0].start, bases[1].start);
+    let far = shared::distance(mine.0, mine.1, theirs.0, theirs.1);
+    let along = 1.0 - 34.0 / far;
+    let to = (
+        mine.0 + (theirs.0 - mine.0) * along,
+        mine.1 + (theirs.1 - mine.1) * along,
+    );
+    let to = runtime.map().nearest_land(to.0, to.1, 12).expect("land");
+    let land = runtime.map().land_regions();
+    assert_eq!(land.at(to.0, to.1), land.at(mine.0, mine.1), "one land");
+    assert!(water_ahead(&runtime, mine, to, far).is_some(), "dry");
+    let rows = (count as f32).sqrt().ceil() as usize;
+    let army = (0..count)
+        .map(|index| {
+            let (dx, dz) = ((index % rows) as f32, (index / rows) as f32);
+            let at = (mine.0 + 5.0 + 0.8 * dx, mine.1 + 5.0 + 0.8 * dz);
+            let at = runtime.map().nearest_land(at.0, at.1, 8).expect("land");
+            spawn_unit_at(&mut runtime, kind, ME, at)
+        })
+        .collect();
+    (runtime, army, to)
+}
+
+/// One attack-move takes a troop of riders from one side of `map` to the
+/// other, every one of them, with water across the straight line.
+fn one_order_takes_a_troop_round_the_water(map: MapKind, seed: u64) {
+    let (mut runtime, troop, to) = an_army_and_the_far_side(map, seed, UnitType::Cavalry, 6);
+    let tick = runtime.current_tick() + 1;
+    runtime.enqueue_commands(vec![StampedCommand::new(
+        tick,
+        ME,
+        0,
+        GameCommand::AttackMove {
+            entities: troop.clone(),
+            target_x: to.0,
+            target_z: to.1,
+        },
+    )]);
+    runtime.step();
+    assert_eq!(fell_short(&mut runtime, &troop), 0, "no path all the way");
+    while troop.iter().any(|&unit| under_way(&mut runtime, unit)) {
+        runtime.step();
+        assert!(runtime.current_tick() < 3_000, "still on their way");
+    }
+    for &unit in &troop {
+        let at = place(&mut runtime, unit);
+        let short = shared::distance(at.0, at.1, to.0, to.1);
+        assert!(short < 3.0, "{unit:?} stopped at {at:?}, {short} tiles off");
+    }
+}
+
+#[test]
+fn one_order_takes_a_troop_round_the_river() {
+    one_order_takes_a_troop_round_the_water(MapKind::Riverlands, 6);
+}
+
+#[test]
+fn one_order_takes_a_troop_round_the_inland_sea() {
+    one_order_takes_a_troop_round_the_water(MapKind::InlandSea, 39);
+}
+
+#[test]
+fn one_order_takes_a_troop_round_the_bays() {
+    one_order_takes_a_troop_round_the_water(MapKind::TwinBays, 42);
+}
+
+/// Whether nothing but `domain`'s own ground lies straight between two
+/// places.
+fn clear_between(map: &GameMap, domain: Domain, a: (f32, f32), b: (f32, f32)) -> bool {
+    let looks = (2.0 * shared::distance(a.0, a.1, b.0, b.1)).ceil() as i32;
+    (0..=looks).all(|look| {
+        let t = look as f32 / looks as f32;
+        domain.allows(map, a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
+    })
+}
+
+/// Every tile a walk (or a voyage) from `home` gets to, in no order that
+/// matters.
+fn tiles_from(map: &GameMap, domain: Domain, home: (f32, f32)) -> Vec<(i32, i32)> {
+    let half = map.half();
+    let side = (2 * half + 1) as usize;
+    let mut seen = vec![false; side * side];
+    let mut tiles = vec![(home.0 as i32, home.1 as i32)];
+    let mut next = 0;
+    while let Some(&(x, z)) = tiles.get(next) {
+        next += 1;
+        for (x, z) in [(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)] {
+            if domain.allows(map, x as f32, z as f32) {
+                let seen = &mut seen[(z + half) as usize * side + (x + half) as usize];
+                if !std::mem::replace(seen, true) {
+                    tiles.push((x, z));
+                }
+            }
+        }
+    }
+    tiles
+}
+
+#[test]
+fn soldiers_and_ships_are_planned_all_the_way_round_whatever_lies_between() {
+    // From a capital, and from the sea, to places all over the same land or
+    // the same water, and back, with the other lying between.
+    let (obstacles, roads) = (Obstacles::default(), Roads::default());
+    for (kind, seed) in [
+        (MapKind::Riverlands, 9_231),
+        (MapKind::InlandSea, 9_385),
+        (MapKind::TwinBays, 9_539),
+    ] {
+        let map = GameMap::generate(kind, seed, 256);
+        for domain in [Domain::Land, Domain::Sea] {
+            let walker = Walker::default().on(domain);
+            let home = match (domain, kind) {
+                (Domain::Land, _) => map.starts()[0],
+                (_, MapKind::InlandSea) => (0.0, 0.0),
+                _ => (-250.0, -250.0),
+            };
+            let home = map.nearest_for(domain, home.0, home.1, 60).expect("home");
+            let mut places: Vec<(f32, f32)> = tiles_from(&map, domain, home)
+                .into_iter()
+                .map(|(x, z)| (x as f32, z as f32))
+                .filter(|&(x, z)| {
+                    shared::distance(home.0, home.1, x, z) > 80.0
+                        && !clear_between(&map, domain, home, (x, z))
+                })
+                .collect();
+            places.sort_by(|a, b| a.partial_cmp(b).expect("numbers"));
+            assert!(places.len() > 500, "{kind:?} {domain:?}: {}", places.len());
+            for to in places.iter().step_by(places.len() / 5) {
+                for (from, to) in [(home, *to), (*to, home)] {
+                    let (from, to) = (cell_of(from.0, from.1), cell_of(to.0, to.1));
+                    let way = find_path(&map, &obstacles, &roads, &walker, from, to);
+                    assert_eq!(
+                        way.as_ref().and_then(|cells| cells.last()),
+                        Some(&to),
+                        "{kind:?}, by {domain:?} from {from:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Put `unit` at `at`, on its way to `to` with nothing but that ahead of it,
+/// as another unit's push can leave it: off the line its path was planned
+/// along. The path it would plan from there is not asked for.
+fn left_at(runtime: &mut SimRuntime, unit: EntityId, at: (f32, f32), to: (f32, f32)) {
+    let entity = runtime.sim_world_mut().get_bevy_entity(unit).expect("it");
+    let world = runtime.world_mut();
+    world.entity_mut(entity).insert(MoveTarget::new(to.0, to.1));
+    runtime.step();
+    let mut unit = runtime.world_mut().entity_mut(entity);
+    *unit.get_mut::<SimPosition>().expect("a place") = SimPosition::new(at.0, at.1);
+    unit.get_mut::<Path>().expect("a path").waypoints = vec![to];
+}
+
+/// The first tile of my island that `fits`, given whether each tile near it
+/// is land.
+fn shore_where(
+    runtime: &SimRuntime,
+    fits: impl Fn((f32, f32), &dyn Fn(i32, i32) -> bool) -> bool,
+) -> (f32, f32) {
+    let map = runtime.map();
+    let land = map.land_regions();
+    let mine = land.at(map.starts()[0].0, map.starts()[0].1);
+    let half = map.half();
+    (-half..half)
+        .flat_map(|z| (-half..half).map(move |x| (x as f32, z as f32)))
+        .filter(|&(x, z)| land.at(x, z) == mine)
+        .find(|&(x, z)| fits((x, z), &|dx, dz| map.is_land(x + dx as f32, z + dz as f32)))
+        .expect("such a shore")
+}
+
+#[test]
+fn a_soldier_pushed_off_its_line_goes_along_the_shore_and_on() {
+    // Water on its right, and its waypoint past the corner of it: a straight
+    // step ends in the water. It used to forget its order there.
+    let (mut runtime, army, _) = an_army_and_another_island();
+    let (x, z) = shore_where(&runtime, |_, land| {
+        !land(1, 0) && (1..=2).all(|dz| (-1..=2).all(|dx| land(dx, dz)))
+    });
+    let (at, to) = ((x + 0.45, z), (x + 2.0, z + 2.0));
+    assert!(!clear_between(runtime.map(), Domain::Land, at, to));
+    let soldier = army[0];
+    left_at(&mut runtime, soldier, at, to);
+    for _ in 0..60 {
+        runtime.step();
+        let (x, z) = place(&mut runtime, soldier);
+        assert!(runtime.map().is_land(x, z));
+    }
+    let at = place(&mut runtime, soldier);
+    let short = shared::distance(at.0, at.1, to.0, to.1);
+    assert!(short < 0.2, "it stopped at {at:?}, {short} tiles off");
+}
+
+#[test]
+fn a_soldier_pushed_into_a_corner_of_the_shore_finds_its_way_out() {
+    // In a notch of the coast, with water ahead of it and beside it: there
+    // is no step it can take towards its waypoint, only a new way round.
+    let (mut runtime, army, _) = an_army_and_another_island();
+    let (obstacles, roads) = (Obstacles::default(), Roads::default());
+    let map = runtime.map().clone();
+    let way = |(x, z): (f32, f32)| {
+        let (from, to) = (cell_of(x, z), cell_of(x + 2.0, z - 4.0));
+        find_path(&map, &obstacles, &roads, &Walker::default(), from, to)
+            .filter(|cells| cells.last() == Some(&to))
+    };
+    let (x, z) = shore_where(&runtime, |at, land| {
+        !land(1, 0) && !land(0, -1) && land(2, -4) && way(at).is_some_and(|cells| cells.len() < 20)
+    });
+    let (at, to) = ((x + 0.45, z - 0.45), (x + 2.0, z - 4.0));
+    let soldier = army[0];
+    left_at(&mut runtime, soldier, at, to);
+    for _ in 0..120 {
+        runtime.step();
+        let (x, z) = place(&mut runtime, soldier);
+        assert!(runtime.map().is_land(x, z));
+    }
+    let at = place(&mut runtime, soldier);
+    let short = shared::distance(at.0, at.1, to.0, to.1);
+    assert!(short < 0.2, "it stopped at {at:?}, {short} tiles off");
+}
+
+#[test]
+fn soldiers_sent_to_a_walled_place_over_the_river_stop_at_its_walls() {
+    // Nobody can get in, but the place is on their own land. So they walk
+    // all the way round to its walls, which are what is in their way, and
+    // not down to the river across from it.
+    let (mut runtime, army, to) =
+        an_army_and_the_far_side(MapKind::Riverlands, 6, UnitType::Cavalry, 2);
+    let wall = runtime
+        .building_def(shared::BuildingType::Wall)
+        .expect("walls")
+        .clone();
+    let middle = (to.0.round(), to.1.round());
+    for step in -4..=4 {
+        let step = step as f32;
+        for at in [
+            (middle.0 + step, middle.1 - 4.0),
+            (middle.0 + step, middle.1 + 4.0),
+            (middle.0 - 4.0, middle.1 + step),
+            (middle.0 + 4.0, middle.1 + step),
+        ] {
+            super::spawn_finished(&mut runtime, &wall, ME, at);
+        }
+    }
+    send(&mut runtime, ME, &army, middle);
+    runtime.step();
+    // The search knows there is no way in long before it has spent all it
+    // may.
+    assert_eq!(fell_short(&mut runtime, &army), army.len());
+    let cost = behind(&mut runtime, ME) as usize / army.len();
+    assert!(cost < MAX_EXPANSIONS / 2, "{cost} cells a soldier");
+    while army.iter().any(|&unit| under_way(&mut runtime, unit)) {
+        runtime.step();
+        assert!(runtime.current_tick() < 3_000, "still on their way");
+    }
+    for &unit in &army {
+        let at = place(&mut runtime, unit);
+        let off = (at.0 - middle.0).abs().max((at.1 - middle.1).abs());
+        assert!(off < 6.5, "{unit:?} stopped at {at:?}, {off} tiles off");
+    }
+}
+
+#[test]
+fn an_army_sent_round_the_river_is_planned_in_a_few_ticks() {
+    // Two hundred soldiers at once. They share what the way round costs to
+    // find out, no tick has more than its share of searching, and none of
+    // them is left waiting.
+    let (mut runtime, army, to) =
+        an_army_and_the_far_side(MapKind::Riverlands, 6, UnitType::Infantry, 200);
+    send(&mut runtime, ME, &army, to);
+    let mut ticks = 0;
+    while ticks == 0 || !waiting(&mut runtime, &army).is_empty() {
+        let before = behind(&mut runtime, ME).saturating_sub(WORK_PER_TICK);
+        runtime.step();
+        ticks += 1;
+        let searched = behind(&mut runtime, ME).saturating_sub(before);
+        assert!(searched <= WORK_IN_A_TICK + LAST_SEARCH, "{searched} cells");
+        assert!(ticks <= 6, "some of them still wait");
+    }
+    assert_eq!(fell_short(&mut runtime, &army), 0);
+    assert!(behind(&mut runtime, ME) < WORK_AT_ONCE);
+}
+
+#[test]
+fn a_march_round_the_river_goes_on_the_same_in_a_restored_match() {
+    // Saved while part of the army still waits for its path, and carried on
+    // by a thread that has never planned one: nothing a match learned of the
+    // ways round the water in earlier ticks may show in the paths it finds.
+    const TICKS: usize = 60;
+    let (mut runtime, army, to) =
+        an_army_and_the_far_side(MapKind::Riverlands, 6, UnitType::Infantry, 200);
+    // Somewhere else round the river first, near enough to share a flood
+    // with the order that follows.
+    send(&mut runtime, ME, &army[..20], (to.0 + 3.0, to.1 + 3.0));
+    runtime.step();
+    send(&mut runtime, ME, &army, to);
+    runtime.step();
+    assert!(!waiting(&mut runtime, &army).is_empty(), "all are planned");
+    let saved = runtime.save().expect("a match that was set up");
+    let hashes = |runtime: &mut SimRuntime| -> Vec<u64> {
+        (0..TICKS)
+            .map(|_| {
+                runtime.step();
+                runtime.get_snapshot().expect("a snapshot").compute_hash()
+            })
+            .collect()
+    };
+    let restored = std::thread::scope(|scope| {
+        let carried_on = || hashes(&mut SimRuntime::restore(&saved).expect("restores"));
+        scope.spawn(carried_on).join().expect("runs")
+    });
+    assert_eq!(hashes(&mut runtime), restored);
 }
