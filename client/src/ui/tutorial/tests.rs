@@ -967,6 +967,59 @@ fn steps_already_done_are_passed_over_and_the_last_of_a_part_ends_it() {
     assert_eq!(tutorial.goal(), Some(Goal::Research));
 }
 
+/// The system that runs it in a match: a card holds the match, the steps hold
+/// its end back, gifts reach the player and a finished part is remembered.
+#[test]
+fn the_cards_hold_the_match_and_a_finished_part_is_remembered() {
+    use crate::ui::{BattleNews, Tips};
+    let part = 1;
+    let mut setup = GameSetupData::default();
+    setup.start_tutorial(part);
+    let mut session = SimSession::default();
+    session.start_skirmish(20, setup.match_seed(), &setup.skirmish_setup());
+    prepare(&mut session, &setup);
+    let mut app = App::new();
+    app.insert_resource(setup)
+        .insert_non_send(session)
+        .init_resource::<SelectionState>()
+        .init_resource::<Tutorial>()
+        .init_resource::<Tips>()
+        .init_resource::<BattleNews>()
+        .init_resource::<Settings>()
+        .add_systems(Update, track_tutorial);
+    let holds = |app: &App| app.world().resource::<Tips>().holds();
+    app.update();
+    assert!(holds(&app), "the opening card is up");
+
+    // On its first step: the market of a later one, bought with what the
+    // tutorial gives.
+    let step = STEPS
+        .iter()
+        .position(|step| step.goal == Goal::Placed(BuildingType::Market))
+        .unwrap();
+    let mut tutorial = app.world_mut().resource_mut::<Tutorial>();
+    (tutorial.phase, tutorial.step) = (Phase::Goals, step);
+    app.update();
+    assert!(!holds(&app));
+    let given = app.world().resource::<Tutorial>().given;
+    assert!(given != ResourceBundle::ZERO);
+    let stock = |app: &App| {
+        let session = app.world().non_send::<SimSession>();
+        Facts::of(session, &[]).unwrap().stock
+    };
+    let before = stock(&app);
+    town::run(&mut app.world_mut().non_send_mut::<SimSession>(), 1);
+    assert!(stock(&app).total() >= (before + given).total());
+    assert!(app.world().resource::<Settings>().tutorial_done.is_empty());
+
+    // Past the last step of the part.
+    app.world_mut().resource_mut::<Tutorial>().step = PARTS[part].steps.end;
+    app.update();
+    assert!(holds(&app), "the card between two parts is up");
+    let done = &app.world().resource::<Settings>().tutorial_done;
+    assert_eq!(done, &[PARTS[part].key]);
+}
+
 #[test]
 fn a_skipped_tutorial_leaves_the_match_alone() {
     let mut play = Play::start(1);
