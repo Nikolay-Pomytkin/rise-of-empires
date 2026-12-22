@@ -143,47 +143,27 @@ pub fn free_slot(used: Option<&Vec<u32>>, slots: u32) -> Option<u32> {
 // Systems
 // -----------------------------------------------------------------------------
 
-/// Recompute borders when the set of finished town centers, or how far
-/// their owners' borders reach, changes. A finished castle pushes its
-/// city's border out (`push_borders`, which the client runs too).
+/// Recompute only when the finished towns or their border bonuses change.
 pub fn territory_system(
     mut territory: ResMut<TerritoryMap>,
     map: Res<WorldMap>,
     modifiers: Res<PlayerModifiers>,
     game_data: Res<GameData>,
-    town_centers: Query<
-        (&SimEntity, &Owner, &SimPosition),
-        (With<TownCenter>, Without<UnderConstruction>),
-    >,
     buildings: Query<(&SimEntity, &Owner, &SimPosition, &Building), Without<UnderConstruction>>,
 ) {
-    let mut claims: Vec<Claim> = town_centers
-        .iter()
-        .map(|(entity, owner, pos)| Claim {
-            radius: modifiers.get(owner.player_id).border_radius(),
-            ..Claim::new(entity.id.0, owner.player_id, pos.x, pos.z)
-        })
-        .collect();
-    claims.sort_by_key(|claim| claim.id);
-    let mut bastions: Vec<(EntityId, Bastion)> = buildings
-        .iter()
-        .filter_map(|(sim, owner, pos, building)| {
-            let def = game_data.building_defs.for_type(building.building_type)?;
-            let push = border_push(def, modifiers.get(owner.player_id).reach().temple_push);
-            (push > 0).then_some((
-                sim.id,
-                Bastion {
-                    owner: owner.player_id,
-                    x: pos.x,
-                    z: pos.z,
-                    tiles: push as f32,
-                },
-            ))
-        })
-        .collect();
-    bastions.sort_by_key(|(id, _)| *id);
-    let bastions: Vec<Bastion> = bastions.into_iter().map(|(_, bastion)| bastion).collect();
-    push_borders(&mut claims, &bastions);
+    let claims = building_claims(
+        buildings.iter().map(|(entity, owner, pos, building)| {
+            (
+                entity.id,
+                owner.player_id,
+                building.building_type,
+                pos.x,
+                pos.z,
+            )
+        }),
+        &game_data,
+        |owner| modifiers.get(owner).reach(),
+    );
     if claims != territory.0.claims() || territory.0.half() != map.0.half() {
         territory.0 = Territory::compute(map.0.half(), &claims);
     }
@@ -200,52 +180,65 @@ pub fn border_push(def: &shared::BuildingDef, temple_push: u32) -> u32 {
     }
 }
 
-/// The claims borders are worked out from, as a snapshot shows them: every
-/// finished town center's, reaching its owner's border radius, each pushed
-/// out by its city's finished castles and temples ([`push_borders`]), in id
-/// order. `reach` is each player's ([`crate::Modifiers::reach`]). The
-/// client works its borders out with this, and they agree with
-/// [`territory_system`]'s.
+/// Reconstruct the same national borders as the sim from a client snapshot.
 pub fn snapshot_claims(
     entities: &[EntitySnapshot],
     data: &GameData,
     reach: impl Fn(PlayerId) -> crate::Reach,
 ) -> Vec<Claim> {
-    let finished = entities.iter().filter(|e| e.construction.is_none());
-    let mut claims: Vec<Claim> = finished
-        .clone()
-        .filter(|e| e.entity_type == EntityType::Building(BuildingType::TownCenter))
-        .filter_map(|e| {
-            let owner = e.owner?;
-            Some(Claim {
+    let finished = entities.iter().filter_map(|e| {
+        let EntityType::Building(kind) = e.entity_type else {
+            return None;
+        };
+        e.construction
+            .is_none()
+            .then_some((e.id, e.owner?, kind, e.position[0], e.position[2]))
+    });
+    building_claims(finished, data, reach)
+}
+
+/// Both live and snapshot callers supply finished buildings. Apply all city
+/// bonuses before measuring frontier castles against the resulting border.
+fn building_claims(
+    buildings: impl Iterator<Item = (EntityId, PlayerId, BuildingType, f32, f32)>,
+    data: &GameData,
+    reach: impl Fn(PlayerId) -> crate::Reach,
+) -> Vec<Claim> {
+    let mut claims = Vec::new();
+    let mut bastions = Vec::new();
+    let mut castles = Vec::new();
+    for (id, owner, kind, x, z) in buildings {
+        if kind == BuildingType::TownCenter {
+            claims.push(Claim {
                 radius: reach(owner).radius,
-                ..Claim::new(e.id.0, owner, e.position[0], e.position[2])
-            })
-        })
-        .collect();
-    claims.sort_by_key(|claim| claim.id);
-    let mut bastions: Vec<(EntityId, Bastion)> = finished
-        .filter_map(|e| {
-            let EntityType::Building(building) = e.entity_type else {
-                return None;
-            };
-            let owner = e.owner?;
-            let def = data.building_defs.for_type(building)?;
-            let push = border_push(def, reach(owner).temple_push);
-            (push > 0).then_some((
-                e.id,
-                Bastion {
-                    owner: e.owner?,
-                    x: e.position[0],
-                    z: e.position[2],
-                    tiles: push as f32,
-                },
-            ))
-        })
-        .collect();
-    bastions.sort_by_key(|(id, _)| *id);
-    let bastions: Vec<Bastion> = bastions.into_iter().map(|(_, bastion)| bastion).collect();
+                ..Claim::new(id.0, owner, x, z)
+            });
+        }
+        if kind == BuildingType::Castle {
+            castles.push((id, owner, x, z));
+        }
+        let Some(def) = data.building_defs.for_type(kind) else {
+            continue;
+        };
+        let push = border_push(def, reach(owner).temple_push);
+        if push > 0 {
+            bastions.push(Bastion {
+                owner,
+                x,
+                z,
+                tiles: push as f32,
+            });
+        }
+    }
+    // The strongest bonus wins regardless of the order of the buildings.
     push_borders(&mut claims, &bastions);
+    let towns = claims.len();
+    for (id, owner, x, z) in castles {
+        if let Some(frontier) = Claim::frontier(&claims[..towns], id.0, owner, x, z) {
+            claims.push(frontier);
+        }
+    }
+    claims.sort_by_key(Claim::priority);
     claims
 }
 

@@ -60,9 +60,8 @@ fn sight_amount(radius: f32, distance: f32) -> f32 {
 }
 
 /// How far grid point `p` is inside `player`'s territory, in tiles (negative
-/// outside), measured the way borders are decided: inside one of the
-/// player's claims, and not where another player's claim that also reaches
-/// it is nearer. Linear in distance, so it fades smoothly.
+/// outside). Follow the same town and frontier priorities as the simulation,
+/// with a continuous distance for the fade.
 fn inside_territory(claims: &[shared::Claim], player: PlayerId, p: Vec2) -> f32 {
     let mut best = f32::NEG_INFINITY;
     for own in claims.iter().filter(|c| c.owner == player) {
@@ -71,6 +70,14 @@ fn inside_territory(claims: &[shared::Claim], player: PlayerId, p: Vec2) -> f32 
         let mut inside = own.radius - d;
         for other in claims.iter().filter(|c| c.owner != player) {
             let there = Vec2::new(other.x, other.z);
+            // Castles fill neutral ground only. A town always wins, then
+            // the earlier castle. Only towns split overlap by distance.
+            if !own.is_city() || !other.is_city() {
+                if other.priority() < own.priority() {
+                    inside = inside.min(p.distance(there) - other.radius);
+                }
+                continue;
+            }
             let e = p.distance(there);
             // Distance to the line half way between the two claims,
             // positive on our side; and how far outside the other's reach.
@@ -949,6 +956,22 @@ mod tests {
         let axis = half_way((0..=26).map(|x| radial(x, 0)).collect());
         let diagonal = half_way((0..=19).map(|i| radial(i, i)).collect());
         assert!((axis - diagonal).abs() < 0.75, "{axis} {diagonal}");
+    }
+
+    #[test]
+    fn frontier_exploration_respects_existing_claims() {
+        let me = PlayerId::PLAYER_1;
+        let rival = PlayerId::PLAYER_2;
+        let cities = [
+            shared::Claim::new(1, me, 0.0, 0.0),
+            shared::Claim::new(2, rival, 46.0, 0.0),
+        ];
+        let first = shared::Claim::frontier(&cities, 3, me, 19.0, 0.0).unwrap();
+        let second = shared::Claim::frontier(&cities, 4, rival, 27.0, 0.0).unwrap();
+        let claims = [cities[0], cities[1], first, second];
+        let at = |player, x| inside_territory(&claims, player, Vec2::new(x, 0.0));
+        assert!(at(me, 23.0) > 0.0 && at(rival, 23.0) < 0.0);
+        assert!(at(me, 24.5) < 0.0 && at(rival, 24.5) > 0.0);
     }
 
     #[test]

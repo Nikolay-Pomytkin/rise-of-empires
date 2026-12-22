@@ -1,9 +1,9 @@
 //! National borders on the map: a team-coloured line around each player's
 //! territory (see `shared::territory`).
 //!
-//! Territory is a union of discs around town centers, so its outline is made
-//! of circular arcs. Each disc's circle is drawn except where it runs inside
-//! another of the same player's discs. The line sits on the ground, under
+//! National borders follow the arcs of town and frontier castle claims.
+//! Hide interior arcs and clip frontier extensions against higher priority
+//! rival claims. The line sits on the ground, under
 //! units, buildings and the fog of war.
 //!
 //! City borders (a smaller dashed circle around each town center) show only
@@ -62,6 +62,37 @@ pub struct BorderLine;
 #[derive(Resource, Default)]
 pub struct DrawnBorders(Vec<Claim>);
 
+/// Split the regular circle at exact crossings so a small castle arc
+/// meets the much wider town arc even when their sample points differ.
+fn border_angles(claim: &Claim, claims: &[Claim]) -> Vec<f32> {
+    let mut angles: Vec<_> = (0..=SEGMENTS)
+        .map(|i| TAU * i as f32 / SEGMENTS as f32)
+        .collect();
+    let r = edge(claim);
+    for other in claims {
+        if other.id == claim.id || (claim.is_city() && other.is_city()) {
+            continue;
+        }
+        let offset = Vec2::new(other.x - claim.x, other.z - claim.z);
+        let d = offset.length();
+        let s = edge(other);
+        if d >= r + s || d <= (r - s).abs() {
+            continue;
+        }
+        let direction = offset.to_angle();
+        let half_arc = ((r * r + d * d - s * s) / (2.0 * r * d))
+            .clamp(-1.0, 1.0)
+            .acos();
+        angles.push((direction - half_arc).rem_euclid(TAU));
+        angles.push((direction + half_arc).rem_euclid(TAU));
+    }
+    if angles.len() > SEGMENTS + 1 {
+        angles.sort_unstable_by(f32::total_cmp);
+        angles.dedup();
+    }
+    angles
+}
+
 /// Border outline segments (pairs of grid points), per player.
 pub fn border_segments(territory: &Territory) -> Vec<(PlayerId, Vec<[Vec2; 2]>)> {
     let claims = territory.claims();
@@ -72,21 +103,29 @@ pub fn border_segments(territory: &Territory) -> Vec<(PlayerId, Vec<[Vec2; 2]>)>
         .into_iter()
         .map(|player| {
             let mine: Vec<&Claim> = claims.iter().filter(|c| c.owner == player).collect();
+            // Clip only the new frontier arcs. Where they meet a rival's
+            // territory, the rival's existing line is the shared boundary.
+            let blocked = |claim: &Claim, point: Vec2| {
+                !claim.is_city()
+                    && claims.iter().any(|other| {
+                        other.owner != player
+                            && other.priority() < claim.priority()
+                            && point.distance(Vec2::new(other.x, other.z)) < edge(other)
+                    })
+            };
             let mut segments = Vec::new();
             for claim in &mine {
                 let center = Vec2::new(claim.x, claim.z);
-                let point = |i: usize| {
-                    center + Vec2::from_angle(TAU * i as f32 / SEGMENTS as f32) * edge(claim)
-                };
-                for i in 0..SEGMENTS {
-                    let (a, b) = (point(i), point(i + 1));
-                    let mid = (a + b) * 0.5;
+                let point = |angle| center + Vec2::from_angle(angle) * edge(claim);
+                for arc in border_angles(claim, claims).windows(2) {
+                    let mid = point((arc[0] + arc[1]) * 0.5);
                     let inside_another = mine.iter().any(|other| {
                         other.id != claim.id
-                            && Vec2::new(other.x, other.z).distance(mid) < edge(other) - 0.01
+                            && Vec2::new(other.x, other.z).distance(mid) < edge(other)
+                            && !blocked(other, mid)
                     });
-                    if !inside_another {
-                        segments.push([a, b]);
+                    if !inside_another && !blocked(claim, mid) {
+                        segments.push([point(arc[0]), point(arc[1])]);
                     }
                 }
             }
@@ -150,22 +189,18 @@ fn shown_cities(
     let Some(info) = session.info.as_ref() else {
         return Vec::new();
     };
-    let claims = info.territory().claims();
+    let cities = info.territory().cities();
     let placing_city_building = placement
         .placing
         .and_then(|building| info.building_def(building))
         .is_some_and(|def| def.city_only || def.per_city.is_some());
     if placing_city_building {
-        return claims
-            .iter()
+        return cities
             .filter(|c| c.owner == selection.active_player)
             .copied()
             .collect();
     }
-    // Claims are finished town centers, so a selected id that matches one is
-    // a selected town center.
-    claims
-        .iter()
+    cities
         .filter(|claim| selection.selected.iter().any(|id| id.0 == claim.id))
         .copied()
         .collect()
@@ -264,6 +299,44 @@ mod tests {
         let borders = border_segments(&territory);
         assert_eq!(borders.len(), 1);
         assert_eq!(borders[0].1.len(), SEGMENTS);
+    }
+
+    #[test]
+    fn a_castle_bends_only_the_near_edge_and_stops_at_a_rival() {
+        let city = claim(1, 1, 0.0);
+        let castle = Claim::frontier(&[city], 2, city.owner, 19.0, 0.0).unwrap();
+        let land = Territory::compute(70, &[city, castle]);
+        let borders = border_segments(&land);
+        let points = borders[0].1.iter().flatten();
+        assert!(points.clone().any(|p| p.x > EDGE + 2.9));
+        assert!(points.clone().all(|p| p.x >= -EDGE && p.y.abs() <= EDGE));
+        assert!(!points
+            .clone()
+            .any(|p| p.y.abs() < 1.0 && (p.x - EDGE).abs() < 0.1));
+
+        let rival = claim(3, 2, 46.0);
+        let land = Territory::compute(70, &[city, castle, rival]);
+        for [a, b] in &border_segments(&land)[0].1 {
+            assert!(((*a + *b) * 0.5).distance(Vec2::new(rival.x, rival.z)) >= edge(&rival));
+        }
+    }
+
+    #[test]
+    fn castle_arcs_join_the_city_without_gaps() {
+        let city = claim(1, 1, 0.0);
+        for (x, z) in [(17.0, 0.0), (19.5, 0.0), (13.0, -13.5)] {
+            let castle = Claim::frontier(&[city], 2, city.owner, x, z).unwrap();
+            let borders = border_segments(&Territory::compute(50, &[city, castle]));
+            let segments = &borders[0].1;
+            for [_, end] in segments {
+                assert!(
+                    segments
+                        .iter()
+                        .any(|[start, _]| start.distance(*end) < 0.001),
+                    "gap at {end} for castle at ({x}, {z})"
+                );
+            }
+        }
     }
 
     #[test]

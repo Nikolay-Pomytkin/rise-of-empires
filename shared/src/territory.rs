@@ -9,8 +9,8 @@
 //! ([`CITY_RADIUS`]). Most buildings must stand inside a city border, and a
 //! city's granary and lumber mill boost the farms and lumber camps inside it.
 //!
-//! A finished castle ([`Bastion`]) pushes its city's border further out
-//! ([`push_borders`]).
+//! City bastions extend the whole border ([`push_borders`]). A castle on
+//! the frontier can only claim a small patch of otherwise neutral ground.
 //!
 //! The sim enforces this and the client draws it, so both compute it here,
 //! with deterministic arithmetic only.
@@ -20,6 +20,11 @@ use crate::ids::PlayerId;
 /// How far a town center's border reaches, in tiles.
 pub const BORDER_RADIUS: f32 = 22.0;
 
+/// Maximum extra tiles beyond a city's normal national border at a castle.
+pub const FRONTIER_PUSH: u32 = 3;
+/// Keep the extension close to the castle, even along a wide border.
+const FRONTIER_RADIUS: f32 = 6.0;
+
 /// How far a city's own border reaches from its town center, in tiles.
 pub const CITY_RADIUS: f32 = 13.0;
 
@@ -28,7 +33,7 @@ pub const CITY_RADIUS: f32 = 13.0;
 /// allows more.
 pub const BASE_CITY_LIMIT: u32 = 1;
 
-/// A town center claiming land.
+/// A town center or a frontier castle claiming land.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Claim {
     /// Entity id, for tie-breaking (older wins).
@@ -39,6 +44,8 @@ pub struct Claim {
     /// How far its border reaches, in tiles: [`BORDER_RADIUS`] plus what
     /// its owner has researched.
     pub radius: f32,
+    /// A frontier belongs to a real town center. It has no city district.
+    pub frontier_of: Option<u64>,
 }
 
 impl Claim {
@@ -50,7 +57,44 @@ impl Claim {
             x,
             z,
             radius: BORDER_RADIUS,
+            frontier_of: None,
         }
+    }
+
+    /// Only a castle on land already backed by a town can extend it. Cap
+    /// its reach against that town's border after city bonuses, never the
+    /// extension of another castle. A disc wholly inside adds nothing.
+    pub fn frontier(cities: &[Claim], id: u64, owner: PlayerId, x: f32, z: f32) -> Option<Self> {
+        let mut best: Option<(&Claim, f32)> = None;
+        for city in cities.iter().filter(|c| c.is_city()) {
+            let d = crate::distance(city.x, city.z, x, z);
+            if d <= city.radius && best.is_none_or(|(other, dist)| (d, city.id) < (dist, other.id))
+            {
+                best = Some((city, d));
+            }
+        }
+        let (city, distance) = best?;
+        let inset = city.radius - distance;
+        if city.owner != owner || distance <= CITY_RADIUS || inset >= FRONTIER_RADIUS {
+            return None;
+        }
+        Some(Self {
+            id,
+            owner,
+            x,
+            z,
+            radius: FRONTIER_RADIUS.min(inset + FRONTIER_PUSH as f32),
+            frontier_of: Some(city.id),
+        })
+    }
+
+    pub fn is_city(&self) -> bool {
+        self.frontier_of.is_none()
+    }
+
+    /// Resolve cities first, then fill neutral tiles in castle id order.
+    pub fn priority(&self) -> (bool, u64) {
+        (!self.is_city(), self.id)
     }
 }
 
@@ -104,7 +148,7 @@ pub struct Territory {
     side: usize,
     /// Owning player id per tile, 0 for unclaimed. Row-major by z, then x.
     owners: Vec<u8>,
-    /// The claims this was computed from, sorted by id.
+    /// Towns first, then frontier castles, each group in id order.
     claims: Vec<Claim>,
 }
 
@@ -114,7 +158,7 @@ impl Territory {
         let half = half.max(0);
         let side = (half * 2 + 1) as usize;
         let mut claims = claims.to_vec();
-        claims.sort_by_key(|claim| claim.id);
+        claims.sort_by_key(Claim::priority);
 
         let mut owners = vec![0u8; side * side];
         let mut best = vec![f32::INFINITY; side * side];
@@ -127,8 +171,9 @@ impl Territory {
                     let (dx, dz) = (x as f32 - claim.x, z as f32 - claim.z);
                     let d2 = dx * dx + dz * dz;
                     let i = (z + half) as usize * side + (x + half) as usize;
-                    // Strictly nearer: on a tie the earlier (older) claim keeps it.
-                    if d2 <= limit && d2 < best[i] {
+                    // Only towns compete by distance. A frontier can never
+                    // displace a town or an earlier castle, even up close.
+                    if d2 <= limit && (owners[i] == 0 || (claim.is_city() && d2 < best[i])) {
                         best[i] = d2;
                         owners[i] = claim.owner.0;
                     }
@@ -143,9 +188,14 @@ impl Territory {
         }
     }
 
-    /// The claims this territory was computed from, sorted by id.
+    /// All claims in resolution order, including the local frontier extensions.
     pub fn claims(&self) -> &[Claim] {
         &self.claims
+    }
+
+    /// Only town centers can grant a city district or hold captured land.
+    pub fn cities(&self) -> impl Iterator<Item = &Claim> {
+        self.claims.iter().take_while(|c| c.is_city())
     }
 
     pub fn half(&self) -> i32 {
@@ -207,7 +257,7 @@ impl Territory {
         let limit = CITY_RADIUS * CITY_RADIUS;
         let mut best: Option<(&Claim, f32)> = None;
         // Claims are sorted by id, so strictly-nearer keeps the older on a tie.
-        for claim in self.claims.iter().filter(|c| c.owner == player) {
+        for claim in self.cities().filter(|c| c.owner == player) {
             let (dx, dz) = (x - claim.x, z - claim.z);
             let d2 = dx * dx + dz * dz;
             if d2 <= limit && best.is_none_or(|(_, b)| d2 < b) {
@@ -225,14 +275,27 @@ impl Territory {
             return None;
         }
         let mut best: Option<(&Claim, f32)> = None;
-        for claim in self.claims.iter().filter(|c| c.owner == player) {
+        for claim in self.cities().filter(|c| c.owner == player) {
             let (dx, dz) = (x - claim.x, z - claim.z);
             let d2 = dx * dx + dz * dz;
             if d2 <= claim.radius * claim.radius && best.is_none_or(|(_, b)| d2 < b) {
                 best = Some((claim, d2));
             }
         }
-        best.map(|(claim, _)| claim)
+        if let Some((city, _)) = best {
+            return Some(city);
+        }
+        // A building on an extension goes with the castle's supporting city.
+        // Match the tile used by owner_at, including for half-tile placements.
+        let (tx, tz) = ((x + 0.5).floor(), (z + 0.5).floor());
+        let id = self
+            .claims
+            .iter()
+            .find(|c| {
+                !c.is_city() && c.owner == player && crate::distance(tx, tz, c.x, c.z) <= c.radius
+            })?
+            .frontier_of?;
+        self.cities().find(|city| city.id == id)
     }
 
     /// The claim (town center) of `player` nearest grid position (x, z),
@@ -240,7 +303,7 @@ impl Territory {
     /// with that city (the lowest id on a tie).
     pub fn nearest_claim(&self, player: PlayerId, x: f32, z: f32) -> Option<&Claim> {
         let mut best: Option<(&Claim, f32)> = None;
-        for claim in self.claims.iter().filter(|c| c.owner == player) {
+        for claim in self.cities().filter(|c| c.owner == player) {
             let (dx, dz) = (x - claim.x, z - claim.z);
             let d2 = dx * dx + dz * dz;
             let nearer = best.is_none_or(|(b, bd)| d2 < bd || (d2 == bd && claim.id < b.id));
@@ -407,6 +470,39 @@ mod tests {
             (claims[0].radius, claims[1].radius),
             (BORDER_RADIUS, BORDER_RADIUS + 4.0)
         );
+    }
+
+    #[test]
+    fn a_frontier_only_pushes_locally_and_cannot_chain_or_form_a_city() {
+        let town = claim(10, P1, 0.0, 0.0);
+        let castle = Claim::frontier(&[town], 20, P1, 19.5, 0.0).unwrap();
+        let land = Territory::compute(50, &[castle, town]);
+        assert_eq!(land.owner(25, 0), Some(P1));
+        assert_eq!(land.owner(26, 0), None);
+        assert_eq!(land.owner(0, 23), None);
+        assert_eq!(land.owner(-23, 0), None);
+        assert_eq!(land.city_at(P1, 19.5, 0.0), None);
+        assert_eq!(land.nearest_claim(P1, 25.0, 0.0), Some(&town));
+        assert_eq!(land.claim_holding(P1, 25.0, 0.0), Some(&town));
+        assert_eq!(land.cities().count(), 1);
+        assert!(Claim::frontier(land.claims(), 30, P1, 23.0, 0.0).is_none());
+        assert!(Claim::frontier(&[town], 30, P1, CITY_RADIUS, 0.0).is_none());
+        assert!(Claim::frontier(&[town], 30, P2, 19.0, 0.0).is_none());
+    }
+
+    #[test]
+    fn a_frontier_yields_to_every_town_and_older_foreign_frontiers() {
+        let left = claim(10, P1, 0.0, 0.0);
+        let right = claim(11, P2, 46.0, 0.0);
+        let first = Claim::frontier(&[left, right], 1, P1, 19.0, 0.0).unwrap();
+        let second = Claim::frontier(&[left, right], 2, P2, 27.0, 0.0).unwrap();
+        let land = Territory::compute(70, &[second, right, first, left]);
+        assert_eq!(land.owner(22, 0), Some(P1));
+        assert_eq!(land.owner(23, 0), Some(P1));
+        assert_eq!(land.owner(24, 0), Some(P2));
+        assert_eq!(land, Territory::compute(70, &[left, first, right, second]));
+        let lost = Territory::compute(70, &[left, right, second]);
+        assert_eq!(lost.owner(23, 0), Some(P2));
     }
 
     #[test]
