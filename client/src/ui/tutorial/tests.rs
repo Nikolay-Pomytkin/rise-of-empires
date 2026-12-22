@@ -2,14 +2,37 @@
 //! ordinary commands: that every part can be done, that nothing a player
 //! does strands them, and how long it takes.
 
+use std::time::Duration;
+
 use super::facts::{RivalCapital, Track};
 use super::steps::{ARMY, MARCHED, TRACKS};
+use super::town::Town;
 use super::*;
 
 /// How fast a player reads the cards, in words a second (180 a minute), and
 /// how long they then take to find what to click, in seconds.
 const WORDS_A_SECOND: f32 = 3.0;
 const FINDING_IT: f32 = 12.0;
+
+/// The setup the main menu starts `part` with.
+fn setup(part: usize) -> GameSetupData {
+    let mut setup = GameSetupData::default();
+    setup.start_tutorial(part);
+    setup
+}
+
+/// The match it begins, with its town if it is a later part.
+fn begun(part: usize) -> SimSession {
+    let setup = setup(part);
+    if part == 0 {
+        let mut session = SimSession::default();
+        session.start_skirmish(20, setup.match_seed(), &setup.skirmish_setup());
+        return session;
+    }
+    let mut town = Town::new(&setup);
+    assert!(town.build(Duration::MAX));
+    town.into_match()
+}
 
 /// A match of the tutorial: the sim, the tutorial that watches it, and the
 /// player's selection.
@@ -27,11 +50,7 @@ impl Play {
     /// The match as the main menu starts it from `part`, its opening card
     /// put away.
     fn start(part: usize) -> Self {
-        let mut setup = GameSetupData::default();
-        setup.start_tutorial(part);
-        let mut session = SimSession::default();
-        session.start_skirmish(20, setup.match_seed(), &setup.skirmish_setup());
-        prepare(&mut session, &setup);
+        let session = begun(part);
         let mut tutorial = Tutorial::default();
         tutorial.begin(part, &session);
         assert!(tutorial.holds());
@@ -419,6 +438,128 @@ fn a_player_can_start_with_any_part_and_finish_from_there() {
         assert_eq!(progress.done, PARTS[part].steps.end);
         assert_eq!(progress.skipped, PARTS[part].steps.start);
     }
+}
+
+/// Everything two matches could differ in: what a save of each holds, what
+/// is on screen and what the next order is numbered.
+fn same(a: &mut SimSession, b: &mut SimSession) -> bool {
+    let saved = |session: &mut SimSession| {
+        let save = session.runtime.as_mut().expect("a match").save();
+        ron::to_string(&save.expect("a match to save")).expect("a save")
+    };
+    saved(a) == saved(b) && a.current == b.current && a.next_sequence == b.next_sequence
+}
+
+#[test]
+fn a_town_is_the_same_whatever_the_slices_it_is_built_in() {
+    for part in 1..PARTS.len() {
+        let steps = PARTS[part].steps.start;
+        // A look at a time: the shortest slices there can be.
+        let mut town = Town::new(&setup(part));
+        assert_eq!(town.progress(), (0, steps));
+        let mut slices = 1;
+        while !town.build(Duration::ZERO) {
+            slices += 1;
+        }
+        assert_eq!(town.progress(), (steps, steps));
+        assert!(slices > 100, "{slices} slices");
+        let mut sliced = town.into_match();
+        assert!(sliced.prepared);
+        assert!(same(&mut sliced, &mut begun(part)), "part {}", part + 1);
+    }
+}
+
+/// From the menu's Start to the match, and back to the menu halfway.
+#[test]
+fn a_town_left_half_built_is_in_no_later_match() {
+    use crate::{presentation, session};
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+        .init_state::<GameState>()
+        .add_plugins(TownPlugin)
+        .insert_non_send(SimSession::default())
+        .insert_non_send(crate::save_load::PendingLoad::default())
+        .init_resource::<GameSetupData>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<session::MatchRoster>()
+        .init_resource::<SelectionState>()
+        .init_resource::<crate::cities::CityNames>()
+        .init_resource::<crate::control_groups::ControlGroups>()
+        .init_resource::<crate::camera::CameraHome>()
+        .init_resource::<crate::save_load::Autosave>()
+        .init_resource::<crate::ui::Pins>()
+        .init_resource::<crate::history::MatchRecord>()
+        .init_resource::<Settings>()
+        .init_resource::<crate::ui::DevConsole>()
+        .init_resource::<crate::replay::PendingReplay>()
+        .init_resource::<presentation::VisualMap>()
+        .init_resource::<presentation::NodeVisuals>()
+        .init_resource::<crate::input::BuildingPlacementState>()
+        .add_systems(OnEnter(GameState::InGame), session::begin_match)
+        .add_systems(OnEnter(GameState::MainMenu), presentation::teardown_match);
+    app.update();
+
+    let go = |app: &mut App, to: GameState| {
+        let mut next = app.world_mut().resource_mut::<NextState<GameState>>();
+        next.set(to);
+        app.update();
+    };
+    // As the main menu does it, which a test there checks.
+    let start = |app: &mut App, part: usize, to: GameState| {
+        app.insert_resource(setup(part));
+        go(app, to);
+    };
+    let state = |app: &App| app.world().resource::<State<GameState>>().get().clone();
+    // Whether the town's match is set up, and the steps behind it.
+    let town = |app: &App| {
+        let town = app.world().non_send::<PendingTown>().0.as_ref();
+        town.map(|town| (town.session.started, town.progress().0))
+    };
+    // What the rest of the game sees.
+    let shown = |app: &App| {
+        let session = app.world().non_send::<SimSession>();
+        (session.started, session.prepared, session.tick())
+    };
+
+    let part = PARTS.len() - 1;
+    let steps = PARTS[part].steps.start;
+    start(&mut app, part, GameState::Preparing);
+    // The first frame only puts the loading note up.
+    assert_eq!(town(&app), Some((false, 0)));
+    while town(&app).is_some_and(|(_, done)| done < 3) {
+        app.update();
+    }
+    let (begun_already, done) = town(&app).expect("a town being built");
+    assert!(begun_already && done < steps, "{done} steps in one slice");
+    assert_eq!(state(&app), GameState::Preparing);
+    assert_eq!(shown(&app), (false, false, 0));
+
+    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+    keys.press(KeyCode::Escape);
+    app.update();
+    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+    keys.reset_all();
+    app.update();
+    assert_eq!(state(&app), GameState::MainMenu);
+    assert_eq!(town(&app), None);
+    assert_eq!(shown(&app), (false, false, 0));
+
+    // The basics begin with nothing built.
+    start(&mut app, 0, GameState::InGame);
+    assert_eq!(shown(&app), (true, false, 0));
+    go(&mut app, GameState::MainMenu);
+
+    // And the same part again with the whole town, built from the start.
+    start(&mut app, part, GameState::Preparing);
+    assert_eq!(town(&app), Some((false, 0)));
+    while state(&app) == GameState::Preparing {
+        app.update();
+    }
+    assert_eq!(state(&app), GameState::InGame);
+    assert_eq!(town(&app), None);
+    let mut session = app.world_mut().non_send_mut::<SimSession>();
+    assert!(session.started && session.prepared);
+    assert!(same(&mut session, &mut begun(part)));
 }
 
 /// Before every step they spend all they have on something else.
@@ -973,14 +1114,9 @@ fn steps_already_done_are_passed_over_and_the_last_of_a_part_ends_it() {
 fn the_cards_hold_the_match_and_a_finished_part_is_remembered() {
     use crate::ui::{BattleNews, Tips};
     let part = 1;
-    let mut setup = GameSetupData::default();
-    setup.start_tutorial(part);
-    let mut session = SimSession::default();
-    session.start_skirmish(20, setup.match_seed(), &setup.skirmish_setup());
-    prepare(&mut session, &setup);
     let mut app = App::new();
-    app.insert_resource(setup)
-        .insert_non_send(session)
+    app.insert_resource(setup(part))
+        .insert_non_send(begun(part))
         .init_resource::<SelectionState>()
         .init_resource::<Tutorial>()
         .init_resource::<Tips>()

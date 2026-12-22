@@ -1376,11 +1376,12 @@ pub fn begin_match(
     mut camera: ResMut<crate::camera::CameraHome>,
     mut autosave: ResMut<crate::save_load::Autosave>,
     mut pins: ResMut<crate::ui::Pins>,
-    (mut record, settings, console, mut replays): (
+    (mut record, settings, console, mut replays, mut town): (
         ResMut<crate::history::MatchRecord>,
         Res<crate::settings::Settings>,
         Res<crate::ui::DevConsole>,
         ResMut<crate::replay::PendingReplay>,
+        NonSendMut<crate::ui::tutorial::PendingTown>,
     ),
     #[cfg(all(not(target_arch = "wasm32"), debug_assertions))] dev_capture: Option<
         Res<crate::dev_capture::DevCapture>,
@@ -1499,8 +1500,11 @@ pub fn begin_match(
     // Every match has a seed of its own, rolled during setup: the one the
     // settings screen showed the map for.
     let seed = setup.match_seed();
-    session.start_skirmish(DEFAULT_TICK_RATE, seed, &skirmish);
-    crate::ui::tutorial::prepare(&mut session, &setup);
+    match town.take() {
+        // A later part of the tutorial, played on to the town it starts from.
+        Some(prepared) => *session = prepared,
+        None => session.start_skirmish(DEFAULT_TICK_RATE, seed, &skirmish),
+    }
     record.begin(&session, None, reported, console.changes);
 
     let opponents = computer_players(&skirmish);

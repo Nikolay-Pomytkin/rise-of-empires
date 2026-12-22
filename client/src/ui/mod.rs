@@ -233,6 +233,13 @@ impl Plugin for UiPlugin {
                     .after(goals_panel::ui_goals_panel)
                     .run_if(in_state(GameState::InGame)),
             )
+            // The town a later part starts from, before its match begins.
+            .add_plugins(tutorial::TownPlugin)
+            .add_systems(OnEnter(GameState::Preparing), loading_note::take_painting)
+            .add_systems(
+                EguiPrimaryContextPass,
+                loading_note::ui_town_note.run_if(in_state(GameState::Preparing)),
+            )
             // Hints when something happens in a match that they explain.
             .init_resource::<hints::Hints>()
             .add_systems(

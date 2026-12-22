@@ -215,7 +215,12 @@ fn start_tutorial(
     if !settings.tutorial_offered {
         settings.tutorial_offered = true;
     }
-    next_state.set(GameState::InGame);
+    next_state.set(if part == 0 {
+        GameState::InGame
+    } else {
+        // Its town is built first.
+        GameState::Preparing
+    });
 }
 
 /// Open the website's download section in a new tab. The web game is served
@@ -528,6 +533,23 @@ mod tests {
                 Some(item)
             );
         }
+    }
+
+    #[test]
+    fn a_later_part_has_its_town_built_before_its_match_begins() {
+        let mut settings = crate::settings::Settings::default();
+        let mut way_in = |part| {
+            let (mut setup, mut next) = (default(), NextState::default());
+            start_tutorial(part, &mut setup, &mut settings, &mut next);
+            assert_eq!(setup.tutorial_part, part);
+            next
+        };
+        assert!(matches!(way_in(0), NextState::Pending(GameState::InGame)));
+        assert!(matches!(
+            way_in(1),
+            NextState::Pending(GameState::Preparing)
+        ));
+        assert!(settings.tutorial_offered);
     }
 
     #[test]

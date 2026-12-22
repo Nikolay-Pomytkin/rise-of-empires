@@ -14,8 +14,8 @@
 //! victory screen, which waits for it (`BattleNews::hold`).
 //!
 //! The tutorial can't be saved. A player comes back by starting a later part
-//! from the main menu, in a town built for it before the match is shown
-//! ([`town::raise`]).
+//! from the main menu, in a town built for it before the match begins
+//! ([`town`]).
 //!
 //! So that nobody waits or gets stuck ([`help`]), the later parts hand over
 //! what a step costs when the player is short of it, with the developer
@@ -42,6 +42,7 @@ use shared::{
     BuildingType, EntityId, EntityType, GameCommand, ResourceBundle, ResourceType, UnitType,
 };
 use steps::{Goal, PARTS, STEPS};
+pub use town::{PendingTown, TownPlugin};
 
 use super::{main_menu::Scene, BuildIcons, PauseMenuState, UnitIcons};
 use crate::game_state::{GameSetupData, GameState};
@@ -405,15 +406,6 @@ fn call_home(session: &mut SimSession) {
             target_z: z - 6.0,
             facing: None,
         });
-    }
-}
-
-/// Build the town the setup's part of the tutorial starts from, in a match
-/// that has just begun.
-pub fn prepare(session: &mut SimSession, setup: &GameSetupData) {
-    if setup.tutorial && setup.tutorial_part > 0 {
-        session.prepared = true;
-        town::raise(session, setup.tutorial_part.min(PARTS.len() - 1));
     }
 }
 

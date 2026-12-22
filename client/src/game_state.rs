@@ -17,6 +17,10 @@ pub enum GameState {
     Multiplayer,
     /// Game setup - empire, leader, and opponents
     GameSetup,
+    /// A later part of the tutorial: the town it starts from is being built
+    /// under the loading note, and its match begins once that stands
+    /// (`ui::tutorial::TownPlugin`).
+    Preparing,
     InGame,
     Paused,
     /// The player's profile: their account and their match history, from

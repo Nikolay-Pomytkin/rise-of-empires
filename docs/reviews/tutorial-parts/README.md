@@ -8,6 +8,12 @@ Windowless captures from the native debug client at 14:42 with scenery on (`ROE_
 
 ![The main menu with the three parts of the tutorial](parts.webp)
 
+## Starting a later part
+
+The loading note is up while the town is built, and counts the steps behind it. This one comes from the web build in headless Chromium.
+
+![The loading note over the menu's painting, with a count of the steps done](town.webp)
+
 ## The cards between parts
 
 The upper two end a part and offer the next. The lower two open a match that starts from a later part.

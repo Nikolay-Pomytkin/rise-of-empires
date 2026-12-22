@@ -1,21 +1,27 @@
 //! The town a later part starts from: the steps before it, played at full
-//! speed before the match is first shown.
+//! speed before the match begins ([`GameState::Preparing`]), a slice of each
+//! frame so that the game keeps answering.
 //!
 //! It is built by the same commands a player gives, so it is what the steps
 //! themselves ask for whatever the data says by then, and the sim knows
 //! nothing of it. The attack is left out: the three soldiers stay at home.
 
 use std::collections::BTreeSet;
+use std::time::Duration;
 
+use bevy::ecs::system::NonSendMut;
+use bevy::platform::time::Instant;
+use bevy::prelude::*;
 use shared::{
     check_site, route_tiles, tile_grid_step, BuildingType, CitizenActivity, Deal, EntityId,
-    EntityType, GameCommand, Occupant, RallyPoint, ResourceType, TechId, UnitType,
+    EntityType, GameCommand, Occupant, RallyPoint, ResourceType, SkirmishSetup, TechId, UnitType,
 };
 
 use super::facts::Facts;
 use super::steps::{Goal, PARTS, STEPS};
 use super::Tutorial;
-use crate::session::SimSession;
+use crate::game_state::{GameSetupData, GameState};
+use crate::session::{SimSession, DEFAULT_TICK_RATE};
 
 /// Where the town's buildings go, in tiles from its capital: each on the
 /// open ground nearest there. The second city goes to [`city_site`].
@@ -37,6 +43,11 @@ const MUSTER: (f32, f32) = (17.0, 17.0);
 /// How many citizens lay a building together, and a city.
 const CREW: usize = 2;
 const CITY_CREW: usize = 4;
+
+/// How much of each frame goes into building it: as much as a replay's jump
+/// ahead takes. Nothing moves on the loading note, so shorter slices would
+/// only make the wait longer.
+const SLICE: Duration = Duration::from_millis(24);
 
 /// Ticks between two looks at the town while it is being built.
 const LOOK_EVERY: u32 = 5;
@@ -328,39 +339,151 @@ pub fn run(session: &mut SimSession, ticks: u32) {
     }
 }
 
-/// Build the town `part` starts from, in a match that has only just begun.
-/// Returns whether every step before it was done, which a test checks.
-pub fn raise(session: &mut SimSession, part: usize) -> bool {
-    let first = PARTS[part].steps.start;
-    let mut tutorial = Tutorial::hand();
-    let looks = LONGEST * session.tick_rate / LOOK_EVERY;
-    let mut stands = false;
-    for _ in 0..looks {
-        if tutorial.step < first {
+/// The match a later part starts from, on its way to its town.
+pub struct Town {
+    seed: u64,
+    setup: SkirmishSetup,
+    pub(super) session: SimSession,
+    /// Goes through the steps before the part, as a player's own does.
+    tutorial: Tutorial,
+    /// The part's first step.
+    first: usize,
+    /// How many looks it may still take.
+    looks: u32,
+}
+
+impl Town {
+    /// The town for the part of the tutorial `setup` starts with. Nothing of
+    /// it is there yet, not even its match.
+    pub fn new(setup: &GameSetupData) -> Self {
+        let part = setup.tutorial_part.min(PARTS.len() - 1);
+        Self {
+            seed: setup.match_seed(),
+            setup: setup.skirmish_setup(),
+            session: SimSession::default(),
+            tutorial: Tutorial::hand(),
+            first: PARTS[part].steps.start,
+            looks: LONGEST * DEFAULT_TICK_RATE / LOOK_EVERY,
+        }
+    }
+
+    /// The steps behind it, and how many there are.
+    pub fn progress(&self) -> (usize, usize) {
+        (self.tutorial.step.min(self.first), self.first)
+    }
+
+    /// Build on until `slice` is spent. Returns whether the town is done. It
+    /// comes out the same whatever the slices, since one only ever ends
+    /// between two looks.
+    pub fn build(&mut self, slice: Duration) -> bool {
+        let started = Instant::now();
+        while self.look() {
+            if started.elapsed() >= slice {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Look at the town, order what it needs next and run on to the next
+    /// look. Returns whether there is more to do.
+    fn look(&mut self) -> bool {
+        let session = &mut self.session;
+        if !session.started {
+            session.start_skirmish(DEFAULT_TICK_RATE, self.seed, &self.setup);
+            session.prepared = true;
+            return true;
+        }
+        if self.looks == 0 {
+            warn!("The town isn't finished after {LONGEST} seconds");
+            return false;
+        }
+        self.looks -= 1;
+        if self.tutorial.step < self.first {
             let everyone = citizens(session);
-            tutorial.watch(session, &everyone);
-            if STEPS[tutorial.step].goal == Goal::RivalFalls {
-                tutorial.step += 1;
+            self.tutorial.watch(session, &everyone);
+            if STEPS[self.tutorial.step].goal == Goal::RivalFalls {
+                self.tutorial.step += 1;
             }
         }
         let Some(facts) = Facts::of(session, &[]) else {
-            break;
+            return false;
         };
-        if tutorial.step < first {
-            for order in orders(STEPS[tutorial.step].goal, &facts, session) {
+        if self.tutorial.step < self.first {
+            for order in orders(STEPS[self.tutorial.step].goal, &facts, session) {
                 session.enqueue(order);
             }
         } else if facts.buildings.len() == facts.finished.len() && facts.training.is_empty() {
             // Nothing half built, and nobody on their way out of a building.
-            stands = true;
-            break;
+            return false;
         }
         run(session, LOOK_EVERY);
+        true
     }
-    if !stands {
-        bevy::log::warn!("the town for tutorial part {} isn't finished", part + 1);
+
+    /// The match, for the player to take over.
+    pub fn into_match(mut self) -> SimSession {
+        // Its orders are nothing the player gave.
+        self.session.feedback = Default::default();
+        self.session
     }
-    // Its orders are nothing the player gave.
-    session.feedback = Default::default();
-    stands
+}
+
+/// The town being built, while the game is in [`GameState::Preparing`].
+#[derive(Default)]
+pub struct PendingTown(pub(super) Option<Town>);
+
+impl PendingTown {
+    /// The match to begin with, if a town was built for it.
+    pub fn take(&mut self) -> Option<SimSession> {
+        self.0.take().map(Town::into_match)
+    }
+
+    /// The steps behind the town, and how many there are.
+    pub fn progress(&self) -> (usize, usize) {
+        self.0.as_ref().map_or((0, 0), Town::progress)
+    }
+}
+
+/// Builds the town of a later part before its match begins.
+pub struct TownPlugin;
+
+impl Plugin for TownPlugin {
+    fn build(&self, app: &mut App) {
+        app.insert_non_send(PendingTown::default())
+            .add_systems(OnEnter(GameState::Preparing), plan_town)
+            .add_systems(Update, build_town.run_if(in_state(GameState::Preparing)))
+            // Left halfway: nothing of it is kept.
+            .add_systems(OnEnter(GameState::MainMenu), forget_town);
+    }
+}
+
+fn plan_town(setup: Res<GameSetupData>, mut pending: NonSendMut<PendingTown>) {
+    pending.0 = Some(Town::new(&setup));
+}
+
+fn forget_town(mut pending: NonSendMut<PendingTown>) {
+    pending.0 = None;
+}
+
+/// Build on for a slice of this frame, and begin the match once the town
+/// stands. Esc goes back to the menu.
+fn build_town(
+    state: Res<State<GameState>>,
+    keyboard: Res<ButtonInput<KeyCode>>,
+    mut pending: NonSendMut<PendingTown>,
+    mut next_state: ResMut<NextState<GameState>>,
+) {
+    if keyboard.just_pressed(KeyCode::Escape) {
+        next_state.set(GameState::MainMenu);
+        return;
+    }
+    // The first frame is the loading note's, so that it is up before the
+    // match is set up, which takes longer than a slice.
+    if state.is_changed() {
+        return;
+    }
+    if pending.0.as_mut().is_some_and(|town| town.build(SLICE)) {
+        next_state.set(GameState::InGame);
+    }
 }
