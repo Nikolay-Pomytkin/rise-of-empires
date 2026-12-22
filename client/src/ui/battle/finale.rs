@@ -19,14 +19,13 @@ pub(super) struct Report {
     pub outcome: Ending,
     pub title: &'static str,
     pub reason: String,
-    pub stay: &'static str,
     pub stats: [(&'static str, String); 4],
     pub painting: Option<Handle<Image>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Action {
-    Stay,
+    Watch,
     Leave,
     Results(MatchId),
 }
@@ -46,7 +45,7 @@ impl Report {
             .map_or(&[][..], |s| s.players.as_slice());
         let mine = players.iter().find(|p| p.id == me);
         let resigned = mine.is_some_and(|p| p.resigned);
-        let (title, mut reason, stay) =
+        let (title, mut reason) =
             ending_words(outcome, by_wonders, resigned, |id| roster.empire_name(id));
         // A territory game can also end with one player left standing.
         // Never credit the land threshold unless the winning snapshot shows it.
@@ -88,7 +87,6 @@ impl Report {
             outcome,
             title,
             reason,
-            stay,
             stats: [
                 ("Match time", clock),
                 ("Age reached", age.to_owned()),
@@ -107,12 +105,26 @@ impl Report {
         }
     }
 
+    // The report freezes the player's stats, but the match can end while
+    // the defeat screen is open. Check the live snapshot for this action.
+    fn can_watch(&self, session: &SimSession) -> bool {
+        let Some(snapshot) = &session.current else {
+            return false;
+        };
+        let playing = snapshot
+            .players
+            .iter()
+            .filter(|p| p.status == PlayerStatus::Playing)
+            .count();
+        self.outcome == Ending::Defeat && playing >= 2 && !crate::history::decided(snapshot)
+    }
+
     pub fn show(
         &self,
         ctx: &egui::Context,
         sheet: Option<TextureId>,
         picture: Option<TextureId>,
-        remote: bool,
+        session: &SimSession,
         entry: Option<MatchId>,
     ) -> Option<Action> {
         let id = egui::Id::new("match_end");
@@ -128,9 +140,9 @@ impl Report {
             .show(ctx, |ui| {
                 let screen = ctx.content_rect();
                 ui.set_min_size(screen.size());
-                let layout = Layout::new(screen, remote && entry.is_some());
+                let layout = Layout::new(screen, session.remote && entry.is_some());
                 self.paint(ui, &layout, sheet, picture);
-                self.actions(ui, &layout, remote, entry, sheet)
+                self.actions(ui, &layout, session, entry, sheet)
             })
             .inner
     }
@@ -223,7 +235,7 @@ impl Report {
         &self,
         ui: &Ui,
         layout: &Layout,
-        remote: bool,
+        session: &SimSession,
         entry: Option<MatchId>,
         sheet: Option<TextureId>,
     ) -> Option<Action> {
@@ -231,26 +243,37 @@ impl Report {
         let r = layout.panel;
         let y = r.top() + layout.banner + (STATS + FOOTER * 0.5) * s;
         let gap = 12. * s;
-        let count = if entry.is_some() { 3. } else { 2. };
-        let width = (r.width() - 2. * INSET * s - (count - 1.) * gap) / count;
+        let can_watch = self.can_watch(session);
+        let count: f32 = match (entry, can_watch) {
+            (Some(_), true) => 3.,
+            (None, false) => 1.,
+            _ => 2.,
+        };
+        // A lone exit stays centered at the two-button width.
+        let columns = count.max(2.);
+        let width = (r.width() - 2. * INSET * s - (columns - 1.) * gap) / columns;
         let button = |index: f32, name: &str, primary| {
-            let x = r.left() + INSET * s + width * 0.5 + index * (width + gap);
+            let x = r.center().x + (index - (count - 1.) * 0.5) * (width + gap);
             let rect = Rect::from_center_size(pos2(x, y), vec2(width, 44. * s));
             frame::action_button(ui, rect, name, sheet, primary, true)
         };
-        let leave = if remote { "Leave Match" } else { "Main Menu" };
-        if button(0., leave, false) {
+        let leave = if session.remote {
+            "Leave Match"
+        } else {
+            "Main Menu"
+        };
+        if button(0., leave, entry.is_none() && !can_watch) {
             return Some(Action::Leave);
         }
         if let Some(id) = entry {
-            if button(1., "Results", false) {
+            if button(1., "Results", !can_watch) {
                 return Some(Action::Results(id));
             }
             if let Some(response) = ui.ctx().read_response(ui.id().with("Results")) {
                 response.on_hover_text("Leave the match for its results and graphs");
             }
             // The server only confirms replay availability in the match record.
-            if remote {
+            if session.remote {
                 ui.painter().text(
                     r.center_bottom() - vec2(0., 22. * s),
                     Align2::CENTER_CENTER,
@@ -260,7 +283,7 @@ impl Report {
                 );
             }
         }
-        button(count - 1., self.stay, true).then_some(Action::Stay)
+        (can_watch && button(count - 1., "Keep Watching", true)).then_some(Action::Watch)
     }
 }
 
@@ -298,32 +321,93 @@ mod tests {
     use super::*;
     use egui::{Event, Modifiers, PointerButton, Pos2};
 
+    use super::super::tests::world;
+    use PlayerStatus::{Defeated, Playing, Won};
+
+    #[test]
+    fn a_resigned_player_can_only_watch_while_two_rivals_are_still_playing() {
+        let me = PlayerId(1);
+        let mut session = SimSession::default();
+        let mut snapshot = world(
+            10,
+            &[
+                (me, Defeated),
+                (PlayerId(2), Playing),
+                (PlayerId(3), Playing),
+            ],
+        );
+        snapshot.players[0].resigned = true;
+        session.current = Some(snapshot.clone());
+        let report = Report::new(Ending::Defeat, &session, &MatchRoster::default(), me, None);
+        assert!(report.can_watch(&session));
+
+        // The button must disappear even before a winner is named.
+        snapshot.tick += 1;
+        snapshot.players[1].status = Defeated;
+        session.current = Some(snapshot);
+        assert!(!report.can_watch(&session));
+    }
+
     #[test]
     fn the_modal_blocks_map_orders_and_only_retained_matches_have_results() {
+        let me = PlayerId(1);
+        let rival = PlayerId(2);
+        let third = PlayerId(3);
         let id = MatchId(13);
-        for (outcome, remote, entry, size) in [
-            (Ending::Victory, false, Some(id), vec2(1280., 720.)),
-            (Ending::Defeat, false, None, vec2(720., 480.)),
-            (Ending::Defeat, true, None, vec2(600., 400.)),
+        let leave = Some(Action::Leave);
+        let results = Some(Action::Results(id));
+        let watch = Some(Action::Watch);
+        let over = [(me, Defeated), (rival, Won)];
+        let ongoing = [(me, Defeated), (rival, Playing), (third, Playing)];
+        for (outcome, players, remote, entry, size, [left, middle, right]) in [
             (
-                Ending::Finished {
-                    winner: PlayerId(2),
-                },
+                Ending::Victory,
+                &[(me, Won), (rival, Defeated)][..],
+                false,
+                Some(id),
+                vec2(1280., 720.),
+                [leave, None, results],
+            ),
+            (
+                Ending::Defeat,
+                &over,
+                false,
+                None,
+                vec2(720., 480.),
+                [None, leave, None],
+            ),
+            (
+                Ending::Defeat,
+                &ongoing,
+                true,
+                None,
+                vec2(600., 400.),
+                [leave, None, watch],
+            ),
+            (
+                Ending::Defeat,
+                &ongoing,
+                false,
+                Some(id),
+                vec2(720., 480.),
+                [leave, results, watch],
+            ),
+            (
+                Ending::Finished { winner: rival },
+                &over,
                 true,
                 Some(id),
                 vec2(420., 340.),
+                [leave, None, results],
             ),
         ] {
-            let report = Report::new(
-                outcome,
-                &SimSession::default(),
-                &MatchRoster::default(),
-                PlayerId(1),
-                None,
-            );
+            let mut session = SimSession::default();
+            session.current = Some(world(100, players));
+            session.remote = remote;
+            let report = Report::new(outcome, &session, &MatchRoster::default(), me, None);
             let ctx = egui::Context::default();
             let screen = Rect::from_min_size(Pos2::ZERO, size);
-            let layout = Layout::new(screen, remote && entry.is_some());
+            let layout = Layout::new(screen, session.remote && entry.is_some());
             assert!(screen.contains_rect(layout.panel));
             let pass = |events| {
                 ctx.begin_pass(egui::RawInput {
@@ -331,7 +415,7 @@ mod tests {
                     events,
                     ..Default::default()
                 });
-                let action = report.show(&ctx, None, None, remote, entry);
+                let action = report.show(&ctx, None, None, &session, entry);
                 let blocked = crate::ui::ui_wants_pointer(&ctx);
                 ctx.end_pass().drop_without_applying_deltas();
                 (action, blocked)
@@ -344,9 +428,9 @@ mod tests {
             let offset = 190. * layout.scale;
             for (pos, expected) in [
                 (pos2(5., 5.), None),
-                (pos2(x - offset, y), Some(Action::Leave)),
-                (pos2(x + offset, y), Some(Action::Stay)),
-                (pos2(x, y), entry.map(Action::Results)),
+                (pos2(x - offset, y), left),
+                (pos2(x + offset, y), right),
+                (pos2(x, y), middle),
             ] {
                 let press = |pressed| {
                     vec![
