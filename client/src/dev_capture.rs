@@ -4,6 +4,9 @@
 //!
 //! One pixel per logical point by default. Set ROE_CAPTURE_SCALE=2 for HiDPI.
 //!
+//! Stage regional soldiers with `regiments`, forest and deposit layouts with `groves`,
+//! or five gate levels with `gates_row_diag_medieval`. Set ROE_CAPTURE_SEQUENCE=1
+//! for a two-second sequence on `losses`, `march`, `fleet` or `armour`.
 //! `streets` compares the same lots and farm approach on real terrain.
 //! ROE_ERA selects antiquity, medieval (default), industrial or modern.
 //! ROE_BIOME selects temperate (default), winter or desert. `streets_ai`
@@ -37,6 +40,9 @@ pub fn configure(
         Err("--dev-capture requires a debug build")
     }
 }
+
+#[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+mod field_review;
 
 #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
 pub(crate) fn people_roster(scene: &str) -> crate::session::MatchRoster {
@@ -594,7 +600,7 @@ fn breeze() -> shared::WorldSnapshot {
         citizen.facing = Some([0., 1.]);
         world.entities.push(citizen);
     }
-    // Ids 1000, 1001 and 1002 select tree_1, tree_2 and tree_0.
+    // Ids 1000, 1001 and 1002 select tree_4, tree_5 and tree_0.
     for (i, (x, z)) in [(0., -6.), (2., -5.), (4., -5.)].into_iter().enumerate() {
         world.entities.push(
             shared::MapNode {
@@ -645,6 +651,8 @@ mod imp {
         pub shots: Vec<(f32, std::path::PathBuf)>,
         /// Show the in-game HUD (command card) during capture.
         pub show_hud: bool,
+        /// Also save the last two seconds of staged movement at 20 fps.
+        pub sequence: bool,
         /// Logical layout size, independent of the desktop and monitor.
         window_size: (u32, u32),
         shot_index: usize,
@@ -676,6 +684,11 @@ mod imp {
             app: &mut App,
             plugins: bevy::app::PluginGroupBuilder,
         ) -> bevy::app::PluginGroupBuilder {
+            if self.sequence {
+                app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                    std::time::Duration::from_millis(50),
+                ));
+            }
             let (width, height) = self.window_size;
             let mut resolution = bevy::window::WindowResolution::new(width, height);
             if std::env::var("ROE_CAPTURE_SCALE").as_deref() == Ok("2") {
@@ -782,6 +795,17 @@ mod imp {
             .unwrap_or("capture");
         let ext = output.extension().and_then(|s| s.to_str()).unwrap_or("png");
         let parent = output.parent().unwrap_or(std::path::Path::new("."));
+        if super::field_review::origin(scene).is_some() || scene.starts_with("gates_row_diag") {
+            let scale = match scene {
+                "regiments" | "losses" => 0.48,
+                "groves" => 0.87,
+                "march" => 0.66,
+                "fleet" => 0.56,
+                "armour" => 0.50,
+                _ => 0.78,
+            };
+            return vec![(scale, output.to_path_buf())];
+        }
         if matches!(scene, "worksites" | "breeze") {
             return vec![(1.0, output.to_path_buf())];
         }
@@ -905,6 +929,8 @@ mod imp {
             Some(Self {
                 scene: scene.clone(),
                 shots: capture_shots(&scene, &output),
+                sequence: matches!(scene.as_str(), "losses" | "march" | "fleet" | "armour")
+                    && std::env::var_os("ROE_CAPTURE_SEQUENCE").is_some(),
                 show_hud: scene.starts_with("gate_panel_") || scene == "army_afloat",
                 window_size,
                 shot_index: 0,
@@ -961,10 +987,9 @@ mod imp {
             .as_ref()
             .is_some_and(|cfg| cfg.scene.starts_with("empire_wall_"));
         setup.map = if islands_empire
-            || capture
-                .as_ref()
-                .is_some_and(|cfg| matches!(cfg.scene.as_str(), "army_afloat" | "waterfront"))
-        {
+            || capture.as_ref().is_some_and(|cfg| {
+                matches!(cfg.scene.as_str(), "army_afloat" | "waterfront" | "fleet")
+            }) {
             // Islands: a real shore. Open land has no water at all.
             MapKind::Islands
         } else {
@@ -1012,6 +1037,9 @@ mod imp {
     }
 
     fn build_scene(name: &str, finished_wings: bool) -> WorldSnapshot {
+        if let Some(snapshot) = super::field_review::scene(name) {
+            return snapshot;
+        }
         if name == "courtyard" {
             return super::courtyard();
         }
@@ -1037,7 +1065,8 @@ mod imp {
             id += 1;
             EntityId(id - 1)
         };
-        snapshot.entities = if name.starts_with("gates_row_x") {
+        snapshot.entities = if name.starts_with("gates_row_x") || name.starts_with("gates_row_diag")
+        {
             build_gates_row(&mut next_id, true, name)
         } else if name.starts_with("gates_row_z") {
             build_gates_row(&mut next_id, false, name)
@@ -1150,19 +1179,36 @@ mod imp {
     fn build_gates_row(
         next_id: &mut impl FnMut() -> EntityId,
         along_x: bool,
-        _name: &str,
+        name: &str,
     ) -> Vec<EntitySnapshot> {
-        let centers = [-16, -8, 0, 8, 16];
+        let diagonal = name.starts_with("gates_row_diag");
+        let centers = if diagonal {
+            [-6, -3, 0, 3, 6]
+        } else {
+            [-16, -8, 0, 8, 16]
+        };
         let owner = PlayerId::PLAYER_1;
         let mut out = Vec::new();
         for (i, &c) in centers.iter().enumerate() {
-            let (gx, gz) = if along_x { (c, 0) } else { (0, c) };
+            let (gx, gz) = if diagonal {
+                (c, -c)
+            } else if along_x {
+                (c, 0)
+            } else {
+                (0, c)
+            };
             let mut gate = wall_piece(next_id(), owner, gx, gz);
             gate.entity_type = EntityType::Building(BuildingType::Gate);
             gate.gate_upgrades = GateUpgrade::ALL.iter().take(i).copied().collect();
             out.push(gate);
         }
-        if along_x {
+        if diagonal {
+            for x in -10..=10 {
+                if !centers.contains(&x) {
+                    out.push(wall_piece(next_id(), owner, x, -x));
+                }
+            }
+        } else if along_x {
             for x in -24..=24 {
                 if centers.contains(&x) {
                     continue;
@@ -2085,6 +2131,9 @@ mod imp {
     }
 
     fn scene_camera_focus(scene: &str, entities: &[EntitySnapshot], shot_stem: &str) -> (f32, f32) {
+        if let Some(origin) = super::field_review::origin(scene) {
+            return origin;
+        }
         let close = shot_stem.ends_with("_close");
         if scene == "streets_ai" {
             town_focus(entities, PlayerId::PLAYER_2)
@@ -2267,12 +2316,18 @@ mod imp {
             }
         }
         if capture.settle_frames > 0 {
+            super::field_review::advance(
+                &capture.scene,
+                capture.settle_frames,
+                capture.sequence,
+                &mut session,
+            );
             if capture.show_hud {
                 selection.active_player = PlayerId::PLAYER_1;
                 selection.select(capture_selection(&capture.scene));
             }
             capture.settle_frames -= 1;
-            if capture.settle_frames > 0 {
+            if capture.settle_frames > 0 && !(capture.sequence && capture.settle_frames < 40) {
                 return;
             }
             if scene_uses_late_promotion(&capture.scene) && !capture.late_promoted {
@@ -2286,7 +2341,11 @@ mod imp {
                 return;
             }
         }
-        let path = capture.shots[capture.shot_index].1.clone();
+        let mut path = capture.shots[capture.shot_index].1.clone();
+        if capture.sequence {
+            let stem = path.file_stem().unwrap().to_string_lossy();
+            path = path.with_file_name(format!("{stem}-{:02}.png", 39 - capture.settle_frames));
+        }
         let Some(target) = capture.capture_target.clone() else {
             return;
         };
@@ -2301,7 +2360,7 @@ mod imp {
                 },
             )))
             .observe(save_to_disk(path));
-        capture.awaiting_save = true;
+        capture.awaiting_save = capture.settle_frames == 0;
     }
 
     fn quit_after_screenshot(

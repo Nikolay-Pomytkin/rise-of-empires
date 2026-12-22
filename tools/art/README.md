@@ -15,6 +15,18 @@ The same pass also renders the HUD portraits: close-ups of each unit, building a
 
 See [Unit review](../../docs/miniatures.md) for the full roster, in-game checks and browser packing checks.
 
+### Casualties
+
+After changing a person or mounted rig, bake the one-shot clips in a fresh output folder. The Blender step skips already completed headings by rig, so remove the changed rig's raw subfolder before reusing a folder. Keep every rig in this folder when packing the complete index.
+
+```sh
+blender -b --factory-startup --python-exit-code 1 -P tools/art/blender/falls.py -- target/falls
+python3 tools/art/blender/falls.py target/falls
+python3 tools/art/roster_review.py target/roster.html --check
+```
+
+The generated `client/assets/data/falls.json` uses the same sheet keys as `art.roe`. Each entry adds two textures when its living look loads. The [review gallery](../../docs/reviews/graphics-200/) includes windowless capture commands.
+
 ## Ranged combat
 
 Run `python3 tools/art/combat/bake.py` from the repository root to rebuild `client/assets/sprites/combat.png`. The sheet packs 24-frame siege, shell and water impacts, smaller strike and discharge clips and four projectile stills. Keep the layout in sync with `client/src/arrows/effects.rs`. Each frame has a three-pixel transparent margin for linear sampling.

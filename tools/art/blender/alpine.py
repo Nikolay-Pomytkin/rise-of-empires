@@ -471,11 +471,20 @@ def foothills(k, winter, x, y, z):
     mesh.polygons.foreach_set("use_smooth", np.zeros(len(mesh.polygons), dtype=bool))
 
 
-def mountain(k, *, winter):
+def mountain(k, *, winter, desert=False):
     """Make one of three continuous ridges on a three-tile resource node."""
     import bpy
 
     x, y, z, rgb, snow, fade = range_mesh(k, winter)
+    if desert:
+        # Horizontal erosion benches step a sun-baked cap over iron-rich
+        # sediment. Keep the alpine mesh's talus, gullies and contact fade.
+        strata = z + .055*x - .023*y
+        ledge = np.tanh(3.2*np.sin(strata*12))
+        z = .81*z + .042*ledge*np.clip(z*2, 0, 1)
+        ochre = np.stack((.58+.09*ledge, .28+.065*ledge, .13+.04*ledge), axis=2)
+        rgb = ochre * (.54+1.5*rgb.mean(axis=2, keepdims=True))
+        snow = np.zeros_like(snow)
     # Keep only triangles above the ground, then compact unreferenced vertices.
     ix = (
         np.arange(GRID_SIZE * GRID_SIZE).reshape(GRID_SIZE, GRID_SIZE)[:-1, :-1].ravel()

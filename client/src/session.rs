@@ -875,7 +875,7 @@ impl SimSession {
         let info = MatchInfo::new(seed, setup, (nodes, rares));
         match scene {
             "army_afloat" => place_army_on_water(info.map(), &mut snapshot),
-            "waterfront" | "streets" | "streets_ai" => {} // Already placed on the actual map.
+            "waterfront" | "streets" | "streets_ai" | "fleet" | "groves" => {} // Already placed on the actual map.
             _ => place_dev_capture_on_land(info.map(), &mut snapshot),
         }
         *self = Self {
@@ -1420,7 +1420,15 @@ pub fn begin_match(
         let opponents = computer_players(&skirmish);
         *roster = if matches!(
             capture.scene.as_str(),
-            "medieval_people" | "courtyard" | "team_colors"
+            "medieval_people"
+                | "courtyard"
+                | "team_colors"
+                | "regiments"
+                | "losses"
+                | "march"
+                | "armour"
+                | "fleet"
+                | "groves"
         ) {
             crate::dev_capture::people_roster(&capture.scene)
         } else {

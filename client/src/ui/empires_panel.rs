@@ -183,19 +183,18 @@ impl Standing {
         match (self.status, self.land, self.wonders) {
             (PlayerStatus::Defeated, ..) => ("Defeated".to_owned(), palette::DANGER),
             (PlayerStatus::Won, ..) => ("Victor".to_owned(), palette::GOLD_BRIGHT),
-            (PlayerStatus::Playing, Some(land), _) => (
-                format!("{role} · {}% land", land / 10),
-                palette::PARCHMENT_DIM,
-            ),
+            (PlayerStatus::Playing, Some(land), _) => {
+                (format!("{role} · {}% land", land / 10), palette::PARCHMENT)
+            }
             (PlayerStatus::Playing, None, Some(wonders)) => (
                 format!("{role} · {wonders}/{} wonders", shared::WONDERS_TO_WIN),
                 if wonders + 1 >= shared::WONDERS_TO_WIN {
                     palette::GOLD_BRIGHT
                 } else {
-                    palette::PARCHMENT_DIM
+                    palette::PARCHMENT
                 },
             ),
-            (PlayerStatus::Playing, None, None) => (role, palette::PARCHMENT_DIM),
+            (PlayerStatus::Playing, None, None) => (role, palette::PARCHMENT),
         }
     }
 }
@@ -215,11 +214,12 @@ fn paint_band(painter: &egui::Painter, rect: Rect, colour: Color32) {
     painter.add(mesh);
     // A darker wash under the text so a light team colour stays readable.
     let mut shade = Mesh::default();
-    let dark = Color32::from_black_alpha(90);
-    shade.colored_vertex(rect.left_top(), faint);
+    let dark = Color32::from_black_alpha(110);
+    let label = Color32::from_rgba_unmultiplied(7, 16, 26, 186);
+    shade.colored_vertex(rect.left_top(), label);
     shade.colored_vertex(rect.right_top(), dark);
     shade.colored_vertex(rect.right_bottom(), dark);
-    shade.colored_vertex(rect.left_bottom(), faint);
+    shade.colored_vertex(rect.left_bottom(), label);
     shade.add_triangle(0, 1, 2);
     shade.add_triangle(0, 2, 3);
     painter.add(shade);
@@ -552,7 +552,7 @@ mod tests {
         let enough = shared::WONDERS_TO_WIN;
         let (note, colour) = holding(2, PlayerStatus::Playing).note("You".into());
         assert_eq!(note, format!("You · 2/{enough} wonders"));
-        assert_eq!(colour, palette::PARCHMENT_DIM);
+        assert_eq!(colour, palette::PARCHMENT);
         // One short of the win stands out.
         let (note, colour) = holding(enough - 1, PlayerStatus::Playing).note("Hard AI".into());
         assert_eq!(note, format!("Hard AI · {}/{enough} wonders", enough - 1));

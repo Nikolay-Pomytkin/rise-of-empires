@@ -94,7 +94,7 @@ ASSETS_CFG = {
     **{
         f"tree_{n}{suffix}": ("resources", 0, 0.0, 0.45)
         for suffix in ("", "_winter", "_desert")
-        for n in range(3)
+        for n in range(6)
     },
     "stone_quarry": ("resources", 4, 0.0, 1.05),
     "fish": ("resources", 3, 0.0, 0.62),
@@ -361,6 +361,10 @@ UNIT_CFG = {
     "cavalry_modern": (CITIZEN_KUWAHARA, 0.75, 0.85, None),
     "mounted_archer_modern": (CITIZEN_KUWAHARA, 0.65, 0.75, None),
 }
+for _role in ("infantry", "cavalry", "archer", "mounted_archer"):
+    for _culture in CULTURES:
+        UNIT_CFG[f"{_role}_{_culture}"] = UNIT_CFG[_role]
+
 
 OUTLINE = np.array([0.16, 0.11, 0.08])
 
@@ -937,7 +941,7 @@ def citizen_sheets(raw, key, info, ss, density, kuwahara=CITIZEN_KUWAHARA, shado
         # Wheeled rigs keep the duration of the original eight-frame loop.
         if anim == "walk" and info.get("grid") and "fps" not in extra:
             rate *= count / 8
-        for layer in ("base", "team", "silhouette"):
+        for layer in (("base", "team") if anim == "fall" else ("base", "team", "silhouette")):
             sheet = np.zeros((fh * dirs, fw * count, 4))
             for d in range(dirs):
                 for f in range(count):

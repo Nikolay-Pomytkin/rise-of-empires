@@ -300,6 +300,7 @@ impl CitizenAnim {
     }
 }
 
+#[derive(Clone)]
 pub struct SheetAnim {
     pub layers: Layered,
     pub layout: Handle<TextureAtlasLayout>,
@@ -318,6 +319,8 @@ pub struct SheetAnim {
 
 /// An animated unit's sheets: citizens, boats, scholars.
 pub struct CitizenArt {
+    /// One-shot ground animation, no occlusion layer or sim commands.
+    pub fall: Option<SheetAnim>,
     /// By animation; `Idle` is always there.
     anims: HashMap<CitizenAnim, SheetAnim>,
     /// A shared angle is needed when clips use different row counts.
@@ -335,6 +338,10 @@ pub struct CitizenArt {
 }
 
 impl CitizenArt {
+    fn sheets(&self) -> impl Iterator<Item = &SheetAnim> {
+        self.anims.values().chain(&self.fall)
+    }
+
     /// The sheet for `anim`, or the idle one if this unit has no such
     /// animation.
     pub fn anim(&self, anim: CitizenAnim) -> &SheetAnim {
@@ -1009,7 +1016,7 @@ impl ArtAssets {
         self.citizens.retain(|name, art| {
             let keep = citizens.contains_key(name);
             if !keep {
-                dropped.extend(art.anims.values().flat_map(|sheet| sheet.layers.ids()));
+                dropped.extend(art.sheets().flat_map(|sheet| sheet.layers.ids()));
             }
             keep
         });
@@ -1050,11 +1057,8 @@ impl ArtAssets {
                     self.density,
                 )
             });
-            let images: Vec<UntypedAssetId> = art
-                .anims
-                .values()
-                .flat_map(|sheet| sheet.layers.ids())
-                .collect();
+            let images: Vec<UntypedAssetId> =
+                art.sheets().flat_map(|sheet| sheet.layers.ids()).collect();
             for culture in drawn_by {
                 self.pending
                     .entry(Group::Culture(culture))
@@ -1281,12 +1285,7 @@ impl ArtAssets {
         let sheets = |arts: &mut dyn Iterator<Item = &CitizenArt>| {
             arts.fold((0, 0), |(images, bytes), art| {
                 (
-                    images
-                        + art
-                            .anims
-                            .values()
-                            .map(|a| a.layers.ids().count())
-                            .sum::<usize>(),
+                    images + art.sheets().map(|a| a.layers.ids().count()).sum::<usize>(),
                     bytes + art.bytes,
                 )
             })
@@ -1392,12 +1391,12 @@ impl ArtAssets {
                 return Some(sprite);
             }
         }
-        const TREES: [&str; 3] = ["tree_0", "tree_1", "tree_2"];
+        const TREES: [&str; 6] = ["tree_0", "tree_1", "tree_2", "tree_3", "tree_4", "tree_5"];
         // Peaks of a mountain; neighbours differ, so a range reads as one.
         const PEAKS: [&str; 3] = ["mountain_0", "mountain_1", "mountain_2"];
         let name = match kind {
             EntityType::Building(building) => building_art(building),
-            EntityType::ResourceNode(ResourceType::Wood) => TREES[(id.0 % 3) as usize],
+            EntityType::ResourceNode(ResourceType::Wood) => TREES[id.0 as usize % TREES.len()],
             EntityType::ResourceNode(ResourceType::Stone) => PEAKS[(id.0 % 3) as usize],
             // Food nodes on the map are fish sites.
             EntityType::ResourceNode(ResourceType::Food) => "fish",
@@ -2456,6 +2455,14 @@ fn sprite_art(asset_server: &AssetServer, def: &SpriteDef, density: f32) -> ArtS
     }
 }
 
+fn casualty_clips() -> &'static HashMap<String, AnimDef> {
+    static FALLS: std::sync::OnceLock<HashMap<String, AnimDef>> = std::sync::OnceLock::new();
+    FALLS.get_or_init(|| {
+        serde_json::from_str(include_str!("../../assets/data/falls.json"))
+            .expect("baked casualty index")
+    })
+}
+
 fn citizen_art(
     asset_server: &AssetServer,
     layouts: &mut Assets<TextureAtlasLayout>,
@@ -2463,42 +2470,41 @@ fn citizen_art(
     density: f32,
 ) -> CitizenArt {
     let density = c.density.unwrap_or(density);
+    let mut load = |def: &AnimDef, name: &str, silhouette: bool| {
+        let rows = resolved_directions(def, c.directions);
+        let frame = Vec2::new(def.frame.0 as f32, def.frame.1 as f32);
+        let layout = TextureAtlasLayout::from_grid(frame.as_uvec2(), def.frames, rows, None, None);
+        let path = def
+            .sheet
+            .clone()
+            .unwrap_or_else(|| c.sheet.replace("{anim}", name));
+        SheetAnim {
+            layers: load_layers(asset_server, &path, silhouette, Kept::None),
+            layout: layouts.add(layout),
+            frames: def.frames as usize,
+            fps: def.fps,
+            size: frame / def.density.unwrap_or(density),
+            anchor: anchor(def.frame, def.anchor),
+            directions: rows as usize,
+            stride: def
+                .stride
+                .filter(|stride| stride.is_finite() && *stride > 0.0),
+        }
+    };
     let anims: HashMap<CitizenAnim, SheetAnim> = CitizenAnim::ALL
         .iter()
-        .filter_map(|&anim| Some((anim, c.animations.get(anim.key())?)))
-        .map(|(anim, def)| {
-            // Column is the frame, row is the heading. No padding, no offset.
-            let rows = resolved_directions(def, c.directions);
-            let layout = TextureAtlasLayout::from_grid(
-                UVec2::new(def.frame.0, def.frame.1),
-                def.frames,
-                rows,
-                None,
-                None,
-            );
-            let path = def
-                .sheet
-                .clone()
-                .unwrap_or_else(|| c.sheet.replace("{anim}", anim.key()));
-            let density = def.density.unwrap_or(density);
-            let sheet = SheetAnim {
-                layers: load_layers(asset_server, &path, c.silhouette, Kept::None),
-                layout: layouts.add(layout),
-                frames: def.frames as usize,
-                fps: def.fps,
-                size: Vec2::new(def.frame.0 as f32, def.frame.1 as f32) / density,
-                anchor: anchor(def.frame, def.anchor),
-                directions: rows as usize,
-                stride: def
-                    .stride
-                    .filter(|stride| stride.is_finite() && *stride > 0.0),
-            };
-            (anim, sheet)
+        .filter_map(|&anim| {
+            Some((
+                anim,
+                load(c.animations.get(anim.key())?, anim.key(), c.silhouette),
+            ))
         })
         .collect();
+    let fall = casualty_clips().get(&c.sheet);
+    let fall_bytes = fall.map_or(0, |def| clip_bytes(def, c.directions, true, false));
     // Only the animations the client plays are loaded. A clip's own
     // headings size its sheet, not the look's, when it overrides them.
-    let bytes = CitizenAnim::ALL
+    let bytes: u64 = CitizenAnim::ALL
         .iter()
         .filter_map(|anim| c.animations.get(anim.key()))
         .map(|def| {
@@ -2510,7 +2516,8 @@ fn citizen_art(
     let idle = &anims[&CitizenAnim::Idle];
     let (size, idle_anchor) = (idle.size, idle.anchor);
     CitizenArt {
-        bytes,
+        fall: fall.map(|def| load(def, "fall", false)),
+        bytes: bytes + fall_bytes,
         shared_heading: anims
             .values()
             .any(|sheet| sheet.directions != c.directions as usize || sheet.stride.is_some()),
@@ -2573,7 +2580,7 @@ mod tests {
                 .all(|id| pending.contains(&id)));
             assert!(!art.citizens.is_empty());
             for citizen in art.citizens.values() {
-                for sheet in citizen.anims.values() {
+                for sheet in citizen.sheets() {
                     assert!(sheet.layers.ids().all(|id| pending.contains(&id)));
                 }
             }
@@ -2931,6 +2938,35 @@ mod tests {
                 std::path::Path::new(&format!("{root}{path}")).exists(),
                 "missing {path}"
             );
+        }
+    }
+
+    #[test]
+    fn regional_regiments_resolve_in_the_correct_era_with_a_matching_fall() {
+        let manifest: Manifest = ron::from_str(MANIFEST).unwrap();
+        let keys = era_keys();
+        let catalog = Catalog::new(manifest, &wonder_names(), &keys);
+        for culture in Culture::ALL {
+            for (kind, tiers) in [
+                (UnitType::Infantry, 1..=4),
+                (UnitType::Archer, 1..=4),
+                (UnitType::Cavalry, 1..=3),
+                (UnitType::MountedArcher, 2..=3),
+            ] {
+                for tier in tiers {
+                    let name = catalog
+                        .need_name(Need::Unit(kind, culture, tier), &keys)
+                        .unwrap();
+                    let base = cultured(unit_art(kind).unwrap(), culture);
+                    let expected = era_key(&keys, tier)
+                        .map_or_else(|| base.clone(), |suffix| format!("{base}_{suffix}"));
+                    assert_eq!(name, expected);
+                    let key = &catalog.units[&name].sheet;
+                    let fall = &casualty_clips()[key];
+                    assert_eq!((fall.frames, fall.directions), (8, Some(8)));
+                    clip_extent(fall, 8).unwrap();
+                }
+            }
         }
     }
 
@@ -3663,7 +3699,7 @@ mod tests {
     }
 
     #[test]
-    fn every_culture_draws_the_industrial_eras_shared_looks() {
+    fn industrial_barracks_are_shared_but_their_fusiliers_are_regional() {
         let manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
         let keys = era_keys();
         let industrial = era_key(&keys, 3).expect("the Industrial era has its own art");
@@ -3707,11 +3743,11 @@ mod tests {
                     assert!(found, "{base} in {culture:?}, era {era}");
                 }
             }
-            // The Fusilier, whoever fields him.
+            // Each culture fields its own regiment from the same building.
             let fusilier = catalog.need_name(Need::Unit(UnitType::Infantry, culture, 3), &keys);
             assert_eq!(
                 fusilier,
-                Some(format!("infantry_{industrial}")),
+                Some(format!("{}_{industrial}", cultured("infantry", culture))),
                 "{culture:?}"
             );
         }
@@ -3766,7 +3802,7 @@ mod tests {
             let unit = |unit, era| catalog.need_name(Need::Unit(unit, culture, era), &keys);
             assert_eq!(
                 unit(UnitType::Infantry, 1),
-                Some(format!("infantry_{ancient}"))
+                Some(format!("{}_{ancient}", cultured("infantry", culture)))
             );
             assert_eq!(
                 unit(UnitType::Catapult, 1),

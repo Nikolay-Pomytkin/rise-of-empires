@@ -31,7 +31,7 @@ const CLEAR: f32 = 8.;
 pub(super) struct DamageArt(Option<Handle<Image>>);
 
 impl DamageArt {
-    fn load(&mut self, server: &AssetServer) -> Handle<Image> {
+    pub(super) fn load(&mut self, server: &AssetServer) -> Handle<Image> {
         self.0
             .get_or_insert_with(|| {
                 server
@@ -46,7 +46,7 @@ impl DamageArt {
 }
 
 // Row layout in tools/art/destruction/bake.py. Clip cells are square.
-fn frame(top: u32, size: u32, n: u32) -> Rect {
+pub(super) fn frame(top: u32, size: u32, n: u32) -> Rect {
     let cols = 2048 / size;
     let x = n % cols * size;
     let y = top + n / cols * size;
@@ -672,7 +672,7 @@ mod tests {
         };
         let remove = |w: &mut World, visible_death: bool| {
             let link = w.resource_mut::<VisualMap>().entities.remove(&id).unwrap();
-            despawn_link(&mut w.commands(), id, link, visible_death);
+            despawn_link(&mut w.commands(), id, link, visible_death, None);
             w.flush();
             w.run_system_once(collapse).unwrap();
         };

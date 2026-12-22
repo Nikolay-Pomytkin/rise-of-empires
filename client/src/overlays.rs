@@ -3,9 +3,8 @@
 //! - **Team layers**: art in a player's colour is a base image plus a grey
 //!   team layer, drawn as a child sprite tinted with the owner's colour. Any
 //!   colour works without baking a sprite per colour.
-//! - **Silhouettes**: a citizen hidden behind a building, tree or mountain
-//!   peak is drawn again on top as a flat cut-out in its owner's colour (a
-//!   light fill with a dark rim), so it can still be seen and picked out.
+//! - **Silhouettes**: an occluded unit is redrawn with a dark rim, translucent
+//!   equipment and team-coloured clothing above the tree, peak or building.
 //!
 //! Presentation only.
 
@@ -26,8 +25,12 @@ pub struct TeamLayer {
 #[derive(Component)]
 pub struct Silhouette {
     pub unit: Entity,
+    pub detail: [Option<Entity>; 2],
     pub tint: Color,
 }
+
+#[derive(Component)]
+pub struct SilhouetteDetail;
 
 /// Points on a citizen's body, relative to its ground point in world px,
 /// checked against what stands in front of it: head, chest, middle, sides,
@@ -60,11 +63,11 @@ pub fn team_tint(owner: Option<PlayerId>) -> Color {
     ))
 }
 
-/// The tint for an owner's silhouette: their colour, lightened. The
-/// silhouette image darkens its rim.
+/// Lift value while keeping the team hue saturated beneath the shaded detail.
 pub fn silhouette_tint(owner: Option<PlayerId>) -> Color {
     let [r, g, b] = team_rgb(owner);
-    let light = |c: u8| c as f32 / 255.0 * 0.7 + 0.3;
+    let peak = r.max(g).max(b).max(1) as f32;
+    let light = |c: u8| c as f32 / peak;
     Color::srgb(light(r), light(g), light(b))
 }
 
@@ -191,6 +194,7 @@ fn camera_view(
 /// a unit somewhere else needs no silhouette this frame.
 #[allow(clippy::type_complexity)]
 pub fn update_silhouettes(
+    mut commands: Commands,
     art: Option<Res<ArtAssets>>,
     images: Res<Assets<Image>>,
     camera: Query<(&Camera, &GlobalTransform), With<crate::camera::MainCamera>>,
@@ -210,12 +214,21 @@ pub fn update_silhouettes(
         (Without<CitizenVisual>, Without<Silhouette>),
     >,
     mut silhouettes: Query<(
-        &Silhouette,
+        Entity,
+        &mut Silhouette,
         &mut Transform,
         &mut Sprite,
         &mut Anchor,
         &mut Visibility,
     )>,
+    mut details: Query<
+        (&mut Sprite, &mut Anchor),
+        (
+            With<SilhouetteDetail>,
+            Without<Silhouette>,
+            Without<SimVisual>,
+        ),
+    >,
 ) {
     let Some(art) = art else {
         return;
@@ -245,7 +258,9 @@ pub fn update_silhouettes(
         })
         .collect();
 
-    for (silhouette, mut transform, mut sprite, mut anchor, mut visibility) in &mut silhouettes {
+    for (entity, mut silhouette, mut transform, mut sprite, mut anchor, mut visibility) in
+        &mut silhouettes
+    {
         let Ok((visual, unit_transform, unit_sprite, unit_anchor, citizen, unit_visibility)) =
             units.get(silhouette.unit)
         else {
@@ -276,12 +291,50 @@ pub fn update_silhouettes(
         if *anchor != *unit_anchor {
             *anchor = *unit_anchor;
         }
-        if sprite.color != silhouette.tint {
-            sprite.color = silhouette.tint;
-        }
         let shown = hidden_points(at, &blockers, &images) >= HIDDEN_POINTS;
         visibility.set_if_neq(if shown {
             transform.translation = at.truncate().extend(layers::SILHOUETTE);
+            let team = sheet.and_then(|s| s.layers.team.as_ref());
+            // Keep skin, trousers and weapons distinct. Only the uniform
+            // receives the team tint. The silhouette supplies a cool rim.
+            sprite.color = if team.is_some() {
+                Color::srgb(0.23, 0.30, 0.40)
+            } else {
+                silhouette.tint
+            };
+            let layers = [
+                (Some(&unit_sprite.image), Color::srgba(0.93, 0.96, 1., 0.76)),
+                (team, silhouette.tint.with_alpha(0.9)),
+            ];
+            for (i, (image, tint)) in layers.into_iter().enumerate() {
+                // Allocate detail only on first occlusion. Parenting keeps
+                // visibility and lifetime tied to the silhouette.
+                if let Some(child) = silhouette.detail[i] {
+                    if let Ok((mut detail, mut pivot)) = details.get_mut(child) {
+                        if let Some(image) = image {
+                            detail.image = image.clone();
+                            detail.color = tint;
+                            detail.texture_atlas = unit_sprite.texture_atlas.clone();
+                            detail.custom_size = unit_sprite.custom_size;
+                            *pivot = *unit_anchor;
+                        } else {
+                            detail.color = Color::NONE;
+                        }
+                    }
+                } else if let Some(image) = image {
+                    silhouette.detail[i] = Some(
+                        commands
+                            .spawn((
+                                SilhouetteDetail,
+                                team_layer_sprite(unit_sprite, image.clone(), tint),
+                                *unit_anchor,
+                                Transform::from_xyz(0., 0., 0.001 * (i + 1) as f32),
+                                ChildOf(entity),
+                            ))
+                            .id(),
+                    );
+                }
+            }
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -344,6 +397,8 @@ mod tests {
         assert!(silhouette.red >= r as f32 / 255.0);
         assert!(silhouette.green >= g as f32 / 255.0);
         assert!(silhouette.blue >= b as f32 / 255.0);
+        let red = silhouette_tint(Some(PlayerId(2))).to_srgba();
+        assert!(red.red > 0.95 && red.green < 0.5 && red.blue < 0.5);
         assert_ne!(team_tint(player), team_tint(Some(PlayerId(2))));
     }
 }

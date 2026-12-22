@@ -168,9 +168,11 @@ impl Scene {
             if let Some(combat) = entity.combat {
                 if combat.in_range
                     && combat.strikes > prior.combat.map_or(0, |c| c.strikes)
-                    && info.unit_def(unit).is_some_and(|u| !u.is_ranged())
+                    && info
+                        .unit_def_of(entity.owner, unit)
+                        .is_some_and(|u| !u.is_ranged())
                 {
-                    requests.offer(Cue::Clash, source);
+                    requests.offer(strike(unit, info.tier_of(entity.owner, unit)), source);
                     fighting = true;
                 }
             }
@@ -186,6 +188,15 @@ impl Scene {
     }
 }
 
+// Tanks resolve strikes at contact range even though they fire a gun.
+fn strike(unit: UnitType, tier: u8) -> Cue {
+    if unit == UnitType::Cavalry && tier >= 4 {
+        Cue::Cannon
+    } else {
+        Cue::Clash
+    }
+}
+
 fn step(unit: UnitType, tier: u8) -> Option<Cue> {
     use UnitType::*;
     match unit {
@@ -198,6 +209,13 @@ fn step(unit: UnitType, tier: u8) -> Option<Cue> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tanks_fire_while_horses_and_bayonets_clash() {
+        assert_eq!(strike(UnitType::Cavalry, 4), Cue::Cannon);
+        assert_eq!(strike(UnitType::Cavalry, 3), Cue::Clash);
+        assert_eq!(strike(UnitType::Infantry, 4), Cue::Clash);
+    }
 
     #[test]
     fn camera_centers_pans_and_fades_to_silence() {

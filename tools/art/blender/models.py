@@ -6346,32 +6346,37 @@ def _crude_pool(o, x, y, r, seed=0, squash=0.7, z=0.0, halo=True):
         sphere(b, (x + d * math.cos(a), y + d * math.sin(a) * squash, z + 0.012), o["crude"], scale=(1, 1, 0.6), subdiv=2)
 
 
-# A seep is a square patch of crude three tiles across, and the oil well is
-# a square yard built right over it, covering it (`OnDeposit` placement).
-SEEP_HALF = 1.35
+def _seep_lobe(o, x, y, radius, squash, seed):
+    """A low, scalloped lens with ripples of blue iridescence on the rim."""
+    mesh = MeshBuilder("crude")
+    rng = random.Random(seed)
+    a, b = rng.random()*6, rng.random()*6
+    rings = []
+    for scale, h in ((1, .004), (.94, .016), (.83, .023), (.5, .027), (.08, .03)):
+        rim = []
+        for k in range(48):
+            t = math.tau*k/48
+            r = radius*scale*(1+.16*math.sin(3*t+a)+.11*math.sin(5*t+b)+.044*math.cos(9*t+a))
+            rim.append((x+r*math.cos(t), y+r*math.sin(t)*squash, h))
+        rings.append(rim)
+    mesh.loft(rings, o["crude"])
+    mesh.tube(rings[2][9:18], .008, o["sheen"], radius_end=.002)
+    mesh.finish()
 
 
 def oil_seep():
-    """A square patch of crude three tiles across: blackened, oil-soaked
-    earth with a clear square edge, pools of glossy crude gathered in its
-    hollows, bubbles where it wells up, and a few dark stones."""
+    """Crude rising through a broken, stained bed of shale."""
     m = M()
     o = _oil_mats(m)
     rng = random.Random(61)
-    soot = paint("seep_soot", (0.06, 0.052, 0.046), (0.025, 0.022, 0.02), scale=6, roughness=0.45)
-    # The soaked square, with only a narrow ragged fade so it stays square,
-    # and a fainter stain creeping a little beyond it.
-    fading_pad(SEEP_HALF + 0.12, SEEP_HALF + 0.12, o["stain"], fade=0.3, opacity=0.55, name="seep_halo")
-    fading_pad(SEEP_HALF, SEEP_HALF, soot, fade=0.16, opacity=0.95, z=0.008, name="seep")
-    # Pools of crude on a jittered grid, so the dark reads as a square made
-    # of puddles rather than one round pond.
-    k = 0
-    for gx in (-0.9, -0.3, 0.3, 0.9):
-        for gy in (-0.9, -0.3, 0.3, 0.9):
-            x, y = gx + rng.uniform(-0.14, 0.14), gy + rng.uniform(-0.14, 0.14)
-            r = rng.uniform(0.26, 0.36)
-            _crude_pool(o, x, y, r, seed=100 + k, squash=rng.uniform(0.8, 1.0), z=0.01, halo=False)
-            k += 1
+    o["sheen"] = paint("petrol", (.24, .49, .50), (.19, .18, .33), metallic=.37)
+    fading_pad(1.45, 1.32, o["stain"], round_=True, fade=.58, opacity=.70, name="seep_halo")
+    for k, (x, y, r, squash) in enumerate((
+        (-.65, -.35, .65, .72), (.62, .51, .66, .68), (-.54, .61, .41, .65),
+        (.79, -.42, .48, .51), (-.12, -.77, .44, .68), (.38, -.98, .24, .53),
+        (-1.03, .21, .30, .80), (.07, .85, .29, .65), (.96, -.08, .25, .61),
+    )):
+        _seep_lobe(o, x, y, r, squash, 100+k)
     # The source: a wider pool off the middle, still bubbling.
     _crude_pool(o, 0.1, 0.05, 0.5, seed=62, squash=0.92, z=0.012, halo=False)
     for b in range(7):
@@ -6383,13 +6388,12 @@ def oil_seep():
         x, y = rng.uniform(-1.2, 1.2), rng.uniform(-1.2, 1.2)
         box((rng.uniform(0.1, 0.24), 0.012, 0.004), (x, y, 0.016), crack, rot=(0, 0, rng.uniform(0, math.pi)), bevel=False)
     # Stones along the edge, dark with the oil that has crept up them.
-    for n in range(10):
-        side = rng.choice((-1, 1))
-        along = rng.uniform(-1.25, 1.25)
-        x, y = (side * rng.uniform(1.15, 1.32), along) if n % 2 else (along, side * rng.uniform(1.15, 1.32))
-        r = rng.uniform(0.03, 0.06)
+    for n in range(29):
+        a, d = rng.uniform(0, math.tau), rng.uniform(.89, 1.29)
+        x, y = d*math.sin(a), .89*d*math.cos(a)
+        r = rng.uniform(.038, .099)
         st = sphere(r, (x, y, r * 0.3), tint(m["dark_stone"], 0.35) if n % 3 else tint(m["rock"], 0.3), scale=(1.2, 1.0, 0.6), subdiv=2)
-        lumpy(st, strength=0.015, size=0.04, seed=70 + n)
+        lumpy(st, strength=0.028, size=0.04, seed=70 + n)
 
 
 def _derrick(m, o, x, y, h=2.1, base=0.62):
