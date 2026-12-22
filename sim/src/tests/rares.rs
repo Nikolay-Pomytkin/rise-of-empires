@@ -231,3 +231,31 @@ fn a_rares_bonus_counts_in_its_holders_modifiers() {
     );
     assert_eq!(twice.storage_bonus, with.storage_bonus);
 }
+
+#[test]
+fn three_sites_can_give_two_bonuses_and_a_third_kind_still_counts() {
+    let (mut runtime, _) = rich_runtime(12345);
+    let sites = first_age_sites(&runtime);
+    let site = |rare, index| sites.iter().filter(|s| s.rare == rare).nth(index).unwrap();
+    let send = |runtime: &mut SimRuntime, site: &MapRare| {
+        let merchant = spawn_unit_at(runtime, UnitType::Merchant, ME, shared::spot(site.at(), 0));
+        step(runtime, 1);
+        exploit(runtime, &[merchant], site.id);
+        merchant
+    };
+    let merchants = [
+        send(&mut runtime, site(Rare::Copper, 0)),
+        send(&mut runtime, site(Rare::Horses, 0)),
+        send(&mut runtime, site(Rare::Copper, 1)),
+    ];
+    let deploy = (shared::DEPLOY_SECONDS + 1) * 20;
+    step(&mut runtime, deploy);
+    assert!(merchants
+        .iter()
+        .all(|&m| camp(&runtime, m).is_some_and(|c| c.deployed)));
+    assert_eq!(me(&runtime).rares, [Rare::Horses, Rare::Copper]);
+
+    send(&mut runtime, site(Rare::Salt, 0));
+    step(&mut runtime, deploy);
+    assert_eq!(me(&runtime).rares, [Rare::Horses, Rare::Salt, Rare::Copper]);
+}

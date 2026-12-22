@@ -1,13 +1,15 @@
 //! Population, cities, rare resources and goals in the Crown strip.
+use std::collections::BTreeMap;
+
 use bevy_egui::egui::{self, vec2, Color32, Rect};
-use shared::{BuildingType, EntityType, PlayerSnapshot, WorldSnapshot};
+use shared::{BuildingType, EntityId, EntityType, PlayerSnapshot, WorldSnapshot};
 
 use super::{
     goals_panel::GoalsPanel,
     theme::{self, palette},
     top_bar,
 };
-use crate::session::SimSession;
+use crate::session::{MatchInfo, SimSession};
 
 pub(super) fn start_column(ctx: &egui::Context, bottom: f32) {
     ctx.data_mut(|data| data.insert_temp(egui::Id::new(COLUMN_BOTTOM), bottom));
@@ -88,6 +90,7 @@ pub(super) fn show(
         Stat::Population,
         player.population as usize,
         Some(player.population_cap as usize),
+        None,
         if at_cap {
             palette::DANGER
         } else {
@@ -116,6 +119,7 @@ pub(super) fn show(
             Stat::Cities,
             towns,
             Some(limit),
+            None,
             if towns >= limit {
                 palette::DANGER
             } else {
@@ -138,46 +142,32 @@ pub(super) fn show(
             }
         });
     }
+    let sites = worked_sites(snapshot, player);
+    let types = player.rares.len();
+    // The gem counts bonuses (as the Prospector goal does). Make the extra
+    // sites visible when several deposits supply the same resource.
+    let caption = (sites.len() > types).then(|| format!("{} sites", sites.len()));
     let response = cell(
         ui,
         slot(0.75),
         Stat::Rare,
-        player.rares.len(),
+        types,
         None,
-        if player.rares.is_empty() {
+        caption.as_deref(),
+        if types == 0 {
             top_bar::MUTED
         } else {
             top_bar::IVORY
         },
     );
-    response.on_hover_ui(|ui| {
-        super::tooltip::heading(ui, "Rare resources", None);
-        let Some(info) = session.info.as_ref() else {
-            return;
-        };
-        if player.rares.is_empty() {
-            line(
-                ui,
-                "None yet. Train merchants at a market and right-click a rare resource with them: while one is camped there, you hold it.",
-            );
-            return;
+    if let Some(info) = session.info.as_ref() {
+        let details = egui::Popup::from_toggle_button_response(&response)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| rare_list(ui, info, player, &sites, true));
+        if details.is_none() {
+            response.on_hover_ui(|ui| rare_list(ui, info, player, &sites, false));
         }
-        for &rare in &player.rares {
-            let Some(def) = info.rare_def(rare) else {
-                continue;
-            };
-            ui.label(
-                egui::RichText::new(&def.name)
-                    .color(palette::GOLD)
-                    .size(12.5),
-            );
-            for effect in &def.effects {
-                if let Some(text) = effect.describe() {
-                    line(ui, &format!("• {text}"));
-                }
-            }
-        }
-    });
+    }
 
     if let Some(info) = goals_info {
         let all = info.goals().len();
@@ -192,6 +182,7 @@ pub(super) fn show(
             Stat::Goals,
             reached,
             Some(all),
+            None,
             if goals.open {
                 palette::GOLD_BRIGHT
             } else {
@@ -209,6 +200,119 @@ pub(super) fn show(
     }
 }
 
+/// Deployed merchants by site. Multiple merchants may share a site,
+/// and several different sites can supply the same rare.
+fn worked_sites(snapshot: &WorldSnapshot, player: &PlayerSnapshot) -> BTreeMap<EntityId, usize> {
+    let mut sites = BTreeMap::new();
+    if player.rares.is_empty() {
+        return sites;
+    }
+    for camp in snapshot
+        .entities
+        .iter()
+        .filter(|e| e.owner == Some(player.id))
+        .filter_map(|e| e.merchant)
+        .filter(|m| m.deployed)
+    {
+        *sites.entry(camp.site).or_default() += 1;
+    }
+    sites
+}
+
+fn rare_list(
+    ui: &mut egui::Ui,
+    info: &MatchInfo,
+    player: &PlayerSnapshot,
+    sites: &BTreeMap<EntityId, usize>,
+    expanded: bool,
+) {
+    super::tooltip::heading(ui, "Rare resources", None);
+    if player.rares.is_empty() {
+        line(
+            ui,
+            "None yet. Train merchants at a market and right-click a rare resource to set up camp.",
+        );
+        return;
+    }
+    let count = |n, word| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
+    let types = player.rares.len();
+    let merchants = sites.values().sum::<usize>();
+    line(
+        ui,
+        &format!(
+            "{} · {} · {}",
+            count(types, "type"),
+            count(sites.len(), "site"),
+            count(merchants, "merchant")
+        ),
+    );
+    if merchants > types {
+        line(
+            ui,
+            "Each merchant earns income. Each type grants its bonus once.",
+        );
+    }
+
+    // Wheel input dismisses an egui tooltip. Keep every name in the
+    // hover preview, with a scrollable breakdown on click for long lists.
+    let room =
+        (ui.ctx().content_rect().height() - top_bar::height(ui.ctx()) - ui.min_size().y - 40.)
+            .max(24.);
+    let mut rows = Vec::new();
+    for &rare in &player.rares {
+        let Some(def) = info.rare_def(rare) else {
+            continue;
+        };
+        let held = sites
+            .keys()
+            .filter(|&&id| info.rare_site(id).is_some_and(|s| s.rare == rare))
+            .count();
+        let label = if held > 1 {
+            format!("{} ({held} sites)", def.name)
+        } else {
+            def.name.clone()
+        };
+        let mut job = egui::text::LayoutJob::default();
+        job.append(
+            &label,
+            0.,
+            egui::TextFormat::simple(egui::FontId::proportional(14.), palette::GOLD),
+        );
+        for text in def.effects.iter().filter_map(|e| e.describe()) {
+            job.append(
+                &format!(" · {text}"),
+                0.,
+                egui::TextFormat::simple(egui::FontId::proportional(13.), palette::PARCHMENT),
+            );
+        }
+        job.wrap.max_width = ui.available_width();
+        let galley = ui.painter().layout_job(job);
+        rows.push((label, galley));
+    }
+    let height = rows
+        .iter()
+        .map(|(_, g)| g.size().y + ui.spacing().item_spacing.y)
+        .sum::<f32>();
+    if expanded {
+        egui::ScrollArea::vertical()
+            .max_height(room)
+            .min_scrolled_height(0.)
+            .show(ui, |ui| {
+                for (_, g) in rows {
+                    ui.label(g);
+                }
+            });
+    } else if height <= room {
+        for (_, g) in rows {
+            ui.label(g);
+        }
+    } else {
+        let names = rows.into_iter().map(|(name, _)| name).collect::<Vec<_>>();
+        super::tooltip::line(ui, &names.join(" · "), palette::GOLD);
+        line(ui, "Click the gem to see all bonuses.");
+    }
+}
+
 #[derive(Debug, Clone, Copy, Hash, PartialEq)]
 enum Stat {
     Population,
@@ -223,12 +327,13 @@ fn cell(
     stat: Stat,
     value: usize,
     limit: Option<usize>,
+    caption: Option<&str>,
     colour: Color32,
 ) -> egui::Response {
     if stat != Stat::Population {
         top_bar::separator(ui, rect);
     }
-    let sense = if stat == Stat::Goals {
+    let sense = if matches!(stat, Stat::Goals | Stat::Rare) {
         egui::Sense::click()
     } else {
         egui::Sense::hover()
@@ -238,7 +343,18 @@ fn cell(
     if response.hovered() {
         p.rect_filled(rect.shrink(4.0), 3.0, palette::BUTTON_HOVER);
     }
-    let center = rect.left_center() + vec2((rect.width() * 0.23).clamp(12.0, 22.0), -1.0);
+    let mut row = rect;
+    if let Some(text) = caption {
+        row.max.y -= 14.;
+        p.text(
+            rect.center() + vec2(0., 11.),
+            egui::Align2::CENTER_CENTER,
+            text,
+            egui::FontId::proportional(11.),
+            top_bar::MUTED,
+        );
+    }
+    let center = row.left_center() + vec2((rect.width() * 0.23).clamp(12.0, 22.0), -1.0);
     let icon = match stat {
         Stat::Population => theme::paint_population_glyph,
         Stat::Cities => theme::paint_city_glyph,
@@ -254,7 +370,7 @@ fn cell(
             colour
         },
     );
-    let mut text = rect;
+    let mut text = row;
     text.min.x = center.x + 13.0;
     top_bar::count(
         ui,
