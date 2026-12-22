@@ -5,8 +5,8 @@ use super::economy::{
     build, building_at, find_site, finish_at_nearest_site, rich_runtime, snapshot, spawn_citizen,
     step, ME,
 };
-use super::{spawn_finished, spawn_unit_at};
-use crate::components::{Health, LastHit};
+use super::{spawn_finished, spawn_site, spawn_unit_at};
+use crate::components::{Health, LastHit, UnderConstruction};
 use crate::*;
 use shared::*;
 
@@ -339,6 +339,46 @@ fn the_whole_castle_must_fit_inside_the_border() {
         check_site(&map, &land, ME, &castle, tile_grid_step(x), 0, &[]),
         Err(SiteProblem::OutsideBorders)
     );
+}
+
+#[test]
+fn frontier_land_lasts_only_while_the_castle_stands() {
+    let (mut runtime, layout) = rich_runtime(31);
+    let (x, z) = layout.start;
+    let edge = x + BORDER_RADIUS;
+    let def = castle_def(&runtime);
+    let id = spawn_site(&mut runtime, &def, ME, (edge - 3.0, z));
+    let building = runtime.sim_world_mut().get_bevy_entity(id).unwrap();
+    let check = |runtime: &SimRuntime, owner| {
+        let land = runtime.territory();
+        assert_eq!(land.owner_at(edge + 3.0, z), owner);
+        assert_eq!(land.owner_at(edge + 4.0, z), None);
+        assert_eq!(land.owner_at(x - BORDER_RADIUS - 1.0, z), None);
+        assert_eq!(land.city_at(ME, edge + 2.0, z), None);
+        let snapshot = snapshot(runtime);
+        let data = GameData::embedded();
+        let claims = crate::systems::snapshot_claims(&snapshot.entities, &data, |player| {
+            let state = snapshot.players.iter().find(|p| p.id == player).unwrap();
+            Modifiers::of_snapshot(state, &snapshot.entities, &data).reach()
+        });
+        assert_eq!(land, &Territory::compute(runtime.map().half(), &claims));
+    };
+
+    step(&mut runtime, 1);
+    check(&runtime, None);
+    runtime
+        .world_mut()
+        .entity_mut(building)
+        .remove::<UnderConstruction>();
+    step(&mut runtime, 2);
+    check(&runtime, Some(ME));
+    runtime
+        .world_mut()
+        .get_mut::<Health>(building)
+        .unwrap()
+        .current = 0;
+    step(&mut runtime, 2);
+    check(&runtime, None);
 }
 
 #[test]

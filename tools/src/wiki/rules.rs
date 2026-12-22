@@ -367,6 +367,10 @@ fn economy(data: &Data) -> Page {
             temple = name_of(data, BuildingType::Temple)
         ),
         format!(
+            "Outside the district, a finished castle near the border can claim neutral ground up to {} tiles beyond the line. The gain is local and lasts only while a castle covers it. A chain of castles cannot push the line farther.",
+            shared::FRONTIER_PUSH
+        ),
+        format!(
             "Enemy units inside your borders lose {} HP a second to attrition, except scouts, soldiers garrisoned in a castle, those fighting, and the units of whoever holds the {}.",
             sim::systems::ATTRITION_PER_SECOND,
             name_of(data, BuildingType::StatueOfLiberty)

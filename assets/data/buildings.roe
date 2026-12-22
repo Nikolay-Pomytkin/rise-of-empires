@@ -373,7 +373,7 @@ BuildingDefs(
             building_type: Castle,
             category: Military,
             name: "Castle",
-            description: "From the Medieval Age. Build anywhere inside your borders. Fires more arrows with a garrison. Inside a city district, also extends the national border",
+            description: "From the Medieval Age. Build anywhere inside your borders. Fires more arrows with a garrison. Extends city borders or claims nearby neutral ground on the frontier",
             cost: (wood: 300, stone: 700),
             build_ticks: 1600,
             hp: 4000,

@@ -1053,7 +1053,12 @@ fn building_article(data: &Data, building: BuildingType) -> Page {
             .collect();
         format!("Up to {}: {}", garrison.capacity, units.join(", "))
     });
-    let border = if def.border_push > 0 {
+    let border = if building == BuildingType::Castle {
+        format!(
+            "In a city district, extends the whole border by {} tiles. On the frontier, claims nearby neutral ground up to {} tiles beyond the border",
+            def.border_push, shared::FRONTIER_PUSH
+        )
+    } else if def.border_push > 0 {
         format!(
             "Inside a city district, extends the national border by {} tiles",
             def.border_push
