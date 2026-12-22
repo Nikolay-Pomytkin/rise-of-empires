@@ -1470,7 +1470,7 @@ fn garrison_card(
     }
     if def.border_push > 0 {
         notes.push(format!(
-            "Pushes this city's border {} tiles further out.",
+            "Inside a city district, extends the border by {} tiles. Bonuses do not stack.",
             def.border_push
         ));
     }

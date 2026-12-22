@@ -1055,7 +1055,7 @@ fn building_article(data: &Data, building: BuildingType) -> Page {
     });
     let border = if def.border_push > 0 {
         format!(
-            "Its city's border reaches {} tiles further",
+            "Inside a city district, extends the national border by {} tiles",
             def.border_push
         )
     } else {

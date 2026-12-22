@@ -75,8 +75,8 @@
 // - garrison: up to `capacity` of the `units` listed can go inside, out of
 //   sight and out of harm's way. When it falls or is taken they come out,
 //   still their owner's.
-// - border_push: its city's border reaches this many tiles further while it
-//   stands finished. Several in one city don't add up: the largest counts.
+// - border_push: a finished building inside a city district extends the
+//   national border by this many tiles. Only the largest bonus per city counts.
 // - trade_post: caravans trade here (a market, a town center). A caravan
 //   walks between two of its owner's finished trade posts in different
 //   cities and is paid in gold at each end, more the farther apart they
@@ -373,15 +373,13 @@ BuildingDefs(
             building_type: Castle,
             category: Military,
             name: "Castle",
-            description: "From the Medieval Age, one per city. Shoots arrows at enemies in reach, more with soldiers garrisoned inside, and pushes the city's border out",
+            description: "From the Medieval Age. Build anywhere inside your borders. Fires more arrows with a garrison. Inside a city district, also extends the national border",
             cost: (wood: 300, stone: 700),
             build_ticks: 1600,
             hp: 4000,
             footprint: 4,
             sight: 13.0,
             armor: 4,
-            city_only: true,
-            per_city: Some(1),
             required_age: Some("medieval_age"),
             requires: [Buildings(building: Barracks, count: 1)],
             attack: Some((

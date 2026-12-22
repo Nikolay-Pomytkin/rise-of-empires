@@ -360,7 +360,7 @@ fn economy(data: &Data) -> Page {
             super::base_city_limit()
         ),
         format!(
-            "A finished {castle} pushes its city's border {} tiles further out, and a {temple} {} (more with <a href=\"combat.html#temples\">religion</a>). Two in one city don't add up: the larger push counts.",
+            "Inside a city district, a finished {castle} extends the national border by {} tiles and a {temple} by {} (more with <a href=\"combat.html#temples\">religion</a>). Only the largest bonus in each city applies.",
             data.building(BuildingType::Castle).border_push,
             data.building(BuildingType::Temple).border_push,
             castle = name_of(data, BuildingType::Castle),
@@ -685,7 +685,7 @@ fn combat(data: &Data) -> Page {
     body.push_str("<h2 id=\"castles\">Castles</h2>\n");
     let castle = data.building(BuildingType::Castle);
     let mut castle_lines = vec![format!(
-        "From the {}, one per city. A finished {} shoots at the nearest enemy unit within reach of its walls, and the unit it hits turns on it.",
+        "From the {}, you can build any number of castles on clear land inside your borders, even outside city districts. A finished {} shoots at the nearest enemy unit within reach of its walls, and the unit it hits turns on it.",
         castle
             .required_age
             .as_deref()
@@ -708,7 +708,7 @@ fn combat(data: &Data) -> Page {
         ));
     }
     castle_lines.push(
-        "If the castle falls, or its city is taken, its garrison comes out alive and still yours."
+        "If a castle falls or changes hands, its garrison comes out alive and still yours."
             .to_owned(),
     );
     body.push_str(&list(&castle_lines));
@@ -1022,7 +1022,7 @@ fn opponents() -> Page {
         "<p>In a match won by <a href=\"victory.html#wonders\">wonders</a>, an opponent that raises wonders goes for all {wonders}: one in every city of its that has room, each as soon as it can pay for one (it saves up only for its first), and one that founds cities founds up to {wonders} of them.</p>",
         wonders = shared::WONDERS_TO_WIN
     );
-    body.push_str("<p>What a <a href=\"wonders.html\">wonder requires</a> binds them too. An opponent lays a wonder it has everything for before a cheaper one it must work for, and works its way to the rest: farms, a library, a temple or a university in more of its cities, castles (an opponent that founds cities founds more for these), the soldiers or scholars asked for, trade roads (a market in each trading city with room for one, then a caravan more), oil wells, and a wall along its capital's border, a stretch at a time.</p>\n");
+    body.push_str("<p>What a <a href=\"wonders.html\">wonder requires</a> binds them too. An opponent lays a wonder it has everything for before a cheaper one it must work for, and works its way to the rest: farms, a library, a temple or a university in more of its cities, castles, the soldiers or scholars asked for, trade roads (a market in each trading city with room for one, then a caravan more), oil wells, and a wall along its capital's border, a stretch at a time.</p>\n");
 
     body.push_str("<h2 id=\"multiplayer\">Multiplayer</h2>\n<p>Choose Multiplayer on the main menu, host a lobby and share its code, or join one. Computer opponents can fill the other seats. Everyone in the lobby can chat there, and in the match with <kbd>Enter</kbd>. The server runs the match; the developer console is off.</p>\n");
     Page {

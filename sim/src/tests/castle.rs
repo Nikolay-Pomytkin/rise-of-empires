@@ -1,7 +1,10 @@
 //! The castle: its arrows, its garrison, and the border it pushes out.
 
 use super::combat::{entity, hp, order, two_player_match, until, RIVAL};
-use super::economy::{finish_at_nearest_site, rich_runtime, snapshot, spawn_citizen, step, ME};
+use super::economy::{
+    build, building_at, find_site, finish_at_nearest_site, rich_runtime, snapshot, spawn_citizen,
+    step, ME,
+};
 use super::{spawn_finished, spawn_unit_at};
 use crate::components::{Health, LastHit};
 use crate::*;
@@ -297,6 +300,48 @@ fn a_castle_taken_with_its_city_puts_its_garrison_outside_still_its_owners() {
 }
 
 #[test]
+fn castles_can_defend_the_frontier_and_share_a_city() {
+    let (mut runtime, layout) = rich_runtime(31);
+    finish_at_nearest_site(&mut runtime, &layout, BuildingType::Barracks);
+    runtime
+        .sim_world_mut()
+        .get_player_mut(ME)
+        .unwrap()
+        .current_age = AgeId::new("medieval_age");
+    let kind = BuildingType::Castle;
+
+    // One beyond the city circle and two in the same district.
+    for in_city in [false, true, true] {
+        let site = find_site(&runtime, &layout, kind, |x, z| {
+            runtime
+                .territory()
+                .city_at(ME, x as f32, z as f32)
+                .is_some()
+                == in_city
+        });
+        order(&mut runtime, ME, build(&layout.citizens, kind, site));
+        assert_eq!(
+            building_at(&runtime, site).unwrap().entity_type,
+            EntityType::Building(kind)
+        );
+    }
+}
+
+#[test]
+fn the_whole_castle_must_fit_inside_the_border() {
+    let (runtime, _) = rich_runtime(31);
+    let map = GameMap::generate(MapKind::Open, 1, 40);
+    let land = Territory::compute(map.half(), &[Claim::new(1, ME, 0.0, 0.0)]);
+    let castle = castle_def(&runtime);
+    let x = BORDER_RADIUS as i32 - 1;
+    assert_eq!(land.owner(x, 0), Some(ME));
+    assert_eq!(
+        check_site(&map, &land, ME, &castle, tile_grid_step(x), 0, &[]),
+        Err(SiteProblem::OutsideBorders)
+    );
+}
+
+#[test]
 fn a_castle_pushes_its_citys_border_by_the_largest_push() {
     let (mut runtime, layout) = rich_runtime(31);
     let before = runtime.territory().claims()[0].radius;
@@ -304,7 +349,7 @@ fn a_castle_pushes_its_citys_border_by_the_largest_push() {
     let push = castle_def(&runtime).border_push as f32;
     step(&mut runtime, 1);
     assert_eq!(runtime.territory().claims()[0].radius, before + push);
-    // A second in the same city (only by cheating) adds nothing.
+    // A second castle in the same city adds nothing.
     let def = castle_def(&runtime);
     spawn_finished(&mut runtime, &def, ME, (at.0 + 6.0, at.1));
     step(&mut runtime, 2);
