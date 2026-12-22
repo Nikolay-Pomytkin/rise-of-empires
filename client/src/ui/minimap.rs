@@ -24,7 +24,7 @@ use crate::fog::FogOfWar;
 use crate::game_state::GameState;
 use crate::input::SelectionState;
 use crate::iso::{grid_to_screen, screen_to_grid, MAP_HALF};
-use crate::render::{border_segments, layer_of, value_noise, BiomeField, DepthField, TerrainLayer};
+use crate::render::{layer_of, value_noise, BiomeField, DepthField, DrawnBorders, TerrainLayer};
 use crate::session::SimSession;
 use crate::settings::HudLayout;
 
@@ -151,6 +151,7 @@ pub fn ui_minimap(
     // Rebuilt when the roads change (keyed by their digest).
     mut roads: Local<Option<(u64, egui::TextureHandle)>>,
     fog: Option<Res<FogOfWar>>,
+    borders: Res<DrawnBorders>,
     state: Res<State<GameState>>,
     mut selection: ResMut<SelectionState>,
     windows: Query<&Window, With<PrimaryWindow>>,
@@ -216,15 +217,13 @@ pub fn ui_minimap(
             // Only alpha carries minimap fog. RGB is the world shader's data.
             paint_map_layer(&painter, d, overlay, Color32::BLACK);
         }
-        if let Some(info) = session.info.as_ref() {
-            paint_borders(
-                &painter,
-                d,
-                info.territory(),
-                selection.active_player,
-                fog.as_deref(),
-            );
-        }
+        paint_borders(
+            &painter,
+            d,
+            &borders,
+            selection.active_player,
+            fog.as_deref(),
+        );
         if let Some(snapshot) = session.current.as_ref() {
             // Resources first, so units and buildings draw on top of them.
             if let Some(info) = session.info.as_ref() {
@@ -584,19 +583,43 @@ fn paint_entities(
 fn paint_borders(
     painter: &egui::Painter,
     d: Diamond,
-    territory: &shared::Territory,
+    borders: &DrawnBorders,
     viewer: shared::PlayerId,
     fog: Option<&FogOfWar>,
 ) {
-    for (player, segments) in border_segments(territory) {
-        let color = theme::team_color(Some(player));
-        let stroke = Stroke::new(1.25_f32, color);
-        for [a, b] in segments {
-            let mid = (a + b) * 0.5;
+    for path in &borders.paths {
+        // At this scale a shared line is one pixel. Prefer the viewer's
+        // colour on their own frontier, even beside unexplored land.
+        let player = if path.right == viewer {
+            viewer
+        } else {
+            path.left
+        };
+        let stroke = Stroke::new(1.25_f32, theme::team_color(Some(player)));
+        // The world curve is much finer than a minimap pixel. Submit a
+        // single stroke per visible run, breaking it at every fog gap.
+        let mut visible = Vec::new();
+        for pair in path.points.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let mid = a.midpoint(b);
             if fog.is_some_and(|fog| !fog.shows_border(viewer, player, mid.x, mid.y)) {
+                if !visible.is_empty() {
+                    painter.add(Shape::line(std::mem::take(&mut visible), stroke));
+                }
                 continue;
             }
-            painter.line_segment([d.to_minimap(a), d.to_minimap(b)], stroke);
+            if visible.is_empty() {
+                visible.push(d.to_minimap(a));
+            }
+            let end = d.to_minimap(b);
+            let n = visible.len();
+            if n >= 2 && visible[n - 2].distance_sq(end) < 0.75 * 0.75 {
+                visible.pop();
+            }
+            visible.push(end);
+        }
+        if !visible.is_empty() {
+            painter.add(Shape::line(visible, stroke));
         }
     }
 }

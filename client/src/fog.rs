@@ -62,7 +62,7 @@ fn sight_amount(radius: f32, distance: f32) -> f32 {
 /// How far grid point `p` is inside `player`'s territory, in tiles (negative
 /// outside). Follow the same town and frontier priorities as the simulation,
 /// with a continuous distance for the fade.
-fn inside_territory(claims: &[shared::Claim], player: PlayerId, p: Vec2) -> f32 {
+pub(crate) fn inside_territory(claims: &[shared::Claim], player: PlayerId, p: Vec2) -> f32 {
     let mut best = f32::NEG_INFINITY;
     for own in claims.iter().filter(|c| c.owner == player) {
         let at = Vec2::new(own.x, own.z);
