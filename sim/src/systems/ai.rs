@@ -576,9 +576,9 @@ impl AiPlayers {
     /// state hash: (player, difficulty, next command sequence, tick of its
     /// next decision, generator state, end of its current pause, and the rest
     /// of its mind: its campaign, what it has ordered or given up on, what it
-    /// is saving up, what it knows of the others and its scouts' and ships' errands). Its
-    /// profile is not listed: it follows from the match seed, the player and
-    /// the difficulty.
+    /// is saving up, what it knows of the others and its scouts' and ships'
+    /// errands). Its profile is not listed: it follows from the match seed,
+    /// the player and the difficulty.
     pub(crate) fn fingerprint(&self) -> impl Iterator<Item = [u64; 7]> + '_ {
         self.controllers.iter().map(|(id, c)| {
             [

@@ -88,12 +88,15 @@ const DOCKYARD_WORTH: f32 = 600.;
 /// the shore, who can hardly strike back.
 const BOAT_WORTH: f32 = 150.;
 const SOLDIER_WORTH: f32 = 160.;
+/// A warship on its own or with a few others: whatever they went for next is
+/// safe from it.
+const WARSHIP_WORTH: f32 = 400.;
 /// A city: whoever brings its town center down has it, ships too.
 const CITY_WORTH: f32 = 2500.;
 /// Of what another building cost, the share that counts, in percent.
 const BUILDING_SHARE: f32 = 40.;
 /// It sails this far for people, in tiles, and to a landing. For a building
-/// it goes round a whole land.
+/// or a warship it goes round a whole land.
 const FAR_FOR_PEOPLE: f32 = 60.;
 const FAR_FOR_A_LANDING: f32 = 100.;
 /// Tiles to a side of the squares it reckons a voyage by.
@@ -1455,13 +1458,13 @@ impl<'a> Turn<'a> {
 
     /// What of its rivals' is most worth the `voyage` for `ships`: boats and
     /// soldiers on the water or near it within `people` tiles of `around`,
-    /// and buildings by the shore within `buildings` tiles.
+    /// and warships and buildings by the shore within `others` tiles.
     fn prey(
         &self,
         ships: &[&UnitView],
         voyage: &Voyage,
         around: Point,
-        (people, buildings): (f32, f32),
+        (people, others): (f32, f32),
         avoids: &[Point],
     ) -> Option<Prey> {
         let guns = self.guns(ships);
@@ -1489,12 +1492,13 @@ impl<'a> Turn<'a> {
             offers.push((prey.a_second(far, shoots, guns.pace), prey));
         };
         for u in self.view.units.iter().filter(|u| theirs(u.owner)) {
-            let worth = match u.unit_type {
-                UnitType::FishingBoat => BOAT_WORTH,
-                unit if unit.is_land_military() => SOLDIER_WORTH,
+            let (worth, farthest) = match u.unit_type {
+                UnitType::FishingBoat => (BOAT_WORTH, people),
+                unit if unit.is_land_military() => (SOLDIER_WORTH, people),
+                unit if is_ship(unit) => (WARSHIP_WORTH, others),
                 _ => continue,
             };
-            if u.inside.is_none() && distance(u.point(), around) <= people {
+            if u.inside.is_none() && distance(u.point(), around) <= farthest {
                 let prey = Prey {
                     id: u.id,
                     at: u.point(),
@@ -1504,11 +1508,11 @@ impl<'a> Turn<'a> {
                     worth,
                     stands: u.hit_points as f32,
                 };
-                offer(prey, people);
+                offer(prey, farthest);
             }
         }
         for b in self.view.buildings.iter().filter(|b| theirs(b.owner)) {
-            if distance(b.point(), around) > buildings || b.building_type.is_wall() {
+            if distance(b.point(), around) > others || b.building_type.is_wall() {
                 continue;
             }
             let Some(def) = self.def(b.building_type) else {
@@ -1530,7 +1534,7 @@ impl<'a> Turn<'a> {
                 },
                 stands: def.hp as f32 * b.health.max(1) as f32 / 100.,
             };
-            offer(prey, buildings);
+            offer(prey, others);
         }
         offers.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.id.cmp(&b.1.id)));
         let mut best: Option<(f32, Prey)> = None;
