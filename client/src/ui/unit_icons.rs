@@ -16,9 +16,10 @@ use crate::render::{art_entry, ArtEntry};
 pub struct UnitIcons(pub HashMap<(UnitType, u8), ArtEntry<Handle<Image>>>);
 
 /// The icon's file in `sprites/unit_icons/`, without `.png`: the tier's
-/// name in snake case ("Machine Gunner" is `machine_gunner`).
+/// name in snake case ("Machine Gunner" is `machine_gunner`,
+/// "Fighter-Bomber Squadron" `fighter_bomber_squadron`).
 fn file_name(name: &str) -> String {
-    name.to_lowercase().replace(' ', "_")
+    name.to_lowercase().replace([' ', '-'], "_")
 }
 
 /// Every unit tier there is, with its name.

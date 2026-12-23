@@ -50,7 +50,7 @@ pub fn is_idle(
     before: Option<[f32; 3]>,
     player: PlayerId,
 ) -> bool {
-    if entity.owner != Some(player) || entity.inside.is_some() {
+    if entity.owner != Some(player) || entity.inside.is_some() || entity.airborne() {
         return false;
     }
     let still = before.is_some_and(|before| {
@@ -295,6 +295,8 @@ mod tests {
             standing: None,
             merchant: None,
             gate_upgrades: Vec::new(),
+            air: None,
+            air_base: None,
         }
     }
 
@@ -354,6 +356,12 @@ mod tests {
             let ship = unit(id, ship, 1, here, None);
             assert!(is_idle(Idle::Military, &ship, Some(here), me));
             assert!(!is_idle(Idle::Citizens, &ship, Some(here), me));
+        }
+        // Aircraft are at home or busy.
+        for phase in [shared::AirPhase::Ready, shared::AirPhase::Covering] {
+            let mut planes = crate::input::sorties::tests::squadron(9, 8, phase);
+            planes.position = here;
+            assert!(!is_idle(Idle::Military, &planes, Some(here), me));
         }
     }
 
