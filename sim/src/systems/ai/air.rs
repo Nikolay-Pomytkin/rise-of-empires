@@ -82,8 +82,8 @@ pub(super) struct SquadronView {
     pub ready: bool,
     /// What it is on its way to bomb.
     pub bombing: Option<EntityId>,
-    /// It has dropped bombs, or fought.
-    pub struck: bool,
+    /// Bombs and bursts it has let go in its life.
+    pub strikes: u32,
 }
 
 /// An airfield of a rival's, and the squadrons that live there. One that has
@@ -93,8 +93,8 @@ struct RivalBase {
     at: Point,
     squadrons: u32,
     tier: u8,
-    /// Any of them has been out to fight.
-    struck: bool,
+    /// Most raids any of them has come home from.
+    raids: u32,
 }
 
 /// A gun that shoots at aircraft, as its owner's age has it.
@@ -160,7 +160,7 @@ pub(super) fn look_up(
                 Mission::Raid { target, .. } => target,
                 _ => None,
             },
-            struck: squadron.strikes > 0,
+            strikes: squadron.strikes,
         });
     }
     sky.squadrons.sort_by_key(|squadron| squadron.id);
@@ -1115,7 +1115,7 @@ impl<'a> Turn<'a> {
             at,
             squadrons: 0,
             tier: 1,
-            struck: false,
+            raids: 0,
         };
         for b in self.view.buildings.iter().filter(|b| {
             b.owner != self.player
@@ -1135,7 +1135,7 @@ impl<'a> Turn<'a> {
             let base = bases.entry(base).or_insert_with(|| new(s.at));
             base.squadrons += 1;
             base.tier = base.tier.max(s.tier);
-            base.struck |= s.struck;
+            base.raids = base.raids.max(s.strikes);
         }
         for base in bases.values_mut() {
             base.squadrons = base.squadrons.max(2);
@@ -1151,7 +1151,7 @@ impl<'a> Turn<'a> {
 
     /// Anti-air guns against rivals whose squadrons reach its land: a few
     /// together where bombs would cost it most, and at another such place for
-    /// every airfield there that has sent raids.
+    /// every raid they have come home from.
     pub(super) fn guard_the_sky(&mut self) -> Progress {
         let kind = BuildingType::AntiAirGun;
         if !self.looks_up() || self.gave_up_on(kind, None) {
@@ -1160,9 +1160,10 @@ impl<'a> Turn<'a> {
         let Some(def) = self.def(kind) else {
             return Progress::OutOfReach;
         };
-        let Some(at) = self.next_post(def) else {
+        let posts = self.next_posts(def);
+        if posts.is_empty() {
             return Progress::OutOfReach;
-        };
+        }
         if self
             .own_buildings()
             .any(|b| b.building_type == kind && b.under_construction)
@@ -1172,7 +1173,8 @@ impl<'a> Turn<'a> {
         if !self.budget.can_afford(&def.cost) {
             return self.save_for(def.cost);
         }
-        let Some(site) = self.gun_site(def, at) else {
+        let mut posts = posts.into_iter();
+        let Some(site) = posts.find_map(|at| self.gun_site(def, at)) else {
             self.give_up_on(kind, None, LOOK_AGAIN);
             return Progress::OutOfReach;
         };
@@ -1183,12 +1185,13 @@ impl<'a> Turn<'a> {
         Progress::Ordered
     }
 
-    /// Where its next gun goes: where it takes the fewest more to keep most
-    /// from what its rivals have in reach. None once it has enough.
-    fn next_post(&self, def: &BuildingDef) -> Option<Point> {
+    /// What its next gun is to stand by, the best first: where it takes the
+    /// fewest more to keep most from what its rivals have in reach. Nothing
+    /// once it has enough.
+    fn next_posts(&self, def: &BuildingDef) -> Vec<Point> {
         let bases = self.rival_bases();
         if bases.is_empty() {
-            return None;
+            return Vec::new();
         }
         let kind = def.building_type;
         let guns: Vec<Point> = self
@@ -1197,25 +1200,27 @@ impl<'a> Turn<'a> {
             .map(|b| (b.x, b.z))
             .collect();
         // What it would lose, building by building, and the guns it takes to
-        // make that dear.
+        // make that dear. One that is going up will be worth it by then, and
+        // no bomb touches a finished wonder.
         let crews = self.crews();
         let mut exposed: Vec<(f32, Point, usize)> = Vec::new();
-        let mut raiding = vec![false; bases.len()];
+        let mut raids = vec![0; bases.len()];
         for b in self
             .own_buildings()
-            .filter(|b| !b.under_construction && !b.assimilating && b.building_type != kind)
+            .filter(|b| !b.assimilating && b.building_type != kind)
         {
             let cost = self.cost_of_losing(b, &crews);
-            if cost < LEAST_WORTH {
+            let wonder = self.def(b.building_type).is_some_and(|def| def.is_wonder());
+            if cost < LEAST_WORTH || wonder {
                 continue;
             }
             let at = (b.x, b.z);
             let (mut raiders, mut tier) = (0, 1);
-            for (base, raiding) in bases.iter().zip(&mut raiding) {
+            for (base, raids) in bases.iter().zip(&mut raids) {
                 if self.gets_to(base, at) {
                     raiders += base.squadrons;
                     tier = tier.max(base.tier);
-                    *raiding |= base.struck;
+                    *raids = base.raids.min(BATTERIES as u32);
                 }
             }
             let Some((squadron, flight)) = self.flight_of(tier).filter(|_| raiders > 0) else {
@@ -1229,16 +1234,16 @@ impl<'a> Turn<'a> {
             let battery = 1 + raiders.div_ceil(3) as usize + usize::from(tier > 1);
             exposed.push((cost, at, battery.min(BATTERY)));
         }
-        let places = 1 + raiding.iter().filter(|raiding| **raiding).count();
-        let battery = exposed.iter().map(|(.., battery)| *battery).max()?;
-        if guns.len() >= places.min(BATTERIES) * battery {
-            return None;
+        let places = 1 + raids.iter().sum::<u32>() as usize;
+        let battery = exposed.iter().map(|(.., battery)| *battery).max();
+        if guns.len() >= places.min(BATTERIES) * battery.unwrap_or(0) {
+            return Vec::new();
         }
         let guarding = |at: Point, reach: f32| {
             let near = guns.iter().filter(|g| apart(**g, at) <= reach);
             near.count()
         };
-        exposed
+        let mut posts: Vec<(f32, Point)> = exposed
             .iter()
             .filter_map(|&(_, at, battery)| {
                 let missing = battery
@@ -1250,16 +1255,18 @@ impl<'a> Turn<'a> {
                 let kept: f32 = close.map(|(cost, ..)| cost).sum();
                 Some((kept / missing as f32, at))
             })
-            .min_by(|a, b| {
-                (b.0.total_cmp(&a.0))
-                    .then(a.1 .0.total_cmp(&b.1 .0))
-                    .then(a.1 .1.total_cmp(&b.1 .1))
-            })
-            .map(|(_, at)| at)
+            .collect();
+        posts.sort_by(|a, b| {
+            (b.0.total_cmp(&a.0))
+                .then(a.1 .0.total_cmp(&b.1 .0))
+                .then(a.1 .1.total_cmp(&b.1 .1))
+        });
+        posts.into_iter().map(|(_, at)| at).collect()
     }
 
     /// The clear spot nearest `post` for a gun, close enough to guard it, and
-    /// not in the way of a well on a free seep.
+    /// not in the way of a well on a free seep. With a free tile all round it
+    /// if there is such a spot, or else wherever it fits.
     fn gun_site(&self, def: &BuildingDef, post: Point) -> Option<(i32, i32)> {
         let occupants = self.occupants(|x, z| apart((x, z), post) <= 2. * GUARDS_WITHIN);
         let reach = GUARDS_WITHIN as i32;
@@ -1273,11 +1280,11 @@ impl<'a> Turn<'a> {
             }
         }
         spots.sort_unstable();
-        spots.into_iter().map(|(_, x, z)| (x, z)).find(|&(x, z)| {
+        let clear = |(x, z): (i32, i32), gap: f32| {
             let (px, pz) = (x as f32, z as f32);
             let crowded = occupants.iter().any(|o| match o.kind {
                 OccupantKind::Building(_) => {
-                    let reach = (def.footprint + o.size) as f32 / 2. + BUILDING_GAP;
+                    let reach = (def.footprint + o.size) as f32 / 2. + gap;
                     (o.x - px).abs() < reach && (o.z - pz).abs() < reach
                 }
                 OccupantKind::Resource(ResourceType::Oil) => {
@@ -1296,6 +1303,10 @@ impl<'a> Turn<'a> {
                     &occupants,
                 )
                 .is_ok()
+        };
+        [BUILDING_GAP, 0.].into_iter().find_map(|gap| {
+            let mut spots = spots.iter().map(|&(_, x, z)| (x, z));
+            spots.find(|spot| clear(*spot, gap))
         })
     }
 }
