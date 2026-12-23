@@ -168,6 +168,17 @@ fn it_looks_far_from_home_first_and_each_scout_elsewhere() {
     place(&mut t, first, (20., 0.), true);
     place(&mut t, second, (-20., 0.), true);
     assert!(rides_none(&t, &mut mind, 300));
+    // With everyone found they see the rest of the map, not the same of it.
+    let mut t = alone();
+    city(&mut t, (60., 0.), 0);
+    for at in [(0., 4.), (0., 5.)] {
+        scout(&mut t, at);
+    }
+    let rides = self::rides(&t, &mut fresh(), 100);
+    let [(_, one), (_, other)] = rides[..] else {
+        panic!("{rides:?}");
+    };
+    assert!(apart(one, other) >= 32., "{one:?} and {other:?}");
 }
 
 fn rides_none(t: &Table, mind: &mut Mind, now: u64) -> bool {
@@ -272,6 +283,8 @@ fn a_scout_gets_away_before_it_is_noticed() {
         if runs {
             let away = out[0].1;
             assert!(apart(away, (100., far)) > far + 12., "{away:?}");
+            // Its mind is made up, although it is still in sight.
+            assert!(rides_none(&t, &mut mind, 130));
             // On its way it is left alone, and then it goes somewhere else.
             place(&mut t, id, (100., -6.), true);
             assert!(rides_none(&t, &mut mind, 140));
@@ -559,6 +572,18 @@ fn it_fishes_and_camps_only_where_it_has_been() {
     assert_eq!(found(&t), 0);
     sees(&mut t, (24., 0.), 2.);
     assert_eq!(found(&t), 1);
+    // Marble shows from the first age on.
+    let site = rare_site(&mut t, shared::Rare::Marble, (-24., 0.));
+    let camps = |t: &Table| {
+        let mut sites = vec![];
+        turn_orders(t, |turn| {
+            sites = turn.open_rare_sites().iter().map(|site| site.id).collect();
+        });
+        sites
+    };
+    assert_eq!(camps(&t), []);
+    sees(&mut t, (-24., 0.), 2.);
+    assert_eq!(camps(&t), [site]);
 }
 
 #[test]
@@ -580,6 +605,13 @@ fn a_scouts_errands_count_in_the_state_hash_and_are_saved() {
     hashes.sort_unstable();
     hashes.dedup();
     assert_eq!(hashes.len(), 4);
+    // Whatever changes in it.
+    let text = ron::to_string(&mind.scouting).unwrap();
+    for changed in super::intel::with_one_change(&text) {
+        let other: Scouting = ron::from_str(&changed).unwrap();
+        let (its, own) = (other.fingerprint(), mind.scouting.fingerprint());
+        assert_ne!(its, own, "{changed} for {text}");
+    }
     // As part of the opponent, in both.
     let players = |scouting: &Scouting| {
         let mut players = AiPlayers::default();

@@ -284,6 +284,27 @@ fn it_looks_around_on_the_same_ticks_as_everyone_else() {
     }
 }
 
+/// `saved` with one of its numbers one higher, or one of its flags the other
+/// way, for each of them.
+pub(super) fn with_one_change(saved: &str) -> Vec<String> {
+    let with =
+        |start: usize, end: usize, new: &str| format!("{}{new}{}", &saved[..start], &saved[end..]);
+    let mut changed = Vec::new();
+    let mut end = 0;
+    while let Some(first) = saved[end..].find(|c: char| c.is_ascii_digit()) {
+        let start = end + first;
+        let digits = saved[start..].find(|c: char| !c.is_ascii_digit());
+        end = digits.map_or(saved.len(), |digits| start + digits);
+        let number: u64 = saved[start..end].parse().unwrap();
+        changed.push(with(start, end, &(number + 1).to_string()));
+    }
+    for (flag, other) in [("true", "false"), ("false", "true")] {
+        let flags = saved.match_indices(flag);
+        changed.extend(flags.map(|(start, _)| with(start, start + flag.len(), other)));
+    }
+    changed
+}
+
 #[test]
 fn all_it_knows_counts_in_the_state_hash_and_is_saved() {
     let mut w = Watch::new();
@@ -315,6 +336,30 @@ fn all_it_knows_counts_in_the_state_hash_and_is_saved() {
     // A second later.
     w.looks(40);
     differs(&w.intel);
+    // Whatever changes in it.
+    let text = ron::to_string(&w.intel).unwrap();
+    for changed in with_one_change(&text) {
+        let mut other: Intel = ron::from_str(&changed).unwrap();
+        other.seal();
+        let (its, mine) = (other.fingerprint(), w.intel.fingerprint());
+        assert_ne!(its, mine, "{changed} for {text}");
+    }
+    // As part of the opponent, in both.
+    let players = |intel: &Intel| {
+        let mut players = AiPlayers::default();
+        players.add(ME, AiDifficulty::Hard, 1);
+        let mind = &mut players.controllers.get_mut(&ME.0).unwrap().mind;
+        mind.intel = intel.clone();
+        players
+    };
+    let informed = players(&w.intel);
+    let mut others = players(&Intel::default());
+    assert!(!informed.fingerprint().eq(others.fingerprint()));
+    let text = ron::to_string(&informed.saved()).unwrap();
+    let saved: Vec<SavedOpponent> = ron::from_str(&text).unwrap();
+    assert!(others.restore(&saved));
+    assert!(informed.fingerprint().eq(others.fingerprint()));
+    assert_eq!(others.controllers[&ME.0].mind.intel, w.intel);
 }
 
 /// An army of nine beside its town, and a rival's city 30 tiles off, held by
