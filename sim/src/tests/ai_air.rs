@@ -3,7 +3,7 @@
 //! hashed and the same every time.
 
 use super::air::{afield, airfield, at_tier, building, raid};
-use super::combat::{entity, hp, order, RIVAL};
+use super::combat::{entity, order, RIVAL};
 use super::economy::{snapshot, step, ME};
 use super::spawn_unit_at;
 use crate::systems::Exploration;
