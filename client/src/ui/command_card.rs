@@ -171,6 +171,12 @@ impl Card {
             _ => None,
         }
     }
+
+    /// The building whose tree of research stays open: only the card's own.
+    /// With another building selected, or anything else, it closes.
+    fn keeps_open(&self, tree: Option<EntityId>) -> Option<EntityId> {
+        tree.filter(|_| tree == self.researcher())
+    }
 }
 
 /// What the selection's box says besides, in Crown: whatever there is no
@@ -595,11 +601,10 @@ pub fn ui_command_card(
         placement.category = BuildingCategory::Civilian;
         placement.catalog_focus = None;
     }
-    // A tree of research closes with the building it was opened from.
-    if placement.research_tree.is_some() && placement.research_tree != card.researcher() {
-        placement.research_tree = None;
+    let mut open_tree = card.keeps_open(placement.research_tree);
+    if placement.research_tree != open_tree {
+        placement.research_tree = open_tree;
     }
-    let mut open_tree = placement.research_tree;
     // The card stays visible behind the pause menu, but takes no orders
     // there: the snapshot doesn't move while paused, so repeated presses
     // would all look affordable and pile up for when the game resumes. The

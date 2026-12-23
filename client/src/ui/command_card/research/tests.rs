@@ -500,6 +500,46 @@ fn escape_closes_the_tree_before_it_does_anything_else() {
 }
 
 #[test]
+fn the_tree_closes_when_its_building_is_no_longer_selected() {
+    use crate::input::SelectionState;
+    use shared::{EntityType, UnitType};
+    on_the_first_day(None, &[], |session, player| {
+        let mut world = WorldSnapshot::clone(session.current.as_ref().unwrap());
+        let find = |world: &WorldSnapshot, kind| {
+            let mut own = world.entities.iter().filter(|e| e.owner == Some(player.id));
+            own.find(|e| e.entity_type == kind).unwrap().clone()
+        };
+        let city = find(&world, EntityType::Building(BuildingType::TownCenter));
+        let citizen = find(&world, EntityType::Unit(UnitType::Citizen)).id;
+        let [library, another, barracks] = [
+            (9001, BuildingType::Library),
+            (9002, BuildingType::Library),
+            (9003, BuildingType::Barracks),
+        ]
+        .map(|(id, kind)| {
+            let mut built = city.clone();
+            (built.id, built.entity_type) = (EntityId(id), EntityType::Building(kind));
+            world.entities.push(built);
+            EntityId(id)
+        });
+        let kept = |tree, selected| {
+            let selection = SelectionState {
+                selected,
+                active_player: player.id,
+            };
+            super::super::choose_card(&world, &selection, session, None).keeps_open(tree)
+        };
+        for here in [library, barracks] {
+            assert_eq!(kept(Some(here), vec![here]), Some(here));
+            assert_eq!(kept(None, vec![here]), None, "none opens by itself");
+        }
+        for others in [vec![], vec![another], vec![barracks], vec![citizen]] {
+            assert_eq!(kept(Some(library), others.clone()), None, "{others:?}");
+        }
+    });
+}
+
+#[test]
 fn every_building_shows_all_there_is_to_research_there() {
     on_the_first_day(None, &[], |session, player| {
         let tree = session.info.as_ref().unwrap().tech_tree();
