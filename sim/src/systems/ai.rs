@@ -1884,15 +1884,25 @@ impl<'a> Turn<'a> {
         let Some(target) = target else {
             return false;
         };
-        let free: Vec<EntityId> = self
+        let mut free: Vec<&UnitView> = self
             .army()
-            .iter()
+            .into_iter()
             .filter(|u| !u.engaged && !u.moving)
-            .map(|u| u.id)
             .collect();
+        // Past a rival's ships they row without a fight they can't win, to
+        // where a ship can't reach them, and attack from there.
+        if self.across_water(home, target) && self.knows_of_ships() {
+            if let Some((land, _)) = self.landing(home, target) {
+                let there = |u: &&UnitView| self.same_ground(u.point(), target.point());
+                let (landed, others): (Vec<&UnitView>, Vec<&UnitView>) =
+                    free.into_iter().partition(there);
+                self.march(others.iter().map(|u| u.id).collect(), land);
+                free = landed;
+            }
+        }
         if !free.is_empty() {
             self.commands.push(GameCommand::AttackMove {
-                entities: free,
+                entities: free.iter().map(|u| u.id).collect(),
                 target_x: target.x,
                 target_z: target.z,
             });

@@ -250,7 +250,11 @@ fn defense_checks_each_soldiers_island_even_when_the_first_one_is_away() {
 #[test]
 fn escort_stays_offshore_and_an_invasion_waits_for_the_wave_to_land() {
     let (mut t, home, there) = islands();
-    let p = commander(Strategy::Merchant);
+    // One that keeps no fleet: its one warship goes along with a landing.
+    let p = AiProfile {
+        warships: 0,
+        ..commander(Strategy::Merchant)
+    };
     let mut mind = fresh();
     assert!(orders(&t.decide_as(&p, 100, &mut mind)).is_empty());
     t.building(BuildingType::Dockyard, home, false);
