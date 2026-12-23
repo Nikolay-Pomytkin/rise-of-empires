@@ -17,6 +17,10 @@ pub enum GameState {
     Multiplayer,
     /// Game setup - empire, leader, and opponents
     GameSetup,
+    /// A later part of the tutorial: the town it starts from is being built
+    /// under the loading note, and its match begins once that stands
+    /// (`ui::tutorial::TownPlugin`).
+    Preparing,
     InGame,
     Paused,
     /// The player's profile: their account and their match history, from
@@ -56,6 +60,9 @@ pub struct GameSetupData {
     /// empire and peaceful rival, whatever the rest says. Every other way
     /// into a match clears it.
     pub tutorial: bool,
+    /// The part of the tutorial it starts with, an index into
+    /// `ui::tutorial`'s: the later ones start from a town built for them.
+    pub tutorial_part: usize,
     /// The next match was started from Quick Battle, not a custom setup.
     pub quick_battle: bool,
 }
@@ -82,6 +89,7 @@ impl Default for GameSetupData {
             goals: true,
             seed: random_u64(),
             tutorial: false,
+            tutorial_part: 0,
             quick_battle: false,
         }
     }
@@ -127,10 +135,12 @@ impl GameSetupData {
         }
     }
 
-    /// Set the next match up as the tutorial, in the first colour. The
-    /// player leads its empire, so the roster and the art follow.
-    pub fn start_tutorial(&mut self) {
+    /// Set the next match up as the tutorial from its part `part`, in the
+    /// first colour. The player leads its empire, so the roster and the art
+    /// follow.
+    pub fn start_tutorial(&mut self, part: usize) {
         self.tutorial = true;
+        self.tutorial_part = part;
         self.quick_battle = false;
         self.color = 0;
         let empire = EmpireId::new(TUTORIAL_EMPIRE);
@@ -345,7 +355,8 @@ mod tests {
         let mut data = GameSetupData::default();
         data.ai_opponents = 4;
         data.difficulty = AiDifficulty::Hard;
-        data.start_tutorial();
+        data.start_tutorial(1);
+        assert_eq!(data.tutorial_part, 1);
         let setup = data.skirmish_setup();
         assert_eq!(setup.map, MapKind::Open);
         assert_eq!(setup.ai_count(), 1);
@@ -372,7 +383,7 @@ mod tests {
         assert_eq!(data.skirmish_setup().ai_count(), 4);
         assert_eq!(data.skirmish_setup().difficulty, AiDifficulty::Hard);
         assert_eq!(data.match_seed(), data.seed);
-        data.start_tutorial();
+        data.start_tutorial(0);
         data.reset();
         assert!(!data.tutorial);
     }

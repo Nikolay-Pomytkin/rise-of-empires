@@ -101,6 +101,18 @@ A downloaded game doesn't update itself. Once at startup it asks GitHub which re
 
 The apps aren't code-signed by a paid certificate yet: Windows SmartScreen and macOS Gatekeeper ask players to allow them on first launch, as the download page explains.
 
+### Tutorial
+
+**Tutorial** on the main menu lists three parts, played on one map against a rival who never attacks:
+
+1. **The basics** (about 7 minutes): select citizens, farm, cut wood, quarry stone, build a barracks, raise three soldiers and win a first fight.
+2. **An empire** (about 6 minutes): a library and its research, a scout, a new age, a second city, a university with scholars, then a market, a merchant at a rare resource and a trade route.
+3. **Conquest** (about 5 minutes): a stable, a rally point and a mixed army, a temple to guard home, then the rival's capital, which wins the match.
+
+After each part, go on in the same match or stop. To come back later, start any part from the list: the later ones begin in a town built for them, as the parts before would have left it. Finished parts are ticked off. The first time the game starts, it offers the first part.
+
+The card in the top right corner gives one goal at a time, a gold outline marks the command it needs, and each goal passes by itself once it is met, even if you did it early. The later parts give you what a step costs when you can't pay for it, and the card says what you were given. No other match does that. In the basics you wait for what your town brings in, and get help only once you are short of something and nobody is producing it. If something else is in the way, such as a full population or an army lost, the card says what to do about it. **Skip tutorial** leaves the match to you at any time.
+
 ### Controls
 
 - **WASD or arrow keys** pan the map. The camera accelerates briefly and stops quickly when you release the keys.
@@ -307,7 +319,7 @@ Open **Settings** from the main menu or the pause menu. Choose a fog style under
 
 ### Usage reports
 
-The game tells its own server how it is used, so it can be made better for the people playing it: that it started; what kind of match was begun (its map, its opening, its opponents and their level, its rules, whether it was a quick battle or a custom one, how many people are in it, and the empire and leader you lead); how the match is going, every few minutes (time played, your age, frames a second, the render scale); how it ended (won, lost, resigned or left, and the match's id); how far through the tutorial you got; the steps of a multiplayer lobby; when the client crashed or failed to load; a few hardware and display details (the GPU adapter's name, the window's size, the pixel ratio, how many CPU cores there are); and, for the website, how a visitor first arrived (the referring site's hostname and any UTM campaign tags). Each report also carries the game's version, what it runs on (the browser, Windows, macOS or Linux; for the browser game the server notes the browser's family, version and system) and two random numbers: one made anew every time the game starts, and one made once and kept with the settings, which tells the server that two visits were one copy of the game. When the copy has an account key, the report also carries the same one-way SHA-256 hash of that key, and the match's id, so a report can be lined up with a recorded match. Automatic usage reports exclude chat and console input. The server derives a country code (Cloudflare's `CF-IPCountry`), the first language the browser asked for (`Accept-Language`), and a salted one-way hash of the network address, used only to stop abuse and to leave the operator's own traffic out of the figures; it never keeps the address itself. Reports are held for `EVENTS_KEEP_DAYS` (400 days unless set otherwise); samples of how many people were connected at once are aggregate counts kept on the same schedule. The operator reads them on the password-protected `/stats` dashboard. **Usage reports** in Settings switches all of it off: nothing more is sent, and the kept number is thrown away (switching them on again makes a new one). A game built from source without `--release` reports to `localhost`, which is to say nowhere.
+The game tells its own server how it is used, so it can be made better for the people playing it: that it started; what kind of match was begun (its map, its opening, its opponents and their level, its rules, whether it was a quick battle or a custom one, how many people are in it, and the empire and leader you lead); how the match is going, every few minutes (time played, your age, frames a second, the render scale); how it ended (won, lost, resigned or left, and the match's id); how far through the tutorial you got, and how much of it you skipped by starting from a later part; the steps of a multiplayer lobby; when the client crashed or failed to load; a few hardware and display details (the GPU adapter's name, the window's size, the pixel ratio, how many CPU cores there are); and, for the website, how a visitor first arrived (the referring site's hostname and any UTM campaign tags). Each report also carries the game's version, what it runs on (the browser, Windows, macOS or Linux; for the browser game the server notes the browser's family, version and system) and two random numbers: one made anew every time the game starts, and one made once and kept with the settings, which tells the server that two visits were one copy of the game. When the copy has an account key, the report also carries the same one-way SHA-256 hash of that key, and the match's id, so a report can be lined up with a recorded match. Automatic usage reports exclude chat and console input. The server derives a country code (Cloudflare's `CF-IPCountry`), the first language the browser asked for (`Accept-Language`), and a salted one-way hash of the network address, used only to stop abuse and to leave the operator's own traffic out of the figures; it never keeps the address itself. Reports are held for `EVENTS_KEEP_DAYS` (400 days unless set otherwise); samples of how many people were connected at once are aggregate counts kept on the same schedule. The operator reads them on the password-protected `/stats` dashboard. **Usage reports** in Settings switches all of it off: nothing more is sent, and the kept number is thrown away (switching them on again makes a new one). A game built from source without `--release` reports to `localhost`, which is to say nowhere.
 
 ### Manual feedback
 
@@ -411,7 +423,7 @@ An empire's file in `assets/data/empires/` gives its `effects` and `starting_res
 
 - The unique units and buildings in the empire files (Samurai, Dojo, ...) are not in the game yet
 - There is one Quick Save, whatever match it is of: a new match's first autosave replaces the last match's. A match to keep is saved under a name
-- Pathfinding is direct steering
+- Units plan their way round water, buildings and trees but not round each other, so a large army bunches up at narrow turns
 - Arrows always hit, and buildings don't shoot
 - Computer opponents don't repair or train warships; they build a dockyard only to reach rivals over the sea or to fish for gold
 - In multiplayer every client is sent the whole world, enemies in the fog included (the fog is drawn by the client)

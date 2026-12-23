@@ -392,6 +392,8 @@ pub struct BattleNews {
     /// Whether the player has closed the end-of-match screen to watch on.
     /// A new ending brings it up again.
     dismissed: bool,
+    /// The screen waits: the tutorial has steps left ([`Self::hold`]).
+    held: bool,
     /// The match this is the news of.
     seed: Option<u64>,
 }
@@ -399,7 +401,23 @@ pub struct BattleNews {
 impl BattleNews {
     /// Whether the end-of-match screen is up.
     pub fn ending_shown(&self) -> bool {
-        self.ending.is_some() && !self.dismissed
+        self.ending.is_some() && !self.dismissed && !self.held
+    }
+
+    /// Keep the end-of-match screen back, or let it come up. The tutorial's
+    /// player may win before its last step, and still has things to learn.
+    pub fn hold(&mut self, held: bool) {
+        self.held = held;
+    }
+
+    /// Say `text` on the victory screen instead of how the match was won:
+    /// the tutorial's last words.
+    pub fn conclude(&mut self, text: &str) {
+        if let Some(report) = &mut self.ending {
+            if report.outcome == Ending::Victory {
+                report.reason = text.to_owned();
+            }
+        }
     }
 
     /// News with the end-of-match screen up, for tests elsewhere.
@@ -480,6 +498,7 @@ pub fn watch_the_war(
     if news.seed != Some(session.seed) || news.tick.is_some_and(|tick| tick > snapshot.tick) {
         *news = BattleNews {
             seed: Some(session.seed),
+            held: news.held,
             ..BattleNews::default()
         };
     }
@@ -865,7 +884,7 @@ pub fn ui_match_end(
     images: Res<Assets<Image>>,
 ) {
     // A replay's end is told by its controls.
-    if news.dismissed || session.watching() {
+    if news.dismissed || news.held || session.watching() {
         return;
     }
     let Some(report) = news.ending.as_mut() else {
@@ -1114,6 +1133,38 @@ mod tests {
             assert!(strip.top() > plaque.bottom() && strip.contains(point));
             assert!(!crate::ui::pointer_over_ui(&ctx));
         }
+    }
+
+    #[test]
+    fn the_tutorial_keeps_the_victory_back_and_has_the_last_word_on_it() {
+        use PlayerStatus::{Playing, Won};
+        let outcome = |status| {
+            Some(finale::Report::new(
+                status,
+                &SimSession::default(),
+                &crate::session::MatchRoster::default(),
+                ME,
+                None,
+            ))
+        };
+        assert_eq!(
+            endings(&[&[(ME, Playing), (RIVAL, Playing)], &[(ME, Won)]]),
+            vec![None, Some(Ending::Victory)]
+        );
+        let mut news = BattleNews {
+            ending: outcome(Ending::Victory),
+            ..BattleNews::default()
+        };
+        news.hold(true);
+        assert!(!news.ending_shown());
+        news.conclude("Well done.");
+        news.hold(false);
+        assert!(news.ending_shown());
+        assert_eq!(news.ending.as_ref().unwrap().reason, "Well done.");
+        // A defeat keeps its own.
+        news.ending = outcome(Ending::Defeat);
+        news.conclude("Well done.");
+        assert_ne!(news.ending.as_ref().unwrap().reason, "Well done.");
     }
 
     #[test]

@@ -20,7 +20,8 @@
 //! cell whose tile is road costs two thirds of one off the road, as units
 //! walk half as fast again there (see [`ROAD_SPEED_PERCENT`]), so a unit
 //! takes the road when the detour is small. Smoothing never cuts a corner off
-//! a road it follows.
+//! a road it follows. Both keep off the water's edge, where a path has no
+//! room for the unit to be pushed about in ([`at_the_edge`]).
 //!
 //! The estimate A* is guided by never exceeds the real cost, so paths are
 //! the cheapest there are. Scaling it down to road prices everywhere would
@@ -30,11 +31,16 @@
 //! ([`RoadReach`]). That still runs a fifth or so under the real cost of a
 //! walk across the map, which leaves A* a band too wide to search, so a walk
 //! longer than [`LONG_WALK`] raises it ([`LONG_WALK_WEIGHT`]) and settles
-//! for a path a little dearer than the cheapest. An army ordered across the
-//! map plans a path for every soldier in the same tick, so a search keeps
-//! what it knows of each cell in arrays reused from one search to the next
-//! ([`Scratch`]) rather than hash maps. Everything is deterministic: integer
-//! costs, ordered ties, and lookups (never iteration) in hash maps.
+//! for a path a little dearer than the cheapest. All of that measures in a
+//! straight line, which says nothing of the way round a river or a bay: with
+//! water across it, the search is guided by how far it is on foot instead
+//! ([`coasts`]).
+//!
+//! An army ordered across the map plans a path for every soldier in the same
+//! tick or the next few, so a search keeps what it knows of each cell in
+//! arrays reused from one search to the next ([`Scratch`]) rather than hash
+//! maps. Everything is deterministic: integer costs, ordered ties, and
+//! lookups (never iteration) in hash maps.
 //!
 //! [`ROAD_SPEED_PERCENT`]: crate::systems::ROAD_SPEED_PERCENT
 
@@ -58,21 +64,29 @@ pub(crate) const MAX_EXPANSIONS: usize = 24_000;
 /// How many cells of searching a player's units may be behind by
 /// ([`PathWork`]): sixteen searches that go the whole way. Two hundred
 /// soldiers sent from one base to another plan about six hundred cells
-/// each, a third of it, and in long matches between hard computer opponents
-/// no player came to an eighth of it.
+/// each, or two thousand with a long way round a river, and all of them have
+/// their paths within five ticks. In long matches between hard computer
+/// opponents no player came to a third of it.
 pub(crate) const WORK_AT_ONCE: u32 = 16 * MAX_EXPANSIONS as u32;
 /// How far behind a player's units may be for one whose last search fell
 /// short of its goal ([`Unreached`]) to be planned: half of
 /// [`WORK_AT_ONCE`], so the other half is always there for the rest.
 pub(crate) const WORK_FOR_UNREACHED: u32 = WORK_AT_ONCE / 2;
 /// How many cells of searching a player's units get in one tick, however
-/// little they are behind: eight searches that go the whole way.
-pub(crate) const WORK_IN_A_TICK: u32 = 8 * MAX_EXPANSIONS as u32;
+/// little they are behind: six searches that go the whole way.
+pub(crate) const WORK_IN_A_TICK: u32 = 6 * MAX_EXPANSIONS as u32;
 /// How many cells of searching a player gets back each tick: one search that
 /// goes the whole way.
 pub(crate) const WORK_PER_TICK: u32 = MAX_EXPANSIONS as u32;
 /// What planning a path costs before its search expands a cell.
 pub(crate) const WORK_TO_PLAN: u32 = 32;
+/// How many tiles a flood round the water looks at ([`coasts`]), or cells
+/// along a path's straight lines ([`smooth`]), in the time a search takes to
+/// expand one. Both count as that much searching.
+const LOOKS_TO_A_CELL: usize = 16;
+/// The same for what a search throws out of its queue: cells it has queued
+/// again since, at a lower cost.
+const STALE_TO_A_CELL: usize = 3;
 /// A walk longer than this, in cost (48 tiles of open ground), is planned
 /// with its estimate raised by [`LONG_WALK_WEIGHT`].
 const LONG_WALK: u32 = 96 * STRAIGHT;
@@ -93,7 +107,8 @@ const ASK_IF_SHUT_OFF: usize = 1024;
 /// cells of the goal (eight tiles): what shuts a goal off is a ring of trees
 /// or walls close round it.
 const SHUT_OFF_REACH: u32 = 16;
-/// Spacing of the points checked along a smoothed path segment, in tiles.
+/// Spacing of the points checked along a straight line, in tiles, where
+/// points will do ([`line_points`]).
 const SIGHT_STEP: f32 = 0.1;
 /// A unit that can reach fewer cells than this, and not its destination, is
 /// hemmed in. 1024 cells are 256 tiles of ground: a gap among trees or a
@@ -282,6 +297,84 @@ pub fn cell_free(map: &GameMap, obstacles: &Obstacles, walker: &Walker, cell: Ce
     walker.domain.allows(map, x, z) && unobstructed(obstacles, walker, cell)
 }
 
+/// Set in what [`terrain_at`] says of every cell, to tell it from nothing.
+const LOOKED_AT: u8 = 1;
+/// Set for a cell on the map, and for one on land.
+const ON_MAP: u8 = 2;
+const ON_LAND: u8 = 4;
+/// Set for a cell that touches a tile that isn't land, and one that isn't
+/// water (off the map is neither).
+const BY_WATER: u8 = 8;
+const BY_LAND: u8 = 16;
+
+/// What the map has at `cell`: under its centre, and on every tile that
+/// touches it. The centre can be on the line between two tiles, or where
+/// four meet.
+fn terrain_at(map: &GameMap, cell: Cell) -> u8 {
+    let mut found = LOOKED_AT;
+    let (x, z) = cell_centre(cell);
+    if map.on_map(x, z) {
+        found |= ON_MAP;
+    }
+    if map.is_land(x, z) {
+        found |= ON_LAND;
+    }
+    let touched = |at: i32| at.div_euclid(GRID_STEPS)..=(at + 1).div_euclid(GRID_STEPS);
+    for z in touched(cell.1) {
+        for x in touched(cell.0) {
+            let land = map.terrain(x, z) == shared::Terrain::Land;
+            if !land {
+                found |= BY_WATER;
+            }
+            if land || !map.on_map(x as f32, z as f32) {
+                found |= BY_LAND;
+            }
+        }
+    }
+    found
+}
+
+/// Whether a walker of `domain` may go on a cell with this terrain
+/// ([`terrain_at`]), and whether it is at the water's edge for it (or the
+/// shore's, for a ship): it touches a tile the walker may not go on.
+///
+/// A unit may stand at the edge, but a path that runs through has no room at
+/// all on that side. The least nudge from another unit puts its next step in
+/// the water. Paths keep off such cells as they do off the ones round a
+/// building ([`AT_THE_EDGE`], [`smooth`]). Every way from tile to tile leads
+/// through cells that are not at the edge, so that closes none.
+fn goes_on(terrain: u8, domain: Domain) -> (bool, bool) {
+    let is = |what: u8| terrain & what != 0;
+    match domain {
+        Domain::Land => (is(ON_LAND), is(BY_WATER)),
+        Domain::Sea => (is(ON_MAP) && !is(ON_LAND), is(BY_LAND)),
+        Domain::Amphibious => (is(ON_MAP), false),
+    }
+}
+
+/// Whether `cell` is at the water's edge for a walker of `domain`: see
+/// [`goes_on`].
+fn at_the_edge(map: &GameMap, domain: Domain, cell: Cell) -> bool {
+    goes_on(terrain_at(map, cell), domain).1
+}
+
+/// The cell a unit standing at (x, z) sets out from: the one it is in, or,
+/// where that is at the water's edge, the middle of the tile it stands on.
+/// The centre of a cell at the edge can be in the water, or on a tile the
+/// unit gets to only by going round; the middle of its own tile is always
+/// a straight step away.
+fn setting_out(map: &GameMap, obstacles: &Obstacles, walker: &Walker, x: f32, z: f32) -> Cell {
+    let cell = cell_of(x, z);
+    if at_the_edge(map, walker.domain, cell) {
+        let middle = |at: f32| (at + 0.5).floor() as i32 * GRID_STEPS;
+        let middle = (middle(x), middle(z));
+        if cell_free(map, obstacles, walker, middle) {
+            return middle;
+        }
+    }
+    cell
+}
+
 /// Whether `walker` may stand at (x, z): the point itself is on terrain it
 /// can cross (its cell's centre may lie just over the shoreline) and nothing
 /// solid is in the way.
@@ -372,7 +465,7 @@ pub fn obstacle_system(
 }
 
 /// How much searching for paths each player's units have had lately, in
-/// cells expanded.
+/// cells expanded or whatever else takes as long.
 ///
 /// A search that cannot reach its goal expands [`MAX_EXPANSIONS`] cells, and
 /// an order is a few bytes: a player who sent every unit somewhere out of
@@ -511,6 +604,8 @@ pub fn pathfinding_system(
         *regions = Some((digest, map.0.land_regions()));
     }
     let regions = regions.as_ref().map(|(_, regions)| regions);
+    // Every way round the water is found again each tick (see `coasts`).
+    SCRATCH.with_borrow_mut(|scratch| scratch.coasts.forget());
     work.ease();
     for entity in &stopped {
         commands.entity(entity).remove::<PathDue>();
@@ -576,7 +671,7 @@ pub fn pathfinding_system(
         if repath.is_some() {
             commands.entity(entity).remove::<Repath>();
         }
-        let start = cell_of(pos.x, pos.z);
+        let start = setting_out(&map.0, &obstacles, &walker, pos.x, pos.z);
         let goal = cell_of(target.x, target.z);
         // Move the destination (and a citizen's goal, if that was it, or a
         // formation's spot, so the unit still turns to face its way once
@@ -638,9 +733,6 @@ pub fn pathfinding_system(
             found = again.0;
             cells += again.1;
         }
-        if let Some(player) = player {
-            *had.entry(player).or_default() += work.spend(player, cells);
-        }
         // Whether this search got there decides how soon the unit's next
         // one is planned.
         match (reaches(&found), unreached) {
@@ -652,40 +744,51 @@ pub fn pathfinding_system(
             }
             _ => {}
         }
+        if let Some(way) = found.as_mut() {
+            // Not the middle of the cell it stands in, so it walks there
+            // first.
+            if start != cell_of(pos.x, pos.z) && way.first() != Some(&start) {
+                way.insert(0, start);
+            }
+            // Between the water and a building there can be no straight step
+            // even to the next cell. Then no path helps, and planning one
+            // after another would never end.
+            if repath.is_some() && !dry(&map.0, domain, (pos.x, pos.z), cell_centre(way[0])) {
+                found = None;
+            }
+        }
         match found {
-            Some(cells) => {
-                let reaches = cells.last() == Some(&goal);
-                let mut waypoints = if repath.is_some() {
-                    // The last path's first stretch ran into something: a
-                    // smoothed line is only checked at points along it, and
-                    // a step can land in a corner between two of them.
-                    // Planning the same line again would stop the unit for
-                    // good, so this time it goes to the centre of the next
-                    // cell first, which is always clear from anywhere in its
-                    // own cell, and the rest is smoothed from there.
-                    let first = cell_centre(cells[0]);
-                    let mut waypoints = vec![first];
-                    waypoints.extend(smooth(
-                        &map.0,
-                        &obstacles,
-                        &roads,
-                        &walker,
-                        first,
-                        &cells[1..],
-                    ));
-                    waypoints
+            Some(way) => {
+                let reaches = way.last() == Some(&goal);
+                let (mut waypoints, looks) = if repath.is_some() {
+                    // The last path ran into something: other units pushed
+                    // this one off its line, or a building went up on it.
+                    // It can be standing where no straight line is clear, so
+                    // this time it goes to the centre of the next cell
+                    // first, which always is from anywhere in its own cell,
+                    // and the rest is smoothed from there.
+                    let first = cell_centre(way[0]);
+                    let (mut waypoints, looks) =
+                        smooth(&map.0, &obstacles, &roads, &walker, first, &way[1..]);
+                    waypoints.insert(0, first);
+                    (waypoints, looks)
                 } else {
-                    smooth(&map.0, &obstacles, &roads, &walker, (pos.x, pos.z), &cells)
+                    smooth(&map.0, &obstacles, &roads, &walker, (pos.x, pos.z), &way)
                 };
-                // The last cell is the target's own; the unit walks to the
-                // exact target after the waypoints. Out of reach, the path
-                // ends as near as it gets, and the unit then heads straight
-                // for the target until water or a building stops it (a
-                // citizen whose job is out of reach then goes idle). The
-                // target itself is left alone: moving it to where the path
-                // ends would let a citizen "arrive" at a job across the sea.
-                if reaches {
-                    waypoints.pop();
+                cells += looks.div_ceil(LOOKS_TO_A_CELL);
+                // The last cell is the target's own, so the path ends with
+                // the exact target: as long as a unit has a waypoint, it is
+                // on a way that gets somewhere (`movement_system`). Out of
+                // reach, the path ends as near as it gets, and the unit then
+                // heads straight for the target until water or a building
+                // stops it (a citizen whose job is out of reach then goes
+                // idle). The target itself is left alone: moving it to where
+                // the path ends would let a citizen "arrive" at a job across
+                // the sea. (A cell can be on land and the target a hair
+                // over its edge: that is out of reach too.)
+                let reaches = reaches && domain.allows(&map.0, target.x, target.z);
+                if let Some(last) = waypoints.last_mut().filter(|_| reaches) {
+                    *last = (target.x, target.z);
                 }
                 commands.entity(entity).insert(Path {
                     waypoints,
@@ -699,7 +802,21 @@ pub fn pathfinding_system(
                 commands.entity(entity).remove::<Path>();
             }
         }
+        if let Some(player) = player {
+            *had.entry(player).or_default() += work.spend(player, cells);
+        }
     }
+}
+
+/// Whether a unit of `domain` can step straight from `a` to `b`, less than a
+/// couple of tiles off, with nothing it can't cross between. Looked at
+/// closer than [`clear_line`] does.
+fn dry(map: &GameMap, domain: Domain, a: (f32, f32), b: (f32, f32)) -> bool {
+    const LOOKS: i32 = 64;
+    (1..=LOOKS).all(|look| {
+        let (x, z) = line_point(a, b, LOOKS, look);
+        domain.allows(map, x, z)
+    })
 }
 
 /// Where a unit that walks on dry land is planned to when `goal` is not on
@@ -1052,6 +1169,13 @@ const UNKNOWN: u8 = 0;
 const FREE: u8 = 1;
 /// What [`Scratch::free`] holds for a cell it may not.
 const BLOCKED: u8 = 2;
+/// What [`Scratch::free`] holds for one it may, at the water's edge
+/// ([`goes_on`]).
+const EDGE: u8 = 3;
+/// What a step onto a cell at the water's edge costs on top: enough for a
+/// path to step a tile further inland, and not so much that it can't end
+/// there, or pass between the water and a building where that is the way.
+const AT_THE_EDGE: u32 = 2 * STRAIGHT;
 
 /// What one A* search knows of each cell, in arrays over the whole map,
 /// kept from one search to the next so that a search allocates nothing and
@@ -1076,12 +1200,29 @@ struct Scratch {
     cost: Vec<u32>,
     /// The cell each was reached from, as an index, or [`NONE`].
     from: Vec<u32>,
-    /// Whether the walker may stand on each: [`UNKNOWN`], [`FREE`] or
-    /// [`BLOCKED`]. Every step A* considers asks this of up to three cells,
-    /// and asking the map and the obstacles costs far more than remembering.
+    /// Whether the walker may stand on each: [`UNKNOWN`], [`FREE`],
+    /// [`EDGE`] or [`BLOCKED`]. Every step A* considers asks this of up to
+    /// three cells, and asking the map and the obstacles costs far more than
+    /// remembering.
     free: Vec<u8>,
-    /// Cells to expand: (estimated total, estimate to go, cell).
-    open: BinaryHeap<Reverse<(u32, u32, Cell)>>,
+    /// What the map has at each cell, as [`terrain_at`] says, or 0 where no
+    /// search has asked yet. This stays true for as long as the map is the
+    /// same one: its digest.
+    terrain: Vec<u8>,
+    map: Option<u64>,
+    /// Cells to expand, by what the whole walk is estimated to cost, then
+    /// what is left of it, the two as one number ([`queued`]), then the cell.
+    open: BinaryHeap<Reverse<(u64, Cell)>>,
+    /// The ways round the water worked out this tick. (These do outlive a
+    /// search, but not a tick: see [`coasts`].)
+    coasts: coasts::Coasts,
+}
+
+/// What A* queues a cell by: `total`, and what is `left` where those are the
+/// same. One number is quicker to compare than two, and a search spends a
+/// third of its time keeping the queue in order.
+fn queued(total: u32, left: u32) -> u64 {
+    u64::from(total) << 32 | u64::from(left)
 }
 
 thread_local! {
@@ -1105,6 +1246,12 @@ impl Scratch {
             self.from = vec![0; side * side];
             self.free = vec![0; side * side];
             self.search = 0;
+            self.map = None;
+        }
+        if self.map != Some(map.terrain_digest()) {
+            self.map = Some(map.terrain_digest());
+            self.terrain.clear();
+            self.terrain.resize(self.side * self.side, 0);
         }
         self.search = self.search.wrapping_add(1);
         if self.search == 0 {
@@ -1139,8 +1286,38 @@ impl Scratch {
         }
     }
 
-    /// Whether `walker` may stand on `cell` ([`cell_free`]), asked once a
-    /// search. The start is always free.
+    /// What `walker` finds on `cell`: [`FREE`], [`EDGE`] or [`BLOCKED`].
+    /// The map and the obstacles are asked once a search.
+    fn standing(
+        &mut self,
+        map: &GameMap,
+        obstacles: &Obstacles,
+        walker: &Walker,
+        cell: Cell,
+    ) -> u8 {
+        // Not covered: off the map, where nothing may stand.
+        let Some(index) = self.index(cell) else {
+            return BLOCKED;
+        };
+        self.touch(index);
+        if self.free[index] == UNKNOWN {
+            if self.terrain[index] == 0 {
+                self.terrain[index] = terrain_at(map, cell);
+            }
+            let (allowed, edge) = goes_on(self.terrain[index], walker.domain);
+            self.free[index] = if !allowed || !unobstructed(obstacles, walker, cell) {
+                BLOCKED
+            } else if edge {
+                EDGE
+            } else {
+                FREE
+            };
+        }
+        self.free[index]
+    }
+
+    /// Whether `walker` may stand on `cell` ([`cell_free`]). The start is
+    /// always free.
     fn is_free(
         &mut self,
         map: &GameMap,
@@ -1149,22 +1326,7 @@ impl Scratch {
         start: Cell,
         cell: Cell,
     ) -> bool {
-        if cell == start {
-            return true;
-        }
-        // Not covered: off the map, where nothing may stand.
-        let Some(index) = self.index(cell) else {
-            return false;
-        };
-        self.touch(index);
-        if self.free[index] == UNKNOWN {
-            self.free[index] = if cell_free(map, obstacles, walker, cell) {
-                FREE
-            } else {
-                BLOCKED
-            };
-        }
-        self.free[index] == FREE
+        cell == start || self.standing(map, obstacles, walker, cell) != BLOCKED
     }
 
     /// Whether this search has found a way to `cell`.
@@ -1173,10 +1335,10 @@ impl Scratch {
             .is_some_and(|at| self.stamp[at] == self.search && self.cost[at] != u32::MAX)
     }
 
-    /// Whether `walker` can get to no cell nearer `goal` than `nearest`, a
-    /// distance as [`run_search`] measures it (off-road prices): whether
-    /// every free cell that near is shut in, with the goal or without, away
-    /// from everything the search has reached.
+    /// Whether `walker` can get to no cell nearer `goal` than `nearest`, as
+    /// the search measures it (`away`, never less than the straight line at
+    /// off-road prices): whether every free cell that near is shut in, with
+    /// the goal or without, away from everything the search has reached.
     ///
     /// It fills outward from the cells that near, by the steps the search
     /// takes ([`may_step`], with what the search holds free). A step can
@@ -1193,6 +1355,7 @@ impl Scratch {
         start: Cell,
         goal: Cell,
         nearest: u32,
+        mut away: impl FnMut(Cell) -> u32,
     ) -> bool {
         // A cell this many steps off is at least `nearest` away, so none
         // further out is nearer than that.
@@ -1208,9 +1371,7 @@ impl Scratch {
         for dz in -reach..=reach {
             for dx in -reach..=reach {
                 let cell = (goal.0 + dx, goal.1 + dz);
-                if octile(cell, goal, STRAIGHT, DIAGONAL) < nearest
-                    && self.is_free(map, obstacles, walker, start, cell)
-                {
+                if away(cell) < nearest && self.is_free(map, obstacles, walker, start, cell) {
                     if self.reached(cell) {
                         return false;
                     }
@@ -1271,8 +1432,9 @@ impl Scratch {
 ///
 /// A path is the cheapest there is, unless the walk is longer than
 /// [`LONG_WALK`]: then it costs at most [`LONG_WALK_WEIGHT`] percent of the
-/// cheapest. On the regional maps, detours over twice the direct distance
-/// can use an additional factor of 1.25 while turning around the coast.
+/// cheapest. It keeps a cell off the water's edge where it can
+/// ([`AT_THE_EDGE`]). With water across the straight line, the search is
+/// guided by the way round it (see [`coasts`]).
 ///
 /// What it knows of each cell is kept in arrays ([`Scratch`]) rather than
 /// hash maps: a long walk expands thousands of cells, and an army ordered
@@ -1289,10 +1451,15 @@ pub fn find_path(
     start: Cell,
     goal: Cell,
 ) -> Option<Vec<Cell>> {
-    find_path_counting(map, obstacles, roads, walker, start, goal).0
+    SCRATCH.with_borrow_mut(|scratch| {
+        scratch.coasts.forget();
+        search(scratch, map, obstacles, roads, walker, start, goal).0
+    })
 }
 
-/// [`find_path`], and how many cells the search expanded.
+/// [`find_path`] for one of the units planned in a tick, and what the search
+/// cost, in cells expanded: it shares what the tick's searches before it
+/// learned of the ways round the water.
 fn find_path_counting(
     map: &GameMap,
     obstacles: &Obstacles,
@@ -1301,13 +1468,14 @@ fn find_path_counting(
     start: Cell,
     goal: Cell,
 ) -> (Option<Vec<Cell>>, usize) {
-    if start == goal {
-        return (Some(vec![goal]), 0);
-    }
-    SCRATCH.with_borrow_mut(|scratch| search(scratch, map, obstacles, roads, walker, start, goal))
+    SCRATCH.with_borrow_mut(|scratch| {
+        let (path, expanded) = search(scratch, map, obstacles, roads, walker, start, goal);
+        let tiles = scratch.coasts.looked_at();
+        (path, expanded + tiles.div_ceil(LOOKS_TO_A_CELL))
+    })
 }
 
-/// [`find_path`]'s search, in `scratch`, and how many cells it expanded.
+/// [`find_path`]'s search, in `scratch`, and what it cost in cells expanded.
 fn search(
     s: &mut Scratch,
     map: &GameMap,
@@ -1321,9 +1489,8 @@ fn search(
 }
 
 /// [`search`]. With `stops_early` it stops as soon as going on could not
-/// change its answer; without, it goes on until it has reached the goal, run
-/// out of cells or spent its expansions. The path is the same either way (a
-/// test compares them).
+/// change where it ends; without, it goes on until it has reached the goal,
+/// run out of cells or spent its expansions (a test compares them).
 ///
 /// A search that does not reach its goal answers with the way to the nearest
 /// cell it expanded. Once the walker can get to no cell nearer the goal than
@@ -1337,6 +1504,10 @@ fn search(
 /// ([`LONG_WALK_WEIGHT`]) does not keep to that, so a long walk never stops
 /// early; nor does a walk whose goal is shut off by more than a small closed
 /// space (across water).
+///
+/// A walk round the water does stop early, however long, on whichever way it
+/// has found to that same cell. Its nearest cell is the one with the least
+/// of the walk left, or it would end on the wrong bank.
 #[allow(clippy::too_many_arguments)]
 fn run_search(
     s: &mut Scratch,
@@ -1348,62 +1519,105 @@ fn run_search(
     goal: Cell,
     stops_early: bool,
 ) -> (Option<Vec<Cell>>, usize) {
-    s.begin(map, start);
-    // How far from the goal a cell is, roads aside.
-    let distance = |cell: Cell| octile(cell, goal, STRAIGHT, DIAGONAL);
-    let estimate = Estimate::new(roads.reach(), goal);
-    let guide = coasts::Guide::new(map, roads, walker.domain, start, goal);
-    let detour = guide.as_ref().map_or(0, |g| g.bound(start, false));
-    let long = distance(start).max(detour) > LONG_WALK;
-    let weight = if long { LONG_WALK_WEIGHT } else { 100 };
-    // Across a deep inlet the direct estimate points at the far bank
-    // while the terrain estimate points upstream. Keep the latter in
-    // charge through the turn. Cap the extra weight at 25% of the bound.
-    let turn = if long && detour > distance(start) * 2 {
-        guide.as_ref().map_or(0, coasts::Guide::end_distance)
-    } else {
-        0
+    if start == goal {
+        return (Some(vec![goal]), 0);
+    }
+    let raised = |walk: u32| {
+        if walk > LONG_WALK {
+            LONG_WALK_WEIGHT
+        } else {
+            100
+        }
     };
-    let estimate = |cell: Cell| {
-        let via = guide.as_ref().map_or(0, |g| g.bound(cell, long));
-        estimate.from(cell).max(via + turn.min(via / 4)) * weight / 100
+    let world = (map, obstacles, roads, walker);
+    // Apart from the rest of `s` while the search has that.
+    let mut coasts = std::mem::take(&mut s.coasts);
+    let found = match coasts.guide(map, roads, walker.domain, start, goal) {
+        Some(mut guide) => {
+            let weight = raised(guide.estimate(start));
+            let estimate = |cell: Cell| guide.estimate(cell);
+            expand(s, world, start, goal, weight, stops_early, true, estimate)
+        }
+        None => {
+            let weight = raised(octile(start, goal, STRAIGHT, DIAGONAL));
+            let estimate = Estimate::new(roads.reach(), goal);
+            let estimate = |cell: Cell| estimate.from(cell);
+            let stops_early = stops_early && weight == 100;
+            expand(s, world, start, goal, weight, stops_early, false, estimate)
+        }
+    };
+    s.coasts = coasts;
+    found
+}
+
+/// The search [`run_search`] describes, guided by `estimate` raised to
+/// `weight` percent. Out of reach, it ends at the cell nearest the goal: in
+/// a straight line or, `by_walk`, by what the estimate says is left if that
+/// is more.
+#[allow(clippy::too_many_arguments)]
+fn expand(
+    s: &mut Scratch,
+    (map, obstacles, roads, walker): (&GameMap, &Obstacles, &Roads, &Walker),
+    start: Cell,
+    goal: Cell,
+    weight: u32,
+    stops_early: bool,
+    by_walk: bool,
+    mut estimate: impl FnMut(Cell) -> u32,
+) -> (Option<Vec<Cell>>, usize) {
+    s.begin(map, start);
+    let raised = |left: u32| left * weight / 100;
+    // How far from the goal a cell is, with `left` of the walk to go.
+    let away = |cell: Cell, left: u32| {
+        let straight = octile(cell, goal, STRAIGHT, DIAGONAL);
+        if by_walk {
+            straight.max(left)
+        } else {
+            straight
+        }
     };
     let start_at = s.index(start).expect("the start is covered");
     s.touch(start_at);
     s.cost[start_at] = 0;
-    let to_go = estimate(start);
+    let left = estimate(start);
     // Ties go to the cell nearer the goal, then the lowest cell.
-    s.open.push(Reverse((to_go, to_go, start)));
+    s.open.push(Reverse((queued(raised(left), left), start)));
     // The cell reached so far that is nearest the goal (first found on a
     // tie), for when the goal can't be reached.
-    let mut closest = (distance(start), start);
+    let mut closest = (u32::MAX, start);
     let mut expanded = 0;
+    // How many it found in the queue that had been queued again since.
+    let mut stale = 0;
     // How many cells to expand before asking whether the goal is shut off.
-    let mut ask_at = if stops_early && weight == 100 {
+    let mut ask_at = if stops_early {
         ASK_IF_SHUT_OFF
     } else {
         usize::MAX
     };
-    while let Some(Reverse((total, to_go, cell))) = s.open.pop() {
+    while let Some(Reverse((key, cell))) = s.open.pop() {
+        let (total, left) = ((key >> 32) as u32, key as u32);
         // Only free cells are queued, and they are all covered.
         let at = s.index(cell).expect("a queued cell is covered");
         // A cell queued again since, at a lower cost: done already.
-        if total - to_go > s.cost[at] {
+        if total - raised(left) > s.cost[at] {
+            stale += 1;
             continue;
         }
         if cell == goal {
-            return (Some(s.walk_back(start, goal)), expanded);
+            let path = s.walk_back(start, goal);
+            return (Some(path), expanded + stale / STALE_TO_A_CELL);
         }
-        let away = distance(cell);
-        if away < closest.0 {
-            closest = (away, cell);
+        let off = away(cell, left);
+        if off < closest.0 {
+            closest = (off, cell);
         }
         expanded += 1;
         if expanded > MAX_EXPANSIONS {
             break;
         }
         if expanded >= ask_at {
-            if s.nothing_nearer(map, obstacles, walker, start, goal, closest.0) {
+            let away = |cell: Cell| away(cell, estimate(cell));
+            if s.nothing_nearer(map, obstacles, walker, start, goal, closest.0, away) {
                 break;
             }
             ask_at *= 2;
@@ -1411,37 +1625,53 @@ fn run_search(
         let here = s.cost[at];
         for (dx, dz) in STEPS {
             let next = (cell.0 + dx, cell.1 + dz);
+            let diagonal = dx != 0 && dz != 0;
             // Onto a free cell, and no squeezing between two blocked ones
             // (as `may_step`).
             let mut free = |cell: Cell| s.is_free(map, obstacles, walker, start, cell);
-            if !(free(next)
-                && (dx == 0
-                    || dz == 0
-                    || (free((cell.0 + dx, cell.1)) && free((cell.0, cell.1 + dz)))))
-            {
+            if !free(next) {
                 continue;
             }
-            let step = match (dx != 0 && dz != 0, on_road(roads, next)) {
+            // Free, so covered and touched by this search. Most have been
+            // come to already, for less than any step from here.
+            let next_at = s.index(next).expect("a free cell is covered");
+            let least = if diagonal {
+                ROAD_DIAGONAL
+            } else {
+                ROAD_STRAIGHT
+            };
+            if s.cost[next_at] <= here + least {
+                continue;
+            }
+            let mut free = |cell: Cell| s.is_free(map, obstacles, walker, start, cell);
+            if diagonal && !(free((cell.0 + dx, cell.1)) && free((cell.0, cell.1 + dz))) {
+                continue;
+            }
+            let step = match (diagonal, on_road(roads, next)) {
                 (false, false) => STRAIGHT,
                 (true, false) => DIAGONAL,
                 (false, true) => ROAD_STRAIGHT,
                 (true, true) => ROAD_DIAGONAL,
             };
-            let through = here + step;
-            // Free, so covered and touched by this search.
-            let next_at = s.index(next).expect("a free cell is covered");
+            let edge = if s.free[next_at] == EDGE {
+                AT_THE_EDGE
+            } else {
+                0
+            };
+            let through = here + step + edge;
             if s.cost[next_at] <= through {
                 continue;
             }
             s.cost[next_at] = through;
             s.from[next_at] = at as u32;
-            let to_go = estimate(next);
-            s.open.push(Reverse((through + to_go, to_go, next)));
+            let left = estimate(next);
+            s.open
+                .push(Reverse((queued(through + raised(left), left), next)));
         }
     }
     // Out of reach (across water, or walled in): as near as it gets.
     let path = (closest.1 != start).then(|| s.walk_back(start, closest.1));
-    (path, expanded)
+    (path, expanded + stale / STALE_TO_A_CELL)
 }
 
 /// How many points are checked along a straight line `length` tiles long:
@@ -1475,25 +1705,153 @@ pub fn clear_line(
     line_points(a, b).all(|(x, z)| point_free(map, obstacles, walker, x, z))
 }
 
-/// How many of a line's points [`smooth`] tries first, around where the
-/// line before it was blocked.
-const BLOCKED_AGAIN: i32 = 3;
+/// Parts a cell is divided into to follow a line through it. In whole numbers
+/// a line goes through the same cells on every machine, and it is known when
+/// it goes exactly through a corner.
+const FINE: i64 = 256;
+
+/// A straight line from anywhere to the centre of a cell, for which cells it
+/// goes through.
+struct Line {
+    /// Where it starts, in [`FINE`] parts of a cell.
+    from: (i64, i64),
+    /// How far it goes from there along each axis.
+    by: (i64, i64),
+    /// The cells it starts and ends in.
+    start: Cell,
+    end: Cell,
+}
+
+impl Line {
+    fn new(from: (f32, f32), end: Cell) -> Self {
+        let fine = |at: f32| (at * GRID_STEPS as f32 * FINE as f32).round() as i64;
+        let from = (fine(from.0), fine(from.1));
+        let cell = |at: i64| (at + FINE / 2).div_euclid(FINE) as i32;
+        Self {
+            from,
+            by: (
+                i64::from(end.0) * FINE - from.0,
+                i64::from(end.1) * FINE - from.1,
+            ),
+            start: (cell(from.0), cell(from.1)),
+            end,
+        }
+    }
+
+    /// How many cells it goes along the axis it goes further on.
+    fn length(&self) -> i32 {
+        let (dx, dz) = (self.end.0 - self.start.0, self.end.1 - self.start.1);
+        dx.abs().max(dz.abs())
+    }
+
+    /// The cell it is in once it has gone `steps` cells along that axis (from
+    /// 1 to [`Self::length`]), halfway through the column or row it is in.
+    fn cell_after(&self, steps: i32) -> Cell {
+        // As if it went further along x; the other way about, swap them.
+        let swapped = self.by.1.abs() > self.by.0.abs();
+        let swap = |(x, z): (i64, i64)| if swapped { (z, x) } else { (x, z) };
+        let (from, by) = (swap(self.from), swap(self.by));
+        let start = swap((self.start.0.into(), self.start.1.into())).0;
+        let column = start + by.0.signum() * i64::from(steps);
+        let (long, gone) = (by.0.abs(), (column * FINE - from.0).abs());
+        // Where it is on the other axis there, times `long`, to whole cells.
+        let row = ((from.1 + FINE / 2) * long + gone * by.1).div_euclid(FINE * long.max(1));
+        let (x, z) = swap((column, row));
+        (x as i32, z as i32)
+    }
+
+    /// How far along it (as [`Self::cell_after`] counts) the first cell is
+    /// that is not clear ground, if any: one that isn't free, or is at the
+    /// water's edge, or that it gets to only by squeezing diagonally between
+    /// two blocked ones. `standing` says what each cell is.
+    fn blocked(&self, mut standing: impl FnMut(Cell) -> u8) -> Option<i32> {
+        let (along_x, along_z) = (self.by.0.abs(), self.by.1.abs());
+        let (step_x, step_z) = (self.by.0.signum(), self.by.1.signum());
+        // How far it is to the next line between two cells on each axis, times
+        // the other's length: the lesser is crossed first.
+        let to_edge = |from: i64, cell: i32, step: i64| {
+            (i64::from(cell) * FINE + step * (FINE / 2) - from) * step
+        };
+        let mut next_x = to_edge(self.from.0, self.start.0, step_x) * along_z;
+        let mut next_z = to_edge(self.from.1, self.start.1, step_z) * along_x;
+        let mut at = self.start;
+        loop {
+            let gone = (at.0 - self.start.0).abs().max((at.1 - self.start.1).abs());
+            if standing(at) != FREE {
+                return Some(gone);
+            }
+            if at == self.end {
+                return None;
+            }
+            let (x, z) = (at.0 + step_x as i32, at.1 + step_z as i32);
+            let (across_x, across_z) = (
+                step_z == 0 || (step_x != 0 && next_x <= next_z),
+                step_x == 0 || (step_z != 0 && next_z <= next_x),
+            );
+            if across_x
+                && across_z
+                && standing((x, at.1)) == BLOCKED
+                && standing((at.0, z)) == BLOCKED
+            {
+                return Some(gone + 1);
+            }
+            if across_x {
+                at.0 = x;
+                next_x += FINE * along_z;
+            }
+            if across_z {
+                at.1 = z;
+                next_z += FINE * along_x;
+            }
+        }
+    }
+}
+
+/// How far ahead along a path a straight line reaches, of `ahead` cells: to
+/// one that is `clear`, with the next one after it not, or 0. It tries the
+/// furthest, comes a sixteenth of the way nearer each time until it finds
+/// one, and halves its way back out from there.
+///
+/// Not always the very furthest: one could be clear between two that were
+/// tried and are not. But a path across the map is well over a thousand cells
+/// and turns with the coast all the way, and to try every cell from every
+/// turn takes longer than finding the path did.
+fn reach_of_line(ahead: usize, mut clear: impl FnMut(usize) -> bool) -> usize {
+    // The nearest tried that is not clear, and then the furthest that is.
+    let mut beyond = ahead + 1;
+    let mut reach = ahead;
+    while reach > 0 && !clear(reach) {
+        beyond = reach;
+        reach -= (reach / 16).max(1);
+    }
+    while reach + 1 < beyond {
+        let between = reach.midpoint(beyond);
+        if clear(between) {
+            reach = between;
+        } else {
+            beyond = between;
+        }
+    }
+    reach
+}
 
 /// Cut a cell path down to the corners that matter: from each point, skip
-/// ahead to the furthest cell in a straight, clear line.
+/// ahead as far as a straight, clear line reaches ([`reach_of_line`]).
 ///
 /// The path is smoothed a stretch at a time, a stretch being cells all on
 /// road or all off it, so the waypoints still join and leave a road where
 /// the path does. Along a road, a line must stay on the road, so a unit
 /// follows a road round its corners instead of cutting across.
 ///
-/// A line is clear when every point checked along it is ([`line_points`]),
-/// whatever order they are looked at in. From one point the lines are tried
-/// to the far end of the stretch first and then to each cell before it, so
-/// each is close to the last, and what blocked the last usually blocks this
-/// one about as far along. Those points are looked at first: a long path
-/// through woods would otherwise walk every line up to the same tree, for
-/// each of its hundreds of cells.
+/// A line is clear when every cell it goes through is ([`Line::blocked`]). A
+/// path that runs along the water's edge is walked cell by cell there.
+///
+/// Each line tried from one point is close to the last, and what blocked the
+/// last usually blocks this one about as far along, so that is looked at
+/// first: a long path through woods would otherwise follow every line up to
+/// the same tree.
+///
+/// Returns how many cells it looked at as well.
 fn smooth(
     map: &GameMap,
     obstacles: &Obstacles,
@@ -1501,73 +1859,50 @@ fn smooth(
     walker: &Walker,
     from: (f32, f32),
     cells: &[Cell],
-) -> Vec<(f32, f32)> {
-    smooth_counting(map, obstacles, roads, walker, from, cells).0
-}
-
-/// [`smooth`], and how many points it looked at.
-fn smooth_counting(
-    map: &GameMap,
-    obstacles: &Obstacles,
-    roads: &Roads,
-    walker: &Walker,
-    from: (f32, f32),
-    cells: &[Cell],
 ) -> (Vec<(f32, f32)>, usize) {
-    let mut waypoints = Vec::new();
-    let looked_at = std::cell::Cell::new(0);
-    let mut at = from;
-    let mut i = 0;
-    // The stretch `i` is in: whether it is road, and its last cell.
-    let mut road = false;
-    let mut end = 0;
-    while i < cells.len() {
-        if i == 0 || i > end {
-            road = on_road(roads, cells[i]);
-            end = i;
-            while end + 1 < cells.len() && on_road(roads, cells[end + 1]) == road {
-                end += 1;
-            }
-        }
-        let mut furthest = i;
-        // How far from `at` the last line was blocked, in tiles.
-        let mut blocked_at: Option<f32> = None;
-        for j in (i + 1..=end).rev() {
-            let next = cell_centre(cells[j]);
-            let length = shared::distance(at.0, at.1, next.0, next.1);
-            let steps = line_steps(length);
-            // Whether the line may pass one of its points without squeezing
-            // diagonally between two blocked cells that touch only at a corner.
-            let passes = |point: i32| {
-                looked_at.set(looked_at.get() + 1);
-                let (px, pz) = line_point(at, next, steps, point - 1);
-                let (x, z) = line_point(at, next, steps, point);
-                step_free(map, obstacles, walker, px, pz, x, z) && (!road || roads.at(x, z))
-            };
-            let again = blocked_at.and_then(|tiles| {
-                // The point that far along this line (any, for a line of no
-                // length), and a couple after it: the first blocked point
-                // of a line is just inside whatever blocks it, and this
-                // line may meet that a little further on.
-                let about = ((tiles / length * steps as f32) as i32).clamp(1, steps);
-                (0..BLOCKED_AGAIN)
-                    .map(|deeper| (about + 2 * deeper).min(steps))
-                    .find(|&point| !passes(point))
-            });
-            let blocked = again.or_else(|| (1..=steps).find(|&point| !passes(point)));
-            match blocked {
-                Some(point) => blocked_at = Some(length * point as f32 / steps as f32),
-                None => {
-                    furthest = j;
-                    break;
+    SCRATCH.with_borrow_mut(|scratch| {
+        // Only for what it remembers of each cell.
+        scratch.begin(map, cell_of(from.0, from.1));
+        let mut looks = 0;
+        let mut standing = |cell: Cell| {
+            looks += 1;
+            scratch.standing(map, obstacles, walker, cell)
+        };
+        let mut waypoints = Vec::new();
+        let mut at = from;
+        let mut i = 0;
+        // The stretch `i` is in: whether it is road, and its last cell.
+        let mut road = false;
+        let mut end = 0;
+        while i < cells.len() {
+            if i == 0 || i > end {
+                road = on_road(roads, cells[i]);
+                end = i;
+                while end + 1 < cells.len() && on_road(roads, cells[end + 1]) == road {
+                    end += 1;
                 }
             }
+            // How far along the last line was blocked.
+            let mut blocked: Option<i32> = None;
+            i += reach_of_line(end - i, |ahead| {
+                let line = Line::new(at, cells[i + ahead]);
+                let again = blocked.and_then(|steps| {
+                    // The same way along this one, or a little further on.
+                    (steps.max(1)..=(steps + 2).min(line.length()))
+                        .find(|&steps| standing(line.cell_after(steps)) != FREE)
+                });
+                blocked = again.or_else(|| line.blocked(&mut standing));
+                blocked.is_none()
+                    && (!road
+                        || line_points(at, cell_centre(cells[i + ahead]))
+                            .all(|(x, z)| roads.at(x, z)))
+            });
+            at = cell_centre(cells[i]);
+            waypoints.push(at);
+            i += 1;
         }
-        at = cell_centre(cells[furthest]);
-        waypoints.push(at);
-        i = furthest + 1;
-    }
-    (waypoints, looked_at.get())
+        (waypoints, looks)
+    })
 }
 
 #[cfg(test)]
@@ -1684,7 +2019,7 @@ mod tests {
             cell_of(to.0, to.1),
         )
         .expect("a way round");
-        let path = smooth(&map, &obstacles, &Roads::default(), &walker, from, &cells);
+        let (path, _) = smooth(&map, &obstacles, &Roads::default(), &walker, from, &cells);
         assert!(path.len() >= 2, "{path:?}");
         assert_eq!(*path.last().unwrap(), to);
         walk_is_clear(&map, &obstacles, from, &path);
@@ -1938,10 +2273,10 @@ mod tests {
         line_points(a, b).all(|(x, z)| roads.at(x, z))
     }
 
-    /// [`smooth`] the plain way, and how many points it looked at: every
-    /// line checked from its first point to the first that is blocked,
-    /// whatever the line before it ran into. `smooth` must give these
-    /// waypoints.
+    /// [`smooth`] the plain way, and how many cells it looked at: every line
+    /// followed from its start to the first cell that blocks it, whatever the
+    /// line before it ran into, and every cell asked of the map afresh.
+    /// `smooth` must give these waypoints.
     fn smooth_plainly(
         map: &GameMap,
         obstacles: &Obstacles,
@@ -1950,17 +2285,16 @@ mod tests {
         from: (f32, f32),
         cells: &[Cell],
     ) -> (Vec<(f32, f32)>, usize) {
-        let looked_at = std::cell::Cell::new(0);
-        // Whether every point checked along a line is `ok` (as `clear_line`
-        // and `keeps_to_road`).
-        let all_steps = |a: (f32, f32), b: (f32, f32), road: bool| {
-            let steps = line_steps(shared::distance(a.0, a.1, b.0, b.1));
-            (1..=steps).all(|point| {
-                looked_at.set(looked_at.get() + 1);
-                let (px, pz) = line_point(a, b, steps, point - 1);
-                let (x, z) = line_point(a, b, steps, point);
-                step_free(map, obstacles, walker, px, pz, x, z) && (!road || roads.at(x, z))
-            })
+        let mut looks = 0;
+        let mut standing = |cell: Cell| {
+            looks += 1;
+            if !cell_free(map, obstacles, walker, cell) {
+                BLOCKED
+            } else if at_the_edge(map, walker.domain, cell) {
+                EDGE
+            } else {
+                FREE
+            }
         };
         let mut waypoints = Vec::new();
         let mut at = from;
@@ -1971,19 +2305,16 @@ mod tests {
             while end + 1 < cells.len() && on_road(roads, cells[end + 1]) == road {
                 end += 1;
             }
-            let mut furthest = i;
-            for j in (i + 1..=end).rev() {
-                let next = cell_centre(cells[j]);
-                if all_steps(at, next, road) {
-                    furthest = j;
-                    break;
-                }
-            }
-            at = cell_centre(cells[furthest]);
+            i += reach_of_line(end - i, |ahead| {
+                let to = cells[i + ahead];
+                Line::new(at, to).blocked(&mut standing).is_none()
+                    && (!road || keeps_to_road(roads, at, cell_centre(to)))
+            });
+            at = cell_centre(cells[i]);
             waypoints.push(at);
-            i = furthest + 1;
+            i += 1;
         }
-        (waypoints, looked_at.get())
+        (waypoints, looks)
     }
 
     /// Numbers from a fixed sequence, for made-up worlds: each call gives
@@ -2041,6 +2372,66 @@ mod tests {
     }
 
     #[test]
+    fn a_line_goes_through_every_cell_there_is_a_point_of_it_in() {
+        // Lines from anywhere to the centre of a cell, short and long, along
+        // the axes, exactly diagonal and in between.
+        let mut next = sequence(7);
+        for i in 0..400 {
+            let far = [3, 12, 90][i % 3];
+            let end = (next(2 * far) - far, next(2 * far) - far);
+            let from = match i % 4 {
+                0 => cell_centre((next(2 * far) - far, next(2 * far) - far)),
+                1 => cell_centre((end.0 + far, end.1 - far)),
+                _ => (
+                    (next(200 * far) - 100 * far) as f32 / 317.0,
+                    (next(200 * far) - 100 * far) as f32 / 317.0,
+                ),
+            };
+            let line = Line::new(from, end);
+            let mut through = Vec::new();
+            let blocked = line.blocked(|cell| {
+                through.push(cell);
+                FREE
+            });
+            assert_eq!(blocked, None);
+            assert_eq!(through.last(), Some(&end), "{from:?} -> {end:?}");
+            // (Corners it goes exactly through are asked about as well.)
+            assert!(through.len() as i32 <= 4 * (line.length() + 1));
+            // Every point of it is in one of them, but for those too near
+            // the line between two cells to say.
+            let to = cell_centre(end);
+            let looks = 40 * (line.length() + 1);
+            for look in 0..=looks {
+                let (x, z) = line_point(from, to, looks, look);
+                let sure = |at: f32| ((at * 2.0 + 0.5).rem_euclid(1.0) - 0.5).abs() < 0.49;
+                assert!(
+                    through.contains(&cell_of(x, z)) || !sure(x) || !sure(z),
+                    "{from:?} -> {end:?} at {x}, {z}"
+                );
+            }
+            for steps in 1..=line.length() {
+                let cell = line.cell_after(steps);
+                assert!(through.contains(&cell), "{from:?} -> {end:?}: {cell:?}");
+            }
+            // Blocked anywhere, it says how far along that is.
+            let wall = through[next(through.len() as i32) as usize];
+            let stands = |cell: Cell| if cell == wall { BLOCKED } else { FREE };
+            if let Some(steps) = line.blocked(stands) {
+                let (dx, dz) = (wall.0 - line.start.0, wall.1 - line.start.1);
+                assert_eq!(steps, dx.abs().max(dz.abs()));
+            }
+        }
+        // Squeezing between two that touch only at a corner blocks it too,
+        // and passing the corner of one does not.
+        let line = Line::new((0.0, 0.0), (4, 4));
+        let between = |walls: &[Cell]| {
+            line.blocked(|cell| if walls.contains(&cell) { BLOCKED } else { FREE })
+        };
+        assert_eq!(between(&[(2, 1), (1, 2)]), Some(2));
+        assert_eq!(between(&[(2, 1)]), None);
+    }
+
+    #[test]
     fn smoothing_gives_the_waypoints_of_checking_every_line_in_full() {
         let mut next = sequence(2024);
         // Walks smoothed, and waypoints they were cut down to, so the test
@@ -2077,7 +2468,7 @@ mod tests {
                     centre.0 + (next(41) - 20) as f32 / 100.0,
                     centre.1 + (next(41) - 20) as f32 / 100.0,
                 );
-                let smoothed = smooth(&map, &obstacles, &roads, &walker, from, &cells);
+                let (smoothed, _) = smooth(&map, &obstacles, &roads, &walker, from, &cells);
                 let (plain, _) = smooth_plainly(&map, &obstacles, &roads, &walker, from, &cells);
                 assert_eq!(
                     smoothed, plain,
@@ -2086,7 +2477,7 @@ mod tests {
                 // And as a blocked unit plans again: from its next cell.
                 let first = cell_centre(cells[0]);
                 assert_eq!(
-                    smooth(&map, &obstacles, &roads, &walker, first, &cells[1..]),
+                    smooth(&map, &obstacles, &roads, &walker, first, &cells[1..]).0,
                     smooth_plainly(&map, &obstacles, &roads, &walker, first, &cells[1..]).0,
                     "{kind:?} {start:?} -> {goal:?} as {walker:?}, again"
                 );
@@ -2106,7 +2497,7 @@ mod tests {
     }
 
     #[test]
-    fn smoothing_a_long_way_through_woods_looks_at_few_points() {
+    fn smoothing_a_long_way_through_woods_looks_at_few_cells() {
         // Rows of trees across the way, each with a gap every nine tiles
         // and the gaps of one row between those of the next, so the path
         // winds through for a couple of hundred cells, and every line from
@@ -2130,18 +2521,16 @@ mod tests {
         let (start, goal) = (cell_of(from.0, from.1), cell_of(to.0, to.1));
         let cells = find_path(&map, &obstacles, &roads, &walker, start, goal).unwrap();
         assert!(cells.len() > 250, "{}", cells.len());
-        let (smoothed, looked_at) =
-            smooth_counting(&map, &obstacles, &roads, &walker, from, &cells);
+        let (smoothed, looks) = smooth(&map, &obstacles, &roads, &walker, from, &cells);
         assert!(smoothed.len() > 10, "{smoothed:?}");
         walk_is_clear(&map, &obstacles, from, &smoothed);
-        let (plain, plainly_looked_at) =
-            smooth_plainly(&map, &obstacles, &roads, &walker, from, &cells);
+        let (plain, plain_looks) = smooth_plainly(&map, &obstacles, &roads, &walker, from, &cells);
         assert_eq!(smoothed, plain);
-        // The lines that are clear in full, and a point or two of each that
-        // isn't.
+        // A dozen for each cell of the path. Following every line up to what
+        // blocks it takes several times that.
         assert!(
-            looked_at * 10 < plainly_looked_at,
-            "{looked_at} against {plainly_looked_at} for {} cells",
+            looks < 15 * cells.len() && looks * 3 < plain_looks,
+            "{looks} against {plain_looks} for {} cells",
             cells.len()
         );
     }
@@ -2217,7 +2606,7 @@ mod tests {
         assert!(path_cost(&roads, start, &near) < path_cost(&roads, start, &straight.unwrap()));
 
         // Smoothed, it still follows the road rather than cutting across.
-        let waypoints = smooth(&map, &obstacles, &roads, &walker, from, &near);
+        let (waypoints, _) = smooth(&map, &obstacles, &roads, &walker, from, &near);
         assert!(
             waypoints.iter().any(|&(x, z)| z == 0.0 && x > 0.0),
             "{waypoints:?}"
@@ -2334,6 +2723,82 @@ mod tests {
             cost * 100 <= cheapest * LONG_WALK_WEIGHT,
             "{cost} against {cheapest}"
         );
+    }
+
+    #[test]
+    fn the_way_round_the_water_is_known_and_costs_little_more_than_the_cheapest() {
+        // On coasts with woods, buildings and roads about, to goals with
+        // water across the way: what is left of the walk is right from the
+        // start, near enough, and the path keeps to what a long walk may
+        // cost. So does the path to a goal close by, which shares what was
+        // worked out for the first and is spared most of it.
+        let mut next = sequence(31);
+        let walker = Walker::default();
+        let mut walks = 0;
+        for (kind, seed) in [
+            (MapKind::Riverlands, 3),
+            (MapKind::InlandSea, 4),
+            (MapKind::TwinBays, 5),
+        ] {
+            let map = GameMap::generate(kind, seed, 72);
+            let (obstacles, roads) = scattered(&map, &mut next);
+            let land = map.land_regions();
+            let on = |cell: Cell| {
+                let (x, z) = cell_centre(cell);
+                land.at(x, z)
+            };
+            let mut found = 0;
+            while found < 4 {
+                let mut spot = || {
+                    let at = (next(260) - 130, next(260) - 130);
+                    nearest_free_cell(&map, &obstacles, &walker, at)
+                };
+                let (Some(start), Some(goal)) = (spot(), spot()) else {
+                    continue;
+                };
+                let beside = (goal.0 + next(13) - 6, goal.1 + next(13) - 6);
+                if on(start) != on(goal)
+                    || on(beside) != on(goal)
+                    || !cell_free(&map, &obstacles, &walker, beside)
+                {
+                    continue;
+                }
+                let mut coasts = coasts::Coasts::default();
+                let guide = coasts.guide(&map, &roads, Domain::Land, start, goal);
+                let Some(left) = guide.map(|mut guide| guide.estimate(start)) else {
+                    continue;
+                };
+                let least = cheapest(&map, &obstacles, &roads, start, goal);
+                if least == u32::MAX || least < LONG_WALK {
+                    continue;
+                }
+                assert!(
+                    left * 100 <= least * 105 && left * 100 >= least * 80,
+                    "{kind:?} {start:?} -> {goal:?}: {left} for {least}"
+                );
+                SCRATCH.with_borrow_mut(|scratch| scratch.coasts.forget());
+                let plan = |to| find_path_counting(&map, &obstacles, &roads, &walker, start, to);
+                let (path, first) = plan(goal);
+                let path = path.expect("a way");
+                assert_eq!(path.last(), Some(&goal), "{kind:?} from {start:?}");
+                let cost = path_cost(&roads, start, &path);
+                assert!(cost * 100 <= least * LONG_WALK_WEIGHT, "{cost} {least}");
+
+                let least = cheapest(&map, &obstacles, &roads, start, beside);
+                let (path, second) = plan(beside);
+                if least == u32::MAX {
+                    continue;
+                }
+                let path = path.expect("a way");
+                assert_eq!(path.last(), Some(&beside), "{kind:?} from {start:?}");
+                let cost = path_cost(&roads, start, &path);
+                assert!(cost * 100 <= least * LONG_WALK_WEIGHT, "{cost} {least}");
+                assert!(second < first + 500, "{second} after {first}");
+                found += 1;
+            }
+            walks += found;
+        }
+        assert_eq!(walks, 12);
     }
 
     #[test]

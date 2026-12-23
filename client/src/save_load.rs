@@ -923,7 +923,7 @@ mod tests {
         // cultures and the art, come out the same; what was last chosen for
         // a new match stays as it was.
         let mut resumed = GameSetupData::default();
-        resumed.start_tutorial();
+        resumed.start_tutorial(0);
         resumed.ai_opponents = 7;
         let chosen = (resumed.map, resumed.color, resumed.seed);
         resumed.lead(loaded.setup.rulers.first().and_then(Option::as_ref));
@@ -976,7 +976,7 @@ mod tests {
             save_of("x", session, setup, &roster, SavedView::default()).is_err()
         };
         let mut tutorial = setup.clone();
-        tutorial.start_tutorial();
+        tutorial.start_tutorial(0);
         assert!(nothing(&mut session, &tutorial));
         assert!(nothing(&mut SimSession::default(), &setup));
         let mut remote = SimSession::default();

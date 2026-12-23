@@ -36,7 +36,10 @@ use crate::{accounts, events, http, hub, signin, stats, unix_now, AppState, Even
 const SESSION_COOKIE: &str = "rise_stats_session";
 const SESSION_MAX_AGE: i64 = 7 * 86_400;
 const HMAC_BLOCK: usize = 64;
-const TUTORIAL_STEPS: [&str; 8] = [
+/// The tutorial's steps by number, from 1, as the client counts them
+/// (`STEPS` in `client/src/ui/tutorial/steps.rs`; a test there compares the
+/// two). Reports already kept name steps by number: only ever add to the end.
+const TUTORIAL_STEPS: [&str; 26] = [
     "Select your citizens",
     "Build a farm",
     "Cut wood",
@@ -45,6 +48,24 @@ const TUTORIAL_STEPS: [&str; 8] = [
     "Build a barracks",
     "Raise an army",
     "Attack",
+    "Build a library",
+    "Start your research",
+    "Send out a scout",
+    "Enter a new age",
+    "Found a second city",
+    "Build a university",
+    "Train scholars",
+    "Build a market",
+    "Sell at the market",
+    "Work a rare resource",
+    "Open a trade route",
+    "Build a stable",
+    "Set a rally point",
+    "Raise a mixed army",
+    "March on your rival",
+    "Guard your home",
+    "Take the capital",
+    "Hold the city",
 ];
 const FALLBACK_HTML: &str = concat!(
     "<!DOCTYPE html>\n",
