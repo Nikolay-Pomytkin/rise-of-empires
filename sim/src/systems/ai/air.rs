@@ -784,7 +784,7 @@ impl<'a> Turn<'a> {
     /// everyone it has.
     fn look_at_a_city(&mut self, wing: &Wing, ready: &mut Ready, gunners: &[(Point, f32, f32)]) {
         let mut best: Option<(f32, EntityId, Point)> = None;
-        for city in self.enemy_cities().filter(|city| self.wants_a_look(city)) {
+        for city in self.enemy_cities().filter(|c| self.is_worth_a_flight(c)) {
             let Some(place) = self.explored_part_of(city) else {
                 continue;
             };
@@ -801,7 +801,7 @@ impl<'a> Turn<'a> {
             }
         }
         if let Some((_, city, place)) = best {
-            self.has_sent_to(city);
+            self.has_flown_to(city);
             self.raid(wing, ready, place, 1);
         }
     }

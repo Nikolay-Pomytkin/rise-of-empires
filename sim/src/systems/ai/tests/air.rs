@@ -546,16 +546,13 @@ fn with_nothing_worth_bombs_one_squadron_looks_at_a_city() {
     assert_flown(&table, &[look(base, THERE)]);
     let (old, _) = curious(INDUSTRIAL, minutes(3));
     assert_eq!(raids(&old), [(THERE, 1)]);
-    let (fresh, _) = curious(INDUSTRIAL, minutes(3) - 1);
-    assert_eq!(raids(&fresh), []);
-    // Whatever comes of it, nobody else goes there for a while: no scout
-    // either.
-    let twice = turn_orders_as(&table, &hard(), |turn| {
-        turn.send_raids(&Campaign::default());
-        turn.send_raids(&Campaign::default());
-        assert!(!turn.wants_a_look(turn.enemy_cities().next().unwrap()));
-    });
-    assert_eq!(raids_in(&twice), [(THERE, 1)]);
+    let (recent, _) = curious(INDUSTRIAL, minutes(3) - 1);
+    assert_eq!(raids(&recent), []);
+    // Whatever comes of it, no other goes there for three minutes.
+    let mut mind = fresh();
+    let mut looks = |now: u64| raids_in(&table.decide_as(&hard(), now, &mut mind)).len();
+    let times = [100, 110, 99 + minutes(3), 100 + minutes(3)];
+    assert_eq!(times.map(&mut looks), [1, 0, 0, 1]);
     // A raid comes first, and whoever that leaves has a look.
     let well = (56.0, 20.0);
     standing(&mut table, RIVAL, BuildingType::OilWell, well);

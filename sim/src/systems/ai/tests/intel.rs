@@ -134,18 +134,23 @@ fn what_it_has_in_sight_is_what_the_sim_marks_explored() {
     let mut dice = Dice(5);
     let mut roll = |span: u64| dice.below(span * 8) as f32 / 8. - span as f32 / 2.;
     for _ in 0..40 {
-        let mut table = Table::new();
-        table.view.buildings.clear();
+        let mut w = Watch::new();
+        w.world.view.buildings.clear();
         for kind in [UnitType::Scout, UnitType::Infantry, UnitType::Citizen] {
-            table.unit(kind, None);
-            let unit = table.view.units.last_mut().unwrap();
-            (unit.x, unit.z) = (roll(128), roll(128));
+            w.mine(kind, (roll(128), roll(128)));
         }
-        let mut explored = Exploration::new(table.map.half());
-        for u in &table.view.units {
-            let sight = table.data.unit_defs.for_type(u.unit_type).unwrap().sight;
+        let mut explored = Exploration::new(w.world.map.half());
+        for u in &w.world.view.units {
+            let units = &w.world.data.unit_defs;
+            let sight = units.for_type(u.unit_type).unwrap().sight;
             explored.see(ME, u.x, u.z, sight);
         }
+        // A squadron up there shows what it flies over by the same rule.
+        let squadron = w.squadron(ME, EntityId(1), (0., 0.));
+        let at = (roll(128), roll(128));
+        w.flies(squadron, at);
+        explored.see(ME, at.0, at.1, 9.);
+        let table = w.world;
         let regions = table.map.land_regions();
         let rules = table.rules(Some(&regions));
         let sight = Sight::of(ME, &table.view, &rules, &Modifiers::default());
@@ -413,10 +418,9 @@ fn its_squadrons_show_it_what_they_fly_over() {
     w.flies(own, (45., 0.));
     let view = w.looks(40);
     assert!(buildings(&view).contains(&city) && !buildings(&view).contains(&well));
-    assert_eq!(
-        (units(&view).contains(&engine), view.news[&city]),
-        (true, 0)
-    );
+    assert!(units(&view).contains(&engine));
+    // That is no look at who holds the city: most of them wait further out.
+    assert_eq!(view.news[&city], u64::MAX);
     w.flies(own, (45., 0.)).tier = 2;
     let view = w.looks(60);
     assert!(buildings(&view).contains(&well));
