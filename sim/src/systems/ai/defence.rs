@@ -10,9 +10,13 @@ type Point = (f32, f32);
 const TOGETHER: f32 = 10.;
 /// A soldier who fights this near a band is fighting that one.
 const AT_GRIPS: f32 = 12.;
-/// Those it sends count for this many times those they go for: they win it
-/// with nearly two thirds of them left.
+/// Those it has to send count for this many times those they go for: they win
+/// it with nearly two thirds of them left.
 const ENOUGH: f32 = 1.3;
+/// Who has nothing better to do and is there within so many seconds goes
+/// along, up to this many times: of twice as many only half as many fall.
+const PLENTY: f32 = 2.5;
+const NEARBY: f32 = 15.;
 /// With everyone at home counting for less than this part of a band, nobody goes
 /// out to it: they wait in the city for those who are being trained.
 const HOPELESS: f32 = 0.75;
@@ -69,8 +73,10 @@ impl Band<'_> {
 /// What it does about those on its land.
 #[derive(Debug, Default)]
 pub(super) struct Answer {
-    /// Whom each of its soldiers goes for, and where that one is.
+    /// Whom each of the soldiers it needs goes for, and where that one is.
     pub meets: BTreeMap<EntityId, (EntityId, Point)>,
+    /// The same for those who go along unless they set out.
+    pub helps: BTreeMap<EntityId, (EntityId, Point)>,
     /// Where those wait who are too few to go.
     pub waits: BTreeMap<EntityId, Point>,
     /// The band at a city or among its citizens that those at home can't
@@ -184,13 +190,15 @@ impl Turn<'_> {
     }
 
     /// Who of `guard`, its soldiers at home, goes for which of `bands`, each
-    /// with as many as it takes: those who are there soonest.
+    /// with as many as it takes, those who are there soonest, and with those
+    /// who are left over and near.
     pub(super) fn answer(&self, guard: &[&UnitView], bands: &[Band]) -> Answer {
         let mut answer = Answer::default();
         if bands.is_empty() {
             return answer;
         }
         let modifiers = self.modifiers();
+        let mut fights = Vec::new();
         for (index, band) in bands.iter().enumerate() {
             let counts = |u: &UnitView| self.counts(u, band, &modifiers);
             let (mut there, mut free) = (0., Vec::new());
@@ -223,13 +231,29 @@ impl Turn<'_> {
                 }
                 continue;
             }
-            for (_, u, foe) in free {
-                if there >= band.worth * ENOUGH {
+            free.retain(|(_, u, foe)| {
+                let needed = there < band.worth * ENOUGH;
+                if needed {
+                    there += counts(u);
+                    answer.waits.remove(&u.id);
+                    answer.meets.insert(u.id, *foe);
+                }
+                !needed
+            });
+            free.retain(|(takes, ..)| *takes <= NEARBY);
+            fights.push((band, there, free));
+        }
+        for (band, mut there, near) in fights {
+            for (_, u, foe) in near {
+                let busy = answer.meets.contains_key(&u.id) || answer.waits.contains_key(&u.id);
+                if busy || answer.helps.contains_key(&u.id) {
+                    continue;
+                }
+                if there >= band.worth * PLENTY {
                     break;
                 }
-                there += counts(u);
-                answer.waits.remove(&u.id);
-                answer.meets.insert(u.id, foe);
+                there += self.counts(u, band, &modifiers);
+                answer.helps.insert(u.id, foe);
             }
         }
         answer

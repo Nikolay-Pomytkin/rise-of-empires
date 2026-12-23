@@ -102,20 +102,21 @@ fn a_few_go_for_a_raider_and_the_rest_stay() {
     }
     come(&mut t, Cavalry, 1, (14., 0.));
     let meets = sent(&t.decide_as(&hard(), 1, &mut fresh()));
-    assert_eq!(kinds(&t, &meets), [Cavalry; 2]);
+    assert_eq!(kinds(&t, &meets), [Cavalry; 3]);
     assert!(meets.iter().all(|(_, at)| *at == (14., 0.)), "{meets:?}");
     // One on foot by whoever is nearest.
     t.view.units.pop();
     come(&mut t, Infantry, 1, (14., 0.));
     let meets = sent(&t.decide_as(&hard(), 1, &mut fresh()));
-    assert_eq!(kinds(&t, &meets), [Infantry; 2]);
-    // Fewer go for those they beat, and more for those who beat them.
+    assert_eq!(kinds(&t, &meets), [Infantry; 3]);
+    // Fewer go for those they beat, and more for those who beat them. Nobody
+    // on foot goes along after horsemen who aren't near.
     let against = |unit: UnitType| {
         let mut t = at_home(&[(Infantry, 12)]);
         come(&mut t, unit, 3, (16., 0.));
         sent(&t.decide_as(&hard(), 1, &mut fresh())).len()
     };
-    assert_eq!([Cavalry, Infantry, Archer].map(against), [4, 4, 5]);
+    assert_eq!([Cavalry, Infantry, Archer].map(against), [4, 8, 9]);
     // The other levels send everybody.
     let all = AiProfile {
         measured: false,
@@ -137,16 +138,16 @@ fn a_few_go_for_a_raider_and_the_rest_stay() {
 fn those_who_fight_already_count() {
     let mut t = at_home(&[(Infantry, 8)]);
     come(&mut t, Infantry, 2, (14., 0.));
-    assert_eq!(sent(&t.decide_as(&hard(), 1, &mut fresh())).len(), 3);
+    assert_eq!(sent(&t.decide_as(&hard(), 1, &mut fresh())).len(), 5);
     for u in &mut t.view.units[..2] {
         (u.x, u.engaged) = (13., true);
     }
-    assert_eq!(sent(&t.decide_as(&hard(), 1, &mut fresh())).len(), 1);
+    assert_eq!(sent(&t.decide_as(&hard(), 1, &mut fresh())).len(), 3);
     // Not those who fight somewhere else.
     for u in &mut t.view.units[..2] {
         u.x = -16.;
     }
-    assert_eq!(sent(&t.decide_as(&hard(), 1, &mut fresh())).len(), 3);
+    assert_eq!(sent(&t.decide_as(&hard(), 1, &mut fresh())).len(), 5);
 }
 
 #[test]
@@ -157,19 +158,43 @@ fn every_band_is_met_the_one_at_the_city_first() {
     come(&mut t, Infantry, 3, (9., 0.));
     let meets = sent(&t.decide_as(&hard(), 1, &mut fresh()));
     let near = |x: f32| meets.iter().filter(|(_, at)| at.0 == x).count();
-    assert_eq!((near(9.), near(-18.)), (4, 3));
+    // Four and three are needed, and the other two help at the city.
+    assert_eq!((near(9.), near(-18.)), (4 + 2, 3));
     // With hands for one of them only, the city comes first.
     t.view.units.drain(..4);
     let meets = sent(&t.decide_as(&hard(), 1, &mut fresh()));
     assert!(meets.len() == 4 && meets.iter().all(|(_, at)| at.0 == 9.));
-    // They needn't stand in one place to have come together: six go for these
-    // four, not two for each of them.
-    let mut t = at_home(&[(Infantry, 9)]);
+    // They needn't stand in one place to have come together: ten go for these
+    // four, not three for each of them.
+    let mut t = at_home(&[(Infantry, 14)]);
     for step in 0..4 {
         come(&mut t, Infantry, 1, (-8. - 4. * step as f32, 8.));
     }
     let meets = sent(&t.decide_as(&hard(), 1, &mut fresh()));
-    assert_eq!(meets.len(), 6, "{meets:?}");
+    assert_eq!(meets.len(), 10, "{meets:?}");
+}
+
+#[test]
+fn whoever_has_nothing_better_to_do_goes_along() {
+    // Two are needed for a raider, and a third goes along if it isn't far.
+    let go = |far: f32| {
+        let mut t = at_home(&[(Infantry, 9)]);
+        for u in &mut t.view.units {
+            (u.x, u.z) = (20. - far, 4.);
+        }
+        come(&mut t, Infantry, 1, (20., 4.));
+        sent(&t.decide_as(&hard(), 1, &mut fresh())).len()
+    };
+    assert_eq!([10., 39., 40.].map(go), [3, 3, 2]);
+    // They set out all the same when it is time to.
+    let mut t = at_home(&[(Infantry, 14)]);
+    come(&mut t, Infantry, 1, (18., 0.));
+    let mut mind = fresh();
+    let orders = sent(&t.decide_as(&hard(), 100, &mut mind));
+    assert_ne!(mind.campaign, Campaign::default());
+    // Two meet the raider, one keeps watch, and everyone else goes.
+    let to = |x: f32| orders.iter().filter(|(_, at)| at.0 == x).count();
+    assert_eq!((to(18.), to(60.)), (2, 11), "{orders:?}");
 }
 
 #[test]

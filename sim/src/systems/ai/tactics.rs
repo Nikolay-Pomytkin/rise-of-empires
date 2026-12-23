@@ -349,7 +349,8 @@ impl<'a> Turn<'a> {
             if u.engaged {
                 continue;
             }
-            if let Some(&(foe, at)) = answer.meets.get(&u.id) {
+            let foe = answer.meets.get(&u.id).or(answer.helps.get(&u.id));
+            if let Some(&(foe, at)) = foe {
                 if u.moving && !self.turn_comes(u) {
                     continue;
                 }
