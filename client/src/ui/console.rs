@@ -24,9 +24,9 @@ use crate::input::SelectionState;
 use crate::session::SimSession;
 use crate::settings::Settings;
 
-/// The console is as wide as the left panel below it. On a
-/// small window it is no narrower than this, wide enough for most lines not
-/// to wrap, and can extend above the next panel.
+/// The console is as wide as the left panel below it, but no narrower than
+/// this: wide enough for most lines not to wrap. It can extend above the
+/// next panel.
 const MIN_WIDTH: f32 = 420.0;
 /// The log shows this many lines; older ones are dropped.
 const LOG_LINES: usize = 9;

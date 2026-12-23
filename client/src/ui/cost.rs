@@ -83,6 +83,11 @@ impl Fitted {
         text.fold(glyph(self.size), f32::max)
     }
 
+    /// How many lines it takes.
+    pub fn lines(&self) -> usize {
+        self.lines.len().max(1)
+    }
+
     pub fn width(&self) -> f32 {
         match &self.free {
             Some(free) => free.size().x,

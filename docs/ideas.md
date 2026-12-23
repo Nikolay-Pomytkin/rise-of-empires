@@ -11,7 +11,7 @@ These are candidates for 0.13.0 and beyond. Release scope is still open. The sug
 | 3 | Smarter opponents | Large | Face raids on exposed workplaces, flanking maneuvers, retreats, coordinated naval invasions and defenses at chokepoints. Give expansionists, isolationists, merchants and warmongers distinct strategies. |
 | 4 | Research screen | Medium | Browse illustrated technologies by age, inspect prerequisites and unlocks, and plan research while keeping quick actions at the library. |
 | 5 | Web performance and loading | Medium | Measure time to the first playable frame with a cold and warm cache, download size across a match and frame times in busy late-game scenes. Use the [WebGL2 checks](visual-roadmap.md#webgl2-checks-alongside-the-art-work) to identify bottlenecks. |
-| 6 | Lower HUD and minimap | Medium | Revisit commands, selection details, portraits and the minimap together. Keep the Crown top bar and leave the lower HUD unchanged until a design is chosen. |
+| 6 | Minimap | Small | The menu now has most of the lower HUD's room, with names and prices on its buttons, and the selection is a small box beside it. The minimap kept its frame and size. See whether it should change to match. |
 
 ## Longer-term ideas
 

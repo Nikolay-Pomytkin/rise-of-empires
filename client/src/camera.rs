@@ -241,7 +241,8 @@ fn move_camera(
         // The minimap, a control group or a replay jump took over.
         *motion = CameraMotion::default();
     }
-    let (typing, over_ui) = contexts.ctx_mut().map_or((false, false), |ctx| {
+    let ctx = contexts.ctx_mut().ok();
+    let (typing, over_ui) = ctx.as_ref().map_or((false, false), |ctx| {
         (
             ctx.egui_wants_keyboard_input(),
             crate::ui::pointer_over_ui(ctx) || ctx.egui_is_using_pointer(),
@@ -284,7 +285,9 @@ fn move_camera(
             ortho.scale = state.zoom;
         }
     } else if let Some(pos) = cursor.filter(|_| settings.edge_pan_enabled) {
-        let pan_depth = hud.pan_depth(pos.x / scale, screen.bottom()) * scale;
+        // A box smaller than its place, or no menu, leaves the edge free.
+        let drawn = ctx.as_ref().map_or(hud, |ctx| hud.as_drawn(ctx));
+        let pan_depth = drawn.pan_depth(pos.x / scale, screen.bottom()) * scale;
         direction += camera_edge_pan(
             pos,
             size,

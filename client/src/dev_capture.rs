@@ -8,6 +8,8 @@
 //! or five gate levels with `gates_row_diag_medieval`. Set ROE_CAPTURE_SEQUENCE=1
 //! for a two-second sequence on `losses`, `march`, `fleet` or `armour`.
 //! `streets` compares the same lots and farm approach on real terrain.
+//! `hud_citizen+library+army` photographs the lower panels over a real town,
+//! one picture per thing selected: see [`hud`].
 //! ROE_ERA selects antiquity, medieval (default), industrial or modern.
 //! ROE_BIOME selects temperate (default), winter or desert. `streets_ai`
 //! instead freezes a real opponent's city at ROE_CAPTURE_TICK (default 4 min).
@@ -43,6 +45,8 @@ pub fn configure(
 
 #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
 mod field_review;
+#[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+pub(crate) mod hud;
 
 #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
 pub(crate) fn people_roster(scene: &str) -> crate::session::MatchRoster {
@@ -704,6 +708,12 @@ mod imp {
                 .add_systems(Startup, boot_dev_capture)
                 .add_systems(Update, prep_capture.before(crate::session::drive_sim))
                 .add_systems(
+                    PreUpdate,
+                    rest_the_pointer
+                        .after(bevy_egui::EguiPreUpdateSet::ProcessInput)
+                        .before(bevy_egui::EguiPreUpdateSet::BeginPass),
+                )
+                .add_systems(
                     Update,
                     (
                         dev_capture_tick
@@ -779,6 +789,23 @@ mod imp {
         capture.capture_scale = scale;
     }
 
+    /// No window means no mouse: a hover is given to the interface directly.
+    fn rest_the_pointer(
+        capture: Option<Res<DevCapture>>,
+        mut inputs: Query<&mut bevy_egui::EguiInput>,
+    ) {
+        let Some(capture) = capture.filter(|cfg| super::hud::subjects(&cfg.scene).is_some()) else {
+            return;
+        };
+        if capture.phase == Phase::WaitingArt {
+            return;
+        }
+        let frame = CAPTURE_WAIT_FRAMES.saturating_sub(capture.settle_frames);
+        for mut input in &mut inputs {
+            input.events.extend(super::hud::pointer(frame as usize));
+        }
+    }
+
     pub fn not_capturing(capture: Option<Res<DevCapture>>) -> bool {
         capture.is_none()
     }
@@ -795,6 +822,12 @@ mod imp {
             .unwrap_or("capture");
         let ext = output.extension().and_then(|s| s.to_str()).unwrap_or("png");
         let parent = output.parent().unwrap_or(std::path::Path::new("."));
+        if let Some(subjects) = super::hud::subjects(scene) {
+            return subjects
+                .into_iter()
+                .map(|subject| (1.0, parent.join(format!("{stem}_{subject}.{ext}"))))
+                .collect();
+        }
         if super::field_review::origin(scene).is_some() || scene.starts_with("gates_row_diag") {
             let scale = match scene {
                 "regiments" | "losses" => 0.48,
@@ -931,7 +964,9 @@ mod imp {
                 shots: capture_shots(&scene, &output),
                 sequence: matches!(scene.as_str(), "losses" | "march" | "fleet" | "armour")
                     && std::env::var_os("ROE_CAPTURE_SEQUENCE").is_some(),
-                show_hud: scene.starts_with("gate_panel_") || scene == "army_afloat",
+                show_hud: scene.starts_with("gate_panel_")
+                    || scene == "army_afloat"
+                    || super::hud::subjects(&scene).is_some(),
                 window_size,
                 shot_index: 0,
                 awaiting_save: false,
@@ -999,6 +1034,15 @@ mod imp {
         setup.opening = shared::Opening::Waterside;
         setup.seed = DEV_CAPTURE_SEED;
         settings.scenery = std::env::var_os("ROE_SCENERY").is_some();
+        if capture
+            .as_ref()
+            .is_some_and(|cfg| super::hud::subjects(&cfg.scene).is_some())
+        {
+            *settings = super::hud::settings();
+            setup.map = MapKind::Riverlands;
+            setup.ai_opponents = 2;
+            setup.difficulty = shared::AiDifficulty::Hard;
+        }
         next.set(GameState::InGame);
     }
 
@@ -1446,6 +1490,16 @@ mod imp {
             vec![AFLOAT_DOCK]
         } else {
             vec![PANEL_GATE]
+        }
+    }
+
+    /// What the next shot has selected.
+    fn shot_selection(capture: &DevCapture, session: &SimSession) -> Vec<EntityId> {
+        match (super::hud::subjects(&capture.scene), &session.current) {
+            (Some(subjects), Some(world)) => {
+                super::hud::select(subjects[capture.shot_index], world)
+            }
+            _ => capture_selection(&capture.scene),
         }
     }
 
@@ -2224,6 +2278,7 @@ mod imp {
         mut commands: Commands,
         mut session: NonSendMut<SimSession>,
         mut selection: ResMut<crate::input::SelectionState>,
+        mut groups: ResMut<crate::control_groups::ControlGroups>,
         art: Option<Res<ArtAssets>>,
         loading: Res<MatchArtLoading>,
         terrain: Query<(), With<crate::render::TerrainChunk>>,
@@ -2244,8 +2299,13 @@ mod imp {
                 return;
             }
             if capture.show_hud {
-                selection.active_player = PlayerId::PLAYER_1;
-                selection.select(capture_selection(&capture.scene));
+                selection.active_player = session.player;
+                selection.select(shot_selection(&capture, &session));
+            }
+            if let Some(world) = &session.current {
+                for (i, members) in super::hud::groups(world).into_iter().enumerate() {
+                    groups.set(i + 1, members);
+                }
             }
             let (zoom, _) = capture.shots[capture.shot_index];
             if let Ok((mut transform, mut projection, mut state)) = camera.single_mut() {
@@ -2263,7 +2323,12 @@ mod imp {
                     .as_ref()
                     .map(|snapshot| snapshot.entities.as_slice())
                     .unwrap_or(&[]);
-                let (fx, fz) = scene_camera_focus(&capture.scene, entities, shot_stem);
+                let (fx, fz) = match &session.current {
+                    Some(world) if super::hud::subjects(&capture.scene).is_some() => {
+                        super::hud::focus(&selection.selected, world)
+                    }
+                    _ => scene_camera_focus(&capture.scene, entities, shot_stem),
+                };
                 let screen = grid_to_screen(fx, fz);
                 transform.translation = Vec3::new(screen.x, screen.y, transform.translation.z);
             }
@@ -2323,8 +2388,8 @@ mod imp {
                 &mut session,
             );
             if capture.show_hud {
-                selection.active_player = PlayerId::PLAYER_1;
-                selection.select(capture_selection(&capture.scene));
+                selection.active_player = session.player;
+                selection.select(shot_selection(&capture, &session));
             }
             capture.settle_frames -= 1;
             if capture.settle_frames > 0 && !(capture.sequence && capture.settle_frames < 40) {

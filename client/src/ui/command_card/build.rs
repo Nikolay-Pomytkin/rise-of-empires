@@ -4,9 +4,9 @@
 use bevy_egui::egui::{self, pos2, vec2, Color32, FontId, Rect, Sense, Stroke, Ui};
 use shared::{BuildingCategory, BuildingType};
 
-use super::{
-    cost, floating, icon_tooltip, paint_cell, palette, theme, tooltip, tutorial_glow, Tile,
-};
+use super::floating::{self, COLUMNS, HEAD_GAP, TILE_GAP};
+use super::tile::Words;
+use super::{cost, icon_tooltip, palette, theme, tooltip, tutorial_glow, Tile};
 use crate::input::{BuildingPlacementState, InputState};
 use crate::ui::{BarLayout, Pin, Pins};
 
@@ -66,18 +66,25 @@ pub(super) fn show(
     let category = state.category;
     let open = state.catalog_focus.is_some();
     let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
-    let header = rect.with_max_y(rect.top() + (rect.height() * 0.23).clamp(20., 30.));
+    let (header, body) = header_and_body(rect);
     let control = if open {
         Control::Collapse
     } else {
         Control::Expand(state.placing.unwrap_or(first.kind))
     };
     let mut action = tabs(ui, header, category, wanted, control);
-    let body = rect.with_min_y(header.bottom() + 6.);
+    let size = grid_cell(body, category, entries.len(), 0).size();
+    let tiles: Vec<&Tile> = entries.iter().map(|entry| &entry.tile).collect();
+    let words = Words::plan(
+        ui.painter(),
+        &tiles,
+        size,
+        category == BuildingCategory::Wonder,
+    );
     for (i, entry) in entries.iter().enumerate() {
         let cell = grid_cell(body, category, entries.len(), i);
         let response = ui.interact(cell, ui.id().with(("building", entry.kind)), Sense::click());
-        paint_cell(ui, cell, &entry.tile, response.hovered());
+        words.paint_tile(ui, i, cell, &entry.tile, response.hovered());
         if cell.width() >= 28.
             && entry.tile.pin != Some(true)
             && (entry.tile.blocker.is_some() || entry.tile.pin.is_some())
@@ -111,11 +118,16 @@ pub(super) fn show(
 }
 
 fn lock(p: &egui::Painter, cell: Rect) {
-    let c = cell.right_top() + vec2(-8., 8.);
-    p.circle_filled(c, 7., palette::INK_DEEP);
-    p.circle_stroke(c - vec2(0., 1.8), 2.3, Stroke::new(1.25, palette::GOLD));
+    let k = (cell.width() / 62.).clamp(1., 1.4);
+    let c = cell.right_top() + vec2(-8., 8.) * k;
+    p.circle_filled(c, 7. * k, palette::INK_DEEP);
+    p.circle_stroke(
+        c - vec2(0., 1.8 * k),
+        2.3 * k,
+        Stroke::new(1.25 * k, palette::GOLD),
+    );
     p.rect_filled(
-        Rect::from_center_size(c + vec2(0., 1.8), vec2(7., 5.)),
+        Rect::from_center_size(c + vec2(0., 1.8 * k), vec2(7., 5.) * k),
         1.,
         palette::GOLD,
     );
@@ -136,23 +148,31 @@ fn click(response: &egui::Response, entry: &Entry) -> Option<Action> {
     }
 }
 
+/// The tabs, and the grid under them.
+fn header_and_body(rect: Rect) -> (Rect, Rect) {
+    let header = rect.with_max_y(rect.top() + floating::head_height(rect.height()));
+    (header, rect.with_min_y(header.bottom() + HEAD_GAP))
+}
+
 /// Keep every slot fixed even as buildings become available. Military has
-/// one row, Civilian and Wonders two. A short last row is left aligned.
+/// one row, Civilian and Wonders two. The first slot is where every card
+/// has its first tile, and a short last row is left aligned.
 fn grid_cell(body: Rect, category: BuildingCategory, count: usize, index: usize) -> Rect {
-    let rows = if category == BuildingCategory::Military {
-        1
-    } else {
-        2
+    let (rows, least) = match category {
+        BuildingCategory::Civilian => (2, COLUMNS),
+        BuildingCategory::Military => (1, 1),
+        BuildingCategory::Wonder => (2, 1),
     };
-    let cols = count.div_ceil(rows);
-    let gap = (body.width() / 95.).clamp(1., 4.);
-    let step = (body.width() + gap) / cols as f32;
-    let height = ((body.height() + gap) / rows as f32 - gap).min((step - gap) * 1.32);
-    let width = (step - gap).min(height * 1.22);
-    let x = body.left() + step * (index % cols) as f32 + (step - gap - width) * 0.5;
-    let y =
-        body.center().y + ((index / cols) as f32 - rows as f32 * 0.5) * (height + gap) + gap * 0.5;
-    Rect::from_min_size(pos2(x, y), vec2(width, height))
+    let cols = count.div_ceil(rows).max(least);
+    let step = |room: f32, cells: usize| (room + TILE_GAP) / cells as f32;
+    let step = vec2(step(body.width(), cols), step(body.height(), rows));
+    let width = step.x - TILE_GAP;
+    let height = (step.y - TILE_GAP).min(width * 1.35);
+    let at = vec2(
+        step.x * (index % cols) as f32,
+        (height + TILE_GAP) * (index / cols) as f32,
+    );
+    Rect::from_min_size(body.min + at, vec2(width, height))
 }
 
 enum Control {
@@ -291,16 +311,35 @@ fn tabs(
     action
 }
 
-/// Above the selected units and control groups. Prefer shrinking the list
-/// over moving the grid or obscuring the resources at the top.
+/// Above the menu it opens from and its control groups. Prefer shrinking the
+/// list over moving the grid or obscuring the resources at the top.
 fn catalog_rect(screen: Rect, hud: &BarLayout, category: BuildingCategory) -> Rect {
-    let left = hud.left_panel().left().max(screen.left() + 8.);
-    let width = (screen.right() - left - 8.).clamp(0., 845.);
+    // Its left edge is the menu's, unless that would put it over the
+    // empires' scores on the right.
+    let free = screen.right() - crate::ui::empires_panel::ROW.x - 4.;
+    let menu = hud.commands.left();
+    let width = if free - menu >= 800. {
+        (free - menu).min(845.)
+    } else {
+        (screen.width() - 16.).clamp(0., 845.)
+    };
+    let left = menu.min(free - width).max(screen.left() + 8.);
     let top = screen.top() + crate::ui::top_bar_depth(screen.width()) + 8.;
-    // On short windows use the space reserved for control groups before
-    // allowing the catalog to overlap the resource strip.
+    // On short windows use the space reserved for control groups, for all
+    // the wonders to show at 720p, before allowing the catalog to overlap
+    // the resource strip.
     let min_height = 220.;
-    let bottom = (hud.tabs.top() - 6.)
+    let whole = match category {
+        BuildingCategory::Civilian => 372.,
+        BuildingCategory::Military => min_height,
+        BuildingCategory::Wonder => 396.,
+    };
+    let bottom = if hud.tabs.top() - 6. - top < whole {
+        hud.panel_top() - 5.
+    } else {
+        hud.tabs.top() - 6.
+    };
+    let bottom = bottom
         .max((top + min_height).min(hud.panel_top() - 5.))
         .max(screen.top() + min_height + 6.)
         .min(screen.bottom() - 6.);
