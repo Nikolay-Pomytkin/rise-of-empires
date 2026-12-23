@@ -423,6 +423,21 @@ impl<'a> Turn<'a> {
         })
     }
 
+    /// Of the Library research its next age needs, which comes first in a
+    /// match won by land: what makes the rest cheaper and what pushes its
+    /// borders, then room for more people. The storage it leaves for last,
+    /// since every city has storehouses of its own.
+    pub(super) fn rank_for_land(tech: &crate::data::TechDef) -> u32 {
+        let has = |wanted: fn(&TechEffect) -> bool| tech.effects.iter().any(wanted);
+        if Self::is_for_land(tech) || has(|e| matches!(e, TechEffect::ResearchDiscount { .. })) {
+            0
+        } else if has(|e| matches!(e, TechEffect::PopulationCapBonus { .. })) {
+            1
+        } else {
+            2
+        }
+    }
+
     /// More land for the cities it has: the Civic research its age allows, a
     /// temple in every city, and the religion that takes a temple's border
     /// further. The most land for its price first.

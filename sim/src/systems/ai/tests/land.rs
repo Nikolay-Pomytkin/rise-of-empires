@@ -511,6 +511,57 @@ fn settlers_are_the_nearest_on_the_sites_side_of_the_water_if_anyone_is() {
 }
 
 #[test]
+fn research_for_the_next_age_is_what_pays_for_land_and_makes_the_rest_cheaper() {
+    // Three of an age's four lines take it to the next. For land they are
+    // Science, Civic and Military, and the storage of Commerce is left out;
+    // in any other match Civic is.
+    for (victory, left_out) in [
+        (VictoryCondition::Territory, "commerce"),
+        (VictoryCondition::Capital, "civic"),
+    ] {
+        for order in 2..=4 {
+            let mut table = realm(order);
+            table.victory = victory;
+            table.state.storage = ResourceBundle::new(2_000, 2_000, 2_000);
+            table.state.resources = ResourceBundle {
+                gold: 900,
+                knowledge: 900,
+                ..ResourceBundle::new(2_000, 2_000, 2_000)
+            };
+            let age = table.data.tech_tree.ages[order - 1].id.clone();
+            // It has all that came before.
+            for earlier in &table.data.tech_tree.ages[..order - 1] {
+                for tech in table.data.tech_tree.library_tracks_in(&earlier.id) {
+                    table.state.researched_techs.push(tech.id.clone());
+                }
+            }
+            let next = table.data.tech_tree.next_age(&age).unwrap().clone();
+            let mut lines = Vec::new();
+            loop {
+                let orders = turn_orders_as(&table, &plain(AiDifficulty::Medium), |turn| {
+                    turn.research_for_the_advance(&next);
+                });
+                let [GameCommand::ResearchTech { tech_id, .. }] = &orders[..] else {
+                    break;
+                };
+                let tech = table.data.tech_tree.get_tech(&tech_id.0).unwrap();
+                lines.push(tech.line.clone().unwrap());
+                table.state.researched_techs.push(tech_id.0.clone());
+            }
+            assert_eq!(lines.len(), 3, "{victory:?} {age}: {lines:?}");
+            assert!(
+                !lines.iter().any(|line| line == left_out),
+                "{age}: {lines:?}"
+            );
+            assert!(
+                lines.iter().any(|line| line == "science"),
+                "{age}: {lines:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn borders_are_pushed_by_charters_temples_and_religion() {
     let mut table = realm(2);
     let second = table.building(BuildingType::TownCenter, (0.0, -19.0), false);

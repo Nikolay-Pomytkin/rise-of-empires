@@ -2773,14 +2773,14 @@ impl<'a> Turn<'a> {
         }
         let discount = self.modifiers().research_discount();
         // What it unlocks first: a university (knowledge, which later ages
-        // cost), then any building, then the rest. In a match won by land,
-        // what pushes its borders goes with the first.
+        // cost), then any building, then the rest.
         let (data, after_land) = (self.rules.data, self.after_land());
         let rank = |tech: &crate::data::TechDef| {
+            if after_land {
+                return Self::rank_for_land(tech);
+            }
             let unlocks = data.unlocked_by(&tech.id);
-            if after_land && Self::is_for_land(tech) {
-                0
-            } else if unlocks
+            if unlocks
                 .iter()
                 .any(|def| def.building_type == BuildingType::University)
             {
