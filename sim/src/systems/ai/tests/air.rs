@@ -695,7 +695,7 @@ fn an_airfield_stands_where_its_squadrons_reach_most() {
 }
 
 #[test]
-fn its_squadrons_take_the_places_of_a_few_soldiers() {
+fn it_trains_as_many_squadrons_as_its_level_keeps_besides_its_army() {
     for (level, squadrons) in [(AiDifficulty::Medium, 2), (AiDifficulty::Hard, 3)] {
         let mut table = oil_town(INDUSTRIAL, 60.0);
         let base = airfield(&mut table, ME, (-8.0, 8.0), (0, 1));
@@ -703,15 +703,14 @@ fn its_squadrons_take_the_places_of_a_few_soldiers() {
             let (_, orders) = asked_for(table, &plain(level), |turn| turn.scramble());
             trains(&orders, UnitType::Squadron)
         };
-        let wanted = |table: &Table| {
-            let mut wanted = (0, 0);
+        let army = |table: &Table| {
+            let mut army = (0, 0);
             turn_orders_as(table, &plain(level), |turn| {
-                wanted = (turn.army_wanted(), turn.soldiers_wanted());
+                army = (turn.army_wanted(), turn.army_size());
             });
-            wanted
+            army
         };
-        let (army, soldiers) = wanted(&table);
-        assert_eq!(army, soldiers);
+        let before = army(&table);
         for has in 0..squadrons {
             assert!(ordered(&table), "{level:?} with {has}");
             let id = table.id();
@@ -728,7 +727,13 @@ fn its_squadrons_take_the_places_of_a_few_soldiers() {
             });
         }
         assert!(!ordered(&table), "{level:?} has all it wants");
-        assert_eq!(wanted(&table), (army, army - 3 * squadrons as u32));
+        assert_eq!(army(&table), before, "none of them stands in for soldiers");
+        // They count toward its people like anyone, though.
+        table.view.sky.squadrons.pop();
+        table.state.population = table.state.population_cap - 2;
+        assert!(!ordered(&table), "there is no room for its crews");
+        table.state.population -= 1;
+        assert!(ordered(&table));
     }
 }
 
@@ -767,7 +772,7 @@ fn its_fighter_bombers_and_a_second_airfield_wait_for_the_rest() {
     };
     assert_eq!(second(&table, &hard()), []);
     let mut army = 0;
-    turn_orders_as(&table, &hard(), |turn| army = turn.soldiers_wanted());
+    turn_orders_as(&table, &hard(), |turn| army = turn.army_wanted());
     units(
         &mut table,
         ME,
@@ -790,29 +795,74 @@ fn its_fighter_bombers_and_a_second_airfield_wait_for_the_rest() {
 
 #[test]
 fn aircraft_wait_for_the_soldiers_that_keep_it_alive() {
-    // With half its army, what it has goes to more soldiers; with most of it,
-    // to better squadrons.
+    // A plain realm in its last age with nothing else left to learn, and
+    // `soldiers` of its army.
+    let profile = AiProfile {
+        rides: false,
+        improves: false,
+        expands: false,
+        wonders: 0,
+        fortifies: false,
+        besieges: false,
+        ..hard()
+    };
     let town = |soldiers: u32| {
-        let mut table = oil_town(MODERN, 60.0);
+        let mut table = oil_town(LAST, 60.0);
         airfield(&mut table, ME, (-8.0, 8.0), (3, 1));
-        standing(&mut table, ME, BuildingType::Barracks, (10.0, 10.0));
-        standing(&mut table, ME, BuildingType::Stable, (10.0, -10.0));
+        for (kind, at) in [
+            (BuildingType::Barracks, (10.0, 10.0)),
+            (BuildingType::Stable, (10.0, -10.0)),
+            (BuildingType::Library, (10.0, 0.0)),
+            (BuildingType::Temple, (0.0, -10.0)),
+            (BuildingType::Market, (-4.0, 12.0)),
+        ] {
+            standing(&mut table, ME, kind, at);
+        }
+        let school = (4.0, 12.0);
+        let university = standing(&mut table, ME, BuildingType::University, school);
+        for scholar in units(&mut table, ME, (UnitType::Scholar, 1), school, 6) {
+            let scholar = table.view.units.iter_mut().find(|u| u.id == scholar);
+            scholar.unwrap().inside = Some(university);
+        }
+        let farm = table
+            .view
+            .buildings
+            .iter()
+            .find(|b| b.owner == ME && b.building_type == BuildingType::Farm);
+        let farm = farm.unwrap().id;
+        for slot in 0..70 {
+            table.worker(farm, slot);
+        }
+        let techs = &table.data.tech_tree.techs;
+        table.state.researched_techs = techs
+            .iter()
+            .map(|tech| tech.id.clone())
+            .filter(|id| id != "squadron_2")
+            .collect();
         let line = (UnitType::Infantry, 4);
         units(&mut table, ME, line, (2.0, 8.0), soldiers as usize);
+        table.state.population_cap = 250;
         table
     };
     let mut sizes = (0, 0);
-    turn_orders_as(&town(0), &hard(), |turn| {
+    turn_orders_as(&town(0), &profile, |turn| {
         sizes = (turn.army_floor(), turn.most_of_the_army());
     });
     let (floor, most) = sizes;
     assert!(floor < most);
-    let learns = |soldiers: u32| {
-        let orders = town(soldiers).decide_as(&hard(), 5_000, &mut fresh());
-        researched(&orders).contains(&"squadron_2".to_owned())
-    };
-    assert!(!learns(floor));
-    assert!(learns(most));
+    // With half its army, what it has goes to more soldiers; with most of it,
+    // to better squadrons.
+    for (soldiers, learns) in [(floor, false), (most - 1, false), (most, true)] {
+        let orders = town(soldiers).decide_as(&profile, 5_000, &mut fresh());
+        let learnt = researched(&orders);
+        for o in &orders {
+            if !matches!(o, GameCommand::Move { .. } | GameCommand::AttackMove { .. }) {
+                eprintln!("{soldiers}: {o:?}");
+            }
+        }
+        assert_eq!(!learnt.is_empty(), learns, "{soldiers} of {most}");
+        assert_eq!(trains_army(&orders), !learns, "{soldiers} of {most}");
+    }
 }
 
 #[test]

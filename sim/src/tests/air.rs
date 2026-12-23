@@ -85,7 +85,7 @@ pub(super) fn squadrons(
 }
 
 /// An airfield of `player`'s with `count` squadrons.
-fn airfield(
+pub(super) fn airfield(
     runtime: &mut SimRuntime,
     player: PlayerId,
     place: (f32, f32),

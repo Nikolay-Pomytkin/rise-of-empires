@@ -1,7 +1,6 @@
 //! Aircraft, for the levels that use them ([`AiProfile::squadrons`]): an
-//! airfield whose squadrons count in the army it wants, raids where they
-//! cost a rival more than they cost it, and anti-air guns where a rival's
-//! bombs would hurt it most.
+//! airfield and a few squadrons, raids where they cost a rival more than
+//! they cost it, and anti-air guns where a rival's bombs would hurt it most.
 //!
 //! What a raid is worth and what it costs are counted alike, in resources of
 //! any kind and by the game's own numbers: what falls, whoever is inside and
@@ -344,15 +343,6 @@ impl<'a> Turn<'a> {
             .filter(|s| s.base == Some(base.id))
             .count();
         (housed as u32) < berths
-    }
-
-    /// The places in the army it wants that its squadrons take.
-    pub(super) fn places_in_the_air(&self) -> u32 {
-        if self.profile.squadrons == 0 {
-            return 0;
-        }
-        let def = self.rules.data.unit_defs.for_type(UnitType::Squadron);
-        self.count_squadrons() * def.map_or(1, |def| def.population)
     }
 
     /// How squadrons of `tier` fly.
@@ -982,7 +972,7 @@ impl<'a> Turn<'a> {
         }
         if fields < self.profile.airfields
             && self.next_age().is_none()
-            && self.army_size() >= self.soldiers_wanted()
+            && self.army_size() >= self.army_wanted()
         {
             return self.lay_an_airfield(reach);
         }

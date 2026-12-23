@@ -123,9 +123,9 @@ pub struct AiProfile {
     /// it starts.
     pub foresees: bool,
     /// Squadrons of aircraft it keeps at each of its airfields once oil comes
-    /// in, inside the army it wants. A level that keeps any raids its rivals
-    /// with them and guards its own against theirs (`ai/air.rs`); at 0 it does
-    /// neither, and takes no notice of aircraft.
+    /// in, besides its army. A level that keeps any raids its rivals with them
+    /// and guards its own against theirs (`ai/air.rs`); at 0 it does neither,
+    /// and takes no notice of aircraft.
     pub squadrons: u32,
     /// Airfields it keeps, the second only in its last age.
     pub airfields: u32,
@@ -2339,7 +2339,7 @@ impl<'a> Turn<'a> {
             return true;
         }
         let decided_soon = self.rival_winning().is_some() || self.winning();
-        if decided_soon && self.muster_toward(self.soldiers_wanted()) {
+        if decided_soon && self.muster_toward(self.army_wanted()) {
             return true;
         }
         if army >= guard && self.strategic_purchase(army) {
@@ -2446,7 +2446,7 @@ impl<'a> Turn<'a> {
         if self.round_out_the_realm() || self.a_wonder_in_reach() {
             return true;
         }
-        if self.muster_toward(self.soldiers_wanted()) {
+        if self.muster_toward(self.army_wanted()) {
             return true;
         }
         if self.profile.last_age > 1 && self.idle.is_empty() && self.train_spare_hands() {

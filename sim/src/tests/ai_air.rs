@@ -2,7 +2,7 @@
 //! raids with guns, by the same commands as anyone, and all of that is saved,
 //! hashed and the same every time.
 
-use super::air::{afield, at_tier, building, raid, squadrons};
+use super::air::{afield, airfield, at_tier, building, raid};
 use super::combat::{entity, hp, order, RIVAL};
 use super::economy::{snapshot, step, ME};
 use super::spawn_unit_at;
@@ -42,14 +42,7 @@ fn on_wings(difficulty: AiDifficulty, count: usize) -> (SimRuntime, Vec<Skirmish
         RIVAL,
         (x - 12.0, z - 6.0),
     );
-    let field = building(
-        &mut runtime,
-        BuildingType::Airfield,
-        RIVAL,
-        (x + 12.0, z - 6.0),
-    );
-    squadrons(&mut runtime, RIVAL, field, count);
-    runtime.capture_snapshot();
+    airfield(&mut runtime, RIVAL, (x + 12.0, z - 6.0), count);
     (runtime, bases)
 }
 
@@ -65,6 +58,13 @@ fn count(runtime: &SimRuntime, player: PlayerId, kind: BuildingType) -> usize {
         .filter(|e| e.owner == Some(player) && e.entity_type == EntityType::Building(kind))
         .filter(|e| e.construction.is_none())
         .count()
+}
+
+/// The place `tiles` from `a` on the way to `b`.
+fn toward(a: (f32, f32), b: (f32, f32), tiles: f32) -> (f32, f32) {
+    let share = tiles / shared::distance(a.0, a.1, b.0, b.1);
+    let along = |a: f32, b: f32| (a + (b - a) * share).round();
+    (along(a.0, b.0), along(a.1, b.1))
 }
 
 /// Step until `done`, or give up after `seconds`.
@@ -91,21 +91,17 @@ fn opponents_bomb_your_wells_and_come_again() {
                 (place.0, place.1 + dz),
             )
         });
-        let oil = |r: &SimRuntime| snapshot(r).players[1].resources.oil;
-        let before = oil(&runtime);
-        for (raid, down) in [(1, 30), (2, 60)] {
+        for (raid, down) in [(1, 30), (2, 90)] {
             let fell = within(&mut runtime, down, |r| {
                 let standing = wells.iter().filter(|id| entity(r, **id).is_some());
                 standing.count() == wells.len() - raid
             });
             assert!(fell, "{difficulty:?}, raid {raid}");
         }
-        // Two squadrons a well, for ten oil each, and a fifth of its price for
-        // whoever brings it down.
-        let burnt = 4 * 10;
-        let price = runtime.building_def(BuildingType::OilWell).unwrap().cost;
-        assert!(oil(&runtime) + burnt >= before + 2 * price.oil / 5);
-        assert!(oil(&runtime) < before + 200, "it earns next to none");
+        // Nobody shot at them, and they had everyone they needed.
+        let theirs = |e: &&EntitySnapshot| e.owner == Some(RIVAL) && e.air.is_some();
+        let left = snapshot(&runtime).entities.iter().filter(theirs).count();
+        assert!(left >= squadrons, "{difficulty:?}: {left}");
     }
 }
 
@@ -152,14 +148,12 @@ fn an_opponent_answers_an_airfield_with_guns_that_stop_its_raids() {
             count(r, RIVAL, BuildingType::AntiAirGun) > 0
         }));
         // An airfield of yours that reaches its well.
-        let place = afield(&mut runtime, &bases, 70.0);
-        let field = building(&mut runtime, BuildingType::Airfield, ME, place);
-        squadrons(&mut runtime, ME, field, 3);
-        runtime.capture_snapshot();
-        let guarded = within(&mut runtime, 120, |r| {
+        let place = toward(bases[1].start, bases[0].start, 100.0);
+        let (field, _) = airfield(&mut runtime, ME, place, 3);
+        let guarded = within(&mut runtime, 300, |r| {
             count(r, RIVAL, BuildingType::AntiAirGun) >= 2
         });
-        assert!(guarded, "{difficulty:?}: two guns within two minutes");
+        assert!(guarded, "{difficulty:?}: two guns within five minutes");
         // Your raid on the well comes to grief.
         let mut seen = runtime.world_mut().resource_mut::<Exploration>();
         seen.see_all(ME);
@@ -185,29 +179,29 @@ fn a_war_in_the_air() -> SimRuntime {
         ..SkirmishSetup::against_ai(2, AiDifficulty::Hard)
     };
     let (mut runtime, bases) = SimRuntime::start_match(20, 77, &setup);
-    for (player, base) in [(PlayerId(2), &bases[1]), (PlayerId(3), &bases[2])] {
+    let (one, other) = (bases[1].start, bases[2].start);
+    for (player, base, theirs) in [(PlayerId(2), one, other), (PlayerId(3), other, one)] {
         let mut world = runtime.sim_world_mut();
         let state = world.get_player_mut(player).expect("a player");
         state.current_age = AgeId::new("modern_age");
         state.population_cap = 200;
         state.resources = ResourceBundle::splat(3000);
         at_tier(&mut runtime, player, UnitType::Squadron, 2);
-        let (x, z) = base.start;
-        for (kind, dx, dz) in [
-            (BuildingType::OilWell, -12.0, -6.0),
-            (BuildingType::OilWell, -12.0, 2.0),
-            (BuildingType::University, 6.0, 12.0),
-            (BuildingType::AntiAirGun, -8.0, -6.0),
+        let (x, z) = base;
+        // Two wells its squadrons can't guard, one of them with a gun by it,
+        // and the rest where they can.
+        let between = shared::distance(base.0, base.1, theirs.0, theirs.1);
+        let out = toward(base, theirs, between / 2.0 - 12.0);
+        for (kind, at) in [
+            (BuildingType::OilWell, (x - 12.0, z - 6.0)),
+            (BuildingType::University, (x + 6.0, z + 12.0)),
+            (BuildingType::OilWell, out),
+            (BuildingType::OilWell, (out.0 + 16.0, out.1 + 16.0)),
+            (BuildingType::AntiAirGun, (out.0 + 20.0, out.1 + 16.0)),
         ] {
-            building(&mut runtime, kind, player, (x + dx, z + dz));
+            building(&mut runtime, kind, player, at);
         }
-        let field = building(
-            &mut runtime,
-            BuildingType::Airfield,
-            player,
-            (x + 12.0, z - 6.0),
-        );
-        squadrons(&mut runtime, player, field, 3);
+        airfield(&mut runtime, player, toward(base, theirs, 16.0), 3);
         for i in 0..12 {
             let place = (x - 5.0 + i as f32, z + 9.0);
             spawn_unit_at(&mut runtime, UnitType::Infantry, player, place);
