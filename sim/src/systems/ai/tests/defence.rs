@@ -130,13 +130,14 @@ fn every_band_is_met_the_one_at_the_city_first() {
     t.view.units.drain(..4);
     let meets = sent(&t.decide_as(&hard(), 1, &mut fresh()));
     assert!(meets.len() == 4 && meets.iter().all(|(_, at)| at.0 == 9.));
-    // They needn't stand in one place to have come together.
-    t.view.units.retain(|u| u.owner == ME);
+    // They needn't stand in one place to have come together: six go for these
+    // four, not two for each of them.
+    let mut t = at_home(&[(Infantry, 9)]);
     for step in 0..4 {
         come(&mut t, Infantry, 1, (-8. - 4. * step as f32, 8.));
     }
     let meets = sent(&t.decide_as(&hard(), 1, &mut fresh()));
-    assert_eq!(meets.len(), 5, "four who have come together: {meets:?}");
+    assert_eq!(meets.len(), 6, "{meets:?}");
 }
 
 #[test]
@@ -182,33 +183,55 @@ fn a_few_raiders_do_not_keep_its_army_at_home() {
         ..hard()
     };
     assert!(!goes(&t, &all).0);
-    // With its city in danger nobody sets out.
-    come(&mut t, Infantry, 20, (8., 0.));
-    assert!(!goes(&t, &hard()).0);
+    // Everyone stays while its city is in danger, or while they hide from
+    // more than they can meet.
+    for x in [8., 18.] {
+        let mut t = at_home(&[(Infantry, 14)]);
+        come(&mut t, Infantry, 30, (x, 0.));
+        assert!(!goes(&t, &hard()).0, "{x}");
+    }
 }
 
 #[test]
 fn it_calls_back_as_many_as_its_city_needs_and_only_in_time() {
-    let away = |x: f32, siege: (UnitType, usize)| {
+    // One stayed at home, and a wave of 13 is `far` tiles from the city.
+    // Who goes for those at its gates, and who is still with the wave.
+    let away = |far: f32, siege: (UnitType, usize), hit_points: u32, taken: bool| {
         let mut t = at_home(&[(Infantry, 14)]);
         let mut mind = fresh();
         t.decide_as(&hard(), 100, &mut mind);
-        assert_ne!(mind.campaign, Campaign::default());
-        // One stayed at home.
+        let wave: Vec<EntityId> = t.view.units[..13].iter().map(|u| u.id).collect();
+        let still = |mind: &Mind| {
+            let saved = ron::to_string(&mind.campaign).unwrap();
+            let is_with_it = |id: &&EntityId| saved.contains(&format!("({})", id.0));
+            wave.iter().filter(is_with_it).count()
+        };
+        assert_eq!(still(&mind), 13);
         for u in &mut t.view.units[..13] {
-            (u.x, u.moving) = (x, true);
+            (u.x, u.z, u.moving) = (8., -far, true);
+        }
+        t.view.buildings[0].hit_points = hit_points;
+        if taken {
+            let city = &mut t.view.buildings[1];
+            (city.owner, city.assimilating) = (ME, true);
         }
         come(&mut t, siege.0, siege.1, (8., 0.));
         let back = sent(&t.decide_as(&hard(), 110, &mut mind));
-        back.iter().filter(|(_, at)| at.0 == 8.).count()
+        let back = back.iter().filter(|(_, at)| at.0 == 8.).count();
+        (back, still(&mind))
     };
-    // Four at a city that falls to them in a minute, one at home, and a wave
-    // 20 tiles off: five turn back, and the others go on.
-    assert_eq!(away(28., (Infantry, 4)), 1 + 5);
+    // Four at a city that falls to them in a minute: five turn back, and the
+    // others go on.
+    assert_eq!(away(20., (Infantry, 4), 2400, false), (1 + 5, 8));
+    assert_eq!(away(60., (Infantry, 4), 2400, false), (1 + 5, 8));
+    // So they do from a city they have just taken.
+    assert_eq!(away(60., (Infantry, 4), 2400, true), (1 + 5, 8));
     // Three horsemen need two minutes: the one at home has to do.
-    assert_eq!(away(28., (Cavalry, 3)), 1);
-    // Nor when the city has long fallen before anybody is there.
-    assert_eq!(away(28., (Infantry, 60)), 1);
+    assert_eq!(away(20., (Cavalry, 3), 2400, false), (1, 13));
+    // Nor does anyone turn back when the city falls long before they are
+    // there, or when all of them would make no difference.
+    assert_eq!(away(60., (Infantry, 4), 80, false), (1, 13));
+    assert_eq!(away(20., (Infantry, 60), 2400, false), (1, 13));
     // Archers hardly scratch a town center.
-    assert_eq!(away(28., (Archer, 6)), 1);
+    assert_eq!(away(20., (Archer, 6), 2400, false), (1, 13));
 }

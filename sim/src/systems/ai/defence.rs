@@ -65,9 +65,9 @@ pub(super) struct Answer {
 }
 
 impl Answer {
-    /// Whether the rest of its army is free to set out.
+    /// Whether the rest of its army is free to set out: not while they hide.
     pub(super) fn lets_go(&self) -> bool {
-        self.waits.is_empty() && self.short.is_none()
+        self.waits.is_empty()
     }
 }
 
