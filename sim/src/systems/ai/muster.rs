@@ -90,6 +90,30 @@ fn fares(one: &Fighter, other: &Fighter) -> f32 {
     }
 }
 
+/// How many times its price one of `one` counts for against `other`, both of
+/// their tiers and `one` with `modifiers`: less than once if `other` beats
+/// it for the same price. Numbers count twice, so those who are left with
+/// the share `e` of an even fight would have won it with the root of
+/// `1 - e * e` as many.
+pub(super) fn counts_for(
+    defs: &UnitDefs,
+    (one, tier): (UnitType, u8),
+    modifiers: &Modifiers,
+    (other, theirs): (UnitType, u8),
+) -> f32 {
+    let (Some(one), Some(other)) = (defs.for_tier(one, tier), defs.for_tier(other, theirs)) else {
+        return 1.;
+    };
+    let plain = Modifiers::default();
+    let edge = fares(&Fighter::of(one, modifiers), &Fighter::of(other, &plain));
+    let even = (1. - edge * edge).max(0.2).sqrt();
+    if edge >= 0. {
+        1. / even
+    } else {
+        even
+    }
+}
+
 /// What the sides of a match may have in the field, each kind of [`FOES`] at
 /// what it costs.
 type Worth = [f32; FOES.len()];

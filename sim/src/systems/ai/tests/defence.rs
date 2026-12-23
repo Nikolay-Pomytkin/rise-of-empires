@@ -1,0 +1,214 @@
+//! How it meets those who come onto its land.
+use super::*;
+use UnitType::{Archer, Cavalry, Infantry};
+
+const RIVAL: PlayerId = PlayerId(1);
+
+/// An opponent that picks its fights, and may set out from tick 100.
+fn hard() -> AiProfile {
+    AiProfile {
+        strategy: Strategy::Expansionist,
+        first_attack: 100,
+        ..AiProfile::for_difficulty(AiDifficulty::Hard)
+    }
+}
+
+/// Its capital in the middle, a rival's at the far end of the map, and
+/// `army` at home.
+fn at_home(army: &[(UnitType, usize)]) -> Table {
+    let mut t = Table::new();
+    t.view.buildings[0].hit_points = 2400;
+    t.building(BuildingType::TownCenter, (60., 0.), false);
+    t.view.buildings.last_mut().unwrap().owner = RIVAL;
+    for &(unit, count) in army {
+        for _ in 0..count {
+            t.unit(unit, None);
+        }
+    }
+    t
+}
+
+/// Rivals' soldiers around `at`.
+fn come(t: &mut Table, unit: UnitType, count: usize, at: (f32, f32)) -> Vec<EntityId> {
+    let one = |n: usize| {
+        let id = t.unit(unit, None);
+        let u = t.view.units.last_mut().unwrap();
+        (u.owner, u.x, u.z) = (RIVAL, at.0, at.1 + n as f32 * 0.5);
+        id
+    };
+    (0..count).map(one).collect()
+}
+
+/// Who is sent to fight, and where.
+fn sent(orders: &[GameCommand]) -> Vec<(EntityId, (f32, f32))> {
+    let one = |order: &GameCommand| match order {
+        GameCommand::AttackMove {
+            entities,
+            target_x,
+            target_z,
+        } => entities
+            .iter()
+            .map(|id| (*id, (*target_x, *target_z)))
+            .collect(),
+        _ => Vec::new(),
+    };
+    orders.iter().flat_map(one).collect()
+}
+
+fn kinds(t: &Table, who: &[(EntityId, (f32, f32))]) -> Vec<UnitType> {
+    who.iter()
+        .map(|(id, _)| t.view.units.iter().find(|u| u.id == *id).unwrap().unit_type)
+        .collect()
+}
+
+#[test]
+fn a_few_go_for_a_raider_and_the_rest_stay() {
+    // A horseman is met by horsemen, though those on foot stand nearer.
+    let mut t = at_home(&[(Infantry, 8), (Cavalry, 4)]);
+    for u in t.view.units.iter_mut().filter(|u| u.unit_type == Infantry) {
+        u.x = 6.;
+    }
+    come(&mut t, Cavalry, 1, (14., 0.));
+    let meets = sent(&t.decide_as(&hard(), 1, &mut fresh()));
+    assert_eq!(kinds(&t, &meets), [Cavalry; 2]);
+    assert!(meets.iter().all(|(_, at)| *at == (14., 0.)), "{meets:?}");
+    // One on foot by whoever is nearest.
+    t.view.units.pop();
+    come(&mut t, Infantry, 1, (14., 0.));
+    let meets = sent(&t.decide_as(&hard(), 1, &mut fresh()));
+    assert_eq!(kinds(&t, &meets), [Infantry; 2]);
+    // Fewer go for those they beat, and more for those who beat them.
+    let against = |unit: UnitType| {
+        let mut t = at_home(&[(Infantry, 12)]);
+        come(&mut t, unit, 3, (16., 0.));
+        sent(&t.decide_as(&hard(), 1, &mut fresh())).len()
+    };
+    assert_eq!([Cavalry, Infantry, Archer].map(against), [4, 4, 5]);
+    // The other levels send everybody.
+    let all = AiProfile {
+        measured: false,
+        ..hard()
+    };
+    assert_eq!(sent(&t.decide_as(&all, 1, &mut fresh())).len(), 12);
+    for (level, measured) in [
+        (AiDifficulty::Peaceful, false),
+        (AiDifficulty::Easy, false),
+        (AiDifficulty::Medium, true),
+        (AiDifficulty::Hard, true),
+    ] {
+        let profile = AiProfile::for_difficulty(level);
+        assert_eq!(profile.measured, measured, "{level:?}");
+    }
+}
+
+#[test]
+fn those_who_fight_already_count() {
+    let mut t = at_home(&[(Infantry, 8)]);
+    come(&mut t, Infantry, 2, (14., 0.));
+    assert_eq!(sent(&t.decide_as(&hard(), 1, &mut fresh())).len(), 3);
+    for u in &mut t.view.units[..2] {
+        (u.x, u.engaged) = (13., true);
+    }
+    assert_eq!(sent(&t.decide_as(&hard(), 1, &mut fresh())).len(), 1);
+    // Not those who fight somewhere else.
+    for u in &mut t.view.units[..2] {
+        u.x = -16.;
+    }
+    assert_eq!(sent(&t.decide_as(&hard(), 1, &mut fresh())).len(), 3);
+}
+
+#[test]
+fn every_band_is_met_the_one_at_the_city_first() {
+    let mut t = at_home(&[(Infantry, 9)]);
+    // Two on one side of its land, and three at its gates.
+    come(&mut t, Infantry, 2, (-18., 0.));
+    come(&mut t, Infantry, 3, (9., 0.));
+    let meets = sent(&t.decide_as(&hard(), 1, &mut fresh()));
+    let near = |x: f32| meets.iter().filter(|(_, at)| at.0 == x).count();
+    assert_eq!((near(9.), near(-18.)), (4, 3));
+    // With hands for one of them only, the city comes first.
+    t.view.units.drain(..4);
+    let meets = sent(&t.decide_as(&hard(), 1, &mut fresh()));
+    assert!(meets.len() == 4 && meets.iter().all(|(_, at)| at.0 == 9.));
+    // They needn't stand in one place to have come together.
+    t.view.units.retain(|u| u.owner == ME);
+    for step in 0..4 {
+        come(&mut t, Infantry, 1, (-8. - 4. * step as f32, 8.));
+    }
+    let meets = sent(&t.decide_as(&hard(), 1, &mut fresh()));
+    assert_eq!(meets.len(), 5, "four who have come together: {meets:?}");
+}
+
+#[test]
+fn too_few_wait_in_the_city_until_it_comes_to_that() {
+    let mut t = at_home(&[(Infantry, 4)]);
+    for u in &mut t.view.units {
+        (u.x, u.z) = (-12., 0.);
+    }
+    come(&mut t, Infantry, 9, (18., 0.));
+    // Outside: together to the town center, not at them.
+    let waits = sent(&t.decide_as(&hard(), 1, &mut fresh()));
+    assert_eq!(waits.len(), 4);
+    assert!(waits.iter().all(|(_, at)| *at == (0., 0.)), "{waits:?}");
+    // There they stand by.
+    for u in &mut t.view.units[..4] {
+        (u.x, u.z) = (0., 4.);
+    }
+    assert!(sent(&t.decide_as(&hard(), 1, &mut fresh())).is_empty());
+    // When they are at its gates everyone fights.
+    for u in t.view.units.iter_mut().filter(|u| u.owner == RIVAL) {
+        u.x = 8.;
+    }
+    let meets = sent(&t.decide_as(&hard(), 1, &mut fresh()));
+    assert!(meets.len() == 4 && meets.iter().all(|(_, at)| at.0 == 8.));
+}
+
+#[test]
+fn a_few_raiders_do_not_keep_its_army_at_home() {
+    let mut t = at_home(&[(Infantry, 14)]);
+    come(&mut t, Cavalry, 3, (18., 0.));
+    let goes = |t: &Table, profile: &AiProfile| {
+        let mut mind = fresh();
+        let orders = t.decide_as(profile, 100, &mut mind);
+        (mind.campaign != Campaign::default(), sent(&orders))
+    };
+    let (out, orders) = goes(&t, &hard());
+    assert!(out);
+    let meets = orders.iter().filter(|(_, at)| at.0 == 18.).count();
+    assert!((3..=6).contains(&meets), "{orders:?}");
+    // As it was, they did.
+    let all = AiProfile {
+        measured: false,
+        ..hard()
+    };
+    assert!(!goes(&t, &all).0);
+    // With its city in danger nobody sets out.
+    come(&mut t, Infantry, 20, (8., 0.));
+    assert!(!goes(&t, &hard()).0);
+}
+
+#[test]
+fn it_calls_back_as_many_as_its_city_needs_and_only_in_time() {
+    let away = |x: f32, siege: (UnitType, usize)| {
+        let mut t = at_home(&[(Infantry, 14)]);
+        let mut mind = fresh();
+        t.decide_as(&hard(), 100, &mut mind);
+        assert_ne!(mind.campaign, Campaign::default());
+        // One stayed at home.
+        for u in &mut t.view.units[..13] {
+            (u.x, u.moving) = (x, true);
+        }
+        come(&mut t, siege.0, siege.1, (8., 0.));
+        let back = sent(&t.decide_as(&hard(), 110, &mut mind));
+        back.iter().filter(|(_, at)| at.0 == 8.).count()
+    };
+    // Four at a city that falls to them in a minute, one at home, and a wave
+    // 20 tiles off: five turn back, and the others go on.
+    assert_eq!(away(28., (Infantry, 4)), 1 + 5);
+    // Three horsemen need two minutes: the one at home has to do.
+    assert_eq!(away(28., (Cavalry, 3)), 1);
+    // Nor when the city has long fallen before anybody is there.
+    assert_eq!(away(28., (Infantry, 60)), 1);
+    // Archers hardly scratch a town center.
+    assert_eq!(away(28., (Archer, 6)), 1);
+}

@@ -835,17 +835,26 @@ fn a_wave_is_half_the_army_its_age_calls_for() {
 #[test]
 fn a_few_intruders_do_not_keep_its_whole_army_at_home() {
     let p = commander(Strategy::Warmonger);
-    let marches = |intruders: usize| {
+    // How many set out for the rival's city, those who come at it from the
+    // side among them.
+    let march = |intruders: usize| {
         let mut t = army();
         soldiers(&mut t, RIVAL, intruders, (4., 8.));
-        let commands = t.decide_as(&p, 100, &mut fresh());
-        commands.iter().any(|c| {
-            matches!(c, GameCommand::AttackMove { entities, target_x, .. }
-                if *target_x == 32. && entities.len() >= 5)
-        })
+        t.decide_as(&p, 100, &mut fresh())
+            .iter()
+            .map(|c| match c {
+                GameCommand::AttackMove {
+                    entities, target_x, ..
+                }
+                | GameCommand::Move {
+                    entities, target_x, ..
+                } if *target_x >= 28. => entities.len(),
+                _ => 0,
+            })
+            .sum::<usize>()
     };
-    assert!(marches(0) && marches(1));
-    assert!(!marches(3));
+    // Its horsemen see to the one, and the rest of the wave goes.
+    assert_eq!([0, 1, 3].map(march), [8, 6, 0]);
 }
 
 #[test]
