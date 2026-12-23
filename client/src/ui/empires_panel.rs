@@ -19,7 +19,7 @@ use crate::session::{MatchRoster, Seat, SeatKind, SimSession};
 use crate::settings::Settings;
 
 /// One row: wide enough for a long empire name, its note, age and score.
-const ROW: egui::Vec2 = egui::vec2(328.0, 22.0);
+pub(super) const ROW: egui::Vec2 = egui::vec2(328.0, 22.0);
 const ROW_GAP: f32 = 2.0;
 const MIN_ROW_HEIGHT: f32 = 18.0;
 /// The score's column, from the row's right edge.

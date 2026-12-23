@@ -871,6 +871,15 @@ impl SimSession {
                 let (snapshot, nodes) = crate::dev_capture::streets();
                 (snapshot, nodes, Vec::new())
             }
+            _ if scene.starts_with("hud_") => {
+                let (mut runtime, _) = sim::SimRuntime::start_skirmish(tick_rate, seed, setup);
+                crate::dev_capture::hud::play(&mut runtime);
+                (
+                    runtime.get_snapshot().cloned().expect("skirmish snapshot"),
+                    runtime.nodes().to_vec(),
+                    runtime.rares().to_vec(),
+                )
+            }
             _ => (
                 crate::dev_capture::snapshot_for_scene(scene),
                 Vec::new(),
@@ -881,6 +890,7 @@ impl SimSession {
         match scene {
             "army_afloat" => place_army_on_water(info.map(), &mut snapshot),
             "waterfront" | "streets" | "streets_ai" | "fleet" | "groves" => {} // Already placed on the actual map.
+            _ if scene.starts_with("hud_") => {}
             _ => place_dev_capture_on_land(info.map(), &mut snapshot),
         }
         *self = Self {
@@ -889,6 +899,11 @@ impl SimSession {
             tick_rate,
             started: true,
             seed,
+            player: if scene.starts_with("hud_") {
+                crate::dev_capture::hud::VIEWER
+            } else {
+                PlayerId::PLAYER_1
+            },
             ..Self::default()
         };
         self.show(snapshot, true);
@@ -1415,7 +1430,8 @@ pub fn begin_match(
         } else {
             session.start_dev_capture(DEFAULT_TICK_RATE, seed, &skirmish, &capture.scene);
         }
-        if capture.show_hud {
+        let hud = capture.scene.starts_with("hud_");
+        if capture.show_hud && !hud {
             selection.select(if capture.scene == "army_afloat" {
                 vec![crate::dev_capture::AFLOAT_DOCK]
             } else {
@@ -1440,6 +1456,23 @@ pub fn begin_match(
         } else {
             MatchRoster::build(setup.player_setup.as_ref(), &opponents, empires)
         };
+        if hud {
+            // The match is seen through the eyes of a computer opponent.
+            let me = session.player;
+            selection.active_player = me;
+            for seat in &mut roster.seats {
+                seat.kind = if seat.player == me {
+                    SeatKind::Human
+                } else {
+                    SeatKind::Computer(skirmish.difficulty)
+                };
+            }
+            let ruler = session
+                .current
+                .as_ref()
+                .and_then(|world| world.players.iter().find(|p| p.id == me)?.ruler.clone());
+            setup.lead(ruler.as_ref());
+        }
         info!("Dev capture scene `{}`", capture.scene);
         return;
     }

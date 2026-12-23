@@ -1082,7 +1082,7 @@ fn controls(data: &Data) -> Page {
         ("Right drag", "Line the selection up in a formation where you pressed, facing the way you drag: hand-to-hand foot soldiers in front, then archers, then riders and vehicles, then siege engines and civilians. Rings on the ground show where each will stand"),
         ("Right click, building selected", rally.as_str()),
         ("Wheel", "Zoom"),
-        ("Screen edge", "Pan. To pan down, rest the pointer on the strip of map just above the bottom bar: it starts after a moment, so the pointer can cross that strip on its way to the bar. The bar itself, and the bottom of the screen under it, pan nothing down"),
+        ("Screen edge", "Pan. To pan down, rest the pointer on the strip of map just above a lower panel, or at the bottom edge where there is none: it starts after a moment, so the pointer can cross that strip on its way to a button. The panels themselves pan nothing down"),
         ("Minimap", "Click or drag to move the camera; right click to move the selection. A red ring pulses on it where you are under attack"),
     ]));
 
@@ -1118,6 +1118,10 @@ fn controls(data: &Data) -> Page {
             "Right click a unit's button",
             "Cancel one; its cost comes back",
         ),
+        (
+            "Right click a queue slot",
+            "Cancel what is in it. The ten slots are under the units",
+        ),
     ]));
 
     body.push_str("<h2 id=\"interface\">Interface</h2>\n");
@@ -1125,7 +1129,7 @@ fn controls(data: &Data) -> Page {
         ("<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>, arrows", "Pan"),
         ("Idle buttons", "Under the minimap: click for the nearest idle unit, double-click for all of them"),
         ("<kbd>Ctrl</kbd> + <kbd>1</kbd>…<kbd>0</kbd>", "Make the selection that number's control group (<kbd>⌘</kbd> on a Mac works too). With <kbd>Shift</kbd> as well, add the selection to the group"),
-        ("<kbd>1</kbd>…<kbd>0</kbd>", "Select that control group; press it twice quickly to go there. With <kbd>Shift</kbd>, add the group to the selection. Each group also has a tab above the commands"),
+        ("<kbd>1</kbd>…<kbd>0</kbd>", "Select that control group; press it twice quickly to go there. With <kbd>Shift</kbd>, add the group to the selection. Each group also has a tab above the menu"),
         ("<kbd>G</kbd>", "The goals panel: every goal, what it pays and how far along you are (or click the flag in the top right corner)"),
         ("<kbd>F3</kbd>", "Debug readout, with a reveal-map switch"),
         ("<kbd>Enter</kbd>", "Chat, in a multiplayer match: <kbd>Enter</kbd> again sends, <kbd>Esc</kbd> closes"),
