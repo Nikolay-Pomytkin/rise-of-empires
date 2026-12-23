@@ -1119,6 +1119,25 @@ pub fn ui_command_card(
     if let (Some(order), true) = (order, running) {
         session.enqueue(order);
     }
+    if refused(ctx) {
+        session.feedback.refuse();
+    }
+}
+
+/// The key a click on a button that can't be used is kept under until the
+/// card is drawn, which passes it on to be heard.
+const REFUSED: &str = "command_card_refused";
+
+/// Note a click on a button that can't be used now. What it waits for is on
+/// the button and in its tooltip.
+fn refuse(ctx: &egui::Context) {
+    ctx.data_mut(|data| data.insert_temp(egui::Id::new(REFUSED), true));
+}
+
+/// Whether there has been one since this was last asked.
+fn refused(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|data| data.remove_temp(egui::Id::new(REFUSED)))
+        .unwrap_or(false)
 }
 
 fn choose_card(
@@ -2310,6 +2329,8 @@ fn research_grid(ui: &mut egui::Ui, rows: &[ResearchRow], width: f32) -> Option<
             }
             if response.clicked() && tile.enabled {
                 clicked = Some(id.clone());
+            } else if response.clicked() && !tile.done {
+                refuse(ui.ctx());
             }
             let response = response.on_hover_ui(|ui| icon_tooltip(ui, tile));
             if tile.enabled {

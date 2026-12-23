@@ -56,6 +56,8 @@ pub use command_card::*;
 pub use console::*;
 pub use debug_overlay::*;
 pub use empires_panel::*;
+#[cfg(test)]
+pub(crate) use event_log::track_events;
 pub use event_log::EventLog;
 pub use hud_bar::*;
 pub use minimap::*;

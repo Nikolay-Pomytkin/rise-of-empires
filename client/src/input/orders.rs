@@ -45,13 +45,26 @@ pub(crate) struct Feedback {
     pub marches: Marches,
     /// Local input only. Coalesce a frame of orders into one acknowledgement.
     pub(crate) orders: u64,
+    /// Those of them that were deals at a market, which sound of coins.
+    pub(crate) deals: u64,
+    /// Clicks and orders that could not be done, for the sound of it.
+    pub(crate) refusals: u64,
     attack: Option<(EntityId, f32)>,
     notice: Option<(&'static str, f32)>,
 }
 
 impl Feedback {
     pub(super) fn explain(&mut self, note: Option<&'static str>) {
+        if note.is_some() {
+            self.refuse();
+        }
         self.notice = note.map(|text| (text, 0.0));
+    }
+
+    /// Something the player asked for can't be done. Whoever refused it
+    /// shows why; this only makes it heard.
+    pub(crate) fn refuse(&mut self) {
+        self.refusals = self.refusals.wrapping_add(1);
     }
 
     pub(super) fn tick(&mut self, dt: f32) {
@@ -71,6 +84,9 @@ impl Feedback {
     pub(crate) fn issued(&mut self, command: &GameCommand, tick: u64) {
         use GameCommand::*;
         self.orders = self.orders.wrapping_add(1);
+        if matches!(command, Exchange { .. }) {
+            self.deals = self.deals.wrapping_add(1);
+        }
         let (ids, goal) = match command {
             Move {
                 entities,
@@ -483,9 +499,11 @@ mod tests {
         assert!(!session.feedback.marches.contains_key(&EntityId(1)));
         assert!(session.feedback.marches.contains_key(&EntityId(2)));
         next.tick += 40;
+        assert_eq!(session.feedback.refusals, 0);
         session.show(next, false);
         assert!(session.feedback.marches.is_empty());
         assert!(session.feedback.notice.is_some());
+        assert_eq!(session.feedback.refusals, 1);
         session.feedback.tick(2.);
         assert!(session.feedback.notice.is_none());
     }

@@ -125,22 +125,29 @@ impl Missile {
         matches!(self, Missile::Stone(_) | Missile::Shell { .. })
     }
 
-    /// What one volley sounds like as it leaves. A sling is a bow, a
-    /// thrown stone is a siege engine, a bullet is a shot, a shell a cannon.
-    fn loosed(self) -> Cue {
+    /// What one volley sounds like as it leaves, from the hands of soldiers
+    /// of `tier` (an era's): rifles give way to machine guns, and black
+    /// powder to the big guns of the last era.
+    fn loosed(self, tier: u8) -> Cue {
         match self {
-            Self::Arrow | Self::Sling => Cue::Bow,
+            Self::Arrow => Cue::Bow,
+            Self::Sling => Cue::Sling,
             Self::Stone(_) => Cue::Siege,
+            Self::Bullet if tier >= 4 => Cue::Burst,
             Self::Bullet => Cue::Shot,
+            Self::Shell { .. } if tier >= 4 => Cue::Gun,
             Self::Shell { .. } => Cue::Cannon,
         }
     }
 
     /// What that volley sounds like where it lands. A shell or a heavy
-    /// stone bursts; an arrow, a sling stone or a bullet only strikes.
-    fn struck(self) -> Cue {
+    /// stone bursts, or throws up the water by a ship; an arrow, a sling
+    /// stone or a bullet only strikes.
+    fn struck(self, water: bool) -> Cue {
         match self {
-            Self::Arrow | Self::Sling | Self::Bullet => Cue::Hit,
+            Self::Arrow | Self::Sling => Cue::Hit,
+            Self::Bullet => Cue::Bullet,
+            Self::Stone(_) | Self::Shell { .. } if water => Cue::Splash,
             Self::Stone(_) | Self::Shell { .. } => Cue::Blast,
         }
     }
@@ -305,9 +312,12 @@ pub fn loose_arrows(
     for shooter in &current.entities {
         // What it looses, from how high, and how far from its centre the
         // arrows of a volley may start (a building's walls), in tiles.
+        // Its tier, or the building's era, only changes how it is heard.
+        let mut tier = info.era_of(shooter.owner);
         let (missile, walls) = match shooter.entity_type {
             EntityType::Unit(unit) if info.unit_def(unit).is_some_and(|def| def.is_ranged()) => {
-                (Missile::of(unit, info.tier_of(shooter.owner, unit)), None)
+                tier = info.tier_of(shooter.owner, unit);
+                (Missile::of(unit, tier), None)
             }
             EntityType::Building(kind) => match info.building_def(kind) {
                 // A town center shoots while a temple arms it; a gate once
@@ -326,6 +336,7 @@ pub fn loose_arrows(
                             .map(|upgrade| upgrade.tier())
                             .max()
                             .unwrap_or(1);
+                        tier = rung;
                         Missile::of_gate_rung(rung)
                     } else {
                         Missile::of_building(info.era_of(shooter.owner))
@@ -441,7 +452,7 @@ pub fn loose_arrows(
             // One report per volley. Check each end separately when it occurs.
             if k == 0 && source.shown(fog.as_deref(), me) {
                 sounds.write(WorldSound {
-                    cue: missile.loosed(),
+                    cue: missile.loosed(tier),
                     position: path.from,
                 });
             }
@@ -459,7 +470,7 @@ pub fn loose_arrows(
                     target: target_site,
                     water,
                     flip: (shooter.id.0 as u32 ^ combat.strikes ^ k) & 1 == 1,
-                    landing: (k == 0).then(|| missile.struck()),
+                    landing: (k == 0).then(|| missile.struck(water)),
                 },
             ));
         }
@@ -661,30 +672,28 @@ mod tests {
     #[test]
     fn each_shot_has_one_voice_for_the_loose_and_one_for_the_strike() {
         use Missile::*;
-        assert!(matches!(Arrow.loosed(), Cue::Bow));
-        assert!(matches!(Sling.loosed(), Cue::Bow));
-        assert!(matches!(Bullet.loosed(), Cue::Shot));
-        assert!(matches!(Stone(4.).loosed(), Cue::Siege));
-        assert!(matches!(
-            Shell {
-                radius: 3.,
-                lobbed: true
-            }
-            .loosed(),
-            Cue::Cannon
-        ));
-        assert!(matches!(Arrow.struck(), Cue::Hit));
-        assert!(matches!(Sling.struck(), Cue::Hit));
-        assert!(matches!(Bullet.struck(), Cue::Hit));
-        assert!(matches!(Stone(6.).struck(), Cue::Blast));
-        assert!(matches!(
-            Shell {
-                radius: 2.5,
-                lobbed: false
-            }
-            .struck(),
-            Cue::Blast
-        ));
+        let shell = Shell {
+            radius: 3.,
+            lobbed: true,
+        };
+        for (missile, tier, cue) in [
+            (Sling, 1, Cue::Sling),
+            (Arrow, 2, Cue::Bow),
+            (Stone(4.), 1, Cue::Siege),
+            (shell, 2, Cue::Cannon),
+            (shell, 3, Cue::Cannon),
+            (shell, 4, Cue::Gun),
+            (Bullet, 3, Cue::Shot),
+            (Bullet, 4, Cue::Burst),
+        ] {
+            assert_eq!(missile.loosed(tier), cue, "{missile:?} of tier {tier}");
+        }
+        assert_eq!(Arrow.struck(false), Cue::Hit);
+        assert_eq!(Sling.struck(true), Cue::Hit);
+        assert_eq!(Bullet.struck(true), Cue::Bullet);
+        assert_eq!(Stone(6.).struck(false), Cue::Blast);
+        assert_eq!(Stone(6.).struck(true), Cue::Splash);
+        assert_eq!(shell.struck(true), Cue::Splash);
     }
 
     #[test]
