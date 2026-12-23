@@ -21,7 +21,7 @@ These are candidates for 0.13.0 and beyond. Release scope is still open. The sug
 - **Map editor** tools would let players create and share maps and scenarios.
 - **Historical scenarios** could combine handcrafted starting positions, asymmetric matchups and specific objectives.
 - **Teams and cooperative multiplayer** could add shared vision, allied victories, resource transfers and coordinated AI allies.
-- **Post-match historical map** playback could show borders shifting, cities changing hands and empires rising and falling on an accelerated timeline.
+- **Maps in the match history**: a match's last screen plays back how the borders moved. The match history could keep that map for every match, and a player could share it.
 
 ## Deferred
 

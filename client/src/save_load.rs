@@ -107,6 +107,9 @@ pub struct SavedView {
     /// id, and how it has gone so far.
     #[serde(default)]
     pub history: crate::history::SavedRecord,
+    /// How the borders have moved since the match began.
+    #[serde(default)]
+    pub borders: crate::chronicle::Chronicle,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -677,6 +680,11 @@ fn save_match(
             marches: session.feedback.marches.clone(),
             pins: pins.all().to_vec(),
             history: record.saved(),
+            borders: session
+                .info
+                .as_ref()
+                .map(|info| info.chronicle().clone())
+                .unwrap_or_default(),
         };
         let name = clean_name(&event.name);
         let written = save_of(&name, &mut session, &setup, &roster, view)
@@ -815,6 +823,12 @@ mod tests {
                 defeated_at: vec![(2, 640)],
                 done: false,
             },
+            borders: {
+                let mut borders = crate::chronicle::Chronicle::default();
+                let capital = shared::Claim::new(1, PlayerId::PLAYER_1, 12.5, -80.0);
+                borders.note(0, &[capital]);
+                borders
+            },
         };
         let body = SaveBody {
             view: view.clone(),
@@ -898,6 +912,7 @@ mod tests {
             marches: Default::default(),
             pins: vec![crate::ui::Pin::Goal("three_cities".to_owned())],
             history: crate::history::SavedRecord::default(),
+            borders: session.info.as_ref().unwrap().chronicle().clone(),
         };
         let (header, body) = save_of(
             "Before the war",
@@ -969,6 +984,10 @@ mod tests {
             carried.advance(0.05, 5);
         }
         assert_eq!(hash(&carried), hash(&session));
+        // The one carried on still knows how the borders were at the start.
+        let borders = |session: &SimSession| session.info.as_ref().unwrap().chronicle().clone();
+        assert_eq!(borders(&carried), borders(&session));
+        assert!(borders(&carried).begins().unwrap() < carried.tick());
 
         // The tutorial, a match on a server and no match at all: nothing
         // to save.

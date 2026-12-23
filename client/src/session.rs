@@ -18,6 +18,7 @@ use shared::{
 };
 use sim::EmpireData;
 
+use crate::chronicle::Chronicle;
 use crate::cities::CitySize;
 use crate::game_state::{GameSetupData, GameState};
 
@@ -55,6 +56,8 @@ pub struct MatchInfo {
     rares: Vec<shared::MapRare>,
     data: sim::GameData,
     territory: Territory,
+    /// How the borders have moved so far.
+    chronicle: Chronicle,
     /// Local building types, counted once per snapshot for all cities.
     city_types: BTreeMap<EntityId, BTreeSet<BuildingType>>,
     roads: RoadNetwork,
@@ -139,6 +142,7 @@ impl MatchInfo {
         rares.sort_unstable_by_key(|site| site.id);
         Self {
             territory: Territory::compute(map.half(), &[]),
+            chronicle: Chronicle::default(),
             city_types: BTreeMap::new(),
             roads: RoadNetwork::default(),
             streets: streets::Streets::new(),
@@ -171,6 +175,11 @@ impl MatchInfo {
     pub fn placed(seed: u64, setup: &SkirmishSetup) -> (Vec<MapNode>, Vec<shared::MapRare>) {
         let (runtime, _) = sim::SimRuntime::start_match(DEFAULT_TICK_RATE, seed, setup);
         (runtime.nodes().to_vec(), runtime.rares().to_vec())
+    }
+
+    /// How the borders have moved since the match began.
+    pub fn chronicle(&self) -> &Chronicle {
+        &self.chronicle
     }
 
     /// How the match is won.
@@ -522,6 +531,7 @@ impl MatchInfo {
             sim::systems::snapshot_claims(&snapshot.entities, &self.data, reach);
         if claims != self.territory.claims() {
             self.territory = Territory::compute(self.map.half(), &claims);
+            self.chronicle.note(snapshot.tick, &claims);
         }
         // Count finished, settled neighbours only. Use the same ownership,
         // radius and tie break as the city's economic bonuses. Rebuild on
@@ -850,6 +860,7 @@ impl SimSession {
         scene: &str,
     ) {
         let tick_rate = tick_rate.max(1);
+        let mut chronicle = Chronicle::default();
         let (mut snapshot, nodes, rares) = match scene {
             "streets_ai" => {
                 let (mut runtime, _) = sim::SimRuntime::start_skirmish(tick_rate, seed, setup);
@@ -873,7 +884,11 @@ impl SimSession {
             }
             _ if scene.starts_with("hud_") => {
                 let (mut runtime, _) = sim::SimRuntime::start_skirmish(tick_rate, seed, setup);
-                crate::dev_capture::hud::play(&mut runtime);
+                // The borders are watched as a player's game would.
+                let placed = (runtime.nodes().to_vec(), runtime.rares().to_vec());
+                let mut info = MatchInfo::new(seed, setup, placed);
+                crate::dev_capture::hud::play(&mut runtime, |world| info.observe(world));
+                chronicle = info.chronicle;
                 (
                     runtime.get_snapshot().cloned().expect("skirmish snapshot"),
                     runtime.nodes().to_vec(),
@@ -886,7 +901,8 @@ impl SimSession {
                 Vec::new(),
             ),
         };
-        let info = MatchInfo::new(seed, setup, (nodes, rares));
+        let mut info = MatchInfo::new(seed, setup, (nodes, rares));
+        info.chronicle = chronicle;
         match scene {
             "army_afloat" => place_army_on_water(info.map(), &mut snapshot),
             "waterfront" | "streets" | "streets_ai" | "fleet" | "groves" => {} // Already placed on the actual map.
@@ -975,7 +991,8 @@ impl SimSession {
         runtime.capture_snapshot();
         let snap = runtime.get_snapshot().cloned();
         let placed = (runtime.nodes().to_vec(), runtime.rares().to_vec());
-        let info = MatchInfo::new(seed, &setup, placed);
+        let mut info = MatchInfo::new(seed, &setup, placed);
+        info.chronicle = view.borders;
         *self = Self {
             runtime: Some(runtime),
             info: Some(info),

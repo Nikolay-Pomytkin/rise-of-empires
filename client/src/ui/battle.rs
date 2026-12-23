@@ -8,6 +8,7 @@
 //!
 //! Everything here is read from snapshots; nothing is sent to the sim.
 
+mod borders;
 mod finale;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -397,6 +398,9 @@ pub struct BattleNews {
     dismissed: bool,
     /// The screen waits: the tutorial has steps left ([`Self::hold`]).
     held: bool,
+    /// How the borders moved, while the player looks back on it from the
+    /// end-of-match screen.
+    story: Option<borders::Story>,
     /// The match this is the news of.
     seed: Option<u64>,
 }
@@ -436,6 +440,23 @@ impl BattleNews {
             )),
             ..Self::default()
         }
+    }
+
+    /// The end-of-match screen over a match still being played, for a review
+    /// picture, and at a `moment` (0..1) of it the map opened from there.
+    #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+    pub(crate) fn stage_end(
+        &mut self,
+        session: &SimSession,
+        roster: &crate::session::MatchRoster,
+        cities: &crate::cities::CityNames,
+        moment: Option<f64>,
+    ) {
+        let (won, me) = (Ending::Victory, session.player);
+        self.ending = Some(finale::Report::new(won, session, roster, me, None));
+        self.dismissed = false;
+        let story = look_back(session, roster, cities);
+        self.story = moment.and_then(|moment| Some(story?.hold_at(moment)));
     }
 
     /// Where the player is under attack, for as long as the notice saying
@@ -881,6 +902,23 @@ fn ending_words(
     }
 }
 
+/// The borders of the match on screen, from its first day to this one.
+fn look_back(
+    session: &SimSession,
+    roster: &crate::session::MatchRoster,
+    cities: &crate::cities::CityNames,
+) -> Option<borders::Story> {
+    let info = session.info.as_ref()?;
+    Some(borders::Story::new(
+        info.chronicle(),
+        session.tick(),
+        session.tick_rate,
+        session.player,
+        |player| roster.empire_name(player),
+        |city| cities.of(city).map(str::to_owned),
+    ))
+}
+
 /// Victory or defeat, once, and once more when a match the player lost and
 /// went on watching is won.
 #[allow(clippy::too_many_arguments)]
@@ -894,10 +932,27 @@ pub fn ui_match_end(
     settings: Res<Settings>,
     pause: Res<super::PauseMenuState>,
     server: Res<AssetServer>,
-    images: Res<Assets<Image>>,
+    mut images: ResMut<Assets<Image>>,
+    mut ground: ResMut<super::MapPicture>,
+    roster: Res<crate::session::MatchRoster>,
+    cities: Res<crate::cities::CityNames>,
 ) {
     // A replay's end is told by its controls.
     if news.dismissed || news.held || session.watching() {
+        return;
+    }
+    let info = session.info.as_ref();
+    if let (Some(story), Some(info)) = (news.story.as_mut(), info) {
+        let Ok(ctx) = contexts.ctx_mut() else { return };
+        let seconds = ctx.input(|input| input.unstable_dt);
+        let ground = ground.of(ctx, info.map());
+        let land = story.follow(seconds, info.chronicle(), info.map(), &mut images);
+        let land = contexts.add_image(EguiTextureHandle::Weak(land.id()));
+        let frame = pause.texture(&mut contexts, &images);
+        let Ok(ctx) = contexts.ctx_mut() else { return };
+        if story.show(ctx, frame, ground, land) {
+            news.story = None;
+        }
         return;
     }
     let Some(report) = news.ending.as_mut() else {
@@ -918,6 +973,10 @@ pub fn ui_match_end(
     match report.show(ctx, frame, picture, &session, entry) {
         None => return,
         Some(finale::Action::Watch) => (),
+        Some(finale::Action::Map) => {
+            news.story = look_back(&session, &roster, &cities);
+            return;
+        }
         Some(finale::Action::Leave) => next_state.set(GameState::MainMenu),
         Some(finale::Action::Results(id)) => {
             // The main menu tears down the match before opening its record.
