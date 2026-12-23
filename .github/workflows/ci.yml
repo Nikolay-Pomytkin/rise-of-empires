@@ -107,11 +107,11 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - name: Install the sprite packer dependency
-        run: python3 -m pip install Pillow
+      - name: Install what the art packers need
+        run: python3 -m pip install Pillow numpy
 
-      - name: Test browser sprite packing
-        run: python3 scripts/test_pack_web_units.py
+      - name: Test art packing
+        run: python3 scripts/test_pack_art.py
 
       - name: Build the website (landing page and WASM game)
         run: bash scripts/build-site.sh
