@@ -17,6 +17,8 @@ use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
 use egui::{pos2, vec2, Color32, Mesh, Pos2, Rect, Shape, Stroke};
 use shared::{Biome, EntityType, GameCommand, GameMap, ResourceType};
 
+mod marks;
+
 use super::hud_bar::{BarLayout, BAR_TOP_COLOR};
 use super::theme::{self, palette};
 use crate::camera::{CameraState, MainCamera};
@@ -159,6 +161,7 @@ pub fn ui_minimap(
     mut session: NonSendMut<SimSession>,
     settings: Res<crate::settings::Settings>,
     news: Res<super::battle::BattleNews>,
+    mut marks: Local<marks::Marks>,
 ) {
     // The fog overlay is the world's own fog texture. Building a second
     // texture for egui and replacing it every few frames made the browser
@@ -217,21 +220,29 @@ pub fn ui_minimap(
             // Only alpha carries minimap fog. RGB is the world shader's data.
             paint_map_layer(&painter, d, overlay, Color32::BLACK);
         }
-        paint_borders(
-            &painter,
-            d,
-            &borders,
-            selection.active_player,
-            fog.as_deref(),
-        );
-        if let Some(snapshot) = session.current.as_ref() {
-            // Resources first, so units and buildings draw on top of them.
-            if let Some(info) = session.info.as_ref() {
-                paint_nodes(&painter, d, info.nodes(), &selection, fog.as_deref());
-                paint_rares(&painter, d, info.rares(), &selection, fog.as_deref());
+        let view = marks::View {
+            place: (d.center, d.width, d.aspect),
+            map: map.digest(),
+            player: selection.active_player,
+            selected: selection.selected.clone(),
+        };
+        marks.paint(&painter, view, |painter| {
+            paint_borders(
+                painter,
+                d,
+                &borders,
+                selection.active_player,
+                fog.as_deref(),
+            );
+            if let Some(snapshot) = session.current.as_ref() {
+                // Resources first, so units and buildings draw on top of them.
+                if let Some(info) = session.info.as_ref() {
+                    paint_nodes(painter, d, info.nodes(), &selection, fog.as_deref());
+                    paint_rares(painter, d, info.rares(), &selection, fog.as_deref());
+                }
+                paint_entities(painter, d, snapshot, &selection, fog.as_deref());
             }
-            paint_entities(&painter, d, snapshot, &selection, fog.as_deref());
-        }
+        });
         painter.add(Shape::closed_line(
             d.corners(0.0).to_vec(),
             Stroke::new(1.0_f32, palette::GOLD),
