@@ -174,6 +174,8 @@ fn test_snapshot_hash_consistency() {
             standing: None,
             merchant: None,
             gate_upgrades: Vec::new(),
+            air: None,
+            air_base: None,
         }],
         players: vec![PlayerSnapshot {
             id: PlayerId::PLAYER_1,
@@ -328,6 +330,8 @@ fn full_snapshot() -> WorldSnapshot {
                 standing: None,
                 merchant: None,
                 gate_upgrades: Vec::new(),
+                air: None,
+                air_base: None,
             },
             EntitySnapshot {
                 id: EntityId::new(2),
@@ -364,6 +368,8 @@ fn full_snapshot() -> WorldSnapshot {
                 standing: None,
                 merchant: None,
                 gate_upgrades: Vec::new(),
+                air: None,
+                air_base: None,
             },
         ],
         players: vec![PlayerSnapshot {
@@ -397,7 +403,7 @@ fn full_snapshot() -> WorldSnapshot {
 #[test]
 fn hash_covers_every_snapshot_field() {
     type Edit = fn(&mut WorldSnapshot);
-    let edits: [(&str, Edit); 38] = [
+    let edits: [(&str, Edit); 40] = [
         ("tick", |s| s.tick += 1),
         ("entity type", |s| {
             s.entities[0].entity_type = EntityType::Unit(UnitType::Infantry)
@@ -497,6 +503,13 @@ fn hash_covers_every_snapshot_field() {
         }),
         ("rares", |s| s.players[0].rares.push(Rare::Salt)),
         ("goals", |s| s.players[0].goals.push("settlers".into())),
+        ("a squadron", |s| s.entities[0].air = Some(flight())),
+        ("an air base", |s| {
+            s.entities[1].air_base = Some(AirBaseState {
+                squadrons: 3,
+                cover: None,
+            })
+        }),
     ];
 
     let base = full_snapshot();
@@ -507,6 +520,72 @@ fn hash_covers_every_snapshot_field() {
             base.compute_hash(),
             changed.compute_hash(),
             "hash ignores {what}"
+        );
+    }
+}
+
+/// A squadron on its way to bomb something.
+fn flight() -> AirState {
+    AirState {
+        base: Some(EntityId(2)),
+        phase: AirPhase::Raiding,
+        target: Some(EntityId(9)),
+        place: Some([4.0, 5.0]),
+        heading: [1.0, 0.0],
+        ticks_left: 0,
+        laden: true,
+    }
+}
+
+/// And everything a snapshot says of a squadron and its base.
+#[test]
+fn hash_covers_every_field_of_a_flight() {
+    type Edit = fn(&mut AirState);
+    let edits: [(&str, Edit); 7] = [
+        ("base", |air| air.base = None),
+        ("phase", |air| air.phase = AirPhase::Returning),
+        ("target", |air| air.target = None),
+        ("place", |air| air.place = Some([4.0, 5.5])),
+        ("heading", |air| air.heading = [0.0, 1.0]),
+        ("ticks left", |air| air.ticks_left = 40),
+        ("bombs", |air| air.laden = false),
+    ];
+    let hash = |air: AirState, base: AirBaseState| {
+        let mut snapshot = full_snapshot();
+        snapshot.entities[0].air = Some(air);
+        snapshot.entities[1].air_base = Some(base);
+        snapshot.compute_hash()
+    };
+    let base = AirBaseState {
+        squadrons: 3,
+        cover: Some([1.0, 2.0]),
+    };
+    let before = hash(flight(), base);
+    for (what, edit) in edits {
+        let mut air = flight();
+        edit(&mut air);
+        assert_ne!(before, hash(air, base), "hash ignores its {what}");
+    }
+    for (what, changed) in [
+        (
+            "room",
+            AirBaseState {
+                squadrons: 2,
+                ..base
+            },
+        ),
+        (
+            "cover",
+            AirBaseState {
+                cover: None,
+                ..base
+            },
+        ),
+    ] {
+        assert_ne!(
+            before,
+            hash(flight(), changed),
+            "hash ignores a base's {what}"
         );
     }
 }

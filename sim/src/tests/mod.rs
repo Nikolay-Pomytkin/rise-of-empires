@@ -1,6 +1,8 @@
 //! Tests module
 
 mod ai;
+mod air;
+mod air_lab;
 mod castle;
 mod combat;
 mod command_ordering;
