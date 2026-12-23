@@ -1,12 +1,13 @@
 //! Skirmishes against computer opponents, run through the real runtime.
 
+use super::with_usual_rivals;
 use crate::systems::{AiProfile, Strategy};
 use crate::*;
 use shared::*;
 
 fn start(opponents: u8, difficulty: AiDifficulty) -> SimRuntime {
     let setup = SkirmishSetup::against_ai(opponents, difficulty);
-    SimRuntime::start_skirmish(20, 12345, &setup).0
+    SimRuntime::start_skirmish(20, 12345, &with_usual_rivals(setup)).0
 }
 
 /// A match on `map` against one opponent, who leads the French under Napoleon
@@ -604,7 +605,8 @@ fn a_builder_whose_path_clips_a_corner_still_gets_there() {
         map: MapKind::NorthSouth,
         ..SkirmishSetup::against_ai(MAX_AI_OPPONENTS, AiDifficulty::Hard)
     };
-    let mut runtime = SimRuntime::start_skirmish(20, 3503074255122127410, &setup).0;
+    let mut runtime =
+        SimRuntime::start_skirmish(20, 3503074255122127410, &with_usual_rivals(setup)).0;
     let snapshot = run(&mut runtime, 12000);
     for id in (2..=8).map(PlayerId) {
         // A player knocked out early has nothing left, and one may have
@@ -644,7 +646,7 @@ fn medium_opponents_go_up_an_age_and_raise_a_wonder() {
         map: MapKind::Open,
         ..SkirmishSetup::against_ai(1, AiDifficulty::Medium)
     };
-    let mut runtime = SimRuntime::start_skirmish(20, 12345, &setup).0;
+    let mut runtime = SimRuntime::start_skirmish(20, 12345, &with_usual_rivals(setup)).0;
     stays_at_home(&mut runtime, PlayerId(2));
     // Thirty-six minutes at most: it goes up the ages and, with its realm
     // seen to, lays a wonder it can gather for (on open land, with no fish to
@@ -682,7 +684,7 @@ fn hard_opponents_raise_a_temple_and_research_there() {
         map: MapKind::Open,
         ..SkirmishSetup::against_ai(1, AiDifficulty::Hard)
     };
-    let mut runtime = SimRuntime::start_skirmish(20, 12345, &setup).0;
+    let mut runtime = SimRuntime::start_skirmish(20, 12345, &with_usual_rivals(setup)).0;
     let opponent = PlayerId(2);
     for _ in 0..50 {
         let snapshot = run(&mut runtime, 1200);
@@ -712,7 +714,7 @@ fn an_opponent_across_the_sea_rows_its_army_over() {
         map: MapKind::Islands,
         ..SkirmishSetup::against_ai(1, AiDifficulty::Hard)
     };
-    let mut runtime = SimRuntime::start_skirmish(20, 7, &setup).0;
+    let mut runtime = SimRuntime::start_skirmish(20, 7, &with_usual_rivals(setup)).0;
     let ai = PlayerId(2);
     let regions = runtime.map().land_regions();
     let home = runtime.map().starts()[0];
@@ -749,7 +751,7 @@ fn an_opponent_finds_its_rival_before_it_goes_to_war() {
         map: MapKind::Riverlands,
         ..SkirmishSetup::against_ai(1, AiDifficulty::Hard)
     };
-    let mut runtime = SimRuntime::start_skirmish(20, 12345, &setup).0;
+    let mut runtime = SimRuntime::start_skirmish(20, 12345, &with_usual_rivals(setup)).0;
     let opponent = PlayerId(2);
     let [ours, theirs] = runtime.map().starts()[..] else {
         panic!("a start for each");
@@ -802,7 +804,7 @@ fn a_hard_opponent_left_in_peace_wins_a_wonders_match_by_its_wonders() {
         victory: VictoryCondition::Wonders,
         ..SkirmishSetup::against_ai(1, AiDifficulty::Hard)
     };
-    let mut runtime = SimRuntime::start_skirmish(20, 12345, &setup).0;
+    let mut runtime = SimRuntime::start_skirmish(20, 12345, &with_usual_rivals(setup)).0;
     let (human, opponent) = (PlayerId(1), PlayerId(2));
     stays_at_home(&mut runtime, opponent);
     let data = crate::data::GameData::embedded();
@@ -833,7 +835,7 @@ fn even_easy_can_settle_a_port_from_an_inland_start() {
             opening: Opening::Inland,
             ..SkirmishSetup::against_ai(1, AiDifficulty::Easy)
         };
-        let mut runtime = SimRuntime::start_skirmish(20, 7, &setup).0;
+        let mut runtime = SimRuntime::start_skirmish(20, 7, &with_usual_rivals(setup)).0;
         let ai = PlayerId(2);
         let mut reached = false;
         for _ in 0..30 {

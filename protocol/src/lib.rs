@@ -20,9 +20,10 @@
 //! adds selectable capital openings, three layouts and navigable rivers.
 //! Version 40 changes grove shapes and the positions of starting resources.
 //! Version 41 adds each player's share of the settled land and countdown.
-//! The same goes for the empires in the data: computer opponents
-//! are dealt theirs from the list each end has compiled in, so an empire
-//! or a leader added, removed or renamed is a change of version.
+//! The same goes for the empires in the data and for how they are dealt:
+//! each end draws the computer opponents' from the seed and the list it has
+//! compiled in, so an empire or a leader added, removed or renamed is a
+//! change of version. Version 46 draws them from the seed.
 //!
 //! [`telemetry`] is apart from all of that: the usage reports a game sends
 //! the server as JSON, which the version does not cover. So is [`history`]:
@@ -49,7 +50,7 @@ use serde::{de::DeserializeOwned, Serialize};
 
 /// Version of the wire format. A server refuses a client whose version
 /// differs from its own.
-pub const PROTOCOL_VERSION: u16 = 41;
+pub const PROTOCOL_VERSION: u16 = 46;
 
 /// The game's version this crate was built from: the server's record of a
 /// match says which build played it.

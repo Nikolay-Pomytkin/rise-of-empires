@@ -4,7 +4,7 @@ use super::economy::{
     command, find_site, finish_at_nearest_site, me, resources, rich_runtime, set_stock, snapshot,
     step, ME,
 };
-use super::{spawn_finished, spawn_unit_at};
+use super::{spawn_finished, spawn_unit_at, with_usual_rivals};
 use crate::components::LastHit;
 use crate::*;
 use shared::*;
@@ -786,7 +786,7 @@ fn computer_opponents_go_to_war_the_same_way_every_time() {
             map: MapKind::Open,
             ..SkirmishSetup::against_ai(3, AiDifficulty::Hard)
         };
-        let (mut runtime, _) = SimRuntime::start_match(20, 7, &setup);
+        let (mut runtime, _) = SimRuntime::start_match(20, 7, &with_usual_rivals(setup));
         let mut hashes = Vec::new();
         for _ in 0..12 {
             step(&mut runtime, 1000);

@@ -195,7 +195,7 @@ impl SimRuntime {
         for seat in &seats {
             runtime.add_player(*seat);
         }
-        runtime.seat_rulers(setup, led);
+        runtime.seat_rulers(setup, rng_seed, led);
         let bases =
             crate::scenario::spawn_bases(runtime.app.world_mut(), &seats[..usize::from(players)]);
         runtime.compute_borders();
@@ -239,10 +239,15 @@ impl SimRuntime {
     /// Give every player the empire and leader they lead (`led`, or else as
     /// [`crate::data::rulers_of`] deals them), and what their empire adds to
     /// their starting stock.
-    fn seat_rulers(&mut self, setup: &SkirmishSetup, led: Option<Vec<Option<shared::Ruler>>>) {
+    fn seat_rulers(
+        &mut self,
+        setup: &SkirmishSetup,
+        seed: u64,
+        led: Option<Vec<Option<shared::Ruler>>>,
+    ) {
         let world = self.app.world_mut();
         let data = world.resource::<crate::data::GameData>();
-        let rulers = crate::data::rulers_of(setup, &data.empires);
+        let rulers = crate::data::rulers_of(setup, seed, &data.empires);
         let rulers = led.unwrap_or(rulers);
         let extras: Vec<(Option<shared::Ruler>, ResourceBundle)> = rulers
             .into_iter()

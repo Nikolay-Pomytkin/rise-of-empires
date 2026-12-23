@@ -964,7 +964,7 @@ fn maps(data: &Data) -> Page {
 
 fn opponents(data: &Data) -> Page {
     let mut body = format!(
-        "<p>Up to {} computer opponents, at one difficulty. They play by the same rules as you, through the same orders, and get no free resources.</p>\n",
+        "<p>Up to {} computer opponents, at one difficulty. They play by the same rules as you, through the same orders, and get no free resources. Whom they lead is drawn anew for every match, from the empires nobody else has chosen and under either leader.</p>\n",
         shared::MAX_AI_OPPONENTS
     );
     body.push_str("<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Difficulty</th><th>Plays</th><th>First attack after</th></tr></thead>\n<tbody>\n");

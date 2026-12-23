@@ -843,7 +843,6 @@ mod tests {
     fn a_match_being_played_is_saved_with_its_view_and_carried_on() {
         use crate::cities::CityNames;
         use crate::control_groups::ControlGroups;
-        use crate::session::computer_players;
         use shared::{BuildingType, EmpireId, EntityType, LeaderId};
 
         let empires = sim::load_empire_data();
@@ -855,14 +854,7 @@ mod tests {
         setup.map = MapKind::EastWest;
         setup.color = 4;
         let skirmish = setup.skirmish_setup();
-        let seat = |setup: &GameSetupData, skirmish: &SkirmishSetup| {
-            MatchRoster::build(
-                setup.player_setup.as_ref(),
-                &computer_players(skirmish),
-                &empires,
-            )
-        };
-        let roster = seat(&setup, &skirmish);
+        let roster = MatchRoster::build(&skirmish, setup.match_seed(), &empires);
 
         let mut session = SimSession::default();
         session.start_skirmish(20, setup.match_seed(), &skirmish);
@@ -934,7 +926,15 @@ mod tests {
         );
         assert_eq!((resumed.map, resumed.color, resumed.seed), chosen);
         assert_eq!(resumed.ai_opponents, 7);
-        let again = seat(&resumed, &loaded.setup);
+        let led: Vec<_> = loaded
+            .runtime
+            .get_snapshot()
+            .expect("a snapshot")
+            .players
+            .iter()
+            .map(|player| (player.id, player.ruler.clone()))
+            .collect();
+        let again = MatchRoster::resume(&loaded.setup, loaded.seed, &empires, &led);
         assert_eq!(again.seats, roster.seats);
 
         let view = loaded.view.clone();

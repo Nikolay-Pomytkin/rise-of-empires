@@ -471,7 +471,6 @@ mod tests {
     #[test]
     fn multiplayer_standings_expand_again_when_a_tip_closes() {
         use crate::{
-            session::computer_players,
             settings::HudLayout,
             ui::{limits, top_bar},
         };
@@ -491,8 +490,7 @@ mod tests {
             connected: true,
         });
         let empires = sim::load_empire_data();
-        let roster =
-            MatchRoster::multiplayer(&humans, PlayerId(2), &computer_players(&setup), &empires);
+        let roster = MatchRoster::multiplayer(&humans, PlayerId(2), &setup, 7, &empires);
         let mut snapshot = WorldSnapshot::new(1);
         snapshot.players = roster
             .seats
@@ -585,8 +583,7 @@ mod tests {
             let setup = SkirmishSetup::against_ai(6, level);
             let mut session = SimSession::default();
             session.start_skirmish(20, seed, &setup);
-            let opponents = crate::session::computer_players(&setup);
-            let roster = MatchRoster::build(None, &opponents, &empires);
+            let roster = MatchRoster::build(&setup, seed, &empires);
             let world = session.current.as_ref().expect("a snapshot");
             let sim = session.runtime.as_ref().expect("a sim");
             for seat in &roster.seats[1..] {

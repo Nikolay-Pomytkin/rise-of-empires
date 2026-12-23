@@ -256,7 +256,7 @@ fn opponents_keep_whom_they_lead_and_how_they_play() {
     );
     let led = vec![None, Some(caesar), Some(sejong)];
     let empires = crate::load_empire_data();
-    let dealt = crate::rulers_of(&game, &empires);
+    let dealt = crate::rulers_of(&game, 5, &empires);
     assert!(dealt[1] != led[1] && dealt[2] != led[2]);
 
     let (runtime, _) = SimRuntime::begin(TICK_RATE, 5, &game, Some(led.clone()));
