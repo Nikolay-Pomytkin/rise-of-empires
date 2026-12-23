@@ -30,14 +30,26 @@ const MINUTES: u64 = 12;
 /// The orders given at the end get this long to show.
 const SETTLE_SECONDS: u64 = 8;
 
-/// What a `hud_` scene photographs, in order.
+/// Whether `scene` is played in a real match, and seen through an opponent's
+/// eyes.
+pub(crate) fn in_a_match(scene: &str) -> bool {
+    scene.starts_with("hud_") || scene.starts_with("air_")
+}
+
+/// What a `hud_` scene photographs, in order, or an `air_` one.
 pub(super) fn subjects(scene: &str) -> Option<Vec<&str>> {
     let list: Vec<&str> = scene
-        .strip_prefix("hud_")?
+        .strip_prefix("hud_")
+        .or_else(|| scene.strip_prefix("air_"))?
         .split('+')
         .filter(|subject| !subject.is_empty())
         .collect();
     (!list.is_empty()).then_some(list)
+}
+
+/// `subject` without where the pointer is ([`pointer`]).
+pub(super) fn named(subject: &str) -> &str {
+    subject.split('@').next().unwrap_or(subject)
 }
 
 /// The player's own choices don't belong in a review picture.
@@ -63,15 +75,24 @@ pub(super) fn settings() -> crate::settings::Settings {
     settings
 }
 
-/// What the pointer does in the `frame`th frame of a shot, in the
-/// interface's points: the clicks one after the other, then its rest.
-pub(super) fn pointer(frame: usize) -> Vec<egui::Event> {
+/// What the pointer does in the `frame`th frame of a shot of `subject`, in
+/// the interface's points: the clicks one after the other, then its rest. An
+/// `@x,y;x,y` after the subject says so for that one alone, its last point
+/// being the rest.
+pub(super) fn pointer(subject: &str, frame: usize) -> Vec<egui::Event> {
     const EACH: usize = 6;
-    let clicks: Vec<(f32, f32)> = std::env::var("ROE_CLICKS")
-        .unwrap_or_default()
-        .split(';')
-        .filter_map(point)
-        .collect();
+    let points = |text: &str| text.split(';').filter_map(point).collect::<Vec<_>>();
+    let (clicks, rest) = match subject.split_once('@') {
+        Some((_, own)) => {
+            let mut clicks = points(own);
+            let rest = clicks.pop();
+            (clicks, rest)
+        }
+        None => {
+            let clicks = points(&std::env::var("ROE_CLICKS").unwrap_or_default());
+            (clicks, pair("ROE_POINTER"))
+        }
+    };
     let event = |(x, y): (f32, f32), pressed: Option<bool>| {
         let pos = egui::pos2(x, y);
         pressed.map_or(egui::Event::PointerMoved(pos), |pressed| {
@@ -86,12 +107,10 @@ pub(super) fn pointer(frame: usize) -> Vec<egui::Event> {
     let Some(&at) = clicks.get(frame / EACH) else {
         // Once there it keeps still, or no tooltip would come up.
         let arriving = frame / EACH == clicks.len();
-        let rest = pair("ROE_POINTER").or(clicks.last().copied());
-        return rest
-            .filter(|_| arriving)
-            .map(|at| event(at, None))
-            .into_iter()
-            .collect();
+        // One left from the picture before goes away.
+        let rest = rest.or(clicks.last().copied());
+        let rest = rest.map_or(egui::Event::PointerGone, |at| event(at, None));
+        return arriving.then_some(rest).into_iter().collect();
     };
     let mut events = vec![event(at, None)];
     match frame % EACH {
@@ -212,7 +231,7 @@ pub(super) fn select(subject: &str, world: &WorldSnapshot) -> Vec<EntityId> {
         EntityType::Unit(unit) => unit.is_military_or_scout() && e.inside.is_none(),
         EntityType::Building(_) | EntityType::ResourceNode(_) => false,
     };
-    match subject {
+    match named(subject) {
         "none" => Vec::new(),
         "army" => ids(own(world).filter(soldier).take(40).collect()),
         "squad" => ids(own(world).filter(soldier).take(6).collect()),
