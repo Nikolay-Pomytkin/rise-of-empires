@@ -142,15 +142,17 @@ impl Field {
         &mut input.into_inner().armed
     }
 
-    /// Places on the screen where a farm may go, well apart.
+    /// Tiles on the screen where a farm may go, well apart.
     fn sites(&self) -> Vec<IVec2> {
         let session = self.app.world().non_send::<SimSession>();
+        let fits = |tile: IVec2| {
+            let step = tile * shared::GRID_STEPS;
+            crate::render::placement_problem(session, ME, BuildingType::Farm, step).is_none()
+        };
         let mut sites: Vec<IVec2> = Vec::new();
         for at in (-7..=7).flat_map(|x| (-7..=7).map(move |z| IVec2::new(x, z))) {
             let apart = |other: &IVec2| (at - *other).abs().max_element() > 4;
-            let problem =
-                || crate::render::placement_problem(session, ME, BuildingType::Farm, at).is_some();
-            if sites.iter().all(apart) && !problem() {
+            if sites.iter().all(apart) && fits(at) {
                 sites.push(at);
             }
         }
@@ -257,8 +259,8 @@ fn a_building_stays_in_hand_until_shift_is_let_go() {
         assert_eq!(units, [CITIZEN]);
         let expected = UnitOrder::Build {
             building_type: Farm,
-            grid_x: site.x,
-            grid_z: site.y,
+            grid_x: shared::tile_grid_step(site.x),
+            grid_z: shared::tile_grid_step(site.y),
         };
         assert_eq!(order, expected);
         // Neither the building nor its builder is let go of.
