@@ -27,15 +27,12 @@ const REMEMBERS: u64 = 5 * 60 * 20;
 /// those it saw there being all there are.
 pub(super) const OLD_NEWS: u64 = 150 * 20;
 
-/// The tiles a player has in sight.
+/// The tiles a player has in sight, a bit each, row by row.
 pub(super) struct Sight {
     half: i32,
     /// Words to a row.
     row: usize,
-    /// Those they see from the ground, a bit each, row by row.
     tiles: Vec<u64>,
-    /// Where their squadrons are in the air, and how far each sees.
-    aloft: Vec<(Point, f32)>,
     /// Holding the Cosmodrome shows everyone, everywhere.
     everything: bool,
 }
@@ -48,7 +45,6 @@ impl Sight {
             half,
             row,
             tiles: vec![0; row * side],
-            aloft: Vec::new(),
             everything: false,
         }
     }
@@ -71,11 +67,11 @@ impl Sight {
             let far = sees.iter().find(|(kind, _)| *kind == unit.unit_type);
             sight.look((unit.x, unit.z), far.map_or(0., |(_, far)| *far));
         }
-        let squadrons = world.sky.squadrons.iter();
-        for squadron in squadrons.filter(|s| s.owner == player && s.flying) {
+        let aloft = |s: &&SquadronView| s.owner == player && s.flying;
+        for squadron in world.sky.squadrons.iter().filter(aloft) {
             let units = &rules.data.unit_defs;
             let def = units.for_tier(UnitType::Squadron, squadron.tier);
-            sight.aloft.extend(def.map(|def| (squadron.at, def.sight)));
+            sight.look(squadron.at, def.map_or(0., |def| def.sight));
         }
         for building in &world.buildings {
             let Some(def) = rules.data.building_defs.for_type(building.building_type) else {
@@ -117,29 +113,17 @@ impl Sight {
     }
 
     /// Whether the tile under `at` is in sight.
-    pub(super) fn has(&self, at: Point) -> bool {
-        let Some((x, z)) = self.tile_under(at) else {
-            return self.everything;
-        };
-        let (x, z) = (x as f32, z as f32);
-        let shows = |&((ax, az), far): &(Point, f32)| shared::distance(ax, az, x, z) <= far;
-        self.has_from_the_ground(at) || self.aloft.iter().any(shows)
-    }
-
-    /// Whether it is without what their squadrons fly over.
-    fn has_from_the_ground(&self, at: Point) -> bool {
-        let Some((x, z)) = self.tile_under(at).filter(|_| !self.everything) else {
-            return self.everything;
-        };
-        let column = (x + self.half) as usize;
-        let word = self.tiles[(z + self.half) as usize * self.row + column / 64];
-        word & (1 << (column % 64)) != 0
-    }
-
-    /// The tile under `at`, if that is on the map.
-    fn tile_under(&self, (x, z): Point) -> Option<(i32, i32)> {
+    pub(super) fn has(&self, (x, z): Point) -> bool {
         let (tx, tz) = ((x + 0.5).floor() as i32, (z + 0.5).floor() as i32);
-        (tx.abs() <= self.half && tz.abs() <= self.half).then_some((tx, tz))
+        if self.everything {
+            return true;
+        }
+        if tx.abs() > self.half || tz.abs() > self.half {
+            return false;
+        }
+        let column = (tx + self.half) as usize;
+        let word = self.tiles[(tz + self.half) as usize * self.row + column / 64];
+        word & (1 << (column % 64)) != 0
     }
 
     /// Whether whoever has this in sight sees `unit`, one of somebody else's.
@@ -254,9 +238,7 @@ pub(super) struct Intel {
     buildings: BTreeSet<EntityId>,
     /// Its rivals' soldiers that it has seen lately.
     soldiers: BTreeMap<EntityId, Sighting>,
-    /// The tick it last had each rival city's town center in sight from the
-    /// ground. A squadron that flies over sees what stands there, but a few
-    /// at most of those who hold it.
+    /// The tick it last had each rival city's town center in sight.
     cities: BTreeMap<EntityId, u64>,
     /// Its rivals' squadrons that it has seen fly lately, or heard come.
     #[serde(default)]
@@ -304,7 +286,7 @@ impl Intel {
         for city in world.buildings.iter().filter(|b| {
             b.building_type == BuildingType::TownCenter
                 && b.owner != player
-                && sight.has_from_the_ground((b.x, b.z))
+                && sight.has((b.x, b.z))
         }) {
             self.cities.insert(city.id, now);
         }
@@ -510,9 +492,8 @@ impl Turn<'_> {
         in_sight.chain(self.view.remembered.iter().copied())
     }
 
-    /// How long ago it last had `city`, a rival's, in sight from the ground,
-    /// in ticks. `u64::MAX` for one it has only seen the borders of, or from
-    /// the air.
+    /// How long ago it last had `city`, a rival's, in sight, in ticks.
+    /// `u64::MAX` for one it has only seen the borders of.
     pub(super) fn news_of(&self, city: &BuildingView) -> u64 {
         self.view.news.get(&city.id).copied().unwrap_or(0)
     }

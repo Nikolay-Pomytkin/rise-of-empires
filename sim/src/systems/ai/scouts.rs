@@ -71,9 +71,6 @@ pub(super) struct Scouting {
     errands: BTreeMap<EntityId, Errand>,
     /// When it last sent someone to look at each city, whatever came of it.
     sent: BTreeMap<EntityId, u64>,
-    /// And a squadron.
-    #[serde(default)]
-    flown: BTreeMap<EntityId, u64>,
     /// Spots nobody got to.
     out_of_reach: BTreeSet<(i16, i16)>,
     /// Scouts it has hired so far, and those it had at its last decision.
@@ -98,12 +95,10 @@ impl Scouting {
             h.u64(errand.since);
             h.bool(errand.flees);
         }
-        for times in [&self.sent, &self.flown] {
-            h.len(times.len());
-            for (city, when) in times {
-                h.u64(city.0);
-                h.u64(*when);
-            }
+        h.len(self.sent.len());
+        for (city, when) in &self.sent {
+            h.u64(city.0);
+            h.u64(*when);
         }
         h.len(self.out_of_reach.len());
         for spot in &self.out_of_reach {
@@ -219,7 +214,7 @@ impl<'a> Turn<'a> {
             match self.next_errand(scout, marches) {
                 Some(errand) => {
                     if let Some(city) = errand.city {
-                        self.scouting.sent.insert(city, self.now);
+                        self.has_sent_to(city);
                     }
                     self.scouting.errands.insert(scout.id, errand);
                     self.ride(scout, errand.point());
@@ -334,19 +329,13 @@ impl<'a> Turn<'a> {
 
     /// Whether nobody has looked at `city`, a rival's, for a while, nor been
     /// sent there.
-    fn wants_a_look(&self, city: &BuildingView) -> bool {
+    pub(super) fn wants_a_look(&self, city: &BuildingView) -> bool {
         self.news_of(city) >= LOOK_AGAIN && self.unvisited(city, LOOK_AGAIN)
     }
 
-    /// Whether that is so and no squadron was sent over it either.
-    pub(super) fn is_worth_a_flight(&self, city: &BuildingView) -> bool {
-        let flown = self.scouting.flown.get(&city.id);
-        flown.is_none_or(|&flown| self.now >= flown + LOOK_AGAIN) && self.wants_a_look(city)
-    }
-
-    /// A squadron is on its way over `city`. That keeps no scout from going.
-    pub(super) fn has_flown_to(&mut self, city: EntityId) {
-        self.scouting.flown.insert(city, self.now);
+    /// Someone is on the way to have a look at `city`.
+    pub(super) fn has_sent_to(&mut self, city: EntityId) {
+        self.scouting.sent.insert(city, self.now);
     }
 
     /// Whether nobody has been sent to look at `city` for `long`.

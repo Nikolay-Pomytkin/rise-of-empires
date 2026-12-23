@@ -418,9 +418,10 @@ fn its_squadrons_show_it_what_they_fly_over() {
     w.flies(own, (45., 0.));
     let view = w.looks(40);
     assert!(buildings(&view).contains(&city) && !buildings(&view).contains(&well));
-    assert!(units(&view).contains(&engine));
-    // That is no look at who holds the city: most of them wait further out.
-    assert_eq!(view.news[&city], u64::MAX);
+    assert_eq!(
+        (units(&view).contains(&engine), view.news[&city]),
+        (true, 0)
+    );
     w.flies(own, (45., 0.)).tier = 2;
     let view = w.looks(60);
     assert!(buildings(&view).contains(&well));

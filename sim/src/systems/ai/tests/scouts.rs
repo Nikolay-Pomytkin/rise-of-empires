@@ -602,18 +602,9 @@ fn a_scouts_errands_count_in_the_state_hash_and_are_saved() {
     place(&mut t, id, (31., 0.), false);
     ride(&t, &mut mind, 300);
     hashes.push(mind.scouting.fingerprint());
-    // A squadron sent over that city counts too, but as no scout.
-    let mut scouting = mind.scouting.clone();
-    turn_orders(&t, |turn| {
-        turn.scouting = scouting.clone();
-        turn.has_flown_to(near);
-        scouting = std::mem::take(&mut turn.scouting);
-    });
-    mind.scouting = scouting;
-    hashes.push(mind.scouting.fingerprint());
     hashes.sort_unstable();
     hashes.dedup();
-    assert_eq!(hashes.len(), 5);
+    assert_eq!(hashes.len(), 4);
     // Whatever changes in it.
     let text = ron::to_string(&mind.scouting).unwrap();
     for changed in super::intel::with_one_change(&text) {
