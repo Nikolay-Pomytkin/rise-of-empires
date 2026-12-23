@@ -594,3 +594,279 @@ fn raiders_overhead_move_none_of_its_soldiers() {
         assert_eq!(quiet, decide(&table), "{level:?}");
     }
 }
+
+/// `front` with an oil well and room for the rest of a town, and rivals' wells
+/// `away` tiles to the east: enough to be worth an airfield.
+fn oil_town(order: usize, away: f32) -> Table {
+    let mut table = front(order);
+    standing(&mut table, ME, BuildingType::OilWell, (-10.0, -6.0));
+    for z in [-6.0, -2.0, 2.0, 6.0] {
+        standing(&mut table, RIVAL, BuildingType::OilWell, (away, z));
+    }
+    table
+}
+
+/// What `profile` lays or orders at `table` when asked `for_it`.
+fn asked_for(
+    table: &Table,
+    profile: &AiProfile,
+    for_it: impl FnOnce(&mut Turn) -> Progress,
+) -> (Progress, Vec<GameCommand>) {
+    let mut progress = Progress::OutOfReach;
+    let orders = turn_orders_as(table, profile, |turn| progress = for_it(turn));
+    (progress, orders)
+}
+
+fn laid(commands: &[GameCommand], kind: BuildingType) -> Vec<(f32, f32)> {
+    let sites = commands.iter().filter_map(|command| match command {
+        GameCommand::Build {
+            building_type,
+            grid_x,
+            grid_z,
+            ..
+        } if *building_type == kind => Some(grid_position(*grid_x, *grid_z)),
+        _ => None,
+    });
+    sites.collect()
+}
+
+fn researched(commands: &[GameCommand]) -> Vec<String> {
+    let techs = commands.iter().filter_map(|command| match command {
+        GameCommand::ResearchTech { tech_id, .. } => Some(tech_id.0.clone()),
+        _ => None,
+    });
+    techs.collect()
+}
+
+#[test]
+fn an_airfield_comes_as_soon_as_its_squadrons_have_work() {
+    let airfield = BuildingType::Airfield;
+    let near = oil_town(INDUSTRIAL, 60.0);
+    for level in [AiDifficulty::Medium, AiDifficulty::Hard] {
+        let (progress, orders) = asked_for(&near, &plain(level), |turn| turn.scramble());
+        assert_eq!(progress, Progress::Ordered, "{level:?}");
+        assert_eq!(laid(&orders, airfield).len(), 1, "{level:?}");
+    }
+    let nothing = |table: &Table, profile: &AiProfile, why: &str| {
+        let (progress, orders) = asked_for(table, profile, |turn| turn.scramble());
+        assert_eq!(progress, Progress::OutOfReach, "{why}");
+        assert_eq!(said(&orders), "[]", "{why}");
+    };
+    nothing(&near, &plain(AiDifficulty::Easy), "Easy has no aircraft");
+    let mut dry = oil_town(INDUSTRIAL, 60.0);
+    dry.state.income.oil = 0;
+    nothing(&dry, &hard(), "no oil comes in");
+    nothing(&oil_town(INDUSTRIAL - 1, 60.0), &hard(), "not in its age");
+    nothing(&oil_town(INDUSTRIAL, 170.0), &hard(), "too far away");
+    nothing(&front(INDUSTRIAL), &hard(), "nothing there to bomb");
+    // Engines on their way to it are work as well, wherever they come from.
+    let mut attacked = oil_town(INDUSTRIAL, 170.0);
+    units(
+        &mut attacked,
+        RIVAL,
+        (UnitType::Trebuchet, 3),
+        (30.0, 9.0),
+        1,
+    );
+    let (progress, _) = asked_for(&attacked, &hard(), |turn| turn.scramble());
+    assert_eq!(progress, Progress::Ordered);
+}
+
+#[test]
+fn an_airfield_stands_where_its_squadrons_reach_most() {
+    let field = |table: &Table| {
+        let (_, orders) = asked_for(table, &hard(), |turn| turn.scramble());
+        let sites = laid(&orders, BuildingType::Airfield);
+        *sites.first().expect("an airfield")
+    };
+    // With everything near, by its town center.
+    let (x, z) = field(&oil_town(INDUSTRIAL, 60.0));
+    assert!(apart((x, z), (0.0, 0.0)) <= 12.0, "({x}, {z})");
+    // With their wells just out of reach from there, on the side toward them.
+    let table = oil_town(INDUSTRIAL, 158.0);
+    let (x, z) = field(&table);
+    assert!(apart((x, z), (158.0, 0.0)) <= 150.0, "({x}, {z})");
+    // And in the city that is nearer to them, if there is one.
+    let mut table = oil_town(INDUSTRIAL, 158.0);
+    standing(&mut table, ME, BuildingType::TownCenter, (20.0, 34.0));
+    draw_borders(&mut table);
+    let (x, z) = field(&table);
+    assert!(apart((x, z), (20.0, 34.0)) <= 22.0, "({x}, {z})");
+}
+
+#[test]
+fn its_squadrons_take_the_places_of_a_few_soldiers() {
+    for (level, squadrons) in [(AiDifficulty::Medium, 2), (AiDifficulty::Hard, 3)] {
+        let mut table = oil_town(INDUSTRIAL, 60.0);
+        let base = airfield(&mut table, ME, (-8.0, 8.0), (0, 1));
+        let ordered = |table: &Table| {
+            let (_, orders) = asked_for(table, &plain(level), |turn| turn.scramble());
+            trains(&orders, UnitType::Squadron)
+        };
+        let wanted = |table: &Table| {
+            let mut wanted = (0, 0);
+            turn_orders_as(table, &plain(level), |turn| {
+                wanted = (turn.army_wanted(), turn.soldiers_wanted());
+            });
+            wanted
+        };
+        let (army, soldiers) = wanted(&table);
+        assert_eq!(army, soldiers);
+        for has in 0..squadrons {
+            assert!(ordered(&table), "{level:?} with {has}");
+            let id = table.id();
+            table.view.sky.squadrons.push(SquadronView {
+                id,
+                owner: ME,
+                at: (-8.0, 8.0),
+                tier: 1,
+                base: Some(base),
+                // Out over someone's land, it still has its berth.
+                ready: false,
+                bombing: None,
+                struck: true,
+            });
+        }
+        assert!(!ordered(&table), "{level:?} has all it wants");
+        assert_eq!(wanted(&table), (army, army - 3 * squadrons as u32));
+    }
+}
+
+#[test]
+fn its_fighter_bombers_and_a_second_airfield_wait_for_the_rest() {
+    let research = |table: &Table| {
+        let (_, orders) = asked_for(table, &hard(), |turn| turn.raise_an_air_arm());
+        researched(&orders)
+    };
+    let mut table = oil_town(MODERN, 60.0);
+    airfield(&mut table, ME, (-8.0, 8.0), (2, 1));
+    // Another squadron first, then better ones of all of them.
+    let (_, orders) = asked_for(&table, &hard(), |turn| turn.raise_an_air_arm());
+    assert!(trains(&orders, UnitType::Squadron) && researched(&orders).is_empty());
+    let third = SquadronView {
+        id: table.id(),
+        ..table.view.sky.squadrons[0]
+    };
+    table.view.sky.squadrons.push(third);
+    assert_eq!(research(&table), ["squadron_2"]);
+    // An age too early there is nothing to learn.
+    let mut early = oil_town(INDUSTRIAL, 60.0);
+    airfield(&mut early, ME, (-8.0, 8.0), (3, 1));
+    assert!(research(&early).is_empty());
+
+    // Another airfield, in a city without one, once it is in its last age and
+    // has its whole army.
+    let mut table = oil_town(LAST, 60.0);
+    table.state.researched_techs.push("squadron_2".to_owned());
+    airfield(&mut table, ME, (-8.0, 8.0), (3, 2));
+    standing(&mut table, ME, BuildingType::TownCenter, (-10.0, 40.0));
+    draw_borders(&mut table);
+    let second = |table: &Table, profile: &AiProfile| {
+        let (_, orders) = asked_for(table, profile, |turn| turn.raise_an_air_arm());
+        laid(&orders, BuildingType::Airfield)
+    };
+    assert_eq!(second(&table, &hard()), []);
+    let mut army = 0;
+    turn_orders_as(&table, &hard(), |turn| army = turn.soldiers_wanted());
+    units(
+        &mut table,
+        ME,
+        (UnitType::Infantry, 4),
+        (2.0, 8.0),
+        army as usize,
+    );
+    let sites = second(&table, &hard());
+    assert_eq!(sites.len(), 1);
+    assert!(apart(sites[0], (-10.0, 40.0)) <= 22.0, "{sites:?}");
+    // Medium keeps to the one.
+    assert_eq!(second(&table, &plain(AiDifficulty::Medium)), []);
+    // Those it captures don't make it want more squadrons than its level.
+    for at in [(-20.0, 30.0), (0.0, 48.0)] {
+        airfield(&mut table, ME, at, (3, 2));
+    }
+    let (_, orders) = asked_for(&table, &hard(), |turn| turn.raise_an_air_arm());
+    assert_eq!(said(&orders), "[]");
+}
+
+#[test]
+fn aircraft_wait_for_the_soldiers_that_keep_it_alive() {
+    // With half its army, what it has goes to more soldiers; with most of it,
+    // to better squadrons.
+    let town = |soldiers: u32| {
+        let mut table = oil_town(MODERN, 60.0);
+        airfield(&mut table, ME, (-8.0, 8.0), (3, 1));
+        standing(&mut table, ME, BuildingType::Barracks, (10.0, 10.0));
+        standing(&mut table, ME, BuildingType::Stable, (10.0, -10.0));
+        let line = (UnitType::Infantry, 4);
+        units(&mut table, ME, line, (2.0, 8.0), soldiers as usize);
+        table
+    };
+    let mut sizes = (0, 0);
+    turn_orders_as(&town(0), &hard(), |turn| {
+        sizes = (turn.army_floor(), turn.most_of_the_army());
+    });
+    let (floor, most) = sizes;
+    assert!(floor < most);
+    let learns = |soldiers: u32| {
+        let orders = town(soldiers).decide_as(&hard(), 5_000, &mut fresh());
+        researched(&orders).contains(&"squadron_2".to_owned())
+    };
+    assert!(!learns(floor));
+    assert!(learns(most));
+}
+
+#[test]
+fn it_settles_nearer_to_rivals_none_of_its_cities_gets_at() {
+    // From its capital the best aircraft don't get to them, from a city by its
+    // border they would.
+    let site = |order: usize, away: f32| {
+        let mut table = oil_town(order, away);
+        table
+            .view
+            .buildings
+            .retain(|b| b.owner == ME || b.building_type != BuildingType::TownCenter);
+        table.state.researched_techs.push("civic_1".to_owned());
+        let (_, orders) = asked_for(&table, &hard(), |turn| turn.raise_an_air_arm());
+        laid(&orders, BuildingType::TownCenter)
+    };
+    let near = site(MODERN, 252.0);
+    assert_eq!(near.len(), 1);
+    assert!(near[0].0 >= 15.0, "toward them: {near:?}");
+    // An age before those aircraft it bides its time, and where not even that
+    // would help it founds nothing.
+    assert_eq!(site(INDUSTRIAL, 252.0), []);
+    assert_eq!(site(MODERN, 300.0), []);
+    // With them in reach an airfield will do.
+    assert_eq!(site(MODERN, 200.0), []);
+}
+
+#[test]
+fn nobody_plays_any_differently_until_there_are_aircraft() {
+    // Every level in every age, with and without what a flier reads: before
+    // the age that has them, whatever stands about; and in it, as long as it
+    // has no oil and no rival has an airfield.
+    for level in AiDifficulty::ALL {
+        for order in 1..=LAST {
+            let mut table = oil_town(order, 60.0);
+            units(&mut table, RIVAL, (UnitType::Catapult, 1), (24.0, 9.0), 4);
+            units(&mut table, ME, (UnitType::Infantry, 1), (2.0, 8.0), 9);
+            standing(&mut table, ME, BuildingType::Barracks, (10.0, 10.0));
+            if order < INDUSTRIAL {
+                airfield(&mut table, RIVAL, (60.0, 12.0), (3, 1));
+            } else {
+                table.state.income.oil = 0;
+            }
+            let decide = |profile: AiProfile| {
+                let mut mind = fresh();
+                let orders = table.decide_as(&profile, 5_000, &mut mind);
+                (said(&orders), mind)
+            };
+            let grounded = AiProfile {
+                squadrons: 0,
+                airfields: 0,
+                ..plain(level)
+            };
+            assert_eq!(decide(plain(level)), decide(grounded), "{level:?} {order}");
+        }
+    }
+}

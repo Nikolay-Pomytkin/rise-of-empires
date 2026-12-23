@@ -866,7 +866,7 @@ fn aircraft(data: &Data) -> String {
             "A squadron on the ground is lost with its base, or taken with it. One in the air whose base is gone makes for your nearest other with room; with none, it circles for {} seconds in case a place comes free, and is lost.",
             shared::DITCH_SECONDS
         ),
-        "Computer opponents don't use aircraft, or guns against them, yet.".to_owned(),
+        "Medium and Hard computer opponents fly too. They raid you where it costs you most, and put up guns of their own once your squadrons can reach them.".to_owned(),
     ])
 }
 
@@ -1056,6 +1056,13 @@ fn opponents() -> Page {
         if !wonders.is_empty() {
             extras.push(&wonders);
         }
+        let flies = match profile.squadrons * profile.airfields {
+            0 => String::new(),
+            n => format!("flies up to {n} squadrons"),
+        };
+        if !flies.is_empty() {
+            extras.push(&flies);
+        }
         let extras = if extras.is_empty() {
             String::new()
         } else {
@@ -1083,6 +1090,7 @@ fn opponents() -> Page {
     }
     body.push_str("</ul>\n<p>On Easy an army marches directly on a city. On Medium and Hard, watch for troops coming around the side. They can raid a staffed workplace if it lacks defenders, then rejoin the main attack. A few soldiers near an exposed farm can deter a raid.</p>\n");
     body.push_str("<p>Opponents can guard gates and narrow approaches, withdraw wounded troops and call an expedition back to defend the capital. On water maps they can send a warship to cover a landing and wait for most soldiers to get ashore before advancing.</p>\n");
+    body.push_str("<p>Medium and Hard opponents use <a href=\"combat.html#aircraft\">aircraft</a>. Their squadrons go where they cost you most and are shot at least: siege engines on the way to their cities, whatever shoots at their army while it takes one of yours, then universities with their scholars, oil wells and refineries. Guns by twos and threes keep them away. If they have never been to a place, one squadron flies over it before the others come. When your own squadrons can reach them they put up guns where bombs would hurt them most, and more once you have sent a raid.</p>\n");
     let _ = writeln!(
         body,
         "<p>In a match won by <a href=\"victory.html#wonders\">wonders</a>, an opponent that raises wonders goes for all {wonders}: one in every city of its that has room, each as soon as it can pay for one (it saves up only for its first), and one that founds cities founds up to {wonders} of them.</p>",

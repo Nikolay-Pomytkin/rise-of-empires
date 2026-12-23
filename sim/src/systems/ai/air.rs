@@ -842,13 +842,12 @@ impl<'a> Turn<'a> {
         near.map(|m| m.worth).sum()
     }
 
-    /// Where it lays its next airfield: the city without one from which most
-    /// of what its rivals have is in reach, and among several the one nearest
-    /// to any of theirs. With what it could bomb, and how far it would fly.
-    /// `None` while no city has enough in reach to be worth it.
-    fn city_for_an_airfield(&self) -> Option<(&'a BuildingView, Vec<Mark>, f32)> {
+    /// Where it lays its next airfield: the city without one from which
+    /// squadrons that fly `reach` far get at most of what its rivals have, and
+    /// among several the one nearest to any of theirs. With all they could
+    /// bomb. `None` while no city has enough in reach to be worth it.
+    fn city_for_an_airfield(&self, reach: f32) -> Option<(&'a BuildingView, Vec<Mark>)> {
         let kind = BuildingType::Airfield;
-        let reach = self.reach_it_may_have() - REACH_TO_SPARE;
         let marks = self.marks(&self.wing()?);
         let rivals: Vec<Point> = self.enemy_cities().map(|t| (t.x, t.z)).collect();
         let fields: Vec<Option<EntityId>> = self
@@ -875,7 +874,7 @@ impl<'a> Turn<'a> {
                     .then(a.2.id.cmp(&b.2.id))
             })
             .map(|(.., town)| town)?;
-        Some((town, marks, reach))
+        Some((town, marks))
     }
 
     /// The site for an airfield in `town`: of the clear ones, one with as
@@ -914,34 +913,63 @@ impl<'a> Turn<'a> {
     /// Squadrons it wants: its level's to each of its airfields, but to no
     /// more than its level keeps, however many it has captured.
     fn squadrons_wanted(&self) -> u32 {
-        let fields = self
-            .own_buildings()
-            .filter(|b| b.building_type == BuildingType::Airfield && !b.under_construction)
-            .count() as u32;
+        let fields = self.fields().count() as u32;
         self.profile.squadrons * fields.min(self.profile.airfields)
     }
 
-    /// Work toward its aircraft once oil comes in: an airfield, squadrons for
-    /// it, the research that makes better ones of them, and once it has its
-    /// whole army and its last age another airfield, where its level keeps
-    /// two.
-    pub(super) fn raise_an_air_arm(&mut self) -> Progress {
-        if !self.looks_up() || self.state.income.oil == 0 {
+    /// Whether it can have aircraft now, and nothing for them is going up.
+    fn may_fly(&self) -> bool {
+        self.looks_up() && self.state.income.oil > 0
+    }
+
+    /// Its airfields that work.
+    fn fields(&self) -> impl Iterator<Item = &'a BuildingView> + '_ {
+        self.own_buildings()
+            .filter(|b| b.building_type == BuildingType::Airfield)
+            .filter(|b| !b.under_construction && !b.assimilating)
+    }
+
+    /// An airfield and squadrons for it, as soon as squadrons as it can have
+    /// them now get at enough to be worth it: engines on their way to it, as
+    /// often as not, or a rival nearby.
+    pub(super) fn scramble(&mut self) -> Progress {
+        let Some(wing) = self.wing().filter(|_| self.may_fly()) else {
             return Progress::OutOfReach;
+        };
+        if self.count_buildings(BuildingType::Airfield) == 0 {
+            return self.lay_an_airfield(wing.reach());
         }
-        let kind = BuildingType::Airfield;
-        let fields = self.count_buildings(kind);
-        if self
-            .own_buildings()
-            .any(|b| b.building_type == kind && b.under_construction)
-        {
+        if self.count_squadrons() >= self.squadrons_wanted() {
             return Progress::Underway;
         }
-        if fields == 0 {
-            return self.lay_an_airfield();
+        let marks = self.marks(&wing);
+        let busy = self
+            .fields()
+            .any(|b| Self::worth_in_reach(&marks, (b.x, b.z), wing.reach()) >= LEAST_IN_REACH);
+        if busy {
+            self.train_a_squadron()
+        } else {
+            Progress::OutOfReach
         }
-        // Squadrons before better ones: even Biplanes stop the engines that
-        // come for it, and what it learns goes for those it has as well.
+    }
+
+    /// The rest of its aircraft, behind most of its army: an airfield from
+    /// which the best its age allows get at something, if need be in a city
+    /// founded for it, squadrons, the research that makes better ones of
+    /// them, and once it has its whole army and its last age another
+    /// airfield, where its level keeps two.
+    pub(super) fn raise_an_air_arm(&mut self) -> Progress {
+        if !self.may_fly() {
+            return Progress::OutOfReach;
+        }
+        let fields = self.count_buildings(BuildingType::Airfield);
+        let reach = self.reach_it_may_have() - REACH_TO_SPARE;
+        if fields == 0 {
+            return match self.lay_an_airfield(reach) {
+                Progress::OutOfReach => self.settle_nearer(reach),
+                progress => progress,
+            };
+        }
         if self.count_squadrons() < self.squadrons_wanted() {
             let trained = self.train_a_squadron();
             if trained != Progress::OutOfReach {
@@ -952,23 +980,30 @@ impl<'a> Turn<'a> {
         if matches!(better, Progress::Ordered | Progress::Saving) {
             return better;
         }
-        // Another once it has everything else.
         if fields < self.profile.airfields
             && self.next_age().is_none()
             && self.army_size() >= self.soldiers_wanted()
         {
-            return self.lay_an_airfield();
+            return self.lay_an_airfield(reach);
         }
         Progress::Underway
     }
 
-    fn lay_an_airfield(&mut self) -> Progress {
+    /// Lay an airfield from which squadrons that fly `reach` far get at most
+    /// of what its rivals have, or save up for one.
+    fn lay_an_airfield(&mut self, reach: f32) -> Progress {
         let kind = BuildingType::Airfield;
+        let growing = self
+            .own_buildings()
+            .any(|b| b.building_type == kind && b.under_construction);
+        if growing {
+            return Progress::Underway;
+        }
         let Some(def) = self.def(kind) else {
             return Progress::OutOfReach;
         };
-        let Some((town, marks, reach)) = self.city_for_an_airfield() else {
-            return self.settle_nearer();
+        let Some((town, marks)) = self.city_for_an_airfield(reach) else {
+            return Progress::OutOfReach;
         };
         if !self.fits(&def.cost) || !self.can_come_by(&def.cost) {
             return Progress::OutOfReach;
@@ -997,7 +1032,7 @@ impl<'a> Turn<'a> {
     /// With too little of its rivals' in reach of any city it has, one more on
     /// that side of its land to fly from: once its age has the aircraft that
     /// fly farthest, and only where they then get to something.
-    fn settle_nearer(&mut self) -> Progress {
+    fn settle_nearer(&mut self, reach: f32) -> Progress {
         let tree = &self.rules.data.tech_tree;
         let (age, done) = (&self.state.current_age.0, &self.state.researched_techs);
         let mut better = tree.offered_at(BuildingType::Airfield, done).into_iter();
@@ -1016,10 +1051,9 @@ impl<'a> Turn<'a> {
         };
         let site = self.wing().and_then(|wing| {
             let marks = self.marks(&wing);
-            let reach = self.reach_it_may_have() - REACH_TO_SPARE + FORWARD;
             self.best_city_site(def, |(x, z)| {
-                let worth = Self::worth_in_reach(&marks, (x as f32, z as f32), reach);
-                (worth / LEAST_IN_REACH) as u32
+                let at = (x as f32, z as f32);
+                (Self::worth_in_reach(&marks, at, reach + FORWARD) / LEAST_IN_REACH) as u32
             })
         });
         let Some(site) = site else {
@@ -1042,12 +1076,9 @@ impl<'a> Turn<'a> {
         if self.train(kind, u32::MAX) {
             return Progress::Ordered;
         }
-        let waits = self.own_buildings().any(|b| {
+        let waits = self.fields().any(|b| {
             let berths = self.def(b.building_type).map_or(0, |def| def.squadrons);
-            !b.under_construction
-                && !b.assimilating
-                && b.queue.is_empty()
-                && self.has_a_berth(b, berths)
+            b.queue.is_empty() && self.has_a_berth(b, berths)
         });
         if !waits {
             return Progress::Underway;

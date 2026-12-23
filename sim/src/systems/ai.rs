@@ -2374,6 +2374,7 @@ impl<'a> Turn<'a> {
                 return true;
             }
         }
+        let mut scrambled = Progress::OutOfReach;
         if army >= floor {
             // In a match won by wonders, those come before its next age
             // (though it saves up only for its first).
@@ -2392,6 +2393,10 @@ impl<'a> Turn<'a> {
             }
             let progress = self.climb();
             if self.settle(progress) {
+                return true;
+            }
+            scrambled = self.scramble();
+            if self.settle(scrambled) {
                 return true;
             }
         }
@@ -2426,11 +2431,13 @@ impl<'a> Turn<'a> {
         if self.muster_toward(self.most_of_the_army()) {
             return true;
         }
-        // Aircraft only behind the army that keeps them alive: a squadron
-        // takes the gold of half a dozen soldiers.
-        let progress = self.raise_an_air_arm();
-        if self.settle(progress) {
-            return true;
+        // The rest of its aircraft only behind the army that keeps them alive:
+        // a squadron takes the gold of half a dozen soldiers.
+        if scrambled != Progress::Saving {
+            let progress = self.raise_an_air_arm();
+            if self.settle(progress) {
+                return true;
+            }
         }
         let progress = self.push_borders();
         if self.settle(progress) {

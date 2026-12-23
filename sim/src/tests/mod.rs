@@ -1,6 +1,7 @@
 //! Tests module
 
 mod ai;
+mod ai_air;
 mod air;
 mod air_lab;
 mod castle;
