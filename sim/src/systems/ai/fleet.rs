@@ -19,6 +19,7 @@ use super::*;
 use crate::data::UnitDef;
 use serde::{Deserialize, Serialize};
 use shared::Terrain;
+use std::{cell::RefCell, collections::VecDeque, sync::Arc};
 
 type Point = (f32, f32);
 
@@ -91,13 +92,15 @@ const SOLDIER_WORTH: f32 = 160.;
 const CITY_WORTH: f32 = 2500.;
 /// Of what another building cost, the share that counts, in percent.
 const BUILDING_SHARE: f32 = 40.;
-/// It sails this far for people, in tiles, and to a landing. To the other
-/// side of a great land it can be 400.
+/// It sails this far for people, in tiles, and to a landing. For a building
+/// it goes round a whole land.
 const FAR_FOR_PEOPLE: f32 = 60.;
 const FAR_FOR_A_LANDING: f32 = 100.;
-const FARTHEST: f32 = 600.;
 /// Tiles to a side of the squares it reckons a voyage by.
 const SQUARE: i32 = 8;
+/// The chart remembers this many voyages: a fleet asks again and again from
+/// about the same place.
+const REMEMBERS: usize = 16;
 /// Seconds it takes to aim and turn about, on top of sailing and shooting.
 const TURNS_ABOUT: f32 = 4.;
 /// It leaves what it is at for something worth this many times as much.
@@ -109,7 +112,7 @@ const TOO_DEAR: f32 = 0.35;
 
 /// It sails along a rival's shore from one look-out to the next, no longer
 /// than this for each, and rests this long after a round that found nothing.
-const LOOK_OUT_FOR: u64 = 240 * SECOND;
+const LOOK_OUT_FOR: u64 = 600 * SECOND;
 const RESTS: u64 = 90 * SECOND;
 /// How far from a city the shore it looks at may be, in tiles.
 const SHORE_WITHIN: i32 = 44;
@@ -185,6 +188,10 @@ pub struct Waters {
     /// The first piece of each square, row by row, and squares to a row.
     first: Vec<u16>,
     squares: i32,
+    /// The last voyages worked out: from which piece, and the tiles to each.
+    /// They are the same whenever they are worked out, so this is no part of
+    /// the state.
+    voyages: RefCell<VecDeque<(u16, Arc<[u16]>)>>,
 }
 
 impl Waters {
@@ -224,6 +231,7 @@ impl Waters {
             beside: vec![vec![]],
             first: vec![],
             squares: 2 * half / SQUARE + 1,
+            voyages: RefCell::default(),
         };
         waters.draw_the_chart();
         waters
@@ -309,30 +317,42 @@ impl Waters {
         (piece != 0).then_some(piece)
     }
 
-    /// How far ships at `from` have to sail to wherever is no further than
-    /// [`FARTHEST`].
+    /// How far ships at `from` have to sail to wherever they can get.
     pub(super) fn voyage(&self, from: Point) -> Voyage<'_> {
-        let farthest = FARTHEST as u16;
-        let mut far = vec![u16::MAX; self.beside.len()];
-        let mut next = std::collections::VecDeque::new();
-        if let Some(start) = self.piece(from) {
-            far[start as usize] = 0;
-            next.push_back(start);
-        }
-        while let Some(here) = next.pop_front() {
-            for &(there, tiles) in &self.beside[here as usize] {
-                let sails = far[here as usize] + tiles;
-                if sails < far[there as usize] && sails <= farthest {
-                    far[there as usize] = sails;
-                    next.push_back(there);
-                }
-            }
-        }
+        let start = self.piece(from);
+        let far = match start {
+            Some(start) => self.tiles_from(start),
+            None => vec![u16::MAX; self.beside.len()].into(),
+        };
         Voyage {
             waters: self,
             from,
             far,
         }
+    }
+
+    /// Tiles from piece `start` to every other.
+    fn tiles_from(&self, start: u16) -> Arc<[u16]> {
+        let mut voyages = self.voyages.borrow_mut();
+        if let Some((_, far)) = voyages.iter().find(|(from, _)| *from == start) {
+            return far.clone();
+        }
+        let mut far = vec![u16::MAX; self.beside.len()];
+        far[start as usize] = 0;
+        let mut next = VecDeque::from([start]);
+        while let Some(here) = next.pop_front() {
+            for &(there, tiles) in &self.beside[here as usize] {
+                let sails = far[here as usize].saturating_add(tiles);
+                if sails < far[there as usize] {
+                    far[there as usize] = sails;
+                    next.push_back(there);
+                }
+            }
+        }
+        let far: Arc<[u16]> = far.into();
+        voyages.truncate(REMEMBERS - 1);
+        voyages.push_front((start, far.clone()));
+        far
     }
 
     /// Whether a ship can sail from `a` to `b`.
@@ -354,14 +374,12 @@ impl Waters {
 pub(super) struct Voyage<'w> {
     waters: &'w Waters,
     from: Point,
-    /// Tiles to each piece, `u16::MAX` for those too far off, or where no ship
-    /// gets to.
-    far: Vec<u16>,
+    /// Tiles to each piece, `u16::MAX` where no ship gets to.
+    far: Arc<[u16]>,
 }
 
 impl Voyage<'_> {
-    /// Tiles to the water at `at`. `None` if no ship gets there, or it is too
-    /// far.
+    /// Tiles to the water at `at`. `None` if no ship gets there.
     pub(super) fn to(&self, at: Point) -> Option<f32> {
         let far = self.far[self.waters.piece(at)? as usize];
         let straight = distance(self.from, at);
@@ -967,6 +985,12 @@ impl<'a> Turn<'a> {
         })
     }
 
+    /// Whether one of the `dangers` lies off its port: no boat gets out.
+    pub(super) fn shut_in(&self, dangers: &[Point]) -> bool {
+        let port = self.harbour().filter(|_| !dangers.is_empty());
+        port.is_some_and(|port| in_danger(dangers, port))
+    }
+
     /// Its fishing boats near a rival's warship make for home, or away from
     /// it if it lies off their own dockyard.
     fn call_the_boats_in(&mut self, harbour: Option<Point>) {
@@ -1133,7 +1157,7 @@ impl<'a> Turn<'a> {
         // about who could stop it.
         let rules = ours.beats(strongest, RULES_THE_WAVES);
         let within = if rules {
-            (FAR_FOR_PEOPLE, FARTHEST)
+            (FAR_FOR_PEOPLE, f32::MAX)
         } else {
             (FAR_FOR_PEOPLE / 2., 0.)
         };
@@ -1232,6 +1256,11 @@ impl<'a> Turn<'a> {
         let port = harbour.unwrap_or(heart);
         let clear = |foe: &Foe| off_the_way(foe.at, port, heart) > IN_THE_WAY;
         let clear = foes.iter().all(clear);
+        // The others may be under way: then to where they are going.
+        let bound_for = match self.fleet.errand {
+            Some(Errand::Lie(at) | Errand::LookOut(at) | Errand::Flee(at)) => middle(at),
+            _ => heart,
+        };
         while let Some(at) = rest.first().map(|u| u.point()) {
             let with_it = |u: &&UnitView| distance(u.point(), at) <= SIDE_BY_SIDE;
             let (group, others): (Vec<&UnitView>, Vec<&UnitView>) =
@@ -1258,7 +1287,7 @@ impl<'a> Turn<'a> {
             }
             let able = ours.beats(strongest, TAKES_ON);
             let joins = clear && (able || distance(at, heart) <= 2. * SIDE_BY_SIDE);
-            let to = if joins { heart } else { port };
+            let to = if joins { bound_for } else { port };
             let told = group
                 .iter()
                 .filter(|u| !u.engaged && !u.moving && distance(u.point(), to) > ON_STATION);

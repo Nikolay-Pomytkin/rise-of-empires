@@ -473,6 +473,31 @@ fn no_boat_goes_where_a_rivals_ships_were_a_minute_ago() {
 }
 
 #[test]
+fn no_boat_is_built_or_sent_out_with_a_rivals_ships_off_the_port() {
+    let fishes = |foe: bool| {
+        let mut s = Strait::new();
+        s.army(34);
+        let home = port(&s);
+        let foe_at = water(&s, |p| (9. ..11.).contains(&apart(p, home)));
+        let town = s.home;
+        let fish = water(&s, |p| apart(p, foe_at) > 18. && apart(p, town) < 28.);
+        s.t.node(ResourceType::Food, fish.0, fish.1);
+        if foe {
+            s.ships(3, RIVAL, foe_at);
+        }
+        s.t.resources(0, 60, 0);
+        let builds = trains(&s.decides(), UnitType::FishingBoat);
+        let boat = s.unit(UnitType::FishingBoat, ME, home);
+        let cmds = s.decides();
+        let sails =
+            |cmd: &GameCommand| matches!(cmd, GameCommand::Fish { boats, .. } if boats == &[boat]);
+        (builds, cmds.iter().any(sails))
+    };
+    assert_eq!(fishes(false), (true, true));
+    assert_eq!(fishes(true), (false, false));
+}
+
+#[test]
 fn no_dockyard_goes_up_under_the_guns_of_a_rivals_ships() {
     let lays = |foe: bool| {
         let mut s = Strait::new();
@@ -718,6 +743,23 @@ fn a_new_ship_waits_in_port_for_others_before_it_follows_the_fleet_far() {
     // A short way, or with nobody about, it goes at once.
     assert!(follows(1, 2, 20. ..24.));
     assert!(follows(1, 0, 40. ..44.));
+}
+
+#[test]
+fn a_ship_that_follows_the_fleet_goes_where_that_is_going() {
+    let mut s = Strait::new();
+    let home = port(&s);
+    // Nothing to be seen anywhere, so they set out for a look at a rival's
+    // shore.
+    let own = s.ships(3, ME, home);
+    let to = sent(&s.decides(), own[0]).expect("off to look");
+    let under_way = water(&s, |p| (40. ..44.).contains(&apart(p, home)));
+    s.put(&own, under_way);
+    for &ship in &own {
+        s.unit_mut(ship).moving = true;
+    }
+    let new = s.ships(1, ME, home);
+    assert_eq!(sent(&s.decides(), new[0]), Some(to));
 }
 
 #[test]

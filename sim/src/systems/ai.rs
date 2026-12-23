@@ -3085,10 +3085,13 @@ impl<'a> Turn<'a> {
     }
 
     /// Fish sites (food in the water) near one of its town centers, but for
-    /// those a rival's warships are at.
+    /// those a rival's warships are at, and none with those off its port.
     fn fish_sites(&self) -> Vec<&'a NodeView> {
         let towns: Vec<&BuildingView> = self.towns().collect();
         let dangers = self.dangers();
+        if self.shut_in(&dangers) {
+            return Vec::new();
+        }
         self.view
             .nodes
             .iter()
