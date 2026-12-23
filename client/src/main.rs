@@ -35,12 +35,11 @@ mod replay;
 mod save_load;
 mod session;
 mod settings;
+mod shipped_assets;
 mod sound;
 mod telemetry;
 mod ui;
 mod update;
-#[cfg(any(target_arch = "wasm32", test))]
-mod web_assets;
 
 use camera::CameraPlugin;
 use game_state::GameStatePlugin;
@@ -121,7 +120,7 @@ fn main() {
         });
     // Before the default plugins: the asset plugin keeps this source.
     #[cfg(target_arch = "wasm32")]
-    web_assets::register(&mut app);
+    shipped_assets::register(&mut app);
     app.add_plugins(plugins)
         .insert_resource(ClearColor(Color::srgb(0.07, 0.1, 0.12)))
         .add_plugins(EguiPlugin::default())
