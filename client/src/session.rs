@@ -645,7 +645,8 @@ impl MatchInfo {
             hasher.i32(x);
             hasher.i32(z);
         }
-        (self.roads, self.streets) = streets::layout(&self.map, &self.territory, inputs, &kinds);
+        (self.roads, self.streets) =
+            streets::layout(&self.roads, &self.map, &self.territory, inputs, &kinds);
         for (&(x, z), &finish) in &self.streets {
             hasher.i32(x);
             hasher.i32(z);

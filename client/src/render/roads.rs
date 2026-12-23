@@ -290,7 +290,7 @@ pub fn update_roads(
     drawn.waited = 0;
     let shape = shape.unwrap_or_else(look);
     for (chunk, print) in turn {
-        let entities = chunk_meshes(&shape, chunk, &era)
+        let entities = chunk_meshes(&shape, chunk, era)
             .into_iter()
             .zip(&art.materials)
             .filter_map(|(mesh, material)| Some((mesh?, material.clone())))
