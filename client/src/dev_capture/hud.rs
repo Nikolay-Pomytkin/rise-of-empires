@@ -13,9 +13,8 @@
 //! interface size and the sizes of the command and selection panels.
 //! ROE_POINTER=x,y rests the pointer on a point of the interface, after
 //! ROE_CLICKS=x,y;x,y has clicked some. ROE_GIFT=800 gives that much of
-//! everything every minute, for a look at a later age, ROE_ORDERS=0 leaves the
-//! last orders out, and ROE_GROUPS=1 puts the army and the citizens in the
-//! first two control groups.
+//! everything every minute, for a look at a later age, and ROE_GROUPS=1 puts
+//! the army and the citizens in the first two control groups.
 
 use bevy_egui::egui;
 use shared::{
@@ -148,10 +147,8 @@ pub(crate) fn play(runtime: &mut sim::SimRuntime) {
     }
     runtime.capture_snapshot();
     if let Some(world) = runtime.get_snapshot().cloned() {
-        if number("ROE_ORDERS") != Some(0.0) {
-            let orders = orders(&world, runtime.tech_tree());
-            runtime.enqueue_for_next_tick(VIEWER, 0, orders);
-        }
+        let orders = orders(&world, runtime.tech_tree());
+        runtime.enqueue_for_next_tick(VIEWER, 0, orders);
     }
     for _ in 0..settle {
         runtime.step();
