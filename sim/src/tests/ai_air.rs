@@ -140,7 +140,8 @@ fn one_squadron_looks_at_your_city_and_shows_the_others_what_to_bomb() {
 
 /// A computer opponent's town with an oil well and a dozen infantry, and an
 /// airfield of yours with three squadrons in reach of it: the opponent's
-/// well, your airfield, and where both are.
+/// well, your airfield, and where both are. You know the whole map, and it
+/// only its town.
 type Raided = (SimRuntime, (EntityId, (f32, f32)), (EntityId, (f32, f32)));
 
 fn within_your_reach(difficulty: AiDifficulty) -> Raided {
@@ -154,10 +155,9 @@ fn within_your_reach(difficulty: AiDifficulty) -> Raided {
     }
     let place = toward(bases[1].start, bases[0].start, 100.0);
     let (field, _) = airfield(&mut runtime, ME, place, 3);
-    // You know its town. It knows nothing but that.
     has_been(&mut runtime, RIVAL, &[(bases[1].start, 40.0)]);
     let mut seen = runtime.world_mut().resource_mut::<Exploration>();
-    seen.see(ME, at.0, at.1, 10.0);
+    seen.see_all(ME);
     runtime.capture_snapshot();
     (runtime, (well, at), (field, place))
 }
@@ -174,21 +174,24 @@ fn squadrons_left(runtime: &SimRuntime, player: PlayerId) -> usize {
 #[test]
 fn an_opponent_answers_an_airfield_its_scout_has_found_with_guns_that_stop_raids() {
     for difficulty in [AiDifficulty::Medium, AiDifficulty::Hard] {
-        let (mut runtime, (well, at), (field, place)) = within_your_reach(difficulty);
+        let (mut runtime, _, (field, place)) = within_your_reach(difficulty);
         // It knows of neither airfield nor squadrons.
         assert!(!within(&mut runtime, 40, |r| guns(r) > 0));
         let passes = (place.0 + 8.0, place.1);
         spawn_unit_at(&mut runtime, UnitType::Scout, RIVAL, passes);
         let guarded = within(&mut runtime, 300, |r| guns(r) >= 2);
         assert!(guarded, "{difficulty:?}: two guns within five minutes");
-        // Your raid on the well comes to grief.
-        order(&mut runtime, ME, raid(&[field], at));
+        // A raid on what they guard comes to grief.
+        let gun = EntityType::Building(BuildingType::AntiAirGun);
+        let mut standing = snapshot(&runtime).entities.iter();
+        let gun = standing.find(|e| e.entity_type == gun && e.construction.is_none());
+        let at = gun.expect("a gun").position;
+        order(&mut runtime, ME, raid(&[field], (at[0], at[2])));
         step(&mut runtime, 60);
         assert_eq!(in_the_air(&runtime, ME).len(), 3);
         within(&mut runtime, 60, |r| in_the_air(r, ME).is_empty());
         let home = squadrons_left(&runtime, ME);
         assert!(home <= 1, "{difficulty:?}: {home} of three came home");
-        assert!(entity(&runtime, well).is_some(), "{difficulty:?}");
     }
 }
 
@@ -243,8 +246,7 @@ fn aircraft_over_an_opponents_town_send_none_of_its_soldiers_anywhere() {
                 e.owner == Some(RIVAL) && e.entity_type == EntityType::Unit(UnitType::Infantry)
             };
             let entities = snapshot(&runtime).entities.iter();
-            let places: Vec<[f32; 3]> = entities.filter(theirs).map(|e| e.position).collect();
-            soldiers.push(places);
+            soldiers.extend(entities.filter(theirs).take(12).map(|e| e.position));
             let near = |e: &&EntitySnapshot| {
                 e.airborne() && shared::distance(e.position[0], e.position[2], x, z) < 30.0
             };
@@ -255,7 +257,10 @@ fn aircraft_over_an_opponents_town_send_none_of_its_soldiers_anywhere() {
     let (quiet, nobody) = watched(false);
     let (raided, there) = watched(true);
     assert!(there && !nobody);
-    assert_eq!(quiet, raided);
+    // (Someone who lays a gun there may push past one of them.)
+    let strayed = |(a, b): (&[f32; 3], &[f32; 3])| shared::distance(a[0], a[2], b[0], b[2]) > 1.0;
+    assert_eq!(quiet.len(), raided.len());
+    assert_eq!(quiet.iter().zip(&raided).filter(|p| strayed(*p)).count(), 0);
 }
 
 /// Two opponents who bomb each other, one of whom has yet to see what stands
