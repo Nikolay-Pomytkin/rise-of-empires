@@ -584,6 +584,8 @@ mod tests {
 
     #[test]
     fn settings_round_trip() {
+        let mut keys = Keys::default();
+        keys.choose(Action::AttackMove, KeyCode::KeyQ).unwrap();
         let settings = Settings {
             edge_pan: false,
             pan_speed: 1.75,
@@ -630,9 +632,11 @@ mod tests {
             music_volume: 0.0,
             effects_volume: 1.0,
             ambience_volume: 0.4,
+            keys,
         };
         assert_eq!(settings.defaults().last_match, settings.last_match);
         assert_eq!(settings.defaults().hud_layout, HudLayout::Crown);
+        assert!(settings.defaults().keys.all_usual());
         let text = settings.encode().unwrap();
         assert_eq!(Settings::parse(&text), Some(settings));
     }
