@@ -483,12 +483,13 @@ impl<'a> Turn<'a> {
             marks.push(mark);
         }
         let cities: Vec<Point> = self.towns().map(|t| (t.x, t.z)).collect();
-        let units = &self.rules.data.unit_defs;
+        // Bombs are for engines and ships: anyone else is too hard to hit.
+        let bombed = |kind: UnitType, tier: u8| {
+            let def = self.rules.data.unit_defs.for_tier(kind, tier);
+            def.filter(|_| wing.def.percent_vs(kind) >= 100)
+        };
         for u in self.view.units.iter().filter(|u| rival(u.owner)) {
-            if u.inside.is_some() || wing.def.percent_vs(u.unit_type) < 100 {
-                continue;
-            }
-            let Some(def) = units.for_tier(u.unit_type, u.tier) else {
+            let Some(def) = bombed(u.unit_type, u.tier) else {
                 continue;
             };
             let at = (u.x, u.z);
@@ -509,10 +510,7 @@ impl<'a> Turn<'a> {
         // it counts on that.
         let modifiers = self.modifiers();
         for s in self.view.remembered.iter().filter(|s| s.there && s.halted) {
-            if wing.def.percent_vs(s.unit_type) < 100 {
-                continue;
-            }
-            let Some(def) = units.for_tier(s.unit_type, modifiers.tier(s.unit_type)) else {
+            let Some(def) = bombed(s.unit_type, modifiers.tier(s.unit_type)) else {
                 continue;
             };
             marks.push(Mark {

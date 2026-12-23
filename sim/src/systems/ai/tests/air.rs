@@ -324,6 +324,15 @@ fn guns_make_it_send_more_or_stay_at_home() {
     assert_eq!(sent(2, 4), [(school, 6)]);
     // They are worth more than they cost with nobody inside, but not by much.
     assert_eq!(sent(2, 0), []);
+    // Guns they only pass on the way shoot at them as well.
+    let well = (56.0, 8.0);
+    for (aside, expected) in [(20.0, vec![(well, 3)]), (0.0, vec![])] {
+        let mut table = front(INDUSTRIAL);
+        airfield(&mut table, ME, (-8.0, 8.0), (3, 1));
+        standing(&mut table, RIVAL, BuildingType::OilWell, well);
+        guns(&mut table, RIVAL, (24.0, 8.0 + aside), 6);
+        assert_eq!(raids(&table), expected, "{aside} tiles from their way");
+    }
 }
 
 #[test]
@@ -743,6 +752,14 @@ fn it_bombs_the_city_its_army_is_taking_and_only_then() {
     assert_eq!(raids(&table), [], "bombs alone take no city");
     let mut table = assault(INDUSTRIAL);
     airfield(&mut table, ME, (-8.0, 8.0), (3, 1));
+    // Not while it only knows its borders: nobody can bomb what they have
+    // never seen.
+    let mut seen = Exploration::new(64);
+    seen.see(ME, 0.0, 0.0, 45.0);
+    table.explored = Some(seen.clone());
+    assert_eq!(raids(&table), []);
+    seen.see(ME, THERE.0, THERE.1, 3.0);
+    table.explored = Some(seen);
     assert_eq!(raids(&table), [(THERE, 3)]);
     // Even one squadron is a help, until there is no more bombs can do.
     for squadron in &mut table.view.sky.squadrons[1..] {
@@ -781,6 +798,11 @@ fn its_squadrons_stay_for_an_army_closing_in_on_a_city() {
     // They are no use to an army at a city they don't get to.
     table.view.buildings[1].x = 170.0;
     assert_eq!(sent(&table, "Assault"), [(well, 3)]);
+    // Nobody goes to look at a city meanwhile.
+    let (table, _) = curious(INDUSTRIAL, u64::MAX);
+    assert_eq!(city_at(&table, THERE), city);
+    assert_eq!(sent(&table, "Gathering"), [(THERE, 1)]);
+    assert_eq!(sent(&table, "Assault"), []);
 }
 
 #[test]
