@@ -784,33 +784,35 @@ fn guns_go_up_one_by_one_and_one_place_after_another() {
 
 #[test]
 fn guns_stand_by_what_can_be_bombed_where_there_is_room_for_them() {
-    let (school, gardens, well) = ((-10.0, -6.0), (12.0, 10.0), (-50.0, -50.0));
+    let (bombed, gardens, far) = ((-10.0, -6.0), (12.0, 10.0), (-50.0, -50.0));
     let mut table = front(INDUSTRIAL);
     airfield(&mut table, RIVAL, (60.0, 8.0), (3, 1));
     // No bomb touches a finished wonder: rather the town center than that.
     standing(&mut table, ME, BuildingType::HangingGardens, gardens);
     let gun = next_gun(&table, &hard()).unwrap();
     assert!(apart(gun, (0.0, 0.0)) <= 6.0, "{gun:?}");
-    // A university that has been bombed is going up again.
-    let university = standing(&mut table, ME, BuildingType::University, school);
-    building_mut(&mut table, university).under_construction = true;
-    let near = |table: &Table| apart(next_gun(table, &hard()).unwrap(), school) <= 6.0;
-    assert!(near(&table));
-    // A well worth more, but off its land, where it can lay no gun.
-    let well = standing(&mut table, ME, BuildingType::OilWell, well);
+    // A well that has been bombed is going up again.
+    let well = standing(&mut table, ME, BuildingType::OilWell, bombed);
+    building_mut(&mut table, well).under_construction = true;
+    let gun = next_gun(&table, &hard()).unwrap();
+    assert!(apart(gun, bombed) <= 6.0, "{gun:?}");
+    // One worth more, but off its land, where it can lay no gun.
+    let well = standing(&mut table, ME, BuildingType::OilWell, far);
     for slot in 0..5 {
         table.worker(well, slot);
     }
-    assert!(near(&table));
+    let gun = next_gun(&table, &hard()).unwrap();
+    assert!(apart(gun, bombed) <= 6.0, "{gun:?}");
     // In a crowded city they go wherever they fit.
     for (i, j) in (-2..=2).flat_map(|i| (-2..=2).map(move |j| (i, j))) {
         if (i, j) != (0, 0) {
-            let at = (school.0 + 6.0 * i as f32, school.1 + 6.0 * j as f32);
+            let at = (bombed.0 + 6.0 * i as f32, bombed.1 + 6.0 * j as f32);
             standing(&mut table, ME, BuildingType::Barracks, at);
         }
     }
     let gun = next_gun(&table, &hard()).unwrap();
-    assert!(apart(gun, school) <= 6.0 && !room_between(gun, school, 3));
+    assert!(apart(gun, bombed) <= 6.0, "{gun:?}");
+    assert!(!room_between(gun, bombed, 3), "{gun:?}");
 }
 
 #[test]
