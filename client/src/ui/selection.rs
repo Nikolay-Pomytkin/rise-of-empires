@@ -403,21 +403,21 @@ impl<'a> Type<'a> {
         self.painter.layout_job(job)
     }
 
-    /// A name on one line, as large as fits. A long one goes on two.
+    /// A name on one line, as large as fits, or else on two.
     fn name(&self, text: &str, width: f32, color: Color32) -> Arc<Galley> {
         let lay = |size, width| {
             let font = theme::display_font(self.ctx, size);
             self.lay(&[(text, color)], &font, width)
         };
         let mut size = 18.5;
-        while size > 15.0 {
+        while size >= 13.0 {
             let galley = lay(size, f32::INFINITY);
             if galley.size().x <= width {
                 return galley;
             }
             size -= 0.5;
         }
-        lay(size, width)
+        lay(15.0, width)
     }
 
     /// A line in full, on as many rows as it takes.
@@ -763,7 +763,10 @@ impl Card {
         };
         let facts: Vec<&str> = report.into_iter().chain(lines.city).collect();
         if width < NARROW && facts.len() > 1 {
-            below.push(text.line(&facts.join(" · "), palette::PARCHMENT, width));
+            // "9/25 jobs" will do: with "filled" they need a second line.
+            let facts = facts.join(" · ");
+            let facts = facts.strip_suffix(" filled").unwrap_or(&facts);
+            below.push(text.line(facts, palette::PARCHMENT, width));
         } else {
             let line = |fact: &&str| text.line(fact, palette::PARCHMENT, width);
             below.extend(facts.iter().map(line));

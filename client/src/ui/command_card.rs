@@ -2377,7 +2377,17 @@ fn heading_at(ui: &egui::Ui, rect: egui::Rect, title: &str) {
     if rect.width() < 30.0 {
         return;
     }
-    let galley = theme::display_galley_within(ui, title, 15.0, 1.5, palette::GOLD, rect.width());
+    // Smaller where the menu is narrow, and only then cut short.
+    let room = rect.width();
+    let mut size = 15.0;
+    let mut galley = theme::display_galley(ui, title, size, 1.5, palette::GOLD);
+    while galley.size().x > room && size > 11.0 {
+        size -= 0.5;
+        galley = theme::display_galley(ui, title, size, size * 0.08, palette::GOLD);
+    }
+    if galley.size().x > room {
+        galley = theme::display_galley_within(ui, title, size, 0.4, palette::GOLD, room);
+    }
     ui.painter().galley(
         rect.left_center() - vec2(0.0, galley.size().y / 2.0),
         galley,
