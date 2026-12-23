@@ -1083,7 +1083,7 @@ fn transfer_city(world: &mut World, city: Entity, to: PlayerId) {
 /// shares and a territory match's countdown, and name the winner: of a
 /// territory or a wonders match the first to hold enough, of any match the
 /// last player left. See the module docs.
-pub fn victory_system(world: &mut World, mut land: Local<Option<(u64, u32)>>) {
+pub fn victory_system(world: &mut World, mut land: Local<LandHeld>) {
     let rate = u64::from(world.resource::<TickScheduler>().tick_rate.max(1));
     let now = world.resource::<TickScheduler>().tick();
     let condition = world
@@ -1142,16 +1142,20 @@ pub fn victory_system(world: &mut World, mut land: Local<Option<(u64, u32)>>) {
     // Land shares, every whole second, in every match: the history's figures
     // read them.
     if now % rate == 0 {
-        let (held, all_land) = land_held(world, &mut land);
+        land.follow(
+            &world.resource::<WorldMap>().0,
+            &world.resource::<TerritoryMap>().0,
+        );
+        let LandHeld { held, all, .. } = &*land;
         for state in world.resource_mut::<SimWorld>().players.values_mut() {
-            state.land_share = permille(held[usize::from(state.id.0)], all_land);
+            state.land_share = permille(held[usize::from(state.id.0)], *all);
         }
         // A territory match: whoever holds enough of the land that is
         // anyone's wins once their time is up.
         if condition == VictoryCondition::Territory {
             let ends = (now + u64::from(TERRITORY_HOLD_SECONDS) * rate)
                 .max(u64::from(TERRITORY_EARLIEST_SECONDS) * rate);
-            if let Some(winner) = count_down(world, &held, now, ends) {
+            if let Some(winner) = count_down(world, held, now, ends) {
                 win_outright(world, winner);
             }
         }
@@ -1481,25 +1485,34 @@ fn permille(tiles: u32, all: u32) -> u32 {
     (u64::from(tiles) * 1000 / u64::from(all.max(1))) as u32
 }
 
-/// How many tiles of land each player holds, by player id (the land that is
-/// nobody's at 0), and how many the map has.
-fn land_held(world: &World, land: &mut Option<(u64, u32)>) -> (Vec<u32>, u32) {
-    let map = &world.resource::<WorldMap>().0;
-    let territory = &world.resource::<TerritoryMap>().0;
-    let digest = map.digest();
-    let is_land = |x: i32, z: i32| map.is_land(x as f32, z as f32);
-    let held = territory.tally(is_land);
-    if land.is_none_or(|(d, _)| d != digest) {
-        let half = map.half();
-        let mut count = 0u32;
-        for z in -half..=half {
-            for x in -half..=half {
-                if is_land(x, z) {
-                    count += 1;
-                }
-            }
+/// Who holds how much of the land. It follows from the borders and the map
+/// alone, so it is no state, and is counted again only when one of them has
+/// changed.
+#[derive(Default)]
+pub struct LandHeld {
+    /// The map's digest.
+    map: Option<u64>,
+    /// How many tiles of land the map has.
+    all: u32,
+    borders: Vec<shared::Claim>,
+    /// How many of them each player holds, by player id (the land that is
+    /// nobody's at 0).
+    held: Vec<u32>,
+}
+
+impl LandHeld {
+    fn follow(&mut self, map: &shared::GameMap, territory: &shared::Territory) {
+        let digest = Some(map.digest());
+        let is_land = |x: i32, z: i32| map.is_land(x as f32, z as f32);
+        if self.map != digest {
+            let half = map.half();
+            let tiles = (-half..=half).flat_map(|z| (-half..=half).map(move |x| (x, z)));
+            self.all = tiles.filter(|&(x, z)| is_land(x, z)).count() as u32;
+        } else if self.borders == territory.claims() {
+            return;
         }
-        *land = Some((digest, count));
+        self.map = digest;
+        self.borders = territory.claims().to_vec();
+        self.held = territory.tally(is_land);
     }
-    (held, land.map_or(0, |(_, count)| count))
 }
