@@ -17,6 +17,7 @@ mod market;
 mod naval;
 mod oil;
 mod paths;
+mod peaceful;
 mod rares;
 mod roads;
 mod runtime_flow;
