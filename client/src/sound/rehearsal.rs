@@ -13,7 +13,10 @@ use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
 
 use bevy::time::TimeUpdateStrategy;
-use shared::{AiDifficulty, BuildingType, EntityId, EntityType, MapKind, PlayerId, SkirmishSetup};
+use shared::{
+    AiDifficulty, BuildingType, EntityId, EntityType, GameCommand, MapKind, PlayerId,
+    SkirmishSetup, StampedCommand,
+};
 
 use super::*;
 use crate::crops::{FarmStage, SEASON_SECONDS};
@@ -21,6 +24,13 @@ use crate::iso::grid_to_screen;
 
 const FRAME: f32 = 1.0 / 30.0;
 const RATE: usize = 32000;
+/// Computers take hours over the ages. Here every player is carried on to the
+/// next era at these minutes, so one match is heard from end to end.
+const ERAS: [(u64, &str); 3] = [
+    (10, "medieval_age"),
+    (20, "enlightenment_age"),
+    (30, "modern_age"),
+];
 /// The window, in world pixels at zoom 1.
 const VIEW: Vec2 = Vec2::new(1600.0, 900.0);
 
@@ -31,9 +41,8 @@ struct Rehearsal {
     /// Where the camera is and where it is going (grid).
     at: Vec2,
     target: Vec2,
-    /// Seconds until it may look elsewhere, and how often it has.
+    /// Seconds until it may look elsewhere.
     hold: f32,
-    looks: usize,
     zoom: f32,
     fights: usize,
     standing: BTreeMap<EntityId, Vec2>,
@@ -50,6 +59,24 @@ impl Rehearsal {
         let mut session = SimSession::default();
         session.start_skirmish(20, seed, &setup);
         session.player = me;
+        let runtime = session.runtime.as_mut().unwrap();
+        for (i, (minute, age)) in ERAS.into_iter().enumerate() {
+            for player in 2..=setup.player_count() {
+                let resources = shared::ResourceBundle {
+                    gold: 1500,
+                    knowledge: 500,
+                    oil: 500 * i as u32,
+                    ..shared::ResourceBundle::new(1500, 1500, 1500)
+                };
+                let age = shared::AgeId::new(age);
+                let gifts = [
+                    GameCommand::GrantResources { resources },
+                    GameCommand::ReachAge { age },
+                ];
+                let at = |(n, gift)| StampedCommand::new(minute * 1200, PlayerId(player), n, gift);
+                runtime.enqueue_commands((1u64..).zip(gifts).map(at).collect());
+            }
+        }
         let half = session.info.as_ref().unwrap().map().half();
         let mut app = App::new();
         app.add_plugins((
@@ -106,7 +133,6 @@ impl Rehearsal {
             at: Vec2::ZERO,
             target: Vec2::ZERO,
             hold: 0.0,
-            looks: 0,
             zoom,
             fights: 0,
             standing: default(),
@@ -171,16 +197,10 @@ impl Rehearsal {
             .collect();
         let near = |p: Vec2| fights.iter().filter(move |q| p.distance(**q) < 10.0);
         let mut target = self.target;
-        let (mut hold, mut looks) = (self.hold, self.looks);
+        let mut hold = self.hold;
         if near(target).next().is_some() {
             target = near(target).sum::<Vec2>() / near(target).count() as f32;
             hold = hold.max(4.0);
-        } else if let Some(at) = fights
-            .iter()
-            .max_by_key(|p| near(**p).count())
-            .filter(|_| hold < 11.0)
-        {
-            (target, hold) = (*at, 8.0);
         } else if hold <= 0.0 {
             let sites: Vec<Vec2> = world
                 .entities
@@ -189,14 +209,17 @@ impl Rehearsal {
                 .filter(|e| matches!(e.entity_type, EntityType::Building(kind) if !kind.is_wall()))
                 .map(on)
                 .collect();
-            looks += 1;
-            hold = 15.0;
-            if !sites.is_empty() {
-                target = sites[(looks * 7 + 3) % sites.len()];
+            if let Some(at) = fights.iter().max_by_key(|p| near(**p).count()) {
+                (target, hold) = (*at, 8.0);
+            } else if !sites.is_empty() {
+                // Somewhere else four times a minute, by the match's own
+                // clock: a scene played again is the same scene.
+                let turn = (self.seconds() / 15.0) as usize;
+                target = sites[(turn * 7 + 3) % sites.len()];
             }
         }
         self.fights = fights.len();
-        (self.target, self.hold, self.looks) = (target, hold, looks);
+        (self.target, self.hold) = (target, hold);
         // A far corner is reached by a click on the map, the rest by panning.
         let step = if self.at.distance(target) > 40.0 {
             1.0
@@ -274,6 +297,15 @@ impl Rehearsal {
         out.extend((0..count).map(|_| self.samples.next().unwrap_or(0.0)));
     }
 
+    /// The land in view, and how loud each of its beds is.
+    fn land(&self) -> [f32; 10] {
+        let (lie, beds) = self.app.world().non_send::<Mixer>().nature.state();
+        let mut all = [0.0; 10];
+        all[..5].copy_from_slice(&[lie.land, lie.woods, lie.river, lie.sea, lie.bare]);
+        all[5..].copy_from_slice(&beds);
+        all
+    }
+
     /// What has begun to sound since last asked.
     fn heard(&mut self) -> Vec<Cue> {
         std::mem::take(&mut self.app.world_mut().non_send_mut::<Mixer>().log)
@@ -331,6 +363,7 @@ fn count_a_match() {
                 let mut play = Rehearsal::new(seed, zoom, settings);
                 let mut heard = BTreeMap::<(u8, u8), u32>::new();
                 let mut spent = [0.0f32; 5];
+                let mut land = [[0.0f32; 10]; 5];
                 let mut lines = String::from("second,era,fights,cue\n");
                 let (mut peak, mut power, mut frames) = (0.0f32, Vec::new(), 0u32);
                 let mut out = Vec::new();
@@ -346,6 +379,9 @@ fn count_a_match() {
                     let era = play.era();
                     spent[era as usize] += FRAME / 60.0;
                     let second = play.seconds();
+                    for (sum, now) in land[era as usize].iter_mut().zip(play.land()) {
+                        *sum += now * FRAME / 60.0;
+                    }
                     for cue in play.heard() {
                         *heard.entry((cue as u8, era)).or_default() += 1;
                         lines += &format!("{second:.1},{era},{},{cue:?}\n", play.fights);
@@ -364,21 +400,28 @@ fn count_a_match() {
                     levels.join("\n"),
                 )
                 .unwrap();
-                (zoom, heard, spent, peak)
+                for (sums, minutes) in land.iter_mut().zip(spent) {
+                    sums.iter_mut().for_each(|sum| *sum /= minutes.max(0.01));
+                }
+                (zoom, heard, spent, peak, land)
             })
         });
         runs.into_iter().map(|run| run.join().unwrap()).collect()
     });
     println!("a minute, in each of the player's eras 1 to 4");
-    for (zoom, _, spent, peak) in &counted {
+    for (zoom, _, spent, peak, land) in &counted {
         println!(
             "zoom {zoom}: minutes {:.1?}, highest peak {peak:.2}",
             &spent[1..]
         );
+        println!("  land woods river sea bare in view; forest river sea wind night heard");
+        for (era, sums) in land.iter().enumerate().skip(1) {
+            println!("  era {era}: {sums:.2?}");
+        }
     }
     for cue in Cue::all() {
         let mut line = format!("{:12}", format!("{cue:?}"));
-        for (_, heard, spent, _) in &counted {
+        for (_, heard, spent, ..) in &counted {
             line += "  |";
             for era in 1..=4u8 {
                 let n = heard.get(&(cue as u8, era)).copied().unwrap_or(0);

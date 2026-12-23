@@ -314,6 +314,12 @@ impl Nature {
         }
     }
 
+    /// What it has seen, and how loud each bed is.
+    #[cfg(test)]
+    pub(super) fn state(&self) -> (Lie, [f32; BEDS.len()]) {
+        (self.lie, self.level)
+    }
+
     /// Stop: a menu, a pause or another match.
     pub(super) fn quiet(&mut self) {
         for playing in &mut self.playing {
