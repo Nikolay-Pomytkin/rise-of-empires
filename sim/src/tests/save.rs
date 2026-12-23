@@ -2,7 +2,8 @@
 
 use bevy_ecs::prelude::*;
 use shared::{
-    AiDifficulty, GameCommand, MapKind, PlayerId, SkirmishSetup, StampedCommand, Stance, UnitType,
+    AiDifficulty, BuildingType, EntityId, GameCommand, MapKind, PlayerId, SkirmishSetup,
+    StampedCommand, Stance, UnitType,
 };
 
 use super::spawn_unit_at;
@@ -117,6 +118,55 @@ fn a_match_saved_before_there_was_a_countdown_is_carried_on() {
     }
     let player = &restored.get_snapshot().unwrap().players[0];
     assert!(player.wins_at.is_some_and(|tick| tick > ends));
+}
+
+#[test]
+fn orders_that_wait_carry_over() {
+    let open = SkirmishSetup {
+        extra_humans: 1,
+        ..setup(MapKind::Open, 0, AiDifficulty::Easy)
+    };
+    let (mut runtime, bases) = SimRuntime::start_match(TICK_RATE, 77, &open);
+    runtime.capture_snapshot();
+    let me = PlayerId::PLAYER_1;
+    let (x, z) = bases[0].start;
+    let citizens = &bases[0].citizens;
+    let army: Vec<EntityId> = (0..5)
+        .map(|i| {
+            spawn_unit_at(
+                &mut runtime,
+                UnitType::Infantry,
+                me,
+                (x + 5.0, z + i as f32),
+            )
+        })
+        .collect();
+    let site = super::economy::find_site(&runtime, &bases[0], BuildingType::Farm, |_, _| true);
+    let go = |units: &[EntityId], dx: f32, dz: f32, facing| GameCommand::Move {
+        entities: units.to_vec(),
+        target_x: x + dx,
+        target_z: z + dz,
+        facing,
+    };
+    let orders = [
+        go(&army, -8.0, 3.0, None),
+        go(&army, 6.0, 9.0, Some([0.0, 1.0])),
+        go(&army, 9.0, -7.0, None),
+        super::economy::build(citizens, BuildingType::Farm, site),
+        go(citizens, -6.0, -6.0, None),
+    ];
+    let stamped = orders
+        .into_iter()
+        .enumerate()
+        .map(|(sequence, order)| StampedCommand::new(1, me, sequence as u64, order.queued()));
+    runtime.enqueue_commands(stamped.collect());
+    runtime.step();
+    let saved = runtime.save().expect("a match that was set up");
+    let waits = |unit: &&crate::save::SavedEntity| unit.orders.is_some();
+    let waiting = saved.entities.iter().filter(waits).count();
+    assert_eq!(waiting, army.len() + citizens.len());
+    // Before the first, on the way, and between one and the next.
+    carried_on_from(runtime, &[2, 60, 200], 300);
 }
 
 #[test]

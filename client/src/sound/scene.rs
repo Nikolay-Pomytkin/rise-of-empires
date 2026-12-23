@@ -313,7 +313,7 @@ mod snapshot_tests {
             &shared::GameCommand::Stop {
                 entities: selection.selected.clone(),
             },
-            world.tick,
+            Some(&world),
         );
         assert!(sample(&session, &selection).contains_key(&Cue::Order));
         assert!(sample(&session, &selection).is_empty());

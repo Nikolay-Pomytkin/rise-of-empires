@@ -1,6 +1,7 @@
 //! Pointer input.
 //!
 //! Selection stays on the client. Orders become stamped commands on `SimSession`.
+//! With Shift held they wait their turn ([`give`]).
 
 use bevy::ecs::system::NonSendMut;
 use bevy::prelude::*;
@@ -15,6 +16,8 @@ use crate::session::SimSession;
 
 mod intent;
 pub(crate) mod orders;
+#[cfg(test)]
+mod queue_tests;
 
 pub struct InputPlugin;
 
@@ -63,6 +66,9 @@ pub struct InputState {
     /// An order armed by its key (or the command card), which the next
     /// left click on the map gives the selected soldiers.
     pub armed: Option<Armed>,
+    /// What was given with Shift held and stays in hand for the next click.
+    /// Letting go of Shift puts it away.
+    again: Option<InHand>,
     /// The left press under way gave the armed order: letting it go
     /// selects nothing, so the soldiers it went to stay selected.
     pub order_press: bool,
@@ -112,11 +118,20 @@ impl Armed {
     }
 }
 
-/// Where a right-button press began, on screen and on the grid.
+/// What a left click on the map gives instead of selecting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InHand {
+    Order(Armed),
+    Building(BuildingType),
+}
+
+/// Where a right-button press began, on screen and on the grid, and whether
+/// the order it gives is to wait its turn.
 #[derive(Clone, Copy, Debug)]
 pub struct RightPress {
     pub screen: Vec2,
     pub grid: Vec2,
+    pub last: bool,
 }
 
 impl InputState {
@@ -257,8 +272,12 @@ pub fn handle_pointer(
         Err(_) => (false, false),
     };
 
-    input_state.inspect =
-        !keyboard_blocked && keyboard.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
+    // Shift adds: to the selection, or an order to the end of those given.
+    let shift = keyboard.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    // What it adds to is worth seeing meanwhile.
+    input_state.inspect = !keyboard_blocked
+        && (keyboard.any_pressed([KeyCode::AltLeft, KeyCode::AltRight])
+            || shift && orders::any_waiting(&session, &selection));
     let cursor = window.cursor_position();
     if let Some(cursor) = cursor {
         input_state.mouse_screen = Some(cursor);
@@ -293,6 +312,15 @@ pub fn handle_pointer(
     // wherever it was let go.
     if !mouse.pressed(MouseButton::Left) && !mouse.just_released(MouseButton::Left) {
         input_state.order_press = false;
+    }
+    if let Some(given) = input_state.again.filter(|_| !shift) {
+        input_state.again = None;
+        if input_state.armed.map(InHand::Order) == Some(given) {
+            input_state.armed = None;
+        }
+        if placement.placing.map(InHand::Building) == Some(given) {
+            placement.placing = None;
+        }
     }
 
     if keyboard_blocked {
@@ -371,13 +399,13 @@ pub fn handle_pointer(
                     None => (press.grid, None),
                 };
                 travel_hint(&mut session, &selection.selected, target, fog.as_deref());
-                session.enqueue(GameCommand::Move {
+                let order = GameCommand::Move {
                     entities: selection.selected.clone(),
                     target_x: target.x,
                     target_z: target.y,
                     facing,
-                });
-                if facing.is_none() {
+                };
+                if give(&mut session, order, press.last) && facing.is_none() {
                     move_markers.0.push(target);
                 }
             }
@@ -397,8 +425,13 @@ pub fn handle_pointer(
         if let Some(armed) = input_state.armed.take() {
             if let Some(grid) = input_state.mouse_grid {
                 travel_hint(&mut session, &fighters, grid, fog.as_deref());
-                session.enqueue(armed.order(fighters.clone(), grid));
-                move_markers.0.push(grid);
+                if give(&mut session, armed.order(fighters.clone(), grid), shift) {
+                    move_markers.0.push(grid);
+                }
+            }
+            if shift {
+                input_state.armed = Some(armed);
+                input_state.again = Some(InHand::Order(armed));
             }
             input_state.order_press = true;
             return;
@@ -423,13 +456,18 @@ pub fn handle_pointer(
                         let preview =
                             crate::render::walls::wall_preview(&session, me, Some(start), grid);
                         if preview.problem.is_none() && !preview.plan.is_empty() {
-                            session.enqueue(GameCommand::BuildWall {
+                            let wall = GameCommand::BuildWall {
                                 builders: selection.selected.clone(),
                                 from: [start.0, start.1],
                                 to: [end.0, end.1],
-                            });
-                            placement.placing = None;
+                            };
+                            give(&mut session, wall, shift);
                             placement.wall_from = None;
+                            if shift {
+                                input_state.again = Some(InHand::Building(BuildingType::Wall));
+                            } else {
+                                placement.placing = None;
+                            }
                         }
                     }
                     _ => {}
@@ -452,14 +490,21 @@ pub fn handle_pointer(
                 {
                     return;
                 }
-                session.enqueue(GameCommand::Build {
+                let site = GameCommand::Build {
                     // Every selected citizen helps; the sim ignores the rest.
                     builders: selection.selected.clone(),
                     building_type: building,
                     grid_x: step.x,
                     grid_z: step.y,
-                });
-                placement.placing = None;
+                };
+                give(&mut session, site, shift);
+                if shift {
+                    // Its builders stay selected for the next.
+                    input_state.order_press = true;
+                    input_state.again = Some(InHand::Building(building));
+                } else {
+                    placement.placing = None;
+                }
             }
             return;
         }
@@ -476,7 +521,6 @@ pub fn handle_pointer(
         }
     }
 
-    let shift = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
     let snapshot = session.current.as_ref();
     if let (true, Some(start), Some(end)) = (
         input_state.dragging,
@@ -549,7 +593,11 @@ pub fn handle_pointer(
     }
     session.feedback.explain(intent.notice);
     if intent.move_ground {
-        input_state.right_press = Some(RightPress { screen, grid });
+        input_state.right_press = Some(RightPress {
+            screen,
+            grid,
+            last: shift,
+        });
         input_state.formation_to = None;
         return;
     }
@@ -557,8 +605,23 @@ pub fn handle_pointer(
         move_markers.0.push(grid);
     }
     for command in intent.commands {
-        session.enqueue(command);
+        give(&mut session, command, shift);
     }
+}
+
+/// Give an order. With `last` it goes to the end of what its units are
+/// doing, rather than replacing it. Whether it went out: units with as many
+/// orders waiting as they can have take no more, and the player is told.
+pub(crate) fn give(session: &mut SimSession, command: GameCommand, last: bool) -> bool {
+    let command = if last { command.queued() } else { command };
+    if let (GameCommand::Queue { units, order }, Some(world)) = (&command, &session.current) {
+        if !orders::room_for(world, units, order) {
+            session.feedback.explain(Some("Too many orders waiting"));
+            return false;
+        }
+    }
+    session.enqueue(command);
+    true
 }
 
 /// Travel is still issued. On incompatible terrain the sim usually moves

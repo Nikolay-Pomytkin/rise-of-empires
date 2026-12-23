@@ -673,10 +673,7 @@ pub fn sync_presentation(
         // drop. Shift keeps previous picks in the preview at full strength.
         let in_box = hud.input.dragging && hud.input.box_preview.contains(&entity.id);
         let selected = (!hud.input.dragging || in_box) && selection.selected.contains(&entity.id);
-        let targeted = hud
-            .input
-            .routes
-            .contains_key(&crate::input::orders::Destination::Target(entity.id));
+        let targeted = hud.input.routes.end_at(entity.id);
         let ratio = health_ratio(entity);
         let show_bar = revealed
             && hud.settings.health_bars.shows(
