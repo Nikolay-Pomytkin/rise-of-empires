@@ -844,18 +844,23 @@ fn aircraft_wait_for_the_soldiers_that_keep_it_alive() {
         table.state.population_cap = 250;
         table
     };
-    let mut sizes = (0, 0);
+    let (mut floor, mut most, mut gold) = (0, 0, 0);
     turn_orders_as(&town(0), &profile, |turn| {
-        sizes = (turn.army_floor(), turn.most_of_the_army());
+        (floor, most) = (turn.army_floor(), turn.most_of_the_army());
+        let discount = turn.modifiers().research_discount();
+        let tree = &turn.rules.data.tech_tree;
+        gold = tree.research_price("squadron_2", discount).unwrap().0.gold;
     });
-    let (floor, most) = sizes;
     assert!(floor < most);
-    // With half its army, what it has goes to more soldiers; with most of it,
-    // to better squadrons.
+    // With the gold for either, half its army makes it want more soldiers, and
+    // most of it better squadrons.
     for (soldiers, learns) in [(floor, false), (most - 1, false), (most, true)] {
-        let orders = town(soldiers).decide_as(&profile, 5_000, &mut fresh());
+        let mut table = town(soldiers);
+        table.state.resources.gold = gold;
+        let orders = table.decide_as(&profile, 5_000, &mut fresh());
         let learnt = researched(&orders);
-        assert_eq!(!learnt.is_empty(), learns, "{soldiers} of {most}");
+        let expected: &[&str] = if learns { &["squadron_2"] } else { &[] };
+        assert_eq!(learnt, expected, "{soldiers} of {most}");
         assert_eq!(trains_army(&orders), !learns, "{soldiers} of {most}");
     }
 }

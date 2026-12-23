@@ -169,6 +169,52 @@ fn an_opponent_answers_an_airfield_with_guns_that_stop_its_raids() {
     }
 }
 
+#[test]
+fn aircraft_over_an_opponents_town_send_none_of_its_soldiers_anywhere() {
+    // Where its soldiers are, second by second, while three squadrons circle
+    // over its town and while they stay at home.
+    let watched = |over_it: bool| {
+        let (mut runtime, bases) = against(AiDifficulty::Hard);
+        let (x, z) = bases[1].start;
+        for i in 0..12 {
+            let place = (x - 5.0 + i as f32, z + 9.0);
+            spawn_unit_at(&mut runtime, UnitType::Infantry, RIVAL, place);
+        }
+        let place = toward(bases[1].start, bases[0].start, 100.0);
+        let (field, _) = airfield(&mut runtime, ME, place, 3);
+        if over_it {
+            let there = GameCommand::Cover {
+                bases: vec![field],
+                target_x: x + 10.0,
+                target_z: z - 10.0,
+            };
+            order(&mut runtime, ME, there);
+        } else {
+            step(&mut runtime, 1);
+        }
+        let mut soldiers = Vec::new();
+        let mut circling = 0;
+        for _ in 0..40 {
+            step(&mut runtime, 20);
+            let theirs = |e: &&EntitySnapshot| {
+                e.owner == Some(RIVAL) && e.entity_type == EntityType::Unit(UnitType::Infantry)
+            };
+            let entities = snapshot(&runtime).entities.iter();
+            let places: Vec<[f32; 3]> = entities.filter(theirs).map(|e| e.position).collect();
+            soldiers.push(places);
+            let near = |e: &&EntitySnapshot| {
+                e.airborne() && shared::distance(e.position[0], e.position[2], x, z) < 30.0
+            };
+            circling += snapshot(&runtime).entities.iter().filter(near).count();
+        }
+        (soldiers, circling > 20)
+    };
+    let (quiet, nobody) = watched(false);
+    let (raided, there) = watched(true);
+    assert!(there && !nobody);
+    assert_eq!(quiet, raided);
+}
+
 /// Two opponents who bomb each other, one of whom has yet to see any of the
 /// other's land.
 fn a_war_in_the_air() -> SimRuntime {
