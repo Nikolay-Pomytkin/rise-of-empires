@@ -50,14 +50,27 @@ struct Rehearsal {
 
 impl Rehearsal {
     fn new(seed: u64, zoom: f32, settings: Settings) -> Self {
-        // Player 1 would be a person. This is the match of the first computer.
-        let me = PlayerId(2);
         let setup = SkirmishSetup {
             map: MapKind::Riverlands,
             ..SkirmishSetup::against_ai(3, AiDifficulty::Hard)
         };
         let mut session = SimSession::default();
         session.start_skirmish(20, seed, &setup);
+        // Player 1 would be a person. This is the match of the computer with
+        // the greenest land round its first city, so that woods are heard too.
+        let map = session.info.as_ref().unwrap().map();
+        let green = |player: PlayerId| {
+            let mine = |e: &&shared::EntitySnapshot| e.owner == Some(player);
+            let home = session.current.as_ref().unwrap().entities.iter().find(mine);
+            let [x, _, z] = home.unwrap().position;
+            (-12..=12)
+                .flat_map(|dz| (-12..=12).map(move |dx| (x + dx as f32, z + dz as f32)))
+                .filter(|&(x, z)| map.is_land(x, z))
+                .filter(|&(x, z)| map.biome_at(x, z) == shared::Biome::Temperate)
+                .count()
+        };
+        let me = (2..=setup.player_count()).map(PlayerId);
+        let me = me.max_by_key(|&player| green(player)).unwrap();
         session.player = me;
         let runtime = session.runtime.as_mut().unwrap();
         for (i, (minute, age)) in ERAS.into_iter().enumerate() {

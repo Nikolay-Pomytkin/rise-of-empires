@@ -175,7 +175,7 @@ const NEWS_TAKES: f32 = 1.3;
 const NEWS_KEEPS: f32 = 5.0;
 /// Seconds between one workshop, axe or herd and the next. A town of any
 /// size speaks with one voice at a time.
-const TURN: (f32, f32) = (1.6, 3.4);
+const TURN: (f32, f32) = (2.2, 4.4);
 
 #[derive(Default)]
 struct Mixer {
@@ -926,9 +926,9 @@ mod tests {
         };
         let town = minute(&trades);
         assert_eq!(town.len(), trades.len(), "{town:?}");
-        assert!(town.values().all(|&n| n >= 2), "{town:?}");
+        assert!(town.values().all(|&n| n >= 1), "{town:?}");
         let all: u32 = town.values().sum();
-        assert!((15..=30).contains(&all), "{all} a minute: {town:?}");
+        assert!((13..=22).contains(&all), "{all} a minute: {town:?}");
         // One camp by itself keeps its own slower time.
         let camp = minute(&[Cue::Chop]);
         assert!((7..=12).contains(&camp[&Cue::Chop]), "{camp:?}");

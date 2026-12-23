@@ -147,14 +147,17 @@ fn survey(
                 continue;
             }
             lie.land += weight;
-            if map.biome_at(grid.x, grid.y) == Biome::Temperate {
-                let thick = woods.thickness(grid.x, grid.y);
-                lie.woods += weight * thick;
-                if thick > 0.0 {
-                    perches.trees.push(point);
-                }
-            } else {
-                lie.bare += weight;
+            // Pines in the snow and a few palms stir less than a green wood.
+            let (leaves, bare) = match map.biome_at(grid.x, grid.y) {
+                Biome::Temperate => (1.0, 0.0),
+                Biome::Winter => (0.5, weight),
+                Biome::Desert => (0.35, weight),
+            };
+            let thick = woods.thickness(grid.x, grid.y);
+            lie.woods += weight * thick * leaves;
+            lie.bare += bare;
+            if thick > 0.0 {
+                perches.trees.push(point);
             }
         }
     }
