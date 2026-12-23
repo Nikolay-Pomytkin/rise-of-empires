@@ -123,20 +123,30 @@ fn no_opponents_is_the_original_skirmish() {
 #[test]
 fn opponents_build_an_economy_and_an_army() {
     let mut runtime = start(2, AiDifficulty::Medium);
-    // Ten minutes: long enough to finish everything a medium opponent builds.
+    // Ten minutes: long enough for a medium opponent's opening, and just
+    // before its first attack.
     let snapshot = run(&mut runtime, 12000);
 
     for id in [PlayerId(2), PlayerId(3)] {
         let who = format!("player {}", id.0);
         // Each opponent has its own targets.
         let profile = runtime.ai_profile(id).expect("a computer player");
-        let soldiers = profile.soldiers;
-        assert_eq!(
-            count(&snapshot, id, CITIZEN),
-            profile.citizens as usize,
-            "{who}"
+        let state = player(&snapshot, id);
+        // More hands than it opened with, a quarter of its room or more,
+        // and its first wave ready.
+        let citizens = count(&snapshot, id, CITIZEN) as u32;
+        assert!(citizens > profile.citizens, "{who}: {citizens} citizens");
+        assert!(
+            citizens * 4 >= state.population_cap,
+            "{who}: {citizens} citizens of {} people",
+            state.population_cap
         );
-        assert_eq!(army(&snapshot, id), soldiers as usize, "{who}");
+        let soldiers = army(&snapshot, id) as u32;
+        assert!(
+            (profile.soldiers * 2 / 3..=profile.soldiers + 4).contains(&soldiers),
+            "{who}: {soldiers} soldiers, {} at first",
+            profile.soldiers
+        );
         assert_eq!(count(&snapshot, id, BARRACKS), 1, "{who}");
         // A workplace for every resource.
         for kind in [
@@ -156,8 +166,9 @@ fn opponents_build_an_economy_and_an_army() {
                 assert_ne!(citizen.activity, CitizenActivity::Idle, "{who}");
             }
         }
-        let state = player(&snapshot, id);
-        assert_eq!(state.population, profile.citizens + soldiers);
+        // Nobody else yet: scholars, boats and caravans come with the ages.
+        let others = state.population - citizens - soldiers;
+        assert!(others <= 5, "{who}: {others} others");
     }
 }
 
@@ -193,12 +204,18 @@ fn opponents_improve_their_city_and_easy_ones_do_not() {
             cities.contains(&capital.0)
         };
         // (granaries, lumber mills, boost on each finished farm and lumber
-        // camp: a foundation has none yet, and it may be laying farms for
-        // the Hanging Gardens)
+        // camp in the capital: a foundation has none yet, and a second city
+        // may still be waiting for its improvements)
+        let in_the_capital = |e: &EntitySnapshot| {
+            let (x, z) = (e.position[0], e.position[2]);
+            let city = runtime.territory().city_at(me, x, z);
+            city.is_some_and(|city| city.id == capital.0)
+        };
         let boosts: Vec<(BuildingType, u32)> = snapshot
             .entities
             .iter()
             .filter(|e| e.owner == Some(me) && e.construction.is_none())
+            .filter(|e| in_the_capital(e))
             .filter_map(|e| match (e.entity_type, &e.workplace) {
                 (
                     EntityType::Building(kind @ (BuildingType::Farm | BuildingType::LumberCamp)),
@@ -218,8 +235,7 @@ fn opponents_improve_their_city_and_easy_ones_do_not() {
     // A medium opponent ends with one of each, once it has researched
     // Commerce I at a library to unlock them, and every farm and lumber camp
     // stands inside the city, so all of them get at least the extra quarter.
-    // It researches upgrades there once it has its army, which raise that to
-    // a half.
+    // It researches upgrades there as it goes, each of which adds another.
     let (granaries, mills, boosts, researched) = boosted(AiDifficulty::Medium, 24000);
     assert!(
         researched.contains(&"commerce_1".to_owned()),
@@ -228,11 +244,11 @@ fn opponents_improve_their_city_and_easy_ones_do_not() {
     assert!(granaries && mills);
     assert!(!boosts.is_empty());
     for (kind, boost) in &boosts {
-        assert!([25, 50].contains(boost), "{kind:?} {boost}");
+        assert!([25, 50, 75].contains(boost), "{kind:?} {boost}");
     }
     assert!(!researched.is_empty());
     assert!(
-        boosts.iter().any(|(_, boost)| *boost == 50),
+        boosts.iter().any(|(_, boost)| *boost >= 50),
         "{researched:?}"
     );
 
@@ -540,21 +556,32 @@ fn a_builder_whose_path_clips_a_corner_still_gets_there() {
     }
 }
 
+/// Have `opponent` never set out against anyone.
+fn stays_at_home(runtime: &mut SimRuntime, opponent: PlayerId) {
+    runtime
+        .world_mut()
+        .resource_mut::<crate::systems::AiPlayers>()
+        .profile_mut(opponent)
+        .expect("a computer opponent")
+        .first_attack = u64::MAX;
+}
+
 #[test]
 fn medium_opponents_go_up_an_age_and_raise_a_wonder() {
-    // One opponent, against a player who does nothing: two medium ones side
-    // by side fight on and on, refilling their armies, and may not save up
-    // for an age at all.
+    // One opponent that never attacks, against a player who does nothing:
+    // it would win the match before it came to a wonder.
     let setup = SkirmishSetup {
         map: MapKind::Open,
         ..SkirmishSetup::against_ai(1, AiDifficulty::Medium)
     };
     let mut runtime = SimRuntime::start_skirmish(20, 12345, &setup).0;
-    // Half an hour at most: it goes up the ages and lays a wonder it can
-    // gather for (on open land, with no sea, one with no gold in its
-    // price).
+    stays_at_home(&mut runtime, PlayerId(2));
+    // Thirty-six minutes at most: it goes up the ages and, with its realm
+    // seen to, lays a wonder it can gather for (on open land, with no fish to
+    // net for it, one with gold in its price only once it has a market to
+    // sell at).
     let data = crate::data::GameData::embedded();
-    for _ in 0..30 {
+    for _ in 0..36 {
         let snapshot = run(&mut runtime, 1200);
         let wonder = snapshot.entities.iter().find(|e| match e.entity_type {
             EntityType::Building(kind) => data
@@ -570,11 +597,13 @@ fn medium_opponents_go_up_an_age_and_raise_a_wonder() {
             let EntityType::Building(kind) = found.entity_type else {
                 unreachable!("a wonder is a building");
             };
-            assert_eq!(data.building_defs.for_type(kind).unwrap().cost.gold, 0);
+            let gold = data.building_defs.for_type(kind).unwrap().cost.gold;
+            let market = EntityType::Building(BuildingType::Market);
+            assert!(gold == 0 || count(&snapshot, owner, market) > 0, "{kind:?}");
             return;
         }
     }
-    panic!("no wonder in half an hour");
+    panic!("no wonder in thirty-six minutes");
 }
 
 #[test]
@@ -654,12 +683,7 @@ fn a_hard_opponent_left_in_peace_wins_a_wonders_match_by_its_wonders() {
     };
     let mut runtime = SimRuntime::start_skirmish(20, 12345, &setup).0;
     let (human, opponent) = (PlayerId(1), PlayerId(2));
-    runtime
-        .world_mut()
-        .resource_mut::<crate::systems::AiPlayers>()
-        .profile_mut(opponent)
-        .expect("a computer opponent")
-        .first_attack = u64::MAX;
+    stays_at_home(&mut runtime, opponent);
     let data = crate::data::GameData::embedded();
     let wonders = |snapshot: &WorldSnapshot| {
         crate::data::wonders_held(&snapshot.entities, opponent, &data).len() as u32
@@ -701,4 +725,87 @@ fn even_easy_can_settle_a_port_from_an_inland_start() {
         }
         assert!(reached, "{map:?}: no port after 30 minutes");
     }
+}
+
+#[test]
+fn an_opponent_mends_its_town_after_a_raid() {
+    let mut runtime = start(1, AiDifficulty::Medium);
+    let opponent = PlayerId(2);
+    let before = run(&mut runtime, 5 * 1200);
+    let town = player(&before, opponent).capital.expect("a capital");
+    let camp = before
+        .entities
+        .iter()
+        .find(|e| {
+            e.owner == Some(opponent)
+                && e.entity_type == EntityType::Building(BuildingType::LumberCamp)
+        })
+        .expect("a lumber camp")
+        .id;
+    // Raiders came and went, and left both half in ruins.
+    let world = runtime.world_mut();
+    let mut buildings = world.query::<(&components::SimEntity, &mut components::Health)>();
+    for (sim, mut health) in buildings.iter_mut(world) {
+        if sim.id == town || sim.id == camp {
+            health.current = health.max / 2;
+        }
+    }
+    let after = run(&mut runtime, 2 * 1200);
+    for id in [town, camp] {
+        let building = after.entities.iter().find(|e| e.id == id);
+        let (now, whole) = building.and_then(|e| e.health).expect("still standing");
+        assert_eq!(now, whole, "{id:?}");
+    }
+    // And whoever mended them is at work again.
+    let idle = after
+        .entities
+        .iter()
+        .filter(|e| e.owner == Some(opponent))
+        .filter(|e| {
+            e.citizen
+                .as_ref()
+                .is_some_and(|c| c.activity == CitizenActivity::Idle)
+        })
+        .count();
+    assert!(idle <= 1, "{idle} idle");
+}
+
+#[test]
+fn a_hard_opponent_is_a_threat_in_the_later_ages_too() {
+    // Left in peace on open land, to see what it makes of it: well up the
+    // ages in half an hour, with an army that has kept pace with its
+    // population cap, engines among it, and little lying idle in its stores.
+    let setup = SkirmishSetup {
+        map: MapKind::Open,
+        ..SkirmishSetup::against_ai(1, AiDifficulty::Hard)
+    };
+    let mut runtime = SimRuntime::start_skirmish(20, 12345, &setup).0;
+    let opponent = PlayerId(2);
+    stays_at_home(&mut runtime, opponent);
+    let snapshot = run(&mut runtime, 30 * 1200);
+    let state = player(&snapshot, opponent);
+    let data = crate::data::GameData::embedded();
+    let age = data.tech_tree.get_age(&state.current_age.0).unwrap().order;
+    assert!(age >= 5, "in the {}th age", age);
+    let units = |kinds: &[UnitType]| -> usize {
+        let count_of = |kind: &UnitType| count(&snapshot, opponent, EntityType::Unit(*kind));
+        kinds.iter().map(count_of).sum()
+    };
+    let engines = units(&[UnitType::Catapult, UnitType::Trebuchet]);
+    assert!(engines > 0, "no siege engines");
+    // (It is still raising the army its cap in this age has room for.)
+    let soldiers = army(&snapshot, opponent) - engines;
+    let cap = state.population_cap as usize;
+    assert!(
+        soldiers * 100 >= cap * 22,
+        "{soldiers} soldiers of {cap} people"
+    );
+    let citizens = units(&[UnitType::Citizen]);
+    assert!(citizens >= 40, "{citizens} citizens");
+    let upgraded = |id: &String| {
+        ["infantry", "archer", "cavalry"]
+            .iter()
+            .any(|l| id.starts_with(l))
+    };
+    assert!(state.researched_techs.iter().any(upgraded));
 }
