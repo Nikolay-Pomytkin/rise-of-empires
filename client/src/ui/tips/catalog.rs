@@ -314,6 +314,18 @@ pub(super) const TIPS: &[Tip] = &[
         scene: Scene::Terrace,
         icon: Icon::Unit(UnitType::Scholar, 1),
     },
+    Tip {
+        title: "Winning by land",
+        lead: [
+            "In a Territory match, hold ",
+            "60% of the settled land",
+            " with 4 cities for 3 minutes. Everyone sees the countdown.",
+        ],
+        detail: "To stop a rival’s countdown, take one of their cities or settle more land \
+                 yourself.",
+        scene: Scene::Lantern,
+        icon: Icon::Building(BuildingType::TownCenter),
+    },
 ];
 
 #[cfg(test)]
@@ -331,6 +343,20 @@ mod tests {
                     tip.title
                 );
             }
+        }
+    }
+
+    #[test]
+    fn the_tip_on_winning_by_land_has_the_rules_numbers() {
+        use shared::{TERRITORY_CITIES, TERRITORY_HOLD_SECONDS, TERRITORY_WIN_PERMILLE};
+        let tip = TIPS.iter().find(|tip| tip.title == "Winning by land");
+        let lead = tip.expect("the tip").lead.concat();
+        for number in [
+            format!("{}% of the settled land", TERRITORY_WIN_PERMILLE / 10),
+            format!("{TERRITORY_CITIES} cities"),
+            format!("{} minutes", TERRITORY_HOLD_SECONDS / 60),
+        ] {
+            assert!(lead.contains(&number), "{number}");
         }
     }
 

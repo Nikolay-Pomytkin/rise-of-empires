@@ -12,13 +12,14 @@ use egui::{pos2, vec2, Align2, Color32, FontId, Mesh, Rect, Stroke};
 use shared::PlayerStatus;
 
 use super::hud_bar::bar_layout;
+use super::land_race::{self, Claim};
 use super::score::Score;
 use super::theme::{self, palette};
 use crate::session::{MatchRoster, Seat, SeatKind, SimSession};
 use crate::settings::Settings;
 
 /// One row: wide enough for a long empire name, its note, age and score.
-const ROW: egui::Vec2 = egui::vec2(320.0, 22.0);
+pub(super) const ROW: egui::Vec2 = egui::vec2(328.0, 22.0);
 const ROW_GAP: f32 = 2.0;
 const MIN_ROW_HEIGHT: f32 = 18.0;
 /// The score's column, from the row's right edge.
@@ -97,7 +98,9 @@ fn show(ctx: &egui::Context, session: &SimSession, roster: &MatchRoster, setting
                     let info = session.info.as_ref();
                     let standing = Standing {
                         status: player.map_or(PlayerStatus::Playing, |p| p.status),
-                        land: territory.then(|| player.map_or(0, |p| p.land_share)),
+                        land: player
+                            .filter(|_| territory)
+                            .map(|p| Claim::of(p, snapshot, session.tick_rate)),
                         wonders: wonder_race.then(|| {
                             info.map_or(0, |info| info.wonders_held(seat.player, snapshot))
                         }),
@@ -167,8 +170,8 @@ fn numeral(order: u32) -> String {
 /// How a player stands in the match.
 struct Standing {
     status: PlayerStatus,
-    /// Their share of the land, in thousandths, in a territory match.
-    land: Option<u32>,
+    /// How near they are to winning by land, in a territory match.
+    land: Option<Claim>,
     /// The wonders they hold that count towards the win, in a match won by
     /// wonders.
     wonders: Option<u32>,
@@ -176,16 +179,28 @@ struct Standing {
 
 impl Standing {
     /// What goes beside the name besides who plays: out of the match, the
-    /// winner, or how near the win they are: the share of the land held in
-    /// a territory match, the wonders held of those it takes in a wonders
-    /// match (in gold once one more wins).
+    /// winner, or how near the win they are: in a territory match the share
+    /// of the settled land held (in gold once it is nearly enough), or the
+    /// time left of their countdown; in a wonders match the wonders held of
+    /// those it takes (in gold once one more wins).
     fn note(&self, role: String) -> (String, Color32) {
         match (self.status, self.land, self.wonders) {
             (PlayerStatus::Defeated, ..) => ("Defeated".to_owned(), palette::DANGER),
             (PlayerStatus::Won, ..) => ("Victor".to_owned(), palette::GOLD_BRIGHT),
-            (PlayerStatus::Playing, Some(land), _) => {
-                (format!("{role} · {}% land", land / 10), palette::PARCHMENT)
-            }
+            (PlayerStatus::Playing, Some(land), _) => match land.left {
+                Some(left) => (
+                    format!("Wins in {}", land_race::clock(left)),
+                    palette::GOLD_BRIGHT,
+                ),
+                None => (
+                    format!("{role} · {}% settled", land.share / 10),
+                    if land.close() {
+                        palette::GOLD_BRIGHT
+                    } else {
+                        palette::PARCHMENT
+                    },
+                ),
+            },
             (PlayerStatus::Playing, None, Some(wonders)) => (
                 format!("{role} · {wonders}/{} wonders", shared::WONDERS_TO_WIN),
                 if wonders + 1 >= shared::WONDERS_TO_WIN {
@@ -196,6 +211,14 @@ impl Standing {
             ),
             (PlayerStatus::Playing, None, None) => (role, palette::PARCHMENT),
         }
+    }
+}
+
+impl Standing {
+    /// The same without who plays, for a row with no room for both.
+    fn short_note(&self) -> Option<String> {
+        let land = self.land.filter(|land| land.left.is_none())?;
+        (self.status == PlayerStatus::Playing).then(|| format!("{}% settled", land.share / 10))
     }
 }
 
@@ -313,9 +336,16 @@ fn seat_row(
         );
     }
     let (note, note_colour) = standing.note(role(seat));
-    let note_galley = ui
-        .painter()
-        .layout_no_wrap(note, FontId::proportional(11.0), note_colour);
+    let lay_out = |note: String| {
+        let font = FontId::proportional(11.0);
+        ui.painter().layout_no_wrap(note, font, note_colour)
+    };
+    let mut note_galley = lay_out(note);
+    if note_galley.size().x > name.left() - 8.0 - rect.left() {
+        if let Some(short) = standing.short_note() {
+            note_galley = lay_out(short);
+        }
+    }
     shadowed(
         ui,
         note_galley,
@@ -346,6 +376,14 @@ fn seat_row(
                 .color(palette::PARCHMENT_DIM)
                 .size(11.5),
         );
+        if let Some(land) = standing
+            .land
+            .filter(|_| standing.status == PlayerStatus::Playing)
+        {
+            for line in land.needs() {
+                super::tooltip::line(ui, &line, palette::GOLD);
+            }
+        }
         if !wonders.is_empty() {
             ui.label(
                 egui::RichText::new(format!("Wonders: {}", wonders.join(", ")))
@@ -527,16 +565,34 @@ mod tests {
 
     #[test]
     fn standing_shows_the_fallen_the_victor_and_the_land() {
+        let claim = |share, cities, left| Claim {
+            share,
+            cities,
+            left,
+        };
         let playing = |land| Standing {
             status: PlayerStatus::Playing,
             land,
             wonders: None,
         };
         assert_eq!(playing(None).note("You".into()).0, "You");
-        assert_eq!(playing(Some(347)).note("You".into()).0, "You · 34% land");
+        let (note, colour) = playing(Some(claim(347, 2, None))).note("You".into());
+        assert_eq!((&*note, colour), ("You · 34% settled", palette::PARCHMENT));
+        let short = playing(Some(claim(347, 2, None))).short_note();
+        assert_eq!(short.as_deref(), Some("34% settled"));
+        assert_eq!(playing(None).short_note(), None);
+        // Close to it, and then with the time running.
+        let enough = shared::TERRITORY_CITIES;
+        let (note, colour) = playing(Some(claim(588, enough, None))).note("Hard AI".into());
+        assert_eq!(
+            (&*note, colour),
+            ("Hard AI · 58% settled", palette::GOLD_BRIGHT)
+        );
+        let (note, colour) = playing(Some(claim(612, enough, Some(161)))).note("Hard AI".into());
+        assert_eq!((&*note, colour), ("Wins in 2:41", palette::GOLD_BRIGHT));
         let out = Standing {
             status: PlayerStatus::Defeated,
-            land: Some(0),
+            land: Some(claim(0, 0, None)),
             wonders: None,
         };
         assert_eq!(out.note("Hard AI".into()).0, "Defeated");

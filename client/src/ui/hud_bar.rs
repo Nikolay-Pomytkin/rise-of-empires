@@ -8,16 +8,34 @@ use super::minimap::{map_size, minimap_extent};
 use super::theme::palette;
 use crate::settings::{HudLayout, Settings};
 
-const SELECTION_WIDTH: f32 = 445.0;
-const COMMANDS_WIDTH: f32 = 388.0;
-const PANEL_HEIGHT: f32 = 150.0;
+/// One unit or building in full: a portrait beside its name, a short health
+/// bar and a line for each thing worth knowing. The menu starts where this
+/// box ends, so the width never follows what is selected.
+const SELECTION_WIDTH: f32 = 256.0;
+/// A name, a health bar and three stats still fit in a box this narrow.
+const SELECTION_LEAST: f32 = 204.0;
+/// The selection box at its lowest: enough for a soldier in a fight or a
+/// barracks at work, so neither makes the box jump.
+const SELECTION_HEIGHT: f32 = 124.0;
+/// Seven named buildings across, or a table of eight levels.
+const COMMANDS_WIDTH: f32 = 650.0;
+/// Two rows of named buildings under their tabs. The minimap beside the
+/// menu is as tall.
+const COMMANDS_HEIGHT: f32 = 206.0;
+/// The most of a short window's height the menu takes at its normal size.
+const COMMANDS_SHARE: f32 = 0.34;
+/// The most either panel takes, however large the player sets it.
+const TALLEST_SHARE: f32 = 0.42;
 const TAB_HEIGHT: f32 = 24.0;
 pub(super) const WELL_MARGIN: egui::Vec2 = vec2(12.0, 10.0);
 pub(super) const BAR_TOP_COLOR: Color32 = Color32::from_rgb(22, 36, 50);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BarLayout {
+    /// The selection box at its lowest. In Crown it grows with what it has
+    /// to say, at most to the menu's top edge ([`Self::selection_box`]).
     pub selection: Rect,
+    /// The menu. Its buttons keep their places whatever is selected.
     pub commands: Rect,
     /// Outer bounds of the diamond, including its frame.
     pub minimap: Rect,
@@ -42,6 +60,49 @@ impl BarLayout {
         }
     }
 
+    /// The selection box around `contents` this tall. It stands on the same
+    /// line as the menu and grows upwards, no higher than `most`.
+    pub(super) fn selection_box(&self, contents: f32, most: f32) -> Rect {
+        if self.map_slot.is_some() {
+            return self.selection;
+        }
+        let least = self.selection.height();
+        let height = (contents + 2.0 * WELL_MARGIN.y).clamp(least, most.max(least));
+        self.selection
+            .with_min_y(self.selection.bottom() - height.ceil())
+    }
+
+    /// The tallest contents that keep the selection box under the menu's
+    /// top edge.
+    pub(super) fn selection_room(&self) -> f32 {
+        self.selection.bottom() - self.panel_top() - 2.0 * WELL_MARGIN.y
+    }
+
+    /// The panels as they were last drawn: the selection box follows what
+    /// is selected, and a menu with nothing to press shrinks to a note or
+    /// is left out.
+    pub fn as_drawn(mut self, ctx: &egui::Context) -> Self {
+        if self.map_slot.is_some() {
+            return self;
+        }
+        let drawn = |ids: &[&str]| {
+            ctx.memory(|memory| {
+                ids.iter().find_map(|id| {
+                    let id = egui::Id::new(*id);
+                    let layer = egui::LayerId::new(egui::Order::Middle, id);
+                    memory
+                        .areas()
+                        .is_visible(&layer)
+                        .then(|| memory.area_rect(id))?
+                })
+            })
+            .unwrap_or(Rect::NOTHING)
+        };
+        self.selection = drawn(&["selection_panel"]);
+        self.commands = drawn(&["command_card", "replay_controls"]);
+        self
+    }
+
     /// At the exposed bottom edge the player can pan all the way down.
     /// Over a card, keep the delayed pan strip just above that card.
     pub fn pan_depth(&self, x: f32, bottom: f32) -> f32 {
@@ -55,6 +116,14 @@ impl BarLayout {
         }
         0.0
     }
+}
+
+/// How tall the menu is at `size` in a window `screen` tall.
+fn commands_height(screen: f32, size: f32) -> f32 {
+    (COMMANDS_HEIGHT * size)
+        .min(screen * COMMANDS_SHARE * size.max(1.0))
+        .max(130.0)
+        .min(screen * TALLEST_SHARE)
 }
 
 pub fn bar_layout(screen: Rect, settings: &Settings) -> BarLayout {
@@ -85,30 +154,18 @@ pub fn bar_layout(screen: Rect, settings: &Settings) -> BarLayout {
     );
     let available = (minimap.left() - screen.left() - pad - gap * 2.0).max(0.0);
     let used = available.min(selection + commands);
-    // Protect a usable command grid and selection readout even when one
-    // setting is at its minimum and the other at its maximum.
-    let minimum = (used * 0.46).min(238.0);
-    let command_width = (used * commands / (commands + selection)).clamp(minimum, used - minimum);
-    let panel = |x, w, size: f32| {
-        let h = (PANEL_HEIGHT * size).max(130.0).min(screen.height() * 0.42);
-        Rect::from_min_size(pos2(x, floor - h), vec2(w, h))
-    };
-    let selection = panel(
-        screen.left() + pad,
-        used - command_width,
-        settings.selection_panel_size,
-    );
-    let commands = panel(
-        selection.right() + gap,
-        command_width,
-        settings.command_panel_size,
-    );
+    // The box keeps room for a name and three stats, unless the window is
+    // too narrow for both. The menu gives way for it.
+    let least = SELECTION_LEAST.min(used * 0.46);
+    let selection_width = (used * selection / (selection + commands)).max(least);
+    let height = commands_height(screen.height(), settings.command_panel_size);
+    let low = (SELECTION_HEIGHT * settings.selection_panel_size.max(1.0)).min(height);
+    let panel = |x, w, h| Rect::from_min_size(pos2(x, floor - h), vec2(w, h));
+    let selection = panel(screen.left() + pad, selection_width, low);
+    let commands = panel(selection.right() + gap, used - selection_width, height);
     let tabs = Rect::from_min_max(
-        pos2(
-            selection.left() + 6.0,
-            selection.top().min(commands.top()) - TAB_HEIGHT,
-        ),
-        pos2(commands.right() - 6.0, selection.top().min(commands.top())),
+        pos2(commands.left() + 6.0, commands.top() - TAB_HEIGHT),
+        pos2(commands.right() - 6.0, commands.top()),
     );
     BarLayout {
         selection,
@@ -120,35 +177,29 @@ pub fn bar_layout(screen: Rect, settings: &Settings) -> BarLayout {
     }
 }
 
-/// A low, wide map sits between training on the left and the selected
+/// A low, wide map sits between the menu on the left and the selected
 /// unit's details on the right. Keep the whole strip flush to the window.
 fn classic_layout(screen: Rect, settings: &Settings) -> BarLayout {
     let width = screen.width();
     let trim = minimap_extent(HudLayout::Classic, 0.);
     let terrain = map_size(HudLayout::Classic);
     let gutter = (width * 0.007).min(10.);
-    let max_height = screen.height() * 0.42;
+    let max_height = screen.height() * TALLEST_SHARE;
     let scale = settings
         .minimap_size
         .min((width * 0.34 - 2. * gutter - trim.x).max(0.) / terrain.x)
         .min((max_height - 12. - trim.y).max(0.) / terrain.y);
     let map = minimap_extent(HudLayout::Classic, scale);
-    let height = (PANEL_HEIGHT
-        * settings
-            .selection_panel_size
-            .max(settings.command_panel_size))
-    .max(130.)
-    .max(map.y + 12.)
-    .min(max_height);
+    let height = commands_height(screen.height(), settings.command_panel_size)
+        .max(map.y + 12.)
+        .min(max_height);
     let slot = (map.x + 2. * gutter).min(width * 0.4);
     let available = width - slot;
-    let min = (available * 0.46).min(238.);
-    let wanted = (width * 0.28).clamp(COMMANDS_WIDTH, 580.) * settings.command_panel_size;
-    let split = (available * COMMANDS_WIDTH * settings.command_panel_size
-        / (COMMANDS_WIDTH * settings.command_panel_size
-            + SELECTION_WIDTH * settings.selection_panel_size))
-        .min(wanted)
-        .clamp(min, available - min);
+    // The details take the rest of the bar. Past its widest the menu would
+    // only spread its buttons apart.
+    let details = (SELECTION_WIDTH * settings.selection_panel_size).min(available * 0.4);
+    let wanted = (available * 0.66).clamp(COMMANDS_WIDTH, 800.) * settings.command_panel_size;
+    let split = wanted.min(available - details);
     let top = screen.bottom() - height;
     let section = |x, w| Rect::from_min_size(pos2(screen.left() + x, top), vec2(w, height));
     let commands = section(0., split);
@@ -276,7 +327,7 @@ mod tests {
         let screen = Rect::from_min_size(pos2(0., 0.), vec2(1600., 900.));
         let hud = bar_layout(screen, &Settings::default());
         assert_eq!(hud.minimap_scale, 1.);
-        assert!(hud.commands.right() + 400. < hud.minimap.left());
+        assert!(hud.commands.right() + 380. < hud.minimap.left());
         assert_eq!(hud.pan_depth(1100., 900.), 0.);
         assert_eq!(
             hud.pan_depth(hud.commands.center().x, 900.),
