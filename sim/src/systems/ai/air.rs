@@ -276,6 +276,9 @@ struct Plan {
 /// Its bases with squadrons ready to go: which, where, and how many.
 type Ready = Vec<(EntityId, Point, u32)>;
 
+/// How many are inside a building or work there, and what those inside cost.
+type Crews = BTreeMap<EntityId, (u32, u32)>;
+
 fn apart(a: Point, b: Point) -> f32 {
     shared::distance(a.0, a.1, b.0, b.1)
 }
@@ -376,28 +379,40 @@ impl<'a> Turn<'a> {
         seen.is_none_or(|seen| seen.has_seen(self.player, at.0, at.1))
     }
 
+    /// Who is inside each building or works there.
+    fn crews(&self) -> Crews {
+        let mut crews = Crews::new();
+        for u in &self.view.units {
+            let works = match u.task {
+                Some(Task::Work { building, .. }) => Some(building),
+                _ => None,
+            };
+            let Some(building) = u.inside.or(works) else {
+                continue;
+            };
+            let (hands, price) = crews.entry(building).or_default();
+            *hands += 1;
+            if u.inside.is_some() {
+                let def = self.rules.data.unit_defs.for_tier(u.unit_type, u.tier);
+                *price += def.map_or(0, |def| def.cost.total());
+            }
+        }
+        crews
+    }
+
     /// What losing building `b` costs its owner: its price, whoever dies
     /// inside it, and a minute of what those who work there bring in.
-    fn cost_of_losing(&self, b: &BuildingView) -> f32 {
+    fn cost_of_losing(&self, b: &BuildingView, crews: &Crews) -> f32 {
         let Some(def) = self.def(b.building_type) else {
             return 0.;
         };
+        let (hands, inside) = crews.get(&b.id).copied().unwrap_or_default();
         let mut cost = def.cost.total();
         // A garrison comes out alive.
         if def.garrison.is_none() {
-            let inside = self.view.units.iter().filter(|u| u.inside == Some(b.id));
-            cost += inside
-                .filter_map(|u| self.rules.data.unit_defs.for_tier(u.unit_type, u.tier))
-                .map(|def| def.cost.total())
-                .sum::<u32>();
+            cost += inside;
         }
-        if let Some(work) = def.work {
-            let workers = self.view.units.iter().filter(|u| {
-                u.inside == Some(b.id)
-                    || matches!(u.task, Some(Task::Work { building, .. }) if building == b.id)
-            });
-            cost += work.per_minute * workers.count() as u32;
-        }
+        cost += def.work.map_or(0, |work| work.per_minute * hands);
         cost as f32
     }
 
@@ -424,6 +439,7 @@ impl<'a> Turn<'a> {
     fn marks(&self, wing: &Wing) -> Vec<Mark> {
         let rival = |owner: PlayerId| owner != self.player && !owner.is_neutral();
         let besieged = self.under_attack();
+        let crews = self.crews();
         let mut marks = Vec::new();
         for b in self.view.buildings.iter().filter(|b| rival(b.owner)) {
             let Some(def) = self.def(b.building_type) else {
@@ -465,7 +481,7 @@ impl<'a> Turn<'a> {
                 // Up before anyone is there, or not worth a bomb.
                 continue;
             } else {
-                mark.worth = self.cost_of_losing(b);
+                mark.worth = self.cost_of_losing(b, &crews);
                 if helps && def.attack.is_some() {
                     (mark.worth, mark.piecemeal) = (mark.worth * 2., true);
                     mark.pressing = true;
@@ -827,9 +843,9 @@ impl<'a> Turn<'a> {
     }
 
     /// Where it lays its next airfield: the city without one from which most
-    /// of what its rivals have is in reach, the one nearest to any of theirs
-    /// among several, and the site there. `None` while no city has enough in
-    /// reach to be worth it.
+    /// of what its rivals have is in reach, and among several the one nearest
+    /// to any of theirs. With what it could bomb, and how far it would fly.
+    /// `None` while no city has enough in reach to be worth it.
     fn city_for_an_airfield(&self) -> Option<(&'a BuildingView, Vec<Mark>, f32)> {
         let kind = BuildingType::Airfield;
         let reach = self.reach_it_may_have() - REACH_TO_SPARE;
@@ -895,18 +911,20 @@ impl<'a> Turn<'a> {
             .or_else(|| self.search_sites(def, Some(town), &offsets, |_| true, true, false))
     }
 
-    /// Squadrons it wants: its level's to each of its airfields.
+    /// Squadrons it wants: its level's to each of its airfields, but to no
+    /// more than its level keeps, however many it has captured.
     fn squadrons_wanted(&self) -> u32 {
         let fields = self
             .own_buildings()
             .filter(|b| b.building_type == BuildingType::Airfield && !b.under_construction)
             .count() as u32;
-        self.profile.squadrons * fields
+        self.profile.squadrons * fields.min(self.profile.airfields)
     }
 
     /// Work toward its aircraft once oil comes in: an airfield, squadrons for
-    /// it, the better ones as soon as its age has them, and another airfield
-    /// in its last age where its level keeps two.
+    /// it, the research that makes better ones of them, and once it has its
+    /// whole army and its last age another airfield, where its level keeps
+    /// two.
     pub(super) fn raise_an_air_arm(&mut self) -> Progress {
         if !self.looks_up() || self.state.income.oil == 0 {
             return Progress::OutOfReach;
@@ -922,20 +940,17 @@ impl<'a> Turn<'a> {
         if fields == 0 {
             return self.lay_an_airfield();
         }
-        // Better ones first where those it has can't get anywhere.
-        let short = self.count_squadrons() < self.squadrons_wanted();
-        if short && self.has_work_for_squadrons() {
+        // Squadrons before better ones: even Biplanes stop the engines that
+        // come for it, and what it learns goes for those it has as well.
+        if self.count_squadrons() < self.squadrons_wanted() {
             let trained = self.train_a_squadron();
-            if matches!(trained, Progress::Ordered | Progress::Saving) {
+            if trained != Progress::OutOfReach {
                 return trained;
             }
         }
         let better = self.better_squadrons();
         if matches!(better, Progress::Ordered | Progress::Saving) {
             return better;
-        }
-        if short {
-            return self.train_a_squadron();
         }
         // Another once it has everything else.
         if fields < self.profile.airfields
@@ -945,18 +960,6 @@ impl<'a> Turn<'a> {
             return self.lay_an_airfield();
         }
         Progress::Underway
-    }
-
-    /// Whether squadrons as it has them now reach enough of its rivals' from
-    /// one of its airfields.
-    fn has_work_for_squadrons(&self) -> bool {
-        let Some(wing) = self.wing() else {
-            return false;
-        };
-        let marks = self.marks(&wing);
-        self.own_buildings()
-            .filter(|b| b.building_type == BuildingType::Airfield && !b.under_construction)
-            .any(|b| Self::worth_in_reach(&marks, (b.x, b.z), wing.reach()) >= LEAST_IN_REACH)
     }
 
     fn lay_an_airfield(&mut self) -> Progress {
@@ -1011,12 +1014,6 @@ impl<'a> Turn<'a> {
         let Some(def) = self.def(kind).filter(|_| !self.gave_up_on(kind, None)) else {
             return Progress::OutOfReach;
         };
-        if self.count_buildings(kind) >= self.modifiers().city_limit() {
-            return self.raise_the_city_limit();
-        }
-        if !self.budget.can_afford(&def.cost) {
-            return self.save_for(def.cost);
-        }
         let site = self.wing().and_then(|wing| {
             let marks = self.marks(&wing);
             let reach = self.reach_it_may_have() - REACH_TO_SPARE + FORWARD;
@@ -1029,26 +1026,35 @@ impl<'a> Turn<'a> {
             self.give_up_on(kind, None, LOOK_AGAIN);
             return Progress::OutOfReach;
         };
+        if self.count_buildings(kind) >= self.modifiers().city_limit() {
+            return self.raise_the_city_limit();
+        }
+        if !self.budget.can_afford(&def.cost) {
+            return self.save_for(def.cost);
+        }
         self.settle_at(def, site)
     }
 
+    /// Order one more squadron, or save up for it once an airfield has a
+    /// berth and nothing else to do. Out of reach without room for its crews.
     fn train_a_squadron(&mut self) -> Progress {
         let kind = UnitType::Squadron;
         if self.train(kind, u32::MAX) {
             return Progress::Ordered;
         }
         let waits = self.own_buildings().any(|b| {
-            b.building_type == BuildingType::Airfield
-                && !b.under_construction
+            let berths = self.def(b.building_type).map_or(0, |def| def.squadrons);
+            !b.under_construction
                 && !b.assimilating
                 && b.queue.is_empty()
-                && self
-                    .def(b.building_type)
-                    .is_some_and(|def| self.has_a_berth(b, def.squadrons))
+                && self.has_a_berth(b, berths)
         });
-        match self.price_of(kind).filter(|_| waits) {
+        if !waits {
+            return Progress::Underway;
+        }
+        match self.price_of(kind) {
             Some(price) if !self.budget.can_afford(&price) => self.save_for(price),
-            _ => Progress::Underway,
+            _ => Progress::OutOfReach,
         }
     }
 
@@ -1172,13 +1178,14 @@ impl<'a> Turn<'a> {
             .collect();
         // What it would lose, building by building, and the guns it takes to
         // make that dear.
+        let crews = self.crews();
         let mut exposed: Vec<(f32, Point, usize)> = Vec::new();
         let mut raiding = vec![false; bases.len()];
         for b in self
             .own_buildings()
             .filter(|b| !b.under_construction && !b.assimilating && b.building_type != kind)
         {
-            let cost = self.cost_of_losing(b);
+            let cost = self.cost_of_losing(b, &crews);
             if cost < LEAST_WORTH {
                 continue;
             }

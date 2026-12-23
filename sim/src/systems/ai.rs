@@ -2426,17 +2426,17 @@ impl<'a> Turn<'a> {
         if self.muster_toward(self.most_of_the_army()) {
             return true;
         }
+        // Aircraft only behind the army that keeps them alive: a squadron
+        // takes the gold of half a dozen soldiers.
+        let progress = self.raise_an_air_arm();
+        if self.settle(progress) {
+            return true;
+        }
         let progress = self.push_borders();
         if self.settle(progress) {
             return true;
         }
-        if self.round_out_the_realm() {
-            return true;
-        }
-        // Aircraft only behind the army that keeps them: a squadron takes the
-        // gold of half a dozen soldiers.
-        let progress = self.raise_an_air_arm();
-        if self.settle(progress) || self.a_wonder_in_reach() {
+        if self.round_out_the_realm() || self.a_wonder_in_reach() {
             return true;
         }
         if self.muster_toward(self.soldiers_wanted()) {
@@ -4715,6 +4715,7 @@ fn muster_post(home: &BuildingView, index: usize) -> (f32, f32) {
 
 #[cfg(test)]
 mod tests {
+    mod air;
     mod growth;
     mod land;
     mod maneuvers;
@@ -4737,6 +4738,8 @@ mod tests {
         /// Whether it is played with buildings' requirements, as a match
         /// is unless set up without.
         requirements: bool,
+        /// What each player has seen of the map; everything if `None`.
+        seen: Option<Exploration>,
     }
 
     impl Table {
@@ -4757,6 +4760,7 @@ mod tests {
                 next_id: 0,
                 victory: VictoryCondition::default(),
                 requirements: true,
+                seen: None,
             };
             table.building(BuildingType::TownCenter, (0.0, 0.0), false);
             // A forest inside the borders, and a stone deposit inside the city.
@@ -4863,7 +4867,7 @@ mod tests {
                     victory: self.victory,
                     requirements: self.requirements,
                     market: shared::MarketPrices::default(),
-                    seen: None,
+                    seen: self.seen.as_ref(),
                 },
                 now,
                 mind,
@@ -6410,7 +6414,7 @@ mod tests {
             victory: table.victory,
             requirements: table.requirements,
             market: shared::MarketPrices::default(),
-            seen: None,
+            seen: table.seen.as_ref(),
         };
         let mut turn = Turn {
             player: ME,
