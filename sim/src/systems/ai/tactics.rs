@@ -115,6 +115,12 @@ enum Phase {
 }
 
 impl Campaign {
+    /// The city its army is on its way over the water to.
+    pub(super) fn crosses_to(&self) -> Option<EntityId> {
+        let crosses = |s: &&Sortie| s.phase == Phase::Crossing;
+        self.sortie.as_ref().filter(crosses).map(|s| s.city)
+    }
+
     pub(super) fn fingerprint(&self) -> u64 {
         let mut h = shared::StateHasher::new();
         h.u64(self.retry_at);
@@ -191,7 +197,7 @@ impl<'a> Turn<'a> {
         (self.now + u.id.0 * SECOND) % CHASE_AGAIN < self.profile.think_interval.max(1)
     }
 
-    fn march(&mut self, entities: Vec<EntityId>, (target_x, target_z): Point) {
+    pub(super) fn march(&mut self, entities: Vec<EntityId>, (target_x, target_z): Point) {
         if !entities.is_empty() {
             self.commands.push(GameCommand::Move {
                 entities,
@@ -612,10 +618,12 @@ impl<'a> Turn<'a> {
                     ready.sort_by_key(|u| (!RIDDEN.contains(&u.unit_type), u.id));
                     ready.truncate(wave);
                     let train: Vec<_> = engines.iter().copied().filter(fit).collect();
-                    let s = self.launch(home, t, &ready, &train);
-                    army.retain(|u| !ready.iter().any(|v| v.id == u.id));
-                    besieging.clone_from(&s.engines);
-                    campaign.sortie = Some(s);
+                    if !self.waits_for_its_ships(home, t, &ready) {
+                        let s = self.launch(home, t, &ready, &train);
+                        army.retain(|u| !ready.iter().any(|v| v.id == u.id));
+                        besieging.clone_from(&s.engines);
+                        campaign.sortie = Some(s);
+                    }
                 }
             }
         }
@@ -896,6 +904,9 @@ impl<'a> Turn<'a> {
     /// Trace from the objective towards home until leaving its island.
     /// The landing order is on land; the escort's order is on the wet side.
     fn beach(&self, home: &BuildingView, t: &BuildingView) -> Option<(Point, Point)> {
+        if self.profile.warships > 0 {
+            return self.landing(home, t);
+        }
         let len = distance(home.point(), t.point()).max(1.);
         let mut land = t.point();
         for step in 1..=len.ceil() as u32 {
@@ -916,6 +927,9 @@ impl<'a> Turn<'a> {
     }
 
     fn escort(&mut self, sea: Point) {
+        if self.profile.warships > 0 {
+            return; // They have their own orders (`fleet.rs`).
+        }
         let ships = self
             .view
             .units
@@ -985,7 +999,7 @@ impl<'a> Turn<'a> {
         border.unwrap_or(*LAND_REACH.end() as f32) + HALT_SHORT
     }
 
-    fn strike(&mut self, entities: Vec<EntityId>, target: EntityId) {
+    pub(super) fn strike(&mut self, entities: Vec<EntityId>, target: EntityId) {
         if !entities.is_empty() {
             self.commands.push(GameCommand::Attack { entities, target });
         }

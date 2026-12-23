@@ -602,6 +602,11 @@ impl GameMap {
         self.regions(Terrain::Land)
     }
 
+    /// The same for water: which sea, lake or river each water tile is on.
+    pub fn water_regions(&self) -> LandRegions {
+        self.regions(Terrain::Water)
+    }
+
     fn regions(&self, terrain: Terrain) -> LandRegions {
         let mut regions = vec![0u32; self.tiles.len()];
         let mut count = 0;
