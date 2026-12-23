@@ -332,6 +332,7 @@ fn economy(data: &Data) -> Page {
         "On dry land inside your borders, clear of other buildings and resources. Most buildings must have their centre inside a city as well; see each building's placement.".to_owned(),
         "Citizens who finish a farm, lumber camp or mine stay on as its workers, and the first load (30 of its resource) goes straight into store.".to_owned(),
         "Right click one of your buildings with citizens to build, work in or repair it.".to_owned(),
+        "Laid it in the wrong place? Select the foundation and click Cancel, or press Delete. It is gone at once and you get back what was not built yet, less any damage and as far as your stores have room. A finished building can't be taken back, and nor can a foundation in a city you have just captured until the city has settled.".to_owned(),
     ]));
 
     body.push_str("<h2 id=\"work\">Finding work</h2>\n");
@@ -736,6 +737,7 @@ fn combat(data: &Data) -> Page {
             "Gates go in by themselves at road crossings and about every {} tiles along open stretches. Inland, a gate needs open ground on both sides. On a beach, only the land side needs to be clear. Your own units walk through your gates; to anyone else a gate is as shut as the wall.",
             shared::walls::GATE_EVERY
         ),
+        "Select a piece that isn't finished to cancel it alone, or with everything still unbuilt of its wall. Its builders go on to the next piece.".to_owned(),
         "The citizens you have selected build it a piece after another, each going on to the nearest piece left when one is done. Where a building stands on the border, the wall leaves that tile to it. Through a wood or past a mountain it goes right up to the trees and peaks, and puts a piece among them wherever two stand far enough apart for someone to walk between.".to_owned(),
         format!(
             "Where something people walk over lies on the border (a farm, an oil seep, or a rare resource with the ground round it where merchants camp), the wall goes round its far side, up to {} tiles past your border on land no one holds, so it ends up inside the wall. Where that side is someone else's land, the wall goes round the near side instead, with a gate in it so your own can still get there.",
@@ -1101,6 +1103,10 @@ fn controls(data: &Data) -> Page {
         (
             "<kbd>Delete</kbd>",
             "Delete the selected units, to make room under the population cap (also the cross in the corner of the selection). Nothing is refunded",
+        ),
+        (
+            "<kbd>Delete</kbd>, foundation selected",
+            "Cancel it (also Cancel in its menu). What isn't built yet is paid back. Finished buildings are safe from the key",
         ),
         ("<kbd>Esc</kbd>", "Cancel, or pause. The pause menu saves a single-player match, at once with Quick Save or under a name, and loads a saved one"),
     ]));

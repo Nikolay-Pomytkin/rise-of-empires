@@ -43,6 +43,7 @@ pub(super) fn well(hud: &BarLayout, card: &Card) -> Option<Rect> {
     match card {
         Card::Note { .. } => None,
         Card::Orders { .. }
+        | Card::Site(_)
         | Card::Garrison { .. }
         | Card::Train {
             upgrades: None,
