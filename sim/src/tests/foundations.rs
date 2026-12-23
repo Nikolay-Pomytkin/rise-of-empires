@@ -21,6 +21,8 @@ fn cancel(sites: &[EntityId]) -> GameCommand {
 fn stocked() -> (SimRuntime, SkirmishLayout) {
     let (mut runtime, layout) = rich_runtime(12345);
     super::without_goals(&mut runtime);
+    // What the stores hold is worked out in the first tick.
+    step(&mut runtime, 1);
     for resource in ResourceType::ALL {
         let room = me(&runtime).storage.get(resource);
         set_stock(&mut runtime, resource, room.min(400));
@@ -309,9 +311,11 @@ fn a_wonder_can_be_taken_back_until_a_rival_finishes_it() {
     step(&mut runtime, 1);
     let second = building_at(&runtime, here).expect("laid again").id;
     assert_ne!(second, first);
+    let before = resources(&runtime).stone;
     order(&mut runtime, ME, cancel(&[second]));
-    let room = me(&runtime).storage;
-    assert_eq!(resources(&runtime).stone, def.cost.stone.min(room.stone));
+    let after = (before + def.cost.stone).min(me(&runtime).storage.stone);
+    assert!(before < after);
+    assert_eq!(resources(&runtime).stone, after);
 
     // Once a rival has finished theirs there is nothing left to take back.
     afford(&mut runtime);
