@@ -733,10 +733,12 @@ impl<'a> Turn<'a> {
         (ready - reserve.min(ready)).max(2)
     }
 
-    /// Whether its army may set out within `ticks`: nobody is out now, and
-    /// most of those it goes with are up.
+    /// Whether its army may set out within `ticks` for a city it picks by who
+    /// holds it: nobody is out now, and most of those it goes with are up.
+    /// Easy goes for the nearest, whoever holds it.
     pub(super) fn may_march_within(&self, campaign: &Campaign, ticks: u64) -> bool {
-        campaign.sortie.is_none()
+        self.profile.strategy != Strategy::Balanced
+            && campaign.sortie.is_none()
             && self.goes_to_war_within(ticks)
             && self.now + ticks >= campaign.retry_at
             && self.soldiers().count() * 4 >= self.least_wave() * 3

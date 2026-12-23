@@ -44,7 +44,10 @@ fn city(t: &mut Table, at: (f32, f32), news: u64) -> EntityId {
 }
 
 fn hard() -> AiProfile {
-    AiProfile::for_difficulty(AiDifficulty::Hard)
+    AiProfile {
+        strategy: Strategy::Warmonger,
+        ..AiProfile::for_difficulty(AiDifficulty::Hard)
+    }
 }
 
 /// Where its scouts are sent at tick `now`, those who are.
@@ -327,24 +330,29 @@ fn it_looks_at_the_city_its_army_is_about_to_go_for() {
 }
 
 #[test]
-fn an_army_that_is_out_needs_no_scout_and_one_that_has_been_beaten_rests_first() {
+fn an_army_that_is_out_needs_no_scout_and_neither_does_one_that_goes_anywhere() {
     let (t, mut mind) = setting_out();
-    // It goes: the city is in plain sight of those who go.
-    let first_attack = hard().first_attack;
-    turn_orders_as(&t, &hard(), |turn| {
-        assert!(!turn.may_march_within(&Campaign::default(), MINUTE));
-    });
-    let may = |t: &Table, campaign: &Campaign, now: u64| {
+    let may = |level: &AiProfile, campaign: &Campaign, now: u64| {
         let mut may = false;
-        turn_orders_as(t, &hard(), |turn| {
+        turn_orders_as(&t, level, |turn| {
             turn.now = now;
             may = turn.may_march_within(campaign, MINUTE);
         });
         may
     };
-    assert!(may(&t, &mind.campaign, first_attack - MINUTE));
+    let first_attack = hard().first_attack;
+    let peace = Campaign::default();
+    assert!(!may(&hard(), &peace, first_attack - MINUTE - 1));
+    assert!(may(&hard(), &peace, first_attack - MINUTE));
+    // It goes: those who do have the city in plain sight.
     t.decide_as(&hard(), first_attack, &mut mind);
-    assert!(!may(&t, &mind.campaign, first_attack + 20));
+    assert!(!may(&hard(), &mind.campaign, first_attack + 20));
+    // Easy goes for the nearest city, whoever holds it.
+    let easy = AiProfile {
+        strategy: Strategy::Balanced,
+        ..hard()
+    };
+    assert!(!may(&easy, &peace, first_attack));
 }
 
 /// An opponent with its whole army up and a city it outnumbers to go to.
