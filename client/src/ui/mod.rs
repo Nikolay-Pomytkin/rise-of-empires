@@ -39,6 +39,7 @@ mod saves;
 mod score;
 mod selection;
 mod settings_menu;
+mod tech_icons;
 pub mod theme;
 mod tips;
 pub(crate) mod tooltip;
@@ -65,6 +66,7 @@ pub use profile_screen::ProfileScreen;
 pub use saves::{saves_closed, SavesMenu};
 pub use selection::*;
 use settings_menu::ui_settings_menu;
+pub use tech_icons::TechIcons;
 pub use tips::Tips;
 pub(crate) use top_bar::top_bar_depth;
 
@@ -132,7 +134,11 @@ impl Plugin for UiPlugin {
             .add_systems(OnExit(GameState::GameSetup), saves::close_saves_menu)
             .add_systems(
                 Startup,
-                (build_icons::load_build_icons, unit_icons::load_unit_icons),
+                (
+                    build_icons::load_build_icons,
+                    tech_icons::load_tech_icons,
+                    unit_icons::load_unit_icons,
+                ),
             )
             .init_resource::<BattleNews>()
             // News of the war, from the snapshots.
