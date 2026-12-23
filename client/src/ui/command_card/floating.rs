@@ -6,7 +6,7 @@ use bevy_egui::egui::{
 };
 use shared::{EntityId, QueueItem, QueueKind, PRODUCTION_QUEUE_SIZE};
 
-use super::{icon_tooltip, paint_cell, palette, Card, Tile, TileClick};
+use super::{icon_tooltip, paint_cell, palette, tutorial_glow, Card, Tile, TileClick};
 
 pub(super) fn show_card(
     ctx: &egui::Context,
@@ -137,6 +137,9 @@ pub(super) fn army(
                 );
             } else {
                 label(painter, button, &tile.title, 14., ink);
+            }
+            if tile.glow {
+                tutorial_glow(ui, button);
             }
             if response.clicked() {
                 picked[row] = Some(index);

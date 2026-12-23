@@ -1,8 +1,9 @@
 //! How often the game draws a frame.
 //!
 //! A match draws every frame the display shows, as a game does, or as many
-//! a second as `Settings::frame_limit` allows. A menu has nothing moving in
-//! it, so it draws when something happens (the pointer moves, a key is
+//! a second as `Settings::frame_limit` allows, and so does the wait while a
+//! town is built for the tutorial, a slice of each frame. A menu has nothing
+//! moving in it, so it draws when something happens (the pointer moves, a key is
 //! pressed, the window changes) and otherwise a few times a second, and
 //! fewer still while its window is in the background: a laptop left on the
 //! main menu need not run its fans.
@@ -48,6 +49,7 @@ pub(crate) fn match_runs(state: &GameState, remote: bool) -> bool {
         GameState::MainMenu
         | GameState::Multiplayer
         | GameState::GameSetup
+        | GameState::Preparing
         | GameState::Profile => false,
     }
 }
@@ -60,7 +62,8 @@ pub fn update_mode(
     focused: bool,
     limit: FrameLimit,
 ) -> UpdateMode {
-    match (match_runs(state, remote), focused) {
+    let steady = match_runs(state, remote) || *state == GameState::Preparing;
+    match (steady, focused) {
         (true, true) => match limit.fps() {
             None => UpdateMode::Continuous,
             // A limit, not a floor: nothing but the clock brings on the
@@ -213,11 +216,15 @@ mod tests {
 
     #[test]
     fn a_match_draws_every_frame_unless_limited() {
-        for remote in [false, true] {
-            assert_eq!(
-                update_mode(&GameState::InGame, remote, true, FrameLimit::Display),
-                UpdateMode::Continuous
-            );
+        // And so does a town being built, though no match runs yet.
+        assert!(!match_runs(&GameState::Preparing, false));
+        for state in [GameState::InGame, GameState::Preparing] {
+            for remote in [false, true] {
+                assert_eq!(
+                    update_mode(&state, remote, true, FrameLimit::Display),
+                    UpdateMode::Continuous
+                );
+            }
         }
         for (limit, fps) in [(FrameLimit::Sixty, 60.0), (FrameLimit::Thirty, 30.0)] {
             let mode = update_mode(&GameState::InGame, false, true, limit);

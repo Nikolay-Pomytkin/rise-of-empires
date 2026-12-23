@@ -144,8 +144,15 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         match_id: String,
     },
-    /// The tutorial's player got past a step: `step` of `of` are done.
-    TutorialStep { step: u8, of: u8 },
+    /// The tutorial's player got past a step: `step` of `of` are done,
+    /// except the first `skipped`, for a match started from a later part.
+    /// Older games had one part, and send none.
+    TutorialStep {
+        step: u8,
+        of: u8,
+        #[serde(default, skip_serializing_if = "is_zero_u8")]
+        skipped: u8,
+    },
     /// The lobby was listed, joined, left, or otherwise used.
     Lobby {
         action: String,
@@ -318,9 +325,10 @@ impl Report {
                 json.number_nonzero("render_scale_x100", u32::from(*render_scale_x100));
                 json.text_nonempty("match_id", match_id);
             }
-            Event::TutorialStep { step, of } => {
+            Event::TutorialStep { step, of, skipped } => {
                 json.number("step", u32::from(*step));
                 json.number("of", u32::from(*of));
+                json.number_nonzero("skipped", u32::from(*skipped));
             }
             Event::Lobby {
                 action,
@@ -464,8 +472,9 @@ impl Event {
                 check_render_scale_x100(*render_scale_x100)?;
                 check_match_id(match_id)
             }
-            Event::TutorialStep { step, of } => {
-                if *step > *of || *of > 64 {
+            Event::TutorialStep { step, of, skipped } => {
+                // One that got past nothing has nothing to report.
+                if *step > *of || *of > 64 || (*skipped > 0 && *skipped >= *step) {
                     return Err(Invalid("step"));
                 }
                 Ok(())
@@ -701,7 +710,16 @@ mod tests {
             match_start("", "", false),
             match_progress(0),
             match_end(false, false, 0, ""),
-            Event::TutorialStep { step: 4, of: 9 },
+            Event::TutorialStep {
+                step: 4,
+                of: 9,
+                skipped: 0,
+            },
+            Event::TutorialStep {
+                step: 6,
+                of: 9,
+                skipped: 5,
+            },
             Event::Launch {
                 referrer: "https://example.com/play".to_owned(),
                 utm_source: "newsletter".to_owned(),
@@ -840,10 +858,13 @@ mod tests {
             *result = "x".repeat(MAX_LABEL + 1);
         }
         assert_eq!(report(events[3].clone()).validate(), Err(Invalid("result")));
-        assert_eq!(
-            report(Event::TutorialStep { step: 5, of: 4 }).validate(),
-            Err(Invalid("step"))
-        );
+        for (step, of, skipped) in [(5, 4, 0), (3, 9, 3), (3, 9, 8)] {
+            assert_eq!(
+                report(Event::TutorialStep { step, of, skipped }).validate(),
+                Err(Invalid("step")),
+                "{step} of {of}, {skipped} skipped"
+            );
+        }
     }
 
     #[test]

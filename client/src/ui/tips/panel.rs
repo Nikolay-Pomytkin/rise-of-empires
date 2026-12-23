@@ -38,6 +38,8 @@ impl Panel {
             title: tip.title,
             lead: tip.lead,
             detail: tip.detail,
+            note: None,
+            body: 0.,
         }
     }
 
