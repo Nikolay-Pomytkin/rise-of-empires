@@ -558,6 +558,22 @@ fn too_few_ships_leave_a_raid_alone_and_wait_for_more() {
 }
 
 #[test]
+fn they_do_not_come_back_from_far_away_for_a_raid() {
+    // The first with 110 tiles to sail, the second with 180.
+    for (far, meets) in [(100. ..120., true), (170. ..190., false)] {
+        let mut s = Strait::new();
+        let waters = Waters::of(&s.t.map);
+        let at = water(&s, |p| apart(p, port(&s)) > 60.);
+        let voyage = waters.voyage(at);
+        let raid = water(&s, |p| voyage.to(p).is_some_and(|to| far.contains(&to)));
+        let own = s.ships(4, ME, at);
+        s.unit(UnitType::FishingBoat, ME, raid);
+        s.ships(1, RIVAL, raid);
+        assert_eq!(strikes(&s.decides(), own[0]).is_some(), meets, "{far:?}");
+    }
+}
+
+#[test]
 fn they_gather_before_they_meet_a_raid() {
     let (mut s, own, foes) = raided(4, 3);
     let home = port(&s);
@@ -742,6 +758,21 @@ fn a_ship_shot_to_pieces_goes_home_to_mend_and_comes_back_whole() {
     }
 }
 
+#[test]
+fn with_a_rivals_ships_off_its_port_the_hurt_ones_fight_on() {
+    for (foe, fights) in [(false, false), (true, true)] {
+        let mut s = Strait::new();
+        let home = port(&s);
+        let out = water(&s, |p| (40. ..44.).contains(&apart(p, home)));
+        let own = s.ships(4, ME, out);
+        let unit = s.unit_mut(own[0]);
+        (unit.health, unit.hit_points) = (25, 75);
+        let at = if foe { home } else { out };
+        s.ships(1, RIVAL, at);
+        assert_eq!(strikes(&s.decides(), own[0]).is_some(), fights);
+    }
+}
+
 /// Past its first attack, with an army that may set out: 14 soldiers, of
 /// whom one stays.
 fn mustered() -> (Strait, Vec<EntityId>) {
@@ -789,6 +820,23 @@ fn an_army_rows_past_a_few_ships_and_its_own_go_along() {
         assert!(lands(&s, &cmds, &army).is_some(), "{foes}");
         let post = sent(&cmds, own[0]).expect("they too");
         assert!(apart(post, shore) < 8., "{post:?} is off {shore:?}");
+    }
+}
+
+#[test]
+fn ships_too_far_off_do_not_go_along() {
+    // The soldiers would long be ashore.
+    for (far, goes) in [(80. ..90., true), (120. ..140., false)] {
+        let (mut s, army) = mustered();
+        let shore = s.off(s.there, 2.);
+        let waters = Waters::of(&s.t.map);
+        let voyage = waters.voyage(shore);
+        let at = water(&s, |p| voyage.to(p).is_some_and(|to| far.contains(&to)));
+        let own = s.ships(4, ME, at);
+        let cmds = s.decides();
+        assert!(lands(&s, &cmds, &army).is_some());
+        let to = sent(&cmds, own[0]).expect("they look for something else");
+        assert_eq!(apart(to, shore) < 8., goes, "{far:?}: to {to:?}");
     }
 }
 
@@ -930,6 +978,26 @@ fn with_the_sea_to_themselves_they_go_for_boats_and_then_for_a_dockyard() {
     let away = water(&s, |p| apart(p, home) > 45. && apart(p, yard_at) > 20.);
     s.ships(3, RIVAL, away);
     assert!(!told(&s.decides(), &own));
+}
+
+#[test]
+fn two_of_them_leave_a_dockyard_under_a_castle_alone_and_ten_do_not() {
+    let goes_for_it = |ships: usize, castle: bool| {
+        let mut s = Strait::new();
+        let home = port(&s);
+        let own = s.ships(ships, ME, home);
+        s.dockyard(s.there, RIVAL);
+        let yard = s.t.view.buildings.last().unwrap().point();
+        if castle {
+            let by = (yard.0 - 3., yard.1);
+            s.builds(BuildingType::Castle, by, RIVAL);
+        }
+        let to = sent(&s.decides(), own[0]).expect("they go somewhere");
+        apart(to, yard) <= 5. + 1.5
+    };
+    assert!(goes_for_it(2, false));
+    assert!(!goes_for_it(2, true));
+    assert!(goes_for_it(10, true));
 }
 
 #[test]

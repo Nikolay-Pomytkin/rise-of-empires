@@ -827,20 +827,24 @@ impl<'a> Turn<'a> {
     /// Gold it likes to have in store for its next warships while it lacks
     /// some. In the first ages nothing else it buys costs any.
     pub(super) fn gold_for_ships(&self) -> u32 {
-        let ahead = match self.lacks_ships(self.army_size()) {
-            Lack::Nothing => return 0,
-            Lack::Ships => SHIPS_AHEAD,
-            Lack::Outbuilt => self.at_once().unwrap_or(0).max(SHIPS_AHEAD),
-        };
+        let lacks = self.lacks_ships(self.army_size());
+        if lacks == Lack::Nothing {
+            return 0;
+        }
         let price = self.price_of(UnitType::Warship);
-        price.map_or(0, |cost| cost.gold) * ahead
+        let ahead = price.map_or(0, |cost| cost.gold) * SHIPS_AHEAD;
+        let at_once = self.price_at_once().map_or(0, |cost| cost.gold);
+        ahead.max(at_once)
     }
 
-    /// Whether a rival has more ships than it could beat, and it has no gold
-    /// for more of its own.
-    pub(super) fn has_no_gold_for_ships(&self) -> bool {
-        self.lacks_ships(self.army_size()) == Lack::Outbuilt
-            && self.budget.gold < self.gold_for_ships()
+    /// What it has to pay for ships against a fleet it couldn't beat, while
+    /// it lacks the gold.
+    pub(super) fn unpaid_ships(&self) -> Option<ResourceBundle> {
+        if self.lacks_ships(self.army_size()) != Lack::Outbuilt {
+            return None;
+        }
+        self.price_at_once()
+            .filter(|cost| cost.gold > self.budget.gold)
     }
 
     /// Order a warship if it lacks some ([`Self::lacks_ships`]), or what
@@ -859,18 +863,9 @@ impl<'a> Turn<'a> {
         if heavy && self.train(UnitType::HeavyWarship, u32::MAX) {
             return true;
         }
-        let (Some(at_once), Some(each)) = (self.at_once(), self.price_of(UnitType::Warship)) else {
+        let Some(mut cost) = self.price_at_once() else {
             return false;
         };
-        // As many of them as its stores hold the price of.
-        let mut cost = each;
-        for _ in 1..at_once {
-            let mut more = cost;
-            more.add(&each);
-            if self.fits(&more) {
-                cost = more;
-            }
-        }
         if self.budget.can_afford(&cost) && self.train(UnitType::Warship, u32::MAX) {
             return true;
         }
@@ -892,6 +887,21 @@ impl<'a> Turn<'a> {
             self.set_aside(cost);
         }
         false
+    }
+
+    /// The price of the warships it takes at once ([`Self::at_once`]), or of
+    /// as many of them as its stores hold the price of.
+    fn price_at_once(&self) -> Option<ResourceBundle> {
+        let (at_once, each) = (self.at_once()?, self.price_of(UnitType::Warship)?);
+        let mut cost = each;
+        for _ in 1..at_once {
+            let mut more = cost;
+            more.add(&each);
+            if self.fits(&more) {
+                cost = more;
+            }
+        }
+        Some(cost)
     }
 
     /// How many more warships it takes before one of them can leave port: one,
