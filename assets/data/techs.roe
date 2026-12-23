@@ -1287,7 +1287,7 @@ TechTree(
         (
             id: "squadron_2",
             name: "Fighter-Bombers",
-            description: "Biplane Squadrons become Fighter-Bomber Squadrons: every one you have, and every one you train",
+            description: "Biplanes become Fighter-Bombers: every squadron you have, and every one you train",
             cost: (food: 600, wood: 450, gold: 300, knowledge: 300, oil: 150),
             research_time_ticks: 1000,
             effects: [
