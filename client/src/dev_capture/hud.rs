@@ -18,7 +18,8 @@
 //! ROE_OPPONENTS=7 fills the map with players (two of them otherwise).
 //!
 //! Two subjects are screens instead: `end` is the end-of-match screen, and
-//! `borders` the map opened from it, ROE_MOMENT=0.6 of the way through.
+//! `borders` the map opened from it, at the match's end or, as `borders-60`,
+//! that many hundredths of the way there.
 
 use bevy_egui::egui;
 use shared::{
@@ -134,11 +135,12 @@ fn point(text: &str) -> Option<(f32, f32)> {
 }
 
 /// Which of the match's last screens `subject` is, if it is one, and for
-/// the map how far along.
+/// the map how far along, 0..1.
 pub(super) fn last_screen(subject: &str) -> Option<Option<f64>> {
-    match subject {
-        "end" => Some(None),
-        "borders" => Some(Some(number("ROE_MOMENT").map_or(1., f64::from))),
+    match subject.split_once('-') {
+        None if subject == "end" => Some(None),
+        None if subject == "borders" => Some(Some(1.)),
+        Some(("borders", percent)) => Some(Some(percent.parse::<f64>().ok()? / 100.)),
         _ => None,
     }
 }

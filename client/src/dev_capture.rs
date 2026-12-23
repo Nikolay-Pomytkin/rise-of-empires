@@ -836,17 +836,35 @@ mod imp {
         mut news: ResMut<crate::ui::BattleNews>,
         session: NonSend<SimSession>,
         roster: Res<crate::session::MatchRoster>,
-        cities: Res<crate::cities::CityNames>,
+        empires: Res<sim::EmpireData>,
+        mut cities: ResMut<crate::cities::CityNames>,
         mut staged: Local<Option<usize>>,
     ) {
-        let Some(capture) = capture else { return };
+        use crate::chronicle::What;
+        let (Some(capture), Some(info)) = (capture, session.info.as_ref()) else {
+            return;
+        };
         let Some(moment) = capture.last_screen() else {
             return;
         };
-        if *staged != Some(capture.shot_index) {
-            *staged = Some(capture.shot_index);
-            news.stage_end(&session, &roster, &cities, moment);
+        if *staged == Some(capture.shot_index) {
+            return;
         }
+        *staged = Some(capture.shot_index);
+        // Each city has the name its founder gave it, though the pictures'
+        // first look at the match is at its end.
+        let borders = info.chronicle();
+        let first = borders.claims(1).into_iter();
+        let first = first.map(|claim| (EntityId(claim.id), claim.owner));
+        let later = borders.events().into_iter().filter_map(|event| {
+            let What::Founded { by } = event.what else {
+                return None;
+            };
+            Some((event.city, by))
+        });
+        let order: Vec<(EntityId, PlayerId)> = first.chain(later).collect();
+        cities.resume(session.seed, &roster, &empires, &order);
+        news.stage_end(&session, &roster, &cities, moment);
     }
 
     /// Command card and related HUD while capturing a gate panel scene.

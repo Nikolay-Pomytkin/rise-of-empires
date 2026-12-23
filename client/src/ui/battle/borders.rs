@@ -1,7 +1,8 @@
 //! How the borders moved: the whole match on one map, opened from the
 //! end-of-match screen ([`super::finale`]). It plays by itself in
-//! [`LENGTH`] seconds, however long the match was, and the line under it
-//! goes to any moment. What befell the cities is told beside it.
+//! [`LENGTH`] seconds at the most, however long the match was, hurrying
+//! through the minutes in which nothing happened, and the line under it goes
+//! to any moment. What befell the cities is told beside it.
 //!
 //! The land is worked out again from the claims of the moment
 //! (`crate::chronicle`), as the match itself does it.
@@ -30,8 +31,10 @@ use crate::ui::{
     theme::{self, palette},
 };
 
-/// Seconds the whole match takes to play.
+/// Seconds the whole match takes to play, if something happens all the time.
 const LENGTH: f64 = 24.0;
+/// How many times faster it plays while nothing befalls any city.
+const HURRY: f64 = 4.0;
 /// Seconds a city's name stays on the map after something befell it.
 const NAMED: f64 = 1.8;
 /// Tiles between two texels of the land's colours. The borders are drawn as
@@ -64,11 +67,12 @@ struct Land {
 }
 
 impl Land {
-    /// `player`'s share of all the dry land, in thousandths.
-    fn share(&self, player: PlayerId) -> u32 {
-        let all: u64 = self.held.iter().map(|tiles| u64::from(*tiles)).sum();
+    /// `player`'s share of the settled land, 0..1: the land that is anyone's,
+    /// as a match won by land counts it.
+    fn share(&self, player: PlayerId) -> f32 {
+        let settled: u32 = self.held.iter().skip(1).sum();
         let held = self.held.get(usize::from(player.0)).copied();
-        (u64::from(held.unwrap_or(0)) * 1000 / all.max(1)) as u32
+        held.unwrap_or(0) as f32 / settled.max(1) as f32
     }
 }
 
@@ -151,10 +155,19 @@ impl Story {
         self.at >= self.to as f64
     }
 
+    /// Whether nothing befalls a city in the next second, and what last did
+    /// has had its time on the map.
+    fn quiet(&self) -> bool {
+        let near = self.at - NAMED * self.pace()..self.at + self.pace();
+        let mut ticks = self.told.iter().map(|told| told.event.tick as f64);
+        !ticks.any(|tick| near.contains(&tick))
+    }
+
     /// Play on for so many `seconds`.
     fn advance(&mut self, seconds: f64) {
         if self.playing && !self.held {
-            self.go(self.at + seconds * self.pace());
+            let hurry = if self.quiet() { HURRY } else { 1. };
+            self.go(self.at + seconds * self.pace() * hurry);
             self.playing = !self.over();
         }
     }
@@ -306,13 +319,15 @@ impl Story {
         };
         let (p, s, t) = (ui.painter(), layout.scale, layout.text);
         let side = layout.side;
-        let bar = side.with_max_y(side.top() + 12. * s);
+        let font = FontId::proportional(13. * t);
+        let title = p.layout_no_wrap("Settled land".to_owned(), font, MUTED);
+        let top = side.top() + title.size().y + 5. * t;
+        p.galley(side.left_top(), title, MUTED);
+        let bar = Rect::from_min_size(pos2(side.left(), top), vec2(side.width(), 12. * s));
         p.rect_filled(bar, 2., palette::INK_DEEP);
-        let all = land.held.iter().sum::<u32>().max(1) as f32;
         let mut left = bar.left();
         for (player, _) in &self.players {
-            let held = land.held.get(usize::from(player.0)).copied();
-            let width = bar.width() * held.unwrap_or(0) as f32 / all;
+            let width = bar.width() * land.share(*player);
             let part = bar.with_min_x(left).with_max_x(left + width);
             p.rect_filled(part, 0., theme::team_color(Some(*player)));
             left += width;
@@ -324,7 +339,7 @@ impl Story {
         let mut y = bar.bottom() + 8. * s;
         for (player, name) in &self.players {
             let share = land.share(*player);
-            let holds = land.held.get(usize::from(player.0)).is_some_and(|n| *n > 0);
+            let holds = share > 0.;
             let middle = y + row * 0.5;
             let swatch = pos2(side.left() + 7. * t, middle);
             let colour = theme::team_color(Some(*player));
@@ -332,7 +347,7 @@ impl Story {
             theme::paint_diamond(p, swatch, 6. * t, colour.gamma_multiply(fade));
             let font = FontId::proportional(15. * t);
             let value = if holds {
-                format!("{:.1}%", share as f32 / 10.)
+                format!("{:.0}%", (share * 100.).max(1.))
             } else {
                 "—".to_owned()
             };
@@ -688,14 +703,13 @@ mod tests {
     #[test]
     fn it_plays_to_the_end_and_then_again() {
         let mut story = story();
-        for _ in 0..12 {
-            story.advance(1.);
-        }
-        assert_eq!(story.seconds(story.at), 300);
+        story.go(6000.);
+        story.advance(1.);
+        assert_eq!(story.at, 6500.);
         assert!(story.playing);
         story.toggle();
         story.advance(5.);
-        assert_eq!(story.seconds(story.at), 300);
+        assert_eq!(story.at, 6500.);
         story.toggle();
         story.advance(LENGTH);
         assert!(story.over() && !story.playing);
@@ -703,6 +717,41 @@ mod tests {
         story.toggle();
         assert!(story.playing && !story.over());
         assert_eq!(story.at, 0.);
+    }
+
+    #[test]
+    fn it_hurries_through_the_quiet_minutes_alone() {
+        let mut story = story();
+        // Kyiv is founded at tick 2400 and taken at 6000.
+        let mut step = |at: f64| {
+            story.go(at);
+            story.playing = true;
+            story.advance(0.1);
+            story.at - at
+        };
+        for (at, ticks) in [
+            (0., 200.),
+            (2000., 50.),
+            (2400., 50.),
+            (3200., 50.),
+            (3400., 200.),
+            (5600., 50.),
+            (6800., 50.),
+            (7000., 200.),
+        ] {
+            assert_eq!(step(at), ticks, "{at}");
+        }
+        // However slow the frames, the moment itself is not leapt over.
+        story.go(0.);
+        let (mut frames, mut seen) = (0, 0);
+        while !story.over() {
+            story.playing = true;
+            story.advance(0.1);
+            frames += 1;
+            seen += usize::from(story.just_told().next().is_some());
+        }
+        assert!((100..160).contains(&frames), "{frames}");
+        assert_eq!(seen, 2 * (NAMED * 10.) as usize);
     }
 
     #[test]
@@ -724,7 +773,8 @@ mod tests {
         let [r, g, b] = crate::render::team_rgb(Some(ME));
         let (first, texel, mine, theirs) = at(&mut story, 1.);
         assert_eq!(texel[3], 0);
-        assert_eq!(mine, theirs);
+        // A capital each, and between them all there is to hold.
+        assert_eq!((mine, theirs), (0.5, 0.5));
         let (second, texel, more, _) = at(&mut story, 3.);
         assert_eq!(texel, [r, g, b, ON_LAND]);
         assert!(more > mine);
@@ -732,7 +782,7 @@ mod tests {
         assert_eq!(first, second);
         let (_, texel, less, theirs) = at(&mut story, 9.);
         assert_eq!(texel[..3], crate::render::team_rgb(Some(RIVAL)));
-        assert!(less == mine && theirs == more);
+        assert!(less < mine && (theirs - more).abs() < 0.01);
     }
 
     #[test]
