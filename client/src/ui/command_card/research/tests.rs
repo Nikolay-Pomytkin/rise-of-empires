@@ -356,6 +356,9 @@ fn the_words_on_a_tile_stay_inside_it() {
                         // price may be left to the tooltip on the lowest.
                         let least = if size.y > 40. { 2 } else { 1 };
                         assert!(words.len() >= least, "{id} at {size:?}: {words:?}");
+                        let title = &shelf.lines[0].steps[0].tile.title;
+                        let named = words.iter().any(|(text, _)| text == title);
+                        assert!(named, "{id} at {size:?} is cut short: {words:?}");
                         // The tutorial's outline covers none of them. It is
                         // never on the lowest, which a trainer's side has.
                         let clear = if size.y > 40. { GLOW_IN } else { 2. };
@@ -373,7 +376,7 @@ fn the_words_on_a_tile_stay_inside_it() {
     });
 }
 
-/// Every text `draw` paints, and where.
+/// Every text `draw` paints, with a "…" if it is cut short, and where.
 fn texts(mut draw: impl FnMut(&mut Ui)) -> Vec<(String, Rect)> {
     let ctx = egui::Context::default();
     let mut found = Vec::new();
@@ -387,7 +390,9 @@ fn texts(mut draw: impl FnMut(&mut Ui)) -> Vec<(String, Rect)> {
             .iter()
             .filter_map(|clipped| match &clipped.shape {
                 egui::Shape::Text(text) if !text.galley.text().is_empty() => {
-                    Some((text.galley.text().to_owned(), text.visual_bounding_rect()))
+                    let cut = if text.galley.elided { "…" } else { "" };
+                    let words = format!("{}{cut}", text.galley.text());
+                    Some((words, text.visual_bounding_rect()))
                 }
                 _ => None,
             });
