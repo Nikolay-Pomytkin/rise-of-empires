@@ -136,7 +136,7 @@ impl Plugin for FogPlugin {
 /// card. Marking the image changed instead would make the whole texture anew,
 /// twenty times a second.
 #[derive(Resource, Default)]
-struct FogPatches {
+pub(crate) struct FogPatches {
     image: AssetId<Image>,
     parts: Vec<Patch>,
 }
