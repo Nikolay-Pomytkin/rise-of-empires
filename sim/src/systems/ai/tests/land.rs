@@ -253,13 +253,36 @@ fn a_city_goes_where_it_brings_the_most_land() {
     // Rivals to the east and the north, so the open land lies the other way.
     city(&mut table, LEADER, (40.0, 0.0));
     city(&mut table, LEADER, (0.0, 40.0));
-    let mut site = None;
+    let site = |table: &Table| {
+        let mut site = None;
+        turn_orders_as(table, &plain(AiDifficulty::Hard), |turn| {
+            let def = turn.def(BuildingType::TownCenter).unwrap();
+            site = turn.find_land_site(def);
+        });
+        site.expect("a site")
+    };
+    let (x, z) = site(&table);
+    assert!(x < 0 && z < 0, "({x}, {z})");
+    // With another city there, not between the two, however near that is,
+    // but beyond it.
+    city(&mut table, ME, (-30.0, 0.0));
+    let (x, z) = site(&table);
+    assert!(x < -30, "({x}, {z})");
+}
+
+#[test]
+fn a_city_keeps_its_distance_from_every_other() {
+    // With rivals on all sides, only the ground right by its own city is far
+    // enough from theirs, and that is too near to it.
+    let mut table = realm(2);
+    table.state.researched_techs = vec!["civic_1".to_owned()];
+    for at in [(36.0, 0.0), (-36.0, 0.0), (0.0, 36.0), (0.0, -36.0)] {
+        city(&mut table, LEADER, at);
+    }
     turn_orders_as(&table, &plain(AiDifficulty::Hard), |turn| {
         let def = turn.def(BuildingType::TownCenter).unwrap();
-        site = turn.find_land_site(def);
+        assert_eq!(turn.find_land_site(def), None);
     });
-    let (x, z) = site.expect("a site");
-    assert!(x < 0 && z < 0, "({x}, {z})");
 }
 
 #[test]
@@ -583,6 +606,21 @@ fn it_doesnt_pause_while_a_countdown_runs_and_soldiers_come_before_its_plans() {
     }
 }
 
+#[test]
+fn while_a_countdown_runs_it_keeps_nothing_for_what_it_cant_have_in_time() {
+    for level in [AiDifficulty::Medium, AiDifficulty::Hard] {
+        // Another city is what it would like, and it is short of wood.
+        let mut table = losing(2);
+        table.state.researched_techs = vec!["civic_1".to_owned()];
+        table.state.resources = ResourceBundle::new(200, 100, 150);
+        let decide = |table: &Table| table.decide_as(&plain(level), 5_000, &mut fresh());
+        assert!(trains_army(&decide(&table)), "{level:?}");
+        // Wood enough for it within the minute is kept.
+        table.state.income.wood = 400;
+        assert!(!trains_army(&decide(&table)), "{level:?}");
+    }
+}
+
 /// Seven soldiers of `losing`'s who must leave at once to have a city in
 /// time, and are fewer than those who hold every one of them.
 fn outnumbered() -> (Table, Vec<EntityId>) {
@@ -764,6 +802,10 @@ fn a_wave_gathers_no_longer_than_the_countdown_lets_it() {
         let orders = table.decide_as(&profile, now, &mut mind);
         sent(table, &orders)
     };
+    // Little enough time that they'd still be waiting for each other at the
+    // end of it.
+    let wins_at = 5_000 + 130 * 20;
+    told(&mut table, LEADER, Some(wins_at));
     let out = decide(&table, 5_000);
     assert_eq!(out.len(), army.len());
     let to = out[0].1;
@@ -772,9 +814,9 @@ fn a_wave_gathers_no_longer_than_the_countdown_lets_it() {
     for unit in table.view.units.iter_mut().filter(|u| army.contains(&u.id)) {
         (unit.x, unit.z, unit.moving) = (to.0 * 0.3, to.1 * 0.3, true);
     }
-    assert_eq!(decide(&table, 5_000 + HOLD - 90 * 20), vec![]);
+    assert_eq!(decide(&table, wins_at - 90 * 20), vec![]);
     // With no time left to wait, they go straight at it.
-    let last = decide(&table, 5_000 + HOLD - 70 * 20);
+    let last = decide(&table, wins_at - 70 * 20);
     assert_eq!(last.len(), army.len());
     assert!(last.iter().all(|(_, at)| *at == to), "{last:?}");
 }
@@ -922,4 +964,47 @@ fn borders_are_pushed_by_charters_temples_and_religion() {
     table.victory = VictoryCondition::Capital;
     let (progress, orders) = next(&table);
     assert_eq!((progress, orders.len()), (Progress::OutOfReach, 0));
+}
+
+#[test]
+fn borders_are_pushed_once_most_of_the_army_is_up() {
+    for level in [AiDifficulty::Medium, AiDifficulty::Hard] {
+        // (One that leaves its cities as they are, so that costs nothing.)
+        let profile = AiProfile {
+            improves: false,
+            ..plain(level)
+        };
+        // With all the cities it wants, a temple in its capital, and the
+        // price of another beside what it keeps for research.
+        let mut table = realm(2);
+        table.state.researched_techs = vec!["civic_1".to_owned(), "civic_2".to_owned()];
+        table.building(BuildingType::Temple, (0.0, -8.0), false);
+        let sites = [
+            (0.0, -40.0),
+            (-40.0, 0.0),
+            (0.0, 40.0),
+            (40.0, 0.0),
+            (40.0, 40.0),
+        ];
+        for at in sites.into_iter().take(profile.land_cities as usize - 1) {
+            city(&mut table, ME, at);
+        }
+        table.state.resources = ResourceBundle::new(0, 220, 150);
+        let mut most = 0;
+        turn_orders_as(&table, &profile, |turn| most = turn.most_of_the_army());
+        soldiers(&mut table, most as usize);
+        let temples = |table: &Table| {
+            let orders = table.decide_as(&profile, 5_000, &mut fresh());
+            let laid = table.foundations(&orders);
+            let temples = laid
+                .iter()
+                .filter(|(kind, _)| *kind == BuildingType::Temple);
+            (temples.count(), said(&orders))
+        };
+        let (built, orders) = temples(&table);
+        assert_eq!(built, 1, "{level:?}: {orders}");
+        table.victory = VictoryCondition::Capital;
+        let (built, orders) = temples(&table);
+        assert_eq!(built, 0, "{level:?}: {orders}");
+    }
 }
