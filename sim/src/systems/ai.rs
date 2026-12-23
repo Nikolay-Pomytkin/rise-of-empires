@@ -16,11 +16,13 @@
 //! the human's input. A decision ([`decide`]) depends only on what it is
 //! given, that generator's state included.
 
+mod air;
 mod economy;
 mod growth;
 mod land;
 mod strategy;
 mod tactics;
+use air::Sky;
 use land::Standing;
 pub use strategy::Strategy;
 use tactics::Campaign;
@@ -39,7 +41,7 @@ use shared::{
 use crate::{
     components::*,
     data::{AgeDef, GameData, Modifiers, TechEffect},
-    systems::TerritoryMap,
+    systems::{Exploration, TerritoryMap},
     world::{CommandBuffer, MapRares, PlayerState, Requirements, SimWorld, Victory, WorldMap},
     TickScheduler,
 };
@@ -120,6 +122,13 @@ pub struct AiProfile {
     /// Whether it turns on a rival who is close to a countdown there before
     /// it starts.
     pub foresees: bool,
+    /// Squadrons of aircraft it keeps at each of its airfields once oil comes
+    /// in, inside the army it wants. A level that keeps any raids its rivals
+    /// with them and guards its own against theirs (`ai/air.rs`); at 0 it does
+    /// neither, and takes no notice of aircraft.
+    pub squadrons: u32,
+    /// Airfields it keeps, the second only in its last age.
+    pub airfields: u32,
     /// Whether it raises a castle in its capital once its age allows one
     /// and most of its army is up.
     pub fortifies: bool,
@@ -164,6 +173,8 @@ impl AiProfile {
             wonders: 0,
             land_cities: 0,
             foresees: false,
+            squadrons: 0,
+            airfields: 0,
             fortifies: false,
             besieges: false,
             mends: false,
@@ -194,6 +205,8 @@ impl AiProfile {
                 last_age: 8,
                 wonders: 1,
                 land_cities: 4,
+                squadrons: 2,
+                airfields: 1,
                 fortifies: true,
                 besieges: true,
                 mends: true,
@@ -213,6 +226,8 @@ impl AiProfile {
                 wonders: 2,
                 land_cities: 6,
                 foresees: true,
+                squadrons: 3,
+                airfields: 2,
                 fortifies: true,
                 besieges: true,
                 mends: true,
@@ -692,6 +707,8 @@ struct UnitView {
     attacking: Option<EntityId>,
     /// Health, as a percentage of the current tier's maximum.
     health: u32,
+    hit_points: u32,
+    tier: u8,
     /// A fishing boat sent to a fish site.
     fishing: bool,
     /// A caravan with a trade route, or waiting at its market for one.
@@ -722,6 +739,8 @@ struct BuildingView {
     slots: Option<u32>,
     /// Health, as a percentage of its maximum.
     health: u32,
+    hit_points: u32,
+    most_hit_points: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -767,6 +786,8 @@ struct WorldView {
     /// In a match won by land, how everyone still playing stands in the race
     /// for it: what every player is shown. Empty in any other.
     race: BTreeMap<PlayerId, Standing>,
+    /// Everyone's aircraft and what shoots at them.
+    sky: Sky,
 }
 
 /// What a decision reads besides the world: the rules and the land.
@@ -783,6 +804,9 @@ struct Rules<'a> {
     requirements: bool,
     /// The market's prices, which every player shares.
     market: shared::MarketPrices,
+    /// What each player has seen of the map: nobody can bomb a place they
+    /// have never been to. `None` treats everything as seen.
+    seen: Option<&'a Exploration>,
 }
 
 type AiUnits<'w, 's> = Query<
@@ -801,7 +825,8 @@ type AiUnits<'w, 's> = Query<
         Option<&'static Trader>,
         (Option<&'static Inside>, Option<&'static Merchant>),
     ),
-    // They can't answer aircraft yet, so they don't look up.
+    // Aircraft in flight are in the [`Sky`]: nobody on the ground is ordered
+    // after them.
     Without<Airborne>,
 >;
 
@@ -845,9 +870,11 @@ pub fn ai_system(
     victory: Res<Victory>,
     requirements: Res<Requirements>,
     units: AiUnits,
+    squadrons: air::AiSquadrons,
     buildings: AiBuildings,
     nodes: AiNodes,
     rares: Res<MapRares>,
+    seen: Res<Exploration>,
     // Derived from the map alone, so not part of the state.
     mut regions: Local<Option<(u64, LandRegions)>>,
 ) {
@@ -870,6 +897,7 @@ pub fn ai_system(
     if victory.0 == VictoryCondition::Territory {
         view.race = land::race(sim_world.players.values(), &view.buildings);
     }
+    view.sky = air::look_up(&squadrons, &view.buildings, &sim_world.players, &game_data);
     let rules = Rules {
         data: &game_data,
         map: &map.0,
@@ -878,6 +906,7 @@ pub fn ai_system(
         victory: victory.0,
         requirements: requirements.0,
         market: sim_world.market,
+        seen: Some(&seen),
     };
 
     for (id, controller) in ai.controllers.iter_mut() {
@@ -951,6 +980,8 @@ fn collect_view(
                 _ => None,
             }),
             health: health.current.saturating_mul(100) / health.max.max(1),
+            hit_points: health.current,
+            tier: unit.tier,
             fishing: fisher.is_some_and(|f| f.node.is_some()),
             trading: trader.is_some_and(|t| t.home.is_some() || t.away.is_some()),
             inside: inside.map(|inside| inside.0),
@@ -984,6 +1015,8 @@ fn collect_view(
             queue_full: queue.is_some_and(|queue| !queue.can_queue()),
             slots: workplace.map(|workplace| workplace.slots),
             health: health.current.saturating_mul(100) / health.max.max(1),
+            hit_points: health.current,
+            most_hit_points: health.max,
         });
     }
     for (sim, pos, node) in nodes.iter() {
@@ -1150,6 +1183,7 @@ fn decide(
     turn.move_workers();
     turn.mend();
     turn.command_army(&mut mind.campaign);
+    turn.send_raids();
     turn.trade_at_the_market();
     // Units with work to go back to (boats, caravans, merchants, a wonder's
     // crew) are sent every turn, whatever it is saving for: the gold they
@@ -2022,10 +2056,14 @@ impl<'a> Turn<'a> {
     }
 
     /// Whether one more `unit` fits in `building`, for a unit that works
-    /// inside the building that trains it (a scholar in a university).
+    /// inside the building that trains it (a scholar in a university) or
+    /// lives there (a squadron at its airfield).
     fn has_room_inside(&self, building: &BuildingView, unit: UnitType) -> bool {
-        self.def(building.building_type)
-            .and_then(|def| def.work_inside())
+        let def = self.def(building.building_type);
+        if unit == UnitType::Squadron {
+            return def.is_some_and(|def| self.has_a_berth(building, def.squadrons));
+        }
+        def.and_then(|def| def.work_inside())
             .filter(|work| work.workers == unit)
             .is_none_or(|work| {
                 let inside = self
@@ -2301,7 +2339,7 @@ impl<'a> Turn<'a> {
             return true;
         }
         let decided_soon = self.rival_winning().is_some() || self.winning();
-        if decided_soon && self.muster_toward(self.army_wanted()) {
+        if decided_soon && self.muster_toward(self.soldiers_wanted()) {
             return true;
         }
         if army >= guard && self.strategic_purchase(army) {
@@ -2315,6 +2353,13 @@ impl<'a> Turn<'a> {
             && (self.train(UnitType::Citizen, self.citizens_wanted()) || self.train_scholars())
         {
             return true;
+        }
+        // Guns, once a rival's aircraft reach it: a few, and soon.
+        if army >= guard {
+            let progress = self.guard_the_sky();
+            if self.settle(progress) {
+                return true;
+            }
         }
         // A way off its island in time for its first attack, even before its
         // first wave is up: with every rival over the sea it can't go
@@ -2346,6 +2391,10 @@ impl<'a> Turn<'a> {
                 return true;
             }
             let progress = self.climb();
+            if self.settle(progress) {
+                return true;
+            }
+            let progress = self.raise_an_air_arm();
             if self.settle(progress) {
                 return true;
             }
@@ -2388,7 +2437,7 @@ impl<'a> Turn<'a> {
         if self.round_out_the_realm() || self.a_wonder_in_reach() {
             return true;
         }
-        if self.muster_toward(self.army_wanted()) {
+        if self.muster_toward(self.soldiers_wanted()) {
             return true;
         }
         if self.profile.last_age > 1 && self.idle.is_empty() && self.train_spare_hands() {
@@ -4748,6 +4797,8 @@ mod tests {
                 queue_full: false,
                 slots: None,
                 health: 100,
+                hit_points: 100,
+                most_hit_points: 100,
             });
             id
         }
@@ -4766,6 +4817,8 @@ mod tests {
                 in_range: false,
                 attacking: None,
                 health: 100,
+                hit_points: 100,
+                tier: 1,
                 fishing: false,
                 trading: false,
                 inside: None,
@@ -4808,6 +4861,7 @@ mod tests {
                     victory: self.victory,
                     requirements: self.requirements,
                     market: shared::MarketPrices::default(),
+                    seen: None,
                 },
                 now,
                 mind,
@@ -6354,6 +6408,7 @@ mod tests {
             victory: table.victory,
             requirements: table.requirements,
             market: shared::MarketPrices::default(),
+            seen: None,
         };
         let mut turn = Turn {
             player: ME,
@@ -6549,6 +6604,7 @@ mod tests {
             victory: table.victory,
             requirements: table.requirements,
             market: shared::MarketPrices::default(),
+            seen: None,
         };
         let mut turn = Turn {
             player: ME,
@@ -7598,6 +7654,7 @@ mod tests {
                 victory: table.victory,
                 requirements: table.requirements,
                 market: shared::MarketPrices::default(),
+                seen: None,
             };
             let mut turn = Turn {
                 player: ME,

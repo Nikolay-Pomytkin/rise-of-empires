@@ -67,6 +67,12 @@ impl Turn<'_> {
         (self.room() * share / 100).max(opening)
     }
 
+    /// The part of it that fights on the ground: its squadrons take the
+    /// places of a few soldiers.
+    pub(super) fn soldiers_wanted(&self) -> u32 {
+        self.army_wanted().saturating_sub(self.places_in_the_air())
+    }
+
     /// The part of [`Self::army_wanted`] that comes before anything it
     /// saves up for: a guard in the first age, or its first wave once it may
     /// soon attack, and half its army after.
