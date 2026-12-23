@@ -77,10 +77,10 @@ type MovementQuery<'w, 's> = Query<
 /// for a new path. Past its last waypoint a unit is heading for somewhere no
 /// path gets to, and the water ends its order.
 ///
-/// A unit that waits for its path (`PathDue`) has none yet, so it heads
-/// straight for its target. Water or a building in its way only holds it
-/// where it is: it keeps its order, and the path it is waiting for is the
-/// way round.
+/// A unit that waits for its path (`PathDue`) goes on by its last one, if
+/// `pathfinding_system` left it that, and otherwise heads straight for its
+/// target. Water or a building in its way only holds it where it is: it
+/// keeps its order, and the path it is waiting for is the way round.
 ///
 /// [`ROAD_SPEED_PERCENT`]: crate::systems::ROAD_SPEED_PERCENT
 pub fn movement_system(

@@ -175,6 +175,19 @@ fn waiting(runtime: &mut SimRuntime, units: &[EntityId]) -> Vec<EntityId> {
     ids
 }
 
+/// Which of `units` have a path to walk by.
+fn on_a_path(runtime: &mut SimRuntime, units: &[EntityId]) -> Vec<EntityId> {
+    let world = runtime.world_mut();
+    let mut paths = world.query_filtered::<&SimEntity, With<Path>>();
+    let mut ids: Vec<EntityId> = paths
+        .iter(world)
+        .map(|unit| unit.id)
+        .filter(|id| units.contains(id))
+        .collect();
+    ids.sort();
+    ids
+}
+
 /// How many ticks the one of `units` that has waited longest for its path
 /// has waited.
 fn longest_wait(runtime: &mut SimRuntime, units: &[EntityId]) -> u64 {
@@ -427,16 +440,23 @@ fn an_army_ordered_across_the_sea_with_a_dockyard_does_not_fill_a_tick() {
 #[test]
 fn an_army_ordered_to_another_island_sets_off_at_once_and_stops_at_the_water() {
     // The map says no walk gets there, so nothing is searched for but the
-    // way to the shore: every soldier is planned on the tick of the order,
-    // for a small part of what the player gets, and none is marked as
-    // having fallen short.
+    // way to the shore: every soldier is planned within three ticks, for a
+    // small part of what the player gets, and none is marked as having
+    // fallen short.
     let (mut runtime, army, across) = an_army_and_another_island();
     let began: Vec<(f32, f32)> = army.iter().map(|&unit| place(&mut runtime, unit)).collect();
     send(&mut runtime, ME, &army, across);
-    runtime.step();
+    let mut cost = 0;
+    for _ in 0..3 {
+        let before = behind(&mut runtime, ME).saturating_sub(WORK_PER_TICK);
+        runtime.step();
+        cost += behind(&mut runtime, ME).saturating_sub(before);
+        for (&unit, &from) in army.iter().zip(&began) {
+            assert_ne!(place(&mut runtime, unit), from, "{unit:?} stood");
+        }
+    }
     assert!(waiting(&mut runtime, &army).is_empty());
     assert_eq!(fell_short(&mut runtime, &army), 0);
-    let cost = behind(&mut runtime, ME);
     assert!(cost < WORK_AT_ONCE / 3, "{cost} cells searched");
 
     // They all go the same way: to the water on the way there, and stop.
@@ -739,6 +759,124 @@ fn a_unit_that_waits_for_its_path_sets_off_straight_and_goes_round_once_it_has_i
     let at = place(&mut runtime, runner);
     let short = ((at.0 - to.0).powi(2) + (at.1 - to.1).powi(2)).sqrt();
     assert!(short < 0.5, "it got to {at:?}");
+}
+
+/// A match on open ground and one soldier of mine, sent to the far side of
+/// a wall and under way round it. Also the middle of the wall, and where the
+/// soldier was sent.
+fn a_soldier_on_its_way_round_a_wall() -> (SimRuntime, EntityId, (f32, f32), (f32, f32)) {
+    use super::combat::{no_mans_land, two_player_match};
+    let (mut runtime, bases) = two_player_match(shared::VictoryCondition::default());
+    let centre = no_mans_land(&runtime, &bases[0], 15.0);
+    let centre = (centre.0.round(), centre.1.round());
+    let wall = runtime
+        .building_def(shared::BuildingType::Wall)
+        .expect("walls")
+        .clone();
+    for step in -4..=4 {
+        super::spawn_finished(&mut runtime, &wall, ME, (centre.0, centre.1 + step as f32));
+    }
+    let from = (centre.0 - 5.0, centre.1);
+    let to = (centre.0 + 9.0, centre.1);
+    let soldier = spawn_unit_at(&mut runtime, UnitType::Infantry, ME, from);
+    send(&mut runtime, ME, &[soldier], to);
+    runtime.step();
+    assert!(waiting(&mut runtime, &[soldier]).is_empty());
+    (runtime, soldier, centre, to)
+}
+
+#[test]
+fn a_soldier_ordered_on_over_and_over_walks_on() {
+    // A new order on every tick, to one of two places close to where it is
+    // going, while its player has no searching left: it is never planned
+    // again. It goes on round the wall by the path it has. Heading straight
+    // for each new place, it would come to stand at the wall.
+    let (mut runtime, soldier, centre, to) = a_soldier_on_its_way_round_a_wall();
+    for _ in 0..13 {
+        // Half a second, and it has come most of the way it can in that.
+        let from = place(&mut runtime, soldier);
+        for tick in 0..10 {
+            spend_for(&mut runtime, ME, 100);
+            let aside = if tick % 2 == 0 { 1.5 } else { -1.5 };
+            send(&mut runtime, ME, &[soldier], (to.0, to.1 + aside));
+            runtime.step();
+            assert_eq!(waiting(&mut runtime, &[soldier]), [soldier]);
+        }
+        let at = place(&mut runtime, soldier);
+        let walked = shared::distance(at.0, at.1, from.0, from.1);
+        assert!(walked > 0.8, "it came {walked} tiles, to {at:?}");
+    }
+    let at = place(&mut runtime, soldier);
+    assert!(at.0 > centre.0 + 4.0, "it only got to {at:?}");
+}
+
+#[test]
+fn a_soldier_sent_somewhere_else_while_it_waits_turns_at_once() {
+    // The path it has goes the wrong way, so it doesn't follow it: not when
+    // the order comes, and not when it waits already, on its way to a place
+    // that path would still do for.
+    for waits_already in [false, true] {
+        let (mut runtime, soldier, centre, to) = a_soldier_on_its_way_round_a_wall();
+        for _ in 0..30 {
+            runtime.step();
+        }
+        spend_for(&mut runtime, ME, 200);
+        if waits_already {
+            send(&mut runtime, ME, &[soldier], (to.0, to.1 + 1.0));
+            runtime.step();
+            assert_eq!(waiting(&mut runtime, &[soldier]), [soldier]);
+            assert_eq!(on_a_path(&mut runtime, &[soldier]), [soldier]);
+        }
+        let back = (centre.0 - 12.0, centre.1);
+        let left = |runtime: &mut SimRuntime| {
+            let at = place(runtime, soldier);
+            shared::distance(at.0, at.1, back.0, back.1)
+        };
+        let far = left(&mut runtime);
+        send(&mut runtime, ME, &[soldier], back);
+        for _ in 0..20 {
+            runtime.step();
+        }
+        assert_eq!(waiting(&mut runtime, &[soldier]), [soldier]);
+        // A second's walk, all of it the right way.
+        let nearer = far - left(&mut runtime);
+        assert!(nearer > 2.5, "it came only {nearer} tiles nearer");
+    }
+}
+
+#[test]
+fn a_soldier_whose_path_ran_into_something_does_not_keep_it_while_it_waits() {
+    // A wall goes up across its way while its player has no searching left.
+    // The path it has only leads into that wall.
+    let (mut runtime, soldier, _, _) = a_soldier_on_its_way_round_a_wall();
+    for _ in 0..10 {
+        runtime.step();
+    }
+    let ahead = {
+        let world = runtime.world_mut();
+        let mut paths = world.query::<(&SimEntity, &Path)>();
+        let (_, path) = paths
+            .iter(world)
+            .find(|(unit, _)| unit.id == soldier)
+            .expect("a path");
+        path.waypoints[0]
+    };
+    let wall = runtime
+        .building_def(shared::BuildingType::Wall)
+        .expect("walls")
+        .clone();
+    super::spawn_finished(
+        &mut runtime,
+        &wall,
+        RIVAL,
+        (ahead.0.round(), ahead.1.round()),
+    );
+    spend_for(&mut runtime, ME, 200);
+    for _ in 0..60 {
+        runtime.step();
+    }
+    assert_eq!(waiting(&mut runtime, &[soldier]), [soldier]);
+    assert!(on_a_path(&mut runtime, &[soldier]).is_empty());
 }
 
 #[test]
@@ -1060,9 +1198,11 @@ fn soldiers_sent_to_a_walled_place_over_the_river_stop_at_its_walls() {
 fn an_army_sent_round_the_river_is_planned_in_a_few_ticks() {
     // Two hundred soldiers at once. They share what the way round costs to
     // find out, no tick has more than its share of searching, and none of
-    // them is left waiting.
+    // them is left waiting. Those whose turn comes last are on their way
+    // from the first tick like the rest.
     let (mut runtime, army, to) =
         an_army_and_the_far_side(MapKind::Riverlands, 6, UnitType::Infantry, 200);
+    let began: Vec<(f32, f32)> = army.iter().map(|&unit| place(&mut runtime, unit)).collect();
     send(&mut runtime, ME, &army, to);
     let mut ticks = 0;
     while ticks == 0 || !waiting(&mut runtime, &army).is_empty() {
@@ -1070,8 +1210,12 @@ fn an_army_sent_round_the_river_is_planned_in_a_few_ticks() {
         runtime.step();
         ticks += 1;
         let searched = behind(&mut runtime, ME).saturating_sub(before);
-        assert!(searched <= WORK_IN_A_TICK + LAST_SEARCH, "{searched} cells");
-        assert!(ticks <= 6, "some of them still wait");
+        // In cells, not in [`WORK_IN_A_TICK`]: this is the time a tick takes.
+        assert!(searched <= 60_000, "{searched} cells");
+        assert!(ticks <= 5, "some of them still wait");
+        for (&unit, &from) in army.iter().zip(&began).filter(|_| ticks == 1) {
+            assert_ne!(place(&mut runtime, unit), from, "{unit:?} stood");
+        }
     }
     assert_eq!(fell_short(&mut runtime, &army), 0);
     assert!(behind(&mut runtime, ME) < WORK_AT_ONCE);
@@ -1086,12 +1230,15 @@ fn a_march_round_the_river_goes_on_the_same_in_a_restored_match() {
     let (mut runtime, army, to) =
         an_army_and_the_far_side(MapKind::Riverlands, 6, UnitType::Infantry, 200);
     // Somewhere else round the river first, near enough to share a flood
-    // with the order that follows.
-    send(&mut runtime, ME, &army[..20], (to.0 + 3.0, to.1 + 3.0));
+    // with the order that follows. The last of the army: they wait longest,
+    // on the paths this order gave them.
+    let last = &army[180..];
+    send(&mut runtime, ME, last, (to.0 + 3.0, to.1 + 3.0));
     runtime.step();
     send(&mut runtime, ME, &army, to);
     runtime.step();
-    assert!(!waiting(&mut runtime, &army).is_empty(), "all are planned");
+    assert_eq!(waiting(&mut runtime, last), last, "they are planned");
+    assert_eq!(on_a_path(&mut runtime, last), last);
     let saved = runtime.save().expect("a match that was set up");
     let hashes = |runtime: &mut SimRuntime| -> Vec<u64> {
         (0..TICKS)
