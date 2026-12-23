@@ -23,7 +23,7 @@ use shared::{
 };
 
 use super::floating;
-use super::tile::{one_line, paint_picture, reason, tick};
+use super::tile::{on_two_lines, one_line, paint_picture, reason, tick};
 use super::{
     age_about, capitalised, cost, format_range_tiles, icon_tooltip, in_brief, line_label, palette,
     roman, seconds_label, theme, tutorial_glow, with_unlocks, Tile, GLOW_IN,
@@ -902,22 +902,6 @@ fn standing(ui: &mut Ui, area: Rect, shelf: &Shelf, width: f32) -> Option<String
     clicked
 }
 
-/// A step's name on one line: smaller than names are elsewhere, rather than
-/// cut short.
-fn whole_name(painter: &Painter, name: &str, largest: f32, room: f32, ink: Color32) -> Arc<Galley> {
-    let usual = one_line(painter, name, largest, room, ink);
-    if !usual.elided {
-        return usual;
-    }
-    let mut smaller = [9.0, 8.5].into_iter().map(|size| {
-        let font = FontId::proportional(size);
-        painter.layout_no_wrap(name.to_owned(), font, ink)
-    });
-    smaller
-        .find(|galley| galley.size().x <= room)
-        .unwrap_or(usual)
-}
-
 /// Everything on a standing tile besides its picture.
 struct Said {
     heading: Option<Arc<Galley>>,
@@ -950,6 +934,12 @@ impl Said {
                 size -= 0.5;
             }
         });
+        // A long name in a narrow tile takes two lines, or it would be cut.
+        let ink = Color32::PLACEHOLDER;
+        let mut name = one_line(painter, &tile.title, 14.0, room, ink);
+        if name.elided {
+            name = on_two_lines(painter, &tile.title, 11.0, room, ink);
+        }
         let about = (height >= 150.0).then(|| {
             let quiet = palette::PARCHMENT_DIM.lerp_to_gamma(palette::PARCHMENT, 0.35);
             let at = |size: f32| {
@@ -967,7 +957,7 @@ impl Said {
         });
         Self {
             heading,
-            name: whole_name(painter, &tile.title, 14.0, room, Color32::PLACEHOLDER),
+            name,
             about,
             foot: Foot::new(painter, tile, room, 13.0),
             marks: line.steps.len() > 1,
@@ -1002,7 +992,7 @@ impl Said {
         paint_step(ui, picture, tile, hovered, self.heading.is_none());
         let middle = rect.center().x;
         let mut y = picture.bottom() + 3.0;
-        let left = middle - self.name.size().x / 2.0;
+        let left = middle - self.name.rect.center().x;
         painter.galley(pos2(left, y), self.name.clone(), ink(tile, hovered));
         y += self.name.size().y;
         if let Some(about) = &self.about {
@@ -1064,7 +1054,7 @@ fn paint_lying(ui: &Ui, rect: Rect, line: &Line, step: &Step, hovered: bool) {
     let words = rect.with_min_x(picture.right() + 6.0).shrink(2.0);
     let room = rect.right() - SIDES - words.left();
     let ink = ink(tile, hovered);
-    let name = whole_name(&painter, &tile.title, 13.0, room, ink);
+    let name = one_line(&painter, &tile.title, 13.0, room, ink);
     const FOOT: f32 = 12.0;
     let foot = Foot::new(&painter, tile, room, FOOT);
     // A price on two lines takes the place of what is over the name, and on

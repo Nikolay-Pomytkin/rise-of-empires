@@ -279,7 +279,7 @@ pub(super) fn one_line(
 }
 
 /// `text` on up to two lines, small enough to break only between words.
-fn on_two_lines(
+pub(super) fn on_two_lines(
     painter: &Painter,
     text: &str,
     largest: f32,
