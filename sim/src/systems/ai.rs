@@ -870,7 +870,7 @@ pub fn ai_system(
     victory: Res<Victory>,
     requirements: Res<Requirements>,
     units: AiUnits,
-    squadrons: air::AiSquadrons,
+    aircraft: air::AiAircraft,
     buildings: AiBuildings,
     nodes: AiNodes,
     rares: Res<MapRares>,
@@ -897,7 +897,7 @@ pub fn ai_system(
     if victory.0 == VictoryCondition::Territory {
         view.race = land::race(sim_world.players.values(), &view.buildings);
     }
-    view.sky = air::look_up(&squadrons, &view.buildings, &sim_world.players, &game_data);
+    view.sky = air::look_up(&aircraft, &view.buildings, &sim_world.players, &game_data);
     let rules = Rules {
         data: &game_data,
         map: &map.0,
@@ -1183,7 +1183,7 @@ fn decide(
     turn.move_workers();
     turn.mend();
     turn.command_army(&mut mind.campaign);
-    turn.send_raids();
+    turn.send_raids(&mind.campaign);
     turn.trade_at_the_market();
     // Units with work to go back to (boats, caravans, merchants, a wonder's
     // crew) are sent every turn, whatever it is saving for: the gold they
@@ -2394,10 +2394,6 @@ impl<'a> Turn<'a> {
             if self.settle(progress) {
                 return true;
             }
-            let progress = self.raise_an_air_arm();
-            if self.settle(progress) {
-                return true;
-            }
         }
         let before_the_army = if self.profile.improves_first {
             Improve::Everything
@@ -2434,7 +2430,13 @@ impl<'a> Turn<'a> {
         if self.settle(progress) {
             return true;
         }
-        if self.round_out_the_realm() || self.a_wonder_in_reach() {
+        if self.round_out_the_realm() {
+            return true;
+        }
+        // Aircraft only behind the army that keeps them: a squadron takes the
+        // gold of half a dozen soldiers.
+        let progress = self.raise_an_air_arm();
+        if self.settle(progress) || self.a_wonder_in_reach() {
             return true;
         }
         if self.muster_toward(self.soldiers_wanted()) {

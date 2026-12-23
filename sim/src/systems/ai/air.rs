@@ -8,6 +8,8 @@
 //! what they bring in on one side; on the other the oil, and the squadrons
 //! that guns, riflemen and fighters are likely to shoot down ([`Flak`]). It
 //! guards its own by the same reckoning.
+use bevy_ecs::system::SystemParam;
+
 use super::*;
 use crate::data::{FlightDef, UnitDef};
 
@@ -47,10 +49,26 @@ const TURNS_ABOUT: f32 = 1.6;
 /// Bursts a squadron that comes up to meet a raid gets in.
 const DOGFIGHT: f32 = 12.;
 
-/// Guns this near what they guard, in tiles, reach all round it.
+/// Guns are laid this near what they guard, in tiles, and those a little
+/// farther off still reach most of the way round it.
 const GUARDS_WITHIN: f32 = 6.;
+const GUARDS_AS_WELL: f32 = 1.5;
+/// Most guns together at one place, and most such places.
+const BATTERY: usize = 4;
+const BATTERIES: usize = 4;
+/// An airfield is worth its price where at least this much of its rivals' is
+/// in reach: about what one of their cities has standing in it.
+const LEAST_IN_REACH: f32 = 1_000.;
+/// What is in reach of two sites is as good as the same up to this much.
+const AS_GOOD: f32 = 500.;
+/// How much nearer to its rivals than the middle of a city an airfield there
+/// may stand, in tiles.
+const FORWARD: f32 = 14.;
 /// Builders who lay an airfield.
 const FIELD_CREW: usize = 3;
+/// Losing this share of a squadron on average is too much to pay for a look
+/// at a place it has never seen.
+const DEAR_LOOK: f32 = 0.5;
 
 /// A squadron, anyone's, at home or in the air.
 #[derive(Clone, Copy, Debug)]
@@ -65,6 +83,19 @@ pub(super) struct SquadronView {
     pub ready: bool,
     /// What it is on its way to bomb.
     pub bombing: Option<EntityId>,
+    /// It has dropped bombs, or fought.
+    pub struck: bool,
+}
+
+/// An airfield of a rival's, and the squadrons that live there. One that has
+/// none yet counts for two: they won't be long.
+#[derive(Clone, Copy, Debug)]
+struct RivalBase {
+    at: Point,
+    squadrons: u32,
+    tier: u8,
+    /// Any of them has been out to fight.
+    struck: bool,
 }
 
 /// A gun that shoots at aircraft, as its owner's age has it.
@@ -85,31 +116,38 @@ pub(super) struct GunView {
 pub(super) struct Sky {
     pub squadrons: Vec<SquadronView>,
     pub guns: Vec<GunView>,
+    /// The bases told to keep a place covered, and which place.
+    pub covers: Vec<(EntityId, Point)>,
 }
 
-pub(super) type AiSquadrons<'w, 's> = Query<
-    'w,
-    's,
-    (
-        &'static SimEntity,
-        &'static Owner,
-        &'static SimPosition,
-        &'static Unit,
-        &'static Squadron,
-        &'static Health,
-        Has<Airborne>,
-    ),
->;
+/// Squadrons and the bases they fly from.
+#[derive(SystemParam)]
+pub struct AiAircraft<'w, 's> {
+    squadrons: Query<
+        'w,
+        's,
+        (
+            &'static SimEntity,
+            &'static Owner,
+            &'static SimPosition,
+            &'static Unit,
+            &'static Squadron,
+            &'static Health,
+            Has<Airborne>,
+        ),
+    >,
+    bases: Query<'w, 's, (&'static SimEntity, &'static AirBase)>,
+}
 
 /// Everyone's squadrons, and the guns among `buildings`.
 pub(super) fn look_up(
-    squadrons: &AiSquadrons,
+    aircraft: &AiAircraft,
     buildings: &[BuildingView],
     players: &BTreeMap<u8, PlayerState>,
     data: &GameData,
 ) -> Sky {
     let mut sky = Sky::default();
-    for (sim, owner, at, unit, squadron, health, airborne) in squadrons.iter() {
+    for (sim, owner, at, unit, squadron, health, airborne) in aircraft.squadrons.iter() {
         if health.is_dead() {
             continue;
         }
@@ -124,9 +162,13 @@ pub(super) fn look_up(
                 Mission::Raid { target, .. } if airborne && squadron.laden => target,
                 _ => None,
             },
+            struck: squadron.strikes > 0,
         });
     }
     sky.squadrons.sort_by_key(|squadron| squadron.id);
+    let covering = |(sim, base): (&SimEntity, &AirBase)| Some((sim.id, base.cover?));
+    sky.covers = aircraft.bases.iter().filter_map(covering).collect();
+    sky.covers.sort_by_key(|(base, _)| *base);
     for b in buildings
         .iter()
         .filter(|b| !b.under_construction && !b.assimilating)
@@ -215,6 +257,11 @@ struct Mark {
     /// What part of the work is worth as large a part of that: it is under
     /// attack on the ground as well, so nobody mends it.
     piecemeal: bool,
+    /// Its army needs it done now: it holds up the assault on a city, or is
+    /// on its way to one of its own.
+    pressing: bool,
+    /// It has been there. Nobody can bomb a place they have never seen.
+    seen: bool,
 }
 
 /// A raid worth sending.
@@ -373,7 +420,7 @@ impl<'a> Turn<'a> {
     }
 
     /// Everything of its rivals' its squadrons could bomb for a gain, near or
-    /// far.
+    /// far, and the buildings it has never been to as well.
     fn marks(&self, wing: &Wing) -> Vec<Mark> {
         let rival = |owner: PlayerId| owner != self.player && !owner.is_neutral();
         let besieged = self.under_attack();
@@ -395,6 +442,8 @@ impl<'a> Turn<'a> {
                 load,
                 worth: 0.,
                 piecemeal: false,
+                pressing: false,
+                seen: self.has_been(at),
             };
             if town {
                 // Only for the army that is taking it: bombs don't.
@@ -405,6 +454,7 @@ impl<'a> Turn<'a> {
                 mark.hp = b.hit_points - floor;
                 let share = mark.hp as f32 / b.most_hit_points.max(1) as f32;
                 (mark.worth, mark.piecemeal) = (CITY_WORTH * share, true);
+                mark.pressing = true;
             } else if def.is_wonder() {
                 if !b.under_construction {
                     continue;
@@ -418,6 +468,7 @@ impl<'a> Turn<'a> {
                 mark.worth = self.cost_of_losing(b);
                 if helps && def.attack.is_some() {
                     (mark.worth, mark.piecemeal) = (mark.worth * 2., true);
+                    mark.pressing = true;
                 }
             }
             marks.push(mark);
@@ -431,21 +482,24 @@ impl<'a> Turn<'a> {
                 continue;
             };
             let at = (u.x, u.z);
-            let mut worth = def.cost.total() as f32;
-            let engine = ENGINES.contains(&u.unit_type);
-            if engine && cities.iter().any(|c| apart(at, *c) <= MARCHING_ON_US) {
-                worth *= 2.;
+            if !self.has_been(at) {
+                continue;
             }
+            let marching = ENGINES.contains(&u.unit_type)
+                && cities.iter().any(|c| apart(at, *c) <= MARCHING_ON_US);
+            let twice = if marching { 2. } else { 1. };
             marks.push(Mark {
                 id: u.id,
                 at,
                 hp: u.hit_points,
                 load: wing.on_unit(u.unit_type, def.armor),
-                worth,
+                worth: def.cost.total() as f32 * twice,
                 piecemeal: false,
+                pressing: marching,
+                seen: true,
             });
         }
-        marks.retain(|mark| mark.worth >= LEAST_WORTH && self.has_been(mark.at));
+        marks.retain(|mark| mark.worth >= LEAST_WORTH);
         marks
     }
 
@@ -587,12 +641,14 @@ impl<'a> Turn<'a> {
     }
 
     /// Its bases that can send squadrons now. Those with a raid on its way to
-    /// something they guard keep theirs at home: they go up to meet it.
+    /// something they guard keep theirs at home: they go up to meet it. And
+    /// those having a look at some place wait for what it shows.
     fn ready_to_go(&self) -> Ready {
         let mut ready: Ready = Vec::new();
+        let looking = |id: EntityId| self.view.sky.covers.iter().any(|(base, _)| *base == id);
         for base in self
             .own_buildings()
-            .filter(|b| !b.under_construction && !b.assimilating)
+            .filter(|b| !b.under_construction && !b.assimilating && !looking(b.id))
             .filter(|b| self.def(b.building_type).is_some_and(|d| d.squadrons > 0))
         {
             let at = (base.x, base.z);
@@ -615,21 +671,32 @@ impl<'a> Turn<'a> {
     }
 
     /// Send its squadrons where they do most for what it costs, one raid
-    /// after another while there are any to send.
-    pub(super) fn send_raids(&mut self) {
+    /// after another while there are any to send. Where that is somewhere it
+    /// has never been, a squadron has a look first, as a player's would.
+    /// While its army closes in on a city in their reach they stay for that.
+    pub(super) fn send_raids(&mut self, campaign: &Campaign) {
         if self.profile.squadrons == 0 || self.own_squadrons().next().is_none() {
             return;
         }
+        let Some(wing) = self.wing() else { return };
+        let gunners = self.gunners(&wing);
+        self.end_looks(&wing, &gunners);
         let mut ready = self.ready_to_go();
         if ready.is_empty() {
             return;
         }
-        let Some(wing) = self.wing() else { return };
         let mut marks = self.marks(&wing);
+        let assaulted = campaign.assaults().and_then(|city| {
+            let mut cities = self.enemy_cities();
+            cities.find(|t| t.id == city).map(|t| (t.x, t.z))
+        });
+        let theirs = |at: Point| assaulted.is_some_and(|city| apart(at, city) <= wing.reach());
+        if ready.iter().any(|(_, at, _)| theirs(*at)) {
+            marks.retain(|mark| mark.pressing);
+        }
         // What is worth most first: once a raid gains more than anything
         // after it could be worth, there is no need to look on.
         marks.sort_by(|a, b| b.worth.total_cmp(&a.worth).then(a.id.cmp(&b.id)));
-        let gunners = self.gunners(&wing);
         let mut burnt = 0;
         while !ready.is_empty() {
             let mut best: Option<Plan> = None;
@@ -644,11 +711,12 @@ impl<'a> Turn<'a> {
                 }
             }
             let Some(plan) = best else { return };
-            let oil = plan.squadrons * wing.flight.oil;
+            marks.retain(|mark| mark.id != plan.mark.id);
+            let squadrons = if plan.mark.seen { plan.squadrons } else { 1 };
+            let oil = squadrons * wing.flight.oil;
             if !self.has_oil_to_burn(burnt + oil) {
                 return;
             }
-            burnt += oil;
             // The sim takes them from the nearest base first.
             let mut bases: Vec<&mut (EntityId, Point, u32)> = ready
                 .iter_mut()
@@ -659,6 +727,25 @@ impl<'a> Turn<'a> {
                     .total_cmp(&apart(b.1, plan.mark.at))
                     .then(a.0.cmp(&b.0))
             });
+            let (target_x, target_z) = plan.mark.at;
+            if !plan.mark.seen {
+                let Some(base) = bases.into_iter().next() else {
+                    return;
+                };
+                if self.dear_look(&wing, base.1, plan.mark.at, &gunners) {
+                    continue;
+                }
+                burnt += oil;
+                base.2 = 0;
+                self.commands.push(GameCommand::Cover {
+                    bases: vec![base.0],
+                    target_x,
+                    target_z,
+                });
+                ready.retain(|(.., count)| *count > 0);
+                continue;
+            }
+            burnt += oil;
             let mut left = plan.squadrons;
             let mut sent = Vec::new();
             for (id, _, count) in bases {
@@ -670,13 +757,42 @@ impl<'a> Turn<'a> {
                 }
             }
             ready.retain(|(.., count)| *count > 0);
-            marks.retain(|mark| mark.id != plan.mark.id);
             self.commands.push(GameCommand::Raid {
                 bases: sent,
-                target_x: plan.mark.at.0,
-                target_z: plan.mark.at.1,
+                target_x,
+                target_z,
                 squadrons: Some(plan.squadrons),
             });
+        }
+    }
+
+    /// Whether a look at `place` by a squadron from `from` would likely cost
+    /// it the squadron.
+    fn dear_look(
+        &self,
+        wing: &Wing,
+        from: Point,
+        place: Point,
+        gunners: &[(Point, f32, f32)],
+    ) -> bool {
+        let flak = self.flak(wing, from, place, gunners);
+        flak.lost(1, wing.def.hp as f32) >= DEAR_LOOK
+    }
+
+    /// Call home the squadrons that were to have a look at a place once it
+    /// has seen that, or there are too many guns on the way by now.
+    fn end_looks(&mut self, wing: &Wing, gunners: &[(Point, f32, f32)]) {
+        let looks = self.view.sky.covers.iter();
+        let done: Vec<EntityId> = looks
+            .filter_map(|(id, place)| {
+                let base = self.own_buildings().find(|b| b.id == *id)?;
+                let from = (base.x, base.z);
+                let over = self.has_been(*place) || self.dear_look(wing, from, *place, gunners);
+                over.then_some(*id)
+            })
+            .collect();
+        if !done.is_empty() {
+            self.commands.push(GameCommand::Stop { entities: done });
         }
     }
 
@@ -703,33 +819,80 @@ impl<'a> Turn<'a> {
         self.flight_of(tier).map_or(0., |(_, flight)| flight.reach)
     }
 
+    /// What its squadrons could bomb from `from` if they flew `reach` far:
+    /// all of that together, in resources.
+    fn worth_in_reach(marks: &[Mark], from: Point, reach: f32) -> f32 {
+        let near = marks.iter().filter(|m| apart(from, m.at) <= reach);
+        near.map(|m| m.worth).sum()
+    }
+
     /// Where it lays its next airfield: the city without one from which most
-    /// of its rivals' cities are in reach, the one nearest to any of them
-    /// among several. None while no city is in reach of any.
-    fn city_for_an_airfield(&self) -> Option<&'a BuildingView> {
+    /// of what its rivals have is in reach, the one nearest to any of theirs
+    /// among several, and the site there. `None` while no city has enough in
+    /// reach to be worth it.
+    fn city_for_an_airfield(&self) -> Option<(&'a BuildingView, Vec<Mark>, f32)> {
         let kind = BuildingType::Airfield;
         let reach = self.reach_it_may_have() - REACH_TO_SPARE;
+        let marks = self.marks(&self.wing()?);
         let rivals: Vec<Point> = self.enemy_cities().map(|t| (t.x, t.z)).collect();
         let fields: Vec<Option<EntityId>> = self
             .own_buildings()
             .filter(|b| b.building_type == kind)
             .map(|b| self.city_of(b.x, b.z))
             .collect();
-        self.towns()
+        let town = self
+            .towns()
             .filter(|town| !town.assimilating && !fields.contains(&Some(town.id)))
             .filter(|town| !self.gave_up_on(kind, Some(town.id)))
             .filter_map(|town| {
-                let far = rivals.iter().map(|r| apart(*r, (town.x, town.z)));
-                let nearest = far.clone().fold(f32::INFINITY, f32::min);
-                let reached = far.filter(|far| *far <= reach).count();
-                (reached > 0).then_some((reached, nearest, town))
+                let at = (town.x, town.z);
+                let worth = Self::worth_in_reach(&marks, at, reach + FORWARD);
+                let nearest = rivals
+                    .iter()
+                    .map(|r| apart(*r, at))
+                    .fold(f32::INFINITY, f32::min);
+                (worth >= LEAST_IN_REACH).then_some(((worth / AS_GOOD) as u32, nearest, town))
             })
             .min_by(|a, b| {
                 (b.0.cmp(&a.0))
                     .then(a.1.total_cmp(&b.1))
                     .then(a.2.id.cmp(&b.2.id))
             })
-            .map(|(.., town)| town)
+            .map(|(.., town)| town)?;
+        Some((town, marks, reach))
+    }
+
+    /// The site for an airfield in `town`: of the clear ones, one with as
+    /// much as any in reach, the nearest such to the middle of the city.
+    /// None if there is no room, or too little in reach from where there is.
+    fn field_site(
+        &self,
+        def: &BuildingDef,
+        town: &BuildingView,
+        marks: &[Mark],
+        reach: f32,
+    ) -> Option<(i32, i32)> {
+        // Most are in reach from anywhere in the city, or from nowhere.
+        let across = SITE_REACH as f32 * std::f32::consts::SQRT_2 + 1.;
+        let far = |mark: &Mark| apart((town.x, town.z), mark.at);
+        let near = marks.iter().filter(|m| far(m) <= reach - across);
+        let always: f32 = near.map(|mark| mark.worth).sum();
+        let mut some = marks.to_vec();
+        some.retain(|mark| far(mark) > reach - across && far(mark) <= reach + across);
+        let mut offsets: Vec<(u32, (i32, i32))> = site_offsets()
+            .into_iter()
+            .filter_map(|(dx, dz)| {
+                let at = (town.x + dx as f32, town.z + dz as f32);
+                let worth = always + Self::worth_in_reach(&some, at, reach);
+                (worth >= LEAST_IN_REACH).then_some(((worth / AS_GOOD) as u32, (dx, dz)))
+            })
+            .collect();
+        // The nearest first among those as good: the sort keeps their order.
+        offsets.sort_by_key(|(worth, _)| std::cmp::Reverse(*worth));
+        let offsets: Vec<(i32, i32)> = offsets.into_iter().map(|(_, offset)| offset).collect();
+        // On its tidy grid, or else anywhere it fits.
+        self.find_site_among(def, Some(town), &offsets, |_| true)
+            .or_else(|| self.search_sites(def, Some(town), &offsets, |_| true, true, false))
     }
 
     /// Squadrons it wants: its level's to each of its airfields.
@@ -759,17 +922,41 @@ impl<'a> Turn<'a> {
         if fields == 0 {
             return self.lay_an_airfield();
         }
+        // Better ones first where those it has can't get anywhere.
+        let short = self.count_squadrons() < self.squadrons_wanted();
+        if short && self.has_work_for_squadrons() {
+            let trained = self.train_a_squadron();
+            if matches!(trained, Progress::Ordered | Progress::Saving) {
+                return trained;
+            }
+        }
         let better = self.better_squadrons();
         if matches!(better, Progress::Ordered | Progress::Saving) {
             return better;
         }
-        if self.count_squadrons() < self.squadrons_wanted() {
+        if short {
             return self.train_a_squadron();
         }
-        if fields < self.profile.airfields && self.next_age().is_none() {
+        // Another once it has everything else.
+        if fields < self.profile.airfields
+            && self.next_age().is_none()
+            && self.army_size() >= self.soldiers_wanted()
+        {
             return self.lay_an_airfield();
         }
         Progress::Underway
+    }
+
+    /// Whether squadrons as it has them now reach enough of its rivals' from
+    /// one of its airfields.
+    fn has_work_for_squadrons(&self) -> bool {
+        let Some(wing) = self.wing() else {
+            return false;
+        };
+        let marks = self.marks(&wing);
+        self.own_buildings()
+            .filter(|b| b.building_type == BuildingType::Airfield && !b.under_construction)
+            .any(|b| Self::worth_in_reach(&marks, (b.x, b.z), wing.reach()) >= LEAST_IN_REACH)
     }
 
     fn lay_an_airfield(&mut self) -> Progress {
@@ -777,8 +964,8 @@ impl<'a> Turn<'a> {
         let Some(def) = self.def(kind) else {
             return Progress::OutOfReach;
         };
-        let Some(town) = self.city_for_an_airfield() else {
-            return Progress::OutOfReach;
+        let Some((town, marks, reach)) = self.city_for_an_airfield() else {
+            return self.settle_nearer();
         };
         if !self.fits(&def.cost) || !self.can_come_by(&def.cost) {
             return Progress::OutOfReach;
@@ -792,11 +979,7 @@ impl<'a> Turn<'a> {
         if !self.budget.can_afford(&def.cost) {
             return self.save_for(def.cost);
         }
-        // On its tidy grid, or anywhere it fits in that city.
-        let site = self
-            .find_site_in(def, Some(town))
-            .or_else(|| self.search_sites(def, Some(town), &site_offsets(), |_| true, true, false));
-        let Some(site) = site else {
+        let Some(site) = self.field_site(def, town, &marks, reach) else {
             self.give_up_on(kind, Some(town.id), LOOK_AGAIN);
             return Progress::OutOfReach;
         };
@@ -806,6 +989,47 @@ impl<'a> Turn<'a> {
         }
         self.lay_at(def, builders, site);
         Progress::Ordered
+    }
+
+    /// With too little of its rivals' in reach of any city it has, one more on
+    /// that side of its land to fly from: once its age has the aircraft that
+    /// fly farthest, and only where they then get to something.
+    fn settle_nearer(&mut self) -> Progress {
+        let tree = &self.rules.data.tech_tree;
+        let (age, done) = (&self.state.current_age.0, &self.state.researched_techs);
+        let mut better = tree.offered_at(BuildingType::Airfield, done).into_iter();
+        if better.any(|tech| !tree.can_research(&tech.id, age, done)) {
+            return Progress::OutOfReach;
+        }
+        let kind = BuildingType::TownCenter;
+        let growing = self
+            .own_buildings()
+            .any(|b| b.building_type == kind && b.under_construction);
+        if growing {
+            return Progress::Underway;
+        }
+        let Some(def) = self.def(kind).filter(|_| !self.gave_up_on(kind, None)) else {
+            return Progress::OutOfReach;
+        };
+        if self.count_buildings(kind) >= self.modifiers().city_limit() {
+            return self.raise_the_city_limit();
+        }
+        if !self.budget.can_afford(&def.cost) {
+            return self.save_for(def.cost);
+        }
+        let site = self.wing().and_then(|wing| {
+            let marks = self.marks(&wing);
+            let reach = self.reach_it_may_have() - REACH_TO_SPARE + FORWARD;
+            self.best_city_site(def, |(x, z)| {
+                let worth = Self::worth_in_reach(&marks, (x as f32, z as f32), reach);
+                (worth / LEAST_IN_REACH) as u32
+            })
+        });
+        let Some(site) = site else {
+            self.give_up_on(kind, None, LOOK_AGAIN);
+            return Progress::OutOfReach;
+        };
+        self.settle_at(def, site)
     }
 
     fn train_a_squadron(&mut self) -> Progress {
@@ -858,11 +1082,15 @@ impl<'a> Turn<'a> {
         }
     }
 
-    /// How many squadrons of its rivals' could bomb `place`, and the best
-    /// tier among them. An airfield that has none yet counts for two: they
-    /// won't be long.
-    fn raiders_over(&self, place: Point) -> (u32, u8) {
-        let mut bases: BTreeMap<EntityId, (Point, u32, u8)> = BTreeMap::new();
+    /// Its rivals' airfields, in id order.
+    fn rival_bases(&self) -> Vec<RivalBase> {
+        let mut bases: BTreeMap<EntityId, RivalBase> = BTreeMap::new();
+        let new = |at| RivalBase {
+            at,
+            squadrons: 0,
+            tier: 1,
+            struck: false,
+        };
         for b in self.view.buildings.iter().filter(|b| {
             b.owner != self.player
                 && !b.owner.is_neutral()
@@ -870,7 +1098,7 @@ impl<'a> Turn<'a> {
                 && !b.assimilating
                 && self.def(b.building_type).is_some_and(|d| d.squadrons > 0)
         }) {
-            bases.insert(b.id, ((b.x, b.z), 0, 1));
+            bases.insert(b.id, new((b.x, b.z)));
         }
         for s in self.view.sky.squadrons.iter() {
             if s.owner == self.player || s.owner.is_neutral() {
@@ -878,23 +1106,26 @@ impl<'a> Turn<'a> {
             }
             let Some(base) = s.base else { continue };
             // A base that is no building is where those at home there are.
-            let entry = bases.entry(base).or_insert((s.at, 0, 1));
-            entry.1 += 1;
-            entry.2 = entry.2.max(s.tier);
+            let base = bases.entry(base).or_insert_with(|| new(s.at));
+            base.squadrons += 1;
+            base.tier = base.tier.max(s.tier);
+            base.struck |= s.struck;
         }
-        let mut over = (0, 1);
-        for (at, squadrons, tier) in bases.into_values() {
-            let reach = self.flight_of(tier).map_or(0., |(_, flight)| flight.reach);
-            if apart(at, place) <= reach {
-                over = (over.0 + squadrons.max(2), over.1.max(tier));
-            }
+        for base in bases.values_mut() {
+            base.squadrons = base.squadrons.max(2);
         }
-        over
+        bases.into_values().collect()
+    }
+
+    /// Whether squadrons from `base` get as far as `place`.
+    fn gets_to(&self, base: &RivalBase, place: Point) -> bool {
+        let flight = self.flight_of(base.tier);
+        flight.is_some_and(|(_, flight)| apart(base.at, place) <= flight.reach)
     }
 
     /// Anti-air guns against rivals whose squadrons reach its land: a few
-    /// together where bombs would cost it most, then at the next such place,
-    /// two at most to each squadron that could come.
+    /// together where bombs would cost it most, and at another such place for
+    /// every airfield there that has sent raids.
     pub(super) fn guard_the_sky(&mut self) -> Progress {
         let kind = BuildingType::AntiAirGun;
         if !self.looks_up() || self.gave_up_on(kind, None) {
@@ -926,18 +1157,23 @@ impl<'a> Turn<'a> {
         Progress::Ordered
     }
 
-    /// Where its next gun goes: to the place it has begun to guard, or else to
-    /// the one where a raid by what its rivals have in reach costs it most.
-    /// None once it has enough.
+    /// Where its next gun goes: where it takes the fewest more to keep most
+    /// from what its rivals have in reach. None once it has enough.
     fn next_post(&self, def: &BuildingDef) -> Option<Point> {
+        let bases = self.rival_bases();
+        if bases.is_empty() {
+            return None;
+        }
         let kind = def.building_type;
         let guns: Vec<Point> = self
             .own_buildings()
             .filter(|b| b.building_type == kind)
             .map(|b| (b.x, b.z))
             .collect();
-        // What it would lose, building by building.
-        let mut exposed: Vec<(f32, Point, u32, u8)> = Vec::new();
+        // What it would lose, building by building, and the guns it takes to
+        // make that dear.
+        let mut exposed: Vec<(f32, Point, usize)> = Vec::new();
+        let mut raiding = vec![false; bases.len()];
         for b in self
             .own_buildings()
             .filter(|b| !b.under_construction && !b.assimilating && b.building_type != kind)
@@ -947,11 +1183,15 @@ impl<'a> Turn<'a> {
                 continue;
             }
             let at = (b.x, b.z);
-            let (raiders, tier) = self.raiders_over(at);
-            if raiders == 0 {
-                continue;
+            let (mut raiders, mut tier) = (0, 1);
+            for (base, raiding) in bases.iter().zip(&mut raiding) {
+                if self.gets_to(base, at) {
+                    raiders += base.squadrons;
+                    tier = tier.max(base.tier);
+                    *raiding |= base.struck;
+                }
             }
-            let Some((squadron, flight)) = self.flight_of(tier) else {
+            let Some((squadron, flight)) = self.flight_of(tier).filter(|_| raiders > 0) else {
                 continue;
             };
             let armor = self.def(b.building_type).map_or(0, |def| def.armor);
@@ -959,37 +1199,36 @@ impl<'a> Turn<'a> {
             // What they can't bring down in one go is soon mended.
             let falls = bombs >= b.most_hit_points && b.building_type != BuildingType::TownCenter;
             let cost = if falls { cost } else { cost / 4. };
-            exposed.push((cost, at, raiders, tier));
+            let battery = 1 + raiders.div_ceil(3) as usize + usize::from(tier > 1);
+            exposed.push((cost, at, battery.min(BATTERY)));
         }
-        let near = |at: Point| {
-            guns.iter()
-                .filter(|g| apart(**g, at) <= GUARDS_WITHIN)
-                .count()
-        };
-        let mut posts: Vec<(bool, f32, Point, usize, usize)> = exposed
-            .iter()
-            .map(|&(_, at, raiders, tier)| {
-                let covered = |(_, other, ..): &&(f32, Point, u32, u8)| {
-                    apart(*other, at) <= GUARDS_WITHIN - 1.
-                };
-                let cost: f32 = exposed.iter().filter(covered).map(|e| e.0).sum();
-                let battery = 1 + raiders.div_ceil(3) as usize + usize::from(tier > 1);
-                let has = near(at);
-                (has > 0, cost, at, has, battery.clamp(2, 4))
-            })
-            .collect();
-        let most = 2 * exposed.iter().map(|e| e.2).max().unwrap_or(0) as usize;
-        if guns.len() >= most {
+        let places = 1 + raiding.iter().filter(|raiding| **raiding).count();
+        let battery = exposed.iter().map(|(.., battery)| *battery).max()?;
+        if guns.len() >= places.min(BATTERIES) * battery {
             return None;
         }
-        posts.retain(|(.., has, battery)| has < battery);
-        posts.sort_by(|a, b| {
-            b.0.cmp(&a.0)
-                .then(b.1.total_cmp(&a.1))
-                .then(a.2 .0.total_cmp(&b.2 .0))
-                .then(a.2 .1.total_cmp(&b.2 .1))
-        });
-        posts.first().map(|&(_, _, at, ..)| at)
+        let guarding = |at: Point, reach: f32| {
+            let near = guns.iter().filter(|g| apart(**g, at) <= reach);
+            near.count()
+        };
+        exposed
+            .iter()
+            .filter_map(|&(_, at, battery)| {
+                let missing = battery
+                    .checked_sub(guarding(at, GUARDS_WITHIN + GUARDS_AS_WELL))
+                    .filter(|missing| *missing > 0)?;
+                let close = exposed
+                    .iter()
+                    .filter(|(_, other, _)| apart(*other, at) <= GUARDS_WITHIN - 1.);
+                let kept: f32 = close.map(|(cost, ..)| cost).sum();
+                Some((kept / missing as f32, at))
+            })
+            .min_by(|a, b| {
+                (b.0.total_cmp(&a.0))
+                    .then(a.1 .0.total_cmp(&b.1 .0))
+                    .then(a.1 .1.total_cmp(&b.1 .1))
+            })
+            .map(|(_, at)| at)
     }
 
     /// The clear spot nearest `post` for a gun, close enough to guard it, and
