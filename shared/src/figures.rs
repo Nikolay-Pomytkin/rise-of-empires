@@ -242,6 +242,8 @@ mod tests {
             status: Default::default(),
             capital: None,
             land_share: 125,
+            settled_share: 0,
+            wins_at: None,
             trade_roads: Vec::new(),
             ruler: None,
             rares: Vec::new(),

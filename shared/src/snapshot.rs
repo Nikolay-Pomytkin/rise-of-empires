@@ -185,7 +185,8 @@ pub enum PlayerStatus {
     Playing,
     /// Out of the match: their capital (or every city) was taken.
     Defeated,
-    /// The last player standing, or the first to hold enough land.
+    /// The last player standing, or the first to win outright (by holding
+    /// enough land, or enough wonders).
     Won,
 }
 
@@ -276,10 +277,19 @@ pub struct PlayerSnapshot {
     #[serde(default)]
     pub capital: Option<EntityId>,
     /// Their share of the map's land, in thousandths, as of the last whole
-    /// second. A territory match is won by it; in every match the history's
-    /// figures read it.
+    /// second. The history's figures read it.
     #[serde(default)]
     pub land_share: u32,
+    /// In a territory match, their share of the settled land (the land
+    /// inside anyone's borders), in thousandths, as of the last whole
+    /// second: what the match is won by. 0 in any other match.
+    #[serde(default)]
+    pub settled_share: u32,
+    /// In a territory match, the tick at which they win if they go on
+    /// holding enough of the settled land: their countdown, while it runs.
+    /// It stays on a player who has won by it.
+    #[serde(default)]
+    pub wins_at: Option<u64>,
     /// The trade roads the player's caravans have opened: pairs of trade
     /// posts (the lower id first, sorted) that a caravan has walked between.
     /// Roads are laid between them (`RoadInputs::with_trade_roads`).
@@ -501,6 +511,8 @@ impl WorldSnapshot {
             h.u8(player.status as u8);
             h.option(player.capital, |h, capital| h.u64(capital.0));
             h.u32(player.land_share);
+            h.u32(player.settled_share);
+            h.option(player.wins_at, |h, tick| h.u64(tick));
             h.len(player.trade_roads.len());
             for (a, b) in &player.trade_roads {
                 h.u64(a.0);

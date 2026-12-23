@@ -19,6 +19,7 @@ use shared::{
     BuildingType, EntityId, EntityType, PlayerId, PlayerStatus, VictoryCondition, WONDERS_TO_WIN,
 };
 
+use super::land_race;
 use super::theme::{self, palette};
 use crate::camera::MainCamera;
 use crate::fog::FogOfWar;
@@ -243,7 +244,7 @@ fn goal_news(
 
 /// Good news, bad news, or neither: the notice's colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Tone {
+pub(super) enum Tone {
     Good,
     Bad,
     Plain,
@@ -259,7 +260,7 @@ impl Tone {
     }
 }
 
-fn capitalised(text: &str) -> String {
+pub(super) fn capitalised(text: &str) -> String {
     let mut chars = text.chars();
     chars
         .next()
@@ -377,6 +378,8 @@ pub struct BattleNews {
     /// In a match won by wonders, the wonders each player held that count
     /// towards the win, as last seen.
     wonders_held: BTreeMap<PlayerId, u32>,
+    /// In a territory match, every player's countdown, as last seen.
+    countdowns: land_race::Countdowns,
     statuses: BTreeMap<PlayerId, PlayerStatus>,
     /// Every player's age, as last seen.
     ages: BTreeMap<PlayerId, String>,
@@ -601,6 +604,16 @@ pub fn watch_the_war(
                 .filter(|winner| held.get(winner).is_some_and(|n| *n >= WONDERS_TO_WIN));
             news.wonders_held = held;
         }
+    }
+
+    // A match won by land: countdowns started, stopped and run out.
+    if victory == VictoryCondition::Territory {
+        let countdowns = land_race::countdowns(snapshot);
+        let names = |p| roster.empire_name(p);
+        for (text, tone) in land_race::news(&news.countdowns, &countdowns, me, names) {
+            news.tell(text, tone.colour());
+        }
+        news.countdowns = countdowns;
     }
 
     // Players going up the ages.
@@ -917,7 +930,7 @@ pub fn ui_match_end(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     const ME: PlayerId = PlayerId(1);
@@ -1042,7 +1055,10 @@ mod tests {
     }
 
     /// A snapshot at `tick` with these players and nothing else.
-    pub(super) fn world(tick: u64, players: &[(PlayerId, PlayerStatus)]) -> shared::WorldSnapshot {
+    pub(in crate::ui) fn world(
+        tick: u64,
+        players: &[(PlayerId, PlayerStatus)],
+    ) -> shared::WorldSnapshot {
         let mut snapshot = shared::WorldSnapshot::new(tick);
         snapshot.players = players
             .iter()
@@ -1059,6 +1075,8 @@ mod tests {
                 status,
                 capital: None,
                 land_share: 0,
+                settled_share: 0,
+                wins_at: None,
                 trade_roads: Vec::new(),
                 ruler: None,
                 rares: Vec::new(),
@@ -1086,7 +1104,7 @@ mod tests {
             .researched_techs
             .push("irrigation".into());
         snapshot.players[0].looted = shared::ResourceBundle::new(12, 3, 5);
-        snapshot.players[1].land_share = shared::TERRITORY_WIN_PERMILLE;
+        snapshot.players[1].wins_at = Some(snapshot.tick);
         session.current = Some(snapshot.clone());
         let report = finale::Report::new(Ending::Defeat, &session, &roster, ME, None);
         snapshot.tick += 60;
@@ -1098,9 +1116,12 @@ mod tests {
         assert_eq!(report.stats[1].1, "Ancient Age");
         assert_eq!(report.stats[2].1, "1");
         assert_eq!(report.stats[3], ("Loot taken", "20".into()));
-        assert!(report.reason.contains("Player 2 controls 60%"));
+        assert_eq!(
+            report.reason,
+            "Player 2 held 60% of the settled land for 3 minutes and has won the match."
+        );
         snapshot.players[0].resigned = false;
-        snapshot.players[1].land_share -= 1;
+        snapshot.players[1].wins_at = None;
         session.current = Some(snapshot);
         let conquest = finale::Report::new(Ending::Defeat, &session, &roster, ME, None);
         assert_eq!(conquest.reason, "Your empire has fallen.");

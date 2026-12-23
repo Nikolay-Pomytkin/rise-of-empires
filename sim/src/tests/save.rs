@@ -86,6 +86,40 @@ fn a_match_across_the_sea_is_restored_too() {
 }
 
 #[test]
+fn a_countdown_for_the_land_carries_over() {
+    // Saved as it runs, and again just before it wins the match.
+    let runtime = super::territory::counting_down();
+    let ends = runtime.get_snapshot().unwrap().players[0].wins_at;
+    let ends = ends.expect("a countdown");
+    let runtime = carried_on_from(runtime, &[ends - 3_000, ends - 100], 200);
+    let won = &runtime.get_snapshot().unwrap().players[0];
+    assert_eq!(won.status, shared::PlayerStatus::Won);
+    assert_eq!(won.wins_at, Some(ends));
+}
+
+#[test]
+fn a_match_saved_before_there_was_a_countdown_is_carried_on() {
+    let mut runtime = super::territory::counting_down();
+    let saved = ron::ser::to_string(&runtime.save().expect("a match")).unwrap();
+    let player = &runtime.get_snapshot().unwrap().players[0];
+    let ends = player.wins_at.expect("a countdown");
+    let mut older = saved.replace(&format!("wins_at:Some({ends}),"), "");
+    older = older.replace("wins_at:None,", "");
+    for player in &runtime.get_snapshot().unwrap().players {
+        older = older.replace(&format!("settled_share:{},", player.settled_share), "");
+    }
+    assert!(!older.contains("wins_at") && !older.contains("settled_share"));
+    let older: SavedMatch = ron::from_str(&older).expect("reads without them");
+    let mut restored = SimRuntime::restore(&older).expect("restores");
+    // It starts at the next count of the land, from the full time.
+    for _ in 0..20 {
+        restored.step();
+    }
+    let player = &restored.get_snapshot().unwrap().players[0];
+    assert!(player.wins_at.is_some_and(|tick| tick > ends));
+}
+
+#[test]
 fn units_waiting_for_their_paths_carry_over() {
     // More searching asked for than a player gets at once: saved with some
     // of the army waiting its turn and the player's searching spent, the

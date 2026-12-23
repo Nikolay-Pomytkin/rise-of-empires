@@ -75,17 +75,39 @@ pub enum VictoryCondition {
     Capital,
     /// You are out only once you hold no city at all.
     Conquest,
-    /// The first player to hold [`TERRITORY_WIN_PERMILLE`] of the map's land
-    /// wins outright. Losing every city still puts a player out.
+    /// The first player to hold [`TERRITORY_WIN_PERMILLE`] of the settled
+    /// land (the land inside anyone's borders), with at least
+    /// [`TERRITORY_CITIES`] cities, for [`TERRITORY_HOLD_SECONDS`] on end
+    /// wins outright, but not before [`TERRITORY_EARLIEST_SECONDS`]. Everyone
+    /// sees the countdown. Losing every city still puts a player out.
     Territory,
     /// The first player to hold [`WONDERS_TO_WIN`] wonders, finished and
     /// settled, wins outright. Losing every city still puts a player out.
     Wonders,
 }
 
-/// The share of the map's land, in thousandths, that wins a
-/// [`VictoryCondition::Territory`] match.
+/// The share of the settled land, in thousandths, that wins a
+/// [`VictoryCondition::Territory`] match once it has been held for
+/// [`TERRITORY_HOLD_SECONDS`]. Land inside nobody's borders counts for
+/// nobody.
 pub const TERRITORY_WIN_PERMILLE: u32 = 600;
+
+/// The fewest cities that win a [`VictoryCondition::Territory`] match,
+/// finished and settled. Two empires start with half the settled land each,
+/// so without it a second city could win the match.
+pub const TERRITORY_CITIES: u32 = 4;
+
+/// How long a player must hold the land that wins a
+/// [`VictoryCondition::Territory`] match, in seconds. A rival who takes some
+/// of it back in that time stops the countdown, and the next one starts from
+/// the full time.
+pub const TERRITORY_HOLD_SECONDS: u32 = 180;
+
+/// Nobody wins a [`VictoryCondition::Territory`] match by land before this
+/// many seconds have been played: a countdown that would end sooner runs
+/// until then. A quick builder with a slow rival can have
+/// [`TERRITORY_CITIES`] cities in ten minutes.
+pub const TERRITORY_EARLIEST_SECONDS: u32 = 20 * 60;
 
 /// How many wonders win a [`VictoryCondition::Wonders`] match. A city holds
 /// one wonder, so this is also how many cities the winner needs.
@@ -113,7 +135,9 @@ impl VictoryCondition {
         match self {
             VictoryCondition::Capital => "Lose your capital and you are out",
             VictoryCondition::Conquest => "You are out once you hold no city",
-            VictoryCondition::Territory => "Hold 60% of the land to win",
+            VictoryCondition::Territory => {
+                "Hold 60% of the settled land with 4 cities for 3 minutes"
+            }
             VictoryCondition::Wonders => "Hold 6 wonders to win",
         }
     }
@@ -251,9 +275,13 @@ mod tests {
             Some(VictoryCondition::Wonders)
         );
         // The setup screen's lines name the numbers the sim plays by.
-        assert!(VictoryCondition::Territory
-            .describe()
-            .contains(&format!("{}%", TERRITORY_WIN_PERMILLE / 10)));
+        for number in [
+            format!("{}% of the settled land", TERRITORY_WIN_PERMILLE / 10),
+            format!("{TERRITORY_CITIES} cities"),
+            format!("{} minutes", TERRITORY_HOLD_SECONDS / 60),
+        ] {
+            assert!(VictoryCondition::Territory.describe().contains(&number));
+        }
         assert!(VictoryCondition::Wonders
             .describe()
             .contains(&format!("{WONDERS_TO_WIN} wonders")));

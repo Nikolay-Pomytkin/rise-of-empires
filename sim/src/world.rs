@@ -193,6 +193,15 @@ pub struct PlayerState {
     pub status: shared::PlayerStatus,
     /// Share of the map's land, in thousandths, as of the last whole second.
     pub land_share: u32,
+    /// In a territory match, share of the settled land, in thousandths, as
+    /// of the last whole second (`victory_system`).
+    #[serde(default)]
+    pub settled_share: u32,
+    /// In a territory match, the tick at which they win unless a rival stops
+    /// them: set while they hold enough of the settled land, and kept by a
+    /// player who has won by it.
+    #[serde(default)]
+    pub wins_at: Option<u64>,
     /// Pairs of trade posts (the lower id first) a caravan of theirs has
     /// walked between: a road is laid between each (`trade_system`).
     pub trade_roads: std::collections::BTreeSet<(EntityId, EntityId)>,
@@ -244,6 +253,8 @@ impl PlayerState {
             capital: None,
             status: shared::PlayerStatus::Playing,
             land_share: 0,
+            settled_share: 0,
+            wins_at: None,
             trade_roads: Default::default(),
             ruler: None,
             rares: Vec::new(),

@@ -623,6 +623,8 @@ pub fn generate_snapshot(
             status: player.status,
             capital: player.capital,
             land_share: player.land_share,
+            settled_share: player.settled_share,
+            wins_at: player.wins_at,
             trade_roads: player.trade_roads.iter().copied().collect(),
             ruler: player.ruler.clone(),
             rares: player.rares.clone(),

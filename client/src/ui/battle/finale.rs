@@ -3,12 +3,13 @@
 use bevy::prelude::{Handle, Image};
 use bevy_egui::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, Stroke, TextureId, Ui};
 use protocol::history::MatchId;
-use shared::{PlayerId, PlayerStatus, VictoryCondition, TERRITORY_WIN_PERMILLE};
+use shared::{PlayerId, PlayerStatus, VictoryCondition};
 
-use super::{capitalised, ending_words, Ending};
+use super::{ending_words, Ending};
 use crate::session::{MatchRoster, SimSession};
 use crate::ui::{
     guide_card::{self, MUTED, PALE, TEXT},
+    land_race,
     main_menu::Scene,
     play_menu::frame,
     theme::{self, palette},
@@ -48,21 +49,13 @@ impl Report {
         let (title, mut reason) =
             ending_words(outcome, by_wonders, resigned, |id| roster.empire_name(id));
         // A territory game can also end with one player left standing.
-        // Never credit the land threshold unless the winning snapshot shows it.
+        // Never credit the land unless its countdown is what won.
         if info.is_some_and(|i| i.victory() == VictoryCondition::Territory)
             && !(outcome == Ending::Defeat && resigned)
         {
-            if let Some(winner) = players
-                .iter()
-                .find(|p| p.status == PlayerStatus::Won && p.land_share >= TERRITORY_WIN_PERMILLE)
+            if let Some(by_land) = land_race::won_by_land(players, me, |id| roster.empire_name(id))
             {
-                let share = winner.land_share as f32 / 10.;
-                reason = if winner.id == me {
-                    format!("You control {share}% of the land.")
-                } else {
-                    let name = capitalised(&roster.empire_name(winner.id));
-                    format!("{name} controls {share}% of the land and has won the match.")
-                };
+                reason = by_land;
             }
         }
 

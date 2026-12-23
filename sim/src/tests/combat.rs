@@ -584,8 +584,7 @@ fn a_city_settling_doesnt_put_out_a_player_who_can_still_take_one_back() {
 
 #[test]
 fn every_match_keeps_land_shares() {
-    // A territory match is won by them; the history's figures read them in
-    // any match.
+    // The history's figures read them in any match.
     for victory in VictoryCondition::ALL {
         let (mut runtime, _) = two_player_match(victory);
         step(&mut runtime, 21);
