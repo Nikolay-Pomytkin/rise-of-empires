@@ -7,7 +7,7 @@ A real-time strategy game. The simulation is a deterministic Rust core. The play
 - **Deterministic simulation**: fixed tick (default 20 Hz), seeded RNG, stamped commands
 - **Snapshot rendering**: the client interpolates visuals from sim snapshots and does not own game state
 - **Economy**: food, wood, stone, gold, knowledge and oil; citizens, fishing boats and scholars; production queues and research; a market where every player buys and sells at shared prices that rise and fall with trading
-- **Combat**: infantry, archers, cavalry and mounted archers, each strong against another, and catapults and trebuchets to knock down buildings; cities are captured, not razed; win by taking capitals, every city, or most of the land
+- **Combat**: infantry, archers, cavalry and mounted archers, each strong against another, and catapults and trebuchets to knock down buildings; cities are captured, not razed; win by taking capitals or every city, holding most of the settled land, or raising wonders
 - **Fleets**: regular warships fight other ships, while heavy warships lay siege to buildings along the shore
 - **Wonders**: seventeen huge, one-of-a-kind buildings, two or more for every age after the first, each with a bonus of its own, for the empires to race for
 - **Empires and leaders**: nine empires, each with bonuses of its own for the whole match and a little more to start with, under one of two leaders who each add two more
@@ -184,7 +184,7 @@ Citizens build everything and work in what they build:
 - **Resource bar** (top left): each resource's stock, its limit, and what comes in per minute (from your workers, and from a wonder that pays one). It turns red when full. Hover an icon for its name and details.
 - **Prices** in the menu are written with the resource bar's icons (a sheaf for food, logs for wood, ...) rather than words; an amount you are short of is red, and the tooltip says how much more you need.
 - **Limits** (top right): your population and its cap, and your cities and the city limit. Each turns red when reached; hover for how to raise it.
-- **Empires panel** (bottom right, above the bar): each empire on a band of its colour, with who plays it, its age (I, II, III, ...) and its score; who is out of the match, in a territory match each empire's share of the land, and in a wonders match how many of the six wonders it holds. Hover a row for the breakdown: 10 per unit of population, 5 more per soldier or warship, 1 per 10 resources spent on finished buildings, 1 per 2 resources a minute of income, 1 per 10 resources in store, 150 per age advanced and 30 per technology.
+- **Empires panel** (bottom right, above the bar): each empire on a band of its colour, with who plays it, its age (I, II, III, ...) and its score; who is out of the match, in a territory match each empire's share of the settled land, or how long until it wins, and in a wonders match how many of the six wonders it holds. Hover a row for the breakdown: 10 per unit of population, 5 more per soldier or warship, 1 per 10 resources spent on finished buildings, 1 per 2 resources a minute of income, 1 per 10 resources in store, 150 per age advanced and 30 per technology.
 - **Stats** live in `assets/data/buildings.roe`.
 
 ### Ages and eras
@@ -270,7 +270,7 @@ The warship bonuses of Elizabeth I, Yi Sun-sin and Peter I apply to both regular
 - **Victory**, chosen on the match settings screen or in the lobby:
   - **Capital** (the default): you are out once your capital, taken, has finished assimilating, so you have a minute to take it back.
   - **Conquest**: you are out once a city you lost has finished assimilating and you hold no other.
-  - **Territory**: the first empire to hold 60% of the land wins; losing every city still puts you out.
+  - **Territory**: hold 60% of the settled land, with at least 4 cities, for 3 minutes. Settled land is all the land inside anyone's borders. Everyone is told when an empire holds enough of it and sees the time run down. Rivals stop the countdown by taking a city or by settling more land themselves, and the next one starts from 3 minutes. Nobody wins this way before minute 20: a countdown that starts early runs until then. A match with no opponents isn't won by land at all. A city you capture counts towards the 4 once it has assimilated. Losing every city still puts you out.
   - **Wonders**: the first empire to hold 6 wonders wins, at the moment its sixth is finished; losing every city still puts you out. A city holds one wonder, so six wonders take six cities: your own (Civic research at a library allows five more than the one you start with, and the Hagia Sophia two more) or ones you capture, whose wonders count once the city has assimilated. The empires panel shows how many each empire holds, and everyone is told when an empire is one wonder short.
 
   A player who is out loses the rest of their cities to whoever took the last one, and everything else of theirs is removed. The last empire standing wins. If you lose or resign while at least two rivals are still playing, choose **Keep Watching** to spectate. Once an empire wins, the match ends for everyone. Spectators see the winner on the **Game Finished** screen.

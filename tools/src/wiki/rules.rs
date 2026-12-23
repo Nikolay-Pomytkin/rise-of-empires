@@ -844,8 +844,11 @@ fn victory() -> Page {
                 condition.describe()
             ),
             VictoryCondition::Territory => format!(
-                "The first empire to hold {}% of the land wins. Losing every city still puts you out.",
-                shared::TERRITORY_WIN_PERMILLE / 10
+                "Hold {share}% of the settled land, with at least {cities} cities, for {minutes} minutes. Settled land is all the land inside anyone's borders. Everyone is told when an empire holds enough of it and sees the time run down. Rivals stop the countdown by taking a city or by settling more land themselves, and the next one starts from {minutes} minutes. Nobody wins this way before minute {earliest}: a countdown that starts early runs until then. A match with no opponents isn't won by land at all. A captured city's land counts at once, and the city once it has assimilated. The empires panel shows each empire's share. Losing every city still puts you out.",
+                share = shared::TERRITORY_WIN_PERMILLE / 10,
+                cities = shared::TERRITORY_CITIES,
+                minutes = shared::TERRITORY_HOLD_SECONDS / 60,
+                earliest = shared::TERRITORY_EARLIEST_SECONDS / 60
             ),
             VictoryCondition::Wonders => format!(
                 "The first empire to hold {wonders} <a href=\"wonders.html\">wonders</a> wins, at the moment its {nth} is finished. A city holds one wonder, so that takes {wonders} cities: your own, with <a href=\"technologies.html#civic\">Civic</a> research to allow them, or ones you capture. A wonder taken with a city counts once the city has assimilated. The empires panel shows how many each empire holds. Losing every city still puts you out.",

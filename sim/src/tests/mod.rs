@@ -25,6 +25,7 @@ mod save;
 mod scout;
 mod stances;
 mod temple;
+mod territory;
 mod tiers;
 mod trade;
 mod walls;

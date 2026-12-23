@@ -21,9 +21,11 @@
 //!   destroyed by `death_system`.
 //! - [`victory_system`]: counts assimilation down; when a captured city
 //!   has settled, works out who is out of the match by the match's
-//!   [`VictoryCondition`]; keeps land shares in a territory match; names the
-//!   first to hold enough land, or enough wonders, the winner of a match won
-//!   that way; and names the last player standing the winner.
+//!   [`VictoryCondition`]; keeps everyone's share of the land, and in a
+//!   territory match the countdown of whoever holds enough of what is
+//!   settled; names the first to run it out, or to hold enough wonders, the
+//!   winner of a match won that way; and names the last player standing the
+//!   winner.
 //!
 //! Everything here goes through units and buildings in id order, and keeps
 //! its own state on components that the state hash covers.
@@ -33,7 +35,8 @@ use std::collections::{BTreeMap, HashMap};
 use bevy_ecs::prelude::*;
 use shared::{
     BuildingAttack, BuildingType, Domain, EntityId, GameMap, LandRegions, PlayerId, PlayerStatus,
-    Stance, UnitType, VictoryCondition, TERRITORY_WIN_PERMILLE, WONDERS_TO_WIN,
+    Stance, UnitType, VictoryCondition, TERRITORY_CITIES, TERRITORY_EARLIEST_SECONDS,
+    TERRITORY_HOLD_SECONDS, TERRITORY_WIN_PERMILLE, WONDERS_TO_WIN,
 };
 
 use crate::components::*;
@@ -1077,9 +1080,9 @@ fn transfer_city(world: &mut World, city: Entity, to: PlayerId) {
 }
 
 /// Count assimilation down, put out the players who have lost, keep land
-/// shares in a territory match, and name the winner: of a territory or a
-/// wonders match the first to hold enough, of any match the last player
-/// left. See the module docs.
+/// shares and a territory match's countdown, and name the winner: of a
+/// territory or a wonders match the first to hold enough, of any match the
+/// last player left. See the module docs.
 pub fn victory_system(world: &mut World, mut land: Local<Option<(u64, u32)>>) {
     let rate = u64::from(world.resource::<TickScheduler>().tick_rate.max(1));
     let now = world.resource::<TickScheduler>().tick();
@@ -1136,28 +1139,21 @@ pub fn victory_system(world: &mut World, mut land: Local<Option<(u64, u32)>>) {
         resign(world, player);
     }
 
-    // Land shares, every whole second, in every match: a territory match is
-    // won by them, and the history's figures read them in any.
+    // Land shares, every whole second, in every match: the history's figures
+    // read them.
     if now % rate == 0 {
-        let shares = land_shares(world, &mut land);
-        let mut leader: Option<(u32, PlayerId)> = None;
-        {
-            let mut sim_world = world.resource_mut::<SimWorld>();
-            for state in sim_world.players.values_mut() {
-                state.land_share = shares.get(usize::from(state.id.0)).copied().unwrap_or(0);
-                let contending = state.capital.is_some() && state.status == PlayerStatus::Playing;
-                if condition == VictoryCondition::Territory
-                    && contending
-                    && state.land_share >= TERRITORY_WIN_PERMILLE
-                    && leader.is_none_or(|(share, _)| state.land_share > share)
-                {
-                    leader = Some((state.land_share, state.id));
-                }
-            }
+        let (held, all_land) = land_held(world, &mut land);
+        for state in world.resource_mut::<SimWorld>().players.values_mut() {
+            state.land_share = permille(held[usize::from(state.id.0)], all_land);
         }
-        // A territory match: the first to hold enough land wins.
-        if let Some((_, winner)) = leader {
-            win_outright(world, winner);
+        // A territory match: whoever holds enough of the land that is
+        // anyone's wins once their time is up.
+        if condition == VictoryCondition::Territory {
+            let ends = (now + u64::from(TERRITORY_HOLD_SECONDS) * rate)
+                .max(u64::from(TERRITORY_EARLIEST_SECONDS) * rate);
+            if let Some(winner) = count_down(world, &held, now, ends) {
+                win_outright(world, winner);
+            }
         }
     }
 
@@ -1194,9 +1190,55 @@ pub fn victory_system(world: &mut World, mut land: Local<Option<(u64, u32)>>) {
         .collect();
     if entrants >= 2 && standing.len() == 1 {
         if let Some(state) = sim_world.players.get_mut(&standing[0]) {
-            state.status = PlayerStatus::Won;
+            if state.status != PlayerStatus::Won {
+                state.status = PlayerStatus::Won;
+                // Not by their land, whatever was left of its countdown.
+                state.wins_at = None;
+            }
         }
     }
+}
+
+/// In a territory match: everyone's share of the settled land, and whether
+/// they hold enough of it to win. Someone who has begun to hold it wins at
+/// `ends`, and one who no longer does has their countdown stopped. Returns
+/// the player whose time is up at `now`. More than one can never hold
+/// enough at once: it is over half.
+fn count_down(world: &mut World, held: &[u32], now: u64, ends: u64) -> Option<PlayerId> {
+    const { assert!(TERRITORY_WIN_PERMILLE > 500) };
+    // Index 0 is the land that is nobody's.
+    let settled = held.iter().skip(1).sum();
+    let mut cities: BTreeMap<PlayerId, u32> = BTreeMap::new();
+    let mut towns = world.query_filtered::<&Owner, (
+        With<TownCenter>,
+        Without<UnderConstruction>,
+        Without<Assimilating>,
+    )>();
+    for owner in towns.iter(world) {
+        *cities.entry(owner.player_id).or_default() += 1;
+    }
+    let players = &mut world.resource_mut::<SimWorld>().players;
+    // Alone on the map, there is nobody to win it from.
+    let contested = players.values().filter(|s| s.capital.is_some()).count() > 1;
+    let mut winner = None;
+    for state in players.values_mut() {
+        state.settled_share = permille(held[usize::from(state.id.0)], settled);
+        if state.status == PlayerStatus::Won {
+            continue;
+        }
+        let holds = contested
+            && state.status == PlayerStatus::Playing
+            && state.capital.is_some()
+            && state.settled_share >= TERRITORY_WIN_PERMILLE
+            && cities
+                .get(&state.id)
+                .is_some_and(|n| *n >= TERRITORY_CITIES);
+        state.wins_at = holds.then(|| state.wins_at.unwrap_or(ends));
+        if state.wins_at.is_some_and(|tick| tick <= now) {
+            winner = Some(state.id);
+        }
+    }
+    winner
 }
 
 /// Players still in the match who began it with a capital, in id order,
@@ -1434,8 +1476,14 @@ pub(crate) fn resign(world: &mut World, player: PlayerId) {
     }
 }
 
-/// Each player's share of the map's land, in thousandths, by player id.
-fn land_shares(world: &World, land: &mut Option<(u64, u32)>) -> Vec<u32> {
+/// `tiles` of `all`, in thousandths, rounded down.
+fn permille(tiles: u32, all: u32) -> u32 {
+    (u64::from(tiles) * 1000 / u64::from(all.max(1))) as u32
+}
+
+/// How many tiles of land each player holds, by player id (the land that is
+/// nobody's at 0), and how many the map has.
+fn land_held(world: &World, land: &mut Option<(u64, u32)>) -> (Vec<u32>, u32) {
     let map = &world.resource::<WorldMap>().0;
     let territory = &world.resource::<TerritoryMap>().0;
     let digest = map.digest();
@@ -1453,8 +1501,5 @@ fn land_shares(world: &World, land: &mut Option<(u64, u32)>) -> Vec<u32> {
         }
         *land = Some((digest, count));
     }
-    let total = land.map_or(0, |(_, count)| count).max(1);
-    held.iter()
-        .map(|tiles| (u64::from(*tiles) * 1000 / u64::from(total)) as u32)
-        .collect()
+    (held, land.map_or(0, |(_, count)| count))
 }

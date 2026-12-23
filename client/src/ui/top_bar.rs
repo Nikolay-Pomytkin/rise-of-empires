@@ -84,9 +84,15 @@ pub(crate) fn top_bar_depth(width: f32) -> f32 {
     strip_height(width) + if width < COMPACT { 0.0 } else { DROP }
 }
 
-/// Space for the notices below the portrait or the second row.
-pub(super) fn below_center(ctx: &egui::Context) -> f32 {
+/// Just below the portrait or the second row, where a territory match's
+/// countdown goes.
+pub(super) fn under_bar(ctx: &egui::Context) -> f32 {
     top_bar_depth(ctx.viewport_rect().width()) + 10.0
+}
+
+/// Space for the notices below that.
+pub(super) fn below_center(ctx: &egui::Context) -> f32 {
+    under_bar(ctx) + super::land_race::depth(ctx)
 }
 
 fn paint_strip(ui: &egui::Ui, rect: Rect) {

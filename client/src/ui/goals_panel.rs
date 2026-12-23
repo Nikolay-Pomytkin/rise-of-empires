@@ -678,6 +678,8 @@ mod tests {
                 status: shared::PlayerStatus::Playing,
                 capital: None,
                 land_share: 0,
+                settled_share: 0,
+                wins_at: None,
                 trade_roads: Vec::new(),
                 ruler: None,
                 rares: Vec::new(),

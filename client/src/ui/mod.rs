@@ -20,6 +20,7 @@ mod guide_card;
 mod hints;
 mod hud_bar;
 mod idle_buttons;
+mod land_race;
 mod leader_medallion;
 mod limits;
 mod loading_note;
@@ -382,6 +383,9 @@ impl Plugin for UiPlugin {
                     city_labels::ui_city_labels,
                     loot_text::ui_loot_text,
                     ui_command_card,
+                    land_race::ui_land_countdown
+                        .after(top_bar::ui_top_bar)
+                        .before(planning::placement_prompt),
                     planning::placement_prompt.after(ui_command_card),
                     ui_minimap,
                     loading_note::ui_loading_note,
