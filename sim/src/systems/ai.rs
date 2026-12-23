@@ -16,7 +16,6 @@
 //! the human's input. A decision ([`decide`]) depends only on what it is
 //! given, that generator's state included.
 
-mod defence;
 mod economy;
 mod growth;
 mod intel;
@@ -142,10 +141,6 @@ pub struct AiProfile {
     /// Whether it trains the soldiers that beat those it has seen, and more
     /// of those its ruler makes stronger, rather than the usual mix.
     pub answers: bool,
-    /// Whether it meets those who come onto its land with as many as that
-    /// takes, and leaves the rest to what they are doing. Else everyone at
-    /// home goes after the nearest, and nobody sets out meanwhile.
-    pub measured: bool,
 }
 
 /// The even-handed workforce: food pays for every unit, wood for every
@@ -187,7 +182,6 @@ impl AiProfile {
             mends: false,
             scouts: 0,
             answers: false,
-            measured: false,
         };
         match difficulty {
             // Minutes, at 20 ticks a second.
@@ -221,7 +215,6 @@ impl AiProfile {
                 mends: true,
                 scouts: 2,
                 answers: true,
-                measured: true,
                 ..plain
             },
             AiDifficulty::Hard => Self {
@@ -243,7 +236,6 @@ impl AiProfile {
                 mends: true,
                 scouts: 2,
                 answers: true,
-                measured: true,
                 ..plain
             },
             // The tutorial's rival: a small town and a guard of two, which
@@ -741,7 +733,6 @@ struct UnitView {
     target: Option<EntityId>,
     /// Health, as a percentage of the current tier's maximum.
     health: u32,
-    tier: u8,
     /// A fishing boat sent to a fish site.
     fishing: bool,
     /// A caravan with a trade route, or waiting at its market for one.
@@ -772,7 +763,6 @@ struct BuildingView {
     slots: Option<u32>,
     /// Health, as a percentage of its maximum.
     health: u32,
-    hit_points: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1031,7 +1021,6 @@ fn collect_view(
             }),
             target: fighter.and_then(|f| f.target),
             health: health.current.saturating_mul(100) / health.max.max(1),
-            tier: unit.tier,
             fishing: fisher.is_some_and(|f| f.node.is_some()),
             trading: trader.is_some_and(|t| t.home.is_some() || t.away.is_some()),
             inside: inside.map(|inside| inside.0),
@@ -1065,7 +1054,6 @@ fn collect_view(
             queue_full: queue.is_some_and(|queue| !queue.can_queue()),
             slots: workplace.map(|workplace| workplace.slots),
             health: health.current.saturating_mul(100) / health.max.max(1),
-            hit_points: health.current,
         });
     }
     for (sim, pos, node) in nodes.iter() {
@@ -4784,7 +4772,6 @@ fn muster_post(home: &BuildingView, index: usize) -> (f32, f32) {
 
 #[cfg(test)]
 mod tests {
-    mod defence;
     mod growth;
     mod intel;
     mod land;
@@ -4875,7 +4862,6 @@ mod tests {
                 queue_full: false,
                 slots: None,
                 health: 100,
-                hit_points: 100,
             });
             id
         }
@@ -4895,7 +4881,6 @@ mod tests {
                 attacking: None,
                 target: None,
                 health: 100,
-                tier: 1,
                 fishing: false,
                 trading: false,
                 inside: None,
