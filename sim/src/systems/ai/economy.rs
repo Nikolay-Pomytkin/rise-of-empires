@@ -258,12 +258,18 @@ impl<'a> Turn<'a> {
     }
 
     /// What to sell for gold: when it has less than it wants, the resource
-    /// it has most of beyond its comfort, while that sells well.
+    /// it has most of beyond its comfort, while that sells well. For ships
+    /// against a stronger fleet it goes without comfort.
     pub(super) fn to_sell_for_gold(&self, traded: &[ResourceType]) -> Option<ResourceType> {
         if self.budget.gold >= self.gold_wanted() {
             return None;
         }
-        let plenty = |r: ResourceType| self.comfort() + self.saving.get(r) + 2 * shared::LOT;
+        let comfort = if self.has_no_gold_for_ships() {
+            0
+        } else {
+            self.comfort() + shared::LOT
+        };
+        let plenty = |r: ResourceType| comfort + self.saving.get(r) + shared::LOT;
         let prices = self.rules.market;
         traded
             .iter()
