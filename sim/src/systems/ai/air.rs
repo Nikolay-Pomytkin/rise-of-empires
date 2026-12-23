@@ -39,8 +39,9 @@ const REACH_TO_SPARE: f32 = 3.;
 /// all its hit points.
 const GOES_UP: u32 = 8;
 
-/// A share of a raid's hit points that guns do before anyone falls, and what
-/// more it takes until everyone has ([`Flak`]): measured in staged raids.
+/// What guns do to a raid, as a share of all its hit points, when the first
+/// squadron falls, and when the last does ([`Flak`]): measured in staged
+/// raids.
 const FIRST_FALLS: f32 = 0.4;
 const ALL_FALL: f32 = 1.1;
 /// How long a raid takes to turn about over its target, in half circles.
@@ -93,7 +94,8 @@ struct RivalBase {
     at: Point,
     squadrons: u32,
     tier: u8,
-    /// Most raids any of them has come home from.
+    /// Raids the most seasoned of them has come home from (more if it has
+    /// fought other squadrons: every burst counts).
     raids: u32,
 }
 
