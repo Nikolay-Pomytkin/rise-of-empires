@@ -169,8 +169,9 @@ fn dot(a: (f32, f32), b: (f32, f32)) -> f32 {
 /// tighter than a circle of radius `turn`. Where the goal lies inside that
 /// circle it flies straight on until it can turn on to it, or it would go
 /// round it for ever; and it turns about the circle's own middle, so that
-/// stays put and the goal stays where it was seen to be. Only arithmetic and
-/// square roots, so every machine agrees.
+/// stays put and the goal stays where it was seen to be. At the edge of the
+/// map there is no straight on, so there it turns. Only arithmetic and square
+/// roots, so every machine agrees.
 fn fly(
     at: (f32, f32),
     heading: (f32, f32),
@@ -196,8 +197,10 @@ fn fly(
             at.0 - heading.1 * side * turn,
             at.1 + heading.0 * side * turn,
         );
-        if apart(middle, goal) < turn * 0.98 {
-            straight(heading)
+        let on = straight(heading);
+        let over_the_map = on.0 .0.abs().max(on.0 .1.abs()) <= WORLD_HALF_EXTENT;
+        if apart(middle, goal) < turn * 0.98 && over_the_map {
+            on
         } else {
             let length = (1.0 + most * most).sqrt();
             let (cos, sin) = (1.0 / length, most / length * side);
@@ -685,6 +688,22 @@ mod tests {
             if tick > 150 {
                 let out = apart(at, middle);
                 assert!((ORBIT * 0.6..ORBIT * 1.4).contains(&out), "{out}");
+            }
+        }
+    }
+
+    #[test]
+    fn it_comes_back_from_the_edge_of_the_map() {
+        // Flying out, with its base inside its turning circle.
+        let edge = WORLD_HALF_EXTENT;
+        for (step, turn) in [(0.45, 4.0), (0.65, 5.0)] {
+            for from in [(edge - 6.1, -5.4), (edge, 0.5), (edge, 3.0)] {
+                let base = (edge - 2.5, 0.0);
+                let ticks = reach(from, (1.0, 0.0), base, (step, turn), LANDING);
+                assert!(
+                    ticks.is_some_and(|ticks| ticks < 150),
+                    "{from:?}: {ticks:?}"
+                );
             }
         }
     }
