@@ -1,12 +1,13 @@
 //! Aircraft: what an opponent bombs and with how many, what it guards and
 //! with how much, when it buys any, and that nobody plays any differently
 //! without them.
-use super::super::air::{look_up, AiAircraft, GunView, SquadronView};
+use super::super::air::{look_up, AiSquadrons, GunView, SquadronView};
 use super::*;
 use crate::tests::air as match_with;
 use crate::SimRuntime;
 
 const RIVAL: PlayerId = PlayerId(1);
+const OTHER: PlayerId = PlayerId(3);
 const INDUSTRIAL: usize = 6;
 const MODERN: usize = 7;
 const LAST: usize = 8;
@@ -83,9 +84,10 @@ fn airfield(
             at,
             tier,
             base: Some(base),
+            flying: false,
             ready: true,
-            bombing: None,
-            strikes: 0,
+            comes_for: None,
+            raids: 0,
         });
         if owner == ME {
             table.state.population += 3;
@@ -100,8 +102,9 @@ fn guns(table: &mut Table, owner: PlayerId, at: (f32, f32), count: usize) {
     let def = table.data.building_defs.for_type(kind).unwrap();
     let (gun, half) = (def.anti_air[0].clone(), def.footprint as f32 / 2.0);
     for _ in 0..count {
-        standing(table, owner, kind, at);
+        let building = standing(table, owner, kind, at);
         table.view.sky.guns.push(GunView {
+            building,
             owner,
             at,
             range: gun.range + half,
@@ -360,6 +363,41 @@ fn bombs_are_for_ships_and_engines_and_of_two_alike_the_one_that_takes_fewer() {
 }
 
 #[test]
+fn engines_and_ships_it_saw_standing_somewhere_may_still_be_there() {
+    let mut table = front(MODERN);
+    airfield(&mut table, ME, (-8.0, 8.0), (1, 1));
+    let place = (56.0, 20.0);
+    let line = (UnitType::Trebuchet, 1);
+    let engine = units(&mut table, RIVAL, line, place, 1)[0];
+    assert_eq!(raids(&table), [(place, 1)]);
+    let parked = table.view.units.pop().unwrap();
+    assert_eq!(parked.id, engine);
+    // Out of sight for `seconds`, and how it was when it was last seen.
+    let after = |seconds: u64, change: &dyn Fn(&mut Sighting)| {
+        let mut table = front(MODERN);
+        airfield(&mut table, ME, (-8.0, 8.0), (1, 1));
+        let mut last = Sighting::of(&parked, 0);
+        change(&mut last);
+        table.view.remembered.push(last);
+        let orders = turn_orders_as(&table, &hard(), |turn| {
+            turn.now = seconds * 20;
+            turn.send_raids(&Campaign::default());
+        });
+        raids_in(&orders)
+    };
+    // At 420 it is worth a raid for two minutes.
+    assert_eq!(after(1, &|_| ()), [(place, 1)]);
+    assert_eq!(after(120, &|_| ()), [(place, 1)]);
+    assert_eq!(after(125, &|_| ()), []);
+    // Somebody has looked since, or it was on the move.
+    assert_eq!(after(1, &|last| last.there = false), []);
+    assert_eq!(after(1, &|last| last.halted = false), []);
+    // Infantry aren't worth bombs, seen or remembered.
+    let infantry = |last: &mut Sighting| last.unit_type = UnitType::Infantry;
+    assert_eq!(after(1, &infantry), []);
+}
+
+#[test]
 fn siege_engines_on_their_way_to_it_come_first() {
     let (well, engine) = ((56.0, 6.0), (24.0, 10.0));
     let mut table = front(INDUSTRIAL);
@@ -432,16 +470,19 @@ fn its_squadrons_stay_to_meet_a_raid_on_what_they_guard() {
     let mut table = front(INDUSTRIAL);
     airfield(&mut table, ME, (-8.0, 8.0), (3, 1));
     standing(&mut table, RIVAL, BuildingType::OilWell, (56.0, 6.0));
-    let (near, far) = (
-        standing(&mut table, ME, BuildingType::OilWell, (-10.0, -6.0)),
-        standing(&mut table, ME, BuildingType::OilWell, (-55.0, -20.0)),
-    );
+    let (near, far) = ((-10.0, -6.0), (-55.0, -20.0));
     airfield(&mut table, RIVAL, (110.0, 0.0), (1, 1));
     let raider = table.view.sky.squadrons.len() - 1;
-    for (bombing, sent) in [(None, 1), (Some(far), 1), (Some(near), 0)] {
-        table.view.sky.squadrons[raider].ready = false;
-        table.view.sky.squadrons[raider].bombing = bombing;
-        assert_eq!(raids(&table).len(), sent, "{bombing:?}");
+    for (comes_for, sent) in [
+        (None, 1),
+        (Some((ME, far)), 1),
+        (Some((OTHER, near)), 1),
+        (Some((ME, near)), 0),
+    ] {
+        let raider = &mut table.view.sky.squadrons[raider];
+        (raider.flying, raider.ready) = (true, false);
+        raider.comes_for = comes_for;
+        assert_eq!(raids(&table).len(), sent, "{comes_for:?}");
     }
 }
 
@@ -474,71 +515,133 @@ fn it_keeps_the_oil_its_next_age_needs() {
     assert_eq!(raids(&table), [(well, 3)]);
 }
 
-#[test]
-fn a_squadron_has_a_look_before_a_raid_on_a_place_it_has_never_been_to() {
-    let well = (56.0, 6.0);
-    let mut table = front(INDUSTRIAL);
+/// `front` with three squadrons and `news` that old of the rival's city.
+fn curious(order: usize, news: u64) -> (Table, EntityId) {
+    let mut table = front(order);
     let base = airfield(&mut table, ME, (-8.0, 8.0), (3, 1));
+    let city = city_at(&table, THERE);
+    table.view.news.insert(city, news);
+    (table, base)
+}
+
+fn city_at(table: &Table, at: (f32, f32)) -> EntityId {
+    let mut buildings = table.view.buildings.iter();
+    buildings.find(|b| (b.x, b.z) == at).unwrap().id
+}
+
+/// One squadron from `base` over `place`.
+fn look(base: EntityId, (target_x, target_z): (f32, f32)) -> GameCommand {
+    GameCommand::Raid {
+        bases: vec![base],
+        target_x,
+        target_z,
+        squadrons: Some(1),
+    }
+}
+
+#[test]
+fn with_nothing_worth_bombs_one_squadron_looks_at_a_city() {
+    let minutes = |minutes: u64| minutes * 60 * 20;
+    let (mut table, base) = curious(INDUSTRIAL, u64::MAX);
+    assert_flown(&table, &[look(base, THERE)]);
+    let (old, _) = curious(INDUSTRIAL, minutes(3));
+    assert_eq!(raids(&old), [(THERE, 1)]);
+    let (fresh, _) = curious(INDUSTRIAL, minutes(3) - 1);
+    assert_eq!(raids(&fresh), []);
+    // Whatever comes of it, nobody else goes there for a while: no scout
+    // either.
+    let twice = turn_orders_as(&table, &hard(), |turn| {
+        turn.send_raids(&Campaign::default());
+        turn.send_raids(&Campaign::default());
+        assert!(!turn.wants_a_look(turn.enemy_cities().next().unwrap()));
+    });
+    assert_eq!(raids_in(&twice), [(THERE, 1)]);
+    // A raid comes first, and whoever that leaves has a look.
+    let well = (56.0, 20.0);
     standing(&mut table, RIVAL, BuildingType::OilWell, well);
+    assert_eq!(raids(&table), [(well, 3)]);
+    airfield(&mut table, ME, (-8.0, 14.0), (1, 1));
+    assert_eq!(raids(&table), [(well, 3), (THERE, 1)]);
+    // Neither costs its next age any oil.
+    let next = table.data.tech_tree.ages[MODERN - 1].cost;
+    table.state.resources = next;
+    table.state.resources.oil = next.oil + 39;
+    assert_eq!(raids(&table), [(well, 3)]);
+    table.state.resources.oil += 1;
+    assert_eq!(raids(&table).len(), 2);
+}
+
+#[test]
+fn it_looks_at_the_nearest_city_its_squadrons_reach() {
+    let (mut table, base) = curious(INDUSTRIAL, u64::MAX);
+    let more = [(20.0, 50.0), (-4.0, -62.0)];
+    for at in more {
+        let city = standing(&mut table, RIVAL, BuildingType::TownCenter, at);
+        table.view.news.insert(city, u64::MAX);
+    }
+    assert_flown(&table, &[look(base, more[0])]);
+    let city = city_at(&table, more[0]);
+    table.view.news.insert(city, 0);
+    assert_flown(&table, &[look(base, THERE)]);
+    // As far as they fly with a little to spare, and no farther: from corner
+    // to corner here is just enough.
+    for (x, away, looks) in [(24.0, 146.5, 1), (26.0, 147.6, 0)] {
+        let (mut table, base) = curious(INDUSTRIAL, u64::MAX);
+        let from = (-60.0, -60.0);
+        let field = building_mut(&mut table, base);
+        (field.x, field.z) = from;
+        let city = city_at(&table, THERE);
+        let city = building_mut(&mut table, city);
+        (city.x, city.z) = (x, 60.0);
+        assert!((apart(from, (x, 60.0)) - away).abs() < 0.1);
+        assert_eq!(raids(&table).len(), looks, "{away} tiles away");
+    }
+}
+
+#[test]
+fn it_looks_from_the_nearest_place_it_has_explored() {
+    // Nobody can be sent to bomb a place they have never seen.
+    let (mut table, base) = curious(INDUSTRIAL, u64::MAX);
     let mut seen = Exploration::new(64);
     seen.see(ME, 0.0, 0.0, 30.0);
-    table.seen = Some(seen.clone());
-    // Engines there may be gone by the time it has.
-    units(
-        &mut table,
-        RIVAL,
-        (UnitType::Trebuchet, 1),
-        (56.0, -20.0),
-        1,
-    );
-    let look = GameCommand::Cover {
-        bases: vec![base],
-        target_x: well.0,
-        target_z: well.1,
+    table.explored = Some(seen.clone());
+    let edge = turn_orders_as(&table, &hard(), |turn| {
+        turn.send_raids(&Campaign::default())
+    });
+    let [(at, 1)] = raids_in(&edge)[..] else {
+        panic!("{edge:?}")
     };
-    assert_flown(&table, &[look]);
-    // While it is on its way, that base sends nobody else.
-    table.view.sky.covers.push((base, well));
+    assert!(seen.has_seen(ME, at.0, at.1), "{at:?}");
+    let far = apart(at, THERE);
+    for z in -64..=64 {
+        for x in -64..=64 {
+            let other = (x as f32, z as f32);
+            assert!(!seen.has_seen(ME, other.0, other.1) || apart(other, THERE) >= far);
+        }
+    }
+    seen.see(ME, THERE.0, THERE.1 + 6.0, 3.0);
+    table.explored = Some(seen);
+    let nearer = (THERE.0, THERE.1 + 3.0);
+    assert_flown(&table, &[look(base, nearer)]);
+    // None of it: it only knows that a city is there.
+    let mut seen = Exploration::new(64);
+    seen.see(ME, 0.0, 0.0, 3.0);
+    table.explored = Some(seen);
     assert_flown(&table, &[]);
-    // Once it has seen the place, everyone comes home, and then they go.
-    seen.see(ME, well.0, well.1, 9.0);
-    table.seen = Some(seen);
-    let stop = GameCommand::Stop {
-        entities: vec![base],
-    };
-    assert_flown(&table, &[stop]);
-    table.view.sky.covers.clear();
-    assert_eq!(raids(&table), [(well, 3)]);
 }
 
 #[test]
 fn nobody_is_sent_to_look_past_guns_that_would_shoot_them_down() {
-    let (school, well) = ((50.0, -20.0), (56.0, 20.0));
-    let mut table = front(MODERN);
-    table.state.researched_techs.push("squadron_2".to_owned());
-    let base = airfield(&mut table, ME, (-8.0, 8.0), (3, 2));
-    standing(&mut table, RIVAL, BuildingType::OilWell, well);
-    let university = standing(&mut table, RIVAL, BuildingType::University, school);
-    scholars(&mut table, RIVAL, university, 4);
-    let mut seen = Exploration::new(64);
-    seen.see(ME, 0.0, 0.0, 30.0);
-    table.seen = Some(seen);
-    let look = |(target_x, target_z)| GameCommand::Cover {
-        bases: vec![base],
-        target_x,
-        target_z,
-    };
-    assert_flown(&table, &[look(school)]);
-    // A gun on the way there is little to three of them, and a lot to one:
-    // it looks somewhere else first.
-    guns(&mut table, RIVAL, (38.0, -14.0), 1);
-    assert_flown(&table, &[look(well)]);
-    // One already under way is called back.
-    table.view.sky.covers.push((base, school));
-    let stop = GameCommand::Stop {
-        entities: vec![base],
-    };
-    assert_flown(&table, &[stop]);
+    let (mut table, base) = curious(INDUSTRIAL, u64::MAX);
+    let other = (20.0, 50.0);
+    let city = standing(&mut table, RIVAL, BuildingType::TownCenter, other);
+    table.view.news.insert(city, u64::MAX);
+    assert_flown(&table, &[look(base, other)]);
+    // Two guns there are a lot to a single squadron: it looks elsewhere.
+    guns(&mut table, RIVAL, (20.0, 44.0), 2);
+    assert_flown(&table, &[look(base, THERE)]);
+    guns(&mut table, RIVAL, (THERE.0 - 6.0, THERE.1), 2);
+    assert_flown(&table, &[]);
 }
 
 /// What opponents see of the sky in a match.
@@ -546,12 +649,12 @@ fn sky_of(runtime: &mut SimRuntime) -> Sky {
     fn look(
         world: Res<SimWorld>,
         data: Res<GameData>,
-        aircraft: AiAircraft,
+        squadrons: AiSquadrons,
         (units, buildings, nodes): (AiUnits, AiBuildings, AiNodes),
         rares: Res<MapRares>,
     ) -> Sky {
         let view = collect_view(&units, &buildings, &nodes, &rares);
-        look_up(&aircraft, &view.buildings, &world.players, &data)
+        look_up(&squadrons, &view, &world.players, &data)
     }
     use bevy_ecs::system::RunSystemOnce;
     let world = runtime.world_mut();
@@ -564,9 +667,9 @@ fn it_sees_what_flies_and_what_shoots_at_it() {
     let (mut runtime, _) = match_with::air_match("industrial_age");
     let (base, squadrons) = match_with::airfield(&mut runtime, raider, (60.0, 60.0), 2);
     let well = (100.0, 110.0);
-    let target = match_with::building(&mut runtime, BuildingType::OilWell, victim, well);
+    match_with::building(&mut runtime, BuildingType::OilWell, victim, well);
     let gun = BuildingType::AntiAirGun;
-    match_with::building(&mut runtime, gun, victim, (60.0, 200.0));
+    let battery = match_with::building(&mut runtime, gun, victim, (60.0, 200.0));
     let seen = &mut runtime.world_mut().resource_mut::<Exploration>();
     seen.see_all(raider);
 
@@ -575,14 +678,15 @@ fn it_sees_what_flies_and_what_shoots_at_it() {
     for (squadron, id) in sky.squadrons.iter().zip(&squadrons) {
         assert_eq!((squadron.id, squadron.owner), (*id, raider));
         assert_eq!((squadron.base, squadron.at), (Some(base), (60.0, 60.0)));
-        assert_eq!((squadron.bombing, squadron.tier), (None, 1));
-        assert!(squadron.ready && squadron.strikes == 0);
+        assert_eq!((squadron.comes_for, squadron.tier), (None, 1));
+        assert!(squadron.ready && !squadron.flying && squadron.raids == 0);
     }
     // Nine tiles from its walls, a burst every half second.
     let [gun] = sky.guns[..] else {
         panic!("{:?}", sky.guns)
     };
     assert_eq!((gun.owner, gun.at), (victim, (60.0, 200.0)));
+    assert_eq!(gun.building, battery);
     assert_eq!((gun.range, gun.attack, gun.every), (10.0, 40, 10));
     let state = |runtime: &mut SimRuntime, player: PlayerId, age: &str| {
         let mut world = runtime.sim_world_mut();
@@ -592,36 +696,34 @@ fn it_sees_what_flies_and_what_shoots_at_it() {
     let better = sky_of(&mut runtime).guns[0];
     assert_eq!((better.range, better.attack), (12.0, 70));
 
-    // On their way they are after the well, and once their bombs are gone
-    // they have struck and are after nothing more.
-    let order = |runtime: &mut SimRuntime, command: GameCommand| {
-        let tick = runtime.current_tick() + 1;
-        runtime.enqueue_commands(vec![StampedCommand::new(tick, raider, tick, command)]);
-        runtime.step();
-    };
-    order(&mut runtime, match_with::raid(&[base], well));
+    // Its owner is told that they come for the well once they are sixty tiles
+    // from it, until their bombs are gone.
+    let tick = runtime.current_tick() + 1;
+    let raid = match_with::raid(&[base], well);
+    runtime.enqueue_commands(vec![StampedCommand::new(tick, raider, tick, raid)]);
     let mut stages = Vec::new();
     for _ in 0..60 * 20 {
         runtime.step();
-        for squadron in sky_of(&mut runtime).squadrons {
-            let stage = (squadron.bombing, squadron.strikes, squadron.ready);
-            if squadron.id == squadrons[0] && stages.last() != Some(&stage) {
+        for s in sky_of(&mut runtime).squadrons {
+            let stage = (s.flying, s.comes_for, s.ready);
+            if s.id == squadrons[0] && stages.last() != Some(&stage) {
+                if s.comes_for.is_some() && !stages.contains(&stage) {
+                    let away = apart(s.at, well);
+                    assert!((59.0..=60.0).contains(&away), "told at {away}");
+                }
                 stages.push(stage);
             }
         }
     }
-    let (out, back) = ((Some(target), 0, false), (None, 1, false));
-    assert_eq!(stages, [out, back, (None, 1, true)]);
-
-    let place = (90.0, 90.0);
-    assert!(sky_of(&mut runtime).covers.is_empty());
-    let cover = GameCommand::Cover {
-        bases: vec![base],
-        target_x: place.0,
-        target_z: place.1,
-    };
-    order(&mut runtime, cover);
-    assert_eq!(sky_of(&mut runtime).covers, [(base, place)]);
+    let told = Some((victim, well));
+    let expected = [
+        (true, None, false),
+        (true, told, false),
+        (true, None, false),
+        (false, None, false),
+        (false, None, true),
+    ];
+    assert_eq!(stages[stages.len() - 5..], expected, "{stages:?}");
 }
 
 /// `front` with its soldiers fighting at the rival's town center.
@@ -850,7 +952,7 @@ fn it_guards_more_places_the_more_airfields_raid_it_but_never_many() {
             airfield(&mut table, RIVAL, at, (3, tier));
         }
         for squadron in &mut table.view.sky.squadrons {
-            squadron.strikes = raids;
+            squadron.raids = raids;
         }
         all_guns(&mut table).len()
     };
@@ -889,7 +991,8 @@ fn raiders_overhead_move_none_of_its_soldiers() {
         let mut table = front(INDUSTRIAL);
         table.state.resources = ResourceBundle::ZERO;
         table.state.income.oil = 0;
-        let well = standing(&mut table, ME, BuildingType::OilWell, (-10.0, -6.0));
+        let well = (-10.0, -6.0);
+        standing(&mut table, ME, BuildingType::OilWell, well);
         units(&mut table, ME, (UnitType::Archer, 3), (2.0, 8.0), 9);
         let field = airfield(&mut table, RIVAL, (60.0, 8.0), (3, 1));
         let decide = |table: &Table| {
@@ -901,7 +1004,8 @@ fn raiders_overhead_move_none_of_its_soldiers() {
         for squadron in &mut table.view.sky.squadrons {
             assert_eq!(squadron.base, Some(field));
             (squadron.at, squadron.ready) = ((-9.0, -6.0), false);
-            (squadron.bombing, squadron.strikes) = (Some(well), 1);
+            (squadron.flying, squadron.raids) = (true, 1);
+            squadron.comes_for = Some((ME, well));
         }
         assert_eq!(quiet, decide(&table), "{level:?}");
     }
@@ -1047,9 +1151,10 @@ fn it_trains_as_many_squadrons_as_its_level_keeps_besides_its_army() {
                 tier: 1,
                 base: Some(base),
                 // Out over someone's land, it still has its berth.
+                flying: true,
                 ready: false,
-                bombing: None,
-                strikes: 1,
+                comes_for: None,
+                raids: 1,
             });
         }
         assert!(!ordered(&table), "{level:?} has all it wants");
@@ -1163,6 +1268,7 @@ fn single_minded() -> AiProfile {
         wonders: 0,
         fortifies: false,
         besieges: false,
+        scouts: 0,
         ..hard()
     }
 }

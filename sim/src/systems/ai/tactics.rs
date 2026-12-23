@@ -1,6 +1,8 @@
 //! A sortie is a fixed roster. Replacements train at home instead of
 //! crossing the map one at a time. Only this module issues military orders
 //! for the strategic profiles. All orders still go through the command queue.
+use super::defence::Answer;
+use super::intel::OLD_NEWS;
 use super::*;
 use serde::{Deserialize, Serialize};
 
@@ -57,9 +59,12 @@ const FIT_FOR_A_RUSH: u32 = 50;
 /// one as strong as it is, and after twice as long against anyone: an army
 /// that only waits is no threat.
 pub(super) const PATIENCE: u64 = 3 * 60 * SECOND;
-/// It sets out only with this many soldiers to each intruder on its land:
-/// those who stay deal with a few (or can't get at them, on another island).
+/// A level that isn't `measured` sets out only with this many soldiers to
+/// each intruder on its land: those who stay deal with a few (or can't get
+/// at them, on another island).
 const FEW_INTRUDERS: usize = 5;
+/// Those too few to meet a band wait this near the town center.
+const WAITS_WITHIN: f32 = 6.;
 /// A soldier already on its way to an intruder is sent after it again only
 /// this often.
 const CHASE_AGAIN: u64 = 3 * SECOND;
@@ -165,12 +170,12 @@ fn distance(a: Point, b: Point) -> f32 {
     shared::distance(a.0, a.1, b.0, b.1)
 }
 impl UnitView {
-    fn point(&self) -> Point {
+    pub(super) fn point(&self) -> Point {
         (self.x, self.z)
     }
 }
 impl BuildingView {
-    fn point(&self) -> Point {
+    pub(super) fn point(&self) -> Point {
         (self.x, self.z)
     }
 }
@@ -186,7 +191,7 @@ fn by_mount<'u>(group: &[&'u UnitView]) -> (Vec<&'u UnitView>, Vec<&'u UnitView>
 }
 
 impl<'a> Turn<'a> {
-    fn same_ground(&self, a: Point, b: Point) -> bool {
+    pub(super) fn same_ground(&self, a: Point, b: Point) -> bool {
         self.rules.map.is_land(a.0, a.1)
             && self.rules.map.is_land(b.0, b.1)
             && self
@@ -222,7 +227,7 @@ impl<'a> Turn<'a> {
         }
     }
 
-    fn closest_town(&self, at: Point) -> Option<&'a BuildingView> {
+    pub(super) fn closest_town(&self, at: Point) -> Option<&'a BuildingView> {
         self.towns()
             .filter(|t| {
                 self.same_ground(t.point(), at) || self.has_a_finished(BuildingType::Dockyard)
@@ -313,17 +318,11 @@ impl<'a> Turn<'a> {
         best.map(|(_, p)| p)
     }
 
-    /// Local troops protect their own island. A soldier busy on another
-    /// front or inside a castle never suppresses a local response.
-    fn home_guard(&mut self, guard: &[&UnitView], threats: &[&UnitView]) {
-        let mut posts = BTreeMap::new();
-        let mut groups: BTreeMap<EntityId, (Point, Vec<EntityId>)> = BTreeMap::new();
-        let mut intercepts: BTreeMap<EntityId, (Point, Vec<EntityId>)> = BTreeMap::new();
-        for (index, u) in guard.iter().enumerate() {
-            if u.engaged {
-                continue;
-            }
-            let threat = threats
+    /// Everyone fit for it goes for the intruder nearest to them.
+    fn everyone_out(&self, guard: &[&UnitView], threats: &[&UnitView]) -> Answer {
+        let mut answer = Answer::default();
+        for u in guard.iter().filter(|u| !u.engaged && u.health > 35) {
+            let nearest = threats
                 .iter()
                 .filter(|t| self.same_ground(t.point(), u.point()))
                 .min_by(|a, b| {
@@ -331,18 +330,43 @@ impl<'a> Turn<'a> {
                         .total_cmp(&distance(b.point(), u.point()))
                         .then(a.id.cmp(&b.id))
                 });
-            if let Some(t) = threat.filter(|_| u.health > 35) {
+            if let Some(t) = nearest {
+                answer.meets.insert(u.id, (t.id, t.point()));
+            }
+        }
+        answer
+    }
+
+    /// Local troops protect their own island: those who have an intruder to
+    /// go for or a place to wait at by `answer`, and the rest at their
+    /// posts. A soldier busy on another front or inside a castle never
+    /// suppresses a local response.
+    fn home_guard(&mut self, guard: &[&UnitView], answer: &Answer) {
+        let mut posts = BTreeMap::new();
+        let mut groups: BTreeMap<EntityId, (Point, Vec<EntityId>)> = BTreeMap::new();
+        let mut intercepts: BTreeMap<EntityId, (Point, Vec<EntityId>)> = BTreeMap::new();
+        for (index, u) in guard.iter().enumerate() {
+            if u.engaged {
+                continue;
+            }
+            if let Some(&(foe, at)) = answer.meets.get(&u.id) {
                 if u.moving && !self.turn_comes(u) {
                     continue;
                 }
                 intercepts
-                    .entry(t.id)
-                    .or_insert_with(|| (t.point(), vec![]))
+                    .entry(foe)
+                    .or_insert_with(|| (at, vec![]))
                     .1
                     .push(u.id);
                 continue;
             }
             if u.moving {
+                continue;
+            }
+            if let Some(&town) = answer.waits.get(&u.id) {
+                if distance(town, u.point()) > WAITS_WITHIN {
+                    self.advance_on(vec![u.id], town);
+                }
                 continue;
             }
             let Some(town) = self.closest_town(u.point()) else {
@@ -466,13 +490,33 @@ impl<'a> Turn<'a> {
         if self.profile.strategy == Strategy::Balanced {
             self.call_off_the_chase(&army);
             if !threats.is_empty() {
-                self.home_guard(&army, &threats);
+                let everyone = self.everyone_out(&army, &threats);
+                self.home_guard(&army, &everyone);
             } else if !self.attack() {
                 self.muster_soldiers();
             }
             return;
         }
         let sails = self.has_a_finished(BuildingType::Dockyard);
+        let measured = self.profile.measured;
+        let bands = if measured {
+            self.bands(&threats)
+        } else {
+            vec![]
+        };
+        let respond = |turn: &Self, army: &[&UnitView]| {
+            if measured {
+                turn.answer(army, &bands)
+            } else {
+                turn.everyone_out(army, &threats)
+            }
+        };
+        let mut answer = respond(self, &army);
+        let free_to_go = if measured {
+            answer.lets_go()
+        } else {
+            threats.len() * FEW_INTRUDERS <= army.len()
+        };
         let mut besieging = vec![];
         // In a match won by land: a rival who wins it before long unless a
         // city of theirs falls, and a countdown of its own to sit out.
@@ -516,12 +560,29 @@ impl<'a> Turn<'a> {
             });
             // Nothing at home matters more than a countdown it can stop.
             let against_the_clock = self.rival_winning().is_some_and(|(r, _)| r == s.enemy);
-            let emergency = !against_the_clock
+            answer = respond(self, &army);
+            let may_turn_back = !against_the_clock
+                && (at_the_city < 3 || at_the_city < 2 * self.enemy_near(&field));
+            let mut emergency = may_turn_back
+                && !measured
                 && threats.len() > army.len()
                 && threats
                     .iter()
-                    .any(|u| distance(home.point(), u.point()) < 12.)
-                && (at_the_city < 3 || at_the_city < 2 * self.enemy_near(&field));
+                    .any(|u| distance(home.point(), u.point()) < 12.);
+            // As many as its city needs turn back, or everyone if the rest
+            // would be no army any more.
+            if let Some((called, at)) = self
+                .called_back(&field, &answer, &bands)
+                .filter(|_| measured && may_turn_back)
+            {
+                emergency = (field.len() - called.len()) * 2 < s.sent as usize;
+                if !emergency {
+                    field.retain(|u| !called.contains(&u.id));
+                    s.main.retain(|id| !called.contains(id));
+                    s.wing.retain(|id| !called.contains(id));
+                    self.advance_on(called, at);
+                }
+            }
             // A long crossing can use most of the march allowance. Keep
             // fighting at the objective instead of lifting a working siege:
             // one with half of those who set out still at it, not the last
@@ -588,7 +649,7 @@ impl<'a> Turn<'a> {
                 army.retain(|u| !s.main.contains(&u.id) && !s.wing.contains(&u.id));
                 besieging.clone_from(&s.engines);
             }
-        } else if threats.len() * FEW_INTRUDERS <= army.len()
+        } else if free_to_go
             && !winning
             && self.now >= campaign.retry_at
             && self.now >= self.profile.first_attack
@@ -596,7 +657,9 @@ impl<'a> Turn<'a> {
             let fit = |u: &&UnitView| {
                 u.health >= 75 && !u.engaged && (sails || self.same_ground(u.point(), home.point()))
             };
+            let stays = |u: &&UnitView| measured && answer.meets.contains_key(&u.id);
             let mut ready: Vec<_> = army.iter().copied().filter(fit).collect();
+            ready.retain(|u| !stays(u));
             let wave = self.wave_size(ready.len());
             if ready.len() >= self.least_wave() {
                 // For a city it outnumbers, at once. For one held about as
@@ -629,7 +692,7 @@ impl<'a> Turn<'a> {
                 }
             }
         }
-        self.home_guard(&army, &threats);
+        self.home_guard(&army, &answer);
         let parked: Vec<_> = engines
             .into_iter()
             .filter(|u| !besieging.contains(&u.id))
@@ -743,6 +806,24 @@ impl<'a> Turn<'a> {
         (ready - reserve.min(ready)).max(2)
     }
 
+    /// Whether its army may set out within `ticks` for a city it picks by who
+    /// holds it: nobody is out now, and most of those it goes with are up.
+    /// Easy goes for the nearest, whoever holds it.
+    pub(super) fn may_march_within(&self, campaign: &Campaign, ticks: u64) -> bool {
+        self.profile.strategy != Strategy::Balanced
+            && campaign.sortie.is_none()
+            && self.goes_to_war_within(ticks)
+            && self.now + ticks >= campaign.retry_at
+            && self.soldiers().count() * 4 >= self.least_wave() * 3
+    }
+
+    /// The enemy city its army goes for next, as far as it can tell now.
+    pub(super) fn war_aim(&self) -> Option<&'a BuildingView> {
+        let home = self.towns().next()?;
+        let sails = self.has_a_finished(BuildingType::Dockyard);
+        self.objective(home, sails).map(|(city, _)| city)
+    }
+
     /// The enemy city to go for, and what holds it, in soldiers: the
     /// nearest, but one held by few before one held by many, and a capital
     /// that puts its owner out of the match before either.
@@ -766,18 +847,23 @@ impl<'a> Turn<'a> {
             .map(|(_, t, held)| (t, held))
     }
 
-    /// What stands between an attacker and city `t`: its owner's soldiers
-    /// near it, a quarter of those further off (few of whom come back in
-    /// time), those it trains meanwhile, and what shoots there, in soldiers.
+    /// What stands between an attacker and city `t`, as far as it knows: its
+    /// owner's soldiers near it, a quarter of those further off (few of whom
+    /// come back in time), those it trains meanwhile, and what shoots there,
+    /// in soldiers. Without a look at it lately, it counts on half as many
+    /// as it has itself.
     fn held_by(&self, t: &BuildingView) -> usize {
         let near = |at: Point| distance(at, t.point()) <= HOLDS_WITHIN;
         let quarters: usize = self
-            .view
-            .units
-            .iter()
-            .filter(|u| u.owner == t.owner && u.unit_type.is_land_military())
-            .map(|u| if near(u.point()) { 4 } else { 1 })
+            .known_soldiers()
+            .filter(|s| s.owner == t.owner && s.unit_type.is_land_military())
+            .map(|s| if s.there && near(s.point()) { 4 } else { 1 })
             .sum();
+        let guess = if self.news_of(t) > OLD_NEWS {
+            self.soldiers().count() / 2
+        } else {
+            0
+        };
         // Where they are trained, there will be more by the time it comes.
         let trained = self.view.buildings.iter().any(|b| {
             b.owner == t.owner
@@ -792,7 +878,7 @@ impl<'a> Turn<'a> {
         } else {
             0
         };
-        let soldiers = quarters.div_ceil(4) + coming;
+        let soldiers = quarters.div_ceil(4).max(guess) + coming;
         let walls: usize = self
             .view
             .buildings

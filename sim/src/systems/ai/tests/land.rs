@@ -17,6 +17,8 @@ fn plain(level: AiDifficulty) -> AiProfile {
             // With a stable up, it buys nothing for its style's sake.
             _ => Strategy::Warmonger,
         },
+        // Nor a scout: these tables have none.
+        scouts: 0,
         ..AiProfile::for_difficulty(level)
     }
 }
@@ -519,6 +521,7 @@ fn settlers_are_the_nearest_on_the_sites_side_of_the_water_if_anyone_is() {
                 trained: Vec::new(),
                 reassigned: Vec::new(),
                 given_up: Vec::new(),
+                scouting: Scouting::default(),
                 ..*turn
             };
             settlers = turn.take_settlers(site, count);
@@ -603,6 +606,23 @@ fn it_doesnt_pause_while_a_countdown_runs_and_soldiers_come_before_its_plans() {
         told(&mut table, ME, None);
         let orders = decide(&table, 0);
         assert!(!trains_army(&orders) && trains(&orders, UnitType::Citizen));
+    }
+}
+
+#[test]
+fn what_stops_a_countdown_comes_before_a_scout() {
+    for level in [AiDifficulty::Medium, AiDifficulty::Hard] {
+        let profile = AiProfile {
+            scouts: 1,
+            ..plain(level)
+        };
+        let mut table = losing(2);
+        table.state.resources = ResourceBundle::new(200, 100, 0);
+        let decide = |table: &Table| table.decide_as(&profile, 5_000, &mut fresh());
+        let orders = decide(&table);
+        assert!(trains_army(&orders) && !trains(&orders, UnitType::Scout));
+        told(&mut table, LEADER, None);
+        assert!(trains(&decide(&table), UnitType::Scout), "{level:?}");
     }
 }
 
