@@ -1032,7 +1032,7 @@ fn opponents() -> Page {
         scouts(AiDifficulty::Easy),
     );
     body.push_str("<p>On Medium and Hard they train the soldiers that beat the ones they have seen, so an army of one kind won't last: archers will meet cavalry, cavalry will meet infantry and infantry will meet archers. What they haven't seen they can't answer. They also have more of the soldiers that their ruler makes stronger.</p>\n");
-    body.push_str("<p>Opponents can guard gates and narrow approaches, withdraw wounded troops and call back as many of an expedition as a city in danger needs. On water maps they can send a warship to cover a landing and wait for most soldiers to get ashore before advancing.</p>\n");
+    body.push_str("<p>Opponents can guard gates and narrow approaches, withdraw wounded troops and call back as many of an expedition as it takes when a city is in danger or raiders are among their citizens. On water maps they can send a warship to cover a landing and wait for most soldiers to get ashore before advancing.</p>\n");
     let _ = writeln!(
         body,
         "<p>In a match won by <a href=\"victory.html#wonders\">wonders</a>, an opponent that raises wonders goes for all {wonders}: one in every city of its that has room, each as soon as it can pay for one (it saves up only for its first), and one that founds cities founds up to {wonders} of them.</p>",

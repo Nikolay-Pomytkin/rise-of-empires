@@ -1,6 +1,6 @@
 //! How it meets those who come onto its land.
 use super::*;
-use UnitType::{Archer, Cavalry, Infantry};
+use UnitType::{Archer, Cavalry, Citizen, Infantry};
 
 const RIVAL: PlayerId = PlayerId(1);
 
@@ -53,6 +53,38 @@ fn sent(orders: &[GameCommand]) -> Vec<(EntityId, (f32, f32))> {
         _ => Vec::new(),
     };
     orders.iter().flat_map(one).collect()
+}
+
+/// Citizens at work around `at`.
+fn work(t: &mut Table, count: usize, at: (f32, f32)) {
+    for n in 0..count {
+        t.unit(Citizen, None);
+        let u = t.view.units.last_mut().unwrap();
+        (u.x, u.z) = (at.0, at.1 + n as f32);
+    }
+}
+
+/// An expedition of 13 is `far` tiles from (8, 0) and one soldier at home
+/// when `others` come: how many are sent to `x`, and how many are still with
+/// the expedition.
+fn while_away(far: f32, x: f32, others: impl Fn(&mut Table)) -> (usize, usize) {
+    let mut t = at_home(&[(Infantry, 14)]);
+    let mut mind = fresh();
+    t.decide_as(&hard(), 100, &mut mind);
+    let wave: Vec<EntityId> = t.view.units[..13].iter().map(|u| u.id).collect();
+    let still = |mind: &Mind| {
+        let saved = ron::to_string(&mind.campaign).unwrap();
+        let is_with_it = |id: &&EntityId| saved.contains(&format!("({})", id.0));
+        wave.iter().filter(is_with_it).count()
+    };
+    assert_eq!(still(&mind), 13);
+    for u in &mut t.view.units[..13] {
+        (u.x, u.z, u.moving) = (8., -far, true);
+    }
+    others(&mut t);
+    let back = sent(&t.decide_as(&hard(), 110, &mut mind));
+    let back = back.iter().filter(|(_, at)| at.0 == x).count();
+    (back, still(&mind))
 }
 
 fn kinds(t: &Table, who: &[(EntityId, (f32, f32))]) -> Vec<UnitType> {
@@ -194,44 +226,59 @@ fn a_few_raiders_do_not_keep_its_army_at_home() {
 
 #[test]
 fn it_calls_back_as_many_as_its_city_needs_and_only_in_time() {
-    // One stayed at home, and a wave of 13 is `far` tiles from the city.
-    // Who goes for those at its gates, and who is still with the wave.
-    let away = |far: f32, siege: (UnitType, usize), hit_points: u32, taken: bool| {
-        let mut t = at_home(&[(Infantry, 14)]);
-        let mut mind = fresh();
-        t.decide_as(&hard(), 100, &mut mind);
-        let wave: Vec<EntityId> = t.view.units[..13].iter().map(|u| u.id).collect();
-        let still = |mind: &Mind| {
-            let saved = ron::to_string(&mind.campaign).unwrap();
-            let is_with_it = |id: &&EntityId| saved.contains(&format!("({})", id.0));
-            wave.iter().filter(is_with_it).count()
-        };
-        assert_eq!(still(&mind), 13);
-        for u in &mut t.view.units[..13] {
-            (u.x, u.z, u.moving) = (8., -far, true);
-        }
-        t.view.buildings[0].hit_points = hit_points;
-        if taken {
-            let city = &mut t.view.buildings[1];
-            (city.owner, city.assimilating) = (ME, true);
-        }
-        come(&mut t, siege.0, siege.1, (8., 0.));
-        let back = sent(&t.decide_as(&hard(), 110, &mut mind));
-        let back = back.iter().filter(|(_, at)| at.0 == 8.).count();
-        (back, still(&mind))
+    let away = |far: f32, siege: (UnitType, usize), hit_points: u32| {
+        while_away(far, 8., |t| {
+            t.view.buildings[0].hit_points = hit_points;
+            come(t, siege.0, siege.1, (8., 0.));
+        })
     };
     // Four at a city that falls to them in a minute: five turn back, and the
     // others go on.
-    assert_eq!(away(20., (Infantry, 4), 2400, false), (1 + 5, 8));
-    assert_eq!(away(60., (Infantry, 4), 2400, false), (1 + 5, 8));
+    assert_eq!(away(20., (Infantry, 4), 2400), (1 + 5, 8));
+    assert_eq!(away(60., (Infantry, 4), 2400), (1 + 5, 8));
     // So they do from a city they have just taken.
-    assert_eq!(away(60., (Infantry, 4), 2400, true), (1 + 5, 8));
+    let from_there = while_away(60., 8., |t| {
+        let city = &mut t.view.buildings[1];
+        (city.owner, city.assimilating) = (ME, true);
+        come(t, Infantry, 4, (8., 0.));
+    });
+    assert_eq!(from_there, (1 + 5, 8));
     // Three horsemen need two minutes: the one at home has to do.
-    assert_eq!(away(20., (Cavalry, 3), 2400, false), (1, 13));
+    assert_eq!(away(20., (Cavalry, 3), 2400), (1, 13));
     // Nor does anyone turn back when the city falls long before they are
     // there, or when all of them would make no difference.
-    assert_eq!(away(60., (Infantry, 4), 80, false), (1, 13));
-    assert_eq!(away(20., (Infantry, 60), 2400, false), (1, 13));
+    assert_eq!(away(60., (Infantry, 4), 80), (1, 13));
+    assert_eq!(away(20., (Infantry, 60), 2400), (1, 13));
     // Archers hardly scratch a town center.
-    assert_eq!(away(20., (Archer, 6), 2400, false), (1, 13));
+    assert_eq!(away(20., (Archer, 6), 2400), (1, 13));
+}
+
+#[test]
+fn it_calls_some_back_for_its_citizens_as_well() {
+    // Two horsemen in the fields, too many for the one who is at home.
+    let away = |citizens: usize, inside: bool| {
+        while_away(20., 20., |t| {
+            work(t, citizens, (24., 0.));
+            if inside {
+                let home = t.view.buildings[0].id;
+                t.view.units.last_mut().unwrap().inside = Some(home);
+            }
+            come(t, Cavalry, 2, (20., 0.));
+        })
+    };
+    assert_eq!(away(3, false), (2, 11));
+    // Not for a couple of them, nor for those they can't get at.
+    assert_eq!(away(2, false), (0, 13));
+    assert_eq!(away(3, true), (0, 13));
+    // Those among its citizens don't wait for others, who are more.
+    let mut t = at_home(&[(Infantry, 4)]);
+    come(&mut t, Infantry, 3, (-20., 0.));
+    come(&mut t, Infantry, 2, (20., 0.));
+    let to = |t: &Table| -> Vec<f32> {
+        let orders = sent(&t.decide_as(&hard(), 1, &mut fresh()));
+        orders.into_iter().map(|(_, at)| at.0).collect()
+    };
+    assert_eq!(to(&t), [-20.; 4]);
+    work(&mut t, 3, (24., 0.));
+    assert_eq!(to(&t), [20.; 3]);
 }

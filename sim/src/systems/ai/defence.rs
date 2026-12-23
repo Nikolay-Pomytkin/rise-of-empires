@@ -18,13 +18,18 @@ const ENOUGH: f32 = 1.3;
 const HOPELESS: f32 = 0.75;
 /// Intruders this near a town center have come for the city.
 const AT_THE_GATES: f32 = 14.;
+/// And those this near to so many of its citizens for them. Help has to be
+/// there in so many seconds: two horsemen kill a dozen in half a minute.
+const AMONG_THEM: f32 = 10.;
+const HUNTED: usize = 3;
+const CITIZENS_LAST: f32 = 45.;
 /// Those who can't keep up with horsemen nor shoot at them are only sent
 /// after some if nobody better is less than this many seconds further off.
 const CANT_CATCH: f32 = 10.;
 /// Nobody is called back for a city that stands this long, in seconds: those
 /// who are trained meanwhile will do.
 const STANDS: f32 = 90.;
-/// And nobody who gets there more than this long after it has fallen.
+/// And nobody who gets there more than this long after it is too late.
 const TOO_LATE: f32 = 20.;
 
 /// Intruders who have come together.
@@ -36,6 +41,8 @@ pub(super) struct Band<'u> {
     /// For those who have come for one of its cities, how long that stands,
     /// in seconds.
     city: Option<f32>,
+    /// Whether they are among its citizens.
+    hunts: bool,
 }
 
 impl Band<'_> {
@@ -44,6 +51,13 @@ impl Band<'_> {
         let far = self.who.iter().map(|u| (apart(u.point(), at), *u));
         far.min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.id.cmp(&b.1.id)))
             .expect("a band has somebody in it")
+    }
+
+    /// How long it can leave them to what they are doing, in seconds, if that
+    /// is worth calling anybody back for.
+    fn leaves(&self) -> Option<f32> {
+        let citizens = self.hunts.then_some(CITIZENS_LAST);
+        self.city.into_iter().chain(citizens).min_by(f32::total_cmp)
     }
 
     /// Whether all of them ride.
@@ -59,8 +73,8 @@ pub(super) struct Answer {
     pub meets: BTreeMap<EntityId, (EntityId, Point)>,
     /// Where those wait who are too few to go.
     pub waits: BTreeMap<EntityId, Point>,
-    /// The band at a city that those at home can't hold, by its place among
-    /// the bands, and what its defenders lack against it.
+    /// The band at a city or among its citizens that those at home can't
+    /// deal with, by its place among the bands, and what they lack for it.
     short: Option<(usize, f32)>,
 }
 
@@ -107,8 +121,8 @@ impl Turn<'_> {
     }
 
     /// The intruders, by who has come together: first those who are at a
-    /// city, the one that falls soonest before the others, then the
-    /// strongest.
+    /// city or among its citizens, where that is over soonest before the
+    /// others, then the strongest.
     pub(super) fn bands<'u>(&self, intruders: &[&'u UnitView]) -> Vec<Band<'u>> {
         let mut groups: Vec<Vec<&'u UnitView>> = Vec::new();
         for &u in intruders {
@@ -124,9 +138,9 @@ impl Turn<'_> {
         let mut bands: Vec<Band> = groups.into_iter().map(|who| self.band(who)).collect();
         let first = |band: &Band| band.who.iter().map(|u| u.id).min();
         bands.sort_by(|a, b| {
-            let falls = |band: &Band| band.city.unwrap_or(f32::MAX);
-            falls(a)
-                .total_cmp(&falls(b))
+            let leaves = |band: &Band| band.leaves().unwrap_or(f32::MAX);
+            leaves(a)
+                .total_cmp(&leaves(b))
                 .then(b.worth.total_cmp(&a.worth))
                 .then(first(a).cmp(&first(b)))
         });
@@ -143,6 +157,7 @@ impl Turn<'_> {
             worth: kinds.values().sum(),
             kinds,
             city: None,
+            hunts: false,
         };
         let falls = self.towns().filter_map(|town| {
             let armor = self.def(town.building_type)?.armor;
@@ -159,7 +174,12 @@ impl Turn<'_> {
                 .sum();
             (blows > 0.).then(|| town.hit_points as f32 / blows)
         });
-        band.city = falls.min_by(f32::total_cmp);
+        let is_hunted = |u: &&UnitView| {
+            let is_out = u.unit_type == UnitType::Citizen && u.inside.is_none();
+            is_out && u.owner == self.player && band.nearest(u.point()).0 <= AMONG_THEM
+        };
+        let hunts = self.view.units.iter().filter(is_hunted).count() >= HUNTED;
+        (band.city, band.hunts) = (falls.min_by(f32::total_cmp), hunts);
         band
     }
 
@@ -192,19 +212,16 @@ impl Turn<'_> {
             }
             free.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.id.cmp(&b.1.id)));
             let all = there + free.iter().map(|(_, u, _)| counts(u)).sum::<f32>();
-            match band.city {
-                None if all < band.worth * HOPELESS => {
-                    for (_, u, _) in free {
-                        if let Some(town) = self.closest_town(u.point()) {
-                            answer.waits.insert(u.id, town.point());
-                        }
+            if band.leaves().is_some() && all < band.worth && answer.short.is_none() {
+                answer.short = Some((index, band.worth * ENOUGH - all));
+            }
+            if band.city.is_none() && all < band.worth * HOPELESS {
+                for (_, u, _) in free {
+                    if let Some(town) = self.closest_town(u.point()) {
+                        answer.waits.insert(u.id, town.point());
                     }
-                    continue;
                 }
-                Some(_) if all < band.worth && answer.short.is_none() => {
-                    answer.short = Some((index, band.worth * ENOUGH - all));
-                }
-                _ => {}
+                continue;
             }
             for (_, u, foe) in free {
                 if there >= band.worth * ENOUGH {
@@ -218,10 +235,10 @@ impl Turn<'_> {
         answer
     }
 
-    /// Who of `field`, its army away from home, is called back to a city
-    /// that those at home can't hold: as many as it lacks, those who are
-    /// there soonest, and where to. Nobody if it stands long enough without
-    /// them, or falls long before they come.
+    /// Who of `field`, its army away from home, is called back to a city or
+    /// to citizens that those at home can't keep: as many as that lacks,
+    /// those who are there soonest, and where to. Nobody if the city stands
+    /// long enough without them, or it is over long before they come.
     pub(super) fn called_back(
         &self,
         field: &[&UnitView],
@@ -230,14 +247,14 @@ impl Turn<'_> {
     ) -> Option<(Vec<EntityId>, Point)> {
         let (index, lacks) = answer.short?;
         let band = &bands[index];
-        let stands = band.city.filter(|stands| *stands < STANDS)?;
+        let leaves = band.leaves().filter(|leaves| *leaves < STANDS)?;
         let at = band.who[0].point();
         let modifiers = self.modifiers();
         let mut way: Vec<(f32, &UnitView)> = field
             .iter()
             .filter(|u| u.health > 35)
             .map(|u| (self.takes(u, apart(u.point(), at)), *u))
-            .filter(|(takes, _)| *takes <= stands + TOO_LATE)
+            .filter(|(takes, _)| *takes <= leaves + TOO_LATE)
             .collect();
         way.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.id.cmp(&b.1.id)));
         let (mut called, mut help) = (Vec::new(), 0.);
