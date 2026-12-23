@@ -247,14 +247,15 @@ impl Waters {
     fn draw_the_chart(&mut self) {
         // The water of each square, piece by piece.
         let mut middles: Vec<Point> = vec![(0., 0.)];
+        let mut next = vec![];
         for square in 0..self.squares * self.squares {
             self.first.push(middles.len() as u16);
             let x0 = square % self.squares * SQUARE - self.half;
             let z0 = square / self.squares * SQUARE - self.half;
             let here =
                 |x: i32, z: i32| (x0..x0 + SQUARE).contains(&x) && (z0..z0 + SQUARE).contains(&z);
-            for (dx, dz) in (0..SQUARE * SQUARE).map(|i| (i % SQUARE, i / SQUARE)) {
-                let mut next = vec![(x0 + dx, z0 + dz)];
+            for tile in 0..SQUARE * SQUARE {
+                next.push((x0 + tile % SQUARE, z0 + tile / SQUARE));
                 let (mut tiles, mut sum) = (0., (0., 0.));
                 while let Some((x, z)) = next.pop() {
                     let Some(i) = self.index(x, z).filter(|_| here(x, z)) else {
@@ -273,11 +274,16 @@ impl Waters {
             }
         }
         self.first.push(middles.len() as u16);
-        // Two pieces are beside each other where their tiles are, and over a
-        // corner if there is nothing but water round it.
+        // Two pieces are beside each other where their tiles are, at the edge
+        // of a square, and over a corner if there is nothing but water round
+        // it.
         self.beside.resize(middles.len(), vec![]);
-        for (x, z) in
-            (-self.half..=self.half).flat_map(|z| (-self.half..=self.half).map(move |x| (x, z)))
+        let side = -self.half..=self.half;
+        let edge = |c: i32| (c + self.half) % SQUARE == SQUARE - 1;
+        for (x, z) in side
+            .clone()
+            .flat_map(|z| side.clone().map(move |x| (x, z)))
+            .filter(|&(x, z)| edge(x) || edge(z))
         {
             let piece = |x, z| self.index(x, z).map_or(0, |i| self.pieces[i]);
             let [a, b, c, d] = [
