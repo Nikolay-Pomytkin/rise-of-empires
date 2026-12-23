@@ -130,11 +130,19 @@ fn it_does_without_a_scout_it_has_lost_for_a_while() {
     t.view.units.pop();
     assert!(!hires(&t, &hard(), 200 + 2 * MINUTE - 1, &mut mind));
     assert!(hires(&t, &hard(), 200 + 2 * MINUTE, &mut mind));
+    // One lost long after that: from when it is missed.
+    scout(&mut t, (0., 4.));
+    assert!(!hires(&t, &hard(), 10 * MINUTE, &mut mind));
+    t.view.units.pop();
+    assert!(!hires(&t, &hard(), 11 * MINUTE, &mut mind));
+    assert!(!hires(&t, &hard(), 13 * MINUTE - 1, &mut mind));
+    assert!(hires(&t, &hard(), 13 * MINUTE, &mut mind));
     // Neither: one is enough once it has found everyone.
     let found = city(&mut t, (60., 0.), 0);
     assert!(!hires(&t, &hard(), 20 * MINUTE, &mut mind));
     t.view.units.pop();
-    assert!(hires(&t, &hard(), 20 * MINUTE, &mut mind));
+    assert!(!hires(&t, &hard(), 21 * MINUTE, &mut mind));
+    assert!(hires(&t, &hard(), 23 * MINUTE, &mut mind));
     // And with nobody left to look for or at, none.
     t.view.buildings.retain(|b| b.id != found);
     t.view.capitals.remove(&RIVAL);

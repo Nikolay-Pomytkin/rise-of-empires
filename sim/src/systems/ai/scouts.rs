@@ -38,8 +38,8 @@ const SHY: f32 = 1.5;
 const FLEES: f32 = 16.;
 /// An errand that has taken this long comes to nothing.
 const GIVES_UP: u64 = 4 * 60 * 20;
-/// It hires no scout for this long after the last, in ticks: riding into a
-/// city is dangerous, and it has better uses for its food.
+/// It hires no scout for this long after the last, or after it has lost one,
+/// in ticks: whoever kills its scouts keeps it in the dark for a while.
 const HIRES_AGAIN: u64 = 2 * 60 * 20;
 /// With nothing for its scouts to do, it thinks about them again after this
 /// long.
@@ -73,8 +73,9 @@ pub(super) struct Scouting {
     sent: BTreeMap<EntityId, u64>,
     /// Spots nobody got to.
     out_of_reach: BTreeSet<(i16, i16)>,
-    /// Scouts it has hired so far.
+    /// Scouts it has hired so far, and those it had at its last decision.
     hired: u32,
+    had: u32,
     hires_again: u64,
     idle_until: u64,
 }
@@ -104,6 +105,7 @@ impl Scouting {
             tile(&mut h, *spot);
         }
         h.u32(self.hired);
+        h.u32(self.had);
         h.u64(self.hires_again);
         h.u64(self.idle_until);
         h.finish()
@@ -160,6 +162,10 @@ impl<'a> Turn<'a> {
     pub(super) fn send_scouts(&mut self, campaign: &Campaign) {
         let marches = self.may_march_within(campaign, LOOK_BEFORE_WAR);
         let scouts = self.scouts();
+        if scouts.len() < self.scouting.had as usize {
+            self.scouting.hires_again = self.now + HIRES_AGAIN;
+        }
+        self.scouting.had = scouts.len() as u32;
         self.scouting
             .errands
             .retain(|scout, _| scouts.iter().any(|u| u.id == *scout));
