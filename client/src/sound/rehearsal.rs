@@ -358,8 +358,9 @@ fn write_wav(path: &std::path::Path, samples: &[f32]) {
 }
 
 /// How many times a minute each sound is heard through a whole match, from
-/// close by, from the usual height and from high up; and whether the mix ever
-/// clips with every slider at the top.
+/// close by, from the usual height and from high up, and how high the mix
+/// peaks: without music at the usual settings, or with `LOUD=1` with
+/// everything as loud as it goes.
 #[test]
 #[ignore = "plays a whole match three times over"]
 fn count_a_match() {
@@ -369,10 +370,16 @@ fn count_a_match() {
     let counted: Vec<_> = std::thread::scope(|threads| {
         let runs = zooms.map(|zoom| {
             threads.spawn(move || {
-                let settings = Settings {
+                let mut settings = Settings {
                     music_volume: 0.0,
                     ..Settings::default()
                 };
+                if number("LOUD", 0.0) > 0.0 {
+                    settings.master_volume = 1.0;
+                    settings.music_volume = 1.0;
+                    settings.effects_volume = 1.0;
+                    settings.ambience_volume = 1.0;
+                }
                 let mut play = Rehearsal::new(seed, zoom, settings);
                 let mut heard = BTreeMap::<(u8, u8), u32>::new();
                 let mut spent = [0.0f32; 5];

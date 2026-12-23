@@ -500,13 +500,15 @@ mod tests {
         assert!(!session.feedback.marches.contains_key(&EntityId(1)));
         assert!(session.feedback.marches.contains_key(&EntityId(2)));
         next.tick += 40;
-        assert_eq!(session.feedback.refusals, 0);
         session.show(next, false);
         assert!(session.feedback.marches.is_empty());
         assert!(session.feedback.notice.is_some());
-        assert_eq!(session.feedback.refusals, 1);
+        // Nobody clicked, so it isn't heard as a click refused is.
+        assert_eq!(session.feedback.refusals, 0);
         session.feedback.tick(2.);
         assert!(session.feedback.notice.is_none());
+        session.feedback.explain(Some("No"));
+        assert_eq!(session.feedback.refusals, 1);
     }
 
     #[test]

@@ -28,11 +28,11 @@ const SEA: usize = 2;
 const WIND: usize = 3;
 const NIGHT: usize = 4;
 pub(super) const BEDS: [Bed; 5] = [
-    bed("forest", 0.34, 17.0),
-    bed("river", 0.40, 15.0),
-    bed("sea", 0.46, 21.0),
-    bed("wind", 0.34, 19.0),
-    bed("night", 0.40, 17.0),
+    bed("forest", 0.58, 17.0),
+    bed("river", 0.66, 15.0),
+    bed("sea", 0.76, 21.0),
+    bed("wind", 0.60, 19.0),
+    bed("night", 0.75, 17.0),
 ];
 
 const fn bed(file: &'static str, gain: f32, seconds: f32) -> Bed {

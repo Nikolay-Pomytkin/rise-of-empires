@@ -187,9 +187,9 @@ const TABLE: [Spec; Cue::Owl as usize + 1] = {
         spec(Cue::Research, News, &["research"], 0.34, 1.0, 1),
         spec(Cue::Tick, News, &["tick"], 0.70, 0.5, 1),
         spec(Cue::Chat, News, &["chat"], 0.34, 0.8, 1),
-        spec(Cue::News, News, &["news"], 0.28, 4.0, 1),
-        spec(Cue::Built, News, &["built"], 0.27, 5.0, 1),
-        spec(Cue::Trained, News, &["trained"], 0.22, 8.0, 1),
+        spec(Cue::News, News, &["news"], 0.33, 4.0, 1),
+        spec(Cue::Built, News, &["built"], 0.34, 5.0, 1),
+        spec(Cue::Trained, News, &["trained"], 0.28, 8.0, 1),
         spec(Cue::Refused, Hand, &["refused"], 0.42, 0.3, 1),
         spec(Cue::Deal, Hand, &["coins", "coins_2"], 0.27, 0.12, 1),
         spec(Cue::Order, Hand, &["order"], 0.17, 0.115, 1),
@@ -232,10 +232,10 @@ const TABLE: [Spec; Cue::Owl as usize + 1] = {
         spec(Cue::Harbor, Work, &["harbor"], 0.33, 7.8, 1),
         spec(Cue::Market, Work, &["market"], 0.29, 6.7, 1),
         spec(Cue::Stable, Work, &["snort"], 0.23, 14.0, 1),
-        spec(Cue::Gull, Nature, &["gull", "gull_2"], 0.26, 9.0, 1),
-        spec(Cue::Bird, Nature, &["bird", "bird_2", "bird_3", "bird_4"], 0.26, 2.0, 1),
-        spec(Cue::Dove, Nature, &["dove"], 0.26, 12.0, 1),
-        spec(Cue::Owl, Nature, &["owl"], 0.26, 14.0, 1),
+        spec(Cue::Gull, Nature, &["gull", "gull_2"], 0.33, 9.0, 1),
+        spec(Cue::Bird, Nature, &["bird", "bird_2", "bird_3", "bird_4"], 0.33, 2.0, 1),
+        spec(Cue::Dove, Nature, &["dove"], 0.33, 12.0, 1),
+        spec(Cue::Owl, Nature, &["owl"], 0.33, 14.0, 1),
     ]
 };
 
