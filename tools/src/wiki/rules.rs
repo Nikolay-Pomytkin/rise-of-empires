@@ -1022,7 +1022,7 @@ fn opponents() -> Page {
     ] {
         let _ = writeln!(body, "<li><b>{}</b> {description}</li>", strategy.label());
     }
-    body.push_str("</ul>\n<p>On Easy an army marches directly on a city. On Medium and Hard, watch for troops coming around the side. They can raid a staffed workplace if it lacks defenders, then rejoin the main attack. A few soldiers near an exposed farm can deter a raid. Don't count on leading their guards into an ambush: on Medium and Hard they turn back a few tiles outside their border.</p>\n");
+    body.push_str("</ul>\n<p>On Easy an army marches directly on a city. On Medium and Hard, watch for troops coming around the side. They can raid a staffed workplace if it lacks defenders, then rejoin the main attack. A few soldiers near an exposed farm can deter a raid. Don't count on leading their guards into an ambush: on Medium and Hard they turn back a few tiles outside their border, and wait there for a while in case you return.</p>\n");
     let scouts = |level| sim::systems::AiProfile::for_difficulty(level).scouts;
     let _ = writeln!(
         body,
