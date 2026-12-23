@@ -607,7 +607,7 @@ fn combat(data: &Data) -> Page {
             })
             .collect();
         counters.push(format!(
-            "{} beat {}",
+            "{}: more damage to {}",
             unit_of(data, unit),
             targets.join(", ")
         ));

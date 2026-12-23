@@ -8,6 +8,9 @@ type Point = (f32, f32);
 const SECOND: u64 = 20;
 const RECOVER: u64 = 30 * SECOND;
 const MAX_MARCH: u64 = 6 * 60 * SECOND;
+/// How far past its city's border an opponent that never sets out follows
+/// anyone, in tiles.
+const CHASE: f32 = 8.0;
 
 #[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Campaign {
@@ -270,6 +273,27 @@ impl<'a> Turn<'a> {
         }
     }
 
+    /// An opponent that never sets out stays by its own land. An order to
+    /// meet an intruder has no leash, so a soldier would follow one who runs
+    /// all the way home: past [`CHASE`] it walks back to its post instead.
+    fn call_off_the_chase(&mut self, army: &[&UnitView]) {
+        if self.profile.first_attack < u64::MAX {
+            return;
+        }
+        for (index, u) in army.iter().enumerate().filter(|(_, u)| u.engaged) {
+            let Some(town) = self.closest_town(u.point()) else {
+                continue;
+            };
+            if distance(town.point(), u.point()) <= BORDER_RADIUS + CHASE {
+                continue;
+            }
+            let (x, z) = muster_post(town, index);
+            if let Some(post) = self.rules.map.nearest_land(x, z, 4) {
+                self.march(vec![u.id], post);
+            }
+        }
+    }
+
     fn rally(&mut self, units: &[&UnitView]) {
         let mut rallies: BTreeMap<EntityId, (Point, Vec<EntityId>)> = BTreeMap::new();
         for u in units {
@@ -322,6 +346,7 @@ impl<'a> Turn<'a> {
         // Keep the tutorial and Easy attack orders simple. All levels
         // answer intruders with troops on the correct island.
         if self.profile.strategy == Strategy::Balanced {
+            self.call_off_the_chase(&army);
             if !threats.is_empty() {
                 self.home_guard(&army, &threats);
             } else if !self.attack() {
