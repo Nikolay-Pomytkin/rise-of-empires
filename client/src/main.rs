@@ -24,6 +24,7 @@ mod history;
 mod http;
 mod input;
 mod iso;
+mod keys;
 mod net;
 mod overlays;
 mod pacing;

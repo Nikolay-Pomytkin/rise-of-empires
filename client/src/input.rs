@@ -10,10 +10,13 @@ use shared::{BuildingType, EntityId, EntityType, GameCommand, PlayerId, RallyPoi
 
 use crate::game_state::GameState;
 use crate::iso::screen_to_grid;
+use crate::keys::Action;
 use crate::presentation::SimVisual;
 use crate::session::SimSession;
 
 mod intent;
+#[cfg(test)]
+mod key_tests;
 pub(crate) mod orders;
 
 pub struct InputPlugin;
@@ -66,9 +69,9 @@ pub struct InputState {
     /// The left press under way gave the armed order: letting it go
     /// selects nothing, so the soldiers it went to stay selected.
     pub order_press: bool,
-    /// How long A has been held, in seconds: held to pan the camera, it
-    /// doesn't arm an attack-move.
-    pub a_held: f32,
+    /// How long the key that armed an order has been held, in seconds: one
+    /// that also pans the camera (A) is held for that, and arms nothing.
+    pub armed_held: f32,
     /// A right-button press on open ground with units selected, waiting
     /// for its release: a click there is a move, a drag a formation.
     pub right_press: Option<RightPress>,
@@ -100,6 +103,14 @@ impl Armed {
                 target_x: at.x,
                 target_z: at.y,
             },
+        }
+    }
+
+    /// What arms it.
+    fn action(self) -> Action {
+        match self {
+            Armed::AttackMove => Action::AttackMove,
+            Armed::Patrol => Action::Patrol,
         }
     }
 
@@ -211,10 +222,9 @@ pub struct BuildingPlacementState {
 }
 
 const DRAG_THRESHOLD: f32 = 6.0;
-/// Seconds A must be held for it to count as panning, not attack-move.
+/// Seconds a key that also pans the camera must be held for it to count as
+/// panning, not as the order it arms.
 const PAN_HOLD: f32 = 0.25;
-/// Arms a patrol for the selected soldiers. The command card shows it.
-pub const PATROL_KEY: KeyCode = KeyCode::KeyP;
 
 pub fn handle_pointer(
     time: Res<Time>,
@@ -232,7 +242,10 @@ pub fn handle_pointer(
     art_loading: Res<crate::render::MatchArtLoading>,
     tips: Res<crate::ui::Tips>,
     fog: Option<Res<crate::fog::FogOfWar>>,
+    settings: Res<crate::settings::Settings>,
 ) {
+    let keys = &settings.keys;
+    let tapped = |action| keys.just_pressed(action, &keyboard);
     session.feedback.tick(time.delta_secs());
     input_state.inspect = false;
     input_state.order_cursor = default();
@@ -257,8 +270,7 @@ pub fn handle_pointer(
         Err(_) => (false, false),
     };
 
-    input_state.inspect =
-        !keyboard_blocked && keyboard.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
+    input_state.inspect = !keyboard_blocked && keys.pressed(Action::ShowOrders, &keyboard);
     let cursor = window.cursor_position();
     if let Some(cursor) = cursor {
         input_state.mouse_screen = Some(cursor);
@@ -303,23 +315,23 @@ pub fn handle_pointer(
         placement.placing = None;
     } else if keyboard.just_pressed(KeyCode::Escape) && placement.catalog_focus.is_some() {
         placement.catalog_focus = None;
-    } else if keyboard.just_pressed(KeyCode::KeyS) && !selection.is_empty() {
+    } else if tapped(Action::Stop) && !selection.is_empty() {
         input_state.armed = None;
         session.enqueue(GameCommand::Stop {
             entities: selection.selected.clone(),
         });
-    } else if DELETE_KEYS.iter().any(|&key| keyboard.just_pressed(key)) {
+    } else if tapped(Action::Delete) {
         let doomed = own_units_selected(&session, &selection);
         if !doomed.is_empty() {
             session.enqueue(GameCommand::Delete { entities: doomed });
         }
-    } else if keyboard.just_pressed(KeyCode::KeyA)
+    } else if tapped(Action::AttackMove)
         && !fighters.is_empty()
         && placement.placing.is_none()
         && placement.catalog_focus.is_none()
     {
         input_state.armed = Some(Armed::AttackMove);
-    } else if keyboard.just_pressed(PATROL_KEY)
+    } else if tapped(Action::Patrol)
         && !fighters.is_empty()
         && placement.placing.is_none()
         && placement.catalog_focus.is_none()
@@ -327,14 +339,18 @@ pub fn handle_pointer(
         input_state.armed = Some(Armed::Patrol);
     }
     // A is also the camera's pan-left key: held down to pan, it disarms
-    // the attack-move it armed.
-    if keyboard.pressed(KeyCode::KeyA) {
-        input_state.a_held += time.delta_secs();
-        if input_state.a_held > PAN_HOLD && input_state.armed == Some(Armed::AttackMove) {
+    // the attack-move it armed. So does any other key given both.
+    let panning = input_state
+        .armed
+        .map(Armed::action)
+        .filter(|&action| keys.pans(action) && keys.pressed(action, &keyboard));
+    if panning.is_some() {
+        input_state.armed_held += time.delta_secs();
+        if input_state.armed_held > PAN_HOLD {
             input_state.armed = None;
         }
     } else {
-        input_state.a_held = 0.0;
+        input_state.armed_held = 0.0;
     }
 
     // A right-button press on open ground is settled when it is let go: a
@@ -701,10 +717,6 @@ fn trainers_only(session: &SimSession, selection: &SelectionState) -> Vec<Entity
         .map(|e| e.id)
         .collect()
 }
-
-/// The keys that delete the selected units: Delete, and Backspace, which is
-/// what a Mac keyboard's delete key sends.
-const DELETE_KEYS: [KeyCode; 2] = [KeyCode::Delete, KeyCode::Backspace];
 
 /// The selected units of the player's own, which they may delete.
 pub fn own_units_selected(session: &SimSession, selection: &SelectionState) -> Vec<EntityId> {

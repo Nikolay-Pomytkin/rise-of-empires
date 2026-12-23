@@ -35,6 +35,7 @@ use super::selection::UnitStats;
 use super::theme::{self, palette};
 use super::tooltip;
 use crate::input::{Armed, BuildingPlacementState, SelectionState};
+use crate::keys::{Action, Keys};
 use crate::render::ArtAssets;
 use crate::session::SimSession;
 
@@ -170,15 +171,9 @@ pub(super) fn aside(
     }
 }
 
-/// Keyboard shortcuts for the army's orders. `input.rs` handles the keys;
-/// the card shows them.
-const ATTACK_MOVE_KEY: &str = "A";
-const PATROL_KEY: &str = "P";
-const STOP_KEY: &str = "S";
-
 /// The army card's orders, in the order of their tiles: the two that wait
 /// for a click on the map, then stop.
-fn order_tiles(armed: Option<Armed>) -> [Tile; 3] {
+fn order_tiles(armed: Option<Armed>, keys: &Keys) -> [Tile; 3] {
     let waiting = |order: Armed, otherwise: &str| {
         if armed == Some(order) {
             "Click the map"
@@ -197,7 +192,7 @@ fn order_tiles(armed: Option<Armed>) -> [Tile; 3] {
                 .to_owned(),
             enabled: true,
             selected: armed == Some(Armed::AttackMove),
-            hotkey: Some(ATTACK_MOVE_KEY),
+            hotkey: keys.cap(Action::AttackMove),
             mark: Some(Mark::AttackMove),
             ..Default::default()
         },
@@ -210,7 +205,7 @@ fn order_tiles(armed: Option<Armed>) -> [Tile; 3] {
                 .to_owned(),
             enabled: true,
             selected: armed == Some(Armed::Patrol),
-            hotkey: Some(PATROL_KEY),
+            hotkey: keys.cap(Action::Patrol),
             mark: Some(Mark::Patrol),
             ..Default::default()
         },
@@ -221,7 +216,7 @@ fn order_tiles(armed: Option<Armed>) -> [Tile; 3] {
                       their stance allows."
                 .to_owned(),
             enabled: true,
-            hotkey: Some(STOP_KEY),
+            hotkey: keys.cap(Action::Stop),
             mark: Some(Mark::Stop),
             ..Default::default()
         },
@@ -280,9 +275,6 @@ fn shared_stance(snapshot: &WorldSnapshot, units: &[EntityId]) -> Option<Stance>
     stances.all(|stance| stance == Some(first)).then_some(first)
 }
 
-/// Keyboard shortcut for the Explore order.
-const EXPLORE_KEY: (KeyCode, &str) = (KeyCode::KeyE, "E");
-
 /// What the Explore button does for `scouts`: sends them off to explore,
 /// or, if they all are already, stops them.
 fn explore_toggle(scouts: &[EntityId], exploring: bool) -> GameCommand {
@@ -326,8 +318,8 @@ struct Tile {
     badge: Option<usize>,
     /// The unit this building can train, at its owner's current tier.
     recruit: Option<UnitStats>,
-    /// Keyboard shortcut, drawn in the other corner.
-    hotkey: Option<&'static str>,
+    /// Keyboard shortcut, drawn in the other corner (`Keys::cap`).
+    hotkey: Option<String>,
     /// The picture of a building or a unit.
     icon: Option<theme::Portrait>,
     /// What an order shows in place of a picture.
@@ -369,26 +361,6 @@ fn trades(session: &SimSession, unit: UnitType) -> bool {
         .as_ref()
         .and_then(|info| info.unit_def(unit))
         .is_some_and(|def| def.trades)
-}
-
-/// Keyboard shortcut for training a unit.
-fn train_hotkey(unit: UnitType) -> Option<(KeyCode, &'static str)> {
-    match unit {
-        UnitType::Citizen => Some((KeyCode::KeyC, "C")),
-        UnitType::FishingBoat => Some((KeyCode::KeyF, "F")),
-        UnitType::Scholar => Some((KeyCode::KeyR, "R")),
-        UnitType::Infantry => Some((KeyCode::KeyI, "I")),
-        UnitType::Archer => Some((KeyCode::KeyH, "H")),
-        UnitType::Cavalry => Some((KeyCode::KeyV, "V")),
-        UnitType::MountedArcher => Some((KeyCode::KeyM, "M")),
-        UnitType::Caravan => Some((KeyCode::KeyT, "T")),
-        UnitType::Merchant => Some((KeyCode::KeyN, "N")),
-        UnitType::Warship
-        | UnitType::HeavyWarship
-        | UnitType::Scout
-        | UnitType::Catapult
-        | UnitType::Trebuchet => None,
-    }
 }
 
 /// "A barracks" as what a building waits for: "Needs a barracks".
@@ -735,7 +707,7 @@ pub fn ui_command_card(
                                 blocker,
                                 progress,
                                 badge: Some(here),
-                                hotkey: train_hotkey(unit).map(|(_, label)| label),
+                                hotkey: settings.keys.cap(Action::Train(unit)),
                                 icon: unit_icons.get(&unit).copied(),
                                 glow: focus.as_ref().is_some_and(|focus| focus.trains(unit)),
                                 ..Default::default()
@@ -816,8 +788,8 @@ pub fn ui_command_card(
                 // (Orders are dropped while paused; see below.)
                 if !crate::ui::blocks_shortcuts(ctx) {
                     for (unit, tile) in &tiles {
-                        let pressed =
-                            train_hotkey(*unit).is_some_and(|(key, _)| keyboard.just_pressed(key));
+                        let train = Action::Train(*unit);
+                        let pressed = settings.keys.just_pressed(train, &keyboard);
                         if pressed && tile.enabled && order.is_none() {
                             order = Some(GameCommand::QueueUnit {
                                 building: *building,
@@ -955,7 +927,7 @@ pub fn ui_command_card(
                     .to_owned(),
                     enabled: true,
                     selected: *exploring,
-                    hotkey: Some(EXPLORE_KEY.1),
+                    hotkey: settings.keys.cap(Action::Explore),
                     mark: Some(Mark::Explore),
                     glow: focus == Some(super::tutorial::Focus::Explore),
                     ..Default::default()
@@ -965,8 +937,8 @@ pub fn ui_command_card(
                     Some(TileClick::Primary(_))
                 );
                 // Unless a text field has the keyboard.
-                let pressed =
-                    !crate::ui::blocks_shortcuts(ctx) && keyboard.just_pressed(EXPLORE_KEY.0);
+                let pressed = !crate::ui::blocks_shortcuts(ctx)
+                    && settings.keys.just_pressed(Action::Explore, &keyboard);
                 if clicked || pressed {
                     order = Some(explore_toggle(scouts, *exploring));
                 }
@@ -1084,7 +1056,7 @@ pub fn ui_command_card(
                 armed,
                 stance,
             } => {
-                let mut orders = order_tiles(*armed);
+                let mut orders = order_tiles(*armed, &settings.keys);
                 orders[0].glow = focus == Some(super::tutorial::Focus::AttackMove);
                 let stances = Stance::ALL.map(|each| stance_tile(each, *stance == Some(each)));
                 let picked = floating::army(ui, menu, &orders, &stances);
@@ -2534,10 +2506,11 @@ fn tutorial_glow(ui: &egui::Ui, rect: egui::Rect) {
 }
 
 fn icon_tooltip(ui: &mut egui::Ui, tile: &Tile) {
+    let key = tile.hotkey.as_deref();
     if tile.recruit.is_some() {
-        tooltip::heading(ui, &format!("Train {}", tile.title), tile.hotkey);
+        tooltip::heading(ui, &format!("Train {}", tile.title), key);
     } else {
-        tooltip::heading_with_picture(ui, &tile.title, tile.hotkey, tile.picture);
+        tooltip::heading_with_picture(ui, &tile.title, key, tile.picture);
     }
     if let Some(price) = tile.price.filter(|_| !tile.done) {
         cost::row(ui, "Cost", &price, palette::GOLD, &tile.short);
@@ -2704,13 +2677,6 @@ mod tests {
         assert!(lines.contains(&"Short by"));
         assert!(lines.iter().any(|s| s.contains("Right-click to pin")));
         output.drop_without_applying_deltas();
-    }
-
-    #[test]
-    fn a_heavy_warship_has_no_train_hotkey() {
-        assert_eq!(train_hotkey(UnitType::HeavyWarship), None);
-        assert_eq!(train_hotkey(UnitType::Warship), None);
-        assert!(train_hotkey(UnitType::FishingBoat).is_some());
     }
 
     #[test]
@@ -3000,21 +2966,26 @@ mod tests {
     #[test]
     fn the_army_card_lights_the_armed_order_and_the_stance_they_share() {
         // Nothing armed: no order tile is lit, and each says what it does.
-        let idle = order_tiles(None);
+        let mut keys = Keys::default();
+        let idle = order_tiles(None, &keys);
         assert!(idle.iter().all(|tile| tile.enabled && !tile.selected));
         assert_eq!(
-            idle.each_ref().map(|tile| tile.hotkey),
+            idle.each_ref().map(|tile| tile.hotkey.as_deref()),
             [Some("A"), Some("P"), Some("S")]
         );
+        // On the player's own keys, their own names.
+        keys.choose(Action::Patrol, KeyCode::Space).unwrap();
+        let own = order_tiles(None, &keys);
+        assert_eq!(own[1].hotkey.as_deref(), Some("Space"));
         // Armed, a tile is lit and asks for the click.
-        let patrol = order_tiles(Some(Armed::Patrol));
+        let patrol = order_tiles(Some(Armed::Patrol), &keys);
         assert_eq!(
             patrol.each_ref().map(|tile| tile.selected),
             [false, true, false]
         );
         assert_eq!(patrol[1].subtitle, "Click the map");
         assert_ne!(patrol[0].subtitle, "Click the map");
-        assert!(order_tiles(Some(Armed::AttackMove))[0].selected);
+        assert!(order_tiles(Some(Armed::AttackMove), &keys)[0].selected);
 
         // The stance all the selected soldiers have, or none if they differ.
         let soldier = |id: u64, stance: Stance| EntitySnapshot {
@@ -3101,7 +3072,7 @@ mod tests {
 
     #[test]
     fn a_click_on_a_stance_or_an_order_counts_for_that_one_only() {
-        let orders = order_tiles(None);
+        let orders = order_tiles(None, &Keys::default());
         let stances = Stance::ALL.map(|each| stance_tile(each, false));
         for size in [vec2(626., 186.), vec2(336., 143.), vec2(160., 110.)] {
             let card = egui::Rect::from_min_size(egui::pos2(0., 0.), size);
@@ -3286,7 +3257,8 @@ mod tests {
 
     #[test]
     fn orders_have_a_mark_and_stances_say_what_they_do() {
-        assert!(order_tiles(None).iter().all(|tile| tile.mark.is_some()));
+        let orders = order_tiles(None, &Keys::default());
+        assert!(orders.iter().all(|tile| tile.mark.is_some()));
         assert!(Stance::ALL
             .iter()
             .all(|&stance| stance_tile(stance, false).mark.is_none()));
