@@ -75,8 +75,8 @@ pub(super) fn show_card(
             contents(ui, ui.available_width());
             return;
         }
-        // Some research tables have more columns than fit in a small
-        // window. Keep the player able to reach every tile and note.
+        // A tiny window has no room for a whole card. Keep the player able
+        // to reach every tile and note.
         egui::ScrollArea::both()
             .id_salt((std::mem::discriminant(card), selected))
             .auto_shrink(false)
