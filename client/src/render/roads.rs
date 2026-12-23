@@ -6,7 +6,7 @@
 
 mod paving;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::BTreeMap;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::ecs::system::NonSend;
@@ -19,6 +19,7 @@ use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dPlugin};
 use shared::{RoadNetwork, StateHasher};
 
 use super::layers;
+use crate::camera::MainCamera;
 use crate::iso::{grid_to_screen, TILE_H, TILE_W};
 use crate::session::{
     streets::{Finish, Streets},
@@ -36,6 +37,10 @@ const TEXTURE_SIZE: usize = 256;
 pub const ROAD_WIDTH: f32 = 0.75;
 /// Lattice points per tile, along each axis.
 const STEPS: i32 = 4;
+/// Lattice cells along a chunk's side, a bit each in a `u128`.
+const CELLS: usize = (CHUNK * STEPS) as usize;
+/// How many frames apart chunks out of view are drawn again.
+const UNSEEN_EVERY: u32 = 30;
 /// How far either way the signed distance a vertex carries reaches, in
 /// tiles.
 const SIGNED_RANGE: f32 = 1.0;
@@ -102,9 +107,13 @@ pub struct RoadChunk;
 pub struct DrawnRoads {
     /// The roads, buildings and claims (with the eras) drawn, by digest.
     digest: Option<(u64, u64, u64)>,
-    /// Per chunk and era: the fingerprint of what its mesh was built from,
-    /// and the mesh's entity.
-    chunks: BTreeMap<((i32, i32), u8), (u64, Entity)>,
+    /// Per chunk: the fingerprint of what its meshes were built from, and
+    /// their entities, one per era with roads in it.
+    chunks: BTreeMap<(i32, i32), (u64, Vec<Entity>)>,
+    /// The chunks still to be drawn again, with their new fingerprints.
+    waiting: Vec<((i32, i32), u64)>,
+    /// How many frames they have waited since the last one was.
+    waited: u32,
 }
 
 /// Paint the road textures and make their materials, one per era.
@@ -175,17 +184,46 @@ fn claims_digest(info: &crate::session::MatchInfo) -> u64 {
     h.finish()
 }
 
-/// The era of the road on tile (x, z): its owner's, or the first on land
-/// nobody holds.
-fn era_at(info: &crate::session::MatchInfo, x: i32, z: i32) -> u8 {
-    info.era_of(info.territory().owner(x, z))
+/// The part of the world a camera shows, and half as much again round it.
+fn view_of(camera: &Transform, projection: &Projection) -> Rect {
+    let Projection::Orthographic(ortho) = projection else {
+        return Rect::default();
+    };
+    let (middle, size) = (ortho.area.center(), ortho.area.size());
+    Rect::from_center_size(middle + camera.translation.truncate(), size * 1.5)
 }
 
-/// Rebuild the road meshes of the chunks whose roads, or eras, changed.
+/// Which of the `waiting` chunks to draw next: the nearest to the middle of
+/// `view` that reaches into it.
+fn next_in_view(waiting: &[((i32, i32), u64)], view: Rect) -> Option<usize> {
+    let on_screen = |(cx, cz): (i32, i32)| {
+        let middle = |c: i32| (c * CHUNK) as f32 + (CHUNK - 1) as f32 / 2.0;
+        Rect::from_center_size(
+            grid_to_screen(middle(cx), middle(cz)),
+            CHUNK as f32 * Vec2::new(TILE_W, TILE_H),
+        )
+    };
+    waiting
+        .iter()
+        .map(|(chunk, _)| on_screen(*chunk))
+        .enumerate()
+        .filter(|(_, at)| !at.intersect(view).is_empty())
+        .map(|(i, at)| (i, at.center().distance_squared(view.center())))
+        .min_by(|(_, a), (_, b)| a.total_cmp(b))
+        .map(|(i, _)| i)
+}
+
+/// Rebuild the road meshes of the chunks whose roads, or eras, changed: all
+/// at once as a match opens, and after that one a frame, which keeps its old
+/// meshes until its turn. Late in a match somebody's town changes about twice
+/// a second, and all of its chunks in one frame are a stutter. Those in view
+/// go first. The others, which nobody sees, take a turn now and then, and
+/// often change again before they get one.
 pub fn update_roads(
     mut commands: Commands,
     session: NonSend<SimSession>,
     art: Option<Res<RoadArt>>,
+    camera: Query<(&Transform, &Projection), With<MainCamera>>,
     mut drawn: ResMut<DrawnRoads>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
@@ -194,51 +232,83 @@ pub fn update_roads(
     };
     let roads = info.roads();
     let digest = (roads.digest(), info.buildings_digest(), claims_digest(info));
-    if drawn.digest == Some(digest) {
+    let changed = drawn.digest != Some(digest);
+    if !changed && drawn.waiting.is_empty() {
         return;
     }
-    drawn.digest = Some(digest);
-    let buildings = info.buildings();
 
     let (map, nodes) = (info.map(), info.node_tiles());
     let blocked = |x: i32, z: i32| !map.is_land(x as f32, z as f32) || nodes.contains(&(x, z));
-    let shape = RoadShape::with_streets(roads, buildings, blocked, &info.streets);
-    let era = |x: i32, z: i32| era_at(info, x, z);
-    let wanted = chunk_prints(&shape, &era);
-    let gone: Vec<((i32, i32), u8)> = drawn
-        .chunks
-        .iter()
-        .filter(|((chunk, _), (print, _))| wanted.get(chunk) != Some(print))
-        .map(|(key, _)| *key)
-        .collect();
-    for key in gone {
-        if let Some((_, entity)) = drawn.chunks.remove(&key) {
-            commands.entity(entity).despawn();
-        }
+    let look = || RoadShape::with_streets(roads, info.buildings(), blocked, &info.streets);
+    // The era of the road on a tile: its owner's, or the first on land nobody
+    // holds. It is asked for several times a tile.
+    let mut eras = [1; 256];
+    for (player, era) in info.eras() {
+        eras[usize::from(player.0)] = era;
     }
-    for (chunk, print) in wanted {
-        let has = drawn
-            .chunks
-            .range((chunk, 0)..=(chunk, u8::MAX))
-            .next()
-            .is_some();
-        if has {
-            continue;
-        }
-        for era_number in 1..=ERAS {
-            let keep = |(x, z): (i32, i32)| era(x, z).clamp(1, ERAS) == era_number;
-            let Some(mesh) = chunk_mesh(&shape, chunk, keep) else {
-                continue;
-            };
-            let entity = commands
-                .spawn((
-                    RoadChunk,
-                    Mesh2d(meshes.add(mesh)),
-                    MeshMaterial2d(art.materials[era_index(era_number)].clone()),
-                    Transform::from_xyz(0.0, 0.0, layers::ROADS),
-                ))
-                .id();
-            drawn.chunks.insert((chunk, era_number), (print, entity));
+    let territory = info.territory();
+    let era = |x: i32, z: i32| {
+        territory
+            .owner(x, z)
+            .map_or(1, |owner| eras[usize::from(owner.0)])
+    };
+
+    let drawn = &mut *drawn;
+    let opening = drawn.chunks.is_empty();
+    let mut shape = None;
+    if changed {
+        drawn.digest = Some(digest);
+        let wanted = chunk_prints(shape.insert(look()), &era);
+        drawn.chunks.retain(|chunk, (_, entities)| {
+            let stays = wanted.contains_key(chunk);
+            if !stays {
+                for entity in entities {
+                    commands.entity(*entity).despawn();
+                }
+            }
+            stays
+        });
+        drawn.waiting = wanted
+            .into_iter()
+            .filter(|(chunk, print)| drawn.chunks.get(chunk).is_none_or(|(had, _)| had != print))
+            .collect();
+    }
+
+    let turn = if opening {
+        std::mem::take(&mut drawn.waiting)
+    } else {
+        drawn.waited += 1;
+        let view = camera.iter().next().map(|(at, lens)| view_of(at, lens));
+        let next = view
+            .and_then(|view| next_in_view(&drawn.waiting, view))
+            .or((drawn.waited >= UNSEEN_EVERY && !drawn.waiting.is_empty()).then_some(0));
+        let Some(next) = next else {
+            return;
+        };
+        vec![drawn.waiting.swap_remove(next)]
+    };
+    drawn.waited = 0;
+    let shape = shape.unwrap_or_else(look);
+    for (chunk, print) in turn {
+        let entities = chunk_meshes(&shape, chunk, &era)
+            .into_iter()
+            .zip(&art.materials)
+            .filter_map(|(mesh, material)| Some((mesh?, material.clone())))
+            .map(|(mesh, material)| {
+                commands
+                    .spawn((
+                        RoadChunk,
+                        Mesh2d(meshes.add(mesh)),
+                        MeshMaterial2d(material),
+                        Transform::from_xyz(0.0, 0.0, layers::ROADS),
+                    ))
+                    .id()
+            })
+            .collect();
+        if let Some((_, old)) = drawn.chunks.insert(chunk, (print, entities)) {
+            for entity in old {
+                commands.entity(entity).despawn();
+            }
         }
     }
 }
@@ -275,10 +345,8 @@ fn chunk_prints(shape: &RoadShape, era: &impl Fn(i32, i32) -> u8) -> BTreeMap<(i
             .fold(0u64, |all, (dx, dz)| {
                 all << 3 | u64::from(era(x + dx, z + dz).clamp(1, ERAS))
             });
-        let cxs: BTreeSet<i32> = [x - 4, x, x + 4].map(chunk_of).into();
-        let czs: BTreeSet<i32> = [z - 4, z, z + 4].map(chunk_of).into();
-        for &cz in &czs {
-            for &cx in &cxs {
+        for cz in chunk_of(z - 4)..=chunk_of(z + 4) {
+            for cx in chunk_of(x - 4)..=chunk_of(x + 4) {
                 let h = hashers.entry((cx, cz)).or_default();
                 h.i32(x);
                 h.i32(z);
@@ -331,6 +399,9 @@ pub type Buildings = BTreeMap<(i32, i32), BuildingWalls>;
 /// a whole road tile fits in it (buildings stand on half tiles, so two can
 /// be a tile apart with no free tile between them).
 const ALLEY: f32 = 2.0;
+
+/// An alley: its box's centre and half sides, and whether it is paved.
+type Alley = (Vec2, Vec2, bool);
 
 /// Signed distance from `p` to the box centred on `centre` with half sides
 /// `half`: negative inside.
@@ -388,41 +459,81 @@ fn inside_quad(p: Vec2, q: [Vec2; 4]) -> bool {
 pub struct RoadShape<'a> {
     pub roads: &'a RoadNetwork,
     pub buildings: &'a Buildings,
-    /// Each alley, as its box's centre and half sides.
-    alleys: Vec<(Vec2, Vec2, bool)>,
+    alleys: Vec<Alley>,
     streets: &'a Streets,
 }
 
-/// The alleys between buildings `a` and `b`: where a wall of `a` faces a
-/// wall of `b` across a gap of at most [`ALLEY`], with some length of wall
-/// facing, the box between them (centre and half sides), reaching just
-/// under each wall.
-fn alleys_between(a: &BuildingWalls, b: &BuildingWalls) -> impl Iterator<Item = (Vec2, Vec2)> {
-    let (a, b) = (*a, *b);
-    [0, 1].into_iter().filter_map(move |axis| {
-        // Along x, then along z: a's far wall facing b's near one.
-        let (ac, bc) = if axis == 0 {
-            (Vec2::new(a.x, a.z), Vec2::new(b.x, b.z))
-        } else {
-            (Vec2::new(a.z, a.x), Vec2::new(b.z, b.x))
-        };
-        let (from, to) = (ac.x + a.half, bc.x - b.half);
-        let gap = to - from;
-        let (lo, hi) = (
-            (ac.y - a.half).max(bc.y - b.half),
-            (ac.y + a.half).min(bc.y + b.half),
-        );
-        if gap <= 0.0 || gap > ALLEY || hi <= lo {
-            return None;
-        }
-        let centre = Vec2::new((from + to) / 2.0, (lo + hi) / 2.0);
-        let half = Vec2::new(gap / 2.0 + UNDER_WALL, (hi - lo) / 2.0);
-        Some(if axis == 0 {
-            (centre, half)
-        } else {
-            (centre.yx(), half.yx())
-        })
+/// The alley from building `a` to building `b` along x (`axis` 0) or z (1):
+/// where the far wall of `a` faces the near one of `b` across a gap of at
+/// most [`ALLEY`], with some length of wall facing, the box between them
+/// (centre and half sides), reaching just under each wall.
+fn alley_between(a: &BuildingWalls, b: &BuildingWalls, axis: usize) -> Option<(Vec2, Vec2)> {
+    let (ac, bc) = if axis == 0 {
+        (Vec2::new(a.x, a.z), Vec2::new(b.x, b.z))
+    } else {
+        (Vec2::new(a.z, a.x), Vec2::new(b.z, b.x))
+    };
+    let (from, to) = (ac.x + a.half, bc.x - b.half);
+    let gap = to - from;
+    let (lo, hi) = (
+        (ac.y - a.half).max(bc.y - b.half),
+        (ac.y + a.half).min(bc.y + b.half),
+    );
+    if gap <= 0.0 || gap > ALLEY || hi <= lo {
+        return None;
+    }
+    let centre = Vec2::new((from + to) / 2.0, (lo + hi) / 2.0);
+    let half = Vec2::new(gap / 2.0 + UNDER_WALL, (hi - lo) / 2.0);
+    Some(if axis == 0 {
+        (centre, half)
+    } else {
+        (centre.yx(), half.yx())
     })
+}
+
+/// The alleys between the finished `buildings`, but none across a `blocked`
+/// tile, in an order that depends on nothing but where they stand.
+fn find_alleys(buildings: &Buildings, blocked: impl Fn(i32, i32) -> bool) -> Vec<Alley> {
+    let mut finished: Vec<BuildingWalls> = buildings
+        .values()
+        .filter(|walls| walls.finished && !walls.is_wall)
+        .copied()
+        .collect();
+    // Each once. It has a few tiles in a row, so most repeats go unsorted.
+    finished.dedup();
+    finished.sort_by(|a, b| {
+        (a.x.total_cmp(&b.x))
+            .then(a.z.total_cmp(&b.z))
+            .then(a.half.total_cmp(&b.half))
+            .then(a.paved.cmp(&b.paved))
+    });
+    finished.dedup();
+    let mut alleys = Vec::new();
+    for axis in [0, 1] {
+        // With the near walls in order, the few a building's far wall can
+        // face stand together.
+        let middle = |w: &BuildingWalls| if axis == 0 { w.x } else { w.z };
+        let near = |w: &BuildingWalls| middle(w) - w.half;
+        finished.sort_by(|a, b| near(a).total_cmp(&near(b)));
+        for a in &finished {
+            let from = middle(a) + a.half;
+            let first = finished.partition_point(|b| near(b) <= from);
+            for b in &finished[first..] {
+                if near(b) - from > ALLEY {
+                    break;
+                }
+                let Some((centre, half)) = alley_between(a, b, axis) else {
+                    continue;
+                };
+                // The gap itself, not the strip just under each wall.
+                let inner = (half - Vec2::splat(UNDER_WALL + 0.01)).max(Vec2::ZERO);
+                if !alley_tiles(centre, inner).any(|(x, z)| blocked(x, z)) {
+                    alleys.push((centre, half, a.paved && b.paved));
+                }
+            }
+        }
+    }
+    alleys
 }
 
 /// The tiles the box centred on `centre` with half sides `half` reaches
@@ -453,29 +564,10 @@ impl<'a> RoadShape<'a> {
         blocked: impl Fn(i32, i32) -> bool,
         streets: &'a Streets,
     ) -> Self {
-        let mut finished: Vec<BuildingWalls> = Vec::new();
-        for walls in buildings.values() {
-            if walls.finished && !walls.is_wall && !finished.contains(walls) {
-                finished.push(*walls);
-            }
-        }
-        let alleys = finished
-            .iter()
-            .flat_map(|a| {
-                finished.iter().flat_map(move |b| {
-                    alleys_between(a, b).map(move |(c, h)| (c, h, a.paved && b.paved))
-                })
-            })
-            .filter(|&(centre, half, _)| {
-                // The gap itself, not the strip just under each wall.
-                let inner = (half - Vec2::splat(UNDER_WALL + 0.01)).max(Vec2::ZERO);
-                !alley_tiles(centre, inner).any(|(x, z)| blocked(x, z))
-            })
-            .collect();
         Self {
             roads,
             buildings,
-            alleys,
+            alleys: find_alleys(buildings, blocked),
             streets,
         }
     }
@@ -596,22 +688,82 @@ impl<'a> RoadShape<'a> {
         }
     }
 
+    /// The roads on the `side` by `side` tiles from (x0, z0) on.
+    fn patch(&self, x0: i32, z0: i32, side: i32) -> Patch {
+        let tiles = (z0..z0 + side)
+            .flat_map(|z| (x0..x0 + side).map(move |x| (x, z)))
+            .map(|(x, z)| {
+                self.roads.is_road(x, z).then(|| RoadTile {
+                    line: self.anchor(x, z),
+                    east: self.roads.joined(x, z, true),
+                    north: self.roads.joined(x, z, false),
+                })
+            })
+            .collect();
+        let lo = Vec2::new(x0 as f32, z0 as f32) - Vec2::splat(0.5);
+        let hi = lo + Vec2::splat(side as f32);
+        let reaches = |&&(centre, half, _): &&Alley| {
+            (centre + half).cmpge(lo).all() && (centre - half).cmple(hi).all()
+        };
+        Patch {
+            x0,
+            z0,
+            side,
+            tiles,
+            alleys: self.alleys.iter().filter(reaches).copied().collect(),
+        }
+    }
+}
+
+/// A road tile: where its line runs, and whether it is joined to the road
+/// tiles east (toward +x) and north (toward +z) of it.
+#[derive(Clone, Copy)]
+struct RoadTile {
+    line: Anchor,
+    east: bool,
+    north: bool,
+}
+
+/// The roads round one chunk, worked out and laid flat: every point of its
+/// lattice asks about all the tiles near it.
+struct Patch {
+    x0: i32,
+    z0: i32,
+    side: i32,
+    /// By z, then x. `None` where there is no road.
+    tiles: Vec<Option<RoadTile>>,
+    alleys: Vec<Alley>,
+}
+
+impl Patch {
+    /// How many tiles from the one it is in a point depends on: two to
+    /// either side, and the ones joined to the last of those.
+    const REACH: i32 = 3;
+
+    fn tile(&self, x: i32, z: i32) -> Option<&RoadTile> {
+        let (x, z) = (x - self.x0, z - self.z0);
+        debug_assert!((0..self.side).contains(&x) && (0..self.side).contains(&z));
+        self.tiles[(z * self.side + x) as usize].as_ref()
+    }
+
     /// Signed distance from grid point `p` to the road's edge, in tiles:
     /// negative on the road.
-    fn sample(&self, p: Vec2, anchors: &mut HashMap<(i32, i32), Anchor>) -> Sample {
+    fn sample(&self, p: Vec2) -> Sample {
         let half = ROAD_WIDTH / 2.0;
         let (tx, tz) = (p.x.round() as i32, p.y.round() as i32);
-        let mut anchor_of =
-            |x: i32, z: i32| *anchors.entry((x, z)).or_insert_with(|| self.anchor(x, z));
         let mut best = Sample::default();
         // Distances to perpendicular streets, excluding their end caps.
         let mut sides = Vec2::splat(1.);
         for z in tz - 2..=tz + 2 {
             for x in tx - 2..=tx + 2 {
-                if !self.roads.is_road(x, z) {
+                let Some(&RoadTile {
+                    line: here,
+                    east,
+                    north,
+                }) = self.tile(x, z)
+                else {
                     continue;
-                }
-                let here = anchor_of(x, z);
+                };
                 let a = here.at;
                 let centre = Vec2::new(x as f32, z as f32);
                 best.add(p.distance(a) - half, here.finish);
@@ -630,13 +782,13 @@ impl<'a> RoadShape<'a> {
                 }
                 // Only tiles the network joins: two rings that merely lie
                 // side by side stay two roads.
-                let east = self.roads.joined(x, z, true);
-                let north = self.roads.joined(x, z, false);
                 for (joined, tx, tz) in [(east, x + 1, z), (north, x, z + 1)] {
                     if !joined {
                         continue;
                     }
-                    let next = anchor_of(tx, tz);
+                    let Some(&RoadTile { line: next, .. }) = self.tile(tx, tz) else {
+                        continue;
+                    };
                     let finish = here.finish.min(next.finish);
                     let end = Vec2::new(tx as f32, tz as f32);
                     // Wall-side fill and paths behind a lot can hug the building.
@@ -668,18 +820,18 @@ impl<'a> RoadShape<'a> {
                         best.ramp(dist);
                     }
                 }
-                if east
-                    && north
-                    && self.roads.joined(x + 1, z, false)
-                    && self.roads.joined(x, z + 1, true)
-                {
-                    let quad = [
-                        a,
-                        anchor_of(x + 1, z).at,
-                        anchor_of(x + 1, z + 1).at,
-                        anchor_of(x, z + 1).at,
-                    ];
-                    if inside_quad(p, quad) {
+                if !(east && north) {
+                    continue;
+                }
+                // The other two sides of the block, all four tiles road.
+                let (Some(e), Some(n)) = (self.tile(x + 1, z), self.tile(x, z + 1)) else {
+                    continue;
+                };
+                if !(e.north && n.east) {
+                    continue;
+                }
+                if let Some(far) = self.tile(x + 1, z + 1) {
+                    if inside_quad(p, [a, e.line.at, far.line.at, n.line.at]) {
                         best.add(-half, here.finish);
                     }
                 }
@@ -778,129 +930,174 @@ impl Sample {
     }
 }
 
-/// The tile a lattice cell lies in, by its middle.
-fn cell_tile(i: i32, j: i32) -> (i32, i32) {
-    let steps = STEPS as f32;
-    (
-        ((i as f32 + 0.5) / steps).round() as i32,
-        ((j as f32 + 0.5) / steps).round() as i32,
-    )
+/// One era's part of a chunk's mesh as it is built, column by column.
+struct EraMesh {
+    positions: Vec<[f32; 3]>,
+    uvs: Vec<[f32; 2]>,
+    colors: Vec<[f32; 4]>,
+    indices: Vec<u32>,
+    /// The vertex at each lattice point of the two columns either side of
+    /// the cells being added, or `NONE`.
+    ids: [[u32; CELLS + 1]; 2],
 }
 
-/// A road chunk's mesh of the cells whose tile `keep` accepts, or `None` if
-/// no road reaches into it. Every cell is in the tile its middle lies in, so
-/// with `keep` choosing one era's tiles, each cell lands in exactly one era's
-/// mesh, and the signed distances at a seam are those of one road.
-fn chunk_mesh(
-    shape: &RoadShape,
-    (cx, cz): (i32, i32),
-    keep: impl Fn((i32, i32)) -> bool,
-) -> Option<Mesh> {
-    let (x0, z0) = (cx * CHUNK, cz * CHUNK);
-    let (x1, z1) = (x0 + CHUNK - 1, z0 + CHUNK - 1);
-    // Lattice point (i, j) is grid (i, j) / STEPS. The chunk owns the cells
-    // whose lower corner lies from its first tile's lower edge up to (not
-    // including) its last tile's upper edge.
-    let half_tile = STEPS / 2;
-    let (i0, i1) = (x0 * STEPS - half_tile, (x1 + 1) * STEPS - half_tile);
-    let (j0, j1) = (z0 * STEPS - half_tile, (z1 + 1) * STEPS - half_tile);
-    let mut cells: BTreeSet<(i32, i32)> = BTreeSet::new();
-    for (x, z) in shape.roads.tiles() {
-        if x < x0 - 1 || x > x1 + 1 || z < z0 - 1 || z > z1 + 1 {
-            continue;
+impl EraMesh {
+    const NONE: u32 = u32::MAX;
+
+    fn new() -> Self {
+        Self {
+            positions: Vec::new(),
+            uvs: Vec::new(),
+            colors: Vec::new(),
+            indices: Vec::new(),
+            ids: [[Self::NONE; CELLS + 1]; 2],
         }
-        // A road reaches at most a little past its own tile; a cell more,
-        // so that where it runs in under a wall a tile from its middle the
-        // mesh ends beyond the road's edge and the shader cuts it, not the
-        // mesh's own hard edge.
-        for j in (z - 1) * STEPS - 1..(z + 1) * STEPS + 1 {
-            for i in (x - 1) * STEPS - 1..(x + 1) * STEPS + 1 {
-                if (i0..i1).contains(&i) && (j0..j1).contains(&j) {
-                    cells.insert((i, j));
-                }
+    }
+
+    /// The vertex at grid point `at`, the `b`th of the left (0) or right (1)
+    /// column.
+    fn vertex(&mut self, column: usize, b: usize, at: Vec2, sample: &Sample) -> u32 {
+        if self.ids[column][b] == Self::NONE {
+            self.ids[column][b] = self.positions.len() as u32;
+            self.positions
+                .push(grid_to_screen(at.x, at.y).extend(0.0).to_array());
+            // The fragment already has world position for the repeating
+            // textures. Reuse UV for distance in tiles and crossing or curb cut.
+            self.uvs.push([sample.carriage.min(1.5), sample.crossing]);
+            self.colors.push(sample.channels());
+        }
+        self.ids[column][b]
+    }
+
+    fn next_column(&mut self) {
+        self.ids[0] = self.ids[1];
+        self.ids[1] = [Self::NONE; CELLS + 1];
+    }
+
+    fn mesh(self) -> Mesh {
+        let normals = vec![[0.0, 0.0, 1.0]; self.positions.len()];
+        Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::RENDER_WORLD,
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uvs)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
+        .with_inserted_indices(Indices::U32(self.indices))
+    }
+}
+
+/// The lattice cells of the chunk whose first tile is (x0, z0) that a road
+/// may reach, as a bit per cell in each column (along x). Cell (0, 0) is at
+/// that tile's lower corner.
+fn reached_cells(patch: &Patch, x0: i32, z0: i32) -> [u128; CELLS] {
+    let mut cells = [0u128; CELLS];
+    // From the first to the last of these cells along each axis.
+    let mut mark = |(a0, a1): (i32, i32), (b0, b1): (i32, i32)| {
+        let last = CELLS as i32 - 1;
+        let (a0, a1, b0, b1) = (a0.max(0), a1.min(last), b0.max(0), b1.min(last));
+        if a0 > a1 || b0 > b1 {
+            return;
+        }
+        let rows = (u128::MAX >> (last - (b1 - b0))) << b0;
+        for column in &mut cells[a0 as usize..=a1 as usize] {
+            *column |= rows;
+        }
+    };
+    // A road reaches at most a little past its own tile; a cell more, so
+    // that where it runs in under a wall a tile from its middle the mesh
+    // ends beyond the road's edge and the shader cuts it, not the mesh's own
+    // hard edge.
+    let around = |t: i32| ((t - 1) * STEPS + 1, (t + 2) * STEPS - 2);
+    for z in -1..=CHUNK {
+        for x in -1..=CHUNK {
+            if patch.tile(x0 + x, z0 + z).is_some() {
+                mark(around(x), around(z));
             }
         }
     }
     // And the alleys, which may have no road tile in them: the whole box,
     // and a cell past it for its edge.
     let steps = STEPS as f32;
-    for &(centre, half, _) in &shape.alleys {
-        let (lo, hi) = ((centre - half) * steps, (centre + half) * steps);
-        for j in (lo.y.floor() as i32 - 1)..=(hi.y.ceil() as i32) {
-            for i in (lo.x.floor() as i32 - 1)..=(hi.x.ceil() as i32) {
-                if (i0..i1).contains(&i) && (j0..j1).contains(&j) {
-                    cells.insert((i, j));
-                }
-            }
-        }
+    let first = IVec2::new(x0, z0) * STEPS - STEPS / 2;
+    for &(centre, half, _) in &patch.alleys {
+        let lo = ((centre - half) * steps).floor().as_ivec2() - 1 - first;
+        let hi = ((centre + half) * steps).ceil().as_ivec2() - first;
+        mark((lo.x, hi.x), (lo.y, hi.y));
     }
+    cells
+}
 
-    let mut anchors = HashMap::new();
-    let mut inside_at: HashMap<(i32, i32), Sample> = HashMap::new();
-    let mut inside = |i: i32, j: i32| {
-        *inside_at.entry((i, j)).or_insert_with(|| {
-            let p = Vec2::new(i as f32, j as f32) / STEPS as f32;
-            shape.sample(p, &mut anchors)
-        })
+/// A road chunk's meshes, one per era, or `None` where no road on that era's
+/// land reaches into it. Every cell is in the tile its middle lies in, so it
+/// lands in exactly one era's mesh, and the signed distances at a seam are
+/// those of one road.
+fn chunk_meshes(
+    shape: &RoadShape,
+    (cx, cz): (i32, i32),
+    era: impl Fn(i32, i32) -> u8,
+) -> [Option<Mesh>; ERAS as usize] {
+    let (x0, z0) = (cx * CHUNK, cz * CHUNK);
+    // A point on the chunk's edge can count as in the tile beyond it.
+    let margin = Patch::REACH + 1;
+    let patch = shape.patch(x0 - margin, z0 - margin, CHUNK + 2 * margin);
+    // Lattice point (i, j) is grid (i, j) / STEPS. The chunk owns the cells
+    // whose lower corner lies from its first tile's lower edge up to (not
+    // including) its last tile's upper edge.
+    let (i0, j0) = (x0 * STEPS - STEPS / 2, z0 * STEPS - STEPS / 2);
+    let point = |a: usize, b: usize| {
+        Vec2::new((i0 + a as i32) as f32, (j0 + b as i32) as f32) / STEPS as f32
     };
-    let mut index: HashMap<(i32, i32), u32> = HashMap::new();
-    let mut positions: Vec<[f32; 3]> = Vec::new();
-    let mut uvs: Vec<[f32; 2]> = Vec::new();
-    let mut colors: Vec<[f32; 4]> = Vec::new();
-    let mut indices: Vec<u32> = Vec::new();
-    for (i, j) in cells {
-        if !keep(cell_tile(i, j)) {
-            continue;
+    let mut eras: [Option<Box<EraMesh>>; ERAS as usize] = [const { None }; ERAS as usize];
+    // The roads at the lattice points of two columns, a cell apart.
+    let mut samples = [[None; CELLS + 1]; 2];
+    for (a, mut column) in reached_cells(&patch, x0, z0).into_iter().enumerate() {
+        // Four cells in a row share a tile.
+        let x = x0 + a as i32 / STEPS;
+        let mut tile = (i32::MIN, 1);
+        while column != 0 {
+            let b = column.trailing_zeros() as usize;
+            column &= column - 1;
+            let corners = [(0, b), (1, b), (1, b + 1), (0, b + 1)];
+            let depth: [Sample; 4] = corners.map(|(side, b)| {
+                *samples[side][b].get_or_insert_with(|| patch.sample(point(a + side, b)))
+            });
+            if depth
+                .iter()
+                .all(|s| s.edge > MARGIN && s.carriage > STREET_REACH)
+            {
+                continue;
+            }
+            let z = z0 + b as i32 / STEPS;
+            if tile.0 != z {
+                tile = (z, era(x, z));
+            }
+            let mesh = eras[era_index(tile.1)].get_or_insert_with(|| Box::new(EraMesh::new()));
+            let mut ids = [0; 4];
+            for ((id, (side, b)), sample) in ids.iter_mut().zip(corners).zip(&depth) {
+                *id = mesh.vertex(side, b, point(a + side, b), sample);
+            }
+            let [a, b, c, d] = ids;
+            // Follow the bend along the diagonal with the larger change
+            // in distance so both ends have the same corner profile.
+            let [da, db, dc, dd] = if depth.iter().any(|s| s.carriage <= STREET_REACH) {
+                depth.map(|s| s.carriage)
+            } else {
+                depth.map(|s| s.edge)
+            };
+            mesh.indices
+                .extend_from_slice(&if (db - dd).abs() > (da - dc).abs() {
+                    [a, b, d, b, c, d]
+                } else {
+                    [a, b, c, a, c, d]
+                });
         }
-        let corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
-        let depth = corners.map(|(ci, cj)| inside(ci, cj));
-        if depth
-            .iter()
-            .all(|s| s.edge > MARGIN && s.carriage > STREET_REACH)
-        {
-            continue;
-        }
-        let ids = corners.map(|(ci, cj)| {
-            *index.entry((ci, cj)).or_insert_with(|| {
-                let grid = Vec2::new(ci as f32, cj as f32) / STEPS as f32;
-                positions.push(grid_to_screen(grid.x, grid.y).extend(0.0).to_array());
-                let sample = inside(ci, cj);
-                // The fragment already has world position for the repeating
-                // textures. Reuse UV for distance in tiles and crossing or curb cut.
-                uvs.push([sample.carriage.min(1.5), sample.crossing]);
-                colors.push(sample.channels());
-                (positions.len() - 1) as u32
-            })
-        });
-        let [a, b, c, d] = ids;
-        // Follow the bend along the diagonal with the larger change
-        // in distance so both ends have the same corner profile.
-        let [da, db, dc, dd] = if depth.iter().any(|s| s.carriage <= STREET_REACH) {
-            depth.map(|s| s.carriage)
-        } else {
-            depth.map(|s| s.edge)
-        };
-        if (db - dd).abs() > (da - dc).abs() {
-            indices.extend_from_slice(&[a, b, d, b, c, d]);
-        } else {
-            indices.extend_from_slice(&[a, b, c, a, c, d]);
-        }
+        samples[0] = samples[1];
+        samples[1] = [None; CELLS + 1];
+        eras.iter_mut().flatten().for_each(|m| m.next_column());
     }
-    if indices.is_empty() {
-        return None;
-    }
-    let normals = vec![[0.0, 0.0, 1.0]; positions.len()];
-    Some(
-        Mesh::new(
-            PrimitiveTopology::TriangleList,
-            RenderAssetUsages::RENDER_WORLD,
-        )
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
-        .with_inserted_indices(Indices::U32(indices)),
-    )
+    eras.map(|mesh| mesh.map(|mesh| mesh.mesh()))
 }
 
 /// How far inside a road's edge a point is (tiles, negative outside), as
@@ -1171,13 +1368,32 @@ fn gravel_texels(size: usize) -> Vec<u8> {
 mod tests {
     use super::*;
     use bevy::mesh::VertexAttributeValues;
+    use shared::BuildingType;
+    use std::collections::BTreeSet;
 
     fn line(tiles: impl IntoIterator<Item = (i32, i32)>) -> RoadNetwork {
         RoadNetwork::from_tiles(200, tiles)
     }
 
+    fn sample(shape: &RoadShape, x: f32, z: f32) -> Sample {
+        let first = |t: f32| t.round() as i32 - Patch::REACH;
+        shape
+            .patch(first(x), first(z), 2 * Patch::REACH + 1)
+            .sample(Vec2::new(x, z))
+    }
+
     fn distance(shape: &RoadShape, x: f32, z: f32) -> f32 {
-        shape.sample(Vec2::new(x, z), &mut HashMap::new()).edge
+        sample(shape, x, z).edge
+    }
+
+    /// The mesh of the cells in the tiles `keep` accepts.
+    fn chunk_mesh(
+        shape: &RoadShape,
+        chunk: (i32, i32),
+        keep: impl Fn((i32, i32)) -> bool,
+    ) -> Option<Mesh> {
+        let [kept, ..] = chunk_meshes(shape, chunk, |x, z| if keep((x, z)) { 1 } else { 2 });
+        kept
     }
 
     /// The tiles a building of `size` centred on (x, z) stands on.
@@ -1459,19 +1675,15 @@ mod tests {
             })
             .collect();
         let shape = RoadShape::with_streets(&roads, &lots, |_, _| false, &finishes);
-        let mut anchors = HashMap::new();
         // Include both transitions and the gaps between road tile centres.
         for step in -12..=12 {
             let x = step as f32 * 0.25;
-            let sample = shape.sample(Vec2::new(x, 0.), &mut anchors);
+            let sample = sample(&shape, x, 0.);
             assert!(sample.carriage < 0.05, "gap at {x}");
             assert_eq!(sample.marking, 1., "lost the line at {x}");
         }
         // The underlying apron is still available beside the carriageway.
-        assert_eq!(
-            shape.sample(Vec2::ZERO, &mut anchors).channels()[..2],
-            [1., 0.]
-        );
+        assert_eq!(sample(&shape, 0., 0.).channels()[..2], [1., 0.]);
     }
 
     #[test]
@@ -1483,8 +1695,7 @@ mod tests {
         let mut finishes: Streets = roads.tiles().map(|t| (t, Finish::Street)).collect();
         finishes.insert((29, 3), Finish::Court);
         let shape = RoadShape::with_streets(&roads, &lots, |_, _| false, &finishes);
-        let mut anchors = HashMap::new();
-        let mut dist = |x, z| shape.sample(Vec2::new(x, z), &mut anchors).carriage;
+        let dist = |x, z| sample(&shape, x, z).carriage;
         // The middle half tile of each end stays flat. At the corner
         // the distance falls between a square (0.5) and a full cap (0.707).
         for d in [-0.25, 0., 0.25] {
@@ -1575,7 +1786,7 @@ mod tests {
             })
             .collect();
         let shape = RoadShape::with_streets(&roads, &lots, |_, _| false, &finishes);
-        let sample = |x, z| shape.sample(Vec2::new(x, z), &mut HashMap::new());
+        let sample = |x, z| sample(&shape, x, z);
         assert_eq!(sample(-1., 0.).crossing, 1.);
         assert_eq!(sample(0., 0.).crossing, 0.);
         assert_eq!(sample(1., 0.).crossing, 0.);
@@ -1603,7 +1814,7 @@ mod tests {
         let lots = Buildings::new();
         let finishes: Streets = roads.tiles().map(|t| (t, Finish::Street)).collect();
         let shape = RoadShape::with_streets(&roads, &lots, |_, _| false, &finishes);
-        let dist = |x, z| shape.sample(Vec2::new(x, z), &mut HashMap::new()).carriage;
+        let dist = |x, z| sample(&shape, x, z).carriage;
         assert_eq!(dist(0., 1.), 0.);
         assert_eq!(dist(1., 0.), 0.);
         assert_eq!(dist(-0.5, 0.), 0.5);
@@ -1628,11 +1839,7 @@ mod tests {
             })
             .collect();
         let shape = RoadShape::with_streets(&roads, &lots, |_, _| false, &finishes);
-        let channels = |x, z| {
-            shape
-                .sample(Vec2::new(x, z), &mut HashMap::new())
-                .channels()
-        };
+        let channels = |x, z| sample(&shape, x, z).channels();
         // The axis is signed about 0.5. Sample halfway between anchors too.
         assert_eq!(channels(3.5, 0.)[..3], [1., 1., 1.]);
         assert_eq!(channels(0., 2.5)[..3], [1., 1., 0.]);
@@ -1678,6 +1885,113 @@ mod tests {
         )]
         .into();
         assert_ne!(prints(&a, &beside)[&(0, 0)], prints(&a, &going_up)[&(0, 0)]);
+    }
+
+    /// The chunks still to be drawn again, once `schedule` has run a frame.
+    fn next_frame(world: &mut World, schedule: &mut Schedule) -> Vec<(i32, i32)> {
+        schedule.run(world);
+        let drawn = world.resource::<DrawnRoads>();
+        let entities: BTreeSet<Entity> = (drawn.chunks.values())
+            .flat_map(|(_, entities)| entities.clone())
+            .collect();
+        let waiting = drawn.waiting.iter().map(|(chunk, _)| *chunk).collect();
+        // Each mesh in the world is some chunk's, and none is missing.
+        let mut meshes = world.query_filtered::<Entity, With<RoadChunk>>();
+        assert_eq!(meshes.iter(world).collect::<BTreeSet<_>>(), entities);
+        waiting
+    }
+
+    #[test]
+    fn a_change_is_drawn_a_chunk_a_frame_and_what_nobody_sees_later() {
+        // The player looks at their own town. The opponent's is far off.
+        let mut session = SimSession::default();
+        session.start_skirmish(
+            crate::session::DEFAULT_TICK_RATE,
+            crate::session::DEFAULT_SEED,
+            &shared::SkirmishSetup {
+                ai_opponents: 1,
+                ..Default::default()
+            },
+        );
+        let mut snapshot = session.current.clone().unwrap();
+        let towns: Vec<_> = (snapshot.entities.iter())
+            .filter(|e| e.entity_type == shared::EntityType::Building(BuildingType::TownCenter))
+            .cloned()
+            .collect();
+        let [mine, theirs] = &towns[..] else {
+            panic!("{} town centers", towns.len());
+        };
+        let home = grid_to_screen(mine.position[0], mine.position[2]);
+        let away = home.distance(grid_to_screen(theirs.position[0], theirs.position[2]));
+        let mut world = World::new();
+        world.insert_non_send(session);
+        world.insert_resource(RoadArt {
+            materials: vec![Handle::default(); usize::from(ERAS)],
+        });
+        world.init_resource::<DrawnRoads>();
+        world.init_resource::<Assets<Mesh>>();
+        world.spawn((
+            MainCamera,
+            Transform::from_translation(home.extend(0.0)),
+            Projection::Orthographic(OrthographicProjection {
+                area: Rect::from_center_size(Vec2::ZERO, Vec2::new(800.0, 500.0)),
+                ..OrthographicProjection::default_2d()
+            }),
+        ));
+        let mut schedule = Schedule::default();
+        schedule.add_systems(update_roads);
+
+        // As the match opens, all of it at once.
+        assert_eq!(next_frame(&mut world, &mut schedule), []);
+        assert!(world.resource::<DrawnRoads>().chunks.len() > 1);
+
+        // Then a library goes up in both towns.
+        for (id, town) in [(90_001, mine), (90_002, theirs)] {
+            let mut library = town.clone();
+            library.id = shared::EntityId(id);
+            library.entity_type = shared::EntityType::Building(BuildingType::Library);
+            library.position[0] += 8.0;
+            snapshot.entities.push(library);
+        }
+        world.non_send_mut::<SimSession>().show(snapshot, false);
+        let seen = |chunk: &(i32, i32)| {
+            let middle = grid_to_screen(chunk.0 as f32 + 0.5, chunk.1 as f32 + 0.5) * CHUNK as f32;
+            middle.distance(home) < away / 2.0
+        };
+        let mut waiting = next_frame(&mut world, &mut schedule);
+        let mut turns = 1;
+        while waiting.iter().any(seen) {
+            let now = next_frame(&mut world, &mut schedule);
+            assert_eq!(now.len() + 1, waiting.len());
+            waiting = now;
+            turns += 1;
+        }
+        assert!(turns > 1, "the whole town in one frame");
+        // Nobody sees the rest, which can wait for a while.
+        assert!(!waiting.is_empty());
+        for _ in 1..UNSEEN_EVERY {
+            assert_eq!(next_frame(&mut world, &mut schedule), waiting);
+        }
+        assert!(next_frame(&mut world, &mut schedule).len() < waiting.len());
+        // Looked at, it is drawn right away.
+        let mut camera = world.query_filtered::<&mut Transform, With<MainCamera>>();
+        let there = grid_to_screen(theirs.position[0], theirs.position[2]);
+        camera.single_mut(&mut world).unwrap().translation = there.extend(0.0);
+        for _ in 1..waiting.len() {
+            next_frame(&mut world, &mut schedule);
+        }
+        // In the end it is what a match that opened like this would show.
+        let prints = |world: &World| -> BTreeMap<_, _> {
+            let drawn = world.resource::<DrawnRoads>();
+            assert!(drawn.waiting.is_empty());
+            (drawn.chunks.iter())
+                .map(|(chunk, (print, entities))| (*chunk, (*print, entities.len())))
+                .collect()
+        };
+        let late = prints(&world);
+        world.run_system_cached(teardown_roads).unwrap();
+        assert_eq!(next_frame(&mut world, &mut schedule), []);
+        assert_eq!(prints(&world), late);
     }
 
     #[test]
