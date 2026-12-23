@@ -1273,6 +1273,7 @@ pub(super) mod tests {
             .init_resource::<SelectionState>()
             .init_resource::<BattleNews>()
             .insert_non_send(SimSession::default())
+            .add_message::<Told>()
             .add_systems(Update, watch_the_war);
         let see = |app: &mut App, tick: u64, players: &[(PlayerId, PlayerStatus)]| {
             app.world_mut().non_send_mut::<SimSession>().current = Some(world(tick, players));
@@ -1609,6 +1610,7 @@ pub(super) mod tests {
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
                 1000 / FRAMES_A_SECOND,
             )))
+            .add_message::<Told>()
             .add_systems(Update, watch_the_war);
         // One frame, with a new snapshot of these units.
         let mut tick = 0;
