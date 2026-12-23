@@ -1025,8 +1025,10 @@ struct Turn<'a> {
     budget: ResourceBundle,
     /// What the last [`Progress::Saving`] was for.
     price: ResourceBundle,
-    /// How many things it has set resources aside for this turn.
+    /// How many things it has set resources aside for this turn, and the
+    /// price of the last of them.
     savings: u32,
+    last_aside: ResourceBundle,
     /// What it set aside when it last looked at what to buy: at an earlier
     /// decision, until it does so at this one.
     saving: ResourceBundle,
@@ -1105,6 +1107,7 @@ fn decide(
         budget: state.resources,
         price: ResourceBundle::ZERO,
         savings: 0,
+        last_aside: ResourceBundle::ZERO,
         saving: mind.saving,
         idle: Vec::new(),
         crew: BTreeMap::new(),
@@ -1244,10 +1247,15 @@ impl<'a> Turn<'a> {
     /// set aside first (for [`MOST_SAVINGS`] things at most), so what comes
     /// after may only spend the rest.
     fn settle(&mut self, progress: Progress) -> bool {
+        // Playing for land, another city and the next age both wait for
+        // Civic research: its price is set aside once.
+        let again = self.savings > 0 && self.price == self.last_aside && self.after_land();
         match progress {
             Progress::Ordered => return true,
+            Progress::Saving if again => {}
             Progress::Saving if self.savings < MOST_SAVINGS => {
                 self.savings += 1;
+                self.last_aside = self.price;
                 self.set_aside(self.price);
             }
             Progress::Saving | Progress::Underway | Progress::OutOfReach => {}
@@ -2363,16 +2371,16 @@ impl<'a> Turn<'a> {
         // A better soldier before one more: an upgrade makes a whole line of
         // them stronger for the price of a few.
         if army >= floor {
-            let progress = self.push_borders();
-            if self.settle(progress) {
-                return true;
-            }
             let progress = self.upgrade_its_soldiers();
             if self.settle(progress) {
                 return true;
             }
         }
         if self.muster_toward(self.most_of_the_army()) {
+            return true;
+        }
+        let progress = self.push_borders();
+        if self.settle(progress) {
             return true;
         }
         if self.round_out_the_realm() || self.a_wonder_in_reach() {
@@ -6355,6 +6363,7 @@ mod tests {
             budget: table.state.resources,
             price: ResourceBundle::ZERO,
             savings: 0,
+            last_aside: ResourceBundle::ZERO,
             saving: ResourceBundle::ZERO,
             idle: Vec::new(),
             crew: BTreeMap::new(),
@@ -6549,6 +6558,7 @@ mod tests {
             budget: table.state.resources,
             price: ResourceBundle::ZERO,
             savings: 0,
+            last_aside: ResourceBundle::ZERO,
             saving: ResourceBundle::ZERO,
             idle: Vec::new(),
             crew: BTreeMap::new(),
@@ -7597,6 +7607,7 @@ mod tests {
                 budget: table.state.resources,
                 price: ResourceBundle::ZERO,
                 savings: 0,
+                last_aside: ResourceBundle::ZERO,
                 saving: ResourceBundle::ZERO,
                 idle: Vec::new(),
                 crew: BTreeMap::new(),

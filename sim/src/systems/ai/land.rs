@@ -31,6 +31,9 @@ const SETTLERS_IN_A_HURRY: u32 = 8;
 /// Of its citizens, one in this many goes along at most, and in a hurry.
 const HANDS_PER_SETTLER: u32 = 6;
 const HANDS_PER_SETTLER_IN_A_HURRY: u32 = 2;
+/// Citizens it keeps for every city past its first: they pay for what
+/// settling costs it, in ages and soldiers.
+const HANDS_PER_CITY: u32 = 3;
 /// How long the settlers are on their way, at a guess, in ticks.
 const ON_THE_WAY: u64 = 15 * 20;
 
@@ -111,6 +114,16 @@ impl<'a> Turn<'a> {
             })
             .max_by_key(|(rival, s)| (s.share, std::cmp::Reverse(*rival)))
             .map(|(rival, _)| rival)
+    }
+
+    /// Citizens it keeps beyond its usual ones in a match won by land: some
+    /// for every city it founds past its first.
+    pub(super) fn hands_for_its_land(&self) -> u32 {
+        if !self.after_land() {
+            return 0;
+        }
+        let cities = (self.towns().count() as u32).min(self.profile.land_cities);
+        HANDS_PER_CITY * cities.saturating_sub(1)
     }
 
     /// Its citizens who go to raise a city or a temple for land.
@@ -369,12 +382,15 @@ impl<'a> Turn<'a> {
         if running {
             self.hurry_the_settlers();
         }
-        let progress = self.one_more_city();
-        if self.settle(progress) {
-            return true;
+        for step in [Self::one_more_city, Self::push_borders] {
+            let progress = step(self);
+            // Soldiers before what it won't have the price of in time.
+            let too_late = progress == Progress::Saving && !self.within(&self.price, 1);
+            if !(running && too_late) && self.settle(progress) {
+                return true;
+            }
         }
-        let progress = self.push_borders();
-        self.settle(progress)
+        false
     }
 
     /// Bring everyone it can spare to the cities and temples it is raising.

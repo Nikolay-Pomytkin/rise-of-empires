@@ -511,6 +511,242 @@ fn settlers_are_the_nearest_on_the_sites_side_of_the_water_if_anyone_is() {
 }
 
 #[test]
+fn medium_founds_the_four_cities_that_win_and_hard_all_it_may() {
+    for (level, most) in [(AiDifficulty::Medium, 4), (AiDifficulty::Hard, 6)] {
+        let mut table = realm(5);
+        table.state.researched_techs = (1..=5).map(|i| format!("civic_{i}")).collect();
+        table.state.resources = ResourceBundle::new(0, 300, 150);
+        soldiers(&mut table, 40);
+        let sites = [
+            (0.0, -22.0),
+            (-22.0, 0.0),
+            (0.0, 22.0),
+            (22.0, 0.0),
+            (22.0, 22.0),
+        ];
+        for (founded_so_far, at) in sites.into_iter().enumerate() {
+            let cities = founded_so_far + 1;
+            let orders = table.decide_as(&plain(level), 5_000, &mut fresh());
+            let more = usize::from(cities < most);
+            assert_eq!(founded(&orders).len(), more, "{level:?} with {cities}");
+            city(&mut table, ME, at);
+        }
+    }
+}
+
+#[test]
+fn a_city_keeps_its_price_while_everyone_is_busy_building() {
+    let mut table = realm(2);
+    table.state.researched_techs = vec!["civic_1".to_owned()];
+    table.state.resources = ResourceBundle::new(0, 300, 150);
+    let site = table.building(BuildingType::Market, (12.0, 9.0), true);
+    for unit in &mut table.view.units {
+        unit.task = Some(Task::Build(site));
+    }
+    let mut progress = Progress::OutOfReach;
+    let orders = turn_orders_as(&table, &plain(AiDifficulty::Hard), |turn| {
+        progress = turn.found_city();
+        assert_eq!(turn.price, turn.def(BuildingType::TownCenter).unwrap().cost);
+    });
+    assert_eq!((progress, orders.len()), (Progress::Saving, 0));
+}
+
+#[test]
+fn it_doesnt_pause_while_a_countdown_runs_and_soldiers_come_before_its_plans() {
+    for level in [AiDifficulty::Medium, AiDifficulty::Hard] {
+        let mut table = losing(2);
+        table.state.resources = ResourceBundle::new(200, 100, 0);
+        let decide = |table: &Table, rest_until| {
+            let mut mind = fresh();
+            mind.rest_until = rest_until;
+            table.decide_as(&plain(level), 5_000, &mut mind)
+        };
+        assert!(trains_army(&decide(&table, 6_000)), "{level:?}");
+        // Without one, it takes its breather.
+        told(&mut table, LEADER, None);
+        assert!(!trains_army(&decide(&table, 6_000)), "{level:?}");
+
+        // Its own countdown is no hurry, but the last soldier it wants comes
+        // before a citizen then.
+        let mut table = realm(2);
+        city(&mut table, LEADER, (50.0, 0.0));
+        let mut wanted = 0;
+        turn_orders_as(&table, &plain(level), |turn| wanted = turn.army_wanted());
+        soldiers(&mut table, wanted as usize - 1);
+        table.state.resources = ResourceBundle::new(70, 40, 0);
+        told(&mut table, ME, Some(5_000 + HOLD));
+        assert!(!trains_army(&decide(&table, 6_000)), "{level:?}");
+        assert!(trains_army(&decide(&table, 0)), "{level:?}");
+        told(&mut table, ME, None);
+        let orders = decide(&table, 0);
+        assert!(!trains_army(&orders) && trains(&orders, UnitType::Citizen));
+    }
+}
+
+/// Seven soldiers of `losing`'s who must leave at once to have a city in
+/// time, and are fewer than those who hold every one of them.
+fn outnumbered() -> (Table, Vec<EntityId>) {
+    let mut table = losing(2);
+    let leaders: Vec<(f32, f32)> = table
+        .view
+        .buildings
+        .iter()
+        .filter(|b| b.owner == LEADER)
+        .map(|b| (b.x, b.z))
+        .collect();
+    for at in leaders {
+        for _ in 0..12 {
+            table.unit(UnitType::Archer, None);
+            let guard = table.view.units.last_mut().unwrap();
+            (guard.owner, guard.x, guard.z) = (LEADER, at.0, at.1 + 4.0);
+        }
+    }
+    let army = soldiers(&mut table, 7);
+    (table, army)
+}
+
+#[test]
+fn it_waits_for_strength_while_there_is_time_and_is_called_back_once_it_is_over() {
+    for level in [AiDifficulty::Medium, AiDifficulty::Hard] {
+        let (mut table, army) = outnumbered();
+        let profile = AiProfile {
+            first_attack: 90_000,
+            foresees: false,
+            ..plain(level)
+        };
+        // One that began early runs until minute twenty: there is time.
+        told(&mut table, LEADER, Some(24_000));
+        let mut mind = fresh();
+        let mut decide = |table: &Table, now| table.decide_as(&profile, now, &mut mind);
+        let orders = decide(&table, 5_000);
+        assert_eq!(sent(&table, &orders), vec![], "{level:?} waits");
+        let orders = decide(&table, 24_000 - 100 * 20);
+        assert_eq!(sent(&table, &orders).len(), army.len(), "{level:?} goes");
+        for unit in table.view.units.iter_mut().filter(|u| army.contains(&u.id)) {
+            (unit.x, unit.moving) = (20.0, true);
+        }
+        // Raiders at its gates don't call them back...
+        for _ in 0..9 {
+            table.unit(UnitType::Cavalry, None);
+            table.view.units.last_mut().unwrap().owner = BYSTANDER;
+        }
+        let back = |orders: &[GameCommand]| -> usize {
+            let home = |command: &GameCommand| match command {
+                GameCommand::Move {
+                    entities, target_x, ..
+                } if *target_x < 15.0 => entities.iter().filter(|id| army.contains(id)).count(),
+                _ => 0,
+            };
+            orders.iter().map(home).sum()
+        };
+        let orders = decide(&table, 24_000 - 95 * 20);
+        assert_eq!(back(&orders), 0, "{level:?}: {orders:?}");
+        // ...but someone else stopping the countdown does.
+        table.view.units.retain(|u| u.owner != BYSTANDER);
+        told(&mut table, LEADER, None);
+        let orders = decide(&table, 24_000 - 90 * 20);
+        assert_eq!(back(&orders), army.len(), "{level:?}: {orders:?}");
+    }
+}
+
+#[test]
+fn a_wave_against_the_clock_is_saved_and_hashed_as_one() {
+    let mut table = losing(2);
+    soldiers(&mut table, 10);
+    let mut mind = fresh();
+    let profile = plain(AiDifficulty::Medium);
+    table.decide_as(&profile, 5_000, &mut mind);
+    let text = ron::to_string(&mind.campaign).unwrap();
+    assert!(text.contains("rush:true"), "{text}");
+    let saved: Campaign = ron::from_str(&text).unwrap();
+    assert_eq!(saved, mind.campaign);
+    assert_eq!(saved.fingerprint(), mind.campaign.fingerprint());
+    // An ordinary one says nothing of it, as before there was such a thing.
+    let other: Campaign = ron::from_str(&text.replace("rush:true", "rush:false")).unwrap();
+    assert_ne!(other.fingerprint(), saved.fingerprint());
+    assert!(!ron::to_string(&other).unwrap().contains("rush"));
+}
+
+#[test]
+fn a_wave_gathers_no_longer_than_the_countdown_lets_it() {
+    // The nearest city is held by many, and the others are far enough off to
+    // gather for.
+    let mut table = losing(2);
+    for _ in 0..16 {
+        table.unit(UnitType::Archer, None);
+        let guard = table.view.units.last_mut().unwrap();
+        (guard.owner, guard.x, guard.z) = (LEADER, 50.0, 4.0);
+    }
+    let army = soldiers(&mut table, 12);
+    let profile = AiProfile {
+        first_attack: 90_000,
+        ..plain(AiDifficulty::Medium)
+    };
+    let mut mind = fresh();
+    let mut decide = |table: &Table, now| {
+        let orders = table.decide_as(&profile, now, &mut mind);
+        sent(table, &orders)
+    };
+    let out = decide(&table, 5_000);
+    assert_eq!(out.len(), army.len());
+    let to = out[0].1;
+    assert!(shared::distance(0.0, 0.0, to.0, to.1) >= 60.0, "{to:?}");
+    // Still on their way, short of where they would wait for the rest.
+    for unit in table.view.units.iter_mut().filter(|u| army.contains(&u.id)) {
+        (unit.x, unit.z, unit.moving) = (to.0 * 0.3, to.1 * 0.3, true);
+    }
+    assert_eq!(decide(&table, 5_000 + HOLD - 90 * 20), vec![]);
+    // With no time left to wait, they go straight at it.
+    let last = decide(&table, 5_000 + HOLD - 70 * 20);
+    assert_eq!(last.len(), army.len());
+    assert!(last.iter().all(|(_, at)| *at == to), "{last:?}");
+}
+
+#[test]
+fn two_plans_that_wait_for_one_piece_of_research_set_its_price_aside_once() {
+    for (victory, times) in [
+        (VictoryCondition::Territory, 1),
+        (VictoryCondition::Capital, 2),
+    ] {
+        let mut table = realm(2);
+        table.victory = victory;
+        let price = ResourceBundle::new(125, 0, 50);
+        let mut saving = ResourceBundle::ZERO;
+        turn_orders_as(&table, &plain(AiDifficulty::Hard), |turn| {
+            for _ in 0..2 {
+                let progress = turn.save_for(price);
+                assert!(!turn.settle(progress));
+            }
+            saving = turn.saving;
+        });
+        assert_eq!(saving.food, 125 * times, "{victory:?}");
+    }
+}
+
+#[test]
+fn every_city_founded_for_land_brings_a_few_more_citizens() {
+    for (level, most) in [(AiDifficulty::Medium, 4), (AiDifficulty::Hard, 6)] {
+        let mut table = realm(3);
+        let wanted = |table: &Table| {
+            let mut wanted = 0;
+            turn_orders_as(table, &plain(level), |turn| wanted = turn.citizens_wanted());
+            wanted
+        };
+        let alone = wanted(&table);
+        for i in 2..=8 {
+            city(&mut table, ME, (-60.0 + 15.0 * i as f32, -40.0));
+            assert_eq!(
+                wanted(&table),
+                alone + 3 * (i.min(most) - 1),
+                "{level:?} {i}"
+            );
+        }
+        table.victory = VictoryCondition::Capital;
+        assert_eq!(wanted(&table), alone, "{level:?}");
+    }
+}
+
+#[test]
 fn research_for_the_next_age_is_what_pays_for_land_and_makes_the_rest_cheaper() {
     // Three of an age's four lines take it to the next. For land they are
     // Science, Civic and Military, and the storage of Commerce is left out;
