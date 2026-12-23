@@ -668,6 +668,83 @@ fn a_wave_against_the_clock_is_saved_and_hashed_as_one() {
 }
 
 #[test]
+fn after_a_city_falls_the_wave_goes_on_only_if_that_wasnt_enough() {
+    // With five cities the leader holds enough without one of them, unless
+    // someone else has settled as well.
+    for (another, enough) in [(None, false), (Some((0.0, -44.0)), true)] {
+        let mut table = losing(2);
+        city(&mut table, LEADER, (-50.0, -48.0));
+        if let Some(at) = another {
+            city(&mut table, BYSTANDER, at);
+        }
+        told(&mut table, LEADER, Some(5_000 + HOLD));
+        assert!(table.view.race[&LEADER].share >= shared::TERRITORY_WIN_PERMILLE);
+        let army = soldiers(&mut table, 12);
+        let profile = AiProfile {
+            foresees: false,
+            first_attack: 90_000,
+            ..plain(AiDifficulty::Hard)
+        };
+        let mut mind = fresh();
+        let mut decide = |table: &Table, now| {
+            let orders = table.decide_as(&profile, now, &mut mind);
+            sent(table, &orders)
+        };
+        let out = decide(&table, 5_000);
+        assert!(out.iter().all(|(_, at)| *at == (50.0, 0.0)) && out.len() == army.len());
+        // It is theirs a moment later. The shares everyone is shown are up
+        // to a second old, so the countdown seems to run on.
+        for b in table
+            .view
+            .buildings
+            .iter_mut()
+            .filter(|b| b.x == 50.0 && b.z == 0.0)
+        {
+            (b.owner, b.assimilating) = (ME, true);
+        }
+        draw_borders(&mut table);
+        let taken = Standing {
+            cities: 4,
+            ..table.view.race[&LEADER]
+        };
+        table.view.race.insert(LEADER, taken);
+        for unit in table.view.units.iter_mut().filter(|u| army.contains(&u.id)) {
+            (unit.x, unit.z) = (48.0, 3.0);
+        }
+        let on = decide(&table, 6_000);
+        assert_eq!(on.is_empty(), enough, "{another:?}: {on:?}");
+        // Once told that it has stopped, they stay to hold it.
+        told(&mut table, LEADER, None);
+        assert_eq!(decide(&table, 6_010), vec![], "{another:?}");
+    }
+}
+
+#[test]
+fn hard_settles_before_anything_else_while_a_rival_is_close() {
+    // A rival with three cities and most of the land, and an opponent with
+    // the price of a city but no soldiers yet, which would come first.
+    let mut table = realm(2);
+    for at in [(50.0, 0.0), (50.0, 48.0), (50.0, -48.0)] {
+        city(&mut table, LEADER, at);
+    }
+    told(&mut table, LEADER, None);
+    assert_eq!(table.view.race[&LEADER].cities, 3);
+    table.state.researched_techs = vec!["civic_1".to_owned()];
+    table.state.resources = ResourceBundle::new(0, 300, 150);
+    let cities =
+        |table: &Table, level| founded(&table.decide_as(&plain(level), 5_000, &mut fresh())).len();
+    assert_eq!(cities(&table, AiDifficulty::Hard), 1);
+    assert_eq!(cities(&table, AiDifficulty::Medium), 0);
+    // Not for one who is far from it.
+    let far = Standing {
+        share: 400,
+        ..table.view.race[&LEADER]
+    };
+    table.view.race.insert(LEADER, far);
+    assert_eq!(cities(&table, AiDifficulty::Hard), 0);
+}
+
+#[test]
 fn a_wave_gathers_no_longer_than_the_countdown_lets_it() {
     // The nearest city is held by many, and the others are far enough off to
     // gather for.
