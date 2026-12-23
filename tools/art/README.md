@@ -245,6 +245,10 @@ python3 tools/art/post.py target/art/raw --only portrait:leader_augustus
 
 Blender skips that bust and the packer copies the painting unchanged to `client/assets/sprites/portraits/`, even when packing an older raw render. Commit both files. They share one Git blob and only the client copy ships. The game, wiki and homepage all use that path. To restore a bust, remove the painting from `tools/art/leader_portraits/` and run both commands again.
 
+### Stand-ins
+
+`python3 tools/art/placeholders.py` draws flat pictures, edged in hazard stripes and marked TEMP, for things whose art isn't made yet: the airfield, the anti-air gun, the portraits of both and of a squadron, and two planes seen from above (`client/assets/sprites/aircraft/`, which `client/src/aircraft.rs` lays on the ground's plane and turns). It needs no Blender and writes its own lines in `art.roe`, which a full bake drops, so run it again after one. As real art for a thing arrives under the same names, take it off the script's lists; delete the script with the last.
+
 ## Licensing
 
 The [Blender scripts and their shared postprocessor](blender/README.md) use
