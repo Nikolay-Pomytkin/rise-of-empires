@@ -1253,7 +1253,7 @@ fn decide(
     turn.move_workers();
     turn.mend();
     turn.command_army(&mut mind.campaign);
-    turn.send_raids(&mind.campaign);
+    turn.send_raids();
     turn.send_scouts(&mind.campaign);
     turn.trade_at_the_market();
     // Units with work to go back to (boats, caravans, merchants, a wonder's

@@ -114,17 +114,6 @@ enum Phase {
 }
 
 impl Campaign {
-    /// The city a wave of its is closing in on, or fighting for.
-    pub(super) fn assaults(&self) -> Option<EntityId> {
-        let sortie = self.sortie.as_ref()?;
-        match sortie.phase {
-            Phase::Closing | Phase::Turning | Phase::Raid { .. } | Phase::Assault => {
-                Some(sortie.city)
-            }
-            Phase::Gathering | Phase::Crossing | Phase::Holding => None,
-        }
-    }
-
     pub(super) fn fingerprint(&self) -> u64 {
         let mut h = shared::StateHasher::new();
         h.u64(self.retry_at);

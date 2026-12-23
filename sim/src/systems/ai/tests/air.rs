@@ -158,16 +158,7 @@ fn draw_borders(table: &mut Table) {
 
 /// What `profile` does with its squadrons at `table`.
 fn flown_as(table: &Table, profile: &AiProfile) -> Vec<GameCommand> {
-    turn_orders_as(table, profile, |turn| turn.send_raids(&Campaign::default()))
-}
-
-/// A campaign of its against `city`, in `phase`.
-fn campaign(city: EntityId, phase: &str) -> Campaign {
-    let sortie = format!("city:({}),enemy:(1),started:0,main:[],wing:[]", city.0);
-    ron::from_str(&format!(
-        "(retry_at:0,sortie:Some(({sortie},phase:{phase})))"
-    ))
-    .unwrap()
+    turn_orders_as(table, profile, |turn| turn.send_raids())
 }
 
 /// `commands`, to compare with others.
@@ -385,7 +376,7 @@ fn engines_and_ships_it_saw_standing_somewhere_may_still_be_there() {
         table.view.remembered.push(last);
         let orders = turn_orders_as(&table, &hard(), |turn| {
             turn.now = seconds * 20;
-            turn.send_raids(&Campaign::default());
+            turn.send_raids();
         });
         raids_in(&orders)
     };
@@ -491,26 +482,9 @@ fn its_squadrons_stay_to_meet_a_raid_on_what_they_guard() {
 }
 
 #[test]
-fn it_keeps_the_oil_its_next_age_needs() {
+fn it_sends_no_more_than_it_has_oil_for() {
     let well = (56.0, 6.0);
     let mut table = front(INDUSTRIAL);
-    airfield(&mut table, ME, (-8.0, 8.0), (3, 1));
-    standing(&mut table, RIVAL, BuildingType::OilWell, well);
-    let tree = &table.data.tech_tree;
-    let next = tree.ages[MODERN - 1].cost;
-    assert!(next.oil > 0);
-    // Everything else for it is there, and the oil just is, too.
-    table.state.resources = next;
-    assert_eq!(raids(&table), []);
-    table.state.resources.oil = next.oil + 30;
-    assert_eq!(raids(&table), [(well, 3)]);
-    // What it burns is back long before it has the food.
-    table.state.resources.oil = next.oil;
-    table.state.resources.food = 0;
-    table.state.income.food = 300;
-    assert_eq!(raids(&table), [(well, 3)]);
-    // In its last age there is nothing to keep it for, only to fly on.
-    let mut table = front(LAST);
     airfield(&mut table, ME, (-8.0, 8.0), (3, 1));
     standing(&mut table, RIVAL, BuildingType::OilWell, well);
     table.state.resources.oil = 29;
@@ -601,118 +575,19 @@ fn it_sees_what_flies_and_what_shoots_at_it() {
     assert_eq!(stages[stages.len() - 5..], expected, "{stages:?}");
 }
 
-/// `front` with its soldiers fighting at the rival's town center.
-fn assault(order: usize) -> Table {
-    let mut table = front(order);
-    units(&mut table, ME, (UnitType::Infantry, 1), (46.0, 0.0), 5);
-    for soldier in table.view.units.iter_mut().rev().take(5) {
-        (soldier.engaged, soldier.in_range) = (true, true);
-    }
-    table
-}
-
 #[test]
-fn it_bombs_the_city_its_army_is_taking_and_only_then() {
+fn it_bombs_no_town_center_no_wonder_and_no_foundation() {
     let mut table = front(INDUSTRIAL);
     airfield(&mut table, ME, (-8.0, 8.0), (3, 1));
     assert_eq!(raids(&table), [], "bombs alone take no city");
-    let mut table = assault(INDUSTRIAL);
-    airfield(&mut table, ME, (-8.0, 8.0), (3, 1));
-    // Not while it only knows its borders: nobody can bomb what they have
-    // never seen.
-    let mut seen = Exploration::new(64);
-    seen.see(ME, 0.0, 0.0, 45.0);
-    table.explored = Some(seen.clone());
-    assert_eq!(raids(&table), []);
-    seen.see(ME, THERE.0, THERE.1, 3.0);
-    table.explored = Some(seen);
-    assert_eq!(raids(&table), [(THERE, 3)]);
-    // Even one squadron is a help, until there is no more bombs can do.
-    for squadron in &mut table.view.sky.squadrons[1..] {
-        squadron.ready = false;
-    }
-    assert_eq!(raids(&table), [(THERE, 1)]);
-    let town = &mut table.view.buildings[1];
-    town.hit_points = town.most_hit_points / 4;
-    assert_eq!(raids(&table), []);
-}
-
-#[test]
-fn its_squadrons_stay_for_an_army_closing_in_on_a_city() {
-    let (well, engine) = ((44.0, 30.0), (24.0, 10.0));
-    let mut table = front(INDUSTRIAL);
-    airfield(&mut table, ME, (-8.0, 8.0), (3, 1));
-    standing(&mut table, RIVAL, BuildingType::OilWell, well);
-    let city = table.view.buildings[1].id;
-    let sent = |table: &Table, phase: &str| {
-        let campaign = campaign(city, phase);
-        raids_in(&turn_orders_as(table, &hard(), |turn| {
-            turn.send_raids(&campaign)
-        }))
-    };
-    for phase in ["Gathering", "Crossing", "Holding"] {
-        assert_eq!(sent(&table, phase), [(well, 3)], "{phase}");
-    }
-    let closing_in = ["Closing", "Turning", "Raid(plot:(9),until:99)", "Assault"];
-    for phase in closing_in {
-        assert_eq!(sent(&table, phase), [], "{phase}");
-    }
-    // Engines on their way to a city of its own can't wait.
-    units(&mut table, RIVAL, (UnitType::Catapult, 1), engine, 1);
-    assert_eq!(sent(&table, "Assault"), [(engine, 1)]);
-    table.view.units.pop();
-    // They are no use to an army at a city they don't get to.
-    table.view.buildings[1].x = 170.0;
-    assert_eq!(sent(&table, "Assault"), [(well, 3)]);
-}
-
-#[test]
-fn what_shoots_back_at_its_army_is_worth_twice_as_much() {
-    let (castle, well) = ((58.0, 0.0), (44.0, 30.0));
-    let mut table = assault(INDUSTRIAL);
-    airfield(&mut table, ME, (-8.0, 8.0), (3, 1));
-    standing(&mut table, RIVAL, BuildingType::OilWell, well);
-    // Bombs can do no more to the town center itself.
-    let town = &mut table.view.buildings[1];
-    town.hit_points = town.most_hit_points / 4;
-    standing(&mut table, RIVAL, BuildingType::Castle, castle);
-    // They dent the castle only, but it is what stands in the army's way.
-    assert_eq!(raids(&table), [(castle, 3)]);
-    // The town center is worth what bombs still take of it: little at first,
-    // then more than the castle, however many are inside that. A garrison
-    // comes out alive.
-    let floor = table.view.buildings[1].hit_points;
-    table.view.buildings[1].hit_points = floor + 300;
-    assert_eq!(raids(&table), [(castle, 3)]);
-    table.view.buildings[1].hit_points = floor + 400;
-    assert_eq!(raids(&table), [(THERE, 2), (castle, 1)]);
-    let keep = table.view.buildings.last().unwrap().id;
-    for id in units(&mut table, RIVAL, (UnitType::Infantry, 3), castle, 5) {
-        let mut units = table.view.units.iter_mut();
-        units.find(|u| u.id == id).unwrap().inside = Some(keep);
-    }
-    assert_eq!(raids(&table), [(THERE, 2), (castle, 1)]);
-    table.view.buildings[1].hit_points = floor;
-    // One that has nothing to do with that takes too many to bring down.
-    table.view.buildings.last_mut().unwrap().x = 90.0;
-    assert_eq!(raids(&table), [(well, 3)]);
-}
-
-#[test]
-fn a_foundation_is_worth_bombs_only_if_a_wonder_goes_up_on_it() {
-    let site = (44.0, -10.0);
-    let mut table = front(INDUSTRIAL);
-    airfield(&mut table, ME, (-8.0, 8.0), (3, 1));
     let well = standing(&mut table, RIVAL, BuildingType::OilWell, (56.0, 6.0));
     let foundation = building_mut(&mut table, well);
     (foundation.under_construction, foundation.hit_points) = (true, 90);
-    assert_eq!(raids(&table), []);
-    let gardens = standing(&mut table, RIVAL, BuildingType::HangingGardens, site);
-    assert_eq!(raids(&table), [], "bombs don't touch a finished one");
-    let foundation = building_mut(&mut table, gardens);
-    (foundation.under_construction, foundation.hit_points) = (true, 400);
-    // Enough for what goes up while they are on their way as well.
-    assert_eq!(raids(&table), [(site, 3)]);
+    assert_eq!(raids(&table), [], "it is up before they are there");
+    let wonder = BuildingType::HangingGardens;
+    let gardens = standing(&mut table, RIVAL, wonder, (44.0, -10.0));
+    building_mut(&mut table, gardens).hit_points = 300;
+    assert_eq!(raids(&table), [], "bombs don't touch it");
 }
 
 #[test]

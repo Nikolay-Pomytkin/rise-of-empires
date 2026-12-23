@@ -22,22 +22,9 @@ const MARGIN: f32 = 1.5;
 /// Siege engines this near one of its cities, in tiles, are on their way to
 /// it, and count twice.
 const MARCHING_ON_US: f32 = 45.;
-/// What a rival's city is worth to the army about to take it: a raid on its
-/// town center is worth the share of its hit points the bombs take. Whatever
-/// else shoots at that army there counts twice.
-const CITY_WORTH: f32 = 3_000.;
-/// So many of its soldiers this near a rival's town center, in tiles, are
-/// attacking it.
-const ATTACKERS: usize = 3;
-const AT_THE_CITY: f32 = 14.;
-/// What stands this near a city under attack, in tiles, helps to hold it.
-const HELPS_WITHIN: f32 = 20.;
 /// A raid is sent this much less far than it could go, in tiles: what it is
 /// after may move on.
 const REACH_TO_SPARE: f32 = 3.;
-/// Much of a foundation may go up while a raid is on its way, in percent of
-/// all its hit points.
-const GOES_UP: u32 = 8;
 
 /// What guns do to a raid, as a share of all its hit points, when the first
 /// squadron falls, and when the last does ([`Flak`]): measured in staged
@@ -261,12 +248,6 @@ struct Mark {
     load: u32,
     /// What it costs the rival if that is done.
     worth: f32,
-    /// What part of the work is worth as large a part of that: it is under
-    /// attack on the ground as well, so nobody mends it.
-    piecemeal: bool,
-    /// Its army needs it done now: it holds up the assault on a city, or is
-    /// on its way to one of its own.
-    pressing: bool,
 }
 
 /// A raid worth sending.
@@ -406,76 +387,28 @@ impl<'a> Turn<'a> {
         cost as f32
     }
 
-    /// Rivals' town centers its soldiers are attacking.
-    fn under_attack(&self) -> Vec<&'a BuildingView> {
-        let army: Vec<Point> = self
-            .soldiers()
-            .filter(|u| u.inside.is_none() && u.engaged)
-            .map(|u| (u.x, u.z))
-            .collect();
-        if army.len() < ATTACKERS {
-            return Vec::new();
-        }
-        self.enemy_cities()
-            .filter(|town| {
-                let there = |at: &&Point| apart(**at, (town.x, town.z)) <= AT_THE_CITY;
-                army.iter().filter(there).count() >= ATTACKERS
-            })
-            .collect()
-    }
-
     /// Everything of its rivals' that it knows of and its squadrons could bomb
     /// for a gain, near or far.
     fn marks(&self, wing: &Wing) -> Vec<Mark> {
         let rival = |owner: PlayerId| owner != self.player && !owner.is_neutral();
-        let besieged = self.under_attack();
         let crews = self.crews();
         let mut marks = Vec::new();
         for b in self.view.buildings.iter().filter(|b| rival(b.owner)) {
             let Some(def) = self.def(b.building_type) else {
                 continue;
             };
-            let at = (b.x, b.z);
-            let load = wing.on_building(def.armor);
-            let town = b.building_type == BuildingType::TownCenter && !b.under_construction;
-            let helps = besieged
-                .iter()
-                .any(|t| t.owner == b.owner && apart(at, (t.x, t.z)) <= HELPS_WITHIN);
-            let mut mark = Mark {
-                at,
-                hp: b.hit_points,
-                load,
-                worth: 0.,
-                piecemeal: false,
-                pressing: false,
-            };
-            if town {
-                // Only for the army that is taking it: bombs don't.
-                if besieged.iter().all(|t| t.id != b.id) {
-                    continue;
-                }
-                let floor = shared::city_floor(b.most_hit_points);
-                mark.hp = b.hit_points.saturating_sub(floor);
-                let share = mark.hp as f32 / b.most_hit_points.max(1) as f32;
-                (mark.worth, mark.piecemeal) = (CITY_WORTH * share, true);
-                mark.pressing = true;
-            } else if def.is_wonder() {
-                if !b.under_construction {
-                    continue;
-                }
-                mark.hp += b.most_hit_points * GOES_UP / 100;
-                mark.worth = def.cost.total() as f32;
-            } else if b.under_construction {
-                // Up before anyone is there.
+            // Bombs alone take no city and don't touch a finished wonder, and a
+            // foundation is up before anyone is there.
+            let town = b.building_type == BuildingType::TownCenter;
+            if town || def.is_wonder() || b.under_construction {
                 continue;
-            } else {
-                mark.worth = self.cost_of_losing(b, &crews);
-                if helps && def.attack.is_some() {
-                    (mark.worth, mark.piecemeal) = (mark.worth * 2., true);
-                    mark.pressing = true;
-                }
             }
-            marks.push(mark);
+            marks.push(Mark {
+                at: (b.x, b.z),
+                hp: b.hit_points,
+                load: wing.on_building(def.armor),
+                worth: self.cost_of_losing(b, &crews),
+            });
         }
         let cities: Vec<Point> = self.towns().map(|t| (t.x, t.z)).collect();
         // Bombs are for engines and ships: anyone else is too hard to hit.
@@ -496,8 +429,6 @@ impl<'a> Turn<'a> {
                 hp: u.hit_points,
                 load: wing.on_unit(u.unit_type, def.armor),
                 worth: def.cost.total() as f32 * twice,
-                piecemeal: false,
-                pressing: marching,
             });
         }
         // Engines and ships that stood somewhere when it last saw them may
@@ -513,8 +444,6 @@ impl<'a> Turn<'a> {
                 hp: def.hp,
                 load: wing.on_unit(s.unit_type, def.armor),
                 worth: def.cost.total() as f32 * s.freshness(self.now),
-                piecemeal: false,
-                pressing: false,
             });
         }
         // Nobody can bomb a place they have never seen.
@@ -608,55 +537,14 @@ impl<'a> Turn<'a> {
         let hp = wing.def.hp as f32;
         let short = flak.short_of_it(hp);
         let loads = mark.hp.div_ceil(mark.load.max(1)).max(1);
-        // Enough to bring it down with those who get there. What is being
-        // taken anyway is worth any help.
-        let sent = if mark.piecemeal {
-            (loads + short).min(have)
-        } else {
-            loads + short
-        };
-        if sent > have || sent <= short {
-            return None;
-        }
-        let share = (sent - short) as f32 / loads as f32;
-        let worth = mark.worth * share.min(1.);
+        // Enough to bring it down with those who get there.
+        let sent = loads + short;
         let cost = flak.lost(sent, hp) * wing.price + (sent * wing.flight.oil) as f32;
-        (worth >= cost * MARGIN).then_some(Plan {
+        (sent <= have && mark.worth >= cost * MARGIN).then_some(Plan {
             mark,
             squadrons: sent,
-            gain: worth - cost,
+            gain: mark.worth - cost,
         })
-    }
-
-    /// Whether it can burn `oil` without waiting for its next age because of
-    /// it: it has that beside the price, or has it back before it has the
-    /// rest of the price.
-    fn has_oil_to_burn(&self, oil: u32) -> bool {
-        let stock = self.state.resources;
-        if stock.oil < oil {
-            return false;
-        }
-        let Some(next) = self.next_age() else {
-            return true;
-        };
-        let tree = &self.rules.data.tech_tree;
-        let discount = self.modifiers().research_discount();
-        let Some((price, _)) = tree.research_price(&next.id, discount) else {
-            return true;
-        };
-        let missing = (price.oil + oil).saturating_sub(stock.oil);
-        if missing == 0 || self.advancing_into(next) {
-            return true;
-        }
-        let income = self.state.income;
-        ResourceType::ALL
-            .into_iter()
-            .filter(|r| *r != ResourceType::Oil)
-            .any(|r| {
-                let short = price.get(r).saturating_sub(stock.get(r));
-                u64::from(short) * u64::from(income.oil)
-                    > u64::from(missing) * u64::from(income.get(r))
-            })
     }
 
     /// Its bases that can send squadrons now. Those with a raid on its way to
@@ -684,9 +572,8 @@ impl<'a> Turn<'a> {
     }
 
     /// Send its squadrons where they do most for what it costs, one raid
-    /// after another while there are any to send. While its army closes in on
-    /// a city in their reach they stay for that.
-    pub(super) fn send_raids(&mut self, campaign: &Campaign) {
+    /// after another while there are any to send and oil for them.
+    pub(super) fn send_raids(&mut self) {
         if self.profile.squadrons == 0 || self.own_squadrons().next().is_none() {
             return;
         }
@@ -697,14 +584,6 @@ impl<'a> Turn<'a> {
         }
         let gunners = self.gunners(&wing);
         let mut marks = self.marks(&wing);
-        let assaulted = campaign.assaults().and_then(|city| {
-            let mut cities = self.enemy_cities();
-            cities.find(|t| t.id == city).map(|t| (t.x, t.z))
-        });
-        let theirs = |at: Point| assaulted.is_some_and(|city| apart(at, city) <= wing.reach());
-        if ready.iter().any(|(_, at, _)| theirs(*at)) {
-            marks.retain(|mark| mark.pressing);
-        }
         // What is worth most first: once a raid gains more than anything
         // after it could be worth, there is no need to look on.
         marks.sort_by(|a, b| {
@@ -727,7 +606,7 @@ impl<'a> Turn<'a> {
             }
             let Some(plan) = best else { break };
             burnt += plan.squadrons * wing.flight.oil;
-            if !self.has_oil_to_burn(burnt) {
+            if burnt > self.state.resources.oil {
                 return;
             }
             marks.retain(|mark| mark.at != plan.mark.at);
