@@ -175,6 +175,23 @@ fn every_band_is_met_the_one_at_the_city_first() {
 }
 
 #[test]
+fn whoever_is_right_behind_them_counts_as_well() {
+    // An army crosses the border, 22 tiles out, one after another.
+    let sent_against = |far: [f32; 6]| {
+        let mut t = at_home(&[(Infantry, 14)]);
+        for x in far {
+            come(&mut t, Infantry, 1, (x, 0.));
+        }
+        sent(&t.decide_as(&hard(), 1, &mut fresh())).len()
+    };
+    // Two are over it, and four follow on their heels: all go.
+    assert_eq!(sent_against([18., 21., 24., 27., 30., 33.]), 14);
+    // Four who are somewhere else are no concern of theirs.
+    assert_eq!(sent_against([18., 21., 34., 37., 40., 43.]), 5);
+    assert_eq!(sent_against([24., 27., 30., 33., 36., 39.]), 0);
+}
+
+#[test]
 fn whoever_has_nothing_better_to_do_goes_along() {
     // Two are needed for a raider, and a third goes along if it isn't far.
     let go = |far: f32| {
@@ -213,6 +230,12 @@ fn too_few_wait_in_the_city_until_it_comes_to_that() {
         (u.x, u.z) = (0., 4.);
     }
     assert!(sent(&t.decide_as(&hard(), 1, &mut fresh())).is_empty());
+    // They don't stand by while its citizens are killed.
+    let mut hunted = at_home(&[(Infantry, 4)]);
+    come(&mut hunted, Infantry, 9, (18., 0.));
+    work(&mut hunted, 3, (18., 8.));
+    let meets = sent(&hunted.decide_as(&hard(), 1, &mut fresh()));
+    assert!(meets.len() == 4 && meets.iter().all(|(_, at)| at.0 == 18.));
     // When they are at its gates everyone fights.
     for u in t.view.units.iter_mut().filter(|u| u.owner == RIVAL) {
         u.x = 8.;
@@ -247,6 +270,46 @@ fn a_few_raiders_do_not_keep_its_army_at_home() {
         come(&mut t, Infantry, 30, (x, 0.));
         assert!(!goes(&t, &hard()).0, "{x}");
     }
+}
+
+#[test]
+fn its_guards_follow_nobody_home() {
+    // One of its soldiers, `x` tiles from its town, is after a horseman at
+    // `foe`.
+    let turns_back = |x: f32, foe: Option<f32>, at_blows: bool, profile: &AiProfile| {
+        let mut t = at_home(&[(Infantry, 3)]);
+        let target = foe.map(|foe| come(&mut t, Cavalry, 1, (foe, 0.))[0]);
+        let u = &mut t.view.units[0];
+        (u.x, u.engaged, u.moving, u.in_range) = (x, true, true, at_blows);
+        u.target = target;
+        let id = u.id;
+        let orders = t.decide_as(profile, 1, &mut fresh());
+        let back = |order: &GameCommand| match order {
+            GameCommand::Move {
+                entities, target_x, ..
+            } => entities.contains(&id) && target_x.abs() < 14.,
+            _ => false,
+        };
+        orders.iter().any(back)
+    };
+    // Its land ends 22 tiles out.
+    let after = |x: f32| turns_back(x, Some(x + 6.), false, &hard());
+    assert_eq!([18., 29., 31.].map(after), [false, false, true]);
+    // Whoever is at blows fights on, and whoever is on the way to somebody
+    // on its land goes on, also one who hasn't met him yet.
+    assert!(!turns_back(31., Some(32.), true, &hard()));
+    assert!(!turns_back(40., Some(18.), false, &hard()));
+    assert!(!turns_back(40., None, false, &hard()));
+    // One that never sets out calls back everyone who is that far off, and
+    // the other levels let theirs run.
+    let peaceful = AiProfile::for_difficulty(AiDifficulty::Peaceful);
+    let far = |x: f32| turns_back(x, None, true, &peaceful);
+    assert_eq!([29., 31.].map(far), [false, true]);
+    let all = AiProfile {
+        measured: false,
+        ..hard()
+    };
+    assert!(!turns_back(31., Some(37.), false, &all));
 }
 
 #[test]
@@ -291,7 +354,8 @@ fn it_calls_some_back_for_its_citizens_as_well() {
             come(t, Cavalry, 2, (20., 0.));
         })
     };
-    assert_eq!(away(3, false), (2, 11));
+    // He goes, and two come back to help him.
+    assert_eq!(away(3, false), (1 + 2, 11));
     // Not for a couple of them, nor for those they can't get at.
     assert_eq!(away(2, false), (0, 13));
     assert_eq!(away(3, true), (0, 13));

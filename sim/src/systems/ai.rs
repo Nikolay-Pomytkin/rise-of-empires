@@ -737,6 +737,8 @@ struct UnitView {
     in_range: bool,
     /// What it is under orders to attack, as opposed to whatever it meets.
     attacking: Option<EntityId>,
+    /// The enemy it is fighting now, or on its way to, whoever chose it.
+    target: Option<EntityId>,
     /// Health, as a percentage of the current tier's maximum.
     health: u32,
     tier: u8,
@@ -1027,6 +1029,7 @@ fn collect_view(
                 CombatOrder::Attack(target) => Some(target),
                 _ => None,
             }),
+            target: fighter.and_then(|f| f.target),
             health: health.current.saturating_mul(100) / health.max.max(1),
             tier: unit.tier,
             fishing: fisher.is_some_and(|f| f.node.is_some()),
@@ -4890,6 +4893,7 @@ mod tests {
                 engaged: false,
                 in_range: false,
                 attacking: None,
+                target: None,
                 health: 100,
                 tier: 1,
                 fishing: false,

@@ -126,12 +126,13 @@ impl Turn<'_> {
         far / self.unit_def(u).map_or(1., |def| def.speed).max(0.1)
     }
 
-    /// The intruders, by who has come together: first those who are at a
-    /// city or among its citizens, where that is over soonest before the
-    /// others, then the strongest.
-    pub(super) fn bands<'u>(&self, intruders: &[&'u UnitView]) -> Vec<Band<'u>> {
+    /// Those of `rivals` who have come onto its land, by who is together,
+    /// with whoever is right behind them: an army crosses the border one
+    /// after another. First those who are at a city or among its citizens,
+    /// where that is over soonest before the others, then the strongest.
+    pub(super) fn bands<'u>(&self, rivals: &[&'u UnitView]) -> Vec<Band<'u>> {
         let mut groups: Vec<Vec<&'u UnitView>> = Vec::new();
-        for &u in intruders {
+        for &u in rivals {
             let with = |v: &&UnitView| apart(u.point(), v.point()) <= TOGETHER;
             let (near, mut others): (Vec<_>, Vec<_>) = groups
                 .into_iter()
@@ -141,6 +142,11 @@ impl Turn<'_> {
             others.push(group);
             groups = others;
         }
+        let is_here = |u: &&UnitView| {
+            let owner = self.rules.territory.owner_at(u.x, u.z);
+            owner == Some(self.player)
+        };
+        groups.retain(|group| group.iter().any(|u| is_here(&u)));
         let mut bands: Vec<Band> = groups.into_iter().map(|who| self.band(who)).collect();
         let first = |band: &Band| band.who.iter().map(|u| u.id).min();
         bands.sort_by(|a, b| {
@@ -223,7 +229,7 @@ impl Turn<'_> {
             if band.leaves().is_some() && all < band.worth && answer.short.is_none() {
                 answer.short = Some((index, band.worth * ENOUGH - all));
             }
-            if band.city.is_none() && all < band.worth * HOPELESS {
+            if band.leaves().is_none() && all < band.worth * HOPELESS {
                 for (_, u, _) in free {
                     if let Some(town) = self.closest_town(u.point()) {
                         answer.waits.insert(u.id, town.point());
