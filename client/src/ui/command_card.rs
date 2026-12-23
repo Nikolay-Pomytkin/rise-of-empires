@@ -2275,19 +2275,27 @@ fn paint_cell(ui: &egui::Ui, rect: egui::Rect, tile: &Tile, hovered: bool) {
     tile::paint_state(ui, rect, rect.shrink(1.0), tile, hovered);
 }
 
-/// The tutorial's outline round the tile its step needs: a band breathing in
-/// and out, more orange than any other edge, with a dark line inside it that
-/// sets it off from a bright picture. The larger the tile, the wider.
+/// How far the tutorial's outline reaches out of its tile, into the gap
+/// beside it, and at most into it: not as far as any of a tile's words.
+const GLOW_OUT: f32 = 1.5;
+const GLOW_IN: f32 = 3.5;
+
+/// The tutorial's outline round the tile its step needs: a golden band
+/// breathing in and out, wider than any other edge, with a dark line inside
+/// it that sets it off from a bright picture.
 fn tutorial_glow(ui: &egui::Ui, rect: egui::Rect) {
+    const LINE: f32 = 1.0;
     let time = ui.ctx().input(|input| input.time) as f32;
     let pulse = 0.5 + 0.5 * (time * 4.0).sin();
-    let width = (rect.size().min_elem() * 0.04).clamp(2.0, 4.0) + 1.5 * pulse;
-    let ember = Color32::from_rgb(255, 158, 28);
-    let colour = ember.lerp_to_gamma(Color32::from_rgb(255, 226, 120), pulse);
-    let painter = ui.painter();
-    for (width, colour) in [(width + 1.5, palette::INK_DEEP), (width, colour)] {
+    let band = GLOW_OUT + GLOW_IN - LINE - (1.0 - pulse);
+    let gold = Color32::from_rgb(255, 184, 40);
+    let gold = gold.lerp_to_gamma(Color32::from_rgb(255, 226, 120), pulse);
+    let mut painter = ui.painter().clone();
+    // The first tile starts where its card does.
+    painter.set_clip_rect(painter.clip_rect().expand(GLOW_OUT));
+    for (width, colour) in [(band + LINE, palette::INK_DEEP), (band, gold)] {
         let edge = Stroke::new(width, colour);
-        painter.rect_stroke(rect, 0.0, edge, egui::StrokeKind::Inside);
+        painter.rect_stroke(rect.expand(GLOW_OUT), 0.0, edge, egui::StrokeKind::Inside);
     }
     ui.ctx().request_repaint();
 }

@@ -932,11 +932,18 @@ impl Said {
         });
         let about = (height >= 150.0).then(|| {
             let quiet = palette::PARCHMENT_DIM.lerp_to_gamma(palette::PARCHMENT, 0.35);
-            let font = FontId::proportional(11.5);
-            let mut job = egui::text::LayoutJob::simple(tile.about.clone(), font, quiet, room);
-            job.halign = egui::Align::Center;
-            job.wrap.max_rows = 2;
-            painter.layout_job(job)
+            let at = |size: f32| {
+                let font = FontId::proportional(size);
+                let mut job = egui::text::LayoutJob::simple(tile.about.clone(), font, quiet, room);
+                job.halign = egui::Align::Center;
+                job.wrap.max_rows = 2;
+                painter.layout_job(job)
+            };
+            // Smaller where that has room for all of it.
+            let mut sizes = [11.5, 11.0, 10.5, 10.0, 9.5].into_iter().map(at);
+            sizes
+                .find(|about| !about.elided)
+                .unwrap_or_else(|| at(11.5))
         });
         Self {
             heading,

@@ -16,9 +16,10 @@ const GAP: f32 = 3.0;
 const CLEAR: f32 = 6.0;
 const LARGEST: f32 = 72.0;
 /// A picture smaller than this is only a smudge. Where all the rows don't
-/// fit with larger ones, they are [`SCROLLED`] large, and scroll.
+/// fit with larger ones they scroll, and the pictures are as large as the
+/// tree is wide, up to [`SCROLLED`].
 const SMALLEST: f32 = 38.0;
-const SCROLLED: f32 = 46.0;
+const SCROLLED: f32 = 50.0;
 /// What the scroll bar takes.
 const BAR: f32 = 12.0;
 
@@ -51,15 +52,22 @@ impl Layout {
             menu.width().max(480.0) - 2.0 * margin - names,
             bottom - top - 2.0 * margin - head,
         );
-        let across = (room.x + GAP) / AGES as f32 - GAP;
+        let across = |room: f32| (room + GAP) / AGES as f32 - GAP;
         let down = (room.y + GAP) / lines - GAP;
-        let whole = down >= SMALLEST.min(across);
-        let side = if whole { down } else { SCROLLED }.min(across).min(LARGEST);
+        let whole = down >= SMALLEST.min(across(room.x));
+        let (side, bar) = if whole {
+            (down.min(across(room.x)).min(LARGEST), 0.0)
+        } else {
+            (across(room.x - BAR).min(SCROLLED), BAR)
+        };
         let all = lines * (side + GAP) - GAP;
         // However low the window, there is a row to scroll.
-        let height = if whole { all } else { room.y.clamp(side, all) };
+        let height = if whole {
+            all
+        } else {
+            room.y.min(all).max(side)
+        };
         let grid = AGES as f32 * (side + GAP) - GAP;
-        let bar = if whole { 0.0 } else { BAR };
         let size = vec2(names + grid + bar, head + height) + vec2(margin, margin) * 2.0;
         // As wide as the menu under it, if that is only a little wider.
         let spare = menu.width() - size.x;
@@ -134,7 +142,8 @@ fn paint_panel(ui: &Ui, at: &Layout, shelf: &Shelf) {
     painter.rect(
         rect,
         10.0,
-        Color32::from_rgba_unmultiplied(10, 26, 40, 247),
+        // Nothing shows through: the map has names and prices of its own.
+        Color32::from_rgb(10, 26, 40),
         Stroke::new(1.25, palette::GOLD),
         egui::StrokeKind::Inside,
     );

@@ -356,12 +356,20 @@ fn the_words_on_a_tile_stay_inside_it() {
                         // price may be left to the tooltip on the lowest.
                         let least = if size.y > 40. { 2 } else { 1 };
                         assert!(words.len() >= least, "{id} at {size:?}: {words:?}");
+                        // Whatever can be ordered may have the tutorial's
+                        // outline, which covers no words, give or take the
+                        // soft edge of a letter.
+                        let stand = Stand::of(&shelf.lines[0].steps[0].tile);
+                        let clear = match stand {
+                            Stand::Ready | Stand::Short => super::super::GLOW_IN - 1.,
+                            _ => -1.,
+                        };
                         for (text, at) in words {
                             let case = format!("{id} at {size:?}: {text:?} {at:?}");
-                            assert!(area.expand(1.).contains_rect(at), "{case}");
+                            assert!(area.shrink(clear).contains_rect(at), "{case}");
                             // Beside the picture, not over it.
-                            let clear = size.y > 100. || at.left() > area.left() + size.y;
-                            assert!(clear, "{case}");
+                            let beside = size.y > 100. || at.left() > area.left() + size.y;
+                            assert!(beside, "{case}");
                         }
                     }
                 }
