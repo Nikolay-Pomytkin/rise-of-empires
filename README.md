@@ -126,7 +126,7 @@ The card in the top right corner gives one goal at a time, a gold outline marks 
 Choose a 513 × 513 tile map in match settings. The preview shows the generated terrain and starting cities for the selected map, opening and player count.
 
 - **Islands** gives each empire its own island. This is the default map.
-- **East–West** places empires on alternate sides of a wide channel between two continents.
+- **East–West** puts half of the empires on each side of a wide channel between two continents.
 - **North–South** turns the channel to run across the screen.
 - **Riverlands** has two tributaries that meet and flow into the sea. Ships can sail upriver. Armies can march around the sources or row across once their empire has a dockyard.
 - **Inland Sea** has an island-dotted sea surrounded by a continuous ring of land.
@@ -136,7 +136,7 @@ The host chooses one opening for everyone on any map. **Random** uses the match 
 
 Each map also has its climate, drawn from the match seed: wide stretches of temperate grassland, snowy winter and desert dunes, with their seas colder or more turquoise to match. Temperate land always lies between snow and desert, and on an islands map each island is all one climate. Climate is only looks: it never changes the land, the water, the starts or the resources.
 
-In the wild, forests have 4 to 16 trees and mountain ranges have 3 to 9 peaks. Each peak is three tiles across. Look for a grove of 12 trees near your capital and a foothill just inside your border. Scout beyond it to reveal the other five peaks. A well-placed mine on your side of the border can work all six peaks with 12 workers. It lies outside the capital's Smelter bonus radius. Starting cities have at least 14 dry tiles around them and are spaced at least 50 tiles apart. Fish are most plentiful near the coast.
+In the wild, forests have 4 to 16 trees and mountain ranges have 3 to 9 peaks. Each peak is three tiles across. Look for a grove of 12 trees near your capital and a foothill just inside your border. Scout beyond it to reveal the other five peaks. A well-placed mine on your side of the border can work all six peaks with 12 workers. It lies outside the capital's Smelter bonus radius. Starting cities have at least 14 dry tiles around them and are spaced at least 50 tiles apart. The generator looks for starts that are about equally far from their rivals, and the match seed decides who gets which. Fish are most plentiful near the coast.
 
 Units find their way around buildings, trees, mountains and lakes (they cross farms). On a road, citizens, soldiers and scouts walk half as fast again, and they take a road when it is only a little out of their way. Without a dockyard they walk on land only: a unit ordered across the sea walks to the nearest shore and stops. Once a player has a finished dockyard, every land unit crosses water, each rowing a little boat of its own. Fishing boats and both kinds of warship sail the water only.
 

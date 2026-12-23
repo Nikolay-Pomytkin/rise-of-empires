@@ -12,6 +12,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::hash::StateHasher;
+use crate::SkirmishSetup;
 
 /// Where a unit may go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -363,6 +364,15 @@ impl GameMap {
         Self::generate_with_opening(kind, seed, half, players, Opening::Waterside)
     }
 
+    /// The map of the match `setup` describes.
+    pub fn for_match(setup: &SkirmishSetup, seed: u64, half: i32) -> Self {
+        let players = usize::from(setup.player_count());
+        let fair = setup.fair_starts;
+        Self::lay_out(setup.map, seed, half, players, setup.opening, fair)
+    }
+
+    /// [`Self::generate_for_players`] with a choice of opening. These two
+    /// leave [`SkirmishSetup::fair_starts`] off.
     pub fn generate_with_opening(
         kind: MapKind,
         seed: u64,
@@ -370,14 +380,28 @@ impl GameMap {
         players: usize,
         opening: Opening,
     ) -> Self {
+        Self::lay_out(kind, seed, half, players, opening, false)
+    }
+
+    /// The map for a skirmish of `players`, whose starts are `fair` or not.
+    pub fn lay_out(
+        kind: MapKind,
+        seed: u64,
+        half: i32,
+        players: usize,
+        opening: Opening,
+        fair: bool,
+    ) -> Self {
         let opening = opening.resolve(seed);
         let half = half.max(1);
         let side = (half * 2 + 1) as usize;
+        // Alone, there is nobody to be fair to.
+        let fair = fair && players > 1;
         let players = players.clamp(MIN_STARTS, MAX_STARTS);
         let mut river = Vec::new();
         let (tiles, starts) = match kind {
             MapKind::Open => (vec![Terrain::Land; side * side], open_starts(half, players)),
-            MapKind::Islands => islands(seed, half, players),
+            MapKind::Islands => islands(seed, half, players, fair),
             MapKind::EastWest => split(seed, half, players, Split::EastWest),
             MapKind::NorthSouth => split(seed, half, players, Split::NorthSouth),
             MapKind::Riverlands | MapKind::InlandSea | MapKind::TwinBays => {
@@ -404,7 +428,11 @@ impl GameMap {
         };
         // Preserve the original coast placements (and replay hashes) for old setups.
         if kind != MapKind::Open && (map.starts.is_empty() || opening == Opening::Inland) {
-            map.starts = openings::starts(&map, seed, players, opening);
+            map.starts = openings::starts(&map, seed, players, opening, fair);
+        }
+        // The open map keeps its order: the tutorial goes by it.
+        if fair && kind != MapKind::Open {
+            deal(seed, &mut map.starts);
         }
         // Climate comes last and reads only the finished land and water, so
         // it never moves a coast or a start; and resources are placed from
@@ -720,18 +748,95 @@ impl Rng {
     }
 }
 
+/// How many sets of starts are drawn to find a fair one.
+const DRAWS: usize = 32;
+
+/// Of several sets of starts, the one that treats everyone most alike.
+fn fairest<T>(mut draw: impl FnMut() -> T, starts: impl Fn(&T) -> &[(f32, f32)]) -> T {
+    (0..DRAWS)
+        .map(|_| draw())
+        .min_by(|a, b| unfairness(starts(a)).total_cmp(&unfairness(starts(b))))
+        .expect("several were drawn")
+}
+
+/// How much farther from everyone else the best placed is than the worst, as
+/// a share of the usual distance. Matches of equal opponents showed that this
+/// decides who does well, more than how near the nearest rival is. Two are
+/// always even.
+fn unfairness(starts: &[(f32, f32)]) -> f32 {
+    let far = starts.iter().map(|a| {
+        let each = starts.iter().map(|b| crate::distance(a.0, a.1, b.0, b.1));
+        each.sum::<f32>()
+    });
+    let (least, most, sum) = far.fold((f32::MAX, 0f32, 0.0), |(least, most, sum), far| {
+        (least.min(far), most.max(far), sum + far)
+    });
+    (most - least) * starts.len() as f32 / sum
+}
+
+/// Deal the starts out by the seed. The generator finds them one after
+/// another, and it shows: on the islands map the first is the one in the
+/// middle, elsewhere the last is squeezed in between the others. In that
+/// order player 1, who is the human in a match against the computer, would
+/// have the same lot in every match.
+fn deal(seed: u64, starts: &mut [(f32, f32)]) {
+    let mut rng = Rng(seed ^ 0x6465_616c);
+    for last in (1..starts.len()).rev() {
+        starts.swap(last, (rng.next() % (last as u64 + 1)) as usize);
+    }
+}
+
 struct Continent {
     x: f32,
     z: f32,
     radius: f32,
 }
 
+/// Where the islands of an islands map are and who starts where on them,
+/// before there are coasts.
+struct Archipelago {
+    islands: Vec<Continent>,
+    noise_seed: u32,
+    starts: Vec<(f32, f32)>,
+}
+
 /// One island per player, spread over the map, each player starting at the
 /// centre of their own.
-fn islands(seed: u64, half: i32, players: usize) -> (Vec<Terrain>, Vec<(f32, f32)>) {
+fn islands(seed: u64, half: i32, players: usize, fair: bool) -> (Vec<Terrain>, Vec<(f32, f32)>) {
     let mut rng = Rng(seed ^ 0x6d61_7067_656e);
     let h = half as f32;
     let count = players.max(MIN_STARTS);
+    let mut draw = |first| archipelago(&mut rng, h, count, first);
+    let Archipelago {
+        islands,
+        noise_seed,
+        starts,
+    } = if fair {
+        // The best place for the first island is the middle, with all the
+        // others round it: put it anywhere instead.
+        fairest(|| draw(1), |drawn| &drawn.starts)
+    } else {
+        draw(CANDIDATES)
+    };
+
+    let side = (half * 2 + 1) as usize;
+    let mut tiles = vec![Terrain::Water; side * side];
+    for row in 0..side {
+        let z = row as f32 - h;
+        for col in 0..side {
+            let x = col as f32 - h;
+            tiles[row * side + col] = continent_tile(&islands, &starts, x, z, h, noise_seed);
+        }
+    }
+    (tiles, starts)
+}
+
+/// Random spots tried for each island.
+const CANDIDATES: usize = 24;
+
+/// `count` islands, the first at the best of `first` random spots, and a
+/// start on each.
+fn archipelago(rng: &mut Rng, h: f32, count: usize, first: usize) -> Archipelago {
     // Fewer islands are bigger: about the same land in all.
     let size = (0.78 / (count as f32).sqrt()).clamp(0.22, 0.5);
     // Centres stay where the start's cleared land misses the edge ocean.
@@ -743,7 +848,8 @@ fn islands(seed: u64, half: i32, players: usize) -> (Vec<Terrain>, Vec<(f32, f32
     let mut placed: Vec<Continent> = Vec::with_capacity(count);
     while placed.len() < count {
         let mut best: Option<(f32, f32, f32)> = None;
-        for _ in 0..24 {
+        let candidates = if placed.is_empty() { first } else { CANDIDATES };
+        for _ in 0..candidates {
             let x = rng.range(-reach, reach).floor();
             let z = rng.range(-reach, reach).floor();
             let from_edge = (h - x.abs()).min(h - z.abs()) * 1.6;
@@ -774,7 +880,7 @@ fn islands(seed: u64, half: i32, players: usize) -> (Vec<Terrain>, Vec<(f32, f32
     for island in &placed {
         let wander = island.radius * 0.45;
         let start = random_start(
-            &mut rng,
+            rng,
             (island.x, island.z),
             &starts,
             &land,
@@ -795,17 +901,11 @@ fn islands(seed: u64, half: i32, players: usize) -> (Vec<Terrain>, Vec<(f32, f32
         );
         starts.push(start);
     }
-
-    let side = (half * 2 + 1) as usize;
-    let mut tiles = vec![Terrain::Water; side * side];
-    for row in 0..side {
-        let z = row as f32 - h;
-        for col in 0..side {
-            let x = col as f32 - h;
-            tiles[row * side + col] = continent_tile(&placed, &starts, x, z, h, noise_seed);
-        }
+    Archipelago {
+        islands: placed,
+        noise_seed,
+        starts,
     }
-    (tiles, starts)
 }
 
 /// Which way a two-land map is split, as the player sees it. The camera
@@ -1404,6 +1504,17 @@ mod tests {
     const HALF: i32 = 256;
     const SEEDS: [u64; 4] = [1, 99, 2024, 12345];
 
+    /// Each of `seeds` for the maps of older matches, then for fair ones.
+    fn old_and_fair(seeds: &[u64]) -> impl Iterator<Item = (u64, bool)> + '_ {
+        seeds
+            .iter()
+            .flat_map(|&seed| [false, true].map(|fair| (seed, fair)))
+    }
+
+    fn waterside(kind: MapKind, seed: u64, players: usize, fair: bool) -> GameMap {
+        GameMap::lay_out(kind, seed, HALF, players, Opening::Waterside, fair)
+    }
+
     fn land_fraction(map: &GameMap) -> f32 {
         let land = map.tiles.iter().filter(|t| **t == Terrain::Land).count();
         land as f32 / map.tiles.len() as f32
@@ -1513,8 +1624,8 @@ mod tests {
     fn every_map_has_land_and_sea() {
         for kind in MapKind::CHOICES {
             for players in [2, MAX_STARTS] {
-                for seed in SEEDS {
-                    let map = GameMap::generate_for_players(kind, seed, HALF, players);
+                for (seed, fair) in old_and_fair(&SEEDS) {
+                    let map = waterside(kind, seed, players, fair);
                     let land = land_fraction(&map);
                     assert!(
                         if kind == MapKind::InlandSea {
@@ -1522,7 +1633,7 @@ mod tests {
                         } else {
                             (0.25..0.8).contains(&land)
                         },
-                        "{kind:?}, {players} players, seed {seed}: land {land}"
+                        "{kind:?}, {players} players, seed {seed}, fair {fair}: land {land}"
                     );
                 }
             }
@@ -1532,14 +1643,14 @@ mod tests {
     #[test]
     fn islands_maps_have_an_island_per_empire() {
         for players in 2..=MAX_STARTS {
-            for seed in SEEDS {
-                let map = GameMap::generate_for_players(MapKind::Islands, seed, HALF, players);
+            for (seed, fair) in old_and_fair(&SEEDS) {
+                let map = waterside(MapKind::Islands, seed, players, fair);
                 // Big islands, not the odd rock off a coast.
                 let islands = land_masses(&map, 2_000);
                 assert_eq!(
                     islands.len(),
                     players,
-                    "seed {seed}, {players} players: {islands:?}"
+                    "seed {seed}, fair {fair}, {players} players: {islands:?}"
                 );
                 // Everyone starts on their own.
                 let starts = map.starts();
@@ -1547,7 +1658,7 @@ mod tests {
                     for b in &starts[..i] {
                         assert!(
                             water_between(&map, *a, *b),
-                            "seed {seed}, {players} players: {a:?} and {b:?} share land"
+                            "seed {seed}, fair {fair}, {players} players: {a:?} and {b:?} share land"
                         );
                     }
                 }
@@ -1616,16 +1727,16 @@ mod tests {
     #[test]
     fn every_player_gets_a_start_with_room_around_it() {
         for kind in MapKind::CHOICES {
-            for seed in [1, 7, 99, 2024, 12345, 987_654_321] {
+            for (seed, fair) in old_and_fair(&[1, 7, 99, 2024, 12345, 987_654_321]) {
                 for players in 2..=MAX_STARTS {
-                    let map = GameMap::generate_for_players(kind, seed, HALF, players);
+                    let map = waterside(kind, seed, players, fair);
                     let starts = map.starts();
-                    assert_eq!(starts.len(), players, "{kind:?}, seed {seed}");
+                    assert_eq!(starts.len(), players, "{kind:?}, seed {seed}, fair {fair}");
                     for (i, (x, z)) in starts.iter().enumerate() {
                         for (dx, dz) in [(0.0, 0.0), (11.0, 6.0), (-10.0, 6.0), (-10.0, -6.0)] {
                             assert!(
                                 map.is_land(x + dx, z + dz),
-                                "{kind:?}, seed {seed}, {players} players: start {i} + ({dx}, {dz})"
+                                "{kind:?}, seed {seed}, fair {fair}, {players} players: start {i} + ({dx}, {dz})"
                             );
                         }
                         for (ox, oz) in &starts[..i] {
@@ -1633,7 +1744,7 @@ mod tests {
                             let apart = (dx * dx + dz * dz).sqrt();
                             assert!(
                                 apart >= START_SPACING,
-                                "{kind:?}, seed {seed}, {players} players: start {i} is {apart} from another"
+                                "{kind:?}, seed {seed}, fair {fair}, {players} players: start {i} is {apart} from another"
                             );
                         }
                     }
@@ -1645,9 +1756,9 @@ mod tests {
     #[test]
     fn starts_have_room_from_the_coast_and_the_map_edge() {
         for kind in MapKind::CHOICES {
-            for seed in [1, 7, 99, 2024, 12345, 987_654_321] {
+            for (seed, fair) in old_and_fair(&[1, 7, 99, 2024, 12345, 987_654_321]) {
                 for players in 2..=MAX_STARTS {
-                    let map = GameMap::generate_for_players(kind, seed, HALF, players);
+                    let map = waterside(kind, seed, players, fair);
                     for (i, &(x, z)) in map.starts().iter().enumerate() {
                         // Past the cleared ground, so this is the land as
                         // generated: no coast, lake or edge that near.
@@ -1655,7 +1766,7 @@ mod tests {
                         for (dx, dz) in COMPASS {
                             assert!(
                                 map.is_land(x + dx * reach, z + dz * reach),
-                                "{kind:?}, seed {seed}, {players} players: start {i} at ({x}, {z})"
+                                "{kind:?}, seed {seed}, fair {fair}, {players} players: start {i} at ({x}, {z})"
                             );
                         }
                     }
@@ -1667,14 +1778,14 @@ mod tests {
     #[test]
     fn every_start_has_a_shore_within_reach_of_its_borders() {
         for kind in MapKind::CHOICES {
-            for seed in [1, 7, 99, 2024, 12345, 987_654_321] {
+            for (seed, fair) in old_and_fair(&[1, 7, 99, 2024, 12345, 987_654_321]) {
                 for players in 2..=MAX_STARTS {
-                    let map = GameMap::generate_for_players(kind, seed, HALF, players);
+                    let map = waterside(kind, seed, players, fair);
                     for (i, &(x, z)) in map.starts().iter().enumerate() {
                         let land = |x: f32, z: f32| map.is_land(x, z);
                         assert!(
                             coastal(&land, x, z),
-                            "{kind:?}, seed {seed}, {players} players: start {i} at ({x}, {z})"
+                            "{kind:?}, seed {seed}, fair {fair}, {players} players: start {i} at ({x}, {z})"
                         );
                     }
                 }
@@ -1697,6 +1808,86 @@ mod tests {
         let off = HALF as f32 + 3.0;
         assert!(!Domain::Sea.allows(&map, off, 0.0));
         assert!(!Domain::Amphibious.allows(&map, off, 0.0));
+    }
+
+    #[test]
+    fn fair_starts_are_about_as_good_as_each_other() {
+        // The two-land maps space theirs out evenly on each side as it is.
+        for kind in [
+            MapKind::Islands,
+            MapKind::Riverlands,
+            MapKind::InlandSea,
+            MapKind::TwinBays,
+        ] {
+            let usual = |fair| -> f32 {
+                let maps = (0..6).map(|seed| waterside(kind, seed, 4, fair));
+                maps.map(|map| unfairness(map.starts())).sum()
+            };
+            let (old, fair) = (usual(false), usual(true));
+            assert!(fair < old / 2.0, "{kind:?}: {fair}, {old} before");
+        }
+        // Four in a square have the same lot; one in the middle hasn't.
+        let square = [(0.0, 0.0), (0.0, 90.0), (90.0, 0.0), (90.0, 90.0)];
+        assert!(unfairness(&square) < 1e-5);
+        let round_one = [(45.0, 45.0), (0.0, 90.0), (90.0, 0.0), (90.0, 90.0)];
+        assert!(unfairness(&round_one) > 0.3);
+    }
+
+    #[test]
+    fn nobody_has_the_same_place_in_every_match() {
+        let mut dealt = [[0; 4]; 4];
+        for seed in 0..60 {
+            let mut starts = [0.0, 1.0, 2.0, 3.0].map(|place| (place, 0.0));
+            deal(seed, &mut starts);
+            for (seat, (place, _)) in starts.into_iter().enumerate() {
+                dealt[seat][place as usize] += 1;
+            }
+        }
+        let often = |n: &i32| (6..=27).contains(n);
+        assert!(dealt.iter().flatten().all(often), "{dealt:?}");
+        // Player 1 is west of the channel in some matches and east in others.
+        let west = |seed| {
+            let (x, z) = waterside(MapKind::EastWest, seed, 4, true).starts()[0];
+            x < z
+        };
+        let seeds = (0..12).filter(|&seed| west(seed)).count();
+        assert!((2..=10).contains(&seeds), "{seeds} of 12");
+    }
+
+    #[test]
+    fn older_matches_keep_their_maps() {
+        // As they came out before there were fair starts.
+        let before = [
+            (MapKind::Islands, 17787310850203992843, 11903397919144437726),
+            (MapKind::EastWest, 10288608945276695263, 9525830408698614567),
+            (
+                MapKind::NorthSouth,
+                16514645246799751080,
+                13575222258907489543,
+            ),
+            (
+                MapKind::Riverlands,
+                14378461937503052565,
+                14083716269577855939,
+            ),
+            (MapKind::InlandSea, 7190605843286641851, 584910064042551123),
+            (MapKind::TwinBays, 5292609042734062679, 5382029014369108544),
+        ];
+        let old: SkirmishSetup = ron::from_str("(ai_opponents: 3)").unwrap();
+        for (map, waterside, inland) in before {
+            for (opening, digest) in [(Opening::Waterside, waterside), (Opening::Inland, inland)] {
+                let setup = SkirmishSetup {
+                    map,
+                    opening,
+                    ..old.clone()
+                };
+                let laid_out = GameMap::for_match(&setup, 12345, HALF);
+                assert_eq!(laid_out.digest(), digest, "{map:?} {opening:?}");
+            }
+        }
+        // The tutorial's open map is the same for everyone.
+        let [now, then] = [true, false].map(|fair| waterside(MapKind::Open, 7, 4, fair));
+        assert_eq!(now.digest(), then.digest());
     }
 
     #[test]
