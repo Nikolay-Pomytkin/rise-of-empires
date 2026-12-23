@@ -47,7 +47,8 @@ function reassemble(root) {
   const html = readFileSync(join(root, "play/index.html"), "utf8");
   const matched = html.match(/<script>\(function downloadGame\(parts[\s\S]*?\}\)\((\[.*?\])\);<\/script>/);
   assert.ok(matched, "split page must inline downloadGame(parts)");
-  assert.ok(html.indexOf("gameDownload.response") > matched.index, "the download starts before the game asks for it");
+  // A plain script runs before any module script, wherever the two stand.
+  assert.match(html, /<script type="module">(?:(?!<\/script>)[\s\S])*gameDownload\.response/, "the download starts before the game asks for it");
   const parts = JSON.parse(matched[1]);
   assert.equal(readdirSync(join(root, "play")).filter(f => f.endsWith(".wasm")).length, parts.length);
   assert.ok(html.includes("TrunkApplicationStarted"));
