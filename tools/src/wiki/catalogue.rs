@@ -53,7 +53,7 @@ fn role(unit: UnitType) -> &'static str {
         UnitType::Scout => "Quick and far-sighted, and spared attrition. Can explore by itself.",
         UnitType::Archer => "Shoots from a distance. Strong against infantry; easy prey for cavalry.",
         UnitType::Cavalry => "Fast and hard-hitting. Rides down archers and anyone working the fields.",
-        UnitType::MountedArcher => "An archer on horseback: fast, and strong against infantry.",
+        UnitType::MountedArcher => "An archer on horseback: fast enough to shoot infantry and ride out of their reach. Left to fight it out, it loses to them.",
         UnitType::Catapult => "A siege engine. Heavy against buildings, light against people; keep it behind an army.",
         UnitType::Trebuchet => "The longest reach in the game. Brings down walls from out of their sight; helpless up close.",
         UnitType::Caravan => "Carries goods between two of your cities, and is paid in gold at each end. Never fights.",

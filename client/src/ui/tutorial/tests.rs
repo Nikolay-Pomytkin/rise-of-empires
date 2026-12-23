@@ -382,6 +382,39 @@ fn the_whole_tutorial_can_be_played_to_a_victory() {
     }
 }
 
+/// The first raid is over once a defender has fallen, and the army is called
+/// home with the rest of the rival's guard on its heels. The guard must turn
+/// back, as nobody else defends the player's town.
+#[test]
+fn the_first_raid_is_not_followed_home() {
+    let left = [false, true].map(|reads| {
+        let mut play = Play::start(0);
+        play.reads = reads;
+        assert!(play.play_until(600, |play| play.tutorial.phase == Phase::Finished));
+        // Two minutes of the next part: longer than it takes anyone to walk
+        // from one town to the other.
+        play.tutorial.next_part();
+        play.play_until(120, |_| false);
+        assert_eq!(play.away_from_home(), 0);
+        let snapshot = play.session.current.as_ref().expect("a match");
+        let (x, z) = town::capital(&play.session).expect("a match");
+        let intruders = snapshot.entities.iter().filter(|e| {
+            e.owner != Some(play.session.player)
+                && matches!(e.entity_type, EntityType::Unit(unit) if unit.is_military())
+                && shared::distance(e.position[0], e.position[2], x, z) < HOME
+        });
+        let facts = play.facts();
+        (facts.citizens, facts.soldiers, intruders.count())
+    });
+    for (citizens, soldiers, intruders) in left {
+        // Of six citizens and three hoplites.
+        assert!(
+            citizens == 6 && soldiers >= 2 && intruders == 0,
+            "citizens, soldiers and intruders for a quick player and one who reads: {left:?}"
+        );
+    }
+}
+
 #[test]
 fn every_part_takes_a_player_who_reads_the_cards_about_as_long_as_it_says() {
     let mut play = Play::start(0);
