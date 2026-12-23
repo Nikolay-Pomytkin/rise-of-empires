@@ -939,7 +939,8 @@ pub fn attrition_system(
             Has<AttritionImmune>,
             Has<Inside>,
         ),
-        With<Unit>,
+        // Nobody's land wears down, or heals, what flies over it.
+        (With<Unit>, Without<Airborne>),
     >,
 ) {
     if tick.tick() % u64::from(tick.tick_rate.max(1)) != 0 {
@@ -1410,7 +1411,7 @@ pub fn find_work_system(
         // Without a way across water, only buildings on the same land.
         let home = match domain {
             Domain::Land => regions.at(at.0, at.1),
-            Domain::Amphibious | Domain::Sea => None,
+            Domain::Amphibious | Domain::Sea | Domain::Air => None,
         };
         let nearest = openings
             .iter()

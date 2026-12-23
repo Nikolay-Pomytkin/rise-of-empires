@@ -56,6 +56,10 @@ pub struct Combatant {
     /// The last unit that hit it, until it has had the chance to strike
     /// back.
     pub provoked_by: Option<EntityId>,
+    /// The squadron overhead it is shooting at (`air_combat_system`), beside
+    /// whatever else it is about.
+    #[serde(default)]
+    pub flak: Option<EntityId>,
 }
 
 impl Combatant {

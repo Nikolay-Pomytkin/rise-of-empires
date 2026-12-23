@@ -156,6 +156,9 @@ saved_entity! {
     task: CitizenTask,
     idle: IdleTicks,
     rallying: Rallying,
+    squadron: Squadron,
+    airborne: Airborne,
+    air_base: AirBase,
 }
 
 /// The components that mark what is placed on the map when the match

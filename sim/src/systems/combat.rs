@@ -339,7 +339,8 @@ type Targets<'w, 's> = Query<
         Option<&'static Building>,
         (Has<Wonder>, Has<UnderConstruction>),
     ),
-    (With<Health>, Without<Inside>),
+    // Aircraft in flight are out of reach of all of this (`air`).
+    (With<Health>, Without<Inside>, Without<Airborne>),
 >;
 
 /// Pick targets, chase them and strike. See the module docs.

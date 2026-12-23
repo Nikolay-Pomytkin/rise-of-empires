@@ -669,6 +669,8 @@ type AiUnits<'w, 's> = Query<
         Option<&'static Trader>,
         (Option<&'static Inside>, Option<&'static Merchant>),
     ),
+    // They can't answer aircraft yet, so they don't look up.
+    Without<Airborne>,
 >;
 
 type AiBuildings<'w, 's> = Query<
