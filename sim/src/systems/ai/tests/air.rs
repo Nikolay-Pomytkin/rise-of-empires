@@ -857,7 +857,7 @@ fn aircraft_wait_for_the_soldiers_that_keep_it_alive() {
     for (soldiers, learns) in [(floor, false), (most - 1, false), (most, true)] {
         let mut table = town(soldiers);
         table.state.resources.gold = gold;
-        let orders = table.decide_as(&profile, 5_000, &mut fresh());
+        let orders = turn_orders_as(&table, &profile, |turn| assert!(turn.spend_some()));
         let learnt = researched(&orders);
         let expected: &[&str] = if learns { &["squadron_2"] } else { &[] };
         assert_eq!(learnt, expected, "{soldiers} of {most}");
