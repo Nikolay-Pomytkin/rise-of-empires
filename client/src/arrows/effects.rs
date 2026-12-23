@@ -29,10 +29,11 @@ fn cell(x: u32, y: u32, size: u32, index: u32) -> Rect {
 pub(super) fn projectile(image: &Handle<Image>, missile: Missile) -> Sprite {
     let (index, size) = match missile {
         Missile::Arrow => (0, Vec2::new(21., 11.)),
-        Missile::Bullet => (1, Vec2::new(17., 8.)),
+        Missile::Bullet | Missile::Flak => (1, Vec2::new(17., 8.)),
         Missile::Sling => (2, Vec2::splat(4.)),
         Missile::Stone(r) => (2, Vec2::splat(r * 2.35)),
         Missile::Shell { radius, .. } => (3, Vec2::splat(radius * 2.35)),
+        Missile::Bomb => (3, Vec2::splat(9.)),
     };
     Sprite {
         image: image.clone(),
@@ -66,6 +67,8 @@ impl Clip {
         }
         match missile {
             Shell { radius, .. } => (Self::Blast, 58. + 10. * radius),
+            Bomb => (Self::Blast, 104.),
+            Flak => (Self::Smoke, 46.),
             Stone(radius) => (Self::Stone, 50. + 7. * radius),
             Bullet => (Self::Spark, 31.),
             Arrow | Sling => (Self::Chip, 30.),
