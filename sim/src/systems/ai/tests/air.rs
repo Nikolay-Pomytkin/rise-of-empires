@@ -787,9 +787,10 @@ fn guns_stand_by_what_can_be_bombed_where_there_is_room_for_them() {
     let (school, gardens, well) = ((-10.0, -6.0), (12.0, 10.0), (-50.0, -50.0));
     let mut table = front(INDUSTRIAL);
     airfield(&mut table, RIVAL, (60.0, 8.0), (3, 1));
-    // No bomb touches a finished wonder.
+    // No bomb touches a finished wonder: rather the town center than that.
     standing(&mut table, ME, BuildingType::HangingGardens, gardens);
-    assert_eq!(next_gun(&table, &hard()), None);
+    let gun = next_gun(&table, &hard()).unwrap();
+    assert!(apart(gun, (0.0, 0.0)) <= 6.0, "{gun:?}");
     // A university that has been bombed is going up again.
     let university = standing(&mut table, ME, BuildingType::University, school);
     building_mut(&mut table, university).under_construction = true;
@@ -1000,12 +1001,12 @@ fn an_airfield_stands_where_its_squadrons_reach_most() {
     let (x, z) = field(&table);
     assert!(apart((x, z), (158.0, 0.0)) <= 150.0, "({x}, {z})");
     // Those near it are in reach from anywhere, so the far ones decide.
-    let mut table = oil_town(INDUSTRIAL, 160.0);
+    let mut table = oil_town(INDUSTRIAL, 158.0);
     for z in [-6.0, -2.0, 2.0, 6.0] {
         standing(&mut table, RIVAL, BuildingType::OilWell, (60.0, z));
     }
     let (x, z) = field(&table);
-    assert!(apart((x, z), (160.0, 0.0)) <= 148.0, "({x}, {z})");
+    assert!(apart((x, z), (158.0, 0.0)) <= 148.0, "({x}, {z})");
     // And in the city that is nearer to them, if there is one.
     let mut table = oil_town(INDUSTRIAL, 158.0);
     standing(&mut table, ME, BuildingType::TownCenter, (20.0, 34.0));
