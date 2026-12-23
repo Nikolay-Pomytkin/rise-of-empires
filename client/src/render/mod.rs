@@ -18,6 +18,7 @@ mod grid;
 mod health_bar;
 mod lines;
 mod move_marker;
+pub(crate) mod pictures;
 mod rally;
 mod resolution;
 mod roads;
@@ -55,6 +56,7 @@ pub struct RenderPlugin;
 impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((SceneryPlugin, sunlight::SunlightPlugin, wind::WindPlugin));
+        app.add_plugins(pictures::PicturePlugin);
         app.add_plugins((decoding::DecodingPlugin, sheets::SheetPlugin));
         app.add_plugins((
             WaterPlugin,
