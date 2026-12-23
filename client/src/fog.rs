@@ -612,11 +612,12 @@ fn update_fog(
     if !new_tick && !toggled {
         return;
     }
-    // A saved match carried on: the map the player had explored is still
-    // explored. Asked of the sim once, when the fog is new; after that the
-    // fog goes by the snapshots, as in any match.
+    // A saved match carried on, or one played on before it was shown: the
+    // map the player had explored is still explored. Asked of the sim once,
+    // when the fog is new; after that the fog goes by the snapshots, as in
+    // any match.
     let reset = fog.last_tick.is_none();
-    let remembered = reset && (session.loaded || session.watching());
+    let remembered = reset && (session.loaded || session.prepared || session.watching());
     if remembered {
         if let Some(runtime) = session.runtime.as_ref() {
             let player = selection.active_player;

@@ -399,7 +399,7 @@ pub fn ui_command_card(
     }
     // The building the tutorial's step wants laid, and its tab.
     let focus = tutorial.focus();
-    let wanted = focus.and_then(|focus| focus.building());
+    let wanted = focus.as_ref().and_then(|focus| focus.building());
     let wanted_category =
         wanted.and_then(|building| Some(session.info.as_ref()?.building_def(building)?.category));
     let Some(snapshot) = session.current.clone() else {
@@ -713,7 +713,7 @@ pub fn ui_command_card(
                                         badge: Some(here),
                                         hotkey: train_hotkey(unit).map(|(_, label)| label),
                                         icon: unit_icons.get(&unit).copied(),
-                                        glow: focus.is_some_and(|focus| focus.trains(unit)),
+                                        glow: focus.as_ref().is_some_and(|focus| focus.trains(unit)),
                                         ..Default::default()
                                     },
                                 ))
@@ -867,7 +867,13 @@ pub fn ui_command_card(
                                 &format!("Market · gold per {}", shared::LOT),
                                 upgrades_width,
                             );
-                            let rows = exchange_rows(&session, &snapshot.market, &player);
+                            let mut rows = exchange_rows(&session, &snapshot.market, &player);
+                            if focus == Some(super::tutorial::Focus::SellWood) {
+                                let wood = exchange_id("sell", ResourceType::Wood);
+                                for (id, tile) in rows.iter_mut().flat_map(|row| &mut row.cells) {
+                                    tile.glow = *id == wood;
+                                }
+                            }
                             if let Some(id) = research_grid(ui, &rows, upgrades_width) {
                                 order = exchange_order(*building, &id);
                             }
@@ -895,7 +901,7 @@ pub fn ui_command_card(
                 };
                 heading(ui, &title, width);
                 let queue_full = research_full(&snapshot, me, *building_type, RESEARCH_QUEUE_SIZE);
-                let rows = research_rows(
+                let mut rows = research_rows(
                     &session,
                     &snapshot,
                     &player,
@@ -904,6 +910,11 @@ pub fn ui_command_card(
                     queue_full,
                     &tier_pictures,
                 );
+                if let Some(focus) = &focus {
+                    for (id, tile) in rows.iter_mut().flat_map(|row| &mut row.cells) {
+                        tile.glow = focus.researches(id);
+                    }
+                }
                 if let Some(id) = research_grid(ui, &rows, width) {
                     order = Some(GameCommand::ResearchTech {
                         building: *building,
@@ -937,6 +948,7 @@ pub fn ui_command_card(
                     enabled: true,
                     selected: *exploring,
                     hotkey: Some(EXPLORE_KEY.1),
+                    glow: focus == Some(super::tutorial::Focus::Explore),
                     ..Default::default()
                 };
                 let clicked = icon_grid(ui, std::iter::once(&tile), width).is_some();
@@ -1060,7 +1072,8 @@ pub fn ui_command_card(
                 armed,
                 stance,
             } => {
-                let orders = order_tiles(*armed);
+                let mut orders = order_tiles(*armed);
+                orders[0].glow = focus == Some(super::tutorial::Focus::AttackMove);
                 let stances = Stance::ALL.map(|each| stance_tile(each, *stance == Some(each)));
                 let picked = floating::army(ui, &orders, &stances);
                 let toggled =
@@ -1833,13 +1846,18 @@ fn exchange_rows(
             Some(ResearchRow {
                 label: format!("{}{trend}", capitalised(word)),
                 cells: vec![
-                    (format!("buy:{word}"), buy_tile),
-                    (format!("sell:{word}"), sell_tile),
+                    (exchange_id("buy", resource), buy_tile),
+                    (exchange_id("sell", resource), sell_tile),
                 ],
                 first_level: None,
             })
         })
         .collect()
+}
+
+/// The id of the cell that buys or sells `resource`.
+fn exchange_id(deal: &str, resource: ResourceType) -> String {
+    format!("{deal}:{}", resource_word(resource))
 }
 
 /// The trade a cell of [`exchange_rows`] stands for.

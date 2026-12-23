@@ -66,6 +66,8 @@ pub(super) fn hint_card<'a>(
         title: hint.title(),
         lead: hint.lead(),
         detail: hint.detail(),
+        note: None,
+        body: 0.,
     }
 }
 

@@ -15,6 +15,9 @@ pub(super) const PALE: Color32 = Color32::from_rgb(255, 234, 194);
 pub(super) const TEXT: Color32 = Color32::from_rgb(246, 239, 223);
 pub(super) const MUTED: Color32 = Color32::from_rgb(196, 208, 215);
 
+/// Between the second paragraph and the line under it.
+const NOTE_GAP: f32 = 6.;
+
 pub(super) enum Style<'a> {
     Painted(Scene),
     Compact(&'a Settings),
@@ -30,6 +33,11 @@ pub(super) struct Card<'a> {
     /// The middle span receives the gold emphasis.
     pub lead: [&'a str; 3],
     pub detail: &'a str,
+    /// A last line in gold: what the tutorial has just handed over.
+    pub note: Option<&'a str>,
+    /// Height kept free under the text for the card's own controls, at full
+    /// scale.
+    pub body: f32,
 }
 
 pub(super) struct Layout {
@@ -38,8 +46,11 @@ pub(super) struct Layout {
     pub inset: f32,
     pub header: f32,
     pub footer: f32,
+    /// The room [`Card::body`] asked for.
+    pub body: Rect,
     pub lead: Arc<Galley>,
     pub detail: Arc<Galley>,
+    pub note: Option<Arc<Galley>>,
 }
 
 impl Card<'_> {
@@ -106,37 +117,55 @@ impl Card<'_> {
         let header = if compact {
             header
         } else {
-            header.min((available / s - 270.).max(105.))
+            header.min((available / s - 270. - self.body).max(105.))
         };
-        let lines = if objective { 5. } else { 6. };
-        s = s.min((available / (header + footer + gap + lines * line)).max(0.05));
+        let lines = if self.body > 0. {
+            2.
+        } else if objective {
+            5.
+        } else {
+            6.
+        };
+        let fixed = header + footer + gap + self.body;
+        s = s.min((available / (fixed + lines * line)).max(0.05));
         let measure = |s| {
             let lead = paragraph(&self.lead, TEXT, s);
             let detail = paragraph(&[self.detail], MUTED, s);
-            let height = (header + footer + gap) * s + lead.size().y + detail.size().y;
-            (lead, detail, height)
+            let note = self.note.map(|note| paragraph(&[note], GOLD_BRIGHT, s));
+            let mut height = fixed * s + lead.size().y + detail.size().y;
+            if let Some(note) = &note {
+                height += NOTE_GAP * s + note.size().y;
+            }
+            (lead, detail, note, height)
         };
-        let (mut lead, mut detail, mut height) = measure(s);
+        let (mut lead, mut detail, mut note, mut height) = measure(s);
         if height > available {
             s *= ((available - line * s) / height).clamp(0.05, 1.);
-            (lead, detail, height) = measure(s);
+            (lead, detail, note, height) = measure(s);
         }
         let size = vec2(width * s, height);
         let pos = if compact {
             pos2(right - size.x, top)
         } else {
-            let margin =
-                ((screen.height() - (header + 226.) * s) * 0.5).min(screen.height() - height - 12.);
+            let margin = ((screen.height() - (header + 226. + self.body) * s) * 0.5)
+                .min(screen.height() - height - 12.);
             screen.center_top() + vec2(-size.x * 0.5, margin.max(0.))
         };
+        let panel = Rect::from_min_size(pos, size);
+        let bottom = panel.bottom() - footer * s;
         Some(Layout {
-            panel: Rect::from_min_size(pos, size),
+            panel,
             scale: s,
             inset: inset * s,
             header: header * s,
             footer: footer * s,
+            body: Rect::from_min_max(
+                pos2(panel.left() + inset * s, bottom - self.body * s),
+                pos2(panel.right() - inset * s, bottom),
+            ),
             lead,
             detail,
+            note,
         })
     }
 
@@ -273,20 +302,27 @@ impl Card<'_> {
         );
         p.galley(title_pos, title, PALE);
 
+        let note = layout
+            .note
+            .as_ref()
+            .map_or(0., |note| note.size().y + NOTE_GAP * s);
         let padding = (r.height()
             - layout.header
             - layout.footer
+            - layout.body.height()
             - layout.lead.size().y
             - layout.detail.size().y
+            - note
             - 9. * s)
             * 0.5;
         let lead = r.min + vec2(layout.inset, layout.header + padding);
         p.galley(lead, layout.lead.clone(), TEXT);
-        p.galley(
-            lead + vec2(0., layout.lead.size().y + 9. * s),
-            layout.detail.clone(),
-            MUTED,
-        );
+        let detail = lead + vec2(0., layout.lead.size().y + 9. * s);
+        p.galley(detail, layout.detail.clone(), MUTED);
+        if let Some(note) = &layout.note {
+            let under = vec2(0., layout.detail.size().y + NOTE_GAP * s);
+            p.galley(detail + under, note.clone(), GOLD_BRIGHT);
+        }
         p.hline(inner.x_range(), r.bottom() - layout.footer, line);
     }
 }

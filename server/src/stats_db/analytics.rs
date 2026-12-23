@@ -1256,6 +1256,8 @@ async fn tutorial_funnel(
         });
     }
 
+    // A report says its step and every one before it are done, except the
+    // `skipped` ones before the part of the tutorial its match started from.
     let steps: Vec<i32> = tutorial_titles.iter().map(|(s, _)| i32::from(*s)).collect();
     let reach_sql = format!(
         r#"
@@ -1266,6 +1268,7 @@ async fn tutorial_funnel(
         LEFT JOIN events e
           ON e.kind = 'tutorial_step'
          AND COALESCE(NULLIF(e.data->>'step', '')::int, 0) >= step_n
+         AND COALESCE(NULLIF(e.data->>'skipped', '')::int, 0) < step_n
          AND e.at >= to_timestamp($1::bigint)
          AND e.at <= to_timestamp($2::bigint)
          {FILTER_CORE}

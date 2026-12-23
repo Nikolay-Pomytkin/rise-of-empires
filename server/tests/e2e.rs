@@ -2335,7 +2335,14 @@ async fn the_store_keeps_reads_and_forgets_reports() {
         .keep(
             86_400,
             &event_meta(""),
-            &report("a", Event::TutorialStep { step: 2, of: 9 }),
+            &report(
+                "a",
+                Event::TutorialStep {
+                    step: 2,
+                    of: 9,
+                    skipped: 0,
+                },
+            ),
         )
         .await
         .unwrap();
@@ -2765,6 +2772,33 @@ async fn stats_sql_accuracy_and_exclusions() {
         "{performance}"
     );
 
+    // The basics done and on into the next part; the same from an older
+    // game, whose tutorial ended there; and a start from the second part,
+    // whose first eight steps nobody did.
+    for (who, reports) in [
+        ('7', vec![(8, 26, 0), (9, 26, 0)]),
+        ('8', vec![(3, 8, 0), (8, 8, 0)]),
+        ('9', vec![(9, 26, 8), (11, 26, 8)]),
+    ] {
+        let (install, session) = (hex32(who), session_hex(who));
+        let start = match_start(
+            1,
+            "tutorial",
+            "open",
+            1,
+            1,
+            "peaceful",
+            "capital",
+            "british",
+            "elizabeth",
+        );
+        keep_event(&store, now - 9, &install, &session, start).await;
+        for (step, of, skipped) in reports {
+            let done = Event::TutorialStep { step, of, skipped };
+            keep_event(&store, now - 8, &install, &session, done).await;
+        }
+    }
+
     let (status, _, retention) = stats_json(
         addr,
         "GET",
@@ -2791,6 +2825,16 @@ async fn stats_sql_accuracy_and_exclusions() {
             .any(|row| row["action"] == "open_screen"),
         "{retention}"
     );
+
+    let tutorial = &retention["tutorial"];
+    assert_eq!(tutorial["started"], 3, "{tutorial}");
+    let steps = tutorial["steps"].as_array().unwrap();
+    let reached: Vec<i64> = steps
+        .iter()
+        .map(|row| row["players"].as_i64().unwrap())
+        .collect();
+    assert_eq!(steps[8]["title"], "Build a library", "{tutorial}");
+    assert_eq!(reached[..12], [2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 0]);
 
     let players_of = |body: &serde_json::Value| {
         body["kpis"]["players"]["value"]

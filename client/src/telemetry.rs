@@ -33,7 +33,7 @@ use crate::net::DEFAULT_SERVER_URL;
 use crate::render::{active_scale_x100, AutoScale};
 use crate::session::SimSession;
 use crate::settings::Settings;
-use crate::ui::{DevConsole, Tutorial};
+use crate::ui::{tutorial::Progress as TutorialProgress, DevConsole, Tutorial};
 
 /// How long into a match (in seconds played) the first progress reports
 /// are sent: most players who leave early leave in the first minutes, so
@@ -216,8 +216,8 @@ struct Scene<'a> {
     age: u8,
     /// Whether the match is going on this frame (not under a pause).
     runs: bool,
-    /// The tutorial's steps done and how many there are, in the tutorial.
-    tutorial: Option<(usize, usize)>,
+    /// How far the player is, in the tutorial.
+    tutorial: Option<TutorialProgress>,
     match_id: String,
     quick_battle: bool,
     render_scale_x100: u16,
@@ -319,12 +319,16 @@ impl Telemetry {
         };
         open.remember(scene);
 
-        if let Some((done, of)) = scene.tutorial {
-            if done > open.steps {
-                open.steps = done;
+        if let Some(tutorial) = scene.tutorial {
+            // A match started from a later part has the steps before it
+            // behind it, and nobody did them.
+            if tutorial.done > open.steps.max(tutorial.skipped) {
+                open.steps = tutorial.done;
+                let count = |steps: usize| steps.min(usize::from(u8::MAX)) as u8;
                 events.push(Event::TutorialStep {
-                    step: done.min(usize::from(u8::MAX)) as u8,
-                    of: of.min(usize::from(u8::MAX)) as u8,
+                    step: count(tutorial.done),
+                    of: count(tutorial.of),
+                    skipped: count(tutorial.skipped),
                 });
             }
         }
@@ -1353,15 +1357,49 @@ mod tests {
         let mut telemetry = Telemetry::default();
         let mut at = |done: usize| {
             let mut scene = scene(7, &setup, &playing, "tutorial");
-            scene.tutorial = Some((done, 9));
+            scene.tutorial = Some(TutorialProgress {
+                done,
+                skipped: 0,
+                of: 9,
+            });
             telemetry.observe(Some(&scene), 0.02)
+        };
+        let step = |step| Event::TutorialStep {
+            step,
+            of: 9,
+            skipped: 0,
         };
         assert_eq!(kinds(&at(0)), ["launch", "match_start"]);
         assert!(at(0).is_empty());
-        assert_eq!(at(1), [Event::TutorialStep { step: 1, of: 9 }]);
+        assert_eq!(at(1), [step(1)]);
         assert!(at(1).is_empty());
         // Two steps met at once: the furthest is what counts.
-        assert_eq!(at(3), [Event::TutorialStep { step: 3, of: 9 }]);
+        assert_eq!(at(3), [step(3)]);
+    }
+
+    #[test]
+    fn starting_a_later_part_reports_none_of_the_steps_before_it() {
+        let setup = SkirmishSetup::default();
+        let playing = snapshot(40, PlayerStatus::Playing);
+        let mut telemetry = Telemetry::default();
+        let mut at = |done: usize| {
+            let mut scene = scene(7, &setup, &playing, "tutorial");
+            scene.tutorial = Some(TutorialProgress {
+                done,
+                skipped: 8,
+                of: 21,
+            });
+            telemetry.observe(Some(&scene), 0.02)
+        };
+        // The eight before the part are behind it, and nobody did them.
+        assert_eq!(kinds(&at(8)), ["launch", "match_start"]);
+        assert!(at(8).is_empty());
+        let step = Event::TutorialStep {
+            step: 9,
+            of: 21,
+            skipped: 8,
+        };
+        assert_eq!(at(9), [step]);
     }
 
     #[test]
