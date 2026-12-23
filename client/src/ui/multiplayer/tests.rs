@@ -164,6 +164,26 @@ fn type_a_name_and_switch_between_servers_without_connecting_early() {
 }
 
 #[test]
+fn esc_goes_back_but_never_leaves_a_lobby() {
+    let esc = || {
+        vec![Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }]
+    };
+    let mut v = Screen::new();
+    assert!(matches!(v.frame(esc()), Some(Action::Back)));
+    v.net.status = Status::Online;
+    assert!(matches!(v.frame(esc()), Some(Action::Back)));
+    v.enter(1);
+    assert!(v.frame(esc()).is_none());
+    assert!(v.net.lobby.is_some());
+}
+
+#[test]
 fn browse_refresh_join_by_code_or_list_and_create() {
     let mut v = Screen::new();
     v.net.status = Status::Online;

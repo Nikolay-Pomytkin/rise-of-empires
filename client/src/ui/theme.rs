@@ -94,9 +94,30 @@ fn display_family() -> FontFamily {
     FontFamily::Name(DISPLAY_FONT.into())
 }
 
-/// Install the theme: register Cinzel (SIL OFL, see
-/// `assets/fonts/Cinzel-OFL.txt`) as the `display` font family, then restyle
-/// egui's default widgets. The font is embedded so native and WASM match.
+/// egui's own fonts, and Cinzel (SIL OFL, see `assets/fonts/Cinzel-OFL.txt`)
+/// as the `display` family. It is embedded so native and WASM match.
+fn fonts() -> egui::FontDefinitions {
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        "cinzel".to_owned(),
+        Arc::new(egui::FontData::from_static(include_bytes!(
+            "../../assets/fonts/Cinzel.ttf"
+        ))),
+    );
+    // Fall back to the default fonts for glyphs Cinzel lacks.
+    let mut family = vec!["cinzel".to_owned()];
+    family.extend(
+        fonts
+            .families
+            .get(&FontFamily::Proportional)
+            .cloned()
+            .unwrap_or_default(),
+    );
+    fonts.families.insert(display_family(), family);
+    fonts
+}
+
+/// Install the theme: the [`fonts`], then the style of egui's widgets.
 ///
 /// This takes two passes: egui activates new fonts only on the next pass, and
 /// the style points window titles at the display family, which must already
@@ -110,24 +131,7 @@ pub fn install_menu_fonts(mut contexts: EguiContexts, mut step: Local<u8>) {
     };
 
     if *step == 0 {
-        let mut fonts = egui::FontDefinitions::default();
-        fonts.font_data.insert(
-            "cinzel".to_owned(),
-            Arc::new(egui::FontData::from_static(include_bytes!(
-                "../../assets/fonts/Cinzel.ttf"
-            ))),
-        );
-        // Fall back to the default fonts for glyphs Cinzel lacks.
-        let mut family = vec!["cinzel".to_owned()];
-        family.extend(
-            fonts
-                .families
-                .get(&FontFamily::Proportional)
-                .cloned()
-                .unwrap_or_default(),
-        );
-        fonts.families.insert(display_family(), family);
-        ctx.set_fonts(fonts);
+        ctx.set_fonts(fonts());
         *step = 1;
     } else if ctx.fonts(|fonts| fonts.families().contains(&display_family())) {
         apply_atlas_style(ctx);
@@ -930,6 +934,42 @@ pub fn crown_sprite(
 mod tests {
     use super::*;
     use egui::{pos2, vec2, Align2, Rect};
+
+    /// A sign the font doesn't have is shown as an empty box.
+    #[test]
+    fn the_font_has_every_sign_in_the_games_texts_and_names() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts());
+        ctx.begin_pass(egui::RawInput::default());
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut places: Vec<_> = ["client/src", "shared/src", "sim/src", "assets/data"]
+            .map(|place| root.join(place))
+            .into();
+        let (mut signs, mut missing) = (0, Vec::new());
+        while let Some(place) = places.pop() {
+            if place.is_dir() {
+                let inside = std::fs::read_dir(&place).unwrap();
+                places.extend(inside.map(|entry| entry.unwrap().path()));
+                continue;
+            }
+            let text = std::fs::read_to_string(&place).unwrap_or_default();
+            // Neither comments nor tests are ever shown.
+            let game = text.split("#[cfg(test)]").next().unwrap_or_default();
+            for (at, line) in game.lines().enumerate() {
+                let said = line.split("//").next().unwrap_or_default();
+                for sign in said.chars().filter(|sign| !sign.is_ascii()) {
+                    signs += 1;
+                    let font = FontId::proportional(14.0);
+                    if !ctx.fonts_mut(|fonts| fonts.has_glyph(&font, sign)) {
+                        missing.push(format!("{sign:?} in {}:{}", place.display(), at + 1));
+                    }
+                }
+            }
+        }
+        ctx.end_pass().drop_without_applying_deltas();
+        assert!(signs > 50, "{signs}: are the texts where they were?");
+        assert!(missing.is_empty(), "{missing:#?}");
+    }
 
     /// One pass with the pointer at `pointer`: a map label and, beside it, an
     /// ordinary panel, both in the HUD's style.
