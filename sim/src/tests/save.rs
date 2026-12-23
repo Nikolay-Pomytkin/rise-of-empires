@@ -166,7 +166,9 @@ fn orders_that_wait_carry_over() {
     let waiting = saved.entities.iter().filter(waits).count();
     assert_eq!(waiting, army.len() + citizens.len());
     // Before the first, on the way, and between one and the next.
-    carried_on_from(runtime, &[2, 60, 200], 300);
+    let runtime = carried_on_from(runtime, &[2], 60);
+    let runtime = carried_on_from(runtime, &[90], 100);
+    carried_on_from(runtime, &[200], 300);
 }
 
 #[test]

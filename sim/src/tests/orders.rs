@@ -9,6 +9,7 @@ use super::economy::{
 use super::{spawn_finished, spawn_unit_at};
 use crate::*;
 use shared::*;
+use std::collections::{BTreeMap, BTreeSet};
 
 fn go(units: &[EntityId], (x, z): (f32, f32)) -> GameCommand {
     GameCommand::Move {
@@ -166,31 +167,54 @@ fn a_group_spreads_out_at_every_stop() {
         no_mans_land(&runtime, &layout, 10.0),
         no_mans_land(&runtime, &layout, 18.0),
     );
+    // A line across the way they come, as a player would draw it.
+    let ahead = formation::unit_facing((b.0 - a.0, b.1 - a.1)).unwrap();
     let mut line = go(&squad, b);
     if let GameCommand::Move { facing, .. } = &mut line {
-        *facing = Some([1.0, 0.0]);
+        *facing = Some([ahead.0, ahead.1]);
     }
     queue(&mut runtime, ME, vec![go(&squad, a), line]);
     // The snapshot has what the player clicked, the same for everyone.
     for &soldier in &squad {
         assert_eq!(waiting(&runtime, soldier)[0].place(), Some([a.0, a.1]));
     }
-    until(&mut runtime, 20 * 60, |r| {
-        squad.iter().all(|&soldier| {
-            waiting(r, soldier).is_empty() && entity(r, soldier).is_some_and(|e| e.facing.is_some())
-        })
-    });
-    step(&mut runtime, 20 * 3);
-    // Two ranks of three, a tile apart and facing the way they were told.
-    let spots: Vec<(f32, f32)> = squad.iter().map(|&s| at(&runtime, s)).collect();
-    for (index, a) in spots.iter().enumerate() {
-        for b in &spots[..index] {
-            assert!(distance(a.0, a.1, b.0, b.1) > 0.7, "{spots:?}");
+    // Where each of them turned for the second stop.
+    let mut turned = BTreeMap::new();
+    for _ in 0..20 * 30 {
+        step(&mut runtime, 1);
+        for &soldier in &squad {
+            if waiting(&runtime, soldier).is_empty() {
+                let here = at(&runtime, soldier);
+                turned.entry(soldier).or_insert(here);
+            }
+        }
+    }
+    // One who is in another's way stops as far as this from its place, with
+    // a queue as without.
+    let reach = systems::UNIT_SPACING;
+    let member = Member {
+        position: a,
+        rank: runtime.unit_def(UnitType::Infantry).unwrap().rank,
+    };
+    let around = systems::formation_spots(runtime.map(), Domain::Land, a, &vec![a; squad.len()]);
+    let line = formation::layout(b, ahead, &vec![member; squad.len()]);
+    let now: Vec<(f32, f32)> = squad.iter().map(|&s| at(&runtime, s)).collect();
+    let turned: Vec<(f32, f32)> = turned.into_values().collect();
+    for (places, stood) in [(around, turned), (line, now)] {
+        assert_eq!(stood.len(), squad.len());
+        // Every place has a soldier nearest to it, and no two the same.
+        let mut taken = BTreeSet::new();
+        for (x, z) in stood.iter().copied() {
+            let away = |&place: &usize| distance(x, z, places[place].0, places[place].1);
+            let nearest = (0..places.len()).min_by(|i, j| away(i).total_cmp(&away(j)));
+            let place = nearest.unwrap();
+            assert!(away(&place) <= reach, "{stood:?} for {places:?}");
+            assert!(taken.insert(place), "{stood:?} for {places:?}");
         }
     }
     for &soldier in &squad {
-        let facing = entity(&runtime, soldier).unwrap().facing;
-        assert_eq!(facing, Some([1.0, 0.0]));
+        let [x, z] = entity(&runtime, soldier).unwrap().facing.expect("in line");
+        assert!(distance(x, z, ahead.0, ahead.1) < 1e-3);
     }
 }
 
@@ -263,7 +287,12 @@ fn a_target_that_changes_hands_is_passed_over() {
 fn builders_put_up_one_building_after_another() {
     let (mut runtime, layout) = rich_runtime(12345);
     super::without_goals(&mut runtime);
-    let crew = &layout.citizens[..2];
+    let (crew, spare) = layout.citizens.split_at(2);
+    // Left standing, it would lend a hand by itself after a while.
+    let gone = GameCommand::Delete {
+        entities: spare.to_vec(),
+    };
+    order(&mut runtime, ME, gone);
     let before = resources(&runtime);
     let mut sites = Vec::new();
     let mut price = 0;
