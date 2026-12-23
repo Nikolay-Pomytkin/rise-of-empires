@@ -60,6 +60,8 @@ impl MapNode {
             standing: None,
             merchant: None,
             gate_upgrades: Vec::new(),
+            air: None,
+            air_base: None,
         }
     }
 
@@ -249,6 +251,19 @@ pub struct EntitySnapshot {
     /// finished gate. Empty for other entities and unfinished gates.
     #[serde(default)]
     pub gate_upgrades: Vec<GateUpgrade>,
+    /// A squadron of aircraft: where it lives and what it is about.
+    #[serde(default)]
+    pub air: Option<crate::air::AirState>,
+    /// An air base: a finished airfield.
+    #[serde(default)]
+    pub air_base: Option<crate::air::AirBaseState>,
+}
+
+impl EntitySnapshot {
+    /// Whether it is a squadron in flight: over the map, not on it.
+    pub fn airborne(&self) -> bool {
+        self.air.is_some_and(|air| air.phase.airborne())
+    }
 }
 
 /// Snapshot of a player's state
@@ -483,6 +498,8 @@ impl WorldSnapshot {
             for upgrade in &entity.gate_upgrades {
                 h.u8(*upgrade as u8);
             }
+            h.option(entity.air, |h, air| air.hash_into(h));
+            h.option(entity.air_base, |h, base| base.hash_into(h));
         }
 
         h.len(self.players.len());

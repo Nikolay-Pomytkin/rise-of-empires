@@ -139,7 +139,7 @@ pub fn movement_system(
             mods.speed(unit.unit_type, unit.move_speed)
         };
         let speed = match domain {
-            Domain::Sea => own,
+            Domain::Sea | Domain::Air => own,
             Domain::Land | Domain::Amphibious if on_water => own,
             Domain::Land | Domain::Amphibious => own * road_speed_factor(&roads, pos.x, pos.z),
         };
@@ -256,7 +256,7 @@ type SeparationQuery<'w, 's> = Query<
         // its spot.
         (&'static Owner, Option<&'static Merchant>),
     ),
-    (With<Unit>, Without<Inside>),
+    (With<Unit>, Without<Inside>, Without<Airborne>),
 >;
 
 /// A unit as separation sees it.

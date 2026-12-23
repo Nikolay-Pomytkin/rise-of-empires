@@ -5,6 +5,7 @@
 //! placement ghost.
 
 pub(crate) mod activity;
+mod air_range;
 mod art;
 mod auto_scale;
 mod borders;
@@ -155,10 +156,17 @@ impl Plugin for RenderPlugin {
                 .run_if(in_state(GameState::InGame).or_else(in_state(GameState::Paused))),
         )
         .add_systems(
+            Update,
+            air_range::update_air_rings
+                .after(crate::input::handle_pointer)
+                .run_if(in_state(GameState::InGame).or_else(in_state(GameState::Paused))),
+        )
+        .add_systems(
             OnEnter(GameState::MainMenu),
             (
                 teardown_borders,
                 gate_range::teardown_gate_range,
+                air_range::teardown_air_rings,
                 teardown_roads,
                 teardown_rally_markers,
                 teardown_move_markers,
@@ -172,6 +180,7 @@ impl Plugin for RenderPlugin {
             (
                 teardown_borders,
                 gate_range::teardown_gate_range,
+                air_range::teardown_air_rings,
                 teardown_roads,
                 teardown_rally_markers,
                 teardown_move_markers,
@@ -185,6 +194,7 @@ impl Plugin for RenderPlugin {
             (
                 teardown_borders,
                 gate_range::teardown_gate_range,
+                air_range::teardown_air_rings,
                 teardown_roads,
                 teardown_rally_markers,
                 teardown_move_markers,

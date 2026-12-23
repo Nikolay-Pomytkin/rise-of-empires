@@ -11,7 +11,9 @@
 //! - Roads, laid out from the buildings and borders
 //! - Trade: what a caravan earns between two cities
 //! - The market exchange: prices every player shares
+//! - Aircraft: what raids hit, and what a snapshot shows of a flight
 
+pub mod air;
 pub mod buildings;
 pub mod commands;
 pub mod effects;
@@ -34,6 +36,7 @@ pub mod territory;
 pub mod trade;
 pub mod walls;
 
+pub use air::*;
 pub use buildings::*;
 pub use commands::*;
 pub use effects::*;

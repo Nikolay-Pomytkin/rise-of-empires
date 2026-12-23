@@ -1461,6 +1461,7 @@ impl ArtAssets {
             EntityType::Unit(UnitType::Trebuchet) => "trebuchet",
             EntityType::Unit(UnitType::Caravan) => "caravan",
             EntityType::Unit(UnitType::Merchant) => "merchant",
+            EntityType::Unit(UnitType::Squadron) => "squadron",
             // Portraits are named for the building itself, not its turns.
             EntityType::Building(BuildingType::Dockyard) => "dockyard",
             EntityType::Building(BuildingType::Wall) => "wall",
@@ -1547,10 +1548,11 @@ pub const FARM_PIGS_ART: &str = "farm_pigs";
 
 /// Manifest name of a unit's sheets, for units other than citizens (whose
 /// sheets come with their culture). Scholars work inside their university,
-/// never on the map, so they have none.
+/// never on the map, so they have none. Nor do aircraft until they have art:
+/// `crate::aircraft` draws them itself.
 fn unit_art(unit: UnitType) -> Option<&'static str> {
     Some(match unit {
-        UnitType::Citizen | UnitType::Scholar => return None,
+        UnitType::Citizen | UnitType::Scholar | UnitType::Squadron => return None,
         UnitType::FishingBoat => "fishing_boat",
         UnitType::Warship => "warship",
         UnitType::HeavyWarship => "heavy_warship",
@@ -1612,6 +1614,8 @@ pub fn building_art(building: BuildingType) -> &'static str {
         // a gate is a one-tile tower aligned with the curve ([`gate_tower_art`]).
         BuildingType::Wall => "wall_post",
         BuildingType::Gate => "gate_small_x",
+        BuildingType::Airfield => "airfield",
+        BuildingType::AntiAirGun => "anti_air_gun",
     }
 }
 
@@ -2639,6 +2643,9 @@ mod tests {
                     || name.starts_with("mountain_")
             })
             .map(|(name, _)| name)
+            // Stand-ins for art still to come (tools/art/placeholders.py)
+            // have no maps, and stay flat.
+            .filter(|name| !name.starts_with("airfield") && !name.starts_with("anti_air_gun"))
             .collect();
         let maps = super::super::sunlight::frames();
         assert_eq!(names, maps.keys().collect());
@@ -3222,7 +3229,11 @@ mod tests {
         for unit in UnitType::ALL {
             for culture in Culture::ALL {
                 let name = catalog.need_name(Need::Unit(unit, culture, 3), &era_keys());
-                let drawn = !matches!(unit, UnitType::Citizen | UnitType::Scholar);
+                // (Aircraft have no art yet: `crate::aircraft`.)
+                let drawn = !matches!(
+                    unit,
+                    UnitType::Citizen | UnitType::Scholar | UnitType::Squadron
+                );
                 assert_eq!(name.is_some(), drawn, "{unit:?} in {culture:?}");
             }
         }

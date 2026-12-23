@@ -3,6 +3,7 @@
 //! All systems run on fixed ticks for determinism.
 
 mod ai;
+mod air;
 mod combat;
 mod command_processor;
 mod economy;
@@ -21,6 +22,7 @@ mod trade;
 mod wonders;
 
 pub use ai::*;
+pub use air::*;
 pub use combat::*;
 pub use command_processor::*;
 pub use economy::*;

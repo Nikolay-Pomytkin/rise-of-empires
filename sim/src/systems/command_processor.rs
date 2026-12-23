@@ -50,8 +50,9 @@ type Units<'w, 's> = Query<
         &'static SimPosition,
         Option<&'static mut CitizenTask>,
     ),
-    // A unit inside a building (a scholar at work) takes no orders.
-    (With<Unit>, Without<Inside>),
+    // A unit inside a building (a scholar at work) takes no orders, nor does
+    // a squadron in the air: its base does (`AirOrders`).
+    (With<Unit>, Without<Inside>, Without<Airborne>),
 >;
 
 /// How far from the fish site a player clicked the other boats sent with
@@ -121,7 +122,8 @@ pub fn process_commands(
                 Has<Wonder>,
                 Has<UnderConstruction>,
             ),
-            Without<Inside>,
+            // Nobody on the ground can be sent after aircraft in flight.
+            (Without<Inside>, Without<Airborne>),
         >,
         Query<(&Unit, Option<&Vocation>)>,
         Res<Obstacles>,
@@ -135,6 +137,7 @@ pub fn process_commands(
         // Every unit alive, wherever it is, for what a building requires.
         Query<(&Unit, &Owner)>,
     ),
+    mut air: crate::systems::AirOrders,
 ) {
     // Advance tick
     tick_scheduler.advance();
@@ -341,6 +344,29 @@ pub fn process_commands(
                         commands.entity(entity).remove::<MoveTarget>();
                     },
                 );
+                air.stand_down(&sim_world, player, &entities);
+            }
+
+            GameCommand::Raid {
+                bases,
+                target_x,
+                target_z,
+                squadrons,
+            } => {
+                if let Some(place) = sanitize_target(target_x, target_z) {
+                    air.raid(&sim_world, &game_data, player, &bases, place, squadrons);
+                }
+            }
+
+            GameCommand::Cover {
+                bases,
+                target_x,
+                target_z,
+            } => {
+                if let Some(place) = sanitize_target(target_x, target_z) {
+                    let tier = modifiers.get(player).tier(UnitType::Squadron);
+                    air.cover(&sim_world, &game_data, player, (&bases, tier), place);
+                }
             }
 
             GameCommand::Fish { boats, node } => {
@@ -943,7 +969,7 @@ pub fn process_commands(
                     building,
                     player,
                     (unit_type, tier),
-                    inside_now,
+                    (inside_now, air.housed(building)),
                 )
             }
 
@@ -1475,7 +1501,8 @@ fn own_building<'a, 'b>(
 
 /// Queue `unit_type` at a building that trains it, if the player can pay
 /// and has room. A unit that works inside the building that trains it (a
-/// scholar) also needs room there: `inside_now` are already in it.
+/// scholar) also needs room there: `inside_now` are already in it. So does a
+/// squadron, whose home it will be: it is home to `housed` already.
 fn queue_unit(
     sim_world: &mut SimWorld,
     game_data: &GameData,
@@ -1483,7 +1510,7 @@ fn queue_unit(
     building_id: EntityId,
     player: PlayerId,
     (unit_type, tier): (UnitType, u8),
-    inside_now: u32,
+    (inside_now, housed): (u32, u32),
 ) {
     // At the player's tier: its price and training time.
     let Some(def) = game_data.unit_defs.for_tier(unit_type, tier) else {
@@ -1526,7 +1553,15 @@ fn queue_unit(
                     .count() as u32;
                 inside_now + queued < work.slots
             });
-        if !room_inside {
+        let berth = def.flight.is_none() || {
+            let queued = queue
+                .items
+                .iter()
+                .filter(|item| item.kind == QueueKind::Unit(unit_type))
+                .count() as u32;
+            housed + queued < crate::systems::berths(game_data, Some(building))
+        };
+        if !room_inside || !berth {
             return;
         }
         let room = sim_world.get_player(player).is_some_and(|state| {

@@ -9,9 +9,11 @@
 //!   or not.
 //! - A granary, lumber mill or smelter: its upgrades, the same way.
 //! - Scouts: the Explore order.
+//! - An airfield: orders for its squadrons, and the squadrons ([`airfield`]).
 //!
 //! - A building under construction or a workplace: what's going on there.
 
+mod airfield;
 mod build;
 mod floating;
 mod tile;
@@ -28,6 +30,7 @@ use shared::{
     UnitType, WorldSnapshot, PRODUCTION_QUEUE_SIZE, RESEARCH_QUEUE_SIZE,
 };
 
+pub(super) use self::airfield::{doing as squadron_doing, in_a_line as squadrons_in_a_line};
 use self::floating::Places;
 use self::tile::Mark;
 use super::cost;
@@ -59,7 +62,7 @@ fn queued_population(snapshot: &WorldSnapshot, session: &SimSession, player: Pla
 
 /// The build menu, in the order it is shown: each building tab
 /// shows its own, in this order (see [`BuildingCategory`]).
-const BUILD_MENU: [BuildingType; 36] = [
+const BUILD_MENU: [BuildingType; 38] = [
     BuildingType::Farm,
     BuildingType::LumberCamp,
     BuildingType::Mine,
@@ -79,6 +82,8 @@ const BUILD_MENU: [BuildingType; 36] = [
     BuildingType::Dockyard,
     BuildingType::Castle,
     BuildingType::Wall,
+    BuildingType::Airfield,
+    BuildingType::AntiAirGun,
     BuildingType::HangingGardens,
     BuildingType::GreatLibrary,
     BuildingType::Colossus,
@@ -134,6 +139,10 @@ enum Card {
         inside: u32,
         capacity: u32,
         notes: Vec<String>,
+    },
+    /// Air bases: orders for their squadrons, and the squadrons.
+    Air {
+        bases: Vec<EntityId>,
     },
     /// A gate: a button for each empire upgrade.
     Gate {
@@ -383,6 +392,7 @@ fn train_hotkey(unit: UnitType) -> Option<(KeyCode, &'static str)> {
         UnitType::MountedArcher => Some((KeyCode::KeyM, "M")),
         UnitType::Caravan => Some((KeyCode::KeyT, "T")),
         UnitType::Merchant => Some((KeyCode::KeyN, "N")),
+        UnitType::Squadron => Some((KeyCode::KeyQ, "Q")),
         UnitType::Warship
         | UnitType::HeavyWarship
         | UnitType::Scout
@@ -465,6 +475,7 @@ pub fn ui_command_card(
             units, upgrades, ..
         } => (units.as_slice(), *upgrades),
         Card::Research { building_type, .. } => (&[][..], Some(*building_type)),
+        Card::Air { .. } => (&[UnitType::Squadron][..], Some(BuildingType::Airfield)),
         _ => (&[][..], None),
     };
     let mut tier_pictures = HashMap::new();
@@ -1013,6 +1024,29 @@ pub fn ui_command_card(
                     side.min.y += height + 6.0;
                 }
             }
+            Card::Air { bases } => {
+                let look = airfield::Look {
+                    session: &session,
+                    snapshot: &snapshot,
+                    player: &player,
+                    modifiers: &modifiers,
+                    pictures: &tier_pictures,
+                };
+                let train = !crate::ui::blocks_shortcuts(ctx)
+                    && train_hotkey(UnitType::Squadron)
+                        .is_some_and(|(key, _)| keyboard.just_pressed(key));
+                let board = look.board(bases, input.armed);
+                match board.and_then(|board| airfield::show(ui, menu, &board, train)) {
+                    Some(airfield::Press::Arm(armed)) => {
+                        input.armed = (input.armed != Some(armed)).then_some(armed);
+                    }
+                    Some(airfield::Press::Order(command)) => {
+                        input.armed = None;
+                        order = Some(command);
+                    }
+                    None => {}
+                }
+            }
             Card::Gate { building } => {
                 let card = ui.available_rect_before_wrap();
                 let head = card.with_max_y(card.top() + floating::head_height(card.height()));
@@ -1197,6 +1231,11 @@ fn choose_card(
             armed,
         };
     }
+    // Squadrons take their orders through their base.
+    let bases = crate::input::sorties::bases_selected(session, selection);
+    if !bases.is_empty() {
+        return Card::Air { bases };
+    }
     // Caravans (and only caravans: `all` of nothing would be true).
     let caravans = !mine.is_empty()
         && mine.iter().all(|e| match e.entity_type {
@@ -1238,6 +1277,11 @@ fn choose_card(
                     vec![nets.to_owned(), sail.to_owned()],
                     vec![nets.to_owned()],
                 )
+            }
+            EntityType::Unit(UnitType::Squadron) => {
+                let lost = "Its base is lost. It lands at another airfield of yours with room, \
+                            or comes down.";
+                (vec![lost.to_owned()], vec![lost.to_owned()])
             }
             _ => (vec!["Right click to move.".to_owned()], Vec::new()),
         };
@@ -3058,7 +3102,7 @@ mod tests {
         }
     }
 
-    fn click_card(
+    pub(super) fn click_card(
         size: egui::Vec2,
         pos: egui::Pos2,
         button: egui::PointerButton,

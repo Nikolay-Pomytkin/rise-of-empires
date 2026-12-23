@@ -286,7 +286,7 @@ impl Coasts {
             Domain::Land => Terrain::Land,
             Domain::Sea => Terrain::Water,
             // Goes straight across.
-            Domain::Amphibious => return None,
+            Domain::Amphibious | Domain::Air => return None,
         };
         if self.ground.digest != Some(map.terrain_digest()) {
             self.ground = Ground::new(map);

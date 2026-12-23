@@ -15,6 +15,7 @@ use crate::session::SimSession;
 
 mod intent;
 pub(crate) mod orders;
+pub(crate) mod sorties;
 
 pub struct InputPlugin;
 
@@ -61,8 +62,10 @@ pub struct InputState {
     /// cursor is over the HUD).
     pub hovered: Option<EntityId>,
     /// An order armed by its key (or the command card), which the next
-    /// left click on the map gives the selected soldiers.
+    /// left click on the map gives the selected soldiers or air bases.
     pub armed: Option<Armed>,
+    /// What an armed raid or cover would do where the pointer is.
+    pub(crate) aim: Option<sorties::Aim>,
     /// The left press under way gave the armed order: letting it go
     /// selects nothing, so the soldiers it went to stay selected.
     pub order_press: bool,
@@ -84,12 +87,22 @@ pub enum Armed {
     AttackMove,
     /// Walk back and forth between where they stand and there (P).
     Patrol,
+    /// For air bases: bomb what is there (R).
+    Raid,
+    /// For air bases: keep squadrons over there (C).
+    Cover,
 }
 
 impl Armed {
+    /// Whether it is given to air bases, rather than to soldiers.
+    pub fn flies(self) -> bool {
+        matches!(self, Armed::Raid | Armed::Cover)
+    }
+
     /// The order itself, for `units` and the place clicked.
     pub fn order(self, units: Vec<EntityId>, at: Vec2) -> GameCommand {
         match self {
+            Armed::Raid | Armed::Cover => sorties::order(self, units, at, false),
             Armed::AttackMove => GameCommand::AttackMove {
                 entities: units,
                 target_x: at.x,
@@ -108,6 +121,8 @@ impl Armed {
         match self {
             Armed::AttackMove => "Attack-move",
             Armed::Patrol => "Patrol",
+            Armed::Raid => "Raid",
+            Armed::Cover => "Cover",
         }
     }
 }
@@ -147,6 +162,7 @@ fn cancel_right_press(mut input: ResMut<InputState>) {
     input.inspect = false;
     input.routes.clear();
     input.order_cursor = default();
+    input.aim = None;
 }
 
 /// A formation drag shorter than this on the grid, in tiles, gives no
@@ -237,6 +253,7 @@ pub fn handle_pointer(
     input_state.inspect = false;
     input_state.order_cursor = default();
     input_state.box_preview.clear();
+    input_state.aim = None;
     // A local match waiting for its art takes no orders: there is nothing
     // to see to give them by. Nor one held for its tips (`Tips::holds`).
     if (art_loading.waiting() || tips.holds()) && !session.remote {
@@ -271,7 +288,7 @@ pub fn handle_pointer(
         (Some(_), Some(world)) if !pointer_blocked => intent::pick(&visuals, world),
         _ => default(),
     };
-    input_state.hovered = hits.object;
+    input_state.hovered = hits.object.or(hits.flight);
 
     // What has died or been destroyed drops out of the selection, and so
     // does whoever went into a building: out of sight, it
@@ -286,7 +303,15 @@ pub fn handle_pointer(
     }
     let me = selection.active_player;
     let fighters = fighters_selected(&session, &selection);
-    if fighters.is_empty() {
+    let bases = sorties::bases_selected(&session, &selection);
+    let nobody = |armed: Armed| {
+        if armed.flies() {
+            bases.is_empty()
+        } else {
+            fighters.is_empty()
+        }
+    };
+    if input_state.armed.is_some_and(nobody) {
         input_state.armed = None;
     }
     // A press that gave an armed order is over once the button is up,
@@ -306,7 +331,7 @@ pub fn handle_pointer(
     } else if keyboard.just_pressed(KeyCode::KeyS) && !selection.is_empty() {
         input_state.armed = None;
         session.enqueue(GameCommand::Stop {
-            entities: selection.selected.clone(),
+            entities: sorties::and_bases(&selection.selected, &bases),
         });
     } else if DELETE_KEYS.iter().any(|&key| keyboard.just_pressed(key)) {
         let doomed = own_units_selected(&session, &selection);
@@ -325,6 +350,8 @@ pub fn handle_pointer(
         && placement.catalog_focus.is_none()
     {
         input_state.armed = Some(Armed::Patrol);
+    } else if let Some(armed) = sorties::armed_by(&keyboard).filter(|_| !bases.is_empty()) {
+        input_state.armed = Some(armed);
     }
     // A is also the camera's pan-left key: held down to pan, it disarms
     // the attack-move it armed.
@@ -335,6 +362,14 @@ pub fn handle_pointer(
         }
     } else {
         input_state.a_held = 0.0;
+    }
+
+    if let Some(armed) = input_state.armed.filter(|armed| armed.flies()) {
+        let pointer = input_state
+            .mouse_grid
+            .filter(|_| !pointer_blocked)
+            .map(|grid| (hits.object, grid));
+        input_state.aim = sorties::aimed(armed, &session, me, &bases, pointer, fog.as_deref());
     }
 
     // A right-button press on open ground is settled when it is let go: a
@@ -393,7 +428,24 @@ pub fn handle_pointer(
         return;
     }
 
+    let shift = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
     if mouse.just_pressed(MouseButton::Left) {
+        if let Some(armed) = input_state.armed.filter(|armed| armed.flies()) {
+            // One nothing would come of leaves it armed, to try elsewhere,
+            // and so does one squadron sent with Shift, for the next.
+            input_state.order_press = true;
+            if let Some(aim) = input_state.aim.clone().filter(|aim| aim.over_map) {
+                session.feedback.explain(aim.problem);
+                if aim.problem.is_none() {
+                    session.enqueue(sorties::order(armed, bases, aim.at, shift));
+                    move_markers.0.push(aim.at);
+                    if !(shift && armed == Armed::Raid) {
+                        input_state.armed = None;
+                    }
+                }
+            }
+            return;
+        }
         if let Some(armed) = input_state.armed.take() {
             if let Some(grid) = input_state.mouse_grid {
                 travel_hint(&mut session, &fighters, grid, fog.as_deref());
@@ -476,7 +528,6 @@ pub fn handle_pointer(
         }
     }
 
-    let shift = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
     let snapshot = session.current.as_ref();
     if let (true, Some(start), Some(end)) = (
         input_state.dragging,
@@ -512,7 +563,11 @@ pub fn handle_pointer(
                 } else {
                     selection.select(vec![id]);
                 }
-            } else if let Some(enemy) = hits.object.filter(|id| enemy_of(snapshot, *id, me)) {
+            } else if let Some(enemy) = hits
+                .object
+                .or(hits.flight)
+                .filter(|id| enemy_of(snapshot, *id, me))
+            {
                 // A rival's, to look at: it takes no orders.
                 selection.select(vec![enemy]);
             } else if !shift {
@@ -628,15 +683,20 @@ fn draw_drag_box(
 }
 
 /// A ring at the cursor while an order is armed, with its name: red for an
-/// attack-move, gold for a patrol.
+/// attack-move or a raid, gold for a patrol, blue for cover. For a raid or
+/// cover, what would come of it here too, and grey if nothing would.
 fn draw_armed_cursor(contexts: &mut EguiContexts, input: &InputState, armed: Armed, scale: f32) {
     let (Some(at), Ok(ctx)) = (input.mouse_screen, contexts.ctx_mut()) else {
         return;
     };
     let centre = egui::pos2(at.x / scale, at.y / scale);
+    let aim = input.aim.as_ref();
+    let label = aim.map_or(armed.label(), |aim| aim.label.as_str());
     let colour = match armed {
-        Armed::AttackMove => egui::Color32::from_rgb(230, 70, 60),
+        _ if aim.is_some_and(|aim| aim.problem.is_some()) => egui::Color32::from_gray(190),
+        Armed::AttackMove | Armed::Raid => egui::Color32::from_rgb(230, 70, 60),
         Armed::Patrol => egui::Color32::from_rgb(236, 196, 92),
+        Armed::Cover => egui::Color32::from_rgb(120, 200, 240),
     };
     egui::Area::new(egui::Id::new("attack_move_cursor"))
         .fixed_pos(egui::pos2(0.0, 0.0))
@@ -654,13 +714,14 @@ fn draw_armed_cursor(contexts: &mut EguiContexts, input: &InputState, armed: Arm
                     egui::Stroke::new(2.0_f32, colour),
                 );
             }
-            painter.text(
-                centre + egui::vec2(18.0, 14.0),
-                egui::Align2::LEFT_TOP,
-                armed.label(),
-                egui::FontId::proportional(13.0),
-                colour,
-            );
+            // On a dark plate, since they may lie over anything.
+            let font = egui::FontId::proportional(13.0);
+            let words = painter.layout_no_wrap(label.to_owned(), font, colour);
+            let edge = egui::vec2(6.0, 2.0);
+            let plate = centre + egui::vec2(14.0, 13.0);
+            let plate = egui::Rect::from_min_size(plate, words.size() + 2.0 * edge);
+            painter.rect_filled(plate, 3.0, crate::ui::theme::palette::HUD);
+            painter.galley(plate.min + edge, words, colour);
         });
 }
 
@@ -714,7 +775,7 @@ pub fn own_units_selected(session: &SimSession, selection: &SelectionState) -> V
 }
 
 /// Which of `selected` are units of `player`'s out on the map (not inside
-/// a building), in the order selected.
+/// a building, nor in the air), in the order selected.
 fn own_units(
     snapshot: &shared::WorldSnapshot,
     selected: &[EntityId],
@@ -723,14 +784,15 @@ fn own_units(
     selected
         .iter()
         .filter_map(|id| lookup(snapshot, *id))
-        .filter(|e| e.owner == Some(player) && e.inside.is_none())
+        .filter(|e| e.owner == Some(player) && e.inside.is_none() && !e.airborne())
         .filter(|e| matches!(e.entity_type, EntityType::Unit(_)))
         .map(|e| e.id)
         .collect()
 }
 
 /// Soldiers and warships eligible for an armed attack-move or patrol.
-/// Citizens can attack a specific enemy by right-click instead.
+/// Citizens can attack a specific enemy by right-click instead, and
+/// squadrons take their orders through their base (`sorties`).
 pub fn fighters_selected(session: &SimSession, selection: &SelectionState) -> Vec<EntityId> {
     let (Some(info), Some(snapshot)) = (session.info.as_ref(), session.current.as_ref()) else {
         return Vec::new();
@@ -739,7 +801,7 @@ pub fn fighters_selected(session: &SimSession, selection: &SelectionState) -> Ve
         .selected
         .iter()
         .filter_map(|id| lookup(snapshot, *id))
-        .filter(|e| e.owner == Some(selection.active_player))
+        .filter(|e| e.owner == Some(selection.active_player) && e.air.is_none())
         .filter(|e| match e.entity_type {
             EntityType::Unit(unit) => {
                 unit != shared::UnitType::Citizen
@@ -831,14 +893,14 @@ fn drag_result(
 /// Which of the things in a drag's box it selects: units only, never a
 /// building, and of the army (soldiers and scouts) and everyone else
 /// (citizens, boats, caravans) only the larger group, the army when there
-/// are as many of each.
+/// are as many of each. Never aircraft, which take no orders themselves.
 fn box_pick(snapshot: Option<&shared::WorldSnapshot>, boxed: &[EntityId]) -> Vec<EntityId> {
     let (soldiers, others): (Vec<_>, Vec<_>) = boxed
         .iter()
         .filter_map(|id| {
             let entity = lookup(snapshot?, *id)?;
             match entity.entity_type {
-                EntityType::Unit(unit) => Some((*id, unit)),
+                EntityType::Unit(unit) if entity.air.is_none() => Some((*id, unit)),
                 _ => None,
             }
         })
@@ -851,13 +913,15 @@ fn box_pick(snapshot: Option<&shared::WorldSnapshot>, boxed: &[EntityId]) -> Vec
     larger.into_iter().map(|(id, _)| id).collect()
 }
 
+/// The player's own unit or building nearest the pointer. Aircraft pass over
+/// everything, so one is picked only where there is nothing else.
 fn pick_closest(
     visuals: &Query<(&SimVisual, &Transform)>,
     snapshot: Option<&shared::WorldSnapshot>,
     player: PlayerId,
     world: Vec2,
 ) -> Option<EntityId> {
-    let mut best: Option<(EntityId, f32)> = None;
+    let mut best: Option<(EntityId, (bool, f32))> = None;
     for (visual, transform) in visuals.iter() {
         // Units and buildings only: never a tree or a peak.
         if !visual.revealed || matches!(visual.kind, EntityType::ResourceNode(_)) {
@@ -870,8 +934,9 @@ fn pick_closest(
         if !owned(snapshot, visual.sim_id, player) {
             continue;
         }
-        if best.is_none_or(|(_, best_d)| distance < best_d) {
-            best = Some((visual.sim_id, distance));
+        let rank = (visual.flies(), distance);
+        if best.is_none_or(|(_, held)| rank < held) {
+            best = Some((visual.sim_id, rank));
         }
     }
     best.map(|(id, _)| id)
@@ -905,6 +970,8 @@ mod tests {
             standing: None,
             merchant: None,
             gate_upgrades: Vec::new(),
+            air: None,
+            air_base: None,
         }
     }
 
@@ -1012,5 +1079,46 @@ mod tests {
         assert_eq!(drag(false), ids(&[3, 5, 6]));
         assert_eq!(drag(true), ids(&[2, 3, 5, 6]));
         assert_eq!(previous.selected, ids(&[2, 3]));
+    }
+
+    #[test]
+    fn aircraft_take_no_orders_themselves() {
+        use sorties::tests::{airfield, squadron};
+        let me = PlayerId::PLAYER_1;
+        let mut snapshot = WorldSnapshot::new(0);
+        snapshot.entities = vec![
+            airfield(1, 0.0),
+            squadron(2, 1, shared::AirPhase::Raiding),
+            entity(3, EntityType::Unit(UnitType::Infantry), me),
+        ];
+        let ids = |list: &[u64]| list.iter().map(|id| EntityId::new(*id)).collect::<Vec<_>>();
+        // Nor are they caught up in a box drawn round soldiers, or deleted.
+        assert_eq!(box_pick(Some(&snapshot), &ids(&[1, 2, 3])), ids(&[3]));
+        assert!(box_pick(Some(&snapshot), &ids(&[2])).is_empty());
+        assert_eq!(own_units(&snapshot, &ids(&[1, 2, 3]), me), ids(&[3]));
+        let mut session = SimSession {
+            info: Some(crate::session::MatchInfo::new(
+                1,
+                &shared::SkirmishSetup {
+                    map: shared::MapKind::Open,
+                    ..default()
+                },
+                default(),
+            )),
+            current: Some(snapshot),
+            ..default()
+        };
+        let mut selection = SelectionState {
+            selected: ids(&[1, 2]),
+            ..default()
+        };
+        assert!(fighters_selected(&session, &selection).is_empty());
+        // Selected, a squadron speaks for its base.
+        assert_eq!(sorties::bases_selected(&session, &selection), ids(&[1]));
+        assert_eq!(sorties::and_bases(&ids(&[2]), &ids(&[1])), ids(&[2, 1]));
+        selection.selected = ids(&[2, 3]);
+        assert_eq!(fighters_selected(&session, &selection), ids(&[3]));
+        session.current = None;
+        assert!(sorties::bases_selected(&session, &selection).is_empty());
     }
 }
