@@ -67,9 +67,15 @@ type MovementQuery<'w, 's> = Query<
 /// Distance per tick comes from the sim tick duration, not render time,
 /// so `SimRuntime::step` advances movement by exactly one fixed tick. A land
 /// unit starting the tick on a road goes [`ROAD_SPEED_PERCENT`] as far;
-/// ships sail at their own speed. A step into water stops the unit; a step
-/// into a building (one that went up after the path was planned) asks for a
-/// new path instead.
+/// ships sail at their own speed.
+///
+/// A unit with a waypoint ahead is on a way that gets somewhere, so nothing
+/// it meets ends its order. Other units push it about, and from where they
+/// leave it the straight line to the waypoint can cut across water: it goes
+/// along the shore until that line is dry ([`along_the_shore`]). Where it
+/// can't, or where a building went up after the path was planned, it asks
+/// for a new path. Past its last waypoint a unit is heading for somewhere no
+/// path gets to, and the water ends its order.
 ///
 /// A unit that waits for its path (`PathDue`) has none yet, so it heads
 /// straight for its target. Water or a building in its way only holds it
@@ -104,11 +110,12 @@ pub fn movement_system(
         let distance = (dx * dx + dz * dz).sqrt();
 
         if distance < ARRIVAL_THRESHOLD {
-            if waypoint.is_some() {
-                if let Some(path) = path.as_mut() {
-                    path.waypoints.remove(0);
+            if let Some(path) = path.as_mut().filter(|_| waypoint.is_some()) {
+                path.waypoints.remove(0);
+                // The last waypoint of a path that gets there is the target.
+                if !path.waypoints.is_empty() || (goal_x, goal_z) != (target.x, target.z) {
+                    continue;
                 }
-                continue;
             }
             // Arrived at target
             if target.stop_on_arrival {
@@ -147,30 +154,20 @@ pub fn movement_system(
             )
         };
 
-        // A waypoint can run exactly along a bank. Starting a fraction of
-        // a tile off that line, a straight step can clip the water before
-        // reaching it. Align with the waypoint on one axis first, within
-        // this tick's budget and subject to the usual collision check.
-        // A direct order across water still stops at the shore.
-        let can_align = waypoint.is_some() && !arrives;
-        let (next_x, next_z, vx, vz) = if domain.allows(&map.0, next_x, next_z) {
-            (next_x, next_z, dx / distance * speed, dz / distance * speed)
-        } else if can_align
-            && dx != 0.
-            && dx.abs() <= move_distance
-            && domain.allows(&map.0, goal_x, pos.z)
-        {
-            (goal_x, pos.z, dx / dt, 0.)
-        } else if can_align
-            && dz != 0.
-            && dz.abs() <= move_distance
-            && domain.allows(&map.0, pos.x, goal_z)
-        {
-            (pos.x, goal_z, 0., dz / dt)
+        let dry = |x: f32, z: f32| domain.allows(&map.0, x, z);
+        let ahead = if dry(next_x, next_z) {
+            Some((next_x, next_z, dx / distance * speed, dz / distance * speed))
         } else {
+            waypoint
+                .and_then(|to| along_the_shore((pos.x, pos.z), to, move_distance, dry))
+                .map(|(x, z)| (x, z, (x - pos.x) / dt, (z - pos.z) / dt))
+        };
+        let Some((next_x, next_z, vx, vz)) = ahead else {
             // One that waits for its path keeps its order: the way round
             // the water is still to be planned.
-            if !waits {
+            if waypoint.is_some() {
+                commands.entity(entity).insert(Repath);
+            } else if !waits {
                 commands.entity(entity).remove::<(MoveTarget, Path)>();
             }
             if let Some(vel) = velocity.as_mut() {
@@ -208,6 +205,38 @@ pub fn movement_system(
             vel.z = vz;
         }
     }
+}
+
+/// The step a unit at `from` takes towards `to`, with `distance` to go this
+/// tick, when the straight one ends in water: along one axis, the one with
+/// further to go if that is `dry`. `None` when neither is.
+///
+/// Every such step brings it nearer on that axis and no further off on the
+/// other, so a unit can't go back and forth between two of them.
+fn along_the_shore(
+    from: (f32, f32),
+    to: (f32, f32),
+    distance: f32,
+    dry: impl Fn(f32, f32) -> bool,
+) -> Option<(f32, f32)> {
+    let (dx, dz) = (to.0 - from.0, to.1 - from.1);
+    // As far as the waypoint on that axis at most, and then exactly.
+    let towards = |from: f32, to: f32, by: f32| {
+        if by.abs() <= distance {
+            to
+        } else {
+            from + distance.copysign(by)
+        }
+    };
+    let by_x = (dx != 0.0).then(|| (towards(from.0, to.0, dx), from.1));
+    let by_z = (dz != 0.0).then(|| (from.0, towards(from.1, to.1, dz)));
+    let (first, second) = if dx.abs() >= dz.abs() {
+        (by_x, by_z)
+    } else {
+        (by_z, by_x)
+    };
+    let dry = |&(x, z): &(f32, f32)| dry(x, z);
+    first.filter(dry).or(second.filter(dry))
 }
 
 type SeparationQuery<'w, 's> = Query<
