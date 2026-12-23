@@ -21,6 +21,8 @@ const GAP: f32 = 5.0;
 const BUTTON: f32 = 28.0;
 const TIMELINE_H: f32 = 22.0;
 const VIEWER_H: f32 = 26.0;
+/// A line under the controls: that the replay is over, or what stopped it.
+const NOTE_H: f32 = 22.0;
 /// Play and Restart keep their words at this width.
 const MAIN: f32 = 78.0;
 const CHIP_MIN: f32 = 28.0;
@@ -139,7 +141,7 @@ pub fn ui_replay_bar(
     };
     let mode = settings.hud_layout;
     let section = super::bar_layout(ctx.viewport_rect(), &settings).commands;
-    let action = stage(ctx, section, mode, &view, held);
+    let action = stage(ctx, panel(section, mode), mode, &view, held);
 
     if action.restart {
         session.restart_replay();
@@ -168,6 +170,18 @@ pub fn ui_replay_bar(
             empires.as_deref().unwrap_or(&no_empires),
         );
     }
+}
+
+/// The replay bar's part of the menu's place: a floating panel is no taller
+/// than the controls and the note under them.
+fn panel(section: Rect, mode: HudLayout) -> Rect {
+    if mode == HudLayout::Classic {
+        return section;
+    }
+    let margin = super::hud_bar::WELL_MARGIN;
+    let controls = layout(section.width() - 2.0 * margin.x).height;
+    let height = controls + NOTE_H + 2.0 * margin.y;
+    section.with_min_y(section.top().max(section.bottom() - height))
 }
 
 /// Draw the replay bar in `section` and report what was asked.

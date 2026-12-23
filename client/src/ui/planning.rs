@@ -250,48 +250,116 @@ fn forecast_notes(p: &Forecast, nodes: usize, limit: u32) -> Vec<(String, Color3
     notes
 }
 
-pub(super) fn overview_button(ui: &mut egui::Ui, open: bool) -> bool {
-    let size = vec2(92., 26.);
-    let rect = Rect::from_min_size(ui.max_rect().right_top() - vec2(size.x, 0.), size);
-    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
-        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-        let hot = response.hovered();
-        let (fill, edge, ink) = if open {
-            (palette::CARD_SELECTED, palette::GOLD, palette::GOLD_BRIGHT)
-        } else if hot {
-            (palette::BUTTON_HOVER, palette::GOLD, palette::PARCHMENT)
-        } else {
-            (palette::INK_DEEP, palette::GOLD_DIM, palette::PARCHMENT)
-        };
-        ui.painter().rect(
-            rect,
-            4.0,
-            fill,
-            Stroke::new(1.0, edge),
-            egui::StrokeKind::Inside,
-        );
-        let label = if open { "Back" } else { "Overview" };
-        let mut font = 12.0;
-        let galley = loop {
-            let galley = theme::display_galley(ui, label, font, 0.35, ink);
-            if galley.size().x <= rect.width() - 16.0 || font <= 9.0 {
-                break galley;
-            }
-            font -= 0.5;
-        };
-        ui.painter()
-            .galley(rect.center() - galley.size() * 0.5, galley, ink);
-        response
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .clicked()
-    })
-    .inner
+/// Opens a city's overview from its place `at` beside the city's size, or,
+/// in the overview's corner, goes back from it.
+pub(super) fn overview_button(ui: &mut egui::Ui, at: Option<Rect>) -> bool {
+    let open = at.is_none();
+    let rect = at.unwrap_or_else(|| {
+        let size = vec2(56., 22.);
+        Rect::from_min_size(ui.max_rect().right_top() - vec2(size.x, 0.), size)
+    });
+    let response = ui
+        .interact(rect, ui.id().with("overview"), egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let (fill, edge, ink) = if open {
+        (palette::CARD_SELECTED, palette::GOLD, palette::GOLD_BRIGHT)
+    } else if response.hovered() {
+        (palette::BUTTON_HOVER, palette::GOLD, palette::PARCHMENT)
+    } else {
+        (palette::INK_DEEP, palette::GOLD_DIM, palette::PARCHMENT)
+    };
+    ui.painter().rect(
+        rect,
+        4.0,
+        fill,
+        Stroke::new(1.0, edge),
+        egui::StrokeKind::Inside,
+    );
+    let label = if open { "Back" } else { "Overview" };
+    let mut font = 12.0;
+    let galley = loop {
+        let galley = theme::display_galley(ui, label, font, 0.35, ink);
+        if galley.size().x <= rect.width() - 8.0 || font <= 9.0 {
+            break galley;
+        }
+        font -= 0.5;
+    };
+    ui.painter()
+        .galley(rect.center() - galley.size() * 0.5, galley, ink);
+    response.clicked()
 }
 
 pub(super) fn jobs(report: &Overview) -> String {
     let assigned: u32 = report.rows.iter().map(|(_, s)| s.assigned).sum();
     let slots: u32 = report.rows.iter().map(|(_, s)| s.slots).sum();
     format!("{assigned}/{slots} jobs filled")
+}
+
+/// The overview's name, and a row of its table.
+const LEDGER_HEAD: f32 = 26.0;
+const LEDGER_ROW: f32 = 17.0;
+/// Under this width a resource goes by its icon alone.
+const LEDGER_NAMES: f32 = 330.0;
+
+/// What the overview says in words, above its table and below it.
+fn overview_notes(report: &Overview, summary: Option<&str>) -> [Vec<(String, Color32)>; 2] {
+    let progress = report.size.progress(report.types);
+    let suggest = if report.suggestions.is_empty() {
+        String::new()
+    } else {
+        format!("  ·  Add {}", report.suggestions.join(" or "))
+    };
+    let mut above = vec![(format!("{progress}{suggest}"), palette::GOLD_BRIGHT)];
+    let mut below = Vec::new();
+    if report.rows.is_empty() {
+        above.push((
+            "No workplaces yet. Build a workplace and assign workers to start production."
+                .to_owned(),
+            palette::PARCHMENT_DIM,
+        ));
+    } else {
+        let active: u32 = report.rows.iter().map(|(_, s)| s.active).sum();
+        above.push((
+            format!("{}  ·  {active} working", jobs(report)),
+            palette::PARCHMENT,
+        ));
+        below.push((
+            "Output a minute, now and with every job filled.".to_owned(),
+            palette::PARCHMENT_DIM,
+        ));
+    }
+    if let Some(summary) = summary {
+        below.push((summary.to_owned(), palette::PARCHMENT_DIM));
+    }
+    [above, below]
+}
+
+fn note_font() -> FontId {
+    FontId::proportional(13.0)
+}
+
+/// How tall the overview is in full, for the box to make room for it.
+pub(super) fn overview_height(
+    ctx: &egui::Context,
+    width: f32,
+    report: &Overview,
+    summary: Option<&str>,
+) -> f32 {
+    let painter = ctx.layer_painter(egui::LayerId::background());
+    let words: f32 = overview_notes(report, summary)
+        .iter()
+        .flatten()
+        .map(|(text, color)| {
+            let text = painter.layout(text.clone(), note_font(), *color, width);
+            text.size().y + GAP
+        })
+        .sum();
+    let table = if report.rows.is_empty() {
+        0.0
+    } else {
+        (report.rows.len() + 1) as f32 * LEDGER_ROW + 2.0 * GAP
+    };
+    LEDGER_HEAD + GAP + words + table
 }
 
 pub(super) fn city_overview(
@@ -301,117 +369,110 @@ pub(super) fn city_overview(
     report: &Overview,
     summary: Option<&str>,
 ) {
-    let title_size = if width >= 180.0 { 19.0 } else { 17.0 };
+    let title_size = if width >= 180.0 { 18.0 } else { 16.0 };
     let header = theme::display_galley_within(
         ui,
         name,
         title_size,
         TRACKING,
         palette::GOLD_BRIGHT,
-        (width - 105.0).max(1.0),
+        (width - 64.0).max(1.0),
     );
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 28.0), egui::Sense::hover());
+    ui.spacing_mut().item_spacing.y = GAP;
+    let (rect, _) = ui.allocate_exact_size(vec2(width, LEDGER_HEAD), egui::Sense::hover());
     ui.painter().galley(
-        pos2(rect.left(), rect.center().y - header.size().y * 0.5),
+        pos2(rect.left(), rect.center().y - 2.0 - header.size().y * 0.5),
         header,
         palette::GOLD_BRIGHT,
     );
-    let active: u32 = report.rows.iter().map(|(_, s)| s.active).sum();
+    let [above, below] = overview_notes(report, summary);
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
+        .min_scrolled_height(0.0)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = GAP;
             let width = ui.available_width();
-            let narrow = width < 350.0;
-            let text_size = if narrow { 12.0 } else { 13.0 };
-            let progress = report.size.progress(report.types);
-            let suggest = if report.suggestions.is_empty() {
-                String::new()
-            } else {
-                format!("  ·  Add {}", report.suggestions.join(" or "))
+            let note = |ui: &mut egui::Ui, (text, color): &(String, Color32)| {
+                let text = egui::RichText::new(text).font(note_font()).color(*color);
+                ui.add(egui::Label::new(text).wrap());
             };
-            super::tooltip::line(ui, &format!("{progress}{suggest}"), palette::GOLD_BRIGHT);
-            if report.rows.is_empty() {
-                super::tooltip::line(
-                    ui,
-                    "No workplaces yet. Build a workplace and assign workers to start production.",
-                    palette::PARCHMENT_DIM,
-                );
-            } else {
-                super::tooltip::line(
-                    ui,
-                    &format!(
-                        "{}  ·  {active} working  ·  Workplace output per minute",
-                        jobs(report)
-                    ),
-                    palette::PARCHMENT,
-                );
-                ui.separator();
-                let col = |t: f32| if narrow { t * 0.95 } else { t };
-                let mut row = |item: Option<(ResourceType, &crate::planning::Sector)>| {
-                    let (r, _) = ui.allocate_exact_size(vec2(width, 18.0), egui::Sense::hover());
-                    let paint = ui.painter();
-                    let text = |x: f32, v: &str, color, align| {
-                        paint.text(
-                            pos2(r.left() + x * width, r.center().y),
-                            align,
-                            v,
-                            FontId::proportional(text_size),
-                            color,
-                        );
-                    };
-                    let cols = [col(0.38), col(0.64), 0.81, 0.99];
-                    if let Some((kind, s)) = item {
-                        theme::paint_resource_glyph(
-                            paint,
-                            pos2(r.left() + 9.0, r.center().y),
-                            kind,
-                        );
-                        if !narrow {
-                            text(
-                                22.0 / width,
-                                kind.word(),
-                                palette::PARCHMENT,
-                                Align2::LEFT_CENTER,
-                            );
-                        }
-                        let (bonus, bonus_ink) = if s.boosted == 0 {
-                            ("–".to_owned(), palette::PARCHMENT_DIM)
-                        } else if s.boosted == s.sites {
-                            (format!("+{}%", s.boost), palette::BONUS)
-                        } else {
-                            (
-                                format!("+{}% {}/{}", s.boost, s.boosted, s.sites),
-                                palette::BONUS,
-                            )
-                        };
-                        let values = [
-                            (format!("{}/{}", s.assigned, s.slots), palette::PARCHMENT),
-                            (bonus, bonus_ink),
-                            (s.now.to_string(), palette::GOLD_BRIGHT),
-                            (s.full.to_string(), palette::PARCHMENT_DIM),
-                        ];
-                        for (x, (value, color)) in cols.into_iter().zip(values) {
-                            text(x, &value, color, Align2::RIGHT_CENTER);
-                        }
-                    } else {
-                        if !narrow {
-                            text(0.0, "Resource", palette::PARCHMENT_DIM, Align2::LEFT_CENTER);
-                        }
-                        for (x, label) in cols.into_iter().zip(["Staff", "Bonus", "Now", "Full"]) {
-                            text(x, label, palette::PARCHMENT_DIM, Align2::RIGHT_CENTER);
-                        }
-                    }
-                };
-                row(None);
-                for (kind, s) in &report.rows {
-                    row(Some((*kind, s)));
-                }
+            for words in &above {
+                note(ui, words);
             }
-            if let Some(summary) = summary {
-                super::tooltip::line(ui, summary, palette::PARCHMENT_DIM);
+            if !report.rows.is_empty() {
+                let rows = (report.rows.len() + 1) as f32;
+                let size = vec2(width, rows * LEDGER_ROW + GAP);
+                let (table, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                paint_ledger(ui.painter(), table.with_max_y(table.bottom() - GAP), report);
+            }
+            for words in &below {
+                note(ui, words);
             }
         });
+}
+
+/// A row for each resource the city's workplaces bring in: who works there,
+/// the city's bonus, and what they make.
+fn paint_ledger(painter: &egui::Painter, table: Rect, report: &Overview) {
+    let width = table.width();
+    let narrow = width < LEDGER_NAMES;
+    let columns = if narrow {
+        [0.34, 0.62, 0.81, 0.99]
+    } else {
+        [0.38, 0.64, 0.81, 0.99]
+    };
+    let cell = |row: usize, x: f32, value: &str, color: Color32, align: Align2| {
+        let y = table.top() + LEDGER_ROW * (row as f32 + 0.5);
+        painter.text(
+            pos2(table.left() + x * width, y),
+            align,
+            value,
+            FontId::proportional(12.5),
+            color,
+        );
+    };
+    for (x, label) in columns.into_iter().zip(["Staff", "Bonus", "Now", "Full"]) {
+        cell(0, x, label, palette::PARCHMENT_DIM, Align2::RIGHT_CENTER);
+    }
+    painter.hline(
+        table.x_range(),
+        table.top() + LEDGER_ROW,
+        Stroke::new(1.0, palette::GOLD_DIM.gamma_multiply(0.6)),
+    );
+    for (row, (kind, s)) in report.rows.iter().enumerate() {
+        let row = row + 1;
+        let y = table.top() + LEDGER_ROW * (row as f32 + 0.5);
+        theme::paint_resource_glyph_scaled(painter, pos2(table.left() + 9.0, y), *kind, 0.9);
+        if !narrow {
+            let name = 22.0 / width;
+            cell(
+                row,
+                name,
+                kind.word(),
+                palette::PARCHMENT,
+                Align2::LEFT_CENTER,
+            );
+        }
+        let (bonus, ink) = if s.boosted == 0 {
+            ("–".to_owned(), palette::PARCHMENT_DIM)
+        } else if s.boosted == s.sites {
+            (format!("+{}%", s.boost), palette::BONUS)
+        } else {
+            (
+                format!("+{}% {}/{}", s.boost, s.boosted, s.sites),
+                palette::BONUS,
+            )
+        };
+        let values = [
+            (format!("{}/{}", s.assigned, s.slots), palette::PARCHMENT),
+            (bonus, ink),
+            (s.now.to_string(), palette::GOLD_BRIGHT),
+            (s.full.to_string(), palette::PARCHMENT_DIM),
+        ];
+        for (x, (value, color)) in columns.into_iter().zip(values) {
+            cell(row, x, &value, color, Align2::RIGHT_CENTER);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -539,34 +600,35 @@ mod tests {
         assert_eq!(jobs(&report), "3/6 jobs filled");
     }
 
-    fn toggle_overview(section: Rect, screen: egui::Vec2) {
-        let ctx = egui::Context::default();
-        let at = section.right_top() + vec2(-60., 25.);
-        let button = |pressed| egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: default(),
+    fn full_report() -> Overview {
+        let sector = || crate::planning::Sector {
+            sites: 1,
+            ..default()
         };
-        let report = Overview {
+        Overview {
             size: crate::cities::CitySize::Small,
             types: 1,
             suggestions: vec!["Library".into()],
             rows: ResourceType::ALL
-                .map(|r| {
-                    (
-                        r,
-                        crate::planning::Sector {
-                            sites: 1,
-                            ..default()
-                        },
-                    )
-                })
-                .into_iter()
-                .collect(),
-        };
+                .map(|resource| (resource, sector()))
+                .into(),
+        }
+    }
+
+    fn toggle_overview(section: Rect, screen: egui::Vec2) {
+        let ctx = egui::Context::default();
+        let report = full_report();
+        // Opened from its place in the city's box, left from the corner.
+        let place = Rect::from_min_size(section.right_top() + vec2(-90., 44.), vec2(70., 20.));
+        let corner = section.right_top() + vec2(-40., 21.);
         let mut open = false;
-        for want in [true, false] {
+        for (want, at) in [(true, place.center()), (false, corner)] {
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: default(),
+            };
             for event in [None, None, Some(button(true)), Some(button(false))] {
                 let mut events = vec![egui::Event::PointerMoved(at)];
                 events.extend(event);
@@ -583,10 +645,8 @@ mod tests {
                     |ui, width| {
                         if open {
                             city_overview(ui, width, "Versailles", &report, Some("Settled"));
-                        } else {
-                            ui.allocate_exact_size(vec2(width, 124.), egui::Sense::hover());
                         }
-                        if overview_button(ui, open) {
+                        if overview_button(ui, (!open).then_some(place)) {
                             open = !open;
                         }
                     },
@@ -599,18 +659,54 @@ mod tests {
     }
 
     #[test]
-    fn the_overview_can_be_opened_and_closed_inside_a_narrow_hud() {
+    fn the_overview_can_be_opened_and_closed_in_the_smallest_box() {
         toggle_overview(
-            Rect::from_min_size(pos2(630., 440.), vec2(290., 180.)),
-            vec2(920., 620.),
+            Rect::from_min_size(pos2(14., 304.), vec2(204., 163.)),
+            vec2(800., 480.),
         );
     }
 
     #[test]
-    fn the_overview_can_be_opened_and_closed_inside_a_wide_hud() {
+    fn the_overview_can_be_opened_and_closed_in_the_usual_box() {
         toggle_overview(
-            Rect::from_min_size(pos2(40., 520.), vec2(520., 200.)),
+            Rect::from_min_size(pos2(18., 676.), vec2(256., 206.)),
             vec2(1600., 900.),
         );
+    }
+
+    #[test]
+    fn a_box_as_tall_as_the_overview_asks_for_shows_all_of_it() {
+        let report = full_report();
+        for width in [180., 232., 330.] {
+            let ctx = egui::Context::default();
+            let summary = Some("Farms 5 / 6 · granary · lumber mill · smelter · market");
+            let mode = crate::settings::HudLayout::Crown;
+            // An area is measured in its first frame and shown in its next.
+            let mut words = Vec::new();
+            let mut section = Rect::NOTHING;
+            for _ in 0..2 {
+                ctx.begin_pass(egui::RawInput::default());
+                let height = overview_height(&ctx, width, &report, summary);
+                section = Rect::from_min_size(pos2(10., 10.), vec2(width + 24., height + 20.));
+                show_panel(&ctx, "selection_panel", section, mode, |ui, width| {
+                    city_overview(ui, width, "Versailles", &report, summary);
+                });
+                let output = ctx.end_pass();
+                words = output
+                    .shapes
+                    .iter()
+                    .filter_map(|clipped| match &clipped.shape {
+                        egui::Shape::Text(text) => Some(text.visual_bounding_rect()),
+                        _ => None,
+                    })
+                    .collect();
+                output.drop_without_applying_deltas();
+            }
+            assert!(words.len() > 30, "{width} has only {}", words.len());
+            let inside = section.shrink2(vec2(11., 6.));
+            for at in words {
+                assert!(inside.contains_rect(at), "{width}: {at:?} in {inside:?}");
+            }
+        }
     }
 }

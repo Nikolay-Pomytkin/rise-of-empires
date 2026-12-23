@@ -91,8 +91,7 @@ fn each_grid_slot_uses_its_own_building_in_both_huds() {
         for mode in [HudLayout::Crown, HudLayout::Classic] {
             let ctx = egui::Context::default();
             let hud = layout(mode, 1280., 720.);
-            let inner = hud.commands.shrink2(hud_bar::WELL_MARGIN);
-            let body = inner.with_min_y(inner.top() + (inner.height() * 0.23).clamp(20., 30.) + 6.);
+            let (_, body) = header_and_body(hud.commands.shrink2(hud_bar::WELL_MARGIN));
             for (i, entry) in list.iter().enumerate() {
                 let at = grid_cell(body, category, list.len(), i).center();
                 assert_eq!(

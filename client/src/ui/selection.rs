@@ -1,31 +1,63 @@
 //! Selection details in the lower HUD, fed by snapshot fields.
 //!
-//! One selected entity shows a large portrait with its health and what it is
-//! doing. Several show a grid of small portraits; clicking one narrows the
-//! selection to it.
+//! One selected entity shows its portrait beside its name and health, then a
+//! line for each thing worth knowing. Several show a portrait each while they
+//! fit, or a tile for each kind with how many there are; clicking one narrows
+//! the selection to it.
+//!
+//! What is shown is laid out before the box is drawn ([`View`]), so in Crown
+//! the box is just tall enough for it.
+
+use std::sync::Arc;
 
 use bevy::ecs::system::NonSendMut;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
-use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Stroke};
+use egui::{pos2, vec2, Align2, Color32, FontId, Galley, Rect, Stroke};
 use shared::{
     CitizenActivity, EntityId, EntitySnapshot, EntityType, GameCommand, QueueKind, ResourceType,
     UnitType,
 };
 
+use super::hud_bar::WELL_MARGIN;
 use super::theme::{self, palette};
 use super::tooltip;
 use crate::input::SelectionState;
 use crate::render::ArtAssets;
 use crate::session::SimSession;
 
-/// Portrait size for a single selection.
-const LARGE: f32 = 116.0;
-/// Portrait size in the multi-selection grid, and the gap between cells.
-const SMALL: f32 = 39.0;
+/// The portrait's share of the box's width, and its smallest and largest
+/// side.
+const PORTRAIT_SHARE: f32 = 0.285;
+const PORTRAIT_SIDES: (f32, f32) = (50.0, 72.0);
+/// The Classic bar's section can be wider than its contents need. Past this
+/// there is only room to spare, not more to say.
+const WIDEST: f32 = 300.0;
+/// The longest health bar. It only has to show how healthy something is.
+const HEALTH_BAR: f32 = 96.0;
+/// Between the rows of the box, and between the portrait and what follows.
+const ROW_GAP: f32 = 3.0;
+const PART_GAP: f32 = 7.0;
+/// The gap between the portraits of a group.
 const GAP: f32 = 6.0;
+/// The largest and smallest side of one unit's portrait in a group, and of a
+/// tile that stands for every unit of its kind.
+const EACH: (f32, f32) = (41.5, 34.0);
+const KIND: (f32, f32) = (53.0, 40.0);
+/// The strip under a portrait in a group that holds its health.
+const HEALTH_STRIP: f32 = 7.0;
+/// The line that says how many are selected.
+const COUNT_LINE: f32 = 26.0;
 /// The Delete button, in the panel's top right corner.
 const DELETE_SIDE: f32 = 20.0;
+/// The button that opens a city's overview, beside the city's size.
+const OVERVIEW: egui::Vec2 = vec2(70.0, 20.0);
+/// A box narrower than this, in a small window, has smaller type and a
+/// smaller button, and runs its facts together.
+const NARROW: f32 = 200.0;
+/// What the tallest box in a low window holds. There it may stand taller
+/// than the menu, if that takes no more than this share of the window.
+const LOW_WINDOW: (f32, f32) = (180.0, 0.42);
 
 pub fn ui_selection_panel(
     mut contexts: EguiContexts,
@@ -150,6 +182,15 @@ pub fn ui_selection_panel(
         [one] if one.owner == Some(me) => back_inside_note(&session, one),
         _ => None,
     };
+    // What to do with something the menu has nothing to press for. The
+    // Classic bar says it in the menu's own section.
+    let crown = settings.hud_layout == crate::settings::HudLayout::Crown;
+    let aside = match (selected.as_slice(), session.current.as_ref()) {
+        ([_], Some(snapshot)) if crown && !session.watching() => {
+            super::command_card::aside(snapshot, &selection, &session)
+        }
+        _ => Vec::new(),
+    };
     // One of the player's own soldiers: its stance, and its patrol.
     let standing = match selected.as_slice() {
         [one] if one.owner == Some(me) => one.standing.map(standing_line),
@@ -205,57 +246,85 @@ pub fn ui_selection_panel(
         return;
     };
     let mode = settings.hud_layout;
-    let well = super::bar_layout(ctx.viewport_rect(), &settings).selection;
+    let hud = super::bar_layout(ctx.viewport_rect(), &settings);
+    let width = hud.selection.width() - 2.0 * WELL_MARGIN.x;
+    let watching = session.watching();
+    let text = Type::new(ctx);
+    // The box stays under the menu's top edge, except in a low window, and
+    // for the overview the player asked for: its table is worth reading
+    // whole.
+    let screen = ctx.viewport_rect().height();
+    let low = LOW_WINDOW
+        .0
+        .min(screen * LOW_WINDOW.1 - 2.0 * WELL_MARGIN.y);
+    let mut most = hud.selection_room().max(low);
+    let view = match selected.as_slice() {
+        [_] if ledger.is_some() && overview.is_some() => {
+            most = most.max(screen * 0.5);
+            View::Ledger
+        }
+        [] => View::Empty(empty_state(&text, width, watching)),
+        [one] => {
+            let lines = Lines {
+                city: city.as_deref(),
+                overview: town_id.is_some(),
+                city_name: city_name.as_deref(),
+                stats,
+                fight: fight.as_deref(),
+                rival: rival(one),
+                trade: trade.as_deref(),
+                standing: standing.as_deref(),
+                note: note.as_deref(),
+                aside: &aside,
+                queues: one.owner == Some(me)
+                    && one.production_queue.is_some()
+                    && one.assimilating.is_none(),
+                deletable: !doomed.is_empty(),
+            };
+            View::One(Card::plan(&text, one, &names, lines, width))
+        }
+        many => View::Many(Group::plan(many, width, most - COUNT_LINE)),
+    };
+    let height = match (&view, &overview) {
+        (View::Ledger, Some(report)) => {
+            super::planning::overview_height(ctx, width, report, city.as_deref())
+        }
+        (view, _) => view.height(),
+    };
+    let well = hud.selection_box(height, most + 2.0 * WELL_MARGIN.y);
 
     let mut delete = false;
-    let watching = session.watching();
     super::hud_bar::show_panel(ctx, "selection_panel", well, mode, |ui, width| {
-        if let Some(report) = overview.as_ref().filter(|_| ledger.is_some()) {
-            super::planning::city_overview(
-                ui,
-                width,
-                city_name.as_deref().unwrap_or(report.size.name()),
-                report,
-                city.as_deref(),
-            );
-            if super::planning::overview_button(ui, true) {
-                *ledger = None;
+        match (&view, selected.as_slice()) {
+            (View::Ledger, _) => {
+                if let Some(report) = overview.as_ref() {
+                    super::planning::city_overview(
+                        ui,
+                        width,
+                        city_name.as_deref().unwrap_or(report.size.name()),
+                        report,
+                        city.as_deref(),
+                    );
+                }
+                if super::planning::overview_button(ui, None) {
+                    *ledger = None;
+                }
+                return;
             }
-            return;
-        }
-        match selected.as_slice() {
-            [] => {
-                scroll("no_selection").show(ui, |ui| {
-                    let width = ui.available_width();
-                    empty_state(ui, width, watching);
-                });
+            (View::Empty(rows), _) => {
+                scroll("no_selection").show(ui, |ui| show_rows(ui, rows, width));
             }
-            [one] => single(
-                ui,
-                one,
-                portraits[0],
-                width,
-                &names,
-                Lines {
-                    city: city.as_deref(),
-                    overview: town_id.is_some(),
-                    city_name: city_name.as_deref(),
-                    stats,
-                    fight: fight.as_deref(),
-                    rival: rival(one).as_deref(),
-                    trade: trade.as_deref(),
-                    standing: standing.as_deref(),
-                    note: note.as_deref(),
-                },
-            ),
-            many => {
-                if let Some(ids) = grid(ui, many, &portraits, &names, &session) {
+            (View::One(card), [one]) => {
+                if card.show(ui, one, portraits[0]) {
+                    *ledger = town_id;
+                }
+            }
+            (View::Many(group), many) => {
+                if let Some(ids) = group.show(ui, many, &portraits, &names, &session) {
                     selection.select(ids);
                 }
             }
-        }
-        if town_id.is_some() && super::planning::overview_button(ui, false) {
-            *ledger = town_id;
+            (View::One(_), _) => {}
         }
         // Over what is under it, so it takes the pointer.
         if !doomed.is_empty() {
@@ -311,40 +380,174 @@ fn delete_button(ui: &mut egui::Ui) -> bool {
     response.clicked()
 }
 
-fn title(ui: &mut egui::Ui, text: &str, width: f32, color: Color32) {
-    let galley = theme::display_galley_within(ui, text, 15.0, 1.0, color, width);
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 22.0), egui::Sense::hover());
-    ui.painter().galley(
-        rect.left_center() - vec2(0.0, galley.size().y / 2.0),
-        galley,
-        color,
+/// Text laid out before there is a panel to draw it in.
+struct Type<'a> {
+    ctx: &'a egui::Context,
+    painter: egui::Painter,
+}
+
+impl<'a> Type<'a> {
+    fn new(ctx: &'a egui::Context) -> Self {
+        Self {
+            ctx,
+            painter: ctx.layer_painter(egui::LayerId::background()),
+        }
+    }
+
+    fn lay(&self, parts: &[(&str, Color32)], font: &FontId, width: f32) -> Arc<Galley> {
+        let mut job = egui::text::LayoutJob::default();
+        for (text, color) in parts {
+            job.append(text, 0.0, egui::TextFormat::simple(font.clone(), *color));
+        }
+        job.wrap.max_width = width;
+        self.painter.layout_job(job)
+    }
+
+    /// A name on one line, as large as fits. A long one goes on two.
+    fn name(&self, text: &str, width: f32, color: Color32) -> Arc<Galley> {
+        let lay = |size, width| {
+            let font = theme::display_font(self.ctx, size);
+            self.lay(&[(text, color)], &font, width)
+        };
+        let mut size = 18.5;
+        while size > 15.0 {
+            let galley = lay(size, f32::INFINITY);
+            if galley.size().x <= width {
+                return galley;
+            }
+            size -= 0.5;
+        }
+        lay(size, width)
+    }
+
+    /// A line in full, on as many rows as it takes.
+    fn line(&self, text: &str, color: Color32, width: f32) -> Row {
+        Row::Text(self.lay(&[(text, color)], &type_for(width), width))
+    }
+}
+
+fn type_for(width: f32) -> FontId {
+    FontId::proportional(if width < NARROW { 12.0 } else { 13.0 })
+}
+
+/// A row of the box.
+enum Row {
+    Text(Arc<Galley>),
+    /// A city's size, with room at the end for the overview's button.
+    Size(Arc<Galley>),
+    /// A short bar, and the numbers behind it.
+    Health(u32, u32),
+    /// How far along construction is, or the front of the queue.
+    Progress(f32),
+    /// Attack, armour, and range or sight, in even columns.
+    Traits(UnitStats),
+}
+
+impl Row {
+    fn height(&self) -> f32 {
+        match self {
+            Row::Text(text) => text.size().y,
+            Row::Size(text) => text.size().y.max(OVERVIEW.y),
+            Row::Health(..) => 15.0,
+            Row::Progress(_) => 8.0,
+            Row::Traits(_) => 31.0,
+        }
+    }
+
+    fn paint(&self, painter: &egui::Painter, rect: Rect) {
+        match self {
+            Row::Text(text) | Row::Size(text) => {
+                let at = pos2(rect.left(), rect.center().y - text.size().y / 2.0);
+                painter.galley(at, text.clone(), palette::PARCHMENT);
+            }
+            Row::Health(current, max) => paint_health(painter, rect, *current, *max),
+            Row::Progress(done) => theme::paint_meter(painter, rect.shrink(1.5), *done),
+            Row::Traits(stats) => paint_traits(painter, rect, stats),
+        }
+    }
+}
+
+/// The height of `rows` one under the other.
+fn stack(rows: &[Row]) -> f32 {
+    let gaps = rows.len().saturating_sub(1) as f32 * ROW_GAP;
+    rows.iter().map(Row::height).sum::<f32>() + gaps
+}
+
+fn show_rows(ui: &mut egui::Ui, rows: &[Row], width: f32) {
+    let (area, _) = ui.allocate_exact_size(vec2(width, stack(rows)), egui::Sense::hover());
+    paint_rows(ui.painter(), rows, area);
+}
+
+fn paint_rows(painter: &egui::Painter, rows: &[Row], area: Rect) {
+    let mut top = area.top();
+    for row in rows {
+        let size = vec2(area.width(), row.height());
+        row.paint(painter, Rect::from_min_size(pos2(area.left(), top), size));
+        top += size.y + ROW_GAP;
+    }
+}
+
+fn paint_health(painter: &egui::Painter, rect: Rect, current: u32, max: u32) {
+    let numbers = painter.layout_no_wrap(
+        format!("{current} / {max}"),
+        FontId::proportional(12.5),
+        palette::PARCHMENT,
     );
+    let bar = (rect.width() - numbers.size().x - 9.0).min(HEALTH_BAR);
+    let mut left = rect.left();
+    if bar > 8.0 {
+        let meter = Rect::from_min_size(pos2(left + 1.0, rect.center().y - 3.0), vec2(bar, 6.0));
+        theme::paint_meter(painter, meter, current as f32 / max.max(1) as f32);
+        left += bar + 9.0;
+    }
+    let at = pos2(left, rect.center().y - numbers.size().y / 2.0);
+    painter.galley(at, numbers, palette::PARCHMENT);
+}
+
+/// What the box holds.
+enum View {
+    /// The city's overview, which `planning` draws.
+    Ledger,
+    Empty(Vec<Row>),
+    One(Card),
+    Many(Group),
+}
+
+impl View {
+    fn height(&self) -> f32 {
+        match self {
+            View::Ledger => 0.0,
+            View::Empty(rows) => stack(rows),
+            View::One(card) => card.height(),
+            View::Many(group) => group.height(),
+        }
+    }
 }
 
 /// What to do with nothing selected; a replay takes no orders, so there
 /// only looking.
-fn empty_state(ui: &mut egui::Ui, width: f32, watching: bool) {
-    title(ui, "Nothing Selected", width, palette::PARCHMENT_DIM);
-    ui.add_space(4.0);
+fn empty_state(text: &Type, width: f32, watching: bool) -> Vec<Row> {
     let hints: &[&str] = if watching {
         &[
-            "Click a unit or building to look at it",
-            "Drag to box select · Shift adds to the selection",
+            "Click a unit or building to look at it.",
+            "Drag to select several.",
         ]
     } else {
         &[
-            "Click a unit or building to select it",
-            "Drag to box select · Shift adds to the selection",
-            "Right click to move, build, work or attack",
+            "Click a unit or building to select it.",
+            "Drag to select several, Shift to add.",
+            "Right click to move, build or attack.",
         ]
     };
-    for &hint in hints {
-        ui.label(
-            egui::RichText::new(hint)
-                .size(11.5)
-                .color(palette::PARCHMENT_DIM),
-        );
-    }
+    let width = width.min(WIDEST);
+    let title = text.name("Nothing Selected", width, palette::PARCHMENT_DIM);
+    std::iter::once(Row::Text(title))
+        .chain(
+            hints
+                .iter()
+                .map(|hint| text.line(hint, palette::PARCHMENT_DIM, width)),
+        )
+        .collect()
 }
 
 /// Display names for what is selected.
@@ -355,9 +558,9 @@ struct Names<'a> {
     thing: &'a dyn Fn(EntityType, &EntitySnapshot) -> String,
 }
 
-/// Lines under a single selection's name, where they apply.
+/// What there is to say of a single selection, where it applies.
 struct Lines<'a> {
-    /// Leave room for the overview button in the title row.
+    /// A city of the player's own has an overview to open.
     overview: bool,
     /// A town center's city: its farms and improvements.
     city: Option<&'a str>,
@@ -368,13 +571,20 @@ struct Lines<'a> {
     /// Fighting, or settling in after capture.
     fight: Option<&'a str>,
     /// Whose it is, when it is a rival's.
-    rival: Option<&'a str>,
+    rival: Option<String>,
     /// A caravan's route.
     trade: Option<&'a str>,
     /// A soldier's stance and patrol.
     standing: Option<&'a str>,
     /// What the player can do with it that nothing else shows.
     note: Option<&'a str>,
+    /// What the menu would say, while there is none for it.
+    aside: &'a [String],
+    /// It trains or researches for the player: an empty queue is news too,
+    /// and the box stays as it is when the queue fills.
+    queues: bool,
+    /// Leave the corner to the Delete button.
+    deletable: bool,
 }
 
 /// What an entity is shown as, by name and portrait: a citizen let out of
@@ -402,8 +612,8 @@ fn back_inside_note(session: &SimSession, entity: &EntitySnapshot) -> Option<Str
     ))
 }
 
-/// Keep the name, health, and action (Overview or Delete) fixed. Reports
-/// can extend below the viewport in small windows or at large font scales.
+/// Keep the name, health and Delete button fixed. In a small window or at a
+/// large interface size the rows under them can need more room than there is.
 fn scroll(salt: impl egui::AsIdSalt) -> egui::ScrollArea {
     egui::ScrollArea::vertical()
         .id_salt(salt)
@@ -411,202 +621,267 @@ fn scroll(salt: impl egui::AsIdSalt) -> egui::ScrollArea {
         .auto_shrink([false, false])
 }
 
-/// Reserve text space before sizing the medallion. At the narrowest sizes
-/// use the whole panel for the report.
-fn details_rect(
-    ui: &egui::Ui,
-    entity: &EntitySnapshot,
-    portrait: Option<theme::Portrait>,
-    kind: &str,
-    tooltip: impl FnOnce(&mut egui::Ui),
-) -> Rect {
-    let mut rect = ui.available_rect_before_wrap();
-    let side = (rect.width() - 220.).min(rect.height()).min(LARGE);
-    if side >= 54. {
-        let center = pos2(rect.left() + side / 2., rect.center().y);
-        let bounds = Rect::from_center_size(center, vec2(side, side));
-        ui.interact(bounds, ui.id().with("medallion"), egui::Sense::hover())
-            .on_hover_ui(tooltip);
-        if portrait.is_some_and(|p| p.team.is_some()) {
-            // Gates have layered art rather than a painted command icon.
-            paint_portrait(
-                ui.painter(),
-                bounds.shrink(4.),
-                entity,
-                portrait,
-                true,
-                kind,
-            );
-        } else {
-            theme::paint_medallion(
-                ui.painter(),
-                center,
-                side / 2. - 10.,
-                portrait.map(|p| p.base),
-                false,
-            );
-        }
-        rect.min.x += side + 12.;
-    }
-    rect
-}
-
-/// Fit the short activity (or the city's size) beside the title only if
-/// both fit at full size. Return whether the activity was drawn here.
-fn heading(
-    ui: &mut egui::Ui,
-    name: &str,
-    subtitle: Option<&str>,
-    overview: bool,
-    tooltip: impl FnOnce(&mut egui::Ui),
-) -> bool {
-    let width = (ui.available_width() - if overview { 98. } else { DELETE_SIDE + GAP }).max(1.);
-    let size = if overview && width >= 180. {
-        19.
-    } else if width >= 190. {
-        22.
-    } else {
-        17.
-    };
-    let title = theme::display_galley_within(ui, name, size, 0.55, palette::GOLD_BRIGHT, width);
-    let (r, response) = ui.allocate_exact_size(vec2(width, 28.), egui::Sense::hover());
-    response.on_hover_ui(tooltip);
-    let p = ui.painter();
-    let x = r.left() + title.size().x;
-    let at = |height| r.center().y - height / 2.;
-    p.galley(
-        pos2(r.left(), at(title.size().y)),
-        title,
-        palette::GOLD_BRIGHT,
-    );
-    let Some(label) = subtitle else { return false };
-    let text = p.layout_no_wrap(
-        label.to_owned(),
-        FontId::proportional(14.),
-        palette::PARCHMENT,
-    );
-    if x + 22. + text.size().x > r.right() {
-        return false;
-    }
-    p.vline(
-        x + 11.,
-        r.center().y - 7. ..=r.center().y + 7.,
-        Stroke::new(1., palette::GOLD_DIM),
-    );
-    p.galley(pos2(x + 22., at(text.size().y)), text, palette::PARCHMENT);
-    true
-}
-
-fn health(ui: &mut egui::Ui, current: u32, max: u32) {
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 21.), egui::Sense::hover());
-    let hp = ui.painter().text(
-        r.right_center(),
-        Align2::RIGHT_CENTER,
-        format!("{current} / {max}"),
-        FontId::proportional(14.),
-        palette::PARCHMENT,
-    );
-    let width = hp.left() - r.left() - 12.;
-    if width > 8. {
-        let meter = Rect::from_min_size(r.left_center() + vec2(1., -3.5), vec2(width, 7.));
-        theme::paint_meter(ui.painter(), meter, current as f32 / max.max(1) as f32);
-    }
-}
-
-/// A single live selection. A busy town or an army under fire has more
-/// lines than an idle citizen, so only short reports get extra space.
-fn single(
-    ui: &mut egui::Ui,
-    entity: &EntitySnapshot,
-    portrait: Option<theme::Portrait>,
+/// One thing in full: the portrait, with its name and health beside it, then
+/// a row for everything else.
+struct Card {
+    /// What it is, as its portrait's tooltip and stand-in name it.
+    kind: String,
+    title: String,
+    /// The portrait's side, or nothing where the words need all of the box.
+    portrait: f32,
+    /// The width of what stands beside it.
+    column: f32,
     width: f32,
-    names: &Names,
-    lines: Lines,
-) {
-    let kind = (names.thing)(shown_as(entity), entity);
-    let status = status_line(entity, names);
-    let activity = status.as_deref().or(lines.trade).or(lines.standing);
-    let tooltip = |ui: &mut egui::Ui| {
-        let name = match lines.city_name {
-            Some(city) => format!("{city} · {kind}"),
-            None => kind.clone(),
+    name: Arc<Galley>,
+    beside: Vec<Row>,
+    below: Vec<Row>,
+    stats: Option<Stats>,
+    activity: Option<String>,
+    overview: egui::Vec2,
+}
+
+impl Card {
+    fn plan(text: &Type, entity: &EntitySnapshot, names: &Names, lines: Lines, width: f32) -> Self {
+        let width = width.min(WIDEST);
+        let portrait = if width < 170.0 {
+            0.0
+        } else {
+            (width * PORTRAIT_SHARE).clamp(PORTRAIT_SIDES.0, PORTRAIT_SIDES.1)
         };
-        entity_tooltip(ui, entity, &name, lines.stats.as_ref());
-        if let Some(activity) = activity {
-            tooltip::line(ui, activity, palette::BONUS);
-        }
-    };
-    let mut rect = details_rect(ui, entity, portrait, &kind, tooltip);
-    let is_a = match (lines.city_name, entity.vocation) {
-        (Some(_), _) => Some(kind.clone()),
-        (None, Some(_)) => Some((names.thing)(entity.entity_type, entity)),
-        _ => None,
-    };
-    let subtitle = is_a.as_deref().or(activity);
-    let simple = width >= 300.
-        && lines.fight.is_none()
-        && lines.rival.is_none()
-        && lines.note.is_none()
-        && lines.city.is_none()
-        && activity.is_none_or(|s| s.len() <= 16)
-        && production_progress(entity).is_none();
-    if simple {
-        rect.min.y += ((rect.height() - 94.) / 2.).max(0.);
-    }
-    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
-        ui.spacing_mut().item_spacing.y = if simple { 7. } else { 1. };
-        let shown = heading(
-            ui,
+        let column = if portrait > 0.0 {
+            width - portrait - 10.0
+        } else {
+            width
+        };
+        let kind = (names.thing)(shown_as(entity), entity);
+        let name = text.name(
             lines.city_name.unwrap_or(&kind),
-            subtitle,
-            lines.overview,
-            tooltip,
+            column
+                - if lines.deletable {
+                    DELETE_SIDE + 4.0
+                } else {
+                    0.0
+                },
+            palette::GOLD_BRIGHT,
         );
-        if let Some((current, max)) = entity.health {
-            health(ui, current, max);
+
+        let status = status_line(entity, names);
+        let idle = lines.queues && status.is_none();
+        let activity = status
+            .as_deref()
+            .or(lines.trade)
+            .or(lines.standing)
+            .or(idle.then_some("Idle"));
+        // In a few words, the first that matter: whose it is, what it is
+        // when its name doesn't say, whether it fights and what it does.
+        // They share the line beside the portrait as long as they fit; the
+        // rest get a line each.
+        let is_a = match (lines.city_name, entity.vocation) {
+            (Some(_), _) => Some(kind.clone()),
+            (None, Some(_)) => Some((names.thing)(entity.entity_type, entity)),
+            _ => None,
+        };
+        let mut words: Vec<(String, Color32)> = Vec::new();
+        if let Some(owner) = lines.rival {
+            words.push((owner, theme::team_color(entity.owner)));
         }
-        scroll(("details", entity.id.0)).show(ui, |ui| {
-            let line = |ui: &mut egui::Ui, text: &str, color| {
-                ui.label(
-                    egui::RichText::new(text)
-                        .size(if simple { 15. } else { 13. })
-                        .color(color),
-                );
+        if let Some(is_a) = is_a {
+            words.push((is_a, palette::PARCHMENT));
+        }
+        if let Some(fight) = lines.fight {
+            words.push((fight.to_owned(), palette::DANGER));
+        }
+        let small = type_for(width);
+        let overview = if width < NARROW {
+            vec2(54.0, 18.0)
+        } else {
+            OVERVIEW
+        };
+        let mut beside = Vec::new();
+        let mut below = Vec::new();
+        // A queue's row stays put whether it is empty or not.
+        let mut held = None;
+        if let Some(activity) = activity {
+            let color = if idle {
+                palette::PARCHMENT_DIM
+            } else {
+                palette::BONUS
             };
-            if let Some(owner) = lines.rival {
-                line(ui, owner, theme::team_color(entity.owner));
+            if lines.queues {
+                held = Some((activity, color));
+            } else {
+                words.push((activity.to_owned(), color));
             }
-            if let Some(fight) = lines.fight {
-                line(ui, fight, palette::DANGER);
+        }
+        let room = column
+            - if lines.overview {
+                overview.x + 5.0
+            } else {
+                0.0
+            };
+        let mut line: Vec<(&str, Color32)> = Vec::new();
+        let mut taken = 0;
+        for (word, color) in &words {
+            let mut longer = line.clone();
+            if !longer.is_empty() {
+                longer.push(("  ·  ", palette::PARCHMENT_DIM));
             }
-            match (is_a.as_deref(), activity) {
-                (Some(label), Some(status)) if !shown => {
-                    line(ui, &format!("{label} · {status}"), palette::BONUS);
-                }
-                (Some(label), None) if !shown => line(ui, label, palette::PARCHMENT),
-                (kind, Some(status)) if !shown || kind.is_some() => {
-                    line(ui, status, palette::BONUS)
-                }
-                _ => {}
+            longer.push((word, *color));
+            if text.lay(&longer, &small, f32::INFINITY).size().x > room {
+                break;
             }
-            if let Some(progress) = production_progress(entity) {
-                let (bar, _) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), 8.), egui::Sense::hover());
-                theme::paint_meter(ui.painter(), bar.shrink(1.5), progress);
+            line = longer;
+            taken += 1;
+        }
+        if !line.is_empty() || lines.overview {
+            let galley = text.lay(&line, &small, f32::INFINITY);
+            beside.push(if lines.overview {
+                Row::Size(galley)
+            } else {
+                Row::Text(galley)
+            });
+        }
+        if let Some((current, max)) = entity.health {
+            beside.push(Row::Health(current, max));
+        }
+        for (word, color) in &words[taken..] {
+            below.push(text.line(word, *color, width));
+        }
+        if let Some((activity, color)) = held {
+            below.push(text.line(activity, color, width));
+        }
+        if let Some(done) = production_progress(entity).or(lines.queues.then_some(0.0)) {
+            below.push(Row::Progress(done));
+        }
+        let report = match &lines.stats {
+            Some(Stats::Unit(stats)) if stats.attack > 0 => {
+                below.push(Row::Traits(*stats));
+                None
             }
-            match &lines.stats {
-                Some(Stats::Unit(stats)) => unit_traits(ui, stats),
-                Some(Stats::Building(report)) => line(ui, report, palette::PARCHMENT),
-                None => {}
+            Some(Stats::Building(report)) => Some(report.as_str()),
+            _ => None,
+        };
+        let facts: Vec<&str> = report.into_iter().chain(lines.city).collect();
+        if width < NARROW && facts.len() > 1 {
+            below.push(text.line(&facts.join(" · "), palette::PARCHMENT, width));
+        } else {
+            let line = |fact: &&str| text.line(fact, palette::PARCHMENT, width);
+            below.extend(facts.iter().map(line));
+        }
+        if let Some(note) = lines.note {
+            below.push(text.line(note, palette::GOLD_BRIGHT, width));
+        }
+        for line in lines.aside {
+            below.push(text.line(line, palette::PARCHMENT_DIM, width));
+        }
+        Self {
+            title: match lines.city_name {
+                Some(city) => format!("{city} · {kind}"),
+                None => kind.clone(),
+            },
+            activity: activity.filter(|_| !idle).map(str::to_owned),
+            stats: lines.stats,
+            kind,
+            portrait,
+            column,
+            width,
+            name,
+            beside,
+            below,
+            overview,
+        }
+    }
+
+    /// The name and the rows beside the portrait.
+    fn words(&self) -> f32 {
+        let rows = if self.beside.is_empty() {
+            0.0
+        } else {
+            ROW_GAP + stack(&self.beside)
+        };
+        self.name.size().y + rows
+    }
+
+    fn head(&self) -> f32 {
+        self.words().max(self.portrait)
+    }
+
+    fn height(&self) -> f32 {
+        let rest = if self.below.is_empty() {
+            0.0
+        } else {
+            PART_GAP + stack(&self.below)
+        };
+        self.head() + rest
+    }
+
+    /// Draw it. Whether the city's overview was asked for.
+    fn show(
+        &self,
+        ui: &mut egui::Ui,
+        entity: &EntitySnapshot,
+        portrait: Option<theme::Portrait>,
+    ) -> bool {
+        let area = ui.available_rect_before_wrap();
+        let head = Rect::from_min_size(area.min, vec2(self.width, self.head()));
+        let tooltip = |ui: &mut egui::Ui| {
+            entity_tooltip(ui, entity, &self.title, self.stats.as_ref());
+            if let Some(activity) = &self.activity {
+                tooltip::line(ui, activity, palette::BONUS);
             }
-            if let Some(summary) = lines.city {
-                line(ui, summary, palette::PARCHMENT);
+        };
+        ui.interact(head, ui.id().with("head"), egui::Sense::hover())
+            .on_hover_ui(tooltip);
+        let mut left = head.left();
+        if self.portrait > 0.0 {
+            let side = self.portrait;
+            let center = pos2(left + side / 2.0, head.center().y);
+            if portrait.is_some_and(|p| p.team.is_some()) {
+                // Gates have layered art rather than a painted command icon.
+                paint_portrait(
+                    ui.painter(),
+                    Rect::from_center_size(center, vec2(side - 4.0, side - 4.0)),
+                    entity,
+                    portrait,
+                    true,
+                    &self.kind,
+                );
+            } else {
+                theme::paint_medallion(
+                    ui.painter(),
+                    center,
+                    side / 2.0 - 8.5,
+                    portrait.map(|p| p.base),
+                    false,
+                );
             }
-            if let Some(note) = lines.note {
-                line(ui, note, palette::GOLD_BRIGHT);
-            }
+            left += side + 10.0;
+        }
+        let top = head.center().y - self.words() / 2.0;
+        ui.painter()
+            .galley(pos2(left, top), self.name.clone(), palette::GOLD_BRIGHT);
+        let beside = Rect::from_min_size(
+            pos2(left, top + self.name.size().y + ROW_GAP),
+            vec2(self.column, stack(&self.beside)),
+        );
+        paint_rows(ui.painter(), &self.beside, beside);
+
+        let mut rest = ui
+            .new_child(egui::UiBuilder::new().max_rect(area.with_min_y(head.bottom() + PART_GAP)));
+        rest.set_clip_rect(rest.max_rect());
+        scroll(("details", entity.id.0)).show(&mut rest, |ui| {
+            show_rows(ui, &self.below, self.width);
         });
-    });
+
+        matches!(self.beside.first(), Some(Row::Size(_)))
+            && super::planning::overview_button(
+                ui,
+                Some(Rect::from_min_size(
+                    beside.right_top() - vec2(self.overview.x, 0.0),
+                    self.overview,
+                )),
+            )
+    }
 }
 
 /// A merchant's camp: "Camped at Salt · 22 food a minute", on its way to
@@ -738,95 +1013,144 @@ impl UnitStats {
     }
 }
 
-/// Three labelled traits at normal widths, a wrapping sentence when narrow.
+/// A trait's mark, what it is and how much of it there is.
+#[derive(Clone, Copy)]
+enum Mark {
+    Attack,
+    Armour,
+    Range,
+    Sight,
+}
+
+fn traits(def: &UnitStats) -> [(Mark, &'static str, String); 3] {
+    [
+        (Mark::Attack, "Attack", def.attack.to_string()),
+        (Mark::Armour, "Armour", def.armor.to_string()),
+        match def.range {
+            Some(range) => (Mark::Range, "Range", range.to_string()),
+            None => (Mark::Sight, "Sight", def.sight.to_string()),
+        },
+    ]
+}
+
+/// In the box: each number beside its mark, over what it counts.
+fn paint_traits(painter: &egui::Painter, rect: Rect, def: &UnitStats) {
+    let step = rect.width() / 3.0;
+    for (i, (mark, name, value)) in traits(def).into_iter().enumerate() {
+        let cell = Rect::from_min_size(
+            rect.min + vec2(step * i as f32, 0.0),
+            vec2(step, rect.height()),
+        );
+        if i > 0 {
+            painter.vline(
+                cell.left(),
+                cell.shrink2(vec2(0.0, 3.0)).y_range(),
+                Stroke::new(1.0, palette::GOLD_DIM.gamma_multiply(0.5)),
+            );
+        }
+        let number =
+            painter.layout_no_wrap(value, FontId::proportional(16.0), palette::GOLD_BRIGHT);
+        let left = cell.center().x - (20.0 + number.size().x) / 2.0;
+        let middle = cell.top() + 9.0;
+        paint_mark(painter, pos2(left + 7.0, middle), mark);
+        painter.galley(
+            pos2(left + 20.0, middle - number.size().y / 2.0),
+            number,
+            palette::GOLD_BRIGHT,
+        );
+        painter.text(
+            cell.center_bottom(),
+            Align2::CENTER_BOTTOM,
+            name,
+            FontId::proportional(11.0),
+            palette::PARCHMENT_DIM,
+        );
+    }
+}
+
+fn paint_mark(p: &egui::Painter, at: egui::Pos2, mark: Mark) {
+    let gold = palette::GOLD;
+    match mark {
+        Mark::Attack => super::idle_buttons::paint_swords(p, at, 6., gold),
+        Mark::Armour => {
+            let shield = [
+                (-6., -5.),
+                (0., -7.),
+                (6., -5.),
+                (5., 3.),
+                (0., 8.),
+                (-5., 3.),
+            ];
+            p.add(egui::Shape::convex_polygon(
+                shield.map(|(x, y)| at + vec2(x, y)).to_vec(),
+                gold,
+                Stroke::NONE,
+            ));
+            p.line_segment(
+                [at - vec2(0., 5.), at + vec2(0., 5.)],
+                Stroke::new(1., palette::GOLD_DIM),
+            );
+        }
+        Mark::Range => {
+            p.circle_stroke(at, 7., Stroke::new(1.5, gold));
+            p.circle_stroke(at, 4., Stroke::new(1., gold));
+            p.circle_filled(at, 2., gold);
+        }
+        Mark::Sight => {
+            let eye = [
+                (-8., 0.),
+                (-4., -4.),
+                (0., -5.),
+                (4., -4.),
+                (8., 0.),
+                (4., 4.),
+                (0., 5.),
+                (-4., 4.),
+            ];
+            p.add(egui::Shape::closed_line(
+                eye.map(|(x, y)| at + vec2(x, y)).to_vec(),
+                Stroke::new(1.5, gold),
+            ));
+            p.circle_filled(at, 2., gold);
+        }
+    }
+}
+
+/// In a tooltip: three labelled traits, or a sentence where they don't fit.
 fn unit_traits(ui: &mut egui::Ui, def: &UnitStats) {
     if def.attack == 0 {
         return;
     }
-    let (last, tiles) = match def.range {
-        Some(range) => ("Range", range),
-        None => ("Sight", def.sight),
-    };
     let ink = palette::PARCHMENT;
-    let gold = palette::GOLD;
     let width = ui.available_width();
-    let traits = [
-        ("Attack", def.attack.to_string()),
-        ("Armour", def.armor.to_string()),
-        (last, tiles.to_string()),
-    ]
-    .map(|(label, value)| {
+    let traits = traits(def);
+    let laid = traits.each_ref().map(|(mark, name, value)| {
+        let p = ui.painter();
         (
-            ui.painter()
-                .layout_no_wrap(label.into(), FontId::proportional(13.), ink),
-            ui.painter()
-                .layout_no_wrap(value, FontId::proportional(16.), palette::GOLD_BRIGHT),
+            *mark,
+            p.layout_no_wrap((*name).into(), FontId::proportional(13.), ink),
+            p.layout_no_wrap(
+                value.clone(),
+                FontId::proportional(16.),
+                palette::GOLD_BRIGHT,
+            ),
         )
     });
-    let used = traits
+    let used = laid
         .iter()
-        .map(|(name, value)| 24. + name.size().x + value.size().x)
+        .map(|(_, name, value)| 24. + name.size().x + value.size().x)
         .sum::<f32>();
     let gap = ((width - used) / 2.).min(28.);
     if gap < 7. {
-        ui.label(
-            egui::RichText::new(format!(
-                "Attack {} · Armour {} · {last} {tiles}",
-                def.attack, def.armor
-            ))
-            .size(13.)
-            .color(ink),
-        );
+        let words = traits.map(|(_, name, value)| format!("{name} {value}"));
+        ui.label(egui::RichText::new(words.join(" · ")).size(13.).color(ink));
         return;
     }
     let (rect, _) = ui.allocate_exact_size(vec2(width, 22.), egui::Sense::hover());
     let p = ui.painter();
     let mut at = rect.left_center() + vec2(8., 0.);
-    for (i, (name, value)) in traits.into_iter().enumerate() {
-        match i {
-            0 => super::idle_buttons::paint_swords(p, at, 6., gold),
-            1 => {
-                let shield = [
-                    (-6., -5.),
-                    (0., -7.),
-                    (6., -5.),
-                    (5., 3.),
-                    (0., 8.),
-                    (-5., 3.),
-                ];
-                p.add(egui::Shape::convex_polygon(
-                    shield.map(|(x, y)| at + vec2(x, y)).to_vec(),
-                    gold,
-                    Stroke::NONE,
-                ));
-                p.line_segment(
-                    [at - vec2(0., 5.), at + vec2(0., 5.)],
-                    Stroke::new(1., palette::GOLD_DIM),
-                );
-            }
-            _ => {
-                if def.range.is_some() {
-                    p.circle_stroke(at, 7., Stroke::new(1.5, gold));
-                    p.circle_stroke(at, 4., Stroke::new(1., gold));
-                } else {
-                    let eye = [
-                        (-8., 0.),
-                        (-4., -4.),
-                        (0., -5.),
-                        (4., -4.),
-                        (8., 0.),
-                        (4., 4.),
-                        (0., 5.),
-                        (-4., 4.),
-                    ];
-                    p.add(egui::Shape::closed_line(
-                        eye.map(|(x, y)| at + vec2(x, y)).to_vec(),
-                        Stroke::new(1.5, gold),
-                    ));
-                }
-                p.circle_filled(at, 2., gold);
-            }
-        }
+    for (mark, name, value) in laid {
+        paint_mark(p, at, mark);
         let x = at.x + 12.;
         let number = x + name.size().x + 4.;
         at.x = number + value.size().x + gap + 8.;
@@ -1043,151 +1367,195 @@ fn city_summary(
     Some(parts.join(" · "))
 }
 
-/// A mixed army can be narrowed by troop type without losing the ability
-/// to pick an individual. Group in selection order, never across owners.
-fn troops(entities: &[EntitySnapshot]) -> Vec<(UnitType, usize)> {
-    let mut groups: Vec<(UnitType, usize)> = Vec::new();
-    for entity in entities {
-        let EntityType::Unit(unit) = shown_as(entity) else {
-            return vec![];
+/// The kinds of thing in a selection, each with where its members are in it,
+/// in the order they were selected and never across owners.
+fn kinds(entities: &[EntitySnapshot]) -> Vec<Vec<usize>> {
+    let mut kinds: Vec<Vec<usize>> = Vec::new();
+    for (i, entity) in entities.iter().enumerate() {
+        let same = |kind: &Vec<usize>| {
+            let first = &entities[kind[0]];
+            shown_as(first) == shown_as(entity) && first.owner == entity.owner
         };
-        if !unit.is_military_or_scout() || entity.owner != entities[0].owner {
-            return vec![];
-        }
-        if let Some((_, count)) = groups.iter_mut().find(|(kind, _)| *kind == unit) {
-            *count += 1;
-        } else {
-            groups.push((unit, 1));
+        match kinds.iter_mut().find(|kind| same(kind)) {
+            Some(kind) => kind.push(i),
+            None => kinds.push(vec![i]),
         }
     }
-    groups
+    kinds
 }
 
-/// Keep every health bar and portrait accessible, including large armies.
-fn grid(
-    ui: &mut egui::Ui,
-    entities: &[EntitySnapshot],
-    portraits: &[Option<theme::Portrait>],
-    names: &Names,
-    session: &SimSession,
-) -> Option<Vec<EntityId>> {
-    let first = &entities[0];
-    let groups = troops(entities);
-    let count = format!("{} selected", entities.len());
-    let tooltip = |ui: &mut egui::Ui| {
-        tooltip::heading(ui, "Field Army", None);
-        tooltip::line(ui, &count, palette::PARCHMENT);
-        for &(unit, count) in &groups {
-            let name = (names.thing)(EntityType::Unit(unit), first);
-            tooltip::line(ui, &format!("{name}  ×{count}"), palette::GOLD_BRIGHT);
-        }
-    };
-    let rect = if groups.is_empty() {
-        ui.available_rect_before_wrap()
-    } else {
-        details_rect(
-            ui,
-            first,
-            portraits[0],
-            &(names.thing)(shown_as(first), first),
-            tooltip,
-        )
-    };
-    let mut picked = None;
-    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
-        if !groups.is_empty() && rect.width() >= 252. {
-            heading(ui, "Field Army", Some(&count), false, tooltip);
-        } else {
-            title(
-                ui,
-                &count,
-                (rect.width() - DELETE_SIDE - GAP).max(1.),
-                palette::GOLD_BRIGHT,
-            );
-        }
-        scroll(("members", first.id)).show(ui, |ui| {
-            if groups.len() > 1 {
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(GAP, GAP);
-                    for &(unit, count) in &groups {
-                        let name = (names.thing)(EntityType::Unit(unit), first);
-                        let text = egui::RichText::new(format!("{name}  ×{count}"))
-                            .color(palette::GOLD_BRIGHT)
-                            .size(13.);
-                        if ui
-                            .button(text)
-                            .on_hover_text(format!("Select {name} units"))
-                            .clicked()
-                        {
-                            picked = Some(
-                                entities
-                                    .iter()
-                                    .filter(|e| shown_as(e) == EntityType::Unit(unit))
-                                    .map(|e| e.id)
-                                    .collect(),
-                            );
-                        }
-                    }
-                });
-                ui.add_space(3.);
+/// Several things at once: a portrait each while they all fit, or else a
+/// tile for each kind. Forty small portraits say less than "24 hoplites,
+/// 12 archers and 4 catapults", and a click on a kind selects only those.
+struct Group {
+    /// Who each tile stands for.
+    tiles: Vec<Vec<usize>>,
+    columns: usize,
+    side: f32,
+    count: usize,
+}
+
+impl Group {
+    fn plan(entities: &[EntitySnapshot], width: f32, room: f32) -> Self {
+        let kinds = kinds(entities);
+        let one_by_one = Self::grid(entities.len(), width, room, EACH);
+        // One kind has nothing to be told apart by: its units scroll.
+        let (tiles, (columns, side)) = match one_by_one {
+            Ok(grid) => (None, grid),
+            Err(grid) if kinds.len() == 1 => (None, grid),
+            Err(_) => {
+                let grid = Self::grid(kinds.len(), width, room, KIND);
+                (Some(kinds), grid.unwrap_or_else(|grid| grid))
             }
-            let available = ui.available_width();
-            // Shrink the portraits a little if it saves a row. In particular
-            // keep a six-unit squad together on compact displays.
-            let fit = |side: f32| (((available + GAP) / (side + GAP)).floor() as usize).max(1);
-            let columns = if entities.len().div_ceil(fit(32.)) < entities.len().div_ceil(fit(SMALL))
-            {
-                fit(32.).min(entities.len())
-            } else {
-                fit(SMALL)
-            };
-            let side = ((available + GAP) / columns as f32 - GAP).clamp(1., SMALL);
-            let stride = side + 7. + GAP;
-            let rows = entities.len().div_ceil(columns);
-            let (area, _) = ui.allocate_exact_size(
-                vec2(available, stride * rows as f32 - GAP),
-                egui::Sense::hover(),
-            );
-            for (index, entity) in entities.iter().enumerate() {
-                let (row, col) = (index / columns, index % columns);
-                let min = area.min + vec2(col as f32 * (side + GAP), row as f32 * stride);
-                let rect = Rect::from_min_size(min, vec2(side, side));
-                if !ui.is_rect_visible(rect.expand(7.)) {
+        };
+        Self {
+            tiles: tiles.unwrap_or_else(|| (0..entities.len()).map(|i| vec![i]).collect()),
+            columns,
+            side,
+            count: entities.len(),
+        }
+    }
+
+    /// Columns and side for `count` portraits, as large as they can be with
+    /// every row in `room`: `Err` with the smallest if they don't all fit.
+    fn grid(
+        count: usize,
+        width: f32,
+        room: f32,
+        (largest, smallest): (f32, f32),
+    ) -> Result<(usize, f32), (usize, f32)> {
+        let side = |columns: usize| ((width + GAP) / columns as f32 - GAP).min(largest);
+        let mut columns = 1;
+        while side(columns + 1) >= largest {
+            columns += 1;
+        }
+        loop {
+            let side = side(columns);
+            if Self::rows(count, columns, side) <= room {
+                return Ok((columns, side));
+            }
+            if (width + GAP) / (columns + 1) as f32 - GAP < smallest {
+                return Err((columns, side));
+            }
+            columns += 1;
+        }
+    }
+
+    fn rows(count: usize, columns: usize, side: f32) -> f32 {
+        count.div_ceil(columns) as f32 * (side + HEALTH_STRIP + GAP) - GAP
+    }
+
+    fn height(&self) -> f32 {
+        COUNT_LINE + Self::rows(self.tiles.len(), self.columns, self.side)
+    }
+
+    /// Where a tile goes in an area that starts at `top`.
+    fn tile(&self, top: egui::Pos2, index: usize) -> Rect {
+        let place = vec2((index % self.columns) as f32, (index / self.columns) as f32);
+        let stride = vec2(self.side + GAP, self.side + HEALTH_STRIP + GAP);
+        Rect::from_min_size(top + place * stride, vec2(self.side, self.side))
+    }
+
+    /// Draw it. Who is left selected, after a click on a tile.
+    fn show(
+        &self,
+        ui: &mut egui::Ui,
+        entities: &[EntitySnapshot],
+        portraits: &[Option<theme::Portrait>],
+        names: &Names,
+        session: &SimSession,
+    ) -> Option<Vec<EntityId>> {
+        let width = ui.available_width();
+        let title = Type::new(ui.ctx()).name(
+            &format!("{} selected", self.count),
+            width - DELETE_SIDE - GAP,
+            palette::GOLD_BRIGHT,
+        );
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let (line, _) = ui.allocate_exact_size(vec2(width, COUNT_LINE - 4.0), egui::Sense::hover());
+        ui.painter()
+            .galley(line.left_top(), title, palette::GOLD_BRIGHT);
+        ui.add_space(4.0);
+        let mut picked = None;
+        scroll(("members", entities[0].id)).show(ui, |ui| {
+            let height = Self::rows(self.tiles.len(), self.columns, self.side);
+            let (area, _) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
+            for (i, tile) in self.tiles.iter().enumerate() {
+                let rect = self.tile(area.min, i);
+                if !ui.is_rect_visible(rect.expand(HEALTH_STRIP)) {
                     continue;
                 }
-                let kind = (names.thing)(shown_as(entity), entity);
+                let first = &entities[tile[0]];
+                let kind = (names.thing)(shown_as(first), first);
                 let response = ui
                     .interact(
                         rect,
-                        ui.id().with(("portrait", entity.id.0)),
+                        ui.id().with(("portrait", first.id.0)),
                         egui::Sense::click(),
                     )
                     .on_hover_ui(|ui| {
-                        let stats = stats_line(session, entity);
-                        entity_tooltip(ui, entity, &kind, stats.as_ref());
-                        tooltip::line(ui, "Click to select only this one.", palette::GOLD);
+                        if let [_] = tile[..] {
+                            let stats = stats_line(session, first);
+                            entity_tooltip(ui, first, &kind, stats.as_ref());
+                            tooltip::line(ui, "Click to select only this one.", palette::GOLD);
+                        } else {
+                            tooltip::heading(ui, &format!("{kind}  ×{}", tile.len()), None);
+                            tooltip::line(ui, "Click to select only these.", palette::GOLD);
+                        }
                     })
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
                 paint_portrait(
                     ui.painter(),
                     rect,
-                    entity,
-                    portraits[index],
+                    first,
+                    portraits[tile[0]],
                     response.hovered(),
                     &kind,
                 );
-                if let Some((current, max)) = entity.health {
+                if tile.len() > 1 {
+                    paint_count(ui.painter(), rect, tile.len());
+                }
+                // A kind's bar is the health its units have between them.
+                let (now, whole) = tile
+                    .iter()
+                    .filter_map(|&i| entities[i].health)
+                    .fold((0, 0), |(a, b), (now, most)| (a + now, b + most));
+                if whole > 0 {
                     let bar =
-                        Rect::from_min_size(rect.left_bottom() + vec2(0.0, 3.0), vec2(side, 4.0));
-                    theme::paint_meter(ui.painter(), bar, current as f32 / max.max(1) as f32);
+                        Rect::from_min_size(rect.left_bottom() + vec2(0., 3.), vec2(self.side, 4.));
+                    theme::paint_meter(ui.painter(), bar, now as f32 / whole as f32);
                 }
                 if response.clicked() {
-                    picked = Some(vec![entity.id]);
+                    picked = Some(tile.iter().map(|&i| entities[i].id).collect());
                 }
             }
         });
-    });
-    picked
+        picked
+    }
+}
+
+/// How many a tile stands for, on a plaque in its corner.
+fn paint_count(painter: &egui::Painter, tile: Rect, count: usize) {
+    let text = painter.layout_no_wrap(
+        format!("×{count}"),
+        FontId::proportional(14.0),
+        palette::GOLD_BRIGHT,
+    );
+    let size = text.size() + vec2(8.0, 1.0);
+    let plaque = Rect::from_min_size(tile.right_bottom() - size, size);
+    painter.rect_filled(
+        plaque,
+        egui::CornerRadius {
+            nw: 4,
+            ..Default::default()
+        },
+        Color32::from_black_alpha(205),
+    );
+    painter.galley(
+        plaque.center() - text.size() / 2.0,
+        text,
+        palette::GOLD_BRIGHT,
+    );
 }
 
 /// A portrait in a thin gold frame, or a team-coloured placeholder when the
@@ -1233,11 +1601,11 @@ fn paint_portrait(
 /// A soldier's stance, and whether it is on patrol: shown for the player's
 /// own only.
 fn standing_line(standing: shared::StandingOrders) -> String {
-    let stance = format!("Stance: {}", standing.stance.label().to_lowercase());
+    let stance = standing.stance.label();
     if standing.patrol.is_some() {
-        format!("On patrol · {stance}")
+        format!("On patrol, {}", stance.to_lowercase())
     } else {
-        stance
+        stance.to_owned()
     }
 }
 
@@ -1462,28 +1830,65 @@ mod tests {
     }
 
     #[test]
-    fn army_groups_preserve_order_and_never_mix_owners_or_civilians() {
+    fn kinds_keep_their_order_and_never_mix_owners() {
         let archer = entity(EntityType::Unit(UnitType::Archer));
         let infantry = entity(EntityType::Unit(UnitType::Infantry));
         let mut other = archer.clone();
         other.owner = None;
         assert_eq!(
-            troops(&[archer.clone(), infantry.clone(), archer.clone()]),
-            vec![(UnitType::Archer, 2), (UnitType::Infantry, 1)]
+            kinds(&[archer.clone(), infantry, archer.clone()]),
+            [vec![0, 2], vec![1]]
         );
-        assert!(troops(&[infantry, other]).is_empty());
-        assert!(troops(&[archer, entity(EntityType::Unit(UnitType::Citizen))]).is_empty());
+        assert_eq!(kinds(&[archer, other]), [vec![0], vec![1]]);
+    }
+
+    /// `counts` of each kind, turn by turn.
+    fn army(counts: &[(UnitType, usize)]) -> Vec<EntitySnapshot> {
+        let units = counts
+            .iter()
+            .flat_map(|&(unit, count)| std::iter::repeat_n(unit, count));
+        units
+            .enumerate()
+            .map(|(i, unit)| EntitySnapshot {
+                id: EntityId::new(i as u64 + 1),
+                ..entity(EntityType::Unit(unit))
+            })
+            .collect()
     }
 
     #[test]
-    fn compact_selection_can_pick_a_portrait_or_a_troop_type() {
-        let section = Rect::from_min_size(pos2(24., 400.), vec2(170., 150.));
-        let mut army = vec![entity(EntityType::Unit(UnitType::Archer)); 3];
-        army[1].id = EntityId::new(8);
-        army[2].id = EntityId::new(9);
-        let click = |army: &[EntitySnapshot], offset| {
+    fn a_large_army_gets_a_tile_for_each_kind_and_never_scrolls() {
+        let forty = army(&[
+            (UnitType::Infantry, 14),
+            (UnitType::Archer, 12),
+            (UnitType::Cavalry, 8),
+            (UnitType::Catapult, 4),
+            (UnitType::Scout, 2),
+        ]);
+        for (width, room) in [(232., 160.), (180., 117.)] {
+            let group = Group::plan(&forty, width, room);
+            assert_eq!(group.tiles.len(), 5);
+            assert_eq!(group.count, 40);
+            assert!(group.height() - COUNT_LINE <= room, "{width}");
+            // A squad shows each of its soldiers.
+            let squad = Group::plan(&forty[..6], width, room);
+            assert_eq!(squad.tiles.len(), 6);
+            assert!(squad.height() - COUNT_LINE <= room, "{width}");
+        }
+        // Of one kind there is nothing to tell apart: they all have one.
+        let alike = Group::plan(&army(&[(UnitType::Archer, 40)]), 232., 160.);
+        assert_eq!(alike.tiles.len(), 40);
+    }
+
+    #[test]
+    fn a_click_narrows_a_group_to_one_or_to_a_kind() {
+        let section = Rect::from_min_size(pos2(24., 400.), vec2(256., 206.));
+        let inner = section.shrink2(crate::ui::hud_bar::WELL_MARGIN);
+        let click = |army: &[EntitySnapshot], index: usize| {
             let ctx = egui::Context::default();
-            let at = section.min + crate::ui::hud_bar::WELL_MARGIN + offset;
+            let group = Group::plan(army, inner.width(), inner.height() - COUNT_LINE);
+            let top = inner.min + vec2(0., COUNT_LINE);
+            let at = group.tile(top, index).center();
             let button = |pressed| egui::Event::PointerButton {
                 pos: at,
                 button: egui::PointerButton::Primary,
@@ -1495,13 +1900,15 @@ mod tests {
                 let mut events = vec![egui::Event::PointerMoved(at)];
                 events.extend(event);
                 ctx.begin_pass(egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800., 600.))),
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800., 640.))),
                     events,
                     ..default()
                 });
                 let mode = Default::default();
                 show_panel(&ctx, "selection_panel", section, mode, |ui, _| {
-                    if let Some(ids) = grid(ui, army, &[None; 3], &NAMES, &SimSession::default()) {
+                    let art = vec![None; army.len()];
+                    let session = SimSession::default();
+                    if let Some(ids) = group.show(ui, army, &art, &NAMES, &session) {
                         picked = Some(ids);
                     }
                     assert!(!delete_button(ui));
@@ -1510,12 +1917,53 @@ mod tests {
             }
             picked
         };
-        assert_eq!(click(&army, vec2(62., 43.)), Some(vec![army[1].id]));
-        army[1].entity_type = EntityType::Unit(UnitType::Infantry);
-        assert_eq!(
-            click(&army, vec2(24., 34.)),
-            Some(vec![army[0].id, army[2].id])
-        );
+        let few = army(&[(UnitType::Archer, 2), (UnitType::Infantry, 1)]);
+        assert_eq!(click(&few, 1), Some(vec![few[1].id]));
+        let many = army(&[(UnitType::Archer, 20), (UnitType::Infantry, 20)]);
+        let infantry: Vec<_> = many[20..].iter().map(|soldier| soldier.id).collect();
+        assert_eq!(click(&many, 1), Some(infantry));
+    }
+
+    #[test]
+    fn nothing_a_box_says_is_cut_off() {
+        let ctx = egui::Context::default();
+        ctx.begin_pass(egui::RawInput::default());
+        let text = Type::new(&ctx);
+        let mut city = entity(EntityType::Building(shared::BuildingType::TownCenter));
+        city.health = Some((2400, 2400));
+        city.production_queue = Some(ProductionQueueState::default());
+        for width in [300., 232., 180., 150.] {
+            let lines = Lines {
+                city: Some("Farms 5 / 6 · 21/25 jobs filled"),
+                overview: true,
+                city_name: Some("Constantinople"),
+                stats: Some(Stats::Building("Armour 2 · Shoots · Range 8".to_owned())),
+                fight: Some("Assimilating · 41 s"),
+                rival: None,
+                trade: None,
+                standing: None,
+                note: Some("Reach the Medieval Age for a Large City"),
+                aside: &["Right click it with citizens to help build.".to_owned()],
+                queues: true,
+                deletable: false,
+            };
+            let card = Card::plan(&text, &city, &NAMES, lines, width);
+            let widest = |rows: &[Row]| {
+                rows.iter()
+                    .map(|row| match row {
+                        Row::Text(text) => text.size().x,
+                        Row::Size(text) => text.size().x + card.overview.x,
+                        _ => 0.0,
+                    })
+                    .fold(0.0, f32::max)
+            };
+            assert!(card.name.size().x <= card.column, "{width}");
+            assert!(widest(&card.beside) <= card.column, "{width}");
+            assert!(widest(&card.below) <= width, "{width}");
+            // Beside the portrait there is one line and the health.
+            assert_eq!(card.beside.len(), 2);
+        }
+        ctx.end_pass().drop_without_applying_deltas();
     }
 
     #[test]
@@ -1622,14 +2070,14 @@ mod tests {
         let standing = |stance, patrol| shared::StandingOrders { stance, patrol };
         assert_eq!(
             standing_line(standing(shared::Stance::Defensive, None)),
-            "Stance: defensive"
+            "Defensive"
         );
         assert_eq!(
             standing_line(standing(
                 shared::Stance::HoldGround,
                 Some([[0.0, 0.0], [5.0, 0.0]])
             )),
-            "On patrol · Stance: hold ground"
+            "On patrol, hold ground"
         );
     }
 

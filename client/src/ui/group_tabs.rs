@@ -70,6 +70,8 @@ pub fn ui_group_tabs(
     if fits == 0 {
         return;
     }
+    // They keep their place with no menu under them, and stand by themselves.
+    let alone = layout.map_slot.is_none() && !layout.as_drawn(ctx).commands.is_positive();
     // Paused, the tabs are drawn but take no clicks.
     let interactive = *state.get() == GameState::InGame;
     let mut sorted_selection = selection.selected.clone();
@@ -106,6 +108,10 @@ pub fn ui_group_tabs(
                     false
                 };
                 paint_tab(ui.painter(), rect, *slot, members.len(), selected, hovered);
+                if alone {
+                    let foot = Stroke::new(1.5_f32, palette::GOLD_DIM);
+                    ui.painter().hline(rect.x_range(), rect.bottom(), foot);
+                }
             }
         });
     if let Some(slot) = called {
