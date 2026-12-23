@@ -873,8 +873,11 @@ fn its_guns_leave_room_for_a_well_on_a_free_seep() {
     standing(&mut table, ME, BuildingType::OilWell, well);
     airfield(&mut table, RIVAL, (60.0, 8.0), (3, 1));
     let at = next_gun(&table, &hard()).unwrap();
-    // One a little farther out, that a gun there would leave no room for.
-    let seep = (at.0 + (at.0 - well.0) / 2.0, at.1 + (at.1 - well.1) / 2.0);
+    // One a little farther out: a well fits there beside that gun, but with
+    // no free tile between them.
+    let seep = (at.0 + (at.0 - well.0) * 0.75, at.1 + (at.1 - well.1) * 0.75);
+    assert!(!shared::squares_overlap(at.0, at.1, 2, seep.0, seep.1, 3));
+    assert!(!room_between(at, seep, 3));
     table.node(ResourceType::Oil, seep.0, seep.1);
     let other = next_gun(&table, &hard()).unwrap();
     assert!(room_between(other, seep, 3), "{other:?} and {seep:?}");
@@ -1228,6 +1231,18 @@ fn aircraft_wait_for_the_soldiers_that_keep_it_alive() {
         assert_eq!(researched(&orders), expected, "{soldiers} of {most}");
         assert_eq!(trains_army(&orders), !learns, "{soldiers} of {most}");
     }
+    // The research for its soldiers, which comes earlier, leaves them out.
+    let mut table = realm(most);
+    let base = airfield(&mut table, ME, (-8.0, 8.0), (3, 1));
+    for id in units(&mut table, ME, (UnitType::Squadron, 1), (-8.0, 8.0), 3) {
+        let mut units = table.view.units.iter_mut();
+        units.find(|u| u.id == id).unwrap().inside = Some(base);
+    }
+    let (progress, orders) = asked_for(&table, &hard(), |turn| turn.upgrade_its_soldiers());
+    assert_eq!(
+        (progress, said(&orders)),
+        (Progress::OutOfReach, "[]".into())
+    );
     // An airfield its squadrons have work at comes with half of it.
     let defs = GameData::default().building_defs;
     let gold = defs.for_type(BuildingType::Airfield).unwrap().cost.gold;
