@@ -271,6 +271,20 @@ impl Cue {
         self.spec().wait
     }
 
+    /// Whose wait it shares: a crowd with all sorts of arms strikes no more
+    /// often than a crowd with one.
+    pub(super) fn kin(self) -> Self {
+        match self {
+            Self::Gun | Self::Tank => Self::Cannon,
+            Self::Splash => Self::Blast,
+            Self::Burst => Self::Shot,
+            Self::Sling => Self::Bow,
+            Self::Spear | Self::Bayonet => Self::Clash,
+            Self::Bullet => Self::Hit,
+            cue => cue,
+        }
+    }
+
     pub(super) fn era(self) -> u8 {
         self.spec().era
     }

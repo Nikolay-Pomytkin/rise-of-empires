@@ -381,7 +381,7 @@ impl Mixer {
             if self.voices.len() >= all
                 || mine >= own
                 || level <= FAINT
-                || self.cooldowns.contains_key(&cue)
+                || self.cooldowns.contains_key(&cue.kin())
             {
                 continue;
             }
@@ -420,7 +420,7 @@ impl Mixer {
                 } else {
                     1.0 + (speed - 0.91) * 1.4
                 };
-                self.cooldowns.insert(cue, cue.wait() * jitter);
+                self.cooldowns.insert(cue.kin(), cue.wait() * jitter);
             }
         }
         self.requests.best.clear();
@@ -821,7 +821,7 @@ mod tests {
             mixer.requests.notify(cue);
         }
         mixer.play(1. / 60., &settings);
-        assert!(mixer.voices.len() >= 12);
+        assert!(mixer.voices.len() >= 11);
         assert!(mixer.reduction > 0.25);
         assert!(samples.by_ref().take(32000 * 8).all(|s| s.abs() < 1.0));
         mixer.play(0.5, &settings);
@@ -835,13 +835,33 @@ mod tests {
             mixer.requests.notify(cue);
         }
         mixer.play(0.02, &Settings::default());
-        assert_eq!(heard(&mixer, Part::Battle).len(), 10);
+        // One of each kind of arms.
+        assert_eq!(heard(&mixer, Part::Battle).len(), 8);
         assert!(mixer.requests.best.is_empty());
         mixer.requests.notify(Cue::Alarm);
         mixer.play(0.02, &Settings::default());
         assert_eq!(heard(&mixer, Part::News), [Cue::Alarm]);
         mixer.quiet();
         assert!(mixer.voices.is_empty() && mixer.cooldowns.is_empty());
+    }
+
+    #[test]
+    fn an_army_with_all_sorts_of_arms_is_heard_no_more_often_than_one_with_one() {
+        let half_a_minute = |arms: &[Cue]| {
+            let (mut mixer, mut samples) = fixture(&everything());
+            for i in 0..30 * 20 {
+                mixer.requests.notify(arms[i % arms.len()]);
+                mixer.play(0.05, &Settings::default());
+                samples.by_ref().take(3200).for_each(drop);
+            }
+            mixer.log
+        };
+        let swords = half_a_minute(&[Cue::Clash]);
+        let all = half_a_minute(&[Cue::Clash, Cue::Spear, Cue::Bayonet]);
+        assert!(all.len() <= swords.len(), "{} {}", all.len(), swords.len());
+        for cue in [Cue::Clash, Cue::Spear, Cue::Bayonet] {
+            assert!(all.contains(&cue), "{cue:?}");
+        }
     }
 
     #[test]

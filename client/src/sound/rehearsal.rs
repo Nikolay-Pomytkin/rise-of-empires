@@ -24,6 +24,9 @@ use crate::iso::grid_to_screen;
 
 const FRAME: f32 = 1.0 / 30.0;
 const RATE: usize = 32000;
+/// The match that is played, unless `SEED` names another. This one has woods,
+/// a river, a coast, snow, and all sorts of arms.
+const SEED: f32 = 25.0;
 /// Computers take hours over the ages. Here every player is carried on to the
 /// next era at these minutes, so one match is heard from end to end.
 const ERAS: [(u64, &str); 3] = [
@@ -182,8 +185,14 @@ impl Rehearsal {
         world.insert_resource(FogOfWar::new(half, default(), default()));
         world.insert_resource(BattleNews::default());
         world.insert_resource(crate::ui::EventLog::default());
+        // The same birds and the same takes, whatever was played before.
+        let mixer = world.non_send_mut::<Mixer>().into_inner();
+        mixer.quiet();
+        mixer.nature = default();
+        (mixer.takes, mixer.unheard, mixer.variation) = default();
         self.standing.clear();
-        self.hold = 0.0;
+        // From so far off that the first look goes straight to its place.
+        (self.at, self.target, self.hold) = (Vec2::splat(1000.0), Vec2::splat(1000.0), 0.0);
     }
 
     /// Choose where to look, as someone running this empire would.
@@ -365,7 +374,7 @@ fn write_wav(path: &std::path::Path, samples: &[f32]) {
 #[ignore = "plays a whole match three times over"]
 fn count_a_match() {
     let minutes = number("MINUTES", 40.0);
-    let seed = number("SEED", 11.0) as u64;
+    let seed = number("SEED", SEED) as u64;
     let zooms = [0.6, 1.0, 2.4];
     let counted: Vec<_> = std::thread::scope(|threads| {
         let runs = zooms.map(|zoom| {
@@ -465,7 +474,7 @@ fn count_a_match() {
 #[ignore = "writes sound files to target/match"]
 fn record_a_match() {
     let scenes = std::env::var("SCENES").unwrap_or_else(|_| SCENES.to_owned());
-    let seed = number("SEED", 11.0) as u64;
+    let seed = number("SEED", SEED) as u64;
     let mut play = Rehearsal::new(seed, 1.0, Settings::default());
     for (i, scene) in scenes.split(',').enumerate() {
         let numbers: Vec<f32> = scene.split(':').map(|n| n.parse().unwrap()).collect();
@@ -495,5 +504,6 @@ fn record_a_match() {
     }
 }
 
-/// The scenes of `docs/audio-preview.mp3`.
-const SCENES: &str = "120:20:0.8";
+/// The scenes of `docs/audio-preview.mp3`: a quiet town, a night, blades and
+/// bows, and a battle with tanks.
+const SCENES: &str = "258:15:0.8,1089:15:0.8,1582:18:1.0,2310:20:1.0";

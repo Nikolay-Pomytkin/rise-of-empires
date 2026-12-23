@@ -1,24 +1,46 @@
 # Sound and music
 
-[Listen to the one-minute stereo preview](audio-preview.mp3). The preview sends a timed sequence of events through the desktop mixer at the default settings. It compresses four eras into one minute so you can hear the transitions. The recording has an overall gain boost and a short fade at the end.
+[Listen to 66 seconds of a match](audio-preview.mp3). Computers play it, and it runs through the desktop mixer at the default settings. Nobody clicks, so no orders are heard. The recording is turned up, with half a second across each join.
 
 | Time | Listen for |
 | --- | --- |
-| 0:00 | A flute and plucked strings. A selection, an order, footsteps crossing the screen and hammering on the left. |
-| 0:10 | An age advance, a medieval market on the left, a forge on the right, hooves and the research chime. |
-| 0:22 | The industrial theme and a harbor. |
-| 0:30 | The two-note attack warning, drums, bows, gunfire, cannon fire and a building falling. |
-| 0:49 | The battle piece recedes into the modern theme. |
+| 0:00 | A town by a river in the first era: scythes, an axe and a bird. |
+| 0:14 | Night in the third era: crickets, an owl, a pick, an axe, a horse and a sawmill. |
+| 0:29 | Slings, swords and bows, a technology found, and the attack warning. |
+| 0:46 | Tanks, machine guns and muskets, engines, the attack warning and a building falling. |
 
 ## Playing a match
 
-**Settings → Audio** is available from the main menu and pause screen. Master starts at 72%, Music at 50%, Effects at 80% and Ambience at 55%. Effects includes orders and alerts. Ambience covers construction, markets, smelters and dockyards. Mute preserves all four levels. The browser needs a click, tap or key press before it can play audio.
+**Settings → Audio** is available from the main menu and pause screen. Master starts at 72%, Music at 50%, Effects at 80% and Ambience at 55%. Effects includes news, orders, weapons and troops on the move. Ambience covers work and nature. Mute preserves all four levels. The browser needs a click, tap or key press before it can play audio.
 
 Use the play button beside a slider to hear that channel at the current volume. Music plays the start of Hearth, Effects plays the research chime, and Ambience plays the market. Master combines all three. While a sample plays, you can adjust the levels. Press the same button again to stop, or leave Audio. The normal soundtrack continues in the background and becomes audible again when the preview ends.
 
-Zoom in on a busy town and pan across it. A sound takes its position from the camera when it starts. The mix falls away at the edges of the view and as you zoom out. A group of units making the same sound in a frame contributes only its loudest member. The mixer leaves four extra slots for feedback and notifications. If a volley and several alerts overlap at high volume, the effects briefly turn down together to reduce distortion.
+Zoom in on a busy town and pan across it. A sound takes its position from the camera when it starts. The mix falls away at the edges of the view and as you zoom out. A group of units making the same sound in a frame contributes only its loudest member.
 
 Launches and impacts check visibility separately. You can hear a projectile land in view without hearing the shooter in the fog. The attack warning follows the existing alert for the player being viewed, even when the attack is off screen.
+
+## What is heard
+
+The mix has six parts, each with a level of its own in [cues.rs](../client/src/sound/cues.rs) (`Part::level`).
+
+- **News** is heard wherever the camera is: a match won or lost, a city founded, taken or fallen, a wonder begun or finished, a goal, a building or a unit ready, the countdown to a win by land and its last ten seconds. A sound never says more than the notice it comes with. One piece of news is told at a time. The important ones wait up to five seconds for their turn, and everything else steps back for them. The rest are dropped while something else is being told.
+- **The player's hand**: selecting, ordering, a deal at the market, and an order the game refuses.
+- **Battle**: each of the four eras has its own arms. Spears and slings, then steel and bows, then bayonets and muskets, then machine guns, tanks and big guns. Related arms share their waits, so an army with all sorts is heard no more often than one with a single sort. Shells and stones that miss a ship fall in the water.
+- **On the move**: feet, hooves, wheels, engines, oars and steamers.
+- **Work**: axes, picks, scythes, pigs, hammers, mills, markets, forges, factories, oil pumps, nets and caravans being paid. Whatever the size of the town, one is heard at a time, a few seconds apart, and the one not heard for longest goes first.
+- **Nature**: leaves, wind, rivers, the sea and crickets at night, as much of each as there is in view, and now and then a bird, a dove, a gull or an owl. Land the player has not explored is silent.
+
+The effects heard most have two to four takes, and none plays twice in a row.
+
+How often a sound begins in a 40-minute match between computers. The eras are heard from the usual height, the last two columns through the whole match. Everyone is carried on to the next era after 10, 20 and 30 minutes, so that one match has all four.
+
+| A minute | Era 1 | Era 2 | Era 3 | Era 4 | Zoomed in | Zoomed out |
+| --- | --- | --- | --- | --- | --- | --- |
+| News | 2.6 | 5.4 | 6.3 | 5.0 | 4.7 | 4.7 |
+| Weapons | 40 | 63 | 30 | 108 | 61 | 77 |
+| On the move | 36 | 48 | 73 | 87 | 42 | 98 |
+| Work | 13 | 10 | 14 | 12 | 9.9 | 13 |
+| Birds, doves, gulls and owls | 2.0 | 1.3 | 2.1 | 1.7 | 1.4 | 1.9 |
 
 ## The score
 
@@ -28,15 +50,25 @@ Visible fighting or the attack warning brings in [Standards](../client/assets/au
 
 ## Assets and verification
 
-The five stereo pieces run for about 10 minutes 28 seconds. Together with 19 mono cues, they occupy about 6.84 MiB. Bevy loads the current theme, requests effects when the match art is ready and fetches battle music on demand. None of these requests blocks play. Desktop streams the score through Rodio. The browser decodes the same MP3s using Web Audio and releases old themes after a transition. Switching tabs suspends playback and drops transient sounds.
+Besides the music there are 96 mono sounds and five stereo stretches of nature, 1.0 MiB of each. Bevy loads the current theme, requests effects a few at a time once the match art is ready, and leaves the arms and engines of a later era until someone reaches it. Battle music and stretches of nature are fetched when they are first needed. None of these requests blocks play. Desktop streams the score and the nature through Rodio. The browser decodes the same MP3s using Web Audio and releases old themes after a transition. Switching tabs suspends playback and drops transient sounds.
 
-The scores, instruments and effects in [tools/audio](../tools/audio) use seeded synthesis. The game ships the rendered MP3s. Regeneration is optional and overwrites files in `client/assets/audio`. From the repository root, with Python 3.9 and the versions used for this render, run
+The scores, instruments and effects in [tools/audio](../tools/audio) are scripts: seeded synthesis, with no recordings and no samples. The game ships the rendered MP3s. Regeneration is optional and overwrites files in `client/assets/audio`. From the repository root, with Python 3.9 and the versions used for this render, run
 
 ```sh
 python3 -m venv target/audio-env
 target/audio-env/bin/pip install numpy==2.0.2 scipy==1.13.1 soundfile==0.13.1
 target/audio-env/bin/python tools/audio/score.py
 target/audio-env/bin/python tools/audio/effects.py
+for part in weapons work nature moments; do target/audio-env/bin/python tools/audio/$part.py; done
 ```
 
-Run the desktop tests with `cargo test --locked -p client`. They include offline stereo playback, loading, mute, alert priority, camera position, fog, and score transitions. Run `node --test scripts/test-web-audio.mjs` for the browser adapter with a simulated audio context. For a listening check on the web, start a skirmish, switch tabs during a volley and return. Music should resume without a burst of old effects.
+Every sound in the last four files is seeded by its own name. Name one to render only that: `tools/audio/work.py chop_2`. [acoustics.py](../tools/audio/acoustics.py) holds what they are made of, from a blow on wood to a bubble. `tools/audio/measure.py <file or folder>` reports loudness, clipping, clicks at the start and end, and a hum or whine in what should be noise. With `--pictures <folder>` it also draws the spectrograms (it needs matplotlib).
+
+Run the desktop tests with `cargo test --locked -p client`. They include offline stereo playback, loading, mute, news and its order, camera position, fog, and score transitions. Run `node --test scripts/test-web-audio.mjs` for the browser adapter with a simulated audio context. For a listening check on the web, start a skirmish, switch tabs during a volley and return. Music should resume without a burst of old effects.
+
+Two more tests play a match of the computers through the real mixer, and only run when asked. The first counts every sound, and with `LOUD=1` plays everything as loud as the sliders go to see how high the mix peaks. The second writes scenes of the match to `target/match`, those of the preview unless `SEED` and `SCENES` name others:
+
+```sh
+cargo test -p client count_a_match -- --ignored --nocapture
+cargo test -p client record_a_match -- --ignored --nocapture
+```
