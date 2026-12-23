@@ -282,6 +282,7 @@ Fog of war covers the map. Your units and buildings see around them (`sight` in 
 - **Drag** to preview your selection with faint rings. Release to select the highlighted units. Shift adds them to your selection.
 - **Hold Alt or Option** with units selected to see their orders. A dashed gold line leads to each shared destination. A red line leads to a visible enemy under attack. Release the key to hide the guides.
 - **Hover** over a target to preview the right-click action. Red brackets briefly mark an attack. Short messages flag full workplaces, garrisons and travel problems.
+- **Double-click** one of your units to select every unit of its kind in view: on the screen and not under a panel. Ctrl (or ⌘) and a click does the same. With Shift they join the selection. A double-click on a building selects only that building, so its menu stays open.
 - **Shift + click**: add to the selection
 - **Event log**: under your resources, a light see-through list of what has just happened: units trained or lost, buildings finished or destroyed, a new workplace's first load, cities founded, research done and ages reached. Lines fade after about fifteen seconds.
 - **Idle units**: the round buttons under the minimap's left and right corners find your idle citizens and your idle military (soldiers, scouts and warships standing still; a scout exploring isn't idle). Click one to select the idle unit nearest the middle of the screen, double-click it to select them all; each shows how many there are.
