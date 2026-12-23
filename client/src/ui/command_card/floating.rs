@@ -17,7 +17,7 @@ pub(super) const COLUMNS: usize = 7;
 pub(super) const TILE_GAP: f32 = 4.0;
 /// The most tiles a building, a scout or an army has: every card keeps their
 /// places, so what stands beside them starts at the same line.
-const PLACES: usize = 3;
+pub(super) const PLACES: usize = 3;
 /// The narrowest tile, in a window with less than a seventh for each.
 const TILE_LEAST: f32 = 40.0;
 /// Between a card's heading and its first row, and before what stands

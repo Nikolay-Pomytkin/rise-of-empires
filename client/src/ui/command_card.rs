@@ -3120,6 +3120,20 @@ mod tests {
     }
 
     #[test]
+    fn every_building_has_a_place_for_each_of_its_tiles() {
+        // A fourth tile would lie over the upgrades beside them.
+        for def in &sim::GameData::embedded().building_defs.buildings {
+            // Those who work inside can also be let out and called back.
+            let inside = !def.trains.is_empty()
+                && def
+                    .work
+                    .is_some_and(|work| work.workers != UnitType::Citizen);
+            let tiles = def.trains.len() + if inside { 2 } else { 0 };
+            assert!(tiles <= floating::PLACES, "{} has {tiles}", def.name);
+        }
+    }
+
+    #[test]
     fn the_first_tile_is_in_the_first_buildings_place_on_every_card() {
         let whole = egui::Rect::from_min_size(egui::pos2(300., 500.), vec2(626., 186.));
         let places = Places::of(whole, whole.width());
