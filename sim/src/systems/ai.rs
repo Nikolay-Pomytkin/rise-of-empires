@@ -3319,7 +3319,13 @@ impl<'a> Turn<'a> {
         if !self.budget.can_afford(&def.cost) {
             return self.save_for(def.cost);
         }
-        let Some(site) = self.find_far_site(def) else {
+        // With nowhere far enough to trade with, one that brings land will do
+        // in a match won by it.
+        let site = self.find_far_site(def).or_else(|| {
+            let for_land = self.after_land();
+            for_land.then(|| self.find_land_site(def)).flatten()
+        });
+        let Some(site) = site else {
             self.give_up_on(kind, None, LOOK_AGAIN);
             return Progress::OutOfReach;
         };

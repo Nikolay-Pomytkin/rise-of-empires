@@ -124,11 +124,12 @@ impl<'a> Turn<'a> {
     }
 
     /// Up to `count` citizens to build at `site`: the nearest who aren't
-    /// building already, on its side of the water. Taken off their work.
-    fn take_settlers(&mut self, site: Point, count: u32) -> Vec<EntityId> {
-        let region = |(x, z): Point| self.rules.regions.map(|regions| regions.at(x, z));
-        let there = region(site);
-        let mut near: Vec<(f32, EntityId, Option<EntityId>)> = self
+    /// building already, on its side of the water if anyone is there. Taken
+    /// off their work.
+    pub(super) fn take_settlers(&mut self, site: Point, count: u32) -> Vec<EntityId> {
+        let region = |x: f32, z: f32| self.rules.regions.map(|regions| regions.at(x, z));
+        let there = region(site.0, site.1);
+        let mut near: Vec<(bool, f32, EntityId, Option<EntityId>)> = self
             .view
             .units
             .iter()
@@ -138,12 +139,19 @@ impl<'a> Turn<'a> {
                 Some(Task::Work { building, .. }) => Some((u, Some(building))),
                 _ => None,
             })
-            .filter(|(u, _)| region((u.x, u.z)) == there)
-            .map(|(u, at)| (shared::distance(u.x, u.z, site.0, site.1), u.id, at))
+            .map(|(u, at)| {
+                let far = shared::distance(u.x, u.z, site.0, site.1);
+                (region(u.x, u.z) != there, far, u.id, at)
+            })
             .collect();
-        near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        near.sort_by(|a, b| {
+            let nearer = a.1.total_cmp(&b.1).then(a.2.cmp(&b.2));
+            a.0.cmp(&b.0).then(nearer)
+        });
+        let over_the_water = near.first().is_some_and(|first| first.0);
+        near.retain(|settler| settler.0 == over_the_water);
         near.truncate(count as usize);
-        for &(_, citizen, workplace) in &near {
+        for &(_, _, citizen, workplace) in &near {
             match workplace {
                 Some(workplace) => {
                     if let Some(crew) = self.crew.get_mut(&workplace) {
@@ -154,7 +162,7 @@ impl<'a> Turn<'a> {
                 None => self.idle.retain(|idle| *idle != citizen),
             }
         }
-        near.into_iter().map(|(_, citizen, _)| citizen).collect()
+        near.into_iter().map(|(.., citizen, _)| citizen).collect()
     }
 
     /// Lay a city for the land it brings, with the settlers to raise it, or
@@ -165,15 +173,21 @@ impl<'a> Turn<'a> {
     }
 
     /// Lay a city at `site`: with one builder, or, in a match won by land,
-    /// with all it can spare for it.
+    /// with all it can spare for it. There it keeps the price while everyone
+    /// is busy building something else.
     pub(super) fn settle_at(&mut self, def: &'a BuildingDef, site: (i32, i32)) -> Progress {
-        let settlers = if self.after_land() {
+        let for_land = self.after_land();
+        let settlers = if for_land {
             self.take_settlers((site.0 as f32, site.1 as f32), self.settlers())
         } else {
             self.take_builder().into_iter().collect()
         };
         if settlers.is_empty() {
-            return Progress::OutOfReach;
+            return if for_land {
+                self.save_for(def.cost)
+            } else {
+                Progress::OutOfReach
+            };
         }
         self.lay_at(def, settlers, site);
         Progress::Ordered
@@ -314,6 +328,12 @@ impl<'a> Turn<'a> {
             && u64::from(theirs) * 1000 >= u64::from(settled) * u64::from(TERRITORY_WIN_PERMILLE)
     }
 
+    /// Whether it is raising a city: it raises them one at a time.
+    fn is_settling(&self) -> bool {
+        self.own_buildings()
+            .any(|b| b.building_type == BuildingType::TownCenter && b.under_construction)
+    }
+
     /// Whether it can lay another city now: it has the price, and its city
     /// limit and its land have room for one, as far as it knows.
     fn may_settle_now(&self) -> bool {
@@ -324,6 +344,7 @@ impl<'a> Turn<'a> {
                 && self.age_allows(def)
                 && self.state.resources.can_afford(&def.cost)
         }) && towns < self.modifiers().city_limit()
+            && !self.is_settling()
             && !self.gave_up_on(kind, None)
     }
 
@@ -383,10 +404,7 @@ impl<'a> Turn<'a> {
     /// Another city, however many it has: at its limit, the research that
     /// raises it (and pushes its borders) first.
     fn one_more_city(&mut self) -> Progress {
-        let growing = self
-            .own_buildings()
-            .any(|b| b.building_type == BuildingType::TownCenter && b.under_construction);
-        if growing {
+        if self.is_settling() {
             Progress::Underway
         } else if self.count_buildings(BuildingType::TownCenter) < self.modifiers().city_limit() {
             self.found_city()

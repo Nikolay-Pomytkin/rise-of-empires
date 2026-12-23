@@ -154,16 +154,20 @@ fn sent(table: &Table, commands: &[GameCommand]) -> Vec<(EntityId, (f32, f32))> 
 #[test]
 fn a_match_won_by_land_is_settled_as_soon_as_half_the_army_is_up() {
     for level in [AiDifficulty::Medium, AiDifficulty::Hard] {
+        // One that has what its style asks for, a temple, so that is no
+        // reason to do anything.
+        let profile = AiProfile {
+            strategy: Strategy::Isolationist,
+            ..plain(level)
+        };
         let mut table = realm(2);
+        table.building(BuildingType::Temple, (0.0, -8.0), false);
         table.state.researched_techs = vec!["civic_1".to_owned()];
         table.state.resources = ResourceBundle::new(0, 400, 300);
-        let floor = {
-            let mut floor = 0;
-            turn_orders_as(&table, &plain(level), |turn| floor = turn.army_floor());
-            floor as usize
-        };
-        soldiers(&mut table, floor);
-        let orders = |table: &Table| table.decide_as(&plain(level), 5_000, &mut fresh());
+        let mut floor = 0;
+        turn_orders_as(&table, &profile, |turn| floor = turn.army_floor());
+        soldiers(&mut table, floor as usize);
+        let orders = |table: &Table| table.decide_as(&profile, 5_000, &mut fresh());
         let sites = founded(&orders(&table));
         let [(site, settlers)] = sites[..] else {
             panic!("{level:?} founds one city: {sites:?}");
@@ -358,8 +362,9 @@ fn a_city_that_stops_a_countdown_sooner_comes_first() {
         assert!(settlers >= 5, "{level:?} sends {settlers}");
         assert_eq!(sent(&table, &orders), vec![], "the army stays");
 
-        // Going up in time, it still does.
-        table.resources(0, 0, 0);
+        // Going up in time, it still does. It has the price of another, but
+        // raises one at a time.
+        table.state.researched_techs.push("civic_2".to_owned());
         let foundation = table.building(BuildingType::TownCenter, site, true);
         table.view.buildings.last_mut().unwrap().health = 40;
         for unit in table
@@ -454,6 +459,55 @@ fn hard_turns_on_a_rival_close_to_a_countdown_and_medium_waits_for_it() {
     };
     assert_eq!(goes(AiDifficulty::Medium), (38.0, 0.0));
     assert_eq!(goes(AiDifficulty::Hard), (-42.0, 0.0));
+}
+
+#[test]
+fn settlers_are_the_nearest_on_the_sites_side_of_the_water_if_anyone_is() {
+    // Islands: land in many pieces.
+    let mut table = realm(2);
+    table.map = GameMap::generate(MapKind::Islands, 4, 96);
+    let regions = table.map.land_regions();
+    let start = |i: usize| table.map.starts()[i];
+    let (here, there) = (start(0), start(1));
+    assert_ne!(regions.at(here.0, here.1), regions.at(there.0, there.1));
+    table.view.units.clear();
+    let far = table.citizen(Task::Idle);
+    let near = table.citizen(Task::Idle);
+    let across = table.citizen(Task::Idle);
+    let at = [(here.0 + 6.0, here.1), (here.0 + 2.0, here.1), there];
+    for (unit, at) in table.view.units.iter_mut().zip(at) {
+        (unit.x, unit.z) = at;
+    }
+    let sent = |table: &Table, site: (f32, f32), count: u32| {
+        let regions = table.map.land_regions();
+        let mut settlers = Vec::new();
+        turn_orders_as(table, &plain(AiDifficulty::Hard), |turn| {
+            let rules = Rules {
+                regions: Some(&regions),
+                ..*turn.rules
+            };
+            let mut turn = Turn {
+                rules: &rules,
+                idle: vec![far, near, across],
+                commands: Vec::new(),
+                crew: BTreeMap::new(),
+                mending: BTreeMap::new(),
+                laid: Vec::new(),
+                trained: Vec::new(),
+                reassigned: Vec::new(),
+                given_up: Vec::new(),
+                ..*turn
+            };
+            settlers = turn.take_settlers(site, count);
+        });
+        settlers
+    };
+    assert_eq!(sent(&table, here, 1), vec![near]);
+    assert_eq!(sent(&table, here, 3), vec![near, far]);
+    assert_eq!(sent(&table, there, 3), vec![across]);
+    // With nobody over there, someone crosses.
+    table.view.units.pop();
+    assert_eq!(sent(&table, there, 1).len(), 1);
 }
 
 #[test]

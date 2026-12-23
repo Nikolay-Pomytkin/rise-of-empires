@@ -432,7 +432,7 @@ An empire's file in `assets/data/empires/` gives its `effects` and `starting_res
 - The unique units and buildings in the empire files (Samurai, Dojo, ...) are not in the game yet
 - There is one Quick Save, whatever match it is of: a new match's first autosave replaces the last match's. A match to keep is saved under a name
 - Units plan their way round water, buildings and trees but not round each other, so a large army bunches up at narrow turns
-- Arrows always hit, and buildings don't shoot
+- Arrows, bullets and shells always hit
 - Computer opponents fight at sea with one warship at most, as an escort, and build no heavy warships; they build a dockyard only to reach rivals over the sea or to fish for gold
 - In multiplayer every client is sent the whole world, enemies in the fog included (the fog is drawn by the client)
 - Sprites exist in two team colours. Opponents after the first share the red sprites; the minimap and the empires list give each its own colour
