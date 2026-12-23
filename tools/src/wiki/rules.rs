@@ -1023,6 +1023,14 @@ fn opponents() -> Page {
         let _ = writeln!(body, "<li><b>{}</b> {description}</li>", strategy.label());
     }
     body.push_str("</ul>\n<p>On Easy an army marches directly on a city. On Medium and Hard, watch for troops coming around the side. They can raid a staffed workplace if it lacks defenders, then rejoin the main attack. A few soldiers near an exposed farm can deter a raid.</p>\n");
+    let scouts = |level| sim::systems::AiProfile::for_difficulty(level).scouts;
+    let _ = writeln!(
+        body,
+        "<p>The <a href=\"maps.html#fog\">fog of war</a> hides you from them as it hides them from you. An opponent knows what its own people and buildings see, your borders wherever it has been, and what everyone is told. It sends out scouts to find you ({} on Hard, {} on Medium and {} on Easy) and to come by your cities every few minutes, and for five minutes it remembers the soldiers it saw there. It attacks only a city it has found. Kill its scout and it goes without for a while.</p>",
+        scouts(AiDifficulty::Hard),
+        scouts(AiDifficulty::Medium),
+        scouts(AiDifficulty::Easy),
+    );
     body.push_str("<p>Opponents can guard gates and narrow approaches, withdraw wounded troops and call an expedition back to defend the capital. On water maps they can send a warship to cover a landing and wait for most soldiers to get ashore before advancing.</p>\n");
     let _ = writeln!(
         body,
