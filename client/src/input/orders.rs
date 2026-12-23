@@ -182,7 +182,8 @@ impl Feedback {
         });
         // Report what was observed, never infer a hidden wall or who owns it.
         if stopped_short && self.notice.is_none() {
-            self.explain(Some("Movement stopped short of the destination"));
+            // Not an answer to a click, so it isn't heard as a refusal.
+            self.notice = Some(("Movement stopped short of the destination", 0.0));
         }
     }
 }
