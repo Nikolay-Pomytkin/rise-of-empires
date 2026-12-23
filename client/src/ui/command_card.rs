@@ -2037,6 +2037,17 @@ fn roman(n: usize) -> String {
     out
 }
 
+/// The steps on the tiles of the local player's `here`, for a test.
+#[cfg(test)]
+pub(super) fn next_steps(session: &SimSession, here: BuildingType) -> Vec<String> {
+    let snapshot = session.current.as_ref().expect("a match");
+    let mut players = snapshot.players.iter();
+    let player = players.find(|p| p.id == session.player).expect("a player");
+    let none = HashMap::new();
+    let lines = research::lines(session, snapshot, player, 0, here, false, &none);
+    lines.iter().map(|line| line.shown().id.clone()).collect()
+}
+
 /// Whether `player` has no room for more research at their buildings of
 /// this kind: research goes to whichever of them, finished and settled,
 /// has the shortest queue (the sim's `research`), so only when every one

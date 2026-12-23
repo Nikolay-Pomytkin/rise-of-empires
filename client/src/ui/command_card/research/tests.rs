@@ -313,12 +313,13 @@ fn standings(step: &Step) -> [Step; 5] {
 
 #[test]
 fn the_words_on_a_tile_stay_inside_it() {
-    // Tall tiles in a large and in a narrower menu, and those lying on their
-    // sides: at an interface scale of 150%, in the smallest window, and
+    // Tall tiles in a large, a narrower and a low menu, and those lying on
+    // their sides: at an interface scale of 150%, in the smallest window, and
     // beside a trainer's tiles there.
     let sizes = [
         vec2(116., 186.),
         vec2(92., 154.),
+        vec2(116., 110.),
         vec2(226., 48.),
         vec2(173., 45.),
         vec2(167., 36.),
@@ -327,10 +328,12 @@ fn the_words_on_a_tile_stay_inside_it() {
         for here in researchers() {
             for line in lines_at(session, player, here) {
                 for step in line.steps.iter().flat_map(standings) {
+                    // As many as it takes for marks.
+                    let steps = vec![step; line.steps.len().min(2)];
                     let shelf = Shelf {
                         building: EntityId(1),
                         lines: vec![Line {
-                            steps: vec![step],
+                            steps,
                             ..line.clone()
                         }],
                         age: 1,
@@ -346,8 +349,10 @@ fn the_words_on_a_tile_stay_inside_it() {
                             }
                         });
                         let id = &shelf.lines[0].steps[0].id;
-                        // At least the name, and why not or for how much.
-                        assert!(words.len() >= 2, "{id} at {size:?}: {words:?}");
+                        // The name, and why not or for how much: a long
+                        // price may be left to the tooltip on the lowest.
+                        let least = if size.y > 40. { 2 } else { 1 };
+                        assert!(words.len() >= least, "{id} at {size:?}: {words:?}");
                         for (text, at) in words {
                             let case = format!("{id} at {size:?}: {text:?} {at:?}");
                             assert!(area.expand(1.).contains_rect(at), "{case}");

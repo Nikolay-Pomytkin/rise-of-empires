@@ -37,6 +37,7 @@ pub(super) struct Layout {
 
 impl Layout {
     pub fn of(screen: Rect, hud: &BarLayout, lines: usize) -> Self {
+        let lines = lines.max(1) as f32;
         let small = screen.height() < 600.0;
         let (margin, head, names) = if small {
             (8.0, 15.0, 62.0)
@@ -51,10 +52,10 @@ impl Layout {
             bottom - top - 2.0 * margin - head,
         );
         let across = (room.x + GAP) / AGES as f32 - GAP;
-        let down = (room.y + GAP) / lines.max(1) as f32 - GAP;
+        let down = (room.y + GAP) / lines - GAP;
         let whole = down >= SMALLEST.min(across);
         let side = if whole { down } else { SCROLLED }.min(across).min(LARGEST);
-        let all = lines as f32 * (side + GAP) - GAP;
+        let all = lines * (side + GAP) - GAP;
         // However low the window, there is a row to scroll.
         let height = if whole { all } else { room.y.clamp(side, all) };
         let grid = AGES as f32 * (side + GAP) - GAP;

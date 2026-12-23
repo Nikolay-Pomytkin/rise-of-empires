@@ -43,6 +43,10 @@ const NOTES_GAP: f32 = 14.0;
 const NOTES: f32 = 210.0;
 /// The edge of a step that can be ordered now.
 const READY: Color32 = Color32::from_rgb(250, 240, 214);
+/// The red over a step the player can't pay for. It rises as high as on the
+/// build menu's tiles, but these pictures are larger, and all a step is
+/// known by at a glance: the red lets them through.
+const SHORT_WASH: Color32 = Color32::from_rgba_premultiplied(46, 9, 7, 60);
 
 /// One thing to research.
 #[derive(Clone)]
@@ -609,7 +613,7 @@ fn paint_step(ui: &Ui, rect: Rect, tile: &Tile, hovered: bool, badge: bool) {
         Stand::Short => {
             let cover = cost::short_cover(&tile.price.unwrap_or_default(), &tile.short);
             let top = picture.bottom() - picture.height() * cover;
-            painter.rect_filled(picture.with_min_y(top), 0.0, super::SHORT_RED);
+            painter.rect_filled(picture.with_min_y(top), 0.0, SHORT_WASH);
             painter.hline(picture.x_range(), top, Stroke::new(1.0, palette::DANGER));
         }
         _ => {}
@@ -1025,25 +1029,34 @@ fn paint_lying(ui: &Ui, rect: Rect, line: &Line, step: &Step, hovered: bool) {
     paint_step(ui, picture, tile, hovered, true);
     let words = rect.with_min_x(picture.right() + 6.0).shrink(2.0);
     let room = words.width() - 2.0;
-    let heading = line
-        .heading(step)
-        .filter(|_| rect.height() >= 40.0)
-        .map(|text| theme::display_galley(ui, &text, 8.5, 0.5, palette::GOLD));
     let ink = ink(tile, hovered);
     let name = one_line(&painter, &tile.title, 13.0, room, ink);
     let foot = Foot::new(&painter, tile, room, 12.0);
-    // The marks, where nothing says which step it is.
-    let marks = line.steps.len() > 1 && heading.is_none() && rect.height() >= 40.0;
+    // A price on two lines takes the place of what is over the name, and on
+    // the lowest tile has none itself: the tooltip says it.
+    let left = words.height() + 1.0 - name.size().y - foot.size().y;
+    let foot = Some(foot).filter(|_| left >= 0.0);
+    let heading = line
+        .heading(step)
+        .map(|text| theme::display_galley(ui, &text, 8.5, 0.5, palette::GOLD));
     let above = heading.as_ref().map_or(0.0, |text| text.size().y - 2.0);
-    let below = if marks { 6.0 } else { 0.0 };
-    let height = above + name.size().y + foot.size().y + below;
+    let heading = heading.filter(|_| foot.is_some() && above <= left);
+    let above = if heading.is_some() { above } else { 0.0 };
+    // The marks, where nothing says which step it is.
+    const BELOW: f32 = 6.0;
+    let marks = line.steps.len() > 1 && heading.is_none() && foot.is_some() && BELOW <= left;
+    let below = if marks { BELOW } else { 0.0 };
+    let foot_height = foot.as_ref().map_or(0.0, |foot| foot.size().y);
+    let height = above + name.size().y + foot_height + below;
     let top = words.center().y - height / 2.0;
     if let Some(heading) = heading {
         painter.galley(pos2(words.left(), top), heading, palette::GOLD);
     }
     let middle = top + above + name.size().y;
     painter.galley(pos2(words.left(), top + above), name, ink);
-    foot.paint(&painter, pos2(words.left(), middle));
+    if let Some(foot) = foot {
+        foot.paint(&painter, pos2(words.left(), middle));
+    }
     if marks {
         let strip = Rect::from_min_max(
             pos2(words.left(), top + height - 3.0),
