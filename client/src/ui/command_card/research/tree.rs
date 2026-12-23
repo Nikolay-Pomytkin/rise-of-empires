@@ -61,12 +61,9 @@ impl Layout {
         let grid = AGES as f32 * (side + GAP) - GAP;
         let bar = if whole { 0.0 } else { BAR };
         let size = vec2(names + grid + bar, head + height) + vec2(margin, margin) * 2.0;
-        // As wide as the menu under it, if that is about its own width.
-        let width = if (menu.width() - size.x).abs() < 14.0 {
-            menu.width()
-        } else {
-            size.x
-        };
+        // As wide as the menu under it, if that is only a little wider.
+        let spare = menu.width() - size.x;
+        let width = size.x + if spare < 14.0 { spare.max(0.0) } else { 0.0 };
         let left = menu
             .left()
             .min(screen.right() - width - 8.0)

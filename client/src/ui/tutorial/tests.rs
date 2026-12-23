@@ -1272,7 +1272,11 @@ fn research_the_tutorial_outlines_is_always_on_a_tile_of_the_library() {
         // Whichever of them the player is on, however far the research is.
         let facts = play.facts();
         let tiles = command_card::next_steps(&play.session, BuildingType::Library);
-        for goal in steps {
+        // The tutorial is past a goal as soon as it is reached.
+        for goal in steps
+            .into_iter()
+            .filter(|goal| !reached(*goal, &facts, None))
+        {
             let Some(Focus::Research(ids)) = help::focus(goal, &facts) else {
                 continue;
             };

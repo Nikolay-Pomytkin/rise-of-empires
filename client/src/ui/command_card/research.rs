@@ -817,7 +817,14 @@ pub(super) fn card(ui: &mut Ui, menu: f32, shelf: &Shelf, tree: Tree) -> Option<
     let width = tile_width(menu);
     let (clicked, button, words) = if width < STANDING {
         let (clicked, button) = lying(ui, card, shelf, true);
-        let words = card.with_min_y(button.bottom() + 6.0);
+        // Beside the button in a row it doesn't fill, or else under it.
+        let beside = Rect::from_min_max(button.right_top() + vec2(NOTES_GAP, 0.0), card.max);
+        let under = card.with_min_y(button.bottom() + 6.0);
+        let words = if beside.width() > 100.0 {
+            beside
+        } else {
+            under
+        };
         (clicked, button, words)
     } else {
         let clicked = standing(ui, card, shelf, width);
@@ -1031,7 +1038,8 @@ fn paint_lying(ui: &Ui, rect: Rect, line: &Line, step: &Step, hovered: bool) {
     let room = words.width() - 2.0;
     let ink = ink(tile, hovered);
     let name = one_line(&painter, &tile.title, 13.0, room, ink);
-    let foot = Foot::new(&painter, tile, room, 12.0);
+    const FOOT: f32 = 12.0;
+    let foot = Foot::new(&painter, tile, room, FOOT);
     // A price on two lines takes the place of what is over the name, and on
     // the lowest tile has none itself: the tooltip says it.
     let left = words.height() + 1.0 - name.size().y - foot.size().y;
@@ -1042,9 +1050,12 @@ fn paint_lying(ui: &Ui, rect: Rect, line: &Line, step: &Step, hovered: bool) {
     let above = heading.as_ref().map_or(0.0, |text| text.size().y - 2.0);
     let heading = heading.filter(|_| foot.is_some() && above <= left);
     let above = if heading.is_some() { above } else { 0.0 };
-    // The marks, where nothing says which step it is.
+    // The marks, where nothing says which step it is: if there is room for
+    // them under a price as well, or tiles side by side would differ.
     const BELOW: f32 = 6.0;
-    let marks = line.steps.len() > 1 && heading.is_none() && foot.is_some() && BELOW <= left;
+    let least = words.height() + 1.0 - name.size().y - cost::glyph(FOOT);
+    let marks = line.steps.len() > 1 && heading.is_none() && foot.is_some();
+    let marks = marks && BELOW <= left.min(least);
     let below = if marks { BELOW } else { 0.0 };
     let foot_height = foot.as_ref().map_or(0.0, |foot| foot.size().y);
     let height = above + name.size().y + foot_height + below;

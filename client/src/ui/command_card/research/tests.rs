@@ -292,14 +292,17 @@ fn the_tree_leaves_the_tabs_and_the_resources_free_and_its_pictures_large() {
     }
 }
 
-/// A step in each of the ways it can stand.
-fn standings(step: &Step) -> [Step; 5] {
+/// A step in each of the ways it can stand: one that is done has no other.
+fn standings(step: &Step) -> Vec<Step> {
+    if step.tile.done {
+        return vec![step.clone()];
+    }
     let with = |change: fn(&mut Tile)| {
         let mut step = step.clone();
         change(&mut step.tile);
         step
     };
-    [
+    vec![
         step.clone(),
         with(|tile| (tile.blocker, tile.subtitle) = (None, String::new())),
         with(|tile| {
