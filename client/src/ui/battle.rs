@@ -407,6 +407,17 @@ impl BattleNews {
         self.ending.is_some() && !self.dismissed && !self.held
     }
 
+    /// While that screen is up: whether the player has won, or lost. Neither,
+    /// if it tells of a match they were already out of.
+    pub(crate) fn outcome(&self) -> Option<bool> {
+        let report = self.ending.as_ref().filter(|_| self.ending_shown())?;
+        match report.outcome {
+            Ending::Victory => Some(true),
+            Ending::Defeat => Some(false),
+            Ending::Finished { .. } => None,
+        }
+    }
+
     /// Keep the end-of-match screen back, or let it come up. The tutorial's
     /// player may win before its last step, and still has things to learn.
     pub fn hold(&mut self, held: bool) {

@@ -265,8 +265,9 @@ impl Mixer {
         // Never retain decoded music from every era. A fading voice owns
         // what it still needs. Only fetch the battle score when fighting.
         self.bank.clips.retain(|&key, _| {
-            let keep =
-                !music::TRACKS.contains(&key) || key == theme || (key == music::BATTLE && in_game);
+            let keep = !music::TRACKS.contains(&key)
+                || key == theme
+                || (key == self.score.fight() && in_game);
             if !keep {
                 out.forget(key);
             }
@@ -275,7 +276,7 @@ impl Mixer {
         if settings.music_volume > 0.0 {
             self.bank.load(server, assets, out, theme);
             if in_game && self.score.in_battle() {
-                self.bank.load(server, assets, out, music::BATTLE);
+                self.bank.load(server, assets, out, self.score.fight());
             }
         }
         if in_game {
@@ -415,6 +416,9 @@ fn mix(
             .watching
             .as_ref()
             .is_some_and(|p| p.paused || p.jump_to.is_some() || p.broken.is_some());
+    // A replay's end is no news, and a match may be played on after its own.
+    let ended = news.outcome().filter(|_| in_game && !session.watching());
+    mixer.score.end(ended);
     let era = if in_game {
         session
             .info
@@ -449,7 +453,7 @@ fn mix(
     mixer.sync_clips(
         &server,
         &clips,
-        music::theme(era),
+        mixer.score.piece(era),
         &settings,
         in_game && !loading.waiting(),
     );
