@@ -1088,7 +1088,7 @@ fn opponents() -> Page {
     ] {
         let _ = writeln!(body, "<li><b>{}</b> {description}</li>", strategy.label());
     }
-    body.push_str("</ul>\n<p>On Easy an army marches directly on a city. On Medium and Hard, watch for troops coming around the side. They can raid a staffed workplace if it lacks defenders, then rejoin the main attack. A few soldiers near an exposed farm can deter a raid. Raid them yourself, and Medium and Hard send as many as it takes, riders after riders, while the rest of the army goes on with its plans. Easy sends everyone.</p>\n");
+    body.push_str("</ul>\n<p>On Easy an army marches directly on a city. On Medium and Hard, watch for troops coming around the side. They can raid a staffed workplace if it lacks defenders, then rejoin the main attack. A few soldiers near an exposed farm can deter a raid. Don't count on leading their guards into an ambush: on Medium and Hard they turn back a few tiles outside their border.</p>\n");
     let scouts = |level| sim::systems::AiProfile::for_difficulty(level).scouts;
     let _ = writeln!(
         body,
@@ -1098,7 +1098,7 @@ fn opponents() -> Page {
         scouts(AiDifficulty::Easy),
     );
     body.push_str("<p>On Medium and Hard they train the soldiers that beat the ones they have seen, so an army of one kind won't last: archers will meet cavalry, cavalry will meet infantry and infantry will meet archers. What they haven't seen they can't answer. They also have more of the soldiers that their ruler makes stronger.</p>\n");
-    body.push_str("<p>Opponents can guard gates and narrow approaches, withdraw wounded troops and call back as many of an expedition as it takes when a city is in danger or raiders are among their citizens. On water maps they can send a warship to cover a landing and wait for most soldiers to get ashore before advancing.</p>\n");
+    body.push_str("<p>Opponents can guard gates and narrow approaches, withdraw wounded troops and call an expedition back to defend the capital. On water maps they can send a warship to cover a landing and wait for most soldiers to get ashore before advancing.</p>\n");
     body.push_str("<p>Medium and Hard opponents use <a href=\"combat.html#aircraft\">aircraft</a>. Their squadrons go where they cost you most and are shot at least: siege engines on the way to their cities, whatever shoots at their army while it takes one of yours, then universities with their scholars, oil wells and refineries. Guns by twos and threes keep them away. They bomb only what they have seen, so a single squadron over your city is there to look, and the others come if it finds something. Once they have seen your airfield, or you have raided them, they put up guns where bombs would hurt them most, and more for every raid that comes home.</p>\n");
     let _ = writeln!(
         body,

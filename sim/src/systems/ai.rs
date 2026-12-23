@@ -17,7 +17,6 @@
 //! given, that generator's state included.
 
 mod air;
-mod defence;
 mod economy;
 mod growth;
 mod intel;
@@ -151,10 +150,6 @@ pub struct AiProfile {
     /// Whether it trains the soldiers that beat those it has seen, and more
     /// of those its ruler makes stronger, rather than the usual mix.
     pub answers: bool,
-    /// Whether it meets those who come onto its land with as many as that
-    /// takes, and leaves the rest to what they are doing. Else everyone at
-    /// home goes after the nearest, and nobody sets out meanwhile.
-    pub measured: bool,
 }
 
 /// The even-handed workforce: food pays for every unit, wood for every
@@ -198,7 +193,6 @@ impl AiProfile {
             mends: false,
             scouts: 0,
             answers: false,
-            measured: false,
         };
         match difficulty {
             // Minutes, at 20 ticks a second.
@@ -234,7 +228,6 @@ impl AiProfile {
                 mends: true,
                 scouts: 2,
                 answers: true,
-                measured: true,
                 ..plain
             },
             AiDifficulty::Hard => Self {
@@ -258,7 +251,6 @@ impl AiProfile {
                 mends: true,
                 scouts: 2,
                 answers: true,
-                measured: true,
                 ..plain
             },
             // The tutorial's rival: a small town and a guard of two, which
@@ -4839,7 +4831,6 @@ fn muster_post(home: &BuildingView, index: usize) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     mod air;
-    mod defence;
     mod growth;
     mod intel;
     mod land;

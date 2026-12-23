@@ -59,6 +59,8 @@ fn it_trains_more_of_what_beats_the_army_it_has_seen() {
         assert_eq!(*most.0, answer, "{theirs:?}: {many:?}");
         // Never without infantry: they take the cities.
         assert!(many[&Infantry] >= 0.24, "{theirs:?}: {many:?}");
+        let all: f32 = many.values().sum();
+        assert!((all - 1.).abs() < 0.001, "{theirs:?}: {many:?}");
     }
     // Everyone beats mounted archers, and infantry and cavalry most.
     let mix = mix(&against(&[(MountedArcher, 30)]));
@@ -77,6 +79,9 @@ fn a_ruler_who_makes_a_kind_stronger_has_more_of_it() {
     ] {
         let theirs = mix(&ruled(Table::new(), empire, leader));
         assert!(theirs[&unit] > usual[&unit] * 1.2, "{leader}: {theirs:?}");
+        // Whoever they are known for is most of their army.
+        let most = theirs.iter().max_by(|a, b| a.1.total_cmp(b.1)).unwrap();
+        assert_eq!(*most.0, unit, "{leader}: {theirs:?}");
         // They answer what they see all the same.
         for (foe, answer) in [(Infantry, Archer), (Archer, Cavalry), (Cavalry, Infantry)] {
             let facing = mix(&ruled(against(&[(foe, 30)]), empire, leader));
@@ -109,6 +114,37 @@ fn it_trains_next_what_its_army_is_shortest_of() {
         t.unit(Cavalry, None);
     }
     assert_eq!(next(&t)[0], Infantry);
+    // What they cost counts, not how many they are: twelve horsemen are worth
+    // more than nineteen on foot.
+    let mut t = Table::new();
+    for (unit, count) in [(Infantry, 19), (Archer, 12), (Cavalry, 12)] {
+        for _ in 0..count {
+            t.unit(unit, None);
+        }
+    }
+    assert_eq!(next(&t)[0], Infantry);
+}
+
+#[test]
+fn a_kind_is_stronger_with_a_better_blow_better_armour_or_faster_legs() {
+    let of = |unit| BTreeMap::from([(unit, 10)]);
+    for better in [
+        Modifiers {
+            attack_percent: of(Cavalry),
+            ..Modifiers::default()
+        },
+        Modifiers {
+            armor_bonus: of(Cavalry),
+            ..Modifiers::default()
+        },
+        Modifiers {
+            speed_percent: of(Cavalry),
+            ..Modifiers::default()
+        },
+    ] {
+        assert!(better.strengthens(Cavalry) && !better.strengthens(Infantry));
+    }
+    assert!(!Modifiers::default().strengthens(Cavalry));
 }
 
 #[test]

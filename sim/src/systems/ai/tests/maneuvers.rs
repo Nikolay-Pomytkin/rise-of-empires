@@ -158,6 +158,50 @@ fn only_staffed_exposed_workplaces_in_sight_draw_a_short_raid() {
 }
 
 #[test]
+fn guards_follow_nobody_home() {
+    // One of its soldiers, `x` tiles from its town, is after a horseman at
+    // `foe`.
+    let turns_back = |x: f32, foe: Option<f32>, at_blows: bool, profile: &AiProfile| {
+        let mut t = army();
+        t.view.buildings.last_mut().unwrap().x = 60.;
+        let target = foe.map(|foe| {
+            let id = t.unit(UnitType::Cavalry, None);
+            let u = t.view.units.last_mut().unwrap();
+            (u.owner, u.x) = (RIVAL, foe);
+            id
+        });
+        let u = &mut t.view.units[0];
+        (u.x, u.engaged, u.moving, u.in_range) = (x, true, true, at_blows);
+        u.target = target;
+        let id = u.id;
+        let orders = t.decide_as(profile, 1, &mut fresh());
+        let back = |order: &GameCommand| match order {
+            GameCommand::Move {
+                entities, target_x, ..
+            } => entities.contains(&id) && target_x.abs() < 14.,
+            _ => false,
+        };
+        orders.iter().any(back)
+    };
+    // Its land ends 22 tiles out.
+    let hard = commander(Strategy::Expansionist);
+    let after = |x: f32| turns_back(x, Some(x + 6.), false, &hard);
+    assert_eq!([18., 29., 31.].map(after), [false, false, true]);
+    // Whoever is at blows fights on, and whoever is on the way to somebody
+    // on its land goes on, also one who hasn't met him yet.
+    assert!(!turns_back(31., Some(32.), true, &hard));
+    assert!(!turns_back(40., Some(18.), false, &hard));
+    assert!(!turns_back(40., None, false, &hard));
+    // One that never sets out calls back everyone who is that far off, and
+    // Easy lets them run.
+    let peaceful = AiProfile::for_difficulty(AiDifficulty::Peaceful);
+    let far = |x: f32| turns_back(x, None, true, &peaceful);
+    assert_eq!([29., 31.].map(far), [false, true]);
+    let easy = AiProfile::for_difficulty(AiDifficulty::Easy);
+    assert!(!turns_back(31., Some(37.), false, &easy));
+}
+
+#[test]
 fn wounded_troops_fall_back_and_an_emergency_recalls_the_rest() {
     let mut t = army();
     let mut mind = fresh();
@@ -835,26 +879,17 @@ fn a_wave_is_half_the_army_its_age_calls_for() {
 #[test]
 fn a_few_intruders_do_not_keep_its_whole_army_at_home() {
     let p = commander(Strategy::Warmonger);
-    // How many set out for the rival's city, those who come at it from the
-    // side among them.
-    let march = |intruders: usize| {
+    let marches = |intruders: usize| {
         let mut t = army();
         soldiers(&mut t, RIVAL, intruders, (4., 8.));
-        t.decide_as(&p, 100, &mut fresh())
-            .iter()
-            .map(|c| match c {
-                GameCommand::AttackMove {
-                    entities, target_x, ..
-                }
-                | GameCommand::Move {
-                    entities, target_x, ..
-                } if *target_x >= 28. => entities.len(),
-                _ => 0,
-            })
-            .sum::<usize>()
+        let commands = t.decide_as(&p, 100, &mut fresh());
+        commands.iter().any(|c| {
+            matches!(c, GameCommand::AttackMove { entities, target_x, .. }
+                if *target_x == 32. && entities.len() >= 5)
+        })
     };
-    // Its horsemen see to the one, and the rest of the wave goes.
-    assert_eq!([0, 1, 3].map(march), [8, 6, 0]);
+    assert!(marches(0) && marches(1));
+    assert!(!marches(3));
 }
 
 #[test]
