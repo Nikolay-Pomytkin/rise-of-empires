@@ -132,7 +132,6 @@ pub struct AiAircraft<'w, 's> {
             &'static Unit,
             &'static Squadron,
             &'static Health,
-            Has<Airborne>,
         ),
     >,
     bases: Query<'w, 's, (&'static SimEntity, &'static AirBase)>,
@@ -146,7 +145,7 @@ pub(super) fn look_up(
     data: &GameData,
 ) -> Sky {
     let mut sky = Sky::default();
-    for (sim, owner, at, unit, squadron, health, airborne) in aircraft.squadrons.iter() {
+    for (sim, owner, at, unit, squadron, health) in aircraft.squadrons.iter() {
         if health.is_dead() {
             continue;
         }
@@ -156,9 +155,9 @@ pub(super) fn look_up(
             at: (at.x, at.z),
             tier: unit.tier,
             base: squadron.base,
-            ready: !airborne && squadron.ready(),
+            ready: squadron.ready(),
             bombing: match squadron.mission {
-                Mission::Raid { target, .. } if airborne && squadron.laden => target,
+                Mission::Raid { target, .. } => target,
                 _ => None,
             },
             struck: squadron.strikes > 0,
@@ -453,11 +452,11 @@ impl<'a> Turn<'a> {
             };
             if town {
                 // Only for the army that is taking it: bombs don't.
-                let floor = shared::city_floor(b.most_hit_points);
-                if besieged.iter().all(|t| t.id != b.id) || b.hit_points <= floor + load / 2 {
+                if besieged.iter().all(|t| t.id != b.id) {
                     continue;
                 }
-                mark.hp = b.hit_points - floor;
+                let floor = shared::city_floor(b.most_hit_points);
+                mark.hp = b.hit_points.saturating_sub(floor);
                 let share = mark.hp as f32 / b.most_hit_points.max(1) as f32;
                 (mark.worth, mark.piecemeal) = (CITY_WORTH * share, true);
                 mark.pressing = true;
@@ -467,8 +466,8 @@ impl<'a> Turn<'a> {
                 }
                 mark.hp += b.most_hit_points * GOES_UP / 100;
                 mark.worth = def.cost.total() as f32;
-            } else if b.under_construction || b.building_type.is_wall() {
-                // Up before anyone is there, or not worth a bomb.
+            } else if b.under_construction {
+                // Up before anyone is there.
                 continue;
             } else {
                 mark.worth = self.cost_of_losing(b, &crews);

@@ -11,7 +11,7 @@ use shared::*;
 const RATE: u32 = 20;
 
 /// Two humans on open land, in `age` with everything a town may need.
-pub(super) fn air_match(age: &str) -> (SimRuntime, Vec<SkirmishLayout>) {
+pub(crate) fn air_match(age: &str) -> (SimRuntime, Vec<SkirmishLayout>) {
     let setup = SkirmishSetup {
         map: MapKind::Open,
         extra_humans: 1,
@@ -53,7 +53,7 @@ pub(super) fn at_tier(runtime: &mut SimRuntime, player: PlayerId, unit: UnitType
     }
 }
 
-pub(super) fn building(
+pub(crate) fn building(
     runtime: &mut SimRuntime,
     kind: BuildingType,
     player: PlayerId,
@@ -85,7 +85,7 @@ pub(super) fn squadrons(
 }
 
 /// An airfield of `player`'s with `count` squadrons.
-pub(super) fn airfield(
+pub(crate) fn airfield(
     runtime: &mut SimRuntime,
     player: PlayerId,
     place: (f32, f32),
@@ -98,7 +98,7 @@ pub(super) fn airfield(
     (base, home)
 }
 
-pub(super) fn raid(bases: &[EntityId], (x, z): (f32, f32)) -> GameCommand {
+pub(crate) fn raid(bases: &[EntityId], (x, z): (f32, f32)) -> GameCommand {
     GameCommand::Raid {
         bases: bases.to_vec(),
         target_x: x,

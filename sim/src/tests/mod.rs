@@ -2,7 +2,7 @@
 
 mod ai;
 mod ai_air;
-mod air;
+pub(crate) mod air;
 mod air_lab;
 mod castle;
 mod combat;
