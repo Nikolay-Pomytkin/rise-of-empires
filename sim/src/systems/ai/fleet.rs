@@ -52,8 +52,10 @@ const BERTH: f32 = 16.;
 const SIDE_BY_SIDE: f32 = 14.;
 /// Rivals' ships this near its own, in tiles, are met or fled from.
 const IN_THE_WAY: f32 = 16.;
-/// And this near anything of its own, they are a raid.
+/// And this near anything of its own, they are a raid. Its ships come for one
+/// that is no further than this to sail, in tiles.
 const RAIDS_WITHIN: f32 = 18.;
+const FAR_FOR_A_RAID: f32 = 150.;
 /// It takes on ships it is worth this many times as much as, and breaks off
 /// a fight once it is worth less than this many times as much.
 const TAKES_ON: f32 = 1.2;
@@ -89,10 +91,11 @@ const SOLDIER_WORTH: f32 = 160.;
 const CITY_WORTH: f32 = 2500.;
 /// Of what another building cost, the share that counts, in percent.
 const BUILDING_SHARE: f32 = 40.;
-/// It sails this far for people, in tiles, for a building, and to a landing.
+/// It sails this far for people, in tiles, and to a landing. To the other
+/// side of a great land it can be 400.
 const FAR_FOR_PEOPLE: f32 = 60.;
-const FAR_FOR_A_BUILDING: f32 = 220.;
 const FAR_FOR_A_LANDING: f32 = 100.;
+const FARTHEST: f32 = 600.;
 /// Tiles to a side of the squares it reckons a voyage by.
 const SQUARE: i32 = 8;
 /// Seconds it takes to aim and turn about, on top of sailing and shooting.
@@ -106,7 +109,7 @@ const TOO_DEAR: f32 = 0.35;
 
 /// It sails along a rival's shore from one look-out to the next, no longer
 /// than this for each, and rests this long after a round that found nothing.
-const LOOK_OUT_FOR: u64 = 120 * SECOND;
+const LOOK_OUT_FOR: u64 = 240 * SECOND;
 const RESTS: u64 = 90 * SECOND;
 /// How far from a city the shore it looks at may be, in tiles.
 const SHORE_WITHIN: i32 = 44;
@@ -143,18 +146,6 @@ fn distance(a: Point, b: Point) -> f32 {
     shared::distance(a.0, a.1, b.0, b.1)
 }
 
-/// The steps from a tile or a square to those around it.
-const AROUND: [(i32, i32); 8] = [
-    (1, 0),
-    (1, 1),
-    (0, 1),
-    (-1, 1),
-    (-1, 0),
-    (-1, -1),
-    (0, -1),
-    (1, -1),
-];
-
 type Tile = (i16, i16);
 
 fn tile((x, z): Point) -> Tile {
@@ -184,10 +175,15 @@ pub struct Waters {
     /// How many steps inland each tile is, row by row: none for water, and a
     /// step to a corner is one too.
     inland: Vec<u8>,
-    /// The map in squares of [`SQUARE`] tiles, row by row and this many to a
-    /// row: for each, which of those [`AROUND`] it a ship can sail on to, a
-    /// bit for each.
-    chart: Vec<u8>,
+    /// The chart: the water in squares of [`SQUARE`] tiles, and with land
+    /// across one in pieces that hang together. For each tile the piece it is
+    /// in, 0 for land.
+    pieces: Vec<u16>,
+    /// For each piece those beside it, with the tiles from the middle of the
+    /// one to the middle of the other.
+    beside: Vec<Vec<(u16, u16)>>,
+    /// The first piece of each square, row by row, and squares to a row.
+    first: Vec<u16>,
     squares: i32,
 }
 
@@ -220,27 +216,80 @@ impl Waters {
         };
         tiles.iter().for_each(|tile| step(tile, 1));
         tiles.iter().rev().for_each(|tile| step(tile, -1));
-        // From one square to the next wherever two tiles of water meet.
-        let squares = (2 * half) / SQUARE + 1;
-        let mut chart = vec![0u8; (squares * squares) as usize];
-        let square = |c: i32| (c + half) / SQUARE;
-        let wet = |x: i32, z: i32| x.abs() <= half && z.abs() <= half && inland[index(x, z)] == 0;
-        for &(x, z) in tiles.iter().filter(|&&(x, z)| wet(x, z)) {
-            let here = &mut chart[(square(z) * squares + square(x)) as usize];
-            for (dx, dz) in AROUND {
-                let next = (square(x + dx) - square(x), square(z + dz) - square(z));
-                if next != (0, 0) && wet(x + dx, z + dz) {
-                    let way = AROUND.iter().position(|&way| way == next);
-                    *here |= way.map_or(0, |bit| 1 << bit);
-                }
-            }
-        }
-        Self {
+        let mut waters = Self {
             seas: map.water_regions(),
             half,
             inland,
-            chart,
-            squares,
+            pieces: vec![0; side * side],
+            beside: vec![vec![]],
+            first: vec![],
+            squares: 2 * half / SQUARE + 1,
+        };
+        waters.draw_the_chart();
+        waters
+    }
+
+    /// The tile at `x`, `z` in the lists that have one entry for each.
+    fn index(&self, x: i32, z: i32) -> Option<usize> {
+        let half = self.half;
+        let on_map = x.abs() <= half && z.abs() <= half;
+        on_map.then(|| ((z + half) * (2 * half + 1) + x + half) as usize)
+    }
+
+    fn draw_the_chart(&mut self) {
+        // The water of each square, piece by piece.
+        let mut middles: Vec<Point> = vec![(0., 0.)];
+        for square in 0..self.squares * self.squares {
+            self.first.push(middles.len() as u16);
+            let x0 = square % self.squares * SQUARE - self.half;
+            let z0 = square / self.squares * SQUARE - self.half;
+            let here =
+                |x: i32, z: i32| (x0..x0 + SQUARE).contains(&x) && (z0..z0 + SQUARE).contains(&z);
+            for (dx, dz) in (0..SQUARE * SQUARE).map(|i| (i % SQUARE, i / SQUARE)) {
+                let mut next = vec![(x0 + dx, z0 + dz)];
+                let (mut tiles, mut sum) = (0., (0., 0.));
+                while let Some((x, z)) = next.pop() {
+                    let Some(i) = self.index(x, z).filter(|_| here(x, z)) else {
+                        continue;
+                    };
+                    if self.inland[i] == 0 && self.pieces[i] == 0 {
+                        self.pieces[i] = middles.len() as u16;
+                        tiles += 1.;
+                        sum = (sum.0 + x as f32, sum.1 + z as f32);
+                        next.extend([(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)]);
+                    }
+                }
+                if tiles > 0. {
+                    middles.push((sum.0 / tiles, sum.1 / tiles));
+                }
+            }
+        }
+        self.first.push(middles.len() as u16);
+        // Two pieces are beside each other where their tiles are, and over a
+        // corner if there is nothing but water round it.
+        self.beside.resize(middles.len(), vec![]);
+        for (x, z) in
+            (-self.half..=self.half).flat_map(|z| (-self.half..=self.half).map(move |x| (x, z)))
+        {
+            let piece = |x, z| self.index(x, z).map_or(0, |i| self.pieces[i]);
+            let [a, b, c, d] = [
+                piece(x, z),
+                piece(x + 1, z),
+                piece(x, z + 1),
+                piece(x + 1, z + 1),
+            ];
+            let open = [a, b, c, d].iter().all(|&piece| piece != 0);
+            let over = [(a, d), (b, c)].into_iter().filter(|_| open);
+            for (p, q) in [(a, b), (a, c)].into_iter().chain(over) {
+                let known = |(other, _): &(u16, u16)| *other == q;
+                if p == 0 || q == 0 || p == q || self.beside[p as usize].iter().any(known) {
+                    continue;
+                }
+                let far = distance(middles[p as usize], middles[q as usize]);
+                let far = far.round().max(1.) as u16;
+                self.beside[p as usize].push((q, far));
+                self.beside[q as usize].push((p, far));
+            }
         }
     }
 
@@ -253,29 +302,28 @@ impl Waters {
         (along(at.0), along(at.1))
     }
 
+    /// The piece of water `at` is in.
+    fn piece(&self, at: Point) -> Option<u16> {
+        let (x, z) = ((at.0 + 0.5).floor() as i32, (at.1 + 0.5).floor() as i32);
+        let piece = self.pieces[self.index(x, z)?];
+        (piece != 0).then_some(piece)
+    }
+
     /// How far ships at `from` have to sail to wherever is no further than
-    /// [`FAR_FOR_A_BUILDING`].
+    /// [`FARTHEST`].
     pub(super) fn voyage(&self, from: Point) -> Voyage<'_> {
-        let farthest = FAR_FOR_A_BUILDING as u16;
-        let mut far = vec![u16::MAX; self.chart.len()];
-        let (x, z) = self.square(from);
-        let start = (z * self.squares + x) as usize;
-        far[start] = 0;
-        let mut next = std::collections::VecDeque::from([start]);
+        let farthest = FARTHEST as u16;
+        let mut far = vec![u16::MAX; self.beside.len()];
+        let mut next = std::collections::VecDeque::new();
+        if let Some(start) = self.piece(from) {
+            far[start as usize] = 0;
+            next.push_back(start);
+        }
         while let Some(here) = next.pop_front() {
-            for (bit, (dx, dz)) in AROUND.into_iter().enumerate() {
-                if self.chart[here] & (1 << bit) == 0 {
-                    continue;
-                }
-                let there = (here as i32 + dz * self.squares + dx) as usize;
-                let step = if dx != 0 && dz != 0 {
-                    SQUARE * 7 / 5
-                } else {
-                    SQUARE
-                };
-                let sails = far[here] + step as u16;
-                if sails < far[there] && sails <= farthest {
-                    far[there] = sails;
+            for &(there, tiles) in &self.beside[here as usize] {
+                let sails = far[here as usize] + tiles;
+                if sails < far[there as usize] && sails <= farthest {
+                    far[there as usize] = sails;
                     next.push_back(there);
                 }
             }
@@ -296,22 +344,18 @@ impl Waters {
     /// `at` is no nearer to the water than this, in tiles.
     pub(super) fn inland(&self, at: Point) -> f32 {
         let (x, z) = ((at.0 + 0.5).floor() as i32, (at.1 + 0.5).floor() as i32);
-        if x.abs() > self.half || z.abs() > self.half {
-            return 0.;
-        }
-        let side = (2 * self.half + 1) as usize;
-        let i = (z + self.half) as usize * side + (x + self.half) as usize;
-        (f32::from(self.inland[i]) - 1.).max(0.)
+        let steps = self.index(x, z).map_or(0, |i| self.inland[i]);
+        (f32::from(steps) - 1.).max(0.)
     }
 }
 
 /// How far it is from one place on the water to others for a ship, round
-/// whatever land is between: by the squares of the chart, so not to the tile.
+/// whatever land is between: by the pieces of the chart, so not to the tile.
 pub(super) struct Voyage<'w> {
     waters: &'w Waters,
     from: Point,
-    /// Tiles to each square, `u16::MAX` for those too far off, or out of
-    /// reach.
+    /// Tiles to each piece, `u16::MAX` for those too far off, or where no ship
+    /// gets to.
     far: Vec<u16>,
 }
 
@@ -319,11 +363,7 @@ impl Voyage<'_> {
     /// Tiles to the water at `at`. `None` if no ship gets there, or it is too
     /// far.
     pub(super) fn to(&self, at: Point) -> Option<f32> {
-        if !self.waters.join(self.from, at) {
-            return None;
-        }
-        let (x, z) = self.waters.square(at);
-        let far = self.far[(z * self.waters.squares + x) as usize];
+        let far = self.far[self.waters.piece(at)? as usize];
         let straight = distance(self.from, at);
         (far < u16::MAX).then(|| straight.max(f32::from(far) - SQUARE as f32))
     }
@@ -331,11 +371,13 @@ impl Voyage<'_> {
     /// Tiles to the nearest water within `reach` of `at`, or less. `None` if
     /// there is none a ship gets to.
     fn toward(&self, at: Point, reach: f32) -> Option<f32> {
-        let (x0, z0) = self.waters.square((at.0 - reach, at.1 - reach));
-        let (x1, z1) = self.waters.square((at.0 + reach, at.1 + reach));
+        let waters = self.waters;
+        let (x0, z0) = waters.square((at.0 - reach, at.1 - reach));
+        let (x1, z1) = waters.square((at.0 + reach, at.1 + reach));
+        // Those of the squares of a row follow one another.
         let row = |z: i32| {
-            let at = |x: i32| self.far[(z * self.waters.squares + x) as usize];
-            (x0..=x1).map(at).min()
+            let first = |x: i32| waters.first[(z * waters.squares + x) as usize] as usize;
+            self.far[first(x0)..first(x1 + 1)].iter().min().copied()
         };
         let least = (z0..=z1).filter_map(row).min()?;
         let straight = (distance(self.from, at) - reach).max(0.);
@@ -1018,10 +1060,14 @@ impl<'a> Turn<'a> {
             self.fleet.errand = None;
             return;
         }
+        let Some(waters) = self.rules.waters else {
+            return;
+        };
         let heart = self.heart(&fit);
+        let voyage = waters.voyage(heart);
         let foes: Vec<Foe> = foes
             .into_iter()
-            .filter(|foe| self.sails_to(heart, foe.at))
+            .filter(|foe| voyage.to(foe.at).is_some())
             .collect();
         let (here, behind): (Vec<_>, Vec<_>) = fit
             .iter()
@@ -1035,7 +1081,7 @@ impl<'a> Turn<'a> {
         // Somebody in its way, or else at what is its own.
         let close = |foe: &&Foe| distance(foe.at, heart) <= IN_THE_WAY;
         let met = nearest(foes.iter().filter(close), heart);
-        if let Some(foe) = met.or_else(|| self.raid(heart, &foes)) {
+        if let Some(foe) = met.or_else(|| self.raid(&voyage, &foes)) {
             let with_it = |other: &&Foe| close(other) || distance(other.at, foe.at) <= SIDE_BY_SIDE;
             let them: Vec<Foe> = foes.iter().filter(with_it).copied().collect();
             let might: Might = them.iter().map(|foe| foe.might).sum();
@@ -1054,10 +1100,6 @@ impl<'a> Turn<'a> {
             return;
         }
         let port = harbour.filter(|&at| !in_danger(&avoids, at));
-        let Some(waters) = self.rules.waters else {
-            return;
-        };
-        let voyage = waters.voyage(heart);
         // The way its army goes, if they are there in time and nobody is
         // about whom they couldn't meet there.
         let landing = self.fleet.landing.map(|landing| middle(landing.sea));
@@ -1081,7 +1123,7 @@ impl<'a> Turn<'a> {
         // about who could stop it.
         let rules = ours.beats(strongest, RULES_THE_WAVES);
         let within = if rules {
-            (FAR_FOR_PEOPLE, FAR_FOR_A_BUILDING)
+            (FAR_FOR_PEOPLE, FARTHEST)
         } else {
             (FAR_FOR_PEOPLE / 2., 0.)
         };
@@ -1282,9 +1324,9 @@ impl<'a> Turn<'a> {
         self.march(told, at);
     }
 
-    /// The nearest to `heart` of a rival's ships that are at its boats, its
-    /// dockyards, its people on the water or its towns.
-    fn raid(&self, heart: Point, foes: &[Foe]) -> Option<Foe> {
+    /// The nearest on this `voyage` of a rival's ships that are at its boats,
+    /// its dockyards, its people on the water or its towns.
+    fn raid(&self, voyage: &Voyage, foes: &[Foe]) -> Option<Foe> {
         if foes.is_empty() {
             return None;
         }
@@ -1306,8 +1348,13 @@ impl<'a> Turn<'a> {
             })
             .map(BuildingView::point);
         let own: Vec<Point> = units.chain(buildings).collect();
-        let raids = |foe: &&Foe| own.iter().any(|&at| distance(foe.at, at) <= RAIDS_WITHIN);
-        nearest(foes.iter().filter(raids), heart)
+        let raids = |foe: &Foe| own.iter().any(|&at| distance(foe.at, at) <= RAIDS_WITHIN);
+        foes.iter()
+            .filter(|foe| raids(foe))
+            .filter_map(|foe| Some((voyage.to(foe.at)?, foe)))
+            .filter(|(far, _)| *far <= FAR_FOR_A_RAID)
+            .min_by(|(a, p), (b, q)| a.total_cmp(b).then(p.id.cmp(&q.id)))
+            .map(|(_, foe)| *foe)
     }
 
     /// The first water on this `voyage` that a ship with this `reach` can

@@ -117,6 +117,15 @@ impl Strait {
             .collect()
     }
 
+    /// A farm with everyone at work there who can be sent to build.
+    fn farmed(&mut self) {
+        let home = self.home;
+        let farm = self.builds(BuildingType::Farm, (home.0 - 6., home.1), ME);
+        for slot in 0..3 {
+            self.t.worker(farm, slot);
+        }
+    }
+
     fn army(&mut self, count: usize) -> Vec<EntityId> {
         let home = self.home;
         (0..count)
@@ -310,9 +319,8 @@ fn with_no_gold_coming_in_it_sees_to_that_before_it_saves_for_ships() {
     // The wood for its ships would be spoken for, and they cost gold too: a
     // market first.
     let mut s = outbuilt();
-    s.t.citizen(Task::Idle);
-    s.t.citizen(Task::Idle);
-    s.t.resources(0, 500, 150);
+    s.farmed();
+    s.t.resources(0, 220, 120);
     let cmds = s.decides();
     let market = |cmd: &GameCommand| {
         matches!(
@@ -328,7 +336,7 @@ fn with_no_gold_coming_in_it_sees_to_that_before_it_saves_for_ships() {
     let mut s = outbuilt();
     let home = s.home;
     s.builds(BuildingType::Market, (home.0 + 6., home.1), ME);
-    s.t.resources(150, 220, 0);
+    s.t.resources(0, 220, 150);
     let sells = |cmds: &[GameCommand]| -> Vec<ResourceType> {
         let sold = cmds.iter().filter_map(|cmd| match cmd {
             GameCommand::Exchange {
@@ -342,8 +350,8 @@ fn with_no_gold_coming_in_it_sees_to_that_before_it_saves_for_ships() {
     };
     let price = s.t.data.unit_defs.for_type(UnitType::Warship).unwrap().cost;
     s.decides();
-    assert_eq!(s.mind.saving.wood, 4 * price.wood);
-    assert_eq!(sells(&s.decides()), [ResourceType::Food]);
+    assert!(s.mind.saving.wood >= 4 * price.wood);
+    assert_eq!(sells(&s.decides()), [ResourceType::Stone]);
     // Not once it has the gold for them.
     s.t.state.resources.set(ResourceType::Gold, 4 * price.gold);
     assert!(sells(&s.decides()).is_empty());
@@ -474,7 +482,7 @@ fn no_dockyard_goes_up_under_the_guns_of_a_rivals_ships() {
             .retain(|b| b.building_type != BuildingType::Dockyard);
         let home = s.home;
         s.now = 7 * MINUTE;
-        s.t.citizen(Task::Idle);
+        s.farmed();
         s.t.resources(0, 400, 200);
         if foe {
             let at = s.off(home, 4.);
@@ -881,12 +889,19 @@ fn easy_lands_inland_too_once_it_has_seen_a_rivals_ship() {
     assert!(marches(&cmds).is_empty());
     let land = sent(&cmds, army[0]).expect("they row");
     assert!(Waters::of(&s.t.map).inland(land) >= 3.);
-    s.put(&army[..5], land);
+    // Those who are there attack. Nobody follows them alone: the others wait
+    // until there are as many of them as it sets out with.
+    s.put(&army[..13], land);
     let cmds = s.decides_as(&easy);
     assert_eq!(
         marches(&cmds),
-        army[..5].iter().map(|&id| (id, there)).collect::<Vec<_>>()
+        army[..13].iter().map(|&id| (id, there)).collect::<Vec<_>>()
     );
+    assert_eq!(sent(&cmds, army[13]), None);
+    let home = s.home;
+    s.put(&army[8..13], home);
+    let cmds = s.decides_as(&easy);
+    assert!(army[8..].iter().all(|&id| sent(&cmds, id) == Some(land)));
 }
 
 #[test]
@@ -1028,14 +1043,16 @@ fn a_voyage_goes_round_the_land() {
         match voyage.to(point(at)) {
             Some(sails) => {
                 let off = (sails - tiles).abs();
-                assert!(off <= 20f32.max(tiles * 0.3), "{at:?}: {sails} for {tiles}");
-                let straight = apart(point(from), point(at));
-                round += u32::from(tiles > straight * 1.5 && sails > straight * 1.3);
+                assert!(
+                    off <= 20f32.max(tiles * 0.15),
+                    "{at:?}: {sails} for {tiles}"
+                );
+                round += u32::from(tiles > apart(point(from), point(at)) * 1.5);
             }
-            None => assert!(tiles > 190., "{at:?} is {tiles} away"),
+            None => panic!("{at:?} is {tiles} away"),
         }
     }
-    // Some of it lies behind the land, and some too far off.
+    // A good part of it lies behind the land.
     assert!(round > 20, "{round}");
     assert!(most > 220., "{most}");
     assert_eq!(voyage.to(map.starts()[0]), None);

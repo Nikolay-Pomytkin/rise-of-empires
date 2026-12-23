@@ -1889,14 +1889,17 @@ impl<'a> Turn<'a> {
             .into_iter()
             .filter(|u| !u.engaged && !u.moving)
             .collect();
-        // Past a rival's ships they row without a fight they can't win, to
-        // where a ship can't reach them, and attack from there.
+        // Past a rival's ships one after another would drown. They row
+        // together, without a fight they can't win, to where a ship can't
+        // reach them, and attack from there.
         if self.across_water(home, target) && self.knows_of_ships() {
             if let Some((land, _)) = self.landing(home, target) {
                 let there = |u: &&UnitView| self.same_ground(u.point(), target.point());
                 let (landed, others): (Vec<&UnitView>, Vec<&UnitView>) =
                     free.into_iter().partition(there);
-                self.march(others.iter().map(|u| u.id).collect(), land);
+                if others.len() as u32 >= wave {
+                    self.march(others.iter().map(|u| u.id).collect(), land);
+                }
                 free = landed;
             }
         }
