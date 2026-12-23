@@ -198,6 +198,12 @@ fn strikes(cmds: &[GameCommand], who: EntityId) -> Option<EntityId> {
     })
 }
 
+/// Whether anybody of `who` is told to go somewhere or to strike.
+fn told(cmds: &[GameCommand], who: &[EntityId]) -> bool {
+    let told = |id: &EntityId| sent(cmds, *id).is_some() || strikes(cmds, *id).is_some();
+    who.iter().any(told)
+}
+
 #[test]
 fn it_keeps_a_share_of_its_army_at_sea_while_its_rivals_are_over_it() {
     let mut s = Strait::new();
@@ -220,4 +226,601 @@ fn it_keeps_a_share_of_its_army_at_sea_while_its_rivals_are_over_it() {
         ..hard()
     };
     assert!(s.builds_up(&none).len() <= 1);
+}
+
+#[test]
+fn it_outbuilds_a_fleet_it_has_seen_if_it_can_have_that_many() {
+    for (theirs, wants) in [(3, 4), (6, 7), (20, 11)] {
+        let mut s = Strait::new();
+        s.army(34);
+        let at = s.off(s.there, 2.);
+        let seen = s.ships(theirs, RIVAL, at);
+        assert_eq!(s.builds_up(&hard()), vec![UnitType::Warship; wants]);
+        // It still knows of them once they are out of sight.
+        let mut s = Strait::new();
+        s.army(34);
+        s.ships(theirs, RIVAL, at);
+        s.lose_sight_of(&seen);
+        assert_eq!(s.builds_up(&hard()).len(), wants);
+    }
+}
+
+#[test]
+fn where_nobody_lives_over_the_sea_it_builds_ships_only_against_a_rivals() {
+    let mut s = Strait::new();
+    s.army(34);
+    let home = s.home;
+    s.t.view.buildings[1].x = home.0 + 12.;
+    s.t.view.buildings[1].z = home.1;
+    assert!(s.builds_up(&hard()).is_empty());
+    let at = s.off(home, 12.);
+    s.ships(1, RIVAL, at);
+    assert_eq!(s.builds_up(&hard()).len(), 2);
+}
+
+#[test]
+fn a_heavy_one_joins_them_once_it_knows_a_rivals_dockyard() {
+    let mut s = Strait::new();
+    s.army(34);
+    s.dockyard(s.there, RIVAL);
+    let built = s.builds_up(&hard());
+    assert_eq!(built, [UnitType::Warship, UnitType::HeavyWarship]);
+    // But not while there is a fleet to beat.
+    let mut s = Strait::new();
+    s.army(34);
+    s.dockyard(s.there, RIVAL);
+    let at = s.off(s.there, 2.);
+    s.ships(3, RIVAL, at);
+    assert_eq!(s.builds_up(&hard()), [UnitType::Warship; 4]);
+}
+
+#[test]
+fn with_a_fleet_off_its_dockyard_it_saves_up_for_enough_to_beat_it() {
+    let mut s = Strait::new();
+    s.army(34);
+    let port = s.off(s.home, 3.);
+    s.ships(3, RIVAL, port);
+    s.t.state.storage = ResourceBundle::splat(2_000);
+    let price = s.t.data.unit_defs.for_type(UnitType::Warship).unwrap().cost;
+    // One after another, three would be sunk as they came out.
+    for _ in 0..3 {
+        s.t.state.resources.add(&price);
+        let cmds = s.t.decide_as(&hard(), s.now, &mut s.mind);
+        assert!(!trains(&cmds, UnitType::Warship));
+    }
+    assert_eq!(s.mind.saving.gold, 4 * price.gold);
+    s.t.state.resources.add(&price);
+    let cmds = s.t.decide_as(&hard(), s.now, &mut s.mind);
+    assert!(trains(&cmds, UnitType::Warship));
+}
+
+#[test]
+fn it_wants_gold_for_the_ships_it_lacks() {
+    // Its boats bring that in, before anything else it buys costs any.
+    let fishes = |warships: u32| {
+        let mut s = Strait::new();
+        s.army(34);
+        let fish = s.off(s.home, 6.);
+        s.t.node(ResourceType::Food, fish.0, fish.1);
+        s.t.resources(0, 60, 0);
+        let profile = AiProfile { warships, ..hard() };
+        trains(&s.decides_as(&profile), UnitType::FishingBoat)
+    };
+    assert!(fishes(12));
+    assert!(!fishes(0));
+}
+
+#[test]
+fn a_ship_counts_for_the_places_it_takes_when_it_picks_an_upgrade() {
+    // Every first upgrade costs the same: one for six soldiers, or for four
+    // ships that take eight places.
+    for (warships, upgrade) in [(12, "galley_2"), (0, "infantry_2")] {
+        let mut s = Strait::new();
+        s.army(6);
+        let port = port(&s);
+        s.ships(4, ME, port);
+        in_age(&mut s.t, "medieval_age");
+        s.t.state.resources = ResourceBundle::splat(1000);
+        s.t.state.storage = ResourceBundle::splat(1000);
+        let profile = AiProfile { warships, ..hard() };
+        let commands = turn_orders_as(&s.t, &profile, |turn| {
+            turn.upgrade_its_soldiers();
+        });
+        assert_eq!(researches(&commands), [upgrade]);
+    }
+}
+
+/// Its harbour, off the dockyard.
+fn port(s: &Strait) -> Point {
+    s.off(s.home, 3.)
+}
+
+/// A stretch of open water in the strait's sea `from` as far away as asked.
+fn water(s: &Strait, asked: impl Fn(Point) -> bool) -> Point {
+    let waters = Waters::of(&s.t.map);
+    let half = s.t.map.half() - 2;
+    (-half..=half)
+        .flat_map(|z| (-half..=half).map(move |x| (x as f32, z as f32)))
+        .filter(|&p| waters.join(port(s), p))
+        .find(|&p| asked(p))
+        .expect("such water")
+}
+
+#[test]
+fn boats_make_for_home_when_a_rivals_ship_comes_near() {
+    let mut s = Strait::new();
+    let home = port(&s);
+    let foe_at = water(&s, |p| (26. ..30.).contains(&apart(p, home)));
+    let fish_at = water(&s, |p| {
+        (6. ..9.).contains(&apart(p, foe_at)) && apart(p, home) > 18.
+    });
+    let boat = s.unit(UnitType::FishingBoat, ME, fish_at);
+    s.unit_mut(boat).fishing = true;
+    assert!(!told(&s.decides(), &[boat]));
+    let foes = s.ships(1, RIVAL, foe_at);
+    let cmds = s.decides();
+    assert!(apart(sent(&cmds, boat).expect("called in"), home) < 8.);
+    // Once is enough.
+    let unit = s.unit_mut(boat);
+    (unit.fishing, unit.moving) = (false, true);
+    assert!(!told(&s.decides(), &[boat]));
+    // The one it was told of is as good as there for a minute more.
+    let unit = s.unit_mut(boat);
+    (unit.fishing, unit.moving) = (true, false);
+    s.lose_sight_of(&foes);
+    assert!(told(&s.decides(), &[boat]));
+    s.now += MINUTE;
+    assert!(!told(&s.decides(), &[boat]));
+}
+
+#[test]
+fn boats_flee_the_other_way_from_ships_off_their_own_dockyard() {
+    let mut s = Strait::new();
+    let home = port(&s);
+    let boat_at = water(&s, |p| (6. ..9.).contains(&apart(p, home)));
+    let boat = s.unit(UnitType::FishingBoat, ME, boat_at);
+    s.unit_mut(boat).fishing = true;
+    s.ships(1, RIVAL, home);
+    let to = sent(&s.decides(), boat).expect("sent off");
+    assert!(apart(to, home) > apart(boat_at, home) + 4.);
+    // With enough of its own ships by, it fishes on.
+    s.ships(2, ME, home);
+    assert!(!told(&s.decides(), &[boat]));
+}
+
+#[test]
+fn no_boat_goes_where_a_rivals_ships_were_a_minute_ago() {
+    let mut s = Strait::new();
+    let home = port(&s);
+    let fish = s.off(s.home, 6.);
+    s.t.node(ResourceType::Food, fish.0, fish.1);
+    let boat = s.unit(UnitType::FishingBoat, ME, home);
+    let sails = |s: &mut Strait| {
+        let cmds = s.decides();
+        cmds.iter()
+            .any(|cmd| matches!(cmd, GameCommand::Fish { boats, .. } if boats == &[boat]))
+    };
+    assert!(sails(&mut s));
+    let foe_at = water(&s, |p| (12. ..15.).contains(&apart(p, fish)));
+    let foes = s.ships(1, RIVAL, foe_at);
+    s.lose_sight_of(&foes);
+    assert!(!sails(&mut s));
+    s.now += MINUTE;
+    assert!(sails(&mut s));
+}
+
+#[test]
+fn no_dockyard_goes_up_under_the_guns_of_a_rivals_ships() {
+    let lays = |foe: bool| {
+        let mut s = Strait::new();
+        s.army(12);
+        s.t.view
+            .buildings
+            .retain(|b| b.building_type != BuildingType::Dockyard);
+        let home = s.home;
+        for _ in 0..4 {
+            s.unit(UnitType::Citizen, ME, home);
+        }
+        s.t.resources(0, 400, 200);
+        if foe {
+            let at = s.off(home, 4.);
+            s.ships(1, RIVAL, at);
+        }
+        let cmds = s.decides();
+        cmds.iter().find_map(|cmd| match cmd {
+            GameCommand::Build {
+                building_type: BuildingType::Dockyard,
+                grid_x,
+                grid_z,
+                ..
+            } => Some(grid_position(*grid_x, *grid_z)),
+            _ => None,
+        })
+    };
+    let site = lays(false).expect("a dockyard");
+    let other = lays(true);
+    let s = Strait::new();
+    let foe = s.off(s.home, 4.);
+    assert!(apart(site, foe) <= 16. || other == Some(site));
+    assert!(other.is_none_or(|site| apart(site, foe) > 16.));
+}
+
+/// Its ships and a rival's, who are at one of its boats `far` from port.
+fn raided(ours: usize, theirs: usize) -> (Strait, Vec<EntityId>, Vec<EntityId>) {
+    let mut s = Strait::new();
+    let home = port(&s);
+    let at = water(&s, |p| (22. ..26.).contains(&apart(p, home)));
+    s.unit(UnitType::FishingBoat, ME, at);
+    let own = s.ships(ours, ME, home);
+    let foes = s.ships(theirs, RIVAL, at);
+    (s, own, foes)
+}
+
+#[test]
+fn enough_ships_meet_a_raid_and_all_strike_the_same_one() {
+    let (mut s, own, foes) = raided(4, 3);
+    let cmds = s.decides();
+    let at = strikes(&cmds, own[0]).expect("to battle");
+    assert!(foes.contains(&at));
+    assert!(own.iter().all(|&ship| strikes(&cmds, ship) == Some(at)));
+    // Those who are at it are left to it, and the others stay with it even
+    // with another one nearer.
+    let battle = s.t.view.units.iter().find(|u| u.id == at).unwrap().point();
+    s.put(&own, battle);
+    for &ship in &own[1..] {
+        s.unit_mut(ship).attacking = Some(at);
+    }
+    let cmds = s.decides();
+    assert_eq!(strikes(&cmds, own[0]), Some(at));
+    assert!(!told(&cmds, &own[1..]));
+}
+
+#[test]
+fn too_few_ships_leave_a_raid_alone_and_wait_for_more() {
+    let (mut s, own, _) = raided(3, 3);
+    let cmds = s.decides();
+    assert!(own.iter().all(|&ship| strikes(&cmds, ship).is_none()));
+    // Nor do they pick a fight of their own.
+    assert!(!cmds.iter().any(|cmd| matches!(
+        cmd,
+        GameCommand::SetStance {
+            stance: shared::Stance::Aggressive,
+            ..
+        }
+    )));
+    let home = port(&s);
+    let more = s.ships(1, ME, home);
+    let cmds = s.decides();
+    assert!(strikes(&cmds, own[0]).is_some());
+    assert!(strikes(&cmds, more[0]).is_some());
+}
+
+#[test]
+fn they_gather_before_they_meet_a_raid() {
+    let (mut s, own, foes) = raided(4, 3);
+    let home = port(&s);
+    let raid =
+        s.t.view
+            .units
+            .iter()
+            .find(|u| u.id == foes[0])
+            .unwrap()
+            .point();
+    let away = water(&s, |p| apart(p, home) > 30. && apart(p, raid) > 30.);
+    s.put(&own[2..], away);
+    let cmds = s.decides();
+    assert!(own.iter().all(|&ship| strikes(&cmds, ship).is_none()));
+}
+
+#[test]
+fn a_fight_that_turns_is_broken_off() {
+    let (mut s, own, foes) = raided(4, 3);
+    s.decides();
+    let battle =
+        s.t.view
+            .units
+            .iter()
+            .find(|u| u.id == foes[0])
+            .unwrap()
+            .point();
+    s.put(&own, battle);
+    for &ship in &own {
+        let unit = s.unit_mut(ship);
+        (unit.in_range, unit.engaged, unit.attacking) = (true, true, Some(foes[0]));
+    }
+    // Two go down: two against three is worth less than half.
+    s.t.view.units.retain(|u| !own[2..].contains(&u.id));
+    let cmds = s.decides();
+    let home = port(&s);
+    for &ship in &own[..2] {
+        assert!(apart(sent(&cmds, ship).expect("called off"), home) < 8.);
+    }
+}
+
+#[test]
+fn a_ship_shot_to_pieces_goes_home_to_mend_and_comes_back_whole() {
+    let mut s = Strait::new();
+    let home = port(&s);
+    let out = water(&s, |p| (24. ..28.).contains(&apart(p, home)));
+    let own = s.ships(3, ME, out);
+    let boat = s.unit(UnitType::FishingBoat, RIVAL, out);
+    // It mends once it has less than a third of its health left, until it
+    // has nearly all of it back.
+    for (health, mends) in [(35, false), (30, true), (60, true), (84, true), (85, false)] {
+        let unit = s.unit_mut(own[0]);
+        (unit.health, unit.hit_points) = (health, 3 * health);
+        let cmds = s.decides();
+        assert_eq!(strikes(&cmds, own[1]), Some(boat), "{health}");
+        assert_eq!(strikes(&cmds, own[0]).is_none(), mends, "{health}");
+        let goes = sent(&cmds, own[0]).is_some_and(|to| apart(to, home) < 8.);
+        assert_eq!(goes, mends, "{health}");
+    }
+}
+
+/// Past its first attack, with an army that may set out: 14 soldiers, of
+/// whom one stays.
+fn mustered() -> (Strait, Vec<EntityId>) {
+    let mut s = Strait::new();
+    s.now = 7 * MINUTE;
+    let army = s.army(14);
+    (s, army)
+}
+
+/// Where a wave is sent over the water to, if one is.
+fn lands(s: &Strait, cmds: &[GameCommand], army: &[EntityId]) -> Option<Point> {
+    let regions = s.t.map.land_regions();
+    let over = |&(x, z): &Point| regions.at(x, z) == regions.at(s.there.0, s.there.1);
+    let to: Vec<Point> = army.iter().filter_map(|&id| sent(cmds, id)).collect();
+    let across: Vec<Point> = to.into_iter().filter(over).collect();
+    across
+        .first()
+        .inspect(|_| assert_eq!(across.len(), 13))
+        .copied()
+}
+
+#[test]
+fn a_wave_lands_where_all_of_it_has_dry_land_to_stand_on() {
+    let waters = Waters::of(&Strait::new().t.map);
+    let inland = |warships: u32| {
+        let (mut s, army) = mustered();
+        let cmds = s.decides_as(&AiProfile { warships, ..hard() });
+        waters.inland(lands(&s, &cmds, &army).expect("they go"))
+    };
+    assert!(inland(12) >= 3., "{}", inland(12));
+    // At the water's edge a third of them would be left on the water.
+    assert!(inland(0) < 1.);
+}
+
+#[test]
+fn an_army_lets_its_ships_clear_the_way_first() {
+    let (mut s, army) = mustered();
+    let home = port(&s);
+    let own = s.ships(4, ME, home);
+    let shore = s.off(s.there, 2.);
+    let foes = s.ships(3, RIVAL, shore);
+    // With a rival's ships in the way, its own go for them, and the army
+    // stays where it is.
+    let cmds = s.decides();
+    assert_eq!(lands(&s, &cmds, &army), None);
+    assert!(told(&cmds, &own));
+    // One left, far off by now: the way is clear, but nobody is there yet.
+    s.t.view.units.retain(|u| !foes[1..].contains(&u.id));
+    let away = water(&s, |p| apart(p, shore) > 45. && apart(p, home) > 45.);
+    s.put(&foes[..1], away);
+    let cmds = s.decides();
+    assert_eq!(lands(&s, &cmds, &army), None);
+    let post = sent(&cmds, own[0]).expect("sent ahead");
+    assert!(apart(post, shore) < 8., "{post:?} is off {shore:?}");
+    s.put(&own, post);
+    let cmds = s.decides();
+    assert!(lands(&s, &cmds, &army).is_some());
+}
+
+#[test]
+fn an_army_waits_for_its_ships_only_so_long() {
+    let (mut s, army) = mustered();
+    let home = port(&s);
+    s.ships(4, ME, home);
+    let away = water(&s, |p| apart(p, home) > 50.);
+    s.ships(1, RIVAL, away);
+    let mut waited = 0;
+    loop {
+        let cmds = s.decides();
+        if lands(&s, &cmds, &army).is_some() {
+            break;
+        }
+        waited += 1;
+        assert!(waited < 100);
+    }
+    assert!((60..90).contains(&waited), "{waited} s");
+}
+
+#[test]
+fn an_army_goes_at_once_with_nobody_known_to_be_at_sea() {
+    let (mut s, army) = mustered();
+    let home = port(&s);
+    let own = s.ships(2, ME, home);
+    let cmds = s.decides();
+    assert!(lands(&s, &cmds, &army).is_some());
+    // Its ships go along.
+    let shore = s.off(s.there, 2.);
+    assert!(apart(sent(&cmds, own[0]).expect("they too"), shore) < 8.);
+}
+
+#[test]
+fn an_army_lands_elsewhere_or_stays_rather_than_row_into_a_fleet() {
+    let straight = {
+        let (mut s, army) = mustered();
+        let cmds = s.decides();
+        lands(&s, &cmds, &army).expect("they go")
+    };
+    // Two ships sink a few of them: that it puts up with.
+    let (mut s, army) = mustered();
+    let shore = s.off(s.there, 1.);
+    s.ships(2, RIVAL, shore);
+    let cmds = s.decides();
+    assert_eq!(lands(&s, &cmds, &army), Some(straight));
+    // Ten off the beach: another beach.
+    let (mut s, army) = mustered();
+    s.ships(10, RIVAL, shore);
+    let cmds = s.decides();
+    let other = lands(&s, &cmds, &army);
+    assert!(other.is_none_or(|p| apart(p, straight) > 10.), "{other:?}");
+    // Ten off its own shore: nobody goes, until they have been gone a while.
+    let (mut s, army) = mustered();
+    let home = port(&s);
+    let foes = s.ships(10, RIVAL, home);
+    let cmds = s.decides();
+    assert_eq!(lands(&s, &cmds, &army), None);
+    s.lose_sight_of(&foes);
+    let cmds = s.decides();
+    assert_eq!(lands(&s, &cmds, &army), None);
+    s.now += MINUTE;
+    let cmds = s.decides();
+    assert!(lands(&s, &cmds, &army).is_some());
+}
+
+#[test]
+fn with_the_sea_to_themselves_they_go_for_boats_and_then_for_a_dockyard() {
+    let mut s = Strait::new();
+    let home = port(&s);
+    let own = s.ships(3, ME, home);
+    let yard = s.dockyard(s.there, RIVAL);
+    let yard_at = s.t.view.buildings.last().unwrap().point();
+    let fishes = water(&s, |p| apart(p, home) < 40. && apart(p, yard_at) < 14.);
+    let boat = s.unit(UnitType::FishingBoat, RIVAL, fishes);
+    let cmds = s.decides();
+    assert!(own.iter().all(|&ship| strikes(&cmds, ship) == Some(boat)));
+    s.t.view.units.retain(|u| u.id != boat);
+    // To the nearest water they can strike the dockyard from.
+    let cmds = s.decides();
+    let spot = sent(&cmds, own[0]).expect("to the dockyard");
+    assert!(!s.t.map.is_land(spot.0, spot.1));
+    assert!(apart(spot, yard_at) <= 5. + 1.5);
+    s.put(&own, spot);
+    assert_eq!(strikes(&s.decides(), own[0]), Some(yard));
+    // Not with a fleet at sea they couldn't be sure to beat.
+    let mut s = Strait::new();
+    let own = s.ships(3, ME, home);
+    s.dockyard(s.there, RIVAL);
+    let away = water(&s, |p| apart(p, home) > 45. && apart(p, yard_at) > 20.);
+    s.ships(3, RIVAL, away);
+    assert!(!told(&s.decides(), &own));
+}
+
+#[test]
+fn they_stay_with_what_they_are_at_unless_something_much_better_turns_up() {
+    let mut s = Strait::new();
+    let home = port(&s);
+    let at = water(&s, |p| (18. ..22.).contains(&apart(p, home)));
+    let own = s.ships(3, ME, at);
+    let near = |s: &Strait, far: std::ops::Range<f32>| {
+        water(s, |p| far.contains(&apart(p, at)) && apart(p, home) > 18.)
+    };
+    let (first, nearer) = (near(&s, 9. ..10.), near(&s, 5. ..6.));
+    let boat = s.unit(UnitType::FishingBoat, RIVAL, first);
+    assert_eq!(strikes(&s.decides(), own[0]), Some(boat));
+    for &ship in &own {
+        s.unit_mut(ship).attacking = Some(boat);
+    }
+    let other = s.unit(UnitType::FishingBoat, RIVAL, nearer);
+    assert!(!told(&s.decides(), &own));
+    // All but sunk already, it is worth turning to.
+    s.unit_mut(other).hit_points = 1;
+    s.put(&[other], at);
+    assert_eq!(strikes(&s.decides(), own[0]), Some(other));
+}
+
+#[test]
+fn what_lies_out_of_their_reach_they_leave_alone() {
+    // A rival's town stands too far inland, so they look for something off
+    // its shore instead: from one side of it to the next, and then home.
+    let mut s = Strait::new();
+    let home = port(&s);
+    let own = s.ships(3, ME, home);
+    let waters = Waters::of(&s.t.map);
+    assert!(waters.inland(s.there) > 8.);
+    let mut been: Vec<Point> = vec![];
+    for _ in 0..12 {
+        let cmds = s.decides();
+        assert_eq!(strikes(&cmds, own[0]), None);
+        let Some(to) = sent(&cmds, own[0]) else {
+            break;
+        };
+        s.put(&own, to);
+        been.push(to);
+        if apart(to, home) < 8. {
+            break;
+        }
+    }
+    assert!(been.len() > 3, "{been:?}");
+    assert!(apart(*been.last().unwrap(), home) < 8., "{been:?}");
+    // They rest a while before they go again.
+    assert!(!told(&s.decides(), &own));
+    s.now += 2 * MINUTE;
+    assert!(told(&s.decides(), &own));
+}
+
+#[test]
+fn waters_know_their_seas_and_how_far_inland_a_place_is() {
+    let map = GameMap::generate_for_players(MapKind::InlandSea, 7, 64, 2);
+    let waters = Waters::of(&map);
+    let half = map.half();
+    let water =
+        |x: i32, z: i32| x.abs() <= half && z.abs() <= half && !map.is_land(x as f32, z as f32);
+    for z in (-half..=half).step_by(5) {
+        for x in (-half..=half).step_by(3) {
+            let at = (x as f32, z as f32);
+            // The nearest water there is, tile by tile.
+            let mut nearest = f32::MAX;
+            for dz in -9..=9 {
+                for dx in -9..=9 {
+                    if water(x + dx, z + dz) {
+                        nearest = nearest.min(apart(at, (at.0 + dx as f32, at.1 + dz as f32)));
+                    }
+                }
+            }
+            assert!(waters.inland(at) <= nearest, "{at:?}");
+            assert_eq!(waters.inland(at) < 1., nearest < 2., "{at:?}");
+        }
+    }
+}
+
+#[test]
+fn what_its_ships_are_at_counts_in_the_state_hash_and_is_saved() {
+    let mut s = Strait::new();
+    // Without a ship there is nothing to it: a match on dry land hashes as
+    // it did before there were any.
+    s.decides();
+    assert_eq!(s.mind.fleet.fingerprint(), None);
+    let home = port(&s);
+    let own = s.ships(3, ME, home);
+    let mut hashes = vec![];
+    s.decides();
+    hashes.push(s.mind.fleet.fingerprint());
+    let at = water(&s, |p| (18. ..22.).contains(&apart(p, home)));
+    s.unit(UnitType::FishingBoat, RIVAL, at);
+    s.decides();
+    hashes.push(s.mind.fleet.fingerprint());
+    s.unit_mut(own[0]).health = 20;
+    s.decides();
+    hashes.push(s.mind.fleet.fingerprint());
+    hashes.sort_unstable();
+    hashes.dedup();
+    assert_eq!(hashes.len(), 3);
+    let players = |fleet: &Fleet| {
+        let mut players = AiPlayers::default();
+        players.add(ME, AiDifficulty::Hard, 1);
+        let mind = &mut players.controllers.get_mut(&ME.0).unwrap().mind;
+        mind.fleet = fleet.clone();
+        players
+    };
+    let at_sea = players(&s.mind.fleet);
+    let mut others = players(&Fleet::default());
+    assert!(!at_sea.fingerprint().eq(others.fingerprint()));
+    let text = ron::to_string(&at_sea.saved()).unwrap();
+    let saved: Vec<SavedOpponent> = ron::from_str(&text).unwrap();
+    assert!(others.restore(&saved));
+    assert!(at_sea.fingerprint().eq(others.fingerprint()));
+    assert_eq!(others.controllers[&ME.0].mind.fleet, s.mind.fleet);
 }

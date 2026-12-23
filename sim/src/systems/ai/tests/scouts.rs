@@ -529,6 +529,7 @@ fn it_goes_overseas_only_once_it_has_searched_the_land_it_shares() {
                 reassigned: Vec::new(),
                 given_up: Vec::new(),
                 scouting: Scouting::default(),
+                fleet: Fleet::default(),
                 ..*turn
             };
             answer = turn.rivals_overseas();

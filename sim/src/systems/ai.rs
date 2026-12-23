@@ -2325,7 +2325,13 @@ impl<'a> Turn<'a> {
         if !self.budget.can_afford(&def.cost) {
             return false;
         }
-        let Some(site) = self.find_site_in(def, town) else {
+        // No dockyard goes up under the guns of a rival's ships.
+        let dangers = match def.placement {
+            Placement::Coast => self.dangers(),
+            _ => Vec::new(),
+        };
+        let safe = |(x, z): (i32, i32)| !fleet::in_danger(&dangers, (x as f32, z as f32));
+        let Some(site) = self.find_site_among(def, town, &site_offsets(), safe) else {
             self.give_up_on(building_type, within, LOOK_AGAIN);
             return false;
         };
@@ -3069,6 +3075,7 @@ impl<'a> Turn<'a> {
     /// those a rival's warships are at.
     fn fish_sites(&self) -> Vec<&'a NodeView> {
         let towns: Vec<&BuildingView> = self.towns().collect();
+        let dangers = self.dangers();
         self.view
             .nodes
             .iter()
@@ -3079,7 +3086,7 @@ impl<'a> Turn<'a> {
                     shared::distance(node.x, node.z, town.x, town.z) <= (SITE_REACH + 8) as f32
                 })
             })
-            .filter(|node| !self.unsafe_waters((node.x, node.z)))
+            .filter(|node| !fleet::in_danger(&dangers, (node.x, node.z)))
             .collect()
     }
 
@@ -6505,6 +6512,7 @@ mod tests {
             reassigned: Vec::new(),
             given_up: Vec::new(),
             scouting: Scouting::default(),
+            fleet: Fleet::default(),
             dice: Dice(1),
             now: 0,
         };
@@ -6693,6 +6701,7 @@ mod tests {
             reassigned: Vec::new(),
             given_up: Vec::new(),
             scouting: Scouting::default(),
+            fleet: Fleet::default(),
             dice: Dice(1),
             now: 0,
         };
@@ -7735,6 +7744,7 @@ mod tests {
                 reassigned: Vec::new(),
                 given_up: Vec::new(),
                 scouting: Scouting::default(),
+                fleet: Fleet::default(),
                 dice: Dice(1),
                 now: 0,
             };

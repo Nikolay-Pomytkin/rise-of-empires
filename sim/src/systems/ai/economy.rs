@@ -226,8 +226,8 @@ impl<'a> Turn<'a> {
     }
 
     /// Gold it likes to have in store: the next age's price, a piece of its
-    /// own age's research and a few soldiers'. None in an age where none of
-    /// them cost any.
+    /// own age's research, a few soldiers' and the warships it lacks. None in
+    /// an age where none of them cost any.
     pub(super) fn gold_wanted(&self) -> u32 {
         let tree = &self.rules.data.tech_tree;
         let age = self.next_age().map_or(0, |next| next.cost.gold);
@@ -243,7 +243,7 @@ impl<'a> Turn<'a> {
             .unit_defs
             .for_tier(UnitType::Infantry, mods.tier(UnitType::Infantry))
             .map_or(0, |def| def.cost.gold);
-        age + research + soldier * PAID_AHEAD
+        age + research + soldier * PAID_AHEAD + self.gold_for_ships()
     }
 
     /// A finished, settled market of its own.

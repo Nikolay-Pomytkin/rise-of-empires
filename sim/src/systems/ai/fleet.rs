@@ -33,6 +33,8 @@ const AT_SEA_FOR_ADMIRALS: u32 = 25;
 const MOST_AT_SEA: u32 = 40;
 /// It wants this many times what the strongest rival has at sea.
 const OUTBUILDS: f32 = 1.3;
+/// It keeps gold for this many of them in store while it lacks some.
+const SHIPS_AHEAD: u32 = 2;
 /// One heavy warship to this many places of all its ships, once it knows of
 /// a rival's dockyard.
 const HEAVY_PLACES: u32 = 10;
@@ -196,13 +198,13 @@ impl Waters {
     }
 
     /// Whether a ship can sail from `a` to `b`.
-    fn join(&self, a: Point, b: Point) -> bool {
+    pub(super) fn join(&self, a: Point, b: Point) -> bool {
         let sea = self.seas.at(a.0, a.1);
         sea.is_some() && sea == self.seas.at(b.0, b.1)
     }
 
     /// `at` is no nearer to the water than this, in tiles.
-    fn inland(&self, at: Point) -> f32 {
+    pub(super) fn inland(&self, at: Point) -> f32 {
         let (x, z) = ((at.0 + 0.5).floor() as i32, (at.1 + 0.5).floor() as i32);
         if x.abs() > self.half || z.abs() > self.half {
             return 0.;
@@ -257,6 +259,21 @@ struct Foe {
     id: Option<EntityId>,
     at: Point,
     might: Might,
+}
+
+/// Whether `at` is too near one of the `dangers` for boats and dockyards.
+pub(super) fn in_danger(dangers: &[Point], at: Point) -> bool {
+    dangers.iter().any(|&danger| distance(danger, at) <= BERTH)
+}
+
+/// Whether it should have more warships than it has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lack {
+    Nothing,
+    /// Its usual number isn't up.
+    Ships,
+    /// A rival has more than it could beat.
+    Outbuilt,
 }
 
 /// The one of `foes` nearest to `at`.
@@ -569,16 +586,15 @@ impl<'a> Turn<'a> {
             || stronger(&modifiers.speed_percent)
     }
 
-    /// Order a warship if it should have more, with `army` places of its army
-    /// up: a share of that while its rivals live over the sea, or enough to
-    /// beat the strongest fleet it has seen, if it can have that many. Returns
-    /// whether one was ordered.
-    pub(super) fn build_a_fleet(&mut self, army: u32) -> bool {
+    /// Whether it should have more warships, with `army` places of its army
+    /// up: a share of that while its rivals live over the sea, and enough to
+    /// beat the strongest fleet it has seen, if it can have that many.
+    fn lacks_ships(&self, army: u32) -> Lack {
         if self.profile.warships == 0
             || !self.has_a_finished(BuildingType::Dockyard)
             || !self.has_a_use_for_ships()
         {
-            return false;
+            return Lack::Nothing;
         }
         let share = match (self.rivals_overseas(), self.led_by_an_admiral()) {
             (false, _) => 0,
@@ -589,14 +605,38 @@ impl<'a> Turn<'a> {
         let of_all = |share: u32| (army * share / (100 - share)).min(most);
         let have = self.places_at_sea();
         let outbuilt = !(self.on_paper()).beats(self.strongest_rival_fleet(), OUTBUILDS);
-        let short = outbuilt && have < of_all(MOST_AT_SEA);
-        if have >= of_all(share) && !short {
+        if outbuilt && have < of_all(MOST_AT_SEA) {
+            Lack::Outbuilt
+        } else if have < of_all(share) {
+            Lack::Ships
+        } else {
+            Lack::Nothing
+        }
+    }
+
+    /// Gold it likes to have in store for its next warships while it lacks
+    /// some. In the first ages nothing else it buys costs any.
+    pub(super) fn gold_for_ships(&self) -> u32 {
+        if self.lacks_ships(self.army_size()) == Lack::Nothing {
+            return 0;
+        }
+        let price = self.price_of(UnitType::Warship);
+        price.map_or(0, |cost| cost.gold) * SHIPS_AHEAD
+    }
+
+    /// Order a warship if it lacks some ([`Self::lacks_ships`]). Returns
+    /// whether it did.
+    pub(super) fn build_a_fleet(&mut self, army: u32) -> bool {
+        let lacks = self.lacks_ships(army);
+        if lacks == Lack::Nothing {
             return false;
         }
         // Against ships the lighter ones, against what stands by the shore
         // a heavy one now and then.
         let heavies = self.count_units(UnitType::HeavyWarship);
-        let heavy = !short && self.knows_a_dockyard() && heavies * HEAVY_PLACES < have;
+        let heavy = lacks != Lack::Outbuilt
+            && self.knows_a_dockyard()
+            && heavies * HEAVY_PLACES < self.places_at_sea();
         if heavy && self.train(UnitType::HeavyWarship, u32::MAX) {
             return true;
         }
@@ -615,7 +655,7 @@ impl<'a> Turn<'a> {
         if self.budget.can_afford(&cost) && self.train(UnitType::Warship, u32::MAX) {
             return true;
         }
-        if short {
+        if lacks == Lack::Outbuilt {
             // It can't wait: nothing else gets what it costs.
             self.set_aside(cost);
         }
@@ -657,24 +697,29 @@ impl<'a> Turn<'a> {
         })
     }
 
-    /// Whether a rival's warship was near `at` lately, and none of its own
-    /// is.
-    pub(super) fn unsafe_waters(&self, at: Point) -> bool {
-        self.profile.warships > 0
-            && self
-                .rival_ships(WARY)
-                .iter()
-                .any(|foe| distance(foe.at, at) <= BERTH)
-            && !self
-                .ships()
-                .iter()
-                .any(|u| distance(u.point(), at) <= SIDE_BY_SIDE)
+    /// Where rivals' warships were in the last minute, but for those that
+    /// enough of its own are by.
+    pub(super) fn dangers(&self) -> Vec<Point> {
+        if self.profile.warships == 0 {
+            return vec![];
+        }
+        let foes = self.rival_ships(WARY);
+        let ships = self.ships();
+        let beaten = |at: Point| {
+            let near = |p: Point| distance(p, at) <= SIDE_BY_SIDE;
+            let ours: Vec<_> = ships.iter().copied().filter(|u| near(u.point())).collect();
+            let theirs: Might = foes.iter().filter(|f| near(f.at)).map(|f| f.might).sum();
+            !ours.is_empty() && self.might_of(&ours).beats(theirs, TAKES_ON)
+        };
+        let all = foes.iter().map(|foe| foe.at);
+        all.filter(|&at| !beaten(at)).collect()
     }
 
     /// Its fishing boats near a rival's warship make for home, or away from
     /// it if it lies off their own dockyard.
-    fn call_the_boats_in(&mut self, foes: &[Foe], harbour: Option<Point>) {
-        if foes.is_empty() {
+    fn call_the_boats_in(&mut self, harbour: Option<Point>) {
+        let dangers = self.dangers();
+        if dangers.is_empty() {
             return;
         }
         let boats: Vec<&UnitView> = self
@@ -684,15 +729,15 @@ impl<'a> Turn<'a> {
             .filter(|u| u.owner == self.player && u.unit_type == UnitType::FishingBoat)
             .collect();
         for boat in boats {
-            let near = foes
+            let near = dangers
                 .iter()
-                .map(|foe| (distance(foe.at, boat.point()), foe.at))
+                .map(|&at| (distance(at, boat.point()), at))
                 .min_by(|a, b| a.0.total_cmp(&b.0));
             let Some((_, foe)) = near.filter(|(far, _)| *far <= BERTH) else {
                 continue;
             };
-            if boat.moving && !boat.fishing || !self.unsafe_waters(boat.point()) {
-                continue;
+            if boat.moving && !boat.fishing {
+                continue; // On its way already.
             }
             let refuge = self.refuge(boat.point(), foe, harbour);
             if let Some(at) = refuge.filter(|&at| distance(at, boat.point()) > ON_STATION) {
@@ -741,7 +786,7 @@ impl<'a> Turn<'a> {
         let ships = self.ships();
         let foes = self.rival_ships(LATELY);
         let harbour = self.harbour();
-        self.call_the_boats_in(&foes, harbour);
+        self.call_the_boats_in(harbour);
         if ships.is_empty() {
             let landing = self.fleet.landing;
             self.fleet = Fleet {
