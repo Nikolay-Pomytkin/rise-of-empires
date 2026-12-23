@@ -17,6 +17,15 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
     <link data-trunk rel="icon" type="image/x-icon" href="assets/favicon.ico">
     <link data-trunk rel="copy-dir" href="assets">
     <link rel="preload" href="assets/fonts/Cinzel.ttf" as="font" type="font/ttf" crossorigin>
+    <script>
+        // The game is played with a mouse and a keyboard. Where neither a
+        // mouse nor a trackpad is in reach, as on a phone or a tablet, ask
+        // before the download begins (scripts/package-wasm.mjs waits for
+        // `gameMayLoad`).
+        if (!matchMedia('(any-pointer: fine)').matches) {
+            window.gameMayLoad = new Promise(resolve => { window.loadGameAnyway = resolve; });
+        }
+    </script>
     <style>
         /* Cartographer's atlas theme; keep in sync with client/src/ui/theme.rs. */
         @font-face {
@@ -179,6 +188,35 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
             font-size: 0.9rem;
         }
 
+        /* Asked before anything is downloaded, in the progress bar's place. */
+        #touch-only {
+            width: min(420px, 84vw);
+            text-align: center;
+        }
+
+        #touch-only p {
+            color: var(--parchment);
+            font-family: Georgia, serif;
+            line-height: 1.6;
+        }
+
+        #touch-only button {
+            margin-top: 1.5rem;
+            padding: 0.7rem 1.6rem;
+            background: rgba(6, 11, 17, 0.7);
+            color: var(--parchment);
+            border: 1px solid var(--gold-dim);
+            font-family: var(--display);
+            letter-spacing: 0.1em;
+            font-size: 0.9rem;
+            cursor: pointer;
+        }
+
+        #touch-only:not([hidden]) ~ .progress,
+        #touch-only:not([hidden]) ~ #loading-text {
+            display: none;
+        }
+
         @media (prefers-reduced-motion: reduce) {
             #loading .rose .star,
             .progress::after,
@@ -288,6 +326,10 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
         </svg>
         <h1>RISE <small>of</small> EMPIRES</h1>
         <div class="divider"><span></span></div>
+        <div id="touch-only" hidden>
+            <p>The game is played with a mouse and a keyboard. Open rise-of-empires.com on a computer to play it.</p>
+            <button>Load it here anyway</button>
+        </div>
         <div class="progress" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100"></div>
         <p id="loading-text">Charting the known world&hellip;</p>
     </div>
@@ -322,6 +364,13 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
         const loadingText = document.getElementById('loading-text');
         let received = -1;
         let changed = performance.now();
+        const touchOnly = document.getElementById('touch-only');
+        touchOnly.hidden = !window.gameMayLoad;
+        touchOnly.querySelector('button').addEventListener('click', () => {
+            touchOnly.hidden = true;
+            changed = performance.now();
+            window.loadGameAnyway();
+        });
         const checkLoading = setInterval(() => {
             if (document.querySelector('canvas')) {
                 clearInterval(checkLoading);
