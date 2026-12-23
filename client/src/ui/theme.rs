@@ -96,7 +96,7 @@ fn display_family() -> FontFamily {
 
 /// egui's own fonts, and Cinzel (SIL OFL, see `assets/fonts/Cinzel-OFL.txt`)
 /// as the `display` family. It is embedded so native and WASM match.
-fn fonts() -> egui::FontDefinitions {
+pub(super) fn fonts() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert(
         "cinzel".to_owned(),
