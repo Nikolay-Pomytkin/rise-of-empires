@@ -930,6 +930,7 @@ fn with_every_rival_over_the_sea_it_has_a_port_in_time_for_its_first_attack() {
     t.resources(500, 500, 500);
     let lays = |now: u64| laid(&t, &t.decide_as(&hard, now, &mut fresh()));
     let port = vec![BuildingType::Dockyard];
-    assert_ne!(lays(hard.first_attack - 3 * 60 * 20 - 1), port);
-    assert_eq!(lays(hard.first_attack - 3 * 60 * 20), port);
+    // Its scouts cross first, and have someone to find.
+    assert_ne!(lays(hard.first_attack - 5 * 60 * 20 - 1), port);
+    assert_eq!(lays(hard.first_attack - 5 * 60 * 20), port);
 }

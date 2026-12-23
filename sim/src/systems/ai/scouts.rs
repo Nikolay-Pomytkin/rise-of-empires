@@ -13,10 +13,9 @@ type Point = (f32, f32);
 
 /// The map is searched from spots this far apart, in tiles. A scout on its
 /// way from one to the next sees the borders of any city within 34 of it, so
-/// none fits in between.
-const SPOTS: i32 = 64;
-/// How far a spot may lie from land and still count for the land there.
-const ASHORE: i32 = 16;
+/// hardly any fits in between. Whoever isn't found from those is looked for
+/// from more and more of them.
+const SPOTS: [i32; 3] = [64, 32, 16];
 /// Tiles further it goes for a spot a tile further from everyone it knows
 /// of, in percent, and how far off no longer makes it any likelier.
 const APART_COUNTS: f32 = 1.5;
@@ -33,10 +32,14 @@ const JUST_FOUND: f32 = 64.;
 const HAS_SEEN_IT: f32 = 11.5;
 /// And makes for a place this far from it.
 const RIDES_UP_TO: f32 = 10.;
+/// A scout turns back from soldiers who are this much further off than they
+/// see, in tiles, and rides this far before it thinks again.
+const SHY: f32 = 1.5;
+const FLEES: f32 = 16.;
 /// An errand that has taken this long comes to nothing.
 const GIVES_UP: u64 = 4 * 60 * 20;
-/// It hires no scout for this long after the last, in ticks: riding into a
-/// city is dangerous, and it has better uses for its food.
+/// It hires no scout for this long after the last, or after it has lost one,
+/// in ticks: whoever kills its scouts keeps it in the dark for a while.
 const HIRES_AGAIN: u64 = 2 * 60 * 20;
 /// With nothing for its scouts to do, it thinks about them again after this
 /// long.
@@ -52,6 +55,8 @@ struct Errand {
     /// The city it is to look at. None to look for someone.
     city: Option<EntityId>,
     since: u64,
+    /// It is getting away from someone.
+    flees: bool,
 }
 
 impl Errand {
@@ -68,8 +73,9 @@ pub(super) struct Scouting {
     sent: BTreeMap<EntityId, u64>,
     /// Spots nobody got to.
     out_of_reach: BTreeSet<(i16, i16)>,
-    /// Scouts it has hired so far.
+    /// Scouts it has hired so far, and those it had at its last decision.
     hired: u32,
+    had: u32,
     hires_again: u64,
     idle_until: u64,
 }
@@ -87,6 +93,7 @@ impl Scouting {
             tile(&mut h, errand.to);
             h.u64(errand.city.map_or(0, |city| city.0));
             h.u64(errand.since);
+            h.bool(errand.flees);
         }
         h.len(self.sent.len());
         for (city, when) in &self.sent {
@@ -98,6 +105,7 @@ impl Scouting {
             tile(&mut h, *spot);
         }
         h.u32(self.hired);
+        h.u32(self.had);
         h.u64(self.hires_again);
         h.u64(self.idle_until);
         h.finish()
@@ -149,16 +157,44 @@ impl<'a> Turn<'a> {
     }
 
     /// Give every scout that has done what it was sent for, or can't,
-    /// something else to do.
+    /// something else to do. One that is about to be noticed has seen
+    /// enough, and gets away first.
     pub(super) fn send_scouts(&mut self, campaign: &Campaign) {
         let marches = self.may_march_within(campaign, LOOK_BEFORE_WAR);
         let scouts = self.scouts();
+        if scouts.len() < self.scouting.had as usize {
+            self.scouting.hires_again = self.now + HIRES_AGAIN;
+        }
+        self.scouting.had = scouts.len() as u32;
         self.scouting
             .errands
             .retain(|scout, _| scouts.iter().any(|u| u.id == *scout));
         for scout in scouts {
+            let getting_away = scout.moving
+                && self
+                    .scouting
+                    .errands
+                    .get(&scout.id)
+                    .is_some_and(|e| e.flees);
+            if let Some(to) = self.way_out(scout).filter(|_| !getting_away) {
+                let errand = Errand {
+                    to: tile(to),
+                    city: None,
+                    since: self.now,
+                    flees: true,
+                };
+                let was = self.scouting.errands.insert(scout.id, errand);
+                // Somewhere else then: whoever is about there now is likely
+                // to stay.
+                if let Some(was) = was.filter(|was| was.city.is_none() && !was.flees) {
+                    self.scouting.out_of_reach.insert(was.to);
+                }
+                self.ride(scout, to);
+                continue;
+            }
             if let Some(errand) = self.scouting.errands.get(&scout.id).copied() {
                 let done = match errand.city {
+                    None if errand.flees => !scout.moving,
                     None => self.has_explored(errand.point()),
                     Some(city) => self
                         .enemy_cities()
@@ -218,16 +254,18 @@ impl<'a> Turn<'a> {
             .scouting
             .errands
             .iter()
-            .any(|(other, errand)| *other != scout.id && errand.city.is_none());
+            .any(|(other, e)| *other != scout.id && e.city.is_none() && !e.flees);
         let looks = |city: &BuildingView| Errand {
             to: tile(self.before(city, scout.point())),
             city: Some(city.id),
             since: self.now,
+            flees: false,
         };
         let searches = |spot: Point| Errand {
             to: tile(spot),
             city: None,
             since: self.now,
+            flees: false,
         };
         if let Some(city) = self.city_worth_a_look(scout, marches) {
             return Some(looks(city));
@@ -245,6 +283,33 @@ impl<'a> Turn<'a> {
             search().or_else(look)
         };
         first.or_else(|| self.spot_to_search(scout, false).map(searches))
+    }
+
+    /// Where `scout` goes to get away from the nearest of the soldiers and
+    /// ships in sight that would notice it before long: straight away from
+    /// them, or home if there is no way on there.
+    fn way_out(&self, scout: &UnitView) -> Option<Point> {
+        let at = scout.point();
+        let defs = &self.rules.data.unit_defs;
+        let (far, from) = self
+            .view
+            .units
+            .iter()
+            .filter(|u| u.owner != self.player && !u.owner.is_neutral())
+            .filter(|u| u.unit_type.is_military() && !ENGINES.contains(&u.unit_type))
+            .filter_map(|u| {
+                let far = distance(at, u.point());
+                let sees = defs.for_type(u.unit_type).map_or(0., |def| def.sight);
+                (far <= sees + SHY).then_some((far, u.point()))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))?;
+        let away = FLEES / far.max(0.1);
+        let out = (at.0 + (at.0 - from.0) * away, at.1 + (at.1 - from.1) * away);
+        let half = self.rules.map.half() as f32;
+        let out = (out.0.clamp(-half, half), out.1.clamp(-half, half));
+        let land = self.rules.map.nearest_land(out.0, out.1, 6);
+        land.filter(|&to| self.can_ride_to(scout, to) && distance(to, from) > far)
+            .or_else(|| self.towns().next().map(BuildingView::point))
     }
 
     /// Where a scout at `from` rides up to for a look at `city`.
@@ -312,11 +377,19 @@ impl<'a> Turn<'a> {
             })
     }
 
-    /// The unexplored spot `scout` rides to next, clear of where the others
-    /// are going: the nearest, or, to find `someone`, one far from them and
-    /// from every city it knows of but not much further to ride, and not on
-    /// its own land if nobody else can live there.
+    /// The unexplored spot `scout` rides to next ([`SPOTS`]), clear of where
+    /// the others are going: the nearest, or, to find `someone`, one far from
+    /// them and from every city it knows of but not much further to ride, and
+    /// not on its own land if nobody else can live there.
     fn spot_to_search(&self, scout: &UnitView, someone: bool) -> Option<Point> {
+        let spots = SPOTS.into_iter();
+        spots
+            .take(if someone { SPOTS.len() } else { 2 })
+            .find_map(|spacing| self.spot_among(scout, someone, spacing))
+    }
+
+    /// [`Self::spot_to_search`], among those `spacing` apart.
+    fn spot_among(&self, scout: &UnitView, someone: bool, spacing: i32) -> Option<Point> {
         let map = self.rules.map;
         let from = scout.point();
         let home = self.towns().next()?;
@@ -336,12 +409,13 @@ impl<'a> Turn<'a> {
             .map(BuildingView::point)
             .collect();
         let sails = self.has_a_finished(BuildingType::Dockyard);
-        let reach = map.half() / SPOTS;
-        let along = |step: i32| (step * SPOTS) as f32;
+        let reach = map.half() / spacing;
+        let along = |step: i32| (step * spacing) as f32;
         let mut best: Option<(f32, Point)> = None;
         for row in -reach..=reach {
             for column in -reach..=reach {
-                let Some(spot) = map.nearest_land(along(column), along(row), ASHORE) else {
+                // One a little way out at sea counts for the land there.
+                let Some(spot) = map.nearest_land(along(column), along(row), spacing / 4) else {
                     continue;
                 };
                 if self.has_explored(spot) || self.scouting.out_of_reach.contains(&tile(spot)) {
@@ -350,7 +424,7 @@ impl<'a> Turn<'a> {
                 if alone && self.same_ground(home.point(), spot) {
                     continue;
                 }
-                let near = |at: &Point| distance(*at, spot) < SPOTS as f32;
+                let near = |at: &Point| distance(*at, spot) < spacing as f32;
                 if others.iter().any(near) || !(sails || self.same_ground(from, spot)) {
                     continue;
                 }
