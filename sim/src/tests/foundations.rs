@@ -371,6 +371,11 @@ fn a_builder_in_a_fight_fights_on() {
     let (mut runtime, layout) = stocked();
     let builder = layout.citizens[0];
     let site = lay(&mut runtime, &layout, BuildingType::Barracks, &[builder]);
+    // At work: a citizen on its way somewhere doesn't stop to strike back.
+    until(&mut runtime, 20 * 30, |r| {
+        let state = entity(r, builder).and_then(|e| e.citizen.as_ref());
+        state.is_some_and(|state| state.activity == CitizenActivity::Building)
+    });
     let [x, _, z] = position(&runtime, builder);
     let raider = spawn_unit_at(&mut runtime, UnitType::Infantry, RIVAL, (x + 2.0, z));
     until(&mut runtime, 200, |r| {
