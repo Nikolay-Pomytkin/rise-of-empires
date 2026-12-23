@@ -356,14 +356,9 @@ fn the_words_on_a_tile_stay_inside_it() {
                         // price may be left to the tooltip on the lowest.
                         let least = if size.y > 40. { 2 } else { 1 };
                         assert!(words.len() >= least, "{id} at {size:?}: {words:?}");
-                        // Whatever can be ordered may have the tutorial's
-                        // outline, which covers no words, give or take the
-                        // soft edge of a letter.
-                        let stand = Stand::of(&shelf.lines[0].steps[0].tile);
-                        let clear = match stand {
-                            Stand::Ready | Stand::Short => super::super::GLOW_IN - 1.,
-                            _ => -1.,
-                        };
+                        // The tutorial's outline covers none of them. It is
+                        // never on the lowest, which a trainer's side has.
+                        let clear = if size.y > 40. { GLOW_IN } else { 2. };
                         for (text, at) in words {
                             let case = format!("{id} at {size:?}: {text:?} {at:?}");
                             assert!(area.shrink(clear).contains_rect(at), "{case}");

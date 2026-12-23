@@ -26,7 +26,7 @@ use super::floating;
 use super::tile::{one_line, paint_picture, reason, tick};
 use super::{
     age_about, capitalised, cost, format_range_tiles, icon_tooltip, in_brief, line_label, palette,
-    roman, seconds_label, theme, tutorial_glow, with_unlocks, Tile,
+    roman, seconds_label, theme, tutorial_glow, with_unlocks, Tile, GLOW_IN,
 };
 use crate::session::{MatchInfo, SimSession};
 use crate::ui::hud_bar::BarLayout;
@@ -41,6 +41,9 @@ const BESIDE: f32 = 118.0;
 /// Before the words after the tiles, and how wide those are.
 const NOTES_GAP: f32 = 14.0;
 const NOTES: f32 = 210.0;
+/// Between a tile's words and its sides. Letters stick out a little from the
+/// width that counts for them, and the tutorial's outline still goes between.
+const SIDES: f32 = GLOW_IN + 2.0;
 /// The edge of a step that can be ordered now.
 const READY: Color32 = Color32::from_rgb(250, 240, 214);
 /// The red over a step the player can't pay for. It rises as high as on the
@@ -687,16 +690,17 @@ impl Foot {
             }
             Stand::Ready | Stand::Short => {
                 let price = tile.price.unwrap_or_default();
-                let ink = palette::PARCHMENT;
-                Foot::Price(cost::fit(
-                    painter,
-                    &price,
-                    ink,
-                    &tile.short,
-                    room,
-                    size,
-                    8.0,
-                ))
+                let fit = |least: f32| {
+                    let ink = palette::PARCHMENT;
+                    cost::fit(painter, &price, ink, &tile.short, room, size, least)
+                };
+                // Five or six amounts are too wide for the narrowest tile.
+                let fitted = fit(8.0);
+                Foot::Price(if fitted.width() > room {
+                    fit(7.5)
+                } else {
+                    fitted
+                })
             }
         }
     }
@@ -917,10 +921,10 @@ impl Said {
         let painter = ui.painter();
         let step = line.shown();
         let tile = &step.tile;
-        let room = width - 8.0;
+        let room = width - 2.0 * SIDES;
         let heading = line.heading(step).filter(|_| height >= 130.0).map(|text| {
             // The padlock's place stays free.
-            let room = room - 2.0 * HEADING * 0.8;
+            let room = width - 2.0 * HEADING - 1.0;
             let mut size = 11.0;
             loop {
                 let galley = theme::display_galley(ui, &text, size, 0.6, palette::GOLD);
@@ -949,7 +953,7 @@ impl Said {
             heading,
             name: one_line(painter, &tile.title, 14.0, room, Color32::PLACEHOLDER),
             about,
-            foot: Foot::new(painter, tile, room - 4.0, 13.0),
+            foot: Foot::new(painter, tile, room, 13.0),
             marks: line.steps.len() > 1,
         }
     }
@@ -1042,7 +1046,7 @@ fn paint_lying(ui: &Ui, rect: Rect, line: &Line, step: &Step, hovered: bool) {
     let picture = rect.with_max_x(rect.left() + rect.height());
     paint_step(ui, picture, tile, hovered, true);
     let words = rect.with_min_x(picture.right() + 6.0).shrink(2.0);
-    let room = words.width() - 2.0;
+    let room = rect.right() - SIDES - words.left();
     let ink = ink(tile, hovered);
     let name = one_line(&painter, &tile.title, 13.0, room, ink);
     const FOOT: f32 = 12.0;
