@@ -2706,7 +2706,10 @@ impl<'a> Turn<'a> {
         {
             for tech in tree.offered_at(place.building_type, researched) {
                 let stronger = tech.effects.iter().find_map(|effect| match effect {
-                    TechEffect::UnitUpgrade { unit, .. } => Some(self.count_units(*unit)),
+                    // Its aircraft wait until most of its army is up.
+                    TechEffect::UnitUpgrade { unit, .. } if *unit != UnitType::Squadron => {
+                        Some(self.count_units(*unit))
+                    }
                     TechEffect::CityDefenceBonus { .. } | TechEffect::Taxation { .. } => Some(1),
                     _ => None,
                 });

@@ -855,11 +855,6 @@ fn aircraft_wait_for_the_soldiers_that_keep_it_alive() {
     for (soldiers, learns) in [(floor, false), (most - 1, false), (most, true)] {
         let orders = town(soldiers).decide_as(&profile, 5_000, &mut fresh());
         let learnt = researched(&orders);
-        for o in &orders {
-            if !matches!(o, GameCommand::Move { .. } | GameCommand::AttackMove { .. }) {
-                eprintln!("{soldiers}: {o:?}");
-            }
-        }
         assert_eq!(!learnt.is_empty(), learns, "{soldiers} of {most}");
         assert_eq!(trains_army(&orders), !learns, "{soldiers} of {most}");
     }

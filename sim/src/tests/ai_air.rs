@@ -169,8 +169,8 @@ fn an_opponent_answers_an_airfield_with_guns_that_stop_its_raids() {
     }
 }
 
-/// Two opponents who bomb each other, one of them half blind, with guns and
-/// soldiers about.
+/// Two opponents who bomb each other, one of whom has yet to see any of the
+/// other's land.
 fn a_war_in_the_air() -> SimRuntime {
     let setup = SkirmishSetup {
         map: MapKind::Open,
@@ -187,30 +187,29 @@ fn a_war_in_the_air() -> SimRuntime {
         state.population_cap = 200;
         state.resources = ResourceBundle::splat(3000);
         at_tier(&mut runtime, player, UnitType::Squadron, 2);
-        let (x, z) = base;
-        // Two wells its squadrons can't guard, one of them with a gun by it,
-        // and the rest where they can.
-        let between = shared::distance(base.0, base.1, theirs.0, theirs.1);
-        let out = toward(base, theirs, between / 2.0 - 12.0);
-        for (kind, at) in [
-            (BuildingType::OilWell, (x - 12.0, z - 6.0)),
-            (BuildingType::University, (x + 6.0, z + 12.0)),
-            (BuildingType::OilWell, out),
-            (BuildingType::OilWell, (out.0 + 16.0, out.1 + 16.0)),
-            (BuildingType::AntiAirGun, (out.0 + 20.0, out.1 + 16.0)),
+        // An airfield on the way to the other's, and off to its left, too far
+        // for its squadrons to guard, a well and a university with a gun.
+        let field = toward(base, theirs, 100.0);
+        let left = (
+            field.0 - (base.1 - field.1) * 0.6,
+            field.1 + (base.0 - field.0) * 0.6,
+        );
+        for (kind, dx, dz) in [
+            (BuildingType::OilWell, 0.0, 0.0),
+            (BuildingType::University, 20.0, 0.0),
+            (BuildingType::AntiAirGun, 20.0, 6.0),
         ] {
+            let at = (left.0.round() + dx, left.1.round() + dz);
             building(&mut runtime, kind, player, at);
         }
-        airfield(&mut runtime, player, toward(base, theirs, 16.0), 3);
+        airfield(&mut runtime, player, field, 3);
         for i in 0..12 {
-            let place = (x - 5.0 + i as f32, z + 9.0);
+            let place = (base.0 - 5.0 + i as f32, base.1 + 9.0);
             spawn_unit_at(&mut runtime, UnitType::Infantry, player, place);
         }
     }
-    runtime
-        .world_mut()
-        .resource_mut::<Exploration>()
-        .see_all(PlayerId(2));
+    let mut seen = runtime.world_mut().resource_mut::<Exploration>();
+    seen.see_all(PlayerId(2));
     runtime.capture_snapshot();
     runtime
 }
@@ -218,12 +217,17 @@ fn a_war_in_the_air() -> SimRuntime {
 #[test]
 fn a_war_in_the_air_is_the_same_every_time_and_carries_over_in_a_save() {
     let (mut one, mut two) = (a_war_in_the_air(), a_war_in_the_air());
+    let mut restored: Option<SimRuntime> = None;
     let hash = |r: &SimRuntime| snapshot(r).compute_hash();
     let mut phases = std::collections::BTreeSet::new();
     for tick in 1..=2_400u32 {
         step(&mut one, 1);
         step(&mut two, 1);
         assert_eq!(hash(&one), hash(&two), "tick {tick}");
+        if let Some(restored) = &mut restored {
+            step(restored, 1);
+            assert_eq!(hash(&one), hash(restored), "carried on until {tick}");
+        }
         for player in [PlayerId(2), PlayerId(3)] {
             for air in in_the_air(&one, player) {
                 phases.insert(format!("{} {:?}", player.0, air.phase));
@@ -233,14 +237,9 @@ fn a_war_in_the_air_is_the_same_every_time_and_carries_over_in_a_save() {
             let saved = one.save().expect("a match that was set up");
             let text = ron::ser::to_string(&saved).expect("written");
             let saved: SavedMatch = ron::from_str(&text).expect("read back");
-            let mut restored = SimRuntime::restore(&saved).expect("restores");
-            let mut original = SimRuntime::restore(&saved).expect("restores");
-            assert_eq!(hash(&one), hash(&restored), "as saved at {tick}");
-            for later in 1..=100 {
-                step(&mut restored, 1);
-                step(&mut original, 1);
-                assert_eq!(hash(&original), hash(&restored), "{tick} + {later}");
-            }
+            let next = SimRuntime::restore(&saved).expect("restores");
+            assert_eq!(hash(&one), hash(&next), "as saved at {tick}");
+            restored = Some(next);
         }
     }
     for wanted in ["2 Raiding", "3 Covering", "3 Raiding"] {
