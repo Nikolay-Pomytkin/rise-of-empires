@@ -1035,7 +1035,7 @@ fn opponents() -> Page {
     let ships = |level| sim::systems::AiProfile::for_difficulty(level).warships;
     let _ = writeln!(
         body,
-        "<p>With every rival over the sea, or once they have seen a rival's warship, Hard opponents keep up to {} <a href=\"combat.html#warships\">warships</a> and Medium ones up to {} (a heavy one counts for two). They sink fishing boats, shell dockyards and what else stands by the shore, and go along with a landing. They meet your ships if theirs are stronger there, and otherwise call their boats in and gather in port. Soldiers on the water can't fight back but row as fast as warships sail, so an army rows past a few of them; a fleet that would sink a quarter of it makes it land elsewhere or wait. Easy opponents build none.</p>",
+        "<p>With every rival over the sea, or once they have seen a rival's warship, Hard opponents keep up to {} <a href=\"combat.html#warships\">warships</a> and Medium ones up to {} (a heavy one counts for two). They sink fishing boats, shell dockyards and what else stands by the shore, and go along with a landing. They meet your ships if theirs are stronger there, and otherwise call their boats in and gather in port. Soldiers on the water can't fight back but row as fast as warships sail, so an army rows past a few of them; a fleet that would sink a quarter of it makes it land elsewhere or wait. Easy opponents build none, but once they have seen yours their soldiers row over together instead of one by one.</p>",
         ships(AiDifficulty::Hard),
         ships(AiDifficulty::Medium),
     );
