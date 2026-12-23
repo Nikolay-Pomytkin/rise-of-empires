@@ -8,6 +8,7 @@ use shared::{
 use super::spawn_unit_at;
 
 use crate::save::accounted_for;
+use crate::systems::Strategy;
 use crate::{RestoreError, SavedMatch, SimRuntime};
 
 const TICK_RATE: u32 = 20;
@@ -242,6 +243,50 @@ fn a_match_saved_right_after_it_is_restored_is_the_same_save() {
     let mut restored = SimRuntime::restore(&through_a_file(&saved)).expect("restores");
     let again = ron::ser::to_string(&restored.save().expect("set up")).expect("written");
     assert_eq!(first, again);
+}
+
+#[test]
+fn opponents_keep_whom_they_lead_and_how_they_play() {
+    // A match whose opponents lead others than this version would deal
+    // them, as one saved by another version may be.
+    let game = setup(MapKind::Open, 2, AiDifficulty::Hard);
+    let (caesar, sejong) = (
+        super::empires::ruler("romans", "julius_caesar"),
+        super::empires::ruler("koreans", "sejong"),
+    );
+    let led = vec![None, Some(caesar), Some(sejong)];
+    let empires = crate::load_empire_data();
+    let dealt = crate::rulers_of(&game, &empires);
+    assert!(dealt[1] != led[1] && dealt[2] != led[2]);
+
+    let (runtime, _) = SimRuntime::begin(TICK_RATE, 5, &game, Some(led.clone()));
+    let styles =
+        |runtime: &SimRuntime| [2, 3].map(|id| runtime.ai_profile(PlayerId(id)).unwrap().strategy);
+    let theirs = [Strategy::Warmonger, Strategy::Isolationist];
+    assert_eq!(styles(&runtime), theirs);
+    // Carried on, they play on as they would have.
+    let mut runtime = carried_on_from(runtime, &[1, 1_500, 4_000], 400);
+
+    let before = runtime.get_snapshot().unwrap().clone();
+    let saved = through_a_file(&runtime.save().expect("a match that was set up"));
+    let mut restored = SimRuntime::restore(&saved).expect("restores");
+    assert_eq!(styles(&restored), theirs);
+    let after = restored.get_snapshot().unwrap().clone();
+    for ((old, new), led) in before.players.iter().zip(&after.players).zip(&led) {
+        assert_eq!(&new.ruler, led, "player {}", new.id.0);
+        // Nothing is added to their stock a second time.
+        assert_eq!(new.resources, old.resources, "player {}", new.id.0);
+    }
+    // And their bonuses are those of whom they lead.
+    let modifiers = |restored: &mut SimRuntime, id| {
+        let world = restored.world_mut();
+        world.resource::<crate::PlayerModifiers>().get(PlayerId(id))
+    };
+    let caesars = modifiers(&mut restored, 2);
+    assert_eq!(caesars.attack_percent.get(&UnitType::Infantry), Some(&10));
+    let sejongs = modifiers(&mut restored, 3);
+    assert_eq!(sejongs.attack_percent.get(&UnitType::Infantry), None);
+    assert_eq!(sejongs.attrition_bonus, caesars.attrition_bonus + 1);
 }
 
 #[test]

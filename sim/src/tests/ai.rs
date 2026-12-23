@@ -1,12 +1,24 @@
 //! Skirmishes against computer opponents, run through the real runtime.
 
-use crate::systems::AiProfile;
+use crate::systems::{AiProfile, Strategy};
 use crate::*;
 use shared::*;
 
 fn start(opponents: u8, difficulty: AiDifficulty) -> SimRuntime {
     let setup = SkirmishSetup::against_ai(opponents, difficulty);
     SimRuntime::start_skirmish(20, 12345, &setup).0
+}
+
+/// A match on `map` against one opponent, who leads the French under Napoleon
+/// and so plays as a Warmonger: for what asks a Warmonger's pace, or an army
+/// the size of theirs.
+fn against_napoleon(map: MapKind, difficulty: AiDifficulty) -> SimRuntime {
+    let setup = SkirmishSetup {
+        map,
+        ..SkirmishSetup::against_ai(1, difficulty)
+    };
+    let napoleon = super::empires::ruler("french", "napoleon");
+    SimRuntime::begin(20, 12345, &setup, Some(vec![None, Some(napoleon)])).0
 }
 
 fn run(runtime: &mut SimRuntime, ticks: u64) -> WorldSnapshot {
@@ -304,7 +316,7 @@ fn harder_opponents_get_further() {
     // start lets a medium opponent catch up for a while): each level has
     // trained up to its own pace.
     let strength = |difficulty| {
-        let mut runtime = start(1, difficulty);
+        let mut runtime = against_napoleon(MapKind::default(), difficulty);
         let snapshot = run(&mut runtime, 1800);
         player(&snapshot, PlayerId(2)).population
     };
@@ -523,6 +535,62 @@ fn opponents_at_one_level_pull_apart() {
         incomes.iter().max() > incomes.iter().min(),
         "everyone earns {incomes:?}"
     );
+}
+
+#[test]
+fn opponents_play_in_the_style_of_whom_they_lead() {
+    let empires = load_empire_data();
+    // What the opponents play, which is what a client works out from what
+    // every player is sent.
+    let styles_in = |mut runtime: SimRuntime, seed| -> Vec<Strategy> {
+        runtime.capture_snapshot();
+        let players = &runtime.get_snapshot().unwrap().players;
+        let opponents = runtime.ai_players();
+        let led: Vec<_> = opponents
+            .iter()
+            .map(|&(id, level)| (level, players[usize::from(id.0) - 1].ruler.as_ref()))
+            .collect();
+        assert!(led.iter().all(|(_, ruler)| ruler.is_some()));
+        let styles = Strategy::of_opponents(&led, seed, &empires);
+        for ((id, _), style) in opponents.iter().zip(&styles) {
+            assert_eq!(runtime.ai_profile(*id).unwrap().strategy, *style);
+        }
+        styles
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    for seed in 0..12 {
+        for level in [AiDifficulty::Easy, AiDifficulty::Medium, AiDifficulty::Hard] {
+            let setup = SkirmishSetup {
+                extra_humans: 1,
+                ..SkirmishSetup::against_ai(1 + seed as u8 % 6, level)
+            };
+            let runtime = SimRuntime::start_match(20, seed, &setup).0;
+            for style in styles_in(runtime, seed) {
+                assert_eq!(style == Strategy::Balanced, level == AiDifficulty::Easy);
+                seen.insert(style.label());
+            }
+        }
+    }
+    assert_eq!(seen.len(), 5, "{seen:?}");
+
+    // Beside Napoleon, Nobunaga can't be the Warmonger too, and nothing he
+    // has speaks for another style: the match's seed decides.
+    let setup = SkirmishSetup::against_ai(2, AiDifficulty::Hard);
+    let ruler = super::empires::ruler;
+    let led = vec![
+        None,
+        Some(ruler("french", "napoleon")),
+        Some(ruler("japanese", "nobunaga")),
+    ];
+    let nobunagas: std::collections::BTreeSet<&str> = (0..12)
+        .map(|seed| {
+            let runtime = SimRuntime::begin(20, seed, &setup, Some(led.clone())).0;
+            let styles = styles_in(runtime, seed);
+            assert_eq!(styles[0], Strategy::Warmonger);
+            styles[1].label()
+        })
+        .collect();
+    assert!(nobunagas.len() > 1, "{nobunagas:?}");
 }
 
 #[test]
@@ -828,11 +896,7 @@ fn a_hard_opponent_is_a_threat_in_the_later_ages_too() {
     // Left in peace on open land, to see what it makes of it: well up the
     // ages in half an hour, with an army that has kept pace with its
     // population cap, engines among it, and little lying idle in its stores.
-    let setup = SkirmishSetup {
-        map: MapKind::Open,
-        ..SkirmishSetup::against_ai(1, AiDifficulty::Hard)
-    };
-    let mut runtime = SimRuntime::start_skirmish(20, 12345, &setup).0;
+    let mut runtime = against_napoleon(MapKind::Open, AiDifficulty::Hard);
     let opponent = PlayerId(2);
     stays_at_home(&mut runtime, opponent);
     let snapshot = run(&mut runtime, 30 * 1200);

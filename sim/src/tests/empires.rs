@@ -7,7 +7,7 @@ use crate::data::{load_empire_data, parse_empires, rulers_of, standing_effect};
 use crate::*;
 use shared::*;
 
-fn ruler(empire: &str, leader: &str) -> Ruler {
+pub(super) fn ruler(empire: &str, leader: &str) -> Ruler {
     Ruler {
         empire: EmpireId::new(empire),
         leader: LeaderId::new(leader),

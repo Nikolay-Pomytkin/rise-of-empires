@@ -4,7 +4,9 @@
 use std::fmt::Write as _;
 
 use shared::{AiDifficulty, BuildingType, Domain, MapKind, Opening, UnitType, VictoryCondition};
+use sim::systems::Strategy;
 
+use super::catalogue::{empire_page, styles_of};
 use super::{
     building_page, cost, esc, seconds, tiles, unit_page, Data, Page, Wiki, SECTIONS,
     TICKS_PER_SECOND,
@@ -16,7 +18,7 @@ pub(super) fn add(wiki: &mut Wiki, data: &Data) {
     wiki.add("combat.html", combat(data));
     wiki.add("victory.html", victory());
     wiki.add("maps.html", maps(data));
-    wiki.add("opponents.html", opponents());
+    wiki.add("opponents.html", opponents(data));
     wiki.add("controls.html", controls(data));
 }
 
@@ -960,7 +962,7 @@ fn maps(data: &Data) -> Page {
 // Opponents
 // ---------------------------------------------------------------------------
 
-fn opponents() -> Page {
+fn opponents(data: &Data) -> Page {
     let mut body = format!(
         "<p>Up to {} computer opponents, at one difficulty. They play by the same rules as you, through the same orders, and get no free resources.</p>\n",
         shared::MAX_AI_OPPONENTS
@@ -1011,18 +1013,52 @@ fn opponents() -> Page {
         );
     }
     body.push_str("</tbody></table></div>\n");
-    body.push_str("<h2>How they play</h2>\n");
-    body.push_str("<p>On Medium and Hard, hover over an opponent in the empire standings to see its strategy. The match seed and player seat set the strategy. Even opponents with the same strategy can differ in timing, army size and how they divide their workers.</p>\n");
+    body.push_str("<h2 id=\"styles\">How they play</h2>\n");
+    body.push_str("<p>On Medium and Hard, an opponent plays in the style that suits its empire and its leader. Hover over it in the empire standings to see which.</p>\n");
     body.push_str("<ul>\n");
-    for (strategy, description) in [
-        (sim::systems::Strategy::Expansionist, "Looks for land for a second city early. Watch the space between your borders."),
-        (sim::systems::Strategy::Isolationist, "Invests in fortifications and keeps more soldiers at home. Expect guards even while its army is away."),
-        (sim::systems::Strategy::Merchant, "Builds up trade between cities, even with fishing grounds nearby. Look for caravan routes."),
-        (sim::systems::Strategy::Warmonger, "Starts its barracks early and works toward cavalry. Protect the sides of your army."),
+    for (strategy, description, bonuses) in [
+        (
+            Strategy::Expansionist,
+            "Looks for land for a second city early. Watch the space between your borders.",
+            "More cities, wider borders, taxation and better ships",
+        ),
+        (
+            Strategy::Isolationist,
+            "Invests in fortifications and keeps more soldiers at home. Expect guards even while its army is away.",
+            "Stronger cities, attrition, healing, and quicker building and research",
+        ),
+        (
+            Strategy::Merchant,
+            "Builds up trade between cities, even with fishing grounds nearby. Look for caravan routes.",
+            "Trade, tribute, gold and storage",
+        ),
+        (
+            Strategy::Warmonger,
+            "Starts its barracks early and works toward cavalry. Protect the sides of your army.",
+            "Better soldiers and siege engines, and quicker training",
+        ),
     ] {
-        let _ = writeln!(body, "<li><b>{}</b> {description}</li>", strategy.label());
+        let leaders: Vec<String> = data
+            .empires
+            .iter()
+            .flat_map(|empire| empire.leaders.iter().map(move |leader| (empire, leader)))
+            .filter(|(empire, leader)| styles_of(data, empire, leader).contains(&strategy))
+            .map(|(empire, leader)| {
+                format!("<a href=\"{}\">{}</a>", empire_page(empire), esc(&leader.name))
+            })
+            .collect();
+        let leaders: Vec<&str> = leaders.iter().map(String::as_str).collect();
+        let suits = match and_list(&leaders) {
+            nobody if nobody.is_empty() => nobody,
+            leaders => format!(" It suits {leaders}."),
+        };
+        let _ = writeln!(
+            body,
+            "<li><b>{}</b> {description} {bonuses} speak for it.{suits}</li>",
+            strategy.label(),
+        );
     }
-    body.push_str("</ul>\n<p>On Easy an army marches directly on a city. On Medium and Hard, watch for troops coming around the side. They can raid a staffed workplace if it lacks defenders, then rejoin the main attack. A few soldiers near an exposed farm can deter a raid.</p>\n");
+    body.push_str("</ul>\n<p>Several opponents share the styles out. The first four each have a different one, and any after them share them out again. They get the ones that suit them best together, so a leader may have to take another. Even opponents with the same style can differ in timing, army size and how they divide their workers.</p>\n<p>On Easy an army marches directly on a city. On Medium and Hard, watch for troops coming around the side. They can raid a staffed workplace if it lacks defenders, then rejoin the main attack. A few soldiers near an exposed farm can deter a raid.</p>\n");
     let scouts = |level| sim::systems::AiProfile::for_difficulty(level).scouts;
     let _ = writeln!(
         body,
