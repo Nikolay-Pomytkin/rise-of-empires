@@ -169,7 +169,7 @@ impl Page {
                     (
                         Sample::Ambience,
                         "Ambience",
-                        "Markets, workshops and harbors.",
+                        "Work, birds, wind and water.",
                         &mut s.ambience_volume,
                     ),
                 ] {
