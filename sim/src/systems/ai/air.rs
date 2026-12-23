@@ -8,9 +8,7 @@
 //! that guns, riflemen and fighters are likely to shoot down ([`Flak`]). It
 //! guards its own by the same reckoning.
 //!
-//! All of that goes by what it knows (`intel.rs`). With nothing worth bombs
-//! that it knows of, a squadron flies over a city nobody has looked at for a
-//! while.
+//! All of that goes by what it knows (`intel.rs`).
 use super::*;
 use crate::data::{FlightDef, UnitDef};
 
@@ -68,9 +66,6 @@ const AS_GOOD: f32 = 500.;
 const FORWARD: f32 = 14.;
 /// Builders who lay an airfield.
 const FIELD_CREW: usize = 3;
-/// Losing this share of a squadron on average is too much to pay for a look
-/// at a city.
-const DEAR_LOOK: f32 = 0.5;
 
 /// A squadron, anyone's, at home or in the air.
 #[derive(Clone, Copy, Debug)]
@@ -690,8 +685,7 @@ impl<'a> Turn<'a> {
 
     /// Send its squadrons where they do most for what it costs, one raid
     /// after another while there are any to send. While its army closes in on
-    /// a city in their reach they stay for that. Otherwise, with nothing left
-    /// worth bombs that it knows of, one has a look at a city.
+    /// a city in their reach they stay for that.
     pub(super) fn send_raids(&mut self, campaign: &Campaign) {
         if self.profile.squadrons == 0 || self.own_squadrons().next().is_none() {
             return;
@@ -708,8 +702,7 @@ impl<'a> Turn<'a> {
             cities.find(|t| t.id == city).map(|t| (t.x, t.z))
         });
         let theirs = |at: Point| assaulted.is_some_and(|city| apart(at, city) <= wing.reach());
-        let wait = ready.iter().any(|(_, at, _)| theirs(*at));
-        if wait {
+        if ready.iter().any(|(_, at, _)| theirs(*at)) {
             marks.retain(|mark| mark.pressing);
         }
         // What is worth most first: once a raid gains more than anything
@@ -739,9 +732,6 @@ impl<'a> Turn<'a> {
             }
             marks.retain(|mark| mark.at != plan.mark.at);
             self.raid(&wing, &mut ready, plan.mark.at, plan.squadrons);
-        }
-        if !wait && self.has_oil_to_burn(burnt + wing.flight.oil) {
-            self.look_at_a_city(&wing, &mut ready, &gunners);
         }
     }
 
@@ -774,49 +764,6 @@ impl<'a> Turn<'a> {
             target_z: place.1,
             squadrons: Some(squadrons),
         });
-    }
-
-    /// Send a squadron over the nearest of its rivals' cities that nobody has
-    /// looked at for a while, unless the guns on the way would likely cost it
-    /// that. It goes as a raid of one: a base told to cover a place sends
-    /// everyone it has.
-    fn look_at_a_city(&mut self, wing: &Wing, ready: &mut Ready, gunners: &[(Point, f32, f32)]) {
-        let mut best: Option<(f32, EntityId, Point)> = None;
-        for city in self.enemy_cities().filter(|city| self.wants_a_look(city)) {
-            let Some(place) = self.explored_part_of(city) else {
-                continue;
-            };
-            for (_, from, _) in ready.iter() {
-                let far = apart(*from, place);
-                let nearer = best.is_none_or(|(least, ..)| far < least);
-                if !nearer || far > wing.reach() {
-                    continue;
-                }
-                let flak = self.flak(wing, *from, place, gunners);
-                if flak.lost(1, wing.def.hp as f32) < DEAR_LOOK {
-                    best = Some((far, city.id, place));
-                }
-            }
-        }
-        if let Some((_, city, place)) = best {
-            self.has_sent_to(city);
-            self.raid(wing, ready, place, 1);
-        }
-    }
-
-    /// The place nearest the middle of `city` that it has explored: nobody
-    /// can be sent to bomb any other.
-    fn explored_part_of(&self, city: &BuildingView) -> Option<Point> {
-        let steps = || -SITE_REACH..=SITE_REACH;
-        let places = steps().flat_map(|dz| steps().map(move |dx| (dx, dz)));
-        places
-            .map(|(dx, dz)| {
-                let at = (city.x + dx as f32, city.z + dz as f32);
-                (dx * dx + dz * dz, at)
-            })
-            .filter(|&(_, at)| self.rules.map.on_map(at.0, at.1) && self.has_explored(at))
-            .min_by_key(|(far, _)| *far)
-            .map(|(_, at)| at)
     }
 
     /// How far its squadrons could fly from a city of its own, by what its

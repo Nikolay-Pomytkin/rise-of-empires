@@ -104,38 +104,11 @@ fn opponents_bomb_your_wells_and_come_again() {
     }
 }
 
-/// All `player` has explored is the land about `places`, each this far.
-fn has_been(runtime: &mut SimRuntime, player: PlayerId, places: &[((f32, f32), f32)]) {
+/// `player` has explored nothing but the land `far` about `at`.
+fn has_been(runtime: &mut SimRuntime, player: PlayerId, (x, z): (f32, f32), far: f32) {
     let mut seen = Exploration::new(runtime.map().half());
-    for &((x, z), far) in places {
-        seen.see(player, x, z, far);
-    }
+    seen.see(player, x, z, far);
     runtime.world_mut().insert_resource(seen);
-}
-
-#[test]
-fn one_squadron_looks_at_your_city_and_shows_the_others_what_to_bomb() {
-    let (mut runtime, bases) = on_wings(AiDifficulty::Hard, 3);
-    let (yours, its) = (bases[0].start, bases[1].start);
-    // It has only seen where your land begins, not what stands there.
-    let edge = toward(yours, its, 20.0);
-    has_been(&mut runtime, RIVAL, &[(its, 40.0), (edge, 4.0)]);
-    let place = toward(yours, its, 9.0);
-    let well = building(&mut runtime, BuildingType::OilWell, ME, place);
-    let up = within(&mut runtime, 10, |r| !in_the_air(r, RIVAL).is_empty());
-    assert!(up, "someone goes to look");
-    // One is enough: nobody follows.
-    let knows = |r: &SimRuntime| r.has_seen(RIVAL, place.0 as i32, place.1 as i32);
-    let mut most = 0;
-    while !knows(&runtime) {
-        step(&mut runtime, 1);
-        most = most.max(in_the_air(&runtime, RIVAL).len());
-        assert!(runtime.current_tick() < 60 * 20, "it gets there");
-    }
-    assert_eq!(most, 1);
-    // What it finds there is worth a raid by the others.
-    let raided = within(&mut runtime, 40, |r| entity(r, well).is_none());
-    assert!(raided, "then they come");
 }
 
 /// A computer opponent's town with an oil well and a dozen infantry, and an
@@ -155,7 +128,7 @@ fn within_your_reach(difficulty: AiDifficulty) -> Raided {
     }
     let place = toward(bases[1].start, bases[0].start, 100.0);
     let (field, _) = airfield(&mut runtime, ME, place, 3);
-    has_been(&mut runtime, RIVAL, &[(bases[1].start, 40.0)]);
+    has_been(&mut runtime, RIVAL, bases[1].start, 40.0);
     let mut seen = runtime.world_mut().resource_mut::<Exploration>();
     seen.see_all(ME);
     runtime.capture_snapshot();
@@ -263,8 +236,7 @@ fn aircraft_over_an_opponents_town_send_none_of_its_soldiers_anywhere() {
     assert_eq!(quiet.iter().zip(&raided).filter(|p| strayed(*p)).count(), 0);
 }
 
-/// Two opponents who bomb each other, one of whom has yet to see what stands
-/// on the other's land.
+/// Two opponents who know each other's land, and bomb each other.
 fn a_war_in_the_air() -> SimRuntime {
     let setup = SkirmishSetup {
         map: MapKind::Open,
@@ -305,13 +277,9 @@ fn a_war_in_the_air() -> SimRuntime {
             spawn_unit_at(&mut runtime, UnitType::Infantry, player, place);
         }
     }
-    has_been(
-        &mut runtime,
-        PlayerId(3),
-        &[(other, 40.0), (toward(one, other, 20.0), 4.0)],
-    );
     let mut seen = runtime.world_mut().resource_mut::<Exploration>();
     seen.see_all(PlayerId(2));
+    seen.see_all(PlayerId(3));
     runtime.capture_snapshot();
     runtime
 }

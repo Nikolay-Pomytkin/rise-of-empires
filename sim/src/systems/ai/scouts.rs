@@ -214,7 +214,7 @@ impl<'a> Turn<'a> {
             match self.next_errand(scout, marches) {
                 Some(errand) => {
                     if let Some(city) = errand.city {
-                        self.has_sent_to(city);
+                        self.scouting.sent.insert(city, self.now);
                     }
                     self.scouting.errands.insert(scout.id, errand);
                     self.ride(scout, errand.point());
@@ -327,17 +327,6 @@ impl<'a> Turn<'a> {
         self.rows_to(scout.point(), at)
     }
 
-    /// Whether nobody has looked at `city`, a rival's, for a while, nor been
-    /// sent there.
-    pub(super) fn wants_a_look(&self, city: &BuildingView) -> bool {
-        self.news_of(city) >= LOOK_AGAIN && self.unvisited(city, LOOK_AGAIN)
-    }
-
-    /// Someone is on the way to have a look at `city`.
-    pub(super) fn has_sent_to(&mut self, city: EntityId) {
-        self.scouting.sent.insert(city, self.now);
-    }
-
     /// Whether nobody has been sent to look at `city` for `long`.
     fn unvisited(&self, city: &BuildingView, long: u64) -> bool {
         let sent = self.scouting.sent.get(&city.id);
@@ -368,7 +357,9 @@ impl<'a> Turn<'a> {
     fn city_to_look_at(&self, scout: &UnitView) -> Option<&'a BuildingView> {
         let home = self.towns().next()?;
         self.nearest_city(home.point(), |city| {
-            self.wants_a_look(city) && self.can_ride_to(scout, city.point())
+            self.news_of(city) >= LOOK_AGAIN
+                && self.unvisited(city, LOOK_AGAIN)
+                && self.can_ride_to(scout, city.point())
         })
     }
 

@@ -175,11 +175,6 @@ fn said(commands: &[GameCommand]) -> String {
     format!("{commands:?}")
 }
 
-/// Whether Hard does just this with its squadrons at `table`.
-fn assert_flown(table: &Table, expected: &[GameCommand]) {
-    assert_eq!(said(&flown_as(table, &hard())), said(expected));
-}
-
 /// The raids Hard sends at `table`: where to, and how many squadrons.
 fn raids(table: &Table) -> Vec<((f32, f32), u32)> {
     raids_in(&flown_as(table, &hard()))
@@ -524,135 +519,6 @@ fn it_keeps_the_oil_its_next_age_needs() {
     assert_eq!(raids(&table), [(well, 3)]);
 }
 
-/// `front` with three squadrons and `news` that old of the rival's city.
-fn curious(order: usize, news: u64) -> (Table, EntityId) {
-    let mut table = front(order);
-    let base = airfield(&mut table, ME, (-8.0, 8.0), (3, 1));
-    let city = city_at(&table, THERE);
-    table.view.news.insert(city, news);
-    (table, base)
-}
-
-fn city_at(table: &Table, at: (f32, f32)) -> EntityId {
-    let mut buildings = table.view.buildings.iter();
-    buildings.find(|b| (b.x, b.z) == at).unwrap().id
-}
-
-/// One squadron from `base` over `place`.
-fn look(base: EntityId, (target_x, target_z): (f32, f32)) -> GameCommand {
-    GameCommand::Raid {
-        bases: vec![base],
-        target_x,
-        target_z,
-        squadrons: Some(1),
-    }
-}
-
-#[test]
-fn with_nothing_worth_bombs_one_squadron_looks_at_a_city() {
-    let minutes = |minutes: u64| minutes * 60 * 20;
-    let (mut table, base) = curious(INDUSTRIAL, u64::MAX);
-    assert_flown(&table, &[look(base, THERE)]);
-    let (old, _) = curious(INDUSTRIAL, minutes(3));
-    assert_eq!(raids(&old), [(THERE, 1)]);
-    let (fresh, _) = curious(INDUSTRIAL, minutes(3) - 1);
-    assert_eq!(raids(&fresh), []);
-    // Whatever comes of it, nobody else goes there for a while: no scout
-    // either.
-    let twice = turn_orders_as(&table, &hard(), |turn| {
-        turn.send_raids(&Campaign::default());
-        turn.send_raids(&Campaign::default());
-        assert!(!turn.wants_a_look(turn.enemy_cities().next().unwrap()));
-    });
-    assert_eq!(raids_in(&twice), [(THERE, 1)]);
-    // A raid comes first, and whoever that leaves has a look.
-    let well = (56.0, 20.0);
-    standing(&mut table, RIVAL, BuildingType::OilWell, well);
-    assert_eq!(raids(&table), [(well, 3)]);
-    airfield(&mut table, ME, (-8.0, 14.0), (1, 1));
-    assert_eq!(raids(&table), [(well, 3), (THERE, 1)]);
-    // Neither costs its next age any oil.
-    let next = table.data.tech_tree.ages[MODERN - 1].cost;
-    table.state.resources = next;
-    table.state.resources.oil = next.oil + 39;
-    assert_eq!(raids(&table), [(well, 3)]);
-    table.state.resources.oil += 1;
-    assert_eq!(raids(&table).len(), 2);
-}
-
-#[test]
-fn it_looks_at_the_nearest_city_its_squadrons_reach() {
-    let (mut table, base) = curious(INDUSTRIAL, u64::MAX);
-    let more = [(20.0, 50.0), (-4.0, -62.0)];
-    for at in more {
-        let city = standing(&mut table, RIVAL, BuildingType::TownCenter, at);
-        table.view.news.insert(city, u64::MAX);
-    }
-    assert_flown(&table, &[look(base, more[0])]);
-    let city = city_at(&table, more[0]);
-    table.view.news.insert(city, 0);
-    assert_flown(&table, &[look(base, THERE)]);
-    // As far as they fly with a little to spare, and no farther: from corner
-    // to corner here is just enough.
-    for (x, away, looks) in [(24.0, 146.5, 1), (26.0, 147.6, 0)] {
-        let (mut table, base) = curious(INDUSTRIAL, u64::MAX);
-        let from = (-60.0, -60.0);
-        let field = building_mut(&mut table, base);
-        (field.x, field.z) = from;
-        let city = city_at(&table, THERE);
-        let city = building_mut(&mut table, city);
-        (city.x, city.z) = (x, 60.0);
-        assert!((apart(from, (x, 60.0)) - away).abs() < 0.1);
-        assert_eq!(raids(&table).len(), looks, "{away} tiles away");
-    }
-}
-
-#[test]
-fn it_looks_from_the_nearest_place_it_has_explored() {
-    // Nobody can be sent to bomb a place they have never seen.
-    let (mut table, base) = curious(INDUSTRIAL, u64::MAX);
-    let mut seen = Exploration::new(64);
-    seen.see(ME, 0.0, 0.0, 30.0);
-    table.explored = Some(seen.clone());
-    let edge = turn_orders_as(&table, &hard(), |turn| {
-        turn.send_raids(&Campaign::default())
-    });
-    let [(at, 1)] = raids_in(&edge)[..] else {
-        panic!("{edge:?}")
-    };
-    assert!(seen.has_seen(ME, at.0, at.1), "{at:?}");
-    let far = apart(at, THERE);
-    for z in -64..=64 {
-        for x in -64..=64 {
-            let other = (x as f32, z as f32);
-            assert!(!seen.has_seen(ME, other.0, other.1) || apart(other, THERE) >= far);
-        }
-    }
-    seen.see(ME, THERE.0, THERE.1 + 6.0, 3.0);
-    table.explored = Some(seen);
-    let nearer = (THERE.0, THERE.1 + 3.0);
-    assert_flown(&table, &[look(base, nearer)]);
-    // None of it: it only knows that a city is there.
-    let mut seen = Exploration::new(64);
-    seen.see(ME, 0.0, 0.0, 3.0);
-    table.explored = Some(seen);
-    assert_flown(&table, &[]);
-}
-
-#[test]
-fn nobody_is_sent_to_look_past_guns_that_would_shoot_them_down() {
-    let (mut table, base) = curious(INDUSTRIAL, u64::MAX);
-    let other = (20.0, 50.0);
-    let city = standing(&mut table, RIVAL, BuildingType::TownCenter, other);
-    table.view.news.insert(city, u64::MAX);
-    assert_flown(&table, &[look(base, other)]);
-    // Two guns there are a lot to a single squadron: it looks elsewhere.
-    guns(&mut table, RIVAL, (20.0, 44.0), 2);
-    assert_flown(&table, &[look(base, THERE)]);
-    guns(&mut table, RIVAL, (THERE.0 - 6.0, THERE.1), 2);
-    assert_flown(&table, &[]);
-}
-
 /// What opponents see of the sky in a match.
 fn sky_of(runtime: &mut SimRuntime) -> Sky {
     fn look(
@@ -798,11 +664,6 @@ fn its_squadrons_stay_for_an_army_closing_in_on_a_city() {
     // They are no use to an army at a city they don't get to.
     table.view.buildings[1].x = 170.0;
     assert_eq!(sent(&table, "Assault"), [(well, 3)]);
-    // Nobody goes to look at a city meanwhile.
-    let (table, _) = curious(INDUSTRIAL, u64::MAX);
-    assert_eq!(city_at(&table, THERE), city);
-    assert_eq!(sent(&table, "Gathering"), [(THERE, 1)]);
-    assert_eq!(sent(&table, "Assault"), []);
 }
 
 #[test]
