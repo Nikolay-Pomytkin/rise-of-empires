@@ -206,7 +206,7 @@ impl AiProfile {
                 fortifies: true,
                 besieges: true,
                 mends: true,
-                scouts: 1,
+                scouts: 2,
                 ..plain
             },
             AiDifficulty::Hard => Self {
@@ -637,8 +637,9 @@ const RARE_REACH: f32 = 36.0;
 const GOLD_RESERVE: u32 = 500;
 /// It works toward the port its army needs to reach anyone (a dockyard, and
 /// a city by the sea to lay it in if it has none) from this long before it
-/// may first attack, in ticks.
-const PORT_LEAD: u64 = 3 * 60 * 20;
+/// may first attack, in ticks: its scouts have to cross and find someone
+/// before that.
+const PORT_LEAD: u64 = 5 * 60 * 20;
 /// It saves up for a wonder only if what it earns pays for it within this
 /// many minutes.
 const WONDER_MINUTES: u32 = 6;

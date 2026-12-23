@@ -176,8 +176,10 @@ fn opponents_build_an_economy_and_an_army() {
 fn opponents_improve_their_city_and_easy_ones_do_not() {
     let boosted = |difficulty, ticks| {
         let mut runtime = start(1, difficulty);
-        let snapshot = run(&mut runtime, ticks);
         let me = PlayerId(2);
+        // Or the match may be won before it comes to that.
+        stays_at_home(&mut runtime, me);
+        let snapshot = run(&mut runtime, ticks);
         // A second city may now be earning its own improvements. Require
         // one of each in the capital and never two of a kind in any city.
         let capital = player(&snapshot, me).capital.unwrap();
@@ -236,7 +238,7 @@ fn opponents_improve_their_city_and_easy_ones_do_not() {
     // Commerce I at a library to unlock them, and every farm and lumber camp
     // stands inside the city, so all of them get at least the extra quarter.
     // It researches upgrades there as it goes, each of which adds another.
-    let (granaries, mills, boosts, researched) = boosted(AiDifficulty::Medium, 24000);
+    let (granaries, mills, boosts, researched) = boosted(AiDifficulty::Medium, 32000);
     assert!(
         researched.contains(&"commerce_1".to_owned()),
         "{researched:?}"

@@ -93,7 +93,7 @@ fn hires(t: &Table, profile: &AiProfile, now: u64, mind: &mut Mind) -> bool {
 fn it_hires_its_scouts_before_its_soldiers_and_no_more_than_its_level_keeps() {
     for (level, keeps) in [
         (AiDifficulty::Easy, 1),
-        (AiDifficulty::Medium, 1),
+        (AiDifficulty::Medium, 2),
         (AiDifficulty::Hard, 2),
         (AiDifficulty::Peaceful, 0),
     ] {
@@ -214,6 +214,74 @@ fn a_spot_nobody_gets_to_is_given_up() {
     let (who, _) = ride(&t, &mut mind, 210 + 4 * MINUTE);
     assert_eq!(who, other);
     assert_eq!(mind.scouting.given_up(), 2);
+}
+
+#[test]
+fn nobody_stays_hidden_between_the_spots_it_searches_from() {
+    // All it can see from the widest spread of spots, and still nobody.
+    let mut t = alone();
+    for z in (-256..=256).step_by(64) {
+        for x in (-256..=256).step_by(64) {
+            sees(&mut t, (x as f32, z as f32), 12.);
+        }
+    }
+    scout(&mut t, (0., 4.));
+    let mut mind = fresh();
+    let (_, to) = ride(&t, &mut mind, 100);
+    assert!(!t.explored.as_ref().unwrap().has_seen(ME, to.0, to.1));
+    // With the whole map seen there is nowhere left to go.
+    t.explored.as_mut().unwrap().see_all(ME);
+    assert!(rides_none(&t, &mut fresh(), 100));
+}
+
+/// One of the rival's units at `at`, in plain sight.
+fn theirs(t: &mut Table, unit: UnitType, at: (f32, f32)) -> EntityId {
+    let id = t.unit(unit, None);
+    let last = t.view.units.last_mut().unwrap();
+    (last.owner, last.x, last.z) = (RIVAL, at.0, at.1);
+    id
+}
+
+#[test]
+fn a_scout_gets_away_before_it_is_noticed() {
+    // Infantry see 8 tiles far, archers 9.
+    for (unit, far, runs) in [
+        (UnitType::Infantry, 9.4, true),
+        (UnitType::Infantry, 9.6, false),
+        (UnitType::Archer, 10.4, true),
+        (UnitType::Archer, 10.6, false),
+        (UnitType::Citizen, 2., false),
+        (UnitType::Catapult, 2., false),
+    ] {
+        let mut t = alone();
+        let id = scout(&mut t, (100., 0.));
+        let mut mind = fresh();
+        let (_, to) = ride(&t, &mut mind, 100);
+        place(&mut t, id, (100., 0.), true);
+        theirs(&mut t, unit, (100., far));
+        let out = rides(&t, &mut mind, 120);
+        assert_eq!(!out.is_empty(), runs, "{unit:?} {far} tiles off");
+        if runs {
+            let away = out[0].1;
+            assert!(apart(away, (100., far)) > far + 12., "{away:?}");
+            // On its way it is left alone, and then it goes somewhere else.
+            place(&mut t, id, (100., -6.), true);
+            assert!(rides_none(&t, &mut mind, 140));
+            place(&mut t, id, away, false);
+            let (_, next) = ride(&t, &mut mind, 200);
+            assert_ne!(next, to);
+        }
+    }
+}
+
+#[test]
+fn a_cornered_scout_makes_for_home() {
+    let mut t = alone();
+    let corner = HALF as f32;
+    scout(&mut t, (corner, corner));
+    theirs(&mut t, UnitType::Infantry, (corner - 3., corner - 3.));
+    let (_, to) = ride(&t, &mut fresh(), 100);
+    assert!(apart(to, (0., 0.)) < 5., "{to:?}");
 }
 
 #[test]
