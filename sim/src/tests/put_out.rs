@@ -1,0 +1,114 @@
+//! Who is out of a match, and when, in the cases that seldom come up: a city
+//! that changes hands twice in a minute, a captor who gives up, two capitals
+//! that settle at once. A match has to be able to end in every one of them.
+
+use super::combat::{entity, order, status};
+use super::economy::{snapshot, step, ME};
+use crate::components::LastHit;
+use crate::*;
+use shared::*;
+
+const SECOND: PlayerId = PlayerId(2);
+const THIRD: PlayerId = PlayerId(3);
+
+/// A match between `people`, each with a base.
+fn match_of(people: u8, victory: VictoryCondition) -> (SimRuntime, Vec<SkirmishLayout>) {
+    let setup = SkirmishSetup {
+        map: MapKind::Open,
+        extra_humans: people - 1,
+        victory,
+        fair_starts: false,
+        ..SkirmishSetup::default()
+    };
+    let (mut runtime, bases) = SimRuntime::start_match(20, 4242, &setup);
+    runtime.capture_snapshot();
+    (runtime, bases)
+}
+
+fn owner(runtime: &SimRuntime, id: EntityId) -> Option<PlayerId> {
+    entity(runtime, id).and_then(|e| e.owner)
+}
+
+/// Each captor strikes the last blow at their town on the next tick.
+fn take(runtime: &mut SimRuntime, towns: &[(EntityId, PlayerId)]) {
+    let world = runtime.world_mut();
+    for &(town, captor) in towns {
+        let entity = world.resource::<SimWorld>().get_bevy_entity(town).unwrap();
+        world.get_mut::<Health>(entity).unwrap().current = 0;
+        world.entity_mut(entity).insert(LastHit(captor));
+    }
+    step(runtime, 1);
+    for &(town, captor) in towns {
+        assert_eq!(owner(runtime, town), Some(captor));
+    }
+}
+
+fn nobody_out_owns_anything(runtime: &SimRuntime) {
+    let world = snapshot(runtime);
+    for player in &world.players {
+        if player.status == PlayerStatus::Defeated {
+            let theirs = world.entities.iter().filter(|e| e.owner == Some(player.id));
+            assert_eq!(theirs.count(), 0, "player {} is out", player.id.0);
+        }
+    }
+}
+
+#[test]
+fn a_city_taken_twice_in_a_minute_still_puts_its_first_owner_out() {
+    for victory in VictoryCondition::ALL {
+        let (mut runtime, bases) = match_of(3, victory);
+        let capital = bases[0].town_center;
+        take(&mut runtime, &[(capital, SECOND)]);
+        step(&mut runtime, 200);
+        take(&mut runtime, &[(capital, THIRD)]);
+        // They still have the minute to take it back.
+        step(&mut runtime, 20 * 58);
+        assert_eq!(status(&runtime, ME), PlayerStatus::Playing, "{victory:?}");
+        step(&mut runtime, 20 * 3);
+        assert_eq!(status(&runtime, ME), PlayerStatus::Defeated, "{victory:?}");
+        assert_eq!(status(&runtime, SECOND), PlayerStatus::Playing);
+        assert_eq!(status(&runtime, THIRD), PlayerStatus::Playing);
+        nobody_out_owns_anything(&runtime);
+    }
+}
+
+#[test]
+fn whoever_loses_their_last_city_to_one_who_gives_up_is_out() {
+    let (mut runtime, bases) = match_of(3, VictoryCondition::Conquest);
+    take(&mut runtime, &[(bases[0].town_center, SECOND)]);
+    step(&mut runtime, 200);
+    assert_eq!(status(&runtime, ME), PlayerStatus::Playing);
+    // The city goes with whoever took it, and nothing is left to take back.
+    order(&mut runtime, SECOND, GameCommand::Resign);
+    assert_eq!(owner(&runtime, bases[0].town_center), None);
+    step(&mut runtime, 1);
+    assert_eq!(status(&runtime, ME), PlayerStatus::Defeated);
+    assert_eq!(status(&runtime, THIRD), PlayerStatus::Won);
+    nobody_out_owns_anything(&runtime);
+}
+
+#[test]
+fn of_two_who_take_each_others_capital_at_once_one_wins() {
+    let (mut runtime, bases) = match_of(2, VictoryCondition::Capital);
+    let (first, second) = (bases[0].town_center, bases[1].town_center);
+    take(&mut runtime, &[(first, SECOND), (second, ME)]);
+    step(&mut runtime, 20 * 62);
+    let players = &snapshot(&runtime).players;
+    let won = players.iter().filter(|p| p.status == PlayerStatus::Won);
+    assert_eq!(won.count(), 1);
+    nobody_out_owns_anything(&runtime);
+}
+
+#[test]
+fn whoever_has_won_can_no_longer_give_up() {
+    let (mut runtime, _) = match_of(3, VictoryCondition::Conquest);
+    order(&mut runtime, ME, GameCommand::Resign);
+    order(&mut runtime, SECOND, GameCommand::Resign);
+    assert_eq!(status(&runtime, THIRD), PlayerStatus::Won);
+    // Their own order to, given a moment before they knew, comes too late.
+    order(&mut runtime, THIRD, GameCommand::Resign);
+    step(&mut runtime, 5);
+    assert_eq!(status(&runtime, THIRD), PlayerStatus::Won);
+    let world = snapshot(&runtime);
+    assert!(world.entities.iter().any(|e| e.owner == Some(THIRD)));
+}

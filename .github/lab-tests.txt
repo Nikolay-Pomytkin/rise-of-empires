@@ -1,0 +1,3 @@
+sim tests::put_out tests::combat tests::wonders tests::territory tests::save tests::foundations tests::trade tests::walls
+fmt
+lint
