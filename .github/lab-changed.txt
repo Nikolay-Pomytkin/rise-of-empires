@@ -1,0 +1,13 @@
+client/src/game_state.rs
+client/src/main.rs
+client/src/render/art.rs
+client/src/render/art/ahead.rs
+client/src/render/sheets/arrivals.rs
+client/src/render/sunlight.rs
+client/src/shipped_assets.rs
+client/src/shipped_assets/ahead.rs
+client/src/shipped_assets/line.rs
+client/src/sound/mod.rs
+client/src/ui/build_icons.rs
+client/src/ui/mod.rs
+client/src/ui/unit_icons.rs

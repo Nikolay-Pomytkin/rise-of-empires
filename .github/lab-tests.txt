@@ -1,0 +1,1 @@
+client shipped_assets render::art game_state
