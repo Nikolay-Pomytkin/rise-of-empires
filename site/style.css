@@ -1,29 +1,28 @@
-/* Rise of Empires website: the game's "cartographer's atlas" theme.
-   Colours match client/src/ui/theme.rs and the game's loading screen. */
-
-@font-face {
-    font-family: 'Cinzel';
-    src: url('play/assets/fonts/Cinzel.ttf') format('truetype');
-    font-weight: 400 900;
-    font-display: swap;
-}
-
+/* Rise of Empires website: the paintings of the game's title screen fill the
+   window and the words lie straight on them, with hairlines and no frames.
+   Colours are those of the game's menus (GOLD, PALE, TEXT and MUTED in
+   client/src/ui/play_menu.rs). The paintings in img/ are cut from
+   client/assets/menu: a -wide one, a -small one for phones, an -arch one that
+   keeps its dark left side for words, and a -banner for the tops of pages. */
+@font-face { font-family: 'Cinzel'; src: url('play/assets/fonts/Cinzel.ttf') format('truetype'); font-weight: 400 900; font-display: swap; }
 :root {
+    color-scheme: dark;
     --ink-deep: #070d14;
-    --ink: #142432;
-    --plaque: #0a121b;
-    --gold: #d4b068;
-    --gold-bright: #f2d492;
-    --gold-dim: #84683a;
-    --parchment: #e8dbbc;
-    --parchment-dim: #968c76;
+    --ink: #101f2d;
+    --plaque: #07131f;
+    --gold: #e3b668;
+    --gold-bright: #ffe1a6;
+    --gold-dim: #9c7b4c;
+    --parchment: #f6ebd7;
+    --parchment-dim: #c9d3da;
+    --rule: rgba(227, 182, 104, .4);
+    --line: rgba(209, 178, 121, .22);
+    --card: rgba(7, 19, 31, .6);
+    --selected: #2f3433;
     --display: 'Cinzel', 'Trajan Pro', Georgia, serif;
-    --body: Georgia, 'Iowan Old Style', 'Palatino Linotype', serif;
-    --graticule:
-        repeating-linear-gradient(0deg, rgba(212, 176, 104, 0.05) 0 1px, transparent 1px 120px),
-        repeating-linear-gradient(90deg, rgba(212, 176, 104, 0.05) 0 1px, transparent 1px 120px);
+    --body: system-ui, -apple-system, 'Segoe UI', Ubuntu, Roboto, sans-serif;
+    --pad: clamp(1.25rem, 5vw, 5.5rem);
 }
-
 * {
     box-sizing: border-box;
 }
@@ -32,21 +31,25 @@ html {
     scroll-behavior: smooth;
 }
 
+[id] {
+    scroll-margin-top: 1rem;
+}
+
 body {
     margin: 0;
-    background: var(--graticule), var(--ink-deep);
+    background: var(--ink-deep);
     color: var(--parchment);
-    font-family: var(--body);
-    font-size: 1.05rem;
-    line-height: 1.6;
+    font: 1.08rem/1.55 var(--body);
 }
 
 a {
     color: var(--gold-bright);
+    text-decoration-color: var(--gold-dim);
+    text-underline-offset: .2em;
 }
 
 a:focus-visible,
-.button:focus-visible {
+button:focus-visible {
     outline: 2px solid var(--gold-bright);
     outline-offset: 3px;
 }
@@ -54,230 +57,205 @@ a:focus-visible,
 h1,
 h2,
 h3 {
+    margin: 0;
     font-family: var(--display);
     font-weight: 400;
+    line-height: 1.12;
     color: var(--gold-bright);
-    letter-spacing: 0.08em;
+}
+
+h2 {
+    font-size: clamp(2.2rem, 5.5vw, 4.2rem);
+    letter-spacing: .02em;
+}
+
+picture {
+    display: contents;
+}
+
+.section-note {
     margin: 0;
+    color: var(--parchment-dim);
 }
 
-h1 small,
-.brand small {
-    font-size: 0.55em;
-    letter-spacing: 0.06em;
-}
-
-/* ------------------------------------------------------------------ */
-/* Header                                                             */
-/* ------------------------------------------------------------------ */
-
+/* No bar: the links lie on the painting. */
 .topbar {
-    position: sticky;
-    top: 0;
-    z-index: 10;
+    position: absolute;
+    inset: 0 0 auto;
+    z-index: 5;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 1rem;
-    padding: 0.6rem clamp(1rem, 4vw, 2.5rem);
-    background: rgba(7, 13, 20, 0.88);
-    backdrop-filter: blur(6px);
-    border-bottom: 1px solid var(--gold-dim);
+    padding: 1.3rem var(--pad) 3.5rem;
+    background: linear-gradient(rgba(4, 10, 17, .9), rgba(4, 10, 17, .72) 45%, transparent);
 }
 
 .brand {
     display: flex;
     align-items: center;
-    gap: 0.6rem;
-    font-family: var(--display);
-    font-size: 1.05rem;
-    letter-spacing: 0.1em;
+    gap: .7rem;
+    font: 1.1rem var(--display);
     color: var(--gold-bright);
     text-decoration: none;
-    text-transform: uppercase;
     white-space: nowrap;
 }
 
-.brand-rose {
-    width: 30px;
-    height: 30px;
+.brand small {
+    font: italic .9em Georgia, serif;
 }
 
-nav {
+.brand-crest {
+    width: 56px;
+    height: 22px;
+}
+
+.topbar nav {
     display: flex;
     align-items: center;
-    gap: clamp(0.8rem, 2.5vw, 1.8rem);
-    font-family: var(--display);
-    font-size: 0.85rem;
-    letter-spacing: 0.1em;
-}
-
-nav a {
-    color: var(--parchment);
-    text-decoration: none;
+    gap: clamp(.9rem, 2.2vw, 2rem);
+    font: 1rem var(--display);
+    letter-spacing: .03em;
 }
 
 .topbar nav a {
+    color: #fff6e4;
+    text-decoration: none;
     white-space: nowrap;
+    padding: .3rem 0;
+    border-bottom: 1px solid transparent;
+    text-shadow: 0 1px 4px #04070c;
 }
 
-nav a:hover {
+.topbar nav a:is(:hover, [aria-current='page']) {
     color: var(--gold-bright);
+    border-color: var(--gold);
 }
-
-nav .nav-play {
-    padding: 0.3rem 0.9rem;
-    border: 1px solid var(--gold);
-    color: var(--gold-bright);
-}
-
-/* ------------------------------------------------------------------ */
-/* Buttons and ornaments                                              */
-/* ------------------------------------------------------------------ */
 
 .button {
     display: inline-block;
-    padding: 0.75rem 1.6rem;
-    border: 1px solid var(--gold-dim);
-    background: rgba(6, 11, 17, 0.75);
-    color: var(--parchment);
-    font-family: var(--display);
-    font-size: 1rem;
-    letter-spacing: 0.1em;
+    padding: .85rem 1.8rem;
+    border: 1px solid rgba(255, 225, 166, .75);
+    background: rgba(6, 14, 23, .6);
+    color: var(--gold-bright);
+    font: 1.2rem/1.3 var(--display);
+    text-align: center;
     text-decoration: none;
-    transition: background 0.2s, border-color 0.2s, color 0.2s, box-shadow 0.2s;
+    transition: background-color .15s, filter .15s;
 }
 
 .button:hover {
-    background: #1e3244;
-    border-color: var(--gold);
-    color: var(--gold-bright);
+    background-color: #2b3233;
 }
 
 .button.primary {
-    border-color: var(--gold);
-    color: var(--gold-bright);
-    background: #1e3244;
-    box-shadow: 0 0 0 3px rgba(212, 176, 104, 0.12);
+    border-color: #ffdf95;
+    background: linear-gradient(103deg, rgba(185, 139, 77, .13), transparent 30%, rgba(255, 245, 198, .3) 48%, transparent 78%, rgba(156, 106, 40, .3)), linear-gradient(#f0cd8b, #d3a150);
+    color: #281d12;
+    font-weight: 500;
 }
 
 .button.primary:hover {
-    background: #27405a;
-    box-shadow: 0 0 0 4px rgba(212, 176, 104, 0.22);
+    filter: brightness(1.1);
 }
 
 .button[aria-disabled='true'] {
     pointer-events: none;
+    background: rgba(6, 14, 23, .7);
     border-color: var(--gold-dim);
     color: var(--parchment-dim);
-    background: rgba(6, 11, 17, 0.6);
-    box-shadow: none;
 }
 
-.divider {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    width: min(380px, 80%);
-    margin: 0.8rem auto 1.4rem;
-}
-
-.divider::before,
-.divider::after {
-    content: '';
-    flex: 1;
-    height: 1px;
-    background: var(--gold-dim);
-}
-
-.divider span {
-    width: 8px;
-    height: 8px;
-    background: var(--gold);
-    transform: rotate(45deg);
-}
-
-/* ------------------------------------------------------------------ */
-/* Hero                                                               */
-/* ------------------------------------------------------------------ */
-
-.hero {
-    position: relative;
-    display: grid;
-    place-items: center;
-    min-height: min(92vh, 860px);
-    padding: 4rem 1.25rem 5rem;
-    overflow: hidden;
-    text-align: center;
-    border-bottom: 1px solid var(--gold-dim);
-}
-
-/* Darkest behind the words, and lighter towards the edges, where the picture
-   is. */
-.hero-art {
+.paint {
     position: absolute;
     inset: 0;
-    background:
-        radial-gradient(ellipse at 50% 50%, rgba(7, 13, 20, 0.78) 0%, rgba(7, 13, 20, 0.68) 35%, rgba(7, 13, 20, 0.4) 85%),
-        url('img/hero.webp') center / cover no-repeat;
+    z-index: -2;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
 }
 
-.hero-content {
+/* The painting whole, and the name written across its foot. */
+.hero {
     position: relative;
-    max-width: 760px;
+    isolation: isolate;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: flex-end;
+    min-height: 100vh;
+    min-height: 100svh;
+    padding: 9rem var(--pad) 1.6rem;
+    overflow: hidden;
 }
 
-.rose {
-    width: clamp(80px, 12vw, 120px);
-    height: clamp(80px, 12vw, 120px);
-    filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.6));
+.hero::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(transparent 26%, rgba(5, 11, 18, .74) 56%, #070d14 84%);
+}
+
+.hero .paint {
+    height: 84%;
+    object-position: 50% 100%;
 }
 
 .hero h1 {
-    margin-top: 1rem;
-    font-size: clamp(2.4rem, 7vw, 4.4rem);
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    text-shadow: 0 3px 8px rgba(0, 0, 0, 0.8);
+    font-size: clamp(3rem, 8.1vw, 9rem);
+    letter-spacing: .01em;
+    line-height: 1;
+    white-space: nowrap;
+    color: #f9d692;
+    background: linear-gradient(#ffeac1 12%, #f9d692 45%, #e3bd75 62%, #d3a35c 88%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    filter: drop-shadow(0 2px 3px rgba(4, 7, 12, .95)) drop-shadow(0 0 14px rgba(4, 7, 12, .7));
+}
+
+.hero h1 i {
+    font: italic .62em Georgia, serif;
+}
+
+.tagline,
+.lede,
+.release-line {
+    text-shadow: 0 1px 3px #04070c, 0 0 10px rgba(4, 7, 12, .8);
 }
 
 .tagline {
-    margin: 0;
-    font-family: var(--display);
-    font-size: clamp(0.95rem, 2vw, 1.15rem);
-    letter-spacing: 0.14em;
-    color: var(--parchment-dim);
-    text-transform: uppercase;
-    text-shadow: 0 2px 6px rgba(0, 0, 0, 0.8);
+    margin: .6rem 0 0;
+    font: 1.35rem/1.3 var(--display);
+    color: #f8d28e;
 }
 
 .lede {
-    margin: 1.2rem auto 2rem;
-    max-width: 34em;
-    font-size: 1.15rem;
-    color: var(--parchment);
-    text-shadow: 0 2px 6px rgba(0, 0, 0, 0.8);
+    margin: .35rem 0 0;
+}
+
+.call {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .8rem 1.6rem;
+    margin-top: 1.5rem;
 }
 
 .actions {
     display: flex;
     flex-wrap: wrap;
-    justify-content: center;
-    gap: 1rem;
+    gap: .8rem;
 }
 
 .release-line {
-    margin-top: 1.2rem;
-    font-family: var(--display);
-    font-size: 0.85rem;
-    letter-spacing: 0.12em;
+    margin: 0;
+    font-size: .92rem;
     color: var(--parchment-dim);
-    text-shadow: 0 2px 6px rgba(0, 0, 0, 0.8);
 }
 
-/* Said only where there is neither: on a phone or a tablet. */
 .needs-computer {
-    margin-top: 0.4rem;
     color: var(--parchment);
 }
 
@@ -287,285 +265,545 @@ nav .nav-play {
     }
 }
 
-/* ------------------------------------------------------------------ */
-/* Sections                                                           */
-/* ------------------------------------------------------------------ */
-
-section {
-    padding: clamp(3.5rem, 8vw, 6rem) clamp(1.25rem, 5vw, 3rem);
+/* The six paintings, in one picture of 280 by 120 each. */
+.scenes {
+    visibility: hidden;
+    align-self: stretch;
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: .6rem;
+    margin-top: 1.8rem;
+    padding-top: 1.2rem;
+    border-top: 1px solid var(--rule);
 }
 
-section > h2 {
-    text-align: center;
-    font-size: clamp(1.7rem, 4vw, 2.4rem);
+.scenes.ready {
+    visibility: visible;
 }
 
-.section-note {
-    max-width: 44em;
-    margin: 0 auto;
-    text-align: center;
-    color: var(--parchment-dim);
+.scenes button {
+    height: clamp(44px, 7vw, 100px);
+    padding: 0;
+    border: 0;
+    background: url('img/strip.webp') calc(var(--at) * 20%) 50% / 600% 100%;
+    cursor: pointer;
+    opacity: .7;
+    transition: opacity .15s;
 }
 
-.shot {
-    max-width: 1100px;
-    margin: 0 auto 2.5rem;
+.scenes button:nth-child(1) {
+    --at: 0;
 }
 
-.shot img,
-.gallery img {
+.scenes button:nth-child(2) {
+    --at: 1;
+}
+
+.scenes button:nth-child(3) {
+    --at: 2;
+}
+
+.scenes button:nth-child(4) {
+    --at: 3;
+}
+
+.scenes button:nth-child(5) {
+    --at: 4;
+}
+
+.scenes button:nth-child(6) {
+    --at: 5;
+}
+
+.scenes button:is(:hover, :focus-visible, [aria-pressed='true']) {
+    opacity: 1;
+}
+
+.scenes button[aria-pressed='true'] {
+    box-shadow: 0 0 0 2px var(--gold-bright);
+}
+
+figure {
+    position: relative;
+    margin: 0;
+}
+
+figure img {
     display: block;
     width: 100%;
     height: auto;
-    border: 1px solid var(--gold-dim);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
 }
 
-.shot figcaption,
-.gallery figcaption {
-    margin-top: 0.6rem;
-    text-align: center;
-    color: var(--parchment-dim);
-    font-style: italic;
+figcaption {
+    position: absolute;
+    inset: auto 0 0;
+    padding: 4rem var(--pad) 1.4rem;
+    background: linear-gradient(transparent, rgba(5, 11, 18, .88));
+    font: clamp(1.1rem, 2vw, 1.6rem) var(--display);
+    color: var(--gold-bright);
 }
 
-.feature-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-    gap: 1.5rem;
-    max-width: 1100px;
-    margin: 0 auto;
+/* The match's own panels run along its foot: its name goes under it. */
+.intro figcaption {
+    position: static;
+    padding-top: 1.1rem;
+    background: none;
 }
 
-.feature,
-.download-card {
+.intro h2 {
+    padding: clamp(3rem, 7vw, 6rem) var(--pad) clamp(1.5rem, 3vw, 2.5rem);
+}
+
+/* A chapter: one painting, three things to say beside it. */
+.chapter {
     position: relative;
-    padding: 1.6rem 1.5rem;
-    background: rgba(10, 18, 27, 0.9);
-    border: 1px solid var(--gold-dim);
-    outline: 1px solid rgba(212, 176, 104, 0.2);
-    outline-offset: -7px;
+    isolation: isolate;
+    display: flex;
+    align-items: center;
+    min-height: 100vh;
+    padding: 4rem var(--pad);
 }
 
-/* Diamond studs at the corners, like the game's plaques. */
-.feature::before,
-.feature::after,
-.download-card::before,
-.download-card::after {
+.chapter .words {
+    width: min(100%, 25rem);
+}
+
+/* Within the dark side of its painting. */
+.chapter.left .words {
+    max-width: 23.5rem;
+}
+
+.chapter::before {
     content: '';
     position: absolute;
-    top: -4px;
-    width: 7px;
-    height: 7px;
-    background: var(--gold);
-    transform: rotate(45deg);
+    inset: 0;
+    z-index: -1;
 }
 
-.feature::before,
-.download-card::before {
-    left: -4px;
+.chapter.left::before {
+    background: linear-gradient(90deg, rgba(5, 11, 18, .72), rgba(5, 11, 18, .66) 26rem, transparent 48rem);
 }
 
-.feature::after,
-.download-card::after {
-    right: -4px;
+.chapter.left .paint {
+    object-position: left center;
+}
+
+.chapter.right {
+    justify-content: flex-end;
+}
+
+.chapter.right::before {
+    background: linear-gradient(-90deg, rgba(5, 11, 18, .9), rgba(5, 11, 18, .7) 26rem, transparent 40rem);
+}
+
+.chapter.right .paint {
+    width: 80%;
+    object-position: 85% center;
+    -webkit-mask-image: linear-gradient(90deg, #000 76%, transparent);
+    mask-image: linear-gradient(90deg, #000 76%, transparent);
+}
+
+.feature + .feature {
+    margin-top: 2rem;
+    padding-top: 1.8rem;
+    border-top: 1px solid var(--rule);
 }
 
 .feature h3 {
-    font-size: 1.1rem;
-    margin-bottom: 0.5rem;
+    font-size: 2rem;
 }
 
 .feature p {
-    margin: 0;
-    color: var(--parchment);
-    font-size: 0.98rem;
+    margin: .5rem 0 0;
 }
 
-.gallery {
+.reel {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-    gap: 1.5rem;
-    max-width: 1300px;
-    margin: 0 auto;
-    padding-top: 0;
+    grid-template-columns: repeat(3, 1fr);
 }
 
-.gallery figure {
-    margin: 0;
+.reel img {
+    height: 33vw;
+    object-fit: cover;
 }
 
+.reel figure:first-child img {
+    object-position: 72% 50%;
+}
+
+.reel figure:last-child img {
+    object-position: 12% 50%;
+}
+
+.reel figcaption {
+    padding: 3.5rem 1.5rem 1.1rem;
+    font-size: clamp(1rem, 1.4vw, 1.35rem);
+}
+
+/* Every ruler at once. */
 .empires {
-    padding-top: 0;
+    padding: clamp(3.5rem, 8vw, 7rem) 0 0;
+}
+
+.empires h2,
+.empires .section-note {
+    padding-inline: var(--pad);
 }
 
 .empires .section-note {
-    margin-bottom: 2.2rem;
+    margin-top: .6rem;
 }
 
-.empire-grid {
+.wall {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 2.2rem 1.5rem;
-    max-width: 1000px;
-    margin: 0 auto;
-    text-align: center;
+    grid-template-columns: repeat(9, minmax(0, 1fr));
+    margin-top: 2.2rem;
 }
 
-.leaders {
+.empire {
     display: flex;
-    justify-content: center;
-    margin-bottom: 0.8rem;
+    flex-direction: column;
+    border-left: 1px solid rgba(227, 182, 104, .2);
+    padding-bottom: 2rem;
 }
 
-/* Medallions, like the leader's plaque in the game. */
+.empire:first-child {
+    border: 0;
+}
+
 .leaders img {
-    width: 72px;
-    height: 72px;
-    border-radius: 50%;
-    border: 2px solid var(--gold);
-    box-shadow: 0 0 0 3px var(--ink-deep), 0 4px 10px rgba(0, 0, 0, 0.5);
-}
-
-.leaders img + img {
-    margin-left: -12px;
+    display: block;
+    width: 100%;
+    height: auto;
 }
 
 .empire h3 {
-    font-size: 1.1rem;
+    padding: 1rem .8rem 0;
+    font-size: 1.15rem;
 }
 
 .empire p {
-    margin: 0.2rem 0 0;
-    color: var(--parchment-dim);
-    font-size: 0.95rem;
+    margin: .3rem 0 0;
+    padding: 0 .8rem;
+    font-size: .92rem;
+    color: var(--gold);
 }
 
 .download {
-    background:
-        radial-gradient(ellipse at 50% 0%, rgba(30, 50, 68, 0.6) 0%, transparent 70%);
-    border-top: 1px solid var(--gold-dim);
+    position: relative;
+    isolation: isolate;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    min-height: 100vh;
+    padding: 45vh var(--pad) 3rem;
+}
+
+.download::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(transparent 14%, rgba(5, 11, 18, .85) 48%, rgba(5, 11, 18, .96));
+}
+
+.download .paint {
+    object-position: 50% 0;
 }
 
 .download-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-    gap: 1.75rem;
-    max-width: 1100px;
-    margin: 2rem auto;
+    grid-template-columns: repeat(3, 1fr);
+    margin: 1.6rem 0;
+    border-block: 1px solid var(--rule);
 }
 
 .download-card {
-    text-align: center;
+    padding: 1.5rem 1.8rem 1.6rem;
+    border-left: 1px solid var(--rule);
 }
 
-/* Three cards across leave each button less room than two did. */
-.download-card .button {
-    padding-inline: 1rem;
-    letter-spacing: 0.06em;
+.download-card:first-child {
+    border: 0;
+    padding-left: 0;
 }
 
-.download-card.detected {
-    border-color: var(--gold);
-    box-shadow: 0 0 0 3px rgba(212, 176, 104, 0.15);
+.download-card:last-child {
+    padding-right: 0;
 }
 
 .download-card h3 {
-    font-size: 1.5rem;
+    font-size: 1.8rem;
+}
+
+.download-card .button {
+    display: block;
+    padding-inline: .5rem;
+}
+
+.download-grid:has(.detected) .download-card:not(.detected) .button:not([aria-disabled='true']) {
+    background: rgba(6, 14, 23, .6);
+    border-color: rgba(255, 225, 166, .6);
+    color: var(--gold-bright);
+    font-weight: 400;
 }
 
 .platform-detail {
-    margin: 0.2rem 0 1.2rem;
+    margin: .1rem 0 1rem;
     color: var(--parchment-dim);
-    font-size: 0.95rem;
 }
 
 .file-meta {
-    margin: 0.6rem 0 0;
-    font-family: var(--display);
-    font-size: 0.8rem;
-    letter-spacing: 0.1em;
-    color: var(--parchment-dim);
+    margin: .6rem 0 0;
+    font-size: .92rem;
+    color: var(--gold);
 }
 
 .hint {
-    margin: 1rem 0 0;
-    font-size: 0.9rem;
+    margin: .5rem 0 0;
+    font-size: .95rem;
     color: var(--parchment-dim);
 }
 
 .hint em {
-    color: var(--parchment);
     font-style: normal;
+    color: var(--parchment);
+}
+
+/* The top of a page of the wiki, of the privacy policy and of the terms. */
+.banner {
+    position: relative;
+    isolation: isolate;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    min-height: 27rem;
+    padding: 7rem var(--pad) 2rem;
+}
+
+.banner::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(transparent 8%, rgba(5, 11, 18, .78) 56%, rgba(5, 11, 18, .93));
+}
+
+.banner h1 {
+    font-size: clamp(2.2rem, 6.5vw, 5.2rem);
+    text-shadow: 0 3px 8px #04070c;
+    overflow-wrap: break-word;
+}
+
+.banner p {
+    max-width: 46rem;
+    margin: .5rem 0 0;
+    font-size: 1.12rem;
+    text-shadow: 0 1px 4px #04070c;
 }
 
 footer {
-    padding: 2rem 1.25rem 3rem;
-    text-align: center;
+    padding: 2.2rem var(--pad) 3rem;
+    background: #050b12;
     color: var(--parchment-dim);
-    font-size: 0.9rem;
-    border-top: 1px solid rgba(132, 104, 58, 0.5);
+    font-size: .92rem;
 }
 
 footer p {
-    margin: 0.3rem 0;
+    max-width: 70rem;
+    margin: .4rem 0;
 }
 
-/* Below this the cards and screenshots stand two to a row: an odd one out
-   takes the whole of the last one. */
-@media (max-width: 983px) {
-    .feature:last-child:nth-child(odd),
-    .gallery figure:last-child:nth-child(odd) {
-        grid-column: 1 / -1;
-    }
-}
-
-/* Wider than a phone's, the header shows every link, and here they only just
-   fit beside the name. */
-@media (min-width: 641px) and (max-width: 760px) {
-    .topbar {
-        padding-inline: 1rem;
+@media (max-width: 899px) {
+    /* The painting above, its words below it. */
+    .chapter {
+        display: block;
+        min-height: 0;
+        padding: 0 var(--pad) 3rem;
     }
 
-    .brand span {
-        font-size: 0.9rem;
+    .chapter .paint,
+    .chapter.right .paint {
+        position: static;
+        display: block;
+        width: calc(100% + 2 * var(--pad));
+        height: 56vw;
+        margin: 0 calc(-1 * var(--pad)) 1.6rem;
+        -webkit-mask-image: none;
+        mask-image: none;
+    }
+
+    .chapter.left::before,
+    .chapter.right::before {
+        display: none;
+    }
+
+    .chapter .words,
+    .chapter.left .words {
+        width: 100%;
+        max-width: none;
+    }
+
+    .chapter .words {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 1.8rem;
+    }
+
+    .feature + .feature {
+        margin: 0;
+        padding: 0;
+        border: 0;
+    }
+
+    .feature h3 {
+        font-size: 1.6rem;
+    }
+
+    .signin .words {
+        display: block;
+    }
+
+    .wall {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .empire {
+        border: 0;
+    }
+
+    .leaders {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+    }
+
+    .download-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .download-card,
+    .download-card:first-child,
+    .download-card:last-child {
+        padding: 1.4rem 0;
+        border: 0;
+    }
+
+    .download-card + .download-card {
+        border-top: 1px solid var(--rule);
     }
 
     .topbar nav {
-        gap: 0.7rem;
-        font-size: 0.8rem;
-        letter-spacing: 0.05em;
+        gap: .9rem;
+        font-size: .88rem;
+    }
+
+    .brand-crest {
+        display: none;
     }
 }
 
 @media (max-width: 640px) {
-    .empire-grid {
-        grid-template-columns: repeat(2, 1fr);
-        gap: 1.8rem 0.75rem;
+    .chapter .paint,
+    .chapter.right .paint {
+        height: 64vw;
     }
 
-    /* An odd one out sits in the middle of its row. */
-    .empire:last-child:nth-child(odd) {
-        grid-column: 1 / -1;
+    .chapter .words {
+        display: block;
     }
 
-    .empire h3 {
-        font-size: 0.95rem;
+    .feature + .feature {
+        margin-top: 2rem;
+        padding-top: 1.8rem;
+        border-top: 1px solid var(--rule);
     }
 
-    /* The words run edge to edge here. */
-    .hero-art {
-        background:
-            linear-gradient(rgba(7, 13, 20, 0.4) 0%, rgba(7, 13, 20, 0.76) 38%, rgba(7, 13, 20, 0.72) 80%, rgba(7, 13, 20, 0.4) 100%),
-            url('img/hero.webp') center / cover no-repeat;
+    .feature h3 {
+        font-size: 2rem;
     }
 
-    nav a:not(.nav-play) {
+    .topbar nav a:not(.nav-play) {
         display: none;
     }
 
-    .brand span {
-        font-size: 0.9rem;
+    .brand-crest {
+        display: block;
+    }
+
+    .hero {
+        padding-top: 8.5rem;
+    }
+
+    .hero h1 {
+        font-size: 15vw;
+        line-height: .95;
+        white-space: normal;
+    }
+
+    .hero .paint {
+        height: 64%;
+        object-position: 58% 0;
+    }
+
+    .hero::before {
+        background: linear-gradient(transparent 12%, rgba(5, 11, 18, .72) 36%, #070d14 62%);
+    }
+
+    .actions,
+    .actions .button {
+        width: 100%;
+    }
+
+    .scenes {
+        gap: .35rem;
+    }
+
+    .reel {
+        grid-template-columns: 1fr;
+    }
+
+    .reel img {
+        height: auto;
+    }
+
+    figcaption {
+        padding: 2rem var(--pad) .8rem;
+    }
+
+    .wall {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0 2px;
+    }
+
+    .empire {
+        padding-bottom: 1.4rem;
+    }
+
+    .empire:last-child {
+        grid-column: 1 / -1;
+    }
+
+    .download {
+        min-height: 0;
+        padding-top: 52vw;
+    }
+
+    .download .paint {
+        height: 90vw;
+    }
+
+    .download::before {
+        bottom: auto;
+        height: 91vw;
+        background: linear-gradient(transparent 20%, rgba(7, 13, 20, .8) 66%, #070d14 92%);
+    }
+
+    .banner {
+        min-height: 21rem;
+    }
+
+    .banner::before {
+        background: linear-gradient(transparent, rgba(5, 11, 18, .8) 32%, rgba(5, 11, 18, .93));
     }
 }
 
@@ -574,7 +812,7 @@ footer p {
         scroll-behavior: auto;
     }
 
-    .button {
-        transition: none;
+    * {
+        transition: none !important;
     }
 }
