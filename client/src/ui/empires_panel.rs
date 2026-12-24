@@ -683,8 +683,8 @@ mod tests {
         for (seed, level) in [
             (0, AiDifficulty::Hard),
             (4, AiDifficulty::Medium),
-            (14, AiDifficulty::Hard),
-            (15, AiDifficulty::Medium),
+            (16, AiDifficulty::Hard),
+            (25, AiDifficulty::Medium),
             (7, AiDifficulty::Easy),
         ] {
             let setup = SkirmishSetup::against_ai(6, level);
