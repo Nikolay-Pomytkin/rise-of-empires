@@ -18,6 +18,7 @@ use shared::{
     Biome, BuildingType, Culture, EntityId, EntityType, PlayerId, ResourceType, Side, UnitType,
 };
 
+use super::pictures::COVER;
 use super::sheets::{Picture, Sheets, Wanted};
 
 const MANIFEST: &str = include_str!("../../assets/data/art.roe");
@@ -448,7 +449,7 @@ pub(crate) fn art_entry<T>(load: impl FnOnce() -> T + Send + Sync + 'static) -> 
 fn portrait_entry(server: &AssetServer, path: &str) -> ArtEntry<Layered> {
     let server = server.clone();
     let path = path.to_owned();
-    art_entry(move || load_layers(&server, &path, Kept::All))
+    art_entry(move || load_layers(&server, &path, Kept::Mask))
 }
 
 fn sprite_entry(server: &AssetServer, def: &SpriteDef, density: f32) -> ArtEntry<ArtSprite> {
@@ -2224,6 +2225,7 @@ fn load_terrain(asset_server: &AssetServer, path: &str, wave_data: bool) -> Hand
     asset_server
         .load_builder()
         .with_settings(move |settings: &mut ImageLoaderSettings| {
+            settings.asset_usage = RenderAssetUsages::RENDER_WORLD;
             settings.is_srgb = !wave_data;
             settings.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
                 address_mode_u: ImageAddressMode::Repeat,
@@ -2582,40 +2584,38 @@ pub struct KnownThings {
     things: Vec<(EntityType, Option<PlayerId>, Culture)>,
 }
 
-/// Which of an image's layers keep a copy in main memory once they are on
-/// the GPU. A copy is megabytes, and only what is read on the CPU needs
-/// one.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// What stays in main memory of an image's layers once they are on the GPU.
+/// Their pixels are megabytes, so only what is read on the CPU.
+#[derive(Clone, Copy)]
 enum Kept {
-    /// Every layer (portraits: the debug readout takes their size from the
-    /// image).
-    All,
-    /// The base layer only: a building's or a tree's, which
-    /// `overlays::opaque_at` reads to tell where it hides a citizen. Its
-    /// team layer is only ever drawn.
-    Base,
+    /// The pixels of the team layer (portraits), for
+    /// [`prepare_portrait_masks`] to change.
+    Mask,
+    /// Where the base layer is solid: a building or a tree hides citizens
+    /// there (`overlays`), and burns (`presentation::destruction`).
+    Cover,
 }
 
-/// An image's layers (`{layer}` in `path`), each with a copy in main memory
-/// or without one, by `kept`. (A unit's come through [`Sheets`].)
+/// An image's layers (`{layer}` in `path`). (A unit's come through
+/// [`Sheets`].)
 fn load_layers(asset_server: &AssetServer, path: &str, kept: Kept) -> Layered {
     let (base, team, _) = layer_paths(path, false);
-    let load = |path: String, keep: bool| -> Handle<Image> {
-        let path = crate::shipped_assets::world_image(path);
-        if keep {
-            asset_server.load(path)
-        } else {
-            asset_server
-                .load_builder()
-                .with_settings(|settings: &mut ImageLoaderSettings| {
-                    settings.asset_usage = RenderAssetUsages::RENDER_WORLD;
-                })
-                .load(path)
-        }
+    let load = |path: String, usage: RenderAssetUsages| -> Handle<Image> {
+        asset_server
+            .load_builder()
+            .with_settings(move |settings: &mut ImageLoaderSettings| {
+                settings.asset_usage = usage;
+            })
+            .load(crate::shipped_assets::world_image(path))
+    };
+    let drawn = RenderAssetUsages::RENDER_WORLD;
+    let (of_base, of_team) = match kept {
+        Kept::Mask => (drawn, drawn | RenderAssetUsages::MAIN_WORLD),
+        Kept::Cover => (drawn | COVER, drawn),
     };
     Layered {
-        base: load(base, true),
-        team: team.map(|path| load(path, kept == Kept::All)),
+        base: load(base, of_base),
+        team: team.map(|path| load(path, of_team)),
         silhouette: None,
     }
 }
@@ -2623,7 +2623,7 @@ fn load_layers(asset_server: &AssetServer, path: &str, kept: Kept) -> Layered {
 fn sprite_art(asset_server: &AssetServer, def: &SpriteDef, density: f32) -> ArtSprite {
     let density = def.density.unwrap_or(density);
     ArtSprite {
-        layers: load_layers(asset_server, &def.path, Kept::Base),
+        layers: load_layers(asset_server, &def.path, Kept::Cover),
         size: Vec2::new(def.size.0 as f32, def.size.1 as f32) / density,
         anchor: anchor(def.size, def.anchor),
         footprint: def.footprint / density,

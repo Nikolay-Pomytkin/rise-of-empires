@@ -13,6 +13,7 @@ use bevy::sprite::Anchor;
 use shared::PlayerId;
 
 use crate::presentation::{CitizenVisual, SimVisual};
+use crate::render::pictures::{Cover, Covers};
 use crate::render::{layers, team_rgb, ArtAssets};
 
 /// The team layer of a sprite: a child of its root, tinted `tint`.
@@ -131,12 +132,12 @@ pub fn sync_team_layers(
     }
 }
 
-/// Something that can hide a unit: where its sprite is drawn, and its image
-/// to test for opaque pixels.
-struct Blocker {
+/// Something that can hide a unit: where its sprite is drawn, and where that
+/// is opaque.
+struct Blocker<'a> {
     rect: Rect,
     depth: f32,
-    image: Handle<Image>,
+    cover: &'a Cover,
     /// Sprite size in world px and its anchor's position in the sprite
     /// (-0.5..0.5, y up).
     size: Vec2,
@@ -144,34 +145,15 @@ struct Blocker {
     at: Vec2,
 }
 
-impl Blocker {
+impl Blocker<'_> {
     /// Whether the sprite is opaque at world point `p`.
-    fn covers(&self, images: &Assets<Image>, p: Vec2) -> bool {
+    fn covers(&self, p: Vec2) -> bool {
         if !self.rect.contains(p) {
             return false;
         }
-        let Some(image) = images.get(&self.image) else {
-            return false;
-        };
         let n = (p - self.at) / self.size + self.anchor;
-        let uv = Vec2::new(n.x + 0.5, 0.5 - n.y);
-        opaque_at(image, uv)
+        self.cover.hides(Vec2::new(n.x + 0.5, 0.5 - n.y))
     }
-}
-
-/// Whether `image` is mostly opaque at `uv` (0..1, from the top left).
-fn opaque_at(image: &Image, uv: Vec2) -> bool {
-    let Some(data) = image.data.as_ref() else {
-        return false;
-    };
-    let (w, h) = (image.width() as usize, image.height() as usize);
-    if w == 0 || h == 0 || !(0.0..1.0).contains(&uv.x) || !(0.0..1.0).contains(&uv.y) {
-        return false;
-    }
-    let (x, y) = ((uv.x * w as f32) as usize, (uv.y * h as f32) as usize);
-    // Four bytes a pixel (RGBA8); alpha last.
-    data.get((y * w + x) * 4 + 3)
-        .is_some_and(|&alpha| alpha > 128)
 }
 
 /// The part of the world the camera shows, grown by `margin` world px.
@@ -196,7 +178,7 @@ pub(crate) fn camera_view(
 pub fn update_silhouettes(
     mut commands: Commands,
     art: Option<Res<ArtAssets>>,
-    images: Res<Assets<Image>>,
+    covers: Res<Covers>,
     camera: Query<(&Camera, &GlobalTransform), With<crate::camera::MainCamera>>,
     units: Query<
         (
@@ -234,6 +216,7 @@ pub fn update_silhouettes(
         return;
     };
     let view = camera_view(&camera, VIEW_MARGIN);
+    let covers = covers.read();
     let blockers: Vec<Blocker> = occluders
         .iter()
         .filter(|(visual, ..)| visual.occludes && visual.revealed)
@@ -250,7 +233,7 @@ pub fn update_silhouettes(
             Some(Blocker {
                 rect,
                 depth: at.z,
-                image: sprite.image.clone(),
+                cover: covers.get(&sprite.image.id())?,
                 size,
                 anchor: anchor.as_vec(),
                 at: at.truncate(),
@@ -291,7 +274,7 @@ pub fn update_silhouettes(
         if *anchor != *unit_anchor {
             *anchor = *unit_anchor;
         }
-        let shown = hidden_points(at, &blockers, &images) >= HIDDEN_POINTS;
+        let shown = hidden_points(at, &blockers) >= HIDDEN_POINTS;
         visibility.set_if_neq(if shown {
             transform.translation = at.truncate().extend(layers::SILHOUETTE);
             let team = sheet.and_then(|s| s.layers.team.as_ref());
@@ -344,7 +327,7 @@ pub fn update_silhouettes(
 
 /// How many of a unit's body points (unit at `at`) something in front of it
 /// (a higher z, nearer the camera) covers with opaque pixels.
-fn hidden_points(at: Vec3, blockers: &[Blocker], images: &Assets<Image>) -> usize {
+fn hidden_points(at: Vec3, blockers: &[Blocker]) -> usize {
     let ground = at.truncate();
     let near: Vec<&Blocker> = blockers
         .iter()
@@ -359,7 +342,7 @@ fn hidden_points(at: Vec3, blockers: &[Blocker], images: &Assets<Image>) -> usiz
         .collect();
     BODY_POINTS
         .iter()
-        .filter(|&&offset| near.iter().any(|b| b.covers(images, ground + offset)))
+        .filter(|&&offset| near.iter().any(|b| b.covers(ground + offset)))
         .count()
 }
 
@@ -369,23 +352,22 @@ mod tests {
 
     #[test]
     fn opaque_pixels_hide_and_clear_ones_dont() {
-        use bevy::asset::RenderAssetUsages;
-        use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-        // A 2x1 image: left pixel opaque, right clear.
-        let image = Image::new(
-            Extent3d {
-                width: 2,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-            TextureDimension::D2,
-            vec![255, 255, 255, 255, 0, 0, 0, 0],
-            TextureFormat::Rgba8UnormSrgb,
-            RenderAssetUsages::MAIN_WORLD,
-        );
-        assert!(opaque_at(&image, Vec2::new(0.25, 0.5)));
-        assert!(!opaque_at(&image, Vec2::new(0.75, 0.5)));
-        assert!(!opaque_at(&image, Vec2::new(1.5, 0.5)));
+        // Two texels a side: only the top left one is opaque.
+        let mut pixels = [0; 16];
+        pixels[3] = 255;
+        let at = Vec2::new(500.0, -300.0);
+        let blocker = Blocker {
+            rect: Rect::from_center_size(at + Vec2::Y * 50.0, Vec2::splat(100.0)),
+            depth: 1.0,
+            cover: &Cover::of(&pixels, UVec2::splat(2)),
+            size: Vec2::splat(100.0),
+            anchor: Anchor::BOTTOM_CENTER.as_vec(),
+            at,
+        };
+        assert!(blocker.covers(at + Vec2::new(-25.0, 75.0)));
+        for clear in [(25.0, 75.0), (-25.0, 25.0), (25.0, 25.0), (-75.0, 75.0)] {
+            assert!(!blocker.covers(at + Vec2::from(clear)), "{clear:?}");
+        }
     }
 
     #[test]

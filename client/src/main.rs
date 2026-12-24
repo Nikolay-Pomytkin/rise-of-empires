@@ -98,6 +98,12 @@ fn run_constructors() {
 }
 
 fn main() {
+    // The page's helpers run this program, too, and only to unpack pictures
+    // (render/pictures/helpers.rs).
+    #[cfg(target_arch = "wasm32")]
+    if web_sys::window().is_none() {
+        return;
+    }
     #[cfg(target_arch = "wasm32")]
     run_constructors();
     #[cfg(target_arch = "wasm32")]
@@ -150,9 +156,20 @@ fn main() {
 }
 
 fn configured_plugins() -> bevy::app::PluginGroupBuilder {
+    let log = bevy::log::LogPlugin {
+        // Two loaders read pictures, ours and the engine's, and it warns that
+        // files have to say which. They needn't: the last one registered is
+        // asked, which is ours (render/pictures.rs).
+        filter: format!(
+            "bevy_asset::server::loaders=error,{}",
+            bevy::log::DEFAULT_FILTER
+        ),
+        ..default()
+    };
     #[cfg(target_arch = "wasm32")]
     {
         DefaultPlugins
+            .set(log)
             .set(WindowPlugin {
                 primary_window: Some(Window {
                     title: "Rise of Empires".to_string(),
@@ -173,6 +190,7 @@ fn configured_plugins() -> bevy::app::PluginGroupBuilder {
     #[cfg(not(target_arch = "wasm32"))]
     {
         DefaultPlugins
+            .set(log)
             .set(WindowPlugin {
                 primary_window: Some(Window {
                     title: "Rise of Empires".to_string(),

@@ -1,14 +1,15 @@
-//! How long a frame spends decoding pictures, in the browser.
+//! How long a frame spends on new pictures, in the browser.
 //!
-//! A page has one thread. A picture that has come is decoded on it, up to
-//! 2048 pixels a side, and nothing else happens meanwhile. New art comes in
-//! dozens of pictures at a time (a save opens, an age begins, a rival is
-//! met), so decoding each as it comes stops the game for a good part of a
-//! second. Here each frame gives decoding what it can spare.
+//! A page has one thread. New art comes in dozens of pictures at a time (a
+//! save opens, an age begins, a rival is met), and taking each in as it comes
+//! stops the game for a good part of a second. Here each frame gives them what
+//! it can spare.
 //!
-//! Unit sheets are decoded a few rows at a time (`render::sheets`). Every
-//! other picture is decoded whole by the engine, which reads it through
-//! `shipped_assets`: that waits for its [`turn`].
+//! Unit sheets are decoded on that thread, a few rows at a time
+//! (`render::sheets`). Every other picture is unpacked beside the page
+//! (`render::pictures`), but its pixels still have to be copied and handed to
+//! the graphics chip, so it waits for its [`turn`]. So does one that this
+//! thread has to unpack after all.
 
 use std::cell::RefCell;
 use std::task::Waker;
@@ -68,6 +69,18 @@ pub fn allowance(pressure: Pressure, work: f32) -> f32 {
     spare.max(work * share).clamp(LEAST, MOST)
 }
 
+/// How many texels a frame takes in of pictures that were unpacked beside the
+/// page. A million take 1.5 ms on a fast computer and several times that on a
+/// slow one, most of it as the frame is drawn, where nothing here can time it.
+fn room(pressure: Pressure) -> u32 {
+    match pressure {
+        // A progress bar still moves.
+        Pressure::None => 6 << 20,
+        // The largest building.
+        Pressure::Seen | Pressure::Play => 1 << 20,
+    }
+}
+
 #[derive(Default)]
 struct Pace {
     /// When this frame began.
@@ -77,7 +90,9 @@ struct Pace {
     /// What this one may decode for, and has, in ms.
     allowed: f32,
     decoded: f32,
-    /// Pictures that are decoded whole and had no turn yet.
+    /// How many texels it may still take in.
+    room: u32,
+    /// Whole pictures that had no turn yet.
     waiting: Vec<Waker>,
     /// How many there were as this frame began. They follow one another once
     /// its own work is done.
@@ -92,22 +107,28 @@ impl Pace {
         self.began = Some(Instant::now());
         self.allowed = allowance(pressure, self.work);
         self.decoded = 0.0;
+        self.room = room(pressure);
         self.first = None;
         self.due = self.waiting.len();
         std::mem::take(&mut self.waiting)
     }
 
-    /// Whether there is time in this frame for another whole picture. There
-    /// always is for one, however long the frame.
+    /// Whether this frame has time for another whole picture: to take in its
+    /// `texels`, or with none, to unpack it. There always is for one, however
+    /// long the frame.
     #[cfg(any(target_arch = "wasm32", test))]
-    fn has_time(&mut self) -> bool {
-        match self.first {
-            Some(first) => ms_since(first) < self.allowed - self.decoded,
+    fn has_time(&mut self, texels: u32) -> bool {
+        let fits = match self.first {
+            Some(first) => texels <= self.room && ms_since(first) < self.allowed - self.decoded,
             None => {
                 self.first = Some(Instant::now());
                 true
             }
+        };
+        if fits {
+            self.room = self.room.saturating_sub(texels);
         }
+        fits
     }
 }
 
@@ -129,18 +150,19 @@ pub fn spent(ms: f32) {
     PACE.with_borrow_mut(|pace| pace.decoded += ms);
 }
 
-/// Whether pictures that are decoded whole have a turn in this frame.
+/// Whether whole pictures have a turn in this frame.
 pub fn pictures_wait() -> bool {
     PACE.with_borrow(|pace| pace.due > 0)
 }
 
-/// Wait until a frame has time to decode a picture whole.
+/// Wait until a frame has time to take in a picture of so many `texels`, or
+/// with none, to unpack one.
 #[cfg(target_arch = "wasm32")]
-pub async fn turn() {
+pub async fn turn(texels: u32) {
     use std::task::Poll;
     std::future::poll_fn(|context| {
         PACE.with_borrow_mut(|pace| {
-            if pace.has_time() {
+            if pace.has_time(texels) {
                 Poll::Ready(())
             } else {
                 pace.waiting.push(context.waker().clone());
@@ -234,13 +256,29 @@ mod tests {
         assert_eq!((pace.due, pace.waiting.len()), (3, 0));
         // The sheets have used up the frame's time.
         pace.decoded = pace.allowed;
-        assert!(pace.has_time() && !pace.has_time());
+        assert!(pace.has_time(0) && !pace.has_time(0));
         pace.waiting = vec![Waker::noop().clone(); 2];
         pace.begin(Pressure::Play);
         assert_eq!(pace.due, 2);
         // With time to spare, they follow one another.
         pace.allowed = 1000.0;
-        assert!(pace.has_time() && pace.has_time());
+        assert!(pace.has_time(0) && pace.has_time(0));
+    }
+
+    #[test]
+    fn a_frame_takes_in_only_so_much_of_what_was_unpacked_elsewhere() {
+        let mut pace = Pace::default();
+        let mut taken = |pressure, texels| {
+            pace.begin(pressure);
+            pace.allowed = 1000.0;
+            (0..100).filter(|_| pace.has_time(texels)).count()
+        };
+        // A building of a quarter of a megapixel a layer.
+        assert_eq!(taken(Pressure::Play, 512 * 512), 4);
+        // While the match waits, many at a time.
+        assert_eq!(taken(Pressure::None, 512 * 512), 24);
+        // The largest texture still gets in, if on its own.
+        assert_eq!(taken(Pressure::Play, 2048 * 2048), 1);
     }
 
     #[test]
