@@ -61,7 +61,7 @@ pub fn short_cover(price: &ResourceBundle, short: &ResourceBundle) -> f32 {
 }
 
 /// A glyph's width beside text of `size`: a little taller than the digits.
-fn glyph(size: f32) -> f32 {
+pub fn glyph(size: f32) -> f32 {
     size * 1.25
 }
 

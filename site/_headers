@@ -56,6 +56,9 @@
 /play/assets/sprites/resources/*
   Cache-Control: public, max-age=31536000, immutable
 
+/play/assets/sprites/tech_icons/*
+  Cache-Control: public, max-age=31536000, immutable
+
 /play/assets/sprites/buildings/*
   Cache-Control: public, max-age=31536000, immutable
 

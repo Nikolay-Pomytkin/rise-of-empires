@@ -1343,12 +1343,12 @@ fn technologies(data: &Data) -> Page {
     }
     body.push_str("</tbody></table></div>\n");
 
-    // The library's lines as the game shows them: a row per line, a
-    // column per level.
+    // The library's lines as the tree in the game shows them: a row per
+    // line, a column per level.
     let levels = line_levels(data, LINES[0].0).len();
     let _ = writeln!(
         body,
-        "<h2 id=\"library\">Library research</h2>\n<p>Each of the four tracks has one level per age. You can return to a skipped track later. Finish its earlier levels in order to catch up.</p>"
+        "<h2 id=\"library\">Library research</h2>\n<p>Each of the four tracks has one level per age. You can return to a skipped track later. Finish its earlier levels in order to catch up. In the game the library shows the next level of each, and its Tree button opens them all.</p>"
     );
     body.push_str(
         "<div class=\"table-wrap\"><table class=\"tech-grid\">\n<thead><tr><th>Line</th>",
