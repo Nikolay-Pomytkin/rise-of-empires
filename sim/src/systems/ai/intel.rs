@@ -130,6 +130,9 @@ impl Sight {
 pub(super) struct Sighting {
     pub owner: PlayerId,
     pub unit_type: UnitType,
+    /// Its tier, which anyone can tell from its looks.
+    #[serde(default = "first_tier")]
+    pub tier: u8,
     /// The tile it was on.
     tile: (i16, i16),
     /// The tick it was last in sight.
@@ -138,11 +141,16 @@ pub(super) struct Sighting {
     pub there: bool,
 }
 
+fn first_tier() -> u8 {
+    1
+}
+
 impl Sighting {
     pub(super) fn of(unit: &UnitView, now: u64) -> Self {
         Self {
             owner: unit.owner,
             unit_type: unit.unit_type,
+            tier: unit.tier,
             tile: (unit.x.round() as i16, unit.z.round() as i16),
             seen: now,
             there: true,
@@ -151,6 +159,11 @@ impl Sighting {
 
     pub(super) fn point(&self) -> Point {
         (f32::from(self.tile.0), f32::from(self.tile.1))
+    }
+
+    /// Whether it was in sight less than `ticks` ago.
+    pub(super) fn seen_within(&self, ticks: u64, now: u64) -> bool {
+        now.saturating_sub(self.seen) < ticks
     }
 }
 
@@ -289,6 +302,7 @@ impl Intel {
             h.u64(soldier.0);
             h.u8(last.owner.0);
             h.u8(last.unit_type as u8);
+            h.u8(last.tier);
             h.i32(i32::from(last.tile.0));
             h.i32(i32::from(last.tile.1));
             h.u64(last.seen);

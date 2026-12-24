@@ -655,6 +655,30 @@ mod tests {
     }
 
     #[test]
+    fn every_leader_is_named_with_the_style_they_play_in() {
+        let (data, pages) = (Data::load(), &wiki().pages);
+        let opponents = &pages["opponents.html"];
+        for empire in &data.empires {
+            let page = &pages[&catalogue::empire_page(empire)];
+            for leader in &empire.leaders {
+                let name = esc(&leader.name);
+                for style in catalogue::styles_of(&data, empire, leader) {
+                    // "Victoria as a Merchant", on the empire's page.
+                    let label = style.label();
+                    let says = |a| page.contains(&format!("{name} as {a} {label}"));
+                    assert!(says("a") || says("an"), "{name}: {label}");
+                    // And under the style, on the page about opponents.
+                    let line = format!("<li><b>{label}</b>");
+                    let line = opponents.lines().find(|l| l.starts_with(&line));
+                    assert!(line.unwrap().contains(&format!(">{name}</a>")), "{name}");
+                }
+            }
+        }
+        assert!(pages["french.html"].contains("Napoleon as a Warmonger"));
+        assert!(pages["chinese.html"].contains("Qin Shi Huang as an Isolationist"));
+    }
+
+    #[test]
     fn the_main_page_says_what_every_section_is_about() {
         let main = &wiki().pages["index.html"];
         assert_eq!(main.matches("class=\"portal\"").count(), SECTIONS.len());

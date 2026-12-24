@@ -384,7 +384,7 @@ fn a_wonder_changes_hands_with_its_city_and_its_bonus_waits_for_it_to_settle() {
         true,
     );
     step(&mut runtime, 1);
-    assert_eq!(modifiers(&mut runtime, ME).tribute.gold, 40);
+    assert_eq!(modifiers(&mut runtime, ME).tribute.gold, 80);
     take_the_capital(&mut runtime, &bases);
     let taken = entity(&runtime, wonder).unwrap();
     assert_eq!(taken.owner, Some(RIVAL));
@@ -396,7 +396,7 @@ fn a_wonder_changes_hands_with_its_city_and_its_bonus_waits_for_it_to_settle() {
         entity(r, wonder).unwrap().assimilating.is_none()
     });
     step(&mut runtime, 1);
-    assert_eq!(modifiers(&mut runtime, RIVAL).tribute.gold, 40);
+    assert_eq!(modifiers(&mut runtime, RIVAL).tribute.gold, 80);
 }
 
 #[test]
@@ -508,12 +508,32 @@ fn tribute_pays_exactly_its_rate_up_to_storage() {
     spawn_wonder(&mut runtime, COLOSSUS, ME, (x + 8.0, z), true);
     super::economy::set_stock(&mut runtime, ResourceType::Gold, 0);
     step(&mut runtime, 20 * 60);
-    assert_eq!(me(&runtime).resources.gold, 40);
-    assert_eq!(me(&runtime).income.gold, 40);
+    assert_eq!(me(&runtime).resources.gold, 80);
+    assert_eq!(me(&runtime).income.gold, 80);
     let room = me(&runtime).storage.gold;
     super::economy::set_stock(&mut runtime, ResourceType::Gold, room - 5);
     step(&mut runtime, 20 * 60);
     assert_eq!(me(&runtime).resources.gold, room);
+}
+
+#[test]
+fn a_wonder_that_brings_in_gold_pays_its_price_back_within_a_match() {
+    // Goods for goods, once it stands. A match is over within the hour, and
+    // the Taj Mahal can't be begun before the Gunpowder Age.
+    let defs = GameData::embedded().building_defs;
+    for (wonder, minutes) in [(COLOSSUS, 20), (BuildingType::TajMahal, 30)] {
+        let def = defs.for_type(wonder).expect("a definition");
+        let gold = def.effects.iter().find_map(|effect| match effect {
+            Effect::Tribute {
+                resource: ResourceType::Gold,
+                per_minute,
+            } => Some(*per_minute),
+            _ => None,
+        });
+        let gold = gold.expect("it brings in gold");
+        let price = def.cost.total();
+        assert!(price <= gold * minutes, "{}: {price} for {gold}", def.name);
+    }
 }
 
 #[test]
