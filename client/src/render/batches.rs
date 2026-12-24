@@ -419,14 +419,7 @@ mod tests {
         let size = VIEW.size();
         world.spawn(ExtractedView {
             retained_view_entity,
-            clip_from_view: Mat4::orthographic_rh(
-                -size.x / 2.0,
-                size.x / 2.0,
-                -size.y / 2.0,
-                size.y / 2.0,
-                0.0,
-                1000.0,
-            ),
+            clip_from_view: Mat4::from_scale(Vec3::new(2.0 / size.x, 2.0 / size.y, 0.001)),
             world_from_view: GlobalTransform::default(),
             clip_from_world: None,
             target_format: bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
