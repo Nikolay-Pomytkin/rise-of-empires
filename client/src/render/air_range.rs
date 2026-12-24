@@ -1,8 +1,9 @@
 //! Circles on the ground for aircraft: how far an air base's squadrons
 //! reach while a place is being chosen for them, what a raid would bomb
 //! there, the place a selected base keeps covered and those its squadrons
-//! are out to bomb, and how far an anti-air gun shoots, selected or about to
-//! be built (and any rival's in sight, while a raid is being aimed past it).
+//! are out to bomb, and how far an anti-air gun or a Destroyer's guns shoot,
+//! selected or about to be built (and any rival's in sight, while a raid is
+//! being aimed past it).
 
 use std::f32::consts::TAU;
 
@@ -115,10 +116,11 @@ fn circles(
         fog.is_none_or(|fog| fog.shows(me, entity.owner, at.x, at.y))
     };
     let gun = |entity: &EntitySnapshot| {
-        let EntityType::Building(kind) = entity.entity_type else {
-            return None;
+        let reach = match entity.entity_type {
+            EntityType::Building(kind) => guns_reach(info, snapshot, entity.owner?, kind)?,
+            EntityType::Unit(unit) => info.unit_def_of(entity.owner, unit)?.flak?.range,
+            EntityType::ResourceNode(_) => return None,
         };
-        let reach = guns_reach(info, snapshot, entity.owner?, kind)?;
         (entity.construction.is_none()).then(|| circle(About::Guns, grid(entity), reach))
     };
     let mut circles = Vec::new();
@@ -131,6 +133,8 @@ fn circles(
             .iter()
             .filter_map(|&id| find(id))
             .filter(|e| e.owner == Some(me))
+            // One ship's; a fleet's would only be in each other's way.
+            .filter(|_| selected.len() == 1)
             .filter_map(gun),
     );
     if let (Some(armed), Some(aim)) = (armed, aim) {
@@ -395,6 +399,47 @@ mod tests {
         assert_eq!((placed.len(), placed[0].center), (1, at));
         let farm = Some((BuildingType::Farm, at));
         assert!(circles((&info(), &world()), ME, &[], (None, None), farm, None).is_empty());
+    }
+
+    #[test]
+    fn a_destroyer_shows_how_far_its_guns_reach_aircraft() {
+        let ship = |id, owner, x| {
+            let warship = EntityType::Unit(UnitType::Warship);
+            scene_piece(EntityId(id), owner, warship, x, 9.)
+        };
+        let mut world = world();
+        world.players[0].researched_techs.push("galley_4".into());
+        world.entities.push(ship(6, ME, 20.));
+        world.entities.push(ship(7, ME, 25.));
+        world.entities.push(ship(8, RIVAL, 70.));
+        let guns = |world: &WorldSnapshot, selected: &[u64], armed| {
+            let mut info = info();
+            info.observe(world);
+            let selected: Vec<EntityId> = selected.iter().copied().map(EntityId).collect();
+            let aim = sorties::Aim::default();
+            let armed = (armed, Some(&aim));
+            circles((&info, world), ME, &selected, armed, None, None)
+                .into_iter()
+                .filter(|c| c.about == About::Guns)
+                .map(|c| (c.center.x, c.radius))
+                .collect::<Vec<_>>()
+        };
+        let data = sim::GameData::embedded();
+        let destroyer = data.unit_defs.for_tier(UnitType::Warship, 4).unwrap();
+        let reach = destroyer.flak.unwrap().range;
+        // One that is selected, not a whole fleet.
+        assert_eq!(guns(&world, &[6], None), [(20., reach)]);
+        assert!(guns(&world, &[6, 7], None).is_empty());
+        // A rival's is one to fly round, like a gun, once it is a Destroyer.
+        assert_eq!(guns(&world, &[1], Some(Armed::Raid)), [(80., 12.)]);
+        world.players[1].researched_techs.push("galley_4".into());
+        assert_eq!(
+            guns(&world, &[1], Some(Armed::Raid)),
+            [(80., 12.), (70., reach)]
+        );
+        // Mine was an Ironclad before that.
+        world.players[0].researched_techs.pop();
+        assert!(guns(&world, &[6], None).is_empty());
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! flight, and raiders bomb what they were sent to.
 
 use bevy_ecs::prelude::*;
-use shared::{Domain, EntityId, PlayerId};
+use shared::{EntityId, PlayerId};
 
 use super::flying;
 use crate::components::*;
@@ -203,29 +203,28 @@ pub fn air_combat_system(
         tower.strikes = tower.strikes.wrapping_add(1);
     }
 
-    // Soldiers whose weapons reach that high, standing or on the march, but
-    // only while nobody on the ground keeps them busy, and not from a boat.
+    // Ships with guns for it, whatever else they are about; and soldiers
+    // whose weapons reach that high, standing or on the march, but only while
+    // nobody on the ground keeps them busy, and not from a boat.
     for (_, _, owner, at, unit, mut stats, mut fighter) in &mut soldiers {
-        let target = if flyers.is_empty() || fighter.in_range {
+        if fighter.flak_cooldown > 0 {
+            fighter.flak_cooldown -= 1;
+        }
+        let me = owner.player_id;
+        let free = !fighter.in_range && map.0.is_land(at.x, at.z);
+        let target = if flyers.is_empty() {
             None
         } else {
             game_data
                 .unit_defs
                 .for_tier(unit.unit_type, unit.tier)
-                .filter(|def| def.vs_air > 0)
-                .filter(|def| def.domain == Domain::Sea || map.0.is_land(at.x, at.z))
+                .filter(|def| def.flak.is_some() || (def.vs_air > 0 && free))
                 .and_then(|def| {
-                    let gap = |flyer: &Flyer| {
+                    let reach = def.flak.map_or(def.attack_range, |guns| guns.range);
+                    let index = aim(&flyers, me, fighter.flak, reach, |flyer| {
                         let away = shared::distance(at.x, at.z, flyer.x, flyer.z);
                         (away - 2.0 * UNIT_RADIUS).max(0.0)
-                    };
-                    let index = aim(
-                        &flyers,
-                        owner.player_id,
-                        fighter.flak,
-                        def.attack_range,
-                        gap,
-                    )?;
+                    })?;
                     Some((index, def))
                 })
         };
@@ -233,14 +232,24 @@ pub fn air_combat_system(
         if fighter.flak != aimed {
             fighter.flak = aimed;
         }
-        let Some((index, def)) = target.filter(|_| stats.can_attack()) else {
+        let Some((index, def)) = target else {
             continue;
         };
-        let bonus = modifiers
-            .get(owner.player_id)
-            .attack_bonus(unit.unit_type, def.attack);
-        hits.push((index, def.damage_to_aircraft(flyers[index].armor, bonus)));
-        stats.start_cooldown();
+        let armor = flyers[index].armor;
+        let mods = modifiers.get(me);
+        let damage = match def.flak {
+            Some(guns) if fighter.flak_cooldown == 0 => {
+                fighter.flak_cooldown = guns.cooldown_ticks;
+                let bonus = mods.attack_bonus(unit.unit_type, guns.attack);
+                crate::data::unit_data::blow(guns.attack, bonus, 100, armor)
+            }
+            None if stats.can_attack() => {
+                stats.start_cooldown();
+                def.damage_to_aircraft(armor, mods.attack_bonus(unit.unit_type, def.attack))
+            }
+            _ => continue,
+        };
+        hits.push((index, damage));
         fighter.strikes = fighter.strikes.wrapping_add(1);
     }
 

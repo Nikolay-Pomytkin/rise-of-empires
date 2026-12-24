@@ -320,6 +320,7 @@ fn hidden_state_digest(
             h.bool(c.in_range);
             h.option(c.provoked_by, |h, unit| h.u64(unit.0));
             h.option(c.flak, |h, unit| h.u64(unit.0));
+            h.u32(c.flak_cooldown);
         });
         h.option(last_hit, |h, hit| h.u8(hit.0 .0));
         h.option(assimilating, |h, a| h.u8(a.from.0));
@@ -662,12 +663,12 @@ pub fn generate_snapshot(
             exploring: explorer.is_some_and(|explorer| explorer.exploring),
             combat: combatant
                 .and_then(|c| {
-                    // Whom it is fighting, or the aircraft it shoots at
-                    // meanwhile, or else whom it is after.
-                    let (target, in_range) = match (c.target, c.flak) {
-                        (Some(target), None) => (target, c.in_range),
-                        (Some(target), _) if c.in_range => (target, true),
-                        (_, Some(flak)) => (flak, true),
+                    // The aircraft it shoots at (a ship meanwhile, soldiers
+                    // while nobody else is in their reach), or else whom it
+                    // is fighting or after.
+                    let (target, in_range) = match (c.flak, c.target) {
+                        (Some(flak), _) => (flak, true),
+                        (None, Some(target)) => (target, c.in_range),
                         (None, None) => return None,
                     };
                     Some(CombatState {

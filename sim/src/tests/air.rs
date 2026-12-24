@@ -1385,8 +1385,107 @@ fn research_makes_fighter_bombers_of_them_even_in_the_air() {
     assert_eq!(berths(&GameData::embedded(), None), 0);
 }
 
-/// Everything at once: raids out and home, cover, a guard going up, guns and
-/// riflemen shooting, a base lost with its squadrons out.
+/// A ship of the rival's under a squadron of player 1's that covers the
+/// place, in the ship's reach: the match, the squadron and the ship. If
+/// `busy`, it is shooting at a university of player 1's meanwhile.
+fn under_cover(ship: UnitType, tier: u8, busy: bool) -> (SimRuntime, EntityId, EntityId) {
+    let (mut runtime, bases) = air_match("modern_age");
+    let place = afield(&mut runtime, &bases, 60.0);
+    let (base, home) = airfield(&mut runtime, ME, bases[0].start, 1);
+    at_tier(&mut runtime, RIVAL, ship, tier);
+    let ship = spawn_unit_at(&mut runtime, ship, RIVAL, place);
+    if busy {
+        let shore = (place.0 + 5.0, place.1);
+        let target = building(&mut runtime, BuildingType::University, ME, shore);
+        let entities = vec![ship];
+        order(
+            &mut runtime,
+            RIVAL,
+            GameCommand::Attack { entities, target },
+        );
+    }
+    order(&mut runtime, ME, cover(&[base], place));
+    until(&mut runtime, 20 * 20, |r| {
+        let (x, z) = at(r, home[0]);
+        shared::distance(x, z, place.0, place.1) < 5.0
+    });
+    (runtime, home[0], ship)
+}
+
+#[test]
+fn a_destroyers_guns_keep_firing_at_aircraft_whatever_else_it_does() {
+    let guns = GameData::embedded().unit_defs;
+    let guns = guns.for_tier(UnitType::Warship, 4).unwrap().flak.unwrap();
+    for busy in [false, true] {
+        let (mut runtime, flyer, ship) = under_cover(UnitType::Warship, 4, busy);
+        let flying = runtime.sim_world_mut().get_bevy_entity(flyer).unwrap();
+        // Told over and over to stand where it is, which doesn't load them
+        // any faster. Only the order to stop is one it can carry out.
+        let mut hits = Vec::new();
+        for tick in 0..4 * guns.cooldown_ticks {
+            let mut health = runtime.world_mut().get_mut::<Health>(flying).unwrap();
+            health.current = health.max;
+            if !busy {
+                let entities = vec![ship];
+                order(&mut runtime, RIVAL, GameCommand::Stop { entities });
+            } else {
+                step(&mut runtime, 1);
+            }
+            let hurt = 150 - hp(&runtime, flyer).unwrap();
+            if hurt > 0 {
+                assert_eq!(hurt, guns.attack);
+                hits.push(tick);
+            }
+        }
+        assert_eq!(hits.len(), 4, "busy {busy}: {hits:?}");
+        let gaps = hits.windows(2).map(|pair| pair[1] - pair[0]);
+        assert!(gaps.eq([guns.cooldown_ticks; 3]), "{hits:?}");
+        // It shows whom they are shooting at.
+        let fighting = entity(&runtime, ship).unwrap().combat.unwrap();
+        assert_eq!((fighting.target, fighting.in_range), (flyer, true));
+    }
+    // The big ones go on at the enemy on the shore all the while, as often as
+    // with nobody in the air.
+    let (mut runtime, _, ship) = under_cover(UnitType::Warship, 4, true);
+    let university = EntityType::Building(BuildingType::University);
+    let shore = |r: &SimRuntime| {
+        let there = snapshot(r)
+            .entities
+            .iter()
+            .find(|e| e.entity_type == university);
+        there.unwrap().health.unwrap().0
+    };
+    let data = GameData::embedded();
+    let def = data.unit_defs.for_tier(UnitType::Warship, 4).unwrap();
+    let armor = data
+        .building_defs
+        .for_type(BuildingType::University)
+        .unwrap()
+        .armor;
+    let before = shore(&runtime);
+    step(&mut runtime, 2 * def.attack_cooldown_ticks);
+    assert_eq!(
+        before - shore(&runtime),
+        2 * def.damage_to_building(armor, 0)
+    );
+    assert!(entity(&runtime, ship).is_some());
+}
+
+#[test]
+fn no_other_ship_can_do_anything_about_aircraft() {
+    for (ship, tier) in [
+        (UnitType::Warship, 3),
+        (UnitType::HeavyWarship, 3),
+        (UnitType::HeavyWarship, 4),
+    ] {
+        let (mut runtime, flyer, _) = under_cover(ship, tier, false);
+        step(&mut runtime, 100);
+        assert_eq!(hp(&runtime, flyer), Some(150), "{ship:?} of tier {tier}");
+    }
+}
+
+/// Everything at once: raids out and home, cover, a guard going up, guns,
+/// riflemen and a Destroyer shooting, a base lost with its squadrons out.
 fn a_busy_sky() -> SimRuntime {
     let (mut runtime, bases) = air_match("modern_age");
     let place = afield(&mut runtime, &bases, 80.0);
@@ -1415,6 +1514,9 @@ fn a_busy_sky() -> SimRuntime {
             (place.0 - 4.0, place.1 + i as f32),
         );
     }
+    at_tier(&mut runtime, RIVAL, UnitType::Warship, 4);
+    let berth = (place.0, place.1 - 6.0);
+    spawn_unit_at(&mut runtime, UnitType::Warship, RIVAL, berth);
     let stamped =
         |tick, sequence, player, command| StampedCommand::new(tick, player, sequence, command);
     runtime.enqueue_commands(vec![

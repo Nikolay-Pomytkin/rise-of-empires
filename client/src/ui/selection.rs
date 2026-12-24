@@ -1003,6 +1003,8 @@ pub(super) struct UnitStats {
     sight: f32,
     /// Aircraft: the bombs each flight carries, and how far they fly.
     flight: Option<(u32, f32)>,
+    /// How far it shoots at aircraft overhead, if it can.
+    flak: Option<f32>,
 }
 
 impl UnitStats {
@@ -1021,6 +1023,10 @@ impl UnitStats {
             range: def.is_ranged().then_some(def.attack_range),
             sight: def.sight,
             flight: def.flight.map(|flight| (flight.bombs, flight.reach)),
+            flak: match def.flak {
+                Some(guns) => Some(guns.range),
+                None => (def.vs_air > 0 && def.flight.is_none()).then_some(def.attack_range),
+            },
         }
     }
 
@@ -1034,6 +1040,9 @@ impl UnitStats {
             text.push_str(&format!("\nArmour {}  ·  Sight {}", self.armor, self.sight));
         } else if self.range.is_some() || self.attack == 0 {
             text.push_str(&format!("  ·  Sight {}", self.sight));
+        }
+        if let Some(range) = self.flak {
+            text.push_str(&format!("\nShoots at aircraft  ·  Range {range}"));
         }
         tooltip::line(ui, &text, palette::PARCHMENT);
         unit_traits(ui, self);
@@ -1880,6 +1889,26 @@ mod tests {
         assert_eq!(stats.range, Some(def.attack_range));
         let trader = data.unit_defs.for_type(UnitType::Caravan).unwrap();
         assert_eq!(UnitStats::new(trader, &mods).attack, 0);
+    }
+
+    #[test]
+    fn who_shoots_at_aircraft_says_how_far() {
+        let mut defs = sim::GameData::embedded().unit_defs;
+        let destroyer = defs.units.iter_mut().find(|def| def.flak.is_some());
+        // (Its big guns reach as far, which would hide a mistake.)
+        destroyer.unwrap().flak.as_mut().unwrap().range = 8.0;
+        let flak = |unit, tier| {
+            let def = defs.for_tier(unit, tier).unwrap();
+            UnitStats::new(def, &sim::Modifiers::default()).flak
+        };
+        assert_eq!(flak(UnitType::Warship, 4), Some(8.0));
+        assert_eq!(flak(UnitType::Warship, 3), None);
+        // A Rifleman does it with the rifle.
+        let rifle = defs.for_tier(UnitType::Archer, 3).unwrap().attack_range;
+        assert_eq!(flak(UnitType::Archer, 3), Some(rifle));
+        assert_eq!(flak(UnitType::Archer, 2), None);
+        // That aircraft do goes without saying.
+        assert_eq!(flak(UnitType::Squadron, 1), None);
     }
 
     #[test]

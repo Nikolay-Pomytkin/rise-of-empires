@@ -133,25 +133,36 @@ fn dealt(data: &Data, def: &sim::UnitDef, target: UnitType) -> Option<u32> {
     (def.vs_air > 0).then(|| def.damage_to_aircraft(victim.armor, 0))
 }
 
-/// The unit tiers with a weapon for aircraft, but aircraft themselves.
+/// The soldiers whose own weapons reach aircraft, tier by tier.
 fn shoots_at_aircraft(data: &Data) -> impl Iterator<Item = &sim::UnitDef> {
     let all = data.game.unit_defs.units.iter();
     all.filter(|def| def.vs_air > 0 && def.flight.is_none())
 }
 
-/// Everything that can hit aircraft, but aircraft: each unit tier with a
-/// weapon for it, and how much of its attack it does.
-pub(super) fn against_aircraft(data: &Data) -> Vec<String> {
-    shoots_at_aircraft(data)
-        .map(|def| {
-            format!(
-                "<a href=\"{}\">{}</a> ({}%)",
-                unit_page(def.unit_type),
-                esc(&def.name),
-                def.vs_air
-            )
-        })
-        .collect()
+/// Those soldiers, and how much of their attack each does.
+pub(super) fn against_aircraft(data: &Data) -> String {
+    let soldiers = shoots_at_aircraft(data).map(|def| {
+        format!(
+            "<a href=\"{}\">{}</a> ({}%)",
+            unit_page(def.unit_type),
+            esc(&def.name),
+            def.vs_air
+        )
+    });
+    soldiers.collect::<Vec<_>>().join(", ")
+}
+
+/// The ships with guns for aircraft and nothing else.
+pub(super) fn ships_against_aircraft(data: &Data) -> String {
+    let all = data.game.unit_defs.units.iter();
+    let ships = all.filter(|def| def.flak.is_some()).map(|def| {
+        format!(
+            "<a href=\"{}\">{}</a>",
+            unit_page(def.unit_type),
+            esc(&def.name)
+        )
+    });
+    ships.collect::<Vec<_>>().join(" and the ")
 }
 
 fn fighters(data: &Data) -> Vec<UnitType> {
@@ -324,9 +335,10 @@ fn unit_article(data: &Data, unit: UnitType) -> Page {
             flight.rearm_seconds
         ));
         notes.push(format!(
-            "What can shoot it down: {}, the {}, and other squadrons. The percentage is how much of its attack each does.",
-            against_aircraft(data).join(", "),
-            building_link(data, BuildingType::AntiAirGun)
+            "What can shoot it down: {}, the {}, the {}, and other squadrons. The percentage is how much of its attack a soldier does.",
+            against_aircraft(data),
+            building_link(data, BuildingType::AntiAirGun),
+            ships_against_aircraft(data)
         ));
     } else if def.fights() && def.vs_units < 100 {
         notes.push(format!(
@@ -343,6 +355,18 @@ fn unit_article(data: &Data, unit: UnitType) -> Page {
             "Shoots at <a href=\"combat.html#aircraft\">aircraft</a> in its reach once it is a {}, while nobody on the ground is.",
             up.join(" or ")
         ));
+    }
+    let tiers = data.game.unit_defs.units.iter();
+    for ship in tiers.filter(|def| def.unit_type == unit) {
+        if let Some(guns) = ship.flak {
+            notes.push(format!(
+                "Once it is a {} it has guns for <a href=\"combat.html#aircraft\">aircraft</a> too: {} every {} within {} tiles, whatever else it is shooting at. No other ship can hit them.",
+                esc(&ship.name),
+                guns.attack,
+                seconds(guns.cooldown_ticks),
+                tiles(guns.range)
+            ));
+        }
     }
     if def.attrition_immune {
         notes.push("Takes no attrition inside other empires' borders.".to_owned());
@@ -809,8 +833,9 @@ fn building_notes(data: &Data, building: BuildingType) -> Vec<String> {
         BuildingType::AntiAirGun => vec![
             "Shoots at the nearest aircraft in reach, by itself. Selected, a ring shows how far that is.".to_owned(),
             format!(
-                "Soldiers can shoot at aircraft too: {}. See <a href=\"combat.html#aircraft\">Aircraft</a>.",
-                against_aircraft(data).join(", ")
+                "Soldiers can shoot at aircraft too: {}. So can the {}, at sea. See <a href=\"combat.html#aircraft\">Aircraft</a>.",
+                against_aircraft(data),
+                ships_against_aircraft(data)
             ),
         ],
         BuildingType::Farm => {

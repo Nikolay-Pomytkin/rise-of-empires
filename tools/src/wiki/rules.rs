@@ -872,9 +872,14 @@ fn aircraft(data: &Data) -> String {
             shared::CITY_FLOOR_PERCENT
         ),
         format!(
-            "What brings them down: the {}, other squadrons, and soldiers with the weapons for it, who shoot at those overhead as they stand or walk while nobody on the ground keeps them busy: {}. One gun lets most of a raid through; two or three together shoot most of it down.",
-            name_of(data, BuildingType::AntiAirGun),
-            super::catalogue::against_aircraft(data).join(", ")
+            "What brings them down: the {gun}, the {ship}, other squadrons, and soldiers with the weapons for it, who shoot at those overhead as they stand or walk while nobody on the ground keeps them busy: {soldiers}. One gun or one {ship} lets most of a raid through; two or three together shoot most of it down.",
+            gun = name_of(data, BuildingType::AntiAirGun),
+            ship = super::catalogue::ships_against_aircraft(data),
+            soldiers = super::catalogue::against_aircraft(data)
+        ),
+        format!(
+            "At sea only the {} can do anything about them, and it does whatever else it is shooting at. Every other ship, the biggest included, needs one or two beside it.",
+            super::catalogue::ships_against_aircraft(data)
         ),
         format!(
             "A squadron on the ground is lost with its base, whether that is destroyed or captured. One in the air whose base is gone makes for your nearest other with room; with none, it circles for {} seconds in case a place comes free, and is lost.",
