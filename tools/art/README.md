@@ -29,9 +29,9 @@ The generated `client/assets/data/falls.json` uses the same sheet keys as `art.r
 
 ## Ranged combat
 
-Run `python3 tools/art/combat/bake.py` from the repository root to rebuild `client/assets/sprites/combat.png`. The sheet packs 24-frame siege, shell and water impacts, smaller strike and discharge clips and four projectile stills. Keep the layout in sync with `client/src/arrows/effects.rs`. Each frame has a three-pixel transparent margin for linear sampling.
+Run `python3 tools/art/combat/bake.py` from the repository root to rebuild `client/assets/sprites/combat.png`. The sheet packs 24-frame siege, shell and water impacts, smaller strike and discharge clips, a shell's burst among aircraft, what a burning aircraft trails, and five projectile stills. Keep the layout in sync with `client/src/arrows/effects.rs`. Each frame has a three-pixel transparent margin for linear sampling.
 
-The ground or contact point is halfway across and 70% down each cell. The muzzle flash points right from a quarter of the way across and halfway down. Land guns already fire in their attack sheets. If the models change, check their first-frame barrel positions in `client/src/arrows.rs` against the baked art.
+The ground or contact point is halfway across and 70% down each cell. The burst in the air and the burning have no ground, and their middle is the cell's. The muzzle flash points right from a quarter of the way across and halfway down. Land guns already fire in their attack sheets. If the models change, check their first-frame barrel positions in `client/src/arrows.rs` against the baked art.
 
 ## Building activity
 

@@ -1,4 +1,4 @@
-"""Bake the shared 1920 x 1280 combat atlas from the repository root."""
+"""Bake the shared 1920 x 1440 combat atlas from the repository root."""
 
 from pathlib import Path
 
@@ -11,7 +11,7 @@ import water
 
 
 def bake():
-    sheet = Image.new("RGBA", (1920, 1280))
+    sheet = Image.new("RGBA", (1920, 1440))
 
     def pack(frames, size, x, y):
         for i, frame in enumerate(frames):
@@ -32,6 +32,9 @@ def bake():
         )
     pack((powder.smoke(j / 24, 80) for j in range(24)), 80, 0, 1120)
     pack(powder.projectiles(80), 80, 0, 1200)
+    # For aircraft: a shell among them, and what a burning one trails.
+    for i, render in enumerate([powder.flak, powder.burning]):
+        pack((render(j / 24, 80) for j in range(24)), 80, 0, 1280 + i * 80)
     return sheet
 
 
