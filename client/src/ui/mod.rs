@@ -94,8 +94,23 @@ pub fn pointer_over_ui(ctx: &bevy_egui::egui::Context) -> bool {
     let Some(pos) = ctx.input(|input| input.pointer.interact_pos()) else {
         return false;
     };
+    takes_clicks(ctx, pos)
+}
+
+/// Whether interface that takes clicks lies over the map at `pos`.
+fn takes_clicks(ctx: &bevy_egui::egui::Context, pos: bevy_egui::egui::Pos2) -> bool {
     ctx.layer_id_at(pos)
         .is_some_and(|layer| layer.order != bevy_egui::egui::Order::Background)
+}
+
+/// Whether a panel covers the map at `share` of the way across and down the
+/// window, so that what stands there can't be seen or clicked.
+pub(crate) fn covers(ctx: &bevy_egui::egui::Context, share: Vec2) -> bool {
+    let window = ctx.viewport_rect();
+    takes_clicks(
+        ctx,
+        window.lerp_inside(bevy_egui::egui::vec2(share.x, share.y)),
+    )
 }
 
 /// The pointer is over interface, or egui is dragging one of its widgets.
