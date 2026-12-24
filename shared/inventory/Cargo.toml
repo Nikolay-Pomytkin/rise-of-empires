@@ -1,0 +1,12 @@
+[package]
+name = "inventory"
+# The version Bevy's reflection asks for (`cargo tree -i inventory`).
+version = "0.3.21"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Stands in for the crate of this name, and lists nothing"
+publish = false
+
+[lints]
+workspace = true
