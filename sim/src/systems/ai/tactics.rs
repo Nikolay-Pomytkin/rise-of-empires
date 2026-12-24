@@ -1,6 +1,7 @@
 //! A sortie is a fixed roster. Replacements train at home instead of
 //! crossing the map one at a time. Only this module issues military orders
 //! for the strategic profiles. All orders still go through the command queue.
+use super::intel::OLD_NEWS;
 use super::*;
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +13,11 @@ const MAX_MARCH: u64 = 6 * 60 * SECOND;
 /// before the assault, so its horsemen don't arrive alone and its engines
 /// last of all.
 const GATHERS_FROM: usize = 8;
+/// One that set out with at least this many sends home whoever has no more
+/// than [`HURT`] percent of its health left, to come again. A smaller one
+/// takes nothing without them.
+const SPARES_ITS_WOUNDED: u32 = 12;
+const HURT: u32 = 35;
 /// How far an enemy's land may reach from its town center, in tiles, the
 /// least and the most.
 const LAND_REACH: std::ops::RangeInclusive<u32> = 23..=59;
@@ -63,9 +69,13 @@ const FEW_INTRUDERS: usize = 5;
 /// A soldier already on its way to an intruder is sent after it again only
 /// this often.
 const CHASE_AGAIN: u64 = 3 * SECOND;
-/// How far past its city's border an opponent that never sets out follows
-/// anyone, in tiles.
+/// How far past the border its guards follow anyone, in tiles.
 const CHASE: f32 = 8.0;
+/// Raiders seen this lately, and this near its land in tiles, may come back.
+const LURKS: u64 = 20 * SECOND;
+const LURKS_WITHIN: i32 = 30;
+/// Its guards wait for them so many tiles inside the border.
+const WAITS_INSIDE: i32 = 4;
 
 #[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Campaign {
@@ -154,12 +164,12 @@ fn distance(a: Point, b: Point) -> f32 {
     shared::distance(a.0, a.1, b.0, b.1)
 }
 impl UnitView {
-    fn point(&self) -> Point {
+    pub(super) fn point(&self) -> Point {
         (self.x, self.z)
     }
 }
 impl BuildingView {
-    fn point(&self) -> Point {
+    pub(super) fn point(&self) -> Point {
         (self.x, self.z)
     }
 }
@@ -175,7 +185,7 @@ fn by_mount<'u>(group: &[&'u UnitView]) -> (Vec<&'u UnitView>, Vec<&'u UnitView>
 }
 
 impl<'a> Turn<'a> {
-    fn same_ground(&self, a: Point, b: Point) -> bool {
+    pub(super) fn same_ground(&self, a: Point, b: Point) -> bool {
         self.rules.map.is_land(a.0, a.1)
             && self.rules.map.is_land(b.0, b.1)
             && self
@@ -190,7 +200,7 @@ impl<'a> Turn<'a> {
         (self.now + u.id.0 * SECOND) % CHASE_AGAIN < self.profile.think_interval.max(1)
     }
 
-    fn march(&mut self, entities: Vec<EntityId>, (target_x, target_z): Point) {
+    pub(super) fn march(&mut self, entities: Vec<EntityId>, (target_x, target_z): Point) {
         if !entities.is_empty() {
             self.commands.push(GameCommand::Move {
                 entities,
@@ -337,9 +347,10 @@ impl<'a> Turn<'a> {
             let Some(town) = self.closest_town(u.point()) else {
                 continue;
             };
-            let post = posts
-                .entry(town.id)
-                .or_insert_with(|| self.guard_post(town));
+            let post = posts.entry(town.id).or_insert_with(|| {
+                let raided = self.where_raiders_would_come_back(town);
+                raided.or_else(|| self.guard_post(town))
+            });
             // A single order at a narrow post lets formation placement
             // spread the soldiers. Wounded troops recover near the town.
             if let Some(p) = post.filter(|_| u.health >= 75) {
@@ -372,18 +383,53 @@ impl<'a> Turn<'a> {
         }
     }
 
-    /// An opponent that never sets out stays by its own land. An order to
-    /// meet an intruder has no leash, so a soldier would follow one who runs
-    /// all the way home: past [`CHASE`] it walks back to its post instead.
-    fn call_off_the_chase(&mut self, army: &[&UnitView]) {
-        if self.profile.first_attack < u64::MAX {
+    /// Where the nearest raiders who are still about would come back to
+    /// `town`: just inside the border, on their way there. Its guards wait
+    /// for them here instead of at home, from where they would come too
+    /// late.
+    fn where_raiders_would_come_back(&self, town: &BuildingView) -> Option<Point> {
+        let owner = |p: Point| self.rules.territory.owner_at(p.0, p.1);
+        let about = |s: &Sighting| {
+            s.unit_type.is_land_military()
+                && s.seen_within(LURKS, self.now)
+                && owner(s.point()) != Some(s.owner)
+                && self.same_ground(s.point(), town.point())
+        };
+        let far = |p: &Point| distance(*p, town.point());
+        let at = self
+            .known_soldiers()
+            .filter(|s| about(s))
+            .map(|s| s.point())
+            .min_by(|a, b| far(a).total_cmp(&far(b)))?;
+        let on_the_way = |tiles: i32| {
+            let part = (tiles as f32 / far(&at).max(1.)).min(1.);
+            (at.0 + (town.x - at.0) * part, at.1 + (town.z - at.1) * part)
+        };
+        let border = (0..=LURKS_WITHIN).find(|t| owner(on_the_way(*t)) == Some(self.player))?;
+        let (x, z) = on_the_way(border + WAITS_INSIDE);
+        self.rules.map.nearest_land(x, z, 3)
+    }
+
+    /// An order to meet an intruder has no leash, so a soldier would follow
+    /// one who runs all the way home, to where the others wait for him. Past
+    /// [`CHASE`] he walks back to his post instead, unless he is at blows. An
+    /// opponent that never sets out calls everyone back who is that far off,
+    /// and Easy lets them run.
+    fn call_off_the_chase(&mut self, guard: &[&UnitView], threats: &[&UnitView]) {
+        let stays_home = self.profile.first_attack == u64::MAX;
+        if self.profile.strategy == Strategy::Balanced && !stays_home {
             return;
         }
-        for (index, u) in army.iter().enumerate().filter(|(_, u)| u.engaged) {
+        let on_its_land = |id: EntityId| threats.iter().any(|t| t.id == id);
+        for (index, u) in guard.iter().enumerate() {
+            let follows = !u.in_range && u.target.is_some_and(|id| !on_its_land(id));
+            if !follows && !(stays_home && u.engaged) {
+                continue;
+            }
             let Some(town) = self.closest_town(u.point()) else {
                 continue;
             };
-            if distance(town.point(), u.point()) <= BORDER_RADIUS + CHASE {
+            if !self.has_strayed(u.point(), town.point()) {
                 continue;
             }
             let (x, z) = muster_post(town, index);
@@ -391,6 +437,16 @@ impl<'a> Turn<'a> {
                 self.march(vec![u.id], post);
             }
         }
+    }
+
+    /// Whether `at` is more than [`CHASE`] tiles outside the land around
+    /// `town`, its nearest city.
+    fn has_strayed(&self, at: Point, town: Point) -> bool {
+        let far = distance(at, town);
+        let back = (far - CHASE).max(0.) / far.max(1.);
+        let x = town.0 + (at.0 - town.0) * back;
+        let z = town.1 + (at.1 - town.1) * back;
+        self.rules.territory.owner_at(x, z) != Some(self.player)
     }
 
     fn rally(&mut self, units: &[&UnitView]) {
@@ -453,7 +509,7 @@ impl<'a> Turn<'a> {
         // Keep the tutorial and Easy attack orders simple. All levels
         // answer intruders with troops on the correct island.
         if self.profile.strategy == Strategy::Balanced {
-            self.call_off_the_chase(&army);
+            self.call_off_the_chase(&army, &threats);
             if !threats.is_empty() {
                 self.home_guard(&army, &threats);
             } else if !self.attack() {
@@ -538,14 +594,13 @@ impl<'a> Turn<'a> {
             }) {
                 let mut wounded = vec![];
                 field.retain(|u| {
-                    if u.health <= 35 {
+                    let leaves = u.health <= HURT && s.sent >= SPARES_ITS_WOUNDED;
+                    if leaves {
                         wounded.push(*u);
-                        false
-                    } else {
-                        true
                     }
+                    !leaves
                 });
-                // A recovering soldier stays behind, even after healing.
+                // Whoever recovers stays behind, even after healing.
                 s.main.retain(|id| field.iter().any(|u| u.id == *id));
                 s.wing.retain(|id| field.iter().any(|u| u.id == *id));
                 s.engines.retain(|id| engines.iter().any(|u| u.id == *id));
@@ -618,6 +673,7 @@ impl<'a> Turn<'a> {
                 }
             }
         }
+        self.call_off_the_chase(&army, &threats);
         self.home_guard(&army, &threats);
         let parked: Vec<_> = engines
             .into_iter()
@@ -732,6 +788,24 @@ impl<'a> Turn<'a> {
         (ready - reserve.min(ready)).max(2)
     }
 
+    /// Whether its army may set out within `ticks` for a city it picks by who
+    /// holds it: nobody is out now, and most of those it goes with are up.
+    /// Easy goes for the nearest, whoever holds it.
+    pub(super) fn may_march_within(&self, campaign: &Campaign, ticks: u64) -> bool {
+        self.profile.strategy != Strategy::Balanced
+            && campaign.sortie.is_none()
+            && self.goes_to_war_within(ticks)
+            && self.now + ticks >= campaign.retry_at
+            && self.soldiers().count() * 4 >= self.least_wave() * 3
+    }
+
+    /// The enemy city its army goes for next, as far as it can tell now.
+    pub(super) fn war_aim(&self) -> Option<&'a BuildingView> {
+        let home = self.towns().next()?;
+        let sails = self.has_a_finished(BuildingType::Dockyard);
+        self.objective(home, sails).map(|(city, _)| city)
+    }
+
     /// The enemy city to go for, and what holds it, in soldiers: the
     /// nearest, but one held by few before one held by many, and a capital
     /// that puts its owner out of the match before either.
@@ -755,18 +829,23 @@ impl<'a> Turn<'a> {
             .map(|(_, t, held)| (t, held))
     }
 
-    /// What stands between an attacker and city `t`: its owner's soldiers
-    /// near it, a quarter of those further off (few of whom come back in
-    /// time), those it trains meanwhile, and what shoots there, in soldiers.
+    /// What stands between an attacker and city `t`, as far as it knows: its
+    /// owner's soldiers near it, a quarter of those further off (few of whom
+    /// come back in time), those it trains meanwhile, and what shoots there,
+    /// in soldiers. Without a look at it lately, it counts on half as many
+    /// as it has itself.
     fn held_by(&self, t: &BuildingView) -> usize {
         let near = |at: Point| distance(at, t.point()) <= HOLDS_WITHIN;
         let quarters: usize = self
-            .view
-            .units
-            .iter()
-            .filter(|u| u.owner == t.owner && u.unit_type.is_land_military())
-            .map(|u| if near(u.point()) { 4 } else { 1 })
+            .known_soldiers()
+            .filter(|s| s.owner == t.owner && s.unit_type.is_land_military())
+            .map(|s| if s.there && near(s.point()) { 4 } else { 1 })
             .sum();
+        let guess = if self.news_of(t) > OLD_NEWS {
+            self.soldiers().count() / 2
+        } else {
+            0
+        };
         // Where they are trained, there will be more by the time it comes.
         let trained = self.view.buildings.iter().any(|b| {
             b.owner == t.owner
@@ -781,7 +860,7 @@ impl<'a> Turn<'a> {
         } else {
             0
         };
-        let soldiers = quarters.div_ceil(4) + coming;
+        let soldiers = quarters.div_ceil(4).max(guess) + coming;
         let walls: usize = self
             .view
             .buildings
@@ -961,31 +1040,10 @@ impl<'a> Turn<'a> {
         border.unwrap_or(*LAND_REACH.end() as f32) + HALT_SHORT
     }
 
-    fn strike(&mut self, entities: Vec<EntityId>, target: EntityId) {
+    pub(super) fn strike(&mut self, entities: Vec<EntityId>, target: EntityId) {
         if !entities.is_empty() {
             self.commands.push(GameCommand::Attack { entities, target });
         }
-    }
-
-    /// In the assault on city `t`, whoever has nobody left to fight turns
-    /// on the town center itself, the infantry first of all: they take
-    /// cities. Outnumbered there, they leave it and fight.
-    fn press_the_assault(&mut self, field: &[&UnitView], t: &BuildingView) {
-        let foes = self.enemy_near(field);
-        let open = foes * 3 <= field.len();
-        let pressed = foes * 3 > field.len() * 2;
-        let (mut to_the_city, mut to_the_fight) = (vec![], vec![]);
-        for u in field {
-            let at_it = u.attacking == Some(t.id);
-            let free = !u.engaged && !u.moving;
-            if open && !at_it && (free || u.engaged && u.unit_type == UnitType::Infantry) {
-                to_the_city.push(u.id);
-            } else if pressed && at_it {
-                to_the_fight.push(u.id);
-            }
-        }
-        self.strike(to_the_city, t.id);
-        self.advance_on(to_the_fight, t.point());
     }
 
     /// The assault of a wave that has got together: the engines and those on
@@ -1098,6 +1156,17 @@ impl<'a> Turn<'a> {
         field: &[&UnitView],
     ) -> bool {
         let age = self.now.saturating_sub(s.started);
+        if matches!(
+            s.phase,
+            Phase::Closing | Phase::Turning | Phase::Raid { .. }
+        ) {
+            // The horsemen come in from the side, unless the others need
+            // them at once.
+            let main = field.iter().copied().filter(|u| s.main.contains(&u.id));
+            if self.resisted(&main.collect::<Vec<_>>(), t) {
+                s.phase = Phase::Assault;
+            }
+        }
         match s.phase {
             Phase::Gathering => {
                 let engines: Vec<&UnitView> = self
@@ -1116,7 +1185,8 @@ impl<'a> Turn<'a> {
                     .filter(|u| u.moving && !u.in_range && there(u))
                     .map(|u| u.id)
                     .collect();
-                let come: Vec<&UnitView> = field.iter().copied().filter(|u| there(u)).collect();
+                let (come, behind): (Vec<&UnitView>, Vec<&UnitView>) =
+                    field.iter().partition(|u| there(u));
                 let engines_come = engines.iter().filter(|u| there(u)).count();
                 let all =
                     come.len() * 4 >= field.len() * 3 && engines_come * 4 >= engines.len() * 3;
@@ -1124,7 +1194,10 @@ impl<'a> Turn<'a> {
                 // Nor do they wait past the time a countdown leaves them.
                 let clock = self.rival_winning().filter(|(rival, _)| *rival == s.enemy);
                 let short = clock.is_some_and(|(_, left)| left <= SIEGE);
-                let late = short || age >= march + CAMP_PATIENCE;
+                // The way round a lake or a mountain takes longer than that:
+                // nobody is late while most of them are still walking.
+                let walking = behind.iter().filter(|u| u.moving).count();
+                let late = short || age >= march + CAMP_PATIENCE && walking * 2 <= field.len();
                 if all || late {
                     // Whoever hasn't come by now isn't coming: enough of
                     // them for the city, or none of them go.
@@ -1137,8 +1210,11 @@ impl<'a> Turn<'a> {
                     s.phase = Phase::Assault;
                     let from = come.first().map_or(home.point(), |u| u.point());
                     self.close_in(s, from, t, field);
-                } else if !halting.is_empty() {
-                    self.commands.push(GameCommand::Stop { entities: halting });
+                } else {
+                    if !halting.is_empty() {
+                        self.commands.push(GameCommand::Stop { entities: halting });
+                    }
+                    self.march_on(&behind, t.point());
                 }
             }
             Phase::Crossing => {
