@@ -133,6 +133,8 @@ impl Armed {
         match self {
             Armed::AttackMove => Action::AttackMove,
             Armed::Patrol => Action::Patrol,
+            Armed::Raid => Action::Raid,
+            Armed::Cover => Action::Cover,
         }
     }
 

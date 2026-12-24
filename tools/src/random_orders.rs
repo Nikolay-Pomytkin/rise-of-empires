@@ -96,7 +96,7 @@ fn name(command: &GameCommand) -> &'static str {
 }
 
 /// Every order's [`name`].
-pub const ORDERS: [&str; 27] = [
+pub const ORDERS: [&str; 29] = [
     "Move",
     "Work",
     "Build",

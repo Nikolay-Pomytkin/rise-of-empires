@@ -547,6 +547,7 @@ impl Mark {
                 let (x, y, arm) = (0., if self == Mark::Cancel { 0.25 } else { 0.05 }, 0.62);
                 painter.line_segment([at(x - arm, y - arm), at(x + arm, y + arm)], cross);
                 painter.line_segment([at(x + arm, y - arm), at(x - arm, y + arm)], cross);
+            }
             Mark::Raid => {
                 for size in [0.26, 0.52] {
                     painter.circle_stroke(at(0.55, 0.6), size * radius, pen);

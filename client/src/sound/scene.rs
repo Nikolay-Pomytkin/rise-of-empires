@@ -306,6 +306,7 @@ fn passing(unit: UnitType, era: u8, afloat: bool) -> Cue {
         Cavalry | MountedArcher | Catapult | Trebuchet | Caravan if era >= 4 => Cue::Engine,
         Cavalry | MountedArcher => Cue::Hoof,
         Catapult | Trebuchet | Caravan => Cue::Wheels,
+        Squadron => Cue::Engine,
         Citizen | Infantry | Scout | Archer | Scholar | Merchant => Cue::Step,
     }
 }

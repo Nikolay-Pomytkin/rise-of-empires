@@ -229,6 +229,7 @@ fn an_armed_order_stays_in_hand_until_shift_is_let_go() {
             let expected = match armed {
                 Armed::AttackMove => matches!(order, UnitOrder::AttackMove { .. }),
                 Armed::Patrol => matches!(order, UnitOrder::Patrol { .. }),
+                Armed::Raid | Armed::Cover => false,
             };
             assert!(expected, "{armed:?}: {order:?}");
             assert_eq!(*field.armed(), Some(armed));

@@ -1035,10 +1035,11 @@ pub fn ui_command_card(
             Card::Air { bases } => {
                 let look = airfield::Look {
                     session: &session,
-                    snapshot: &snapshot,
-                    player: &player,
+                    snapshot,
+                    player,
                     modifiers: &modifiers,
                     pictures: &tier_pictures,
+                    research: &research_pictures,
                     keys: &settings.keys,
                 };
                 let train = !crate::ui::blocks_shortcuts(ctx)
