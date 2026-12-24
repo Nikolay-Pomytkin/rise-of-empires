@@ -199,6 +199,7 @@ fn test_snapshot_hash_consistency() {
         }],
         sim_digest: 0,
         market: MarketPrices::default(),
+        waiting: vec![],
     };
 
     let snapshot2 = snapshot1.clone();
@@ -242,6 +243,7 @@ fn test_snapshot_hash_different() {
         }],
         sim_digest: 0,
         market: MarketPrices::default(),
+        waiting: vec![],
     };
 
     let mut snapshot2 = snapshot1.clone();
@@ -390,6 +392,10 @@ fn full_snapshot() -> WorldSnapshot {
         }],
         sim_digest: 0,
         market: MarketPrices::default(),
+        waiting: vec![WaitingOrders {
+            unit: EntityId::new(1),
+            orders: vec![UnitOrder::AttackMove { x: 4.0, z: 8.0 }],
+        }],
     }
 }
 
@@ -397,7 +403,7 @@ fn full_snapshot() -> WorldSnapshot {
 #[test]
 fn hash_covers_every_snapshot_field() {
     type Edit = fn(&mut WorldSnapshot);
-    let edits: [(&str, Edit); 38] = [
+    let edits: [(&str, Edit); 41] = [
         ("tick", |s| s.tick += 1),
         ("entity type", |s| {
             s.entities[0].entity_type = EntityType::Unit(UnitType::Infantry)
@@ -497,6 +503,13 @@ fn hash_covers_every_snapshot_field() {
         }),
         ("rares", |s| s.players[0].rares.push(Rare::Salt)),
         ("goals", |s| s.players[0].goals.push("settlers".into())),
+        ("another order waiting", |s| {
+            s.waiting[0].orders.push(UnitOrder::Explore)
+        }),
+        ("where an order waiting goes", |s| {
+            s.waiting[0].orders[0] = UnitOrder::AttackMove { x: 4.0, z: 8.5 }
+        }),
+        ("whose orders wait", |s| s.waiting[0].unit = EntityId(3)),
     ];
 
     let base = full_snapshot();

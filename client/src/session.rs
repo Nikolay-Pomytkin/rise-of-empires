@@ -1071,7 +1071,7 @@ impl SimSession {
             return;
         }
         if self.remote && self.started || !self.remote && self.runtime.is_some() {
-            self.feedback.issued(&command, self.tick());
+            self.feedback.issued(&command, self.current.as_ref());
         }
         if self.remote {
             if self.started {

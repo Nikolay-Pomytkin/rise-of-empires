@@ -156,6 +156,7 @@ saved_entity! {
     task: CitizenTask,
     idle: IdleTicks,
     rallying: Rallying,
+    orders: OrderQueue,
 }
 
 /// The components that mark what is placed on the map when the match

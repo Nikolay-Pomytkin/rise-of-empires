@@ -17,6 +17,7 @@ mod idle;
 mod market;
 mod naval;
 mod oil;
+mod orders;
 mod own_fights;
 mod passing;
 mod paths;
