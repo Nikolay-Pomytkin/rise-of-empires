@@ -101,6 +101,9 @@ impl<'a> Turn<'a> {
         guard: &[&UnitView],
         threats: &[&UnitView],
     ) -> Option<Point> {
+        // Horsemen go for its citizens, and nobody may stand by for that.
+        let afoot = |u: &&&UnitView| !RIDDEN.contains(&u.unit_type);
+        let threats: Vec<&UnitView> = threats.iter().filter(afoot).copied().collect();
         let enough = guard.len() * 100 >= threats.len() * self.profile.rallies_at as usize;
         if self.profile.rallies_at == 0 || enough || self.age_order() > EARLY {
             return None;

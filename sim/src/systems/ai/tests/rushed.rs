@@ -143,3 +143,16 @@ fn outnumbered_guards_wait_for_one_another_out_of_sight() {
     assert!(against(6, 90, first, &hard).1);
     assert_eq!(AiProfile::for_difficulty(AiDifficulty::Hard).rallies_at, 0);
 }
+
+#[test]
+fn guards_go_at_horsemen_at_once() {
+    let mut it = town(90);
+    let first = soldiers(&mut it.t, ME, 3, (0., 6.))[0];
+    let riders = soldiers(&mut it.t, RIVAL, 10, (-4., 0.));
+    for u in &mut it.t.view.units {
+        if riders.contains(&u.id) {
+            u.unit_type = UnitType::Cavalry;
+        }
+    }
+    assert!(sent(&it.t, &medium(), first).expect("an order").1);
+}

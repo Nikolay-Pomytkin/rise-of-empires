@@ -119,6 +119,7 @@ impl<'a> Turn<'a> {
         };
         let mine = self.view.units.iter().filter(|u| u.owner == self.player);
         let mut hands: Vec<(EntityId, Option<EntityId>)> = mine
+            .filter(|u| !self.reassigned.contains(&u.id))
             .filter(|u| self.idle.contains(&u.id) || works(u).is_some_and(|b| !farms.contains(&b)))
             .map(|u| (u.id, works(u)))
             .collect();
