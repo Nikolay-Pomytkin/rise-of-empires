@@ -66,6 +66,11 @@ const FEW_INTRUDERS: usize = 5;
 const CHASE_AGAIN: u64 = 3 * SECOND;
 /// How far past the border its guards follow anyone, in tiles.
 const CHASE: f32 = 8.0;
+/// Raiders seen this lately, and this near its land in tiles, may come back.
+const LURKS: u64 = 20 * SECOND;
+const LURKS_WITHIN: i32 = 30;
+/// Its guards wait for them so many tiles inside the border.
+const WAITS_INSIDE: i32 = 4;
 
 #[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Campaign {
@@ -337,9 +342,10 @@ impl<'a> Turn<'a> {
             let Some(town) = self.closest_town(u.point()) else {
                 continue;
             };
-            let post = posts
-                .entry(town.id)
-                .or_insert_with(|| self.guard_post(town));
+            let post = posts.entry(town.id).or_insert_with(|| {
+                let raided = self.where_raiders_would_come_back(town);
+                raided.or_else(|| self.guard_post(town))
+            });
             // A single order at a narrow post lets formation placement
             // spread the soldiers. Wounded troops recover near the town.
             if let Some(p) = post.filter(|_| u.health >= 75) {
@@ -370,6 +376,33 @@ impl<'a> Turn<'a> {
         for (_, (p, group)) in intercepts {
             self.advance_on(group, p);
         }
+    }
+
+    /// Where the nearest raiders who are still about would come back to
+    /// `town`: just inside the border, on their way there. Its guards wait
+    /// for them here instead of at home, from where they would come too
+    /// late. (Easy sends them home.)
+    fn where_raiders_would_come_back(&self, town: &BuildingView) -> Option<Point> {
+        let owner = |p: Point| self.rules.territory.owner_at(p.0, p.1);
+        let about = |s: &Sighting| {
+            s.unit_type.is_land_military()
+                && s.seen_within(LURKS, self.now)
+                && owner(s.point()) != Some(s.owner)
+                && self.same_ground(s.point(), town.point())
+        };
+        let far = |p: &Point| distance(*p, town.point());
+        let at = self
+            .known_soldiers()
+            .filter(|s| self.profile.strategy != Strategy::Balanced && about(s))
+            .map(|s| s.point())
+            .min_by(|a, b| far(a).total_cmp(&far(b)))?;
+        let on_the_way = |tiles: i32| {
+            let part = (tiles as f32 / far(&at).max(1.)).min(1.);
+            (at.0 + (town.x - at.0) * part, at.1 + (town.z - at.1) * part)
+        };
+        let border = (0..=LURKS_WITHIN).find(|t| owner(on_the_way(*t)) == Some(self.player))?;
+        let (x, z) = on_the_way(border + WAITS_INSIDE);
+        self.rules.map.nearest_land(x, z, 3)
     }
 
     /// An order to meet an intruder has no leash, so a soldier would follow

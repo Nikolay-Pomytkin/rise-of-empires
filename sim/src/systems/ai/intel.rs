@@ -160,6 +160,11 @@ impl Sighting {
     pub(super) fn point(&self) -> Point {
         (f32::from(self.tile.0), f32::from(self.tile.1))
     }
+
+    /// Whether it was in sight less than `ticks` ago.
+    pub(super) fn seen_within(&self, ticks: u64, now: u64) -> bool {
+        now.saturating_sub(self.seen) < ticks
+    }
 }
 
 /// A rival's squadron, as it was when last seen in the air, or heard of on
