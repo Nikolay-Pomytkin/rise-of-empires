@@ -266,7 +266,7 @@ fn an_airfield_waits_for_its_age_and_an_oil_well_and_trains_three_squadrons() {
 #[test]
 fn a_raid_flies_out_bombs_comes_home_and_rearms() {
     let (mut runtime, bases) = air_match("industrial_age");
-    let place = afield(&mut runtime, &bases, 100.0);
+    let place = afield(&mut runtime, &bases, 80.0);
     let town = bases[0].start;
     let (base, home) = airfield(&mut runtime, ME, town, 3);
     let well = building(&mut runtime, BuildingType::OilWell, RIVAL, place);
@@ -376,7 +376,7 @@ fn a_raid_flies_out_bombs_comes_home_and_rearms() {
 #[test]
 fn raids_go_only_where_their_owner_has_been_and_they_can_reach() {
     let (mut runtime, bases) = air_match("industrial_age");
-    let place = afield(&mut runtime, &bases, 100.0);
+    let place = afield(&mut runtime, &bases, 80.0);
     let town = bases[0].start;
     let (base, home) = airfield(&mut runtime, ME, town, 3);
     let well = building(&mut runtime, BuildingType::OilWell, RIVAL, place);
@@ -387,13 +387,10 @@ fn raids_go_only_where_their_owner_has_been_and_they_can_reach() {
         assert_eq!(phase(runtime, home[0]), Some(AirPhase::Ready), "{why}");
         assert_eq!(oil(runtime, ME), stock, "{why}");
     };
-    // Past its reach, or not a place.
-    let far = bases[1].start;
-    assert!(shared::distance(town.0, town.1, far.0, far.1) > 150.0);
-    runtime
-        .world_mut()
-        .resource_mut::<crate::systems::Exploration>()
-        .see(ME, far.0, far.1, 10.0);
+    // A step past its reach, or not a place.
+    let reach = def(1).flight.unwrap().reach;
+    let far = afield(&mut runtime, &bases, reach + 1.0);
+    building(&mut runtime, BuildingType::OilWell, RIVAL, far);
     grounded(&mut runtime, raid(&[base], far), "out of reach");
     grounded(&mut runtime, raid(&[base], (f32::NAN, 0.0)), "nowhere");
     // Somewhere never seen, whatever is there.
@@ -432,7 +429,7 @@ fn raids_go_only_where_their_owner_has_been_and_they_can_reach() {
 #[test]
 fn several_bases_raid_together_the_nearest_first() {
     let (mut runtime, bases) = air_match("industrial_age");
-    let place = afield(&mut runtime, &bases, 100.0);
+    let place = afield(&mut runtime, &bases, 80.0);
     let near = (
         (bases[0].start.0 + place.0) / 2.0,
         (bases[0].start.1 + place.1) / 2.0,
@@ -814,7 +811,7 @@ fn a_soldier_busy_on_the_ground_leaves_aircraft_alone() {
 /// home beside it: damage done, raiders lost, defenders lost.
 fn raid_on_squadrons(raiders: usize, guard: usize) -> (u32, usize, usize) {
     let (mut runtime, bases) = air_match("industrial_age");
-    let place = afield(&mut runtime, &bases, 120.0);
+    let place = afield(&mut runtime, &bases, 85.0);
     let (base, mine) = airfield(&mut runtime, ME, bases[0].start, raiders);
     let castle = building(&mut runtime, BuildingType::Castle, RIVAL, place);
     let (_, theirs) = airfield(&mut runtime, RIVAL, (place.0 + 9.0, place.1 + 4.0), guard);
@@ -856,7 +853,7 @@ fn squadrons_at_home_go_up_to_meet_a_raid() {
 #[test]
 fn they_go_up_only_for_what_is_theirs_and_only_with_oil() {
     let (mut runtime, bases) = air_match("industrial_age");
-    let place = afield(&mut runtime, &bases, 120.0);
+    let place = afield(&mut runtime, &bases, 85.0);
     let (base, _) = airfield(&mut runtime, ME, bases[0].start, 1);
     building(&mut runtime, BuildingType::Castle, RIVAL, place);
     let (_, guard) = airfield(&mut runtime, RIVAL, (place.0 + 9.0, place.1), 1);
@@ -901,7 +898,7 @@ fn they_go_up_only_for_what_is_theirs_and_only_with_oil() {
 fn cover_meets_raiders_and_shields_what_is_under_it() {
     let covered = |escort: usize| {
         let (mut runtime, bases) = air_match("industrial_age");
-        let place = afield(&mut runtime, &bases, 120.0);
+        let place = afield(&mut runtime, &bases, 85.0);
         let (base, mine) = airfield(&mut runtime, ME, bases[0].start, 3);
         building(&mut runtime, BuildingType::Castle, RIVAL, place);
         // Their airfield is too far off to meet the raid from home.
@@ -1040,7 +1037,7 @@ fn a_foundation_and_an_engine_are_bombed_in_full_and_a_soldier_hardly() {
 #[test]
 fn raiders_follow_what_moves_and_turn_to_what_is_left() {
     let (mut runtime, bases) = air_match("industrial_age");
-    let place = afield(&mut runtime, &bases, 100.0);
+    let place = afield(&mut runtime, &bases, 80.0);
     let (base, home) = airfield(&mut runtime, ME, bases[0].start, 3);
     let engine = spawn_unit_at(&mut runtime, UnitType::Trebuchet, RIVAL, place);
     let farm = building(
@@ -1072,7 +1069,7 @@ fn raiders_follow_what_moves_and_turn_to_what_is_left() {
 #[test]
 fn a_raid_that_finds_nothing_there_brings_its_bombs_home() {
     let (mut runtime, bases) = air_match("industrial_age");
-    let place = afield(&mut runtime, &bases, 100.0);
+    let place = afield(&mut runtime, &bases, 80.0);
     let (base, home) = airfield(&mut runtime, ME, bases[0].start, 1);
     let farm = building(&mut runtime, BuildingType::Farm, RIVAL, place);
     order(&mut runtime, ME, raid(&[base], place));
@@ -1353,7 +1350,7 @@ fn aircraft_take_no_attrition_push_nobody_and_see_where_they_fly() {
 #[test]
 fn research_makes_fighter_bombers_of_them_even_in_the_air() {
     let (mut runtime, bases) = air_match("industrial_age");
-    let place = afield(&mut runtime, &bases, 100.0);
+    let place = afield(&mut runtime, &bases, 80.0);
     let (base, home) = airfield(&mut runtime, ME, bases[0].start, 1);
     let research = GameCommand::ResearchTech {
         building: base,
@@ -1392,7 +1389,7 @@ fn research_makes_fighter_bombers_of_them_even_in_the_air() {
 /// riflemen shooting, a base lost with its squadrons out.
 fn a_busy_sky() -> SimRuntime {
     let (mut runtime, bases) = air_match("modern_age");
-    let place = afield(&mut runtime, &bases, 90.0);
+    let place = afield(&mut runtime, &bases, 80.0);
     at_tier(&mut runtime, RIVAL, UnitType::Archer, 4);
     at_tier(&mut runtime, ME, UnitType::Squadron, 2);
     let (base, _) = airfield(&mut runtime, ME, bases[0].start, 3);

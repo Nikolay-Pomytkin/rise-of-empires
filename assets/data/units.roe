@@ -870,7 +870,7 @@ UnitDefs(
             vs_air: 12,
             first_era: 3,
             flight: Some((
-                reach: 150.0,
+                reach: 90.0,
                 bombs: 3,
                 oil: 10,
                 rearm_seconds: 30,

@@ -734,7 +734,7 @@ mod tests {
         let squadron = &pages[unit_page(UnitType::Squadron)];
         for wanted in [
             "3 bombs of 100",
-            "150 tiles from its base",
+            "90 tiles from its base",
             "10 oil a flight",
             "Takes off from its base",
             "Fighter-Bomber Squadron",

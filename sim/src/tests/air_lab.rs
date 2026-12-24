@@ -54,7 +54,7 @@ fn one_raid(tier: u8, count: usize, guard: Guard, side: usize) -> Outcome {
     for player in [ME, RIVAL] {
         at_tier(&mut runtime, player, UnitType::Squadron, tier);
     }
-    let place = afield(&mut runtime, &bases, 110.0);
+    let place = afield(&mut runtime, &bases, 80.0);
     let start = bases[0].start;
     // Two fields when one won't hold them.
     let mut fields = Vec::new();
@@ -335,7 +335,7 @@ fn clear_guns(tier: u8, count: usize, guns: usize, side: usize) -> [f32; 3] {
     };
     let (mut runtime, bases) = air_match(age);
     at_tier(&mut runtime, ME, UnitType::Squadron, tier);
-    let place = afield(&mut runtime, &bases, 110.0);
+    let place = afield(&mut runtime, &bases, 80.0);
     let start = bases[0].start;
     let fields: Vec<EntityId> = (0..count.div_ceil(3))
         .map(|field| {

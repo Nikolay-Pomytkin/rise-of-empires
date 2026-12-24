@@ -403,7 +403,7 @@ mod tests {
             Some(sorties::Aim {
                 at: Vec2::new(88., 0.),
                 over_map: true,
-                reach: vec![(Vec2::ZERO, 150.)],
+                reach: vec![(Vec2::ZERO, 90.)],
                 target,
                 problem,
                 ..default()
@@ -412,7 +412,7 @@ mod tests {
         let well = Some((Vec2::new(90., 0.), 1.5));
         let about = |rings: Vec<(About, f32, f32)>| rings.iter().map(|r| r.0).collect::<Vec<_>>();
         let raid = shown(&[1], Some(Armed::Raid), aim(well, None), None);
-        assert_eq!(raid[0], (About::Reach, 0., 150.));
+        assert_eq!(raid[0], (About::Reach, 0., 90.));
         // The rival's gun shoots further: they are an age ahead.
         assert_eq!(raid[1], (About::Guns, 80., 1. + 11.));
         assert_eq!((raid[2].0, raid[2].1, raid.len()), (About::Target, 90., 3));
@@ -434,7 +434,7 @@ mod tests {
 
     #[test]
     fn a_long_reach_is_still_round() {
-        for radius in [1.5, 20., 150., 230.] {
+        for radius in [1.5, 20., 90., 230.] {
             let whole = pieces(radius, false);
             // How far the middle of a piece falls inside the circle.
             let [a, b] = whole[0];
