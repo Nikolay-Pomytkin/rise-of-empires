@@ -84,9 +84,7 @@ pub enum ServerMessage {
     /// A match begins, or a reconnecting client is back in one. A
     /// [`ServerMessage::Keyframe`] follows.
     ///
-    /// The map is not sent: it is
-    /// `GameMap::generate_with_opening(setup.map, seed, .., setup.opening)` for
-    /// `setup.player_count()` players.
+    /// The map is not sent: it is `GameMap::for_match(setup, seed, ..)`.
     MatchStarted {
         seed: u64,
         tick_rate: u32,
