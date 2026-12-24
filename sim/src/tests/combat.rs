@@ -909,7 +909,7 @@ fn whoever_brings_a_building_down_takes_its_loot() {
         &mut runtime,
         ME,
         GameCommand::Attack {
-            entities: raiders,
+            entities: raiders.clone(),
             target: finished,
         },
     );
@@ -918,6 +918,10 @@ fn whoever_brings_a_building_down_takes_its_loot() {
     assert!(whole.wood > 0);
     assert_eq!(looted(&runtime, ME), whole);
     assert_eq!(resources(&runtime), whole);
+
+    // Nobody left who would strike the next ones by themselves.
+    let gone = GameCommand::Delete { entities: raiders };
+    order(&mut runtime, ME, gone);
 
     // A foundation half built: that share of what was built.
     let site = rivals(&mut runtime);
