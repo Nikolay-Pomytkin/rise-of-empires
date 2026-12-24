@@ -1,0 +1,16 @@
+[
+ {
+  "name": "leaves the engine's second pass in, too",
+  "file": "client/src/render/passes.rs",
+  "old": "remove_systems_in_set(Core2d, main_transparent_pass_2d, only_it)",
+  "new": "remove_systems_in_set(Core2d, main_opaque_pass_2d, only_it)",
+  "tests": "client render::passes"
+ },
+ {
+  "name": "draws after the interface",
+  "file": "client/src/render/passes.rs",
+  "old": "main_pass_2d.in_set(Core2dSystems::MainPass)",
+  "new": "main_pass_2d.in_set(Core2dSystems::PostProcess)",
+  "tests": "client render::passes"
+ }
+]

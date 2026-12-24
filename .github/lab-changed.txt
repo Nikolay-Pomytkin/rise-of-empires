@@ -1,0 +1,2 @@
+client/src/render/mod.rs
+client/src/render/passes.rs
