@@ -447,7 +447,7 @@ pub(crate) fn unit_art(unit: UnitType) -> (&'static str, bool) {
         UnitType::Trebuchet => ("trebuchet", false),
         UnitType::Caravan => ("caravan", false),
         UnitType::Merchant => ("merchant", false),
-        UnitType::Squadron => ("squadron", false),
+        UnitType::Squadron => ("squadron_industrial", false),
     }
 }
 
@@ -700,6 +700,21 @@ mod tests {
         }
         assert!(pages["french.html"].contains("Napoleon as a Warmonger"));
         assert!(pages["chinese.html"].contains("Qin Shi Huang as an Isolationist"));
+    }
+
+    #[test]
+    fn what_looks_the_same_in_every_culture_shows_its_ages_instead() {
+        let pages = &wiki().pages;
+        for building in [BuildingType::Airfield, BuildingType::AntiAirGun] {
+            let art = building_art(building);
+            let used = portraits_used(&pages[building_page(building)]);
+            for look in ["", "_modern"] {
+                assert!(used.contains(&format!("{art}{look}_base.png")), "{art}");
+            }
+            // An empire's own looks are on its page, and this is none of them.
+            let empire = portraits_used(&pages["chinese.html"]);
+            assert!(!empire.iter().any(|file| file.starts_with(art)), "{art}");
+        }
     }
 
     #[test]

@@ -1603,6 +1603,8 @@ fn spawn_visual(
     let unit_art = match entity.entity_type {
         EntityType::Unit(unit) if !camped => {
             art.and_then(|art| Some((unit, art.unit(unit, culture, era)?)))
+        // Its planes are put on by `aircraft::make_planes`.
+        EntityType::Unit(_) if entity.air.is_some() => None,
         }
         _ => None,
     };

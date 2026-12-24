@@ -49,7 +49,7 @@ For a retake, append individual look names such as `market_asian_modern` to the 
 
 ## Rebuild the building sets
 
-Rebuild a set with Bash from the repository root. Choose `ancient`, `medieval`, `late`, `cities`, `sites`, `walls` or `wonders`. The cities set covers all 27 combinations of architecture and size. The `sites` group includes the foundation, timber frame and full scaffold for each footprint from 2×2 through 6×6.
+Rebuild a set with Bash from the repository root. Choose `ancient`, `medieval`, `late`, `cities`, `sites`, `walls`, `aircraft` (the airfield and the anti-air gun) or `wonders`. The cities set covers all 27 combinations of architecture and size. The `sites` group includes the foundation, timber frame and full scaffold for each footprint from 2×2 through 6×6.
 
 ```bash
 set -e
@@ -229,6 +229,28 @@ Animated units other than citizens (boats, the scout, the soldiers) go in `UNITS
 The dockyard stands with water along one side, so it is built with the water toward +X and rendered turned four ways (`DOCK_TURNS`), named by where the water is: `dockyard_px`, `_pz` (Blender +Y), `_nx`, `_nz`, each with the culture suffix after it. Every side of it can face the camera, so it carries detail all round. Ground and water are left to the game: only the land part gets a dirt patch, and piles stop at the water line.
 
 New leaders need an entry in `LEADERS` in `blender/leaders.py`. `cargo test -p client` fails if any leader in the empire data has no portrait. Re-render just the leaders with `-- target/art/raw leaders`.
+
+### Aircraft
+
+`blender/aircraft.py` has the Biplane and the Fighter-Bomber, one plane each. Their sheets hold poses, not steps in time, because the game picks the frame itself (`client/src/aircraft.rs`). Every sheet has eight rows of headings, and along a row the plane turns on toward the next row's:
+
+| Clip | Along a row |
+|---|---|
+| `fly` | level, 4 headings |
+| `left`, `right` | leaning into a turn, 4 headings at 16 degrees and then 4 at 32 |
+| `spin` | coming down out of control, 2 headings |
+| `idle` | parked, with its shadow, 2 headings |
+| `wreck` | what is left on the ground, 1 heading |
+
+`STEPS` and `BANKS` there are the same as in the game's code, and a test compares them with `art.roe`. In the air the anchor is the plane's middle, on the ground it is the ground point. The shadow of a plane in the air is a picture of its own (`sprites/aircraft/<name>_shadow.png`): its shape from above, nose to the right, which the game lays on the ground under it. Nothing in the air has a silhouette or a shadow in its sheet.
+
+```sh
+blender -b --factory-startup --python-exit-code 1 -P tools/art/blender/render_all.py \
+  -- target/aircraft squadron_industrial squadron_modern portrait:squadron_industrial portrait:squadron_modern
+python3 tools/art/post.py target/aircraft --only squadron_industrial squadron_modern portrait:squadron_industrial portrait:squadron_modern
+```
+
+The airfield and the anti-air gun are in `blender/industrial_air.py` and `blender/modern_air.py`, built on the late quarters' lot (`quarter_late.Lot`) from the same materials. They look alike in every culture. The windsocks, the Modern tower's aerial and the gun on its mount move: see "Building activity". The airfield is rendered with empty stands; the game puts a parked plane on one for each squadron at home. So keep `STANDS` in `industrial_air.py` and in `client/src/aircraft.rs` the same, and nothing tall in front of them. The portraits show the airfield with its stands full.
 
 To use a hand-made or AI-generated model instead (e.g. a GLB from Tripo or Meshy), import it inside its builder with `bpy.ops.import_scene.gltf(filepath=...)`, scale it to tile units, and assign the `team` material to the cloth parts. Animated units need their animation driven per frame, as `Citizen.pose` does now.
 

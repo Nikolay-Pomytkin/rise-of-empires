@@ -597,13 +597,17 @@ fn units_navbox(data: &Data, current: &str) -> String {
 }
 
 fn culture_gallery(picture: impl Fn(Culture) -> String) -> String {
+    gallery(Culture::ALL.map(|culture| (picture(culture), culture_name(culture))))
+}
+
+/// Pictures side by side, each with what is said of it.
+fn gallery<'a>(pictures: impl IntoIterator<Item = (String, &'a str)>) -> String {
     let mut html = String::from("<div class=\"gallery-row\">\n");
-    for culture in Culture::ALL {
+    for (picture, caption) in pictures {
         let _ = writeln!(
             html,
-            "<figure>{}<figcaption>{}</figcaption></figure>",
-            picture(culture),
-            culture_name(culture)
+            "<figure>{picture}<figcaption>{}</figcaption></figure>",
+            esc(caption)
         );
     }
     html.push_str("</div>\n");
@@ -614,8 +618,18 @@ fn culture_gallery(picture: impl Fn(Culture) -> String) -> String {
 // Buildings
 // ---------------------------------------------------------------------------
 
-/// A building's portrait in `culture`'s look; a wonder, and a wall, has
-/// one look for every culture.
+/// Whether it looks the same whoever builds it.
+fn looks_alike(data: &Data, building: BuildingType) -> bool {
+    data.building(building).is_wonder() || building.is_wall() || two_ages(building)
+}
+
+/// Whether it comes with the Industrial Age and looks different in the next
+/// one, but not from one culture to another.
+fn two_ages(building: BuildingType) -> bool {
+    matches!(building, BuildingType::Airfield | BuildingType::AntiAirGun)
+}
+
+/// A building's portrait in `culture`'s look, if it has one for each.
 fn building_portrait(
     data: &Data,
     building: BuildingType,
@@ -623,7 +637,7 @@ fn building_portrait(
     name: &str,
     class: &str,
 ) -> String {
-    if data.building(building).is_wonder() || building.is_wall() {
+    if looks_alike(data, building) {
         portrait(building_art(building), name, class)
     } else {
         portrait(&in_culture(building_art(building), culture), name, class)
@@ -1291,8 +1305,17 @@ fn building_article(data: &Data, building: BuildingType) -> Page {
         }
     }
 
-    // A wonder, or a wall, looks the same whoever builds it.
-    if !def.is_wonder() && !building.is_wall() {
+    if two_ages(building) {
+        body.push_str("<h2 id=\"looks\">Looks</h2>\n");
+        let art = building_art(building);
+        body.push_str(&gallery([("", "Industrial"), ("_modern", "Modern")].map(
+            |(look, age)| {
+                let alt = format!("{name}, {age} Age");
+                let art = format!("{art}{look}");
+                (portrait(&art, &alt, ""), age)
+            },
+        )));
+    } else if !looks_alike(data, building) {
         body.push_str("<h2 id=\"looks\">Looks</h2>\n");
         body.push_str(&culture_gallery(|culture| {
             building_portrait(
@@ -1882,7 +1905,7 @@ fn empire_article(data: &Data, empire: &shared::EmpireDef) -> Page {
     body.push_str("<div class=\"gallery-grid\">\n");
     // Its own look of every building; wonders look the same for everyone.
     for building in BuildingType::ALL {
-        if data.building(building).is_wonder() || building.is_wall() {
+        if looks_alike(data, building) {
             continue;
         }
         let name = &data.building(building).name;
