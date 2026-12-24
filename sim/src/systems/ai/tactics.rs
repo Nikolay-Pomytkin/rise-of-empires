@@ -381,7 +381,7 @@ impl<'a> Turn<'a> {
     /// Where the nearest raiders who are still about would come back to
     /// `town`: just inside the border, on their way there. Its guards wait
     /// for them here instead of at home, from where they would come too
-    /// late. (Easy sends them home.)
+    /// late.
     fn where_raiders_would_come_back(&self, town: &BuildingView) -> Option<Point> {
         let owner = |p: Point| self.rules.territory.owner_at(p.0, p.1);
         let about = |s: &Sighting| {
@@ -393,7 +393,7 @@ impl<'a> Turn<'a> {
         let far = |p: &Point| distance(*p, town.point());
         let at = self
             .known_soldiers()
-            .filter(|s| self.profile.strategy != Strategy::Balanced && about(s))
+            .filter(|s| about(s))
             .map(|s| s.point())
             .min_by(|a, b| far(a).total_cmp(&far(b)))?;
         let on_the_way = |tiles: i32| {
