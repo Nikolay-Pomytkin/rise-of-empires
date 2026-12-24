@@ -412,8 +412,7 @@ pub fn construction_system(
             site.progress = site.total - 1;
         }
         // Hit points grow with the building, from a tenth to full.
-        let built = site.progress as u64 * 90 / site.total as u64;
-        health.current = (health.max as u64 * (10 + built) / 100).max(1) as u32;
+        health.current = shared::foundation_health(health.max, (site.progress, site.total));
         if site.progress >= site.total {
             health.current = health.max;
             commands.entity(entity).remove::<UnderConstruction>();

@@ -11,6 +11,7 @@ mod dockyard_shore;
 mod economy;
 mod empires;
 mod formation;
+mod foundations;
 mod goals;
 mod idle;
 mod market;

@@ -9,11 +9,13 @@
 //! - A temple, a granary, a gate and so on: their upgrades, the same way.
 //! - Scouts: the Explore order.
 //!
-//! - A building under construction or a workplace: what's going on there.
+//! - A foundation: taking it back ([`site`]).
+//! - A workplace: what's going on there.
 
 mod build;
 mod floating;
 mod research;
+mod site;
 mod tile;
 
 use std::collections::HashMap;
@@ -141,6 +143,8 @@ enum Card {
     Gate {
         building: EntityId,
     },
+    /// Foundations: a tile to take them back.
+    Site(site::Site),
     /// Orders for units with one of their own: scouts, which explore.
     Orders {
         scouts: Vec<EntityId>,
@@ -356,6 +360,10 @@ struct Tile {
     icon: Option<theme::Portrait>,
     /// What an order shows in place of a picture.
     mark: Option<Mark>,
+    /// What it pays the player, drawn in place of a price.
+    refund: Option<ResourceBundle>,
+    /// The tooltip's heading, where it says more than the title.
+    heading: Option<String>,
     /// Why it can't be used now besides the price, for the tooltip.
     blocker: Option<String>,
     /// A picture at the top of the tooltip: a unit upgrade's new unit.
@@ -1114,6 +1122,17 @@ pub fn ui_command_card(
                     });
                 }
             }
+            Card::Site(site) => {
+                let places = Places::of(ui.available_rect_before_wrap(), menu);
+                heading_at(ui, places.head, "Foundation");
+                let tiles = site.tiles();
+                let shown: Vec<&Tile> = tiles.iter().collect();
+                if let Some(TileClick::Primary(index)) = floating::tiles(ui, &places, &shown) {
+                    order = site.order(index);
+                }
+                let at = places.note(shown.len(), false);
+                floating::words(ui, at, &site.note, 12.5, palette::PARCHMENT_DIM);
+            }
             Card::Army {
                 units,
                 armed,
@@ -1275,6 +1294,13 @@ fn choose_card(
             ],
         };
     }
+    if let Some(site) = session
+        .info
+        .as_ref()
+        .and_then(|info| site::Site::of(&mine, snapshot, info, selection.active_player))
+    {
+        return Card::Site(site);
+    }
     let [one] = mine[..] else {
         return Card::Note {
             title: "Commands".to_owned(),
@@ -1330,20 +1356,6 @@ fn choose_card(
                  take it back."
                     .to_owned(),
             ],
-        };
-    }
-    if let Some(progress) = one.construction {
-        let help = match def.max_builders {
-            Some(most) => format!(
-                "Right click it with citizens to help build. Only {most} builders at a time \
-                 speed it up."
-            ),
-            None => "Right click it with citizens to help build.".to_owned(),
-        };
-        return Card::Note {
-            title: "Under Construction".to_owned(),
-            lines: vec![format!("{:.0}% built.", progress * 100.0), help.clone()],
-            aside: vec![help],
         };
     }
     if let Some(garrison) = &def.garrison {
@@ -2325,7 +2337,8 @@ fn icon_tooltip(ui: &mut egui::Ui, tile: &Tile) {
     if tile.recruit.is_some() {
         tooltip::heading(ui, &format!("Train {}", tile.title), tile.hotkey);
     } else {
-        tooltip::heading_with_picture(ui, &tile.title, tile.hotkey, tile.picture);
+        let title = tile.heading.as_ref().unwrap_or(&tile.title);
+        tooltip::heading_with_picture(ui, title, tile.hotkey, tile.picture);
     }
     if let Some(price) = tile.price.filter(|_| !tile.done) {
         cost::row(ui, "Cost", &price, palette::GOLD, &tile.short);
@@ -2341,6 +2354,10 @@ fn icon_tooltip(ui: &mut egui::Ui, tile: &Tile) {
         if !tile.time.is_empty() {
             tooltip::line(ui, &format!("Time  ·  {}", tile.time), palette::PARCHMENT);
         }
+    }
+    if let Some(refund) = &tile.refund {
+        let none = ResourceBundle::ZERO;
+        cost::row(ui, "Pays back", refund, palette::BONUS, &none);
     }
     if let Some(recruit) = tile.recruit {
         recruit.show(ui, None);
