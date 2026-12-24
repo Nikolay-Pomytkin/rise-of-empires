@@ -59,6 +59,10 @@ pub struct UnitDef {
     /// if it can't hit them.
     #[serde(default)]
     pub vs_air: u32,
+    /// Guns it has only for aircraft in flight, which fire whatever else it is
+    /// about (a Destroyer).
+    #[serde(default)]
+    pub flak: Option<FlakDef>,
     /// How it flies and what it carries: a squadron of aircraft.
     #[serde(default)]
     pub flight: Option<FlightDef>,
@@ -105,6 +109,18 @@ pub const MELEE_RANGE: f32 = 1.0;
 pub struct FishingDef {
     pub food_per_minute: u32,
     pub gold_per_minute: u32,
+}
+
+/// Guns against aircraft in flight and nothing else, as an anti-air gun's
+/// (`anti_air` in buildings.roe).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FlakDef {
+    /// Each burst's attack, before the squadron's armour.
+    pub attack: u32,
+    /// Reach, in tiles.
+    pub range: f32,
+    /// Ticks between bursts.
+    pub cooldown_ticks: u32,
 }
 
 /// How a squadron of aircraft flies and what it carries (see
@@ -324,6 +340,12 @@ impl UnitDefs {
                     || flight.light_percent == 0
                 {
                     return Err(format!("unit '{}' has an unusable flight", unit.id));
+                }
+            }
+            if let Some(guns) = unit.flak {
+                let reaches = guns.range.is_finite() && guns.range > 0.0;
+                if !unit.fights() || !reaches || guns.attack == 0 || guns.cooldown_ticks == 0 {
+                    return Err(format!("unit '{}' has unusable flak", unit.id));
                 }
             }
             if unit.trades && unit.fights() {
@@ -551,5 +573,36 @@ mod tests {
         assert!(all(&SQUADRON.replace("bombs: 3", "bombs: 0")).is_err());
         assert!(all(&SQUADRON.replace("reach: 150.0", "reach: 0.0")).is_err());
         assert!(all(&SQUADRON.replace("first_era: 3", "first_era: 0")).is_err());
+    }
+
+    #[test]
+    fn guns_against_aircraft_must_be_usable() {
+        let all = |flak: &str| {
+            let armed = BOATS_AND_SCHOLAR.replacen(
+                "population: 2, domain: Sea)",
+                &format!("population: 2, domain: Sea, flak: Some({flak}))"),
+                1,
+            );
+            assert_ne!(armed, BOATS_AND_SCHOLAR);
+            UnitDefs::from_ron(&format!(
+                "UnitDefs(units: [{CITIZEN}, {MILITIA}, {armed}, {SCOUT}, {ARMY}, {SIEGE}, {CARAVAN}, {MERCHANT}, {SQUADRON}])"
+            ))
+        };
+        let defs = all("(attack: 70, range: 9.0, cooldown_ticks: 10)").expect("valid");
+        let guns = defs.for_type(UnitType::Warship).unwrap().flak.unwrap();
+        assert_eq!(
+            (guns.attack, guns.range, guns.cooldown_ticks),
+            (70, 9.0, 10)
+        );
+        // Few have any.
+        assert_eq!(defs.for_type(UnitType::Infantry).unwrap().flak, None);
+        for unusable in [
+            "(attack: 0, range: 9.0, cooldown_ticks: 10)",
+            "(attack: 70, range: 0.0, cooldown_ticks: 10)",
+            "(attack: 70, range: 9.0, cooldown_ticks: 0)",
+        ] {
+            let err = all(unusable).unwrap_err();
+            assert!(err.contains("flak"), "{unusable}: {err}");
+        }
     }
 }

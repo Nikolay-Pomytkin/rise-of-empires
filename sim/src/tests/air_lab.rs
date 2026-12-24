@@ -302,6 +302,162 @@ fn air_lab_targets() {
     }
 }
 
+/// What a Destroyer shoots at aircraft with, if other than its own guns, to
+/// try it: attack, range and ticks between bursts.
+type Battery = Option<(u32, f32, u32)>;
+
+/// A raid of `count` squadrons on `ships` Destroyers that lie side by side,
+/// or on a Battleship they lie round: the ships of those raided that are
+/// sunk, and how the raid went.
+fn raid_on_ships(
+    tier: u8,
+    count: usize,
+    (ships, escort): (usize, bool),
+    battery: Battery,
+    side: usize,
+) -> (f32, Outcome) {
+    let (mut runtime, bases) = air_match("modern_age");
+    if let Some((attack, range, cooldown_ticks)) = battery {
+        let mut data = runtime.world_mut().resource_mut::<GameData>();
+        let defs = &mut data.unit_defs.units;
+        let destroyer = defs.iter_mut().find(|def| def.id == "galley_4").unwrap();
+        destroyer.flak = Some(crate::data::unit_data::FlakDef {
+            attack,
+            range,
+            cooldown_ticks,
+        });
+    }
+    at_tier(&mut runtime, ME, UnitType::Squadron, tier);
+    at_tier(&mut runtime, RIVAL, UnitType::Warship, 4);
+    let place = afield(&mut runtime, &bases, 80.0);
+    let start = bases[0].start;
+    let mut fields = Vec::new();
+    let mut raiders = Vec::new();
+    for field in 0..count.div_ceil(3) {
+        let at = (start.0 + 9.0 * field as f32, start.1);
+        let base = building(&mut runtime, BuildingType::Airfield, ME, at);
+        runtime.capture_snapshot();
+        let here = (count - 3 * field).min(3);
+        raiders.extend(squadrons(&mut runtime, ME, base, here));
+        fields.push(base);
+    }
+    let mut fleet: Vec<EntityId> = (0..ships)
+        .map(|k| {
+            let angle =
+                std::f32::consts::TAU * (k as f32 / ships as f32 + side as f32 / SIDES as f32);
+            let out = match (escort, ships) {
+                (true, _) => 2.0,
+                (_, 1) => 0.0,
+                _ => 1.0,
+            };
+            let at = (place.0 + out * angle.cos(), place.1 + out * angle.sin());
+            spawn_unit_at(&mut runtime, UnitType::Warship, RIVAL, at)
+        })
+        .collect();
+    if escort {
+        at_tier(&mut runtime, RIVAL, UnitType::HeavyWarship, 4);
+        fleet = vec![spawn_unit_at(
+            &mut runtime,
+            UnitType::HeavyWarship,
+            RIVAL,
+            place,
+        )];
+    }
+    // So that the raids don't all find the guns at the same moment of loading.
+    step(&mut runtime, 2 + side as u32);
+    let whole: u32 = fleet.iter().filter_map(|id| hp(&runtime, *id)).sum();
+    order(&mut runtime, ME, raid(&fields, place));
+    step(&mut runtime, 20);
+    let mut most = 20 * 90;
+    let up = |r: &SimRuntime| {
+        raiders
+            .iter()
+            .any(|id| entity(r, *id).is_some_and(|e| e.airborne()))
+    };
+    while most > 0 && up(&runtime) {
+        step(&mut runtime, 1);
+        most -= 1;
+    }
+    let gone = |ids: &[EntityId]| {
+        let gone = ids.iter().filter(|id| entity(&runtime, **id).is_none());
+        gone.count() as f32
+    };
+    let afloat: u32 = fleet.iter().filter_map(|id| hp(&runtime, *id)).sum();
+    let left: u32 = raiders.iter().filter_map(|id| hp(&runtime, *id)).sum();
+    let outcome = Outcome {
+        damage: (whole - afloat) as f32,
+        lost: gone(&raiders),
+        left: left as f32 / (count as u32 * def(tier).hp) as f32,
+        guard_lost: 0.0,
+    };
+    (gone(&fleet), outcome)
+}
+
+/// What the Destroyer's guns are there for, among ships and aircraft of the
+/// same age: a full airfield still sinks one that is alone, for a squadron of
+/// its own. Two together are not worth attacking, and see such a raid on a
+/// Battleship off.
+#[test]
+fn an_escort_of_destroyers_is_worth_having() {
+    for side in [0, 3, 6] {
+        let raid = |ships, escort| {
+            let (sunk, raid) = raid_on_ships(2, 3, (ships, escort), None, side);
+            (sunk, raid.lost)
+        };
+        assert_eq!(raid(1, false), (1.0, 1.0), "one alone, from side {side}");
+        assert_eq!(raid(2, false), (0.0, 3.0), "two, from side {side}");
+        assert_eq!(raid(0, true), (1.0, 0.0), "a Battleship, from side {side}");
+        assert_eq!(raid(2, true), (0.0, 3.0), "with two, from side {side}");
+    }
+}
+
+#[test]
+#[ignore = "measures raids on warships"]
+fn air_lab_destroyers() {
+    let mut jobs: Vec<Box<dyn Fn() -> String + Send + Sync>> = Vec::new();
+    let batteries: Vec<Battery> = std::env::var("BATTERIES").map_or(vec![None], |list| {
+        list.split(',')
+            .map(|battery| {
+                let n: Vec<f32> = battery.split('/').map(|n| n.parse().unwrap()).collect();
+                Some((n[0] as u32, n[1], n[2] as u32))
+            })
+            .collect()
+    });
+    let every = [(1u8, false), (2, false), (1, true), (2, true)];
+    for battery in batteries {
+        for (tier, escort) in every {
+            for count in [1usize, 2, 3, 6] {
+                jobs.push(Box::new(move || {
+                    let row: Vec<String> = (usize::from(!escort)..=3)
+                        .map(|ships| {
+                            let mut sum = [0.0f32; 4];
+                            for side in 0..SIDES {
+                                let (sunk, o) =
+                                    raid_on_ships(tier, count, (ships, escort), battery, side);
+                                let one = [sunk, o.damage, o.lost, o.left];
+                                for (all, one) in sum.iter_mut().zip(one) {
+                                    *all += one / SIDES as f32;
+                                }
+                            }
+                            let [sunk, damage, lost, left] = sum;
+                            format!(
+                                "{ships}: {sunk:.1} sunk ({damage:4.0}) {lost:.1} lost ({:3.0}%)",
+                                left * 100.0
+                            )
+                        })
+                        .collect();
+                    let whom = if escort { "a Battleship and" } else { "" };
+                    format!(
+                        "{battery:?} tier {tier}, {count} squadrons on {whom} Destroyers {}",
+                        row.join(" | ")
+                    )
+                }));
+            }
+        }
+    }
+    print_all(jobs);
+}
+
 /// What `cost` comes to, every resource alike.
 fn price(cost: &ResourceBundle) -> u32 {
     ResourceType::ALL.map(|kind| cost.get(kind)).iter().sum()
