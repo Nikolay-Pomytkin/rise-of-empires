@@ -814,7 +814,7 @@ fn combat(data: &Data) -> Page {
     let assimilation = sim::ASSIMILATION_SECONDS;
     body.push_str(&list(&[
         "A finished city brought to nothing passes to whoever struck the last blow, at a third of its health.".to_owned(),
-        "The buildings in its city go with it, and the units inside them. What they were training is refunded to the old owner. The borders follow.".to_owned(),
+        "The buildings in its city go with it, and the units inside them, but no aircraft: squadrons on the ground at an airfield are lost. What the buildings were training is refunded to the old owner. The borders follow.".to_owned(),
         format!(
             "It then assimilates for {}: it trains and researches nothing and can't be repaired, and the old owner can still take it back.",
             seconds(assimilation * TICKS_PER_SECOND)
@@ -877,7 +877,7 @@ fn aircraft(data: &Data) -> String {
             super::catalogue::against_aircraft(data).join(", ")
         ),
         format!(
-            "A squadron on the ground is lost with its base, or taken with it. One in the air whose base is gone makes for your nearest other with room; with none, it circles for {} seconds in case a place comes free, and is lost.",
+            "A squadron on the ground is lost with its base, whether that is destroyed or captured. One in the air whose base is gone makes for your nearest other with room; with none, it circles for {} seconds in case a place comes free, and is lost.",
             shared::DITCH_SECONDS
         ),
         "Computer opponents don't use aircraft, or guns against them, yet.".to_owned(),

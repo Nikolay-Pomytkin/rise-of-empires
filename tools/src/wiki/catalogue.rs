@@ -804,7 +804,7 @@ fn building_notes(data: &Data, building: BuildingType) -> Vec<String> {
             format!(
                 "Select it to order its squadrons: raid a place (<kbd>R</kbd>, then click) or keep one covered (<kbd>C</kbd>, then click). See <a href=\"combat.html#aircraft\">Aircraft</a>.",
             ),
-            "If it is destroyed, the squadrons on the ground in it are lost; if it is captured, they are the captor's. Those in the air make for your nearest other airfield with room.".to_owned(),
+            "Destroyed or captured, the squadrons on the ground in it are lost: a captor gets the airfield and no aircraft. Those in the air make for your nearest other airfield with room.".to_owned(),
         ],
         BuildingType::AntiAirGun => vec![
             "Shoots at the nearest aircraft in reach, by itself. Selected, a ring shows how far that is.".to_owned(),

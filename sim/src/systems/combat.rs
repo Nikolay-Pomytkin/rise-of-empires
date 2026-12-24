@@ -1159,9 +1159,10 @@ pub fn capture_system(world: &mut World) {
 
 /// Hand the city of town center `city` to `to`: the town center and every
 /// building of its owner on the land it holds, with anyone working inside
-/// them. Their queues are emptied and paid back to the old owner, and they
-/// assimilate. The old owner's citizens working there go idle
-/// (`citizen_system`).
+/// them. Squadrons on the ground at its airfield are lost, as if that had
+/// been destroyed. The buildings' queues are emptied and paid back to the
+/// old owner, and they assimilate. The old owner's citizens working there go
+/// idle (`citizen_system`).
 fn transfer_city(world: &mut World, city: Entity, to: PlayerId) {
     let ticks = ASSIMILATION_SECONDS * world.resource::<TickScheduler>().tick_rate.max(1);
     let (Some(city_id), Some(from)) = (
@@ -1243,14 +1244,20 @@ fn transfer_city(world: &mut World, city: Entity, to: PlayerId) {
         }
     }
 
-    let mut inside = world.query::<(&Inside, &Unit, &mut Owner)>();
+    let mut inside = world.query::<(&Inside, &Unit, &mut Owner, &mut Health, Has<Squadron>)>();
     let mut moved_inside: Vec<(EntityId, UnitType)> = Vec::new();
     let member_ids: Vec<EntityId> = members.iter().map(|(id, _)| *id).collect();
-    for (within, unit, mut owner) in inside.iter_mut(world) {
-        if member_ids.contains(&within.0) && owner.player_id == from {
-            owner.player_id = to;
-            moved_inside.push((within.0, unit.unit_type));
+    for (within, unit, mut owner, mut health, squadron) in inside.iter_mut(world) {
+        if !member_ids.contains(&within.0) || owner.player_id != from {
+            continue;
         }
+        if squadron {
+            // `death_system` comes next and clears it away.
+            health.current = 0;
+            continue;
+        }
+        owner.player_id = to;
+        moved_inside.push((within.0, unit.unit_type));
     }
 
     let mut refunds: Vec<ProductionItem> = Vec::new();

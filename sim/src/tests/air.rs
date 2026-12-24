@@ -1188,7 +1188,7 @@ fn with_nowhere_to_land_they_circle_and_are_lost_unless_a_berth_comes_free() {
 }
 
 #[test]
-fn squadrons_on_the_ground_share_their_bases_fate() {
+fn squadrons_on_the_ground_are_lost_with_their_base() {
     // Destroyed, they go with it.
     let (mut runtime, bases) = air_match("industrial_age");
     let (base, home) = airfield(&mut runtime, ME, bases[0].start, 2);
@@ -1196,13 +1196,14 @@ fn squadrons_on_the_ground_share_their_bases_fate() {
     step(&mut runtime, 2);
     assert!(home.iter().all(|id| entity(&runtime, *id).is_none()));
 
-    // Taken with its city, they are the captor's, once it has settled in,
-    // and those in the air are not.
+    // Taken with its city, they are lost just the same: the captor gets an
+    // empty field. Those in the air are not.
     let (mut runtime, bases) = air_match("industrial_age");
     let place = afield(&mut runtime, &bases, 60.0);
     let city = building(&mut runtime, BuildingType::TownCenter, ME, place);
     step(&mut runtime, 1);
-    let (base, home) = airfield(&mut runtime, ME, (place.0 + 7.0, place.1), 2);
+    let field = (place.0 + 7.0, place.1);
+    let (base, home) = airfield(&mut runtime, ME, field, 3);
     let (other, _) = airfield(&mut runtime, ME, bases[0].start, 0);
     let castle = (place.0, place.1 + 30.0);
     building(&mut runtime, BuildingType::Castle, RIVAL, castle);
@@ -1221,32 +1222,35 @@ fn squadrons_on_the_ground_share_their_bases_fate() {
     // Told to cover somewhere, with no oil to go there on.
     set_oil(&mut runtime, ME, 0);
     order(&mut runtime, ME, cover(&[base], place));
-    assert!(entity(&runtime, base)
-        .unwrap()
-        .air_base
-        .unwrap()
-        .cover
-        .is_some());
+    let covers = |r: &SimRuntime| entity(r, base).unwrap().air_base.unwrap().cover;
+    assert!(covers(&runtime).is_some());
+    let people = |r: &SimRuntime| [0, 1].map(|player| snapshot(r).players[player].population);
+    let before = people(&runtime);
     fell(&mut runtime, city, RIVAL);
-    step(&mut runtime, 2);
+    step(&mut runtime, 1);
     assert_eq!(entity(&runtime, base).unwrap().owner, Some(RIVAL));
-    assert_eq!(entity(&runtime, home[1]).unwrap().owner, Some(RIVAL));
+    for id in &home[1..] {
+        assert!(entity(&runtime, *id).is_none(), "one on the ground");
+    }
+    let room = def(1).population;
+    assert_eq!(people(&runtime), [before[0] - 2 * room, before[1]]);
+    step(&mut runtime, 1);
     assert_eq!(entity(&runtime, home[0]).unwrap().owner, Some(ME));
     assert_eq!(air(&runtime, home[0]).unwrap().base, Some(other));
+
     // Nobody flies from it while it settles, whatever it was told before.
-    assert_eq!(
-        entity(&runtime, base).unwrap().air_base.unwrap().cover,
-        None
-    );
+    let theirs = squadrons(&mut runtime, RIVAL, base, 1)[0];
+    runtime.capture_snapshot();
+    assert_eq!(covers(&runtime), None);
     order(&mut runtime, RIVAL, cover(&[base], place));
     step(&mut runtime, 20);
-    assert_eq!(phase(&runtime, home[1]), Some(AirPhase::Ready));
+    assert_eq!(phase(&runtime, theirs), Some(AirPhase::Ready));
     until(&mut runtime, 20 * 70, |r| {
         entity(r, base).unwrap().assimilating.is_none()
     });
     order(&mut runtime, RIVAL, cover(&[base], place));
     step(&mut runtime, 2);
-    assert_eq!(phase(&runtime, home[1]), Some(AirPhase::Covering));
+    assert_eq!(phase(&runtime, theirs), Some(AirPhase::Covering));
 }
 
 #[test]
