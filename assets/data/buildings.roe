@@ -539,7 +539,7 @@ BuildingDefs(
             building_type: Colossus,
             category: Wonder,
             name: "Colossus",
-            description: "A bronze giant over the harbour, drawing trade from far and wide. Brings in 40 gold a minute",
+            description: "A bronze giant over the harbour, drawing trade from far and wide. Brings in 80 gold a minute",
             cost: (wood: 600, stone: 700, gold: 100),
             build_ticks: 30000,
             hp: 5000,
@@ -550,7 +550,7 @@ BuildingDefs(
             required_age: Some("classical_age"),
             max_builders: Some(10),
             effects: [
-                Tribute(resource: Gold, per_minute: 40),
+                Tribute(resource: Gold, per_minute: 80),
             ],
         ),
         (
@@ -639,7 +639,7 @@ BuildingDefs(
             building_type: TajMahal,
             category: Wonder,
             name: "Taj Mahal",
-            description: "A tomb of white marble. Pays 60 gold a minute, and you can store 300 more of each resource",
+            description: "A tomb of white marble. Pays 120 gold a minute, and you can store 300 more of each resource",
             cost: (food: 800, wood: 700, stone: 1200, gold: 600),
             build_ticks: 60000,
             hp: 9000,
@@ -650,7 +650,7 @@ BuildingDefs(
             required_age: Some("gunpowder_age"),
             max_builders: Some(10),
             effects: [
-                Tribute(resource: Gold, per_minute: 60),
+                Tribute(resource: Gold, per_minute: 120),
                 StorageBonus(amount: 300),
             ],
         ),
