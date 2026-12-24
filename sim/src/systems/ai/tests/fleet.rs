@@ -252,6 +252,18 @@ fn it_keeps_a_share_of_its_army_at_sea_while_its_rivals_are_over_it() {
         ..hard()
     };
     assert!(s.builds_up(&none) <= 1);
+    // And that isn't built on top of a fleet: five soldiers need no ship.
+    for (warships, wants) in [(12, 0), (0, 1)] {
+        let mut s = Strait::new();
+        in_age(&mut s.t, "classical_age");
+        s.army(5);
+        let small = AiProfile {
+            warships,
+            soldiers: 10,
+            ..hard()
+        };
+        assert_eq!(s.builds_up(&small), wants);
+    }
 }
 
 #[test]
@@ -402,6 +414,13 @@ fn with_no_gold_coming_in_it_sees_to_that_before_it_saves_for_ships() {
     s.t.state.resources.set(ResourceType::Gold, price.gold);
     assert!(sells(&s.decides()).is_empty());
     in_age(&mut s.t, "gunpowder_age");
+    assert!(sells(&s.decides()).is_empty());
+    // Nor for one more of its usual number.
+    let mut s = outbuilt();
+    s.builds(BuildingType::Market, (home.0 + 6., home.1), ME);
+    s.t.view.units.retain(|u| u.owner == ME);
+    s.t.resources(0, 100, 150);
+    s.decides();
     assert!(sells(&s.decides()).is_empty());
     // Nor without a dockyard to build them at.
     let mut s = outbuilt();
@@ -655,12 +674,18 @@ fn a_raid_too_strong_for_them_is_no_reason_to_run() {
 
 #[test]
 fn they_come_for_a_boat_a_dockyard_a_town_and_whoever_rows() {
+    let beach = |s: &Strait, at: Point| {
+        let round = (-12..=12).flat_map(|z| (-12..=12).map(move |x| (x as f32, z as f32)));
+        let mut round = round.map(|(x, z)| (at.0 + x, at.1 + z));
+        round.find(|&(x, z)| s.t.map.is_land(x, z))
+    };
     let comes = |what: &str| {
         let mut s = Strait::new();
         let home = port(&s);
         let own = s.ships(4, ME, home);
-        let raid = water(&s, |p| (45. ..50.).contains(&apart(p, home)));
-        let land = s.home;
+        let far = |p: Point| (45. ..50.).contains(&apart(p, home));
+        let raid = water(&s, |p| far(p) && beach(&s, p).is_some());
+        let land = beach(&s, raid).unwrap();
         match what {
             "a boat" => drop(s.unit(UnitType::FishingBoat, ME, raid)),
             "a soldier rowing" => drop(s.unit(UnitType::Infantry, ME, raid)),
@@ -680,7 +705,7 @@ fn they_come_for_a_boat_a_dockyard_a_town_and_whoever_rows() {
     for what in ["a boat", "a soldier rowing", "a dockyard", "a town"] {
         assert!(comes(what), "{what}");
     }
-    for what in ["a farm", "a soldier at home"] {
+    for what in ["a farm", "a soldier on land"] {
         assert!(!comes(what), "{what}");
     }
 }
@@ -857,7 +882,8 @@ fn nobody_joins_those_who_mend_in_port() {
     // They are as many as the others, or more, but going nowhere.
     let mut s = Strait::new();
     let home = port(&s);
-    let hurt = s.ships(3, ME, home);
+    let berth = water(&s, |p| (9. ..12.).contains(&apart(p, home)));
+    let hurt = s.ships(3, ME, berth);
     for &ship in &hurt {
         let unit = s.unit_mut(ship);
         (unit.health, unit.hit_points) = (60, 180);
@@ -913,11 +939,14 @@ fn an_army_rows_past_a_rivals_ships() {
     for own in [0, 4] {
         let (mut s, army) = mustered();
         let home = port(&s);
-        s.ships(own, ME, home);
+        let ships = s.ships(own, ME, home);
         let shore = s.off(s.there, 2.);
         s.ships(3, RIVAL, shore);
         let cmds = s.decides();
         assert!(lands(&s, &cmds, &army).is_some(), "{own}");
+        // Its own have their own orders, and go along with nobody.
+        let along = |cmd: &GameCommand| matches!(cmd, GameCommand::AttackMove { entities, .. } if ships.iter().any(|ship| entities.contains(ship)));
+        assert!(!cmds.iter().any(along), "{cmds:?}");
     }
 }
 
