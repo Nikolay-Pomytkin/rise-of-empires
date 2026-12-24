@@ -1,15 +1,15 @@
 //! Where the parts of the menu's cards go, and the parts they share: a row
-//! of up to three tiles, the queue under them, and beside them a table, rows
-//! that say what they do, or a few words.
+//! of up to three tiles, the queue under them, and beside them a table,
+//! research, rows that say what they do, or a few words.
 
 use bevy_egui::egui::{
     self, pos2, vec2, Align2, Color32, FontId, Painter, Rect, Sense, Stroke, Ui,
 };
 use shared::{EntityId, QueueItem, PRODUCTION_QUEUE_SIZE};
 
-use super::tile::{one_line, paint_state, tick, Words};
+use super::tile::{one_line, paint_state, Words};
 use super::{
-    cost, heading_at, icon_tooltip, palette, refuse, theme, tooltip, Card, Tile, TileClick,
+    heading_at, icon_tooltip, palette, refuse, research, theme, tooltip, Card, Tile, TileClick,
 };
 use crate::ui::hud_bar::{BarLayout, WELL_MARGIN};
 
@@ -42,19 +42,23 @@ pub(super) fn well(hud: &BarLayout, card: &Card) -> Option<Rect> {
     if hud.map_slot.is_some() {
         return Some(whole);
     }
+    let inner = whole.shrink2(WELL_MARGIN);
+    let up_to = |edge: f32| Some(whole.with_max_x(edge + WELL_MARGIN.x));
+    let research = |lines, notes| {
+        let width = research::card_width(inner.width(), lines, notes);
+        up_to(inner.left() + width)
+    };
     match card {
         Card::Note { .. } => None,
+        Card::Research { lines, notes, .. } => research(*lines, !notes.is_empty()),
+        Card::Gate { .. } => research(1, true),
         Card::Orders { .. }
         | Card::Garrison { .. }
         | Card::Train {
             upgrades: None,
             exchange: false,
             ..
-        } => {
-            let inner = whole.shrink2(WELL_MARGIN);
-            let edge = Places::of(inner, inner.width()).head.right();
-            Some(whole.with_max_x(edge + WELL_MARGIN.x))
-        }
+        } => up_to(Places::of(inner, inner.width()).head.right()),
         _ => Some(whole),
     }
 }
@@ -73,8 +77,8 @@ pub(super) fn show_card(
             contents(ui, ui.available_width());
             return;
         }
-        // Some research tables have more columns than fit in a small
-        // window. Keep the player able to reach every tile and note.
+        // A tiny window has no room for a whole card. Keep the player able
+        // to reach every tile and note.
         egui::ScrollArea::both()
             .id_salt((std::mem::discriminant(card), selected))
             .auto_shrink(false)
@@ -184,11 +188,6 @@ impl Places {
             under
         }
     }
-}
-
-/// The foot of a card without tiles, for a line or two about it all.
-pub(super) fn foot_of(body: Rect) -> Rect {
-    body.with_min_y(body.bottom() - (body.height() * 0.2).clamp(15.0, 31.0))
 }
 
 fn tile_width(card: f32) -> f32 {
@@ -365,138 +364,47 @@ pub(super) fn rows(ui: &mut Ui, area: Rect, tiles: &[Tile], columns: usize) -> O
     clicked
 }
 
-/// A button's name, across from it the price or why it can't be used, and
-/// under them what it does, as far as there is room.
+/// A button's name, and under it what it does, as far as there is room.
 fn paint_row(ui: &Ui, rect: Rect, tile: &Tile, hovered: bool) {
     let hovered = hovered && tile.enabled;
-    let usable = tile.enabled || tile.selected || tile.done;
     let painter = ui.painter().with_clip_rect(rect);
     let fill = if tile.selected {
         palette::CARD_SELECTED
     } else if hovered {
         palette::BUTTON_HOVER
-    } else if usable {
-        Color32::from_rgb(18, 38, 55)
     } else {
-        palette::PLAQUE
+        Color32::from_rgb(18, 38, 55)
     };
     painter.rect_filled(rect, 0.0, fill);
     let inner = rect.shrink2(vec2(9.0, 5.0));
-    let ink = if tile.selected || hovered || tile.done {
+    let ink = if tile.selected || hovered {
         palette::GOLD_BRIGHT
-    } else if usable {
+    } else {
         palette::PARCHMENT
-    } else {
-        Color32::from_rgb(178, 170, 148)
     };
-    // The one chosen has a diamond before its name, one bought a tick.
-    let marked = tile.selected || tile.done;
-    let left = inner.left() + if marked { 15.0 } else { 0.0 };
+    // The one chosen has a diamond before its name.
+    let left = inner.left() + if tile.selected { 15.0 } else { 0.0 };
+    let room = inner.right() - left;
     let size = (rect.height() * 0.36).clamp(11.0, 14.5);
-    let name = one_line(&painter, &tile.title, size, inner.right() - left, ink);
-    // Across from the name if they fit beside each other, or else under it.
-    let mut foot = foot(&painter, tile, inner.right() - left);
-    let mut foot_size = foot.as_ref().map_or(egui::Vec2::ZERO, Foot::size);
-    let beside = left + name.size().x + 14.0 + foot_size.x <= inner.right();
-    if !beside && name.size().y + foot_size.y > inner.height() {
-        // No room for both: the tooltip has the price.
-        (foot, foot_size) = (None, egui::Vec2::ZERO);
-    }
-    let about = if beside || foot.is_none() {
-        tile.about.as_str()
-    } else {
-        ""
-    };
-    let line = 12.0 * 1.25;
-    let first = name.size().y.max(if beside { foot_size.y } else { 0.0 });
-    let lines = ((inner.height() - first) / line).floor() as usize;
-    let about = (!about.is_empty() && lines > 0).then(|| {
+    let name = one_line(&painter, &tile.title, size, room, ink);
+    let first = name.size().y;
+    let lines = ((inner.height() - first) / (12.0 * 1.25)).floor() as usize;
+    let about = (!tile.about.is_empty() && lines > 0).then(|| {
         let font = FontId::proportional(12.0);
-        let ink = if usable {
-            palette::PARCHMENT_DIM.lerp_to_gamma(palette::PARCHMENT, 0.45)
-        } else {
-            palette::PARCHMENT_DIM
-        };
-        theme::wrapped_galley(ui, about, font, ink, inner.right() - left, lines)
+        let ink = palette::PARCHMENT_DIM.lerp_to_gamma(palette::PARCHMENT, 0.45);
+        theme::wrapped_galley(ui, &tile.about, font, ink, room, lines)
     });
-    let under = if beside {
-        about.as_ref().map_or(0.0, |about| about.size().y)
-    } else {
-        foot_size.y
-    };
+    let under = about.as_ref().map_or(0.0, |about| about.size().y);
     let top = inner.center().y - (first + under) / 2.0;
-    let middle = top + first / 2.0;
-    let mark = pos2(inner.left() + 5.0, middle);
-    if tile.done {
-        tick(&painter, mark, 1.0);
-    } else if tile.selected {
+    if tile.selected {
+        let mark = pos2(inner.left() + 5.0, top + first / 2.0);
         theme::paint_diamond(&painter, mark, 4.5, ink);
     }
-    let name_y = middle - name.size().y / 2.0;
-    painter.galley(pos2(left, name_y), name, ink);
-    if let Some(foot) = foot {
-        let at = if beside {
-            pos2(inner.right() - foot_size.x, middle - foot_size.y / 2.0)
-        } else {
-            pos2(left, top + first)
-        };
-        foot.paint(&painter, at);
-    }
+    painter.galley(pos2(left, top), name, ink);
     if let Some(about) = about {
         painter.galley(pos2(left, top + first), about, palette::PARCHMENT_DIM);
     }
-    let state = Tile {
-        done: false,
-        ..tile.clone()
-    };
-    paint_state(ui, rect, rect.shrink(1.0), &state, hovered);
-}
-
-/// What stands across from a row's name.
-enum Foot {
-    Price(cost::Fitted),
-    Words(std::sync::Arc<egui::Galley>),
-}
-
-fn foot(painter: &Painter, tile: &Tile, room: f32) -> Option<Foot> {
-    if !tile.subtitle.is_empty() {
-        let ink = if tile.done {
-            palette::BONUS
-        } else {
-            palette::GOLD
-        };
-        let words = one_line(painter, &tile.subtitle, 12.0, room, ink);
-        return Some(Foot::Words(words));
-    }
-    let price = tile.price?;
-    let ink = palette::PARCHMENT;
-    Some(Foot::Price(cost::fit(
-        painter,
-        &price,
-        ink,
-        &tile.short,
-        room,
-        12.5,
-        8.5,
-    )))
-}
-
-impl Foot {
-    fn size(&self) -> egui::Vec2 {
-        match self {
-            Foot::Price(price) => vec2(price.width(), price.height()),
-            Foot::Words(words) => words.size(),
-        }
-    }
-
-    fn paint(self, painter: &Painter, at: egui::Pos2) {
-        match self {
-            Foot::Price(price) => price.paint(painter, at + vec2(price.width() / 2.0, 0.0)),
-            Foot::Words(words) => {
-                painter.galley(at, words, palette::PARCHMENT);
-            }
-        }
-    }
+    paint_state(ui, rect, rect.shrink(1.0), tile, hovered);
 }
 
 /// Fit the caption on a single line even when the user shrinks the panel.

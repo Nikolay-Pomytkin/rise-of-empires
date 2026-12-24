@@ -1089,6 +1089,7 @@ fn controls(data: &Data) -> Page {
         ("Drag", "Faint rings preview the units you will select. Buildings stay out of the selection. If the box holds both the army (soldiers, warships and scouts) and others (citizens, fishing boats, caravans), it takes whichever there are more of, the army on a tie"),
         ("<kbd>Shift</kbd> + drag", "Add the units in the box to the selection"),
         ("<kbd>Shift</kbd> + click", "Add to the selection"),
+        ("Double-click a unit", "Select all your units of its kind in view, on the screen and not under a panel. <kbd>Ctrl</kbd> (or <kbd>⌘</kbd>) + click does the same. With <kbd>Shift</kbd> they join the selection. Buildings are selected one at a time"),
         ("Right click", "The pointer previews the action. Click open ground to move or an enemy to attack. Red brackets briefly mark the target. Citizens build, work and repair. Soldiers enter castles. Fishing boats fish, caravans trade with markets and cities, and merchants camp on rare resources"),
         ("Hold <kbd>Alt</kbd> or <kbd>Option</kbd>", "Inspect orders for the selected units. Gold shows a shared destination. Red shows a visible enemy they are fighting. The lines point to goals and units can take detours"),
         ("Right drag", "Line the selection up in a formation where you pressed, facing the way you drag: hand-to-hand foot soldiers in front, then archers, then riders and vehicles, then siege engines and civilians. Rings on the ground show where each will stand"),
@@ -1114,7 +1115,7 @@ fn controls(data: &Data) -> Page {
             "<kbd>Delete</kbd>",
             "Delete the selected units, to make room under the population cap (also the cross in the corner of the selection). Nothing is refunded",
         ),
-        ("<kbd>Esc</kbd>", "Cancel, or pause. The pause menu saves a single-player match, at once with Quick Save or under a name, and loads a saved one"),
+        ("<kbd>Esc</kbd>", "Cancel, close the building catalog or a research tree, or pause. The pause menu saves a single-player match, at once with Quick Save or under a name, and loads a saved one"),
     ]));
 
     body.push_str("<h2 id=\"training\">Training</h2>\n");
