@@ -44,9 +44,29 @@ How often a sound begins in a 40-minute match between computers. The eras are he
 
 ## The score
 
-The pieces share melodic phrases in D minor. The menu opens with [Hearth](../client/assets/audio/hearth.mp3), which continues into Antiquity. [Cloister](../client/assets/audio/cloister.mp3), [Foundry](../client/assets/audio/foundry.mp3) and [Meridian](../client/assets/audio/meridian.mp3) follow the medieval, industrial and modern eras. A new piece fades in over 2.4 seconds once ready. Each exploration piece leaves 14 seconds of quiet before repeating.
+[Hear 82 seconds of the newer pieces](music-preview.mp3), about 12 seconds of each: Terrace, Pilgrim (0:11), Gaslight (0:23), Skyline (0:34), Barrage (0:46), Laurel (0:57) and Embers (1:08).
 
-Visible fighting or the attack warning brings in [Standards](../client/assets/audio/standards.mp3) over 1.8 seconds. The era piece keeps playing underneath with its volume lowered to silence. After 12 seconds without combat cues the music returns over four seconds.
+Each era has two pieces that take turns, with 20 to 50 seconds of quiet between them. The menu and the first era open with Hearth. When an era changes, its first piece fades in over 2.4 seconds once ready.
+
+| Era | First | Then |
+| --- | --- | --- |
+| Ancient, Classical | [Hearth](../client/assets/audio/hearth.mp3) | [Terrace](../client/assets/audio/terrace.mp3): a pipe, a low reed and a lyre over a frame drum. G Mixolydian, 6/8. |
+| Medieval, Gunpowder | [Cloister](../client/assets/audio/cloister.mp3) | [Pilgrim](../client/assets/audio/pilgrim.mp3): a road song for fiddles, a recorder and a lute over a drone. E Dorian, in three. |
+| Enlightenment, Industrial | [Foundry](../client/assets/audio/foundry.mp3) | [Gaslight](../client/assets/audio/gaslight.mp3): a waltz for a clarinet, a cello and violins over plucked strings. B flat major. |
+| Modern, Information | [Meridian](../client/assets/audio/meridian.mp3) | [Skyline](../client/assets/audio/skyline.mp3): a cello and violins over a marimba. A major, five beats to the bar. |
+
+Visible fighting or the attack warning brings in a battle piece over 1.8 seconds: [Standards](../client/assets/audio/standards.mp3) in the first two eras, and [Barrage](../client/assets/audio/barrage.mp3) (low brass, snare drums and steel, in E minor) in the ages of guns. The era piece keeps playing underneath with its volume lowered to silence. After 12 seconds without combat cues the music returns over four seconds. A battle that outlasts an age keeps the piece it began with.
+
+When a match is won or lost, the music stops, and three seconds later [Laurel](../client/assets/audio/laurel.mp3) or [Embers](../client/assets/audio/embers.mp3) plays once. Closing the end screen to play on brings the era's music back.
+
+The first five pieces share melodic phrases in D minor. The seven newer ones share nothing with them or with each other. They run for 12 minutes 20 seconds and add 7.52 MiB. [pieces.py](../tools/audio/pieces.py) holds their notes. Its players take a whole phrase at a time: slurred notes slide into one another, vibrato starts late and grows, the tone brightens as it gets louder, and wood, brass and a hall color the sound.
+
+```sh
+target/audio-env/bin/python tools/audio/pieces.py --check
+target/audio-env/bin/python tools/audio/pieces.py
+```
+
+The first command renders nothing. It checks every tune against its chords for reach, leaps, clashes on strong beats and phrases that end nowhere, and checks tunes that sound together for clashes and parallel fifths. The second renders the pieces and sets every player to a measured loudness. `python3 tools/audio/measure.py <file>` reports loudness, peaks, and clicks at the start or end of any sound.
 
 ## Assets and verification
 
