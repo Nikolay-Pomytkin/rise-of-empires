@@ -1,0 +1,136 @@
+# Builds the Windows and Linux packages as release.yml does, to try them.
+# Throwaway: this branch is written anew for every run and never merged.
+# Makes no release and no tag; the packages are only attached to the run.
+name: Desktop lab, build
+on:
+  push:
+    branches: ['lab/desktop-build**']
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: never
+jobs:
+  art:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Pack the art
+        run: |
+          python3 -m pip install Pillow numpy
+          bash scripts/stage-assets.sh dist/assets
+      - name: Check that nothing is missing
+        run: |
+          python3 tools/art/roster_review.py target/roster.html --assets dist/assets --check
+          python3 tools/art/check_buildings.py dist/assets
+      - uses: actions/upload-artifact@v7
+        with:
+          name: assets
+          path: dist/assets
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+
+  windows-program:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: release-windows-1.100.1-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: release-windows-1.100.1-
+      - name: Build
+        run: cargo build -p client --profile native-release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-program
+          path: target/native-release/client.exe
+          retention-days: 3
+          if-no-files-found: error
+
+  windows-package:
+    needs: [art, windows-program]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-program
+          path: target/native-release
+      - uses: actions/download-artifact@v8
+        with:
+          name: assets
+          path: dist/assets
+      - name: Package
+        shell: pwsh
+        run: |
+          $dir = "dist/Rise of Empires"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item target/native-release/client.exe "$dir/Rise of Empires.exe"
+          Copy-Item dist/assets -Destination "$dir/assets" -Recurse
+      - name: Add license notices
+        shell: bash
+        run: bash scripts/stage-licenses.sh "dist/Rise of Empires/licenses"
+      - name: Zip the Windows package
+        shell: pwsh
+        run: Compress-Archive -Path "dist/Rise of Empires" -DestinationPath dist/RiseOfEmpires-windows-x64.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: dist/RiseOfEmpires-windows-x64.zip
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+
+  linux:
+    needs: art
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+    steps:
+      - name: Install build tools and libraries
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential ca-certificates curl git pkg-config zstd \
+            libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libx11-dev
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: release-linux-x64-1.100.1-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: release-linux-x64-1.100.1-
+      - name: Build
+        run: cargo build -p client --profile native-release
+      - uses: actions/download-artifact@v8
+        with:
+          name: assets
+          path: dist/assets
+      - name: Package
+        run: bash scripts/package-linux.sh target/native-release/client dist/RiseOfEmpires-linux-x64.tar.gz dist/assets
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-x64
+          path: dist/RiseOfEmpires-linux-x64.tar.gz
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
