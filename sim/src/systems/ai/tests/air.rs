@@ -806,15 +806,16 @@ fn an_airfield_goes_to_the_city_nearest_to_a_rival_with_enough_in_reach() {
 #[test]
 fn an_airfield_squeezes_into_a_full_city() {
     let mut table = oil_town(INDUSTRIAL, 60.0);
-    // Wall to wall, but for six tiles by six between its tidy rows.
-    for (i, j) in (-9..=9).flat_map(|i| (-9..=9).map(move |j| (i, j))) {
-        if !([2, 3].contains(&i) && [-3, -2].contains(&j)) {
-            let at = (3.0 * i as f32, 3.0 * j as f32);
-            standing(&mut table, ME, BuildingType::Barracks, at);
+    // Trees all over it, six tiles apart: nowhere on its tidy grid is it clear
+    // of them, but between two rows of them there is just room for one.
+    for (i, j) in (-4..=4).flat_map(|i| (-4..=4).map(move |j| (i, j))) {
+        let (x, z) = ((6 * i + 1) as f32, (6 * j + 1) as f32);
+        if (x, z) != (1.0, 1.0) {
+            table.node(ResourceType::Wood, x, z);
         }
     }
     let (_, orders) = asked_for(&table, &hard(), |turn| turn.scramble());
-    assert_eq!(laid(&orders, BuildingType::Airfield), [(7.0, -7.0)]);
+    assert_eq!(laid(&orders, BuildingType::Airfield), [(-2.0, -6.0)]);
 }
 
 #[test]

@@ -35,8 +35,8 @@ const DOGFIGHT: f32 = 12.;
 /// Guns are laid this near what they guard, in tiles.
 const GUARDS_WITHIN: f32 = 6.;
 /// So many together, at so many places.
-const BATTERY: usize = 3;
-const BATTERIES: usize = 4;
+const GUNS_TOGETHER: usize = 3;
+const PLACES: usize = 4;
 /// An airfield is worth its price where at least this much of its rivals' is
 /// in reach: about what one of their cities has standing in it.
 const LEAST_IN_REACH: f32 = 1_000.;
@@ -868,7 +868,7 @@ impl<'a> Turn<'a> {
             .filter(|b| b.building_type == kind)
             .map(|b| (b.x, b.z))
             .collect();
-        if guns.len() >= BATTERIES * BATTERY {
+        if guns.len() >= PLACES * GUNS_TOGETHER {
             return Vec::new();
         }
         let insides = self.insides();
@@ -880,7 +880,7 @@ impl<'a> Turn<'a> {
                 // One that is going up will be worth it by then.
                 let (at, cost) = ((b.x, b.z), self.cost_of_losing(b));
                 let near = guns.iter().filter(|gun| apart(**gun, at) <= GUARDS_WITHIN);
-                let missing = BATTERY.saturating_sub(near.count());
+                let missing = GUNS_TOGETHER.saturating_sub(near.count());
                 let guard = cost >= LEAST_WORTH && missing > 0 && reached(at);
                 let cost = cost + insides.get(&b.id).copied().unwrap_or(0) as f32;
                 guard.then_some((cost / missing as f32, at))
