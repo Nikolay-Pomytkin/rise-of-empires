@@ -1623,6 +1623,10 @@ fn spawn_visual(
         }
         _ if camped => art.cultured_sprite(CAMP_ART, culture, era),
         // A new field starts the season bare (`crops.rs` grows it).
+        // Without its gun, which turns (`render::activity`).
+        (EntityType::Building(BuildingType::AntiAirGun), _) => {
+            art.cultured_sprite("anti_air_gun_pit", culture, era)
+        }
         _ if farm => art
             .cultured_sprite(FarmStage::Tilled.art(), culture, era)
             .or_else(|| art.for_entity(entity.entity_type, entity.id, culture, biome, era)),

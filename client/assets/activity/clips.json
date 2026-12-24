@@ -1,4 +1,8 @@
 {
+  "airfield": [{"image": "airfield", "cell": [66, 42], "columns": 5, "frames": 40, "ticks": 80, "center": [92.5, 71.5], "size": [33.0, 21.0]}],
+  "airfield_modern": [{"image": "airfield_modern", "cell": [66, 45], "columns": 5, "frames": 40, "ticks": 80, "center": [92.5, 71.25], "size": [33.0, 22.5]}, {"image": "airfield_modern_aerial", "cell": [95, 77], "columns": 6, "frames": 48, "ticks": 96, "center": [-103.75, 91.25], "size": [47.5, 38.5]}],
+  "anti_air_gun_pit": [{"image": "anti_air_gun_pit", "cell": [216, 222], "columns": 6, "frames": 32, "ticks": 32, "center": [7.667, 29.333], "size": [72.0, 74.0], "team": "anti_air_gun_pit_team"}],
+  "anti_air_gun_pit_modern": [{"image": "anti_air_gun_pit_modern", "cell": [281, 247], "columns": 5, "frames": 32, "ticks": 32, "center": [8.833, 34.5], "size": [93.667, 82.333], "team": "anti_air_gun_pit_modern_team"}],
   "barracks": [{"image": "barracks", "cell": [140, 105], "columns": 6, "frames": 48, "ticks": 48, "center": [48.0, 5.25], "size": [70.0, 52.5]}],
   "barracks_ancient": [{"image": "barracks_ancient", "cell": [109, 138], "columns": 8, "frames": 48, "ticks": 48, "center": [31.75, 7.0], "size": [54.5, 69.0]}],
   "barracks_asian": [{"image": "barracks_asian", "cell": [114, 140], "columns": 8, "frames": 48, "ticks": 48, "center": [33.0, 7.0], "size": [57.0, 70.0]}],

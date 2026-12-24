@@ -47,6 +47,8 @@ cargo test --locked -p client render::activity
 
 For a retake, append individual look names such as `market_asian_modern` to the Blender command. Pass the same names after `--only` to the packer to preserve the other entries in `client/assets/activity/clips.json`. The client reads the manifest at compile time. It advances clips on the match clock, requests sheets on first sight and uses the original art when scenery is off.
 
+An anti-air gun is an inset too, but its 32 cells are headings, and the client shows the one toward what the gun shoots at, scenery or not. It lies over a picture of the emplacement alone (`anti_air_gun_pit`, in the same frame as `anti_air_gun`, which is the whole of it for a site being placed). Its moving part wears team colours, so it has a second sheet for them, `<name>_team.png`. It is packed at three pixels to the world's, as sharp as the emplacement, where the others have two.
+
 ## Rebuild the building sets
 
 Rebuild a set with Bash from the repository root. Choose `ancient`, `medieval`, `late`, `cities`, `sites`, `walls`, `aircraft` (the airfield and the anti-air gun) or `wonders`. The cities set covers all 27 combinations of architecture and size. The `sites` group includes the foundation, timber frame and full scaffold for each footprint from 2×2 through 6×6.
