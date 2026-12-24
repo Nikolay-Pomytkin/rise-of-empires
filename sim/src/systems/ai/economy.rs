@@ -26,13 +26,6 @@ const MEND_CLEAR: f32 = 12.0;
 const MENDERS: u32 = 8;
 /// Menders to a town center or a castle.
 const BIG_CREW: u32 = 2;
-/// Up to this age (its order) a town center that is struck is mended at once.
-/// Later on it stands longer, and a wave brings more than menders make good.
-const UNDER_FIRE_UNTIL: u32 = 2;
-/// Enemies this near a town center are at it, in tiles from its middle.
-const AT_THE_TOWN: f32 = 8.0;
-/// Whoever is further from it than this doesn't come running, in tiles.
-const COMES_RUNNING: f32 = 24.0;
 
 /// Soldiers whose gold it likes to have in store.
 const PAID_AHEAD: u32 = 8;
@@ -238,57 +231,6 @@ impl<'a> Turn<'a> {
                 }
                 _ => None,
             })
-    }
-
-    /// A few soldiers bring a town center down in half a minute, sooner than
-    /// it can train any. So the citizens nearest to one that is struck mend
-    /// it meanwhile, a few at a time ([`AiProfile::menders_under_fire`]):
-    /// each makes good what four men on foot do to it.
-    pub(super) fn mend_under_fire(&mut self) {
-        let crew = self.profile.menders_under_fire;
-        if crew == 0 || self.age_order() > UNDER_FIRE_UNTIL {
-            return;
-        }
-        let struck: Vec<&'a BuildingView> = self
-            .towns()
-            .filter(|t| !t.assimilating && t.health < MEND_BELOW)
-            .filter(|t| {
-                self.view.units.iter().any(|u| {
-                    u.owner != self.player
-                        && !u.owner.is_neutral()
-                        && u.inside.is_none()
-                        && u.unit_type.is_land_military()
-                        && shared::distance(u.x, u.z, t.x, t.z) <= AT_THE_TOWN
-                })
-            })
-            .collect();
-        for town in struck {
-            let at_it = self.mending.get(&town.id).copied().unwrap_or(0);
-            let far = |u: &UnitView| shared::distance(u.x, u.z, town.x, town.z);
-            let mut hands: Vec<&UnitView> = self
-                .view
-                .units
-                .iter()
-                .filter(|u| u.owner == self.player && !self.reassigned.contains(&u.id))
-                .filter(|u| u.task.is_some_and(|task| !matches!(task, Task::Repair(_))))
-                .filter(|u| far(u) <= COMES_RUNNING)
-                .collect();
-            hands.sort_by(|a, b| far(a).total_cmp(&far(b)).then(a.id.cmp(&b.id)));
-            for hand in hands.into_iter().take(crew.saturating_sub(at_it) as usize) {
-                if let Some(Task::Build(b) | Task::Work { building: b, .. }) = hand.task {
-                    if let Some(there) = self.crew.get_mut(&b) {
-                        *there = there.saturating_sub(1);
-                    }
-                }
-                self.idle.retain(|idle| *idle != hand.id);
-                self.reassigned.push(hand.id);
-                *self.mending.entry(town.id).or_default() += 1;
-                self.commands.push(GameCommand::Work {
-                    entities: vec![hand.id],
-                    building: town.id,
-                });
-            }
-        }
     }
 
     /// Mend what has been damaged once the enemy has gone: its town centers

@@ -25,6 +25,7 @@ mod growth;
 mod intel;
 mod land;
 mod muster;
+mod rushed;
 mod scouts;
 mod strategy;
 mod styles;
@@ -4942,6 +4943,7 @@ mod tests {
     mod land;
     mod maneuvers;
     mod muster;
+    mod rushed;
     mod scouts;
     mod strategy;
     mod styles;

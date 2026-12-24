@@ -75,16 +75,6 @@ const FEW_INTRUDERS: usize = 5;
 /// A soldier already on its way to an intruder is sent after it again only
 /// this often.
 const CHASE_AGAIN: u64 = 3 * SECOND;
-/// Up to this age (its order) its guards wait for one another when they are
-/// outnumbered at home ([`AiProfile::rallies_at`]).
-const RALLIES_UNTIL: u32 = 2;
-/// They wait this far from the town center, in tiles, and no nearer than that
-/// to an enemy: soldiers go at whoever they see, nine tiles off.
-const WAITS_AT: f32 = 15.0;
-const OUT_OF_SIGHT: f32 = 12.0;
-/// With less than this much of a town center's health left, in percent, they
-/// go at them however few they are.
-const LAST_STAND: u32 = 35;
 /// How far past the border its guards follow anyone, in tiles.
 const CHASE: f32 = 8.0;
 /// Raiders seen this lately, and this near its land in tiles, may come back.
@@ -178,20 +168,6 @@ impl Campaign {
 
 fn distance(a: Point, b: Point) -> f32 {
     shared::distance(a.0, a.1, b.0, b.1)
-}
-
-/// Eight ways out from a place, a tile long.
-fn ways_out() -> [Point; 8] {
-    [
-        (1., 0.),
-        (0.7, 0.7),
-        (0., 1.),
-        (-0.7, 0.7),
-        (-1., 0.),
-        (-0.7, -0.7),
-        (0., -1.),
-        (0.7, -0.7),
-    ]
 }
 impl UnitView {
     pub(super) fn point(&self) -> Point {
@@ -418,48 +394,6 @@ impl<'a> Turn<'a> {
         for (_, (p, group)) in intercepts {
             self.advance_on(group, p);
         }
-    }
-
-    /// Where its `guard` waits until it is enough of them, when `threats` on
-    /// its land outnumber it ([`AiProfile::rallies_at`]): one by one they
-    /// would only die one by one. On its land out of their sight, as near
-    /// to where it trains the others as that allows. Nowhere once a town
-    /// center is about to fall.
-    fn waits_for_more(&self, guard: &[&UnitView], threats: &[&UnitView]) -> Option<Point> {
-        let enough = guard.len() * 100 >= threats.len() * self.profile.rallies_at as usize;
-        if self.profile.rallies_at == 0 || enough || self.age_order() > RALLIES_UNTIL {
-            return None;
-        }
-        let nearest = threats.iter().min_by(|a, b| {
-            let far = |t: &UnitView| {
-                self.closest_town(t.point())
-                    .map(|c| distance(c.point(), t.point()))
-            };
-            far(a)
-                .unwrap_or(f32::MAX)
-                .total_cmp(&far(b).unwrap_or(f32::MAX))
-                .then(a.id.cmp(&b.id))
-        })?;
-        let town = self.closest_town(nearest.point())?;
-        if town.health < LAST_STAND {
-            return None;
-        }
-        let camp = self
-            .own_buildings()
-            .find(|b| b.building_type == BuildingType::Barracks && !b.under_construction)
-            .map_or(town.point(), |b| b.point());
-        let safe = |p: Point| {
-            threats
-                .iter()
-                .all(|t| distance(t.point(), p) >= OUT_OF_SIGHT)
-        };
-        ways_out()
-            .into_iter()
-            .map(|(dx, dz)| (town.x + dx * WAITS_AT, town.z + dz * WAITS_AT))
-            .filter_map(|(x, z)| self.rules.map.nearest_land(x, z, 3))
-            .filter(|&p| self.rules.territory.owner_at(p.0, p.1) == Some(self.player))
-            .filter(|&p| self.same_ground(p, town.point()) && safe(p))
-            .min_by(|a, b| distance(*a, camp).total_cmp(&distance(*b, camp)))
     }
 
     /// Where the nearest raiders who are still about would come back to
