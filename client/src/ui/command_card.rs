@@ -612,11 +612,11 @@ pub fn ui_command_card(
         let research_at = |here: BuildingType, capacity: usize| {
             let mut lines = research::lines(
                 &session,
-                &snapshot,
-                &player,
+                snapshot,
+                player,
                 modifiers.research_discount(),
                 here,
-                research_full(&snapshot, me, here, capacity),
+                research_full(snapshot, me, here, capacity),
                 &research_pictures,
             );
             if let Some(focus) = &focus {
@@ -629,7 +629,7 @@ pub fn ui_command_card(
         let age = session
             .info
             .as_ref()
-            .map_or(1, |info| research::age_number(info, &player));
+            .map_or(1, |info| research::age_number(info, player));
         match &card {
             Card::Build => {
                 if !running {
