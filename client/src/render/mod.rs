@@ -19,6 +19,7 @@ mod grid;
 mod health_bar;
 mod lines;
 mod move_marker;
+mod passes;
 pub(crate) mod pictures;
 mod rally;
 mod resolution;
@@ -61,6 +62,7 @@ impl Plugin for RenderPlugin {
         app.add_plugins((decoding::DecodingPlugin, sheets::SheetPlugin));
         app.add_plugins((
             bindings::BindingsPlugin,
+            passes::PassesPlugin,
             WaterPlugin,
             RoadMaterialPlugin,
             LineMaterialPlugin,
