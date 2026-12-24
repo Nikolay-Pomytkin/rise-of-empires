@@ -535,16 +535,24 @@ impl MultiplayerScreen {
                                 }));
                             }
                         }
-                        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-                        {
+                        if escape(ui) {
                             self.picker = None;
                         }
                     }
+                }
+                // As on every other screen. A lobby is left by its button
+                // alone.
+                if matches!(page, Page::Connect | Page::Browser) && escape(ui) {
+                    action = Some(Action::Back);
                 }
                 action
             })
             .inner
     }
+}
+
+fn escape(ui: &Ui) -> bool {
+    ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
 }
 
 fn scroll<R>(
