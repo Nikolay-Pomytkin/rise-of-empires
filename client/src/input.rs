@@ -198,6 +198,9 @@ pub struct BuildingPlacementState {
     pub category: shared::BuildingCategory,
     /// The building being inspected, or None while the catalog is closed.
     pub catalog_focus: Option<BuildingType>,
+    /// The building whose whole tree of research is open over the map. It
+    /// closes with the building's card.
+    pub research_tree: Option<EntityId>,
     /// Why the building can't go under the cursor, if it can't (water,
     /// overlap, cost). Updated every frame by the placement ghost.
     pub blocked: Option<String>,
@@ -300,6 +303,8 @@ pub fn handle_pointer(
 
     if keyboard_blocked {
         // The UI owns the keys.
+    } else if keyboard.just_pressed(KeyCode::Escape) && placement.research_tree.is_some() {
+        placement.research_tree = None;
     } else if keyboard.just_pressed(KeyCode::Escape) && input_state.armed.is_some() {
         input_state.armed = None;
     } else if keyboard.just_pressed(KeyCode::Escape) && placement.placing.is_some() {
