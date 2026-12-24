@@ -23,8 +23,8 @@ struct Wave {
 }
 
 impl Wave {
-    /// `army` at home (one of them stays there), and a rival's capital `far`
-    /// tiles off. They have just set out.
+    /// `army`, and a rival's capital `far` tiles off. They have just set out,
+    /// all of them.
     fn of(army: &[(UnitType, usize)], far: f32) -> Wave {
         let mut t = Table::new();
         t.map = GameMap::generate(MapKind::Open, 1, 256);
@@ -146,7 +146,7 @@ fn sent_on(orders: &[GameCommand], x: f32) -> Vec<EntityId> {
 
 #[test]
 fn a_wave_runs_after_nobody_on_its_way_but_fights_soldiers_who_bar_it() {
-    let mut w = Wave::of(&[(Infantry, 10)], 200.);
+    let mut w = Wave::of(&[(Infantry, 9)], 200.);
     assert_eq!(w.who.len(), 9);
     w.put((100., 0.), true);
     assert!(w.orders(1000).is_empty(), "it marches");
@@ -178,7 +178,7 @@ fn a_wave_runs_after_nobody_on_its_way_but_fights_soldiers_who_bar_it() {
 
 #[test]
 fn a_wave_that_is_still_walking_is_not_late() {
-    let mut w = Wave::of(&[(Infantry, 10)], 200.);
+    let mut w = Wave::of(&[(Infantry, 9)], 200.);
     let goes_home = |w: &Wave, now: u64| {
         let mut mind = w.mind.clone();
         w.t.decide_as(&raider(), now, &mut mind);
@@ -194,7 +194,7 @@ fn a_wave_that_is_still_walking_is_not_late() {
 
 #[test]
 fn whoever_hacks_at_a_field_leaves_it_for_the_guards_or_the_city() {
-    let mut w = Wave::at_the_city(&[(Infantry, 10)]);
+    let mut w = Wave::at_the_city(&[(Infantry, 9)]);
     let farm = w.t.building(BuildingType::Farm, (24., 0.), false);
     w.t.view.buildings.last_mut().unwrap().owner = RIVAL;
     // Nobody defends it: past the farm, for the town center.
@@ -223,7 +223,7 @@ fn whoever_hacks_at_a_field_leaves_it_for_the_guards_or_the_city() {
 
 #[test]
 fn archers_fight_the_guards_and_those_on_foot_help_until_it_is_enough() {
-    let mut w = Wave::at_the_city(&[(Infantry, 7), (Archer, 5)]);
+    let mut w = Wave::at_the_city(&[(Infantry, 7), (Archer, 4)]);
     let (afoot, archers) = (w.all(Infantry), w.all(Archer));
     w.put((33., 0.), true);
     let guard = w.meet(Infantry, (36., 0.));
@@ -243,7 +243,7 @@ fn archers_fight_the_guards_and_those_on_foot_help_until_it_is_enough() {
 
 #[test]
 fn nobody_leaves_the_city_for_somebody_behind_them_who_cannot_reach_them() {
-    let mut w = Wave::at_the_city(&[(Infantry, 10)]);
+    let mut w = Wave::at_the_city(&[(Infantry, 9)]);
     let city = w.city;
     w.put((37., 0.), false);
     w.all_at(city);
@@ -275,12 +275,12 @@ fn only_a_large_wave_sends_its_wounded_home() {
         };
         orders.iter().any(home)
     };
-    assert_eq!([12, 14].map(go_home), [false, true]);
+    assert_eq!([11, 13].map(go_home), [false, true]);
 }
 
 #[test]
 fn whoever_has_halted_stays_and_whoever_was_left_behind_goes_on() {
-    let mut w = Wave::of(&[(Infantry, 8), (Cavalry, 2)], 200.);
+    let mut w = Wave::of(&[(Infantry, 7), (Cavalry, 2)], 200.);
     let (riders, afoot) = (w.all(Cavalry), w.all(Infantry));
     // The horsemen are there first and wait.
     w.put_those(&afoot, (90., 0.), true);
@@ -295,7 +295,7 @@ fn whoever_has_halted_stays_and_whoever_was_left_behind_goes_on() {
 fn horsemen_go_round_the_side_unless_those_on_foot_need_them() {
     // Six on foot and three horsemen, all there: the horsemen wait until
     // those on foot are at the city.
-    let mut w = Wave::of(&[(Infantry, 7), (Cavalry, 3)], 200.);
+    let mut w = Wave::of(&[(Infantry, 6), (Cavalry, 3)], 200.);
     let (riders, afoot) = (w.all(Cavalry), w.all(Infantry));
     assert_eq!((riders.len(), afoot.len()), (3, 6));
     w.put((168., 0.), false);
@@ -319,7 +319,7 @@ fn horsemen_go_round_the_side_unless_those_on_foot_need_them() {
 
 #[test]
 fn horsemen_hunt_citizens_but_not_a_soldier_who_rides_off() {
-    let mut w = Wave::at_the_city(&[(Cavalry, 7)]);
+    let mut w = Wave::at_the_city(&[(Cavalry, 6)]);
     w.put((36., 0.), false);
     let citizen = w.meet(Citizen, (30., 6.));
     w.all_at(citizen);
@@ -350,7 +350,7 @@ fn strait() -> (GameMap, (f32, f32), (f32, f32)) {
 
 #[test]
 fn nobody_goes_for_a_guard_across_the_water() {
-    let mut w = Wave::at_the_city(&[(Infantry, 10)]);
+    let mut w = Wave::at_the_city(&[(Infantry, 9)]);
     let (map, here, there) = strait();
     w.t.map = map;
     // Their city is over there, and the wave on the shore on this side, with
