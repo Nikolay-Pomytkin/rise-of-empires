@@ -11,12 +11,8 @@ use shared::{
 
 use super::{enemy_of, lookup, Armed, SelectionState};
 use crate::fog::{FogOfWar, Knowledge};
+use crate::keys::{Action, Keys};
 use crate::session::{MatchInfo, SimSession};
-
-/// Arms a raid, or cover, for the selected air bases. The command card shows
-/// them.
-pub const RAID_KEY: (KeyCode, &str) = (KeyCode::KeyR, "R");
-pub const COVER_KEY: (KeyCode, &str) = (KeyCode::KeyC, "C");
 
 /// Whether `entity` is an air base squadrons can fly from now.
 fn open_base(entity: &EntitySnapshot, player: PlayerId) -> bool {
@@ -342,10 +338,10 @@ pub(crate) fn raid_from_afar(
 }
 
 /// The key just pressed that arms an order for air bases, if one was.
-pub(super) fn armed_by(keyboard: &ButtonInput<KeyCode>) -> Option<Armed> {
-    [(RAID_KEY, Armed::Raid), (COVER_KEY, Armed::Cover)]
+pub(super) fn armed_by(keys: &Keys, keyboard: &ButtonInput<KeyCode>) -> Option<Armed> {
+    [(Action::Raid, Armed::Raid), (Action::Cover, Armed::Cover)]
         .into_iter()
-        .find(|((key, _), _)| keyboard.just_pressed(*key))
+        .find(|(action, _)| keys.just_pressed(*action, keyboard))
         .map(|(_, armed)| armed)
 }
 

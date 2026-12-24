@@ -1,9 +1,13 @@
 //! Client-only audio. Collect a frame's cues after input and presentation,
 //! then resolve distance and concurrency before touching the output device.
+mod cues;
 mod music;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
+mod nature;
 mod preview;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod rehearsal;
 mod scene;
 #[cfg(target_arch = "wasm32")]
 mod web;
@@ -19,13 +23,19 @@ use native::{Output, Voice};
 use web::{Output, Voice};
 
 use crate::camera::MainCamera;
+use crate::crops::FarmStages;
 use crate::fog::FogOfWar;
 use crate::game_state::GameState;
 use crate::input::SelectionState;
+use crate::net::NetClient;
+use crate::render::sunlight::Sunlight;
 use crate::render::MatchArtLoading;
 use crate::session::SimSession;
 use crate::settings::{Settings, SettingsMenu};
 use crate::ui::{BattleNews, Tips};
+pub(crate) use cues::Cue;
+use cues::Part;
+use nature::Nature;
 pub(crate) use preview::{AudioPreview, Sample};
 use scene::{Listener, Scene};
 
@@ -34,6 +44,7 @@ pub struct SoundPlugin;
 impl Plugin for SoundPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<WorldSound>()
+            .add_message::<Told>()
             .init_resource::<AudioPreview>()
             .init_asset::<Clip>()
             .init_asset_loader::<ClipLoader>()
@@ -49,97 +60,10 @@ pub(crate) struct WorldSound {
     pub position: Vec2,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
-pub(crate) enum Cue {
-    Alarm,
-    Age,
-    Research,
-    Order,
-    Select,
-    Collapse,
-    Cannon,
-    Blast,
-    Shot,
-    Siege,
-    Bow,
-    Clash,
-    Hit,
-    Hoof,
-    Step,
-    Build,
-    Forge,
-    Harbor,
-    Market,
-}
-
-impl Cue {
-    // Priority order. A full screen of troops should sound like one group.
-    const ALL: [Self; 19] = [
-        Self::Alarm,
-        Self::Age,
-        Self::Research,
-        Self::Order,
-        Self::Select,
-        Self::Collapse,
-        Self::Cannon,
-        Self::Blast,
-        Self::Shot,
-        Self::Siege,
-        Self::Bow,
-        Self::Clash,
-        Self::Hit,
-        Self::Hoof,
-        Self::Step,
-        Self::Build,
-        Self::Forge,
-        Self::Harbor,
-        Self::Market,
-    ];
-
-    /// Filename stem, gain and minimum seconds between triggers.
-    fn settings(self) -> (&'static str, f32, f32) {
-        match self {
-            Self::Alarm => ("alarm", 0.65, 12.0),
-            Self::Age => ("age", 0.47, 2.0),
-            Self::Research => ("research", 0.34, 1.0),
-            Self::Select => ("select", 0.14, 0.095),
-            Self::Order => ("order", 0.17, 0.115),
-            Self::Collapse => ("collapse", 0.48, 1.5),
-            Self::Cannon => ("cannon", 0.50, 0.52),
-            Self::Blast => ("blast", 0.48, 0.57),
-            Self::Shot => ("shot", 0.38, 0.175),
-            Self::Siege => ("siege", 0.38, 0.45),
-            Self::Bow => ("bow", 0.34, 0.22),
-            Self::Clash => ("clash", 0.38, 0.25),
-            Self::Hit => ("hit", 0.29, 0.18),
-            Self::Step => ("step", 0.14, 0.305),
-            Self::Hoof => ("hoof", 0.22, 0.51),
-            Self::Build => ("build", 0.5, 2.8),
-            Self::Forge => ("forge", 0.36, 6.1),
-            Self::Harbor => ("harbor", 0.33, 7.8),
-            Self::Market => ("market", 0.29, 6.7),
-        }
-    }
-
-    fn key(self) -> &'static str {
-        self.settings().0
-    }
-
-    fn alert(self) -> bool {
-        matches!(
-            self,
-            Self::Alarm | Self::Age | Self::Research | Self::Select | Self::Order
-        )
-    }
-
-    fn volume(self, settings: &Settings) -> f32 {
-        let bus = match self {
-            Self::Build | Self::Forge | Self::Market | Self::Harbor => settings.ambience_volume,
-            _ => settings.effects_volume,
-        };
-        settings.master_volume * bus * self.settings().1
-    }
-}
+/// What the player has just been told, whatever the camera is looking at.
+/// Whoever shows the notice writes it, so the two always agree.
+#[derive(Message, Clone, Copy)]
+pub(crate) struct Told(pub Cue);
 
 // Bevy's asset server supplies the same versioned, compressed bytes on both
 // platforms. Decoding is platform-specific and never gates match startup.
@@ -198,7 +122,16 @@ impl Bank {
             *pending = None;
         }
     }
+
+    /// Whether another may be asked for. An effect missing for a moment is
+    /// no loss, and a match just begun has better things to fetch.
+    fn may_ask(&self, key: &'static str) -> bool {
+        self.clips.contains_key(key) || self.clips.values().flatten().count() < ASKED_AT_ONCE
+    }
 }
+
+/// The most clips being fetched and decoded at a time.
+const ASKED_AT_ONCE: usize = 6;
 
 #[derive(Clone, Copy)]
 struct Source {
@@ -236,6 +169,14 @@ struct Playing {
     voice: Voice,
 }
 
+/// Seconds one piece of news has to itself before the next is told, and the
+/// longest one waits for its turn.
+const NEWS_TAKES: f32 = 1.3;
+const NEWS_KEEPS: f32 = 5.0;
+/// Seconds between one workshop, axe or herd and the next. A town of any
+/// size speaks with one voice at a time.
+const TURN: (f32, f32) = (2.2, 4.4);
+
 #[derive(Default)]
 struct Mixer {
     output: Option<Output>,
@@ -248,6 +189,26 @@ struct Mixer {
     cooldowns: HashMap<Cue, f32>,
     variation: u32,
     reduction: f32,
+    nature: Nature,
+    /// News waiting for its turn, and how long it has been.
+    news: Vec<(Cue, f32)>,
+    /// Seconds until more news may be told, or another workshop heard.
+    telling: f32,
+    turn: f32,
+    /// Seconds since each kind of work was last heard, so all get a turn.
+    unheard: HashMap<Cue, f32>,
+    /// The take each cue played last.
+    takes: HashMap<Cue, usize>,
+    /// How far everything else steps back for news, and work for a battle.
+    hush: f32,
+    lull: f32,
+    /// How the match has ended, once told.
+    outcome: Option<bool>,
+    /// Lines of chat already heard.
+    chat: usize,
+    /// Everything that has begun to sound, for tests to count.
+    #[cfg(test)]
+    log: Vec<Cue>,
 }
 
 impl Mixer {
@@ -258,6 +219,7 @@ impl Mixer {
         theme: &'static str,
         settings: &Settings,
         in_game: bool,
+        era: u8,
     ) {
         let Some(out) = self.output.as_mut() else {
             return;
@@ -265,8 +227,9 @@ impl Mixer {
         // Never retain decoded music from every era. A fading voice owns
         // what it still needs. Only fetch the battle score when fighting.
         self.bank.clips.retain(|&key, _| {
-            let keep =
-                !music::TRACKS.contains(&key) || key == theme || (key == music::BATTLE && in_game);
+            let keep = !music::TRACKS.contains(&key)
+                || key == theme
+                || (key == self.score.fight() && in_game);
             if !keep {
                 out.forget(key);
             }
@@ -275,13 +238,20 @@ impl Mixer {
         if settings.music_volume > 0.0 {
             self.bank.load(server, assets, out, theme);
             if in_game && self.score.in_battle() {
-                self.bank.load(server, assets, out, music::BATTLE);
+                self.bank.load(server, assets, out, self.score.fight());
             }
         }
         if in_game {
-            for cue in Cue::ALL {
-                if cue.volume(settings) > 0.0 {
-                    self.bank.load(server, assets, out, cue.key());
+            let effects = Cue::all()
+                .filter(|cue| cue.era() <= era && cue.volume(settings) > 0.0)
+                .flat_map(|cue| cue.files().iter().copied());
+            let beds = self
+                .nature
+                .wants()
+                .filter(|_| settings.ambience_volume > 0.0);
+            for key in effects.chain(beds) {
+                if self.bank.may_ask(key) {
+                    self.bank.load(server, assets, out, key);
                 }
             }
         }
@@ -294,39 +264,152 @@ impl Mixer {
         self.reduction = 0.0;
         self.scene = Scene::default();
         self.score.calm();
+        self.nature.quiet();
+        self.news.clear();
+        (self.telling, self.turn, self.hush, self.lull) = default();
+    }
+
+    /// A number from 0 to 1, for variety only.
+    fn roll(&mut self) -> f32 {
+        self.variation = self
+            .variation
+            .wrapping_mul(1664525)
+            .wrapping_add(1013904223);
+        // The low bits of such a generator repeat soonest.
+        (self.variation >> 8) as f32 / (1 << 24) as f32
+    }
+
+    /// One piece of news at a time. What matters waits a little for its
+    /// turn; the rest is dropped while anything is being said.
+    fn tell(&mut self, dt: f32) {
+        self.telling = (self.telling - dt).max(0.0);
+        for (_, waited) in &mut self.news {
+            *waited += dt;
+        }
+        for cue in Cue::all().filter(|cue| cue.part() == Part::News) {
+            if self.requests.best.remove(&cue).is_some()
+                && (cue.keeps() || self.telling == 0.0)
+                && !self.news.iter().any(|(waiting, _)| *waiting == cue)
+            {
+                self.news.push((cue, 0.0));
+            }
+        }
+        self.news.retain(|(_, waited)| *waited <= NEWS_KEEPS);
+        if self.telling > 0.0 {
+            return;
+        }
+        self.news.sort_by_key(|(cue, _)| *cue as u8);
+        let ready = self
+            .news
+            .iter()
+            .position(|(cue, _)| !self.cooldowns.contains_key(cue));
+        if let Some(at) = ready {
+            let (cue, _) = self.news.remove(at);
+            self.requests.notify(cue);
+            if cue.keeps() {
+                self.telling = NEWS_TAKES;
+            }
+        }
+        self.news.retain(|(cue, _)| cue.keeps());
+    }
+
+    /// Of all the work in view, leave the one whose turn it is: near, loud,
+    /// and not heard for a while.
+    fn take_turns(&mut self, dt: f32, settings: &Settings) {
+        self.turn = (self.turn - dt).max(0.0);
+        for since in self.unheard.values_mut() {
+            *since += dt;
+        }
+        let open = self.turn == 0.0;
+        let next = Cue::all()
+            .filter(|cue| cue.part() == Part::Work && !self.cooldowns.contains_key(cue))
+            .filter_map(|cue| {
+                let source = self.requests.best.get(&cue).filter(|_| open)?;
+                let level = source.volume * cue.volume(settings);
+                let since = self.unheard.get(&cue).copied().unwrap_or(60.0);
+                (level > FAINT).then_some((cue, level * since.min(60.0)))
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(cue, _)| cue);
+        self.requests
+            .best
+            .retain(|cue, _| cue.part() != Part::Work || Some(*cue) == next);
+        if let Some(cue) = next {
+            self.unheard.insert(cue, 0.0);
+            self.turn = TURN.0 + (TURN.1 - TURN.0) * self.roll();
+        }
     }
 
     fn play(&mut self, dt: f32, settings: &Settings) {
-        let Some(output) = self.output.as_mut() else {
+        if self.output.is_none() {
             return;
-        };
-        let gain = |playing: &Playing| playing.gain * playing.cue.volume(settings);
-        self.voices.retain(|p| !p.voice.finished() && gain(p) > 0.0);
+        }
         self.cooldowns.retain(|_, wait| {
             *wait -= dt;
             *wait > 0.0
         });
-        for cue in Cue::ALL {
-            let Some(source) = self.requests.best.get(&cue) else {
+        self.tell(dt);
+        self.take_turns(dt, settings);
+        // Step back quickly for news and come forward again gently.
+        let telling = self.telling > 0.0 || self.voices.iter().any(|p| p.cue.keeps());
+        self.hush = approach(self.hush, telling, dt, 0.07, 0.6);
+        self.lull = approach(self.lull, self.score.in_battle(), dt, 0.8, 3.0);
+        let (hush, lull) = (self.hush, self.lull);
+        let held = |cue: Cue| {
+            let part = cue.part();
+            let battle = match part {
+                Part::Work | Part::Nature => 0.5 * lull,
+                _ => 0.0,
+            };
+            (1.0 - part.yields() * hush) * (1.0 - battle)
+        };
+        let gain =
+            |playing: &Playing| playing.gain * playing.cue.volume(settings) * held(playing.cue);
+        self.voices.retain(|p| !p.voice.finished() && gain(p) > 0.0);
+        for cue in Cue::all() {
+            let Some(source) = self.requests.best.get(&cue).copied() else {
                 continue;
             };
-            // Reserve capacity for local feedback even at a crowded siege.
-            let limit = if cue.alert() { 14 } else { 10 };
-            let level = source.volume * cue.volume(settings);
-            if self.voices.len() >= limit || level <= 0.0 || self.cooldowns.contains_key(&cue) {
+            // Reserve capacity for local feedback even at a crowded siege,
+            // and for a siege in the middle of a busy town.
+            let (all, own) = cue.part().room();
+            let mine = self
+                .voices
+                .iter()
+                .filter(|p| p.cue.part() == cue.part())
+                .count();
+            let level = source.volume * cue.volume(settings) * held(cue);
+            if self.voices.len() >= all
+                || mine >= own
+                || level <= FAINT
+                || self.cooldowns.contains_key(&cue.kin())
+            {
                 continue;
             }
-            let speed = if cue.alert() {
-                1.0
-            } else {
-                self.variation = self
-                    .variation
-                    .wrapping_mul(1664525)
-                    .wrapping_add(1013904223);
-                0.91 + 0.18 * (self.variation as f32 / u32::MAX as f32)
-            };
+            let roll = self.roll();
+            let speed = if cue.alert() { 1.0 } else { 0.91 + 0.18 * roll };
+            let files = cue.files();
+            let mut take = 0;
+            if files.len() > 1 {
+                take = (self.roll() * files.len() as f32) as usize % files.len();
+                if self.takes.get(&cue) == Some(&take) {
+                    take = (take + 1) % files.len();
+                }
+            }
             let initial = level * (1.0 - self.reduction);
-            if let Some(voice) = output.play(cue.key(), initial, source.pan, speed) {
+            let Some(output) = self.output.as_mut() else {
+                return;
+            };
+            // Any take will do while the one picked is still on its way.
+            let voice = (0..files.len()).find_map(|i| {
+                let take = (take + i) % files.len();
+                let voice = output.play(files[take], initial, source.pan, speed)?;
+                Some((take, voice))
+            });
+            if let Some((take, voice)) = voice {
+                #[cfg(test)]
+                self.log.push(cue);
+                self.takes.insert(cue, take);
                 self.voices.push(Playing {
                     cue,
                     gain: source.volume,
@@ -338,7 +421,7 @@ impl Mixer {
                 } else {
                     1.0 + (speed - 0.91) * 1.4
                 };
-                self.cooldowns.insert(cue, cue.settings().2 * jitter);
+                self.cooldowns.insert(cue.kin(), cue.wait() * jitter);
             }
         }
         self.requests.best.clear();
@@ -354,6 +437,26 @@ impl Mixer {
                 .voice
                 .set_volume(gain(playing) * (1.0 - self.reduction));
         }
+        if let Some(output) = self.output.as_mut() {
+            let scale =
+                (1.0 - Part::Nature.yields() * hush) * (1.0 - 0.5 * lull) * (1.0 - self.reduction);
+            self.nature.play(output, dt, settings, scale);
+        }
+    }
+}
+
+/// Quieter than this, a sound is not worth a voice.
+const FAINT: f32 = 0.004;
+
+/// `value` on its way to 1 while `on`, else to 0, most of the way there in
+/// `up` or `down` seconds.
+fn approach(value: f32, on: bool, dt: f32, up: f32, down: f32) -> f32 {
+    let (target, seconds) = if on { (1.0, up) } else { (0.0, down) };
+    let next = target + (value - target) * (-dt / seconds).exp();
+    if (next - target).abs() < 0.001 {
+        target
+    } else {
+        next
     }
 }
 
@@ -372,9 +475,14 @@ fn mix(
     selection: Res<SelectionState>,
     news: Res<BattleNews>,
     tips: Res<Tips>,
-    fog: Option<Res<FogOfWar>>,
+    (fog, farms, sun, net): (
+        Option<Res<FogOfWar>>,
+        Option<Res<FarmStages>>,
+        Option<Res<Sunlight>>,
+        Option<NonSend<NetClient>>,
+    ),
     camera: Query<(&Transform, &Projection), With<MainCamera>>,
-    mut events: MessageReader<WorldSound>,
+    (mut events, mut told): (MessageReader<WorldSound>, MessageReader<Told>),
 ) {
     let mixer = mixer.into_inner();
     let dt = time.delta_secs().min(0.25);
@@ -391,6 +499,7 @@ fn mix(
             mixer.quiet();
             mixer.score.silence();
             events.clear();
+            told.clear();
             return;
         }
         preview.stop();
@@ -400,12 +509,14 @@ fn mix(
         mixer.quiet();
         mixer.score = music::Score::default();
         events.clear();
+        told.clear();
         return;
     }
     let output = mixer.output.get_or_insert_with(Output::open);
     if !output.ready() {
         mixer.quiet();
         events.clear();
+        told.clear();
         return;
     }
 
@@ -415,6 +526,9 @@ fn mix(
             .watching
             .as_ref()
             .is_some_and(|p| p.paused || p.jump_to.is_some() || p.broken.is_some());
+    // A replay's end is no news, and a match may be played on after its own.
+    let ended = news.outcome().filter(|_| in_game && !session.watching());
+    mixer.score.end(ended);
     let era = if in_game {
         session
             .info
@@ -423,8 +537,28 @@ fn mix(
     } else {
         1
     };
-    if !in_game || paused || loading.waiting() || news.ending_shown() {
+    let outcome = news.outcome().filter(|_| in_game && !session.watching());
+    let ended = outcome.is_some() && mixer.outcome.is_none();
+    mixer.outcome = outcome;
+    let lines = net.as_ref().map_or(&[][..], |net| net.chat.as_slice());
+    let spoken =
+        lines.len() > mixer.chat && lines.last().is_some_and(|line| line.from != session.player);
+    mixer.chat = lines.len();
+    if !in_game || paused || loading.waiting() {
         mixer.quiet();
+    } else if news.ending_shown() {
+        // The field falls silent, and how it ended is the last thing heard.
+        if ended {
+            mixer.quiet();
+            mixer.requests.notify(if outcome == Some(true) {
+                Cue::Won
+            } else {
+                Cue::Lost
+            });
+        } else if outcome.is_none() {
+            mixer.quiet();
+        }
+        mixer.play(dt, &settings);
     } else if let Ok((transform, Projection::Orthographic(projection))) = camera.single() {
         let listener = Listener {
             center: transform.translation.truncate(),
@@ -436,24 +570,52 @@ fn mix(
             &selection,
             &news,
             fog.as_deref(),
-            listener,
+            farms.as_deref(),
+            &listener,
             events.read(),
             &mut mixer.requests,
         ) {
             mixer.score.battle();
         }
+        for Told(cue) in told.read() {
+            mixer.requests.notify(*cue);
+        }
+        if spoken {
+            mixer.requests.notify(Cue::Chat);
+        }
+        if let Some(info) = session.info.as_ref() {
+            mixer.nature.listen(
+                dt,
+                session.seed,
+                info.map(),
+                info.nodes(),
+                fog.as_deref(),
+                &listener,
+                sun.map_or(12.0, |sun| sun.hour()),
+                &mut mixer.requests,
+            );
+        }
         mixer.play(dt, &settings);
     }
     // Discard unread events on a seek, first frame or missing camera.
     events.clear();
+    told.clear();
+    // Arms and engines are fetched once anyone in the match may have them.
+    let latest = session
+        .info
+        .as_ref()
+        .and_then(|info| info.eras().map(|(_, era)| era).max())
+        .unwrap_or(1);
     mixer.sync_clips(
         &server,
         &clips,
-        music::theme(era),
+        mixer.score.piece(era),
         &settings,
         in_game && !loading.waiting(),
+        latest,
     );
-    let level = music::volume(&settings, paused);
+    // The score, too, leaves room for what the player must hear.
+    let level = music::volume(&settings, paused) * (1.0 - 0.3 * mixer.hush);
     if let Some(output) = mixer.output.as_mut() {
         mixer.score.update(output, dt, era, level);
     }
@@ -622,25 +784,39 @@ mod tests {
         assert!(mixer.voices.is_empty());
     }
 
-    #[test]
-    fn a_full_volume_volley_leaves_headroom_for_overlapping_alerts() {
-        let mut keys: Vec<_> = Cue::ALL.iter().map(|c| c.key()).collect();
-        keys.push(music::BATTLE);
-        let (mut mixer, mut samples) = fixture(&keys);
-        let settings = Settings {
+    /// Every take of every effect, ready to play.
+    fn everything() -> Vec<&'static str> {
+        Cue::all().flat_map(|c| c.files().iter().copied()).collect()
+    }
+
+    fn full_volume() -> Settings {
+        Settings {
             master_volume: 1.0,
             music_volume: 1.0,
             effects_volume: 1.0,
             ambience_volume: 1.0,
             ..Settings::default()
-        };
+        }
+    }
+
+    fn heard(mixer: &Mixer, part: Part) -> Vec<Cue> {
+        let cues = mixer.voices.iter().map(|p| p.cue);
+        cues.filter(|cue| cue.part() == part).collect()
+    }
+
+    #[test]
+    fn a_full_volume_volley_leaves_headroom_for_overlapping_alerts() {
+        let mut keys = everything();
+        keys.push(music::BATTLE);
+        let (mut mixer, mut samples) = fixture(&keys);
+        let settings = full_volume();
         let _music = mixer
             .output
             .as_mut()
             .unwrap()
             .play(music::BATTLE, 0.58, 0., 1.)
             .unwrap();
-        for cue in Cue::ALL.into_iter().filter(|cue| !cue.alert()) {
+        for cue in Cue::all().filter(|cue| !cue.alert()) {
             mixer.requests.notify(cue);
         }
         mixer.play(1. / 60., &settings);
@@ -649,7 +825,7 @@ mod tests {
             mixer.requests.notify(cue);
         }
         mixer.play(1. / 60., &settings);
-        assert_eq!(mixer.voices.len(), 14);
+        assert!(mixer.voices.len() >= 11);
         assert!(mixer.reduction > 0.25);
         assert!(samples.by_ref().take(32000 * 8).all(|s| s.abs() < 1.0));
         mixer.play(0.5, &settings);
@@ -658,19 +834,173 @@ mod tests {
 
     #[test]
     fn a_battle_leaves_room_for_the_alarm_and_does_not_queue_missed_sounds() {
-        let keys: Vec<_> = Cue::ALL.iter().map(|c| c.key()).collect();
-        let (mut mixer, _samples) = fixture(&keys);
-        for cue in Cue::ALL.into_iter().filter(|cue| !cue.alert()) {
+        let (mut mixer, _samples) = fixture(&everything());
+        for cue in Cue::all().filter(|cue| !cue.alert()) {
             mixer.requests.notify(cue);
         }
         mixer.play(0.02, &Settings::default());
-        assert_eq!(mixer.voices.len(), 10);
+        // One of each kind of arms.
+        assert_eq!(heard(&mixer, Part::Battle).len(), 8);
         assert!(mixer.requests.best.is_empty());
         mixer.requests.notify(Cue::Alarm);
         mixer.play(0.02, &Settings::default());
-        assert_eq!(mixer.voices.len(), 11);
-        assert_eq!(mixer.voices[10].cue, Cue::Alarm);
+        assert_eq!(heard(&mixer, Part::News), [Cue::Alarm]);
         mixer.quiet();
         assert!(mixer.voices.is_empty() && mixer.cooldowns.is_empty());
+    }
+
+    #[test]
+    fn an_army_with_all_sorts_of_arms_is_heard_no_more_often_than_one_with_one() {
+        let half_a_minute = |arms: &[Cue]| {
+            let (mut mixer, mut samples) = fixture(&everything());
+            for i in 0..30 * 20 {
+                mixer.requests.notify(arms[i % arms.len()]);
+                mixer.play(0.05, &Settings::default());
+                samples.by_ref().take(3200).for_each(drop);
+            }
+            mixer.log
+        };
+        let swords = half_a_minute(&[Cue::Clash]);
+        let all = half_a_minute(&[Cue::Clash, Cue::Spear, Cue::Bayonet]);
+        assert!(all.len() <= swords.len(), "{} {}", all.len(), swords.len());
+        for cue in [Cue::Clash, Cue::Spear, Cue::Bayonet] {
+            assert!(all.contains(&cue), "{cue:?}");
+        }
+    }
+
+    #[test]
+    fn news_is_told_one_piece_at_a_time_and_only_what_matters_waits() {
+        let (mut mixer, _samples) = fixture(&everything());
+        let settings = Settings::default();
+        // All at once: a city lost under attack, an age reached, a
+        // technology in, a farm finished and a soldier trained.
+        for cue in [
+            Cue::Trained,
+            Cue::Built,
+            Cue::Research,
+            Cue::Age,
+            Cue::Alarm,
+            Cue::Fallen,
+        ] {
+            mixer.requests.notify(cue);
+        }
+        let mut told = Vec::new();
+        for _ in 0..80 {
+            mixer.play(0.1, &settings);
+            for cue in heard(&mixer, Part::News) {
+                if !told.contains(&cue) {
+                    told.push(cue);
+                }
+            }
+        }
+        assert_eq!(told, [Cue::Fallen, Cue::Alarm, Cue::Age, Cue::Research]);
+        assert!(mixer.news.is_empty());
+        // With nothing else to say, the small things are said.
+        mixer.voices.clear();
+        mixer.requests.notify(Cue::Built);
+        mixer.play(0.1, &settings);
+        assert_eq!(heard(&mixer, Part::News), [Cue::Built]);
+    }
+
+    #[test]
+    fn the_rest_of_the_mix_steps_back_for_news_and_returns() {
+        let (mut mixer, _samples) = fixture(&everything());
+        let settings = Settings::default();
+        mixer.play(0.1, &settings);
+        assert_eq!(mixer.hush, 0.0);
+        mixer.requests.notify(Cue::Alarm);
+        for _ in 0..4 {
+            mixer.play(0.1, &settings);
+        }
+        assert!(mixer.hush > 0.9);
+        mixer.voices.clear();
+        for _ in 0..60 {
+            mixer.play(0.1, &settings);
+        }
+        assert_eq!(mixer.hush, 0.0);
+    }
+
+    #[test]
+    fn a_big_town_is_no_louder_than_a_small_one_and_all_its_trades_are_heard() {
+        let settings = Settings::default();
+        let trades = [
+            Cue::Chop,
+            Cue::Pick,
+            Cue::Build,
+            Cue::Mill,
+            Cue::Market,
+            Cue::Forge,
+            Cue::Pigs,
+        ];
+        let minute = |trades: &[Cue]| {
+            let (mut mixer, mut samples) = fixture(&everything());
+            for _ in 0..60 * 20 {
+                for &cue in trades {
+                    mixer.requests.notify(cue);
+                }
+                mixer.play(0.05, &settings);
+                assert!(heard(&mixer, Part::Work).len() <= 3);
+                samples.by_ref().take(3200).for_each(drop);
+            }
+            let mut counted = HashMap::<Cue, u32>::new();
+            for &cue in &mixer.log {
+                *counted.entry(cue).or_default() += 1;
+            }
+            counted
+        };
+        let town = minute(&trades);
+        assert_eq!(town.len(), trades.len(), "{town:?}");
+        assert!(town.values().all(|&n| n >= 1), "{town:?}");
+        let all: u32 = town.values().sum();
+        assert!((13..=22).contains(&all), "{all} a minute: {town:?}");
+        // One camp by itself keeps its own slower time.
+        let camp = minute(&[Cue::Chop]);
+        assert!((7..=12).contains(&camp[&Cue::Chop]), "{camp:?}");
+    }
+
+    #[test]
+    fn a_cue_never_repeats_a_take_and_plays_another_while_one_is_missing() {
+        let (mut mixer, _samples) = fixture(&["chop", "chop_3"]);
+        let settings = Settings::default();
+        let mut takes = Vec::new();
+        for _ in 0..24 {
+            mixer.voices.clear();
+            mixer.cooldowns.clear();
+            mixer.turn = 0.0;
+            mixer.requests.notify(Cue::Chop);
+            mixer.play(0.1, &settings);
+            takes.push(mixer.takes[&Cue::Chop]);
+        }
+        // The second never arrived.
+        assert!(takes.iter().all(|&take| take != 1));
+        assert!(takes.contains(&0) && takes.contains(&2));
+        let (mut mixer, _samples) = fixture(&everything());
+        let mut last = None;
+        for _ in 0..24 {
+            mixer.voices.clear();
+            mixer.cooldowns.clear();
+            mixer.requests.notify(Cue::Bow);
+            mixer.play(0.1, &settings);
+            assert_ne!(last, mixer.takes.get(&Cue::Bow).copied());
+            last = mixer.takes.get(&Cue::Bow).copied();
+        }
+    }
+
+    #[test]
+    fn everything_shipped_is_used_and_stays_small() {
+        let used: std::collections::HashSet<_> = everything()
+            .into_iter()
+            .chain(music::TRACKS)
+            .chain(nature::BEDS.iter().map(|bed| bed.file))
+            .collect();
+        let mut bytes = 0;
+        for file in std::fs::read_dir("assets/audio").unwrap() {
+            let file = file.unwrap();
+            let name = file.file_name().into_string().unwrap();
+            let key = name.strip_suffix(".mp3").expect("only MP3s");
+            assert!(used.contains(key), "{name} is never played");
+            bytes += file.metadata().unwrap().len();
+        }
+        assert!(bytes < 20 << 20, "{bytes} bytes of audio");
     }
 }

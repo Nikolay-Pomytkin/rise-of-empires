@@ -17,6 +17,8 @@ use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
 use egui::{pos2, vec2, Color32, Mesh, Pos2, Rect, Shape, Stroke};
 use shared::{Biome, EntityType, GameCommand, GameMap, ResourceType};
 
+mod marks;
+
 use super::hud_bar::{BarLayout, BAR_TOP_COLOR};
 use super::theme::{self, palette};
 use crate::camera::{CameraState, MainCamera};
@@ -66,10 +68,30 @@ fn map_half_side() -> f32 {
 /// Shared by terrain, symbols, the view rectangle and pointer conversion.
 /// The setup preview keeps its square projection in either HUD layout.
 #[derive(Clone, Copy)]
-struct Diamond {
-    center: Pos2,
-    width: f32,
-    aspect: f32,
+pub(super) struct Diamond {
+    pub center: Pos2,
+    pub width: f32,
+    pub aspect: f32,
+}
+
+/// The map as the minimap paints it: the ground, with nothing on it. Made
+/// again when the map changes, which its digest tells.
+#[derive(Resource, Default)]
+pub struct MapPicture(Option<(u64, egui::TextureHandle)>);
+
+impl MapPicture {
+    pub(super) fn of(&mut self, ctx: &egui::Context, map: &GameMap) -> egui::TextureId {
+        if let Some((digest, texture)) = &self.0 {
+            if *digest == map.digest() {
+                return texture.id();
+            }
+        }
+        let image = terrain_image(map);
+        let texture = ctx.load_texture("minimap_terrain", image, egui::TextureOptions::LINEAR);
+        let id = texture.id();
+        self.0 = Some((map.digest(), texture));
+        id
+    }
 }
 
 /// How much further out a corner of the diamond moves when its edges move
@@ -93,7 +115,7 @@ impl Diamond {
     }
 
     /// Grid (x, z) to a point on the minimap.
-    fn to_minimap(self, grid: Vec2) -> Pos2 {
+    pub fn to_minimap(self, grid: Vec2) -> Pos2 {
         let scale = self.scale();
         self.center
             + vec2(
@@ -120,7 +142,7 @@ impl Diamond {
 
     /// The four corners, with the edges moved out by `pad`: bottom, right,
     /// top, left.
-    fn corners(self, pad: f32) -> [Pos2; 4] {
+    pub fn corners(self, pad: f32) -> [Pos2; 4] {
         let r = self.half() + corner_out(self.aspect) * pad;
         [
             self.center + vec2(0.0, r.y),
@@ -146,8 +168,7 @@ fn diamond_in(layout: &BarLayout) -> Diamond {
 
 pub fn ui_minimap(
     mut contexts: EguiContexts,
-    // Rebuilt when the map changes (keyed by its digest).
-    mut terrain: Local<Option<(u64, egui::TextureHandle)>>,
+    mut terrain: ResMut<MapPicture>,
     // Rebuilt when the roads change (keyed by their digest).
     mut roads: Local<Option<(u64, egui::TextureHandle)>>,
     fog: Option<Res<FogOfWar>>,
@@ -159,6 +180,7 @@ pub fn ui_minimap(
     mut session: NonSendMut<SimSession>,
     settings: Res<crate::settings::Settings>,
     news: Res<super::battle::BattleNews>,
+    mut marks: Local<marks::Marks>,
 ) {
     // The fog overlay is the world's own fog texture. Building a second
     // texture for egui and replacing it every few frames made the browser
@@ -172,14 +194,7 @@ pub fn ui_minimap(
     let Some(map) = session.info.as_ref().map(|info| info.map()) else {
         return;
     };
-    if terrain.as_ref().map(|(digest, _)| *digest) != Some(map.digest()) {
-        let image = terrain_image(map);
-        *terrain = Some((
-            map.digest(),
-            ctx.load_texture("minimap_terrain", image, egui::TextureOptions::LINEAR),
-        ));
-    }
-    let texture = terrain.as_ref().map(|(_, handle)| handle.id()).unwrap();
+    let texture = terrain.of(ctx, map);
     let road_texture = session.info.as_ref().and_then(|info| {
         let network = info.roads();
         if network.is_empty() {
@@ -217,21 +232,29 @@ pub fn ui_minimap(
             // Only alpha carries minimap fog. RGB is the world shader's data.
             paint_map_layer(&painter, d, overlay, Color32::BLACK);
         }
-        paint_borders(
-            &painter,
-            d,
-            &borders,
-            selection.active_player,
-            fog.as_deref(),
-        );
-        if let Some(snapshot) = session.current.as_ref() {
-            // Resources first, so units and buildings draw on top of them.
-            if let Some(info) = session.info.as_ref() {
-                paint_nodes(&painter, d, info.nodes(), &selection, fog.as_deref());
-                paint_rares(&painter, d, info.rares(), &selection, fog.as_deref());
+        let view = marks::View {
+            place: (d.center, d.width, d.aspect),
+            map: map.digest(),
+            player: selection.active_player,
+            selected: selection.selected.clone(),
+        };
+        marks.paint(&painter, view, |painter| {
+            paint_borders(
+                painter,
+                d,
+                &borders,
+                selection.active_player,
+                fog.as_deref(),
+            );
+            if let Some(snapshot) = session.current.as_ref() {
+                // Resources first, so units and buildings draw on top of them.
+                if let Some(info) = session.info.as_ref() {
+                    paint_nodes(painter, d, info.nodes(), &selection, fog.as_deref());
+                    paint_rares(painter, d, info.rares(), &selection, fog.as_deref());
+                }
+                paint_entities(painter, d, snapshot, &selection, fog.as_deref());
             }
-            paint_entities(&painter, d, snapshot, &selection, fog.as_deref());
-        }
+        });
         painter.add(Shape::closed_line(
             d.corners(0.0).to_vec(),
             Stroke::new(1.0_f32, palette::GOLD),
@@ -287,12 +310,14 @@ pub fn ui_minimap(
             // Air bases don't walk: their squadrons went.
         } else if response.secondary_clicked() && d.contains(pointer) && !selection.is_empty() {
             crate::input::travel_hint(&mut session, &selection.selected, grid, fog.as_deref());
-            session.enqueue(GameCommand::Move {
+            let order = GameCommand::Move {
                 entities: selection.selected.clone(),
                 target_x: grid.x,
                 target_z: grid.y,
                 facing: None,
-            });
+            };
+            let last = ctx.input(|input| input.modifiers.shift);
+            crate::input::give(&mut session, order, last);
         }
     }
 }
@@ -443,7 +468,12 @@ pub(super) fn paint_preview(
 }
 
 /// A map-sized texture (terrain, or the fog over it) laid on the diamond.
-fn paint_map_layer(painter: &egui::Painter, d: Diamond, texture: egui::TextureId, tint: Color32) {
+pub(super) fn paint_map_layer(
+    painter: &egui::Painter,
+    d: Diamond,
+    texture: egui::TextureId,
+    tint: Color32,
+) {
     // Texture u runs along grid x, v along grid z. The corners, in the order
     // `Diamond::corners` returns them, are grid (-,-), (+,-), (+,+), (-,+).
     let corners = d.corners(0.0);

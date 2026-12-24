@@ -360,6 +360,11 @@ pub struct WorldSnapshot {
     /// The market's prices, the same for every player.
     #[serde(default)]
     pub market: crate::market::MarketPrices,
+    /// The units with orders waiting (`GameCommand::Queue`), in id order.
+    /// Apart from the units themselves, which change every tick they walk
+    /// and travel whole each time.
+    #[serde(default)]
+    pub waiting: Vec<crate::WaitingOrders>,
 }
 
 impl WorldSnapshot {
@@ -370,7 +375,15 @@ impl WorldSnapshot {
             players: Vec::new(),
             sim_digest: 0,
             market: crate::market::MarketPrices::default(),
+            waiting: Vec::new(),
         }
+    }
+
+    /// The orders `unit` has waiting, the next one first.
+    pub fn waiting_for(&self, unit: EntityId) -> &[crate::UnitOrder] {
+        self.waiting
+            .binary_search_by_key(&unit, |waiting| waiting.unit)
+            .map_or(&[], |at| &self.waiting[at].orders)
     }
 
     /// Compute a deterministic hash of this snapshot for replay validation.
@@ -554,6 +567,19 @@ impl WorldSnapshot {
         }
 
         h.u64(self.sim_digest);
+
+        // Nothing waiting adds nothing.
+        if !self.waiting.is_empty() {
+            h.u8(0xB3);
+            h.len(self.waiting.len());
+            for unit in &self.waiting {
+                h.u64(unit.unit.0);
+                h.len(unit.orders.len());
+                for order in &unit.orders {
+                    order.hash_into(&mut h);
+                }
+            }
+        }
 
         h.finish()
     }

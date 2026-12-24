@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main, master]
 
+# A newer push to a pull request makes the run for the older one pointless.
+# Runs on main are never cancelled: each has a group of its own.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
   # Any compiler warning in our own crates fails CI (dependencies are not
@@ -107,11 +113,11 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - name: Install the sprite packer dependency
-        run: python3 -m pip install Pillow
+      - name: Install what the art packers need
+        run: python3 -m pip install Pillow numpy
 
-      - name: Test browser sprite packing
-        run: python3 scripts/test_pack_web_units.py
+      - name: Test art packing
+        run: python3 scripts/test_pack_art.py
 
       - name: Build the website (landing page and WASM game)
         run: bash scripts/build-site.sh
@@ -154,7 +160,7 @@ jobs:
           # Re-check digests, lengths, reassembly, and the loader here,
           # including a forced split when the module still fits in one file.
           grep -q "game-download-error" client/dist/play/index.html
-          TEST_SITE=client/dist node --test scripts/test-package-wasm.mjs scripts/test-web-audio.mjs
+          TEST_SITE=client/dist node --test scripts/test-package-wasm.mjs scripts/test-web-audio.mjs scripts/test-web-pictures.mjs
           exports=$(find target/wasm32-unknown-unknown/release -name 'sim.wasm' -print -quit)
           test -n "$exports"
           echo "sim wasm exports: $exports"

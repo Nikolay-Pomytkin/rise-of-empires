@@ -611,7 +611,14 @@ async fn each_player_leads_the_empire_they_chose() {
     }))
     .await;
     ada.send(ClientMessage::StartMatch).await;
-    let (setup, _) = ada.match_started().await;
+    let (setup, seed) = ada
+        .until(|message| match message {
+            ServerMessage::MatchStarted { setup, seed, .. } => Some((setup, seed)),
+            _ => None,
+        })
+        .await;
+    ada.until(|message| matches!(message, ServerMessage::Keyframe(_)).then_some(()))
+        .await;
     assert_eq!(setup.rulers, vec![Some(caesar.clone()), None]);
 
     // The world says so too: Ada's bonuses count, Ben has none, and the
@@ -621,6 +628,9 @@ async fn each_player_leads_the_empire_they_chose() {
     assert_eq!(players[1].ruler, None);
     let computer = players[2].ruler.as_ref().expect("the computer leads one");
     assert_ne!(computer.empire.0, "romans");
+    // Any client can tell which, from the setup and the seed it was sent.
+    let dealt = sim::rulers_of(&setup, seed, &sim::load_empire_data());
+    assert_eq!(dealt[2].as_ref(), Some(computer));
 }
 
 #[tokio::test]
@@ -4526,6 +4536,12 @@ async fn signing_in_by_email_carries_a_history_to_another_copy() {
     mailbox
         .failing
         .store(false, std::sync::atomic::Ordering::SeqCst);
+
+    // The stats count today's codes. Just after midnight UTC the minutes
+    // taken off above have put some of these in yesterday.
+    scratch
+        .run("UPDATE signin_codes SET created_at = now()".to_owned())
+        .await;
 
     // The stats API counts the codes asked for (the one not sent too).
     // The public shell still leaks no addresses.

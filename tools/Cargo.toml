@@ -15,12 +15,18 @@ name = "replay_runner"
 path = "src/bin/replay_runner.rs"
 
 [[bin]]
+name = "random_orders"
+path = "src/bin/random_orders.rs"
+
+[[bin]]
 name = "wiki"
 path = "src/bin/wiki.rs"
 
 [dependencies]
 shared = { workspace = true }
 sim = { workspace = true }
+protocol = { workspace = true }
+postcard = { workspace = true }
 serde = { workspace = true }
 ron = { workspace = true }
 

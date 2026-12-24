@@ -409,6 +409,25 @@ pub enum GameCommand {
         upgrade: GateUpgrade,
     },
 
+    /// Take back some of the player's own foundations: buildings laid and
+    /// not finished yet. Each is gone at once, and what has not been built
+    /// of it is paid back ([`crate::foundation_refund`]), as far as there is
+    /// room in store. Its builders stop, or go on to the next piece of a
+    /// wall. A finished building is left alone, however damaged, and so is
+    /// a foundation in a city that has not settled in under its new owner.
+    CancelFoundation { sites: Vec<EntityId> },
+
+    /// Add an order to the end of what `units` are doing. Each carries out
+    /// its orders one after another, and there may be
+    /// [`crate::MOST_WAITING`] waiting. Work that never ends by itself
+    /// (farming, fishing, trading, a patrol) makes way for it at once.
+    /// Units the order doesn't suit ignore it, and any order given without
+    /// waiting replaces the lot.
+    Queue {
+        units: Vec<EntityId>,
+        order: crate::UnitOrder,
+    },
+
     /// Send the squadrons at some of the player's air bases to bomb a place:
     /// what [`crate::air::raid_target`] finds near it. Only those armed and
     /// ready go, from bases with the place in reach, the nearest base's

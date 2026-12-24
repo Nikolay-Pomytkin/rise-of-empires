@@ -98,6 +98,29 @@ test("a tab switch drops old effects, preserves music and recovers from a late s
   assert.equal(sink.ready(), false);
 });
 
+test("two stretches of a stereo bed overlap, outlast a tab switch and end one by one", async () => {
+  const sink = setup();
+  window.dispatchEvent(new Event("keydown"));
+  sink.prepare("sea", Uint8Array.of(1));
+  sink.ctx.decodes.at(-1).resolve({ numberOfChannels: 2 });
+  await Promise.resolve();
+  const first = sink.play("sea", 0.1, 0, 1);
+  const second = sink.play("sea", 0.1, 0, 1);
+  assert.notEqual(first.source, second.source);
+  document.hidden = true;
+  document.dispatchEvent(new Event("visibilitychange"));
+  document.hidden = false;
+  document.dispatchEvent(new Event("visibilitychange"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sink.voices.size, 2);
+  first.source.onended();
+  assert.ok(first.finished());
+  assert.equal(second.finished(), false);
+  second.cancel();
+  assert.equal(sink.voices.size, 0);
+  sink.dispose();
+});
+
 test("device denial stays silent and can be retried on another gesture", () => {
   const sink = setup();
   globalThis.AudioContext = class { constructor() { throw new Error("blocked"); } };

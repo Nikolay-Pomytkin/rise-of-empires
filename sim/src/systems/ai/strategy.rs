@@ -1,5 +1,6 @@
 //! A temperament varies the timing and scale of an opening. A strategy
 //! changes which opportunities the opponent acts on, within its difficulty.
+//! `ai/styles.rs` says who plays which.
 use super::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,21 +13,6 @@ pub enum Strategy {
 }
 
 impl Strategy {
-    /// Rotate the four seats together so a four-opponent match always
-    /// includes every style. This uses no rolls from the decision stream.
-    pub fn for_seat(difficulty: AiDifficulty, seed: u64, player: PlayerId) -> Self {
-        if matches!(difficulty, AiDifficulty::Easy | AiDifficulty::Peaceful) {
-            return Self::Balanced;
-        }
-        let offset = (seed ^ (seed >> 32)) as u8;
-        match offset.wrapping_add(player.0) % 4 {
-            0 => Self::Expansionist,
-            1 => Self::Isolationist,
-            2 => Self::Merchant,
-            _ => Self::Warmonger,
-        }
-    }
-
     pub fn label(self) -> &'static str {
         match self {
             Self::Balanced => "Balanced",
@@ -54,15 +40,22 @@ impl AiProfile {
                 self.improves_first = true;
                 self.expand_lead = 0;
                 self.work[2].1 = 6;
+                self.army_share = self.army_share * 95 / 100;
             }
+            // Fewer soldiers and more hands...
             Strategy::Merchant => {
                 self.work[1].1 = 10;
                 self.improves_first = false;
+                self.army_share = self.army_share * 90 / 100;
+                self.work_share += 2;
             }
+            // ...and the other way round.
             Strategy::Warmonger => {
                 self.improves_first = false;
                 self.barracks_lead = 2;
                 self.work[0].1 = 10;
+                self.army_share = self.army_share * 110 / 100;
+                self.work_share = self.work_share.saturating_sub(2);
             }
         }
         self
@@ -90,7 +83,10 @@ impl Turn<'_> {
                 if self.fish_in_reach() && self.train(UnitType::FishingBoat, 1) {
                     return true;
                 }
-                if army * 2 >= self.profile.soldiers && self.train(UnitType::Warship, 1) {
+                if self.profile.warships == 0
+                    && army * 2 >= self.profile.soldiers
+                    && self.train(UnitType::Warship, 1)
+                {
                     return true;
                 }
             }
@@ -129,7 +125,7 @@ impl Turn<'_> {
                 } else if self.modifiers().city_limit() < 2 {
                     self.raise_the_city_limit() == Progress::Ordered
                 } else {
-                    self.found_city()
+                    self.found_city() == Progress::Ordered
                 }
             }
             _ => false,

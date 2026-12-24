@@ -73,7 +73,8 @@ pub const MARCHED: u32 = 14;
 /// One step of the tutorial.
 pub struct Step {
     pub title: &'static str,
-    /// The middle span highlights the action or target.
+    /// The middle span highlights the action or target. Here and in `text`
+    /// a key is named by what it does, `{attack_move}` (`Keys::fill`).
     pub instruction: [&'static str; 3],
     /// Why it matters or where to look. `{rival}` is replaced by the way to
     /// the rival's town and `{site}` by the way to what the step looks for
@@ -129,7 +130,7 @@ pub const STEPS: &[Step] = &[
     },
     Step {
         title: "Attack",
-        instruction: ["Select your soldiers, press ", "A", " and click toward the rival town."],
+        instruction: ["Select your soldiers, press ", "{attack_move}", " and click toward the rival town."],
         text: "Head {rival} and bring down one enemy unit or building. Your soldiers attack as they march.",
         goal: Goal::RivalFalls,
     },
@@ -142,19 +143,19 @@ pub const STEPS: &[Step] = &[
     },
     Step {
         title: "Start your research",
-        instruction: ["Select the library and click ", "the I in the Civic, Military and Science rows", "."],
+        instruction: ["Select the library and click ", "Military, Civic and Science", "."],
         text: "Civic allows a second city, Military unlocks the stable and Science the university. Any three of the four tracks open the next age.",
         goal: Goal::Research,
     },
     Step {
         title: "Send out a scout",
-        instruction: ["Train a ", "Pathfinder", " at the barracks, select it and press E."],
+        instruction: ["Train a ", "Pathfinder", " at the barracks, select it and press {explore}."],
         text: "It explores on its own while your library works. Knowing the land and where your rival lives pays off later.",
         goal: Goal::Exploring,
     },
     Step {
         title: "Enter a new age",
-        instruction: ["When all three are done, select the library and click ", "the II in the Ages row", "."],
+        instruction: ["When all three are done, select the library and click ", "Next age", "."],
         text: "There are eight ages. Each new one raises your population cap and storage and opens new buildings, such as the market and temple now.",
         goal: Goal::Age(2),
     },
@@ -221,7 +222,7 @@ pub const STEPS: &[Step] = &[
     },
     Step {
         title: "March on your rival",
-        instruction: ["Select the whole army, press ", "A", " and click just short of the rival's border."],
+        instruction: ["Select the whole army, press ", "{attack_move}", " and click just short of the rival's border."],
         text: "Head {rival} and let them gather there. Soldiers slowly lose health on a rival's land, so they should go in together.",
         goal: Goal::March(MARCHED),
     },
@@ -271,7 +272,7 @@ pub const PARTS: [Part; 3] = [
         key: "empire",
         name: "An empire",
         about: "Research, a new age, a second city, scholars and trade.",
-        minutes: 6,
+        minutes: 5,
         steps: 8..19,
     },
     Part {

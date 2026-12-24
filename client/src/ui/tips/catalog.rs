@@ -13,7 +13,8 @@ pub(super) enum Icon {
 
 pub(super) struct Tip {
     pub(super) title: &'static str,
-    /// The first paragraph, with the middle span emphasized.
+    /// The first paragraph, with the middle span emphasized. A key the
+    /// player can change is named by what it does (`Keys::fill`).
     pub(super) lead: [&'static str; 3],
     pub(super) detail: &'static str,
     pub(super) scene: Scene,
@@ -136,7 +137,7 @@ pub(super) const TIPS: &[Tip] = &[
         title: "Scouting",
         lead: [
             "Select a scout and press ",
-            "E",
+            "{explore}",
             " to explore automatically.",
         ],
         detail: "Scouts can reveal fish, forests and mountains beyond your borders, as well as \
@@ -159,7 +160,7 @@ pub(super) const TIPS: &[Tip] = &[
         title: "Attack move",
         lead: [
             "Tap ",
-            "A",
+            "{attack_move}",
             ", then left-click a destination. Your soldiers will fight enemies along the way.",
         ],
         detail: "Right-click an enemy to focus on that target instead.",
@@ -170,7 +171,7 @@ pub(super) const TIPS: &[Tip] = &[
         title: "Patrols and stances",
         lead: [
             "Press ",
-            "P",
+            "{patrol}",
             ", then left-click a destination. Your soldiers patrol there and back.",
         ],
         detail: "Aggressive soldiers chase enemies. Defensive soldiers return after a short \
@@ -307,7 +308,7 @@ pub(super) const TIPS: &[Tip] = &[
         title: "Population",
         lead: [
             "Every unit uses population space. At the cap, select units you can spare and press ",
-            "Delete",
+            "{delete}",
             " to free up room.",
         ],
         detail: "Scholars outside a university can work as citizens until you call them back.",
@@ -325,6 +326,19 @@ pub(super) const TIPS: &[Tip] = &[
                  yourself.",
         scene: Scene::Lantern,
         icon: Icon::Building(BuildingType::TownCenter),
+    },
+    Tip {
+        title: "The wrong place",
+        lead: [
+            "Select a building that isn’t finished and press ",
+            "{delete}",
+            " to take it back.",
+        ],
+        detail:
+            "You get back what hasn’t been built yet. A piece of wall can go alone or with the \
+                 rest of its wall.",
+        scene: Scene::Thebes,
+        icon: Icon::Building(BuildingType::Barracks),
     },
 ];
 
@@ -367,6 +381,8 @@ mod tests {
             let lead = tip.lead.concat();
             for text in [tip.title, lead.as_str(), tip.detail] {
                 assert!(!text.is_empty(), "{}", tip.title);
+                let shown = crate::keys::Keys::default().fill(text).into_owned();
+                assert!(!shown.contains('{'), "{shown}");
                 assert_eq!(text.trim(), text, "{}", tip.title);
                 assert!(!text.contains("  ") && !text.contains('*'), "{text}");
             }

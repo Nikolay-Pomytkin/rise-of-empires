@@ -50,6 +50,11 @@ pub struct UnitDef {
     /// usual attack (a siege engine's stones are made for walls).
     #[serde(default = "whole")]
     pub vs_units: u32,
+    /// Whether it keeps its distance: while it loads it rides off from a
+    /// slower soldier who would strike it hand to hand, then turns and shoots
+    /// again (a mounted archer).
+    #[serde(default)]
+    pub skirmishes: bool,
     /// Attack against aircraft in flight, in percent of its usual attack; 0
     /// if it can't hit them.
     #[serde(default)]
@@ -185,6 +190,7 @@ fn same_shape(a: &UnitDef, b: &UnitDef) -> bool {
         && a.exploits == b.exploits
         && a.fights() == b.fights()
         && a.is_ranged() == b.is_ranged()
+        && a.skirmishes == b.skirmishes
         && a.rank == b.rank
         && a.flight.is_some() == b.flight.is_some()
         && a.first_era == b.first_era
@@ -268,7 +274,7 @@ impl UnitDefs {
                     return Err(format!(
                         "'{}' must be the same kind of unit as '{}' (population, domain, \
                          fishing, exploring, attrition, water, carrying, trade, rares, fighting, \
-                         range, rank, flying, first era)",
+                         range, skirmishing, rank, flying, first era)",
                         other.id, first.id
                     ));
                 }
@@ -289,6 +295,14 @@ impl UnitDefs {
             }
             if unit.hp == 0 {
                 return Err(format!("unit '{}' has zero hp", unit.id));
+            }
+            if unit.skirmishes
+                && !(unit.fights() && unit.is_ranged() && unit.domain == Domain::Land)
+            {
+                return Err(format!(
+                    "unit '{}' skirmishes, so it must be a land unit that shoots",
+                    unit.id
+                ));
             }
             if unit.first_era == 0 {
                 return Err(format!("unit '{}' begins in no era", unit.id));
