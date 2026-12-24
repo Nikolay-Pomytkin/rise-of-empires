@@ -4,6 +4,7 @@ mod ai;
 mod ai_air;
 pub(crate) mod air;
 mod air_lab;
+mod air_storm;
 mod castle;
 mod combat;
 mod command_ordering;
