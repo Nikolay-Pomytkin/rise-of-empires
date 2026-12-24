@@ -1,0 +1,60 @@
+mg1-stuck-hard-islands-1 SEAT1=hard ./stuck-mg1 map=islands seed=1011 level=hard minutes=45 kinds=all
+mg1-four-hard-islands-1 SEAT1=hard ./stuck-mg1 map=islands seed=1011 level=hard others=3 minutes=40 kinds=all
+mg1-stuck-medium-islands-1 SEAT1=medium ./stuck-mg1 map=islands seed=1011 level=medium minutes=45 kinds=all
+mg1-four-medium-islands-1 SEAT1=medium ./stuck-mg1 map=islands seed=1011 level=medium others=3 minutes=40 kinds=all
+mg1-stuck-hard-east-west-1 SEAT1=hard ./stuck-mg1 map=east-west seed=1048 level=hard minutes=45 kinds=all
+mg1-four-hard-east-west-1 SEAT1=hard ./stuck-mg1 map=east-west seed=1048 level=hard others=3 minutes=40 kinds=all
+mg1-stuck-medium-east-west-1 SEAT1=medium ./stuck-mg1 map=east-west seed=1048 level=medium minutes=45 kinds=all
+mg1-four-medium-east-west-1 SEAT1=medium ./stuck-mg1 map=east-west seed=1048 level=medium others=3 minutes=40 kinds=all
+mg1-stuck-hard-north-south-1 SEAT1=hard ./stuck-mg1 map=north-south seed=1085 level=hard minutes=45 kinds=all
+mg1-four-hard-north-south-1 SEAT1=hard ./stuck-mg1 map=north-south seed=1085 level=hard others=3 minutes=40 kinds=all
+mg1-stuck-medium-north-south-1 SEAT1=medium ./stuck-mg1 map=north-south seed=1085 level=medium minutes=45 kinds=all
+mg1-four-medium-north-south-1 SEAT1=medium ./stuck-mg1 map=north-south seed=1085 level=medium others=3 minutes=40 kinds=all
+mg1-stuck-hard-riverlands-1 SEAT1=hard ./stuck-mg1 map=riverlands seed=1122 level=hard minutes=45 kinds=all
+mg1-four-hard-riverlands-1 SEAT1=hard ./stuck-mg1 map=riverlands seed=1122 level=hard others=3 minutes=40 kinds=all
+mg1-stuck-medium-riverlands-1 SEAT1=medium ./stuck-mg1 map=riverlands seed=1122 level=medium minutes=45 kinds=all
+mg1-four-medium-riverlands-1 SEAT1=medium ./stuck-mg1 map=riverlands seed=1122 level=medium others=3 minutes=40 kinds=all
+mg1-stuck-hard-inland-sea-1 SEAT1=hard ./stuck-mg1 map=inland-sea seed=1159 level=hard minutes=45 kinds=all
+mg1-four-hard-inland-sea-1 SEAT1=hard ./stuck-mg1 map=inland-sea seed=1159 level=hard others=3 minutes=40 kinds=all
+mg1-stuck-medium-inland-sea-1 SEAT1=medium ./stuck-mg1 map=inland-sea seed=1159 level=medium minutes=45 kinds=all
+mg1-four-medium-inland-sea-1 SEAT1=medium ./stuck-mg1 map=inland-sea seed=1159 level=medium others=3 minutes=40 kinds=all
+mg1-stuck-hard-twin-bays-1 SEAT1=hard ./stuck-mg1 map=twin-bays seed=1196 level=hard minutes=45 kinds=all
+mg1-four-hard-twin-bays-1 SEAT1=hard ./stuck-mg1 map=twin-bays seed=1196 level=hard others=3 minutes=40 kinds=all
+mg1-stuck-medium-twin-bays-1 SEAT1=medium ./stuck-mg1 map=twin-bays seed=1196 level=medium minutes=45 kinds=all
+mg1-four-medium-twin-bays-1 SEAT1=medium ./stuck-mg1 map=twin-bays seed=1196 level=medium others=3 minutes=40 kinds=all
+mg1-stuck-hard-islands-2 SEAT1=hard ./stuck-mg1 map=islands seed=2011 level=hard minutes=45 kinds=all
+mg1-four-hard-islands-2 SEAT1=hard ./stuck-mg1 map=islands seed=2011 level=hard others=3 minutes=40 kinds=all
+mg1-stuck-medium-islands-2 SEAT1=medium ./stuck-mg1 map=islands seed=2011 level=medium minutes=45 kinds=all
+mg1-four-medium-islands-2 SEAT1=medium ./stuck-mg1 map=islands seed=2011 level=medium others=3 minutes=40 kinds=all
+mg1-stuck-hard-east-west-2 SEAT1=hard ./stuck-mg1 map=east-west seed=2048 level=hard minutes=45 kinds=all
+mg1-four-hard-east-west-2 SEAT1=hard ./stuck-mg1 map=east-west seed=2048 level=hard others=3 minutes=40 kinds=all
+mg1-stuck-medium-east-west-2 SEAT1=medium ./stuck-mg1 map=east-west seed=2048 level=medium minutes=45 kinds=all
+mg1-four-medium-east-west-2 SEAT1=medium ./stuck-mg1 map=east-west seed=2048 level=medium others=3 minutes=40 kinds=all
+mg1-stuck-hard-north-south-2 SEAT1=hard ./stuck-mg1 map=north-south seed=2085 level=hard minutes=45 kinds=all
+mg1-four-hard-north-south-2 SEAT1=hard ./stuck-mg1 map=north-south seed=2085 level=hard others=3 minutes=40 kinds=all
+mg1-stuck-medium-north-south-2 SEAT1=medium ./stuck-mg1 map=north-south seed=2085 level=medium minutes=45 kinds=all
+mg1-four-medium-north-south-2 SEAT1=medium ./stuck-mg1 map=north-south seed=2085 level=medium others=3 minutes=40 kinds=all
+mg1-stuck-hard-riverlands-2 SEAT1=hard ./stuck-mg1 map=riverlands seed=2122 level=hard minutes=45 kinds=all
+mg1-four-hard-riverlands-2 SEAT1=hard ./stuck-mg1 map=riverlands seed=2122 level=hard others=3 minutes=40 kinds=all
+mg1-stuck-medium-riverlands-2 SEAT1=medium ./stuck-mg1 map=riverlands seed=2122 level=medium minutes=45 kinds=all
+mg1-four-medium-riverlands-2 SEAT1=medium ./stuck-mg1 map=riverlands seed=2122 level=medium others=3 minutes=40 kinds=all
+mg1-stuck-hard-inland-sea-2 SEAT1=hard ./stuck-mg1 map=inland-sea seed=2159 level=hard minutes=45 kinds=all
+mg1-four-hard-inland-sea-2 SEAT1=hard ./stuck-mg1 map=inland-sea seed=2159 level=hard others=3 minutes=40 kinds=all
+mg1-stuck-medium-inland-sea-2 SEAT1=medium ./stuck-mg1 map=inland-sea seed=2159 level=medium minutes=45 kinds=all
+mg1-four-medium-inland-sea-2 SEAT1=medium ./stuck-mg1 map=inland-sea seed=2159 level=medium others=3 minutes=40 kinds=all
+mg1-stuck-hard-twin-bays-2 SEAT1=hard ./stuck-mg1 map=twin-bays seed=2196 level=hard minutes=45 kinds=all
+mg1-four-hard-twin-bays-2 SEAT1=hard ./stuck-mg1 map=twin-bays seed=2196 level=hard others=3 minutes=40 kinds=all
+mg1-stuck-medium-twin-bays-2 SEAT1=medium ./stuck-mg1 map=twin-bays seed=2196 level=medium minutes=45 kinds=all
+mg1-four-medium-twin-bays-2 SEAT1=medium ./stuck-mg1 map=twin-bays seed=2196 level=medium others=3 minutes=40 kinds=all
+mg1-stuck-hard-islands-3 SEAT1=hard ./stuck-mg1 map=islands seed=3011 level=hard minutes=45 kinds=all
+mg1-stuck-medium-islands-3 SEAT1=medium ./stuck-mg1 map=islands seed=3011 level=medium minutes=45 kinds=all
+mg1-stuck-hard-east-west-3 SEAT1=hard ./stuck-mg1 map=east-west seed=3048 level=hard minutes=45 kinds=all
+mg1-stuck-medium-east-west-3 SEAT1=medium ./stuck-mg1 map=east-west seed=3048 level=medium minutes=45 kinds=all
+mg1-stuck-hard-north-south-3 SEAT1=hard ./stuck-mg1 map=north-south seed=3085 level=hard minutes=45 kinds=all
+mg1-stuck-medium-north-south-3 SEAT1=medium ./stuck-mg1 map=north-south seed=3085 level=medium minutes=45 kinds=all
+mg1-stuck-hard-riverlands-3 SEAT1=hard ./stuck-mg1 map=riverlands seed=3122 level=hard minutes=45 kinds=all
+mg1-stuck-medium-riverlands-3 SEAT1=medium ./stuck-mg1 map=riverlands seed=3122 level=medium minutes=45 kinds=all
+mg1-stuck-hard-inland-sea-3 SEAT1=hard ./stuck-mg1 map=inland-sea seed=3159 level=hard minutes=45 kinds=all
+mg1-stuck-medium-inland-sea-3 SEAT1=medium ./stuck-mg1 map=inland-sea seed=3159 level=medium minutes=45 kinds=all
+mg1-stuck-hard-twin-bays-3 SEAT1=hard ./stuck-mg1 map=twin-bays seed=3196 level=hard minutes=45 kinds=all
+mg1-stuck-medium-twin-bays-3 SEAT1=medium ./stuck-mg1 map=twin-bays seed=3196 level=medium minutes=45 kinds=all
