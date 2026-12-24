@@ -1,5 +1,6 @@
 //! A temperament varies the timing and scale of an opening. A strategy
 //! changes which opportunities the opponent acts on, within its difficulty.
+//! `ai/styles.rs` says who plays which.
 use super::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,21 +13,6 @@ pub enum Strategy {
 }
 
 impl Strategy {
-    /// Rotate the four seats together so a four-opponent match always
-    /// includes every style. This uses no rolls from the decision stream.
-    pub fn for_seat(difficulty: AiDifficulty, seed: u64, player: PlayerId) -> Self {
-        if matches!(difficulty, AiDifficulty::Easy | AiDifficulty::Peaceful) {
-            return Self::Balanced;
-        }
-        let offset = (seed ^ (seed >> 32)) as u8;
-        match offset.wrapping_add(player.0) % 4 {
-            0 => Self::Expansionist,
-            1 => Self::Isolationist,
-            2 => Self::Merchant,
-            _ => Self::Warmonger,
-        }
-    }
-
     pub fn label(self) -> &'static str {
         match self {
             Self::Balanced => "Balanced",

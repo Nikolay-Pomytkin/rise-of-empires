@@ -3,7 +3,8 @@
 //! What follows from how the match was set up is made again, not kept: the
 //! map, the resource nodes and rare sites on it, the definitions and each
 //! opponent's temperament all come from the seed and the setup, as when the
-//! match began ([`SimRuntime::start_match`]). Everything else is kept: every
+//! match began ([`SimRuntime::start_match`]), and each opponent's style from
+//! who the save says they lead. Everything else is kept: every
 //! unit and building with all its components, the players, the market, the
 //! commands waiting, what everyone has seen and where each opponent's mind
 //! is. What the sim works out afresh every tick (modifiers, borders, roads,
@@ -366,8 +367,17 @@ impl SimRuntime {
             return Err(damaged("no tick rate"));
         }
         // The map, what is placed on it, the players and the opponents, as
-        // the match began.
-        let (mut runtime, _) = Self::start_match(saved.tick_rate, saved.seed, &saved.setup);
+        // the match began. Who leads whom is the save's to say, whatever
+        // this version of the game would deal: the opponents play in the
+        // style of whom they lead.
+        let led = |id: u8| saved.players.iter().find(|player| player.id.0 == id);
+        let led = (1..=saved.setup.player_count()).map(|id| led(id)?.ruler.clone());
+        let (mut runtime, _) = Self::begin(
+            saved.tick_rate,
+            saved.seed,
+            &saved.setup,
+            Some(led.collect()),
+        );
         let world = runtime.app.world_mut();
         if world_digest(world) != saved.world {
             return Err(RestoreError::OtherWorld);
