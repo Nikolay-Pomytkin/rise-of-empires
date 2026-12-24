@@ -75,9 +75,9 @@ impl Turn<'_> {
         self.planned_floor().max(self.army_to_match())
     }
 
-    /// The soldiers of whichever rival it knows to have most of them, for the
-    /// levels that go by what they have seen. With fewer it may lose its
-    /// cities to them.
+    /// The largest army it knows a rival to have, in places like its own, for
+    /// the levels that go by what they have seen. With a smaller one it may
+    /// lose its cities to them.
     pub(super) fn army_to_match(&self) -> u32 {
         if !self.profile.answers {
             return 0;
@@ -85,7 +85,8 @@ impl Turn<'_> {
         let mut armies: BTreeMap<PlayerId, u32> = BTreeMap::new();
         for soldier in self.known_soldiers() {
             if soldier.unit_type.is_land_military() {
-                *armies.entry(soldier.owner).or_default() += 1;
+                let def = self.rules.data.unit_defs.for_type(soldier.unit_type);
+                *armies.entry(soldier.owner).or_default() += def.map_or(1, |def| def.population);
             }
         }
         armies.into_values().max().unwrap_or(0)

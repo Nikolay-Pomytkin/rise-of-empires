@@ -766,6 +766,9 @@ fn it_keeps_as_many_soldiers_as_the_largest_army_it_has_seen() {
     assert_eq!(next(&table), (false, true));
     army(&mut table, ME, 1, UnitType::Infantry);
     assert_eq!(next(&table), (true, false));
+    // A catapult counts for the three places it takes, like its own.
+    army(&mut table, PlayerId(3), 1, UnitType::Catapult);
+    assert_eq!(floor(&table, AiDifficulty::Hard), usual + 4);
     // Easy takes no notice.
     assert_eq!(floor(&table, AiDifficulty::Easy), easy);
 }
