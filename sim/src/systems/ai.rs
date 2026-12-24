@@ -2145,8 +2145,12 @@ impl<'a> Turn<'a> {
             return false;
         };
         let cost = def.cost_for(self.state.ordered(unit_type));
+        let kept = match unit_type {
+            UnitType::Scholar | UnitType::Scout => 0,
+            _ => self.places_kept(),
+        };
         if !self.budget.can_afford(&cost)
-            || self.committed_population() + def.population > self.state.population_cap
+            || self.committed_population() + def.population + kept > self.state.population_cap
         {
             return false;
         }
@@ -2230,6 +2234,19 @@ impl<'a> Turn<'a> {
         }
     }
 
+    /// [`Self::raise`], in its capital, or with no room there in the next of
+    /// its cities that has some.
+    fn raise_in_a_city(&mut self, kind: BuildingType) -> Progress {
+        let towns: Vec<&BuildingView> = self.towns().collect();
+        for town in towns {
+            let progress = self.raise(kind, Some(town));
+            if progress != Progress::OutOfReach {
+                return progress;
+            }
+        }
+        Progress::OutOfReach
+    }
+
     /// [`Self::raise`], after the research that unlocks it.
     fn unlock_and_raise(&mut self, kind: BuildingType, town: Option<&BuildingView>) -> Progress {
         match self.unlock(kind) {
@@ -2308,8 +2325,7 @@ impl<'a> Turn<'a> {
         if self.has_any(BuildingType::Temple) {
             return Progress::OutOfReach;
         }
-        let capital = self.towns().next();
-        self.raise(BuildingType::Temple, capital)
+        self.raise_in_a_city(BuildingType::Temple)
     }
 
     /// A second barracks (and a third, for an opponent that founds cities)
@@ -2478,6 +2494,9 @@ impl<'a> Turn<'a> {
             return true;
         }
         let (guard, floor) = (self.guard(), self.army_floor());
+        // Short of the soldiers that come first, but with more in store than
+        // they can use: then nothing waits for them.
+        let plenty = self.has_plenty();
         // In a match won by land: a rival about to win it, or itself. What
         // stops them, or keeps what it has, comes before everything else.
         if self.settle_against_the_clock() {
@@ -2501,7 +2520,7 @@ impl<'a> Turn<'a> {
         // on its land, or a larger army known to it, soldiers first.
         if army * 2 >= guard
             && !(army < floor && self.invaded())
-            && army >= self.army_to_match()
+            && (plenty || army >= self.army_to_match())
             && (self.train(UnitType::Citizen, self.citizens_wanted()) || self.train_scholars())
         {
             return true;
@@ -2519,7 +2538,7 @@ impl<'a> Turn<'a> {
                 return true;
             }
         }
-        if army >= floor {
+        if plenty || army >= floor {
             // In a match won by wonders, those come before its next age
             // (though it saves up only for its first).
             if self.races_for_wonders()
@@ -2569,7 +2588,7 @@ impl<'a> Turn<'a> {
         }
         // A better soldier before one more: an upgrade makes a whole line of
         // them stronger for the price of a few.
-        if army >= floor {
+        if plenty || army >= floor {
             let progress = self.upgrade_its_soldiers();
             if self.settle(progress) {
                 return true;
@@ -3102,8 +3121,7 @@ impl<'a> Turn<'a> {
             return Progress::OutOfReach;
         }
         if !self.has_any(BuildingType::Library) {
-            let capital = self.towns().next();
-            return self.raise(BuildingType::Library, capital);
+            return self.raise_in_a_city(BuildingType::Library);
         }
         if !self.has_a_finished(BuildingType::Library) {
             return Progress::Underway;

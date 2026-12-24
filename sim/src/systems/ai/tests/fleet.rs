@@ -688,6 +688,34 @@ fn no_dockyard_goes_up_under_the_guns_of_a_rivals_ships() {
     assert!(other.is_none_or(|site| apart(site, foe) > 16.));
 }
 
+/// With fish in the water but nowhere safe to lay a dockyard it had neither
+/// boats nor a market, and so no gold for its ages.
+#[test]
+fn with_no_site_for_a_dockyard_it_earns_its_gold_at_a_market() {
+    let mut s = Strait::new();
+    s.t.view
+        .buildings
+        .retain(|b| b.building_type != BuildingType::Dockyard);
+    in_age(&mut s.t, "medieval_age");
+    let fish = s.off(s.home, 3.);
+    s.t.node(ResourceType::Food, fish.0, fish.1);
+    s.farmed();
+    s.t.state.resources = ResourceBundle::splat(1000);
+    s.t.state.storage = ResourceBundle::splat(1000);
+    s.t.state.resources.gold = 0;
+    let lays = |nowhere: bool| {
+        let commands = turn_orders_as(&s.t, &hard(), |turn| {
+            if nowhere {
+                turn.give_up_on(BuildingType::Dockyard, None, 100);
+            }
+            turn.earn_gold();
+        });
+        laid(&s.t, &commands)
+    };
+    assert_eq!(lays(false), vec![BuildingType::Dockyard]);
+    assert_eq!(lays(true), vec![BuildingType::Market]);
+}
+
 /// Its ships and a rival's, who are at one of its boats `far` from port.
 fn raided(ours: usize, theirs: usize) -> (Strait, Vec<EntityId>, Vec<EntityId>) {
     let mut s = Strait::new();

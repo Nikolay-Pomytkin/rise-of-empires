@@ -787,12 +787,17 @@ fn with_no_room_for_more_soldiers_it_goes_on_to_its_next_age() {
     table.building(BuildingType::Library, (-6.0, 6.0), false);
     table.building(BuildingType::University, (6.0, 6.0), true);
     in_age_with_research_done(&mut table, "classical_age");
-    table.state.resources = ResourceBundle::splat(1000);
+    // But not so much that nothing need wait for soldiers.
+    table.state.resources = ResourceBundle::splat(800);
     table.state.storage = ResourceBundle::splat(1000);
     for _ in 0..20 {
         let id = table.unit(UnitType::Infantry, None);
         let u = table.view.units.iter_mut().find(|u| u.id == id).unwrap();
         (u.owner, u.x) = (PlayerId(3), 60.0);
+    }
+    // None of its places are kept for scholars.
+    for _ in 0..3 {
+        table.unit(UnitType::Scholar, None);
     }
     // It stays in its city, or another would come first.
     let hard = AiProfile {
@@ -814,6 +819,143 @@ fn with_no_room_for_more_soldiers_it_goes_on_to_its_next_age() {
     // With none, only the next age brings any.
     table.state.population_cap -= 1;
     assert_eq!(next(&table), (false, vec!["medieval_age".to_string()]));
+}
+
+/// Whoever loses soldiers as fast as it trains them never has as many as it
+/// wants first. Its stores filled up, and it stayed in its age for good.
+#[test]
+fn with_more_in_store_than_its_army_can_use_nothing_waits_for_more_soldiers() {
+    let mut table = advancing(AiDifficulty::Hard);
+    table.building(BuildingType::Library, (-6.0, 6.0), false);
+    table.building(BuildingType::University, (6.0, 6.0), true);
+    in_age_with_research_done(&mut table, "classical_age");
+    for _ in 0..20 {
+        let id = table.unit(UnitType::Infantry, None);
+        let u = table.view.units.iter_mut().find(|u| u.id == id).unwrap();
+        (u.owner, u.x) = (PlayerId(3), 60.0);
+    }
+    // Room for twenty more, and its barracks busy with the next one.
+    fully_staffed(&mut table, AiDifficulty::Hard, 20);
+    let barracks = |b: &&mut BuildingView| b.building_type == BuildingType::Barracks;
+    let barracks = table.view.buildings.iter_mut().find(barracks).unwrap();
+    let soldier = QueueKind::Unit(UnitType::Infantry);
+    barracks.queue.push((soldier, 1));
+    let hard = AiProfile::for_difficulty(AiDifficulty::Hard);
+    let next = |table: &mut Table, stock: u32, storage: u32| {
+        table.state.resources = ResourceBundle::splat(stock);
+        table.state.storage = ResourceBundle::splat(storage);
+        let commands = turn_orders_as(table, &hard, |turn| {
+            assert!(turn.army_size() < turn.army_floor());
+            turn.spend();
+        });
+        let ages = researches(&commands).contains(&"medieval_age".to_string());
+        (ages, trains(&commands, UnitType::Citizen))
+    };
+    // A dozen soldiers cost 720 food, and it likes to have 180 besides.
+    assert_eq!(next(&mut table, 899, 2000), (false, false));
+    assert_eq!(next(&mut table, 900, 2000), (true, false));
+    // Storehouses that hold less than that are all but full at some point.
+    assert_eq!(next(&mut table, 629, 700), (false, false));
+    assert_eq!(next(&mut table, 630, 700), (true, false));
+    // Nor does a citizen it has lost wait for them.
+    let is_citizen = |u: &UnitView| u.unit_type == UnitType::Citizen;
+    let citizen = table.view.units.iter().position(is_citizen).unwrap();
+    table.view.units.remove(citizen);
+    assert_eq!(next(&mut table, 899, 2000), (false, false));
+    assert_eq!(next(&mut table, 900, 2000), (false, true));
+}
+
+/// With every place taken by citizens and soldiers it could never train a
+/// scholar, and without knowledge it stayed in the second age.
+#[test]
+fn the_last_places_in_a_full_house_are_for_its_first_scholars_and_a_scout() {
+    let mut table = aged(2, 60);
+    table.building(BuildingType::Barracks, (6.0, -6.0), false);
+    table.building(BuildingType::University, (6.0, 9.0), false);
+    table.state.resources = ResourceBundle::splat(1000);
+    while table.state.population < 57 {
+        table.unit(UnitType::Infantry, None);
+    }
+    let trains_one = |table: &Table, unit: UnitType, kept: u32| {
+        let level = AiDifficulty::Hard;
+        assert_eq!(asked(table, level, |turn| turn.places_kept()), kept);
+        asked(table, level, |turn| turn.train(unit, u32::MAX))
+    };
+    // Room for three: no citizen and no soldier gets it.
+    for unit in [UnitType::Citizen, UnitType::Infantry] {
+        assert!(!trains_one(&table, unit, 3), "{unit:?}");
+    }
+    assert!(trains_one(&table, UnitType::Scholar, 3));
+    // Its army has all it has room for then: the next age brings more.
+    let floor = |table: &Table| {
+        asked(table, AiDifficulty::Hard, |turn| {
+            (turn.army_floor(), turn.army_size())
+        })
+    };
+    let (least, army) = floor(&table);
+    assert!(least <= army);
+    // Once it has them, the places are anybody's.
+    for _ in 0..3 {
+        table.unit(UnitType::Scholar, None);
+    }
+    table.state.population_cap = 61;
+    assert!(trains_one(&table, UnitType::Infantry, 0));
+    // One is for a scout, with somebody to look for.
+    table.view.capitals.insert(PlayerId(3), EntityId(999));
+    assert!(!trains_one(&table, UnitType::Infantry, 1));
+    assert!(trains_one(&table, UnitType::Scout, 1));
+    table.unit(UnitType::Scout, None);
+    table.state.population_cap = 62;
+    assert!(trains_one(&table, UnitType::Infantry, 0));
+    // In its first age, or its last, it can do without scholars.
+    for order in [1, 8] {
+        let table = aged(order, 60);
+        assert_eq!(
+            asked(&table, AiDifficulty::Hard, |turn| turn.places_kept()),
+            0
+        );
+    }
+}
+
+/// A library, a market or a temple only ever went into its capital: with that
+/// full there was none, and no next age, no gold and no taxes.
+#[test]
+fn with_its_capital_full_a_library_goes_into_the_next_city() {
+    let mut table = advancing(AiDifficulty::Hard);
+    let other = second_city(&mut table, (30.0, 0.0));
+    table.state.resources = ResourceBundle::splat(1000);
+    table.state.storage = ResourceBundle::splat(1000);
+    let capital = table.view.buildings[0].id;
+    let lays = |full: Vec<EntityId>| {
+        let commands = turn_orders_as(
+            &table,
+            &AiProfile::for_difficulty(AiDifficulty::Hard),
+            |turn| {
+                for town in full {
+                    turn.give_up_on(BuildingType::Library, Some(town), 100);
+                }
+                turn.climb();
+            },
+        );
+        commands.iter().find_map(|command| match command {
+            GameCommand::Build {
+                building_type: BuildingType::Library,
+                grid_x,
+                grid_z,
+                ..
+            } => {
+                let (x, z) = grid_position(*grid_x, *grid_z);
+                table.territory.city_at(ME, x, z).map(|city| city.id)
+            }
+            _ => None,
+        })
+    };
+    assert_eq!(
+        lays(vec![]),
+        Some(table.territory.city_at(ME, 0.0, 0.0).unwrap().id)
+    );
+    assert_eq!(lays(vec![capital]), Some(other.0));
+    assert_eq!(lays(vec![capital, other]), None);
 }
 
 #[test]
