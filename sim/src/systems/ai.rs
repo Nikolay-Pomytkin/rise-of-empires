@@ -2865,6 +2865,8 @@ impl<'a> Turn<'a> {
         for place in self
             .own_buildings()
             .filter(|b| !b.under_construction && !b.assimilating && !b.queue_full)
+            // What a library offers it takes on its way up the ages.
+            .filter(|b| b.building_type != BuildingType::Library)
             .filter(|b| {
                 !b.queue
                     .iter()

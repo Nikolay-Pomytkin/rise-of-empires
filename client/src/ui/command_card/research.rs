@@ -450,6 +450,14 @@ fn in_short(tech: &sim::TechDef, opens: &[&BuildingDef]) -> String {
             format!("+{percent}% {} and {last}", rest.join(", "))
         });
     }
+    // Taxes beside something else, as with Commerce. A temple's taxation says
+    // below what it pays for the land.
+    if tech.effects.len() > 1 {
+        lines.extend(tech.effects.iter().filter_map(|effect| match effect {
+            Effect::Taxation { percent } => Some(format!("Taxes +{percent}%")),
+            _ => None,
+        }));
+    }
     lines.extend(tech.effects.iter().filter_map(effect_in_short));
     if lines.is_empty() {
         // "Taxation I: a gold a minute for every 60 tiles of land inside
