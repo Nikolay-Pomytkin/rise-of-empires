@@ -594,7 +594,7 @@ impl<'a> Turn<'a> {
         self.profile.squadrons * fields.min(self.profile.airfields)
     }
 
-    /// Whether it can have aircraft now, and nothing for them is going up.
+    /// Whether it can have aircraft now: its age has them, and oil comes in.
     fn may_fly(&self) -> bool {
         self.looks_up() && self.state.income.oil > 0
     }
