@@ -435,10 +435,7 @@ impl<'a> Turn<'a> {
                 (Some(there), _) => first = first.or(Some(there)),
                 // The others join them.
                 (None, Some(first)) => self.sail(&group, first, false),
-                (None, None) => {
-                    self.lead(&group, at, home);
-                    first = Some(at);
-                }
+                (None, None) => first = Some(self.lead(&group, at, home)),
             }
         }
     }
@@ -512,8 +509,9 @@ impl<'a> Turn<'a> {
     }
 
     /// Have the largest group of its ships, which is at `at` with nobody
-    /// about, go for what is most worth its time, or `home`.
-    fn lead(&mut self, ships: &[&UnitView], at: Point, home: Option<Point>) {
+    /// about, go for what is most worth its time, or `home`. Where others are
+    /// to join them.
+    fn lead(&mut self, ships: &[&UnitView], at: Point, home: Option<Point>) -> Point {
         // It goes to its rivals' shores if it could beat what the strongest
         // of them has at sea. If not, it takes what comes near.
         let strongest = self.strongest_rival_fleet();
@@ -521,9 +519,13 @@ impl<'a> Turn<'a> {
         let within = if rules { f32::MAX } else { NEAR };
         match (self.prey(ships, at, within), home) {
             (Some(prey), _) => self.strike_at(ships, &prey),
-            (None, Some(home)) => self.sail(ships, home, false),
+            (None, Some(home)) => {
+                self.sail(ships, home, false);
+                return home;
+            }
             (None, None) => {}
         }
+        at
     }
 
     /// How far a ship of its own shoots, in tiles.
