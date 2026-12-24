@@ -1,0 +1,6 @@
+ground|STILL=20 MORE="DESK_SETTLE=6 DESK_POOL=2,2,1 DESK_SINGLE=main,extract,render,graph" SCALE=1 hooks/pairs.sh main ground
+passes|STILL=20 MORE="DESK_SETTLE=6 DESK_POOL=2,2,1 DESK_SINGLE=main,extract,render,graph" SCALE=1 hooks/pairs.sh main passes
+straight|STILL=20 MORE="DESK_SETTLE=6 DESK_POOL=2,2,1 DESK_SINGLE=main,extract,render,graph" SCALE=1 hooks/pairs.sh main straight
+shaders|cp -a bin/main bin/leaner; cp variants/leaner/*.wesl bin/leaner/assets/shaders/; STILL=20 MORE="DESK_SETTLE=6 DESK_POOL=2,2,1 DESK_SINGLE=main,extract,render,graph" SCALE=1 hooks/pairs.sh main leaner
+planted|cp -a bin/main bin/noise; cp variants/planted/land.wesl bin/noise/assets/shaders/; cp -a bin/main bin/grade; cp variants/planted/grade.wesl bin/grade/assets/shaders/; for b in main noise grade; do SCENES="city" STILL=20 MORE="DESK_SETTLE=6 DESK_POOL=2,2,1 DESK_SINGLE=main,extract,render,graph" SCALE=1 hooks/pairs.sh main $b 12; done
+count|for s in battle city fleet mixed-ages; do for v in main ground; do for z in 1 2; do echo "## $v $s x$z"; WARN=0 hooks/run.sh $v $s DESK_SIZE=1440x900 DESK_SCALE=$z DESK_STILL=20 DESK_COUNT=1 | grep -E "painted|kinds"; done; done; done
