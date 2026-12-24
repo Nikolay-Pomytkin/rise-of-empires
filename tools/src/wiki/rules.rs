@@ -1093,7 +1093,7 @@ fn controls(data: &Data) -> Page {
         ("<kbd>Shift</kbd> + click", "Add to the selection"),
         ("Double-click a unit", "Select all your units of its kind in view, on the screen and not under a panel. <kbd>Ctrl</kbd> (or <kbd>⌘</kbd>) + click does the same. With <kbd>Shift</kbd> they join the selection. Buildings are selected one at a time"),
         ("Right click", "The pointer previews the action. Click open ground to move or an enemy to attack. Red brackets briefly mark the target. Citizens build, work and repair. Soldiers enter castles. Fishing boats fish, caravans trade with markets and cities, and merchants camp on rare resources"),
-        ("Hold <kbd>Alt</kbd> or <kbd>Option</kbd>", "Inspect orders for the selected units. Gold shows a shared destination. Red shows a visible enemy they are fighting. The lines point to goals and units can take detours"),
+        ("Hold <kbd>Alt</kbd> or <kbd>Option</kbd>", "Inspect orders for the selected units. Gold shows a shared destination. Red shows a visible enemy they are fighting. The lines point to goals and units can take detours. Where orders wait, the lines go on through all of them"),
         ("Right drag", "Line the selection up in a formation where you pressed, facing the way you drag: hand-to-hand foot soldiers in front, then archers, then riders and vehicles, then siege engines and civilians. Rings on the ground show where each will stand"),
         ("Right click, building selected", rally.as_str()),
         ("Wheel", "Zoom"),
@@ -1102,7 +1102,13 @@ fn controls(data: &Data) -> Page {
     ]));
 
     body.push_str("<h2 id=\"orders\">Orders</h2>\n");
+    let waiting = format!(
+        "Do it after what they are doing, instead of now: a right click, an attack-move, a patrol or exploring. Up to {} orders wait. Work that never ends, such as a farm, makes way at once. An order without <kbd>Shift</kbd> drops everything that waits",
+        shared::MOST_WAITING
+    );
     body.push_str(&keys(&[
+        ("<kbd>Shift</kbd> + any order", waiting.as_str()),
+        ("<kbd>Shift</kbd> while placing", "Keep the building or wall in hand. Each is laid and paid for as you click, and the builders put them up one after another"),
         (
             "<kbd>A</kbd>, then click",
             "Attack-move: fight whatever you meet on the way",

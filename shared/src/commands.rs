@@ -400,6 +400,17 @@ pub enum GameCommand {
     /// wall. A finished building is left alone, however damaged, and so is
     /// a foundation in a city that has not settled in under its new owner.
     CancelFoundation { sites: Vec<EntityId> },
+
+    /// Add an order to the end of what `units` are doing. Each carries out
+    /// its orders one after another, and there may be
+    /// [`crate::MOST_WAITING`] waiting. Work that never ends by itself
+    /// (farming, fishing, trading, a patrol) makes way for it at once.
+    /// Units the order doesn't suit ignore it, and any order given without
+    /// waiting replaces the lot.
+    Queue {
+        units: Vec<EntityId>,
+        order: crate::UnitOrder,
+    },
 }
 
 /// How far a soldier goes after an enemy it takes on by itself: one that
