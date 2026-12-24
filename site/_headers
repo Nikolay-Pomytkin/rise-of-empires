@@ -46,7 +46,8 @@
   Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.github.com https://server.rise-of-empires.com; form-action 'self'
 
 # The game fetches these files with a content hash. Keep the HTML and
-# unversioned wiki portraits outside these rules.
+# unversioned wiki portraits outside these rules. The program's parts mostly
+# go out through functions/play/[file].js, which sets this one itself.
 /play/client-*
   Cache-Control: public, max-age=31536000, immutable
 

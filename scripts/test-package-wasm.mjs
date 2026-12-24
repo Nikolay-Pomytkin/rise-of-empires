@@ -4,7 +4,9 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { checkSite, downloadGame, formatReport, packageWasm } from "./package-wasm.mjs";
+import { brotliDecompressSync } from "node:zlib";
+import { onRequestGet } from "../functions/play/[file].js";
+import { checkSite, downloadGame, formatReport, packageWasm, pressWasm } from "./package-wasm.mjs";
 
 const MiB = 1024 * 1024;
 const name = "client-123abc_bg.wasm";
@@ -117,6 +119,93 @@ test("report separates disk usage from the player's download", t => {
   assert.match(text, /25 MiB/);
   assert.match(text, /Play assets on disk: 1024 bytes/);
   assert.match(text, /Largest file: 1024 bytes/);
+});
+
+// Every published part of the program has a packed copy that unpacks to it,
+// and nothing else has one. Returns how large the copies are together.
+function checkPressed(play) {
+  const names = readdirSync(play);
+  const packed = names.filter(file => file.endsWith(".br"));
+  assert.deepEqual(packed.sort(), names.filter(file => file.endsWith(".wasm")).map(file => `${file}.br`).sort());
+  return packed.reduce((sum, file) => {
+    const bytes = readFileSync(join(play, file));
+    assert.ok(brotliDecompressSync(bytes).equals(readFileSync(join(play, file.slice(0, -3)))), file);
+    return sum + bytes.length;
+  }, 0);
+}
+
+test("every part of the program is packed as well", async t => {
+  const { root } = fixture(t, 2 * MiB + 5);
+  const result = packageWasm(root, 1);
+  result.sent = await pressWasm(root);
+  assert.equal(result.count, 3);
+  assert.equal(result.sent, checkPressed(join(root, "play")));
+  assert.match(formatReport(root, result), new RegExp(`Sent to a browser as: ${result.sent} bytes`));
+});
+
+test("a browser gets the packed copy if it can unpack it, and the plain file whenever that fails", async t => {
+  // Node knows nothing of `encodeBody`, without which Cloudflare would pack
+  // it a second time.
+  const made = [];
+  const Plain = Response;
+  globalThis.Response = class extends Plain {
+    constructor(body, init) {
+      super(body, init);
+      made.push(init);
+    }
+  };
+  t.after(() => { globalThis.Response = Plain; });
+  const plain = new Plain("plain");
+  const ask = async (accepts, answer, seenByCloudflare) => {
+    const asked = [];
+    const response = await onRequestGet({
+      request: {
+        url: "https://example.com/play/client-1.part0-2.wasm?again",
+        headers: new Headers({ "Accept-Encoding": seenByCloudflare ? "br, gzip" : accepts }),
+        cf: seenByCloudflare && { clientAcceptEncoding: accepts },
+      },
+      env: { ASSETS: { fetch: async url => { asked.push(String(url)); return answer(); } } },
+      next: async () => plain,
+    });
+    return { response, asked };
+  };
+  const packed = () => new Plain("packed", { headers: { ETag: '"1"', "X-Frame-Options": "DENY" } });
+
+  for (const seenByCloudflare of [false, true]) {
+    for (const accepts of ["gzip, deflate, br, zstd", "br", "gzip,br"]) {
+      const { response, asked } = await ask(accepts, packed, seenByCloudflare);
+      assert.deepEqual(asked, ["https://example.com/play/client-1.part0-2.wasm.br"]);
+      assert.equal(await response.text(), "packed", accepts);
+      assert.equal(made.pop().encodeBody, "manual");
+      assert.deepEqual(Object.fromEntries(response.headers), {
+        "cache-control": "public, max-age=31536000, immutable",
+        "content-encoding": "br",
+        "content-type": "application/wasm",
+        etag: '"1"',
+        vary: "Accept-Encoding",
+        "x-frame-options": "DENY",
+      });
+    }
+    for (const accepts of ["gzip", "", "br;q=0, gzip", "zebra"]) {
+      const { response, asked } = await ask(accepts, packed, seenByCloudflare);
+      assert.equal(response, plain, accepts);
+      assert.deepEqual(asked, []);
+    }
+  }
+  // It isn't there, Pages answers with its own page, or nothing answers.
+  for (const answer of [
+    () => new Plain("", { status: 404 }),
+    () => new Plain("<html>", { headers: { "Content-Type": "text/html; charset=utf-8" } }),
+    () => { throw new Error("no answer"); },
+  ]) {
+    assert.equal((await ask("br", answer)).response, plain);
+  }
+  assert.deepEqual(made, []);
+});
+
+test("only the program goes through the function", () => {
+  const routes = JSON.parse(readFileSync(new URL("../site/_routes.json", import.meta.url), "utf8"));
+  assert.deepEqual(routes, { version: 1, include: ["/play/*.wasm"], exclude: [] });
 });
 
 // Two parts of an empty module, and a `fetch` that answers from `answers`:
@@ -260,6 +349,7 @@ if (process.env.TEST_SITE) {
     const play = join(site, "play");
     const html = readFileSync(join(play, "index.html"), "utf8");
     assert.match(html, /game-download-error/);
+    const sent = checkPressed(play);
     const files = readdirSync(play).filter(f => f.endsWith(".wasm"));
     let bytes;
     if (files.length === 1) {
@@ -293,6 +383,6 @@ if (process.env.TEST_SITE) {
         assert.equal(bytes.includes(path), false, path);
       }
     }
-    console.log(`Validated wasm ${bytes.length} bytes (${(bytes.length / MiB).toFixed(2)} MiB) from ${files.length} shipped file(s) in ${site}`);
+    console.log(`Validated wasm ${bytes.length} bytes (${(bytes.length / MiB).toFixed(2)} MiB) from ${files.length} shipped file(s) in ${site}, sent as ${sent} bytes`);
   });
 }
