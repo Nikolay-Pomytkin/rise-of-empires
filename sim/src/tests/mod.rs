@@ -21,6 +21,7 @@ mod market;
 mod naval;
 mod oil;
 mod orders;
+mod own_fights;
 mod paths;
 mod peaceful;
 mod rares;
