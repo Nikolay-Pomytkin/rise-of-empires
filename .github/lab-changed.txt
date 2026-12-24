@@ -1,0 +1,5 @@
+sim/src/systems/ai.rs
+sim/src/systems/ai/strategy.rs
+sim/src/systems/ai/tests/growth.rs
+sim/src/systems/ai/tests/strategy.rs
+tools/src/wiki/rules.rs
