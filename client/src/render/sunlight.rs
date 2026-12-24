@@ -546,6 +546,13 @@ fn attach(
     }
 }
 
+/// The hour the materials are lit for. The sun moves a hundredth of an hour
+/// at a time, too little to see. Every material on the map would be made
+/// anew for each tick otherwise: at noon it takes ten of them to get that far.
+fn step(hour: f32) -> f32 {
+    (hour * 100.).round() / 100.
+}
+
 // Update existing uniforms only on a clock change, including materials
 // created late when a new terrain chunk or district comes into view.
 fn illuminate(
@@ -562,7 +569,7 @@ fn illuminate(
     }
     *was_on = sun.enabled;
     let on = f32::from(sun.enabled);
-    let hour = if sun.enabled { sun.hour } else { 0. };
+    let hour = if sun.enabled { step(sun.hour) } else { 0. };
     let lamps = f32::from(sun.lamps);
     macro_rules! update {
         ($assets:ident, $field:ident, $m:ident, $value:expr) => {{
@@ -639,6 +646,19 @@ mod tests {
             let z = depth + ground_z(depth);
             assert!(z < depth && z <= 0.700001);
         }
+    }
+
+    #[test]
+    fn a_day_takes_a_tenth_of_the_updates_and_is_never_far_from_the_sun() {
+        const TICKS: u32 = 7 * 60 * 20;
+        let sun = |tick: u32| 7.5 + 9.0 * tick as f32 / TICKS as f32;
+        let lit: Vec<f32> = (0..TICKS).map(|tick| step(sun(tick))).collect();
+        for (tick, &hour) in lit.iter().enumerate() {
+            let off = (hour - sun(tick as u32)).abs();
+            assert!(off < 0.0051, "at {tick}: {hour}");
+        }
+        let updates = lit.windows(2).filter(|pair| pair[0] != pair[1]).count();
+        assert_eq!(updates, 900);
     }
 
     #[test]
