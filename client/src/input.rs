@@ -13,6 +13,7 @@ use crate::iso::screen_to_grid;
 use crate::presentation::SimVisual;
 use crate::session::SimSession;
 
+mod by_type;
 mod intent;
 pub(crate) mod orders;
 
@@ -52,6 +53,8 @@ pub struct InputState {
     pub left_held: bool,
     pub drag_start: Option<Vec2>,
     pub dragging: bool,
+    /// Tells a double-click on a unit, which takes all of its kind in view.
+    clicks: by_type::Clicks,
     pub mouse_screen: Option<Vec2>,
     /// Camera-plane position under the cursor.
     pub mouse_world: Option<Vec2>,
@@ -195,6 +198,9 @@ pub struct BuildingPlacementState {
     pub category: shared::BuildingCategory,
     /// The building being inspected, or None while the catalog is closed.
     pub catalog_focus: Option<BuildingType>,
+    /// The building whose whole tree of research is open over the map. It
+    /// closes with the building's card.
+    pub research_tree: Option<EntityId>,
     /// Why the building can't go under the cursor, if it can't (water,
     /// overlap, cost). Updated every frame by the placement ghost.
     pub blocked: Option<String>,
@@ -297,6 +303,8 @@ pub fn handle_pointer(
 
     if keyboard_blocked {
         // The UI owns the keys.
+    } else if keyboard.just_pressed(KeyCode::Escape) && placement.research_tree.is_some() {
+        placement.research_tree = None;
     } else if keyboard.just_pressed(KeyCode::Escape) && input_state.armed.is_some() {
         input_state.armed = None;
     } else if keyboard.just_pressed(KeyCode::Escape) && placement.placing.is_some() {
@@ -429,9 +437,11 @@ pub fn handle_pointer(
                             });
                             placement.placing = None;
                             placement.wall_from = None;
+                        } else {
+                            session.feedback.refuse();
                         }
                     }
-                    _ => {}
+                    (_, None) => session.feedback.refuse(),
                 }
             }
             return;
@@ -449,6 +459,7 @@ pub fn handle_pointer(
                 )
                 .is_some()
                 {
+                    session.feedback.refuse();
                     return;
                 }
                 session.enqueue(GameCommand::Build {
@@ -503,13 +514,34 @@ pub fn handle_pointer(
         input_state.order_press = false;
     } else if mouse.just_released(MouseButton::Left) {
         if input_state.dragging {
+            input_state.clicks.forget();
             selection.select(std::mem::take(&mut input_state.box_preview));
-        } else if let Some(world) = input_state.mouse_world {
-            if let Some(id) = pick_closest(&visuals, snapshot, selection.active_player, world) {
+        } else if let (Some(world), Some(screen)) =
+            (input_state.mouse_world, input_state.mouse_screen)
+        {
+            let clicked = pick_closest(&visuals, snapshot, me, world);
+            let unit = clicked.filter(|&id| by_type::kind_of(snapshot, id, me).is_some());
+            let twice = input_state
+                .clicks
+                .note(unit, screen, time.elapsed_secs_f64());
+            // Ctrl and a click does what a double-click does.
+            let ctrl = keyboard.any_pressed(crate::control_groups::SET_KEYS);
+            let picks = twice
+                .or(unit.filter(|_| ctrl))
+                .map(|unit| {
+                    let ctx = egui.ctx_mut().ok().map(|ctx| &*ctx);
+                    let in_view = by_type::in_view(&visuals, camera, camera_transform, window, ctx);
+                    by_type::like(snapshot, unit, in_view, me)
+                })
+                .filter(|units| !units.is_empty())
+                .unwrap_or_else(|| clicked.into_iter().collect());
+            if !picks.is_empty() {
                 if shift && mine_only(snapshot, &selection) {
-                    selection.add(id);
+                    for id in picks {
+                        selection.add(id);
+                    }
                 } else {
-                    selection.select(vec![id]);
+                    selection.select(picks);
                 }
             } else if let Some(enemy) = hits.object.filter(|id| enemy_of(snapshot, *id, me)) {
                 // A rival's, to look at: it takes no orders.

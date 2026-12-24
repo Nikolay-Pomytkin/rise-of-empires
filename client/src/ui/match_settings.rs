@@ -2,7 +2,9 @@
 
 use crate::game_state::GameSetupData;
 use bevy_egui::egui;
-use shared::{Biome, GameMap, MapKind, Opening, Terrain, MAX_AI_OPPONENTS};
+use shared::{
+    AiDifficulty, Biome, GameMap, MapKind, Opening, SkirmishSetup, Terrain, MAX_AI_OPPONENTS,
+};
 use std::collections::HashMap;
 
 /// Two tiles per texel to keep narrow tributaries visible in the preview.
@@ -47,13 +49,12 @@ pub(super) fn preview_for_players<'a>(
     previews
         .entry((seed, kind, players, opening))
         .or_insert_with(|| {
-            let map = GameMap::generate_with_opening(
-                kind,
-                seed,
-                sim::WORLD_HALF_EXTENT as i32,
-                usize::from(players),
+            let setup = SkirmishSetup {
+                map: kind,
                 opening,
-            );
+                ..SkirmishSetup::against_ai(players.saturating_sub(1), AiDifficulty::default())
+            };
+            let map = GameMap::for_match(&setup, seed, sim::WORLD_HALF_EXTENT as i32);
             let texture = ctx.load_texture(
                 format!("map_preview_{seed}_{kind:?}_{players}_{opening:?}"),
                 preview_image(&map),
