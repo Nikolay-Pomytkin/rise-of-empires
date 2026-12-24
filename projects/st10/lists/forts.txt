@@ -1,0 +1,32 @@
+fort-1-half a=Infantry*8+Cavalry*5+MountedArcher*2+Archer*5 b=Infantry*4+Cavalry*2+MountedArcher*1+Archer*2 tier=1 at=home limit=180
+fort-1-full a=Infantry*8+Cavalry*5+MountedArcher*2+Archer*5 b=Infantry*8+Cavalry*5+MountedArcher*2+Archer*5 tier=1 at=home limit=180
+fort-1-open a=Infantry*8+Cavalry*5+MountedArcher*2+Archer*5 b=Infantry*8+Cavalry*5+MountedArcher*2+Archer*5 tier=1 limit=180
+fort-1-castle a=Infantry*8+Cavalry*5+MountedArcher*2+Archer*5 b=Infantry*4+Cavalry*2+MountedArcher*1+Archer*2 tier=1 at=home build=Castle limit=180
+fort-1-castle-archers a=Infantry*8+Cavalry*5+MountedArcher*2+Archer*5 b= tier=1 at=home build=Castle inside=Archer*10 limit=180
+fort-1-archers a=Infantry*8+Cavalry*5+MountedArcher*2+Archer*5 b=Archer*10 tier=1 at=home limit=180
+fort-1-temple a=Infantry*8+Cavalry*5+MountedArcher*2+Archer*5 b=Infantry*6+Cavalry*4+MountedArcher*2+Archer*4 tier=1 at=home build=TownCenter+Temple limit=180
+fort-1-city a=Infantry*8+Cavalry*5+MountedArcher*2+Archer*5 b=Infantry*6+Cavalry*4+MountedArcher*2+Archer*4 tier=1 at=home build=TownCenter limit=180
+fort-2-half a=Infantry*6+Cavalry*4+MountedArcher*2+Archer*4 b=Infantry*3+Cavalry*2+MountedArcher*1+Archer*2 tier=2 at=home limit=180
+fort-2-full a=Infantry*6+Cavalry*4+MountedArcher*2+Archer*4 b=Infantry*6+Cavalry*4+MountedArcher*2+Archer*4 tier=2 at=home limit=180
+fort-2-open a=Infantry*6+Cavalry*4+MountedArcher*2+Archer*4 b=Infantry*6+Cavalry*4+MountedArcher*2+Archer*4 tier=2 limit=180
+fort-2-castle a=Infantry*6+Cavalry*4+MountedArcher*2+Archer*4 b=Infantry*3+Cavalry*2+MountedArcher*1+Archer*2 tier=2 at=home build=Castle limit=180
+fort-2-castle-archers a=Infantry*6+Cavalry*4+MountedArcher*2+Archer*4 b= tier=2 at=home build=Castle inside=Archer*10 limit=180
+fort-2-archers a=Infantry*6+Cavalry*4+MountedArcher*2+Archer*4 b=Archer*10 tier=2 at=home limit=180
+fort-2-temple a=Infantry*6+Cavalry*4+MountedArcher*2+Archer*4 b=Infantry*5+Cavalry*3+MountedArcher*2+Archer*3 tier=2 at=home build=TownCenter+Temple limit=180
+fort-2-city a=Infantry*6+Cavalry*4+MountedArcher*2+Archer*4 b=Infantry*5+Cavalry*3+MountedArcher*2+Archer*3 tier=2 at=home build=TownCenter limit=180
+fort-3-half a=Infantry*4+Cavalry*3+MountedArcher*1+Archer*3 b=Infantry*2+Cavalry*1+MountedArcher*1+Archer*1 tier=3 at=home limit=180
+fort-3-full a=Infantry*4+Cavalry*3+MountedArcher*1+Archer*3 b=Infantry*4+Cavalry*3+MountedArcher*1+Archer*3 tier=3 at=home limit=180
+fort-3-open a=Infantry*4+Cavalry*3+MountedArcher*1+Archer*3 b=Infantry*4+Cavalry*3+MountedArcher*1+Archer*3 tier=3 limit=180
+fort-3-castle a=Infantry*4+Cavalry*3+MountedArcher*1+Archer*3 b=Infantry*2+Cavalry*1+MountedArcher*1+Archer*1 tier=3 at=home build=Castle limit=180
+fort-3-castle-archers a=Infantry*4+Cavalry*3+MountedArcher*1+Archer*3 b= tier=3 at=home build=Castle inside=Archer*7 limit=180
+fort-3-archers a=Infantry*4+Cavalry*3+MountedArcher*1+Archer*3 b=Archer*7 tier=3 at=home limit=180
+fort-3-temple a=Infantry*4+Cavalry*3+MountedArcher*1+Archer*3 b=Infantry*4+Cavalry*2+MountedArcher*1+Archer*2 tier=3 at=home build=TownCenter+Temple limit=180
+fort-3-city a=Infantry*4+Cavalry*3+MountedArcher*1+Archer*3 b=Infantry*4+Cavalry*2+MountedArcher*1+Archer*2 tier=3 at=home build=TownCenter limit=180
+fort-4-half a=Infantry*3+Cavalry*2+MountedArcher*1+Archer*2 b=Infantry*2+Cavalry*1+MountedArcher*1+Archer*1 tier=4 at=home limit=180
+fort-4-full a=Infantry*3+Cavalry*2+MountedArcher*1+Archer*2 b=Infantry*3+Cavalry*2+MountedArcher*1+Archer*2 tier=4 at=home limit=180
+fort-4-open a=Infantry*3+Cavalry*2+MountedArcher*1+Archer*2 b=Infantry*3+Cavalry*2+MountedArcher*1+Archer*2 tier=4 limit=180
+fort-4-castle a=Infantry*3+Cavalry*2+MountedArcher*1+Archer*2 b=Infantry*2+Cavalry*1+MountedArcher*1+Archer*1 tier=4 at=home build=Castle limit=180
+fort-4-castle-archers a=Infantry*3+Cavalry*2+MountedArcher*1+Archer*2 b= tier=4 at=home build=Castle inside=Archer*5 limit=180
+fort-4-archers a=Infantry*3+Cavalry*2+MountedArcher*1+Archer*2 b=Archer*5 tier=4 at=home limit=180
+fort-4-temple a=Infantry*3+Cavalry*2+MountedArcher*1+Archer*2 b=Infantry*3+Cavalry*2+MountedArcher*1+Archer*2 tier=4 at=home build=TownCenter+Temple limit=180
+fort-4-city a=Infantry*3+Cavalry*2+MountedArcher*1+Archer*2 b=Infantry*3+Cavalry*2+MountedArcher*1+Archer*2 tier=4 at=home build=TownCenter limit=180
