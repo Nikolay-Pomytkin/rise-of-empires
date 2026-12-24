@@ -140,7 +140,8 @@ pub struct AiProfile {
     /// keeps one, to look in on them.
     pub scouts: u32,
     /// Whether it trains the soldiers that beat those it has seen, and more
-    /// of those its ruler makes stronger, rather than the usual mix.
+    /// of those its ruler makes stronger, rather than the usual mix; and
+    /// more of them while raiders outnumber them at home.
     pub answers: bool,
 }
 
@@ -1219,6 +1220,7 @@ fn decide(
         }
     }
 
+    turn.feed_itself();
     turn.resume_abandoned_sites();
     turn.employ_idle_citizens();
     turn.move_workers();
@@ -1561,8 +1563,12 @@ impl<'a> Turn<'a> {
     /// Every site is laid with builders, so one without any means whoever
     /// was sent could not get there: a citizen can be hemmed in where it
     /// last worked. So the choice moves on to the next citizen every
-    /// [`BUILDER_TURN`] ticks, idle or at work, until one arrives.
+    /// [`BUILDER_TURN`] ticks, idle or at work, until one arrives. An
+    /// opponent that starts over has more pressing things to do.
     fn resume_abandoned_sites(&mut self) {
+        if self.starts_over() {
+            return;
+        }
         let abandoned: Vec<EntityId> = self
             .own_buildings()
             .filter(|b| b.under_construction && self.crew_of(b.id) == 0)
@@ -2363,8 +2369,19 @@ impl<'a> Turn<'a> {
     /// Returns whether anything was ordered.
     fn spend(&mut self) -> bool {
         let citizens = self.profile.citizens;
-        if self.train(UnitType::Citizen, citizens) {
+        let (starts_over, overrun) = (self.starts_over(), self.is_overrun());
+        // Raiders would have the next one as well: it waits until they have
+        // gone.
+        if !(starts_over && overrun) && self.train(UnitType::Citizen, citizens) {
             return true;
+        }
+        // They kill a dozen in half a minute, and with nobody left and too
+        // little food for another there is no way back. So what one costs
+        // stays in store as soon as they are there.
+        if let Some(price) = self.price_of(UnitType::Citizen) {
+            if starts_over || overrun {
+                self.set_aside(price);
+            }
         }
         let first_age = self.state.current_age.0 == self.rules.data.tech_tree.first_age().id;
         if !self.has_any(BuildingType::Barracks) {
@@ -2387,6 +2404,9 @@ impl<'a> Turn<'a> {
         if self.takes_its_time() {
             // Its few citizens come before anything else.
             return self.count_units(UnitType::Citizen) >= citizens && self.spend_simply(army);
+        }
+        if self.call_up_soldiers() {
+            return true;
         }
         let (guard, floor) = (self.guard(), self.army_floor());
         // In a match won by land: a rival about to win it, or itself. What
@@ -2657,6 +2677,39 @@ impl<'a> Turn<'a> {
                 && u.unit_type.is_land_military()
                 && self.rules.territory.owner_at(u.x, u.z) == Some(self.player)
         })
+    }
+
+    /// Whether more of them are there than soldiers of its own.
+    fn is_overrun(&self) -> bool {
+        let (own, raiders) = self.soldiers_on_its_land();
+        raiders > own
+    }
+
+    /// How many soldiers are on its land: its own, and enemies.
+    fn soldiers_on_its_land(&self) -> (u32, u32) {
+        let there = self.view.units.iter().filter(|u| {
+            u.inside.is_none()
+                && u.unit_type.is_land_military()
+                && !u.owner.is_neutral()
+                && self.rules.territory.owner_at(u.x, u.z) == Some(self.player)
+        });
+        let (own, enemies): (Vec<&UnitView>, Vec<_>) = there.partition(|u| u.owner == self.player);
+        (own.len() as u32, enemies.len() as u32)
+    }
+
+    /// While it is overrun, a level that answers its rivals trains soldiers
+    /// before anything else until there are half as many again as raiders,
+    /// those in training included. Returns whether one was ordered.
+    fn call_up_soldiers(&mut self) -> bool {
+        let (own, raiders) = self.soldiers_on_its_land();
+        if raiders <= own || !self.profile.answers {
+            return false;
+        }
+        let queues = self.own_buildings().flat_map(|b| &b.queue);
+        let soldier = |kind: &QueueKind| matches!(kind, QueueKind::Unit(u) if u.is_land_military());
+        let coming = queues.filter(|(kind, _)| soldier(kind)).count() as u32;
+        let short = (raiders * 3 / 2).saturating_sub(own + coming);
+        short > 0 && self.muster_toward(self.army_size() + short)
     }
 
     /// A wonder, with its realm seen to, while it has fewer than it is
@@ -4780,6 +4833,7 @@ mod tests {
     mod maneuvers;
     mod muster;
     mod scouts;
+    mod workers;
     use super::*;
     use shared::{grid_position, Claim, GateUpgrade, MapKind};
 
