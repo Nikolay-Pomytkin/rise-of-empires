@@ -25,8 +25,8 @@ base64 = "0.22"
 # The account and the match history speak JSON with the server
 # (`protocol::history`).
 serde_json = "1"
-# Unit sheets are decoded a few rows at a time in the browser, and kept at
-# 8 bits (src/render/sheets.rs). Bevy decodes its images with the same crate.
+# Unit sheets are kept at 8 bits, and in the browser decoded a few rows at a
+# time (src/render/sheets.rs). Bevy decodes its images with the same crate.
 png = "0.18"
 bevy_egui = { workspace = true }
 # Derive macros emit `::bevy_ecs` / `::bevy_state` paths, and the water

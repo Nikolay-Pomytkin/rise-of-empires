@@ -8,7 +8,7 @@
 //!
 //! Unit sheets are decoded a few rows at a time (`render::sheets`). Every
 //! other picture is decoded whole by the engine, which reads it through
-//! `web_assets`: that waits for its [`turn`].
+//! `shipped_assets`: that waits for its [`turn`].
 
 use std::cell::RefCell;
 use std::task::Waker;

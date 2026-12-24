@@ -37,7 +37,7 @@ Dependency direction is `shared ← sim ← client`, and `shared ← protocol`. 
 
 - Rust 1.97.1+ via [rustup](https://rustup.rs/) (CI uses 1.100.1), with the `wasm32-unknown-unknown` target for browser builds
 - [Trunk](https://trunkrs.dev/) for the browser client (CI installs 0.22.2)
-- Node.js 20+ and Python 3 with Pillow for the production website build (`bash scripts/build-site.sh`). `trunk serve` can run without them
+- Node.js 20+ and Python 3 with Pillow and NumPy for the production website build (`bash scripts/build-site.sh`). `trunk serve` can run without them. Packaging the desktop game needs the same Python
 - Linux desktop builds need X11/Wayland development packages (`libxkbcommon`, `libwayland`) and ALSA headers (`libasound2-dev` on Debian and Ubuntu)
 
 ### Native client
@@ -78,7 +78,7 @@ trunk serve
 bash scripts/build-site.sh
 ```
 
-This builds the whole site into `client/dist/`: the landing page from `site/` at `/`, the web game at `/play/`, and the wiki at `/wiki/`. The game is compiled for speed. When the wasm module is over Cloudflare Pages' 25 MiB per-file limit, the build publishes it as ordered 12 MiB parts of that same module. Serve that directory as a static site. CI runs this script and, on `main`, deploys the result to Cloudflare Pages. Pull requests keep the checked site as the `wasm-build` artifact in GitHub Actions without publishing a Pages preview. The landing page reads the latest GitHub Release to fill in its download buttons. The web budget is 400 MB for the compressed game and all assets downloaded during a match. The installed native app can use up to 10 GB including assets. See [packaging](docs/packaging.md) for measurement instructions.
+This builds the whole site into `client/dist/`: the landing page from `site/` at `/`, the web game at `/play/`, and the wiki at `/wiki/`. The game is compiled for speed. When the wasm module is over Cloudflare Pages' 25 MiB per-file limit, the build publishes it as ordered 12 MiB parts of that same module. Serve that directory as a static site. CI runs this script and, on `main`, deploys the result to Cloudflare Pages. Pull requests keep the checked site as the `wasm-build` artifact in GitHub Actions without publishing a Pages preview. The landing page reads the latest GitHub Release to fill in its download buttons. The web budget is 400 MB for the compressed game and all assets downloaded during a match. The installed native app can use up to 10 GB including assets, and takes 500 to 600 MB. See [packaging](docs/packaging.md) for measurement instructions.
 
 The wiki is generated from the game's data files and constants (`tools/src/wiki/`), so its numbers can't drift from the game. To write it on its own: `cargo run -p tools --bin wiki -- <dir>`. Its pages borrow portraits from the game build (`../play/assets/`) and styles from `site/style.css` and `site/wiki.css`.
 
@@ -95,7 +95,7 @@ Other ways to run it:
 
 `scripts/release.sh plan` decides which of these a run is, and `scripts/release.sh publish` makes the release or adds to one that is there. `scripts/test-release.sh` (run by CI) tests both.
 
-The Linux builds are made inside Ubuntu 22.04, so they run wherever the C library is at least that new (glibc 2.35: Ubuntu 22.04, Debian 12, Fedora 36 and later), and they need a graphics driver with Vulkan. `scripts/package-linux.sh` and `scripts/package-macos.sh` make the same packages from a local build.
+The Linux builds are made inside Ubuntu 22.04, so they run wherever the C library is at least that new (glibc 2.35: Ubuntu 22.04, Debian 12, Fedora 36 and later), and they need a graphics driver with Vulkan. `scripts/package-linux.sh` and `scripts/package-macos.sh` make the same packages from a local build, with the art packed as it is for the website and its scenery lossless.
 
 A downloaded game doesn't update itself. Once at startup it asks GitHub which release is the latest, and if that is newer the main menu offers it (a button that opens the release's page); the settings can switch the check off. The browser game is always the newest.
 

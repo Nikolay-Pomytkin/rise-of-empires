@@ -61,8 +61,16 @@ fn colour_of(index: i32) -> vec4<f32> {
     return textureLoad(palette, vec2<i32>(index, 0), 0);
 }
 
+// As much of a colour as covers.
+fn covering(index: i32) -> vec4<f32> {
+    let colour = colour_of(index);
+    return vec4<f32>(colour.rgb * colour.a, colour.a);
+}
+
 // What a sampler does for a picture in full colour. It can't be asked to
 // here: halfway between two places in the palette lies some other colour.
+// A texel's colour counts for as much as it covers. The empty ones around a
+// unit are all dark in a packed sheet, and would draw a rim around it.
 fn smooth_at(at: vec2<f32>) -> vec4<f32> {
     let corner = at - 0.5;
     let texel = vec2<i32>(floor(corner));
@@ -75,11 +83,12 @@ fn smooth_at(at: vec2<f32>) -> vec4<f32> {
     if a == b && a == c && a == d {
         return colour_of(a);
     }
-    return mix(
-        mix(colour_of(a), colour_of(b), part.x),
-        mix(colour_of(c), colour_of(d), part.x),
+    let mixed = mix(
+        mix(covering(a), covering(b), part.x),
+        mix(covering(c), covering(d), part.x),
         part.y
     );
+    return vec4<f32>(mixed.rgb / max(mixed.a, 1e-4), mixed.a);
 }
 
 @fragment

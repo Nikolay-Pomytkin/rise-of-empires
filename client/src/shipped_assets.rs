@@ -1,3 +1,12 @@
+//! How the game asks for its art in the form it is shipped in.
+//!
+//! The repository holds the originals, and a build in a checkout draws from
+//! them. The website and the desktop packages come with packed art: scenery
+//! as WebP, and unit sheets with a palette each (`scripts/pack-world.py` and
+//! `scripts/pack-units.py`). Nobody tells a build which of the two it has, so
+//! none can be told wrong: [`world_image`] looks which file is there, and a
+//! unit sheet says itself how it is packed (`render::sheets`).
+//!
 //! Browser builds fetch every asset with a hash of its contents in the URL:
 //! `assets/sprites/units/citizen_walk_base.png?v=1f0c…`.
 //!
@@ -18,28 +27,52 @@
 static ASSET_VERSIONS: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/asset_versions.rs"));
 
 /// Resolve a world texture to its shipped format before Bevy chooses
-/// a decoder. A plain Trunk build only has PNGs.
-fn packed_path(versions: &[(&str, &str)], path: String) -> String {
+/// a decoder. Where the packed one isn't `there`, it is the original.
+fn packed_path(path: String, there: impl Fn(&str) -> bool) -> String {
     if let Some(stem) = path.strip_suffix(".png") {
         let packed = format!("{stem}.webp");
-        if versions
-            .binary_search_by_key(&packed.as_str(), |(name, _)| *name)
-            .is_ok()
-        {
+        if there(&packed) {
             return packed;
         }
     }
     path
 }
 
+/// The file that holds the world texture the manifest calls `path`. A plain
+/// Trunk build only has PNGs.
 #[cfg(target_arch = "wasm32")]
 pub fn world_image(path: String) -> String {
-    packed_path(ASSET_VERSIONS, path)
+    packed_path(path, |packed| listed(ASSET_VERSIONS, packed))
+}
+
+/// The file that holds the world texture the manifest calls `path`. A
+/// package that was unpacked over an older one may have both: the packed one
+/// is the newer.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn world_image(path: String) -> String {
+    static PACKAGE: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    let package = PACKAGE.get_or_init(|| {
+        let exe = std::env::current_exe().ok()?;
+        crate::packaged_asset_dir(&exe)
+    });
+    match package {
+        Some(assets) => packed_path(path, |packed| assets.join(packed).is_file()),
+        None => path,
+    }
+}
+
+/// Whether the browser build has a file of that name.
+#[cfg(any(target_arch = "wasm32", test))]
+fn listed(versions: &[(&str, &str)], asset: &str) -> bool {
+    versions
+        .binary_search_by(|(name, _)| (*name).cmp(asset))
+        .is_ok()
 }
 
 /// Whether the engine decodes `asset` as soon as it is fetched, all at once
 /// and with nothing else going on meanwhile. (Unit sheets are pictures too,
 /// but only handed on: `render::sheets`.)
+#[cfg(any(target_arch = "wasm32", test))]
 fn decoded_whole(asset: &str) -> bool {
     [".png", ".webp"].iter().any(|kind| asset.ends_with(kind))
         && !asset.starts_with("sprites/units/")
@@ -47,6 +80,7 @@ fn decoded_whole(asset: &str) -> bool {
 
 /// `asset` (a path under `assets/`, with forward slashes) as it is fetched:
 /// with its version from `versions`, or unchanged if it has none.
+#[cfg(any(target_arch = "wasm32", test))]
 fn versioned(versions: &[(&str, &str)], asset: &str) -> String {
     match versions.binary_search_by(|(name, _)| (*name).cmp(asset)) {
         Ok(found) => format!("{asset}?v={}", versions[found].1),
@@ -134,13 +168,16 @@ mod tests {
     fn world_textures_use_the_shipped_format_and_its_hash() {
         let versions = [("sprites/terrain/sand.webp", "abc")];
         let path = "sprites/terrain/sand.png";
-        assert_eq!(packed_path(&[], path.into()), path);
-        let packed = packed_path(&versions, path.into());
+        let there = |packed: &str| listed(&versions, packed);
+        assert_eq!(packed_path(path.into(), |_| false), path);
+        let packed = packed_path(path.into(), there);
         assert_eq!(
             versioned(&versions, &packed),
             "sprites/terrain/sand.webp?v=abc"
         );
-        assert_eq!(packed_path(&versions, "fish.png".into()), "fish.png");
+        assert_eq!(packed_path("fish.png".into(), there), "fish.png");
+        // A build in a checkout has the originals.
+        assert_eq!(world_image(path.into()), path);
     }
 
     #[test]

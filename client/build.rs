@@ -1,5 +1,5 @@
 //! Browser builds only: write a table of every asset and a hash of its
-//! contents, which `src/web_assets.rs` puts in each asset's URL.
+//! contents, which `src/shipped_assets.rs` puts in each asset's URL.
 //!
 //! `menu/{scene}-1440.webp` and `menu/{scene}-2160.webp` stay on disk for
 //! native packages. The browser always loads the 1080p painting, so those

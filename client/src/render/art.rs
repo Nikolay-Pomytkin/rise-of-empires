@@ -18,7 +18,7 @@ use shared::{
     Biome, BuildingType, Culture, EntityId, EntityType, PlayerId, ResourceType, Side, UnitType,
 };
 
-use super::sheets::{packed, Picture, Sheets, Wanted};
+use super::sheets::{Picture, Sheets, Wanted};
 
 const MANIFEST: &str = include_str!("../../assets/data/art.roe");
 
@@ -317,10 +317,8 @@ pub struct SheetAnim {
     /// Tiles of displayed travel per cycle, when the clip is driven by
     /// distance. `None` keeps the clock.
     pub stride: Option<f32>,
-    /// Whether its sheet has come. In the browser that can take a while
-    /// ([`Sheets`]), and another clip stands in for it until then
-    /// ([`CitizenArt::shown`]). On desktop, where sheets load quickly and in
-    /// the background, nobody asks and this is always true.
+    /// Whether its sheet has come. That can take a while ([`Sheets`]), and
+    /// another clip stands in for it until then ([`CitizenArt::shown`]).
     pub here: bool,
 }
 
@@ -450,7 +448,7 @@ pub(crate) fn art_entry<T>(load: impl FnOnce() -> T + Send + Sync + 'static) -> 
 fn portrait_entry(server: &AssetServer, path: &str) -> ArtEntry<Layered> {
     let server = server.clone();
     let path = path.to_owned();
-    art_entry(move || load_layers(&server, &path, false, Kept::All))
+    art_entry(move || load_layers(&server, &path, Kept::All))
 }
 
 fn sprite_entry(server: &AssetServer, def: &SpriteDef, density: f32) -> ArtEntry<ArtSprite> {
@@ -508,9 +506,8 @@ pub struct ArtAssets {
     /// players' units are drawn in (a Fusilier's after every player has
     /// moved on to the Modern era).
     unit_eras: Vec<u8>,
-    /// The unit sheets, in the browser. On desktop they are images like any
-    /// other.
-    sheets: Option<Sheets>,
+    /// The unit sheets, which come in the order they are wanted in.
+    sheets: Sheets,
     /// The sheets a match waits for before it opens: those that the units in
     /// view are drawn from ([`Self::rank_sheets`]).
     in_view: Vec<UntypedAssetId>,
@@ -1110,13 +1107,8 @@ impl ArtAssets {
         }
         for (name, drawn_by) in citizens {
             let art = self.citizens.entry(name.clone()).or_insert_with(|| {
-                citizen_art(
-                    asset_server,
-                    self.sheets.as_mut(),
-                    layouts,
-                    &catalog.citizens[&name],
-                    self.density,
-                )
+                let def = &catalog.citizens[&name];
+                citizen_art(&mut self.sheets, layouts, def, self.density)
             });
             let images: Vec<UntypedAssetId> =
                 art.sheets().flat_map(|sheet| sheet.layers.ids()).collect();
@@ -1215,13 +1207,10 @@ impl ArtAssets {
         local: Culture,
         loading: &mut MatchArtLoading,
     ) {
-        let sheets = self.sheets.as_ref();
+        let sheets = &self.sheets;
         let waiting = |id: UntypedAssetId| {
-            let sheet = sheets.and_then(|sheets| {
-                let image = id.try_typed::<Image>().ok()?;
-                sheets.picture(image)
-            });
-            match sheet {
+            let image = id.try_typed::<Image>().ok();
+            match image.and_then(|image| sheets.picture(image)) {
                 Some(picture) => *picture == Picture::Coming,
                 None => !matches!(
                     asset_server.load_state(id),
@@ -1231,7 +1220,7 @@ impl ArtAssets {
         };
         // Units are placed, and looked for in view, at the end of a match's
         // first frame. It isn't open before that.
-        let unplaced = usize::from(loading.opening() && sheets.is_some() && !self.placed);
+        let unplaced = usize::from(loading.opening() && !self.placed);
         let mut requests = unplaced;
         let mut pending = unplaced;
         let mut settle = |images: &mut Vec<UntypedAssetId>, held_for: bool| {
@@ -1286,8 +1275,7 @@ impl ArtAssets {
             };
             if !self.on_demand.contains_key(&name) {
                 if let Some(def) = self.catalog.units.get(&name) {
-                    let sheets = self.sheets.as_mut();
-                    let art = citizen_art(asset_server, sheets, layouts, def, self.density);
+                    let art = citizen_art(&mut self.sheets, layouts, def, self.density);
                     self.units.insert(name.clone(), art);
                 } else if let Some(def) = self.catalog.wonders.get(&name) {
                     let sprite = sprite_entry(asset_server, def, self.density);
@@ -1321,28 +1309,19 @@ impl ArtAssets {
         }
     }
 
-    /// The unit sheets of the browser build.
-    pub(super) fn sheets(&self) -> Option<&Sheets> {
-        self.sheets.as_ref()
+    pub(super) fn sheets(&self) -> &Sheets {
+        &self.sheets
     }
 
-    pub(super) fn sheets_mut(&mut self) -> Option<&mut Sheets> {
-        self.sheets.as_mut()
-    }
-
-    /// Have its unit sheets come one after another, as a page's do.
-    #[cfg(test)]
-    pub(crate) fn as_on_a_page(&mut self, images: &Assets<Image>) {
-        self.sheets = Some(Sheets::new(images.get_handle_provider()));
+    pub(super) fn sheets_mut(&mut self) -> &mut Sheets {
+        &mut self.sheets
     }
 
     /// Have a clip come, all of it but its silhouette.
     #[cfg(test)]
     pub(crate) fn arrive(&mut self, layers: &Layered) {
-        if let Some(sheets) = &mut self.sheets {
-            for image in std::iter::once(&layers.base).chain(&layers.team) {
-                sheets.arrive(image.id());
-            }
+        for image in std::iter::once(&layers.base).chain(&layers.team) {
+            self.sheets.arrive(image.id());
         }
         self.note_sheets_here();
     }
@@ -1351,25 +1330,20 @@ impl ArtAssets {
     /// way, or a match that is `opening` has yet to be told
     /// ([`Self::rank_sheets`]).
     pub fn ranks_sheets(&self, opening: bool) -> bool {
-        self.sheets
-            .as_ref()
-            .is_some_and(|sheets| !sheets.all_here() || (opening && !self.placed))
+        !self.sheets.all_here() || (opening && !self.placed)
     }
 
-    /// Whether `image` is a unit sheet of the browser's that has come.
+    /// Whether `image` is a unit sheet that has come.
     pub fn can_draw_from(&self, image: &Handle<Image>) -> bool {
-        let sheet = self.sheets.as_ref().and_then(|s| s.picture(image.id()));
+        let sheet = self.sheets.picture(image.id());
         matches!(sheet, Some(Picture::Indexed(_) | Picture::FullColour))
     }
 
     /// Take note of the sheets that have come ([`SheetAnim::here`]).
     pub(super) fn note_sheets_here(&mut self) {
-        let Some(sheets) = &self.sheets else {
-            return;
-        };
         for look in self.citizens.values_mut().chain(self.units.values_mut()) {
             for sheet in look.anims.values_mut().chain(&mut look.fall) {
-                sheet.here = can_draw(&sheet.layers, sheets);
+                sheet.here = can_draw(&sheet.layers, &self.sheets);
             }
         }
     }
@@ -1412,13 +1386,10 @@ impl ArtAssets {
                 }
             }
         }
-        let Some(sheets) = &mut self.sheets else {
-            return;
-        };
+        let sheets = &mut self.sheets;
         sheets.rank(|id| wanted.get(&id.untyped()).copied().unwrap_or_default());
         self.placed = true;
         if opening {
-            let sheets = &*sheets;
             let missing = wanted.iter().filter_map(|(&id, &soon)| {
                 let sheet = id.try_typed::<Image>().ok()?;
                 (soon == Wanted::Now && sheets.awaits(sheet)).then_some(id)
@@ -1468,13 +1439,13 @@ impl ArtAssets {
             sprite_rows[row].bytes +=
                 (sprite.texels.x * sprite.texels.y) as u64 * 4 * layers as u64;
         }
-        // The website's are a byte a texel.
+        // Those that players get are a byte a texel.
         let held = |art: &CitizenArt| {
             let indexed = |sheet: &SheetAnim| {
-                let picture = self.sheets.as_ref()?.picture(sheet.layers.base.id())?;
-                matches!(picture, Picture::Indexed(_)).then_some(())
+                let picture = self.sheets.picture(sheet.layers.base.id());
+                matches!(picture, Some(Picture::Indexed(_)))
             };
-            if art.sheets().any(|sheet| indexed(sheet).is_some()) {
+            if art.sheets().any(indexed) {
                 art.bytes / 4
             } else {
                 art.bytes
@@ -2159,7 +2130,10 @@ pub fn load_art_assets(
         eras: Vec::new(),
         unit_eras: Vec::new(),
         era_keys,
-        sheets: packed().then(|| Sheets::new(images.get_handle_provider())),
+        sheets: Sheets::new(
+            images.get_handle_provider(),
+            asset_server.watching_for_changes(),
+        ),
         in_view: Vec::new(),
         placed: false,
         local: Culture::default(),
@@ -2246,9 +2220,7 @@ fn premultiply_mask(rgba: &mut [u8]) {
 
 /// A terrain texture, sampled so it repeats across the map.
 fn load_terrain(asset_server: &AssetServer, path: &str, wave_data: bool) -> Handle<Image> {
-    let path = path.to_owned();
-    #[cfg(target_arch = "wasm32")]
-    let path = crate::web_assets::world_image(path);
+    let path = crate::shipped_assets::world_image(path.to_owned());
     asset_server
         .load_builder()
         .with_settings(move |settings: &mut ImageLoaderSettings| {
@@ -2622,18 +2594,14 @@ enum Kept {
     /// `overlays::opaque_at` reads to tell where it hides a citizen. Its
     /// team layer is only ever drawn.
     Base,
-    /// None: unit sheets are only ever drawn (units are picked by box, not
-    /// by pixel), and there are dozens of them.
-    None,
 }
 
 /// An image's layers (`{layer}` in `path`), each with a copy in main memory
-/// or without one, by `kept`.
-fn load_layers(asset_server: &AssetServer, path: &str, silhouette: bool, kept: Kept) -> Layered {
-    let (base, team, outline) = layer_paths(path, silhouette);
+/// or without one, by `kept`. (A unit's come through [`Sheets`].)
+fn load_layers(asset_server: &AssetServer, path: &str, kept: Kept) -> Layered {
+    let (base, team, _) = layer_paths(path, false);
     let load = |path: String, keep: bool| -> Handle<Image> {
-        #[cfg(target_arch = "wasm32")]
-        let path = crate::web_assets::world_image(path);
+        let path = crate::shipped_assets::world_image(path);
         if keep {
             asset_server.load(path)
         } else {
@@ -2646,16 +2614,16 @@ fn load_layers(asset_server: &AssetServer, path: &str, silhouette: bool, kept: K
         }
     };
     Layered {
-        base: load(base, kept != Kept::None),
+        base: load(base, true),
         team: team.map(|path| load(path, kept == Kept::All)),
-        silhouette: outline.map(|path| load(path, kept == Kept::All)),
+        silhouette: None,
     }
 }
 
 fn sprite_art(asset_server: &AssetServer, def: &SpriteDef, density: f32) -> ArtSprite {
     let density = def.density.unwrap_or(density);
     ArtSprite {
-        layers: load_layers(asset_server, &def.path, false, Kept::Base),
+        layers: load_layers(asset_server, &def.path, Kept::Base),
         size: Vec2::new(def.size.0 as f32, def.size.1 as f32) / density,
         anchor: anchor(def.size, def.anchor),
         footprint: def.footprint / density,
@@ -2682,11 +2650,9 @@ fn casualty_clips() -> &'static HashMap<String, AnimDef> {
     })
 }
 
-/// A unit's sheets, asked of `sheets` in the browser and of the asset server
-/// elsewhere.
+/// A unit's sheets, on their way from now on.
 fn citizen_art(
-    asset_server: &AssetServer,
-    mut sheets: Option<&mut Sheets>,
+    sheets: &mut Sheets,
     layouts: &mut Assets<TextureAtlasLayout>,
     c: &CitizenDef,
     density: f32,
@@ -2700,21 +2666,14 @@ fn citizen_art(
             .sheet
             .clone()
             .unwrap_or_else(|| c.sheet.replace("{anim}", name));
-        let layers = match sheets.as_deref_mut() {
-            Some(sheets) => {
-                let (base, team, outline) = layer_paths(&path, silhouette);
-                Layered {
-                    base: sheets.ask(&base),
-                    team: team.map(|path| sheets.ask(&path)),
-                    silhouette: outline.map(|path| sheets.ask(&path)),
-                }
-            }
-            None => load_layers(asset_server, &path, silhouette, Kept::None),
+        let (base, team, outline) = layer_paths(&path, silhouette);
+        let layers = Layered {
+            base: sheets.ask(&base),
+            team: team.map(|path| sheets.ask(&path)),
+            silhouette: outline.map(|path| sheets.ask(&path)),
         };
         SheetAnim {
-            here: sheets
-                .as_deref()
-                .is_none_or(|sheets| can_draw(&layers, sheets)),
+            here: can_draw(&layers, sheets),
             layers,
             layout: layouts.add(layout),
             frames: def.frames as usize,
@@ -2845,7 +2804,7 @@ mod tests {
         }
     }
 
-    /// The art as a page has it: with its unit sheets on their way.
+    /// The art while its unit sheets are on their way.
     struct Page {
         art: ArtAssets,
         server: AssetServer,
@@ -2858,7 +2817,6 @@ mod tests {
             let world = app.world_mut();
             let server = world.resource::<AssetServer>().clone();
             let mut art = world.remove_resource::<ArtAssets>().unwrap();
-            art.as_on_a_page(world.resource::<Assets<Image>>());
             let mut layouts = Assets::<TextureAtlasLayout>::default();
             let pairs = [(Culture::European, 2)];
             art.load_looks(&pairs, &[2], false, &server, &mut layouts);
@@ -2880,7 +2838,7 @@ mod tests {
         }
 
         fn wanted(&self, image: &Handle<Image>) -> Option<Wanted> {
-            self.art.sheets.as_ref().unwrap().wanted(image.id())
+            self.art.sheets.wanted(image.id())
         }
     }
 
@@ -2925,16 +2883,12 @@ mod tests {
         let mut page = Page::new();
         page.arrive(UnitType::Infantry, CitizenAnim::Idle);
         let walk = page.clip(UnitType::Infantry, CitizenAnim::Walk).clone();
-        page.art
-            .sheets
-            .as_mut()
-            .unwrap()
-            .arrive(walk.layers.base.id());
+        page.art.sheets.arrive(walk.layers.base.id());
         page.art.note_sheets_here();
         assert!(!page.clip(UnitType::Infantry, CitizenAnim::Walk).here);
         assert!(page.art.can_draw_from(&walk.layers.base));
         let team = walk.layers.team.unwrap().id();
-        page.art.sheets.as_mut().unwrap().arrive(team);
+        page.art.sheets.arrive(team);
         page.art.note_sheets_here();
         assert!(page.clip(UnitType::Infantry, CitizenAnim::Walk).here);
     }

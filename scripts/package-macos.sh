@@ -1,21 +1,24 @@
 #!/usr/bin/env bash
 # Package the macOS app bundle and zip it.
 #
-#   scripts/package-macos.sh <client binary> <version> <output .zip>
+#   scripts/package-macos.sh <client binary> <version> <output .zip> [assets]
 #
 # Used by .github/workflows/release.yml with a universal (arm64 + x86_64)
-# binary; works the same locally with a single-architecture one. The bundle is
-# ad-hoc signed only: it is not notarized, so Gatekeeper asks the player to
-# allow it on first launch (see the download page).
+# binary; works the same locally with a single-architecture one. `assets` is a
+# folder made by scripts/stage-assets.sh, to pack the art once for several
+# packages; without it this makes its own. The bundle is ad-hoc signed only:
+# it is not notarized, so Gatekeeper asks the player to allow it on first
+# launch (see the download page).
 set -euo pipefail
 
-if [ $# -ne 3 ]; then
-  echo "usage: $0 <client binary> <version> <output .zip>" >&2
+if [ $# -lt 3 ] || [ $# -gt 4 ]; then
+  echo "usage: $0 <client binary> <version> <output .zip> [assets]" >&2
   exit 1
 fi
 binary=$1
 version=$2
 out=$3
+assets=${4:-}
 
 cd "$(dirname "$0")/.."
 
@@ -27,10 +30,14 @@ app="$stage/$app_name.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$app/Contents/MacOS/rise-of-empires"
 chmod +x "$app/Contents/MacOS/rise-of-empires"
-# The game looks for Contents/Resources/assets (see native_asset_path in
+# The game looks for Contents/Resources/assets (see packaged_asset_dir in
 # client/src/main.rs). Notices sit beside that folder, and must be in place
 # before the signature below so the signed bundle includes them.
-cp -R client/assets "$app/Contents/Resources/assets"
+if [ -n "$assets" ]; then
+  cp -R "$assets" "$app/Contents/Resources/assets"
+else
+  bash scripts/stage-assets.sh "$app/Contents/Resources/assets"
+fi
 bash scripts/stage-licenses.sh "$app/Contents/Resources/licenses"
 
 cat > "$app/Contents/Info.plist" <<PLIST

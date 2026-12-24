@@ -12,7 +12,7 @@ python3 tools/art/roster_review.py target/roster.html --check
 
 Open `target/roster.html` in a browser. The file reads sheets from this checkout. The arrow buttons step through the roster. Choose an action, drag the heading slider, switch team colour or pause to advance one frame at a time. The middle figure shows the selected heading. The flanking figures show quarter turns. **Map scale** uses the manifest's density, with a nominal two screen pixels per world pixel on a 1600-pixel-wide canvas. The default enlarges each clip to inspect detail. The viewer approximates team tint and plays the clips in place. Use the game to judge displacement and occlusion.
 
-After a site build, run the same inspection against the indexed PNGs shipped on the web.
+After a site build, run the same inspection against the indexed PNGs that players get.
 
 ```sh
 python3 tools/art/roster_review.py target/web-roster.html --assets client/dist/play/assets --check
