@@ -40,21 +40,22 @@
 //! tick or the next few, so a search keeps what it knows of each cell in
 //! arrays reused from one search to the next ([`Scratch`]) rather than hash
 //! maps. Everything is deterministic: integer costs, ordered ties, and
-//! lookups (never iteration) in hash maps.
+//! lookups (never iteration) in hash sets.
 //!
 //! [`ROAD_SPEED_PERCENT`]: crate::systems::ROAD_SPEED_PERCENT
 
 mod coasts;
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
+use std::collections::{BTreeMap, BinaryHeap, HashSet};
+use std::num::NonZeroU32;
 
 use bevy_ecs::prelude::*;
 use shared::{BuildingType, Domain, EntityId, GameMap, LandRegions, PlayerId, GRID_STEPS};
 
 use crate::components::*;
 use crate::systems::roads::Roads;
-use crate::world::WorldMap;
+use crate::world::{MapNodes, WorldMap};
 
 /// How far a unit's centre keeps from a building's edge, in tiles. Claims
 /// look for standing room by the same rule (`shared::claim_nodes`).
@@ -130,8 +131,8 @@ pub type Cell = (i32, i32);
 
 /// A quick hasher for cells. The standard one (SipHash) guards against keys
 /// chosen to collide, which cells never are, at several times the cost, and
-/// every step A* considers looks a cell up. The maps it serves are only
-/// looked things up in, so the order it would give them never matters.
+/// a search may look up thousands. The sets it serves are only looked things
+/// up in, so the order it would give them never matters.
 #[derive(Default, Clone, Copy)]
 struct CellHasher(u64);
 
@@ -157,9 +158,6 @@ impl std::hash::Hasher for CellHasher {
     }
 }
 
-/// A map keyed by cell, hashed with [`CellHasher`].
-type CellMap<V> = HashMap<Cell, V, std::hash::BuildHasherDefault<CellHasher>>;
-
 /// The cell whose centre is nearest (x, z).
 pub fn cell_of(x: f32, z: f32) -> Cell {
     let steps = GRID_STEPS as f32;
@@ -170,14 +168,22 @@ pub fn cell_centre(cell: Cell) -> (f32, f32) {
     shared::grid_position(cell.0, cell.1)
 }
 
-/// Which building or resource node blocks each cell, rebuilt when they
-/// change.
+/// Something solid: its id, the centre of its square, and half its side.
+type Solid = (EntityId, f32, f32, f32);
+
+/// Which building, tree or peak blocks each cell, kept up to date as
+/// buildings come and go.
+///
+/// Late in a match a building is laid or lost every few ticks, among
+/// thousands of trees that never change. So only the cells of what came or
+/// went are looked at again.
 #[derive(Resource, Default)]
 pub struct Obstacles {
-    /// (id, x, z, half the side of its solid square) of everything that
-    /// blocks, by id.
-    buildings: Vec<(EntityId, f32, f32, f32)>,
-    cells: CellMap<EntityId>,
+    /// The trees and peaks that block, in id order.
+    nodes: Vec<Solid>,
+    /// The buildings that do, in id order.
+    buildings: Vec<Solid>,
+    cells: Blocked,
     /// The gates among them, and whose each is: it lets only their units
     /// through.
     gates: BTreeMap<EntityId, PlayerId>,
@@ -186,9 +192,7 @@ pub struct Obstacles {
 impl Obstacles {
     /// Set the gates among what blocks, and whose each is.
     pub fn set_gates(&mut self, gates: BTreeMap<EntityId, PlayerId>) {
-        if gates != self.gates {
-            self.gates = gates;
-        }
+        self.gates = gates;
     }
 
     /// Whether `building` is a gate that lets `player`'s units through.
@@ -196,41 +200,171 @@ impl Obstacles {
         player.is_some() && self.gates.get(&building).copied() == player
     }
 
-    /// Rebuild from what blocks, given in id order.
-    pub fn set(&mut self, buildings: Vec<(EntityId, f32, f32, f32)>) {
-        if buildings == self.buildings {
-            return;
-        }
-        let mut cells = CellMap::default();
-        let steps = GRID_STEPS as f32;
-        for &(id, x, z, half) in &buildings {
-            let reach = half + UNIT_RADIUS;
-            let (lo_x, hi_x) = (((x - reach) * steps).floor(), ((x + reach) * steps).ceil());
-            let (lo_z, hi_z) = (((z - reach) * steps).floor(), ((z + reach) * steps).ceil());
-            for cz in lo_z as i32..=hi_z as i32 {
-                for cx in lo_x as i32..=hi_x as i32 {
-                    let (px, pz) = cell_centre((cx, cz));
-                    if (px - x).abs() < reach && (pz - z).abs() < reach {
-                        // Overlapping buildings: the older one owns the cell.
-                        cells.entry((cx, cz)).or_insert(id);
-                    }
+    /// Set the trees and peaks, given in id order.
+    pub fn set_nodes(&mut self, nodes: Vec<Solid>) {
+        let were = std::mem::replace(&mut self.nodes, nodes);
+        let all = self.nodes.iter().chain(&self.buildings);
+        self.cells.change(&were, &self.nodes, all);
+    }
+
+    /// Set the buildings that block, given in id order.
+    pub fn set(&mut self, buildings: Vec<Solid>) {
+        let were = std::mem::replace(&mut self.buildings, buildings);
+        let all = self.nodes.iter().chain(&self.buildings);
+        self.cells.change(&were, &self.buildings, all);
+    }
+
+    /// The building, tree or peak blocking `cell`, if any: the older one
+    /// where two do.
+    pub fn building_at(&self, cell: Cell) -> Option<EntityId> {
+        let id = *self.cells.ids.get(self.cells.index(cell)?)?;
+        id.map(|id| EntityId(id.get().into()))
+    }
+
+    /// Everything that blocks: (id, x, z, half the side of its solid
+    /// square).
+    pub fn solids(&self) -> impl Iterator<Item = &Solid> {
+        self.nodes.iter().chain(&self.buildings)
+    }
+}
+
+/// What blocks each cell, in an array over the middle of the map as far out
+/// as anything does.
+#[derive(Default)]
+struct Blocked {
+    /// How far the array goes from the middle of the map on either axis, in
+    /// cells.
+    reach: i32,
+    /// The id of what blocks each cell, row by row. Ids are counted up from
+    /// 1, and no match comes to one past 32 bits.
+    ids: Vec<Option<NonZeroU32>>,
+}
+
+impl Blocked {
+    /// Where `cell` is in the array, unless it is further out.
+    fn index(&self, (x, z): Cell) -> Option<usize> {
+        let side = 2 * self.reach as usize + 1;
+        // Below the reach, a coordinate wraps round to a huge one.
+        let x = x.wrapping_add(self.reach) as u32 as usize;
+        let z = z.wrapping_add(self.reach) as u32 as usize;
+        (x < side && z < side).then(|| z * side + x)
+    }
+
+    /// Bring the cells up to date with what has come and gone: `were` is now
+    /// `are`, both in id order, among `all` there is now.
+    fn change<'a>(&mut self, were: &[Solid], are: &[Solid], all: impl Iterator<Item = &'a Solid>) {
+        // One that moved has gone from one place and is new in another.
+        let (gone, new) = (missing(were, are), missing(are, were));
+        for solid in &gone {
+            for cell in blocked_by(solid) {
+                if let Some(at) = self.index(cell) {
+                    self.ids[at] = self.ids[at].filter(|id| u64::from(id.get()) != solid.0 .0);
                 }
             }
         }
-        self.buildings = buildings;
-        self.cells = cells;
+        // What shared a cell with one that has gone has it back. Where many
+        // went at once, everything is put down again: that takes no longer.
+        if !gone.is_empty() {
+            let many = gone.len() > MANY_GONE;
+            for solid in all.filter(|solid| many || gone.iter().any(|gone| touch(gone, solid))) {
+                self.block(solid);
+            }
+        }
+        for solid in &new {
+            self.block(solid);
+        }
     }
 
-    /// The building blocking `cell`, if any.
-    pub fn building_at(&self, cell: Cell) -> Option<EntityId> {
-        self.cells.get(&cell).copied()
+    /// Put `solid` on its cells. Where something else stands as well, the
+    /// older one has the cell.
+    fn block(&mut self, solid: &Solid) {
+        let &(id, x, z, _) = solid;
+        let id = u32::try_from(id.0).ok().and_then(NonZeroU32::new);
+        let id = id.expect("ids are counted up from 1");
+        self.make_room(((x.abs().max(z.abs()) + blocks_to(solid)) * GRID_STEPS as f32).ceil());
+        for cell in blocked_by(solid) {
+            let Some(at) = self.index(cell) else {
+                continue;
+            };
+            if self.ids[at].is_none_or(|other| id < other) {
+                self.ids[at] = Some(id);
+            }
+        }
     }
 
-    /// Everything that blocks, in id order: (id, x, z, half the side of
-    /// its solid square).
-    pub fn solids(&self) -> &[(EntityId, f32, f32, f32)] {
-        &self.buildings
+    /// Have the array go at least `reach` cells out, though no further than
+    /// a search does. It at least doubles, so that it is seldom laid out
+    /// anew.
+    fn make_room(&mut self, reach: f32) {
+        let reach = (reach as i32).min(FURTHEST_OUT);
+        if reach <= self.reach {
+            return;
+        }
+        let reach = reach.max(2 * self.reach).clamp(64, FURTHEST_OUT);
+        let mut wider = Self {
+            reach,
+            ids: vec![None; (2 * reach as usize + 1).pow(2)],
+        };
+        let side = 2 * self.reach as usize + 1;
+        for (row, z) in self.ids.chunks_exact(side).zip(-self.reach..) {
+            let from = wider.index((-self.reach, z)).expect("it is wider");
+            wider.ids[from..from + side].copy_from_slice(row);
+        }
+        *self = wider;
     }
+}
+
+/// No map goes further out from its middle than this, in cells. In a save
+/// somebody has been at, something may stand further out. Nobody gets there.
+const FURTHEST_OUT: i32 = 1023;
+
+/// More solid things than this gone in one tick, as when a player is beaten,
+/// have everything put down on the cells again ([`Blocked::change`]).
+const MANY_GONE: usize = 32;
+
+/// Those of `these` that are not among `those`, both in id order.
+fn missing(these: &[Solid], those: &[Solid]) -> Vec<Solid> {
+    let mut those = those.iter().peekable();
+    let mut missing = these.to_vec();
+    missing.retain(|solid| {
+        while those.next_if(|other| other.0 < solid.0).is_some() {}
+        those.peek() != Some(&solid)
+    });
+    missing
+}
+
+/// How far from the middle of its square something solid blocks cells: a
+/// walker's room past the edge.
+fn blocks_to(solid: &Solid) -> f32 {
+    solid.3 + UNIT_RADIUS
+}
+
+/// The cells `solid` blocks: those with their centre in its square or less
+/// than a walker's room from it.
+fn blocked_by(solid: &Solid) -> impl Iterator<Item = Cell> {
+    let &(_, x, z, _) = solid;
+    let reach = blocks_to(solid);
+    let steps = GRID_STEPS as f32;
+    let span = |at: f32| {
+        let (lo, hi) = (
+            ((at - reach) * steps).floor(),
+            ((at + reach) * steps).ceil(),
+        );
+        lo as i32..=hi as i32
+    };
+    let columns = span(x);
+    span(z)
+        .flat_map(move |cz| columns.clone().map(move |cx| (cx, cz)))
+        .filter(move |&cell| {
+            let (px, pz) = cell_centre(cell);
+            (px - x).abs() < reach && (pz - z).abs() < reach
+        })
+}
+
+/// Whether two solid things may block the same cell.
+fn touch(a: &Solid, b: &Solid) -> bool {
+    let reach = blocks_to(a) + blocks_to(b);
+    (a.1 - b.1).abs() < reach && (a.2 - b.2).abs() < reach
 }
 
 /// Who is walking, for deciding what blocks them.
@@ -443,31 +577,51 @@ pub fn step_free(
 
 /// Keep [`Obstacles`] in step with the buildings, trees and mountains on
 /// the map.
+#[allow(clippy::type_complexity)]
 pub fn obstacle_system(
     mut obstacles: ResMut<Obstacles>,
+    nodes: Res<MapNodes>,
     buildings: Query<(&SimEntity, &SimPosition, &Building, &Owner)>,
-    nodes: Query<(&SimEntity, &SimPosition, &ResourceNode)>,
+    // New ones, and those that have changed hands.
+    changed: Query<
+        (),
+        (
+            With<Building>,
+            Or<(Changed<Building>, Changed<SimPosition>, Changed<Owner>)>,
+        ),
+    >,
+    // How many there were. With none of them new, it tells whether any have
+    // gone.
+    mut were: Local<usize>,
 ) {
-    let gates: BTreeMap<EntityId, PlayerId> = buildings
+    if nodes.is_changed() {
+        // Fish sites are not solid.
+        let solid = nodes
+            .all()
+            .iter()
+            .filter(|node| node.resource.solid_half() > 0.0);
+        let solid = solid.map(|node| {
+            let [x, _, z] = node.position;
+            (node.id, x, z, node.resource.solid_half())
+        });
+        obstacles.set_nodes(solid.collect());
+    }
+    let are = buildings.iter().len();
+    if std::mem::replace(&mut *were, are) == are && changed.is_empty() {
+        return;
+    }
+    let gates = buildings
         .iter()
         .filter(|(.., b, _)| b.building_type == BuildingType::Gate)
-        .map(|(sim, .., owner)| (sim.id, owner.player_id))
-        .collect();
-    obstacles.set_gates(gates);
-    let mut list: Vec<(EntityId, f32, f32, f32)> = buildings
+        .map(|(sim, .., owner)| (sim.id, owner.player_id));
+    obstacles.set_gates(gates.collect());
+    let mut solid: Vec<Solid> = buildings
         .iter()
         .filter(|(_, _, b, _)| b.building_type != BuildingType::Farm)
         .map(|(sim, pos, b, _)| (sim.id, pos.x, pos.z, b.footprint as f32 / 2.0))
-        .chain(
-            nodes
-                .iter()
-                // Fish sites are not solid.
-                .filter(|(.., node)| node.resource_type.solid_half() > 0.0)
-                .map(|(sim, pos, node)| (sim.id, pos.x, pos.z, node.resource_type.solid_half())),
-        )
         .collect();
-    list.sort_by_key(|row| row.0);
-    obstacles.set(list);
+    solid.sort_unstable_by_key(|solid| solid.0);
+    obstacles.set(solid);
 }
 
 /// How much searching for paths each player's units have had lately, in
@@ -1929,6 +2083,8 @@ fn smooth(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
     use shared::MapKind;
 
@@ -2022,6 +2178,87 @@ mod tests {
         // Nor may they stand in it.
         assert!(!cell_free(&map, &obstacles, &theirs, cell_of(5.0, 0.0)));
         assert!(cell_free(&map, &obstacles, &mine, cell_of(5.0, 0.0)));
+    }
+
+    /// That `obstacles` say of every cell what `solids` do, looked at one by
+    /// one: the oldest of those that block it.
+    fn says_the_same(obstacles: &Obstacles, solids: &[Solid]) {
+        let mut cells: HashMap<Cell, EntityId> = HashMap::new();
+        for &(id, x, z, half) in solids {
+            let reach = half + UNIT_RADIUS;
+            let (middle, far) = (cell_of(x, z), (reach * GRID_STEPS as f32) as i32 + 2);
+            for cell in (-far..=far).flat_map(|dx| (-far..=far).map(move |dz| (dx, dz))) {
+                let cell = (middle.0 + cell.0, middle.1 + cell.1);
+                let centre = cell_centre(cell);
+                if (centre.0 - x).abs() < reach && (centre.1 - z).abs() < reach {
+                    let oldest = cells.entry(cell).or_insert(id);
+                    *oldest = id.min(*oldest);
+                }
+            }
+        }
+        for (&cell, &id) in &cells {
+            assert_eq!(obstacles.building_at(cell), Some(id), "{cell:?}");
+        }
+        let blocked = obstacles.cells.ids.iter().flatten().count();
+        assert_eq!(blocked, cells.len(), "cells blocked by nothing");
+    }
+
+    #[test]
+    fn what_blocks_a_cell_is_right_after_any_coming_and_going() {
+        let mut next = sequence(99);
+        let mut last = 0;
+        let mut some = |many: i32, span: i32, next: &mut dyn FnMut(i32) -> i32| -> Vec<Solid> {
+            (0..many)
+                .map(|_| {
+                    last += 1;
+                    let mut at = || (next(4 * span) - 2 * span) as f32 / 2.0;
+                    let (x, z) = (at(), at());
+                    let half = [0.3, 0.5, 0.6, 1.0, 1.3, 2.0, 2.5][next(7) as usize];
+                    (EntityId(last), x, z, half)
+                })
+                .collect()
+        };
+        let mut obstacles = Obstacles::default();
+        assert_eq!(obstacles.building_at((0, 0)), None);
+        // Close together, so that most share their cells with others.
+        let mut nodes = some(60, 12, &mut next);
+        let mut buildings: Vec<Solid> = Vec::new();
+        obstacles.set_nodes(nodes.clone());
+        for turn in 0..200 {
+            // Now and then many go at once, and nearly all.
+            let go = [0, 1, 1, 2, 3, MANY_GONE + 8][next(6) as usize];
+            for _ in 0..go.min(buildings.len()) {
+                buildings.remove(next(buildings.len() as i32) as usize);
+            }
+            buildings.extend(some([0, 1, 2, 12][next(4) as usize], 12, &mut next));
+            if let Some(moved) = buildings.first_mut().filter(|_| turn % 5 == 0) {
+                moved.1 += 1.5;
+            }
+            if turn % 40 == 39 {
+                // Further out than anything so far.
+                buildings.extend(some(4, 2 * turn, &mut next));
+                nodes.extend(some(4, 2 * turn, &mut next));
+                obstacles.set_nodes(nodes.clone());
+            }
+            obstacles.set(buildings.clone());
+            says_the_same(&obstacles, &[&nodes[..], &buildings[..]].concat());
+        }
+        let far_off = [i32::MIN, -5000, 5000, i32::MAX];
+        for cell in far_off.iter().flat_map(|&x| far_off.map(|z| (x, z))) {
+            assert_eq!(obstacles.building_at(cell), None);
+        }
+        obstacles.set(Vec::new());
+        obstacles.set_nodes(Vec::new());
+        says_the_same(&obstacles, &[]);
+
+        // Nor does something further off than any map goes take up the
+        // memory for all the cells on the way there.
+        let near = (EntityId(1), 0.0, 0.0, 1.0);
+        obstacles.set(vec![near, (EntityId(2), 1e9, 0.0, 1.0)]);
+        says_the_same(&obstacles, &[near]);
+        assert_eq!(obstacles.building_at((2_000_000_000, 0)), None);
+        obstacles.set(vec![near]);
+        says_the_same(&obstacles, &[near]);
     }
 
     #[test]
@@ -3131,7 +3368,6 @@ mod tests {
             let (scattered, roads) = scattered(&map, &mut next);
             let mut solids: Vec<(f32, f32, f32)> = scattered
                 .solids()
-                .iter()
                 .map(|&(_, x, z, half)| (x, z, half))
                 .collect();
             let span = 2 * map.half() - 40;

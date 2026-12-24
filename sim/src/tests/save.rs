@@ -396,6 +396,20 @@ fn a_save_of_another_world_is_refused() {
         SimRuntime::restore(&fewer),
         Err(RestoreError::Damaged(_))
     ));
+
+    // And one with an id no match has given out.
+    let mut nobody = saved.clone();
+    nobody.entities[0].id = 0;
+    let too_many = SavedMatch {
+        next_id: 1 << 40,
+        ..saved.clone()
+    };
+    for wrong in [nobody, too_many] {
+        assert!(matches!(
+            SimRuntime::restore(&wrong),
+            Err(RestoreError::Damaged(_))
+        ));
+    }
     assert!(SimRuntime::restore(&saved).is_ok());
 }
 
