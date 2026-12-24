@@ -287,7 +287,7 @@ pub struct Settings {
     pub music_volume: f32,
     /// Units, combat, the interface and alerts, linear in [`Self::VOLUME_RANGE`].
     pub effects_volume: f32,
-    /// Markets, workshops, harbors and construction, linear in [`Self::VOLUME_RANGE`].
+    /// People and workshops at work, and nature, linear in [`Self::VOLUME_RANGE`].
     pub ambience_volume: f32,
 }
 

@@ -135,9 +135,10 @@ mod tests {
 
     #[test]
     fn shipped_clips_decode_and_have_the_right_layout() {
-        for (key, channels) in super::super::Cue::ALL
-            .iter()
-            .map(|c| (c.key(), 1))
+        let beds = super::super::nature::BEDS.iter().map(|bed| bed.file);
+        for (key, channels) in super::super::Cue::all()
+            .flat_map(|cue| cue.files().iter().map(|&key| (key, 1)))
+            .chain(beds.map(|key| (key, 2)))
             .chain(super::super::music::TRACKS.iter().map(|&key| (key, 2)))
         {
             let bytes = std::fs::read(format!("assets/audio/{key}.mp3")).unwrap();

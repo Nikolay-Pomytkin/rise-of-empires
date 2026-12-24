@@ -20,6 +20,7 @@ use super::theme::{self, palette};
 use crate::cities::CityNames;
 use crate::session::SimSession;
 use crate::settings::Settings;
+use crate::sound::{Cue, Told};
 
 /// The most lines shown at once.
 const LINES: usize = 6;
@@ -37,6 +38,8 @@ const LOG_MAX: f32 = 372.0;
 /// What kind of thing happened: it picks the line's colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Happening {
+    /// A city of the player's own, its town center finished.
+    Founded,
     Built,
     Trained,
     Gain,
@@ -49,12 +52,23 @@ pub enum Happening {
 impl Happening {
     fn color(self) -> Color32 {
         match self {
-            Happening::Built => palette::GOLD_BRIGHT,
+            Happening::Founded | Happening::Built => palette::GOLD_BRIGHT,
             Happening::Trained => palette::PARCHMENT,
             Happening::Gain => palette::BONUS,
             Happening::Research => palette::KNOWLEDGE,
             Happening::Loss => palette::DANGER,
             Happening::Note => palette::PARCHMENT_DIM,
+        }
+    }
+
+    /// What it sounds like, wherever the camera is. Research and ages have
+    /// their chimes, and a loss in battle has been heard already.
+    fn cue(self) -> Option<Cue> {
+        match self {
+            Happening::Founded => Some(Cue::Founded),
+            Happening::Built => Some(Cue::Built),
+            Happening::Trained => Some(Cue::Trained),
+            _ => None,
         }
     }
 
@@ -194,7 +208,7 @@ pub fn happenings(before: &Seen, now: &Seen, names: &Names) -> Vec<(String, Happ
         if finished && !was_finished && !before.others.contains(id) {
             match (building, (names.city)(*id)) {
                 (BuildingType::TownCenter, Some(city)) => {
-                    out.push((format!("{city} founded"), Happening::Built));
+                    out.push((format!("{city} founded"), Happening::Founded));
                 }
                 _ => out.push((
                     format!("{} completed", (names.building)(building)),
@@ -352,6 +366,7 @@ pub fn track_events(
     session: NonSend<SimSession>,
     cities: Res<CityNames>,
     mut log: ResMut<EventLog>,
+    mut told: MessageWriter<Told>,
 ) {
     let paused = *state.get() == crate::game_state::GameState::Paused && !session.remote;
     if !paused {
@@ -412,6 +427,7 @@ pub fn track_events(
     let at = log.clock;
     for (text, kind) in happenings(&before, &now, &names) {
         log.lines.push_back((text, kind, at));
+        told.write_batch(kind.cue().map(Told));
     }
     while log.lines.len() > LINES {
         log.lines.pop_front();
@@ -787,7 +803,7 @@ mod tests {
         assert_eq!(
             lines,
             [
-                ("Moscow founded".to_owned(), Happening::Built),
+                ("Moscow founded".to_owned(), Happening::Founded),
                 ("Researched tech masonry".to_owned(), Happening::Research),
                 ("age feudal reached".to_owned(), Happening::Research),
             ]

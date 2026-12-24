@@ -6,7 +6,7 @@ use shared::{BuildingCategory, BuildingType};
 
 use super::floating::{self, COLUMNS, HEAD_GAP, TILE_GAP};
 use super::tile::Words;
-use super::{cost, icon_tooltip, palette, theme, tooltip, tutorial_glow, Tile};
+use super::{cost, icon_tooltip, palette, refuse, theme, tooltip, tutorial_glow, Tile};
 use crate::input::{BuildingPlacementState, InputState};
 use crate::ui::{BarLayout, Pin, Pins};
 
@@ -139,6 +139,9 @@ fn click(response: &egui::Response, entry: &Entry) -> Option<Action> {
     } else if response.clicked() && entry.tile.enabled {
         Some(Action::Place(entry.kind))
     } else {
+        if response.clicked() {
+            refuse(&response.ctx);
+        }
         if entry.tile.enabled || entry.tile.pin.is_some() {
             response
                 .clone()

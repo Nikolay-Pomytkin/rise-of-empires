@@ -438,9 +438,11 @@ pub fn handle_pointer(
                             });
                             placement.placing = None;
                             placement.wall_from = None;
+                        } else {
+                            session.feedback.refuse();
                         }
                     }
-                    _ => {}
+                    (_, None) => session.feedback.refuse(),
                 }
             }
             return;
@@ -458,6 +460,7 @@ pub fn handle_pointer(
                 )
                 .is_some()
                 {
+                    session.feedback.refuse();
                     return;
                 }
                 session.enqueue(GameCommand::Build {

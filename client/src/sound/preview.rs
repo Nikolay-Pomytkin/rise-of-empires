@@ -72,12 +72,12 @@ impl Mixer {
             ),
             (
                 Sample::Effects,
-                Cue::Research.key(),
+                Cue::Research.files()[0],
                 Cue::Research.volume(settings),
             ),
             (
                 Sample::Ambience,
-                Cue::Market.key(),
+                Cue::Market.files()[0],
                 Cue::Market.volume(settings),
             ),
         ];
