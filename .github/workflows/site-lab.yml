@@ -1,0 +1,54 @@
+# Builds work in progress for the browser. Throwaway: this branch is written anew for every run and never merged.
+name: Site lab
+on:
+  push:
+    branches: ['lab/site-**']
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: never
+  RUSTFLAGS: -D warnings -C target-feature=+simd128
+  CARGO_PROFILE_RELEASE_STRIP: none
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+          targets: wasm32-unknown-unknown
+      - uses: jetli/trunk-action@v0.5.1
+        with:
+          version: v0.22.2
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: wasm-cargo-1.100.1-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            wasm-cargo-1.100.1-
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install Pillow numpy
+      - name: Build
+        run: |
+          mkdir -p target; export ROE_WEB_SPRITES=$PWD/target/web-sprites; rm -rf "$ROE_WEB_SPRITES"; mkdir -p "$ROE_WEB_SPRITES"
+          python3 scripts/pack-units.py client/assets/sprites/units "$ROE_WEB_SPRITES/units" > /dev/null &
+          python3 scripts/pack-world.py client/assets/sprites "$ROE_WEB_SPRITES" > /dev/null
+          wait
+          rm -rf client/dist target/wasm-bindgen
+          (cd client && env -u NO_COLOR trunk build --release --public-url /play/ --dist dist/play)
+          mkdir -p out/play/assets; cp -R client/dist/play/*.js client/dist/play/*.wasm client/dist/play/index.html out/play/; cp -R client/dist/play/snippets out/play/ || true
+          cp -R client/dist/play/assets/shaders out/play/assets/; ls -la out/play
+      - uses: actions/upload-artifact@v7
+        with:
+          name: site
+          path: out
