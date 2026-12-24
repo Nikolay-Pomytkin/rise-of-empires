@@ -139,8 +139,9 @@ mod tests {
     use crate::SimRuntime;
     use shared::{AiDifficulty, MapKind, Opening, SkirmishSetup};
 
-    /// On many maps of a kind, nobody has much less of the trees and the
-    /// peaks within reach than is usual there.
+    /// On many maps of a kind nobody has much less of the trees and the peaks
+    /// within reach than is usual there, and everybody has two seeps of oil
+    /// and two rare sites on their own land.
     fn everyone_has_a_share(kind: MapKind) {
         for seed in 0..24 {
             let setup = SkirmishSetup {
@@ -148,17 +149,42 @@ mod tests {
                 opening: [Opening::Waterside, Opening::Inland][seed as usize % 2],
                 ..SkirmishSetup::against_ai(1 + (seed / 2) as u8 % 7, AiDifficulty::Hard)
             };
-            let (mut runtime, _) = SimRuntime::start_match(20, seed, &setup);
-            let map = runtime.map().clone();
+            let (runtime, _) = SimRuntime::start_match(20, seed, &setup);
+            let map = runtime.map();
             let regions = map.land_regions();
+            // Counted here on its own, on the start's land and `reach` tiles
+            // round it.
+            let each = |wanted: ResourceType, reach: f32| -> Vec<usize> {
+                let count = |&(sx, sz): &Point| {
+                    let near = |node: &&shared::MapNode| {
+                        let (x, z) = (node.position[0], node.position[2]);
+                        node.resource == wanted
+                            && distance(sx, sz, x, z) <= reach
+                            && regions.at(x, z) == regions.at(sx, sz)
+                    };
+                    runtime.nodes().iter().filter(near).count()
+                };
+                map.starts().iter().map(count).collect()
+            };
             for resource in [ResourceType::Wood, ResourceType::Stone] {
-                let have = within_reach(runtime.world_mut(), &map, &regions, resource);
+                let have = each(resource, 40.0);
                 let usual = have.iter().sum::<usize>() / have.len();
                 let least = have.iter().min().expect("starts");
                 assert!(
                     100 * least >= 70 * usual,
                     "{kind:?}, seed {seed}: {resource:?} within reach {have:?}"
                 );
+            }
+            let oil = each(ResourceType::Oil, BORDER_RADIUS);
+            assert!(
+                oil.iter().all(|&n| n >= 2),
+                "{kind:?}, seed {seed}: {oil:?}"
+            );
+            for &(sx, sz) in map.starts() {
+                let rares = runtime.rares().iter().filter(|site| {
+                    distance(sx, sz, site.position[0], site.position[2]) <= BORDER_RADIUS
+                });
+                assert!(rares.count() >= 2, "{kind:?}, seed {seed}: no rares");
             }
         }
     }
