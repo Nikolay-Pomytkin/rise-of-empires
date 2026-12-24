@@ -1,0 +1,11 @@
+client/src/by_field.rs
+client/src/main.rs
+client/src/net.rs
+client/src/save_load.rs
+client/src/settings.rs
+client/src/ui/main_menu.rs
+client/src/ui/multiplayer.rs
+client/src/ui/saves/crown.rs
+client/src/update.rs
+protocol/src/messages.rs
+server/src/connection.rs
