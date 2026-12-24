@@ -1033,6 +1033,7 @@ fn opponents() -> Page {
     );
     body.push_str("<p>On Medium and Hard they train the soldiers that beat the ones they have seen, so an army of one kind won't last: archers will meet cavalry, cavalry will meet infantry and infantry will meet archers. What they haven't seen they can't answer. They also have more of the soldiers that their ruler makes stronger.</p>\n");
     body.push_str("<p>Opponents can guard gates and narrow approaches, send home the wounded of a large army and call an expedition back to defend the capital. On water maps they can send a warship to cover a landing and wait for most soldiers to get ashore before advancing.</p>\n");
+    body.push_str("<p>A wall holds an army up, on every level, until it has broken through a piece of it: everybody near goes for the same one, and a few seconds are enough for eight soldiers. Keep soldiers behind it, best of all archers, who shoot over it. Soldiers can't fight from their boats, so where your beach is walled up they land beside your borders and come from there. An island with a wall along every beach keeps them out, but not their ships.</p>\n");
     let _ = writeln!(
         body,
         "<p>In a match won by <a href=\"victory.html#wonders\">wonders</a>, an opponent that raises wonders goes for all {wonders}: one in every city of its that has room, each as soon as it can pay for one (it saves up only for its first), and one that founds cities founds up to {wonders} of them.</p>",

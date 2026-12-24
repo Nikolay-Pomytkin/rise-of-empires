@@ -17,6 +17,7 @@
 //! given, that generator's state included.
 
 mod assault;
+mod breach;
 mod economy;
 mod growth;
 mod intel;
@@ -25,13 +26,14 @@ mod muster;
 mod scouts;
 mod strategy;
 mod tactics;
+use breach::Shore;
 use intel::{Intel, Sight, Sighting};
 use land::Standing;
 #[cfg(test)]
 pub(crate) use muster::{answer_to, expected};
 use scouts::Scouting;
 pub use strategy::Strategy;
-use tactics::Campaign;
+use tactics::{ids, Campaign};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1858,6 +1860,7 @@ impl<'a> Turn<'a> {
         let target = self
             .enemy_cities()
             .filter(|city| sails || !self.across_water(home, city))
+            .filter(|city| self.shore(home.point(), city) != Shore::Closed)
             .min_by(|a, b| {
                 let da = shared::distance(home.x, home.z, a.x, a.z);
                 let db = shared::distance(home.x, home.z, b.x, b.z);
@@ -1866,19 +1869,9 @@ impl<'a> Turn<'a> {
         let Some(target) = target else {
             return false;
         };
-        let free: Vec<EntityId> = self
-            .army()
-            .iter()
-            .filter(|u| !u.engaged && !u.moving)
-            .map(|u| u.id)
-            .collect();
-        if !free.is_empty() {
-            self.commands.push(GameCommand::AttackMove {
-                entities: free,
-                target_x: target.x,
-                target_z: target.z,
-            });
-        }
+        let free = self.break_through(self.army(), target);
+        let on = self.go_round(free, target);
+        self.advance_on(ids(&on), target.point());
         true
     }
 
@@ -4774,6 +4767,7 @@ fn muster_post(home: &BuildingView, index: usize) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     mod assault;
+    mod breach;
     mod growth;
     mod intel;
     mod land;

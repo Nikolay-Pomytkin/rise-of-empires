@@ -781,6 +781,56 @@ fn even_easy_can_settle_a_port_from_an_inland_start() {
 }
 
 #[test]
+fn an_army_gets_into_a_walled_town_by_one_piece_of_the_wall() {
+    // Eight soldiers before the walls round player 1's town. One of them
+    // needs a minute for a piece, all together a few seconds, and there is
+    // more of the wall on either side of the gap to hack at.
+    for level in [AiDifficulty::Easy, AiDifficulty::Medium, AiDifficulty::Hard] {
+        let setup = SkirmishSetup {
+            map: MapKind::Open,
+            ..SkirmishSetup::against_ai(1, level)
+        };
+        let mut runtime = SimRuntime::start_skirmish(20, 12345, &setup).0;
+        let (us, them) = (PlayerId(1), PlayerId(2));
+        run(&mut runtime, 1);
+        let home = runtime.map().starts()[0];
+        let far = |x: f32, z: f32| distance(x, z, home.0, home.1);
+        let wall = runtime.building_def(BuildingType::Wall).expect("walls");
+        let wall = wall.clone();
+        let tiles = (-30..=30).flat_map(|z| (-30..=30).map(move |x| (x, z)));
+        let ring: Vec<(i32, i32)> = tiles
+            .map(|(x, z)| (home.0 as i32 + x, home.1 as i32 + z))
+            .filter(|&(x, z)| walls::on_border(runtime.map(), runtime.territory(), us, x, z))
+            .collect();
+        for &(x, z) in &ring {
+            super::spawn_finished(&mut runtime, &wall, us, (x as f32, z as f32));
+        }
+        let foes = runtime.map().starts()[1];
+        let way = 27. / far(foes.0, foes.1);
+        let before = |from: f32, to: f32| from + (to - from) * way;
+        let (x, z) = (before(home.0, foes.0), before(home.1, foes.1));
+        let army: Vec<EntityId> = (0..8)
+            .map(|i| {
+                let at = (x + (i % 3) as f32, z + (i / 3) as f32);
+                super::spawn_unit_at(&mut runtime, UnitType::Infantry, them, at)
+            })
+            .collect();
+        let mut opponents = runtime
+            .world_mut()
+            .resource_mut::<crate::systems::AiPlayers>();
+        let profile = opponents.profile_mut(them).expect("a computer opponent");
+        (profile.first_attack, profile.soldiers) = (0, 4);
+
+        let snapshot = run(&mut runtime, 35 * 20);
+        let left = count(&snapshot, us, EntityType::Building(BuildingType::Wall));
+        assert_eq!(left, ring.len() - 1, "{level:?}");
+        let soldiers = snapshot.entities.iter().filter(|e| army.contains(&e.id));
+        let there = soldiers.filter(|e| far(e.position[0], e.position[2]) < 8.);
+        assert!(there.count() >= 6, "{level:?} is still outside");
+    }
+}
+
+#[test]
 fn an_opponent_mends_its_town_after_a_raid() {
     let mut runtime = start(1, AiDifficulty::Medium);
     let opponent = PlayerId(2);
