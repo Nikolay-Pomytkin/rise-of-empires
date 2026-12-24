@@ -764,7 +764,6 @@ impl<'a> Turn<'a> {
         let fields = self.view.buildings.iter().filter(|b| {
             rival(b.owner)
                 && !b.under_construction
-                && !b.assimilating
                 && self.def(b.building_type).is_some_and(|d| d.squadrons > 0)
         });
         let mut bases: BTreeMap<EntityId, (Point, u8)> =
@@ -832,12 +831,11 @@ impl<'a> Turn<'a> {
         if guns.len() >= BATTERIES * BATTERY {
             return Vec::new();
         }
-        // A castle stands more bombs than anyone sends.
-        let unguarded = [kind, BuildingType::Castle];
         let insides = self.insides();
         let mut posts: Vec<(f32, Point)> = self
             .own_buildings()
-            .filter(|b| !b.assimilating && !unguarded.contains(&b.building_type))
+            // A castle stands more bombs than anyone sends.
+            .filter(|b| !b.assimilating && b.building_type != BuildingType::Castle)
             .filter_map(|b| {
                 // One that is going up will be worth it by then.
                 let (at, cost) = ((b.x, b.z), self.cost_of_losing(b));

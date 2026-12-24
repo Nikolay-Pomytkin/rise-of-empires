@@ -302,6 +302,21 @@ fn bombs_are_for_ships_and_engines_and_of_two_alike_the_one_that_takes_fewer() {
 }
 
 #[test]
+fn it_bombs_nothing_where_it_has_never_been() {
+    let well = (56.0, 6.0);
+    let mut table = front(INDUSTRIAL);
+    airfield(&mut table, ME, (-8.0, 8.0), (3, 1));
+    standing(&mut table, RIVAL, BuildingType::OilWell, well);
+    let mut seen = Exploration::new(table.map.half());
+    seen.see(ME, 0.0, 0.0, 45.0);
+    table.explored = Some(seen.clone());
+    assert_eq!(raids(&table), []);
+    seen.see(ME, well.0, well.1, 3.0);
+    table.explored = Some(seen);
+    assert_eq!(raids(&table), [(well, 3)]);
+}
+
+#[test]
 fn it_bombs_nothing_that_costs_it_more_than_it_is_worth() {
     let well = (56.0, 6.0);
     let mut table = front(INDUSTRIAL);
@@ -547,6 +562,10 @@ fn guns_stand_by_what_can_be_bombed_where_there_is_room_for_them() {
     building_mut(&mut table, well).under_construction = true;
     let gun = next_gun(&table, &hard()).unwrap();
     assert!(apart(gun, bombed) <= 6.0, "{gun:?}");
+    // One in a city it has just taken isn't its own yet.
+    building_mut(&mut table, well).assimilating = true;
+    assert_eq!(next_gun(&table, &hard()), None);
+    building_mut(&mut table, well).assimilating = false;
     // One worth more, but off its land, where it can lay no gun.
     standing(&mut table, ME, BuildingType::Refinery, far);
     let gun = next_gun(&table, &hard()).unwrap();
@@ -561,6 +580,13 @@ fn guns_stand_by_what_can_be_bombed_where_there_is_room_for_them() {
     let gun = next_gun(&table, &hard()).unwrap();
     assert!(apart(gun, bombed) <= 6.0, "{gun:?}");
     assert!(!room_between(gun, bombed, 3), "{gun:?}");
+    // Nor farther off than they guard it from, if that is all the room there
+    // is.
+    for (dx, dz) in (-1..=1).flat_map(|i| (-1..=1).map(move |j| (i, j))) {
+        let at = (bombed.0 + 3.0 * dx as f32, bombed.1 + 3.0 * dz as f32);
+        standing(&mut table, ME, BuildingType::Barracks, at);
+    }
+    assert_eq!(next_gun(&table, &hard()), None);
 }
 
 #[test]
@@ -721,21 +747,46 @@ fn an_airfield_comes_as_soon_as_its_squadrons_have_work() {
 #[test]
 fn an_airfield_goes_to_the_city_nearest_to_a_rival_with_enough_in_reach() {
     let (capital, nearer) = ((0.0, 0.0), (20.0, 34.0));
-    let field = |away: f32, cities: &[(f32, f32)]| {
+    let field = |away: f32, settled: bool| {
         let mut table = oil_town(INDUSTRIAL, away);
-        for city in cities {
-            standing(&mut table, ME, BuildingType::TownCenter, *city);
-        }
+        standing(&mut table, ME, BuildingType::TownCenter, nearer);
+        table.view.buildings.last_mut().unwrap().assimilating = !settled;
         draw_borders(&mut table);
         let (_, orders) = asked_for(&table, &hard(), |turn| turn.scramble());
         let sites = laid(&orders, BuildingType::Airfield);
         let at = *sites.first().expect("an airfield");
         [capital, nearer].map(|city| apart(at, city) <= 12.0)
     };
-    assert_eq!(field(60.0, &[]), [true, false]);
-    assert_eq!(field(60.0, &[nearer]), [false, true]);
+    assert_eq!(field(60.0, true), [false, true]);
+    assert_eq!(field(60.0, false), [true, false], "a city just taken");
     // Their wells are far to the west: only the capital gets at those.
-    assert_eq!(field(-140.0, &[nearer]), [true, false]);
+    assert_eq!(field(-140.0, true), [true, false]);
+}
+
+#[test]
+fn an_airfield_squeezes_into_a_full_city() {
+    let mut table = oil_town(INDUSTRIAL, 60.0);
+    // Wall to wall, but for six tiles by six between its tidy rows.
+    for (i, j) in (-9..=9).flat_map(|i| (-9..=9).map(move |j| (i, j))) {
+        if !([2, 3].contains(&i) && [-3, -2].contains(&j)) {
+            let at = (3.0 * i as f32, 3.0 * j as f32);
+            standing(&mut table, ME, BuildingType::Barracks, at);
+        }
+    }
+    let (_, orders) = asked_for(&table, &hard(), |turn| turn.scramble());
+    assert_eq!(laid(&orders, BuildingType::Airfield), [(7.0, -7.0)]);
+}
+
+#[test]
+fn an_airfield_may_wait_for_the_better_aircraft_of_its_age() {
+    let lays = |order: usize, away: f32| {
+        let table = oil_town(order, away);
+        let (_, orders) = asked_for(&table, &hard(), |turn| turn.raise_an_air_arm());
+        !laid(&orders, BuildingType::Airfield).is_empty()
+    };
+    // A Biplane doesn't get that far, a Fighter-Bomber does.
+    assert!(!lays(INDUSTRIAL, 200.0) && lays(MODERN, 200.0));
+    assert!(!lays(MODERN, 250.0));
 }
 
 #[test]
