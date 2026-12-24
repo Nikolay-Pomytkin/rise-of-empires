@@ -159,6 +159,14 @@ pub struct AiProfile {
     /// to have (`Turn::army_to_match`). They come before more citizens and
     /// before whatever it saves up for. 0 minds nobody's.
     pub keeps_pace: u32,
+    /// Citizens it sends to mend a town center while enemies strike it, in
+    /// its first ages (`Turn::mend_under_fire`). At 0 they wait until the
+    /// enemy has gone.
+    pub menders_under_fire: u32,
+    /// Outnumbered at home in its first ages, its soldiers wait for one
+    /// another until they are this many to a hundred intruders
+    /// (`Turn::waits_for_more`). At 0 each goes at them as he comes.
+    pub rallies_at: u32,
 }
 
 /// The even-handed workforce: food pays for every unit, wood for every
@@ -202,6 +210,8 @@ impl AiProfile {
             warships: 0,
             answers: false,
             keeps_pace: 0,
+            menders_under_fire: 0,
+            rallies_at: 0,
         };
         match difficulty {
             // Minutes, at 20 ticks a second.
@@ -237,6 +247,8 @@ impl AiProfile {
                 warships: 6,
                 answers: true,
                 keeps_pace: 80,
+                menders_under_fire: 2,
+                rallies_at: 70,
                 ..plain
             },
             AiDifficulty::Hard => Self {
@@ -1264,6 +1276,7 @@ fn decide(
         }
     }
 
+    turn.mend_under_fire();
     turn.feed_itself();
     turn.resume_abandoned_sites();
     turn.employ_idle_citizens();
