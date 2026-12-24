@@ -24,7 +24,7 @@ rise/
 ├── protocol/   # Multiplayer wire protocol
 ├── server/     # Multiplayer server, accounts, match history and test bot
 ├── client/     # Bevy 0.20 client (native and WASM)
-├── tools/      # headless_sim, replay_runner and the website's wiki
+├── tools/      # headless_sim, replay_runner, random_orders and the website's wiki
 ├── assets/     # Game data (.roe) and replay fixtures
 └── docs/       # Packaging notes and the retired Pixi plan
 ```
@@ -352,6 +352,14 @@ cargo run -p tools --bin replay_runner -- assets/replays/move_citizen.ron
 ```
 
 Checkpoint mismatches exit non-zero. A replay with no checkpoints is rejected.
+
+### Random orders
+
+```bash
+cargo run --release -p tools --bin random_orders -- <first seed> <matches> <ticks> [threads]
+```
+
+Gives every player of each match random orders, many of them senseless, and checks after each tick that a saved match runs on as the one it was saved from, that a client sent only the changes holds the same world, and that nothing is where it can't be. It names the match, the tick and the last order of whatever goes wrong, and exits non-zero.
 
 ### Tests
 

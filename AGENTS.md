@@ -11,7 +11,7 @@ Rise RTS is a real-time strategy game. Gameplay lives in a deterministic Rust si
 - `protocol/`: Multiplayer wire protocol: lobby and match messages, snapshot deltas, and the usage reports a game sends (`telemetry.rs`). No Bevy, no I/O.
 - `server/`: Authoritative match server, accounts, match history and usage reports. It uses the local `shared`, `sim` and `protocol` crates. The `/stats` dashboard is `server/admin/` (Bun + Vite + React + Tailwind v4 + shadcn/ui + `@tanstack/charts` + `@tanstack/react-table` + `@tanstack/react-query`), built into `/usr/share/rise-server/admin` in `server/Dockerfile` and served from `STATS_ADMIN_DIR`. Reports are stored and queried in `stats.rs`, `stats_db.rs` and `stats_api.rs`, with process counters in `metrics.rs`; `IP_HASH_SALT` salts visitor IPs, and `STATS_EXCLUDE_EMAILS`, `STATS_EXCLUDE_INSTALLS` and `STATS_EXCLUDE_IPS` drop developer traffic from the tables. Run `cargo test --locked -p rise-server` and see `server/README.md` for database tests and container builds. Keep service credentials out of the repository.
 - `client/`: Bevy client. Reads snapshots, sends commands. Runs the sim itself in single-player; in multiplayer it shows the snapshots a server sends (`client/src/net.rs`).
-- `tools/`: `headless_sim`, `replay_runner`, and `wiki` (the website's wiki, `tools/src/wiki/`).
+- `tools/`: `headless_sim`, `replay_runner`, `random_orders`, and `wiki` (the website's wiki, `tools/src/wiki/`).
 - `assets/`: sim data embedded at compile time (`assets/data/empires/*.roe`, `assets/data/units.roe`, `assets/data/buildings.roe`, `assets/data/techs.roe`) and replay fixtures. The generated art manifest (`art.roe`) lives in `client/assets/data/`.
 
 `docs/web-client-migration.md` records the retired TypeScript/Pixi direction. Do not add a Pixi or TypeScript gameplay path.
@@ -29,6 +29,7 @@ Rise RTS is a real-time strategy game. Gameplay lives in a deterministic Rust si
 - Desktop release build: `cargo build -p client --profile native-release`; packaging and publishing run in `.github/workflows/release.yml` when a higher version reaches `main` (`scripts/release.sh bump`), or on a `v*` tag. `scripts/release.sh plan` decides what a run does and `publish` makes the GitHub release (or attaches the packages to one made on GitHub's Releases page); `scripts/test-release.sh` tests both.
 - Headless: `cargo run -p tools --bin headless_sim -- <ticks> <seed> [commands.ron] [--ai <0-7>] [--difficulty <easy|medium|hard>] [--map <islands|east-west|north-south|riverlands|inland-sea|twin-bays|open>] [--opening <inland|waterside|random>] [--victory <capital|conquest|territory|wonders>] [--no-requirements] [--no-goals]`
 - Replay: `cargo run -p tools --bin replay_runner -- <replay.ron>`
+- Random orders: `cargo run --release -p tools --bin random_orders -- <first seed> <matches> <ticks> [threads]`. Every player of each match is given random orders, many of them senseless, and every tick is checked: a save has everything in it, a client sent only the changes holds the same world, and nothing is where it can't be. Run it after changing an order, a component or what a snapshot holds; a test plays a short round. A new `GameCommand` doesn't compile until `tools/src/random_orders.rs` names it: have `View::order` give it too.
 
 ## Testing
 
