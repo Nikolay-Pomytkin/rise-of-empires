@@ -1,0 +1,78 @@
+# Builds the Linux package as release.yml does, starts it like a player would, then does the same with a fix.
+# Throwaway: written anew for every run and never merged. No release, no tag; everything stays attached to the run.
+name: Desktop lab, Linux
+on:
+  push:
+    branches: ['lab/desktop-linux']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: never
+  DISPLAY: ':99'
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v7
+      - name: Begin packing the art and building, in Ubuntu 22.04 as a release does
+        run: |
+          mkdir -p "$RUNNER_TEMP/w"; cat > "$RUNNER_TEMP/w/build.sh" <<'B'
+          set -e; export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq; apt-get install -y -qq --no-install-recommends build-essential ca-certificates curl git pkg-config zstd libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libx11-dev > /dev/null
+          curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal --default-toolchain 1.100.1; . "$HOME/.cargo/env"
+          git config --global --add safe.directory /src; cd /src; time cargo build -p client --profile native-release --target-dir /target 2>&1 | grep -vE '^ +(Compiling|Downloaded|Downloading)'
+          B
+          docker run -d --name build -v "$PWD:/src" -v "$RUNNER_TEMP/target:/target" -v "$RUNNER_TEMP/w:/w" ubuntu:22.04 bash /w/build.sh
+          (nohup bash -c 'python3 -m pip install --break-system-packages -q Pillow numpy; bash scripts/stage-assets.sh "$RUNNER_TEMP/assets"; touch "$RUNNER_TEMP/assets.done"' > "$RUNNER_TEMP/art.log" 2>&1 &)
+      - name: A screen, a window manager, software drawing
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends xvfb openbox xdotool wmctrl x11-utils imagemagick python3-pil mesa-vulkan-drivers libvulkan1 vulkan-tools libasound2-plugins ffmpeg weston libglib2.0-bin zenity libxcursor1 libxi6 libxrandr2 libxkbcommon-x11-0 > /dev/null
+          lsb_release -d; (nohup Xvfb :99 -screen 0 1920x1080x24 > /dev/null 2>&1 &) ; sleep 2; (nohup openbox > /dev/null 2>&1 &)
+      - name: Round 0, the last release (this machine is busy building, so times mean nothing)
+        continue-on-error: true
+        timeout-minutes: 9
+        run: |
+          curl -sSL -o "$RUNNER_TEMP/released.tar.gz" https://github.com/Nikolay-Pomytkin/rise-of-empires/releases/download/v0.14.0/RiseOfEmpires-linux-x64.tar.gz
+          git fetch -q --depth 1 origin lab/desktop-scripts; git checkout -q FETCH_HEAD -- lab
+          MINUTES=1 bash lab/try-linux.sh "$RUNNER_TEMP/released.tar.gz" out0 facts menu broken twice wayland match; rm -f "$RUNNER_TEMP/released.tar.gz"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: linux-round-0, path: out0, retention-days: 3 }
+      - name: Package today's game
+        run: |
+          code=$(docker wait build); docker logs build 2>&1 | tail -15; [ "$code" = 0 ]
+          until [ -e "$RUNNER_TEMP/assets.done" ]; do sleep 2; done; tail -3 "$RUNNER_TEMP/art.log"
+          sudo chown -R "$(id -u)" "$RUNNER_TEMP/target"; bash scripts/package-linux.sh "$RUNNER_TEMP/target/native-release/client" dist/RiseOfEmpires-linux-x64.tar.gz "$RUNNER_TEMP/assets"
+      - uses: actions/upload-artifact@v7
+        with: { name: linux-x64, path: dist/RiseOfEmpires-linux-x64.tar.gz, compression-level: 0, retention-days: 3 }
+      - name: Round 1, today's game
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          git fetch -q --depth 1 origin lab/desktop-scripts; git checkout -q FETCH_HEAD -- lab
+          bash lab/try-linux.sh dist/RiseOfEmpires-linux-x64.tar.gz out1 $(cat lab/linux-1.txt)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: linux-round-1, path: out1, retention-days: 3 }
+      - name: Build the fix
+        run: |
+          git fetch -q --depth 1 origin lab/desktop-fix; git checkout -q -f FETCH_HEAD; git log -1 --format=%h
+          docker start -a build 2>&1 | tail -5
+          sudo chown -R "$(id -u)" "$RUNNER_TEMP/target"; bash scripts/package-linux.sh "$RUNNER_TEMP/target/native-release/client" dist/fixed/RiseOfEmpires-linux-x64.tar.gz "$RUNNER_TEMP/assets"
+      - uses: actions/upload-artifact@v7
+        with: { name: linux-x64-fixed, path: dist/fixed/RiseOfEmpires-linux-x64.tar.gz, compression-level: 0, retention-days: 3 }
+      - name: Round 2, the fix
+        continue-on-error: true
+        timeout-minutes: 12
+        run: |
+          git fetch -q --depth 1 origin lab/desktop-scripts; git checkout -q FETCH_HEAD -- lab
+          bash lab/try-linux.sh dist/fixed/RiseOfEmpires-linux-x64.tar.gz out2 $(cat lab/linux-2.txt)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: linux-round-2, path: out2, retention-days: 3 }
