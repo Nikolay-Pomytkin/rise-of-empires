@@ -464,6 +464,8 @@ pub enum SaveFrom {
     Quick,
     /// The match itself, every `AUTOSAVE_MINUTES`.
     Auto,
+    /// The game, when its graphics fail (`graphics_loss`).
+    Rescue,
 }
 
 /// Save the match being played under this name.
@@ -518,6 +520,17 @@ fn autosaved(remote: bool, tutorial: bool, status: Option<PlayerStatus>) -> bool
     !remote && !tutorial && status == Some(PlayerStatus::Playing)
 }
 
+/// Whether the match being played is one the game may save by itself
+/// ([`autosaved`]).
+pub(crate) fn can_be_kept(session: &SimSession, setup: &GameSetupData) -> bool {
+    let status = session
+        .current
+        .as_ref()
+        .and_then(|snapshot| snapshot.players.iter().find(|p| p.id == session.player))
+        .map(|player| player.status);
+    session.started && autosaved(session.remote || session.watching(), setup.tutorial, status)
+}
+
 /// Carry on the save kept under this key.
 #[derive(Message, Clone)]
 pub struct LoadGameEvent {
@@ -532,6 +545,8 @@ pub struct SaveReport {
     pub saved: Option<Result<String, String>>,
     /// How the Quick Save button's went, for the pause menu.
     pub quick: Option<Result<(), String>>,
+    /// Whether a match whose graphics failed could be saved.
+    pub rescued: Option<bool>,
     pub load_failed: Option<LoadError>,
     pub changed: u32,
     /// A save was picked and its match is on the way in.
@@ -628,16 +643,7 @@ fn autosave(
     mut saves: MessageWriter<SaveGameEvent>,
 ) {
     let tick = session.tick();
-    let status = session
-        .current
-        .as_ref()
-        .and_then(|snapshot| snapshot.players.iter().find(|p| p.id == session.player))
-        .map(|player| player.status);
-    if !settings.autosave
-        || !session.started
-        || !autosaved(session.remote || session.watching(), setup.tutorial, status)
-        || !clock.due(tick, session.tick_rate)
-    {
+    if !settings.autosave || !can_be_kept(&session, &setup) || !clock.due(tick, session.tick_rate) {
         return;
     }
     // From now, however it goes: a save that fails is tried again in its
@@ -647,7 +653,7 @@ fn autosave(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn save_match(
+pub(crate) fn save_match(
     mut events: MessageReader<SaveGameEvent>,
     mut session: NonSendMut<SimSession>,
     setup: Res<GameSetupData>,
@@ -699,6 +705,7 @@ fn save_match(
                 Ok(()) => log.note("Match autosaved", false),
                 Err(err) => log.note(format!("The match could not be autosaved: {err}"), true),
             },
+            SaveFrom::Rescue => report.rescued = Some(written.is_ok()),
         }
         report.changed = report.changed.wrapping_add(1);
     }
@@ -1194,6 +1201,18 @@ mod tests {
         assert_eq!(quick_saves(), [2 * minutes + 100]);
         // It carries on like any other save.
         assert!(load(&store::read(&key_of(QUICK_SAVE)).expect("there")).is_ok());
+
+        // A match whose graphics fail goes into a save of its own, whatever
+        // the quick save holds.
+        app.world_mut().write_message(SaveGameEvent {
+            name: crate::graphics_loss::RESCUED.to_owned(),
+            from: SaveFrom::Rescue,
+        });
+        app.update();
+        assert_eq!(app.world().resource::<SaveReport>().rescued, Some(true));
+        assert_eq!(quick_saves(), [2 * minutes + 100]);
+        let rescued = store::read(&key_of(crate::graphics_loss::RESCUED)).expect("there");
+        assert!(load(&rescued).is_ok());
 
         // Switched off, the match is left alone.
         app.world_mut()

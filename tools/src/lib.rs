@@ -3,6 +3,7 @@
 //! Provides utilities for headless simulation and replay validation.
 
 pub mod hash;
+pub mod random_orders;
 pub mod sim_run;
 pub mod wiki;
 

@@ -24,7 +24,7 @@ rise/
 ├── protocol/   # Multiplayer wire protocol
 ├── server/     # Multiplayer server, accounts, match history and test bot
 ├── client/     # Bevy 0.20 client (native and WASM)
-├── tools/      # headless_sim, replay_runner and the website's wiki
+├── tools/      # headless_sim, replay_runner, random_orders and the website's wiki
 ├── assets/     # Game data (.roe) and replay fixtures
 └── docs/       # Packaging notes and the retired Pixi plan
 ```
@@ -189,7 +189,7 @@ Citizens build everything and work in what they build:
 
 ### Ages and eras
 
-Eight ages, as in Rise of Nations: Ancient (where everyone starts), Classical, Medieval, Gunpowder, Enlightenment, Industrial, Modern and Information. Every two ages make an era (Antiquity, the Middle Ages, the Industrial era and the Modern era), which is the look of your buildings, soldiers, citizens and roads. The Industrial and Modern eras look the same in every culture: brick, slate and cast iron, then concrete, steel and glass, with Fusiliers, Cuirassiers and ironclads, then infantry, tanks and destroyers, and citizens who work with the tools of their day (bow saws and sledges, then chainsaws and jackhammers). The Middle Ages has a look per culture, which Antiquity borrows until it has art of its own. From the Industrial era riflemen, dragoons and castles fire bullets, and guns and warships shells.
+Eight ages, as in Rise of Nations: Ancient (where everyone starts), Classical, Medieval, Gunpowder, Enlightenment, Industrial, Modern and Information. Every two ages make an era (Antiquity, the Middle Ages, the Industrial era and the Modern era), which is the look of your buildings, soldiers, citizens and roads. Antiquity and the Middle Ages have a look per culture. The Industrial and Modern eras keep one for soldiers and for a city's main buildings (town center, library, university, market and temple). The rest looks the same everywhere: brick, slate and cast iron, then concrete, steel and glass, with ironclads, then tanks and destroyers, and citizens who work with the tools of their day (bow saws and sledges, then chainsaws and jackhammers). From the Industrial era riflemen, dragoons and castles fire bullets, and guns and warships shells.
 
 - **Advancing:** at a library, one age after another. Finish the current level of any three of the four Library tracks to unlock the next age. You can return to the fourth track later, completing its earlier levels in order. Only current-age levels count. Pay the advance cost at the Library when you're ready. Each age raises the population cap and storage, and opens the next level of every Library line; the tooltip lists what an age opens.
 - **News:** everyone is told when any empire reaches an age, and louder when it enters a new era.
@@ -307,7 +307,7 @@ Next time, Play Game goes straight to Match Setup with your last custom choices 
 
 Units behind a building, tree or mountain show through as an outline in their empire's colour.
 
-**Day and night** follow match time. Each ten-minute cycle starts in the morning and gives you eight minutes of daylight, thirty seconds of dusk, a minute of night and thirty seconds of dawn. Shadows move as the sun crosses the map. Lamps come on at dusk and occupied universities show scholars reading. Switch off **Day and night cycle** in Settings to keep the afternoon light.
+**Day and night** follow match time. Each ten-minute cycle starts in the morning and gives you seven minutes of daylight, then a minute each of dusk, night and dawn. Shadows move as the sun crosses the map. Lamps come on at dusk and occupied universities show scholars reading. Switch off **Day and night cycle** in Settings to keep the afternoon light.
 
 **Scenery and building effects** brings activity to completed buildings. Horses graze, waterwheels turn and traders show their wares. A drill in your barracks means a unit is in training. You can turn these effects off independently of the day cycle. Turn both off and choose **Shroud** for the simplest rendering. Both preferences are local and can change during a match.
 
@@ -315,7 +315,7 @@ Open **Settings** from the main menu or the pause menu. Choose a fog style under
 
 **Match tips** pick up after the last tip you read. In single-player, use the left and right arrow keys to browse, then press Esc or choose **Continue** to start playing. In multiplayer the match keeps running. Use the small arrows on the card to browse while you give orders on the map. **Dismiss** closes the card. Turn off **Tips at match start** on either card or in **Settings → Gameplay**. This leaves in-game hints unchanged.
 
-**Save Game** on the pause menu (Esc) saves a single-player match under a name. **Quick Save**, above it, saves at once with no name to give, into one save of its own, the Quick Save, over whatever was last kept there. The game writes a single-player match into that same save by itself every 5 minutes of play (Autosave in Settings switches this off) for as long as the match is still being played, so after a crash, a closed tab or a lost battle there is a save from shortly before. **Load Game**, there or under Play Game on the main menu, lists the saved matches (who you lead, your age, how long the match has run, the map and the opponents, and when it was saved) and carries one on exactly where it was: every unit and building and what it was doing, the opponents' plans, the map you had explored, the camera and your control groups. Saving under a name that is taken replaces that save, after asking; a save can be deleted from either list. On desktop saves are files in `rise-rts/saves/` in the user's local data folder; in the browser they are kept by the browser for the site (`localStorage`), so a match saved in one is not in the other. A newer version of the game carries an older save on when it still can, and says so when it can't. The tutorial and multiplayer matches can't be saved.
+**Save Game** on the pause menu (Esc) saves a single-player match under a name. **Quick Save**, above it, saves at once with no name to give, into one save of its own, the Quick Save, over whatever was last kept there. The game writes a single-player match into that same save by itself every 5 minutes of play (Autosave in Settings switches this off) for as long as the match is still being played, so after a crash, a closed tab or a lost battle there is a save from shortly before. If the graphics fail in the middle of such a match (the driver restarts, or the browser runs short of memory for them), the game first saves it as it stands, as **Rescued match**. **Load Game**, there or under Play Game on the main menu, lists the saved matches (who you lead, your age, how long the match has run, the map and the opponents, and when it was saved) and carries one on exactly where it was: every unit and building and what it was doing, the opponents' plans, the map you had explored, the camera and your control groups. Saving under a name that is taken replaces that save, after asking; a save can be deleted from either list. On desktop saves are files in `rise-rts/saves/` in the user's local data folder; in the browser they are kept by the browser for the site (`localStorage`), so a match saved in one is not in the other. A newer version of the game carries an older save on when it still can, and says so when it can't. The tutorial and multiplayer matches can't be saved.
 
 ### Usage reports
 
@@ -352,6 +352,14 @@ cargo run -p tools --bin replay_runner -- assets/replays/move_citizen.ron
 ```
 
 Checkpoint mismatches exit non-zero. A replay with no checkpoints is rejected.
+
+### Random orders
+
+```bash
+cargo run --release -p tools --bin random_orders -- <first seed> <matches> <ticks> [threads]
+```
+
+Gives every player of each match random orders, many of them senseless, and checks after each tick that a saved match runs on as the one it was saved from, that a client sent only the changes holds the same world, and that nothing is where it can't be. It names the match, the tick and the last order of whatever goes wrong, and exits non-zero.
 
 ### Tests
 
@@ -441,7 +449,6 @@ An empire's file in `assets/data/empires/` gives its `effects` and `starting_res
 - Arrows, bullets and shells always hit
 - Easy opponents build no warships. All opponents build a dockyard only to reach rivals over the sea or to fish for gold
 - In multiplayer every client is sent the whole world, enemies in the fog included (the fog is drawn by the client)
-- Sprites exist in two team colours. Opponents after the first share the red sprites; the minimap and the empires list give each its own colour
 
 ## Licensing
 
