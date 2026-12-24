@@ -376,6 +376,7 @@ impl Plugin for PresentationPlugin {
                     crate::crops::grow_crops,
                     sync_team_layers,
                     seat_scholars,
+                    crate::aircraft::park,
                     update_silhouettes,
                     arrivals::rank_sheets,
                     casualties::animate,
@@ -505,6 +506,7 @@ pub(crate) fn teardown_match(
             With<casualties::Casualty>,
             With<crate::arrows::Arrow>,
             With<crate::arrows::Effect>,
+            With<crate::aircraft::Shot>,
             With<crate::aircraft::Wreck>,
         )>,
     >,
@@ -1601,10 +1603,10 @@ fn spawn_visual(
 
     let camped = camped(entity);
     let unit_art = match entity.entity_type {
-        EntityType::Unit(unit) if !camped => {
-            art.and_then(|art| Some((unit, art.unit(unit, culture, era)?)))
         // Its planes are put on by `aircraft::make_planes`.
         EntityType::Unit(_) if entity.air.is_some() => None,
+        EntityType::Unit(unit) if !camped => {
+            art.and_then(|art| Some((unit, art.unit(unit, culture, era)?)))
         }
         _ => None,
     };
@@ -1621,12 +1623,12 @@ fn spawn_visual(
         (EntityType::Building(BuildingType::Wall), _) => {
             art.cultured_sprite("wall_post", culture, era)
         }
-        _ if camped => art.cultured_sprite(CAMP_ART, culture, era),
-        // A new field starts the season bare (`crops.rs` grows it).
         // Without its gun, which turns (`render::activity`).
         (EntityType::Building(BuildingType::AntiAirGun), _) => {
             art.cultured_sprite("anti_air_gun_pit", culture, era)
         }
+        _ if camped => art.cultured_sprite(CAMP_ART, culture, era),
+        // A new field starts the season bare (`crops.rs` grows it).
         _ if farm => art
             .cultured_sprite(FarmStage::Tilled.art(), culture, era)
             .or_else(|| art.for_entity(entity.entity_type, entity.id, culture, biome, era)),
@@ -1783,6 +1785,9 @@ fn spawn_visual(
                 Transform::from_xyz(0., 0., 0.00002),
                 Visibility::Hidden,
             ));
+        }
+        if entity.entity_type == EntityType::Building(BuildingType::Airfield) {
+            crate::aircraft::Apron::lay(commands, root, entity.owner);
         }
         if farm {
             // The next stage of the season fades in over the field, under

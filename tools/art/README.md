@@ -230,8 +230,6 @@ Animated units other than citizens (boats, the scout, the soldiers) go in `UNITS
 
 The dockyard stands with water along one side, so it is built with the water toward +X and rendered turned four ways (`DOCK_TURNS`), named by where the water is: `dockyard_px`, `_pz` (Blender +Y), `_nx`, `_nz`, each with the culture suffix after it. Every side of it can face the camera, so it carries detail all round. Ground and water are left to the game: only the land part gets a dirt patch, and piles stop at the water line.
 
-New leaders need an entry in `LEADERS` in `blender/leaders.py`. `cargo test -p client` fails if any leader in the empire data has no portrait. Re-render just the leaders with `-- target/art/raw leaders`.
-
 ### Aircraft
 
 `blender/aircraft.py` has the Biplane and the Fighter-Bomber, one plane each. Their sheets hold poses, not steps in time, because the game picks the frame itself (`client/src/aircraft.rs`). Every sheet has eight rows of headings, and along a row the plane turns on toward the next row's:
@@ -254,6 +252,8 @@ python3 tools/art/post.py target/aircraft --only squadron_industrial squadron_mo
 
 The airfield and the anti-air gun are in `blender/industrial_air.py` and `blender/modern_air.py`, built on the late quarters' lot (`quarter_late.Lot`) from the same materials. They look alike in every culture. The windsocks, the Modern tower's aerial and the gun on its mount move: see "Building activity". The airfield is rendered with empty stands; the game puts a parked plane on one for each squadron at home. So keep `STANDS` in `industrial_air.py` and in `client/src/aircraft.rs` the same, and nothing tall in front of them. The portraits show the airfield with its stands full.
 
+New leaders need an entry in `LEADERS` in `blender/leaders.py`. `cargo test -p client` fails if any leader in the empire data has no portrait. Re-render just the leaders with `-- target/art/raw leaders`.
+
 To use a hand-made or AI-generated model instead (e.g. a GLB from Tripo or Meshy), import it inside its builder with `bpy.ops.import_scene.gltf(filepath=...)`, scale it to tile units, and assign the `team` material to the cloth parts. Animated units need their animation driven per frame, as `Citizen.pose` does now.
 
 ### Painted leader portraits
@@ -268,10 +268,6 @@ python3 tools/art/post.py target/art/raw --only portrait:leader_augustus
 ```
 
 Blender skips that bust and the packer copies the painting unchanged to `client/assets/sprites/portraits/`, even when packing an older raw render. Commit both files. They share one Git blob and only the client copy ships. The game, wiki and homepage all use that path. To restore a bust, remove the painting from `tools/art/leader_portraits/` and run both commands again.
-
-### Stand-ins
-
-`python3 tools/art/placeholders.py` draws flat pictures, edged in hazard stripes and marked TEMP, for things whose art isn't made yet: the airfield, the anti-air gun, the portraits of both and of a squadron, and two planes seen from above (`client/assets/sprites/aircraft/`, which `client/src/aircraft.rs` lays on the ground's plane and turns). It needs no Blender and writes its own lines in `art.roe`, which a full bake drops, so run it again after one. As real art for a thing arrives under the same names, take it off the script's lists; delete the script with the last.
 
 ## Licensing
 

@@ -1346,6 +1346,13 @@ impl ArtAssets {
         self.note_sheets_here();
     }
 
+    /// Whether a clip is among those to come first.
+    #[cfg(test)]
+    pub(crate) fn wanted_now(&self, layers: &Layered) -> bool {
+        let mut images = std::iter::once(&layers.base).chain(&layers.team);
+        images.all(|image| self.sheets.wanted(image.id()) == Some(super::sheets::Wanted::Now))
+    }
+
     /// Whether it matters what the player can see: unit sheets are on their
     /// way, or a match that is `opening` has yet to be told
     /// ([`Self::rank_sheets`]).
@@ -3389,6 +3396,26 @@ mod tests {
                     assert_eq!((fall.frames, fall.directions), (8, Some(8)));
                     clip_extent(fall, 8).unwrap();
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn aircraft_sheets_hold_the_headings_and_banks_that_are_drawn() {
+        use crate::aircraft::{BANKS, STEPS};
+        let manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
+        for name in ["squadron_industrial", "squadron_modern"] {
+            let unit = &manifest.units[name];
+            let clip = |anim: CitizenAnim| {
+                let clip = &unit.animations[anim.key()];
+                assert_eq!(resolved_directions(clip, unit.directions), 8, "{name}");
+                clip.frames as usize
+            };
+            assert_eq!(clip(CitizenAnim::Fly), STEPS, "{name}");
+            assert_eq!(clip(CitizenAnim::Left), STEPS * BANKS.len(), "{name}");
+            assert_eq!(clip(CitizenAnim::Right), STEPS * BANKS.len(), "{name}");
+            for anim in [CitizenAnim::Idle, CitizenAnim::Spin, CitizenAnim::Wreck] {
+                assert!(clip(anim) > 0, "{name}");
             }
         }
     }
