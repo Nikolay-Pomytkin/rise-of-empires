@@ -667,7 +667,7 @@ fn combat(data: &Data) -> Page {
         .collect();
     let _ = writeln!(
         body,
-        "<p>Built at a {}. Slow, slow to reload and light against people, so they belong behind an army. Infantry and cavalry make short work of them. With a dockyard they row across water like any other land unit, and they still don't fight while they do.</p>",
+        "<p>Built at a {}. A little slower than infantry, slow to reload and light against people, so they belong behind an army. Infantry and cavalry make short work of them. With a dockyard they row across water like any other land unit, and they still don't fight while they do.</p>",
         name_of(data, BuildingType::SiegeFactory)
     );
     body.push_str(&list(&engines));
