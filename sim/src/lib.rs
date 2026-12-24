@@ -64,6 +64,8 @@ pub struct SimPlugin {
     pub opening: shared::Opening,
     /// Start positions the map is generated with (at least two).
     pub players: u8,
+    /// See [`shared::SkirmishSetup::fair_starts`].
+    pub fair_starts: bool,
 }
 
 impl Default for SimPlugin {
@@ -74,6 +76,7 @@ impl Default for SimPlugin {
             map: shared::MapKind::default(),
             opening: shared::Opening::default(),
             players: 2,
+            fair_starts: false,
         }
     }
 }
@@ -95,12 +98,13 @@ impl bevy_app::Plugin for SimPlugin {
             .insert_resource(Cheats::default())
             .insert_resource(Victory::default())
             .insert_resource(Requirements::default())
-            .insert_resource(WorldMap(shared::GameMap::generate_with_opening(
+            .insert_resource(WorldMap(shared::GameMap::lay_out(
                 self.map,
                 self.rng_seed,
                 WORLD_HALF_EXTENT as i32,
                 usize::from(self.players),
                 self.opening,
+                self.fair_starts,
             )))
             .insert_resource(EntityIdGenerator::default())
             .insert_resource(world::MapNodes::default())

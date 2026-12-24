@@ -65,6 +65,18 @@
 /play/assets/sprites/units/*
   Cache-Control: public, max-age=31536000, immutable
 
+/play/assets/sprites/doodads/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/play/assets/sprites/build_icons/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/play/assets/sprites/unit_icons/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/play/assets/sprites/ui/*
+  Cache-Control: public, max-age=31536000, immutable
+
 /play/assets/menu/*
   Cache-Control: public, max-age=31536000, immutable
 
@@ -72,6 +84,12 @@
   Cache-Control: public, max-age=31536000, immutable
 
 /play/assets/activity/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/play/assets/audio/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/play/assets/shaders/*
   Cache-Control: public, max-age=31536000, immutable
 
 # Let browsers display the extensionless license and the Markdown guide.

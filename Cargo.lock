@@ -2309,6 +2309,7 @@ dependencies = [
  "js-sys",
  "libc",
  "miniz_oxide",
+ "png",
  "protocol",
  "rodio",
  "ron 0.8.1",
@@ -6614,6 +6615,8 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 name = "tools"
 version = "0.14.0"
 dependencies = [
+ "postcard",
+ "protocol",
  "ron 0.8.1",
  "serde",
  "shared",
