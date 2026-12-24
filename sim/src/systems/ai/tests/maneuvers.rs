@@ -134,6 +134,102 @@ fn only_staffed_exposed_workplaces_in_sight_draw_a_short_raid() {
 }
 
 #[test]
+fn guards_follow_nobody_home() {
+    // One of its soldiers, `x` tiles from its town, is after a horseman at
+    // `foe`.
+    let turns_back = |x: f32, foe: Option<f32>, at_blows: bool, profile: &AiProfile| {
+        let mut t = army();
+        t.view.buildings.last_mut().unwrap().x = 60.;
+        let target = foe.map(|foe| {
+            let id = t.unit(UnitType::Cavalry, None);
+            let u = t.view.units.last_mut().unwrap();
+            (u.owner, u.x) = (RIVAL, foe);
+            id
+        });
+        let u = &mut t.view.units[0];
+        (u.x, u.engaged, u.moving, u.in_range) = (x, true, true, at_blows);
+        u.target = target;
+        let id = u.id;
+        let orders = t.decide_as(profile, 1, &mut fresh());
+        let back = |order: &GameCommand| match order {
+            GameCommand::Move {
+                entities, target_x, ..
+            } => entities.contains(&id) && target_x.abs() < 14.,
+            _ => false,
+        };
+        orders.iter().any(back)
+    };
+    // Its land ends 22 tiles out.
+    let hard = commander(Strategy::Expansionist);
+    let after = |x: f32| turns_back(x, Some(x + 6.), false, &hard);
+    assert_eq!([18., 29., 31.].map(after), [false, false, true]);
+    // Whoever is at blows fights on, and whoever is on the way to somebody
+    // on its land goes on, also one who hasn't met him yet.
+    assert!(!turns_back(31., Some(32.), true, &hard));
+    assert!(!turns_back(40., Some(18.), false, &hard));
+    assert!(!turns_back(40., None, false, &hard));
+    // One that never sets out calls back everyone who is that far off, and
+    // Easy lets them run.
+    let peaceful = AiProfile::for_difficulty(AiDifficulty::Peaceful);
+    let far = |x: f32| turns_back(x, None, true, &peaceful);
+    assert_eq!([29., 31.].map(far), [false, true]);
+    let easy = AiProfile::for_difficulty(AiDifficulty::Easy);
+    assert!(!turns_back(31., Some(37.), false, &easy));
+}
+
+#[test]
+fn guards_wait_for_raiders_at_the_border() {
+    // A rival's horseman was seen `ago` ticks ago, `x` tiles east of its
+    // town. Where do its guards, who stand there, go?
+    let wait_at = |x: f32, ago: u64, profile: &AiProfile, change: &dyn Fn(&mut Table)| {
+        let mut t = army();
+        t.view.buildings.last_mut().unwrap().x = -60.;
+        t.unit(UnitType::Cavalry, None);
+        let mut raider = t.view.units.pop().unwrap();
+        (raider.owner, raider.x, raider.z) = (RIVAL, x, 0.);
+        t.view.remembered = vec![Sighting::of(&raider, 5_000 - ago)];
+        change(&mut t);
+        let mut waits = vec![];
+        for order in t.decide_as(profile, 5_000, &mut fresh()) {
+            match order {
+                GameCommand::Move {
+                    entities,
+                    target_x,
+                    target_z,
+                    ..
+                } if target_x > 10. => waits.push((entities.len(), target_x, target_z)),
+                _ => {}
+            }
+        }
+        waits
+    };
+    let stays = |strategy| AiProfile {
+        first_attack: 90_000,
+        ..commander(strategy)
+    };
+    let hard = stays(Strategy::Expansionist);
+    let nothing = |_: &mut Table| {};
+    // All nine of them, just inside the border, which is 22 tiles out.
+    assert_eq!(wait_at(35., 100, &hard, &nothing), vec![(9, 18., 0.)]);
+    // Not when they have been gone for long, are far off, or are at home
+    // there themselves.
+    assert_eq!(wait_at(35., 500, &hard, &nothing), vec![]);
+    assert_eq!(wait_at(59., 100, &hard, &nothing), vec![]);
+    let theirs = |t: &mut Table| {
+        let claims = [(1, ME, 0.), (2, RIVAL, 40.)].map(|(id, who, x)| Claim::new(id, who, x, 0.));
+        t.territory = Territory::compute(t.map.half(), &claims);
+    };
+    assert_eq!(wait_at(35., 100, &hard, &theirs), vec![]);
+    // The wounded go home, and so do Easy's.
+    let wounded = |t: &mut Table| t.view.units.iter_mut().for_each(|u| u.health = 60);
+    assert_eq!(wait_at(35., 100, &hard, &wounded), vec![]);
+    assert_eq!(
+        wait_at(35., 100, &stays(Strategy::Balanced), &nothing),
+        vec![]
+    );
+}
+
+#[test]
 fn wounded_troops_fall_back_and_an_emergency_recalls_the_rest() {
     let mut t = army();
     let mut mind = fresh();

@@ -1064,7 +1064,7 @@ fn opponents(data: &Data) -> Page {
             strategy.label(),
         );
     }
-    body.push_str("</ul>\n<p>Several opponents share the styles out. The first four each have a different one, and any after them share them out again. They get the ones that suit them best together, so a leader may have to take another. Even opponents with the same style can differ in timing, army size and how they divide their workers.</p>\n<p>On Easy an army marches directly on a city. On Medium and Hard, watch for troops coming around the side. They can raid a staffed workplace if it lacks defenders, then rejoin the main attack. A few soldiers near an exposed farm can deter a raid.</p>\n");
+    body.push_str("</ul>\n<p>Several opponents share the styles out. The first four each have a different one, and any after them share them out again. They get the ones that suit them best together, so a leader may have to take another. Even opponents with the same style can differ in timing, army size and how they divide their workers.</p>\n<p>On Easy an army marches directly on a city. On Medium and Hard, watch for troops coming around the side. They can raid a staffed workplace if it lacks defenders, then rejoin the main attack. A few soldiers near an exposed farm can deter a raid. Don't count on leading their guards into an ambush: on Medium and Hard they turn back a few tiles outside their border, and wait there for a while in case you return.</p>\n");
     let scouts = |level| sim::systems::AiProfile::for_difficulty(level).scouts;
     let _ = writeln!(
         body,
