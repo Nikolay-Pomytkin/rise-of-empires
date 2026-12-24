@@ -359,6 +359,13 @@ impl Stage {
         self.order(player, vec![GameCommand::Delete { entities }]);
     }
 
+    /// What may keep `player` from doing as they are told.
+    fn state_of(&self, player: PlayerId) -> impl std::fmt::Debug {
+        let mut players = self.world().players.iter();
+        let player = players.find(|p| p.id == player);
+        player.map(|p| (p.status, p.population, p.population_cap, p.resources))
+    }
+
     fn squadrons(&self, base: EntityId) -> Vec<(EntityId, AirState)> {
         let all = self.world().entities.iter();
         all.filter_map(|e| Some((e.id, e.air.filter(|air| air.base == Some(base))?)))
@@ -391,7 +398,11 @@ impl Stage {
                 };
                 self.until(40, 10, home)
             });
-            assert!(trained, "a squadron was not trained");
+            assert!(
+                trained,
+                "no squadron was trained: {:?}",
+                self.state_of(player)
+            );
         }
     }
 
@@ -805,12 +816,15 @@ impl Stage {
                     shot.focus = out.first().map_or(place, at);
                 }
             }
-            // An age later: the upgrade, and what it brings.
+            // An age later, for the rival and their guns too: the upgrade,
+            // and what it brings.
             "modern" | "modern_card" => {
                 self.defend();
                 self.train(0, 3);
-                let age = AgeId::new("modern_age");
-                self.order(VIEWER, vec![GameCommand::ReachAge { age }]);
+                for player in self.sides() {
+                    let age = AgeId::new("modern_age");
+                    self.order(player, vec![GameCommand::ReachAge { age }]);
+                }
                 self.wait(1);
                 self.supply();
                 let mut resources = ResourceBundle::ZERO;
@@ -848,8 +862,8 @@ impl Stage {
             }
             // Three Destroyers of the viewer's, and a raid on one of them.
             "escort" => {
-                self.train(1, 3);
                 self.fleet();
+                self.train(1, 3);
                 let place = self.place(self.nearest_ship());
                 self.look_at(1, place);
                 self.all_home();
