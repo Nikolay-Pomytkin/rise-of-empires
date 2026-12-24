@@ -42,3 +42,6 @@ flamegraph.svg
 # Python bytecode
 __pycache__/
 *.pyc
+
+# What `npx wrangler pages dev client/dist` keeps (docs/packaging.md)
+.wrangler/

@@ -155,6 +155,10 @@ pub struct AiProfile {
     /// of those its ruler makes stronger, rather than the usual mix; and
     /// more of them while raiders outnumber them at home.
     pub answers: bool,
+    /// The soldiers it keeps, in percent of the largest army it knows a rival
+    /// to have (`Turn::army_to_match`). They come before more citizens and
+    /// before whatever it saves up for. 0 minds nobody's.
+    pub keeps_pace: u32,
 }
 
 /// The even-handed workforce: food pays for every unit, wood for every
@@ -197,6 +201,7 @@ impl AiProfile {
             scouts: 0,
             warships: 0,
             answers: false,
+            keeps_pace: 0,
         };
         match difficulty {
             // Minutes, at 20 ticks a second.
@@ -231,6 +236,7 @@ impl AiProfile {
                 scouts: 2,
                 warships: 6,
                 answers: true,
+                keeps_pace: 80,
                 ..plain
             },
             AiDifficulty::Hard => Self {
@@ -253,6 +259,7 @@ impl AiProfile {
                 scouts: 2,
                 warships: 12,
                 answers: true,
+                keeps_pace: 95,
                 ..plain
             },
             // The tutorial's rival: a small town and a guard of two, which
@@ -2493,9 +2500,10 @@ impl<'a> Turn<'a> {
         }
         // The workforce its age has room for, behind half a guard: the
         // sooner it has those hands, the more it can pay for. With an enemy
-        // on its land, soldiers first.
+        // on its land, or a larger army known to it, soldiers first.
         if army * 2 >= guard
             && !(army < floor && self.invaded())
+            && army >= self.army_to_match()
             && (self.train(UnitType::Citizen, self.citizens_wanted()) || self.train_scholars())
         {
             return true;
