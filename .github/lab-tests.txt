@@ -1,0 +1,4 @@
+shared roads territory
+sim systems::pathfinding systems::scouting tests::roads tests::paths tests::trade tests::walls tests::determinism tests::save
+lint
+fmt
