@@ -1431,6 +1431,26 @@ mod tests {
     }
 
     #[test]
+    fn a_layer_goes_once_the_one_over_it_is_solid_at_its_furthest() {
+        for (layer, solid_from) in [
+            (TerrainLayer::Water, SAND_SHOWS.1 + SAND_RETREATS),
+            (TerrainLayer::Sand, GRASS_SHOWS.1 + GRASS_RETREATS),
+        ] {
+            let on = |land: f32| {
+                let coast = CoastField {
+                    half: 2,
+                    side: 5,
+                    land: vec![land; 25],
+                };
+                buried(layer, &coast, 0, 0, [[1.0, 0.0, 0.0]; 4])
+            };
+            // The texture keeps the field in steps of a 255th.
+            assert!(!on(solid_from), "{layer:?}");
+            assert!(on(solid_from + 0.01), "{layer:?}");
+        }
+    }
+
+    #[test]
     fn the_furthest_an_edge_moves_is_what_the_shader_does() {
         // `buried` counts on these lines of the shader. If one changes, so
         // do `GRASS_RETREATS` and `SAND_RETREATS`: `broad`, `fine` and the
