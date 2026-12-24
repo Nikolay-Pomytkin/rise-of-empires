@@ -431,7 +431,7 @@ fn water(s: &Strait, asked: impl Fn(Point) -> bool) -> Point {
 }
 
 #[test]
-fn no_boat_goes_where_a_rivals_ships_were_a_minute_ago() {
+fn no_boat_goes_where_a_rivals_ships_were_just_now() {
     let mut s = Strait::new();
     let home = port(&s);
     let fish = s.off(s.home, 6.);
@@ -447,7 +447,7 @@ fn no_boat_goes_where_a_rivals_ships_were_a_minute_ago() {
     let foes = s.ships(1, RIVAL, foe_at);
     s.lose_sight_of(&foes);
     assert!(!sails(&mut s));
-    s.now += MINUTE;
+    s.now += 20 * SECOND;
     assert!(sails(&mut s));
 }
 
@@ -628,32 +628,7 @@ fn they_gather_before_they_meet_a_raid() {
 }
 
 #[test]
-fn a_fight_that_turns_is_broken_off() {
-    let (mut s, own, foes) = raided(4, 3);
-    s.decides();
-    let battle =
-        s.t.view
-            .units
-            .iter()
-            .find(|u| u.id == foes[0])
-            .unwrap()
-            .point();
-    s.put(&own, battle);
-    for &ship in &own {
-        let unit = s.unit_mut(ship);
-        (unit.in_range, unit.engaged, unit.attacking) = (true, true, Some(foes[0]));
-    }
-    // Two go down: two against three is worth less than half.
-    s.t.view.units.retain(|u| !own[2..].contains(&u.id));
-    let cmds = s.decides();
-    let home = port(&s);
-    for &ship in &own[..2] {
-        assert!(apart(sent(&cmds, ship).expect("called off"), home) < 8.);
-    }
-}
-
-#[test]
-fn it_takes_a_clear_edge_to_begin_a_fight_and_less_to_go_on() {
+fn it_takes_a_clear_edge_to_begin_a_fight_and_none_to_go_on() {
     let home = port(&Strait::new());
     let fights = |times: f32, far: std::ops::Range<f32>| {
         let mut s = Strait::new();
@@ -674,8 +649,7 @@ fn it_takes_a_clear_edge_to_begin_a_fight_and_less_to_go_on() {
     assert!(!fights(1.1, 11. ..13.));
     assert!(fights(1.3, 11. ..13.));
     // At grips with them already, turning away would only cost them more.
-    assert!(fights(0.7, 3. ..6.));
-    assert!(!fights(0.5, 3. ..6.));
+    assert!(fights(0.1, 3. ..6.));
 }
 
 #[test]
@@ -720,25 +694,21 @@ fn nobody_sails_out_to_ships_that_are_on_the_run() {
 }
 
 #[test]
-fn whoever_flees_round_about_keeps_to_one_place_until_it_is_there() {
+fn with_a_stronger_fleet_off_the_port_they_wait_where_they_are() {
     let mut s = Strait::new();
     let home = port(&s);
-    // With their ships off the port there is nowhere to go but away.
-    let at = water(&s, |p| (6. ..9.).contains(&apart(p, home)));
-    let own = s.ships(1, ME, at);
-    let foes = s.ships(3, RIVAL, home);
-    let to = sent(&s.decides(), own[0]).expect("away");
-    assert!(apart(to, at) < apart(to, home));
-    // On its way there it isn't told again, wherever they are, unless they
-    // would be there first.
-    s.unit_mut(own[0]).moving = true;
-    let half_way = ((at.0 + to.0) / 2., (at.1 + to.1) / 2.);
-    s.put(&own, half_way);
-    s.put(&foes, at);
-    assert!(!told(&s.decides(), &own));
-    s.put(&foes, to);
-    let other = sent(&s.decides(), own[0]).expect("somewhere else");
-    assert!(apart(other, to) > 8., "{other:?} for {to:?}");
+    let own = s.ships(2, ME, home);
+    let away = water(&s, |p| apart(p, home) > 50.);
+    let more = s.ships(3, ME, away);
+    let foe_at = water(&s, |p| (9. ..12.).contains(&apart(p, home)));
+    let foes = s.ships(5, RIVAL, foe_at);
+    let cmds = s.decides();
+    assert!(!told(&cmds, &own) && !told(&cmds, &more), "{cmds:?}");
+    // Once that is gone the others come home.
+    s.t.view.units.retain(|u| !foes.contains(&u.id));
+    let cmds = s.decides();
+    let home_at_last = |ship| sent(&cmds, ship).is_some_and(|to| apart(to, home) < 8.);
+    assert!(more.into_iter().all(home_at_last), "{cmds:?}");
 }
 
 #[test]
@@ -746,13 +716,16 @@ fn ships_on_their_own_meet_what_they_can_and_run_from_the_rest() {
     let alone = |own: usize, theirs: usize| {
         let mut s = Strait::new();
         let home = port(&s);
-        let away = water(&s, |p| apart(p, home) > 50.);
+        let at = water(&s, |p| (30. ..34.).contains(&apart(p, home)));
+        let foe_at = water(&s, |p| {
+            (9. ..11.).contains(&apart(p, at)) && apart(p, home) > 30.
+        });
+        let away = water(&s, |p| apart(p, home) > 50. && apart(p, foe_at) > 30.);
         s.ships(6, ME, away);
-        let own = s.ships(own, ME, home);
-        let foe_at = water(&s, |p| (9. ..11.).contains(&apart(p, home)));
+        let own = s.ships(own, ME, at);
         s.ships(theirs, RIVAL, foe_at);
         let cmds = s.decides();
-        let runs = sent(&cmds, own[0]).is_some_and(|to| apart(to, foe_at) > 16.);
+        let runs = sent(&cmds, own[0]).is_some_and(|to| apart(to, home) < 8.);
         (runs, strikes(&cmds, own[0]).is_some())
     };
     assert_eq!(alone(1, 3), (true, false));
@@ -907,9 +880,8 @@ fn easy_rows_over_as_a_whole_wave_once_it_has_seen_a_rivals_ship() {
 }
 
 #[test]
-fn they_shoot_at_who_and_what_is_near_the_shore() {
-    // Nobody and nothing further inland, no wall, and no wonder: nothing
-    // brings that down.
+fn they_shoot_at_soldiers_and_cities_near_the_shore() {
+    // Not further inland, and at nobody and nothing else.
     let goes = |what: &str, inland: f32| {
         let mut s = Strait::new();
         let home = port(&s);
@@ -919,19 +891,17 @@ fn they_shoot_at_who_and_what_is_near_the_shore() {
         match what {
             "a soldier" => drop(s.unit(UnitType::Archer, RIVAL, at)),
             "a citizen" => drop(s.unit(UnitType::Citizen, RIVAL, at)),
-            "a farm" => drop(s.builds(BuildingType::Farm, at, RIVAL)),
-            "a wonder" => drop(s.builds(BuildingType::Colossus, at, RIVAL)),
-            _ => drop(s.builds(BuildingType::Wall, at, RIVAL)),
+            "a town" => drop(s.builds(BuildingType::TownCenter, at, RIVAL)),
+            _ => drop(s.builds(BuildingType::Farm, at, RIVAL)),
         }
         sent(&s.decides(), own[0]).is_some_and(|to| apart(to, at) < 9.)
     };
     assert!(goes("a soldier", 4.));
     assert!(!goes("a soldier", 14.));
-    assert!(goes("a farm", 4.));
-    assert!(!goes("a farm", 14.));
+    assert!(goes("a town", 4.));
+    assert!(!goes("a town", 14.));
     assert!(!goes("a citizen", 4.));
-    assert!(!goes("a wall", 4.));
-    assert!(!goes("a wonder", 4.));
+    assert!(!goes("a farm", 4.));
 }
 
 #[test]

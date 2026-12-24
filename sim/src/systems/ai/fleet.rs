@@ -35,21 +35,14 @@ const GOLD_WITHIN: u32 = 3;
 
 /// A rival's ship it saw within this time is reckoned with where that was.
 const LATELY: u64 = 20 * SECOND;
-/// And its boats keep away from there for this long.
-const WARY: u64 = 60 * SECOND;
 /// Ships this near each other, in tiles, act together, and meet a rival's
 /// this near, or get away from them. Boats and dockyards keep as far from
 /// those.
 const NEAR: f32 = 16.;
-/// It takes on ships it is worth this many times as much as, and breaks off
-/// a fight once it is worth less than this many times as much.
+/// It takes on ships it is worth this many times as much as.
 const TAKES_ON: f32 = 1.2;
-const BREAKS_OFF: f32 = 0.6;
 /// Ships this near each other, in tiles, are at grips.
 const AT_GRIPS: f32 = 8.;
-/// It goes to a rival's shores with this many times what the strongest rival
-/// it knows of has at sea. With less it takes what comes near.
-const RULES_THE_WAVES: f32 = 1.5;
 
 /// A ship with less of its health than this, in percent, goes home to mend,
 /// and whoever is in port stays there until it has this much.
@@ -62,13 +55,12 @@ const ABOUT_THERE: f32 = 0.25;
 /// A shot from this much less than its reach, in tiles, is sure to carry.
 const SURE: f32 = 0.7;
 
-/// What it would rather have gone than any building of a rival's, that many
-/// times: a fishing boat or a soldier, who are quickly sunk; a city, which is
-/// whose that brings its town center down; and a dockyard.
-const BOAT_WORTH: f32 = 15.;
-const SOLDIER_WORTH: f32 = 15.;
-const CITY_WORTH: f32 = 10.;
-const DOCKYARD_WORTH: f32 = 6.;
+/// The buildings that warships are after, a rival's as well as those that
+/// they defend. A city is whose that brings its town center down.
+const BY_THE_SEA: [BuildingType; 2] = [BuildingType::Dockyard, BuildingType::TownCenter];
+/// What a boat or a soldier, who are quickly done for, is worth to it, where
+/// one of those is worth 1.
+const BOAT_WORTH: f32 = 2.5;
 /// Tiles that ships could sail while they aim and shoot.
 const TAKES_AIM: f32 = 18.;
 
@@ -387,13 +379,13 @@ impl<'a> Turn<'a> {
         false
     }
 
-    /// Where a rival's warships were in the last minute: no place for a boat
-    /// or a dockyard.
+    /// Where a rival's warships were just now: no place for a boat or a
+    /// dockyard.
     pub(super) fn dangers(&self) -> Vec<Point> {
         if self.profile.warships == 0 {
             return vec![];
         }
-        let foes = self.rival_ships_about(WARY);
+        let foes = self.rival_ships_about(LATELY);
         foes.iter().map(|foe| foe.at).collect()
     }
 
@@ -409,50 +401,27 @@ impl<'a> Turn<'a> {
         own.filter(|u| is_ship(u.unit_type)).collect()
     }
 
-    /// Where whoever is on the water at `at` goes to get away from a rival's
-    /// ships at `foe`: to its `harbour`. With them off that, to where it was
-    /// `told` to go already, if it gets there before them, or else to the
-    /// water round about that is furthest from them.
-    fn refuge(
-        &self,
-        at: Point,
-        told: Option<Point>,
-        foe: Point,
-        harbour: Option<Point>,
-    ) -> Option<Point> {
-        let home = harbour.filter(|&port| distance(foe, port) > NEAR);
-        let far = |p: Point| distance(p, foe);
-        let first = |p: &Point| (ON_STATION..far(*p)).contains(&distance(*p, at));
-        home.or(told.filter(first)).or_else(|| {
-            let round = |out: f32| COMPASS.map(|(dx, dz)| (at.0 + dx * out, at.1 + dz * out));
-            [round(NEAR), round(NEAR * 1.5)]
-                .into_iter()
-                .flatten()
-                .filter(|&p| self.sails_to(at, p) && far(p) > far(at))
-                .max_by(|&a, &b| far(a).total_cmp(&far(b)))
-        })
-    }
-
     /// Give its ships something to do.
     pub(super) fn command_fleet(&mut self) {
         if self.profile.warships == 0 {
             return;
         }
-        let port = self.harbour();
-        let foes = self.rival_ships_about(LATELY);
         let ships = self.ships();
         let known = |id: &EntityId, _: &mut Tile| ships.iter().any(|u| u.id == *id);
         self.fleet.bound_for.retain(known);
-        // Whoever is shot to pieces goes home, and stays there until it is
-        // whole, unless a rival's ships are off the dockyard.
+        let foes = self.rival_ships_about(LATELY);
+        // No way home while a rival's ships are off its port.
+        let free = |&port: &Point| foes.iter().all(|foe| distance(foe.at, port) > NEAR);
+        let home = self.harbour().filter(free);
+        // Whoever is shot to pieces goes there and stays until it is whole.
         let mut rest = ships;
-        if let Some(port) = port.filter(|&at| foes.iter().all(|foe| distance(foe.at, at) > NEAR)) {
-            let at_home = |u: &UnitView| distance(u.point(), port) <= NEAR;
-            let mends = |u: &&UnitView| u.health < if at_home(u) { MENDED } else { HURT };
+        if let Some(home) = home {
+            let there = |u: &UnitView| distance(u.point(), home) <= NEAR;
+            let mends = |u: &&UnitView| u.health < if there(u) { MENDED } else { HURT };
             let (mut hurt, fit): (Vec<&UnitView>, Vec<&UnitView>) =
                 rest.into_iter().partition(mends);
-            hurt.retain(|u| !at_home(u));
-            self.sail(&hurt, port, true);
+            hurt.retain(|u| !there(u));
+            self.sail(&hurt, home, true);
             rest = fit;
         }
         // Those who are near each other act together, the largest group first.
@@ -462,44 +431,43 @@ impl<'a> Turn<'a> {
             let near = |u: &&UnitView| distance(u.point(), at) <= NEAR;
             let (group, others): (Vec<_>, Vec<_>) = rest.into_iter().partition(near);
             rest = others;
-            match (self.meets_or_flees(&group, at, port, &foes), first) {
+            match (self.meets_or_flees(&group, at, home, &foes), first) {
                 (Some(there), _) => first = first.or(Some(there)),
                 // The others join them.
                 (None, Some(first)) => self.sail(&group, first, false),
                 (None, None) => {
-                    self.lead(&group, at, port);
+                    self.lead(&group, at, home);
                     first = Some(at);
                 }
             }
         }
     }
 
-    /// Have `ships`, which are at `at`, fight a rival's near them, or get
-    /// away from those if they are too strong, or go for a raid they can
-    /// beat. Where others are to join them: here, or where they flee to.
-    /// `None` if there is nobody to fight or flee from.
+    /// Have `ships`, which are at `at`, fight a rival's that are near them or
+    /// raid its shores, if they are worth more or at grips with them. From
+    /// stronger ones near them they go `home`, or stay where they are if there
+    /// is no way there. Where others are to join them then. `None` if there is
+    /// nobody to fight or to flee from.
     fn meets_or_flees(
         &mut self,
         ships: &[&UnitView],
         at: Point,
-        port: Option<Point>,
+        home: Option<Point>,
         foes: &[Foe],
     ) -> Option<Point> {
         let close = |foe: &Foe| distance(foe.at, at) <= NEAR;
         let near = nearest(foes.iter().filter(|foe| close(foe)), at);
         let foe = near.or_else(|| self.raid(at, foes))?;
         let with_it = |other: &&Foe| close(other) || distance(other.at, foe.at) <= NEAR;
-        let them: Might = foes.iter().filter(with_it).map(|foe| foe.might).sum();
-        let grips = |u: &&UnitView| {
-            let near = |foe: &Foe| distance(foe.at, u.point()) <= AT_GRIPS;
-            foes.iter().any(near)
+        let them: Vec<&Foe> = foes.iter().filter(with_it).collect();
+        let at_grips = |u: &&UnitView| {
+            let near = |foe: &&Foe| distance(foe.at, u.point()) <= AT_GRIPS;
+            them.iter().any(near)
         };
-        let odds = if ships.iter().any(grips) {
-            BREAKS_OFF
-        } else {
-            TAKES_ON
-        };
-        if self.might_of(ships).beats(them, odds) {
+        // All sail equally fast: whoever turns away then is shot at all the
+        // way home.
+        let might = them.iter().map(|foe| foe.might).sum();
+        if ships.iter().any(at_grips) || self.might_of(ships).beats(might, TAKES_ON) {
             match foe.id {
                 Some(id) => self.set_on(ships, id),
                 // Where it was last seen.
@@ -511,13 +479,10 @@ impl<'a> Turn<'a> {
         if !close(&foe) {
             return None;
         }
-        let mut told = ships.iter().filter_map(|u| self.fleet.bound_for.get(&u.id));
-        let told = told.next().copied().map(middle);
-        let refuge = self.refuge(at, told, foe.at, port);
-        if let Some(refuge) = refuge {
-            self.sail(ships, refuge, true);
+        if let Some(home) = home {
+            self.sail(ships, home, true);
         }
-        refuge.or(Some(at))
+        home.or(Some(at))
     }
 
     /// The nearest of a rival's ships that are at its boats, its dockyards,
@@ -532,10 +497,9 @@ impl<'a> Turn<'a> {
         let afloat = own
             .filter(|u| !is_ship(u.unit_type) && !map.is_land(u.x, u.z))
             .map(UnitView::point);
-        let by_the_sea = [BuildingType::Dockyard, BuildingType::TownCenter];
         let towns = self
             .own_buildings()
-            .filter(|b| by_the_sea.contains(&b.building_type))
+            .filter(|b| BY_THE_SEA.contains(&b.building_type))
             .map(BuildingView::point);
         let own: Vec<Point> = afloat.chain(towns).collect();
         let raids = |foe: &&Foe| own.iter().any(|&at| distance(foe.at, at) <= NEAR);
@@ -547,30 +511,19 @@ impl<'a> Turn<'a> {
         )
     }
 
-    /// Give the largest group of its ships, which is at `at` with nobody
-    /// about, something to do.
-    fn lead(&mut self, ships: &[&UnitView], at: Point, port: Option<Point>) {
-        let ours = self.might_of(ships);
-        // Where there are more of a rival's than they could beat they don't
-        // go.
-        let foes = self.rival_ships_about(WARY);
-        let together = |at: Point| -> Might {
-            let near = |foe: &&Foe| distance(foe.at, at) <= NEAR;
-            foes.iter().filter(near).map(|foe| foe.might).sum()
-        };
-        let all = foes.iter().map(|foe| foe.at);
-        let avoids: Vec<Point> = all
-            .filter(|&at| !ours.beats(together(at), TAKES_ON))
-            .collect();
-        // With the sea to itself it goes for whatever it can get at.
-        let rules = ours.beats(self.strongest_rival_fleet(), RULES_THE_WAVES);
+    /// Have the largest group of its ships, which is at `at` with nobody
+    /// about, go for what is most worth its time, or `home`.
+    fn lead(&mut self, ships: &[&UnitView], at: Point, home: Option<Point>) {
+        // It goes to its rivals' shores if it could beat what the strongest
+        // of them has at sea. If not, it takes what comes near.
+        let strongest = self.strongest_rival_fleet();
+        let rules = self.might_of(ships).beats(strongest, TAKES_ON);
         let within = if rules { f32::MAX } else { NEAR };
-        if let Some(prey) = self.prey(ships, at, within, &avoids) {
-            self.strike_at(ships, &prey);
-            return;
+        match (self.prey(ships, at, within), home) {
+            (Some(prey), _) => self.strike_at(ships, &prey),
+            (None, Some(home)) => self.sail(ships, home, false),
+            (None, None) => {}
         }
-        let port = port.filter(|&port| !in_danger(&avoids, port));
-        self.sail(ships, port.unwrap_or(at), false);
     }
 
     /// How far a ship of its own shoots, in tiles.
@@ -581,32 +534,23 @@ impl<'a> Turn<'a> {
     }
 
     /// What of its rivals' is most worth the time of `ships` at `at`, `within`
-    /// so many tiles: boats and soldiers it sees, and buildings near the
-    /// shore.
-    fn prey(&self, ships: &[&UnitView], at: Point, within: f32, avoids: &[Point]) -> Option<Prey> {
+    /// so many tiles: boats and soldiers it sees, dockyards and cities.
+    fn prey(&self, ships: &[&UnitView], at: Point, within: f32) -> Option<Prey> {
         let reach = ships.iter().map(|u| self.reach_of(u) - SURE);
         let reach = reach.fold(f32::MAX, f32::min);
         let theirs = |owner: PlayerId| owner != self.player && !owner.is_neutral();
-        let units = self.view.units.iter().filter_map(|u| {
-            let worth = match u.unit_type {
-                UnitType::FishingBoat => BOAT_WORTH,
-                unit if unit.is_land_military() => SOLDIER_WORTH,
-                _ => return None,
-            };
-            theirs(u.owner).then(|| (u.id, u.point(), 0.3, worth))
-        });
-        let buildings = self.view.buildings.iter().filter_map(|b| {
-            let worth = match b.building_type {
-                BuildingType::Dockyard => DOCKYARD_WORTH,
-                BuildingType::TownCenter => CITY_WORTH,
-                other if other.is_wall() || self.def(other)?.is_wonder() => return None,
-                _ => 1.,
-            };
-            theirs(b.owner).then(|| (b.id, b.point(), b.footprint as f32 / 2., worth))
-        });
+        let soft = |unit: UnitType| unit == UnitType::FishingBoat || unit.is_land_military();
+        let units = self.view.units.iter();
+        let units = units
+            .filter(|u| theirs(u.owner) && soft(u.unit_type))
+            .map(|u| (u.id, u.point(), 0.3, BOAT_WORTH));
+        let buildings = self.view.buildings.iter();
+        let buildings = buildings
+            .filter(|b| theirs(b.owner) && BY_THE_SEA.contains(&b.building_type))
+            .map(|b| (b.id, b.point(), b.footprint as f32 / 2., 1.));
         units
             .chain(buildings)
-            .filter(|&(_, p, ..)| distance(p, at) <= within && !in_danger(avoids, p))
+            .filter(|&(_, p, ..)| distance(p, at) <= within)
             .filter_map(|(id, p, half, worth)| {
                 let spot = match self.sails_to(at, p) {
                     true => None,
