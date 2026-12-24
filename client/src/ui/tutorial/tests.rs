@@ -843,6 +843,11 @@ fn every_step_is_short_and_says_where_to_go() {
         assert!(length <= 260, "{}: {length}", step.title);
         assert!(!step.text.contains("  "), "{}", step.title);
         assert!(!step.instruction[1].is_empty());
+        let shown = (step.instruction.concat() + step.text)
+            .replace("{rival}", "north")
+            .replace("{site}", "north");
+        let shown = crate::keys::Keys::default().fill(&shown).into_owned();
+        assert!(!shown.contains('{'), "{shown}");
     }
     for goal in [Goal::RivalFalls, Goal::March(MARCHED)] {
         let step = STEPS.iter().find(|step| step.goal == goal).unwrap();

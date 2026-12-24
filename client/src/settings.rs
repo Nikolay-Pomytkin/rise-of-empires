@@ -10,6 +10,7 @@ use bevy_egui::EguiContexts;
 use serde::{Deserialize, Serialize};
 
 use crate::camera::CameraSettings;
+use crate::keys::{Action, Keys};
 
 /// Camera pan speed at a multiplier of 1.
 const BASE_PAN_SPEED: f32 = 900.0;
@@ -289,6 +290,7 @@ pub struct Settings {
     pub effects_volume: f32,
     /// People and workshops at work, and nature, linear in [`Self::VOLUME_RANGE`].
     pub ambience_volume: f32,
+    pub keys: Keys,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -336,6 +338,7 @@ impl Default for Settings {
             music_volume: Self::MUSIC_VOLUME,
             effects_volume: Self::EFFECTS_VOLUME,
             ambience_volume: Self::AMBIENCE_VOLUME,
+            keys: Keys::default(),
         }
     }
 }
@@ -400,12 +403,16 @@ impl Settings {
 
     /// The defaults, but still knowing which tip comes next, which hints
     /// were shown, whether the tutorial was offered and what of it is done,
-    /// and what the machine was found to draw in time: those are where the
-    /// player has got to and what they play on, not preferences. And usage
+    /// what the machine was found to draw in time and what is printed on its
+    /// keys: those are where the player has got to and what they play on,
+    /// not preferences. And usage
     /// reports stay as they were set: a player who switched them off must
     /// not find them on again for having asked for the defaults.
     pub fn defaults(&self) -> Self {
+        let mut keys = self.keys.clone();
+        keys.reset_all();
         Self {
+            keys,
             next_tip: self.next_tip,
             last_match: self.last_match.clone(),
             tutorial_offered: self.tutorial_offered,
@@ -457,6 +464,7 @@ impl Plugin for SettingsPlugin {
             .add_systems(
                 Update,
                 (
+                    crate::keys::learn,
                     toggle_debug,
                     apply_camera,
                     apply_window.run_if(crate::dev_capture::not_capturing),
@@ -471,9 +479,17 @@ impl Plugin for SettingsPlugin {
     }
 }
 
-/// F3 shows or hides the debug readout.
-fn toggle_debug(keyboard: Res<ButtonInput<KeyCode>>, mut settings: ResMut<Settings>) {
-    if keyboard.just_pressed(KeyCode::F3) {
+/// F3 (unless the player changed it) shows or hides the debug readout.
+fn toggle_debug(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    mut settings: ResMut<Settings>,
+    mut contexts: EguiContexts,
+) {
+    if settings.keys.just_pressed(Action::Debug, &keyboard)
+        && !contexts
+            .ctx_mut()
+            .is_ok_and(|ctx| crate::ui::blocks_shortcuts(ctx))
+    {
         settings.show_debug = !settings.show_debug;
     }
 }
@@ -568,6 +584,8 @@ mod tests {
 
     #[test]
     fn settings_round_trip() {
+        let mut keys = Keys::default();
+        keys.choose(Action::AttackMove, KeyCode::KeyQ).unwrap();
         let settings = Settings {
             edge_pan: false,
             pan_speed: 1.75,
@@ -614,9 +632,11 @@ mod tests {
             music_volume: 0.0,
             effects_volume: 1.0,
             ambience_volume: 0.4,
+            keys,
         };
         assert_eq!(settings.defaults().last_match, settings.last_match);
         assert_eq!(settings.defaults().hud_layout, HudLayout::Crown);
+        assert!(settings.defaults().keys.all_usual());
         let text = settings.encode().unwrap();
         assert_eq!(Settings::parse(&text), Some(settings));
     }
