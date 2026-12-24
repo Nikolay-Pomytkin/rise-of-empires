@@ -225,6 +225,7 @@ UnitDefs(
             population: 1,
             bonus_vs: {Infantry: 150},
             vs_buildings: 25,
+            skirmishes: true,
         ),
         // Siege engines, built at a siege factory: a little slower than
         // infantry, far-reaching and slow to load. They fight like any other
@@ -548,6 +549,7 @@ UnitDefs(
             population: 1,
             bonus_vs: {Infantry: 150},
             vs_buildings: 25,
+            skirmishes: true,
             tier: 2,
         ),
         (
@@ -567,6 +569,7 @@ UnitDefs(
             population: 1,
             bonus_vs: {Infantry: 150},
             vs_buildings: 25,
+            skirmishes: true,
             tier: 3,
         ),
         (
@@ -586,6 +589,7 @@ UnitDefs(
             population: 1,
             bonus_vs: {Infantry: 150},
             vs_buildings: 25,
+            skirmishes: true,
             tier: 4,
         ),
         (
