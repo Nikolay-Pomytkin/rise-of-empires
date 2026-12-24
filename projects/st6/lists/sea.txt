@@ -1,0 +1,68 @@
+sea-1-light-heavy a=Warship*14 b=HeavyWarship*8 tier=1 at=sea
+sea-1-mixed-light a=Warship*7+HeavyWarship*4 b=Warship*14 tier=1 at=sea
+sea-1-mixed-heavy a=Warship*7+HeavyWarship*4 b=HeavyWarship*8 tier=1 at=sea
+shore-1-light-archers a=Warship*10 b=Archer*25 tier=1 at=shore limit=180
+shore-1-light-catapults a=Warship*10 b=Catapult*8 tier=1 at=shore limit=180
+shore-1-light-trebuchets a=Warship*10 b=Trebuchet*5 tier=1 at=shore limit=180
+shore-1-light-infantry a=Warship*10 b=Infantry*25 tier=1 at=shore limit=180
+shore-1-light-castle a=Warship*5 tier=1 at=shore build=Castle aim=build limit=300
+shore-1-light-castle10 a=Warship*10 tier=1 at=shore build=Castle inside=Archer*10 aim=build limit=300
+shore-1-light-dockyard a=Warship*5 tier=1 at=shore build=Dockyard aim=build limit=300
+shore-1-heavy-archers a=HeavyWarship*6 b=Archer*25 tier=1 at=shore limit=180
+shore-1-heavy-catapults a=HeavyWarship*6 b=Catapult*8 tier=1 at=shore limit=180
+shore-1-heavy-trebuchets a=HeavyWarship*6 b=Trebuchet*5 tier=1 at=shore limit=180
+shore-1-heavy-infantry a=HeavyWarship*6 b=Infantry*25 tier=1 at=shore limit=180
+shore-1-heavy-castle a=HeavyWarship*3 tier=1 at=shore build=Castle aim=build limit=300
+shore-1-heavy-castle10 a=HeavyWarship*6 tier=1 at=shore build=Castle inside=Archer*10 aim=build limit=300
+shore-1-heavy-dockyard a=HeavyWarship*3 tier=1 at=shore build=Dockyard aim=build limit=300
+sea-2-light-heavy a=Warship*11 b=HeavyWarship*6 tier=2 at=sea
+sea-2-mixed-light a=Warship*6+HeavyWarship*3 b=Warship*11 tier=2 at=sea
+sea-2-mixed-heavy a=Warship*6+HeavyWarship*3 b=HeavyWarship*6 tier=2 at=sea
+shore-2-light-archers a=Warship*8 b=Archer*20 tier=2 at=shore limit=180
+shore-2-light-catapults a=Warship*8 b=Catapult*7 tier=2 at=shore limit=180
+shore-2-light-trebuchets a=Warship*8 b=Trebuchet*4 tier=2 at=shore limit=180
+shore-2-light-infantry a=Warship*8 b=Infantry*20 tier=2 at=shore limit=180
+shore-2-light-castle a=Warship*4 tier=2 at=shore build=Castle aim=build limit=300
+shore-2-light-castle10 a=Warship*8 tier=2 at=shore build=Castle inside=Archer*10 aim=build limit=300
+shore-2-light-dockyard a=Warship*4 tier=2 at=shore build=Dockyard aim=build limit=300
+shore-2-heavy-archers a=HeavyWarship*5 b=Archer*20 tier=2 at=shore limit=180
+shore-2-heavy-catapults a=HeavyWarship*5 b=Catapult*7 tier=2 at=shore limit=180
+shore-2-heavy-trebuchets a=HeavyWarship*5 b=Trebuchet*4 tier=2 at=shore limit=180
+shore-2-heavy-infantry a=HeavyWarship*5 b=Infantry*20 tier=2 at=shore limit=180
+shore-2-heavy-castle a=HeavyWarship*2 tier=2 at=shore build=Castle aim=build limit=300
+shore-2-heavy-castle10 a=HeavyWarship*5 tier=2 at=shore build=Castle inside=Archer*10 aim=build limit=300
+shore-2-heavy-dockyard a=HeavyWarship*2 tier=2 at=shore build=Dockyard aim=build limit=300
+sea-3-light-heavy a=Warship*9 b=HeavyWarship*5 tier=3 at=sea
+sea-3-mixed-light a=Warship*4+HeavyWarship*2 b=Warship*9 tier=3 at=sea
+sea-3-mixed-heavy a=Warship*4+HeavyWarship*2 b=HeavyWarship*5 tier=3 at=sea
+shore-3-light-archers a=Warship*6 b=Archer*14 tier=3 at=shore limit=180
+shore-3-light-catapults a=Warship*6 b=Catapult*5 tier=3 at=shore limit=180
+shore-3-light-trebuchets a=Warship*6 b=Trebuchet*3 tier=3 at=shore limit=180
+shore-3-light-infantry a=Warship*6 b=Infantry*14 tier=3 at=shore limit=180
+shore-3-light-castle a=Warship*3 tier=3 at=shore build=Castle aim=build limit=300
+shore-3-light-castle10 a=Warship*6 tier=3 at=shore build=Castle inside=Archer*10 aim=build limit=300
+shore-3-light-dockyard a=Warship*3 tier=3 at=shore build=Dockyard aim=build limit=300
+shore-3-heavy-archers a=HeavyWarship*4 b=Archer*14 tier=3 at=shore limit=180
+shore-3-heavy-catapults a=HeavyWarship*4 b=Catapult*5 tier=3 at=shore limit=180
+shore-3-heavy-trebuchets a=HeavyWarship*4 b=Trebuchet*3 tier=3 at=shore limit=180
+shore-3-heavy-infantry a=HeavyWarship*4 b=Infantry*14 tier=3 at=shore limit=180
+shore-3-heavy-castle a=HeavyWarship*2 tier=3 at=shore build=Castle aim=build limit=300
+shore-3-heavy-castle10 a=HeavyWarship*4 tier=3 at=shore build=Castle inside=Archer*10 aim=build limit=300
+shore-3-heavy-dockyard a=HeavyWarship*2 tier=3 at=shore build=Dockyard aim=build limit=300
+sea-4-light-heavy a=Warship*7 b=HeavyWarship*4 tier=4 at=sea
+sea-4-mixed-light a=Warship*3+HeavyWarship*2 b=Warship*7 tier=4 at=sea
+sea-4-mixed-heavy a=Warship*3+HeavyWarship*2 b=HeavyWarship*4 tier=4 at=sea
+shore-4-light-archers a=Warship*5 b=Archer*11 tier=4 at=shore limit=180
+shore-4-light-catapults a=Warship*5 b=Catapult*4 tier=4 at=shore limit=180
+shore-4-light-trebuchets a=Warship*5 b=Trebuchet*2 tier=4 at=shore limit=180
+shore-4-light-infantry a=Warship*5 b=Infantry*11 tier=4 at=shore limit=180
+shore-4-light-castle a=Warship*2 tier=4 at=shore build=Castle aim=build limit=300
+shore-4-light-castle10 a=Warship*5 tier=4 at=shore build=Castle inside=Archer*10 aim=build limit=300
+shore-4-light-dockyard a=Warship*2 tier=4 at=shore build=Dockyard aim=build limit=300
+shore-4-heavy-archers a=HeavyWarship*3 b=Archer*11 tier=4 at=shore limit=180
+shore-4-heavy-catapults a=HeavyWarship*3 b=Catapult*4 tier=4 at=shore limit=180
+shore-4-heavy-trebuchets a=HeavyWarship*3 b=Trebuchet*2 tier=4 at=shore limit=180
+shore-4-heavy-infantry a=HeavyWarship*3 b=Infantry*11 tier=4 at=shore limit=180
+shore-4-heavy-castle a=HeavyWarship*1 tier=4 at=shore build=Castle aim=build limit=300
+shore-4-heavy-castle10 a=HeavyWarship*3 tier=4 at=shore build=Castle inside=Archer*10 aim=build limit=300
+shore-4-heavy-dockyard a=HeavyWarship*1 tier=4 at=shore build=Dockyard aim=build limit=300
