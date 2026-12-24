@@ -211,12 +211,12 @@ Seventeen wonders, 6 by 6 tiles each (a city is 5 by 5), under **Wonders** in th
 |---|---|---|---|
 | Hanging Gardens | Classical | 500 food, 600 wood, 400 stone | Farms and fishing boats bring in 25% more food; +10 population |
 | Great Library | Classical | 400 wood, 700 stone, 200 knowledge | Research costs 25% less and takes 25% less time; +20 knowledge a minute |
-| Colossus | Classical | 600 wood, 700 stone, 100 gold | +40 gold a minute |
+| Colossus | Classical | 600 wood, 700 stone, 100 gold | +80 gold a minute |
 | Great Pyramid | Medieval | 800 food, 600 wood, 1000 stone, 150 gold | +40 population |
 | Terracotta Army | Medieval | 600 food, 800 wood, 800 stone, 300 gold | A free infantryman every 30 seconds while there is room under the population cap; units train 25% faster |
 | Great Wall | Medieval | 400 food, 500 wood, 1000 stone, 200 gold | Borders reach 5 tiles further; enemies on your land lose 3 HP a second instead of 1 |
 | Hagia Sophia | Medieval | 600 food, 700 wood, 900 stone, 200 gold | 2 more cities allowed; buildings go up 30% faster |
-| Taj Mahal | Gunpowder | 800 food, 700 wood, 1200 stone, 600 gold | +60 gold a minute; +300 storage of each resource |
+| Taj Mahal | Gunpowder | 800 food, 700 wood, 1200 stone, 600 gold | +120 gold a minute; +300 storage of each resource |
 | Grand Bazaar | Gunpowder | 700 food, 1100 wood, 900 stone, 500 gold | Caravans are paid 50% more for every trip |
 | Royal Observatory | Enlightenment | 900 food, 1100 wood, 1300 stone, 600 gold, 700 knowledge | +40 knowledge a minute; scholars bring in 25% more |
 | Versailles | Enlightenment | 1200 food, 1000 wood, 1300 stone, 900 gold | Wounded units inside your borders heal 2 more HP a second, unless fighting |
