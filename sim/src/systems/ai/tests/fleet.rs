@@ -1052,8 +1052,7 @@ fn with_a_rivals_ships_off_its_port_the_hurt_ones_fight_on() {
     }
 }
 
-/// Past its first attack, with an army that may set out: 14 soldiers, of
-/// whom one stays.
+/// Past its first attack, with an army that may set out: 14 soldiers.
 fn mustered() -> (Strait, Vec<EntityId>) {
     let mut s = Strait::new();
     s.now = 7 * MINUTE;
@@ -1069,7 +1068,7 @@ fn lands(s: &Strait, cmds: &[GameCommand], army: &[EntityId]) -> Option<Point> {
     let across: Vec<Point> = to.into_iter().filter(over).collect();
     across
         .first()
-        .inspect(|_| assert_eq!(across.len(), 13))
+        .inspect(|_| assert_eq!(across.len(), 14))
         .copied()
 }
 
