@@ -10,9 +10,8 @@
 //! near each other act together ([`Turn::command_fleet`]). They meet a
 //! rival's ships if they are worth more ([`Might`]), and else make for home.
 //! With the sea to themselves they go for a rival's boats, dockyards and
-//! whoever stands near the shore ([`Turn::prey`]). Where a rival's ships are
-//! that they couldn't beat, no boat fishes and no dockyard goes up
-//! ([`Turn::dangers`]).
+//! whoever stands near the shore ([`Turn::prey`]). Where a rival's ships were
+//! a moment ago, no boat fishes and no dockyard goes up ([`Turn::dangers`]).
 //!
 //! It knows of a rival's ships what it has seen (`intel.rs`). Where no rival
 //! lives over the sea and nobody has a warship, it does nothing at all.
@@ -313,7 +312,7 @@ impl<'a> Turn<'a> {
     /// up: a share of that while its rivals live over the sea, and enough to
     /// beat the strongest fleet it has seen.
     fn lacks_ships(&self, army: u32) -> Lack {
-        if self.profile.warships == 0 || !self.has_a_finished(BuildingType::Dockyard) {
+        if !self.has_a_finished(BuildingType::Dockyard) {
             return Lack::Nothing;
         }
         let modifiers = self.modifiers();
@@ -388,30 +387,14 @@ impl<'a> Turn<'a> {
         false
     }
 
-    /// Where rivals' warships were in the last minute, but for those that
-    /// what `ours` says it has there would beat.
-    fn unbeaten(&self, ours: impl Fn(Point) -> Might) -> Vec<Point> {
-        let foes = self.rival_ships_about(WARY);
-        let together = |at: Point| -> Might {
-            let near = |foe: &&Foe| distance(foe.at, at) <= NEAR;
-            foes.iter().filter(near).map(|foe| foe.might).sum()
-        };
-        let all = foes.iter().map(|foe| foe.at);
-        all.filter(|&at| !ours(at).beats(together(at), TAKES_ON))
-            .collect()
-    }
-
-    /// Where a boat or a dockyard isn't safe from rivals' warships: too few
-    /// of its own are by.
+    /// Where a rival's warships were in the last minute: no place for a boat
+    /// or a dockyard.
     pub(super) fn dangers(&self) -> Vec<Point> {
         if self.profile.warships == 0 {
             return vec![];
         }
-        let ships = self.ships();
-        self.unbeaten(|at| {
-            let by = |u: &&&UnitView| distance(u.point(), at) <= NEAR;
-            self.might_of(&ships.iter().filter(by).copied().collect::<Vec<_>>())
-        })
+        let foes = self.rival_ships_about(WARY);
+        foes.iter().map(|foe| foe.at).collect()
     }
 
     /// Whether one of the `dangers` lies off its port: no boat gets out.
@@ -479,8 +462,7 @@ impl<'a> Turn<'a> {
             let near = |u: &&UnitView| distance(u.point(), at) <= NEAR;
             let (group, others): (Vec<_>, Vec<_>) = rest.into_iter().partition(near);
             rest = others;
-            let busy = self.meets_or_flees(&group, at, port, &foes, first.is_none());
-            match (busy, first) {
+            match (self.meets_or_flees(&group, at, port, &foes), first) {
                 (Some(there), _) => first = first.or(Some(there)),
                 // The others join them.
                 (None, Some(first)) => self.sail(&group, first, false),
@@ -493,21 +475,19 @@ impl<'a> Turn<'a> {
     }
 
     /// Have `ships`, which are at `at`, fight a rival's near them, or get
-    /// away from those if they are too strong; and if they are the `first`
-    /// group, go for a raid they can beat. Where others are to join them:
-    /// here, or where they flee to. `None` if there is nobody to fight or
-    /// flee from.
+    /// away from those if they are too strong, or go for a raid they can
+    /// beat. Where others are to join them: here, or where they flee to.
+    /// `None` if there is nobody to fight or flee from.
     fn meets_or_flees(
         &mut self,
         ships: &[&UnitView],
         at: Point,
         port: Option<Point>,
         foes: &[Foe],
-        first: bool,
     ) -> Option<Point> {
         let close = |foe: &Foe| distance(foe.at, at) <= NEAR;
-        let raid = || self.raid(at, foes).filter(|_| first);
-        let foe = nearest(foes.iter().filter(|foe| close(foe)), at).or_else(raid)?;
+        let near = nearest(foes.iter().filter(|foe| close(foe)), at);
+        let foe = near.or_else(|| self.raid(at, foes))?;
         let with_it = |other: &&Foe| close(other) || distance(other.at, foe.at) <= NEAR;
         let them: Might = foes.iter().filter(with_it).map(|foe| foe.might).sum();
         let grips = |u: &&UnitView| {
@@ -571,8 +551,17 @@ impl<'a> Turn<'a> {
     /// about, something to do.
     fn lead(&mut self, ships: &[&UnitView], at: Point, port: Option<Point>) {
         let ours = self.might_of(ships);
-        // Where there are more of a rival's than it could beat it doesn't go.
-        let avoids = self.unbeaten(|_| ours);
+        // Where there are more of a rival's than they could beat they don't
+        // go.
+        let foes = self.rival_ships_about(WARY);
+        let together = |at: Point| -> Might {
+            let near = |foe: &&Foe| distance(foe.at, at) <= NEAR;
+            foes.iter().filter(near).map(|foe| foe.might).sum()
+        };
+        let all = foes.iter().map(|foe| foe.at);
+        let avoids: Vec<Point> = all
+            .filter(|&at| !ours.beats(together(at), TAKES_ON))
+            .collect();
         // With the sea to itself it goes for whatever it can get at.
         let rules = ours.beats(self.strongest_rival_fleet(), RULES_THE_WAVES);
         let within = if rules { f32::MAX } else { NEAR };

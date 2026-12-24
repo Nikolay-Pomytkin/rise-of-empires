@@ -177,12 +177,16 @@ impl Strait {
         cmds
     }
 
+    /// But for nothing that costs food.
+    fn can_pay_for_ships(&mut self) {
+        self.t.state.resources = ResourceBundle::new(0, 9_000, 0);
+        self.t.state.resources.set(ResourceType::Gold, 9_000);
+    }
+
     /// How many warships it orders one after another, as it can pay for any
     /// number, until it has enough.
     fn builds_up(&mut self, profile: &AiProfile) -> usize {
-        // Nothing that costs food, so ships are all it can have.
-        self.t.state.resources = ResourceBundle::new(0, 9_000, 0);
-        self.t.state.resources.set(ResourceType::Gold, 9_000);
+        self.can_pay_for_ships();
         let port = self.off(self.home, 3.);
         for built in 0..40 {
             let cmds = self.t.decide_as(profile, self.now, &mut fresh());
@@ -296,6 +300,25 @@ fn where_nobody_lives_over_the_sea_it_builds_ships_only_against_a_rivals() {
     let at = s.off(home, 12.);
     s.ships(1, RIVAL, at);
     assert_eq!(s.builds_up(&hard()), 2);
+}
+
+#[test]
+fn a_ship_on_order_counts() {
+    // Three for 34 soldiers: two are at sea, and the other dockyard may have
+    // the third in hand.
+    for (on_order, builds) in [(false, true), (true, false)] {
+        let mut s = Strait::new();
+        s.army(34);
+        let port = s.off(s.home, 3.);
+        s.ships(2, ME, port);
+        s.dockyard(s.home, ME);
+        if on_order {
+            let yard = s.t.view.buildings.last_mut().unwrap();
+            yard.queue = vec![(QueueKind::Unit(UnitType::Warship), 2)];
+        }
+        s.can_pay_for_ships();
+        assert_eq!(trains(&s.decides(), UnitType::Warship), builds);
+    }
 }
 
 #[test]
@@ -527,6 +550,19 @@ fn too_few_ships_leave_a_raid_alone_and_wait_for_more() {
     let cmds = s.decides();
     assert!(strikes(&cmds, own[0]).is_some());
     assert!(strikes(&cmds, more[0]).is_some());
+}
+
+#[test]
+fn all_who_can_beat_a_raid_go_for_it() {
+    // Two in port are enough for it, and three at sea come as well.
+    let (mut s, own, foes) = raided(2, 1);
+    let home = port(&s);
+    let away = water(&s, |p| apart(p, home) > 50.);
+    let more = s.ships(3, ME, away);
+    let cmds = s.decides();
+    for &ship in own.iter().chain(&more) {
+        assert_eq!(strikes(&cmds, ship), Some(foes[0]));
+    }
 }
 
 #[test]
