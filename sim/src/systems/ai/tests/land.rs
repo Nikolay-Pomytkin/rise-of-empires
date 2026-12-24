@@ -771,6 +771,9 @@ fn after_a_city_falls_the_wave_goes_on_only_if_that_wasnt_enough() {
         }
         let on = decide(&table, 6_000);
         assert_eq!(on.is_empty(), enough, "{another:?}: {on:?}");
+        for unit in table.view.units.iter_mut().filter(|u| army.contains(&u.id)) {
+            unit.moving = !enough;
+        }
         // Once told that it has stopped, they stay to hold it.
         told(&mut table, LEADER, None);
         assert_eq!(decide(&table, 6_010), vec![], "{another:?}");
