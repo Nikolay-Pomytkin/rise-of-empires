@@ -543,17 +543,20 @@ fn no_boat_is_built_or_sent_out_with_a_rivals_ships_off_the_port() {
     assert_eq!(fishes(true), (false, false));
 }
 
-#[test]
-fn its_dockyard_goes_by_the_sea_and_no_warship_on_a_pond() {
-    // A pond on one side of the town, and the sea on the other a little
-    // further off.
-    let map = || GameMap::generate_for_players(MapKind::EastWest, 2, 96, 2);
-    let (home, pond, sea) = ((-13., 34.), (-9., 40.), (-5., 26.));
-    let lands = map().land_regions();
+/// A town at `home` on a map with ponds, its rival's on the other land.
+fn by_a_pond(seed: u64, home: Point) -> Strait {
+    let map = GameMap::generate_for_players(MapKind::EastWest, seed, 96, 2);
+    let lands = map.land_regions();
     let over = |at: &&Point| lands.at(at.0, at.1) != lands.at(home.0, home.1);
-    let there = *map().starts().iter().find(over).expect("a rival's land");
-    let lays = |warships: u32| {
-        let mut s = Strait::on(map(), home, there);
+    let there = *map.starts().iter().find(over).expect("a rival's land");
+    Strait::on(map, home, there)
+}
+
+#[test]
+fn its_dockyard_goes_by_the_sea_if_it_can() {
+    // Whether it is by the sea, and not on a pond.
+    let lays = |seed: u64, home: Point, warships: u32| {
+        let mut s = by_a_pond(seed, home);
         s.army(12);
         s.now = 7 * MINUTE;
         s.farmed();
@@ -569,20 +572,25 @@ fn its_dockyard_goes_by_the_sea_and_no_warship_on_a_pond() {
             } => Some(grid_position(*grid_x, *grid_z)),
             _ => None,
         });
-        site.expect("a dockyard")
-    };
-    let waters = map().water_regions();
-    let by_the_sea = |at: Point| {
-        let round = (-4..=4).flat_map(|z| (-4..=4).map(move |x| (x as f32, z as f32)));
+        let (x, z) = site.expect("a dockyard");
+        let waters = s.t.map.water_regions();
+        let round = (-4..=4).flat_map(|dz| (-4..=4).map(move |dx| (dx as f32, dz as f32)));
         round
             .into_iter()
-            .any(|(x, z)| waters.at(at.0 + x, at.1 + z).is_some())
+            .any(|(dx, dz)| waters.at(x + dx, z + dz).is_some())
     };
-    assert!(!by_the_sea(lays(0)));
-    assert!(by_the_sea(lays(12)));
-    // On the pond it builds no warships, whoever has some.
-    for (yard, builds) in [(pond, false), (sea, true)] {
-        let mut s = Strait::on(map(), home, there);
+    // The pond is nearer than the sea, and near enough to whoever keeps no
+    // ships: its soldiers row over from anywhere once it has a dockyard.
+    assert!(lays(2, (-13., 34.), 12));
+    assert!(!lays(2, (-13., 34.), 0));
+    // With the sea out of reach a pond will do.
+    assert!(!lays(24, (43., -39.), 12));
+}
+
+#[test]
+fn it_builds_no_warships_on_a_pond() {
+    for (yard, builds) in [((-9., 40.), false), ((-5., 26.), true)] {
+        let mut s = by_a_pond(2, (-13., 34.));
         s.army(34);
         s.builds(BuildingType::Dockyard, yard, ME);
         s.can_pay_for_ships();
