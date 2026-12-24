@@ -325,10 +325,22 @@ impl<'a> Turn<'a> {
     /// center or a finished wonder: alone they take no city, and the other
     /// they don't touch.
     fn cost_of_losing(&self, b: &BuildingView) -> f32 {
-        let def = self.def(b.building_type);
-        let falls =
-            |def: &&BuildingDef| b.building_type != BuildingType::TownCenter && !def.is_wonder();
-        def.filter(falls).map_or(0., |def| def.cost.total() as f32)
+        let town = b.building_type == BuildingType::TownCenter;
+        let falls = |def: &&BuildingDef| !town && !def.is_wonder();
+        let def = self.def(b.building_type).filter(falls);
+        def.map_or(0., |def| def.cost.total() as f32)
+    }
+
+    /// What those inside each building cost: they go down with it.
+    fn insides(&self) -> BTreeMap<EntityId, u32> {
+        let mut insides = BTreeMap::new();
+        for u in &self.view.units {
+            if let Some(building) = u.inside {
+                let def = self.rules.data.unit_defs.for_tier(u.unit_type, u.tier);
+                *insides.entry(building).or_default() += def.map_or(0, |def| def.cost.total());
+            }
+        }
+        insides
     }
 
     /// Everything of its rivals' that it knows of and its squadrons could bomb
@@ -820,15 +832,19 @@ impl<'a> Turn<'a> {
         if guns.len() >= BATTERIES * BATTERY {
             return Vec::new();
         }
+        // A castle stands more bombs than anyone sends.
+        let unguarded = [kind, BuildingType::Castle];
+        let insides = self.insides();
         let mut posts: Vec<(f32, Point)> = self
             .own_buildings()
-            .filter(|b| !b.assimilating && b.building_type != kind)
+            .filter(|b| !b.assimilating && !unguarded.contains(&b.building_type))
             .filter_map(|b| {
                 // One that is going up will be worth it by then.
                 let (at, cost) = ((b.x, b.z), self.cost_of_losing(b));
                 let near = guns.iter().filter(|gun| apart(**gun, at) <= GUARDS_WITHIN);
                 let missing = BATTERY.saturating_sub(near.count());
                 let guard = cost >= LEAST_WORTH && missing > 0 && reached(at);
+                let cost = cost + insides.get(&b.id).copied().unwrap_or(0) as f32;
                 guard.then_some((cost / missing as f32, at))
             })
             .collect();

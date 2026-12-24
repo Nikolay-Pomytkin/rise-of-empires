@@ -519,6 +519,22 @@ fn guns_go_up_one_by_one_and_one_place_after_another() {
 }
 
 #[test]
+fn guns_go_to_whoever_would_go_down_with_a_building_but_not_to_a_castle() {
+    let (well, school, keep) = ((-12.0, -8.0), (12.0, 8.0), (-10.0, 14.0));
+    let mut table = front(INDUSTRIAL);
+    standing(&mut table, ME, BuildingType::OilWell, well);
+    let university = standing(&mut table, ME, BuildingType::University, school);
+    airfield(&mut table, RIVAL, (60.0, 8.0), (3, 1));
+    let by = |table: &Table, at| apart(next_gun(table, &hard()).unwrap(), at) <= 6.0;
+    assert!(by(&table, well), "an empty school is worth less");
+    scholars(&mut table, ME, university, 2);
+    assert!(by(&table, school));
+    // It stands more bombs than anyone sends.
+    standing(&mut table, ME, BuildingType::Castle, keep);
+    assert!(by(&table, school));
+}
+
+#[test]
 fn guns_stand_by_what_can_be_bombed_where_there_is_room_for_them() {
     let (bombed, gardens, far) = ((-10.0, -6.0), (12.0, 10.0), (-50.0, -50.0));
     let mut table = front(INDUSTRIAL);
