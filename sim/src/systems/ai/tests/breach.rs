@@ -463,9 +463,12 @@ fn whoever_rows_before_the_wall_comes_ashore_again() {
     walled_in(&mut w);
     // The nearest they could get to the city was the water before the wall.
     w.put((x - 1., z), false);
+    // The last of them is still under way, and the first ashore.
     let who = w.who.clone();
     let (last, others) = who.split_last().unwrap();
     w.put_those(&[*last], (x - 5., z), true);
+    let (first, others) = others.split_first().unwrap();
+    w.put_those(&[*first], (x + 30., z), true);
     let orders = w.orders(420);
     let sent = walks(&orders);
     assert_eq!(sent.len(), 1, "{orders:?}");

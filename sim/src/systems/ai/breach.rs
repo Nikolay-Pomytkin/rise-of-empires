@@ -201,7 +201,9 @@ impl<'a> Turn<'a> {
             let Some(piece) = walls.iter().copied().filter(fits).min_by(order) else {
                 break;
             };
-            let near = |u: &UnitView| apart(u.point(), piece.point()) <= TOGETHER;
+            // The first in any case, so that this comes to an end.
+            let near =
+                |u: &UnitView| u.id == first.id || apart(u.point(), piece.point()) <= TOGETHER;
             let them = before.iter().filter(|u| near(u));
             held.at.extend(them.map(|u| (u.id, piece.id)));
             before.retain(|u| !near(u));
