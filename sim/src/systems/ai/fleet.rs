@@ -7,12 +7,12 @@
 //!
 //! An opponent keeps a few while its rivals live over the sea, and builds
 //! more once it has seen a rival's ([`Turn::build_a_fleet`]). Ships that are
-//! near each other act together, and one rule leads every such group
-//! ([`Turn::lead`]): it meets a rival's ships if it is worth more than they
-//! are ([`Might`]), and else makes for home; it goes along with a landing;
-//! and with the sea to itself it goes for a rival's boats, dockyards and
-//! whoever stands near the shore. Where a rival's ships are that it couldn't
-//! beat, no boat fishes and no dockyard goes up ([`Turn::dangers`]).
+//! near each other act together ([`Turn::command_fleet`]). They meet a
+//! rival's ships if they are worth more ([`Might`]), and else make for home.
+//! With the sea to themselves they go for a rival's boats, dockyards and
+//! whoever stands near the shore ([`Turn::prey`]). Where a rival's ships are
+//! that they couldn't beat, no boat fishes and no dockyard goes up
+//! ([`Turn::dangers`]).
 //!
 //! It knows of a rival's ships what it has seen (`intel.rs`). Where no rival
 //! lives over the sea and nobody has a warship, it does nothing at all.
@@ -57,8 +57,8 @@ const AT_GRIPS: f32 = 8.;
 /// it knows of has at sea. With less it takes what comes near.
 const RULES_THE_WAVES: f32 = 1.5;
 
-/// A ship with this much of its health or less, in percent, goes home to
-/// mend, and whoever is in port stays there until it has this much.
+/// A ship with less of its health than this, in percent, goes home to mend,
+/// and whoever is in port stays there until it has this much.
 const HURT: u32 = 30;
 const MENDED: u32 = 85;
 /// A ship this near where it is going, in tiles, is there. It isn't told
@@ -330,15 +330,12 @@ impl<'a> Turn<'a> {
     /// up: a share of that while its rivals live over the sea, and enough to
     /// beat the strongest fleet it has seen.
     fn lacks_ships(&self, army: u32) -> Lack {
-        let overseas = self.rivals_overseas();
-        if self.profile.warships == 0
-            || !self.has_a_finished(BuildingType::Dockyard)
-            || !(overseas || self.knows_of_ships())
-        {
+        if self.profile.warships == 0 || !self.has_a_finished(BuildingType::Dockyard) {
             return Lack::Nothing;
         }
         let modifiers = self.modifiers();
-        let share = match (overseas, modifiers.strengthens(UnitType::Warship)) {
+        let admiral = modifiers.strengthens(UnitType::Warship);
+        let share = match (self.rivals_overseas(), admiral) {
             (false, _) => 0,
             (true, false) => AT_SEA,
             (true, true) => AT_SEA_FOR_ADMIRALS,
@@ -497,27 +494,26 @@ impl<'a> Turn<'a> {
         let ships = self.ships();
         let known = |id: &EntityId, _: &mut Tile| ships.iter().any(|u| u.id == *id);
         self.fleet.bound_for.retain(known);
-        let at_home = |u: &UnitView| port.is_some_and(|port| distance(u.point(), port) <= NEAR);
-        // Whoever is shot to pieces goes home to mend, unless a rival's ships
-        // are off the dockyard.
-        let quiet = port.filter(|&at| foes.iter().all(|foe| distance(foe.at, at) > NEAR));
-        let limps = |u: &&UnitView| quiet.is_some() && u.health <= HURT && !at_home(u);
-        let (hurt, mut rest): (Vec<_>, Vec<_>) = ships.iter().copied().partition(limps);
-        if let Some(port) = quiet {
+        // Whoever is shot to pieces goes home, and stays there until it is
+        // whole, unless a rival's ships are off the dockyard.
+        let mut rest = ships;
+        if let Some(port) = port.filter(|&at| foes.iter().all(|foe| distance(foe.at, at) > NEAR)) {
+            let at_home = |u: &UnitView| distance(u.point(), port) <= NEAR;
+            let mends = |u: &&UnitView| u.health < if at_home(u) { MENDED } else { HURT };
+            let (mut hurt, fit): (Vec<_>, Vec<_>) = rest.into_iter().partition(mends);
+            hurt.retain(|u| !at_home(u));
             self.sail(&hurt, port, true);
+            rest = fit;
         }
         // Those who are near each other act together, the largest group first.
         let mut first: Option<Point> = None;
         while !rest.is_empty() {
             let at = heart(&rest);
             let near = |u: &&UnitView| distance(u.point(), at) <= NEAR;
-            let (mut group, others): (Vec<_>, Vec<_>) = rest.into_iter().partition(near);
+            let (group, others): (Vec<_>, Vec<_>) = rest.into_iter().partition(near);
             rest = others;
             if !self.meets_or_flees(&group, at, port, &foes, first.is_none()) {
-                // Nobody leaves port before it is whole.
-                group.retain(|u| u.health >= MENDED || !at_home(u));
                 match first {
-                    _ if group.is_empty() => {}
                     // The others join them.
                     Some(first) => self.sail(&group, first, false),
                     None => self.lead(&group, at, port),
@@ -580,7 +576,7 @@ impl<'a> Turn<'a> {
         let map = self.rules.map;
         let own = self.view.units.iter().filter(|u| u.owner == self.player);
         let afloat = own
-            .filter(|u| !is_ship(u.unit_type) && u.inside.is_none() && !map.is_land(u.x, u.z))
+            .filter(|u| !is_ship(u.unit_type) && !map.is_land(u.x, u.z))
             .map(UnitView::point);
         let by_the_sea = [BuildingType::Dockyard, BuildingType::TownCenter];
         let towns = self
@@ -637,8 +633,7 @@ impl<'a> Turn<'a> {
                 unit if unit.is_land_military() => SOLDIER_WORTH,
                 _ => return None,
             };
-            let there = theirs(u.owner) && u.inside.is_none();
-            there.then(|| (u.id, u.point(), 0.3, worth))
+            theirs(u.owner).then(|| (u.id, u.point(), 0.3, worth))
         });
         let buildings = self.view.buildings.iter().filter_map(|b| {
             let worth = match b.building_type {

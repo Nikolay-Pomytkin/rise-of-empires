@@ -1482,6 +1482,25 @@ mod tests {
     }
 
     #[test]
+    fn each_lake_is_a_region_of_the_water() {
+        let map = sketch(&[
+            "##...", //
+            "##...", //
+            "..#..", //
+            "...##", //
+            "...##",
+        ]);
+        let waters = map.water_regions();
+        // The two touch at corners only: nobody sails from one to the other.
+        let top_right = waters.at(2.0, 2.0).unwrap();
+        let bottom_left = waters.at(-2.0, -2.0).unwrap();
+        assert_ne!(top_right, bottom_left);
+        assert_eq!(waters.at(2.0, 0.0), Some(top_right));
+        assert_eq!(waters.at(0.0, 0.0), None);
+        assert_eq!(waters.sizes(), [8, 8]);
+    }
+
+    #[test]
     fn each_island_start_is_its_own_region() {
         let open = GameMap::generate_for_players(MapKind::Open, 1, 64, 2);
         assert_eq!(open.land_regions().sizes().len(), 1);

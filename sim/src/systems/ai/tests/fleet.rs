@@ -733,8 +733,8 @@ fn a_ship_shot_to_pieces_goes_home_to_mend_and_comes_back_whole() {
     // It leaves with less than a third of its health, and goes back once it
     // has nearly all of it.
     for (health, at, goes) in [
-        (31, out, None),
-        (30, out, Some(home)),
+        (30, out, None),
+        (29, out, Some(home)),
         (60, home, None),
         (84, home, None),
         (85, home, Some(out)),
@@ -747,9 +747,28 @@ fn a_ship_shot_to_pieces_goes_home_to_mend_and_comes_back_whole() {
         let to = sent(&cmds, own[0]);
         assert_eq!(to.is_some(), goes.is_some(), "{health}: {to:?}");
         assert!(to.is_none_or(|to| apart(to, goes.unwrap()) < 8.), "{to:?}");
-        let fights = health == 31;
+        let fights = health == 30;
         assert_eq!(strikes(&cmds, own[0]).is_some(), fights, "{health}");
     }
+}
+
+#[test]
+fn nobody_joins_those_who_mend_in_port() {
+    // They are as many as the others, or more, but going nowhere.
+    let mut s = Strait::new();
+    let home = port(&s);
+    let hurt = s.ships(3, ME, home);
+    for &ship in &hurt {
+        let unit = s.unit_mut(ship);
+        (unit.health, unit.hit_points) = (60, 180);
+    }
+    let out = water(&s, |p| (17. ..20.).contains(&apart(p, home)));
+    let own = s.ships(2, ME, out);
+    let far = water(&s, |p| apart(p, home) > 50.);
+    let boat = s.unit(UnitType::FishingBoat, RIVAL, far);
+    let cmds = s.decides();
+    assert!(own.iter().all(|&ship| strikes(&cmds, ship) == Some(boat)));
+    assert!(!told(&cmds, &hurt));
 }
 
 #[test]
@@ -853,7 +872,8 @@ fn easy_rows_over_as_a_whole_wave_once_it_has_seen_a_rivals_ship() {
 
 #[test]
 fn they_shoot_at_who_and_what_is_near_the_shore() {
-    // Nobody and nothing further inland, and no wall.
+    // Nobody and nothing further inland, no wall, and no wonder: nothing
+    // brings that down.
     let goes = |what: &str, inland: f32| {
         let mut s = Strait::new();
         let home = port(&s);
@@ -864,6 +884,7 @@ fn they_shoot_at_who_and_what_is_near_the_shore() {
             "a soldier" => drop(s.unit(UnitType::Archer, RIVAL, at)),
             "a citizen" => drop(s.unit(UnitType::Citizen, RIVAL, at)),
             "a farm" => drop(s.builds(BuildingType::Farm, at, RIVAL)),
+            "a wonder" => drop(s.builds(BuildingType::Colossus, at, RIVAL)),
             _ => drop(s.builds(BuildingType::Wall, at, RIVAL)),
         }
         sent(&s.decides(), own[0]).is_some_and(|to| apart(to, at) < 9.)
@@ -874,6 +895,7 @@ fn they_shoot_at_who_and_what_is_near_the_shore() {
     assert!(!goes("a farm", 14.));
     assert!(!goes("a citizen", 4.));
     assert!(!goes("a wall", 4.));
+    assert!(!goes("a wonder", 4.));
 }
 
 #[test]
