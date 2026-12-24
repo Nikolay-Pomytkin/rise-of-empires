@@ -629,7 +629,11 @@ fn combat(data: &Data) -> Page {
             "Idle soldiers take on enemies they see, and return to their spot once the fight is over or has drawn them {} tiles away.",
             tiles(sim::systems::LEASH)
         ),
-        "A move walks past enemies. An attack-move (<kbd>A</kbd>, then click) fights on the way. A right click on an enemy fights that one until it falls.".to_owned(),
+        "A move walks past enemies. An attack-move (<kbd>A</kbd>, then click) fights on the way; it walks round walls while there is a way round, and breaks through where there is none. A right click on an enemy fights that one until it falls.".to_owned(),
+        format!(
+            "Soldiers who have taken on a building by themselves turn on enemy soldiers who strike them or come within {} tiles, unless a wall is between them. Siege engines and heavy warships stay at the building, and so does everyone you ordered to attack it. If they can't get at a citizen, at work between a mine and the rocks round it, they take on somebody else, or the mine.",
+            tiles(sim::systems::TURNS_ON)
+        ),
         format!(
             "A soldier's stance says how far it goes after an enemy it takes on by itself, and is set on the army's card. Aggressive: as far as it takes, and it stays where the fight ends. Defensive, which every soldier starts with: up to {} tiles from where it stood, then it walks back, taking on nobody on the way. Hold ground: not a step, it strikes only what comes within its reach. A stance lasts until you change it, whatever else you order, and an order to attack something is always carried out.",
             tiles(sim::systems::LEASH)
@@ -905,8 +909,8 @@ fn maps(data: &Data) -> Page {
     for kind in MapKind::CHOICES {
         let layout = match kind {
             MapKind::Islands => "Each empire has an island of its own. This is the default map.",
-            MapKind::EastWest => "A channel separates the western and eastern continents. Players alternate sides.",
-            MapKind::NorthSouth => "A channel separates the northern and southern continents. Players alternate sides.",
+            MapKind::EastWest => "A channel separates the western and eastern continents, with half of the players on each.",
+            MapKind::NorthSouth => "A channel separates the northern and southern continents, with half of the players on each.",
             MapKind::Riverlands => "Two tributaries join and flow to the sea. Ships can sail upriver from the coast. Land units can walk around the sources or row across after you build a dockyard.",
             MapKind::InlandSea => "A continuous ring of land surrounds a central sea dotted with islands. March around the shore or take a ship across.",
             MapKind::TwinBays => "Two bays cut into opposite coasts. The land bridge between them gives armies a short route across the mainland.",
@@ -935,7 +939,7 @@ fn maps(data: &Data) -> Page {
             "Every start has a forest of {} trees and a mountain of {} peaks nearby.",
             data.start.forest, data.start.peaks
         ),
-        "Starts are placed at random, at least 50 tiles apart.".to_owned(),
+        "Starts are placed at random, at least 50 tiles apart and about equally far from their rivals. The match seed decides who gets which.".to_owned(),
         "Elsewhere, forests have 4 to 16 trees and mountains 3 to 9 peaks.".to_owned(),
         "Fish are most plentiful along the coasts.".to_owned(),
     ]));
