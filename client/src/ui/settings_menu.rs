@@ -3,6 +3,7 @@
 
 mod controls;
 mod frame;
+mod keys_page;
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
@@ -10,6 +11,7 @@ use egui::{pos2, vec2, Color32, Rect, TextureId};
 
 use super::theme;
 use crate::game_state::GameState;
+use crate::keys::Action;
 use crate::save_load::AUTOSAVE_MINUTES;
 use crate::settings::{
     FogStyle, FrameLimit, HealthBars, HudLayout, MarkerStyle, RenderScale, Settings, SettingsMenu,
@@ -30,15 +32,17 @@ enum Page {
     Interface,
     Audio,
     Gameplay,
+    Keys,
     Privacy,
 }
 
 impl Page {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Graphics,
         Self::Interface,
         Self::Audio,
         Self::Gameplay,
+        Self::Keys,
         Self::Privacy,
     ];
 
@@ -48,7 +52,20 @@ impl Page {
             Self::Interface => "Interface",
             Self::Audio => "Audio",
             Self::Gameplay => "Gameplay",
+            Self::Keys => "Keys",
             Self::Privacy => "Privacy",
+        }
+    }
+
+    /// Its icon on the painted sheet. The keys have one drawn instead.
+    fn icon(self) -> Option<usize> {
+        match self {
+            Self::Graphics => Some(0),
+            Self::Interface => Some(1),
+            Self::Audio => Some(2),
+            Self::Gameplay => Some(3),
+            Self::Keys => None,
+            Self::Privacy => Some(4),
         }
     }
 
@@ -57,6 +74,7 @@ impl Page {
         rows: &mut Rows,
         s: &mut Settings,
         preview: &mut AudioPreview,
+        asking: &mut keys_page::Asking,
         desktop: bool,
     ) {
         match self {
@@ -130,11 +148,8 @@ impl Page {
                     &HealthBars::ALL.map(|mode| (mode.label(), mode)),
                 );
                 rows.marker(&mut s.move_marker);
-                rows.toggle(
-                    "Debug readout",
-                    "Press F3 during a match.",
-                    &mut s.show_debug,
-                );
+                let hint = format!("Press {} during a match.", s.keys.name(Action::Debug));
+                rows.toggle("Debug readout", &hint, &mut s.show_debug);
             }
             Self::Audio => {
                 rows.section("VOLUME");
@@ -210,6 +225,7 @@ impl Page {
                     &mut s.show_hints,
                 );
             }
+            Self::Keys => rows.keys(&mut s.keys, asking),
             Self::Privacy => {
                 rows.section("MATCH DATA");
                 rows.toggle("Usage reports", "Share game launches, match types and outcomes to help improve the game. Reports exclude your name and anything you type.", &mut s.share_usage);
@@ -258,6 +274,7 @@ impl Art {
 pub(super) struct Panel {
     page: Page,
     sheets: Option<[Handle<Image>; 2]>,
+    asking: keys_page::Asking,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -290,6 +307,15 @@ pub(super) fn ui_settings_menu(
     // Only changing Settings should cause a save. Browsing pages and listening
     // to samples are transient, even with immediate application of changes.
     let mut edited = settings.clone();
+    // A key pressed for an action is no more than that: Esc keeps the menu
+    // open, and Tab and the arrows stay where they are.
+    let asked = panel.asking.about.is_some();
+    if asked {
+        for &key in keyboard.get_just_pressed() {
+            panel.asking.answer(&mut edited.keys, key);
+        }
+        keys_page::swallow(ctx);
+    }
     let close = panel.show(
         ctx,
         Art { frame, sheet },
@@ -301,8 +327,9 @@ pub(super) fn ui_settings_menu(
     if edited != *settings {
         *settings = edited;
     }
-    if close || keyboard.just_pressed(KeyCode::Escape) {
+    if close || keyboard.just_pressed(KeyCode::Escape) && !asked {
         preview.stop();
+        panel.asking = default();
         menu.open = false;
     }
 }
