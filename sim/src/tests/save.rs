@@ -359,7 +359,8 @@ fn opponents_keep_whom_they_lead_and_how_they_play() {
     // And their bonuses are those of whom they lead.
     let modifiers = |restored: &mut SimRuntime, id| {
         let world = restored.world_mut();
-        world.resource::<crate::PlayerModifiers>().get(PlayerId(id))
+        let modifiers = world.resource::<crate::PlayerModifiers>();
+        modifiers.get(PlayerId(id)).clone()
     };
     let caesars = modifiers(&mut restored, 2);
     assert_eq!(caesars.attack_percent.get(&UnitType::Infantry), Some(&10));
