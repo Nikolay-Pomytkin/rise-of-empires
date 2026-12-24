@@ -237,7 +237,7 @@ A match has goals to work toward, each paying a reward the moment you have every
 
 ### Empires and leaders
 
-You lead one of nine empires under one of its two leaders. The empire sets the look of your buildings and citizens and your cities' names, gives you two bonuses for the whole match and a little more to start with; the leader adds two more (Ivan IV's second covers both siege engines, and Isabella I's both scouts and land units rowing). Computer opponents have their empire's and leader's bonuses too: each is dealt an empire nobody else leads, in name order after yours, under its first leader (its second once every empire is taken). The numbers are in `assets/data/empires/*.roe`, as `effects` like a technology's.
+You lead one of nine empires under one of its two leaders. The empire sets the look of your buildings and citizens and your cities' names, gives you two bonuses for the whole match and a little more to start with; the leader adds two more (Ivan IV's second covers both siege engines, and Isabella I's both scouts and land units rowing). Computer opponents have their empire's and leader's bonuses too. Whom they lead is drawn anew for every match, from the empires nobody else leads and under either leader; only the tutorial's rival is always the same. The numbers are in `assets/data/empires/*.roe`, as `effects` like a technology's.
 
 | Empire | Bonuses | Leaders |
 |---|---|---|
@@ -400,7 +400,9 @@ Every opponent starts with the same base as you. It staffs farms, lumber camps a
 
 The fog of war hides you from them, as it hides them from you. An opponent sees whoever is near its own people and buildings, your borders where it has been, and what everyone is told. Its scouts ride out as soon as its barracks stands (two on Hard and Medium, one on Easy), find the others, and come by their cities every few minutes. It remembers the soldiers it saw for five minutes. So it attacks only a city it has found, it judges the defenders by its last look, and an army you keep out of sight comes as a surprise. Its scouts turn back when they see soldiers coming, Hard ones soonest. Kill them and it stays in the dark for a while: it trains the next one after two minutes.
 
-On Medium and Hard, hover over an opponent in the empire standings to see its strategy. An **Expansionist** works toward another city early. An **Isolationist** invests in defenses and keeps a larger reserve. A **Merchant** pursues trade even when fishing is possible, and keeps fewer soldiers and more citizens. A **Warmonger** favors early barracks and cavalry, keeps the largest army and waits least before it attacks. The seed and seat determine the strategy, so four consecutive computer seats cover all four styles.
+On Medium and Hard, an opponent plays in the style that suits its empire and its leader. An **Expansionist** works toward another city early. An **Isolationist** invests in defenses and keeps a larger reserve. A **Merchant** pursues trade even when fishing is possible, and keeps fewer soldiers and more citizens. A **Warmonger** favors early barracks and cavalry, keeps the largest army and waits least before it attacks. Hover over an opponent in the empire standings to see its style.
+
+What an empire and its leader give says which style suits them, by points (`sim/src/systems/ai/styles.rs`). Better soldiers and siege engines and quicker training speak for the Warmonger; trade, tribute, gold and storage for the Merchant; more cities, wider borders, taxation and better ships for the Expansionist; stronger cities, attrition, healing, and quicker building and research for the Isolationist. So Napoleon attacks, Qin Shi Huang digs in, Victoria trades and Isabella I spreads. Several opponents share the styles out: the first four have four different ones, and any after them share them out again. Of all ways to do that they get the one that suits them best together, and the seed decides between ways that are as good.
 
 Medium and Hard opponents train the soldiers that beat the ones they have seen: field nothing but archers and you will meet cavalry. Knowing nobody they train some of each kind, and more of those their ruler makes stronger, so Alexander rides and Napoleon brings an extra gun. Easy ones train the same mix against everyone.
 
@@ -416,7 +418,7 @@ In a match won by land, Medium and Hard opponents settle. They found each city a
 
 No level gets free resources.
 
-Opponents at one level do not play alike. Each has a temperament, drawn from the match seed and its player id and kept within what its level means: how quickly and how steadily it decides, one citizen more or not in its opening, a somewhat larger or smaller army, its own split of the workforce between food, wood and stone, whether it raises its barracks early, founds its next city before its army is complete, or improves its city before training its army. It also sends some citizens to the second most needed job on a whim, and pauses for a different while after each purchase. The opening minute still looks alike, since everyone starts with the same base and is held back by the same food; after that their scores pull apart. Every match starts from a new seed, so the map and the opponents' temperaments differ from one match to the next; the debug overlay shows the seed.
+Opponents at one level do not play alike. Each has a temperament, drawn from the match seed and its player id and kept within what its level means: how quickly and how steadily it decides, one citizen more or not in its opening, a somewhat larger or smaller army, its own split of the workforce between food, wood and stone, whether it raises its barracks early, founds its next city before its army is complete, or improves its city before training its army. It also sends some citizens to the second most needed job on a whim, and pauses for a different while after each purchase. The opening minute still looks alike, since everyone starts with the same base and is held back by the same food; after that their scores pull apart. Every match starts from a new seed, so the map, the empires and leaders you meet and their temperaments differ from one match to the next; the debug overlay shows the seed.
 
 ## Adding content
 
@@ -444,7 +446,7 @@ A save holds the whole match (`sim/src/save.rs`), so it is carried on at once an
 
 ### Empires
 
-An empire's file in `assets/data/empires/` gives its `effects` and `starting_resources`, and each leader's `effects`: the same `shared::Effect`s as technologies and wonders, but only ones that last the whole match (`standing_effect` in `sim/src/data/empire_data.rs` refuses the rest). Every player's empire and leader (`shared::Ruler`) is in the match setup for the humans (`SkirmishSetup::rulers`), dealt by `sim::rulers_of` for the computers, kept on the player and in their snapshot, and counted in `Modifiers::compute`.
+An empire's file in `assets/data/empires/` gives its `effects` and `starting_resources`, and each leader's `effects`: the same `shared::Effect`s as technologies and wonders, but only ones that last the whole match (`standing_effect` in `sim/src/data/empire_data.rs` refuses the rest). Every player's empire and leader (`shared::Ruler`) is in the match setup for the humans (`SkirmishSetup::rulers`), drawn from the seed by `sim::rulers_of` for the computers, kept on the player and in their snapshot, and counted in `Modifiers::compute`.
 
 ## Limits
 
