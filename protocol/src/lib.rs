@@ -21,6 +21,7 @@
 //! Version 40 changes grove shapes and the positions of starting resources.
 //! Version 41 adds each player's share of the settled land and countdown.
 //! Version 42 adds whether a match's starts are fair to its setup.
+//! Version 43 sends only what changed about an entity or a player.
 //! The same goes for the empires in the data: computer opponents
 //! are dealt theirs from the list each end has compiled in, so an empire
 //! or a leader added, removed or renamed is a change of version.
@@ -50,7 +51,7 @@ use serde::{de::DeserializeOwned, Serialize};
 
 /// Version of the wire format. A server refuses a client whose version
 /// differs from its own.
-pub const PROTOCOL_VERSION: u16 = 42;
+pub const PROTOCOL_VERSION: u16 = 43;
 
 /// The game's version this crate was built from: the server's record of a
 /// match says which build played it.
