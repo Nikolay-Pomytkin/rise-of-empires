@@ -20,11 +20,14 @@ mod economy;
 mod growth;
 mod intel;
 mod land;
+mod muster;
 mod scouts;
 mod strategy;
 mod tactics;
 use intel::{Intel, Sight, Sighting};
 use land::Standing;
+#[cfg(test)]
+pub(crate) use muster::{answer_to, expected};
 use scouts::Scouting;
 pub use strategy::Strategy;
 use tactics::Campaign;
@@ -135,6 +138,9 @@ pub struct AiProfile {
     /// Scouts it keeps while there is a rival it hasn't found. After that it
     /// keeps one, to look in on them.
     pub scouts: u32,
+    /// Whether it trains the soldiers that beat those it has seen, and more
+    /// of those its ruler makes stronger, rather than the usual mix.
+    pub answers: bool,
 }
 
 /// The even-handed workforce: food pays for every unit, wood for every
@@ -175,6 +181,7 @@ impl AiProfile {
             besieges: false,
             mends: false,
             scouts: 0,
+            answers: false,
         };
         match difficulty {
             // Minutes, at 20 ticks a second.
@@ -207,6 +214,7 @@ impl AiProfile {
                 besieges: true,
                 mends: true,
                 scouts: 2,
+                answers: true,
                 ..plain
             },
             AiDifficulty::Hard => Self {
@@ -227,6 +235,7 @@ impl AiProfile {
                 besieges: true,
                 mends: true,
                 scouts: 2,
+                answers: true,
                 ..plain
             },
             // The tutorial's rival: a small town and a guard of two, which
@@ -1954,6 +1963,9 @@ impl<'a> Turn<'a> {
     /// The kinds of soldier it fields, the one it has fewest of for its
     /// share of the mix first.
     fn soldiers_shortest_first(&self) -> Vec<UnitType> {
+        if self.profile.answers {
+            return self.answer_shortest_first();
+        }
         let mut kinds: Vec<(u32, usize, UnitType)> = LAND_ARMY
             .iter()
             .enumerate()
@@ -2438,6 +2450,13 @@ impl<'a> Turn<'a> {
         };
         if self.profile.improves && self.improve_a_city(before_the_army) {
             return true;
+        }
+        // Horsemen, when they are what it needs most, before more of the rest.
+        if army >= guard && self.wants_to_ride() {
+            let progress = self.unlock_and_raise(BuildingType::Stable, None);
+            if self.settle(progress) {
+                return true;
+            }
         }
         if self.muster_toward(floor) {
             return true;
@@ -4754,6 +4773,7 @@ mod tests {
     mod intel;
     mod land;
     mod maneuvers;
+    mod muster;
     mod scouts;
     use super::*;
     use shared::{grid_position, Claim, GateUpgrade, MapKind};
