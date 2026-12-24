@@ -118,6 +118,7 @@ impl bevy_app::Plugin for SimPlugin {
             .insert_resource(systems::Obstacles::default())
             .insert_resource(systems::PathWork::default())
             .insert_resource(systems::Exploration::default())
+            .insert_resource(systems::DueOrders::default())
             .insert_resource(save::Noticed::default())
             .add_message::<SnapshotEvent>()
             // One fixed order per tick. Deferred commands apply between
@@ -128,7 +129,9 @@ impl bevy_app::Plugin for SimPlugin {
                     // Modifiers first: borders reach as far as they say.
                     (systems::modifiers_system, systems::territory_system).chain(),
                     systems::road_system,
-                    systems::process_commands,
+                    // Units that are done get their next order, and then
+                    // the players' new orders are carried out.
+                    (systems::next_orders_system, systems::process_commands).chain(),
                     systems::claim_nodes_system,
                     systems::dispatch_citizens,
                     (systems::sailing_system, systems::obstacle_system),

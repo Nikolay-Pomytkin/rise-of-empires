@@ -1174,7 +1174,9 @@ pub fn ui_command_card(
         placement.research_tree = open_tree;
     }
     if let (Some(order), true) = (order, running) {
-        session.enqueue(order);
+        // With Shift a scout explores once it is done with the rest.
+        let last = keyboard.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+        crate::input::give(&mut session, order, last);
     }
     if refused(ctx) {
         session.feedback.refuse();
