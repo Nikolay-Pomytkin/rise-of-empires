@@ -18,6 +18,7 @@
 
 mod air;
 mod assault;
+mod breach;
 mod economy;
 mod fleet;
 mod growth;
@@ -29,6 +30,7 @@ mod strategy;
 mod styles;
 mod tactics;
 use air::Sky;
+use breach::Shore;
 use fleet::Fleet;
 use intel::{Intel, Sight, Sighting};
 use land::Standing;
@@ -36,7 +38,7 @@ use land::Standing;
 pub(crate) use muster::{answer_to, expected};
 use scouts::Scouting;
 pub use strategy::Strategy;
-use tactics::Campaign;
+use tactics::{ids, Campaign};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1925,6 +1927,7 @@ impl<'a> Turn<'a> {
         let target = self
             .enemy_cities()
             .filter(|city| sails || !self.across_water(home, city))
+            .filter(|city| self.shore(home.point(), city) != Shore::Closed)
             .min_by(|a, b| {
                 let da = shared::distance(home.x, home.z, a.x, a.z);
                 let db = shared::distance(home.x, home.z, b.x, b.z);
@@ -1933,11 +1936,7 @@ impl<'a> Turn<'a> {
         let Some(target) = target else {
             return false;
         };
-        let mut free: Vec<&UnitView> = self
-            .army()
-            .into_iter()
-            .filter(|u| !u.engaged && !u.moving)
-            .collect();
+        let mut free = self.break_through(self.army(), target);
         // Past a rival's ships one after another would drown. They row
         // together, without a fight they can't win, and attack from where
         // they land.
@@ -1947,18 +1946,14 @@ impl<'a> Turn<'a> {
                 let (landed, others): (Vec<&UnitView>, Vec<&UnitView>) =
                     free.into_iter().partition(there);
                 if others.len() as u32 >= wave {
+                    let land = self.shore(home.point(), target).or(land);
                     self.march(others.iter().map(|u| u.id).collect(), land);
                 }
                 free = landed;
             }
         }
-        if !free.is_empty() {
-            self.commands.push(GameCommand::AttackMove {
-                entities: free.iter().map(|u| u.id).collect(),
-                target_x: target.x,
-                target_z: target.z,
-            });
-        }
+        let on = self.go_round(free, target);
+        self.advance_on(ids(&on), target.point());
         true
     }
 
@@ -4952,6 +4947,7 @@ fn muster_post(home: &BuildingView, index: usize) -> (f32, f32) {
 mod tests {
     mod air;
     mod assault;
+    mod breach;
     mod fleet;
     mod growth;
     mod intel;

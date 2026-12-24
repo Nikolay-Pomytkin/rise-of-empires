@@ -13,7 +13,7 @@ type Point = (f32, f32);
 
 /// Two soldiers this near come to blows, in tiles: one of them can shoot
 /// the other, or is about to walk up to it.
-const AT_BLOWS: f32 = 6.;
+pub(super) const AT_BLOWS: f32 = 6.;
 /// How far soldiers see one another, in tiles.
 const IN_SIGHT: f32 = 9.;
 /// So many take on each defender of a city, if there are any to spare for
@@ -96,14 +96,18 @@ impl<'a> Turn<'a> {
     /// The assault on city `t`. Archers and horsemen fight whichever
     /// defender is in their way, and those on foot help until it is
     /// [`ENOUGH`]. The others take the town center, whose fall brings them
-    /// the whole city.
+    /// the whole city, or bring down the wall that keeps them out of it.
     pub(super) fn press_the_assault(&mut self, field: &[&UnitView], t: &BuildingView) {
+        let field = self.go_round(field.to_vec(), t);
+        let held = self.held_up(&field, t);
         let (goal, foes) = (t.point(), self.enemy_soldiers());
         // How many are after each defender.
         let mut met: BTreeMap<EntityId, usize> = BTreeMap::new();
         let mut free = Vec::new();
-        for &u in field {
-            let at_it = |foe: &&&UnitView| u.target == Some(foe.id) && bars(foe, u, goal);
+        for u in field {
+            let at_it = |foe: &&&UnitView| {
+                u.target == Some(foe.id) && bars(foe, u, goal) && held.reaches(u, foe)
+            };
             match foes.iter().find(at_it) {
                 Some(foe) => *met.entry(foe.id).or_default() += 1,
                 None => free.push(u),
@@ -113,11 +117,17 @@ impl<'a> Turn<'a> {
         free.sort_by_key(|u| afoot(u));
         let (mut fights, mut takes) = (Fights::new(), Vec::new());
         for u in free {
-            let wanted =
-                |foe: &&UnitView| !afoot(u) || met.get(&foe.id).copied().unwrap_or(0) < ENOUGH;
+            let wanted = |foe: &&UnitView| {
+                held.reaches(u, foe)
+                    && (!afoot(u) || met.get(&foe.id).copied().unwrap_or(0) < ENOUGH)
+            };
             if let Some(foe) = self.has_to_fight(u, foes.iter().copied().filter(wanted), goal) {
                 *met.entry(foe).or_default() += 1;
                 fights.entry(foe).or_default().push(u.id);
+            } else if let Some(&wall) = held.at.get(&u.id) {
+                if u.target != Some(wall) {
+                    fights.entry(wall).or_default().push(u.id);
+                }
             } else if u.attacking != Some(t.id) && (afoot(u) || !self.hunts(u)) {
                 takes.push(u.id);
             }
