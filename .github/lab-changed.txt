@@ -1,0 +1,4 @@
+client/src/pacing.rs
+client/src/render/auto_scale.rs
+client/src/settings.rs
+client/src/telemetry.rs
