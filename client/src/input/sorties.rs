@@ -314,15 +314,34 @@ pub(crate) fn order(armed: Armed, bases: Vec<EntityId>, at: Vec2, one: bool) -> 
     }
 }
 
+/// `command`, but if it is a raid, one by a single squadron: what Shift makes
+/// of it, given with either button.
+pub(crate) fn by_one(command: GameCommand) -> GameCommand {
+    match command {
+        GameCommand::Raid {
+            bases,
+            target_x,
+            target_z,
+            ..
+        } => GameCommand::Raid {
+            bases,
+            target_x,
+            target_z,
+            squadrons: Some(1),
+        },
+        other => other,
+    }
+}
+
 /// A right click on the minimap with only air bases selected: raid what is
-/// there, or say why not. A raid or cover that is still to be placed it puts
-/// away instead, as a right click on the map does. Whether the click was
-/// theirs.
+/// there, by one squadron with `one`, or say why not. A raid or cover that is
+/// still to be placed it puts away instead, as a right click on the map does.
+/// Whether the click was theirs.
 pub(crate) fn raid_from_afar(
     session: &mut SimSession,
     selection: &SelectionState,
     armed: &mut Option<Armed>,
-    at: Vec2,
+    (at, one): (Vec2, bool),
     fog: Option<&FogOfWar>,
 ) -> bool {
     if armed.is_some_and(Armed::flies) {
@@ -338,7 +357,7 @@ pub(crate) fn raid_from_afar(
     if let Some(aim) = aimed(Armed::Raid, session, me, &bases, Some((None, at)), fog) {
         session.feedback.explain(aim.problem);
         if aim.problem.is_none() {
-            session.enqueue(order(Armed::Raid, bases, aim.at, false));
+            session.enqueue(order(Armed::Raid, bases, aim.at, one));
         }
     }
     true
@@ -561,17 +580,22 @@ pub(crate) mod tests {
             selected: vec![EntityId(1)],
             ..Default::default()
         };
-        let mut click = |armed: Option<Armed>| {
+        let mut click = |armed: Option<Armed>, shift: bool| {
             let mut left = armed;
-            let at = Vec2::new(80., 0.);
+            let at = (Vec2::new(80., 0.), shift);
             assert!(raid_from_afar(&mut session, &selection, &mut left, at, None));
             (left, std::mem::take(&mut session.outgoing))
         };
-        let (_, sent) = click(None);
-        assert!(matches!(sent[..], [GameCommand::Raid { .. }]), "{sent:?}");
+        for shift in [false, true] {
+            let (_, sent) = click(None, shift);
+            let [GameCommand::Raid { squadrons, .. }] = sent[..] else {
+                panic!("no raid: {sent:?}");
+            };
+            assert_eq!(squadrons, shift.then_some(1));
+        }
         // Not what they were about to say, and least of all the other.
         for armed in [Armed::Raid, Armed::Cover] {
-            let (left, sent) = click(Some(armed));
+            let (left, sent) = click(Some(armed), false);
             assert_eq!(left, None);
             assert!(sent.is_empty(), "{armed:?}: {sent:?}");
         }

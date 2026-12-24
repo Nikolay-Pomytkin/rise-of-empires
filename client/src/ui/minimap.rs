@@ -304,13 +304,14 @@ pub fn ui_minimap(
             }
         }
         let grid = d.to_grid(pointer);
+        let shift = ctx.input(|input| input.modifiers.shift);
         if response.secondary_clicked()
             && d.contains(pointer)
             && crate::input::sorties::raid_from_afar(
                 &mut session,
                 &selection,
                 &mut input.armed,
-                grid,
+                (grid, shift),
                 fog.as_deref(),
             )
         {
@@ -323,8 +324,7 @@ pub fn ui_minimap(
                 target_z: grid.y,
                 facing: None,
             };
-            let last = ctx.input(|input| input.modifiers.shift);
-            crate::input::give(&mut session, order, last);
+            crate::input::give(&mut session, order, shift);
         }
     }
 }

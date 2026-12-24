@@ -321,7 +321,7 @@ fn airfield_in(field: &mut Field) {
         airfield(1, 0.),
         squadron(2, 1, shared::AirPhase::Ready),
         squadron(3, 1, shared::AirPhase::Ready),
-        scene_piece(EntityId(5), PlayerId::PLAYER_2, well, 8., 0.),
+        scene_piece(FOE, PlayerId::PLAYER_2, well, 8., 0.),
     ];
     let mut selection = field.app.world_mut().resource_mut::<SelectionState>();
     selection.selected = vec![EntityId(1)];
@@ -362,4 +362,19 @@ fn a_raid_stays_in_hand_only_until_shift_is_let_go() {
         }]
     ));
     assert_eq!(*field.armed(), None);
+}
+
+#[test]
+fn shift_sends_one_squadron_with_either_button() {
+    use MouseButton::Right;
+    let mut field = Field::new(SOLDIER);
+    airfield_in(&mut field);
+    for shift in [false, true] {
+        field.shift(shift);
+        let sent = field.click(Right, 8., 0.);
+        let [GameCommand::Raid { squadrons, .. }] = sent[..] else {
+            panic!("no raid: {sent:?}");
+        };
+        assert_eq!(squadrons, shift.then_some(1));
+    }
 }

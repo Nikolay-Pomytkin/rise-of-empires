@@ -736,6 +736,11 @@ pub fn handle_pointer(
         move_markers.0.push(grid);
     }
     for command in intent.commands {
+        let command = if shift {
+            sorties::by_one(command)
+        } else {
+            command
+        };
         give(&mut session, command, shift);
     }
 }
