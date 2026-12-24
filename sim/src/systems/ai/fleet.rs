@@ -22,8 +22,6 @@ use serde::{Deserialize, Serialize};
 type Point = (f32, f32);
 
 const SECOND: u64 = 20;
-/// Both kinds of warship.
-const SHIPS: [UnitType; 2] = [UnitType::Warship, UnitType::HeavyWarship];
 
 /// Of the places its army has, in percent, those that go to warships while
 /// every rival is over the sea; and for a ruler who makes them stronger.
@@ -35,9 +33,6 @@ const MOST_AT_SEA: u32 = 40;
 const SHIPS_AHEAD: u32 = 2;
 /// It saves up for ships if the gold comes in within this many minutes.
 const GOLD_WITHIN: u32 = 3;
-/// One heavy warship to this many places of all its ships, once it knows of
-/// a rival's dockyard.
-const HEAVY_PLACES: u32 = 10;
 
 /// A rival's ship it saw within this time is reckoned with where that was.
 const LATELY: u64 = 20 * SECOND;
@@ -91,7 +86,7 @@ const COMPASS: [(f32, f32); 8] = [
 ];
 
 pub(super) fn is_ship(unit: UnitType) -> bool {
-    SHIPS.contains(&unit)
+    matches!(unit, UnitType::Warship | UnitType::HeavyWarship)
 }
 
 fn distance(a: Point, b: Point) -> f32 {
@@ -314,18 +309,6 @@ impl<'a> Turn<'a> {
         map.nearest_for(shared::Domain::Sea, x, z, 4)
     }
 
-    /// The places under its population cap that one `unit` takes.
-    fn places_of(&self, unit: UnitType) -> u32 {
-        let def = self.rules.data.unit_defs.for_type(unit);
-        def.map_or(1, |def| def.population)
-    }
-
-    /// And those its warships take, those on order among them.
-    fn places_at_sea(&self) -> u32 {
-        let places = |unit: UnitType| self.count_units(unit) * self.places_of(unit);
-        SHIPS.into_iter().map(places).sum()
-    }
-
     /// Whether it should have more warships, with `army` places of its army
     /// up: a share of that while its rivals live over the sea, and enough to
     /// beat the strongest fleet it has seen.
@@ -341,15 +324,15 @@ impl<'a> Turn<'a> {
             (true, true) => AT_SEA_FOR_ADMIRALS,
         };
         // On paper: in good repair, with those on order.
-        let each = |unit: UnitType| {
-            let ship = self.might_of_a_new(unit, modifiers.tier(unit), &modifiers);
-            (0..self.count_units(unit)).map(move |_| ship)
-        };
-        let ours: Might = SHIPS.into_iter().flat_map(each).sum();
+        let have = self.count_units(UnitType::Warship);
+        let tier = modifiers.tier(UnitType::Warship);
+        let each = self.might_of_a_new(UnitType::Warship, tier, &modifiers);
+        let ours: Might = (0..have).map(|_| each).sum();
         let outbuilt = !ours.beats(self.strongest_rival_fleet(), TAKES_ON);
         let share = if outbuilt { MOST_AT_SEA } else { share };
-        let most = self.profile.warships * self.places_of(UnitType::Warship);
-        match self.places_at_sea() < (army * share / (100 - share)).min(most) {
+        let def = self.rules.data.unit_defs.for_type(UnitType::Warship);
+        let places = have * def.map_or(1, |def| def.population);
+        match have < self.profile.warships && places < army * share / (100 - share) {
             false => Lack::Nothing,
             true if outbuilt => Lack::Outbuilt,
             true => Lack::Ships,
@@ -381,15 +364,6 @@ impl<'a> Turn<'a> {
         if lacks == Lack::Nothing {
             return false;
         }
-        // Against ships the lighter ones, against what stands by the shore
-        // a heavy one now and then.
-        let heavies = self.count_units(UnitType::HeavyWarship);
-        let heavy = lacks != Lack::Outbuilt
-            && self.knows_a_dockyard()
-            && heavies * HEAVY_PLACES < self.places_at_sea();
-        if heavy && self.train(UnitType::HeavyWarship, u32::MAX) {
-            return true;
-        }
         if self.train(UnitType::Warship, u32::MAX) {
             return true;
         }
@@ -412,14 +386,6 @@ impl<'a> Turn<'a> {
             self.set_aside(cost);
         }
         false
-    }
-
-    fn knows_a_dockyard(&self) -> bool {
-        self.view.buildings.iter().any(|b| {
-            b.owner != self.player
-                && !b.owner.is_neutral()
-                && b.building_type == BuildingType::Dockyard
-        })
     }
 
     /// Where rivals' warships were in the last minute, but for those that
@@ -630,10 +596,7 @@ impl<'a> Turn<'a> {
     /// shore.
     fn prey(&self, ships: &[&UnitView], at: Point, within: f32, avoids: &[Point]) -> Option<Prey> {
         let reach = ships.iter().map(|u| self.reach_of(u) - SURE);
-        let (shortest, longest) = (
-            reach.clone().fold(f32::MAX, f32::min),
-            reach.fold(0., f32::max),
-        );
+        let reach = reach.fold(f32::MAX, f32::min);
         let theirs = |owner: PlayerId| owner != self.player && !owner.is_neutral();
         let units = self.view.units.iter().filter_map(|u| {
             let worth = match u.unit_type {
@@ -656,12 +619,9 @@ impl<'a> Turn<'a> {
             .chain(buildings)
             .filter(|&(_, p, ..)| distance(p, at) <= within && !in_danger(avoids, p))
             .filter_map(|(id, p, half, worth)| {
-                // Everyone goes where those with the shortest reach can
-                // strike it, or else those with the longest.
-                let from = |reach: f32| self.firing_spot(at, p, reach + half);
                 let spot = match self.sails_to(at, p) {
                     true => None,
-                    false => Some(from(shortest).or_else(|| from(longest))?),
+                    false => Some(self.firing_spot(at, p, reach + half)?),
                 };
                 let prey = Prey {
                     id,

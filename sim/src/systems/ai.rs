@@ -140,8 +140,8 @@ pub struct AiProfile {
     /// Scouts it keeps while there is a rival it hasn't found. After that it
     /// keeps one, to look in on them.
     pub scouts: u32,
-    /// The most warships it keeps (a heavy one counts for two), while its
-    /// rivals live over the sea or once it has seen a rival's (`ai/fleet.rs`).
+    /// The most warships it keeps, while its rivals live over the sea or once
+    /// it has seen a rival's (`ai/fleet.rs`).
     /// At 0 it builds one at most, to go along with a landing, and takes no
     /// notice of anybody else's.
     pub warships: u32,

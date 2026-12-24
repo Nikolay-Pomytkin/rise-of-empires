@@ -177,24 +177,21 @@ impl Strait {
         cmds
     }
 
-    /// The warships it orders one after another, as it can pay for any
+    /// How many warships it orders one after another, as it can pay for any
     /// number, until it has enough.
-    fn builds_up(&mut self, profile: &AiProfile) -> Vec<UnitType> {
+    fn builds_up(&mut self, profile: &AiProfile) -> usize {
         // Nothing that costs food, so ships are all it can have.
         self.t.state.resources = ResourceBundle::new(0, 9_000, 0);
         self.t.state.resources.set(ResourceType::Gold, 9_000);
         let port = self.off(self.home, 3.);
-        let mut built = vec![];
-        while built.len() < 40 {
+        for built in 0..40 {
             let cmds = self.t.decide_as(profile, self.now, &mut fresh());
-            let ships = [UnitType::Warship, UnitType::HeavyWarship];
-            let Some(ship) = ships.into_iter().find(|&unit| trains(&cmds, unit)) else {
-                break;
-            };
-            self.unit(ship, ME, port);
-            built.push(ship);
+            if !trains(&cmds, UnitType::Warship) {
+                return built;
+            }
+            self.unit(UnitType::Warship, ME, port);
         }
-        built
+        panic!("no end to it");
     }
 }
 
@@ -230,7 +227,7 @@ fn it_keeps_a_share_of_its_army_at_sea_while_its_rivals_are_over_it() {
     let mut s = Strait::new();
     s.army(34);
     // 15 of a hundred places at sea to 85 ashore: six, for 34 soldiers.
-    assert_eq!(s.builds_up(&hard()), [UnitType::Warship; 3]);
+    assert_eq!(s.builds_up(&hard()), 3);
     // An admiral has more.
     let mut s = Strait::new();
     s.army(34);
@@ -238,7 +235,7 @@ fn it_keeps_a_share_of_its_army_at_sea_while_its_rivals_are_over_it() {
         empire: shared::EmpireId("koreans".into()),
         leader: shared::LeaderId("yi_sun_sin".into()),
     });
-    assert!(s.builds_up(&hard()).len() > 4);
+    assert!(s.builds_up(&hard()) > 4);
     // Whoever keeps none builds none beyond the old escort.
     let mut s = Strait::new();
     s.army(34);
@@ -246,7 +243,7 @@ fn it_keeps_a_share_of_its_army_at_sea_while_its_rivals_are_over_it() {
         warships: 0,
         ..hard()
     };
-    assert!(s.builds_up(&none).len() <= 1);
+    assert!(s.builds_up(&none) <= 1);
 }
 
 #[test]
@@ -257,13 +254,13 @@ fn it_outbuilds_a_fleet_it_has_seen_as_far_as_its_army_allows() {
         s.army(34);
         let at = s.off(s.there, 2.);
         let seen = s.ships(theirs, RIVAL, at);
-        assert_eq!(s.builds_up(&hard()), vec![UnitType::Warship; wants]);
+        assert_eq!(s.builds_up(&hard()), wants);
         // It still knows of them once they are out of sight.
         let mut s = Strait::new();
         s.army(34);
         s.ships(theirs, RIVAL, at);
         s.lose_sight_of(&seen);
-        assert_eq!(s.builds_up(&hard()).len(), wants);
+        assert_eq!(s.builds_up(&hard()), wants);
     }
     // It tells a better ship from a plain one, and remembers which it was.
     for sees in [true, false] {
@@ -284,7 +281,7 @@ fn it_outbuilds_a_fleet_it_has_seen_as_far_as_its_army_allows() {
         if !sees {
             s.lose_sight_of(&seen);
         }
-        assert!(s.builds_up(&hard()).len() > 4, "{sees}");
+        assert!(s.builds_up(&hard()) > 4, "{sees}");
     }
 }
 
@@ -295,35 +292,10 @@ fn where_nobody_lives_over_the_sea_it_builds_ships_only_against_a_rivals() {
     let home = s.home;
     s.t.view.buildings[1].x = home.0 + 12.;
     s.t.view.buildings[1].z = home.1;
-    assert!(s.builds_up(&hard()).is_empty());
+    assert_eq!(s.builds_up(&hard()), 0);
     let at = s.off(home, 12.);
     s.ships(1, RIVAL, at);
-    assert_eq!(s.builds_up(&hard()).len(), 2);
-}
-
-#[test]
-fn a_heavy_one_joins_them_once_it_knows_a_rivals_dockyard() {
-    let mut s = Strait::new();
-    s.army(34);
-    s.dockyard(s.there, RIVAL);
-    let built = s.builds_up(&hard());
-    assert_eq!(built, [UnitType::Warship, UnitType::HeavyWarship]);
-    // A few to a large fleet: the second once there are more than ten places
-    // at sea.
-    let mut s = Strait::new();
-    s.army(100);
-    s.dockyard(s.there, RIVAL);
-    let built = s.builds_up(&hard());
-    let heavy = |unit: &UnitType| *unit == UnitType::HeavyWarship;
-    let heavies: Vec<bool> = built.iter().map(heavy).collect();
-    assert_eq!(heavies, [false, true, false, false, false, true, false]);
-    // But not while there is a fleet to beat.
-    let mut s = Strait::new();
-    s.army(34);
-    s.dockyard(s.there, RIVAL);
-    let at = s.off(s.there, 2.);
-    s.ships(3, RIVAL, at);
-    assert_eq!(s.builds_up(&hard()), [UnitType::Warship; 4]);
+    assert_eq!(s.builds_up(&hard()), 2);
 }
 
 #[test]
