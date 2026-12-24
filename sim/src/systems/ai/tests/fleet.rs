@@ -558,6 +558,19 @@ fn too_few_ships_leave_a_raid_alone_and_wait_for_more() {
 }
 
 #[test]
+fn a_raid_too_strong_for_them_is_no_reason_to_run() {
+    let mut s = Strait::new();
+    let home = port(&s);
+    let out = water(&s, |p| apart(p, home) > 50.);
+    let own = s.ships(2, ME, out);
+    let boat = s.unit(UnitType::FishingBoat, RIVAL, out);
+    let raid = water(&s, |p| (20. ..24.).contains(&apart(p, home)));
+    s.unit(UnitType::FishingBoat, ME, raid);
+    s.ships(4, RIVAL, raid);
+    assert_eq!(strikes(&s.decides(), own[0]), Some(boat));
+}
+
+#[test]
 fn they_come_for_a_boat_a_dockyard_a_town_and_whoever_rows() {
     let comes = |what: &str| {
         let mut s = Strait::new();
@@ -681,6 +694,21 @@ fn a_new_ship_joins_the_others() {
     assert_eq!(sent(&s.decides(), new[0]), Some(far));
     s.unit_mut(new[0]).moving = false;
     assert!(told(&s.decides(), &new));
+}
+
+#[test]
+fn nobody_sails_out_to_ships_that_are_on_the_run() {
+    let mut s = Strait::new();
+    let home = port(&s);
+    let at = water(&s, |p| (40. ..44.).contains(&apart(p, home)));
+    let own = s.ships(3, ME, at);
+    let foe_at = water(&s, |p| apart(p, home) > 48. && apart(p, at) < 14.);
+    s.ships(5, RIVAL, foe_at);
+    let new = s.ships(1, ME, home);
+    let cmds = s.decides();
+    let homeward = |ship: EntityId| sent(&cmds, ship).map(|to| apart(to, home) < 8.);
+    assert_eq!(homeward(own[0]), Some(true));
+    assert_ne!(homeward(new[0]), Some(false));
 }
 
 #[test]

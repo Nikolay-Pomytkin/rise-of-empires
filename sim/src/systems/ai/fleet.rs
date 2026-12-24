@@ -513,20 +513,24 @@ impl<'a> Turn<'a> {
             let near = |u: &&UnitView| distance(u.point(), at) <= NEAR;
             let (group, others): (Vec<_>, Vec<_>) = rest.into_iter().partition(near);
             rest = others;
-            if !self.meets_or_flees(&group, at, port, &foes, first.is_none()) {
-                match first {
-                    // The others join them.
-                    Some(first) => self.sail(&group, first, false),
-                    None => self.lead(&group, at, port),
+            let busy = self.meets_or_flees(&group, at, port, &foes, first.is_none());
+            match (busy, first) {
+                (Some(there), _) => first = first.or(Some(there)),
+                // The others join them.
+                (None, Some(first)) => self.sail(&group, first, false),
+                (None, None) => {
+                    self.lead(&group, at, port);
+                    first = Some(at);
                 }
             }
-            first = first.or(Some(at));
         }
     }
 
     /// Have `ships`, which are at `at`, fight a rival's near them, or get
     /// away from those if they are too strong; and if they are the `first`
-    /// group, go for a raid. Whether there is anybody to fight or flee from.
+    /// group, go for a raid they can beat. Where others are to join them:
+    /// here, or where they flee to. `None` if there is nobody to fight or
+    /// flee from.
     fn meets_or_flees(
         &mut self,
         ships: &[&UnitView],
@@ -534,12 +538,10 @@ impl<'a> Turn<'a> {
         port: Option<Point>,
         foes: &[Foe],
         first: bool,
-    ) -> bool {
-        let close = |foe: &&Foe| distance(foe.at, at) <= NEAR;
+    ) -> Option<Point> {
+        let close = |foe: &Foe| distance(foe.at, at) <= NEAR;
         let raid = || self.raid(at, foes).filter(|_| first);
-        let Some(foe) = nearest(foes.iter().filter(close), at).or_else(raid) else {
-            return false;
-        };
+        let foe = nearest(foes.iter().filter(|foe| close(foe)), at).or_else(raid)?;
         let with_it = |other: &&Foe| close(other) || distance(other.at, foe.at) <= NEAR;
         let them: Might = foes.iter().filter(with_it).map(|foe| foe.might).sum();
         let grips = |u: &&UnitView| {
@@ -557,14 +559,19 @@ impl<'a> Turn<'a> {
                 // Where it was last seen.
                 None => self.sail(ships, foe.at, false),
             }
-            return true;
+            return Some(at);
+        }
+        // A raid that is too strong for them is no reason to run.
+        if !close(&foe) {
+            return None;
         }
         let mut told = ships.iter().filter_map(|u| self.fleet.bound_for.get(&u.id));
         let told = told.next().copied().map(middle);
-        if let Some(refuge) = self.refuge(at, told, foe.at, port) {
+        let refuge = self.refuge(at, told, foe.at, port);
+        if let Some(refuge) = refuge {
             self.sail(ships, refuge, true);
         }
-        true
+        refuge.or(Some(at))
     }
 
     /// The nearest of a rival's ships that are at its boats, its dockyards,
