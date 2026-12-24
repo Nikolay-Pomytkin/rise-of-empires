@@ -1,0 +1,60 @@
+base.native-8-islands-1 ./ticks-base map=islands seed=1011 players=8 minutes=60 runs=3 slow=100 hash=1
+paths.native-8-islands-1 ./ticks-paths map=islands seed=1011 players=8 minutes=60 runs=3 slow=100 hash=1
+base.wasm-8-islands-1 node run.mjs ticks-base.wasm map=islands seed=1011 players=8 minutes=60 runs=3 slow=100 hash=1
+paths.wasm-8-islands-1 node run.mjs ticks-paths.wasm map=islands seed=1011 players=8 minutes=60 runs=3 slow=100 hash=1
+base.native-8-east-west-1 ./ticks-base map=east-west seed=1048 players=8 minutes=60 runs=3 slow=100 hash=1
+paths.native-8-east-west-1 ./ticks-paths map=east-west seed=1048 players=8 minutes=60 runs=3 slow=100 hash=1
+base.wasm-8-east-west-1 node run.mjs ticks-base.wasm map=east-west seed=1048 players=8 minutes=60 runs=3 slow=100 hash=1
+paths.wasm-8-east-west-1 node run.mjs ticks-paths.wasm map=east-west seed=1048 players=8 minutes=60 runs=3 slow=100 hash=1
+base.native-8-north-south-1 ./ticks-base map=north-south seed=1085 players=8 minutes=60 runs=3 slow=100 hash=1
+paths.native-8-north-south-1 ./ticks-paths map=north-south seed=1085 players=8 minutes=60 runs=3 slow=100 hash=1
+base.wasm-8-north-south-1 node run.mjs ticks-base.wasm map=north-south seed=1085 players=8 minutes=60 runs=3 slow=100 hash=1
+paths.wasm-8-north-south-1 node run.mjs ticks-paths.wasm map=north-south seed=1085 players=8 minutes=60 runs=3 slow=100 hash=1
+base.native-8-riverlands-1 ./ticks-base map=riverlands seed=1122 players=8 minutes=60 runs=3 slow=100 hash=1
+paths.native-8-riverlands-1 ./ticks-paths map=riverlands seed=1122 players=8 minutes=60 runs=3 slow=100 hash=1
+base.wasm-8-riverlands-1 node run.mjs ticks-base.wasm map=riverlands seed=1122 players=8 minutes=60 runs=3 slow=100 hash=1
+paths.wasm-8-riverlands-1 node run.mjs ticks-paths.wasm map=riverlands seed=1122 players=8 minutes=60 runs=3 slow=100 hash=1
+base.native-8-inland-sea-1 ./ticks-base map=inland-sea seed=1159 players=8 minutes=60 runs=3 slow=100 hash=1
+paths.native-8-inland-sea-1 ./ticks-paths map=inland-sea seed=1159 players=8 minutes=60 runs=3 slow=100 hash=1
+base.wasm-8-inland-sea-1 node run.mjs ticks-base.wasm map=inland-sea seed=1159 players=8 minutes=60 runs=3 slow=100 hash=1
+paths.wasm-8-inland-sea-1 node run.mjs ticks-paths.wasm map=inland-sea seed=1159 players=8 minutes=60 runs=3 slow=100 hash=1
+base.native-8-twin-bays-1 ./ticks-base map=twin-bays seed=1196 players=8 minutes=60 runs=3 slow=100 hash=1
+paths.native-8-twin-bays-1 ./ticks-paths map=twin-bays seed=1196 players=8 minutes=60 runs=3 slow=100 hash=1
+base.wasm-8-twin-bays-1 node run.mjs ticks-base.wasm map=twin-bays seed=1196 players=8 minutes=60 runs=3 slow=100 hash=1
+paths.wasm-8-twin-bays-1 node run.mjs ticks-paths.wasm map=twin-bays seed=1196 players=8 minutes=60 runs=3 slow=100 hash=1
+base.native-8-islands-2 ./ticks-base map=islands seed=2011 players=8 minutes=60 runs=3 slow=100 hash=1
+paths.native-8-islands-2 ./ticks-paths map=islands seed=2011 players=8 minutes=60 runs=3 slow=100 hash=1
+base.wasm-8-islands-2 node run.mjs ticks-base.wasm map=islands seed=2011 players=8 minutes=60 runs=3 slow=100 hash=1
+paths.wasm-8-islands-2 node run.mjs ticks-paths.wasm map=islands seed=2011 players=8 minutes=60 runs=3 slow=100 hash=1
+base.native-8-east-west-2 ./ticks-base map=east-west seed=2048 players=8 minutes=60 runs=3 slow=100 hash=1
+paths.native-8-east-west-2 ./ticks-paths map=east-west seed=2048 players=8 minutes=60 runs=3 slow=100 hash=1
+base.wasm-8-east-west-2 node run.mjs ticks-base.wasm map=east-west seed=2048 players=8 minutes=60 runs=3 slow=100 hash=1
+paths.wasm-8-east-west-2 node run.mjs ticks-paths.wasm map=east-west seed=2048 players=8 minutes=60 runs=3 slow=100 hash=1
+base.native-8-north-south-2 ./ticks-base map=north-south seed=2085 players=8 minutes=60 runs=3 slow=100 hash=1
+paths.native-8-north-south-2 ./ticks-paths map=north-south seed=2085 players=8 minutes=60 runs=3 slow=100 hash=1
+base.wasm-8-north-south-2 node run.mjs ticks-base.wasm map=north-south seed=2085 players=8 minutes=60 runs=3 slow=100 hash=1
+paths.wasm-8-north-south-2 node run.mjs ticks-paths.wasm map=north-south seed=2085 players=8 minutes=60 runs=3 slow=100 hash=1
+base.native-8-riverlands-2 ./ticks-base map=riverlands seed=2122 players=8 minutes=60 runs=3 slow=100 hash=1
+paths.native-8-riverlands-2 ./ticks-paths map=riverlands seed=2122 players=8 minutes=60 runs=3 slow=100 hash=1
+base.wasm-8-riverlands-2 node run.mjs ticks-base.wasm map=riverlands seed=2122 players=8 minutes=60 runs=3 slow=100 hash=1
+paths.wasm-8-riverlands-2 node run.mjs ticks-paths.wasm map=riverlands seed=2122 players=8 minutes=60 runs=3 slow=100 hash=1
+base.native-8-inland-sea-2 ./ticks-base map=inland-sea seed=2159 players=8 minutes=60 runs=3 slow=100 hash=1
+paths.native-8-inland-sea-2 ./ticks-paths map=inland-sea seed=2159 players=8 minutes=60 runs=3 slow=100 hash=1
+base.wasm-8-inland-sea-2 node run.mjs ticks-base.wasm map=inland-sea seed=2159 players=8 minutes=60 runs=3 slow=100 hash=1
+paths.wasm-8-inland-sea-2 node run.mjs ticks-paths.wasm map=inland-sea seed=2159 players=8 minutes=60 runs=3 slow=100 hash=1
+base.native-8-twin-bays-2 ./ticks-base map=twin-bays seed=2196 players=8 minutes=60 runs=3 slow=100 hash=1
+paths.native-8-twin-bays-2 ./ticks-paths map=twin-bays seed=2196 players=8 minutes=60 runs=3 slow=100 hash=1
+base.wasm-8-twin-bays-2 node run.mjs ticks-base.wasm map=twin-bays seed=2196 players=8 minutes=60 runs=3 slow=100 hash=1
+paths.wasm-8-twin-bays-2 node run.mjs ticks-paths.wasm map=twin-bays seed=2196 players=8 minutes=60 runs=3 slow=100 hash=1
+base.native-8-only-conquest-islands ./ticks-base map=islands seed=3011 players=8 victory=conquest minutes=60 runs=1 laps=0 slow=1 hash=1
+paths.native-8-only-conquest-islands ./ticks-paths map=islands seed=3011 players=8 victory=conquest minutes=60 runs=1 laps=0 slow=1 hash=1
+base.native-8-only-conquest-east-west ./ticks-base map=east-west seed=3048 players=8 victory=conquest minutes=60 runs=1 laps=0 slow=1 hash=1
+paths.native-8-only-conquest-east-west ./ticks-paths map=east-west seed=3048 players=8 victory=conquest minutes=60 runs=1 laps=0 slow=1 hash=1
+base.native-8-only-territory-north-south ./ticks-base map=north-south seed=3085 players=8 victory=territory minutes=60 runs=1 laps=0 slow=1 hash=1
+paths.native-8-only-territory-north-south ./ticks-paths map=north-south seed=3085 players=8 victory=territory minutes=60 runs=1 laps=0 slow=1 hash=1
+base.native-8-only-territory-riverlands ./ticks-base map=riverlands seed=3122 players=8 victory=territory minutes=60 runs=1 laps=0 slow=1 hash=1
+paths.native-8-only-territory-riverlands ./ticks-paths map=riverlands seed=3122 players=8 victory=territory minutes=60 runs=1 laps=0 slow=1 hash=1
+base.native-8-only-wonders-inland-sea ./ticks-base map=inland-sea seed=3159 players=8 victory=wonders minutes=60 runs=1 laps=0 slow=1 hash=1
+paths.native-8-only-wonders-inland-sea ./ticks-paths map=inland-sea seed=3159 players=8 victory=wonders minutes=60 runs=1 laps=0 slow=1 hash=1
+base.native-8-only-wonders-twin-bays ./ticks-base map=twin-bays seed=3196 players=8 victory=wonders minutes=60 runs=1 laps=0 slow=1 hash=1
+paths.native-8-only-wonders-twin-bays ./ticks-paths map=twin-bays seed=3196 players=8 victory=wonders minutes=60 runs=1 laps=0 slow=1 hash=1
