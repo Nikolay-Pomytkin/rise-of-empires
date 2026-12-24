@@ -133,6 +133,9 @@ impl Effect {
         }
         if let Some(drift) = self.clip.drift() {
             place.translation += (drift * dt).extend(0.);
+            // The fire over the smoke it leaves. It also puts those that
+            // show the same frame next to each other, to be drawn at once.
+            place.translation.z = self.clip.layer() - self.age * 1e-3;
         }
         true
     }
@@ -144,6 +147,9 @@ impl Effect {
         self.clip != Clip::Burning
     }
 }
+
+/// World px a side of a puff of fire and smoke before it is scaled.
+const PUFF: f32 = 64.;
 
 // Reserve space for the larger impacts during dense musket volleys. This
 // counts deferred spawns too. Projectiles themselves are never dropped.
@@ -186,6 +192,16 @@ impl Budget {
             Clip::Flak | Clip::Burning => Vec2::ZERO,
             _ => Vec2::new(0., -0.2),
         };
+        // A burning aircraft trails puffs of every size. With a size of its
+        // own each would be a material and a draw of its own, and a new one
+        // for every frame of it. Scaled, they are all one picture.
+        let burning = clip == Clip::Burning;
+        let (size, scale) = if burning {
+            let scale = Vec3::new(if flip { -size } else { size }, size, PUFF);
+            (PUFF, scale / PUFF)
+        } else {
+            (size, Vec3::ONE)
+        };
         commands.spawn((
             Effect {
                 site,
@@ -196,12 +212,13 @@ impl Budget {
                 image: image.clone(),
                 rect: clip.frame(0.),
                 custom_size: Some(Vec2::splat(size)),
-                flip_x: flip && !flash,
+                flip_x: flip && !flash && !burning,
                 ..default()
             },
             Anchor(pivot),
             Transform::from_translation(pos.extend(clip.layer()))
-                .with_rotation(Quat::from_rotation_z(angle)),
+                .with_rotation(Quat::from_rotation_z(angle))
+                .with_scale(scale),
         ));
     }
 }

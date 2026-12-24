@@ -956,7 +956,8 @@ mod tests {
             let mut puffs = world.query::<(&Effect, &Transform, &Sprite)>();
             let puffs = puffs.iter(world).filter(|(puff, ..)| !puff.counts());
             let look = |(_, at, sprite): (_, &Transform, &Sprite)| {
-                (at.translation.xy(), at.rotation, sprite.custom_size)
+                let size = sprite.custom_size.map(|size| size * at.scale.xy().abs());
+                (at.translation.xy(), at.rotation, size)
             };
             puffs.map(look).collect::<Vec<_>>()
         };
@@ -978,6 +979,45 @@ mod tests {
         }
         let mut clips = world.query::<&Effect>();
         assert_eq!(clips.iter(&world).filter(|clip| clip.counts()).count(), 1);
+    }
+
+    #[test]
+    fn the_puffs_of_a_fire_are_drawn_together_the_new_over_the_old() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        world.init_resource::<Time>();
+        world.init_resource::<SelectionState>();
+        world.init_resource::<Messages<WorldSound>>();
+        world.insert_resource(State::new(GameState::InGame));
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<Image>();
+        let server = app.world().resource::<AssetServer>().clone();
+        // Two squadrons coming down, for two seconds.
+        for frame in 0..120 {
+            let site = (Some(PlayerId(2)), Vec2::ZERO);
+            for nth in 0..2 {
+                let nth = frame * 2 + nth;
+                let size = 40. + (nth % 20) as f32;
+                burn(&mut world.commands(), &server, site, Vec2::ZERO, size, nth);
+            }
+            world.flush();
+            world
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_millis(16));
+            world.run_system_once(fly_arrows).unwrap();
+        }
+        let mut puffs = world.query_filtered::<(&Transform, &Sprite), With<Effect>>();
+        let mut puffs: Vec<_> = puffs.iter(&world).collect();
+        assert!(puffs.len() > 180, "{}", puffs.len());
+        // As the engine draws them: in the order of their depths, and what
+        // is alike and next to each other in one go.
+        puffs.sort_by(|a, b| a.0.translation.z.total_cmp(&b.0.translation.z));
+        let new = puffs.windows(2).filter(|two| two[0].1 != two[1].1).count();
+        assert!(new < 24, "{} draws for {} puffs", new + 1, puffs.len());
+        let first = |puff: &(&Transform, &Sprite)| puff.1.rect.unwrap().min.x;
+        assert!(first(&puffs[0]) > first(&puffs[puffs.len() - 1]));
+        assert!(puffs[0].0.translation.z > Missile::Bomb.layer());
     }
 
     #[test]
