@@ -163,6 +163,47 @@ mod tests {
         }
     }
 
+    #[test]
+    fn what_is_added_lies_as_the_wild_stands_do() {
+        for (kind, seed) in MapKind::CHOICES.into_iter().zip(31..) {
+            let setup = SkirmishSetup {
+                map: kind,
+                ..SkirmishSetup::against_ai(7, AiDifficulty::Hard)
+            };
+            let (runtime, _) = SimRuntime::start_match(20, seed, &setup);
+            let solid: Vec<(ResourceType, f32, f32)> = runtime
+                .nodes()
+                .iter()
+                .filter(|node| node.resource.solid_half() > 0.0)
+                .map(|node| (node.resource, node.position[0], node.position[2]))
+                .collect();
+            for (i, &(resource, x, z)) in solid.iter().enumerate() {
+                assert!(
+                    runtime.map().is_land(x, z),
+                    "{kind:?}: {resource:?} {x} {z}"
+                );
+                let size = resource.footprint();
+                let on_it = solid[..i].iter().find(|&&(other, a, b)| {
+                    shared::squares_overlap(x, z, size, a, b, other.footprint())
+                });
+                assert_eq!(on_it, None, "{kind:?}: {resource:?} {x} {z}");
+            }
+            // By every start its own grove and the first of its peaks, and
+            // nothing else.
+            for &(sx, sz) in runtime.map().starts() {
+                let near = |what: ResourceType, reach: f32| {
+                    let near = |&&(resource, x, z): &&(ResourceType, f32, f32)| {
+                        resource == what && distance(sx, sz, x, z) <= reach
+                    };
+                    solid.iter().filter(near).count()
+                };
+                let grove = near(ResourceType::Wood, START_CLEARING - 6.0);
+                assert_eq!(grove, super::super::START_FOREST, "{kind:?}");
+                assert_eq!(near(ResourceType::Stone, BORDER_RADIUS), 1, "{kind:?}");
+            }
+        }
+    }
+
     // One each, so that they run side by side.
     #[test]
     fn everyone_has_a_share_on_islands() {
