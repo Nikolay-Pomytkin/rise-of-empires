@@ -4537,6 +4537,12 @@ async fn signing_in_by_email_carries_a_history_to_another_copy() {
         .failing
         .store(false, std::sync::atomic::Ordering::SeqCst);
 
+    // The stats count today's codes. Just after midnight UTC the minutes
+    // taken off above have put some of these in yesterday.
+    scratch
+        .run("UPDATE signin_codes SET created_at = now()".to_owned())
+        .await;
+
     // The stats API counts the codes asked for (the one not sent too).
     // The public shell still leaks no addresses.
     let right = basic(STATS_TOKEN);
