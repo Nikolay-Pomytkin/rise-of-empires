@@ -2873,7 +2873,10 @@ impl<'a> Turn<'a> {
         {
             for tech in tree.offered_at(place.building_type, researched) {
                 let stronger = tech.effects.iter().find_map(|effect| match effect {
-                    TechEffect::UnitUpgrade { unit, .. } => Some(self.count_units(*unit)),
+                    // Scouts don't fight, and see hardly further for it.
+                    TechEffect::UnitUpgrade { unit, .. } => {
+                        unit.is_military().then(|| self.count_units(*unit))
+                    }
                     TechEffect::CityDefenceBonus { .. } | TechEffect::Taxation { .. } => Some(1),
                     _ => None,
                 });
@@ -3008,7 +3011,9 @@ impl<'a> Turn<'a> {
         }
         let discount = self.modifiers().research_discount();
         // What it unlocks first: a university (knowledge, which later ages
-        // cost), then any building, then the rest.
+        // cost), then any building. Then what makes research cheaper: it goes
+        // on up the ages, and nothing else in a library saves it as much. Then
+        // the rest.
         let (data, after_land) = (self.rules.data, self.after_land());
         let rank = |tech: &crate::data::TechDef| {
             if after_land {
@@ -3020,10 +3025,16 @@ impl<'a> Turn<'a> {
                 .any(|def| def.building_type == BuildingType::University)
             {
                 0
-            } else if unlocks.is_empty() {
+            } else if !unlocks.is_empty() {
+                1
+            } else if tech
+                .effects
+                .iter()
+                .any(|effect| matches!(effect, TechEffect::ResearchDiscount { .. }))
+            {
                 2
             } else {
-                1
+                3
             }
         };
         // This age's research counts; a line's earlier level it skipped is
