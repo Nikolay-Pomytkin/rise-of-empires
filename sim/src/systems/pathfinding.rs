@@ -3485,9 +3485,9 @@ mod tests {
         // How much a search costs decides which units get their paths in a
         // tick, so it is as much a part of the match as the path.
         let mut next = sequence(808);
-        // Those that got there, those that ran out, long walks, and those
-        // round the water: the test can't pass without some of each.
-        let (mut reached, mut ran_out, mut long, mut round) = (0, 0, 0, 0);
+        // Those that got there, those that ran out, and long walks: the test
+        // can't pass without some of each.
+        let (mut reached, mut ran_out, mut long) = (0, 0, 0);
         for (kind, seed) in [
             (MapKind::Open, 11),
             (MapKind::Riverlands, 12),
@@ -3525,14 +3525,51 @@ mod tests {
                 reached += usize::from(ended);
                 ran_out += usize::from(plain.1 > MAX_EXPANSIONS);
                 long += usize::from(octile(start, goal, STRAIGHT, DIAGONAL) > LONG_WALK);
-                let mut coasts = coasts::Coasts::default();
-                round += usize::from(coasts.guide(&map, &roads, domain, start, goal).is_some());
             }
         }
         assert!(
-            reached >= 25 && ran_out >= 3 && long >= 15 && round >= 8,
-            "{reached} {ran_out} {long} {round}"
+            reached >= 25 && ran_out >= 10 && long >= 20,
+            "{reached} {ran_out} {long}"
         );
+    }
+
+    #[test]
+    fn a_search_round_the_water_finds_what_the_plain_one_does_too() {
+        let mut next = sequence(809);
+        for (kind, seed) in [
+            (MapKind::Riverlands, 12),
+            (MapKind::TwinBays, 13),
+            (MapKind::Islands, 14),
+        ] {
+            let map = GameMap::generate(kind, seed, 64);
+            let (obstacles, roads) = scattered(&map, &mut next);
+            let far = edge_of(&map) - 8;
+            let mut coasts = coasts::Coasts::default();
+            // Only one walk in twenty or so has water in its way, and gets
+            // there all the same: a river or a bay for a unit on foot, land
+            // for a ship.
+            let mut round = 0;
+            for turn in 0.. {
+                assert!(turn < 4000, "only {round} round the water on {kind:?}");
+                let domain = [Domain::Land, Domain::Sea][turn % 2];
+                let mut spot = || (next(2 * far + 1) - far, next(2 * far + 1) - far);
+                let (start, goal) = (spot(), spot());
+                coasts.forget();
+                let guide = coasts.guide(&map, &roads, domain, start, goal);
+                if start == goal || guide.is_none() {
+                    continue;
+                }
+                let (x, z) = cell_centre(start);
+                let walker = Walker::new(&obstacles, None, x, z).on(domain);
+                let (_, found) = search_both_ways(&map, &obstacles, &roads, &walker, start, goal);
+                let plain = search_plainly(&map, &obstacles, &roads, &walker, start, goal);
+                assert_eq!(found, plain, "{kind:?} {start:?} -> {goal:?} as {walker:?}");
+                round += 1;
+                if round == 8 {
+                    break;
+                }
+            }
+        }
     }
 
     /// A search both ways: stopping early, then running on.
@@ -3548,6 +3585,8 @@ mod tests {
     ) -> BothWays {
         let search = |stops_early: bool| {
             SCRATCH.with_borrow_mut(|scratch| {
+                // As in a tick of its own.
+                scratch.coasts.forget();
                 run_search(
                     scratch,
                     map,
