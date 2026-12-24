@@ -1,0 +1,96 @@
+castle-2-usual a=Infantry*14+Cavalry*5+MountedArcher*2+Archer*9 b=Infantry*6+Cavalry*2+MountedArcher*1+Archer*4 tier=2 at=home build=Castle inside=Archer*10 limit=240
+bare-2-usual a=Infantry*14+Cavalry*5+MountedArcher*2+Archer*9 b=Infantry*14+Cavalry*5+MountedArcher*2+Archer*9 tier=2 at=home limit=240
+castle-2-inf a=Infantry*35 b=Infantry*6+Cavalry*2+MountedArcher*1+Archer*4 tier=2 at=home build=Castle inside=Archer*10 limit=240
+bare-2-inf a=Infantry*35 b=Infantry*14+Cavalry*5+MountedArcher*2+Archer*9 tier=2 at=home limit=240
+castle-2-cat25 a=Infantry*12+Cavalry*3+Archer*9+Catapult*3 b=Infantry*6+Cavalry*2+MountedArcher*1+Archer*4 tier=2 at=home build=Castle inside=Archer*10 limit=240
+bare-2-cat25 a=Infantry*12+Cavalry*3+Archer*9+Catapult*3 b=Infantry*14+Cavalry*5+MountedArcher*2+Archer*9 tier=2 at=home limit=240
+castle-2-tre25 a=Infantry*11+Cavalry*3+Archer*9+Trebuchet*2 b=Infantry*6+Cavalry*2+MountedArcher*1+Archer*4 tier=2 at=home build=Castle inside=Archer*10 limit=240
+bare-2-tre25 a=Infantry*11+Cavalry*3+Archer*9+Trebuchet*2 b=Infantry*14+Cavalry*5+MountedArcher*2+Archer*9 tier=2 at=home limit=240
+castle-2-cat50 a=Infantry*8+Archer*9+Catapult*6 b=Infantry*6+Cavalry*2+MountedArcher*1+Archer*4 tier=2 at=home build=Castle inside=Archer*10 limit=240
+bare-2-cat50 a=Infantry*8+Archer*9+Catapult*6 b=Infantry*14+Cavalry*5+MountedArcher*2+Archer*9 tier=2 at=home limit=240
+castle-2-arc a=Archer*35 b=Infantry*6+Cavalry*2+MountedArcher*1+Archer*4 tier=2 at=home build=Castle inside=Archer*10 limit=240
+bare-2-arc a=Archer*35 b=Infantry*14+Cavalry*5+MountedArcher*2+Archer*9 tier=2 at=home limit=240
+castle-2-cav a=Cavalry*21 b=Infantry*6+Cavalry*2+MountedArcher*1+Archer*4 tier=2 at=home build=Castle inside=Archer*10 limit=240
+bare-2-cav a=Cavalry*21 b=Infantry*14+Cavalry*5+MountedArcher*2+Archer*9 tier=2 at=home limit=240
+alone-2-castle-usual a=Infantry*9+Cavalry*4+MountedArcher*2+Archer*6 tier=2 at=home build=Castle aim=build limit=300 inside=Archer*10
+alone-2-city-usual a=Infantry*9+Cavalry*4+MountedArcher*2+Archer*6 tier=2 at=home build=TownCenter aim=build limit=300
+alone-2-temple-usual a=Infantry*9+Cavalry*4+MountedArcher*2+Archer*6 tier=2 at=home build=TownCenter+Temple aim=build limit=300
+alone-2-castle-inf a=Infantry*25 tier=2 at=home build=Castle aim=build limit=300 inside=Archer*10
+alone-2-city-inf a=Infantry*25 tier=2 at=home build=TownCenter aim=build limit=300
+alone-2-temple-inf a=Infantry*25 tier=2 at=home build=TownCenter+Temple aim=build limit=300
+alone-2-castle-cat25 a=Infantry*10+Cavalry*2+Archer*6+Catapult*2 tier=2 at=home build=Castle aim=build limit=300 inside=Archer*10
+alone-2-city-cat25 a=Infantry*10+Cavalry*2+Archer*6+Catapult*2 tier=2 at=home build=TownCenter aim=build limit=300
+alone-2-temple-cat25 a=Infantry*10+Cavalry*2+Archer*6+Catapult*2 tier=2 at=home build=TownCenter+Temple aim=build limit=300
+alone-2-castle-tre25 a=Infantry*10+Cavalry*2+Archer*6+Trebuchet*1 tier=2 at=home build=Castle aim=build limit=300 inside=Archer*10
+alone-2-city-tre25 a=Infantry*10+Cavalry*2+Archer*6+Trebuchet*1 tier=2 at=home build=TownCenter aim=build limit=300
+alone-2-temple-tre25 a=Infantry*10+Cavalry*2+Archer*6+Trebuchet*1 tier=2 at=home build=TownCenter+Temple aim=build limit=300
+alone-2-castle-cat75 a=Infantry*6+Catapult*6 tier=2 at=home build=Castle aim=build limit=300 inside=Archer*10
+alone-2-city-cat75 a=Infantry*6+Catapult*6 tier=2 at=home build=TownCenter aim=build limit=300
+alone-2-temple-cat75 a=Infantry*6+Catapult*6 tier=2 at=home build=TownCenter+Temple aim=build limit=300
+alone-2-castle-tre75 a=Infantry*6+Trebuchet*4 tier=2 at=home build=Castle aim=build limit=300 inside=Archer*10
+alone-2-city-tre75 a=Infantry*6+Trebuchet*4 tier=2 at=home build=TownCenter aim=build limit=300
+alone-2-temple-tre75 a=Infantry*6+Trebuchet*4 tier=2 at=home build=TownCenter+Temple aim=build limit=300
+castle-3-usual a=Infantry*13+Cavalry*5+MountedArcher*2+Archer*8 b=Infantry*6+Cavalry*2+MountedArcher*1+Archer*4 tier=3 at=home build=Castle inside=Archer*10 limit=240
+bare-3-usual a=Infantry*13+Cavalry*5+MountedArcher*2+Archer*8 b=Infantry*13+Cavalry*5+MountedArcher*2+Archer*8 tier=3 at=home limit=240
+castle-3-inf a=Infantry*32 b=Infantry*6+Cavalry*2+MountedArcher*1+Archer*4 tier=3 at=home build=Castle inside=Archer*10 limit=240
+bare-3-inf a=Infantry*32 b=Infantry*13+Cavalry*5+MountedArcher*2+Archer*8 tier=3 at=home limit=240
+castle-3-cat25 a=Infantry*11+Cavalry*3+Archer*8+Catapult*3 b=Infantry*6+Cavalry*2+MountedArcher*1+Archer*4 tier=3 at=home build=Castle inside=Archer*10 limit=240
+bare-3-cat25 a=Infantry*11+Cavalry*3+Archer*8+Catapult*3 b=Infantry*13+Cavalry*5+MountedArcher*2+Archer*8 tier=3 at=home limit=240
+castle-3-tre25 a=Infantry*10+Cavalry*3+Archer*8+Trebuchet*2 b=Infantry*6+Cavalry*2+MountedArcher*1+Archer*4 tier=3 at=home build=Castle inside=Archer*10 limit=240
+bare-3-tre25 a=Infantry*10+Cavalry*3+Archer*8+Trebuchet*2 b=Infantry*13+Cavalry*5+MountedArcher*2+Archer*8 tier=3 at=home limit=240
+castle-3-cat50 a=Infantry*9+Archer*8+Catapult*5 b=Infantry*6+Cavalry*2+MountedArcher*1+Archer*4 tier=3 at=home build=Castle inside=Archer*10 limit=240
+bare-3-cat50 a=Infantry*9+Archer*8+Catapult*5 b=Infantry*13+Cavalry*5+MountedArcher*2+Archer*8 tier=3 at=home limit=240
+castle-3-arc a=Archer*32 b=Infantry*6+Cavalry*2+MountedArcher*1+Archer*4 tier=3 at=home build=Castle inside=Archer*10 limit=240
+bare-3-arc a=Archer*32 b=Infantry*13+Cavalry*5+MountedArcher*2+Archer*8 tier=3 at=home limit=240
+castle-3-cav a=Cavalry*21 b=Infantry*6+Cavalry*2+MountedArcher*1+Archer*4 tier=3 at=home build=Castle inside=Archer*10 limit=240
+bare-3-cav a=Cavalry*21 b=Infantry*13+Cavalry*5+MountedArcher*2+Archer*8 tier=3 at=home limit=240
+alone-3-castle-usual a=Infantry*10+Cavalry*4+MountedArcher*2+Archer*6 tier=3 at=home build=Castle aim=build limit=300 inside=Archer*10
+alone-3-city-usual a=Infantry*10+Cavalry*4+MountedArcher*2+Archer*6 tier=3 at=home build=TownCenter aim=build limit=300
+alone-3-temple-usual a=Infantry*10+Cavalry*4+MountedArcher*2+Archer*6 tier=3 at=home build=TownCenter+Temple aim=build limit=300
+alone-3-castle-inf a=Infantry*25 tier=3 at=home build=Castle aim=build limit=300 inside=Archer*10
+alone-3-city-inf a=Infantry*25 tier=3 at=home build=TownCenter aim=build limit=300
+alone-3-temple-inf a=Infantry*25 tier=3 at=home build=TownCenter+Temple aim=build limit=300
+alone-3-castle-cat25 a=Infantry*10+Cavalry*2+Archer*6+Catapult*2 tier=3 at=home build=Castle aim=build limit=300 inside=Archer*10
+alone-3-city-cat25 a=Infantry*10+Cavalry*2+Archer*6+Catapult*2 tier=3 at=home build=TownCenter aim=build limit=300
+alone-3-temple-cat25 a=Infantry*10+Cavalry*2+Archer*6+Catapult*2 tier=3 at=home build=TownCenter+Temple aim=build limit=300
+alone-3-castle-tre25 a=Infantry*11+Cavalry*2+Archer*6+Trebuchet*1 tier=3 at=home build=Castle aim=build limit=300 inside=Archer*10
+alone-3-city-tre25 a=Infantry*11+Cavalry*2+Archer*6+Trebuchet*1 tier=3 at=home build=TownCenter aim=build limit=300
+alone-3-temple-tre25 a=Infantry*11+Cavalry*2+Archer*6+Trebuchet*1 tier=3 at=home build=TownCenter+Temple aim=build limit=300
+alone-3-castle-cat75 a=Infantry*6+Catapult*6 tier=3 at=home build=Castle aim=build limit=300 inside=Archer*10
+alone-3-city-cat75 a=Infantry*6+Catapult*6 tier=3 at=home build=TownCenter aim=build limit=300
+alone-3-temple-cat75 a=Infantry*6+Catapult*6 tier=3 at=home build=TownCenter+Temple aim=build limit=300
+alone-3-castle-tre75 a=Infantry*6+Trebuchet*4 tier=3 at=home build=Castle aim=build limit=300 inside=Archer*10
+alone-3-city-tre75 a=Infantry*6+Trebuchet*4 tier=3 at=home build=TownCenter aim=build limit=300
+alone-3-temple-tre75 a=Infantry*6+Trebuchet*4 tier=3 at=home build=TownCenter+Temple aim=build limit=300
+castle-4-usual a=Infantry*11+Cavalry*5+MountedArcher*2+Archer*8 b=Infantry*6+Cavalry*2+MountedArcher*1+Archer*4 tier=4 at=home build=Castle inside=Archer*10 limit=240
+bare-4-usual a=Infantry*11+Cavalry*5+MountedArcher*2+Archer*8 b=Infantry*11+Cavalry*5+MountedArcher*2+Archer*8 tier=4 at=home limit=240
+castle-4-inf a=Infantry*30 b=Infantry*6+Cavalry*2+MountedArcher*1+Archer*4 tier=4 at=home build=Castle inside=Archer*10 limit=240
+bare-4-inf a=Infantry*30 b=Infantry*11+Cavalry*5+MountedArcher*2+Archer*8 tier=4 at=home limit=240
+castle-4-cat25 a=Infantry*10+Cavalry*2+Archer*8+Catapult*3 b=Infantry*6+Cavalry*2+MountedArcher*1+Archer*4 tier=4 at=home build=Castle inside=Archer*10 limit=240
+bare-4-cat25 a=Infantry*10+Cavalry*2+Archer*8+Catapult*3 b=Infantry*11+Cavalry*5+MountedArcher*2+Archer*8 tier=4 at=home limit=240
+castle-4-tre25 a=Infantry*9+Cavalry*2+Archer*8+Trebuchet*2 b=Infantry*6+Cavalry*2+MountedArcher*1+Archer*4 tier=4 at=home build=Castle inside=Archer*10 limit=240
+bare-4-tre25 a=Infantry*9+Cavalry*2+Archer*8+Trebuchet*2 b=Infantry*11+Cavalry*5+MountedArcher*2+Archer*8 tier=4 at=home limit=240
+castle-4-cat50 a=Infantry*7+Archer*8+Catapult*5 b=Infantry*6+Cavalry*2+MountedArcher*1+Archer*4 tier=4 at=home build=Castle inside=Archer*10 limit=240
+bare-4-cat50 a=Infantry*7+Archer*8+Catapult*5 b=Infantry*11+Cavalry*5+MountedArcher*2+Archer*8 tier=4 at=home limit=240
+castle-4-arc a=Archer*30 b=Infantry*6+Cavalry*2+MountedArcher*1+Archer*4 tier=4 at=home build=Castle inside=Archer*10 limit=240
+bare-4-arc a=Archer*30 b=Infantry*11+Cavalry*5+MountedArcher*2+Archer*8 tier=4 at=home limit=240
+castle-4-cav a=Cavalry*20 b=Infantry*6+Cavalry*2+MountedArcher*1+Archer*4 tier=4 at=home build=Castle inside=Archer*10 limit=240
+bare-4-cav a=Cavalry*20 b=Infantry*11+Cavalry*5+MountedArcher*2+Archer*8 tier=4 at=home limit=240
+alone-4-castle-usual a=Infantry*10+Cavalry*4+MountedArcher*2+Archer*6 tier=4 at=home build=Castle aim=build limit=300 inside=Archer*10
+alone-4-city-usual a=Infantry*10+Cavalry*4+MountedArcher*2+Archer*6 tier=4 at=home build=TownCenter aim=build limit=300
+alone-4-temple-usual a=Infantry*10+Cavalry*4+MountedArcher*2+Archer*6 tier=4 at=home build=TownCenter+Temple aim=build limit=300
+alone-4-castle-inf a=Infantry*25 tier=4 at=home build=Castle aim=build limit=300 inside=Archer*10
+alone-4-city-inf a=Infantry*25 tier=4 at=home build=TownCenter aim=build limit=300
+alone-4-temple-inf a=Infantry*25 tier=4 at=home build=TownCenter+Temple aim=build limit=300
+alone-4-castle-cat25 a=Infantry*10+Cavalry*2+Archer*6+Catapult*2 tier=4 at=home build=Castle aim=build limit=300 inside=Archer*10
+alone-4-city-cat25 a=Infantry*10+Cavalry*2+Archer*6+Catapult*2 tier=4 at=home build=TownCenter aim=build limit=300
+alone-4-temple-cat25 a=Infantry*10+Cavalry*2+Archer*6+Catapult*2 tier=4 at=home build=TownCenter+Temple aim=build limit=300
+alone-4-castle-tre25 a=Infantry*11+Cavalry*2+Archer*6+Trebuchet*1 tier=4 at=home build=Castle aim=build limit=300 inside=Archer*10
+alone-4-city-tre25 a=Infantry*11+Cavalry*2+Archer*6+Trebuchet*1 tier=4 at=home build=TownCenter aim=build limit=300
+alone-4-temple-tre25 a=Infantry*11+Cavalry*2+Archer*6+Trebuchet*1 tier=4 at=home build=TownCenter+Temple aim=build limit=300
+alone-4-castle-cat75 a=Infantry*6+Catapult*6 tier=4 at=home build=Castle aim=build limit=300 inside=Archer*10
+alone-4-city-cat75 a=Infantry*6+Catapult*6 tier=4 at=home build=TownCenter aim=build limit=300
+alone-4-temple-cat75 a=Infantry*6+Catapult*6 tier=4 at=home build=TownCenter+Temple aim=build limit=300
+alone-4-castle-tre75 a=Infantry*6+Trebuchet*4 tier=4 at=home build=Castle aim=build limit=300 inside=Archer*10
+alone-4-city-tre75 a=Infantry*6+Trebuchet*4 tier=4 at=home build=TownCenter aim=build limit=300
+alone-4-temple-tre75 a=Infantry*6+Trebuchet*4 tier=4 at=home build=TownCenter+Temple aim=build limit=300
