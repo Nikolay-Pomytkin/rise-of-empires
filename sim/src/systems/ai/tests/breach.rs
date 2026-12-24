@@ -371,6 +371,23 @@ fn a_wave_turns_back_from_a_shore_that_is_walled_up_all_round() {
     );
 }
 
+/// They set out for it, turned back at once and half a minute later set out
+/// for it again, whoever else there was to go for.
+#[test]
+fn no_wave_sets_out_for_an_island_that_is_walled_in_all_round() {
+    let (mut w, _) = over_the_channel(ISLANDS, 60.);
+    let home = w.t.view.buildings[0].point();
+    let leaves = |w: &Wave| {
+        let orders = w.t.decide_as(&raider(), 100, &mut fresh());
+        let far = |at: &(f32, f32)| shared::distance(at.0, at.1, home.0, home.1) > 16.;
+        walks(&orders).iter().any(|(at, _)| far(at))
+    };
+    w.put(home, false);
+    assert!(leaves(&w));
+    walled_in(&mut w);
+    assert!(!leaves(&w));
+}
+
 #[test]
 fn nobody_strikes_at_a_wall_from_a_boat() {
     // A city that holds its whole island, and all but one are inside.
