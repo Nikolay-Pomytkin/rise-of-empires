@@ -254,28 +254,16 @@ fn guards_wait_for_raiders_at_the_border() {
 }
 
 #[test]
-fn wounded_troops_fall_back_and_an_emergency_recalls_the_rest() {
+fn an_emergency_recalls_a_wave_that_is_not_about_to_win() {
     let mut t = army();
     let mut mind = fresh();
     let p = commander(Strategy::Warmonger);
-    let opening = orders(&t.decide_as(&p, 100, &mut mind));
+    t.decide_as(&p, 100, &mut mind);
     for u in &mut t.view.units {
         u.x = 24.;
         u.moving = true;
     }
-    let hurt = opening[0];
-    t.view
-        .units
-        .iter_mut()
-        .find(|u| u.id == hurt)
-        .unwrap()
-        .health = 30;
-    let withdrawn = t.decide_as(&p, 140, &mut mind);
-    assert!(withdrawn.iter().any(|cmd| matches!(
-        cmd,
-        GameCommand::Move { entities, target_x, .. }
-            if entities == &[hurt] && target_x.abs() < 10.
-    )));
+    t.decide_as(&p, 140, &mut mind);
     // Three enemies at its own gates, where one soldier stayed. With nobody
     // at theirs it takes their city first...
     for _ in 0..3 {
@@ -284,14 +272,14 @@ fn wounded_troops_fall_back_and_an_emergency_recalls_the_rest() {
     }
     let recalls = |cmds: &[GameCommand]| {
         cmds.iter().any(|cmd| match cmd {
-            GameCommand::Move { entities, .. } => entities.len() == 7,
+            GameCommand::Move { entities, .. } => entities.len() == 8,
             _ => false,
         })
     };
     let pressing = t.decide_as(&p, 150, &mut mind.clone());
     assert!(!recalls(&pressing), "{pressing:?}");
-    // ...but not with four of them in the way there.
-    for _ in 0..4 {
+    // ...but not with five of them in the way there.
+    for _ in 0..5 {
         t.unit(UnitType::Infantry, None);
         let foe = t.view.units.last_mut().unwrap();
         (foe.owner, foe.x) = (RIVAL, 28.);
@@ -300,7 +288,7 @@ fn wounded_troops_fall_back_and_an_emergency_recalls_the_rest() {
     assert!(recall.iter().any(|cmd| matches!(
         cmd,
         GameCommand::Move { entities, target_x, .. }
-            if entities.len() == 7 && target_x.abs() < 10.
+            if entities.len() == 8 && target_x.abs() < 10.
     )));
     t.view.units.truncate(9);
     for u in &mut t.view.units {
@@ -722,7 +710,8 @@ fn infantry_turn_on_the_city_once_it_is_open_and_back_when_pressed() {
     }
     put(&mut t, &foes, 28., true);
     assert!(strikes(&t.decide_as(&p, 160, &mut mind), city).is_empty());
-    // Two left: the infantry go for the town center, the horsemen fight on.
+    // Two left: three fight each, the horsemen first of all, and the rest
+    // go for the town center.
     t.view.units.retain(|u| !foes[2..].contains(&u.id));
     let cmds = t.decide_as(&p, 180, &mut mind);
     let at_the_city = strikes(&cmds, city).concat();
@@ -731,12 +720,17 @@ fn infantry_turn_on_the_city_once_it_is_open_and_back_when_pressed() {
         .copied()
         .filter(|id| t.view.units[..7].iter().any(|u| u.id == *id))
         .collect();
-    assert_eq!(at_the_city, infantry);
+    assert_eq!(at_the_city, infantry[4..]);
     // Already at it, they need no second order.
-    for u in &mut t.view.units {
-        u.attacking = Some(city).filter(|_| infantry.contains(&u.id));
+    for cmd in &cmds {
+        if let GameCommand::Attack { entities, target } = cmd {
+            let told = |u: &&mut UnitView| entities.contains(&u.id);
+            for u in t.view.units.iter_mut().filter(told) {
+                (u.attacking, u.target) = (Some(*target), Some(*target));
+            }
+        }
     }
-    assert!(strikes(&t.decide_as(&p, 200, &mut mind), city).is_empty());
+    assert!(orders(&t.decide_as(&p, 200, &mut mind)).is_empty());
     // Outnumbered there, they turn round and fight.
     for _ in 0..8 {
         let id = t.unit(UnitType::Cavalry, None);
@@ -744,7 +738,7 @@ fn infantry_turn_on_the_city_once_it_is_open_and_back_when_pressed() {
         put(&mut t, &[id], 28., true);
     }
     let cmds = t.decide_as(&p, 220, &mut mind);
-    assert_eq!(orders(&cmds), infantry, "{cmds:?}");
+    assert_eq!(orders(&cmds), at_the_city, "{cmds:?}");
     assert!(strikes(&cmds, city).is_empty());
 }
 

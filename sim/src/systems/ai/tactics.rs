@@ -13,6 +13,11 @@ const MAX_MARCH: u64 = 6 * 60 * SECOND;
 /// before the assault, so its horsemen don't arrive alone and its engines
 /// last of all.
 const GATHERS_FROM: usize = 8;
+/// One that set out with at least this many sends home whoever has no more
+/// than [`HURT`] percent of its health left, to come again. A smaller one
+/// takes nothing without them.
+const SPARES_ITS_WOUNDED: u32 = 12;
+const HURT: u32 = 35;
 /// How far an enemy's land may reach from its town center, in tiles, the
 /// least and the most.
 const LAND_REACH: std::ops::RangeInclusive<u32> = 23..=59;
@@ -589,14 +594,13 @@ impl<'a> Turn<'a> {
             }) {
                 let mut wounded = vec![];
                 field.retain(|u| {
-                    if u.health <= 35 {
+                    let leaves = u.health <= HURT && s.sent >= SPARES_ITS_WOUNDED;
+                    if leaves {
                         wounded.push(*u);
-                        false
-                    } else {
-                        true
                     }
+                    !leaves
                 });
-                // A recovering soldier stays behind, even after healing.
+                // Whoever recovers stays behind, even after healing.
                 s.main.retain(|id| field.iter().any(|u| u.id == *id));
                 s.wing.retain(|id| field.iter().any(|u| u.id == *id));
                 s.engines.retain(|id| engines.iter().any(|u| u.id == *id));
@@ -1045,27 +1049,6 @@ impl<'a> Turn<'a> {
         }
     }
 
-    /// In the assault on city `t`, whoever has nobody left to fight turns
-    /// on the town center itself, the infantry first of all: they take
-    /// cities. Outnumbered there, they leave it and fight.
-    fn press_the_assault(&mut self, field: &[&UnitView], t: &BuildingView) {
-        let foes = self.enemy_near(field);
-        let open = foes * 3 <= field.len();
-        let pressed = foes * 3 > field.len() * 2;
-        let (mut to_the_city, mut to_the_fight) = (vec![], vec![]);
-        for u in field {
-            let at_it = u.attacking == Some(t.id);
-            let free = !u.engaged && !u.moving;
-            if open && !at_it && (free || u.engaged && u.unit_type == UnitType::Infantry) {
-                to_the_city.push(u.id);
-            } else if pressed && at_it {
-                to_the_fight.push(u.id);
-            }
-        }
-        self.strike(to_the_city, t.id);
-        self.advance_on(to_the_fight, t.point());
-    }
-
     /// The assault of a wave that has got together: the engines and those on
     /// foot go for the city, and the horsemen follow once those are at grips
     /// ([`Phase::Closing`]). Sent off at once they would be there first, and
@@ -1176,6 +1159,17 @@ impl<'a> Turn<'a> {
         field: &[&UnitView],
     ) -> bool {
         let age = self.now.saturating_sub(s.started);
+        if matches!(
+            s.phase,
+            Phase::Closing | Phase::Turning | Phase::Raid { .. }
+        ) {
+            // The horsemen come in from the side, unless the others need
+            // them at once.
+            let main = field.iter().copied().filter(|u| s.main.contains(&u.id));
+            if self.resisted(&main.collect::<Vec<_>>(), t) {
+                s.phase = Phase::Assault;
+            }
+        }
         match s.phase {
             Phase::Gathering => {
                 let engines: Vec<&UnitView> = self
@@ -1194,7 +1188,8 @@ impl<'a> Turn<'a> {
                     .filter(|u| u.moving && !u.in_range && there(u))
                     .map(|u| u.id)
                     .collect();
-                let come: Vec<&UnitView> = field.iter().copied().filter(|u| there(u)).collect();
+                let (come, behind): (Vec<&UnitView>, Vec<&UnitView>) =
+                    field.iter().partition(|u| there(u));
                 let engines_come = engines.iter().filter(|u| there(u)).count();
                 let all =
                     come.len() * 4 >= field.len() * 3 && engines_come * 4 >= engines.len() * 3;
@@ -1202,7 +1197,10 @@ impl<'a> Turn<'a> {
                 // Nor do they wait past the time a countdown leaves them.
                 let clock = self.rival_winning().filter(|(rival, _)| *rival == s.enemy);
                 let short = clock.is_some_and(|(_, left)| left <= SIEGE);
-                let late = short || age >= march + CAMP_PATIENCE;
+                // The way round a lake or a mountain takes longer than that:
+                // nobody is late while most of them are still walking.
+                let walking = behind.iter().filter(|u| u.moving).count();
+                let late = short || age >= march + CAMP_PATIENCE && walking * 2 <= field.len();
                 if all || late {
                     // Whoever hasn't come by now isn't coming: enough of
                     // them for the city, or none of them go.
@@ -1215,8 +1213,11 @@ impl<'a> Turn<'a> {
                     s.phase = Phase::Assault;
                     let from = come.first().map_or(home.point(), |u| u.point());
                     self.close_in(s, from, t, field);
-                } else if !halting.is_empty() {
-                    self.commands.push(GameCommand::Stop { entities: halting });
+                } else {
+                    if !halting.is_empty() {
+                        self.commands.push(GameCommand::Stop { entities: halting });
+                    }
+                    self.march_on(&behind, t.point());
                 }
             }
             Phase::Crossing => {
