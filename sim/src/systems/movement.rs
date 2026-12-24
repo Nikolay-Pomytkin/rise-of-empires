@@ -13,7 +13,7 @@ use shared::{Domain, EntityId};
 use crate::components::*;
 use crate::data::PlayerModifiers;
 use crate::systems::pathfinding::{
-    cell_centre, cell_of, nearest_free_cell, step_free, Obstacles, Walker,
+    cell_centre, cell_of, clear_line, nearest_free_cell, step_free, Obstacles, Walker,
 };
 use crate::systems::roads::{road_speed_factor, Roads};
 use crate::world::WorldMap;
@@ -26,6 +26,9 @@ pub const UNIT_SPACING: f32 = 0.6;
 // Keep the sidestep proportional to travel. At the slower march pace
 // the old push could cancel a whole step near a crowded wall or shore.
 const SEPARATION_RATE: f32 = 0.375;
+/// How far ahead a unit that others push about looks whether it still gets on,
+/// in tiles.
+const LOOKS_AHEAD: f32 = 2.0;
 /// Distance between neighbours in a group's formation, in tiles.
 pub const FORMATION_SPACING: f32 = 0.8;
 
@@ -281,7 +284,9 @@ struct Body {
 /// going has arrived: the spot is taken, so it stops beside it instead of
 /// shoving forever. In the same way, one held off the next waypoint of its
 /// path by a unit that holds its spot has passed that waypoint: the worker
-/// standing on it will not move, so it goes on to the one after. Pushes into
+/// standing on it will not move, so it goes on to the one after. If it can't
+/// get to that one from where it is pushed to (the worker stands in the only
+/// gap between two trees), it squeezes past the worker instead. Pushes into
 /// water are skipped.
 ///
 /// Deterministic: units are visited in sim-id order and only sums and square
@@ -336,24 +341,7 @@ pub fn separation_system(
         let Ok(at) = pushed.binary_search_by_key(&sim.id, |(id, _)| *id) else {
             continue;
         };
-        let Push {
-            by: (px, pz),
-            held_off,
-        } = pushed[at].1;
-        // Held off its next waypoint by someone who won't move: as near as
-        // it will ever get, so it goes on from here.
-        if held_off && target.is_some() {
-            if let Some(mut path) = path {
-                let near = path
-                    .waypoints
-                    .first()
-                    .is_some_and(|&(wx, wz)| shared::distance(pos.x, pos.z, wx, wz) < UNIT_SPACING);
-                if near {
-                    path.waypoints.remove(0);
-                }
-            }
-        }
-        let (x, z) = (pos.x + px, pos.z + pz);
+        let push = &pushed[at].1;
         let walker = Walker::new(
             &obstacles,
             task.as_ref().and_then(|t| t.building()),
@@ -362,6 +350,46 @@ pub fn separation_system(
         )
         .on(mobility.map_or(Domain::Land, |m| m.0))
         .of(owner.player_id);
+        let (mut px, mut pz) = push.by;
+        // Someone who won't move is in its way.
+        if let (true, Some(target), Some(mut path)) = (push.held_off, target, path) {
+            let here = (pos.x, pos.z);
+            let gets_on = |from: (f32, f32), to: (f32, f32)| {
+                let part = LOOKS_AHEAD / shared::distance(from.0, from.1, to.0, to.1);
+                let to = if part < 1.0 {
+                    (
+                        from.0 + (to.0 - from.0) * part,
+                        from.1 + (to.1 - from.1) * part,
+                    )
+                } else {
+                    to
+                };
+                clear_line(&map.0, &obstacles, &walker, from, to)
+            };
+            let mut ahead = path.waypoints.iter().copied();
+            let last = (target.x, target.z);
+            let (next, after) = (ahead.next(), ahead.next().unwrap_or(last));
+            let near = |(x, z): (f32, f32)| shared::distance(here.0, here.1, x, z) < UNIT_SPACING;
+            let pushed = (here.0 + px, here.1 + pz);
+            let squeezes = match next {
+                // Held off its next waypoint: as near as it will ever get,
+                // so it goes on from where it is pushed to, if it can.
+                Some(next) if near(next) => {
+                    let goes_on = gets_on(pushed, after);
+                    if goes_on {
+                        path.waypoints.remove(0);
+                    }
+                    !goes_on
+                }
+                // Not pushed to where it no longer gets on.
+                Some(next) => !gets_on(pushed, next),
+                None => false,
+            };
+            if squeezes {
+                (px, pz) = push.by_movers;
+            }
+        }
+        let (x, z) = (pos.x + px, pos.z + pz);
         if !step_free(&map.0, &obstacles, &walker, pos.x, pos.z, x, z) {
             continue;
         }
@@ -461,6 +489,8 @@ fn give_way(body: &Body, away: (f32, f32)) -> (f32, f32) {
 struct Push {
     /// How far it is moved.
     by: (f32, f32),
+    /// The part of that by units that don't hold their spot.
+    by_movers: (f32, f32),
     /// Whether a unit that holds its spot is among those pushing it.
     held_off: bool,
 }
@@ -521,12 +551,17 @@ fn separation_pushes(bodies: &[Body]) -> Vec<Push> {
                         )
                     }
                 };
-                pushes[i].by.0 += push_a.0 * amount;
-                pushes[i].by.1 += push_a.1 * amount;
-                pushes[j].by.0 += push_b.0 * amount;
-                pushes[j].by.1 += push_b.1 * amount;
-                pushes[i].held_off |= b.holds && !a.holds;
-                pushes[j].held_off |= a.holds && !b.holds;
+                for (k, push, by_holder) in [(i, push_a, b.holds), (j, push_b, a.holds)] {
+                    let (x, z) = (push.0 * amount, push.1 * amount);
+                    pushes[k].by.0 += x;
+                    pushes[k].by.1 += z;
+                    if by_holder {
+                        pushes[k].held_off = true;
+                    } else {
+                        pushes[k].by_movers.0 += x;
+                        pushes[k].by_movers.1 += z;
+                    }
+                }
             }
         }
     }
