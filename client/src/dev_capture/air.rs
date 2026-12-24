@@ -24,7 +24,7 @@ use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
 use shared::{
     AgeId, AirPhase, AirState, BuildingType, CitizenActivity, EntityId, EntitySnapshot, EntityType,
-    GameCommand, PlayerId, ResourceBundle, ResourceType, SkirmishSetup, TechId, UnitType,
+    GameCommand, MapKind, PlayerId, ResourceBundle, ResourceType, SkirmishSetup, TechId, UnitType,
     WorldSnapshot, MAX_AI_OPPONENTS,
 };
 use sim::SimRuntime;
@@ -35,16 +35,19 @@ use crate::iso::grid_to_screen;
 use crate::session::{MatchInfo, SimSession};
 
 /// The match they are played in. In most, no two capitals are this near.
-const SEED: u64 = 9_001_513;
+const SEED: u64 = 9_001_504;
+const MAP: MapKind = MapKind::EastWest;
 /// Minutes of play before the first order.
 const MINUTES: u64 = 8;
 /// What the two players are kept in, of everything but knowledge: enough for
 /// all they are told to do. Without knowledge their computers can't take them
 /// on to the next age.
 const STORES: u32 = 1_600;
-/// Snapshots shown before a picture is taken, a second of play, and the
-/// frames each is on screen for.
+/// Snapshots shown before a picture is taken, a second of play, and before
+/// one of what comes down out of the sky. And the frames each is on screen
+/// for.
 const LEAD: u32 = 20;
+const LONG_LEAD: u32 = 76;
 const FRAMES_A_TICK: u32 = 3;
 /// Snapshots in a sequence, a frame each, and how many of them come after the
 /// moment its picture would be taken.
@@ -68,6 +71,7 @@ pub(crate) fn is_air(scene: &str) -> bool {
 /// oil first. And its seed.
 pub(crate) fn set_up(setup: &mut SkirmishSetup) -> u64 {
     setup.ai_opponents = MAX_AI_OPPONENTS;
+    setup.map = MAP;
     setup.requirements = false;
     setup.goals = false;
     let seed = std::env::var("ROE_CAPTURE_SEED").ok();
@@ -77,15 +81,17 @@ pub(crate) fn set_up(setup: &mut SkirmishSetup) -> u64 {
 /// Frames from the start of a shot to its picture.
 pub(super) fn frames(sequence: bool) -> u32 {
     if sequence {
-        SEQUENCE
-    } else {
-        LEAD * FRAMES_A_TICK
+        return SEQUENCE;
     }
+    let lead = SHOT.with(|shot| shot.borrow().as_ref().map(|shot| shot.lead));
+    lead.unwrap_or(LEAD) * FRAMES_A_TICK
 }
 
 /// One picture: the play up to it, and what the player is doing.
 struct Shot {
     film: VecDeque<WorldSnapshot>,
+    /// How many snapshots that is.
+    lead: u32,
     selected: Vec<EntityId>,
     focus: Vec2,
     zoom: f32,
@@ -332,19 +338,24 @@ impl Stage {
         }
     }
 
-    /// Room for `player` to train a squadron.
-    fn dismiss_soldiers(&mut self, player: PlayerId) {
+    /// Room for `player` to train a squadron, soldiers going before citizens.
+    fn make_room(&mut self, player: PlayerId) {
         let mut players = self.world().players.iter();
         let full = players.any(|p| p.id == player && p.population + 3 > p.population_cap);
         if !full {
             return;
         }
-        let soldiers = self.world().entities.iter().filter(|e| {
-            e.owner == Some(player)
-                && e.inside.is_none()
-                && matches!(e.entity_type, EntityType::Unit(unit) if unit.is_military())
-        });
-        let entities = soldiers.take(6).map(|e| e.id).collect();
+        let all = self.world().entities.iter();
+        let people = all.filter(|e| e.owner == Some(player) && e.inside.is_none());
+        let some = |soldiers: bool| {
+            people.clone().filter(move |e| match e.entity_type {
+                EntityType::Unit(UnitType::Citizen) => !soldiers,
+                EntityType::Unit(unit) => soldiers && unit.is_military(),
+                EntityType::Building(_) | EntityType::ResourceNode(_) => false,
+            })
+        };
+        let entities = some(true).chain(some(false)).take(6).map(|e| e.id);
+        let entities = entities.collect();
         self.order(player, vec![GameCommand::Delete { entities }]);
     }
 
@@ -358,24 +369,29 @@ impl Stage {
         let (player, base) = (self.sides()[side], self.bases[side]);
         let have = self.squadrons(base).len();
         for _ in have..count {
-            self.supply();
-            self.dismiss_soldiers(player);
-            self.wait(1);
-            self.order(
-                player,
-                vec![GameCommand::QueueUnit {
-                    building: base,
-                    unit_type: UnitType::Squadron,
-                }],
-            );
-            let before = self.squadrons(base).len();
-            let home = |world: &WorldSnapshot| {
-                let all = world.entities.iter();
-                all.filter(|e| e.air.is_some_and(|air| air.base == Some(base)))
-                    .count()
-                    > before
-            };
-            assert!(self.until(40, 10, home), "a squadron was not trained");
+            // Their computer may have spent it all, or filled the town, by
+            // the time the order is given.
+            let trained = (0..4).any(|_| {
+                self.supply();
+                self.make_room(player);
+                self.wait(1);
+                self.order(
+                    player,
+                    vec![GameCommand::QueueUnit {
+                        building: base,
+                        unit_type: UnitType::Squadron,
+                    }],
+                );
+                let before = self.squadrons(base).len();
+                let home = |world: &WorldSnapshot| {
+                    let all = world.entities.iter();
+                    all.filter(|e| e.air.is_some_and(|air| air.base == Some(base)))
+                        .count()
+                        > before
+                };
+                self.until(40, 10, home)
+            });
+            assert!(trained, "a squadron was not trained");
         }
     }
 
@@ -457,6 +473,63 @@ impl Stage {
         }
     }
 
+    /// Three Destroyers of the viewer's, off the coast by their airfield.
+    fn fleet(&mut self) {
+        let age = AgeId::new("modern_age");
+        self.order(VIEWER, vec![GameCommand::ReachAge { age }]);
+        let home = self.place(self.bases[0]);
+        self.wait(1);
+        self.supply();
+        let yard = self.build(VIEWER, BuildingType::Dockyard, home);
+        for tier in 2..=4 {
+            self.supply();
+            let mut resources = ResourceBundle::ZERO;
+            resources.knowledge = 400;
+            let id = format!("galley_{tier}");
+            let research = GameCommand::ResearchTech {
+                building: yard,
+                tech_id: TechId::new(id.clone()),
+            };
+            self.order(VIEWER, vec![GameCommand::GrantResources { resources }]);
+            self.wait(1);
+            self.order(VIEWER, vec![research]);
+            let known = |world: &WorldSnapshot| {
+                let mut all = world.players.iter().filter(|p| p.id == VIEWER);
+                all.any(|p| p.researched_techs.iter().any(|t| *t == id))
+            };
+            assert!(self.until(120, 10, known), "no better ships");
+        }
+        let warship = EntityType::Unit(UnitType::Warship);
+        while self.own(VIEWER, warship).len() < 3 {
+            self.supply();
+            self.make_room(VIEWER);
+            self.wait(1);
+            let before = self.own(VIEWER, warship).len();
+            let unit_type = UnitType::Warship;
+            let queue = GameCommand::QueueUnit {
+                building: yard,
+                unit_type,
+            };
+            self.order(VIEWER, vec![queue]);
+            let built = |world: &WorldSnapshot| {
+                let all = world.entities.iter();
+                let mine = all.filter(|e| e.owner == Some(VIEWER) && e.entity_type == warship);
+                mine.count() > before
+            };
+            assert!(self.until(60, 10, built), "a ship was not built");
+        }
+    }
+
+    /// The viewer's warship that the rival's squadrons have the shortest way
+    /// to. Its own computer may have sent it anywhere.
+    fn nearest_ship(&self) -> EntityId {
+        let from = self.place(self.bases[1]);
+        let ships = self.own(VIEWER, EntityType::Unit(UnitType::Warship));
+        let away = |ship: &&EntitySnapshot| at(ship).distance(from);
+        let nearest = ships.iter().min_by(|a, b| away(a).total_cmp(&away(b)));
+        nearest.expect("a fleet").id
+    }
+
     /// Have one of a side's squadrons go and see `place`, if nobody of theirs
     /// has been there.
     fn look_at(&mut self, side: usize, place: Vec2) {
@@ -505,8 +578,7 @@ impl Stage {
         );
     }
 
-    fn raid(&mut self, side: usize, target: EntityId) {
-        let place = self.place(target);
+    fn raid(&mut self, side: usize, place: Vec2) {
         let order = GameCommand::Raid {
             bases: vec![self.bases[side]],
             target_x: place.x,
@@ -520,9 +592,13 @@ impl Stage {
     fn play(&mut self, subject: &str) -> Shot {
         let subject = super::hud::named(subject);
         self.film.clear();
+        if subject == "wrecks" {
+            self.keep = self.keep.max(LONG_LEAD as usize);
+        }
         let base = self.bases[0];
         let mut shot = Shot {
             film: VecDeque::new(),
+            lead: LEAD,
             selected: vec![base],
             focus: self.place(base),
             zoom: 1.0,
@@ -538,6 +614,29 @@ impl Stage {
             // The airfield's card with nothing in it, and with one squadron
             // just back, one ready and one in training.
             "empty" => self.play_out(),
+            // Everyone at home, and nothing in front of it.
+            "apron" => {
+                self.train(0, 3);
+                self.all_home();
+                shot.selected = vec![];
+                shot.zoom = 0.6;
+                self.play_out();
+            }
+            // Going round near home, seen from close by.
+            "turn" => {
+                self.train(0, 3);
+                self.all_home();
+                let place = self.place(base) + Vec2::new(-11.0, 6.0);
+                self.cover(0, place);
+                self.until(9, 1, |_| false);
+                let out = flying(self.world(), base);
+                shot.selected = vec![];
+                shot.focus = place;
+                if let Some(first) = out.first() {
+                    shot.focus = at(first);
+                }
+                shot.zoom = 0.6;
+            }
             "card" => {
                 self.train(0, 1);
                 let near = self.place(base) + Vec2::splat(12.0);
@@ -547,7 +646,7 @@ impl Stage {
                 self.until(30, 1, |world| flying(world, base).is_empty());
                 self.train(0, 2);
                 self.supply();
-                self.dismiss_soldiers(VIEWER);
+                self.make_room(VIEWER);
                 self.wait(1);
                 self.order(
                     VIEWER,
@@ -588,15 +687,16 @@ impl Stage {
                 self.play_out();
             }
             // On the way, over the target, and the guns' work.
-            "raid" | "bombs" | "shot_down" => {
+            "raid" | "bombs" | "shot_down" | "wrecks" => {
                 self.defend();
                 self.train(0, 3);
                 self.all_home();
-                let (mark, home) = (self.mark, self.place(base));
+                let (mark, home) = (self.place(self.mark), self.place(base));
                 self.raid(0, mark);
-                let mark = self.place(mark);
                 let half = home.distance(mark) * 0.5;
                 let mut left = 0;
+                let mut last = Vec::new();
+                let mut fell = None;
                 let came = match subject {
                     "raid" => self.until(60, 1, |world| {
                         let out = flying(world, base);
@@ -622,11 +722,24 @@ impl Stage {
                                 .count()
                         };
                         let before = all(self.world());
-                        self.until(60, 1, |world| all(world) < before)
-                            && self.until(1, 1, |_| {
-                                left += 1;
-                                left >= 9
+                        let after = if subject == "wrecks" { 62 } else { 9 };
+                        // As often as it takes to lose one.
+                        (0..4).any(|times| {
+                            if times > 0 {
+                                self.all_home();
+                                self.raid(0, mark);
+                            }
+                            self.until(60, 1, |world| {
+                                let now = flying(world, base);
+                                let lost = |e: &&EntitySnapshot| now.iter().all(|n| n.id != e.id);
+                                fell = last.iter().find(lost).map(at);
+                                last = now;
+                                all(world) < before
                             })
+                        }) && self.until(4, 1, |_| {
+                            left += 1;
+                            left >= after
+                        })
                     }
                 };
                 assert!(came, "the raid came to nothing");
@@ -636,9 +749,10 @@ impl Stage {
                     .min_by(|a, b| at(a).distance(mark).total_cmp(&at(b).distance(mark)));
                 shot.focus = match (subject, lead) {
                     ("raid", Some(lead)) => at(lead),
+                    ("wrecks", _) => fell.unwrap_or(mark),
                     _ => mark,
                 };
-                shot.zoom = 0.9;
+                shot.zoom = if subject == "wrecks" { 0.6 } else { 0.9 };
             }
             // Standing cover, with the first of them over it.
             "cover" => {
@@ -677,7 +791,7 @@ impl Stage {
                 self.look_at(1, place);
                 self.train(1, 3);
                 self.all_home();
-                self.raid(1, target);
+                self.raid(1, place);
                 let near = if subject == "alarm" { 36.0 } else { 14.0 };
                 let came = self.until(60, 1, |world| {
                     let out = flying(world, theirs);
@@ -719,8 +833,7 @@ impl Stage {
                     };
                     assert!(self.until(90, 10, known), "the upgrade was not researched");
                     self.all_home();
-                    let mark = self.mark;
-                    self.raid(0, mark);
+                    self.raid(0, self.place(self.mark));
                     let home = self.place(base);
                     let out = self.until(60, 1, |world| {
                         let out = flying(world, base);
@@ -732,6 +845,28 @@ impl Stage {
                 } else {
                     self.play_out();
                 }
+            }
+            // Three Destroyers of the viewer's, and a raid on one of them.
+            "escort" => {
+                self.train(1, 3);
+                self.fleet();
+                let place = self.place(self.nearest_ship());
+                self.look_at(1, place);
+                self.all_home();
+                let ship = self.nearest_ship();
+                self.raid(1, self.place(ship));
+                let theirs = self.bases[1];
+                let away = self.place(ship).distance(self.place(theirs));
+                info!("Air scene: a ship {away:.0} tiles from the airfield");
+                let came = self.until(90, 1, |world| {
+                    let ship = world.entities.iter().find(|e| e.id == ship).map(at);
+                    let out = flying(world, theirs);
+                    ship.is_some_and(|ship| out.iter().any(|e| at(e).distance(ship) < 5.0))
+                });
+                assert!(came, "nobody came for the ships");
+                shot.selected = vec![ship];
+                shot.focus = self.place(ship);
+                shot.zoom = 0.9;
             }
             // Those who build it, for the building menu.
             "builders" => {
@@ -755,6 +890,7 @@ impl Stage {
             });
         }
         shot.film = std::mem::take(&mut self.film);
+        shot.lead = shot.film.len() as u32;
         shot
     }
 
