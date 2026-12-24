@@ -2262,6 +2262,10 @@ mod tests {
             world.get::<Visibility>(link.ring),
             Some(&Visibility::Hidden)
         );
+        assert!(world.resource_mut::<ShownBars>().seen().is_empty());
+        let over = world.get::<Transform>(link.root).unwrap().translation;
+        let over = over.truncate() + Vec2::Y * link.bar_height;
+        assert!(link.bar_height > 6.0);
         world
             .resource_mut::<SelectionState>()
             .selected
@@ -2271,7 +2275,7 @@ mod tests {
             world.get::<Visibility>(link.ring),
             Some(&Visibility::Visible)
         );
-        assert_eq!(world.resource_mut::<ShownBars>().ratios(), [1.0]);
+        assert_eq!(world.resource_mut::<ShownBars>().seen(), [(over, 1.0)]);
         world.resource_mut::<SelectionState>().selected.clear();
         {
             let mut session = world.non_send_mut::<SimSession>();
@@ -2284,7 +2288,10 @@ mod tests {
             world.get::<Visibility>(link.ring),
             Some(&Visibility::Hidden)
         );
-        assert_eq!(world.resource_mut::<ShownBars>().ratios(), [0.4]);
+        assert_eq!(world.resource_mut::<ShownBars>().seen(), [(over, 0.4)]);
+        // Nothing about it changes, and its bar is still there.
+        schedule.run(&mut world);
+        assert_eq!(world.resource_mut::<ShownBars>().seen(), [(over, 0.4)]);
         for (child, parent, mesh, material) in before {
             assert_eq!(world.get::<Mesh2d>(child).unwrap().0.id(), mesh);
             let after = world

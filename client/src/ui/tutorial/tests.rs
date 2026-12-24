@@ -583,7 +583,11 @@ fn a_town_left_half_built_is_in_no_later_match() {
     // The basics begin with nothing built.
     start(&mut app, 0, GameState::InGame);
     assert_eq!(shown(&app), (true, false, 0));
+    let mut bars = app.world_mut().resource_mut::<crate::render::ShownBars>();
+    bars.show(Vec2::ZERO, 28.0, 1.0);
     go(&mut app, GameState::MainMenu);
+    let mut bars = app.world_mut().resource_mut::<crate::render::ShownBars>();
+    assert!(bars.seen().is_empty(), "a health bar left in the menu");
 
     // And the same part again with the whole town, built from the start.
     start(&mut app, part, GameState::Preparing);

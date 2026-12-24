@@ -212,10 +212,13 @@ impl ShownBars {
         self.keep(0, commands);
     }
 
-    /// How healthy the ones shown since the last call are.
+    /// Where the ones shown since the last call are, and how full.
     #[cfg(test)]
-    pub(crate) fn ratios(&mut self) -> Vec<f32> {
-        self.shown.drain(..).map(|bar| bar.ratio).collect()
+    pub(crate) fn seen(&mut self) -> Vec<(Vec2, f32)> {
+        self.shown
+            .drain(..)
+            .map(|bar| (bar.at, bar.ratio))
+            .collect()
     }
 
     /// Take away all but the first `count`.
@@ -328,6 +331,7 @@ fn pill(size: u32, rim: f32, inside: [u8; 4], edge: [u8; 4]) -> Pill {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::ecs::system::RunSystemOnce;
 
     fn at(pill: &Pill, x: u32, y: u32) -> [u8; 4] {
         let i = ((y * pill.size + x) * 4) as usize;
@@ -439,6 +443,16 @@ mod tests {
             .iter()
             .all(|part| materials.get(part.3).unwrap().marking));
         // Nobody says anything: they are all gone.
+        assert!(show(&mut app, &[]).is_empty());
+
+        // The match is over, whatever was still to be shown.
+        assert_eq!(show(&mut app, &army).len(), 6);
+        let clear = |mut commands: Commands, mut bars: ResMut<ShownBars>| {
+            bars.show(Vec2::ZERO, 28.0, 1.0);
+            bars.clear(&mut commands);
+        };
+        app.world_mut().run_system_once(clear).unwrap();
+        assert!(drawn(&mut app).is_empty());
         assert!(show(&mut app, &[]).is_empty());
     }
 }
