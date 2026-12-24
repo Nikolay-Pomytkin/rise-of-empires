@@ -2,7 +2,7 @@
 
 Keep the miniature proportions, natural materials and readable silhouettes. Judge motion at normal gameplay zoom and use it to show what a settlement is doing.
 
-See [ideas after 0.12.0](ideas.md) for the broader shortlist, suggested priorities and longer-term gameplay ideas.
+See [what could come next](ideas.md) for the broader shortlist, suggested priorities and longer-term gameplay ideas.
 
 ## Merged
 
