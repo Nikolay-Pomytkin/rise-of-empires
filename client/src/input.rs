@@ -485,15 +485,18 @@ pub fn handle_pointer(
     let shift = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
     if mouse.just_pressed(MouseButton::Left) {
         if let Some(armed) = input_state.armed.filter(|armed| armed.flies()) {
-            // One nothing would come of leaves it armed, to try elsewhere,
-            // and so does one squadron sent with Shift, for the next.
+            // One nothing would come of leaves it armed, to try elsewhere.
+            // One squadron sent with Shift leaves it in hand for the next,
+            // until Shift is let go like any other order.
             input_state.order_press = true;
             if let Some(aim) = input_state.aim.clone().filter(|aim| aim.over_map) {
                 session.feedback.explain(aim.problem);
                 if aim.problem.is_none() {
                     session.enqueue(sorties::order(armed, bases, aim.at, shift));
                     move_markers.0.push(aim.at);
-                    if !(shift && armed == Armed::Raid) {
+                    if shift && armed == Armed::Raid {
+                        input_state.again = Some(InHand::Order(armed));
+                    } else {
                         input_state.armed = None;
                     }
                 }
