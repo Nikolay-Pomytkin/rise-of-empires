@@ -43,8 +43,16 @@ const TEMPLE_WORTH: usize = 2;
 const REINFORCED: usize = 2;
 /// Tiles further it goes for a capital that puts its owner out of the match.
 const CAPITAL_PULL: f32 = 40.;
+/// And for a city of a rival close to winning by land, for a level that
+/// foresees it.
+const LEADER_PULL: f32 = 40.;
 /// Tiles further it goes for a city with one defender fewer.
 const DEFENDER_COST: f32 = 3.;
+/// How long a wave needs to take a city once it is there, at a guess: one
+/// sent to stop a countdown leaves, and closes in, in time for that.
+const SIEGE: u64 = 75 * SECOND;
+/// Whoever has this much of their health, in percent, goes with that one.
+const FIT_FOR_A_RUSH: u32 = 50;
 /// After this long at home without a city it outnumbers, it sets out against
 /// one as strong as it is, and after twice as long against anyone: an army
 /// that only waits is no threat.
@@ -80,6 +88,9 @@ struct Sortie {
     /// Soldiers it set out with.
     #[serde(default)]
     sent: u32,
+    /// Sent to stop a rival's countdown in a match won by land.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    rush: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,6 +141,9 @@ impl Campaign {
                 Phase::Gathering => h.u8(4),
                 Phase::Holding => h.u8(5),
                 Phase::Closing => h.u8(6),
+            }
+            if s.rush {
+                h.u8(7);
             }
         }
         h.finish()
@@ -449,6 +463,18 @@ impl<'a> Turn<'a> {
         }
         let sails = self.has_a_finished(BuildingType::Dockyard);
         let mut besieging = vec![];
+        // In a match won by land: a rival who wins it before long unless a
+        // city of theirs falls, and a countdown of its own to sit out.
+        let (rush, winning) = (self.must_take_a_city(), self.winning());
+        if let Some((leader, _)) = rush {
+            // Wherever its soldiers are, they go there: from another rival's
+            // city, and on from one of the leader's that wasn't enough.
+            let elsewhere = |s: &Sortie| s.enemy != leader || self.towns().any(|t| t.id == s.city);
+            if campaign.sortie.as_ref().is_some_and(elsewhere) {
+                campaign.sortie = None;
+                campaign.retry_at = self.now;
+            }
+        }
         if let Some(mut s) = campaign.sortie.take() {
             let mut field = vec![];
             army.retain(|u| {
@@ -477,7 +503,10 @@ impl<'a> Turn<'a> {
                 let near = |u: &&&UnitView| distance(u.point(), t.point()) <= CLOSE_QUARTERS;
                 field.iter().filter(near).count()
             });
-            let emergency = threats.len() > army.len()
+            // Nothing at home matters more than a countdown it can stop.
+            let against_the_clock = self.rival_winning().is_some_and(|(r, _)| r == s.enemy);
+            let emergency = !against_the_clock
+                && threats.len() > army.len()
                 && threats
                     .iter()
                     .any(|u| distance(home.point(), u.point()) < 12.)
@@ -490,13 +519,22 @@ impl<'a> Turn<'a> {
             let timed_out = age >= MAX_MARCH && !works || age >= 2 * MAX_MARCH;
             let stalled =
                 s.phase == Phase::Assault && field.iter().all(|u| !u.engaged && !u.moving);
+            // Its own countdown calls everyone home who isn't at the city. So
+            // does a rival's that has stopped, if they were sent out for that
+            // against more than they can beat.
+            let outnumbered = target.is_some_and(|t| field.len() * 10 < self.held_by(t) * 9);
+            let over = s.rush && !against_the_clock;
+            let stays_home = at_the_city < 3 && (winning || over && outnumbered);
+            s.rush |= against_the_clock;
+            s.rush &= !over;
             if let Some(t) = taken {
                 s.phase = Phase::Holding;
                 self.hold(&field, t, &threats);
                 besieging.clone_from(&s.engines);
                 campaign.sortie = Some(s);
             } else if let Some(t) = target.filter(|t| {
-                !emergency && !timed_out && !stalled && (sails || !self.across_water(home, t))
+                !(emergency || timed_out || stalled || stays_home)
+                    && (sails || !self.across_water(home, t))
             }) {
                 let mut wounded = vec![];
                 field.retain(|u| {
@@ -531,7 +569,16 @@ impl<'a> Turn<'a> {
                 }
                 campaign.retry_at = self.now + RECOVER;
             }
+        } else if let Some((leader, left)) = rush {
+            if self.now >= campaign.retry_at {
+                campaign.sortie = self.rush_a_city(leader, left, home, sails, (&army, &engines));
+            }
+            if let Some(s) = &campaign.sortie {
+                army.retain(|u| !s.main.contains(&u.id) && !s.wing.contains(&u.id));
+                besieging.clone_from(&s.engines);
+            }
         } else if threats.len() * FEW_INTRUDERS <= army.len()
+            && !winning
             && self.now >= campaign.retry_at
             && self.now >= self.profile.first_attack
         {
@@ -552,9 +599,11 @@ impl<'a> Turn<'a> {
                 let since = campaign.retry_at.max(self.profile.first_attack);
                 let waited = self.now.saturating_sub(since);
                 let patience = self.patience();
-                if let Some((t, _)) = self.objective(home, sails).filter(|(_, held)| {
+                let close = self.rival_close();
+                if let Some((t, _)) = self.objective(home, sails).filter(|(t, held)| {
                     wave * 3 >= held * 4
                         || relentless
+                        || close == Some(t.owner) && wave * 10 >= held * 9
                         || waited >= patience && wave * 10 >= held * 9
                         || waited >= 2 * patience
                 }) {
@@ -575,6 +624,50 @@ impl<'a> Turn<'a> {
             .filter(|u| !besieging.contains(&u.id))
             .collect();
         self.park(&parked);
+    }
+
+    /// Everyone who can go, off to the city of `leader` whose fall stops
+    /// their countdown soonest: near, or held by few. At once if they
+    /// outnumber those who hold it, or else when they must leave to have it
+    /// in the `left` ticks there are. Nobody goes who can't be there by then.
+    fn rush_a_city(
+        &mut self,
+        leader: PlayerId,
+        left: u64,
+        home: &BuildingView,
+        sails: bool,
+        (army, engines): (&[&UnitView], &[&UnitView]),
+    ) -> Option<Sortie> {
+        let fit = |u: &&UnitView| {
+            u.health >= FIT_FOR_A_RUSH
+                && !u.in_range
+                && (sails || self.same_ground(u.point(), home.point()))
+        };
+        let ready: Vec<_> = army.iter().copied().filter(fit).collect();
+        let train: Vec<_> = engines.iter().copied().filter(fit).collect();
+        if ready.len() < 2 {
+            return None;
+        }
+        let far = |t: &BuildingView| {
+            let all: f32 = ready.iter().map(|u| distance(u.point(), t.point())).sum();
+            all / ready.len() as f32
+        };
+        let (_, t, far, held) = self
+            .enemy_cities()
+            .filter(|t| t.owner == leader && (sails || !self.across_water(home, t)))
+            .map(|t| {
+                let (far, held) = (far(t), self.held_by(t));
+                (far + held as f32 * DEFENDER_COST, t, far, held)
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.id.cmp(&b.1.id)))?;
+        let march = (far / SLOWEST) as u64 * SECOND;
+        let must_leave = left <= march + SIEGE + RECOVER;
+        if left <= march || !(must_leave || ready.len() * 3 >= held * 4) {
+            return None;
+        }
+        let mut s = self.launch(home, t, &ready, &train);
+        s.rush = true;
+        Some(s)
     }
 
     /// How long it waits for a city it outnumbers ([`PATIENCE`], as its
@@ -649,7 +742,12 @@ impl<'a> Turn<'a> {
                 let held = self.held_by(t);
                 let decisive = self.rules.victory == VictoryCondition::Capital
                     && self.view.capitals.get(&t.owner) == Some(&t.id);
-                let pull = if decisive { CAPITAL_PULL } else { 0. };
+                let close = self.rival_close() == Some(t.owner);
+                let pull = match (decisive, close) {
+                    (true, _) => CAPITAL_PULL,
+                    (false, true) => LEADER_PULL,
+                    (false, false) => 0.,
+                };
                 let far = distance(home.point(), t.point());
                 (far + held as f32 * DEFENDER_COST - pull, t, held)
             })
@@ -827,6 +925,7 @@ impl<'a> Turn<'a> {
             phase: Phase::Assault,
             engines: ids(engines),
             sent: ready.len() as u32,
+            rush: false,
         };
         if self.across_water(home, t) {
             if let Some((land, sea)) = self.beach(home, t) {
@@ -1022,11 +1121,15 @@ impl<'a> Turn<'a> {
                 let all =
                     come.len() * 4 >= field.len() * 3 && engines_come * 4 >= engines.len() * 3;
                 let march = (distance(home.point(), t.point()) / SLOWEST) as u64 * SECOND;
-                let late = age >= march + CAMP_PATIENCE;
+                // Nor do they wait past the time a countdown leaves them.
+                let clock = self.rival_winning().filter(|(rival, _)| *rival == s.enemy);
+                let short = clock.is_some_and(|(_, left)| left <= SIEGE);
+                let late = short || age >= march + CAMP_PATIENCE;
                 if all || late {
                     // Whoever hasn't come by now isn't coming: enough of
                     // them for the city, or none of them go.
-                    let enough = come.len() * 2 >= field.len()
+                    let enough = clock.is_some()
+                        || come.len() * 2 >= field.len()
                         || come.len() >= 2 && come.len() * 3 >= self.held_by(t) * 4;
                     if !enough {
                         return false;
