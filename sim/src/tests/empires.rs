@@ -42,6 +42,11 @@ fn every_empire_and_leader_gives_bonuses_that_last_the_match() {
             "{} starts with nothing extra",
             empire.id
         );
+        assert_eq!(
+            empire.starting_resources.gold, 0,
+            "{} starts with gold, which buys next to nothing in the first age",
+            empire.id
+        );
         for leader in &empire.leaders {
             assert!(!leader.effects.is_empty(), "{} gives nothing", leader.id);
             for effect in leader.effects.iter().chain(&empire.effects) {
@@ -348,14 +353,11 @@ fn the_french_koreans_and_spanish_bring_what_their_files_say() {
         assert_eq!(yi.armor(ship), 1);
     }
 
-    // The Spanish: gold, and a second city before any research. Isabella's
-    // faith is a level of religion; her scouts hurry, and her land units
-    // row faster.
+    // The Spanish: taxes from the start, and a second city before any
+    // research. Isabella's faith is a level of religion; her scouts hurry,
+    // and her land units row faster.
     let (_, isabella) = leading("spanish", "isabella");
-    assert_eq!(
-        isabella.gather_rate_bonus.get(&ResourceType::Gold),
-        Some(&10)
-    );
+    assert_eq!(isabella.tax_percent, 25);
     assert_eq!(isabella.city_limit(), plain.city_limit() + 1);
     assert_eq!(isabella.city_border_bonus, 1);
     assert_eq!(isabella.city_range_bonus, 1);
@@ -364,14 +366,15 @@ fn the_french_koreans_and_spanish_bring_what_their_files_say() {
     assert_eq!(isabella.water_speed_percent, 20);
     let (_, philip) = leading("spanish", "philip_ii");
     assert_eq!(philip.city_limit(), plain.city_limit() + 1);
+    assert_eq!(philip.tax_percent, 25);
     assert_eq!(philip.tribute.gold, 10);
     assert_eq!(philip.armor_bonus.get(&UnitType::Infantry), Some(&1));
 }
 
 #[test]
 fn philips_treasure_comes_in_every_minute() {
-    // Two Spanish matches a minute in, alike but for the leader: nothing
-    // else brings either any gold yet.
+    // Two Spanish matches a minute in, alike but for the leader: both tax the
+    // same land, and nothing else brings either any gold yet.
     let gold_after_a_minute = |leader: &str| {
         let (mut runtime, _) = leading("spanish", leader);
         step(&mut runtime, 20 * 61);
