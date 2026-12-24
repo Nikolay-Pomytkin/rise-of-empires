@@ -658,12 +658,12 @@ fn medium_opponents_go_up_an_age_and_raise_a_wonder() {
     };
     let mut runtime = SimRuntime::start_skirmish(20, 12345, &with_usual_rivals(setup)).0;
     stays_at_home(&mut runtime, PlayerId(2));
-    // Thirty-six minutes at most: it goes up the ages and, with its realm
+    // Forty minutes at most: it goes up the ages and, with its realm
     // seen to, lays a wonder it can gather for (on open land, with no fish to
     // net for it, one with gold in its price only once it has a market to
     // sell at).
     let data = crate::data::GameData::embedded();
-    for _ in 0..36 {
+    for _ in 0..40 {
         let snapshot = run(&mut runtime, 1200);
         let wonder = snapshot.entities.iter().find(|e| match e.entity_type {
             EntityType::Building(kind) => data
@@ -685,7 +685,7 @@ fn medium_opponents_go_up_an_age_and_raise_a_wonder() {
             return;
         }
     }
-    panic!("no wonder in thirty-six minutes");
+    panic!("no wonder in forty minutes");
 }
 
 #[test]

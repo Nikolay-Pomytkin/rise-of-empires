@@ -6,7 +6,7 @@
     theme: "Ranged, Economy",
     effects: [
         GatherRateBonus(resource: Wood, percent: 10),
-        GatherRateBonus(resource: Gold, percent: 10),
+        Taxation(percent: 25),
     ],
     starting_resources: (wood: 100),
     culture: European,

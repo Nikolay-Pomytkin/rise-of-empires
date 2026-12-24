@@ -272,7 +272,7 @@ pub const PARTS: [Part; 3] = [
         key: "empire",
         name: "An empire",
         about: "Research, a new age, a second city, scholars and trade.",
-        minutes: 6,
+        minutes: 5,
         steps: 8..19,
     },
     Part {

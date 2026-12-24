@@ -84,6 +84,7 @@ fn a_bonus_speaks_for_the_style_that_makes_use_of_it() {
                 Effect::TradeBonus { percent: 10 },
                 tribute,
                 Effect::StorageBonus { amount: 100 },
+                Effect::Taxation { percent: 50 },
                 more(ResourceType::Gold),
                 speed(UnitType::Caravan),
             ],
@@ -93,7 +94,6 @@ fn a_bonus_speaks_for_the_style_that_makes_use_of_it() {
             vec![
                 Effect::CityLimitBonus { amount: 1 },
                 Effect::BorderBonus { tiles: 1 },
-                Effect::Taxation { percent: 50 },
                 Effect::WaterSpeed { percent: 20 },
                 attack(UnitType::Warship),
                 armour(UnitType::HeavyWarship),

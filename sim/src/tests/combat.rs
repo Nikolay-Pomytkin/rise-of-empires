@@ -790,7 +790,7 @@ fn computer_opponents_go_to_war_the_same_way_every_time() {
         };
         let (mut runtime, _) = SimRuntime::start_match(20, 7, &with_usual_rivals(setup));
         let mut hashes = Vec::new();
-        for _ in 0..12 {
+        for _ in 0..14 {
             step(&mut runtime, 1000);
             runtime.capture_snapshot();
             hashes.push(snapshot(&runtime).compute_hash());
@@ -800,7 +800,7 @@ fn computer_opponents_go_to_war_the_same_way_every_time() {
     let (first, end) = run();
     let (second, _) = run();
     assert_eq!(first, second);
-    // Ten minutes in, player 1 (who did nothing) has been attacked.
+    // Twelve minutes in, player 1 (who did nothing) has been attacked.
     let fought = end
         .entities
         .iter()

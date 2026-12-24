@@ -137,10 +137,10 @@ fn speaks_for(effect: &Effect) -> Option<(Strategy, u32)> {
         Effect::TradeBonus { percent } => (Merchant, percent),
         Effect::Tribute { per_minute, .. } => (Merchant, per_minute),
         Effect::StorageBonus { amount } => (Merchant, amount / 10),
+        Effect::Taxation { percent } => (Merchant, percent / 2),
 
         Effect::CityLimitBonus { amount } => (Expansionist, 15 * amount),
         Effect::BorderBonus { tiles } => (Expansionist, 10 * tiles),
-        Effect::Taxation { percent } => (Expansionist, percent / 2),
         Effect::WaterSpeed { percent } => (Expansionist, percent),
 
         Effect::CityDefenceBonus { hp_percent, .. } => (Isolationist, hp_percent),

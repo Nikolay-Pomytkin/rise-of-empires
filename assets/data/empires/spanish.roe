@@ -5,10 +5,10 @@
     description: "Seven centuries of reconquest forged a kingdom that crossed the ocean and brought home the gold of a new world.",
     theme: "Gold, Expansion",
     effects: [
-        GatherRateBonus(resource: Gold, percent: 10),
+        Taxation(percent: 25),
         CityLimitBonus(amount: 1),
     ],
-    starting_resources: (gold: 50),
+    starting_resources: (food: 100),
     culture: Mediterranean,
     // Its first city takes one of the capitals; later ones, other cities.
     capitals: [
