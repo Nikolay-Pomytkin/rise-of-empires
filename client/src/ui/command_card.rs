@@ -4,16 +4,18 @@
 //!
 //! - Citizens selected: a tabbed building grid and an expandable catalog.
 //! - A town center or barracks: units to train and improvements to research.
-//! - A library: a table of research, a row per line (and the ages) and a
-//!   column per level, everything shown whether it can be researched yet
-//!   or not.
-//! - A granary, lumber mill or smelter: its upgrades, the same way.
+//! - A library: a picture for each line's next step and for the next age,
+//!   and all there is to research behind a button ([`research`]).
+//! - A temple, a granary, a gate and so on: their upgrades, the same way.
 //! - Scouts: the Explore order.
 //!
-//! - A building under construction or a workplace: what's going on there.
+//! - A foundation: taking it back ([`site`]).
+//! - A workplace: what's going on there.
 
 mod build;
 mod floating;
+mod research;
+mod site;
 mod tile;
 
 use std::collections::HashMap;
@@ -116,7 +118,9 @@ enum Card {
     Research {
         building: EntityId,
         building_type: BuildingType,
-        /// What the building does now, under the tiles.
+        /// How many lines there are to research here.
+        lines: usize,
+        /// What the building does now, beside the tiles.
         notes: Vec<String>,
     },
     /// Orders for soldiers and galleys (attack-move, patrol, stop) and
@@ -140,6 +144,8 @@ enum Card {
     Gate {
         building: EntityId,
     },
+    /// Foundations: a tile to take them back.
+    Site(site::Site),
     /// Orders for units with one of their own: scouts, which explore.
     Orders {
         scouts: Vec<EntityId>,
@@ -154,6 +160,28 @@ enum Card {
         /// things stand already.
         aside: Vec<String>,
     },
+}
+
+impl Card {
+    /// The building whose research the card shows, if it does.
+    fn researcher(&self) -> Option<EntityId> {
+        match self {
+            Card::Research { building, .. }
+            | Card::Gate { building }
+            | Card::Train {
+                building,
+                upgrades: Some(_),
+                ..
+            } => Some(*building),
+            _ => None,
+        }
+    }
+
+    /// The building whose tree of research stays open: only the card's own.
+    /// With another building selected, or anything else, it closes.
+    fn keeps_open(&self, tree: Option<EntityId>) -> Option<EntityId> {
+        tree.filter(|_| tree == self.researcher())
+    }
 }
 
 /// What the selection's box says besides, in Crown: whatever there is no
@@ -296,7 +324,7 @@ struct Tile {
     /// A few words under the title in place of the price: what the tile
     /// waits for, or how things stand.
     subtitle: String,
-    /// What it does, for the wide buttons with room to say so.
+    /// What it does, in few words, for a button or a tile with room to say so.
     about: String,
     tooltip: String,
     /// The price, drawn as glyphs under the title (when there is no
@@ -324,6 +352,10 @@ struct Tile {
     icon: Option<theme::Portrait>,
     /// What an order shows in place of a picture.
     mark: Option<Mark>,
+    /// What it pays the player, drawn in place of a price.
+    refund: Option<ResourceBundle>,
+    /// The tooltip's heading, where it says more than the title.
+    heading: Option<String>,
     /// Why it can't be used now besides the price, for the tooltip.
     blocker: Option<String>,
     /// A picture at the top of the tooltip: a unit upgrade's new unit.
@@ -409,7 +441,7 @@ pub fn ui_command_card(
     art_loading: Res<crate::render::MatchArtLoading>,
     roster: Res<crate::session::MatchRoster>,
     build_icons: Res<super::BuildIcons>,
-    unit_pictures: Res<super::UnitIcons>,
+    (unit_pictures, tech_pictures): (Res<super::UnitIcons>, Res<super::TechIcons>),
     (tips, tutorial): (Res<super::Tips>, Res<super::tutorial::Tutorial>),
     mut pins: ResMut<super::Pins>,
 ) {
@@ -440,28 +472,41 @@ pub fn ui_command_card(
         _ => (&[][..], None),
     };
     let mut tier_pictures = HashMap::new();
+    // What there is to research, by its id, or a gate's fitting by its label.
+    let mut research_pictures = HashMap::new();
     if let Some(info) = &session.info {
-        let mut register = |key| {
-            if let Some(image) = unit_pictures.0.get(&key) {
-                let base = contexts.add_image(EguiTextureHandle::Strong(Handle::clone(image)));
-                tier_pictures.insert(key, theme::Portrait { base, team: None });
-            }
+        let mut register = |image: Handle<Image>| {
+            let base = contexts.add_image(EguiTextureHandle::Strong(image));
+            theme::Portrait { base, team: None }
         };
+        let of_unit = |key| unit_pictures.0.get(&key).map(|image| Handle::clone(image));
         for &unit in training {
-            register((unit, info.tier_of(Some(me), unit)));
+            let key = (unit, info.tier_of(Some(me), unit));
+            if let Some(image) = of_unit(key) {
+                tier_pictures.insert(key, register(image));
+            }
         }
-        if let Some(here) = research {
-            for tech in info
-                .tech_tree()
-                .techs
-                .iter()
-                .filter(|t| t.researched_at == here)
-            {
-                for effect in &tech.effects {
-                    if let shared::Effect::UnitUpgrade { unit, tier } = effect {
-                        register((*unit, *tier));
-                    }
-                }
+        let tree = info.tech_tree();
+        let here = |at: &BuildingType| research == Some(*at);
+        let ages = tree.ages.iter().filter(|age| here(&age.researched_at));
+        let ages = ages.map(|age| (age.id.clone(), tech_pictures.of(&age.name)));
+        let techs = tree.techs.iter().filter(|tech| here(&tech.researched_at));
+        // An upgrade shows the unit it makes.
+        let techs = techs.map(|tech| {
+            let image = match research::upgraded(tech) {
+                Some(unit) => of_unit(unit),
+                None => tech_pictures.of(&tech.name),
+            };
+            (tech.id.clone(), image)
+        });
+        let fittings = matches!(card, Card::Gate { .. }).then_some(GateUpgrade::ALL);
+        let fittings = fittings.into_iter().flatten().map(|fitting| {
+            let label = fitting.label();
+            (label.to_owned(), tech_pictures.of(label))
+        });
+        for (id, image) in ages.chain(techs).chain(fittings) {
+            if let Some(image) = image {
+                research_pictures.insert(id, register(image));
             }
         }
     }
@@ -536,6 +581,10 @@ pub fn ui_command_card(
         placement.category = BuildingCategory::Civilian;
         placement.catalog_focus = None;
     }
+    let mut open_tree = card.keeps_open(placement.research_tree);
+    if placement.research_tree != open_tree {
+        placement.research_tree = open_tree;
+    }
     // The card stays visible behind the pause menu, but takes no orders
     // there: the snapshot doesn't move while paused, so repeated presses
     // would all look affordable and pile up for when the game resumes. The
@@ -550,7 +599,7 @@ pub fn ui_command_card(
         return;
     };
     floating::show_card(ctx, well, mode, &card, selected, |ui, width| {
-        // A trainer and its upgrade table use the same player bonuses. Other
+        // A trainer and its upgrades use the same player bonuses. Other
         // cards needn't scan the snapshot for wonders.
         let modifiers = std::cell::LazyCell::new(|| {
             session
@@ -559,6 +608,28 @@ pub fn ui_command_card(
                 .map(|info| info.modifiers(&player, &snapshot))
                 .unwrap_or_default()
         });
+        // What there is to research at a building whose queue holds so much.
+        let research_at = |here: BuildingType, capacity: usize| {
+            let mut lines = research::lines(
+                &session,
+                &snapshot,
+                &player,
+                modifiers.research_discount(),
+                here,
+                research_full(&snapshot, me, here, capacity),
+                &research_pictures,
+            );
+            if let Some(focus) = &focus {
+                for step in lines.iter_mut().flat_map(|line| &mut line.steps) {
+                    step.tile.glow = focus.researches(&step.id);
+                }
+            }
+            lines
+        };
+        let age = session
+            .info
+            .as_ref()
+            .map_or(1, |info| research::age_number(info, &player));
         match &card {
             Card::Build => {
                 if !running {
@@ -808,24 +879,24 @@ pub fn ui_command_card(
                 let at = places.note(shown.len(), true);
                 floating::words(ui, at, note, 12.0, palette::PARCHMENT_DIM);
                 if let Some(here) = upgrades {
-                    let queue_full = research_full(&snapshot, me, *here, PRODUCTION_QUEUE_SIZE);
-                    let rows = research_rows(
-                        &session,
-                        &snapshot,
-                        &player,
-                        modifiers.research_discount(),
-                        *here,
-                        queue_full,
-                        &tier_pictures,
-                    );
-                    let id = if *here == BuildingType::TownCenter {
-                        heading_at(ui, places.side_head, "City improvements");
-                        told(ui, places.side, rows, 1)
+                    let title = if *here == BuildingType::TownCenter {
+                        "City improvements"
                     } else {
-                        heading_at(ui, places.side_head, "Upgrades");
-                        side_table(ui, places.side, &rows)
+                        "Upgrades"
                     };
-                    if let Some(id) = id {
+                    heading_at(ui, places.side_head, title);
+                    let shelf = research::Shelf {
+                        building: *building,
+                        lines: research_at(*here, PRODUCTION_QUEUE_SIZE),
+                        age,
+                        notes: "",
+                    };
+                    let tree = research::Tree {
+                        hud: &hud,
+                        open: &mut open_tree,
+                        live: running,
+                    };
+                    if let Some(id) = research::beside(ui, places.side, menu, &shelf, tree) {
                         order = Some(GameCommand::ResearchTech {
                             building: *building,
                             tech_id: TechId::new(id),
@@ -851,59 +922,25 @@ pub fn ui_command_card(
                 building,
                 building_type,
                 notes,
+                ..
             } => {
-                let title = match building_type {
-                    BuildingType::Library => session.info.as_ref().map_or_else(
-                        || "Research".to_owned(),
-                        |info| library_heading(info.tech_tree(), &player),
-                    ),
-                    BuildingType::Temple => "Research".to_owned(),
-                    _ => "Upgrades".to_owned(),
+                let shelf = research::Shelf {
+                    building: *building,
+                    lines: research_at(*building_type, RESEARCH_QUEUE_SIZE),
+                    age,
+                    notes: &notes.join(" "),
                 };
-                let card = ui.available_rect_before_wrap();
-                let head = card.with_max_y(card.top() + floating::head_height(card.height()));
-                heading_at(ui, head, &title);
-                let queue_full = research_full(&snapshot, me, *building_type, RESEARCH_QUEUE_SIZE);
-                let mut rows = research_rows(
-                    &session,
-                    &snapshot,
-                    &player,
-                    modifiers.research_discount(),
-                    *building_type,
-                    queue_full,
-                    &tier_pictures,
-                );
-                if let Some(focus) = &focus {
-                    for (id, tile) in rows.iter_mut().flat_map(|row| &mut row.cells) {
-                        tile.glow = focus.researches(id);
-                    }
+                let tree = research::Tree {
+                    hud: &hud,
+                    open: &mut open_tree,
+                    live: running,
+                };
+                if let Some(id) = research::card(ui, menu, &shelf, tree) {
+                    order = Some(GameCommand::ResearchTech {
+                        building: *building,
+                        tech_id: TechId::new(id),
+                    });
                 }
-                let body = card.with_min_y(head.bottom() + floating::HEAD_GAP);
-                if rows.len() == 1 {
-                    // A workshop's line, and what the workshop does itself.
-                    let foot = floating::foot_of(body);
-                    floating::words(ui, foot, &notes.join(" "), 12.0, palette::PARCHMENT_DIM);
-                    let area = body.with_max_y(foot.top() - 5.0);
-                    if let Some(id) = told(ui, area, rows, 2) {
-                        order = Some(GameCommand::ResearchTech {
-                            building: *building,
-                            tech_id: TechId::new(id),
-                        });
-                    }
-                    return;
-                }
-                ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
-                    if let Some(id) = research_grid(ui, &rows, width) {
-                        order = Some(GameCommand::ResearchTech {
-                            building: *building,
-                            tech_id: TechId::new(id),
-                        });
-                    }
-                    for line in notes {
-                        ui.add_space(4.0);
-                        note_line(ui, line);
-                    }
-                });
             }
             Card::Orders { scouts, exploring } => {
                 let places = Places::of(ui.available_rect_before_wrap(), menu);
@@ -986,9 +1023,6 @@ pub fn ui_command_card(
                 }
             }
             Card::Gate { building } => {
-                let card = ui.available_rect_before_wrap();
-                let head = card.with_max_y(card.top() + floating::head_height(card.height()));
-                heading_at(ui, head, "Upgrade all gates");
                 // A tile for each fitting the gate's definition offers,
                 // from the gate's own snapshot entry: fitted ones shown
                 // done, the rest at their price.
@@ -998,10 +1032,8 @@ pub fn ui_command_card(
                     _ => None,
                 });
                 let mut tiles: Vec<Tile> = Vec::new();
-                let mut kinds: Vec<GateUpgrade> = Vec::new();
                 if let (Some(def), Some(gate), Some(info)) = (def, gate, session.info.as_ref()) {
                     for fitting in &def.gate_upgrades {
-                        kinds.push(fitting.kind);
                         let fitted = gate.gate_upgrades.contains(&fitting.kind);
                         let shoots = gate_shooting(fitting, session.tick_rate);
                         let lock = (!fitted)
@@ -1021,7 +1053,6 @@ pub fn ui_command_card(
                             } else {
                                 lock.clone().unwrap_or_default()
                             },
-                            about: format!("{shoots}."),
                             tooltip: if fitted {
                                 "Available on all your gates.".to_owned()
                             } else {
@@ -1039,17 +1070,40 @@ pub fn ui_command_card(
                         });
                     }
                 }
-                let body = card.with_min_y(head.bottom() + floating::HEAD_GAP);
-                let foot = floating::foot_of(body);
-                let note = gate_note(gate.is_some_and(|gate| !gate.gate_upgrades.is_empty()));
-                floating::words(ui, foot, note, 12.0, palette::PARCHMENT_DIM);
-                let rows = body.with_max_y(foot.top() - 5.0);
-                if let Some(index) = floating::rows(ui, rows, &tiles, 2) {
-                    order = Some(GameCommand::UpgradeGate {
+                let (Some(def), Some(info)) = (def, session.info.as_ref()) else {
+                    return;
+                };
+                let line =
+                    research::gate_line(tiles, def, info, session.tick_rate, &research_pictures);
+                let shelf = research::Shelf {
+                    building: *building,
+                    lines: vec![line],
+                    age,
+                    notes: gate_note(gate.is_some_and(|gate| !gate.gate_upgrades.is_empty())),
+                };
+                let tree = research::Tree {
+                    hud: &hud,
+                    open: &mut open_tree,
+                    live: running,
+                };
+                if let Some(label) = research::card(ui, menu, &shelf, tree) {
+                    let kind = GateUpgrade::ALL.into_iter().find(|k| k.label() == label);
+                    order = kind.map(|upgrade| GameCommand::UpgradeGate {
                         gate: *building,
-                        upgrade: kinds[index],
+                        upgrade,
                     });
                 }
+            }
+            Card::Site(site) => {
+                let places = Places::of(ui.available_rect_before_wrap(), menu);
+                heading_at(ui, places.head, "Foundation");
+                let tiles = site.tiles(&settings.keys);
+                let shown: Vec<&Tile> = tiles.iter().collect();
+                if let Some(TileClick::Primary(index)) = floating::tiles(ui, &places, &shown) {
+                    order = site.order(index);
+                }
+                let at = places.note(shown.len(), false);
+                floating::words(ui, at, &site.note, 12.5, palette::PARCHMENT_DIM);
             }
             Card::Army {
                 units,
@@ -1088,9 +1142,33 @@ pub fn ui_command_card(
             }
         }
     });
-    if let (Some(order), true) = (order, running) {
-        session.enqueue(order);
+    if placement.research_tree != open_tree {
+        placement.research_tree = open_tree;
     }
+    if let (Some(order), true) = (order, running) {
+        // With Shift a scout explores once it is done with the rest.
+        let last = keyboard.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+        crate::input::give(&mut session, order, last);
+    }
+    if refused(ctx) {
+        session.feedback.refuse();
+    }
+}
+
+/// The key a click on a button that can't be used is kept under until the
+/// card is drawn, which passes it on to be heard.
+const REFUSED: &str = "command_card_refused";
+
+/// Note a click on a button that can't be used now. What it waits for is on
+/// the button and in its tooltip.
+fn refuse(ctx: &egui::Context) {
+    ctx.data_mut(|data| data.insert_temp(egui::Id::new(REFUSED), true));
+}
+
+/// Whether there has been one since this was last asked.
+fn refused(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|data| data.remove_temp(egui::Id::new(REFUSED)))
+        .unwrap_or(false)
 }
 
 fn choose_card(
@@ -1190,6 +1268,13 @@ fn choose_card(
             ],
         };
     }
+    if let Some(site) = session
+        .info
+        .as_ref()
+        .and_then(|info| site::Site::of(&mine, snapshot, info, selection.active_player))
+    {
+        return Card::Site(site);
+    }
     let [one] = mine[..] else {
         return Card::Note {
             title: "Commands".to_owned(),
@@ -1245,20 +1330,6 @@ fn choose_card(
                  take it back."
                     .to_owned(),
             ],
-        };
-    }
-    if let Some(progress) = one.construction {
-        let help = match def.max_builders {
-            Some(most) => format!(
-                "Right click it with citizens to help build. Only {most} builders at a time \
-                 speed it up."
-            ),
-            None => "Right click it with citizens to help build.".to_owned(),
-        };
-        return Card::Note {
-            title: "Under Construction".to_owned(),
-            lines: vec![format!("{:.0}% built.", progress * 100.0), help.clone()],
-            aside: vec![help],
         };
     }
     if let Some(garrison) = &def.garrison {
@@ -1348,9 +1419,14 @@ fn choose_card(
             }
             _ => Vec::new(),
         };
+        let lines = session
+            .info
+            .as_ref()
+            .map_or(0, |info| research::count(info.tech_tree(), building));
         return Card::Research {
             building: one.id,
             building_type: building,
+            lines,
             notes,
         };
     }
@@ -1753,15 +1829,11 @@ fn build_tile(
     }
 }
 
-/// A row of the research table: a line (or the ages, or the techs outside
-/// any line) and its levels in order.
-struct ResearchRow {
+/// A row of the market's table: a resource and its deals.
+struct ExchangeRow {
     label: String,
-    /// (age or tech id, cell)
+    /// (id of the deal, cell)
     cells: Vec<(String, Tile)>,
-    /// For a ladder (the ages, a line): the level of its first cell, so a
-    /// table too wide for names can number its cells instead.
-    first_level: Option<usize>,
 }
 
 /// The market's table: a row for each resource the player may trade, with
@@ -1772,7 +1844,7 @@ fn exchange_rows(
     session: &SimSession,
     market: &shared::MarketPrices,
     player: &PlayerSnapshot,
-) -> Vec<ResearchRow> {
+) -> Vec<ExchangeRow> {
     let Some(info) = session.info.as_ref() else {
         return Vec::new();
     };
@@ -1834,13 +1906,12 @@ fn exchange_rows(
                 up if up > 0 => format!(" +{up}%"),
                 down => format!(" {down}%"),
             };
-            Some(ResearchRow {
+            Some(ExchangeRow {
                 label: format!("{}{trend}", capitalised(word)),
                 cells: vec![
                     (exchange_id("buy", resource), buy_tile),
                     (exchange_id("sell", resource), sell_tile),
                 ],
-                first_level: None,
             })
         })
         .collect()
@@ -1883,13 +1954,7 @@ fn line_label(line: &str) -> String {
         "granary" => "Farming".to_owned(),
         "lumber_mill" => "Woodcutting".to_owned(),
         "smelter" => "Quarrying".to_owned(),
-        _ => {
-            let mut chars = line.chars();
-            chars
-                .next()
-                .map(|first| first.to_uppercase().chain(chars).collect())
-                .unwrap_or_default()
-        }
+        _ => capitalised(line),
     }
 }
 
@@ -1982,217 +2047,16 @@ fn roman(n: usize) -> String {
     out
 }
 
-/// Only completed levels in this age count, just as in the sim.
-fn library_heading(tree: &sim::TechTree, player: &PlayerSnapshot) -> String {
-    let current = &player.current_age.0;
-    let Some(next) = tree.next_age(current) else {
-        return "Research".to_owned();
-    };
-    let done = tree.researched_in(current, &player.researched_techs);
-    let total = tree.library_tracks_in(current).count();
-    format!("{done}/{total} tracks · {} required", next.needs_research)
+/// The steps on the tiles of the local player's `here`, for a test.
+#[cfg(test)]
+pub(super) fn next_steps(session: &SimSession, here: BuildingType) -> Vec<String> {
+    let snapshot = session.current.as_ref().expect("a match");
+    let mut players = snapshot.players.iter();
+    let player = players.find(|p| p.id == session.player).expect("a player");
+    let none = HashMap::new();
+    let lines = research::lines(session, snapshot, player, 0, here, false, &none);
+    lines.iter().map(|line| line.shown().id.clone()).collect()
 }
-
-/// Everything researched at `building_type`, as a table: the ages (at a
-/// library), then each line, then any techs outside a line. Every level is
-/// there: done, under way, queued behind something else, ready, short of
-/// resources, or locked (with what it needs), at the player's discounted
-/// price. Nothing more can be ordered while every queue it could go to is
-/// full (`queue_full`).
-fn research_rows(
-    session: &SimSession,
-    snapshot: &WorldSnapshot,
-    player: &PlayerSnapshot,
-    discount: u32,
-    building_type: BuildingType,
-    queue_full: bool,
-    tier_pictures: &HashMap<(UnitType, u8), theme::Portrait>,
-) -> Vec<ResearchRow> {
-    let Some(info) = session.info.as_ref() else {
-        return Vec::new();
-    };
-    let tree = info.tech_tree();
-    let tick_rate = session.tick_rate;
-    // Research queued anywhere, and how far along it is if it is under way:
-    // first in its building's queue. The rest waits its turn.
-    let mut queued: HashMap<String, Option<f32>> = HashMap::new();
-    for queue in snapshot
-        .entities
-        .iter()
-        .filter(|e| e.owner == Some(player.id))
-        .filter_map(|e| e.production_queue.as_ref())
-    {
-        for (i, item) in queue.items.iter().enumerate() {
-            if let QueueKind::Research(id) = &item.kind {
-                let done = (i == 0)
-                    .then(|| 1.0 - item.ticks_remaining as f32 / item.total_ticks.max(1) as f32);
-                queued.insert(id.clone(), done);
-            }
-        }
-    }
-    let current = tree.get_age(&player.current_age.0).map_or(0, |a| a.order);
-
-    let cell = |id: &str, title: &str, about: &str, done: bool, locked: Option<String>| {
-        let price = tree.research_price(id, discount);
-        let time = price.as_ref().map_or(String::new(), |(_, ticks)| {
-            let mut text = seconds_label(*ticks, tick_rate);
-            if discount > 0 {
-                text.push_str(&format!(" ({discount}% off)"));
-            }
-            text
-        });
-        let cost = price.as_ref().map(|(cost, _)| *cost);
-        let tile = if done {
-            Tile {
-                title: title.to_owned(),
-                subtitle: "Researched".to_owned(),
-                tooltip: about.to_owned(),
-                done: true,
-                ..Default::default()
-            }
-        } else if let Some(&progress) = queued.get(id) {
-            let (subtitle, tooltip) = match progress {
-                Some(_) => ("In progress", about.to_owned()),
-                None => (
-                    "Queued",
-                    format!("{about}\nQueued: it starts when what is ahead of it is done."),
-                ),
-            };
-            Tile {
-                title: title.to_owned(),
-                subtitle: subtitle.to_owned(),
-                tooltip,
-                price: cost,
-                time,
-                selected: true,
-                progress,
-                ..Default::default()
-            }
-        } else {
-            let blocker = locked.or_else(|| queue_full.then(|| "Queue full".to_owned()));
-            let short = cost.map_or(ResourceBundle::ZERO, |cost| {
-                cost::shortfall(&cost, &player.resources)
-            });
-            Tile {
-                title: title.to_owned(),
-                tooltip: about.to_owned(),
-                price: cost,
-                time,
-                short,
-                enabled: blocker.is_none() && short == ResourceBundle::ZERO,
-                blocker,
-                ..Default::default()
-            }
-        };
-        (id.to_owned(), tile)
-    };
-
-    let mut rows = Vec::new();
-    let mut ages: Vec<_> = tree
-        .ages
-        .iter()
-        .filter(|a| a.researched_at == building_type)
-        .collect();
-    ages.sort_by_key(|a| a.order);
-    if !ages.is_empty() {
-        let cells = ages
-            .iter()
-            .map(|age| {
-                let before = tree.ages.iter().find(|a| a.order + 1 == age.order);
-                let raise = age
-                    .population_cap
-                    .saturating_sub(before.map_or(0, |a| a.population_cap));
-                let about = age_about(info, age, raise);
-                // The age before first; then, for the next one, this age's
-                // Library research.
-                let locked = if age.order > current + 1 {
-                    before.map(|a| format!("Needs the {}", a.name))
-                } else if age.order == current + 1 {
-                    tree.advance_needs(&player.current_age.0, age, &player.researched_techs)
-                } else {
-                    None
-                };
-                cell(&age.id, &age.name, &about, age.order <= current, locked)
-            })
-            .collect();
-        rows.push(ResearchRow {
-            label: "Ages".to_owned(),
-            cells,
-            // Include the starting age so each track lines up with its age.
-            first_level: Some(1),
-        });
-    }
-    let here: Vec<_> = tree
-        .techs
-        .iter()
-        .filter(|t| t.researched_at == building_type)
-        .collect();
-    let mut lines: Vec<&str> = Vec::new();
-    for tech in &here {
-        if let Some(line) = tech.line.as_deref() {
-            if !lines.contains(&line) {
-                lines.push(line);
-            }
-        }
-    }
-    let tech_cell = |tech: &sim::TechDef| {
-        let done = player.researched_techs.contains(&tech.id);
-        let locked = tree.locked_because(&tech.id, &player.current_age.0, &player.researched_techs);
-        let about = with_unlocks(&tech.description, &info.unlocked_by(&tech.id));
-        let (id, mut tile) = cell(&tech.id, &tech.name, &about, done, locked);
-        // An upgrade shows the unit it makes.
-        tile.picture = tech.effects.iter().find_map(|effect| match effect {
-            shared::Effect::UnitUpgrade { unit, tier } => {
-                tier_pictures.get(&(*unit, *tier)).copied()
-            }
-            _ => None,
-        });
-        (id, tile)
-    };
-    for line in lines {
-        // A unit line goes by its first tier's name ("Hoplite").
-        let unit_line = here
-            .iter()
-            .filter(|t| t.line.as_deref() == Some(line))
-            .flat_map(|t| &t.effects)
-            .find_map(|effect| match effect {
-                shared::Effect::UnitUpgrade { unit, .. } => info.unit_def(*unit),
-                _ => None,
-            });
-        rows.push(ResearchRow {
-            label: unit_line.map_or_else(|| line_label(line), |def| def.name.clone()),
-            cells: here
-                .iter()
-                .filter(|t| t.line.as_deref() == Some(line))
-                .map(|t| tech_cell(t))
-                .collect(),
-            // A unit's first upgrade is its second tier.
-            first_level: Some(if unit_line.is_some() { 2 } else { 1 }),
-        });
-    }
-    let others: Vec<_> = here
-        .iter()
-        .filter(|t| t.line.is_none())
-        .map(|t| tech_cell(t))
-        .collect();
-    if !others.is_empty() {
-        rows.push(ResearchRow {
-            // City improvements already have a heading above their single row.
-            label: if building_type == BuildingType::TownCenter {
-                String::new()
-            } else {
-                "Other".to_owned()
-            },
-            cells: others,
-            first_level: None,
-        });
-    }
-    rows
-}
-
-/// The most columns a research table shows names in; a wider one numbers
-/// its ladders' cells.
-const COLUMNS_WITH_NAMES: usize = 4;
 
 /// Whether `player` has no room for more research at their buildings of
 /// this kind: research goes to whichever of them, finished and settled,
@@ -2213,34 +2077,22 @@ fn research_full(
         .any(|queue| queue.items.len() < capacity)
 }
 
-/// Width of the research table's row labels.
+/// The width of the market's row labels, at most.
 const ROW_LABEL_WIDTH: f32 = 92.0;
-/// The narrowest cell a name goes in; narrower ones show numerals.
-const NAMED_CELL: f32 = 60.0;
-const NUMBER_CELL: f32 = 26.0;
-/// Height bounds of a research row.
+/// The narrowest cell a deal still fits in.
+const CELL_LEAST: f32 = 26.0;
+/// Height bounds of a row.
 const ROW_MAX: f32 = 56.0;
 const ROW_MIN: f32 = 17.0;
 
-/// The research table: a label cell, then a cell per level, rows touching.
-/// Rows share the height left in the well. Returns the id clicked.
-fn research_grid(ui: &mut egui::Ui, rows: &[ResearchRow], width: f32) -> Option<String> {
+/// The market's table: a label cell, then a cell for each deal, rows
+/// touching. Rows share the height there is. Returns the id clicked.
+fn exchange_grid(ui: &mut egui::Ui, rows: &[ExchangeRow], width: f32) -> Option<String> {
     let columns = rows.iter().map(|r| r.cells.len()).max().unwrap_or(0).max(1);
     let room = ui.available_height();
     let height = (room / rows.len().max(1) as f32).clamp(ROW_MIN, ROW_MAX);
-    // Past four columns names don't fit: ladders show their levels in
-    // numerals (the tooltip names them), and cells may be narrower.
-    let labels = if rows.iter().all(|row| row.label.is_empty()) {
-        0.
-    } else if columns > COLUMNS_WITH_NAMES {
-        // Spend spare space on the labels after fitting all eight levels.
-        (width - columns as f32 * NUMBER_CELL).clamp(68., ROW_LABEL_WIDTH)
-    } else {
-        ROW_LABEL_WIDTH.min(width * 0.44)
-    };
-    let numbered = columns > COLUMNS_WITH_NAMES || (width - labels) / (columns as f32) < NAMED_CELL;
-    let least = if numbered { NUMBER_CELL } else { NAMED_CELL };
-    let cell_width = ((width - labels) / columns as f32).max(least);
+    let labels = ROW_LABEL_WIDTH.min(width * 0.44);
+    let cell_width = ((width - labels) / columns as f32).max(CELL_LEAST);
     let origin = ui.cursor().min;
     ui.allocate_exact_size(
         vec2(
@@ -2253,35 +2105,18 @@ fn research_grid(ui: &mut egui::Ui, rows: &[ResearchRow], width: f32) -> Option<
     for (r, row) in rows.iter().enumerate() {
         let top = origin.y + r as f32 * height;
         let label = egui::Rect::from_min_size(egui::pos2(origin.x, top), vec2(labels, height));
-        if labels > 0. {
-            paint_row_label(ui, label, &row.label);
-        }
-        // Independent technologies do not need to align to the tiers
-        // above. Use the empty cells to show their names in full.
-        let (columns, cell_width) = if row.first_level.is_none() && !row.cells.is_empty() {
-            (
-                row.cells.len(),
-                cell_width * columns as f32 / row.cells.len() as f32,
-            )
-        } else {
-            (columns, cell_width)
-        };
-        for col in 0..columns {
+        paint_row_label(ui, label, &row.label);
+        for (col, (id, tile)) in row.cells.iter().enumerate() {
             let rect = egui::Rect::from_min_size(
                 egui::pos2(origin.x + labels + col as f32 * cell_width, top),
                 vec2(cell_width, height),
             );
-            let Some((id, tile)) = row.cells.get(col) else {
-                paint_empty_cell(ui, rect);
-                continue;
-            };
-            let response = ui.interact(rect, ui.id().with(("research", id)), egui::Sense::click());
-            match row.first_level.filter(|_| numbered) {
-                Some(first) => paint_level(ui, rect, first + col, tile, response.hovered()),
-                None => paint_cell(ui, rect, tile, response.hovered()),
-            }
+            let response = ui.interact(rect, ui.id().with(("deal", id)), egui::Sense::click());
+            paint_cell(ui, rect, tile, response.hovered());
             if response.clicked() && tile.enabled {
                 clicked = Some(id.clone());
+            } else if response.clicked() && !tile.done {
+                refuse(ui.ctx());
             }
             let response = response.on_hover_ui(|ui| icon_tooltip(ui, tile));
             if tile.enabled {
@@ -2328,18 +2163,6 @@ fn paint_row_label(ui: &egui::Ui, rect: egui::Rect, text: &str) {
         .galley(at, galley, palette::GOLD);
 }
 
-/// A cell with nothing in it (a line with fewer levels than the others).
-fn paint_empty_cell(ui: &egui::Ui, rect: egui::Rect) {
-    let painter = ui.painter();
-    painter.rect_filled(rect, 0.0, palette::INK_DEEP.gamma_multiply(0.6));
-    painter.rect_stroke(
-        rect,
-        0.0,
-        Stroke::new(1.0_f32, palette::GOLD_DIM.gamma_multiply(0.35)),
-        egui::StrokeKind::Inside,
-    );
-}
-
 fn heading(ui: &mut egui::Ui, title: &str, width: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, 20.0), egui::Sense::hover());
     heading_at(ui, rect, title);
@@ -2369,7 +2192,7 @@ fn heading_at(ui: &egui::Ui, rect: egui::Rect, title: &str) {
 
 /// A table beside a card's tiles. In a small window it scrolls by itself,
 /// and the tiles stay where they are.
-fn side_table(ui: &mut egui::Ui, side: egui::Rect, rows: &[ResearchRow]) -> Option<String> {
+fn side_table(ui: &mut egui::Ui, side: egui::Rect, rows: &[ExchangeRow]) -> Option<String> {
     let mut child = ui.new_child(UiBuilder::new().max_rect(side));
     egui::ScrollArea::both()
         .id_salt("side_table")
@@ -2378,28 +2201,9 @@ fn side_table(ui: &mut egui::Ui, side: egui::Rect, rows: &[ResearchRow]) -> Opti
         .min_scrolled_height(0.0)
         .show(&mut child, |ui| {
             let width = ui.available_width();
-            research_grid(ui, rows, width)
+            exchange_grid(ui, rows, width)
         })
         .inner
-}
-
-/// Research on a few buttons that say what they do: a city's improvements,
-/// or the one line of a workshop.
-fn told(
-    ui: &mut egui::Ui,
-    area: egui::Rect,
-    rows: Vec<ResearchRow>,
-    columns: usize,
-) -> Option<String> {
-    let (ids, mut tiles): (Vec<String>, Vec<Tile>) =
-        rows.into_iter().flat_map(|row| row.cells).unzip();
-    for tile in &mut tiles {
-        tile.about = tile.tooltip.lines().next().unwrap_or_default().to_owned();
-        if let Some(blocker) = &tile.blocker {
-            tile.subtitle = in_brief(blocker);
-        }
-    }
-    floating::rows(ui, area, &tiles, columns).map(|index| ids[index].clone())
 }
 
 /// What a building's queue holds, by name.
@@ -2427,9 +2231,7 @@ fn note_line(ui: &mut egui::Ui, text: &str) {
 /// A cell's face, and the ink of what it says.
 fn paint_face(ui: &egui::Ui, rect: egui::Rect, tile: &Tile, hovered: bool) -> Color32 {
     let hovered = hovered && tile.enabled;
-    let (fill, ink) = if tile.done {
-        (palette::CARD_SELECTED.gamma_multiply(0.7), palette::GOLD)
-    } else if tile.selected {
+    let (fill, ink) = if tile.selected {
         (palette::CARD_SELECTED, palette::GOLD_BRIGHT)
     } else if hovered {
         (palette::BUTTON_HOVER, palette::GOLD_BRIGHT)
@@ -2460,7 +2262,7 @@ fn paint_cell(ui: &egui::Ui, rect: egui::Rect, tile: &Tile, hovered: bool) {
     if rect.height() < 36.0 {
         painter.galley(at(width, middle.y - height / 2.0), name, ink);
     } else if let Some(words) = words {
-        let quiet = if tile.enabled || tile.done || tile.selected {
+        let quiet = if tile.enabled || tile.selected {
             palette::PARCHMENT_DIM
         } else {
             palette::GOLD.gamma_multiply(0.75)
@@ -2480,28 +2282,28 @@ fn paint_cell(ui: &egui::Ui, rect: egui::Rect, tile: &Tile, hovered: bool) {
     tile::paint_state(ui, rect, rect.shrink(1.0), tile, hovered);
 }
 
-/// A level of a ladder, in a table with no room for names.
-fn paint_level(ui: &egui::Ui, rect: egui::Rect, level: usize, tile: &Tile, hovered: bool) {
-    let ink = paint_face(ui, rect, tile, hovered);
-    let size = (rect.height() * 0.46).clamp(10.0, 15.0);
-    let numeral = theme::display_galley(ui, &roman(level), size, 0.4, ink);
-    let at = rect.center() - numeral.size() / 2.0;
-    ui.painter().galley(at, numeral, ink);
-    tile::paint_state(ui, rect, rect.shrink(1.0), tile, hovered);
-}
+/// How far the tutorial's outline reaches out of its tile, into the gap
+/// beside it, and at most into it: not as far as any of a tile's words.
+const GLOW_OUT: f32 = 1.5;
+const GLOW_IN: f32 = 3.5;
 
+/// The tutorial's outline round the tile its step needs: a golden band
+/// breathing in and out, wider than any other edge, with a dark line inside
+/// it that sets it off from a bright picture.
 fn tutorial_glow(ui: &egui::Ui, rect: egui::Rect) {
-    let painter = ui.painter();
-    // The tutorial's tile: a bright edge breathing in and out.
+    const LINE: f32 = 1.0;
     let time = ui.ctx().input(|input| input.time) as f32;
     let pulse = 0.5 + 0.5 * (time * 4.0).sin();
-    let colour = theme::with_alpha(palette::GOLD_BRIGHT, (140.0 + 115.0 * pulse) as u8);
-    painter.rect_stroke(
-        rect.shrink(1.0),
-        0.0,
-        Stroke::new(2.0 + 1.5 * pulse, colour),
-        egui::StrokeKind::Inside,
-    );
+    let band = GLOW_OUT + GLOW_IN - LINE - (1.0 - pulse);
+    let gold = Color32::from_rgb(255, 184, 40);
+    let gold = gold.lerp_to_gamma(Color32::from_rgb(255, 226, 120), pulse);
+    let mut painter = ui.painter().clone();
+    // The first tile starts where its card does.
+    painter.set_clip_rect(painter.clip_rect().expand(GLOW_OUT));
+    for (width, colour) in [(band + LINE, palette::INK_DEEP), (band, gold)] {
+        let edge = Stroke::new(width, colour);
+        painter.rect_stroke(rect.expand(GLOW_OUT), 0.0, edge, egui::StrokeKind::Inside);
+    }
     ui.ctx().request_repaint();
 }
 
@@ -2510,7 +2312,8 @@ fn icon_tooltip(ui: &mut egui::Ui, tile: &Tile) {
     if tile.recruit.is_some() {
         tooltip::heading(ui, &format!("Train {}", tile.title), key);
     } else {
-        tooltip::heading_with_picture(ui, &tile.title, key, tile.picture);
+        let title = tile.heading.as_ref().unwrap_or(&tile.title);
+        tooltip::heading_with_picture(ui, title, key, tile.picture);
     }
     if let Some(price) = tile.price.filter(|_| !tile.done) {
         cost::row(ui, "Cost", &price, palette::GOLD, &tile.short);
@@ -2526,6 +2329,10 @@ fn icon_tooltip(ui: &mut egui::Ui, tile: &Tile) {
         if !tile.time.is_empty() {
             tooltip::line(ui, &format!("Time  ·  {}", tile.time), palette::PARCHMENT);
         }
+    }
+    if let Some(refund) = &tile.refund {
+        let none = ResourceBundle::ZERO;
+        cost::row(ui, "Pays back", refund, palette::BONUS, &none);
     }
     if let Some(recruit) = tile.recruit {
         recruit.show(ui, None);
@@ -2796,47 +2603,6 @@ mod tests {
     }
 
     #[test]
-    fn library_and_city_cards_keep_tracks_and_improvements_separate() {
-        let mut session = SimSession::default();
-        session.start_skirmish(20, 1, &shared::SkirmishSetup::default());
-        let snapshot = session.current.as_ref().unwrap();
-        let mut player = snapshot.players[0].clone();
-        player.resources = ResourceBundle::splat(2000);
-        let tree = session.info.as_ref().unwrap().tech_tree();
-        let rows = |player: &PlayerSnapshot, place| {
-            research_rows(&session, snapshot, player, 0, place, false, &HashMap::new())
-        };
-        let city = rows(&player, BuildingType::TownCenter);
-        assert_eq!(city.len(), 1);
-        assert!(city[0].cells.iter().all(|(_, t)| !t.enabled));
-        player.researched_techs = ["military_1", "commerce_1"].map(String::from).to_vec();
-        let library = rows(&player, BuildingType::Library);
-        assert_eq!(library.len(), 5);
-        assert_eq!(library_heading(tree, &player), "2/4 tracks · 3 required");
-        assert!(library.iter().all(|row| row.cells.len() == tree.ages.len()));
-        assert!(library[0].cells[0].1.done);
-        assert!(!library[0].cells[1].1.enabled);
-        player.researched_techs.push("civic_1".into());
-        assert!(rows(&player, BuildingType::Library)[0].cells[1].1.enabled);
-
-        player.current_age = shared::AgeId::new("classical_age");
-        let city = rows(&player, BuildingType::TownCenter);
-        assert_eq!(
-            city[0]
-                .cells
-                .iter()
-                .map(|(id, _)| id.as_str())
-                .collect::<Vec<_>>(),
-            ["masonry", "tools"]
-        );
-        assert!(city[0].cells.iter().all(|(_, t)| t.enabled));
-        player
-            .researched_techs
-            .extend(["masonry".into(), "tools".into(), "science_1".into()]);
-        assert_eq!(library_heading(tree, &player), "0/4 tracks · 3 required");
-    }
-
-    #[test]
     fn a_research_says_what_it_unlocks() {
         let info = crate::session::MatchInfo::new(
             1,
@@ -3029,7 +2795,7 @@ mod tests {
         }
     }
 
-    fn click_card(
+    pub(super) fn click_card(
         size: egui::Vec2,
         pos: egui::Pos2,
         button: egui::PointerButton,
@@ -3130,37 +2896,6 @@ mod tests {
         assert!(whole.contains_rect(places.side) && whole.contains_rect(places.queue()));
         assert!(whole.contains_rect(places.note(3, true)));
         assert!(!places.note(1, true).intersects(places.tile(0)));
-    }
-
-    #[test]
-    fn compact_library_fits_the_last_level_without_scrolling() {
-        let row = ResearchRow {
-            label: "Commerce".to_owned(),
-            cells: (1..=8)
-                .map(|i| {
-                    (
-                        i.to_string(),
-                        Tile {
-                            enabled: true,
-                            ..Default::default()
-                        },
-                    )
-                })
-                .collect(),
-            first_level: Some(1),
-        };
-        let mut clicked = None;
-        click_card(
-            vec2(280., 110.),
-            egui::pos2(266., 20.),
-            egui::PointerButton::Primary,
-            |ui| {
-                if let Some(id) = research_grid(ui, std::slice::from_ref(&row), 280.) {
-                    clicked = Some(id);
-                }
-            },
-        );
-        assert_eq!(clicked.as_deref(), Some("8"));
     }
 
     #[test]
@@ -3291,28 +3026,14 @@ mod tests {
 
     #[test]
     fn a_buttons_words_stay_inside_it() {
-        let gate = Tile {
-            title: "Machine-gun nests".to_owned(),
-            about: "Each gate fires 5 bullets every 0.5 seconds within 9 tiles of its walls."
-                .to_owned(),
-            price: Some(ResourceBundle::new(0, 0, 180).with_gold(90)),
-            ..Default::default()
-        };
-        let locked = Tile {
-            subtitle: "Needs the Modern Age".to_owned(),
-            ..gate.clone()
-        };
-        let chosen = Tile {
-            selected: true,
-            ..gate.clone()
-        };
+        let [stance, chosen] = [false, true].map(|chosen| stance_tile(Stance::Defensive, chosen));
         for size in [
             vec2(310., 60.),
             vec2(166., 44.),
             vec2(346., 48.),
             vec2(82., 36.),
         ] {
-            for tile in [&gate, &locked, &chosen] {
+            for tile in [&stance, &chosen] {
                 let ctx = egui::Context::default();
                 let area = egui::Rect::from_min_size(egui::pos2(10., 10.), size);
                 let mut words = Vec::new();

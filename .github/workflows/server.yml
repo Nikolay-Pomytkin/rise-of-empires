@@ -7,6 +7,12 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# A newer push to a pull request makes the run for the older one pointless.
+# Runs on main are never cancelled: each has a group of its own.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

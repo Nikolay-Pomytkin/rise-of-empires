@@ -211,7 +211,16 @@ impl Laid {
                     SMALLEST_PRICE,
                 ))
             }
-            _ => Under::Nothing,
+            _ => match &tile.refund {
+                Some(refund) => Under::Price(cost::fit_refund(
+                    painter,
+                    refund,
+                    room,
+                    size,
+                    SMALLEST_PRICE,
+                )),
+                None => Under::Nothing,
+            },
         };
         Self { name, under }
     }
@@ -279,7 +288,7 @@ pub(super) fn one_line(
 }
 
 /// `text` on up to two lines, small enough to break only between words.
-fn on_two_lines(
+pub(super) fn on_two_lines(
     painter: &Painter,
     text: &str,
     largest: f32,
@@ -331,7 +340,13 @@ pub(super) fn reason(
 /// The whole picture, as large as `area` takes it, with up to `under` of its
 /// foot below the area. Beside it its ground goes on: a strip along each
 /// edge, mirrored and drawn out.
-fn paint_picture(painter: &Painter, area: Rect, art: theme::Portrait, tint: Color32, under: f32) {
+pub(super) fn paint_picture(
+    painter: &Painter,
+    area: Rect,
+    art: theme::Portrait,
+    tint: Color32,
+    under: f32,
+) {
     let painter = painter.with_clip_rect(area);
     let side = (area.height() / (1.0 - under)).min(area.width());
     let top = if side < area.height() {
@@ -366,14 +381,10 @@ fn paint_picture(painter: &Painter, area: Rect, art: theme::Portrait, tint: Colo
 }
 
 /// How a tile stands, over its `picture`: under way, short of resources, how
-/// many are queued, pinned, done. Then its key and its edge.
+/// many are queued, pinned. Then its key and its edge.
 pub(super) fn paint_state(ui: &egui::Ui, rect: Rect, picture: Rect, tile: &Tile, hovered: bool) {
     let painter = ui.painter();
-    if tile.done {
-        // Keep the check clear of the numeral in compact research cells.
-        let scale = (rect.width() / 44.).clamp(0.64, 1.);
-        tick(painter, rect.right_top() + vec2(-8., 7.75) * scale, scale);
-    } else if let Some(progress) = tile.progress {
+    if let Some(progress) = tile.progress {
         let strip = picture.with_min_y(picture.bottom() - 3.0);
         painter.rect_filled(strip, 0.0, palette::INK_DEEP);
         let done = strip.width() * progress.clamp(0.0, 1.0);
@@ -466,6 +477,9 @@ pub(super) enum Mark {
     /// Out through a doorway, and back in.
     LetOut,
     CallBack,
+    /// A plot crossed out, and a row of them.
+    Cancel,
+    CancelAll,
 }
 
 impl Mark {
@@ -509,6 +523,25 @@ impl Mark {
                 ));
                 let from = if self == Mark::LetOut { -0.35 } else { -1. };
                 painter.arrow(at(from, 0.), vec2(1.35, 0.) * radius, pen);
+            }
+            Mark::Cancel | Mark::CancelAll => {
+                // Plots as they lie on the map, one or three in a row.
+                let plots: &[(f32, f32, f32)] = if self == Mark::Cancel {
+                    &[(0., 0.25, 1.15)]
+                } else {
+                    &[(-0.8, 0.65, 0.55), (0., 0.25, 0.55), (0.8, -0.15, 0.55)]
+                };
+                for &(x, y, half) in plots {
+                    let low = half * 0.5;
+                    let corners = [(-half, 0.), (0., -low), (half, 0.), (0., low)];
+                    let plot = corners.map(|(dx, dy)| at(x + dx, y + dy)).to_vec();
+                    painter.add(egui::Shape::closed_line(plot, pen));
+                }
+                let cross =
+                    Stroke::new(pen.width * 1.3, if usable { palette::DANGER } else { ink });
+                let (x, y, arm) = (0., if self == Mark::Cancel { 0.25 } else { 0.05 }, 0.62);
+                painter.line_segment([at(x - arm, y - arm), at(x + arm, y + arm)], cross);
+                painter.line_segment([at(x + arm, y - arm), at(x - arm, y + arm)], cross);
             }
         }
     }

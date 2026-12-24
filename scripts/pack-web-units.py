@@ -1,7 +1,9 @@
 """Pack the browser's unit sheets without changing a single atlas rectangle.
 
-The originals remain RGBA for native builds. An indexed PNG still expands
-to RGBA in Bevy, so the renderer and its texture memory budget are unchanged.
+The originals remain RGBA for native builds. The browser keeps a packed sheet
+as it is, 8 bits a texel beside its palette, and looks the colours up as it
+draws (client/src/render/sheets.rs). It takes any other PNG for full colour,
+at four times the memory, so every sheet here must stay an 8-bit indexed one.
 """
 import os
 import sys

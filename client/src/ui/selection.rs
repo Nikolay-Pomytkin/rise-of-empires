@@ -593,7 +593,7 @@ struct Lines<'a> {
 /// What an entity is shown as, by name and portrait: a citizen let out of
 /// the building it worked inside goes by what it was (a scholar), and is a
 /// citizen in the line below.
-fn shown_as(entity: &EntitySnapshot) -> EntityType {
+pub(crate) fn shown_as(entity: &EntitySnapshot) -> EntityType {
     match entity.vocation {
         Some(unit) => EntityType::Unit(unit),
         None => entity.entity_type,
