@@ -125,6 +125,18 @@ fn only_medium_mends_under_fire_and_only_early() {
     // A scratch can wait, and so can enemies who are only passing.
     assert!(struck(95, 8, 4.).menders(&medium()).is_empty());
     assert!(struck(60, 8, 10.).menders(&medium()).is_empty());
+    // Nor does it take its own soldiers for enemies, or a scout for a soldier.
+    for (owner, unit) in [(ME, UnitType::Infantry), (RIVAL, UnitType::Scout)] {
+        let mut it = struck(85, 8, 4.);
+        for u in &mut it.t.view.units[7..] {
+            (u.owner, u.unit_type) = (owner, unit);
+        }
+        assert!(it.menders(&medium()).is_empty(), "{owner:?} {unit:?}");
+    }
+    // A city just taken can't be mended before it has settled.
+    let mut it = struck(60, 8, 4.);
+    it.t.view.buildings[0].assimilating = true;
+    assert!(it.menders(&medium()).is_empty());
     // Its third age has other answers.
     for (age, mends) in [("classical_age", true), ("medieval_age", false)] {
         let mut it = struck(60, 8, 4.);
