@@ -2,8 +2,10 @@
 //! ordinary commands: that every part can be done, that nothing a player
 //! does strands them, and how long it takes.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
+use super::super::command_card;
 use super::facts::{RivalCapital, Track};
 use super::steps::{ARMY, MARCHED, TRACKS};
 use super::town::Town;
@@ -841,6 +843,11 @@ fn every_step_is_short_and_says_where_to_go() {
         assert!(length <= 260, "{}: {length}", step.title);
         assert!(!step.text.contains("  "), "{}", step.title);
         assert!(!step.instruction[1].is_empty());
+        let shown = (step.instruction.concat() + step.text)
+            .replace("{rival}", "north")
+            .replace("{site}", "north");
+        let shown = crate::keys::Keys::default().fill(&shown).into_owned();
+        assert!(!shown.contains('{'), "{shown}");
     }
     for goal in [Goal::RivalFalls, Goal::March(MARCHED)] {
         let step = STEPS.iter().find(|step| step.goal == goal).unwrap();
@@ -1251,6 +1258,46 @@ fn the_tile_outlined_is_the_next_one_needed() {
     assert!(Focus::TrainSoldiers.trains(UnitType::Archer));
     assert!(!Focus::TrainSoldiers.trains(UnitType::Citizen));
     assert_eq!(Focus::TrainSoldiers.building(), None);
+}
+
+#[test]
+fn research_the_tutorial_outlines_is_always_on_a_tile_of_the_library() {
+    // The cards say to select the library and click it: never that it might
+    // be hidden in the tree.
+    let steps = [
+        Goal::Research,
+        Goal::Age(2),
+        Goal::Cities(2),
+        Goal::Placed(BuildingType::University),
+        Goal::Placed(BuildingType::Stable),
+    ];
+    let outlined = std::cell::RefCell::new(BTreeSet::new());
+    let mut play = Play::start(1);
+    let advanced = play.play_until(600, |play| {
+        // Whichever of them the player is on, however far the research is.
+        let facts = play.facts();
+        let tiles = command_card::next_steps(&play.session, BuildingType::Library);
+        // The tutorial is past a goal as soon as it is reached.
+        for goal in steps
+            .into_iter()
+            .filter(|goal| !reached(*goal, &facts, None))
+        {
+            let Some(Focus::Research(ids)) = help::focus(goal, &facts) else {
+                continue;
+            };
+            for id in ids {
+                assert!(tiles.contains(&id), "{goal:?} outlines {id}, not on a tile");
+                outlined.borrow_mut().insert(id);
+            }
+        }
+        facts.age >= 2
+    });
+    assert!(advanced);
+    let outlined: Vec<String> = outlined.into_inner().into_iter().collect();
+    let second = play.facts().second_age;
+    let mut all = ["civic_1", "military_1", "science_1", &second];
+    all.sort();
+    assert_eq!(outlined, all);
 }
 
 #[test]

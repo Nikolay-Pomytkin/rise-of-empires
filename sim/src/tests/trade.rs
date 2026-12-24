@@ -2,7 +2,7 @@
 
 use super::combat::{entity, order, until, RIVAL};
 use super::economy::{finish_at_nearest_site, me, set_stock, snapshot, step, ME};
-use super::{spawn_finished, spawn_site, spawn_unit_at};
+use super::{spawn_finished, spawn_site, spawn_unit_at, with_usual_rivals};
 use crate::components::{Assimilating, Owner, Trader};
 use crate::*;
 use shared::*;
@@ -601,7 +601,7 @@ fn a_medium_opponent_with_no_sea_trades_for_gold() {
         map: MapKind::Open,
         ..SkirmishSetup::against_ai(1, AiDifficulty::Medium)
     };
-    let mut runtime = SimRuntime::start_skirmish(20, 12345, &setup).0;
+    let mut runtime = SimRuntime::start_skirmish(20, 12345, &with_usual_rivals(setup)).0;
     let ai = PlayerId(2);
     for _ in 0..40 {
         step(&mut runtime, 1200);

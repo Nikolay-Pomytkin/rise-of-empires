@@ -49,6 +49,8 @@ pub(crate) struct Approach {
 #[derive(Default)]
 pub(crate) struct RoadPreview {
     key: Option<RoadFingerprint>,
+    /// The roads with the last candidate, which the next one hardly changes.
+    network: RoadNetwork,
     road: Approach,
 }
 
@@ -105,7 +107,8 @@ impl RoadPreview {
             // The next building joins last, after its footprint and ring
             // have displaced existing approaches. Trade roads are laid later.
             let inputs = RoadInputs::new(sites(), nodes());
-            let network = RoadNetwork::compute_with_routes(
+            self.network = RoadNetwork::compute_after(
+                &self.network,
                 info.map(),
                 info.territory(),
                 inputs,
@@ -115,7 +118,7 @@ impl RoadPreview {
                     }
                 },
             );
-            self.road.ring = network.ring_links(&site).collect();
+            self.road.ring = self.network.ring_links(&site).collect();
         }
         self.road.clone()
     }

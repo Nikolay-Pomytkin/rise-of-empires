@@ -84,7 +84,7 @@ struct Frame {
     height: f32,
 }
 
-enum Mark {
+pub(super) enum Mark {
     Play,
     Pause,
     Restart,
@@ -486,7 +486,7 @@ fn paint_transport(ui: &egui::Ui, rect: Rect, mark: Mark, word: &str, ink: Color
     }
 }
 
-fn paint_mark(painter: &egui::Painter, rect: Rect, mark: Mark, color: Color32) {
+pub(super) fn paint_mark(painter: &egui::Painter, rect: Rect, mark: Mark, color: Color32) {
     match mark {
         Mark::Play => {
             let h = rect.height() * 0.36;

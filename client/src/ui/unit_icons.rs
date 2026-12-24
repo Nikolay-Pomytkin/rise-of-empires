@@ -17,7 +17,7 @@ pub struct UnitIcons(pub HashMap<(UnitType, u8), ArtEntry<Handle<Image>>>);
 
 /// The icon's file in `sprites/unit_icons/`, without `.png`: the tier's
 /// name in snake case ("Machine Gunner" is `machine_gunner`).
-fn file_name(name: &str) -> String {
+pub(super) fn file_name(name: &str) -> String {
     name.to_lowercase().replace(' ', "_")
 }
 

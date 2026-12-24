@@ -21,6 +21,7 @@ use crate::camera::{CameraState, MainCamera};
 use crate::fog::FogOfWar;
 use crate::game_state::GameSetupData;
 use crate::input::SelectionState;
+use crate::keys::Action;
 use crate::session::SimSession;
 use crate::settings::Settings;
 
@@ -334,7 +335,7 @@ fn submit(
                 format!("{FOG_USAGE}: show the whole map, or bring the fog of war back"),
                 format!("{FEEDBACK_USAGE} sends text and match details privately. Use retry-feedback after an error."),
                 "help: list the commands".to_owned(),
-                "Up and Down recall commands. ~ or Esc closes.".to_owned(),
+                "Up and Down recall commands. Esc closes.".to_owned(),
             ] {
                 console.print(text, palette::PARCHMENT);
             }
@@ -367,19 +368,23 @@ pub(super) fn poll_feedback(mut console: ResMut<DevConsole>) {
     }
 }
 
-/// `~` opens and closes the console, and Esc closes it. There is no console
-/// in a multiplayer match.
+/// `~` (unless the player changed it) opens and closes the console, and Esc
+/// closes it. There is no console in a multiplayer match.
 ///
 /// Runs after the pause handler, which leaves an Esc that closes the console
 /// alone.
 pub fn toggle_console(
     keyboard: Res<ButtonInput<KeyCode>>,
     session: NonSend<SimSession>,
+    settings: Res<Settings>,
     mut console: ResMut<DevConsole>,
 ) {
+    let keys = &settings.keys;
+    // A letter the player chose for it is typed into the open console.
+    let typed = console.open && !keys.is_usual(Action::Console) && keys.types(Action::Console);
     let open = open_after(
         console.open,
-        keyboard.just_pressed(KeyCode::Backquote),
+        keys.just_pressed(Action::Console, &keyboard) && !typed,
         keyboard.just_pressed(KeyCode::Escape),
         // Nor over a replay, which takes no orders.
         session.remote || session.watching(),
@@ -405,7 +410,7 @@ fn open_after(open: bool, toggle: bool, escape: bool, multiplayer: bool) -> bool
 
 pub fn ui_console(
     mut contexts: EguiContexts,
-    keyboard: Res<ButtonInput<KeyCode>>,
+    mut was_open: Local<bool>,
     settings: Res<Settings>,
     mut console: ResMut<DevConsole>,
     mut session: NonSendMut<SimSession>,
@@ -421,10 +426,11 @@ pub fn ui_console(
     if !console.open {
         // Give the keyboard back to the game.
         ctx.memory_mut(|memory| memory.surrender_focus(input_id));
+        *was_open = false;
         return;
     }
     // The key that opened the console doesn't also type into it.
-    if keyboard.just_pressed(KeyCode::Backquote) {
+    if !std::mem::replace(&mut *was_open, true) {
         ctx.input_mut(|input| {
             input
                 .events
