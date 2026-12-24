@@ -16,6 +16,7 @@
 //! the human's input. A decision ([`decide`]) depends only on what it is
 //! given, that generator's state included.
 
+mod assault;
 mod economy;
 mod growth;
 mod intel;
@@ -4829,6 +4830,7 @@ fn muster_post(home: &BuildingView, index: usize) -> (f32, f32) {
 
 #[cfg(test)]
 mod tests {
+    mod assault;
     mod growth;
     mod intel;
     mod land;
