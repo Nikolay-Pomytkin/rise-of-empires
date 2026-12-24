@@ -7,6 +7,7 @@
 pub(crate) mod activity;
 mod art;
 mod auto_scale;
+mod batches;
 mod bindings;
 mod borders;
 mod building;
@@ -60,6 +61,7 @@ impl Plugin for RenderPlugin {
         app.add_plugins(pictures::PicturePlugin);
         app.add_plugins((decoding::DecodingPlugin, sheets::SheetPlugin));
         app.add_plugins((
+            batches::BatchesPlugin,
             bindings::BindingsPlugin,
             WaterPlugin,
             RoadMaterialPlugin,

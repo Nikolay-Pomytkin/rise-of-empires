@@ -22,22 +22,18 @@ use std::sync::{Arc, Weak};
 
 use bevy::app::MainScheduleOrder;
 use bevy::asset::StrongHandle;
-use bevy::core_pipeline::core_2d::Transparent2d;
 use bevy::ecs::schedule::ScheduleLabel;
-use bevy::math::FloatOrd;
 use bevy::mesh::{MeshTag, MeshVertexBufferLayoutRef};
 use bevy::platform::time::Instant;
 use bevy::prelude::*;
-use bevy::render::render_phase::ViewSortedRenderPhases;
 use bevy::render::render_resource::{
     AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError,
 };
-use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::shader::ShaderRef;
 use bevy::sprite::Anchor;
 use bevy::sprite_render::{
     AlphaMode2d, Material2d, Material2dKey, Material2dPipeline, Material2dPlugin,
-    RenderMesh2dInstances, SpriteMeshMaterial,
+    SpriteMeshMaterial,
 };
 
 pub(super) use arrivals::{Picture, Sheets, Wanted};
@@ -69,14 +65,6 @@ impl Plugin for SheetPlugin {
         app.world_mut()
             .resource_mut::<MainScheduleOrder>()
             .insert_after(Update, DressSprites);
-        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
-            render_app.add_systems(
-                Render,
-                keep_depth
-                    .after(RenderSystems::Queue)
-                    .before(RenderSystems::PhaseSort),
-            );
-        }
     }
 }
 
@@ -386,24 +374,6 @@ fn dress(
                 commands
                     .entity(entity)
                     .try_insert((MeshMaterial2d(material), MeshTag::new(look.tag)));
-            }
-        }
-    }
-}
-
-/// Draw everything transparent at the depth it is at now. The engine notes
-/// it when a sprite is given a material and not again: enough while every
-/// new frame of an animation is a new material, but a unit walking on in
-/// the same one would stay behind what it has passed.
-fn keep_depth(
-    mut phases: ResMut<ViewSortedRenderPhases<Transparent2d>>,
-    instances: Res<RenderMesh2dInstances>,
-) {
-    for phase in phases.values_mut() {
-        for item in phase.items.values_mut() {
-            if let Some(instance) = instances.get(&item.entity.1) {
-                let depth = instance.transforms.world_from_local.translation.z;
-                item.sort_key = FloatOrd(depth);
             }
         }
     }
