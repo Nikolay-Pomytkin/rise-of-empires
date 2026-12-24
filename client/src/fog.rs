@@ -571,7 +571,7 @@ fn viewers(snapshot: &WorldSnapshot, session: &SimSession, player: PlayerId) -> 
         .collect()
 }
 
-fn update_fog(
+pub(crate) fn update_fog(
     fog: Option<ResMut<FogOfWar>>,
     session: NonSend<SimSession>,
     selection: Res<SelectionState>,

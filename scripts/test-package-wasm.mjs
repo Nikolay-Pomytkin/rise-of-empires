@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { checkSite, formatReport, packageWasm, wasmResponse } from "./package-wasm.mjs";
+import { checkSite, downloadGame, formatReport, packageWasm } from "./package-wasm.mjs";
 
 const MiB = 1024 * 1024;
 const name = "client-123abc_bg.wasm";
@@ -45,14 +45,15 @@ function integrityOf(bytes) {
 
 function reassemble(root) {
   const html = readFileSync(join(root, "play/index.html"), "utf8");
-  const matched = html.match(/wasmResponse\(parts\)[\s\S]*?\}\)\((\[.*?\])\)/);
-  assert.ok(matched, "split page must inline wasmResponse(parts)");
+  const matched = html.match(/<script>\(function downloadGame\(parts[\s\S]*?\}\)\((\[.*?\])\);<\/script>/);
+  assert.ok(matched, "split page must inline downloadGame(parts)");
+  // A plain script runs before any module script, wherever the two stand.
+  assert.match(html, /<script type="module">(?:(?!<\/script>)[\s\S])*gameDownload\.response/, "the download starts before the game asks for it");
   const parts = JSON.parse(matched[1]);
   assert.equal(readdirSync(join(root, "play")).filter(f => f.endsWith(".wasm")).length, parts.length);
   assert.ok(html.includes("TrunkApplicationStarted"));
   assert.match(html, /game-download-error/);
   return Buffer.concat(parts.map(({ url, integrity, size }) => {
-    assert.ok(html.includes(`href="${url}"`));
     const bytes = readFileSync(join(root, url));
     assert.equal(size, bytes.length);
     const digest = createHash("sha256").update(bytes).digest();
@@ -118,41 +119,137 @@ test("report separates disk usage from the player's download", t => {
   assert.match(text, /Largest file: 1024 bytes/);
 });
 
-test("browser stream preserves order and reports a missing, short, or corrupt piece", async t => {
-  const first = Buffer.from("0061736d", "hex");
-  const last = Buffer.from("01000000", "hex");
-  const parts = [
-    { url: "first", size: first.length, integrity: integrityOf(first) },
-    { url: "last", size: last.length, integrity: integrityOf(last) },
-  ];
-  let lastBody = last;
-  let lastStatus = 200;
-  const seen = [];
+// Two parts of an empty module, and a `fetch` that answers from `answers`:
+// for each part a list with one answer per time it is asked for (the last
+// one again after that). An answer is bytes, a status or a function.
+const pieces = [Buffer.from("0061736d", "hex"), Buffer.from("01000000", "hex")];
+const parts = pieces.map((bytes, i) => ({ url: `part${i}`, size: bytes.length, integrity: integrityOf(bytes) }));
+const quick = { pause: 1, patience: 40 };
+
+function serve(t, answers) {
+  const asked = parts.map(() => []);
+  const errors = [];
   globalThis.dispatchEvent = event => {
-    seen.push(event.detail);
+    errors.push(event.detail);
     return true;
   };
-  t.mock.method(globalThis, "fetch", async url => {
-    if (url === "first") return new Response(first);
-    return new Response(lastBody, { status: lastStatus });
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const i = parts.findIndex(part => part.url === url);
+    const answer = answers[i][Math.min(asked[i].length, answers[i].length - 1)];
+    asked[i].push(options);
+    if (typeof answer === "function") return answer(options);
+    if (typeof answer === "number") return new Response("", { status: answer });
+    return new Response(answer);
   });
-  await WebAssembly.instantiateStreaming(wasmResponse(parts));
-  assert.equal(seen.length, 0);
+  return { asked, errors };
+}
 
-  lastStatus = 404;
-  lastBody = Buffer.alloc(0);
-  await assert.rejects(wasmResponse(parts).arrayBuffer(), /part 2\/2.*HTTP 404/);
+// A connection that brings `bytes` and then nothing, until it is given up.
+const stalls = bytes => ({ signal }) => new Response(new ReadableStream({
+  start(controller) {
+    if (bytes) controller.enqueue(bytes);
+    signal.addEventListener("abort", () => controller.error(signal.reason));
+  },
+}));
+const drops = bytes => () => new Response(new ReadableStream({
+  pull(controller) {
+    if (!bytes) return controller.error(new TypeError("network error"));
+    controller.enqueue(bytes);
+    bytes = undefined;
+  },
+}));
 
-  lastStatus = 200;
-  lastBody = Buffer.from("x");
-  await assert.rejects(wasmResponse(parts).arrayBuffer(), /part 2\/2.*wrong length/);
+test("asks for every part at once, counts them and compiles them in order", async t => {
+  let letFirstGo;
+  const first = new Promise(done => { letFirstGo = done; });
+  const { asked, errors } = serve(t, [[async () => { await first; return new Response(pieces[0]); }], [pieces[1]]]);
+  const game = downloadGame(parts, quick);
+  assert.equal(globalThis.gameDownload, game);
+  assert.deepEqual(asked.map(times => times.length), [1, 1]);
+  assert.equal(game.total, 8);
+  while (game.received < 4) await new Promise(setImmediate);
+  letFirstGo();
+  await WebAssembly.instantiateStreaming(game.response);
+  assert.equal(game.received, 8);
+  assert.deepEqual(errors, []);
+});
 
-  lastBody = Buffer.from("ffffffff", "hex");
-  await assert.rejects(wasmResponse(parts).arrayBuffer(), /part 2\/2.*integrity mismatch/);
-  assert.equal(seen.length, 3);
-  for (const detail of seen) {
-    assert.match(detail, /part 2\/2/);
-    assert.match(detail, /Please reload/);
+test("nothing is asked for while the page has a question", async t => {
+  const { asked } = serve(t, [[pieces[0]], [pieces[1]]]);
+  let answer;
+  globalThis.gameMayLoad = new Promise(done => { answer = done; });
+  t.after(() => delete globalThis.gameMayLoad);
+  const game = downloadGame(parts, quick);
+  await new Promise(done => setTimeout(done, 2 * quick.patience));
+  assert.deepEqual(asked.map(times => times.length), [0, 0]);
+  answer();
+  await WebAssembly.instantiateStreaming(game.response);
+  assert.deepEqual(asked.map(times => times.length), [1, 1]);
+});
+
+test("a part that drops, stalls or meets a busy server is asked for again", async t => {
+  const half = pieces[0].subarray(0, 2);
+  const { asked, errors } = serve(t, [[drops(half), stalls(half), 503, pieces[0]], [stalls(), pieces[1]]]);
+  const game = downloadGame(parts, quick);
+  const seen = [];
+  const watch = setInterval(() => seen.push(game.received), 1);
+  await WebAssembly.instantiateStreaming(game.response);
+  clearInterval(watch);
+  assert.deepEqual(asked.map(times => times.length), [4, 2]);
+  assert.deepEqual(seen, [...seen].sort((a, b) => a - b), "the bar never goes back");
+  assert.equal(game.received, 8);
+  assert.deepEqual(errors, []);
+});
+
+test("a slow part is not given up while another still comes", async t => {
+  const drip = bytes => () => new Response(new ReadableStream({
+    async pull(controller) {
+      await new Promise(done => setTimeout(done, 25));
+      controller.enqueue(bytes.subarray(0, 1));
+      bytes = bytes.subarray(1);
+      if (!bytes.length) controller.close();
+    },
+  }));
+  const late = () => new Promise(done => setTimeout(() => done(new Response(pieces[1])), 90));
+  const { asked } = serve(t, [[drip(pieces[0])], [late]]);
+  await WebAssembly.instantiateStreaming(downloadGame(parts, quick).response);
+  assert.deepEqual(asked.map(times => times.length), [1, 1]);
+});
+
+test("a damaged copy is fetched once more past the cache", async t => {
+  const { asked, errors } = serve(t, [[Buffer.from("ffffffff", "hex"), pieces[0]], [pieces[1]]]);
+  await WebAssembly.instantiateStreaming(downloadGame(parts, quick).response);
+  assert.deepEqual(asked[0].map(options => options.cache), ["default", "reload"]);
+  assert.deepEqual(errors, []);
+});
+
+test("time offline doesn't count as a try", async t => {
+  const { asked } = serve(t, [[drops()], [pieces[1]]]);
+  const own = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const navigator = { get onLine() { return asked[0].length >= 20; } };
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: navigator });
+  t.after(() => own ? Object.defineProperty(globalThis, "navigator", own) : delete globalThis.navigator);
+  await assert.rejects(downloadGame(parts, { ...quick, tries: 3 }).response.arrayBuffer(), /part 1\/2.*network error/);
+  assert.ok(asked[0].length >= 20, `${asked[0].length} tries`);
+});
+
+test("a part that can't be had is reported once, and the rest is called off", async t => {
+  const cases = [
+    { answers: [404], tries: 1, says: /HTTP 404/ },
+    { answers: [500], tries: 6, says: /HTTP 500/ },
+    { answers: [Buffer.from("x")], tries: 2, says: /wrong length/ },
+    { answers: [Buffer.from("too long")], tries: 2, says: /wrong length/ },
+    { answers: [Buffer.from("ffffffff", "hex")], tries: 2, says: /integrity mismatch/ },
+  ];
+  for (const { answers, tries, says } of cases) {
+    const { asked, errors } = serve(t, [[stalls()], answers]);
+    const game = downloadGame(parts, { ...quick, patience: 10000 });
+    await assert.rejects(game.response.arrayBuffer(), /part 1\/2|part 2\/2/);
+    assert.deepEqual(asked.map(times => times.length), [1, tries], String(says));
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /part 2\/2.*Please reload/);
+    assert.equal(game.error, errors[0]);
+    fetch.mock.restore();
   }
 });
 

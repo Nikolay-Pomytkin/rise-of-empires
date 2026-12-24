@@ -18,6 +18,8 @@ use shared::{
     Biome, BuildingType, Culture, EntityId, EntityType, PlayerId, ResourceType, Side, UnitType,
 };
 
+use super::sheets::{packed, Picture, Sheets, Wanted};
+
 const MANIFEST: &str = include_str!("../../assets/data/art.roe");
 
 #[derive(Deserialize, Clone)]
@@ -315,6 +317,11 @@ pub struct SheetAnim {
     /// Tiles of displayed travel per cycle, when the clip is driven by
     /// distance. `None` keeps the clock.
     pub stride: Option<f32>,
+    /// Whether its sheet has come. In the browser that can take a while
+    /// ([`Sheets`]), and another clip stands in for it until then
+    /// ([`CitizenArt::shown`]). On desktop, where sheets load quickly and in
+    /// the background, nobody asks and this is always true.
+    pub here: bool,
 }
 
 /// An animated unit's sheets: citizens, boats, scholars.
@@ -333,7 +340,7 @@ pub struct CitizenArt {
     pub anchor: Anchor,
     /// Ground contact width in world pixels.
     pub footprint: f32,
-    /// Decoded size of all its sheets, in bytes.
+    /// Decoded size of all its sheets in full colour, in bytes.
     bytes: u64,
 }
 
@@ -353,6 +360,26 @@ impl CitizenArt {
 
     pub fn has(&self, anim: CitizenAnim) -> bool {
         self.anims.contains_key(&anim)
+    }
+
+    /// The sheet to draw for `anim`: its own, or, while that is on its way,
+    /// the first of the others that is here (standing and walking before any
+    /// work). If none is, its own again, to be drawn as soon as it comes.
+    pub fn shown(&self, anim: CitizenAnim) -> &SheetAnim {
+        let own = self.anim(anim);
+        if own.here {
+            return own;
+        }
+        CitizenAnim::ALL
+            .iter()
+            .filter_map(|anim| self.anims.get(anim))
+            .find(|sheet| sheet.here)
+            .unwrap_or(own)
+    }
+
+    /// Whether there is anything of this look to draw yet.
+    pub fn any_here(&self) -> bool {
+        self.anims.values().any(|sheet| sheet.here)
     }
 }
 
@@ -481,6 +508,17 @@ pub struct ArtAssets {
     /// players' units are drawn in (a Fusilier's after every player has
     /// moved on to the Modern era).
     unit_eras: Vec<u8>,
+    /// The unit sheets, in the browser. On desktop they are images like any
+    /// other.
+    sheets: Option<Sheets>,
+    /// The sheets a match waits for before it opens: those that the units in
+    /// view are drawn from ([`Self::rank_sheets`]).
+    in_view: Vec<UntypedAssetId>,
+    /// Whether the match's units have been placed, so that it is known which
+    /// are in view.
+    placed: bool,
+    /// The culture whose art the match waits for: the local player's.
+    local: Culture,
 }
 
 /// Avoid formatting the keys every frame while a stage is arriving.
@@ -514,6 +552,14 @@ enum Group {
     Biome(Biome),
     /// When a match has one, or one is being placed.
     Wonder,
+}
+
+impl Group {
+    /// Whether a match of a player of `local` waits for this art. A rival's
+    /// culture comes while the match goes on.
+    fn holds_a_match(&self, local: Culture) -> bool {
+        !matches!(self, Group::Culture(culture) if *culture != local)
+    }
 }
 
 /// The manifest sorted by when each piece loads.
@@ -925,12 +971,26 @@ pub enum Need {
 /// soon after the last one died isn't fetched again.
 const LINGER_SECONDS: f64 = 60.0;
 
+/// What a unit the player can see is drawn from ([`ArtAssets::rank_sheets`]).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Drawn {
+    pub kind: UnitType,
+    pub culture: Culture,
+    pub era: u8,
+    pub anim: CitizenAnim,
+    pub in_view: bool,
+    /// Its silhouette shows, as something hides it.
+    pub behind: bool,
+    /// It is drawn in the look it had before this one until this one comes.
+    pub stands_in: bool,
+}
+
 /// Texture memory of the art loaded, by kind, for the debug readout.
 pub struct ArtMemory {
     pub label: &'static str,
     pub images: usize,
-    /// Decoded size, in bytes (4 a texel), of the images that have arrived
-    /// or whose size the manifest gives.
+    /// Decoded size, in bytes (4 a texel, and 1 of an 8-bit unit sheet), of
+    /// the images that have arrived or whose size the manifest gives.
     pub bytes: u64,
 }
 
@@ -1052,6 +1112,7 @@ impl ArtAssets {
             let art = self.citizens.entry(name.clone()).or_insert_with(|| {
                 citizen_art(
                     asset_server,
+                    self.sheets.as_mut(),
                     layouts,
                     &catalog.citizens[&name],
                     self.density,
@@ -1154,22 +1215,38 @@ impl ArtAssets {
         local: Culture,
         loading: &mut MatchArtLoading,
     ) {
-        let waiting = |id| {
-            !matches!(
-                asset_server.load_state(id),
-                LoadState::Loaded | LoadState::Failed(_)
-            )
+        let sheets = self.sheets.as_ref();
+        let waiting = |id: UntypedAssetId| {
+            let sheet = sheets.and_then(|sheets| {
+                let image = id.try_typed::<Image>().ok()?;
+                sheets.picture(image)
+            });
+            match sheet {
+                Some(picture) => *picture == Picture::Coming,
+                None => !matches!(
+                    asset_server.load_state(id),
+                    LoadState::Loaded | LoadState::Failed(_)
+                ),
+            }
         };
-        let mut requests = 0;
-        let mut pending = 0;
-        for (group, images) in &mut self.pending {
+        // Units are placed, and looked for in view, at the end of a match's
+        // first frame. It isn't open before that.
+        let unplaced = usize::from(loading.opening() && sheets.is_some() && !self.placed);
+        let mut requests = unplaced;
+        let mut pending = unplaced;
+        let mut settle = |images: &mut Vec<UntypedAssetId>, held_for: bool| {
             let before = images.len();
             images.retain(|&id| waiting(id));
-            if !matches!(group, Group::Culture(culture) if *culture != local) {
+            if held_for {
                 requests += before;
                 pending += images.len();
             }
+        };
+        self.local = local;
+        for (group, images) in &mut self.pending {
+            settle(images, group.holds_a_match(local));
         }
+        settle(&mut self.in_view, true);
         loading.observe(requests, pending);
         if !loading.waiting() {
             // Keep bandwidth available for the next command. Prefetch in
@@ -1209,7 +1286,8 @@ impl ArtAssets {
             };
             if !self.on_demand.contains_key(&name) {
                 if let Some(def) = self.catalog.units.get(&name) {
-                    let art = citizen_art(asset_server, layouts, def, self.density);
+                    let sheets = self.sheets.as_mut();
+                    let art = citizen_art(asset_server, sheets, layouts, def, self.density);
                     self.units.insert(name.clone(), art);
                 } else if let Some(def) = self.catalog.wonders.get(&name) {
                     let sprite = sprite_entry(asset_server, def, self.density);
@@ -1240,6 +1318,114 @@ impl ArtAssets {
         for (name, _) in self.on_demand.drain() {
             self.units.remove(&name);
             self.sprites.remove(&name);
+        }
+    }
+
+    /// The unit sheets of the browser build.
+    pub(super) fn sheets(&self) -> Option<&Sheets> {
+        self.sheets.as_ref()
+    }
+
+    pub(super) fn sheets_mut(&mut self) -> Option<&mut Sheets> {
+        self.sheets.as_mut()
+    }
+
+    /// Have its unit sheets come one after another, as a page's do.
+    #[cfg(test)]
+    pub(crate) fn as_on_a_page(&mut self, images: &Assets<Image>) {
+        self.sheets = Some(Sheets::new(images.get_handle_provider()));
+    }
+
+    /// Have a clip come, all of it but its silhouette.
+    #[cfg(test)]
+    pub(crate) fn arrive(&mut self, layers: &Layered) {
+        if let Some(sheets) = &mut self.sheets {
+            for image in std::iter::once(&layers.base).chain(&layers.team) {
+                sheets.arrive(image.id());
+            }
+        }
+        self.note_sheets_here();
+    }
+
+    /// Whether it matters what the player can see: unit sheets are on their
+    /// way, or a match that is `opening` has yet to be told
+    /// ([`Self::rank_sheets`]).
+    pub fn ranks_sheets(&self, opening: bool) -> bool {
+        self.sheets
+            .as_ref()
+            .is_some_and(|sheets| !sheets.all_here() || (opening && !self.placed))
+    }
+
+    /// Whether `image` is a unit sheet of the browser's that has come.
+    pub fn can_draw_from(&self, image: &Handle<Image>) -> bool {
+        let sheet = self.sheets.as_ref().and_then(|s| s.picture(image.id()));
+        matches!(sheet, Some(Picture::Indexed(_) | Picture::FullColour))
+    }
+
+    /// Take note of the sheets that have come ([`SheetAnim::here`]).
+    pub(super) fn note_sheets_here(&mut self) {
+        let Some(sheets) = &self.sheets else {
+            return;
+        };
+        for look in self.citizens.values_mut().chain(self.units.values_mut()) {
+            for sheet in look.anims.values_mut().chain(&mut look.fall) {
+                sheet.here = can_draw(&sheet.layers, sheets);
+            }
+        }
+    }
+
+    /// Put the sheets on their way in order: those that the units in view
+    /// are drawn from first, then those that the match waits for, those that
+    /// the other units the player can see are drawn from, and whatever else
+    /// the ones in view may turn to. `drawn` says what the units the player
+    /// can see are doing. While the match is `opening` it waits for those in
+    /// view.
+    pub fn rank_sheets(&mut self, drawn: &HashSet<Drawn>, opening: bool) {
+        let mut wanted: HashMap<UntypedAssetId, Wanted> = HashMap::new();
+        let mut want = |id: UntypedAssetId, soon: Wanted| {
+            let known = wanted.entry(id).or_insert(soon);
+            *known = soon.min(*known);
+        };
+        let groups = self.pending.iter();
+        let held_for = groups.filter(|(group, _)| group.holds_a_match(self.local));
+        for &id in held_for.flat_map(|(_, ids)| ids).chain(&self.in_view) {
+            want(id, Wanted::First);
+        }
+        for unit in drawn {
+            let Some(look) = self.unit(unit.kind, unit.culture, unit.era) else {
+                continue;
+            };
+            let now = &look.anim(unit.anim).layers;
+            let soon = match (unit.in_view, unit.stands_in) {
+                (true, false) => Wanted::Now,
+                _ => Wanted::Next,
+            };
+            for image in std::iter::once(&now.base).chain(&now.team) {
+                want(image.id().untyped(), soon);
+            }
+            if let (true, Some(image)) = (unit.behind, &now.silhouette) {
+                want(image.id().untyped(), Wanted::Now);
+            }
+            if unit.in_view {
+                for id in look.sheets().flat_map(|sheet| sheet.layers.ids()) {
+                    want(id, Wanted::Soon);
+                }
+            }
+        }
+        let Some(sheets) = &mut self.sheets else {
+            return;
+        };
+        sheets.rank(|id| wanted.get(&id.untyped()).copied().unwrap_or_default());
+        self.placed = true;
+        if opening {
+            let sheets = &*sheets;
+            let missing = wanted.iter().filter_map(|(&id, &soon)| {
+                let sheet = id.try_typed::<Image>().ok()?;
+                (soon == Wanted::Now && sheets.awaits(sheet)).then_some(id)
+            });
+            let known: HashSet<UntypedAssetId> = self.in_view.iter().copied().collect();
+            let missing: Vec<_> = missing.filter(|id| !known.contains(id)).collect();
+            self.in_view.extend(missing);
         }
     }
 
@@ -1282,11 +1468,23 @@ impl ArtAssets {
             sprite_rows[row].bytes +=
                 (sprite.texels.x * sprite.texels.y) as u64 * 4 * layers as u64;
         }
+        // The website's are a byte a texel.
+        let held = |art: &CitizenArt| {
+            let indexed = |sheet: &SheetAnim| {
+                let picture = self.sheets.as_ref()?.picture(sheet.layers.base.id())?;
+                matches!(picture, Picture::Indexed(_)).then_some(())
+            };
+            if art.sheets().any(|sheet| indexed(sheet).is_some()) {
+                art.bytes / 4
+            } else {
+                art.bytes
+            }
+        };
         let sheets = |arts: &mut dyn Iterator<Item = &CitizenArt>| {
             arts.fold((0, 0), |(images, bytes), art| {
                 (
                     images + art.sheets().map(|a| a.layers.ids().count()).sum::<usize>(),
-                    bytes + art.bytes,
+                    bytes + held(art),
                 )
             })
         };
@@ -1899,7 +2097,11 @@ fn layer_paths(path: &str, silhouette: bool) -> (String, Option<String>, Option<
     }
 }
 
-pub fn load_art_assets(mut commands: Commands, asset_server: Res<AssetServer>) {
+pub fn load_art_assets(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    images: Res<Assets<Image>>,
+) {
     let manifest: Manifest = match ron::from_str(MANIFEST) {
         Ok(manifest) => manifest,
         Err(err) => {
@@ -1957,6 +2159,10 @@ pub fn load_art_assets(mut commands: Commands, asset_server: Res<AssetServer>) {
         eras: Vec::new(),
         unit_eras: Vec::new(),
         era_keys,
+        sheets: packed().then(|| Sheets::new(images.get_handle_provider())),
+        in_view: Vec::new(),
+        placed: false,
+        local: Culture::default(),
     };
     // Every map uses the temperate set, including fallback textures.
     // Let it arrive while the player chooses a match.
@@ -2099,6 +2305,9 @@ impl MatchArtLoading {
 pub fn reset_art_loading(mut loading: ResMut<MatchArtLoading>, art: Option<ResMut<ArtAssets>>) {
     *loading = MatchArtLoading::default();
     if let Some(mut art) = art {
+        let next = art.bypass_change_detection();
+        next.placed = false;
+        next.in_view.clear();
         // A different match can have the same culture and era but start
         // with a whole city from a save. Recheck its required images.
         if !art.after_opening.is_empty() {
@@ -2455,6 +2664,16 @@ fn sprite_art(asset_server: &AssetServer, def: &SpriteDef, density: f32) -> ArtS
     }
 }
 
+/// Whether a clip's sheet has come. One whose team colours are still on
+/// their way isn't ready to take over from another, but does without them if
+/// they never come.
+fn can_draw(layers: &Layered, sheets: &Sheets) -> bool {
+    let base = sheets.picture(layers.base.id());
+    let team = layers.team.as_ref();
+    matches!(base, Some(Picture::Indexed(_) | Picture::FullColour))
+        && !team.is_some_and(|team| sheets.awaits(team.id()))
+}
+
 fn casualty_clips() -> &'static HashMap<String, AnimDef> {
     static FALLS: std::sync::OnceLock<HashMap<String, AnimDef>> = std::sync::OnceLock::new();
     FALLS.get_or_init(|| {
@@ -2463,8 +2682,11 @@ fn casualty_clips() -> &'static HashMap<String, AnimDef> {
     })
 }
 
+/// A unit's sheets, asked of `sheets` in the browser and of the asset server
+/// elsewhere.
 fn citizen_art(
     asset_server: &AssetServer,
+    mut sheets: Option<&mut Sheets>,
     layouts: &mut Assets<TextureAtlasLayout>,
     c: &CitizenDef,
     density: f32,
@@ -2478,8 +2700,22 @@ fn citizen_art(
             .sheet
             .clone()
             .unwrap_or_else(|| c.sheet.replace("{anim}", name));
+        let layers = match sheets.as_deref_mut() {
+            Some(sheets) => {
+                let (base, team, outline) = layer_paths(&path, silhouette);
+                Layered {
+                    base: sheets.ask(&base),
+                    team: team.map(|path| sheets.ask(&path)),
+                    silhouette: outline.map(|path| sheets.ask(&path)),
+                }
+            }
+            None => load_layers(asset_server, &path, silhouette, Kept::None),
+        };
         SheetAnim {
-            layers: load_layers(asset_server, &path, silhouette, Kept::None),
+            here: sheets
+                .as_deref()
+                .is_none_or(|sheets| can_draw(&layers, sheets)),
+            layers,
             layout: layouts.add(layout),
             frames: def.frames as usize,
             fps: def.fps,
@@ -2607,6 +2843,207 @@ mod tests {
                     .all(|id| pending.contains(&id)));
             }
         }
+    }
+
+    /// The art as a page has it: with its unit sheets on their way.
+    struct Page {
+        art: ArtAssets,
+        server: AssetServer,
+    }
+
+    impl Page {
+        /// With citizens' and soldiers' sheets asked for.
+        fn new() -> Self {
+            let mut app = art_app();
+            let world = app.world_mut();
+            let server = world.resource::<AssetServer>().clone();
+            let mut art = world.remove_resource::<ArtAssets>().unwrap();
+            art.as_on_a_page(world.resource::<Assets<Image>>());
+            let mut layouts = Assets::<TextureAtlasLayout>::default();
+            let pairs = [(Culture::European, 2)];
+            art.load_looks(&pairs, &[2], false, &server, &mut layouts);
+            let needs = [UnitType::Infantry, UnitType::Archer, UnitType::Warship]
+                .map(|unit| Need::Unit(unit, Culture::European, 2));
+            art.load_needs(&needs.into(), 0.0, &server, &mut layouts);
+            Self { art, server }
+        }
+
+        fn clip(&self, unit: UnitType, anim: CitizenAnim) -> &SheetAnim {
+            let look = self.art.unit(unit, Culture::European, 2).unwrap();
+            assert!(look.has(anim), "{unit:?} has no {anim:?}");
+            look.anim(anim)
+        }
+
+        fn arrive(&mut self, unit: UnitType, anim: CitizenAnim) {
+            let layers = self.clip(unit, anim).layers.clone();
+            self.art.arrive(&layers);
+        }
+
+        fn wanted(&self, image: &Handle<Image>) -> Option<Wanted> {
+            self.art.sheets.as_ref().unwrap().wanted(image.id())
+        }
+    }
+
+    fn drawn(kind: UnitType, anim: CitizenAnim) -> Drawn {
+        Drawn {
+            kind,
+            culture: Culture::European,
+            era: 2,
+            anim,
+            in_view: true,
+            behind: false,
+            stands_in: false,
+        }
+    }
+
+    #[test]
+    fn a_clip_on_its_way_is_stood_in_for_by_one_that_is_here() {
+        use CitizenAnim::{Attack, Idle, Walk};
+        let mut page = Page::new();
+        let soldier = |page: &Page, anim| {
+            let look = page.art.unit(UnitType::Infantry, Culture::European, 2);
+            look.unwrap().shown(anim).layers.base.id()
+        };
+        let own = |page: &Page, anim| page.clip(UnitType::Infantry, anim).layers.base.id();
+        // Nothing is here: each is drawn from its own as soon as that is.
+        for anim in [Idle, Walk, Attack] {
+            assert_eq!(soldier(&page, anim), own(&page, anim));
+        }
+        page.arrive(UnitType::Infantry, Walk);
+        for anim in [Idle, Walk, Attack] {
+            assert_eq!(soldier(&page, anim), own(&page, Walk));
+        }
+        page.arrive(UnitType::Infantry, Idle);
+        assert_eq!(soldier(&page, Walk), own(&page, Walk));
+        assert_eq!(soldier(&page, Attack), own(&page, Idle));
+        page.arrive(UnitType::Infantry, Attack);
+        assert_eq!(soldier(&page, Attack), own(&page, Attack));
+    }
+
+    #[test]
+    fn a_clip_takes_over_once_its_team_colours_are_here_too() {
+        let mut page = Page::new();
+        page.arrive(UnitType::Infantry, CitizenAnim::Idle);
+        let walk = page.clip(UnitType::Infantry, CitizenAnim::Walk).clone();
+        page.art
+            .sheets
+            .as_mut()
+            .unwrap()
+            .arrive(walk.layers.base.id());
+        page.art.note_sheets_here();
+        assert!(!page.clip(UnitType::Infantry, CitizenAnim::Walk).here);
+        assert!(page.art.can_draw_from(&walk.layers.base));
+        let team = walk.layers.team.unwrap().id();
+        page.art.sheets.as_mut().unwrap().arrive(team);
+        page.art.note_sheets_here();
+        assert!(page.clip(UnitType::Infantry, CitizenAnim::Walk).here);
+    }
+
+    #[test]
+    fn sheets_come_in_the_order_the_player_misses_them() {
+        use CitizenAnim::{Attack, Idle, Sail, Walk};
+        let mut page = Page::new();
+        page.art.rank_sheets(
+            &HashSet::from([
+                drawn(UnitType::Infantry, Walk),
+                Drawn {
+                    behind: true,
+                    ..drawn(UnitType::Archer, Idle)
+                },
+                Drawn {
+                    in_view: false,
+                    ..drawn(UnitType::Warship, Sail)
+                },
+            ]),
+            false,
+        );
+        let ranks = |unit, anim| {
+            let layers = &page.clip(unit, anim).layers;
+            let team = page.wanted(layers.team.as_ref().unwrap()).unwrap();
+            (page.wanted(&layers.base).unwrap(), team)
+        };
+        let outline = |unit, anim| {
+            let layers = &page.clip(unit, anim).layers;
+            page.wanted(layers.silhouette.as_ref().unwrap()).unwrap()
+        };
+        use Wanted::{First, Later, Next, Now, Soon};
+        assert_eq!(ranks(UnitType::Infantry, Walk), (Now, Now));
+        assert_eq!(ranks(UnitType::Archer, Idle), (Now, Now));
+        // One that hides behind a house is drawn from its silhouette.
+        assert_eq!(outline(UnitType::Archer, Idle), Now);
+        assert_eq!(outline(UnitType::Infantry, Walk), Soon);
+        assert_eq!(ranks(UnitType::Infantry, Attack), (Soon, Soon));
+        assert_eq!(ranks(UnitType::Warship, Sail), (Next, Next));
+        assert_eq!(ranks(UnitType::Warship, Idle), (Later, Later));
+        // Nobody is in view, but the match waits for its citizens.
+        assert_eq!(ranks(UnitType::Citizen, Idle), (First, First));
+        // It doesn't for a rival's.
+        page.art.local = Culture::Asian;
+        page.art.rank_sheets(&HashSet::new(), false);
+        let layers = &page.clip(UnitType::Citizen, Idle).layers;
+        assert_eq!(page.wanted(&layers.base), Some(Later));
+    }
+
+    #[test]
+    fn a_match_opens_once_the_units_in_view_can_be_drawn() {
+        use CitizenAnim::{Attack, Idle, Walk};
+        let mut page = Page::new();
+        page.art.pending.clear();
+        let mut loading = MatchArtLoading::default();
+        let mut check = |page: &mut Page| {
+            page.art
+                .check_match_art(&page.server, Culture::European, &mut loading);
+            (loading.opening(), loading.waiting())
+        };
+        // It doesn't know yet which units are in view.
+        assert_eq!(check(&mut page), (true, true));
+        let seen = HashSet::from([
+            drawn(UnitType::Infantry, Walk),
+            Drawn {
+                in_view: false,
+                ..drawn(UnitType::Archer, Idle)
+            },
+        ]);
+        assert!(page.art.ranks_sheets(true));
+        page.art.rank_sheets(&seen, true);
+        assert_eq!(check(&mut page), (true, true));
+        page.arrive(UnitType::Infantry, Walk);
+        assert_eq!(check(&mut page), (false, false));
+        // Once it is open, it goes on whatever comes into view.
+        let seen = HashSet::from([drawn(UnitType::Archer, Attack)]);
+        page.art.rank_sheets(&seen, false);
+        assert_eq!(check(&mut page), (false, false));
+    }
+
+    #[test]
+    fn another_match_waits_for_its_own_view() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut page = Page::new();
+        page.art.rank_sheets(
+            &HashSet::from([drawn(UnitType::Infantry, CitizenAnim::Idle)]),
+            true,
+        );
+        assert!(page.art.placed && !page.art.in_view.is_empty());
+        let mut world = World::new();
+        world.insert_resource(page.art);
+        world.init_resource::<MatchArtLoading>();
+        world.run_system_once(reset_art_loading).unwrap();
+        let art = world.resource::<ArtAssets>();
+        assert!(!art.placed && art.in_view.is_empty());
+    }
+
+    #[test]
+    fn eight_bit_sheets_count_a_byte_a_texel() {
+        let mut page = Page::new();
+        let images = Assets::<Image>::default();
+        let units = |page: &Page| {
+            let rows = page.art.memory(&images);
+            let row = rows.iter().find(|row| row.label == "Citizens");
+            row.unwrap().bytes
+        };
+        let full = units(&page);
+        page.arrive(UnitType::Citizen, CitizenAnim::Idle);
+        assert_eq!(units(&page), full / 4);
     }
 
     #[test]

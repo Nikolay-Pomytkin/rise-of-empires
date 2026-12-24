@@ -37,6 +37,14 @@ pub fn world_image(path: String) -> String {
     packed_path(ASSET_VERSIONS, path)
 }
 
+/// Whether the engine decodes `asset` as soon as it is fetched, all at once
+/// and with nothing else going on meanwhile. (Unit sheets are pictures too,
+/// but only handed on: `render::sheets`.)
+fn decoded_whole(asset: &str) -> bool {
+    [".png", ".webp"].iter().any(|kind| asset.ends_with(kind))
+        && !asset.starts_with("sprites/units/")
+}
+
 /// `asset` (a path under `assets/`, with forward slashes) as it is fetched:
 /// with its version from `versions`, or unchanged if it has none.
 fn versioned(versions: &[(&str, &str)], asset: &str) -> String {
@@ -58,7 +66,7 @@ mod reader {
     use bevy::asset::AssetApp;
     use bevy::prelude::*;
 
-    use super::{versioned, ASSET_VERSIONS};
+    use super::{decoded_whole, versioned, ASSET_VERSIONS};
 
     /// Bevy's HTTP reader, asked for the versioned URL of each asset.
     struct VersionedReader {
@@ -74,6 +82,9 @@ mod reader {
             let mut bytes = Vec::new();
             let mut fetched = self.http.read(&url).await?;
             fetched.read_to_end(&mut bytes).await?;
+            if decoded_whole(asset) {
+                crate::render::decoding::turn().await;
+            }
             Ok(VecReader::new(bytes))
         }
 
@@ -130,6 +141,15 @@ mod tests {
             "sprites/terrain/sand.webp?v=abc"
         );
         assert_eq!(packed_path(&versions, "fish.png".into()), "fish.png");
+    }
+
+    #[test]
+    fn pictures_the_engine_decodes_wait_their_turn() {
+        assert!(decoded_whole("sprites/buildings/castle_base.webp"));
+        assert!(decoded_whole("sunlight/castle.png"));
+        assert!(!decoded_whole("sprites/units/citizen_walk_base.png"));
+        assert!(!decoded_whole("music/theme.mp3"));
+        assert!(!decoded_whole("shaders/sheet.wesl"));
     }
 
     #[test]
