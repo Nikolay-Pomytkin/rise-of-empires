@@ -174,6 +174,19 @@ test("asks for every part at once, counts them and compiles them in order", asyn
   assert.deepEqual(errors, []);
 });
 
+test("nothing is asked for while the page has a question", async t => {
+  const { asked } = serve(t, [[pieces[0]], [pieces[1]]]);
+  let answer;
+  globalThis.gameMayLoad = new Promise(done => { answer = done; });
+  t.after(() => delete globalThis.gameMayLoad);
+  const game = downloadGame(parts, quick);
+  await new Promise(done => setTimeout(done, 2 * quick.patience));
+  assert.deepEqual(asked.map(times => times.length), [0, 0]);
+  answer();
+  await WebAssembly.instantiateStreaming(game.response);
+  assert.deepEqual(asked.map(times => times.length), [1, 1]);
+});
+
 test("a part that drops, stalls or meets a busy server is asked for again", async t => {
   const half = pieces[0].subarray(0, 2);
   const { asked, errors } = serve(t, [[drops(half), stalls(half), 503, pieces[0]], [stalls(), pieces[1]]]);

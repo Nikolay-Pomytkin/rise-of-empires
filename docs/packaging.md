@@ -66,6 +66,7 @@ GitHub Actions builds the site with `bash scripts/build-site.sh` and publishes p
 - Above 25 MiB, the build writes 12 MiB parts with a shorter final part as needed. Each filename includes a hash of its contents and the `.wasm` extension. The build verifies each part, replaces Trunk's wasm preload and initializer URL, then removes the original file. Unexpected Trunk output fails the build.
 - A small script in the page's head asks for all parts at once (`downloadGame`). It verifies each part's SHA-256 digest and decoded length before streaming the bytes in order into one `application/wasm` response for wasm-bindgen. All parts are required to start the game.
 - The loading screen shows how much has arrived and stays for as long as something still comes, since a slow connection needs minutes. A part whose connection drops or goes silent is asked for again, six times in all, and time spent offline doesn't count. If a part can't be had, the loading screen names it and offers a reload.
+- On a phone or a tablet without a mouse or trackpad, the page says the game needs one and downloads nothing until the visitor asks for it anyway.
 
 **Player download size.** Budget up to **400 MB** (400,000,000 bytes) for the compressed web bundle and all game assets a player downloads over a match. Include the page, JavaScript, every Wasm part, fonts, shaders and art. Count actual transfers with the browser cache enabled.
 

@@ -275,6 +275,18 @@ nav .nav-play {
     text-shadow: 0 2px 6px rgba(0, 0, 0, 0.8);
 }
 
+/* Said only where there is neither: on a phone or a tablet. */
+.needs-computer {
+    margin-top: 0.4rem;
+    color: var(--parchment);
+}
+
+@media (any-pointer: fine) {
+    .needs-computer {
+        display: none;
+    }
+}
+
 /* ------------------------------------------------------------------ */
 /* Sections                                                           */
 /* ------------------------------------------------------------------ */
