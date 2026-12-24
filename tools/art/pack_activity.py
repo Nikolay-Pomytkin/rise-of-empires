@@ -86,9 +86,15 @@ def bake(path):
     mask = Image.fromarray((np.asarray(mask) * smooth(edge / (4 * density))).astype(np.uint8))
     box = mask.getbbox()
     assert box, f"no motion in {path.name}"
-    x0, y0, x1, y1 = box
-    x, y = clip["center"]
-    center = [round(x + (x0 + x1 - w) / (2 * density), 3), round(y - (y0 + y1 - h) / (2 * density), 3)]
+
+    def pack(name, layers, box):
+        x0, y0, x1, y1 = box
+        x, y = clip["center"]
+        center = [round(x + (x0 + x1 - w) / (2 * density), 3), round(y - (y0 + y1 - h) / (2 * density), 3)]
+        size = [round((x1 - x0) / density, 3), round((y1 - y0) / density, 3)]
+        cells = [Image.fromarray(layer).crop(box) for layer in layers]
+        return dict(sheet(name, cells, clip["ticks"]), center=center, size=size)
+
     # Suppress EEVEE sampling noise on the unmoving ground and walls.
     mean = poses.mean(axis=0).round().astype(np.uint8)
     stable = np.ptp(poses[:, :, :, :3], axis=0).max(axis=2) < 12
@@ -98,15 +104,14 @@ def bake(path):
         for layer in team:
             layer[:, :, 3] = layer[:, :, 3] * matte
             layer[layer[:, :, 3] == 0] = 0
-        sheet(path.name + "_team", [Image.fromarray(layer).crop(box) for layer in team], clip["ticks"])
-    frames = []
     for frame in poses:
         frame[:, :, 3] = np.minimum(255, frame[:, :, 3] * 1.16) * matte
         frame[frame[:, :, 3] == 0] = 0
-        frames.append(Image.fromarray(frame).crop(box))
-    entry = dict(sheet(path.name, frames, clip["ticks"]), center=center, size=[round((x1 - x0) / density, 3), round((y1 - y0) / density, 3)])
+    entry = pack(path.name, poses, box)
     if team:
-        entry["team"] = path.name + "_team"
+        # There is little of them, so theirs is a smaller cut.
+        colours = Image.fromarray(np.max([layer[:, :, 3] for layer in team], axis=0))
+        entry["team"] = pack(path.name + "_team", team, colours.getbbox())
     return entry
 
 

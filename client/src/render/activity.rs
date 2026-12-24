@@ -30,10 +30,10 @@ struct Clip {
     columns: u32,
     frames: u32,
     ticks: u32,
-    /// The colours of its owner on it, in the same cells. Only a gun that
-    /// aims has any: its cells are headings, from +x round to the left.
+    /// The colours of its owner on it, frame for frame. Only a gun that aims
+    /// has any: its frames are headings, from +x round to the left.
     #[serde(default)]
-    team: Option<String>,
+    team: Option<Box<Clip>>,
 }
 
 /// The way an anti-air gun points until there is something to shoot at, and
@@ -218,19 +218,20 @@ pub(super) fn animate(
             index.ok().and_then(|index| world.entities[index].owner)
         };
         let insets = clips.iter().flat_map(|clip| {
-            let base = (clip, &clip.image, None);
-            let colours = clip.team.as_ref().map(|team| (clip, team, Some(())));
-            std::iter::once(base).chain(colours)
+            let aims = clip.team.is_some();
+            let colours = clip.team.as_deref().map(|team| (team, aims, true));
+            std::iter::once((clip, aims, false)).chain(colours)
         });
-        for (index, (clip, picture, colours)) in insets.enumerate() {
+        for (index, (clip, aims, colours)) in insets.enumerate() {
             let seed = visual
                 .sim_id
                 .0
                 .wrapping_mul(37)
                 .wrapping_add(index as u64 * 19);
-            let rect = Some(match clip.team {
-                Some(_) => clip.toward(activity.heading),
-                None => clip.rect(tick, seed),
+            let rect = Some(if aims {
+                clip.toward(activity.heading)
+            } else {
+                clip.rect(tick, seed)
             });
             if let Some(&child) = activity.layers.get(index) {
                 if let Ok((mut sprite, mut shown)) = layers.get_mut(child) {
@@ -246,16 +247,20 @@ pub(super) fn animate(
                 .with_settings(|s: &mut ImageLoaderSettings| {
                     s.asset_usage = RenderAssetUsages::RENDER_WORLD;
                 })
-                .load(format!("activity/{picture}.png"));
+                .load(format!("activity/{}.png", clip.image));
             let [x, y] = clip.center;
             // Between the base and team trim, below the lighting pass. A
             // gun, with trim of its own, is over the building's.
-            let z = match (&clip.team, colours) {
-                (None, _) => 0.000005,
-                (Some(_), None) => 0.000012,
-                (Some(_), Some(())) => 0.000014,
+            let z = match (aims, colours) {
+                (false, _) => 0.000005,
+                (true, false) => 0.000012,
+                (true, true) => 0.000014,
             };
-            let tint = colours.map_or(Color::WHITE, |()| team_tint(owner()));
+            let tint = if colours {
+                team_tint(owner())
+            } else {
+                Color::WHITE
+            };
             let mut child = commands.spawn((
                 Sprite {
                     image,
@@ -272,7 +277,7 @@ pub(super) fn animate(
                 },
                 ChildOf(root),
             ));
-            if colours.is_some() {
+            if colours {
                 child.insert(Colours);
             }
             let child = child.id();
@@ -416,7 +421,10 @@ mod tests {
                 (*shown != Visibility::Hidden, sprite.rect.unwrap())
             };
             let [body, colours] = [0, 1].map(|layer| look(activity.layers[layer]));
-            assert_eq!(body, colours);
+            let clip = &catalog()["anti_air_gun_pit"][0];
+            let team = clip.team.as_ref().unwrap();
+            assert_eq!(body.1, clip.toward(activity.heading()));
+            assert_eq!(colours, (body.0, team.toward(activity.heading())));
             (body.0, body.1, activity.heading())
         };
         // Not while it is being built.
@@ -498,7 +506,9 @@ mod tests {
     fn a_guns_cells_are_headings_from_the_right_round_to_the_left() {
         for name in ["anti_air_gun_pit", "anti_air_gun_pit_modern"] {
             let clip = &catalog()[name][0];
-            assert_eq!(clip.team.as_deref(), Some(format!("{name}_team").as_str()));
+            let team = clip.team.as_ref().expect("its owner's colours");
+            assert_eq!(team.image, format!("{name}_team"));
+            assert_eq!(team.frames, clip.frames);
             assert_eq!(clip.toward(0.0), clip.cell_rect(0));
             assert_eq!(clip.toward(TAU - 0.01), clip.cell_rect(0));
             let step = TAU / clip.frames as f32;
@@ -541,9 +551,9 @@ mod tests {
                 "{name}"
             );
             for clip in clips {
-                for image in std::iter::once(&clip.image).chain(&clip.team) {
+                for clip in std::iter::once(clip).chain(clip.team.as_deref()) {
                     let mut header = [0; 24];
-                    std::fs::File::open(assets.join(format!("activity/{image}.png")))
+                    std::fs::File::open(assets.join(format!("activity/{}.png", clip.image)))
                         .unwrap()
                         .read_exact(&mut header)
                         .unwrap();
