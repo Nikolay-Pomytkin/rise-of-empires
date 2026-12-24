@@ -7,6 +7,7 @@
 pub(crate) mod activity;
 mod art;
 mod auto_scale;
+mod bindings;
 mod borders;
 mod building;
 pub mod curved_walls;
@@ -57,6 +58,7 @@ impl Plugin for RenderPlugin {
         app.add_plugins((SceneryPlugin, sunlight::SunlightPlugin, wind::WindPlugin));
         app.add_plugins((decoding::DecodingPlugin, sheets::SheetPlugin));
         app.add_plugins((
+            bindings::BindingsPlugin,
             WaterPlugin,
             RoadMaterialPlugin,
             LineMaterialPlugin,
