@@ -529,6 +529,7 @@ fn a_town_left_half_built_is_in_no_later_match() {
         .init_resource::<crate::replay::PendingReplay>()
         .init_resource::<presentation::VisualMap>()
         .init_resource::<presentation::NodeVisuals>()
+        .init_resource::<crate::render::ShownBars>()
         .init_resource::<crate::input::BuildingPlacementState>()
         .add_systems(OnEnter(GameState::InGame), session::begin_match)
         .add_systems(OnEnter(GameState::MainMenu), presentation::teardown_match);

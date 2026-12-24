@@ -23,9 +23,8 @@ use crate::overlays::{
     Silhouette, TeamLayer,
 };
 use crate::render::{
-    layers, spawn_doodads, spawn_terrain_chunks, team_rgb, update_fill, ArtAssets, CitizenAnim,
-    DoodadAssets, HealthBar, HealthBarArt, HealthFill, PlacementGhost, TerrainAssets, TerrainChunk,
-    SQUARE_RING_LINE,
+    layers, place_bars, spawn_doodads, spawn_terrain_chunks, team_rgb, ArtAssets, CitizenAnim,
+    DoodadAssets, PlacementGhost, ShownBars, TerrainAssets, TerrainChunk, SQUARE_RING_LINE,
 };
 use crate::session::SimSession;
 
@@ -171,7 +170,8 @@ struct VisualLink {
     root: Entity,
     ring: Entity,
     footprint: f32,
-    bar: Option<Entity>,
+    /// How wide its health bar is, in world px, if it has one.
+    bar: Option<f32>,
     /// Only visible, unfinished buildings have any active site layers.
     site: Site,
     /// Height of the health bar above the ground point, in world px.
@@ -200,6 +200,15 @@ struct VisualLink {
     /// Gates change orientation and fitting. Cities grow within an era.
     building_variant: Option<&'static str>,
     building_view: Option<BuildingView>,
+}
+
+impl VisualLink {
+    /// Show how healthy it is, over where it stands on `screen`.
+    fn show_bar(&self, bars: &mut ShownBars, screen: Vec2, ratio: f32) {
+        if let Some(width) = self.bar {
+            bars.show(screen + Vec2::Y * self.bar_height, width, ratio);
+        }
+    }
 }
 
 /// Whether `entity` is a merchant camped at a rare site, drawn as its camp.
@@ -356,6 +365,7 @@ impl Plugin for PresentationPlugin {
                 Update,
                 (
                     sync_presentation,
+                    place_bars,
                     destruction::scorch,
                     destruction::collapse,
                     destruction::settle,
@@ -475,7 +485,7 @@ fn spawn_terrain(
 pub(crate) fn teardown_match(
     mut commands: Commands,
     mut session: NonSendMut<SimSession>,
-    (mut map, mut nodes): (ResMut<VisualMap>, ResMut<NodeVisuals>),
+    (mut map, mut nodes, mut bars): (ResMut<VisualMap>, ResMut<NodeVisuals>, ResMut<ShownBars>),
     mut placement: ResMut<BuildingPlacementState>,
     mut roster: ResMut<crate::session::MatchRoster>,
     visuals: Query<
@@ -485,7 +495,6 @@ pub(crate) fn teardown_match(
             With<destruction::Remains>,
             With<TerrainChunk>,
             With<SelectionRing>,
-            With<HealthBar>,
             With<PlacementGhost>,
             With<crate::render::PlanMark>,
             With<Scaffold>,
@@ -500,42 +509,12 @@ pub(crate) fn teardown_match(
     for entity in visuals.iter() {
         commands.entity(entity).despawn();
     }
+    bars.clear(&mut commands);
     map.entities.clear();
     *nodes = NodeVisuals::default();
     *placement = BuildingPlacementState::default();
     *session = SimSession::default();
     roster.seats.clear();
-}
-
-type BarQuery<'w, 's> = Query<
-    'w,
-    's,
-    (
-        &'static HealthBar,
-        &'static mut Transform,
-        &'static mut Visibility,
-    ),
-    (
-        Without<SimVisual>,
-        Without<SelectionRing>,
-        Without<HealthFill>,
-    ),
->;
-
-type FillFilter = (
-    With<HealthFill>,
-    Without<HealthBar>,
-    Without<SimVisual>,
-    Without<SelectionRing>,
-    Without<Scaffold>,
-);
-
-/// Health bars and their fills, as [`sync_presentation`] moves them.
-#[derive(SystemParam)]
-pub struct HealthBars<'w, 's> {
-    art: Res<'w, HealthBarArt>,
-    bars: BarQuery<'w, 's>,
-    fills: Query<'w, 's, (&'static mut Transform, &'static mut Sprite), FillFilter>,
 }
 
 /// Keeps [`sync_presentation`] within Bevy's system parameter limit.
@@ -571,7 +550,7 @@ pub fn sync_presentation(
         (&mut Transform, &mut Visibility, &mut Sprite),
         (With<SelectionRing>, Without<SimVisual>),
     >,
-    mut health_bars: HealthBars,
+    mut bars: ResMut<ShownBars>,
     mut worksites: Worksites,
 ) {
     let Some(current) = session.current.as_ref() else {
@@ -693,8 +672,12 @@ pub fn sync_presentation(
             && hud
                 .curved_network
                 .hide_wall_post(crate::render::walls::tile_of(entity));
+        let screen = grid_to_screen(shown.x, shown.y);
         let mut existing = map.entities.get_mut(&entity.id);
         if let Some(link) = existing.as_deref_mut() {
+            if show_bar {
+                link.show_bar(&mut bars, screen, ratio);
+            }
             // A new era that looks the same: nothing to draw again. But only
             // once its looks are loaded: until then the new era looks like
             // the old one because its art isn't there yet (an `age` cheat,
@@ -720,7 +703,6 @@ pub fn sync_presentation(
                 link.building_view = Some(view);
             }
         }
-        let screen = grid_to_screen(shown.x, shown.y);
         let z = object_depth(entity.entity_type, shown);
         let mut body_alpha = 1.;
         let mut site = Site::default();
@@ -779,7 +761,6 @@ pub fn sync_presentation(
             let link = spawn_visual(
                 &mut commands,
                 art.as_deref(),
-                &health_bars.art,
                 entity,
                 shown,
                 screen,
@@ -817,8 +798,8 @@ pub fn sync_presentation(
                 // Hidden from the first frame, so nothing flashes up in the fog.
                 commands.entity(link.root).insert(Visibility::Hidden);
             }
-            if let Some(bar) = link.bar.filter(|_| !show_bar) {
-                commands.entity(bar).insert(Visibility::Hidden);
+            if show_bar {
+                link.show_bar(&mut bars, screen, ratio);
             }
             if matches!(entity.entity_type, EntityType::Building(b) if b.is_wall()) {
                 map.wall_revision = map.wall_revision.wrapping_add(1);
@@ -908,23 +889,6 @@ pub fn sync_presentation(
             } else {
                 Visibility::Hidden
             });
-        }
-        if let Some(bar) = link.bar {
-            if let Ok((bar_info, mut transform, mut visibility)) = health_bars.bars.get_mut(bar) {
-                visibility.set_if_neq(shown_if(show_bar));
-                transform.translation =
-                    Vec3::new(screen.x, screen.y + link.bar_height, layers::OVERLAY);
-                if let Ok((mut fill_transform, mut fill)) = health_bars.fills.get_mut(bar_info.fill)
-                {
-                    update_fill(
-                        &mut fill,
-                        &mut fill_transform,
-                        bar_info.width,
-                        ratio,
-                        health_color(ratio),
-                    );
-                }
-            }
         }
     }
 
@@ -1550,7 +1514,6 @@ fn direction_index(v: Vec2, directions: usize) -> usize {
 fn spawn_visual(
     commands: &mut Commands,
     art: Option<&ArtAssets>,
-    bar_art: &HealthBarArt,
     entity: &EntitySnapshot,
     grid: Vec2,
     screen: Vec2,
@@ -1846,26 +1809,13 @@ fn spawn_visual(
         ))
         .id();
 
-    let bar_height = top + 6.0;
-    let bar = entity.health.map(|_| {
-        let width = (footprint * 0.7).clamp(28.0, 90.0);
-        let ratio = health_ratio(entity);
-        bar_art.spawn(
-            commands,
-            width,
-            ratio,
-            health_color(ratio),
-            Vec3::new(screen.x, screen.y + bar_height, layers::OVERLAY),
-        )
-    });
-
     VisualLink {
         root,
         ring,
         footprint,
-        bar,
+        bar: entity.health.map(|_| (footprint * 0.7).clamp(28.0, 90.0)),
         site,
-        bar_height,
+        bar_height: top + 6.0,
         silhouette,
         owner: entity.owner,
         kind: entity.entity_type,
@@ -1991,9 +1941,6 @@ fn despawn_link(
             commands.entity(layer).despawn();
         }
     }
-    if let Some(bar) = link.bar {
-        commands.entity(bar).despawn();
-    }
     if let Some(silhouette) = link.silhouette {
         commands.entity(silhouette).despawn();
     }
@@ -2101,14 +2048,6 @@ fn health_ratio(entity: &EntitySnapshot) -> f32 {
     match entity.health {
         Some((current, max)) if max > 0 => current as f32 / max as f32,
         _ => 1.0,
-    }
-}
-
-fn health_color(ratio: f32) -> Color {
-    if ratio > 0.35 {
-        Color::srgb(0.55, 0.8, 0.5)
-    } else {
-        Color::srgb(0.85, 0.42, 0.33)
     }
 }
 
@@ -2276,7 +2215,7 @@ mod tests {
         world.init_resource::<Assets<Image>>();
         world.init_resource::<Assets<Mesh>>();
         world.init_resource::<Assets<CurvedWallMaterial>>();
-        world.init_resource::<HealthBarArt>();
+        world.init_resource::<ShownBars>();
         world.init_resource::<CurvedWallNetwork>();
         world.init_resource::<DrawnCurvedWalls>();
         world.init_resource::<VisualMap>();
@@ -2332,6 +2271,7 @@ mod tests {
             world.get::<Visibility>(link.ring),
             Some(&Visibility::Visible)
         );
+        assert_eq!(world.resource_mut::<ShownBars>().ratios(), [1.0]);
         world.resource_mut::<SelectionState>().selected.clear();
         {
             let mut session = world.non_send_mut::<SimSession>();
@@ -2344,10 +2284,7 @@ mod tests {
             world.get::<Visibility>(link.ring),
             Some(&Visibility::Hidden)
         );
-        assert_eq!(
-            world.get::<Visibility>(link.bar.unwrap()),
-            Some(&Visibility::Inherited)
-        );
+        assert_eq!(world.resource_mut::<ShownBars>().ratios(), [0.4]);
         for (child, parent, mesh, material) in before {
             assert_eq!(world.get::<Mesh2d>(child).unwrap().0.id(), mesh);
             let after = world
