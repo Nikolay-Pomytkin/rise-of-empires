@@ -1,0 +1,75 @@
+m1-hard-riverlands-1048 ./march-tn3 map=riverlands seed=1048 level=hard mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-medium-riverlands-1048 ./march-tn3 map=riverlands seed=1048 level=medium mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-easy-riverlands-1048 ./march-tn3 map=riverlands seed=1048 level=easy mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-hard-inland-sea-1048 ./march-tn3 map=inland-sea seed=1048 level=hard mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-medium-inland-sea-1048 ./march-tn3 map=inland-sea seed=1048 level=medium mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-easy-inland-sea-1048 ./march-tn3 map=inland-sea seed=1048 level=easy mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-hard-twin-bays-1048 ./march-tn3 map=twin-bays seed=1048 level=hard mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-medium-twin-bays-1048 ./march-tn3 map=twin-bays seed=1048 level=medium mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-easy-twin-bays-1048 ./march-tn3 map=twin-bays seed=1048 level=easy mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-hard-islands-1048 ./march-tn3 map=islands seed=1048 level=hard mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-medium-islands-1048 ./march-tn3 map=islands seed=1048 level=medium mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-easy-islands-1048 ./march-tn3 map=islands seed=1048 level=easy mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-hard-east-west-1048 ./march-tn3 map=east-west seed=1048 level=hard mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-medium-east-west-1048 ./march-tn3 map=east-west seed=1048 level=medium mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-easy-east-west-1048 ./march-tn3 map=east-west seed=1048 level=easy mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-hard-north-south-1048 ./march-tn3 map=north-south seed=1048 level=hard mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-medium-north-south-1048 ./march-tn3 map=north-south seed=1048 level=medium mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-easy-north-south-1048 ./march-tn3 map=north-south seed=1048 level=easy mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-hard-riverlands-2077 ./march-tn3 map=riverlands seed=2077 level=hard mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-medium-riverlands-2077 ./march-tn3 map=riverlands seed=2077 level=medium mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-easy-riverlands-2077 ./march-tn3 map=riverlands seed=2077 level=easy mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-hard-inland-sea-2077 ./march-tn3 map=inland-sea seed=2077 level=hard mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-medium-inland-sea-2077 ./march-tn3 map=inland-sea seed=2077 level=medium mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-easy-inland-sea-2077 ./march-tn3 map=inland-sea seed=2077 level=easy mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-hard-twin-bays-2077 ./march-tn3 map=twin-bays seed=2077 level=hard mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-medium-twin-bays-2077 ./march-tn3 map=twin-bays seed=2077 level=medium mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-easy-twin-bays-2077 ./march-tn3 map=twin-bays seed=2077 level=easy mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-hard-islands-2077 ./march-tn3 map=islands seed=2077 level=hard mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-medium-islands-2077 ./march-tn3 map=islands seed=2077 level=medium mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-easy-islands-2077 ./march-tn3 map=islands seed=2077 level=easy mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-hard-east-west-2077 ./march-tn3 map=east-west seed=2077 level=hard mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-medium-east-west-2077 ./march-tn3 map=east-west seed=2077 level=medium mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-easy-east-west-2077 ./march-tn3 map=east-west seed=2077 level=easy mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-hard-north-south-2077 ./march-tn3 map=north-south seed=2077 level=hard mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-medium-north-south-2077 ./march-tn3 map=north-south seed=2077 level=medium mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m1-easy-north-south-2077 ./march-tn3 map=north-south seed=2077 level=easy mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m2-hard-riverlands-3033 ./march-tn3 map=riverlands seed=3033 level=hard mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m2-medium-riverlands-3033 ./march-tn3 map=riverlands seed=3033 level=medium mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m2-easy-riverlands-3033 ./march-tn3 map=riverlands seed=3033 level=easy mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m2-hard-inland-sea-3033 ./march-tn3 map=inland-sea seed=3033 level=hard mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m2-medium-inland-sea-3033 ./march-tn3 map=inland-sea seed=3033 level=medium mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m2-easy-inland-sea-3033 ./march-tn3 map=inland-sea seed=3033 level=easy mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m2-hard-twin-bays-3033 ./march-tn3 map=twin-bays seed=3033 level=hard mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m2-medium-twin-bays-3033 ./march-tn3 map=twin-bays seed=3033 level=medium mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m2-easy-twin-bays-3033 ./march-tn3 map=twin-bays seed=3033 level=easy mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m2-hard-riverlands-4111 ./march-tn3 map=riverlands seed=4111 level=hard mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m2-medium-riverlands-4111 ./march-tn3 map=riverlands seed=4111 level=medium mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m2-easy-riverlands-4111 ./march-tn3 map=riverlands seed=4111 level=easy mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m2-hard-inland-sea-4111 ./march-tn3 map=inland-sea seed=4111 level=hard mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m2-medium-inland-sea-4111 ./march-tn3 map=inland-sea seed=4111 level=medium mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m2-easy-inland-sea-4111 ./march-tn3 map=inland-sea seed=4111 level=easy mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m2-hard-twin-bays-4111 ./march-tn3 map=twin-bays seed=4111 level=hard mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m2-medium-twin-bays-4111 ./march-tn3 map=twin-bays seed=4111 level=medium mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m2-easy-twin-bays-4111 ./march-tn3 map=twin-bays seed=4111 level=easy mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m2-hard-riverlands-5190 ./march-tn3 map=riverlands seed=5190 level=hard mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m2-medium-riverlands-5190 ./march-tn3 map=riverlands seed=5190 level=medium mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m2-easy-riverlands-5190 ./march-tn3 map=riverlands seed=5190 level=easy mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m2-hard-inland-sea-5190 ./march-tn3 map=inland-sea seed=5190 level=hard mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m2-medium-inland-sea-5190 ./march-tn3 map=inland-sea seed=5190 level=medium mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m2-easy-inland-sea-5190 ./march-tn3 map=inland-sea seed=5190 level=easy mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m2-hard-twin-bays-5190 ./march-tn3 map=twin-bays seed=5190 level=hard mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m2-medium-twin-bays-5190 ./march-tn3 map=twin-bays seed=5190 level=medium mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m2-easy-twin-bays-5190 ./march-tn3 map=twin-bays seed=5190 level=easy mine=hard from=12 to=36 every=4 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m3-easy-riverlands-1048 ./march-tn3 map=riverlands seed=1048 level=easy mine=hard from=16 to=36 every=5 walls=1,3 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m3-easy-inland-sea-1048 ./march-tn3 map=inland-sea seed=1048 level=easy mine=hard from=16 to=36 every=5 walls=1,3 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m3-easy-twin-bays-1048 ./march-tn3 map=twin-bays seed=1048 level=easy mine=hard from=16 to=36 every=5 walls=1,3 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m3-easy-riverlands-2077 ./march-tn3 map=riverlands seed=2077 level=easy mine=hard from=16 to=36 every=5 walls=1,3 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m3-easy-inland-sea-2077 ./march-tn3 map=inland-sea seed=2077 level=easy mine=hard from=16 to=36 every=5 walls=1,3 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m3-easy-twin-bays-2077 ./march-tn3 map=twin-bays seed=2077 level=easy mine=hard from=16 to=36 every=5 walls=1,3 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m3-easy-riverlands-3033 ./march-tn3 map=riverlands seed=3033 level=easy mine=hard from=16 to=36 every=5 walls=1,3 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m3-easy-inland-sea-3033 ./march-tn3 map=inland-sea seed=3033 level=easy mine=hard from=16 to=36 every=5 walls=1,3 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m3-easy-twin-bays-3033 ./march-tn3 map=twin-bays seed=3033 level=easy mine=hard from=16 to=36 every=5 walls=1,3 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m3-easy-riverlands-4111 ./march-tn3 map=riverlands seed=4111 level=easy mine=hard from=16 to=36 every=5 walls=1,3 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m3-easy-inland-sea-4111 ./march-tn3 map=inland-sea seed=4111 level=easy mine=hard from=16 to=36 every=5 walls=1,3 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
+m3-easy-twin-bays-4111 ./march-tn3 map=twin-bays seed=4111 level=easy mine=hard from=16 to=36 every=5 walls=1,3 rules=new,was:TURNS=0,without:TURNPARTS=strike+near+pass+cut
