@@ -241,12 +241,12 @@ You lead one of nine empires under one of its two leaders. The empire sets the l
 
 | Empire | Bonuses | Leaders |
 |---|---|---|
-| British Empire | +10% wood, taxes up 25%; 100 more food | Elizabeth I: warships +1 armour, 15% faster, archers +10% attack. Victoria: units train 10% faster, caravans paid 10% more |
+| British Empire | +10% wood, taxes up 25%; 100 more food | Elizabeth I: warships +1 armour, 15% faster, archers +10% attack. Victoria: units train 10% faster, caravans paid 10% more, research 5% cheaper and faster |
 | Chinese Empire | research 10% cheaper and faster, borders 1 tile further; 100 more stone | Qin Shi Huang: buildings go up 10% faster, archers +1 armour. Wu Zetian: archers +10% attack, 10% faster |
-| French Empire | +10% food, cavalry +1 armour; 100 more food | Louis XIV: taxes up 50% (a gold a minute for every 60 land tiles inside your borders, before any Taxation research), 100 more storage of each resource. Napoleon: units train 10% faster, catapults +15% attack |
-| Greek City-States | +15% knowledge, caravans paid 15% more; 100 more food | Alexander: cavalry +10% attack, 10% faster, +10% food. Pericles: infantry +1 armour, research 5% cheaper and faster |
+| French Empire | +10% food, cavalry +1 armour; 100 more food | Louis XIV: taxes up 50% (a gold a minute for every 60 land tiles inside your borders, before any Taxation research), 100 more storage of each resource, research 5% cheaper and faster. Napoleon: units train 10% faster, catapults +15% attack |
+| Greek City-States | +15% knowledge, caravans paid 15% more; 100 more food | Alexander: cavalry +10% attack, 10% faster, +10% food. Pericles: infantry +1 armour, enemies on your land lose 1 more HP a second |
 | Japanese Shogunate | +10% food, units train 10% faster; 100 more food | Oda Nobunaga: infantry and archers +10% attack. Tokugawa Ieyasu: infantry +1 armour, wounded units heal 1 more HP a second at home |
-| Korean Kingdom | +10% knowledge, enemies on your land lose 1 more HP a second; 100 more stone | Sejong: research 5% cheaper and faster, +10% food. Yi Sun-sin: warships +15% attack, +1 armour |
+| Korean Kingdom | +10% knowledge, enemies on your land lose 1 more HP a second; 100 more stone | Sejong: research 5% cheaper and faster, +10% food. Yi Sun-sin: warships +15% attack, +1 armour, +10% food |
 | Roman Empire | +10% stone, buildings go up 10% faster; 100 more stone | Julius Caesar: infantry +10% attack, 10% faster. Augustus: +10% food, borders 1 tile further |
 | Russian Empire | +10% wood, enemies on your land lose 2 more HP a second; 100 more wood | Ivan IV: infantry, catapults and trebuchets +10% attack. Peter I: warships +10% attack, buildings go up 10% faster |
 | Spanish Empire | taxes up 25%, 1 more city allowed; 100 more food | Isabella I: a level of Religion without the research (temples push borders 1 tile further, the cities they arm shoot 1 tile further, cities have 25% more hit points), scouts 20% faster, and land units 20% faster on water. Philip II: +10 gold a minute, infantry +1 armour |

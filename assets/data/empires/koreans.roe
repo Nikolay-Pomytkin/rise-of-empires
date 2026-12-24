@@ -50,10 +50,11 @@
             id: LeaderId("yi_sun_sin"),
             name: "Yi Sun-sin",
             title: "The Admiral",
-            description: "Never lost a battle at sea. His armoured turtle ships broke fleets many times the size of his own.",
+            description: "Never lost a battle at sea. His armoured turtle ships broke fleets many times the size of his own, and the farms he laid out by his harbours fed his men.",
             effects: [
                 AttackBonus(unit: Warship, percent: 15),
                 ArmorBonus(unit: Warship, amount: 1),
+                GatherRateBonus(resource: Food, percent: 10),
             ],
         ),
     ],

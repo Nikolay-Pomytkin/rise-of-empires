@@ -39,10 +39,11 @@
             id: LeaderId("louis_xiv"),
             name: "Louis XIV",
             title: "The Sun King",
-            description: "Ruled for seventy-two years from Versailles. His ministers taxed a whole kingdom and filled the royal storehouses.",
+            description: "Ruled for seventy-two years from Versailles. His ministers taxed a whole kingdom and filled the royal storehouses, and his Academy of Sciences drew scholars from all of Europe.",
             effects: [
                 Taxation(percent: 50),
                 StorageBonus(amount: 100),
+                ResearchDiscount(percent: 5),
             ],
         ),
         (

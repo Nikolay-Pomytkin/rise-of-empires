@@ -49,10 +49,11 @@
             id: LeaderId("victoria"),
             name: "Victoria",
             title: "The Empress",
-            description: "Reigned over an industrial empire on which the sun never set. Her workshops and railways out-produce any rival.",
+            description: "Reigned over an industrial empire on which the sun never set. Her workshops and railways out-produce any rival, and her Great Exhibition brought the world's inventors to London.",
             effects: [
                 ProductionSpeedBonus(percent: 10),
                 TradeBonus(percent: 10),
+                ResearchDiscount(percent: 5),
             ],
         ),
     ],

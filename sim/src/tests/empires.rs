@@ -471,12 +471,14 @@ fn the_french_koreans_and_spanish_bring_what_their_files_say() {
     let (_, plain) = leading("romans", "julius_caesar");
 
     // The French: richer fields and armoured horse; Louis XIV taxes his
-    // lands from the start and stores more, Napoleon drills and shoots.
+    // lands from the start, stores more and keeps an academy, Napoleon
+    // drills and shoots.
     let (_, louis) = leading("french", "louis_xiv");
     assert_eq!(louis.gather_rate_bonus.get(&ResourceType::Food), Some(&10));
     assert_eq!(louis.armor_bonus.get(&UnitType::Cavalry), Some(&1));
     assert_eq!(louis.tax_percent, 50);
     assert_eq!(louis.storage_bonus, plain.storage_bonus + 100);
+    assert_eq!(louis.research_discount, plain.research_discount + 5);
     let (_, napoleon) = leading("french", "napoleon");
     assert_eq!(napoleon.tax_percent, 0);
     assert_eq!(
@@ -502,6 +504,7 @@ fn the_french_koreans_and_spanish_bring_what_their_files_say() {
         assert_eq!(yi.attack_percent.get(&ship), Some(&15));
         assert_eq!(yi.armor(ship), 1);
     }
+    assert_eq!(yi.gather_rate_bonus.get(&ResourceType::Food), Some(&10));
 
     // The Spanish: taxes from the start, and a second city before any
     // research. Isabella's faith is a level of religion; her scouts hurry,
@@ -544,6 +547,25 @@ fn archers_and_grain_back_the_leaders_of_ships_horses_and_frontiers() {
     let (_, augustus) = leading("romans", "augustus");
     assert_eq!(augustus.build_speed_bonus, caesar.build_speed_bonus);
     assert_eq!((food(&augustus), food(&caesar)), (Some(10), None));
+}
+
+#[test]
+fn victoria_learns_and_pericles_lets_invaders_wear_themselves_out() {
+    let (_, plain) = leading("romans", "julius_caesar");
+    // Victoria's inventors make research cheaper, beside her workshops and
+    // her trade.
+    let (_, victoria) = leading("british", "victoria");
+    assert_eq!(victoria.research_discount, plain.research_discount + 5);
+    let training = plain.production_speed_bonus + 10;
+    assert_eq!(victoria.production_speed_bonus, training);
+    assert_eq!(victoria.trade_bonus, plain.trade_bonus + 10);
+    // Pericles pays for research what Alexander does, but his land costs
+    // invaders more, and his infantry stand firmer.
+    let (_, pericles) = leading("greeks", "pericles");
+    let (_, alexander) = leading("greeks", "alexander");
+    assert_eq!(pericles.research_discount, alexander.research_discount);
+    assert_eq!(pericles.attrition_bonus, alexander.attrition_bonus + 1);
+    assert_eq!(pericles.armor(UnitType::Infantry), 1);
 }
 
 #[test]
