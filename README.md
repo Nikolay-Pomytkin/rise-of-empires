@@ -336,7 +336,8 @@ An airfield trains **Biplane Squadrons** (60 food, 140 gold and 60 oil for three
 - **How far:** Biplanes fly up to 90 tiles from their airfield, Fighter-Bombers up to 230. A ring shows it while you choose a place, with the enemy guns in sight that they would have to pass.
 - **Oil:** each flight burns 10 a squadron as it takes off, and takes 30 seconds to rearm from. With none, they stay on the ground.
 - **Bombs** are for buildings, ships and siege engines: they do 15% of their attack to soldiers. They never bring a city below a quarter of its hit points, nor touch a finished wonder, so taking a city is for soldiers.
-- **Meeting a raid:** you are warned once raiders are within 60 tiles of what they are after, and your squadrons at home go up by themselves if it is within 40 tiles of them.
+- **At a glance:** a plane stands on the airfield for each squadron at home. A squadron flies with three planes, two or one, as its hit points go.
+- **Meeting a raid:** a siren warns you once raiders are within 60 tiles of what they are after, and your squadrons at home go up by themselves if it is within 40 tiles of them.
 - **What brings them down:** anti-air guns, other squadrons once their own bombs are gone, Riflemen, Dragoons and what those become, who shoot at aircraft overhead while nobody on the ground keeps them busy, and Destroyers, whose guns for it fire whatever else the ship is doing. No other ship can do anything about them. One gun or one Destroyer lets most of a raid through; two or three together shoot most of it down.
 - **Losing an airfield:** the squadrons on the ground are lost with it, whether it is destroyed or captured. Those in the air make for your nearest other airfield with room, or circle for 20 seconds in case one comes free, and are lost.
 

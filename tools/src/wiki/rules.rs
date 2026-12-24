@@ -862,10 +862,11 @@ fn aircraft(data: &Data) -> String {
             flight.oil, flight.rearm_seconds
         ),
         format!(
-            "Squadrons at home go up by themselves to meet a raid on anything of yours within {} tiles of them. You are warned, and they take off, once the raiders are within {} tiles of what they are after.",
+            "Squadrons at home go up by themselves to meet a raid on anything of yours within {} tiles of them. A siren warns you, and they take off, once the raiders are within {} tiles of what they are after.",
             tiles(shared::GUARD_RADIUS),
             tiles(shared::RAID_WARNING)
         ),
+        "A plane stands on the airfield for each squadron at home, so you see at a glance who is out. A squadron flies with three planes, two or one, as its hit points go.".to_owned(),
         format!(
             "Bombs do {}% of their attack to soldiers, and never bring a city below {}% of its hit points: taking one is for soldiers.",
             squadron.vs_units,
