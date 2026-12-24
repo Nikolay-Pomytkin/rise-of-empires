@@ -81,6 +81,8 @@ pub(super) fn two_player_match(victory: VictoryCondition) -> (SimRuntime, Vec<Sk
     let setup = SkirmishSetup {
         extra_humans: 1,
         victory,
+        // The tests know the land this seed gives without.
+        fair_starts: false,
         ..SkirmishSetup::default()
     };
     let (mut runtime, bases) = SimRuntime::start_match(20, 4242, &setup);
@@ -860,7 +862,7 @@ fn looted(runtime: &SimRuntime, player: PlayerId) -> ResourceBundle {
 }
 
 /// Bring `building` down at once, struck last by `by` (or by nobody).
-fn bring_down(runtime: &mut SimRuntime, building: EntityId, by: Option<PlayerId>) {
+pub(super) fn bring_down(runtime: &mut SimRuntime, building: EntityId, by: Option<PlayerId>) {
     let fallen = runtime.sim_world_mut().get_bevy_entity(building).unwrap();
     runtime
         .world_mut()
