@@ -75,6 +75,8 @@ fn an_army_and_another_island() -> (SimRuntime, Vec<EntityId>, (f32, f32)) {
     let setup = SkirmishSetup {
         map: MapKind::Islands,
         extra_humans: 1,
+        // The tests know the land this seed gives without.
+        fair_starts: false,
         ..SkirmishSetup::default()
     };
     let (mut runtime, bases) = SimRuntime::start_match(TICK_RATE, 31, &setup);

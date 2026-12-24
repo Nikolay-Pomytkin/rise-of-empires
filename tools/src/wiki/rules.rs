@@ -905,8 +905,8 @@ fn maps(data: &Data) -> Page {
     for kind in MapKind::CHOICES {
         let layout = match kind {
             MapKind::Islands => "Each empire has an island of its own. This is the default map.",
-            MapKind::EastWest => "A channel separates the western and eastern continents. Players alternate sides.",
-            MapKind::NorthSouth => "A channel separates the northern and southern continents. Players alternate sides.",
+            MapKind::EastWest => "A channel separates the western and eastern continents, with half of the players on each.",
+            MapKind::NorthSouth => "A channel separates the northern and southern continents, with half of the players on each.",
             MapKind::Riverlands => "Two tributaries join and flow to the sea. Ships can sail upriver from the coast. Land units can walk around the sources or row across after you build a dockyard.",
             MapKind::InlandSea => "A continuous ring of land surrounds a central sea dotted with islands. March around the shore or take a ship across.",
             MapKind::TwinBays => "Two bays cut into opposite coasts. The land bridge between them gives armies a short route across the mainland.",
@@ -935,7 +935,7 @@ fn maps(data: &Data) -> Page {
             "Every start has a forest of {} trees and a mountain of {} peaks nearby.",
             data.start.forest, data.start.peaks
         ),
-        "Starts are placed at random, at least 50 tiles apart.".to_owned(),
+        "Starts are placed at random, at least 50 tiles apart and about equally far from their rivals. The match seed decides who gets which.".to_owned(),
         "Elsewhere, forests have 4 to 16 trees and mountains 3 to 9 peaks.".to_owned(),
         "Fish are most plentiful along the coasts.".to_owned(),
     ]));

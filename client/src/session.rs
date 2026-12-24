@@ -128,13 +128,7 @@ impl MatchInfo {
         setup: &SkirmishSetup,
         (mut nodes, mut rares): (Vec<MapNode>, Vec<shared::MapRare>),
     ) -> Self {
-        let map = GameMap::generate_with_opening(
-            setup.map,
-            seed,
-            sim::WORLD_HALF_EXTENT as i32,
-            usize::from(setup.player_count()),
-            setup.opening,
-        );
+        let map = GameMap::for_match(setup, seed, sim::WORLD_HALF_EXTENT as i32);
         nodes.sort_unstable_by_key(|node| node.id);
         rares.sort_unstable_by_key(|site| site.id);
         Self {
@@ -1416,7 +1410,11 @@ pub fn begin_match(
     if let Some(capture) = dev_capture {
         autosave.begin(0);
         pins.clear();
-        let skirmish = setup.skirmish_setup();
+        // The scenes stand on the land as it was before fair starts.
+        let skirmish = SkirmishSetup {
+            fair_starts: false,
+            ..setup.skirmish_setup()
+        };
         let seed = crate::dev_capture::DEV_CAPTURE_SEED;
         let colors = crate::render::match_colors(setup.color);
         crate::render::set_player_colors(colors);

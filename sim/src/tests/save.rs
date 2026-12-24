@@ -245,6 +245,33 @@ fn a_match_saved_right_after_it_is_restored_is_the_same_save() {
 }
 
 #[test]
+fn matches_saved_before_fair_starts_find_their_world() {
+    // What the map, the trees, the fish and all came to then, for four.
+    let before = [
+        ("Islands", 2024, 5184993258859162913),
+        ("EastWest", 99, 4098986554549064385),
+        ("Riverlands", 12345, 17647946184841146161),
+    ];
+    for (map, seed, world) in before {
+        // The setup as a save from then has it.
+        let setup = format!("(map: {map}, ai_opponents: 3, difficulty: Hard)");
+        let setup: SkirmishSetup = ron::from_str(&setup).expect("a setup");
+        let (mut runtime, _) = SimRuntime::start_match(TICK_RATE, seed, &setup);
+        let saved = runtime.save().expect("a match that was set up");
+        assert_eq!(saved.world, world, "{map}");
+        // And a new match on the same map isn't that one.
+        let fair = SkirmishSetup {
+            fair_starts: true,
+            ..setup
+        };
+        let (mut runtime, _) = SimRuntime::start_match(TICK_RATE, seed, &fair);
+        let now = runtime.save().expect("a match that was set up");
+        assert_ne!(now.world, world, "{map}");
+        assert!(SimRuntime::restore(&through_a_file(&now)).is_ok(), "{map}");
+    }
+}
+
+#[test]
 fn a_save_of_another_world_is_refused() {
     let (mut runtime, _) =
         SimRuntime::start_match(TICK_RATE, 5, &setup(MapKind::Open, 1, AiDifficulty::Easy));
