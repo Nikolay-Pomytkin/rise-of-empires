@@ -315,13 +315,20 @@ pub(crate) fn order(armed: Armed, bases: Vec<EntityId>, at: Vec2, one: bool) -> 
 }
 
 /// A right click on the minimap with only air bases selected: raid what is
-/// there, or say why not. Whether the click was theirs.
+/// there, or say why not. A raid or cover that is still to be placed it puts
+/// away instead, as a right click on the map does. Whether the click was
+/// theirs.
 pub(crate) fn raid_from_afar(
     session: &mut SimSession,
     selection: &SelectionState,
+    armed: &mut Option<Armed>,
     at: Vec2,
     fog: Option<&FogOfWar>,
 ) -> bool {
+    if armed.is_some_and(Armed::flies) {
+        *armed = None;
+        return true;
+    }
     let me = selection.active_player;
     let bases = bases_selected(session, selection);
     let walks = !super::own_units_selected(session, selection).is_empty();
@@ -539,6 +546,35 @@ pub(crate) mod tests {
         let far = at(&world, Armed::Cover, &[1], 95., 0.);
         assert_eq!(far.problem, Some("Out of reach"));
         assert_eq!(far.label, "Out of reach");
+    }
+
+    #[test]
+    fn a_right_click_on_the_minimap_raids_or_puts_away_what_is_armed() {
+        let setup = shared::SkirmishSetup {
+            map: shared::MapKind::Open,
+            ..Default::default()
+        };
+        let mut session = SimSession::default();
+        session.start_remote(20, 1, &setup, ME);
+        session.keyframe(world());
+        let selection = SelectionState {
+            selected: vec![EntityId(1)],
+            ..Default::default()
+        };
+        let mut click = |armed: Option<Armed>| {
+            let mut left = armed;
+            let at = Vec2::new(80., 0.);
+            assert!(raid_from_afar(&mut session, &selection, &mut left, at, None));
+            (left, std::mem::take(&mut session.outgoing))
+        };
+        let (_, sent) = click(None);
+        assert!(matches!(sent[..], [GameCommand::Raid { .. }]), "{sent:?}");
+        // Not what they were about to say, and least of all the other.
+        for armed in [Armed::Raid, Armed::Cover] {
+            let (left, sent) = click(Some(armed));
+            assert_eq!(left, None);
+            assert!(sent.is_empty(), "{armed:?}: {sent:?}");
+        }
     }
 
     #[test]

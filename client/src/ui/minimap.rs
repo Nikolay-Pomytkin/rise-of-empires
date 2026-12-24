@@ -180,6 +180,7 @@ pub fn ui_minimap(
     mut session: NonSendMut<SimSession>,
     settings: Res<crate::settings::Settings>,
     news: Res<super::battle::BattleNews>,
+    mut input: ResMut<crate::input::InputState>,
     mut marks: Local<marks::Marks>,
 ) {
     // The fog overlay is the world's own fog texture. Building a second
@@ -305,7 +306,13 @@ pub fn ui_minimap(
         let grid = d.to_grid(pointer);
         if response.secondary_clicked()
             && d.contains(pointer)
-            && crate::input::sorties::raid_from_afar(&mut session, &selection, grid, fog.as_deref())
+            && crate::input::sorties::raid_from_afar(
+                &mut session,
+                &selection,
+                &mut input.armed,
+                grid,
+                fog.as_deref(),
+            )
         {
             // Air bases don't walk: their squadrons went.
         } else if response.secondary_clicked() && d.contains(pointer) && !selection.is_empty() {
