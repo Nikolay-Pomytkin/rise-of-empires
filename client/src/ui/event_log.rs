@@ -8,7 +8,7 @@
 //! only while the match runs (a local match paused, they wait), and the log
 //! is cleared out of a match.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
@@ -20,6 +20,7 @@ use super::theme::{self, palette};
 use crate::cities::CityNames;
 use crate::session::SimSession;
 use crate::settings::Settings;
+use crate::sound::{Cue, Told};
 
 /// The most lines shown at once.
 const LINES: usize = 6;
@@ -37,6 +38,8 @@ const LOG_MAX: f32 = 372.0;
 /// What kind of thing happened: it picks the line's colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Happening {
+    /// A city of the player's own, its town center finished.
+    Founded,
     Built,
     Trained,
     Gain,
@@ -49,12 +52,23 @@ pub enum Happening {
 impl Happening {
     fn color(self) -> Color32 {
         match self {
-            Happening::Built => palette::GOLD_BRIGHT,
+            Happening::Founded | Happening::Built => palette::GOLD_BRIGHT,
             Happening::Trained => palette::PARCHMENT,
             Happening::Gain => palette::BONUS,
             Happening::Research => palette::KNOWLEDGE,
             Happening::Loss => palette::DANGER,
             Happening::Note => palette::PARCHMENT_DIM,
+        }
+    }
+
+    /// What it sounds like, wherever the camera is. Research and ages have
+    /// their chimes, and a loss in battle has been heard already.
+    fn cue(self) -> Option<Cue> {
+        match self {
+            Happening::Founded => Some(Cue::Founded),
+            Happening::Built => Some(Cue::Built),
+            Happening::Trained => Some(Cue::Trained),
+            _ => None,
         }
     }
 
@@ -172,6 +186,8 @@ pub struct Names<'a> {
     pub age: &'a dyn Fn(&str) -> String,
     pub city: &'a dyn Fn(EntityId) -> Option<String>,
     pub rare: &'a dyn Fn(shared::Rare) -> String,
+    /// The foundations the player took back.
+    pub taken_back: &'a BTreeSet<EntityId>,
 }
 
 /// What happened between `before` and `now`, in the order it is logged.
@@ -194,7 +210,7 @@ pub fn happenings(before: &Seen, now: &Seen, names: &Names) -> Vec<(String, Happ
         if finished && !was_finished && !before.others.contains(id) {
             match (building, (names.city)(*id)) {
                 (BuildingType::TownCenter, Some(city)) => {
-                    out.push((format!("{city} founded"), Happening::Built));
+                    out.push((format!("{city} founded"), Happening::Founded));
                 }
                 _ => out.push((
                     format!("{} completed", (names.building)(building)),
@@ -228,14 +244,15 @@ pub fn happenings(before: &Seen, now: &Seen, names: &Names) -> Vec<(String, Happ
         .filter(|(id, _)| !now.buildings.contains_key(id) && !now.others.contains(id))
         .collect();
     lost.sort_by_key(|(id, _)| **id);
-    for (_, (building, finished)) in lost {
+    for (id, (building, finished)) in lost {
         let what = (names.building)(*building);
-        let line = if *finished {
-            format!("{what} destroyed")
+        out.push(if *finished {
+            (format!("{what} destroyed"), Happening::Loss)
+        } else if names.taken_back.contains(id) {
+            (format!("{what} foundation taken back"), Happening::Note)
         } else {
-            format!("{what} foundation removed")
-        };
-        out.push((line, Happening::Loss));
+            (format!("{what} foundation removed"), Happening::Loss)
+        });
     }
     let mut ids: Vec<&EntityId> = now.units.keys().collect();
     ids.sort();
@@ -352,6 +369,7 @@ pub fn track_events(
     session: NonSend<SimSession>,
     cities: Res<CityNames>,
     mut log: ResMut<EventLog>,
+    mut told: MessageWriter<Told>,
 ) {
     let paused = *state.get() == crate::game_state::GameState::Paused && !session.remote;
     if !paused {
@@ -360,12 +378,17 @@ pub fn track_events(
     let (Some(snapshot), Some(info)) = (session.current.as_ref(), session.info.as_ref()) else {
         return;
     };
-    let now = Seen::of(snapshot, session.player);
     let key = (session.seed, snapshot.tick);
-    let before = match &log.seen {
-        // A new match, or the same snapshot: start over or wait.
-        Some((seed, tick, _)) if *seed == key.0 && *tick == key.1 => return,
-        Some((seed, tick, before)) if *seed == key.0 && *tick < key.1 => before.clone(),
+    let last = log.seen.take();
+    // Most frames show the snapshot of the one before: nothing to look at.
+    if matches!(&last, Some((seed, tick, _)) if (*seed, *tick) == key) {
+        log.seen = last;
+        return;
+    }
+    let now = Seen::of(snapshot, session.player);
+    let before = match last {
+        Some((seed, tick, before)) if seed == key.0 && tick < key.1 => before,
+        // A new match: start over.
         _ => {
             log.lines.clear();
             log.seen = Some((key.0, key.1, now));
@@ -408,10 +431,12 @@ pub fn track_events(
         age: &age,
         city: &city,
         rare: &rare,
+        taken_back: &session.feedback.taken_back,
     };
     let at = log.clock;
     for (text, kind) in happenings(&before, &now, &names) {
         log.lines.push_back((text, kind, at));
+        told.write_batch(kind.cue().map(Told));
     }
     while log.lines.len() > LINES {
         log.lines.pop_front();
@@ -596,6 +621,9 @@ mod tests {
     use super::*;
     use shared::{ResourceType, UnitType};
 
+    /// Nothing was taken back.
+    static NONE: BTreeSet<EntityId> = BTreeSet::new();
+
     fn names_for_tests<'a>() -> Names<'a> {
         Names {
             unit: &|unit| format!("{unit:?}"),
@@ -607,7 +635,32 @@ mod tests {
             age: &|id| format!("age {id}"),
             city: &|id| (id == EntityId::new(1)).then(|| "Moscow".to_owned()),
             rare: &|rare| format!("{rare:?}"),
+            taken_back: &NONE,
         }
+    }
+
+    #[test]
+    fn a_foundation_taken_back_is_no_loss() {
+        let site = |id| (id, BuildingType::Farm, false);
+        let before = seen(&[], &[site(5), site(6)]);
+        let now = seen(&[], &[]);
+        let names = Names {
+            taken_back: &BTreeSet::from([EntityId::new(6)]),
+            ..names_for_tests()
+        };
+        assert_eq!(
+            happenings(&before, &now, &names),
+            [
+                ("Farm foundation removed".to_owned(), Happening::Loss),
+                ("Farm foundation taken back".to_owned(), Happening::Note),
+            ]
+        );
+        // An order that came too late: finished, and brought down later.
+        let finished = seen(&[], &[(6, BuildingType::Farm, true)]);
+        assert_eq!(
+            happenings(&finished, &now, &names),
+            [("Farm destroyed".to_owned(), Happening::Loss)]
+        );
     }
 
     fn seen(units: &[(u64, UnitType)], buildings: &[(u64, BuildingType, bool)]) -> Seen {
@@ -787,7 +840,7 @@ mod tests {
         assert_eq!(
             lines,
             [
-                ("Moscow founded".to_owned(), Happening::Built),
+                ("Moscow founded".to_owned(), Happening::Founded),
                 ("Researched tech masonry".to_owned(), Happening::Research),
                 ("age feudal reached".to_owned(), Happening::Research),
             ]

@@ -3,11 +3,11 @@
 use super::combat::{at, entity, no_mans_land, order, RIVAL};
 use super::economy::{rich_runtime, step, ME};
 use super::spawn_unit_at;
-use crate::data::{load_empire_data, parse_empires, rulers_of, standing_effect};
+use crate::data::{load_empire_data, parse_empires, rulers_of, standing_effect, EmpireData};
 use crate::*;
 use shared::*;
 
-fn ruler(empire: &str, leader: &str) -> Ruler {
+pub(super) fn ruler(empire: &str, leader: &str) -> Ruler {
     Ruler {
         empire: EmpireId::new(empire),
         leader: LeaderId::new(leader),
@@ -30,6 +30,7 @@ fn modifiers(runtime: &mut SimRuntime, player: PlayerId) -> Modifiers {
         .world_mut()
         .resource::<crate::data::PlayerModifiers>()
         .get(player)
+        .clone()
 }
 
 #[test]
@@ -80,11 +81,6 @@ fn an_empire_may_not_give_what_happens_once() {
 #[test]
 fn humans_lead_what_they_chose_and_computers_are_dealt_the_rest() {
     let data = load_empire_data();
-    let all: Vec<EmpireId> = data
-        .all_empires()
-        .iter()
-        .map(|empire| empire.id.clone())
-        .collect();
     let setup = SkirmishSetup {
         ai_opponents: 3,
         extra_humans: 1,
@@ -95,39 +91,193 @@ fn humans_lead_what_they_chose_and_computers_are_dealt_the_rest() {
         ],
         ..SkirmishSetup::default()
     };
-    let rulers = rulers_of(&setup, &data);
-    assert_eq!(rulers.len(), 5);
-    assert_eq!(rulers[0], Some(ruler("romans", "augustus")));
-    assert_eq!(rulers[1], None);
-    // The computers take the empires after the Romans, in name order,
-    // under their first leaders.
-    let romans = all.iter().position(|id| id.0 == "romans").unwrap();
-    let after: Vec<&EmpireId> = (1..all.len())
-        .map(|offset| &all[(romans + offset) % all.len()])
-        .collect();
-    for (index, dealt) in rulers[2..].iter().enumerate() {
-        let dealt = dealt.as_ref().expect("a computer leads an empire");
-        let want = after[index];
-        assert_eq!(&dealt.empire, want);
-        let first = &data.get_empire(want).unwrap().leaders[0].id;
-        assert_eq!(&dealt.leader, first);
+    for seed in 0..100 {
+        let rulers = rulers_of(&setup, seed, &data);
+        assert_eq!(rulers.len(), 5);
+        assert_eq!(rulers[0], Some(ruler("romans", "augustus")));
+        assert_eq!(rulers[1], None);
+        // Each computer leads an empire nobody else does.
+        let mut led = std::collections::BTreeSet::from(["romans"]);
+        for dealt in &rulers[2..] {
+            let dealt = dealt.as_ref().expect("a computer leads an empire");
+            assert!(data.is_ruler(dealt), "{dealt:?}");
+            assert!(led.insert(&dealt.empire.0), "{} twice", dealt.empire);
+        }
+        assert_eq!(rulers, rulers_of(&setup, seed, &data), "the same each time");
     }
+}
 
-    // More computers than empires left: they come round again under the
-    // second leader, and no computer leads the human's empire.
-    let crowd = SkirmishSetup {
-        ai_opponents: 7,
-        rulers: vec![Some(ruler("romans", "augustus"))],
-        ..SkirmishSetup::default()
+/// Everyone in the data a player could lead, by empire.
+fn everyone(data: &EmpireData) -> Vec<Ruler> {
+    let mut all: Vec<Ruler> = Vec::new();
+    for empire in data.empires.values() {
+        all.extend(empire.leaders.iter().map(|leader| Ruler {
+            empire: empire.id.clone(),
+            leader: leader.id.clone(),
+        }));
+    }
+    all.sort_by(|a, b| (&a.empire.0, &a.leader).cmp(&(&b.empire.0, &b.leader)));
+    all
+}
+
+#[test]
+fn every_ruler_is_met_about_as_often_as_any_other() {
+    let data = load_empire_data();
+    let everyone = everyone(&data);
+    // From seeds that follow each other, and from seeds far apart.
+    const MATCHES: u64 = 9_000;
+    for (opponents, spread) in [
+        (1, 1),
+        (5, 1),
+        (1, 0x9e37_79b9_7f4a_7c15),
+        (7, u64::MAX / 9_001),
+    ] {
+        let setup = SkirmishSetup::against_ai(opponents, AiDifficulty::Medium);
+        let mut met = std::collections::BTreeMap::new();
+        for seed in 0..MATCHES {
+            let rulers = rulers_of(&setup, seed.wrapping_mul(spread), &data);
+            // By seat too: nobody is always the first.
+            for (seat, ruler) in rulers.into_iter().enumerate().skip(1) {
+                let ruler = ruler.expect("a computer leads an empire");
+                let at = everyone.iter().position(|r| *r == ruler).unwrap();
+                *met.entry((seat, at)).or_insert(0_u64) += 1;
+            }
+        }
+        // 500 times each in every seat, give or take: a fifth more or less
+        // than that is as good as never chance.
+        let usual = MATCHES / everyone.len() as u64;
+        for seat in 1..=usize::from(opponents) {
+            for (at, ruler) in everyone.iter().enumerate() {
+                let times = met.get(&(seat, at)).copied().unwrap_or(0);
+                assert!(
+                    (usual * 4 / 5..=usual * 6 / 5).contains(&times),
+                    "{ruler:?} in seat {seat}: {times} times, not about {usual}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn empires_come_round_again_only_once_all_are_taken() {
+    // Three empires, for up to seven opponents.
+    let mut data = load_empire_data();
+    data.empires
+        .retain(|id, _| ["romans", "greeks", "french"].contains(&id.0.as_str()));
+    let others = |mine: &str| {
+        everyone(&data)
+            .iter()
+            .filter(|r| r.empire.0 != mine)
+            .count()
+            / 2
     };
-    let rulers = rulers_of(&crowd, &data);
-    let others = all.len() - 1;
-    for (index, dealt) in rulers[1..].iter().enumerate() {
-        let dealt = dealt.as_ref().unwrap();
-        assert_ne!(dealt.empire.0, "romans");
-        let leaders = &data.get_empire(&dealt.empire).unwrap().leaders;
-        let round = index / others;
-        assert_eq!(dealt.leader, leaders[round % leaders.len()].id);
+    for seed in 0..200 {
+        for (mine, count) in [(None, 7), (Some(ruler("romans", "augustus")), 5)] {
+            let setup = SkirmishSetup {
+                rulers: vec![mine.clone()],
+                ..SkirmishSetup::against_ai(count, AiDifficulty::Hard)
+            };
+            let rulers = rulers_of(&setup, seed, &data);
+            let dealt: Vec<&Ruler> = rulers[1..].iter().flatten().collect();
+            assert_eq!(dealt.len(), usize::from(count));
+            let free = others(mine.as_ref().map_or("", |mine| &mine.empire.0));
+            for (at, one) in dealt.iter().enumerate() {
+                // Nobody leads the human's empire while another is free.
+                assert_ne!(Some(&one.empire), mine.as_ref().map(|mine| &mine.empire));
+                // An empire is dealt again once all have been, under its
+                // other leader the second time.
+                let before = &dealt[..at];
+                let times = before.iter().filter(|r| r.empire == one.empire).count();
+                assert_eq!(times, at / free, "{rulers:?}");
+                let same = before.iter().filter(|r| r == &one).count();
+                assert_eq!(same, times / 2, "{rulers:?}");
+            }
+        }
+    }
+    // Humans who lead every empire share them with the computers.
+    let setup = SkirmishSetup {
+        extra_humans: 2,
+        rulers: ["romans", "greeks", "french"]
+            .iter()
+            .map(|id| everyone(&data).into_iter().find(|r| r.empire.0 == *id))
+            .collect(),
+        ..SkirmishSetup::against_ai(3, AiDifficulty::Hard)
+    };
+    let rulers = rulers_of(&setup, 3, &data);
+    let theirs: std::collections::BTreeSet<&str> = rulers[3..]
+        .iter()
+        .map(|ruler| ruler.as_ref().unwrap().empire.0.as_str())
+        .collect();
+    assert_eq!(theirs.len(), 3, "{rulers:?}");
+}
+
+#[test]
+fn another_empire_for_the_player_leaves_the_other_rivals_as_they_were() {
+    let data = load_empire_data();
+    let rivals = |mine: &Ruler, seed| {
+        let setup = SkirmishSetup {
+            rulers: vec![Some(mine.clone())],
+            ..SkirmishSetup::against_ai(3, AiDifficulty::Medium)
+        };
+        rulers_of(&setup, seed, &data).split_off(1)
+    };
+    let (caesar, pericles) = (
+        ruler("romans", "julius_caesar"),
+        ruler("greeks", "pericles"),
+    );
+    let mut different = 0;
+    for seed in 0..200 {
+        let (one, other) = (rivals(&caesar, seed), rivals(&pericles, seed));
+        // Those who are in neither's way come in the same order.
+        let rest = |rivals: &[Option<Ruler>]| -> Vec<Ruler> {
+            let rivals = rivals.iter().flatten().cloned();
+            rivals
+                .filter(|r| r.empire != caesar.empire && r.empire != pericles.empire)
+                .collect()
+        };
+        let (one_rest, other_rest) = (rest(&one), rest(&other));
+        let both = one_rest.len().min(other_rest.len());
+        assert_eq!(one_rest[..both], other_rest[..both], "seed {seed}");
+        different += usize::from(one != other);
+        // And the other leader of the same empire changes nothing at all.
+        assert_eq!(rivals(&ruler("romans", "augustus"), seed), one);
+    }
+    assert!(different > 50, "{different}");
+}
+
+#[test]
+fn a_setup_can_name_whom_an_opponent_leads() {
+    let data = load_empire_data();
+    let (caesar, qin) = (
+        ruler("romans", "julius_caesar"),
+        ruler("chinese", "qin_shi_huang"),
+    );
+    for seed in 0..100 {
+        let setup = SkirmishSetup {
+            // Player 3 leads China; the others are dealt theirs, and so is
+            // one who is given somebody who isn't in the data.
+            rulers: vec![
+                Some(caesar.clone()),
+                None,
+                Some(qin.clone()),
+                Some(ruler("atlantis", "atlas")),
+            ],
+            ..SkirmishSetup::against_ai(4, AiDifficulty::Hard)
+        };
+        let rulers = rulers_of(&setup, seed, &data);
+        assert_eq!(rulers[2], Some(qin.clone()));
+        let empires: std::collections::BTreeSet<&str> = rulers
+            .iter()
+            .map(|r| r.as_ref().expect("everyone leads one").empire.0.as_str())
+            .collect();
+        assert_eq!(empires.len(), 5, "{rulers:?}");
+        if seed < 3 {
+            let (mut runtime, _) = SimRuntime::start_match(20, seed, &setup);
+            runtime.capture_snapshot();
+            let players = &runtime.get_snapshot().unwrap().players;
+            let seated: Vec<_> = players.iter().map(|player| player.ruler.clone()).collect();
+            assert_eq!(seated, rulers);
+        }
     }
 }
 

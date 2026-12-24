@@ -73,7 +73,8 @@ impl SimRuntime {
 
     /// Initialize the runtime on a specific kind of map.
     pub fn init_with_map(tick_rate: u32, rng_seed: u64, map: MapKind) -> Self {
-        Self::init_for_players(tick_rate, rng_seed, map, 2, shared::Opening::Waterside)
+        let opening = shared::Opening::Waterside;
+        Self::init_for_players(tick_rate, rng_seed, map, 2, opening, false)
     }
 
     /// Initialize the runtime on a map with a start position for each of
@@ -84,6 +85,7 @@ impl SimRuntime {
         map: MapKind,
         players: u8,
         opening: shared::Opening,
+        fair_starts: bool,
     ) -> Self {
         let mut app = App::new();
         app.add_plugins(SimPlugin {
@@ -92,6 +94,7 @@ impl SimRuntime {
             map,
             players,
             opening,
+            fair_starts,
         });
 
         Self {
@@ -172,10 +175,28 @@ impl SimRuntime {
         rng_seed: u64,
         setup: &SkirmishSetup,
     ) -> (Self, Vec<SkirmishLayout>) {
+        Self::begin(tick_rate, rng_seed, setup, None)
+    }
+
+    /// [`Self::start_match`], with everyone leading who `led` says, in
+    /// player order, if it is given: a saved match carried on begins with
+    /// the rulers it was saved with, whoever they would be dealt today.
+    pub(crate) fn begin(
+        tick_rate: u32,
+        rng_seed: u64,
+        setup: &SkirmishSetup,
+        led: Option<Vec<Option<shared::Ruler>>>,
+    ) -> (Self, Vec<SkirmishLayout>) {
         let players = setup.player_count();
         let humans = usize::from(setup.human_count());
-        let mut runtime =
-            Self::init_for_players(tick_rate, rng_seed, setup.map, players, setup.opening);
+        let mut runtime = Self::init_for_players(
+            tick_rate,
+            rng_seed,
+            setup.map,
+            players,
+            setup.opening,
+            setup.fair_starts,
+        );
 
         // A match always seats two players, even when the second has no
         // base, so commands stamped for player 2 have somewhere to land.
@@ -183,7 +204,7 @@ impl SimRuntime {
         for seat in &seats {
             runtime.add_player(*seat);
         }
-        runtime.seat_rulers(setup);
+        runtime.seat_rulers(setup, rng_seed, led);
         let bases =
             crate::scenario::spawn_bases(runtime.app.world_mut(), &seats[..usize::from(players)]);
         runtime.compute_borders();
@@ -208,16 +229,35 @@ impl SimRuntime {
         runtime
             .app
             .insert_resource(crate::world::Setup(setup.clone()));
+        runtime.give_styles(rng_seed);
         (runtime, bases)
     }
 
-    /// Give every player the empire and leader they lead
-    /// ([`crate::data::rulers_of`]), and what their empire adds to their
-    /// starting stock.
-    fn seat_rulers(&mut self, setup: &SkirmishSetup) {
+    /// Have every computer opponent play in the style that suits who it
+    /// leads ([`crate::systems::Strategy::of_opponents`]).
+    fn give_styles(&mut self, seed: u64) {
+        let world = self.app.world_mut();
+        world.resource_scope(|world, mut ai: Mut<AiPlayers>| {
+            let players = world.resource::<SimWorld>();
+            let empires = &world.resource::<GameData>().empires;
+            let led = |player| players.get_player(player)?.ruler.as_ref();
+            ai.take_styles(seed, led, empires);
+        });
+    }
+
+    /// Give every player the empire and leader they lead (`led`, or else as
+    /// [`crate::data::rulers_of`] deals them), and what their empire adds to
+    /// their starting stock.
+    fn seat_rulers(
+        &mut self,
+        setup: &SkirmishSetup,
+        seed: u64,
+        led: Option<Vec<Option<shared::Ruler>>>,
+    ) {
         let world = self.app.world_mut();
         let data = world.resource::<crate::data::GameData>();
-        let rulers = crate::data::rulers_of(setup, &data.empires);
+        let rulers = crate::data::rulers_of(setup, seed, &data.empires);
+        let rulers = led.unwrap_or(rulers);
         let extras: Vec<(Option<shared::Ruler>, ResourceBundle)> = rulers
             .into_iter()
             .map(|ruler| {

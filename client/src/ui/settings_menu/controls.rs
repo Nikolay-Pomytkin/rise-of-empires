@@ -5,10 +5,10 @@ use super::*;
 use egui::{Align2, FontId, Pos2, Response, Sense, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType};
 
 pub(super) struct Rows<'a> {
-    ui: &'a mut Ui,
+    pub(super) ui: &'a mut Ui,
     art: Art,
-    scale: f32,
-    compact: bool,
+    pub(super) scale: f32,
+    pub(super) compact: bool,
     short: bool,
     page: Page,
     divider: bool,
@@ -27,7 +27,7 @@ impl<'a> Rows<'a> {
         }
     }
 
-    fn space(&mut self, height: f32) -> Rect {
+    pub(super) fn space(&mut self, height: f32) -> Rect {
         let gap = if self.compact { 18. } else { 32. };
         let (_, rect) = self
             .ui
@@ -60,6 +60,18 @@ impl<'a> Rows<'a> {
 
     /// Return the control's rectangle in the right column or under the caption.
     fn row(&mut self, label: &str, hint: &str, width: f32, height: f32) -> Rect {
+        self.row_in(CAPTION, label, hint, width, height)
+    }
+
+    /// The same, with the hint in `ink`.
+    pub(super) fn row_in(
+        &mut self,
+        ink: Color32,
+        label: &str,
+        hint: &str,
+        width: f32,
+        height: f32,
+    ) -> Rect {
         let s = self.scale;
         let padding = if self.compact { 18. } else { 32. };
         let available = self.ui.available_width() - 2. * padding * s;
@@ -72,11 +84,12 @@ impl<'a> Rows<'a> {
         let p = self.ui.painter();
         let name = p.layout(label.into(), FontId::proportional(18. * s), TEXT, line);
         let note = (!hint.is_empty())
-            .then(|| p.layout(hint.into(), FontId::proportional(14. * s), CAPTION, line));
+            .then(|| p.layout(hint.into(), FontId::proportional(14. * s), ink, line));
         let copy = name.size().y + note.as_ref().map_or(0., |n| n.size().y + 3. * s);
         let min_height = match self.page {
             Page::Audio | Page::Gameplay if self.short => 61.,
             Page::Privacy => 94.,
+            Page::Keys => 44.,
             Page::Audio | Page::Gameplay => 80.,
             _ if self.short => 44.,
             Page::Interface => 48.,
@@ -96,7 +109,7 @@ impl<'a> Rows<'a> {
         self.divider = true;
         let y = r.center().y - if stacked { content } else { copy } * 0.5;
         if let Some(note) = note {
-            p.galley(pos2(r.left(), y + name.size().y + 3. * s), note, CAPTION);
+            p.galley(pos2(r.left(), y + name.size().y + 3. * s), note, ink);
         }
         p.galley(pos2(r.left(), y), name, TEXT);
         if stacked {
@@ -112,7 +125,7 @@ impl<'a> Rows<'a> {
         }
     }
 
-    fn button(&self, r: Rect, label: &str, index: usize) -> Response {
+    pub(super) fn button(&self, r: Rect, label: &str, index: usize) -> Response {
         let response = self
             .ui
             .interact(r, self.ui.id().with((label, index)), Sense::click())

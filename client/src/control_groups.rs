@@ -72,7 +72,7 @@ const KEYS: [(KeyCode, usize); 2 * SLOTS] = [
 
 /// The keys that make a number key set a group: Ctrl, and ⌘ (or the
 /// Windows key), which a Mac player reaches for.
-const SET_KEYS: [KeyCode; 4] = [
+pub(crate) const SET_KEYS: [KeyCode; 4] = [
     KeyCode::ControlLeft,
     KeyCode::ControlRight,
     KeyCode::SuperLeft,
