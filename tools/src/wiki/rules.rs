@@ -631,7 +631,7 @@ fn combat(data: &Data) -> Page {
         ),
         "A move walks past enemies. An attack-move (<kbd>A</kbd>, then click) fights on the way; it walks round walls while there is a way round, and breaks through where there is none. A right click on an enemy fights that one until it falls.".to_owned(),
         format!(
-            "Soldiers who have taken on a building by themselves turn on enemy soldiers who strike them or come within {} tiles, unless a wall is between them. Siege engines and heavy warships stay at the building, and so does everyone you ordered to attack it.",
+            "Soldiers who have taken on a building by themselves turn on enemy soldiers who strike them or come within {} tiles, unless a wall is between them. Siege engines and heavy warships stay at the building, and so does everyone you ordered to attack it. If they can't get at a citizen, at work between a mine and the rocks round it, they take on somebody else, or the mine.",
             tiles(sim::systems::TURNS_ON)
         ),
         format!(
