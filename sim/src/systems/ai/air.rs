@@ -732,11 +732,9 @@ impl<'a> Turn<'a> {
         if !self.budget.can_afford(&def.cost) {
             return self.save_for(def.cost);
         }
-        // On the city's tidy grid, or else anywhere it fits.
-        let offsets = site_offsets();
         let site = self
             .find_site_in(def, Some(town))
-            .or_else(|| self.search_sites(def, Some(town), &offsets, |_| true, true, false));
+            .or_else(|| self.find_any_site(def, Some(town), &site_offsets(), |_| true));
         let Some(site) = site else {
             self.give_up_on(kind, Some(town.id), LOOK_AGAIN);
             return Progress::OutOfReach;
