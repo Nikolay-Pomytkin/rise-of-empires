@@ -341,6 +341,9 @@ pub struct GameMap {
     /// Player start positions (grid x, z), on land, one per player in
     /// player order.
     starts: Vec<(f32, f32)>,
+    /// Whether they are fair ([`SkirmishSetup::fair_starts`]).
+    #[serde(default)]
+    fair: bool,
     /// Climate of each tile, row-major like `tiles`. Looks only.
     #[serde(default)]
     biomes: Vec<Biome>,
@@ -422,16 +425,23 @@ impl GameMap {
             tiles,
             river,
             starts,
+            // The open map keeps its order and all that is on it: the
+            // tutorial goes by it.
+            fair: fair && kind != MapKind::Open,
             biomes: Vec::new(),
             terrain_digest: 0,
             digest: 0,
         };
+        // The two-land maps line theirs up along the channel, those in the
+        // middle between two neighbours. Fair ones are drawn as elsewhere.
+        let lined_up = matches!(kind, MapKind::EastWest | MapKind::NorthSouth);
         // Preserve the original coast placements (and replay hashes) for old setups.
-        if kind != MapKind::Open && (map.starts.is_empty() || opening == Opening::Inland) {
+        if kind != MapKind::Open
+            && (map.starts.is_empty() || opening == Opening::Inland || (fair && lined_up))
+        {
             map.starts = openings::starts(&map, seed, players, opening, fair);
         }
-        // The open map keeps its order: the tutorial goes by it.
-        if fair && kind != MapKind::Open {
+        if map.fair {
             deal(seed, &mut map.starts);
         }
         // Climate comes last and reads only the finished land and water, so
@@ -609,6 +619,13 @@ impl GameMap {
     /// Player start positions, in player order.
     pub fn starts(&self) -> &[(f32, f32)] {
         &self.starts
+    }
+
+    /// Whether the starts are to be about as good as each other
+    /// ([`SkirmishSetup::fair_starts`]): then what is put on the map is
+    /// shared out among them, too.
+    pub fn has_fair_starts(&self) -> bool {
+        self.fair
     }
 
     /// Stable fingerprint of the whole map, biomes included, for state
@@ -1583,6 +1600,7 @@ mod tests {
             tiles,
             river: Vec::new(),
             starts: Vec::new(),
+            fair: false,
             biomes: vec![Biome::Temperate; side * side],
             terrain_digest: 0,
             digest: 0,
@@ -1860,15 +1878,12 @@ mod tests {
 
     #[test]
     fn fair_starts_are_about_as_good_as_each_other() {
-        // The two-land maps space theirs out evenly on each side as it is.
-        for kind in [
-            MapKind::Islands,
-            MapKind::Riverlands,
-            MapKind::InlandSea,
-            MapKind::TwinBays,
-        ] {
+        for kind in MapKind::CHOICES {
+            // Two and two are even as they are on the maps with two lands.
+            let lined_up = matches!(kind, MapKind::EastWest | MapKind::NorthSouth);
+            let players = if lined_up { 8 } else { 4 };
             let usual = |fair| -> f32 {
-                let maps = (0..6).map(|seed| waterside(kind, seed, 4, fair));
+                let maps = (0..6).map(|seed| waterside(kind, seed, players, fair));
                 maps.map(|map| unfairness(map.starts())).sum()
             };
             let (old, fair) = (usual(false), usual(true));

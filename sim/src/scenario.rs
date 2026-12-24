@@ -13,6 +13,7 @@ use crate::world::{EntityIdGenerator, SimWorld, WorldMap};
 use crate::TickConfig;
 
 mod groves;
+mod shares;
 mod starts;
 use groves::forest_offsets;
 
@@ -111,7 +112,14 @@ pub fn spawn_bases(world: &mut World, players: &[PlayerId]) -> Vec<SkirmishLayou
         })
         .collect();
     scatter_wilds(world, &map);
+    if map.has_fair_starts() {
+        shares::even_out(world, &map, ResourceType::Wood);
+        shares::even_out(world, &map, ResourceType::Stone);
+    }
     scatter_fish(world, &map);
+    if map.has_fair_starts() {
+        shares::even_out(world, &map, ResourceType::Food);
+    }
     // Last of all, so everything before keeps its ids.
     scatter_oil(world, &map);
     scatter_rares(world, &map);
