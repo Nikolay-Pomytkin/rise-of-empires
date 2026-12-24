@@ -69,8 +69,29 @@ impl Turn<'_> {
 
     /// The part of [`Self::army_wanted`] that comes before anything it
     /// saves up for: a guard in the first age, or its first wave once it may
-    /// soon attack, and half its army after.
+    /// soon attack, and half its army after. With a larger army known to it,
+    /// as many as that.
     pub(super) fn army_floor(&self) -> u32 {
+        self.planned_floor().max(self.army_to_match())
+    }
+
+    /// The soldiers of whichever rival it knows to have most of them, for the
+    /// levels that go by what they have seen. With fewer it may lose its
+    /// cities to them.
+    pub(super) fn army_to_match(&self) -> u32 {
+        if !self.profile.answers {
+            return 0;
+        }
+        let mut armies: BTreeMap<PlayerId, u32> = BTreeMap::new();
+        for soldier in self.known_soldiers() {
+            if soldier.unit_type.is_land_military() {
+                *armies.entry(soldier.owner).or_default() += 1;
+            }
+        }
+        armies.into_values().max().unwrap_or(0)
+    }
+
+    fn planned_floor(&self) -> u32 {
         if self.climbs_early() {
             return if self.goes_to_war_within(WAVE_LEAD) {
                 self.first_wave()

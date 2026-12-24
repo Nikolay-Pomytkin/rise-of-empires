@@ -2516,9 +2516,10 @@ impl<'a> Turn<'a> {
         }
         // The workforce its age has room for, behind half a guard: the
         // sooner it has those hands, the more it can pay for. With an enemy
-        // on its land, soldiers first.
+        // on its land, or a larger army known to it, soldiers first.
         if army * 2 >= guard
             && !(army < floor && self.invaded())
+            && army >= self.army_to_match()
             && (self.train(UnitType::Citizen, self.citizens_wanted()) || self.train_scholars())
         {
             return true;

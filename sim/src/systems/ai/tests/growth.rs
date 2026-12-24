@@ -728,6 +728,49 @@ fn with_an_enemy_on_its_land_it_trains_soldiers_before_citizens() {
 }
 
 #[test]
+fn it_keeps_as_many_soldiers_as_the_largest_army_it_has_seen() {
+    let mut table = aged(3, 85);
+    table.building(BuildingType::Barracks, (6.0, -6.0), false);
+    table.state.resources = ResourceBundle::splat(1000);
+    let hard = AiProfile::for_difficulty(AiDifficulty::Hard);
+    for _ in 0..hard.citizens {
+        table.citizen(Task::Idle);
+    }
+    let floor = |table: &Table, level| asked(table, level, |turn| turn.army_floor());
+    let [easy, usual] = [AiDifficulty::Easy, AiDifficulty::Hard].map(|l| floor(&table, l));
+    let army = |table: &mut Table, owner, count, unit| {
+        for _ in 0..count {
+            let id = table.unit(unit, None);
+            let u = table.view.units.iter_mut().find(|u| u.id == id).unwrap();
+            (u.owner, u.x) = (owner, if owner == ME { 4.0 } else { 60.0 });
+        }
+    };
+    // As many as it wants anyway: its workforce comes next.
+    army(&mut table, ME, usual, UnitType::Infantry);
+    army(&mut table, PlayerId(3), usual, UnitType::Infantry);
+    let next = |table: &Table| {
+        let commands = turn_orders_as(table, &hard, |turn| {
+            turn.spend();
+        });
+        (trains(&commands, UnitType::Citizen), trains_army(&commands))
+    };
+    assert_eq!(floor(&table, AiDifficulty::Hard), usual);
+    assert_eq!(next(&table), (true, false));
+    // Those of another rival are another army, and ships are none at all.
+    army(&mut table, PlayerId(4), usual, UnitType::Archer);
+    army(&mut table, PlayerId(3), 5, UnitType::Warship);
+    assert_eq!(floor(&table, AiDifficulty::Hard), usual);
+    // One more, somewhere on the map: soldiers first, until it has as many.
+    army(&mut table, PlayerId(3), 1, UnitType::Cavalry);
+    assert_eq!(floor(&table, AiDifficulty::Hard), usual + 1);
+    assert_eq!(next(&table), (false, true));
+    army(&mut table, ME, 1, UnitType::Infantry);
+    assert_eq!(next(&table), (true, false));
+    // Easy takes no notice.
+    assert_eq!(floor(&table, AiDifficulty::Easy), easy);
+}
+
+#[test]
 fn most_of_its_army_comes_before_the_rest_of_its_realm_and_the_last_of_it_after() {
     let mut table = ready_to_expand(AiDifficulty::Medium, 1, &[]);
     in_age(&mut table, "medieval_age");
