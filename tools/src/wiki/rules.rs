@@ -1091,27 +1091,27 @@ fn opponents(data: &Data) -> Page {
     }
     body.push_str("</tbody></table></div>\n");
     body.push_str("<h2 id=\"styles\">How they play</h2>\n");
-    body.push_str("<p>On Medium and Hard, an opponent plays in the style that suits its empire and its leader. Hover over it in the empire standings to see which.</p>\n");
+    body.push_str("<p>On Medium and Hard, an opponent plays in the style that suits its empire and its leader, and its first attack comes some minutes sooner or later than the time above. Hover over it in the empire standings to see which style it has.</p>\n");
     body.push_str("<ul>\n");
     for (strategy, description, bonuses) in [
         (
             Strategy::Expansionist,
-            "Looks for land for a second city early. Watch the space between your borders.",
-            "More cities, wider borders, taxation and better ships",
+            "Wants land: it founds its next city early, and on Medium one more than the others do. Its army is smaller than usual and sets out five minutes later. Watch the space between your borders.",
+            "More cities, wider borders and better ships",
         ),
         (
             Strategy::Isolationist,
-            "Invests in fortifications, and leaves a quarter of its soldiers at home when it attacks. Expect guards even while its army is away.",
+            "Stays at home for six minutes more, improves its city before its army, and leaves a quarter of its soldiers at home when it attacks. Expect guards even while its army is away.",
             "Stronger cities, attrition, healing, and quicker building and research",
         ),
         (
             Strategy::Merchant,
-            "Builds up trade between cities, even with fishing grounds nearby. Look for caravan routes.",
-            "Trade, tribute, gold and storage",
+            "Grows rich first: a small guard, the most citizens, and no war of its own for ten minutes more. It trades between cities even with fishing grounds nearby, so look for its caravans, and don't leave it alone for long.",
+            "Trade, tribute, taxation, gold and storage",
         ),
         (
             Strategy::Warmonger,
-            "Starts its barracks early and works toward cavalry. Protect the sides of your army.",
+            "Goes to war first: it opens with half as many soldiers again and sets out three minutes sooner, with fewer citizens to pay for them. It works toward cavalry, so protect the sides of your army.",
             "Better soldiers and siege engines, and quicker training",
         ),
     ] {
@@ -1145,7 +1145,7 @@ fn opponents(data: &Data) -> Page {
         scouts(AiDifficulty::Easy),
     );
     body.push_str("<p>On Medium and Hard they train the soldiers that beat the ones they have seen, so an army of one kind won't last: archers will meet cavalry, cavalry will meet infantry and infantry will meet archers. What they haven't seen they can't answer. They also have more of the soldiers that their ruler makes stronger.</p>\n");
-    body.push_str("<p>Opponents can guard gates and narrow approaches, send home the wounded of a large army and call an expedition back to defend the capital. On water maps they wait for most soldiers to get ashore before advancing.</p>\n");
+    body.push_str("<p>On Medium and Hard, those who have become rich put up a castle. Their archers go into it when you come near with three soldiers or more, and nobody can hurt them there while it stands, so bring siege engines. Opponents can also guard gates and narrow approaches, send home the wounded of a large army and call an expedition back to defend the capital. On water maps they wait for most soldiers to get ashore before advancing.</p>\n");
     let ships = |level| sim::systems::AiProfile::for_difficulty(level).warships;
     let _ = writeln!(
         body,
