@@ -326,6 +326,19 @@ pub(super) const TIPS: &[Tip] = &[
         scene: Scene::Lantern,
         icon: Icon::Building(BuildingType::TownCenter),
     },
+    Tip {
+        title: "The wrong place",
+        lead: [
+            "Select a building that isn’t finished and press ",
+            "Delete",
+            " to take it back.",
+        ],
+        detail:
+            "You get back what hasn’t been built yet. A piece of wall can go alone or with the \
+                 rest of its wall.",
+        scene: Scene::Thebes,
+        icon: Icon::Building(BuildingType::Barracks),
+    },
 ];
 
 #[cfg(test)]

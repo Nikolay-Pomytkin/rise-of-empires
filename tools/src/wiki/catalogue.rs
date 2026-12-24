@@ -878,7 +878,7 @@ fn wonders_page(data: &Data) -> Page {
         "Some wonders require something more of you, listed with their age below: buildings standing finished, a building in several of your cities, an army. It is asked once, when you lay the foundation; what you lose afterwards neither stops the work nor takes the wonder away. The wonder's tile on the build menu ticks off what you have. A match can be set up without requirements.".to_owned(),
         format!("They cost a great deal and take long to build: at most {crew} builders count at once, and more add nothing."),
         "Everyone is told when a wonder is begun, and when it is finished.".to_owned(),
-        "If two empires build the same wonder, the first to finish keeps it. The others' foundations are lost, with nothing paid back. Once it stands, nobody else may lay it.".to_owned(),
+        "If two empires build the same wonder, the first to finish keeps it. The others' foundations are lost, with nothing paid back. Cancel yours before that and you get back what was not built. Once it stands, nobody else may lay it.".to_owned(),
         "A finished wonder shows through the fog of war to everyone: the building and the land right round it.".to_owned(),
         "A finished wonder can't be attacked. It changes hands only with the city it stands in, and its bonus goes to the new owner once the city has <a href=\"combat.html#capture\">assimilated</a>. Its foundation can be attacked like any building.".to_owned(),
     ] {
