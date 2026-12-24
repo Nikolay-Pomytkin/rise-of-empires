@@ -16,6 +16,7 @@ mod idle;
 mod market;
 mod naval;
 mod oil;
+mod passing;
 mod paths;
 mod peaceful;
 mod rares;
