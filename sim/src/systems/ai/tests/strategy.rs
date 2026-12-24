@@ -34,6 +34,10 @@ fn a_style_pays_for_what_it_has_more_of_with_less_of_something_else() {
             assert!(less.work_share > more.work_share, "{who}");
         }
         assert!(land.soldiers < own.soldiers, "{who}");
+        // Whoever stays at home has as many soldiers as anybody there.
+        assert_eq!(keep.soldiers, own.soldiers, "{who}");
+        assert_eq!(keep.army_share, own.army_share, "{who}");
+        assert!(keep.work_share > own.work_share, "{who}");
     }
 }
 

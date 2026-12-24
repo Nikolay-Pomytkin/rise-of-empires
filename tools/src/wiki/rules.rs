@@ -1026,27 +1026,27 @@ fn opponents(data: &Data) -> Page {
     }
     body.push_str("</tbody></table></div>\n");
     body.push_str("<h2 id=\"styles\">How they play</h2>\n");
-    body.push_str("<p>On Medium and Hard, an opponent plays in the style that suits its empire and its leader. Hover over it in the empire standings to see which.</p>\n");
+    body.push_str("<p>On Medium and Hard, an opponent plays in the style that suits its empire and its leader, and its first attack comes some minutes sooner or later than the time above. Hover over it in the empire standings to see which style it has.</p>\n");
     body.push_str("<ul>\n");
     for (strategy, description, bonuses) in [
         (
             Strategy::Expansionist,
-            "Wants land. On Hard it founds up to five cities, on Medium one more than the others, and its army is a little smaller and comes a little later. Watch the space between your borders.",
+            "Wants land: it founds its next city early, and on Medium one more than the others do. Its army is smaller than usual and sets out five minutes later. Watch the space between your borders.",
             "More cities, wider borders and better ships",
         ),
         (
             Strategy::Isolationist,
-            "Stays at home for six minutes more, invests in a temple and a castle, and leaves a quarter of its soldiers at home when it attacks. Expect guards even while its army is away.",
+            "Stays at home for six minutes more, improves its city before its army, and leaves a quarter of its soldiers at home when it attacks. Expect guards even while its army is away.",
             "Stronger cities, attrition, healing, and quicker building and research",
         ),
         (
             Strategy::Merchant,
-            "Grows rich first: a small guard, the most citizens, and no war of its own for another ten minutes. Raid it early, and look for its caravan routes.",
+            "Grows rich first: a small guard, the most citizens, and no war of its own for ten minutes more. It trades between cities even with fishing grounds nearby, so look for its caravans, and don't leave it alone for long.",
             "Trade, tribute, taxation, gold and storage",
         ),
         (
             Strategy::Warmonger,
-            "Goes to war first: half as many soldiers again, off in half the time, and fewer citizens to pay for them. It works toward cavalry, so protect the sides of your army.",
+            "Goes to war first: it opens with half as many soldiers again and sets out three minutes sooner, with fewer citizens to pay for them. It works toward cavalry, so protect the sides of your army.",
             "Better soldiers and siege engines, and quicker training",
         ),
     ] {

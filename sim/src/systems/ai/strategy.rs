@@ -52,8 +52,8 @@ impl Strategy {
             Self::Warmonger => (150, 135, 90, -3),
             // Land and hands first, and a smaller army that comes later.
             Self::Expansionist => (65, 80, 115, 5),
-            // As many of each as anybody, but they stay at home.
-            Self::Isolationist => (100, 100, 100, 6),
+            // Its own cities first: its soldiers stay there, and work there.
+            Self::Isolationist => (100, 100, 112, 6),
             // Rich first: a small guard, and no war of its own for long.
             Self::Merchant => (60, 70, 120, 10),
         };
