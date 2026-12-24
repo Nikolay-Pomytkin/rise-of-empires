@@ -158,6 +158,7 @@ impl Plugin for UiPlugin {
                 ),
             )
             .init_resource::<BattleNews>()
+            .init_resource::<MapPicture>()
             // News of the war, from the snapshots.
             .add_systems(
                 Update,
@@ -168,9 +169,8 @@ impl Plugin for UiPlugin {
             .add_systems(OnEnter(GameState::MainMenu), reset_battle_news)
             .add_systems(
                 EguiPrimaryContextPass,
-                ui_match_end.run_if(
-                    in_state(GameState::InGame).and_then(crate::dev_capture::not_capturing),
-                ),
+                ui_match_end
+                    .run_if(in_state(GameState::InGame).and_then(crate::dev_capture::end_allowed)),
             )
             .init_resource::<DevConsole>()
             .add_systems(Update, console::poll_feedback)
