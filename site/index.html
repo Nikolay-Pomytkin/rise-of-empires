@@ -44,6 +44,7 @@
 
     <main id="top">
         <section class="hero">
+            <!-- The first of six paintings; scenes.js fades to the others in turn. -->
             <picture><source media="(max-width: 640px)" srcset="img/lantern-small.webp"><img class="paint" src="img/lantern-wide.webp" alt="" fetchpriority="high" width="1920" height="1223"></picture>
             <h1>Rise <i>of</i> Empires</h1>
             <p class="tagline">Forge an empire across the ages</p>
@@ -55,16 +56,6 @@
                 </div>
                 <p class="release-line" id="release-line">Windows &middot; macOS &middot; Linux &middot; Browser</p>
                 <p class="release-line needs-computer">Played with a mouse and a keyboard, so on a computer</p>
-            </div>
-            <!-- The six ages the game's own title screen goes through. Only the
-                 one shown is fetched; scenes.js fetches another when it is chosen. -->
-            <div class="scenes" role="group" aria-label="Choose the painting">
-                <button type="button" data-scene="thebes" aria-pressed="false" aria-label="Thebes at dawn"></button>
-                <button type="button" data-scene="rome" aria-pressed="false" aria-label="A Roman triumph"></button>
-                <button type="button" data-scene="lantern" aria-pressed="true" aria-label="The first lantern"></button>
-                <button type="button" data-scene="harbor" aria-pressed="false" aria-label="An imperial harbour"></button>
-                <button type="button" data-scene="express" aria-pressed="false" aria-label="The morning express"></button>
-                <button type="button" data-scene="terrace" aria-pressed="false" aria-label="A skyline at sunset"></button>
             </div>
         </section>
 

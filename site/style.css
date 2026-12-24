@@ -185,7 +185,7 @@ picture {
     justify-content: flex-end;
     min-height: 100vh;
     min-height: 100svh;
-    padding: 9rem var(--pad) 1.6rem;
+    padding: 9rem var(--pad) 3.5rem;
     overflow: hidden;
 }
 
@@ -198,6 +198,8 @@ picture {
 }
 
 .hero .paint {
+    /* Drawn the same way while it fades as when it is still. */
+    will-change: opacity;
     height: 84%;
     object-position: 50% 100%;
 }
@@ -263,64 +265,6 @@ picture {
     .needs-computer {
         display: none;
     }
-}
-
-/* The six paintings, in one picture of 280 by 120 each. */
-.scenes {
-    visibility: hidden;
-    align-self: stretch;
-    display: grid;
-    grid-template-columns: repeat(6, 1fr);
-    gap: .6rem;
-    margin-top: 1.8rem;
-    padding-top: 1.2rem;
-    border-top: 1px solid var(--rule);
-}
-
-.scenes.ready {
-    visibility: visible;
-}
-
-.scenes button {
-    height: clamp(44px, 7vw, 100px);
-    padding: 0;
-    border: 0;
-    background: url('img/strip.webp') calc(var(--at) * 20%) 50% / 600% 100%;
-    cursor: pointer;
-    opacity: .7;
-    transition: opacity .15s;
-}
-
-.scenes button:nth-child(1) {
-    --at: 0;
-}
-
-.scenes button:nth-child(2) {
-    --at: 1;
-}
-
-.scenes button:nth-child(3) {
-    --at: 2;
-}
-
-.scenes button:nth-child(4) {
-    --at: 3;
-}
-
-.scenes button:nth-child(5) {
-    --at: 4;
-}
-
-.scenes button:nth-child(6) {
-    --at: 5;
-}
-
-.scenes button:is(:hover, :focus-visible, [aria-pressed='true']) {
-    opacity: 1;
-}
-
-.scenes button[aria-pressed='true'] {
-    box-shadow: 0 0 0 2px var(--gold-bright);
 }
 
 figure {
@@ -752,10 +696,6 @@ footer p {
     .actions,
     .actions .button {
         width: 100%;
-    }
-
-    .scenes {
-        gap: .35rem;
     }
 
     .reel {
