@@ -86,8 +86,21 @@ GitHub Actions builds the site with `bash scripts/build-site.sh` and publishes p
 - At 25 MiB or under, Trunk's wasm file and the page that loads it stay as Trunk wrote them.
 - Above 25 MiB, the build writes 12 MiB parts with a shorter final part as needed. Each filename includes a hash of its contents and the `.wasm` extension. The build verifies each part, replaces Trunk's wasm preload and initializer URL, then removes the original file. Unexpected Trunk output fails the build.
 - A small script in the page's head asks for all parts at once (`downloadGame`). It verifies each part's SHA-256 digest and decoded length before streaming the bytes in order into one `application/wasm` response for wasm-bindgen. All parts are required to start the game.
+- Beside each part the build puts the same packed as small as brotli can make it, which takes half a minute, and [a Pages Function](#the-packed-program) sends that one to browsers that take it: 7.5 MB in all instead of 11.2.
 - The loading screen shows how much has arrived and stays for as long as something still comes, since a slow connection needs minutes. A part whose connection drops or goes silent is asked for again, six times in all, and time spent offline doesn't count. If a part can't be had, the loading screen names it and offers a reload.
 - On a phone or a tablet without a mouse or trackpad, the page says the game needs one and downloads nothing until the visitor asks for it anyway.
+
+#### The packed program
+
+Cloudflare packs text and Wasm on the way out, but quickly rather than well: the program was sent as 11.2 MB. Pages has no way to say that a file is packed already (its own code would pack it a second time), so [`functions/play/[file].js`](../functions/play/[file].js) does. It answers a browser that takes brotli with the part's `.br` copy, and passes everybody else on to the plain part of the same name. `site/_routes.json` lets nothing but `/play/*.wasm` through it: every other file stays a static one, which costs nothing and isn't counted.
+
+A download is one call per part, so four. The free plan has 100,000 calls a day for the whole account. Once they are used up Pages goes on with the plain parts as if there were no function (the project is set to "fail open"), so they have to stay on the site.
+
+`wrangler pages deploy` finds the `functions` folder by itself when it runs in the repository's root, as `ci.yml` does. To try it: `npx wrangler pages dev client/dist`. After a deploy, this should say the size of the part's `.br` file:
+
+```bash
+curl -s -H 'Accept-Encoding: gzip, deflate, br, zstd' https://rise-of-empires.com/play/<part>.wasm | wc -c
+```
 
 **Player download size.** Budget up to **400 MB** (400,000,000 bytes) for the compressed web bundle and all game assets a player downloads over a match. Include the page, JavaScript, every Wasm part, fonts, shaders and art. Count actual transfers with the browser cache enabled.
 
