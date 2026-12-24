@@ -1,17 +1,19 @@
-//! Unit sheets on their way into the browser: which to fetch and which to
+//! Unit sheets on their way into the game: which to fetch and which to
 //! decode next, and how much of it in a frame.
 //!
 //! A sheet is up to 2048 pixels a side, and a late match draws from hundreds.
-//! Decoding one takes some ten milliseconds on a fast computer and several
-//! times that on a slow one, and a page has one thread: whatever it decodes
-//! holds the game up. So the sheets that units in view are drawn from come
-//! first, and each is decoded a few rows at a time, as the frame allows.
+//! So the sheets that units in view are drawn from come first. Decoding one
+//! takes some ten milliseconds on a fast computer and several times that on a
+//! slow one. Desktop does so on the threads that read the files. A page has
+//! one thread, and whatever it decodes holds the game up: there each is
+//! decoded a few rows at a time, as the frame allows.
 //!
-//! The website ships its sheets as 8-bit PNGs with a palette each
-//! (`scripts/pack-web-units.py`), and they are kept that way: a byte a pixel
+//! Players are shipped 8-bit PNGs with a palette each
+//! (`scripts/pack-units.py`), and they are kept that way: a byte a pixel
 //! where full colour takes four, with the colours looked up as they are drawn
-//! ([`super::SheetMaterial`]). A plain Trunk build has the original sheets in
-//! full colour. They come the same way and are then sprites like any other.
+//! ([`super::SheetMaterial`]). The original sheets, which a build in a
+//! checkout has, are in full colour. They come the same way and are then
+//! sprites like any other. A file says itself which of the two it is.
 
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -25,18 +27,53 @@ use png::{BitDepth, ColorType, Transformations};
 
 /// How many sheets are on their way or waiting to be decoded at once, not
 /// counting those wanted right away: enough to keep a fast connection busy,
-/// and few enough that one wanted right away never has long to wait.
-const AT_ONCE: usize = 16;
+/// and few enough that one wanted right away never has long to wait. On
+/// desktop enough to keep every thread that reads files busy for a frame.
+const AT_ONCE: usize = if cfg!(target_arch = "wasm32") {
+    16
+} else {
+    128
+};
 
 /// Rows decoded between two looks at the clock.
 const ROWS: usize = 16;
 
-/// A unit sheet's file as it was fetched.
+/// A unit sheet as the asset server hands it over.
 #[derive(Asset, TypePath)]
-pub struct SheetFile(Vec<u8>);
+pub enum SheetFile {
+    /// The file as it was fetched: a page decodes it in its own time.
+    Fetched(Vec<u8>),
+    /// Decoded already, off the main thread.
+    Decoded(Decoded),
+}
 
-/// Hands a [`SheetFile`] over undecoded. The asset server finds it by the
-/// type asked for, so it takes no other PNG.
+/// A sheet's picture, and its palette if it has one.
+pub struct Decoded {
+    picture: Image,
+    palette: Option<Image>,
+}
+
+impl Decoded {
+    /// All of `file` in one go.
+    fn from_file(file: Vec<u8>) -> Result<Self, String> {
+        let mut decoder = Decoder::new(file)?;
+        decoder.advance(|| false)?;
+        Ok(decoder.finish())
+    }
+
+    /// Put it among the `images`, as the sheet `id`.
+    fn place(self, images: &mut Assets<Image>, id: AssetId<Image>) -> Result<Picture, String> {
+        let palette = self.palette.map(|palette| images.add(palette));
+        // One let go of a moment ago has no place to go to.
+        images
+            .insert(id, self.picture)
+            .map_err(|err| err.to_string())?;
+        Ok(palette.map_or(Picture::FullColour, Picture::Indexed))
+    }
+}
+
+/// Reads a [`SheetFile`]. The asset server finds it by the type asked for, so
+/// it takes no other PNG.
 #[derive(Default, TypePath)]
 pub struct SheetFileLoader;
 
@@ -53,7 +90,12 @@ impl AssetLoader for SheetFileLoader {
     ) -> Result<SheetFile, std::io::Error> {
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes).await?;
-        Ok(SheetFile(bytes))
+        if cfg!(target_arch = "wasm32") {
+            return Ok(SheetFile::Fetched(bytes));
+        }
+        Decoded::from_file(bytes)
+            .map(SheetFile::Decoded)
+            .map_err(std::io::Error::other)
     }
 }
 
@@ -85,7 +127,7 @@ pub enum Picture {
     Missing,
 }
 
-/// The unit sheets of a page.
+/// The unit sheets that were asked for.
 pub struct Sheets {
     handles: AssetHandleProvider,
     known: HashMap<AssetId<Image>, Known>,
@@ -95,11 +137,16 @@ pub struct Sheets {
     /// The ones on their way, as they were asked for.
     coming: Vec<Coming>,
     arrivals: u64,
+    /// Take in a sheet again when its file changes. A developer's build
+    /// watches them.
+    watching: bool,
 }
 
 struct Known {
     held: Weak<StrongHandle>,
     picture: Picture,
+    /// Its file, if anyone watches it.
+    file: Option<Handle<SheetFile>>,
 }
 
 struct Coming {
@@ -120,13 +167,14 @@ enum Stage {
 }
 
 impl Sheets {
-    pub fn new(handles: AssetHandleProvider) -> Self {
+    pub fn new(handles: AssetHandleProvider, watching: bool) -> Self {
         Self {
             handles,
             known: HashMap::new(),
             paths: HashMap::new(),
             coming: Vec::new(),
             arrivals: 0,
+            watching,
         }
     }
 
@@ -146,6 +194,7 @@ impl Sheets {
                 Known {
                     held: held.clone(),
                     picture: Picture::Coming,
+                    file: None,
                 },
             );
             self.coming.push(Coming {
@@ -239,24 +288,48 @@ impl Sheets {
         }
     }
 
-    /// Take in the files that have come. `failed` tells one that never will.
+    /// Take in the files that have come, and put the sheets that came decoded
+    /// among the `images`. `failed` tells a file that never will.
     pub fn take_in(
         &mut self,
         files: &mut Assets<SheetFile>,
+        images: &mut Assets<Image>,
         failed: impl Fn(&Handle<SheetFile>) -> bool,
     ) {
         for sheet in &mut self.coming {
             let Stage::Fetching(file) = &sheet.stage else {
                 continue;
             };
-            if let Some(SheetFile(bytes)) = files.remove(file) {
-                sheet.stage = Stage::Fetched(bytes);
-            } else if failed(file) {
-                let problem = Err("it could not be fetched".to_owned());
-                settle(&mut self.known, &mut self.arrivals, sheet, problem);
+            let outcome = match files.remove(file) {
+                Some(SheetFile::Fetched(bytes)) => {
+                    sheet.stage = Stage::Fetched(bytes);
+                    continue;
+                }
+                Some(SheetFile::Decoded(decoded)) => decoded.place(images, sheet.id),
+                None if failed(file) => Err("it could not be fetched".to_owned()),
+                None => continue,
+            };
+            if self.watching {
+                if let Some(known) = self.known.get_mut(&sheet.id) {
+                    known.file = Some(file.clone());
+                }
             }
+            settle(&mut self.known, &mut self.arrivals, sheet, outcome);
         }
         self.drop_settled();
+    }
+
+    /// Take in the sheets whose files have changed since they came.
+    pub fn renew(&mut self, files: &mut Assets<SheetFile>, images: &mut Assets<Image>) {
+        for (&id, known) in &mut self.known {
+            let changed = known.file.as_ref().and_then(|file| files.remove(file));
+            if let Some(SheetFile::Decoded(decoded)) = changed {
+                if let Ok(picture) = decoded.place(images, id) {
+                    known.picture = picture;
+                    self.arrivals += 1;
+                }
+            }
+        }
     }
 
     /// Decode the sheets wanted soonest until time is `over`, and put each
@@ -279,15 +352,7 @@ impl Sheets {
             let (time_left, outcome) = match decoder.advance(&mut over) {
                 Ok(Progress::OutOfTime) => break,
                 Ok(Progress::Done { time_left }) => {
-                    let (picture, palette) = decoder.finish();
-                    let palette = palette.map(|palette| images.add(palette));
-                    let known = palette.map_or(Picture::FullColour, Picture::Indexed);
-                    // One let go of a moment ago has no place to go to.
-                    let placed = images.insert(sheet.id, picture);
-                    (
-                        time_left,
-                        placed.map(|_| known).map_err(|err| err.to_string()),
-                    )
+                    (time_left, decoder.finish().place(images, sheet.id))
                 }
                 Err(problem) => (true, Err(problem)),
             };
@@ -402,8 +467,8 @@ impl Decoder {
         }
     }
 
-    /// The picture, once it is decoded, and its palette if it has one.
-    fn finish(&mut self) -> (Image, Option<Image>) {
+    /// The sheet, once all of it is decoded.
+    fn finish(&mut self) -> Decoded {
         let picture = |size: UVec2, pixels: Vec<u8>, format: TextureFormat| {
             Image::new(
                 Extent3d {
@@ -414,24 +479,23 @@ impl Decoder {
                 TextureDimension::D2,
                 pixels,
                 format,
-                // Only ever drawn: no copy stays in the page's memory.
+                // Only ever drawn (units are picked by box, not by pixel):
+                // no copy stays in main memory.
                 RenderAssetUsages::RENDER_WORLD,
             )
         };
         let pixels = std::mem::take(&mut self.pixels);
-        match self.palette.take() {
-            Some(colours) => (
-                picture(self.size, pixels, TextureFormat::R8Unorm),
-                Some(picture(
-                    UVec2::new(256, 1),
-                    colours,
-                    TextureFormat::Rgba8UnormSrgb,
-                )),
-            ),
-            None => (
-                picture(self.size, pixels, TextureFormat::Rgba8UnormSrgb),
-                None,
-            ),
+        let palette = self
+            .palette
+            .take()
+            .map(|colours| picture(UVec2::new(256, 1), colours, TextureFormat::Rgba8UnormSrgb));
+        let format = match palette {
+            Some(_) => TextureFormat::R8Unorm,
+            None => TextureFormat::Rgba8UnormSrgb,
+        };
+        Decoded {
+            picture: picture(self.size, pixels, format),
+            palette,
         }
     }
 }
@@ -499,7 +563,7 @@ mod tests {
         fn new() -> Self {
             let images = Assets::<Image>::default();
             Self {
-                sheets: Sheets::new(images.get_handle_provider()),
+                sheets: Sheets::new(images.get_handle_provider(), false),
                 images,
                 files: Assets::default(),
                 fetched: Vec::new(),
@@ -517,9 +581,11 @@ mod tests {
                 file
             });
             for (_, file) in &self.fetched[from..] {
-                self.files.insert(file.id(), SheetFile(sheet())).unwrap();
+                let fetched = SheetFile::Fetched(sheet());
+                self.files.insert(file.id(), fetched).unwrap();
             }
-            self.sheets.take_in(&mut self.files, |_| false);
+            self.sheets
+                .take_in(&mut self.files, &mut self.images, |_| false);
             self.fetched[from..]
                 .iter()
                 .map(|(path, _)| path.clone())
@@ -582,7 +648,7 @@ mod tests {
         let file = png_of(ColorType::Rgba, SIZE, &pixels);
         let mut decoder = Decoder::new(file).unwrap();
         while let Progress::OutOfTime = decoder.advance(|| true).unwrap() {}
-        let (picture, palette) = decoder.finish();
+        let Decoded { picture, palette } = decoder.finish();
         assert!(palette.is_none());
         assert_eq!(
             picture.texture_descriptor.format,
@@ -600,7 +666,7 @@ mod tests {
             decoder.advance(|| false),
             Ok(Progress::Done { time_left: true })
         ));
-        assert_eq!(decoder.finish().0.data.unwrap()[3], 255);
+        assert_eq!(decoder.finish().picture.data.unwrap()[3], 255);
     }
 
     #[test]
@@ -624,7 +690,8 @@ mod tests {
     #[test]
     fn what_is_in_view_comes_first_even_when_it_is_asked_for_last() {
         let mut page = Page::new();
-        let others: Vec<_> = (0..40)
+        let last = AT_ONCE + 23;
+        let others: Vec<_> = (0..=last)
             .map(|i| page.sheets.ask(&format!("{i}.png")))
             .collect();
         // They come a few at a time, in the order they were asked for.
@@ -637,7 +704,7 @@ mod tests {
         let rank = |id| match id {
             id if id == seen.id() => Wanted::Now,
             id if id == held.id() => Wanted::First,
-            id if id == others[39].id() => Wanted::Next,
+            id if id == others[last].id() => Wanted::Next,
             _ => Wanted::Later,
         };
         page.sheets.rank(rank);
@@ -651,13 +718,13 @@ mod tests {
         page.sheets.decode(&mut page.images, || false);
         assert!(page.come(&held) && others[..AT_ONCE].iter().all(|other| page.come(other)));
         // Then the ones the view would show if it moved.
-        assert_eq!(page.fetch()[0], "39.png");
+        assert_eq!(page.fetch()[0], format!("{last}.png"));
         page.sheets.decode(&mut page.images, || false);
         assert!(!page.sheets.seen_waits());
         page.fetch();
         page.sheets.decode(&mut page.images, || false);
         assert!(page.sheets.all_here() && others.iter().all(|other| page.come(other)));
-        assert_eq!(page.fetched.len(), 42);
+        assert_eq!(page.fetched.len(), last + 3);
     }
 
     #[test]
@@ -706,17 +773,46 @@ mod tests {
             fetched.last().unwrap().clone()
         });
         let half = sheet()[..sheet().len() / 2].to_vec();
-        page.files.insert(fetched[1].id(), SheetFile(half)).unwrap();
-        page.files
-            .insert(fetched[2].id(), SheetFile(sheet()))
-            .unwrap();
+        for (file, bytes) in fetched[1..].iter().zip([half, sheet()]) {
+            page.files
+                .insert(file.id(), SheetFile::Fetched(bytes))
+                .unwrap();
+        }
         let never = fetched[0].clone();
-        page.sheets.take_in(&mut page.files, |file| *file == never);
+        page.sheets
+            .take_in(&mut page.files, &mut page.images, |file| *file == never);
         page.sheets.decode(&mut page.images, || false);
         assert!(page.come(&good));
         for gone in [&lost, &broken] {
             assert_eq!(page.sheets.picture(gone.id()), Some(&Picture::Missing));
         }
         assert!(page.sheets.all_here() && !page.sheets.seen_waits());
+    }
+
+    #[test]
+    fn a_sheet_that_comes_decoded_is_here_at_once_and_again_when_its_file_changes() {
+        let mut page = Page::new();
+        page.sheets.watching = true;
+        let handle = page.sheets.ask("a.png");
+        let file = page.files.reserve_handle();
+        page.sheets.fetch(|_| file.clone());
+        let decoded = |file: Vec<u8>| SheetFile::Decoded(Decoded::from_file(file).unwrap());
+        page.files.insert(file.id(), decoded(sheet())).unwrap();
+        page.sheets
+            .take_in(&mut page.files, &mut page.images, |_| false);
+        assert!(page.come(&handle) && page.sheets.all_here());
+        assert_eq!(page.images.get(&handle).unwrap().size(), SIZE);
+
+        // A developer saves it anew, in full colour and another size.
+        let before = page.sheets.arrivals();
+        page.sheets.renew(&mut page.files, &mut page.images);
+        assert_eq!(page.sheets.arrivals(), before);
+        let size = UVec2::new(8, 4);
+        let anew = png_of(ColorType::Rgba, size, &[7; 8 * 4 * 4]);
+        page.files.insert(file.id(), decoded(anew)).unwrap();
+        page.sheets.renew(&mut page.files, &mut page.images);
+        assert_eq!(page.sheets.arrivals(), before + 1);
+        assert_eq!(page.sheets.picture(handle.id()), Some(&Picture::FullColour));
+        assert_eq!(page.images.get(&handle).unwrap().size(), size);
     }
 }
