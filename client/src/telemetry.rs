@@ -1397,12 +1397,14 @@ mod tests {
             drawn: false,
             ..scene(7, &setup, &playing, "multiplayer")
         };
-        for _ in 0..20 * 60 {
+        // Twelve seconds in sight and nearly half a minute out of it: less
+        // than the minute after which the first report begins a new count.
+        for _ in 0..12 * 60 {
             telemetry.observe(Some(&seen), 1.0 / 60.0);
             telemetry.observe(Some(&hidden), 1.0 / 25.0);
         }
         let open = telemetry.open.as_mut().expect("the match is open");
-        assert!((open.played - 20.0 * (1.0 + 60.0 / 25.0)).abs() < 0.1);
+        assert!((open.played - (12.0 + 28.8)).abs() < 0.1);
         assert_eq!(open.take_fps(), 60);
     }
 
