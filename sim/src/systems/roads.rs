@@ -128,6 +128,8 @@ pub fn road_system(
             .map(|(pos, node)| (node.resource_type, pos.x, pos.z)),
     )
     .with_trade_roads(trade_roads(&sim_world));
-    *roads = Roads::new(RoadNetwork::compute(&map.0, &territory.0, inputs));
+    let network =
+        RoadNetwork::compute_after(&roads.network, &map.0, &territory.0, inputs, |_, _| {});
+    *roads = Roads::new(network);
     roads.print = print;
 }
