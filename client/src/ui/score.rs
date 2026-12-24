@@ -3,22 +3,24 @@
 //!
 //! Presentation only: worked out from snapshots and never fed to the sim.
 
-use shared::{BuildingType, EntitySnapshot, EntityType, PlayerSnapshot, ResourceBundle};
+use shared::{
+    score as points, BuildingType, EntitySnapshot, EntityType, PlayerSnapshot, ResourceBundle,
+};
 
-/// Points for each part of an empire. [`Score::total`] adds them up.
+/// Points for each part of an empire ([`shared::score`] has what each is
+/// worth). [`Score::total`] adds them up.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Score {
-    /// One point for every 10 resources in store.
+    /// Resources in store.
     pub stockpile: u32,
-    /// One point for every 2 resources a minute the workers produce.
+    /// What the workers produce a minute.
     pub income: u32,
-    /// 10 points for each unit of population.
     pub population: u32,
-    /// 5 more for each soldier.
+    /// Each soldier, on top of its population.
     pub army: u32,
-    /// One point for every 10 resources spent on finished buildings.
+    /// Resources spent on finished buildings.
     pub buildings: u32,
-    /// 150 points for each age advanced and 30 for each technology.
+    /// Ages advanced, and technologies.
     pub progress: u32,
 }
 
@@ -35,7 +37,7 @@ impl Score {
         let mut invested = 0u32;
         for entity in entities.iter().filter(|e| e.owner == Some(player.id)) {
             match entity.entity_type {
-                EntityType::Unit(unit) if unit.is_military() => army += 5,
+                EntityType::Unit(unit) if unit.is_military() => army += points::PER_SOLDIER,
                 EntityType::Building(building) if entity.construction.is_none() => {
                     invested = invested.saturating_add(cost(building).map_or(0, |c| total(&c)));
                 }
@@ -43,12 +45,13 @@ impl Score {
             }
         }
         Self {
-            stockpile: total(&player.resources) / 10,
-            income: total(&player.income) / 2,
-            population: player.population * 10,
+            stockpile: total(&player.resources) / points::STORED_FOR_A_POINT,
+            income: total(&player.income) / points::INCOME_FOR_A_POINT,
+            population: player.population * points::PER_POPULATION,
             army,
-            buildings: invested / 10,
-            progress: age.saturating_sub(1) * 150 + player.researched_techs.len() as u32 * 30,
+            buildings: invested / points::SPENT_FOR_A_POINT,
+            progress: age.saturating_sub(1) * points::PER_AGE
+                + player.researched_techs.len() as u32 * points::PER_TECHNOLOGY,
         }
     }
 

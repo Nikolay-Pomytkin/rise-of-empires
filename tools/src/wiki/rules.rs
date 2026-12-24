@@ -3,7 +3,9 @@
 
 use std::fmt::Write as _;
 
-use shared::{AiDifficulty, BuildingType, Domain, MapKind, Opening, UnitType, VictoryCondition};
+use shared::{
+    score, AiDifficulty, BuildingType, Domain, MapKind, Opening, UnitType, VictoryCondition,
+};
 use sim::systems::Strategy;
 
 use super::catalogue::{empire_page, styles_of};
@@ -76,6 +78,48 @@ fn list(items: &[String]) -> String {
     }
     html.push_str("</ul>\n");
     html
+}
+
+/// A small number as prose writes it: 5 is "five".
+fn in_words(n: u32) -> String {
+    const NAMES: [&str; 13] = [
+        "no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        "eleven", "twelve",
+    ];
+    NAMES
+        .get(n as usize)
+        .map_or_else(|| n.to_string(), |name| (*name).to_owned())
+}
+
+/// "a farm, lumber camp or mine": the buildings `which` picks.
+fn one_of(data: &Data, which: impl Fn(&shared::BuildingDef) -> bool) -> String {
+    let names: Vec<String> = BuildingType::ALL
+        .into_iter()
+        .map(|building| data.building(building))
+        .filter(|def| which(def))
+        .map(|def| def.name.to_lowercase())
+        .collect();
+    match names.split_last() {
+        Some((last, [])) => format!("a {last}"),
+        Some((last, rest)) => format!("a {} or {last}", rest.join(", ")),
+        None => String::new(),
+    }
+}
+
+/// What a farm, camp or mine puts in store as it is finished.
+fn first_load(data: &Data) -> u32 {
+    BuildingType::ALL
+        .into_iter()
+        .filter_map(|building| data.building(building).work)
+        .map(|work| work.on_completion)
+        .max()
+        .unwrap_or(0)
+}
+
+/// The name of the age a data file calls `id`.
+fn age_named<'a>(data: &'a Data, id: &'a str) -> &'a str {
+    let age = data.game.tech_tree.get_age(id);
+    age.map_or(id, |age| age.name.as_str())
 }
 
 /// Ages in order.
@@ -334,7 +378,12 @@ fn economy(data: &Data) -> Page {
         "Select citizens, pick a building and click the map. The cost is paid when the foundation is laid.".to_owned(),
         "Every builder adds as much as the first: two build twice as fast.".to_owned(),
         "On dry land inside your borders, clear of other buildings and resources. Most buildings must have their centre inside a city as well; see each building's placement.".to_owned(),
-        "Citizens who finish a farm, lumber camp or mine stay on as its workers, and the first load (30 of its resource) goes straight into store.".to_owned(),
+        format!(
+            "Citizens who finish {} stay on as its workers. The first load of {} goes straight into store: {} of its resource.",
+            one_of(data, |def| def.work.is_some_and(|w| w.workers == UnitType::Citizen)),
+            one_of(data, |def| def.work.is_some_and(|w| w.on_completion > 0)),
+            first_load(data)
+        ),
         "Right click one of your buildings with citizens to build, work in or repair it.".to_owned(),
         "Laid it in the wrong place? Select the foundation and click Cancel, or press Delete. It is gone at once and you get back what was not built yet, less any damage and as far as your stores have room. A finished building can't be taken back, and nor can a foundation in a city you have just captured until the city has settled.".to_owned(),
     ]));
@@ -358,7 +407,14 @@ fn economy(data: &Data) -> Page {
             tiles(shared::CITY_RADIUS),
             city_buildings(data)
         ),
-        "Every city starts as a Small City on a 5×5 lot. From the Medieval Age, five distinct building types make it a Large City. From the Industrial Age, nine make it a Major City.".to_owned(),
+        format!(
+            "Every city starts as a Small City on a {lot}×{lot} lot. From the {}, {} distinct building types make it a Large City. From the {}, {} make it a Major City.",
+            age_named(data, shared::LARGE_CITY_AGE),
+            in_words(shared::LARGE_CITY_TYPES as u32),
+            age_named(data, shared::MAJOR_CITY_AGE),
+            in_words(shared::MAJOR_CITY_TYPES as u32),
+            lot = town_center.footprint,
+        ),
         "Only finished, settled buildings in the city count. The city itself, walls and gates do not count. A building in overlapping districts belongs to the nearest city of its owner. A city shrinks if it loses enough types. Its footprint and bonuses stay the same.".to_owned(),
         format!(
             "At most {} at first, and one more per level of <a href=\"technologies.html#civic\">Civic</a> research at a library.",
@@ -431,7 +487,7 @@ fn economy(data: &Data) -> Page {
         .collect();
     let _ = writeln!(
         body,
-        "<p>Each city stores {}. {} add their own, and <a href=\"technologies.html#commerce\">Commerce</a> research and every <a href=\"technologies.html#ages\">age</a> add to every resource. Income past the limit is lost; refunds are paid in full.</p>",
+        "<p>Each city stores {}. {} add their own, and <a href=\"technologies.html#commerce\">Commerce</a> research and every <a href=\"technologies.html#ages\">age</a> add to every resource. Income past the limit is lost. What you get back for a cancelled unit or research is paid in full, past the limit too; for a foundation you take back, only as far as your stores have room.</p>",
         cost(&town_center.storage),
         capitalised(&and_list(&stores))
     );
@@ -467,7 +523,7 @@ fn economy(data: &Data) -> Page {
     body.push_str("<h2 id=\"trade\">Trade</h2>\n");
     let _ = writeln!(
         body,
-        "<p>Gold comes from {boat}s at fish sites, from {caravan}s and from <a href=\"combat.html#temples\">taxes</a>. A {market} trains caravans, from the {age}, one per city. A caravan walks between two of your trade posts (markets and cities) in different cities and is paid gold each time it arrives at one, unless it was last paid in that same city: a new caravan's first pay is at the far end, and going between a city and its own market pays nothing.</p>",
+        "<p>Gold comes from {boat}s at fish sites, {caravan}s, <a href=\"combat.html#temples\">taxes</a>, merchants at some <a href=\"rares.html\">rare resources</a> and some <a href=\"wonders.html\">wonders</a>. A {market} (one per city, from the {age}) trains caravans and merchants. A caravan walks between two of your trade posts (markets and cities) in different cities and is paid gold each time it arrives at one, unless it was last paid in that same city: a new caravan's first pay is at the far end, and going between a city and its own market pays nothing.</p>",
         boat = unit_of(data, UnitType::FishingBoat),
         caravan = unit_of(data, UnitType::Caravan),
         market = name_of(data, BuildingType::Market),
@@ -809,7 +865,8 @@ fn combat(data: &Data) -> Page {
     let assimilation = sim::ASSIMILATION_SECONDS;
     body.push_str(&list(&[
         "A finished city brought to nothing passes to whoever struck the last blow, at a third of its health.".to_owned(),
-        "The buildings in its city go with it, and the units inside them. What they were training is refunded to the old owner. The borders follow.".to_owned(),
+        "All the land that belonged to it goes with it, and every building of the old owner's on that land, out to the borders. What they were training is refunded to the old owner.".to_owned(),
+        "Scholars at work in its university go along. Soldiers in a castle come out, still the old owner's.".to_owned(),
         format!(
             "It then assimilates for {}: it trains and researches nothing and can't be repaired, and the old owner can still take it back.",
             seconds(assimilation * TICKS_PER_SECOND)
@@ -883,13 +940,28 @@ fn victory() -> Page {
 
     body.push_str("<h2 id=\"score\">Score</h2>\n<p>Shown in the empires panel. Hover a row for the breakdown.</p>\n<div class=\"table-wrap\"><table class=\"stats compact\">\n<tbody>\n");
     for (what, points) in [
-        ("Each unit of population", "10"),
-        ("Each soldier or warship, on top", "5"),
-        ("Resources spent on finished buildings", "1 per 10"),
-        ("Income, per minute", "1 per 2"),
-        ("Resources in store", "1 per 10"),
-        ("Each age advanced", "150"),
-        ("Each technology", "30"),
+        (
+            "Each unit of population",
+            score::PER_POPULATION.to_string(),
+        ),
+        (
+            "Each soldier or warship, on top",
+            score::PER_SOLDIER.to_string(),
+        ),
+        (
+            "Resources spent on finished buildings",
+            format!("1 per {}", score::SPENT_FOR_A_POINT),
+        ),
+        (
+            "Income, per minute",
+            format!("1 per {}", score::INCOME_FOR_A_POINT),
+        ),
+        (
+            "Resources in store",
+            format!("1 per {}", score::STORED_FOR_A_POINT),
+        ),
+        ("Each age advanced", score::PER_AGE.to_string()),
+        ("Each technology", score::PER_TECHNOLOGY.to_string()),
     ] {
         let _ = writeln!(
             body,
@@ -949,8 +1021,17 @@ fn maps(data: &Data) -> Page {
             "Every start has a forest of {} trees and a mountain of {} peaks nearby.",
             data.start.forest, data.start.peaks
         ),
-        "Starts are placed at random, at least 50 tiles apart and about equally far from their rivals. The match seed decides who gets which.".to_owned(),
-        "Elsewhere, forests have 4 to 16 trees and mountains 3 to 9 peaks.".to_owned(),
+        format!(
+            "Starts are placed at random, at least {} tiles apart and about equally far from their rivals. The match seed decides who gets which.",
+            tiles(shared::START_SPACING)
+        ),
+        format!(
+            "Elsewhere, forests have {} to {} trees and mountains {} to {} peaks.",
+            sim::scenario::WILD_TREES.0,
+            sim::scenario::WILD_TREES.1,
+            sim::scenario::WILD_PEAKS.0,
+            sim::scenario::WILD_PEAKS.1
+        ),
         "Fish are most plentiful along the coasts.".to_owned(),
     ]));
 
@@ -1028,25 +1109,26 @@ fn opponents(data: &Data) -> Page {
     body.push_str("<h2 id=\"styles\">How they play</h2>\n");
     body.push_str("<p>On Medium and Hard, an opponent plays in the style that suits its empire and its leader, and its first attack comes some minutes sooner or later than the time above. Hover over it in the empire standings to see which style it has.</p>\n");
     body.push_str("<ul>\n");
+    let minutes = |strategy: Strategy| in_words(strategy.waits().unsigned_abs() as u32);
     for (strategy, description, bonuses) in [
         (
             Strategy::Expansionist,
-            "Wants land: it founds its next city early, and on Medium one more than the others do. Its army is smaller than usual and sets out five minutes later. Watch the space between your borders.",
+            "Wants land: it founds its next city early, and on Medium one more than the others do. Its army is smaller than usual and sets out {minutes} minutes later. Watch the space between your borders.",
             "More cities, wider borders and better ships",
         ),
         (
             Strategy::Isolationist,
-            "Stays at home for six minutes more, improves its city before its army, and leaves a quarter of its soldiers at home when it attacks. Expect guards even while its army is away.",
+            "Stays at home for {minutes} minutes more, improves its city before its army, and leaves a quarter of its soldiers at home when it attacks. Expect guards even while its army is away.",
             "Stronger cities, attrition, healing, and quicker building and research",
         ),
         (
             Strategy::Merchant,
-            "Grows rich first: a small guard, the most citizens, and no war of its own for ten minutes more. It trades between cities even with fishing grounds nearby, so look for its caravans, and don't leave it alone for long.",
+            "Grows rich first: a small guard, the most citizens, and no war of its own for {minutes} minutes more. It trades between cities even with fishing grounds nearby, so look for its caravans, and don't leave it alone for long.",
             "Trade, tribute, taxation, gold and storage",
         ),
         (
             Strategy::Warmonger,
-            "Goes to war first: it opens with half as many soldiers again and sets out three minutes sooner, with fewer citizens to pay for them. It works toward cavalry, so protect the sides of your army.",
+            "Goes to war first: it opens with half as many soldiers again and sets out {minutes} minutes sooner, with fewer citizens to pay for them. It works toward cavalry, so protect the sides of your army.",
             "Better soldiers and siege engines, and quicker training",
         ),
     ] {
@@ -1066,8 +1148,9 @@ fn opponents(data: &Data) -> Page {
         };
         let _ = writeln!(
             body,
-            "<li><b>{}</b> {description} {bonuses} speak for it.{suits}</li>",
+            "<li><b>{}</b> {} {bonuses} speak for it.{suits}</li>",
             strategy.label(),
+            description.replace("{minutes}", &minutes(strategy)),
         );
     }
     body.push_str("</ul>\n<p>Several opponents share the styles out. The first four each have a different one, and any after them share them out again. They get the ones that suit them best together, so a leader may have to take another. Even opponents with the same style can differ in timing, army size and how they divide their workers.</p>\n<p>On Easy an army marches directly on a city. On Medium and Hard it runs after nobody on the way, makes for the town center past your farms, and fights whoever of your soldiers stands in between. There its archers and horsemen turn on your guards with as many of the infantry as it takes, and the rest take the city, so a few guards won't hold it. Everyone fit to fight comes along: while an army stands at your gates few guard its own cities, unless an Isolationist sent it. Watch for horsemen coming around the side: they can raid a staffed workplace if it lacks defenders, then rejoin the main attack. A few soldiers near an exposed farm can deter a raid. Don't count on leading their guards into an ambush: on Medium and Hard they turn back a few tiles outside their border, and wait there for a while in case you return.</p>\n");
@@ -1091,7 +1174,7 @@ fn opponents(data: &Data) -> Page {
     body.push_str("<p>A wall holds an army up, on every level, until it has broken through a piece of it: everybody near goes for the same one, and a few seconds are enough for eight soldiers. Keep soldiers behind it, best of all archers, who shoot over it. Soldiers can't fight from their boats, so where your beach is walled up they land beside your borders and come from there. An island with a wall along every beach keeps them out, but not their ships.</p>\n");
     let _ = writeln!(
         body,
-        "<p>In a match won by <a href=\"victory.html#wonders\">wonders</a>, an opponent that raises wonders goes for all {wonders}: one in every city of its that has room, each as soon as it can pay for one (it saves up only for its first), and one that founds cities founds up to {wonders} of them.</p>",
+        "<p>In a match won by <a href=\"victory.html#wonders\">wonders</a>, an opponent that raises wonders goes for all {wonders}: one in every city of its that has room, each as soon as it can pay for one (it saves up only for its first), and one that founds cities goes on until it has {wonders}, its first one included.</p>",
         wonders = shared::WONDERS_TO_WIN
     );
     body.push_str("<p>What a <a href=\"wonders.html\">wonder requires</a> binds them too. An opponent lays a wonder it has everything for before a cheaper one it must work for, and works its way to the rest: farms, a library, a temple or a university in more of its cities, castles, the soldiers or scholars asked for, trade roads (a market in each trading city with room for one, then a caravan more), oil wells, and a wall along its capital's border, a stretch at a time.</p>\n");
@@ -1122,18 +1205,9 @@ fn keys(rows: &[(&str, &str)]) -> String {
 
 fn controls(data: &Data) -> Page {
     // Every building whose units come out (not a university's scholars).
-    let rallies: Vec<String> = BuildingType::ALL
-        .into_iter()
-        .filter(|&building| data.building(building).sends_units_out())
-        .map(|building| data.building(building).name.to_lowercase())
-        .collect();
     let rally = format!(
-        "Set the rally point of a {}; on the building itself, clear it",
-        match rallies.split_last() {
-            Some((last, [])) => last.clone(),
-            Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
-            None => String::new(),
-        }
+        "Set the rally point of {}; on the building itself, clear it",
+        one_of(data, shared::BuildingDef::sends_units_out)
     );
     let mut body = String::new();
     body.push_str("<p>These are the keys the game starts with, as a US keyboard prints them. Settings, under Keys, lists every action and lets you give it another key. Esc, <kbd>Shift</kbd>, <kbd>Ctrl</kbd>, the arrows and the numbers stay as they are. The game goes by where a key is, so on a French keyboard <kbd>Z</kbd><kbd>Q</kbd><kbd>S</kbd><kbd>D</kbd> pan, and it names each key as yours prints it.</p>\n");
@@ -1183,6 +1257,10 @@ fn controls(data: &Data) -> Page {
     ]));
 
     body.push_str("<h2 id=\"training\">Training</h2>\n");
+    let queue = format!(
+        "Cancel what is in it. The {} slots are under the units",
+        in_words(shared::PRODUCTION_QUEUE_SIZE as u32)
+    );
     body.push_str(&keys(&[
         ("<kbd>C</kbd>", "Citizen (city)"),
         ("<kbd>I</kbd> <kbd>H</kbd>", "Infantry, archer (barracks)"),
@@ -1197,7 +1275,7 @@ fn controls(data: &Data) -> Page {
         ),
         (
             "Right click a queue slot",
-            "Cancel what is in it. The ten slots are under the units",
+            queue.as_str(),
         ),
     ]));
 
