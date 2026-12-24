@@ -1,0 +1,16 @@
+guns-1-light-catapults a=Warship*10 b=Catapult*8 tier=1 at=shore limit=180
+guns-1-light-trebuchets a=Warship*10 b=Trebuchet*5 tier=1 at=shore limit=180
+guns-1-heavy-catapults a=HeavyWarship*6 b=Catapult*8 tier=1 at=shore limit=180
+guns-1-heavy-trebuchets a=HeavyWarship*6 b=Trebuchet*5 tier=1 at=shore limit=180
+guns-2-light-catapults a=Warship*8 b=Catapult*7 tier=2 at=shore limit=180
+guns-2-light-trebuchets a=Warship*8 b=Trebuchet*4 tier=2 at=shore limit=180
+guns-2-heavy-catapults a=HeavyWarship*5 b=Catapult*7 tier=2 at=shore limit=180
+guns-2-heavy-trebuchets a=HeavyWarship*5 b=Trebuchet*4 tier=2 at=shore limit=180
+guns-3-light-catapults a=Warship*6 b=Catapult*5 tier=3 at=shore limit=180
+guns-3-light-trebuchets a=Warship*6 b=Trebuchet*3 tier=3 at=shore limit=180
+guns-3-heavy-catapults a=HeavyWarship*4 b=Catapult*5 tier=3 at=shore limit=180
+guns-3-heavy-trebuchets a=HeavyWarship*4 b=Trebuchet*3 tier=3 at=shore limit=180
+guns-4-light-catapults a=Warship*5 b=Catapult*4 tier=4 at=shore limit=180
+guns-4-light-trebuchets a=Warship*5 b=Trebuchet*2 tier=4 at=shore limit=180
+guns-4-heavy-catapults a=HeavyWarship*3 b=Catapult*4 tier=4 at=shore limit=180
+guns-4-heavy-trebuchets a=HeavyWarship*3 b=Trebuchet*2 tier=4 at=shore limit=180
