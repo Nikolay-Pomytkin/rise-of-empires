@@ -16,6 +16,7 @@
 use std::collections::HashMap;
 use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_4, TAU};
 
+use bevy::camera::visibility::RenderLayers;
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
@@ -339,6 +340,9 @@ pub(crate) fn spawn_root(
                 ..default()
             },
             Transform::from_translation(position),
+            // Its sprite is only there because every root has one: on no
+            // layer, it isn't drawn. What hangs on it is.
+            RenderLayers::none(),
             Unmade,
         ))
         .id();
@@ -1327,6 +1331,22 @@ mod tests {
         assert_eq!(sky.count::<Wreck>(), 0);
         // Nothing is left of them.
         assert_eq!(sky.count::<TeamLayer>(), PLANES, "but its root's");
+    }
+
+    #[test]
+    fn what_holds_a_squadron_together_is_not_drawn_itself() {
+        let mut sky = Sky::new();
+        let planes = flight(2, AirPhase::Covering, Vec2::new(30., 0.), 150);
+        sky.root(&planes);
+        sky.show([planes]);
+        let world = sky.app.world_mut();
+        let mut roots = world.query::<(&Squadron, &RenderLayers)>();
+        let (squadron, layers) = roots.single(world).unwrap();
+        assert!(!layers.intersects(&RenderLayers::default()));
+        let planes = squadron.planes.map(|plane| [plane.body, plane.team]);
+        for part in planes.into_iter().flatten().chain(squadron.shadows) {
+            assert!(world.get::<RenderLayers>(part).is_none());
+        }
     }
 
     #[test]
