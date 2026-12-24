@@ -142,7 +142,7 @@ pub const STEPS: &[Step] = &[
     },
     Step {
         title: "Start your research",
-        instruction: ["Select the library and click ", "the I in the Civic, Military and Science rows", "."],
+        instruction: ["Select the library and click ", "Military, Civic and Science", "."],
         text: "Civic allows a second city, Military unlocks the stable and Science the university. Any three of the four tracks open the next age.",
         goal: Goal::Research,
     },
@@ -154,7 +154,7 @@ pub const STEPS: &[Step] = &[
     },
     Step {
         title: "Enter a new age",
-        instruction: ["When all three are done, select the library and click ", "the II in the Ages row", "."],
+        instruction: ["When all three are done, select the library and click ", "Next age", "."],
         text: "There are eight ages. Each new one raises your population cap and storage and opens new buildings, such as the market and temple now.",
         goal: Goal::Age(2),
     },

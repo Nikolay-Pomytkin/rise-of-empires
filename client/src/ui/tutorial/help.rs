@@ -18,7 +18,7 @@ pub enum Focus {
     Train(Vec<UnitType>),
     /// Every soldier on a training card.
     TrainSoldiers,
-    /// Ages or technologies in a table of research, by id.
+    /// Ages or technologies among a building's research, by id.
     Research(Vec<String>),
     /// The market's cell that sells wood.
     SellWood,
@@ -46,7 +46,7 @@ impl Focus {
         }
     }
 
-    /// Whether it outlines the cell of research `id`.
+    /// Whether it outlines the picture of research `id`.
     pub fn researches(&self, id: &str) -> bool {
         matches!(self, Focus::Research(wanted) if wanted.iter().any(|want| want == id))
     }
@@ -170,7 +170,7 @@ impl Snag {
                 building.noun()
             ),
             Snag::NeedsTrack(line) => format!(
-                "First select your library and click the I in the {} row, {}.",
+                "First select your library and click {}, {}.",
                 capitalised(line),
                 track_for(line)
             ),
@@ -180,7 +180,7 @@ impl Snag {
                 track_for(line)
             ),
             Snag::FewTracks => "The next age asks for three tracks. Select your library and click \
-                                the I in another row."
+                                another one."
                 .to_owned(),
             Snag::IdleCaravan => "Your caravan has stopped trading. Select it and right-click \
                                   your other city."

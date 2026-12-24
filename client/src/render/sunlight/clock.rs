@@ -40,7 +40,12 @@ pub struct Sunlight {
 }
 
 impl Sunlight {
-    fn for_match(settings: &Settings, tick: u64, rate: u32) -> Self {
+    /// The time of day over the map, in hours.
+    pub(crate) fn hour(&self) -> f32 {
+        self.hour
+    }
+
+    pub(crate) fn for_match(settings: &Settings, tick: u64, rate: u32) -> Self {
         Self {
             // Keep the direct, ungraded render path available with both off.
             enabled: settings.day_night_cycle || settings.scenery,

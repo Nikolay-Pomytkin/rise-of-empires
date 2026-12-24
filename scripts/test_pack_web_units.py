@@ -54,10 +54,19 @@ class TestBrowserSheets(unittest.TestCase):
             dest = Path(tmp) / "browser.png"
             image.save(src)
             encode((src, dest))
+            # The client keeps a sheet at a byte a texel only if its header
+            # says 8 bits (byte 24), indexed (3) and not interlaced (0).
+            header = dest.read_bytes()[:29]
+            self.assertEqual((header[24], header[25], header[28]), (8, 3, 0))
             with Image.open(dest) as packed:
                 self.assertEqual(packed.size, image.size)
                 self.assertEqual(packed.mode, "P")
                 return packed.convert("RGBA")
+
+    def test_few_colours_still_make_an_8_bit_sheet(self):
+        # Pillow writes fewer bits a texel when a palette is short.
+        for layer in ("base", "team", "silhouette"):
+            self.packed(Image.new("RGBA", (8, 8)), layer)
 
     def test_shadow_and_margin(self):
         src = Image.new("RGBA", (256, 2))
