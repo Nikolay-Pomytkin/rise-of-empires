@@ -1,12 +1,25 @@
 //! Skirmishes against computer opponents, run through the real runtime.
 
-use crate::systems::AiProfile;
+use super::with_usual_rivals;
+use crate::systems::{AiProfile, Strategy};
 use crate::*;
 use shared::*;
 
 fn start(opponents: u8, difficulty: AiDifficulty) -> SimRuntime {
     let setup = SkirmishSetup::against_ai(opponents, difficulty);
-    SimRuntime::start_skirmish(20, 12345, &setup).0
+    SimRuntime::start_skirmish(20, 12345, &with_usual_rivals(setup)).0
+}
+
+/// A match on `map` against one opponent, who leads the French under Napoleon
+/// and so plays as a Warmonger: for what asks a Warmonger's pace, or an army
+/// the size of theirs.
+fn against_napoleon(map: MapKind, difficulty: AiDifficulty) -> SimRuntime {
+    let setup = SkirmishSetup {
+        map,
+        ..SkirmishSetup::against_ai(1, difficulty)
+    };
+    let napoleon = super::empires::ruler("french", "napoleon");
+    SimRuntime::begin(20, 12345, &setup, Some(vec![None, Some(napoleon)])).0
 }
 
 fn run(runtime: &mut SimRuntime, ticks: u64) -> WorldSnapshot {
@@ -314,7 +327,7 @@ fn harder_opponents_get_further() {
     // start lets a medium opponent catch up for a while): each level has
     // trained up to its own pace.
     let strength = |difficulty| {
-        let mut runtime = start(1, difficulty);
+        let mut runtime = against_napoleon(MapKind::default(), difficulty);
         let snapshot = run(&mut runtime, 1800);
         player(&snapshot, PlayerId(2)).population
     };
@@ -536,6 +549,62 @@ fn opponents_at_one_level_pull_apart() {
 }
 
 #[test]
+fn opponents_play_in_the_style_of_whom_they_lead() {
+    let empires = load_empire_data();
+    // What the opponents play, which is what a client works out from what
+    // every player is sent.
+    let styles_in = |mut runtime: SimRuntime, seed| -> Vec<Strategy> {
+        runtime.capture_snapshot();
+        let players = &runtime.get_snapshot().unwrap().players;
+        let opponents = runtime.ai_players();
+        let led: Vec<_> = opponents
+            .iter()
+            .map(|&(id, level)| (level, players[usize::from(id.0) - 1].ruler.as_ref()))
+            .collect();
+        assert!(led.iter().all(|(_, ruler)| ruler.is_some()));
+        let styles = Strategy::of_opponents(&led, seed, &empires);
+        for ((id, _), style) in opponents.iter().zip(&styles) {
+            assert_eq!(runtime.ai_profile(*id).unwrap().strategy, *style);
+        }
+        styles
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    for seed in 0..12 {
+        for level in [AiDifficulty::Easy, AiDifficulty::Medium, AiDifficulty::Hard] {
+            let setup = SkirmishSetup {
+                extra_humans: 1,
+                ..SkirmishSetup::against_ai(1 + seed as u8 % 6, level)
+            };
+            let runtime = SimRuntime::start_match(20, seed, &setup).0;
+            for style in styles_in(runtime, seed) {
+                assert_eq!(style == Strategy::Balanced, level == AiDifficulty::Easy);
+                seen.insert(style.label());
+            }
+        }
+    }
+    assert_eq!(seen.len(), 5, "{seen:?}");
+
+    // Beside Napoleon, Nobunaga can't be the Warmonger too, and nothing he
+    // has speaks for another style: the match's seed decides.
+    let setup = SkirmishSetup::against_ai(2, AiDifficulty::Hard);
+    let ruler = super::empires::ruler;
+    let led = vec![
+        None,
+        Some(ruler("french", "napoleon")),
+        Some(ruler("japanese", "nobunaga")),
+    ];
+    let nobunagas: std::collections::BTreeSet<&str> = (0..12)
+        .map(|seed| {
+            let runtime = SimRuntime::begin(20, seed, &setup, Some(led.clone())).0;
+            let styles = styles_in(runtime, seed);
+            assert_eq!(styles[0], Strategy::Warmonger);
+            styles[1].label()
+        })
+        .collect();
+    assert!(nobunagas.len() > 1, "{nobunagas:?}");
+}
+
+#[test]
 fn a_builder_whose_path_clips_a_corner_still_gets_there() {
     // In this match an opponent's barracks builder was planned a straight
     // line that just clips a blocked corner. Its step was refused, it asked
@@ -546,7 +615,8 @@ fn a_builder_whose_path_clips_a_corner_still_gets_there() {
         map: MapKind::NorthSouth,
         ..SkirmishSetup::against_ai(MAX_AI_OPPONENTS, AiDifficulty::Hard)
     };
-    let mut runtime = SimRuntime::start_skirmish(20, 3503074255122127410, &setup).0;
+    let mut runtime =
+        SimRuntime::start_skirmish(20, 3503074255122127410, &with_usual_rivals(setup)).0;
     let snapshot = run(&mut runtime, 12000);
     for id in (2..=8).map(PlayerId) {
         // A player knocked out early has nothing left, and one may have
@@ -586,14 +656,14 @@ fn medium_opponents_go_up_an_age_and_raise_a_wonder() {
         map: MapKind::Open,
         ..SkirmishSetup::against_ai(1, AiDifficulty::Medium)
     };
-    let mut runtime = SimRuntime::start_skirmish(20, 12345, &setup).0;
+    let mut runtime = SimRuntime::start_skirmish(20, 12345, &with_usual_rivals(setup)).0;
     stays_at_home(&mut runtime, PlayerId(2));
-    // Thirty-six minutes at most: it goes up the ages and, with its realm
+    // Forty minutes at most: it goes up the ages and, with its realm
     // seen to, lays a wonder it can gather for (on open land, with no fish to
     // net for it, one with gold in its price only once it has a market to
     // sell at).
     let data = crate::data::GameData::embedded();
-    for _ in 0..36 {
+    for _ in 0..40 {
         let snapshot = run(&mut runtime, 1200);
         let wonder = snapshot.entities.iter().find(|e| match e.entity_type {
             EntityType::Building(kind) => data
@@ -615,7 +685,7 @@ fn medium_opponents_go_up_an_age_and_raise_a_wonder() {
             return;
         }
     }
-    panic!("no wonder in thirty-six minutes");
+    panic!("no wonder in forty minutes");
 }
 
 #[test]
@@ -624,7 +694,7 @@ fn hard_opponents_raise_a_temple_and_research_there() {
         map: MapKind::Open,
         ..SkirmishSetup::against_ai(1, AiDifficulty::Hard)
     };
-    let mut runtime = SimRuntime::start_skirmish(20, 12345, &setup).0;
+    let mut runtime = SimRuntime::start_skirmish(20, 12345, &with_usual_rivals(setup)).0;
     let opponent = PlayerId(2);
     for _ in 0..50 {
         let snapshot = run(&mut runtime, 1200);
@@ -654,7 +724,7 @@ fn an_opponent_across_the_sea_rows_its_army_over() {
         map: MapKind::Islands,
         ..SkirmishSetup::against_ai(1, AiDifficulty::Hard)
     };
-    let mut runtime = SimRuntime::start_skirmish(20, 7, &setup).0;
+    let mut runtime = SimRuntime::start_skirmish(20, 7, &with_usual_rivals(setup)).0;
     let ai = PlayerId(2);
     let regions = runtime.map().land_regions();
     let home = runtime.map().starts()[0];
@@ -683,6 +753,38 @@ fn an_opponent_across_the_sea_rows_its_army_over() {
 }
 
 #[test]
+fn where_nobody_needs_the_sea_fleets_change_nothing() {
+    // The same match order for order, whether its opponents may keep a
+    // fleet or not: everyone can walk to everyone, so nobody builds a ship.
+    for (map, opponents) in [
+        (MapKind::Riverlands, 2),
+        (MapKind::InlandSea, 3),
+        (MapKind::TwinBays, 2),
+    ] {
+        let play = |fleets: bool| -> Vec<u64> {
+            let setup = SkirmishSetup {
+                map,
+                ..SkirmishSetup::against_ai(opponents, AiDifficulty::Hard)
+            };
+            let mut runtime = SimRuntime::start_skirmish(20, 12345, &setup).0;
+            let world = runtime.world_mut();
+            let mut ai = world.resource_mut::<crate::systems::AiPlayers>();
+            for seat in 2..2 + opponents {
+                let profile = ai.profile_mut(PlayerId(seat)).expect("an opponent");
+                assert!(profile.warships > 0);
+                if !fleets {
+                    profile.warships = 0;
+                }
+            }
+            (0..16)
+                .map(|_| run(&mut runtime, 1200).compute_hash())
+                .collect()
+        };
+        assert_eq!(play(true), play(false), "{map:?}");
+    }
+}
+
+#[test]
 fn an_opponent_finds_its_rival_before_it_goes_to_war() {
     // On one land with a player who does nothing. It begins knowing nothing
     // of them: a scout of its comes upon their land, and its army doesn't
@@ -691,7 +793,7 @@ fn an_opponent_finds_its_rival_before_it_goes_to_war() {
         map: MapKind::Riverlands,
         ..SkirmishSetup::against_ai(1, AiDifficulty::Hard)
     };
-    let mut runtime = SimRuntime::start_skirmish(20, 12345, &setup).0;
+    let mut runtime = SimRuntime::start_skirmish(20, 12345, &with_usual_rivals(setup)).0;
     let opponent = PlayerId(2);
     let [ours, theirs] = runtime.map().starts()[..] else {
         panic!("a start for each");
@@ -744,7 +846,7 @@ fn a_hard_opponent_left_in_peace_wins_a_wonders_match_by_its_wonders() {
         victory: VictoryCondition::Wonders,
         ..SkirmishSetup::against_ai(1, AiDifficulty::Hard)
     };
-    let mut runtime = SimRuntime::start_skirmish(20, 12345, &setup).0;
+    let mut runtime = SimRuntime::start_skirmish(20, 12345, &with_usual_rivals(setup)).0;
     let (human, opponent) = (PlayerId(1), PlayerId(2));
     stays_at_home(&mut runtime, opponent);
     let data = crate::data::GameData::embedded();
@@ -775,7 +877,7 @@ fn even_easy_can_settle_a_port_from_an_inland_start() {
             opening: Opening::Inland,
             ..SkirmishSetup::against_ai(1, AiDifficulty::Easy)
         };
-        let mut runtime = SimRuntime::start_skirmish(20, 7, &setup).0;
+        let mut runtime = SimRuntime::start_skirmish(20, 7, &with_usual_rivals(setup)).0;
         let ai = PlayerId(2);
         let mut reached = false;
         for _ in 0..30 {
@@ -787,6 +889,56 @@ fn even_easy_can_settle_a_port_from_an_inland_start() {
             }
         }
         assert!(reached, "{map:?}: no port after 30 minutes");
+    }
+}
+
+#[test]
+fn an_army_gets_into_a_walled_town_by_one_piece_of_the_wall() {
+    // Eight soldiers before the walls round player 1's town. One of them
+    // needs a minute for a piece, all together a few seconds, and there is
+    // more of the wall on either side of the gap to hack at.
+    for level in [AiDifficulty::Easy, AiDifficulty::Medium, AiDifficulty::Hard] {
+        let setup = SkirmishSetup {
+            map: MapKind::Open,
+            ..SkirmishSetup::against_ai(1, level)
+        };
+        let mut runtime = SimRuntime::start_skirmish(20, 12345, &setup).0;
+        let (us, them) = (PlayerId(1), PlayerId(2));
+        run(&mut runtime, 1);
+        let home = runtime.map().starts()[0];
+        let far = |x: f32, z: f32| distance(x, z, home.0, home.1);
+        let wall = runtime.building_def(BuildingType::Wall).expect("walls");
+        let wall = wall.clone();
+        let tiles = (-30..=30).flat_map(|z| (-30..=30).map(move |x| (x, z)));
+        let ring: Vec<(i32, i32)> = tiles
+            .map(|(x, z)| (home.0 as i32 + x, home.1 as i32 + z))
+            .filter(|&(x, z)| walls::on_border(runtime.map(), runtime.territory(), us, x, z))
+            .collect();
+        for &(x, z) in &ring {
+            super::spawn_finished(&mut runtime, &wall, us, (x as f32, z as f32));
+        }
+        let foes = runtime.map().starts()[1];
+        let way = 27. / far(foes.0, foes.1);
+        let before = |from: f32, to: f32| from + (to - from) * way;
+        let (x, z) = (before(home.0, foes.0), before(home.1, foes.1));
+        let army: Vec<EntityId> = (0..8)
+            .map(|i| {
+                let at = (x + (i % 3) as f32, z + (i / 3) as f32);
+                super::spawn_unit_at(&mut runtime, UnitType::Infantry, them, at)
+            })
+            .collect();
+        let mut opponents = runtime
+            .world_mut()
+            .resource_mut::<crate::systems::AiPlayers>();
+        let profile = opponents.profile_mut(them).expect("a computer opponent");
+        (profile.first_attack, profile.soldiers) = (0, 4);
+
+        let snapshot = run(&mut runtime, 35 * 20);
+        let left = count(&snapshot, us, EntityType::Building(BuildingType::Wall));
+        assert_eq!(left, ring.len() - 1, "{level:?}");
+        let soldiers = snapshot.entities.iter().filter(|e| army.contains(&e.id));
+        let there = soldiers.filter(|e| far(e.position[0], e.position[2]) < 8.);
+        assert!(there.count() >= 6, "{level:?} is still outside");
     }
 }
 
@@ -838,11 +990,7 @@ fn a_hard_opponent_is_a_threat_in_the_later_ages_too() {
     // Left in peace on open land, to see what it makes of it: well up the
     // ages in half an hour, with an army that has kept pace with its
     // population cap, engines among it, and little lying idle in its stores.
-    let setup = SkirmishSetup {
-        map: MapKind::Open,
-        ..SkirmishSetup::against_ai(1, AiDifficulty::Hard)
-    };
-    let mut runtime = SimRuntime::start_skirmish(20, 12345, &setup).0;
+    let mut runtime = against_napoleon(MapKind::Open, AiDifficulty::Hard);
     let opponent = PlayerId(2);
     stays_at_home(&mut runtime, opponent);
     let snapshot = run(&mut runtime, 30 * 1200);

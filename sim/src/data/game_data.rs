@@ -366,11 +366,14 @@ pub struct PlayerModifiers {
     /// The wonders each player holds finished and settled, as of the start
     /// of the tick (`modifiers_system`).
     wonders: HashMap<PlayerId, Vec<BuildingType>>,
+    /// Those of a player who has none.
+    none: Modifiers,
 }
 
 impl PlayerModifiers {
-    pub fn get(&self, player_id: PlayerId) -> Modifiers {
-        self.modifiers.get(&player_id).cloned().unwrap_or_default()
+    /// Asked for every unit, every tick: nothing is copied.
+    pub fn get(&self, player_id: PlayerId) -> &Modifiers {
+        self.modifiers.get(&player_id).unwrap_or(&self.none)
     }
 
     pub fn get_mut(&mut self, player_id: PlayerId) -> &mut Modifiers {
@@ -689,6 +692,13 @@ impl Modifiers {
     /// Armour a `unit` has beyond its own.
     pub fn armor(&self, unit: UnitType) -> u32 {
         self.armor_bonus.get(&unit).copied().unwrap_or(0)
+    }
+
+    /// Whether something makes `unit` stronger or faster than others of its
+    /// tier: its empire or its leader.
+    pub fn strengthens(&self, unit: UnitType) -> bool {
+        let has = |bonuses: &BTreeMap<UnitType, u32>| bonuses.get(&unit).is_some_and(|&b| b > 0);
+        has(&self.attack_percent) || has(&self.armor_bonus) || has(&self.speed_percent)
     }
 
     /// How fast a `unit` whose own speed is `speed` moves.

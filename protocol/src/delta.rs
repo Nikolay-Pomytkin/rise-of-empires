@@ -4,34 +4,132 @@
 //! and every idle unit is as it was. (Trees, mountain peaks and fish never
 //! change at all, so they aren't in a snapshot: each side places them itself
 //! from the match's seed.) A client receives the whole world once (a
-//! keyframe) and after that only the entities that differ from the tick
-//! before. The connection is ordered and reliable, so a delta is always
-//! against the snapshot the client already holds.
+//! keyframe) and after that only what differs from the tick before: a new
+//! entity whole, and of any other entity or player the fields that changed.
+//! The connection is ordered and reliable, so a delta is always against the
+//! snapshot the client already holds.
+//!
+//! Twenty of these a second go to every player for as long as a match
+//! lasts, and nearly all of them say that units walked on. So a set of
+//! changes is written as a bit mask, which says what follows, and then only
+//! that ([`sparse`]). An id is written as the step from the one before it,
+//! and a place as the step from where the unit was ([`step`]). Someone
+//! walking takes about seven bytes that way, where the whole entity takes
+//! about forty.
+
+mod sparse;
 
 use serde::{Deserialize, Serialize};
 use shared::{
-    CitizenState, EntityId, EntitySnapshot, MarketPrices, PlayerSnapshot, ProductionQueueState,
-    RallyPoint, Stance, StandingOrders, WorldSnapshot,
+    AgeId, CitizenState, CombatState, EntityId, EntitySnapshot, EntityType, FishingState,
+    GateUpgrade, MarketPrices, PlayerId, PlayerSnapshot, PlayerStatus, ProductionQueueState,
+    RallyPoint, ResourceBundle, ResourceType, Stance, StandingOrders, TradeState, UnitType,
+    WaitingOrders, WorkplaceState, WorldSnapshot,
 };
+
+use sparse::sparse;
+pub use sparse::ById;
 
 /// The difference between a snapshot and the one before it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SnapshotDelta {
     /// The tick of the snapshot this delta produces.
     pub tick: u64,
-    /// Entities that are new or differ in any field, whole.
-    pub changed: Vec<EntitySnapshot>,
-    /// Entities that no longer exist.
+    /// Entities that are new, whole, in id order.
+    pub added: Vec<EntitySnapshot>,
+    /// What changed about entities that were there before.
+    pub changed: ById<EntityChange>,
+    /// Entities that no longer exist, in id order.
     pub removed: Vec<EntityId>,
-    /// Every player's state, if any of it changed.
-    pub players: Option<Vec<PlayerSnapshot>>,
+    pub players: PlayerChanges,
     /// The market's prices, if any moved.
     pub market: Option<MarketPrices>,
+    /// The orders waiting of every unit whose list changed, whole, and empty
+    /// for one that has none left. A unit walking from one of its orders to
+    /// the next is in `changed` every tick, and here only when it starts on
+    /// one.
+    pub waiting: Vec<WaitingOrders>,
     pub sim_digest: u64,
     /// `WorldSnapshot::compute_hash` of the snapshot this delta produces,
     /// on the ticks the sender chooses to include it. A receiver whose own
     /// hash differs has lost track of the world and should reconnect.
     pub hash: Option<u64>,
+}
+
+/// What changed about the players.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum PlayerChanges {
+    /// What changed about each player something changed about.
+    Each(Vec<(PlayerId, PlayerChange)>),
+    /// Everyone, whole: there are other players than before.
+    Whole(Vec<PlayerSnapshot>),
+}
+
+impl PlayerChanges {
+    pub fn is_empty(&self) -> bool {
+        matches!(self, Self::Each(changes) if changes.is_empty())
+    }
+}
+
+sparse! {
+    /// What changed about one entity: a field is `Some` if it has a new
+    /// value. The first seven fit in a mask of one byte, so they are the
+    /// ones that change most often.
+    pub struct EntityChange {
+        /// How far it went, along x and along z.
+        moved: [i32; 2],
+        combat: Option<CombatState>,
+        health: Option<(u32, u32)>,
+        citizen: Option<CitizenState>,
+        /// Ticks left of what it is making, if nothing else changed about
+        /// its queue.
+        making: u32,
+        construction: Option<f32>,
+        facing: Option<[f32; 2]>,
+        production_queue: Option<ProductionQueueState>,
+        workplace: Option<WorkplaceState>,
+        fishing: Option<FishingState>,
+        assimilating: Option<u32>,
+        trade: Option<TradeState>,
+        standing: Option<StandingOrders>,
+        merchant: Option<shared::rares::MerchantState>,
+        inside: Option<EntityId>,
+        exploring: bool,
+        vocation: Option<UnitType>,
+        gate_upgrades: Vec<GateUpgrade>,
+        owner: Option<PlayerId>,
+        entity_type: EntityType,
+        selected_by: Vec<PlayerId>,
+        height: f32,
+    }
+}
+
+sparse! {
+    /// What changed about one player: a field is `Some` if it has a new
+    /// value.
+    pub struct PlayerChange {
+        /// How much more or less there is of each resource, in the order of
+        /// `ResourceType::ALL`.
+        resources: [i32; ResourceType::ALL.len()],
+        income: ResourceBundle,
+        population: u32,
+        ordered: Vec<(UnitType, u32)>,
+        land_share: u32,
+        settled_share: u32,
+        looted: ResourceBundle,
+        population_cap: u32,
+        current_age: AgeId,
+        researched_techs: Vec<String>,
+        storage: ResourceBundle,
+        status: PlayerStatus,
+        capital: Option<EntityId>,
+        wins_at: Option<u64>,
+        trade_roads: Vec<(EntityId, EntityId)>,
+        ruler: Option<shared::Ruler>,
+        rares: Vec<shared::rares::Rare>,
+        goals: Vec<String>,
+        resigned: bool,
+    }
 }
 
 /// What turns `prev` into `next`. The hash is left out; see
@@ -41,6 +139,7 @@ pub struct SnapshotDelta {
 /// them, so one pass over the two finds what changed, came and went.
 pub fn diff(prev: &WorldSnapshot, next: &WorldSnapshot) -> SnapshotDelta {
     let mut old = prev.entities.iter().peekable();
+    let mut added = Vec::new();
     let mut changed = Vec::new();
     let mut removed = Vec::new();
     for entity in &next.entities {
@@ -48,21 +147,62 @@ pub fn diff(prev: &WorldSnapshot, next: &WorldSnapshot) -> SnapshotDelta {
             removed.push(gone.id);
         }
         match old.next_if(|before| before.id == entity.id) {
-            Some(before) if same_entity(before, entity) => {}
-            _ => changed.push(entity.clone()),
+            Some(before) => {
+                let change = EntityChange::between(before, entity);
+                if !change.is_empty() {
+                    changed.push((entity.id, change));
+                }
+            }
+            None => added.push(entity.clone()),
         }
     }
     removed.extend(old.map(|gone| gone.id));
 
+    let same_players = prev.players.len() == next.players.len()
+        && (prev.players.iter().zip(&next.players)).all(|(a, b)| a.id == b.id);
+    let players = if same_players {
+        let changes = (prev.players.iter().zip(&next.players))
+            .map(|(a, b)| (b.id, PlayerChange::between(a, b)))
+            .filter(|(_, change)| !change.is_empty());
+        PlayerChanges::Each(changes.collect())
+    } else {
+        PlayerChanges::Whole(next.players.clone())
+    };
+
     SnapshotDelta {
         tick: next.tick,
-        changed,
+        added,
+        changed: ById(changed),
         removed,
-        players: (prev.players != next.players).then(|| next.players.clone()),
+        players,
         market: (prev.market != next.market).then_some(next.market),
+        waiting: waiting_changes(&prev.waiting, &next.waiting),
         sim_digest: next.sim_digest,
         hash: None,
     }
+}
+
+/// The lists in `next` that are new or differ, and an empty one for each
+/// unit that has none any more. Both are in id order, and so is what comes
+/// out.
+fn waiting_changes(prev: &[WaitingOrders], next: &[WaitingOrders]) -> Vec<WaitingOrders> {
+    let mut old = prev.iter().peekable();
+    let mut changes = Vec::new();
+    let done = |unit| WaitingOrders {
+        unit,
+        orders: Vec::new(),
+    };
+    for unit in next {
+        while let Some(gone) = old.next_if(|before| before.unit < unit.unit) {
+            changes.push(done(gone.unit));
+        }
+        match old.next_if(|before| before.unit == unit.unit) {
+            Some(before) if before == unit => {}
+            _ => changes.push(unit.clone()),
+        }
+    }
+    changes.extend(old.map(|gone| done(gone.unit)));
+    changes
 }
 
 /// Bring `snapshot` forward by one delta. Entities stay in id order, which
@@ -75,83 +215,318 @@ pub fn apply(snapshot: &mut WorldSnapshot, delta: SnapshotDelta) {
             .retain(|entity| delta.removed.binary_search(&entity.id).is_err());
     }
 
-    // New entities go on the end, past what is searched, and are sorted in
-    // afterwards.
-    let known = snapshot.entities.len();
-    for entity in delta.changed {
-        match snapshot.entities[..known].binary_search_by_key(&entity.id, |held| held.id) {
-            Ok(index) => snapshot.entities[index] = entity,
-            Err(_) => snapshot.entities.push(entity),
+    // Both are in id order, so each is found past the one before it. One
+    // that isn't held is passed over: the two are out of step then, and the
+    // next hash says so.
+    let mut from = 0;
+    for (id, change) in delta.changed.0 {
+        match snapshot.entities[from..].binary_search_by_key(&id, |held| held.id) {
+            Ok(at) => {
+                change.apply(&mut snapshot.entities[from + at]);
+                from += at + 1;
+            }
+            Err(at) => from += at,
         }
     }
-    if snapshot.entities.len() > known {
-        snapshot.entities.sort_by_key(|entity| entity.id);
+
+    if !delta.added.is_empty() {
+        let last = snapshot.entities.last().map(|entity| entity.id);
+        let in_order = last.is_none_or(|last| delta.added[0].id > last);
+        snapshot.entities.extend(delta.added);
+        if !in_order {
+            snapshot.entities.sort_by_key(|entity| entity.id);
+        }
     }
 
-    if let Some(players) = delta.players {
-        snapshot.players = players;
+    match delta.players {
+        PlayerChanges::Whole(players) => snapshot.players = players,
+        PlayerChanges::Each(changes) => {
+            for (id, change) in changes {
+                if let Some(player) = snapshot.players.iter_mut().find(|p| p.id == id) {
+                    change.apply(player);
+                }
+            }
+        }
     }
     if let Some(market) = delta.market {
         snapshot.market = market;
+    }
+    for unit in delta.waiting {
+        let place = snapshot
+            .waiting
+            .binary_search_by_key(&unit.unit, |held| held.unit);
+        match (place, unit.orders.is_empty()) {
+            (Ok(index), true) => {
+                snapshot.waiting.remove(index);
+            }
+            (Ok(index), false) => snapshot.waiting[index] = unit,
+            (Err(_), true) => {}
+            (Err(index), false) => snapshot.waiting.insert(index, unit),
+        }
     }
     snapshot.tick = delta.tick;
     snapshot.sim_digest = delta.sim_digest;
 }
 
-/// Whether two snapshots of an entity are the same on the wire.
-///
-/// Floats are compared by bit pattern, as the state hash does, so a value
-/// that is not a number cannot make an unchanged entity look changed, and
-/// a change from `0.0` to `-0.0` is not missed.
-///
-/// Every field is named, so a field added to [`EntitySnapshot`] does not
-/// compile until it is compared here.
-fn same_entity(a: &EntitySnapshot, b: &EntitySnapshot) -> bool {
-    let EntitySnapshot {
-        id,
-        entity_type,
-        position,
-        owner,
-        health,
-        selected_by,
-        citizen,
-        production_queue,
-        construction,
-        workplace,
-        fishing,
-        inside,
-        exploring,
-        combat,
-        assimilating,
-        trade,
-        facing,
-        vocation,
-        standing,
-        merchant,
-        gate_upgrades,
-    } = a;
-    *id == b.id
-        && *entity_type == b.entity_type
-        && position.map(f32::to_bits) == b.position.map(f32::to_bits)
-        && *owner == b.owner
-        && *health == b.health
-        && *selected_by == b.selected_by
-        && same_citizen(citizen.as_ref(), b.citizen.as_ref())
-        && same_queue(production_queue.as_ref(), b.production_queue.as_ref())
-        && construction.map(f32::to_bits) == b.construction.map(f32::to_bits)
-        // No floats in these.
-        && *workplace == b.workplace
-        && *fishing == b.fishing
-        && *inside == b.inside
-        && *exploring == b.exploring
-        && *combat == b.combat
-        && *assimilating == b.assimilating
-        && *trade == b.trade
-        && *vocation == b.vocation
-        && facing.map(|f| f.map(f32::to_bits)) == b.facing.map(|f| f.map(f32::to_bits))
-        && standing.map(standing_bits) == b.standing.map(standing_bits)
-        && *merchant == b.merchant
-        && *gate_upgrades == b.gate_upgrades
+/// How far it is from one float to another, counted in the floats between
+/// them. Two places a unit passes in a tick are a few thousand apart, which
+/// takes two or three bytes to write. [`stepped`] gives back exactly `to`,
+/// bit for bit, whatever the two are.
+fn step(from: f32, to: f32) -> i32 {
+    to.to_bits().wrapping_sub(from.to_bits()) as i32
+}
+
+fn stepped(from: f32, by: i32) -> f32 {
+    f32::from_bits(from.to_bits().wrapping_add(by as u32))
+}
+
+/// The new value of something, if it isn't the same as before.
+fn unless<T: Clone>(same: bool, new: &T) -> Option<T> {
+    (!same).then(|| new.clone())
+}
+
+fn set<T>(field: &mut T, new: Option<T>) {
+    if let Some(new) = new {
+        *field = new;
+    }
+}
+
+impl EntityChange {
+    /// What changed from `a` to `b`, two snapshots of one entity.
+    ///
+    /// Floats are compared by bit pattern, as the state hash does, so a
+    /// value that is not a number cannot make an unchanged entity look
+    /// changed, and a change from `0.0` to `-0.0` is not missed.
+    ///
+    /// Every field is named, so a field added to [`EntitySnapshot`] does not
+    /// compile until it is carried here (and in [`Self::apply`]).
+    fn between(a: &EntitySnapshot, b: &EntitySnapshot) -> Self {
+        let EntitySnapshot {
+            id: _,
+            entity_type,
+            position,
+            owner,
+            health,
+            selected_by,
+            citizen,
+            production_queue,
+            construction,
+            workplace,
+            fishing,
+            inside,
+            exploring,
+            combat,
+            assimilating,
+            trade,
+            facing,
+            vocation,
+            standing,
+            merchant,
+            gate_upgrades,
+        } = a;
+        let [x, y, z] = [0, 1, 2].map(|i| step(position[i], b.position[i]));
+        let (old, new) = (production_queue.as_ref(), b.production_queue.as_ref());
+        let making = still_making(old, new);
+        Self {
+            moved: (x != 0 || z != 0).then_some([x, z]),
+            height: (y != 0).then_some(b.position[1]),
+            making,
+            production_queue: unless(
+                making.is_some() || same_queue(old, new),
+                &b.production_queue,
+            ),
+            citizen: unless(
+                same_citizen(citizen.as_ref(), b.citizen.as_ref()),
+                &b.citizen,
+            ),
+            construction: unless(
+                construction.map(f32::to_bits) == b.construction.map(f32::to_bits),
+                &b.construction,
+            ),
+            facing: unless(
+                facing.map(|at| at.map(f32::to_bits)) == b.facing.map(|at| at.map(f32::to_bits)),
+                &b.facing,
+            ),
+            standing: unless(
+                standing.map(standing_bits) == b.standing.map(standing_bits),
+                &b.standing,
+            ),
+            // No floats in these.
+            entity_type: unless(*entity_type == b.entity_type, &b.entity_type),
+            owner: unless(*owner == b.owner, &b.owner),
+            health: unless(*health == b.health, &b.health),
+            selected_by: unless(*selected_by == b.selected_by, &b.selected_by),
+            workplace: unless(*workplace == b.workplace, &b.workplace),
+            fishing: unless(*fishing == b.fishing, &b.fishing),
+            inside: unless(*inside == b.inside, &b.inside),
+            exploring: unless(*exploring == b.exploring, &b.exploring),
+            combat: unless(*combat == b.combat, &b.combat),
+            assimilating: unless(*assimilating == b.assimilating, &b.assimilating),
+            trade: unless(*trade == b.trade, &b.trade),
+            vocation: unless(*vocation == b.vocation, &b.vocation),
+            merchant: unless(*merchant == b.merchant, &b.merchant),
+            gate_upgrades: unless(*gate_upgrades == b.gate_upgrades, &b.gate_upgrades),
+        }
+    }
+
+    fn apply(self, entity: &mut EntitySnapshot) {
+        let Self {
+            moved,
+            combat,
+            health,
+            citizen,
+            making,
+            construction,
+            facing,
+            production_queue,
+            workplace,
+            fishing,
+            assimilating,
+            trade,
+            standing,
+            merchant,
+            inside,
+            exploring,
+            vocation,
+            gate_upgrades,
+            owner,
+            entity_type,
+            selected_by,
+            height,
+        } = self;
+        if let Some([x, z]) = moved {
+            entity.position[0] = stepped(entity.position[0], x);
+            entity.position[2] = stepped(entity.position[2], z);
+        }
+        set(&mut entity.position[1], height);
+        set(&mut entity.production_queue, production_queue);
+        if let (Some(left), Some(queue)) = (making, &mut entity.production_queue) {
+            if let Some(first) = queue.items.first_mut() {
+                first.ticks_remaining = left;
+            }
+        }
+        set(&mut entity.combat, combat);
+        set(&mut entity.health, health);
+        set(&mut entity.citizen, citizen);
+        set(&mut entity.construction, construction);
+        set(&mut entity.facing, facing);
+        set(&mut entity.workplace, workplace);
+        set(&mut entity.fishing, fishing);
+        set(&mut entity.assimilating, assimilating);
+        set(&mut entity.trade, trade);
+        set(&mut entity.standing, standing);
+        set(&mut entity.merchant, merchant);
+        set(&mut entity.inside, inside);
+        set(&mut entity.exploring, exploring);
+        set(&mut entity.vocation, vocation);
+        set(&mut entity.gate_upgrades, gate_upgrades);
+        set(&mut entity.owner, owner);
+        set(&mut entity.entity_type, entity_type);
+        set(&mut entity.selected_by, selected_by);
+    }
+}
+
+impl PlayerChange {
+    /// What changed from `a` to `b`, two snapshots of one player. Every
+    /// field is named, as in [`EntityChange::between`].
+    fn between(a: &PlayerSnapshot, b: &PlayerSnapshot) -> Self {
+        let PlayerSnapshot {
+            id: _,
+            resources,
+            population,
+            population_cap,
+            current_age,
+            researched_techs,
+            storage,
+            income,
+            ordered,
+            status,
+            capital,
+            land_share,
+            settled_share,
+            wins_at,
+            trade_roads,
+            ruler,
+            rares,
+            looted,
+            goals,
+            resigned,
+        } = a;
+        let more = ResourceType::ALL.map(|resource| {
+            let (old, new) = (resources.get(resource), b.resources.get(resource));
+            new.wrapping_sub(old) as i32
+        });
+        Self {
+            resources: more.iter().any(|&more| more != 0).then_some(more),
+            population: unless(*population == b.population, &b.population),
+            population_cap: unless(*population_cap == b.population_cap, &b.population_cap),
+            current_age: unless(*current_age == b.current_age, &b.current_age),
+            researched_techs: unless(*researched_techs == b.researched_techs, &b.researched_techs),
+            storage: unless(*storage == b.storage, &b.storage),
+            income: unless(*income == b.income, &b.income),
+            ordered: unless(*ordered == b.ordered, &b.ordered),
+            status: unless(*status == b.status, &b.status),
+            capital: unless(*capital == b.capital, &b.capital),
+            land_share: unless(*land_share == b.land_share, &b.land_share),
+            settled_share: unless(*settled_share == b.settled_share, &b.settled_share),
+            wins_at: unless(*wins_at == b.wins_at, &b.wins_at),
+            trade_roads: unless(*trade_roads == b.trade_roads, &b.trade_roads),
+            ruler: unless(*ruler == b.ruler, &b.ruler),
+            rares: unless(*rares == b.rares, &b.rares),
+            looted: unless(*looted == b.looted, &b.looted),
+            goals: unless(*goals == b.goals, &b.goals),
+            resigned: unless(*resigned == b.resigned, &b.resigned),
+        }
+    }
+
+    fn apply(self, player: &mut PlayerSnapshot) {
+        let Self {
+            resources,
+            income,
+            population,
+            ordered,
+            land_share,
+            settled_share,
+            looted,
+            population_cap,
+            current_age,
+            researched_techs,
+            storage,
+            status,
+            capital,
+            wins_at,
+            trade_roads,
+            ruler,
+            rares,
+            goals,
+            resigned,
+        } = self;
+        for (resource, more) in ResourceType::ALL
+            .into_iter()
+            .zip(resources.iter().flatten())
+        {
+            let now = player.resources.get(resource).wrapping_add(*more as u32);
+            player.resources.set(resource, now);
+        }
+        set(&mut player.income, income);
+        set(&mut player.population, population);
+        set(&mut player.ordered, ordered);
+        set(&mut player.land_share, land_share);
+        set(&mut player.settled_share, settled_share);
+        set(&mut player.looted, looted);
+        set(&mut player.population_cap, population_cap);
+        set(&mut player.current_age, current_age);
+        set(&mut player.researched_techs, researched_techs);
+        set(&mut player.storage, storage);
+        set(&mut player.status, status);
+        set(&mut player.capital, capital);
+        set(&mut player.wins_at, wins_at);
+        set(&mut player.trade_roads, trade_roads);
+        set(&mut player.ruler, ruler);
+        set(&mut player.rares, rares);
+        set(&mut player.goals, goals);
+        set(&mut player.resigned, resigned);
+    }
 }
 
 /// A soldier's standing orders with their floats as bit patterns.
@@ -192,6 +567,19 @@ fn same_queue(a: Option<&ProductionQueueState>, b: Option<&ProductionQueueState>
     }
 }
 
+/// The ticks left of what a building is making, if the time that went by on
+/// it is all that changed about the queue.
+fn still_making(a: Option<&ProductionQueueState>, b: Option<&ProductionQueueState>) -> Option<u32> {
+    let (a, b) = (a?, b?);
+    let (old, new) = (a.items.first()?, b.items.first()?);
+    let alike = old.ticks_remaining != new.ticks_remaining
+        && old.total_ticks == new.total_ticks
+        && old.kind == new.kind
+        && a.items[1..] == b.items[1..]
+        && a.rally.map(rally_bits) == b.rally.map(rally_bits);
+    alike.then_some(new.ticks_remaining)
+}
+
 /// A rally point with its floats as bit patterns.
 fn rally_bits(rally: RallyPoint) -> (Option<(u32, u32)>, Option<EntityId>) {
     match rally {
@@ -211,6 +599,28 @@ mod tests {
             extra_humans: 1,
             ..SkirmishSetup::against_ai(1, AiDifficulty::Hard)
         }
+    }
+
+    /// The two are the same world, in every field and every bit.
+    fn same(client: &WorldSnapshot, server: &WorldSnapshot) {
+        let tick = server.tick;
+        assert_eq!(client.compute_hash(), server.compute_hash(), "tick {tick}");
+        assert_eq!(crate::encode(client), crate::encode(server), "tick {tick}");
+    }
+
+    /// What a client that holds `before` makes of the update that leads to
+    /// `after`, and how many bytes it was.
+    fn sent(before: &WorldSnapshot, after: &WorldSnapshot) -> (WorldSnapshot, usize) {
+        let frame = crate::encode(&diff(before, after));
+        let mut client = before.clone();
+        apply(&mut client, crate::decode(&frame).unwrap());
+        (client, frame.len())
+    }
+
+    fn a_world() -> WorldSnapshot {
+        let (mut runtime, _) = SimRuntime::start_match(20, 5, &two_humans_and_a_computer());
+        runtime.capture_snapshot();
+        runtime.get_snapshot().expect("tick 0").clone()
     }
 
     #[test]
@@ -255,22 +665,20 @@ mod tests {
 
         let mut delta_bytes = 0usize;
         let mut keyframe_bytes = 0usize;
+        let mut changes = 0usize;
         // Include the march across the map and the first exchanges.
         const TICKS: u64 = 1600;
         for _ in 0..TICKS {
             runtime.step();
             let next = runtime.get_snapshot().expect("snapshot").clone();
-            let frame = crate::encode(&diff(&server, &next));
+            let delta = diff(&server, &next);
+            changes += delta.changed.len();
+            let frame = crate::encode(&delta);
             delta_bytes += frame.len();
             keyframe_bytes += crate::encode(&next).len();
 
             apply(&mut client, crate::decode(&frame).unwrap());
-            assert_eq!(
-                client.compute_hash(),
-                next.compute_hash(),
-                "tick {}",
-                next.tick
-            );
+            same(&client, &next);
             server = next;
         }
 
@@ -283,12 +691,58 @@ mod tests {
             .expect("the town center");
         assert!(raided.0 < raided.1, "the raid reached it");
         // Eighty seconds of play, with a computer opponent building a town and a
-        // raid under way: little stands still, and deltas are still well
-        // under a third of what whole snapshots would be.
+        // raid under way: little stands still, and deltas are still a small
+        // part of what whole snapshots would be. An entity that changed
+        // takes some ten bytes, the tick's own numbers and the players
+        // included.
         assert!(
-            delta_bytes * 3 < keyframe_bytes,
-            "deltas {delta_bytes} bytes, keyframes {keyframe_bytes} bytes"
+            delta_bytes * 12 < keyframe_bytes && delta_bytes < changes * 16,
+            "deltas {delta_bytes} bytes for {changes} changes, keyframes {keyframe_bytes} bytes"
         );
+    }
+
+    #[test]
+    fn orders_waiting_travel_once_and_not_with_every_step() {
+        let setup = SkirmishSetup {
+            map: shared::MapKind::Open,
+            ..two_humans_and_a_computer()
+        };
+        let (mut runtime, bases) = SimRuntime::start_match(20, 77, &setup);
+        runtime.capture_snapshot();
+        let mut server = runtime.get_snapshot().expect("tick 0").clone();
+        let mut client = server.clone();
+        let (x, z) = bases[1].start;
+        let walkers = &bases[1].citizens;
+        // Round the town, a leg at a time.
+        let round = [(-9.0, 0.0), (0.0, -9.0), (9.0, 0.0), (0.0, 9.0)];
+        for (sequence, (dx, dz)) in round.into_iter().enumerate() {
+            let step = GameCommand::Move {
+                entities: walkers.clone(),
+                target_x: x + dx,
+                target_z: z + dz,
+                facing: None,
+            };
+            let order = step.queued();
+            let stamped = StampedCommand::new(1, PlayerId(2), sequence as u64, order);
+            runtime.enqueue_commands(vec![stamped]);
+        }
+        let (mut lists, mut most) = (0, 0);
+        for _ in 0..1200 {
+            runtime.step();
+            let next = runtime.get_snapshot().expect("snapshot").clone();
+            let delta = diff(&server, &next);
+            lists += delta.waiting.len();
+            most = most.max(next.waiting.len());
+            apply(&mut client, crate::decode(&crate::encode(&delta)).unwrap());
+            assert_eq!(client, next, "tick {}", next.tick);
+            assert_eq!(client.compute_hash(), next.compute_hash());
+            server = next;
+        }
+        // Everyone had the four of them, and has walked them all.
+        assert_eq!(most, walkers.len());
+        assert!(server.waiting.is_empty());
+        // Sent as they were given, and as each was started on.
+        assert_eq!(lists, walkers.len() * (1 + round.len()));
     }
 
     #[test]
@@ -316,11 +770,12 @@ mod tests {
 
         let there = diff(&full, &fewer);
         assert_eq!(there.removed, vec![dropped.id, last.id]);
-        assert!(there.changed.is_empty());
-        assert!(there.players.is_none());
+        assert!(there.added.is_empty() && there.changed.is_empty());
+        assert!(there.players.is_empty());
 
         let back = diff(&fewer, &full);
-        assert_eq!(back.changed.len(), 2);
+        assert_eq!(back.added.len(), 2);
+        assert!(back.changed.is_empty() && back.removed.is_empty());
         let mut rebuilt = fewer.clone();
         apply(&mut rebuilt, back);
         assert_eq!(rebuilt.compute_hash(), full.compute_hash());
@@ -369,7 +824,7 @@ mod tests {
         assert_ne!(before.compute_hash(), after.compute_hash());
 
         let delta = diff(&before, &after);
-        let ids: Vec<EntityId> = delta.changed.iter().map(|entity| entity.id).collect();
+        let ids: Vec<EntityId> = delta.changed.ids().collect();
         assert_eq!(ids, vec![before.entities[0].id, before.entities[1].id]);
         let mut rebuilt = before.clone();
         apply(&mut rebuilt, delta);
@@ -399,10 +854,251 @@ mod tests {
         assert_ne!(before.compute_hash(), after.compute_hash());
 
         let delta = diff(&before, &after);
-        let ids: Vec<EntityId> = delta.changed.iter().map(|entity| entity.id).collect();
+        let ids: Vec<EntityId> = delta.changed.ids().collect();
         assert_eq!(ids, vec![before.entities[0].id, before.entities[1].id]);
         let mut rebuilt = before.clone();
         apply(&mut rebuilt, delta);
         assert_eq!(rebuilt.compute_hash(), after.compute_hash());
+    }
+
+    /// One change to an entity, and the most bytes it may take beside an
+    /// update that says nothing.
+    type Change<T> = (usize, fn(&mut T));
+
+    #[test]
+    fn every_change_to_an_entity_is_carried_and_small() {
+        let changes: Vec<Change<EntitySnapshot>> = vec![
+            // Where most of a match's updates go: someone walked on.
+            (8, |e| e.position[0] += 0.12),
+            (8, |e| e.position[2] -= 0.07),
+            (9, |e| e.position[1] = 1.5),
+            (9, |e| {
+                e.combat = Some(CombatState {
+                    target: EntityId(4321),
+                    strikes: 12,
+                    in_range: true,
+                })
+            }),
+            (6, |e| e.health = Some((99, 100))),
+            (5, |e| e.health = None),
+            (16, |e| {
+                e.citizen = Some(CitizenState {
+                    activity: shared::CitizenActivity::Working,
+                    building: Some(EntityId(300)),
+                    facing: Some([12.5, -3.25]),
+                })
+            }),
+            (8, |e| e.construction = Some(0.25)),
+            (12, |e| e.facing = Some([0.6, 0.8])),
+            (40, |e| {
+                e.workplace = Some(shared::WorkplaceState {
+                    resource: ResourceType::Wood,
+                    workers: 3,
+                    slots: 5,
+                    city_boost: 20,
+                    nodes: vec![EntityId(7), EntityId(9)],
+                })
+            }),
+            (9, |e| {
+                e.fishing = Some(shared::FishingState {
+                    node: EntityId(88),
+                    casting: true,
+                })
+            }),
+            (8, |e| e.assimilating = Some(1200)),
+            (12, |e| {
+                e.trade = Some(shared::TradeState {
+                    home: EntityId(3),
+                    away: EntityId(4),
+                    heading_away: false,
+                })
+            }),
+            (26, |e| {
+                e.standing = Some(StandingOrders {
+                    stance: Stance::HoldGround,
+                    patrol: Some([[1.0, 2.0], [-0.0, 4.0]]),
+                })
+            }),
+            (9, |e| {
+                e.merchant = Some(shared::rares::MerchantState {
+                    site: EntityId(61),
+                    deployed: true,
+                })
+            }),
+            (8, |e| e.inside = Some(EntityId(5))),
+            (8, |e| e.exploring = !e.exploring),
+            (8, |e| e.vocation = Some(UnitType::Scholar)),
+            (8, |e| e.gate_upgrades.push(GateUpgrade::ALL[0])),
+            (8, |e| e.owner = Some(PlayerId(3))),
+            (8, |e| e.entity_type = EntityType::Unit(UnitType::Trebuchet)),
+            (8, |e| e.selected_by.push(PlayerId(2))),
+            (40, |e| {
+                e.production_queue = Some(ProductionQueueState {
+                    items: vec![item(200), item(240)],
+                    rally: Some(RallyPoint::Ground { x: 0.0, z: -0.0 }),
+                })
+            }),
+        ];
+        let mut before = a_world();
+        before.entities[2].health = Some((100, 100));
+        let (_, nothing) = sent(&before, &before);
+        for (i, (most, change)) in changes.iter().enumerate() {
+            let mut after = before.clone();
+            change(&mut after.entities[2]);
+            let delta = diff(&before, &after);
+            assert_eq!(delta.changed.len(), 1, "change {i}");
+            let (client, bytes) = sent(&before, &after);
+            same(&client, &after);
+            assert!(
+                bytes - nothing <= *most,
+                "change {i}: {} bytes",
+                bytes - nothing
+            );
+            // And back again.
+            same(&sent(&after, &before).0, &before);
+        }
+
+        // All of them at once.
+        let mut after = before.clone();
+        for (_, change) in &changes {
+            change(&mut after.entities[2]);
+        }
+        same(&sent(&before, &after).0, &after);
+        same(&sent(&after, &before).0, &before);
+    }
+
+    fn item(ticks_remaining: u32) -> shared::QueueItem {
+        shared::QueueItem {
+            kind: shared::QueueKind::Unit(UnitType::Archer),
+            ticks_remaining,
+            total_ticks: 240,
+        }
+    }
+
+    #[test]
+    fn a_building_at_work_sends_only_the_ticks_left() {
+        let mut before = a_world();
+        let queue = |items| Some(ProductionQueueState { items, rally: None });
+        before.entities[1].production_queue = queue(vec![item(200), item(240)]);
+        let (_, nothing) = sent(&before, &before);
+        let mut after = before.clone();
+        after.entities[1].production_queue = queue(vec![item(199), item(240)]);
+        let (client, bytes) = sent(&before, &after);
+        same(&client, &after);
+        assert!(bytes - nothing <= 5, "{} bytes", bytes - nothing);
+
+        // One is done and the next begins, one is cancelled, one more is
+        // ordered, and the second in line changes under the first.
+        for items in [
+            vec![item(240)],
+            vec![],
+            vec![item(199), item(240), item(240)],
+            vec![item(199), item(100)],
+        ] {
+            let mut after = before.clone();
+            after.entities[1].production_queue = queue(items);
+            same(&sent(&before, &after).0, &after);
+            same(&sent(&after, &before).0, &before);
+        }
+    }
+
+    #[test]
+    fn every_change_to_a_player_is_carried_and_small() {
+        let changes: Vec<Change<PlayerSnapshot>> = vec![
+            // Someone brought food home and gold was spent.
+            (12, |p| {
+                p.resources.food += 10;
+                p.resources.gold = p.resources.gold.wrapping_sub(1);
+            }),
+            (6, |p| p.population += 1),
+            (6, |p| p.population_cap += 10),
+            (24, |p| p.current_age = AgeId("classical_age".to_owned())),
+            (24, |p| p.researched_techs.push("military_1".to_owned())),
+            (16, |p| p.storage.oil += 100),
+            (16, |p| p.income.wood += 50),
+            (12, |p| p.ordered.push((UnitType::Archer, 3))),
+            (6, |p| p.status = PlayerStatus::Defeated),
+            (8, |p| p.capital = Some(EntityId(9))),
+            (6, |p| p.land_share += 5),
+            (6, |p| p.settled_share += 5),
+            (8, |p| p.wins_at = Some(24_000)),
+            (9, |p| p.trade_roads.push((EntityId(3), EntityId(4)))),
+            (6, |p| p.rares.push(shared::rares::Rare::ALL[0])),
+            (16, |p| p.looted.gold += 7),
+            (24, |p| p.goals.push("first_city".to_owned())),
+            (6, |p| p.resigned = true),
+            (5, |p| p.ruler = None),
+        ];
+        let mut before = a_world();
+        before.players[1].ruler = Some(shared::Ruler {
+            empire: shared::EmpireId("british".to_owned()),
+            leader: shared::LeaderId("victoria".to_owned()),
+        });
+        let (_, nothing) = sent(&before, &before);
+        for (i, (most, change)) in changes.iter().enumerate() {
+            let mut after = before.clone();
+            change(&mut after.players[1]);
+            let (client, bytes) = sent(&before, &after);
+            same(&client, &after);
+            assert!(bytes > nothing, "change {i} is sent");
+            assert!(
+                bytes - nothing <= *most,
+                "change {i}: {} bytes",
+                bytes - nothing
+            );
+            same(&sent(&after, &before).0, &before);
+        }
+
+        // Someone less is someone else in every place after them.
+        let mut after = before.clone();
+        after.players.remove(0);
+        same(&sent(&before, &after).0, &after);
+        same(&sent(&after, &before).0, &before);
+    }
+
+    #[test]
+    fn a_step_leads_to_the_very_same_number() {
+        let places = [
+            0.0,
+            -0.0,
+            1e-30,
+            0.1,
+            12.375,
+            255.999,
+            -3.5,
+            f32::MAX,
+            f32::INFINITY,
+            f32::NAN,
+        ];
+        for from in places {
+            for to in places {
+                assert_eq!(stepped(from, step(from, to)).to_bits(), to.to_bits());
+            }
+        }
+        // A tick's walk is a small step.
+        assert!(step(180.25, 180.37).unsigned_abs() < 1 << 13);
+    }
+
+    #[test]
+    fn a_change_that_makes_no_sense_is_refused() {
+        // A mask with a bit no field has, a frame that ends after its mask,
+        // and more changes than the frame holds.
+        assert!(crate::decode::<EntityChange>(&crate::encode(&(1u32 << 30))).is_err());
+        assert!(crate::decode::<EntityChange>(&crate::encode(&1u32)).is_err());
+        assert!(crate::decode::<ById<EntityChange>>(&crate::encode(&u32::MAX)).is_err());
+        // An entity that isn't held is passed over, and the rest is applied.
+        let before = a_world();
+        let mut after = before.clone();
+        for entity in &mut after.entities[1..4] {
+            entity.health = Some((1, 2));
+        }
+        let mut client = before.clone();
+        client.entities.remove(2);
+        apply(&mut client, diff(&before, &after));
+        after.entities.remove(2);
+        assert_eq!(
+            crate::encode(&client.entities),
+            crate::encode(&after.entities)
+        );
     }
 }

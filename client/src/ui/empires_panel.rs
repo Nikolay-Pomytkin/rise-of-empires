@@ -9,7 +9,9 @@ use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use egui::{pos2, vec2, Align2, Color32, FontId, Mesh, Rect, Stroke};
-use shared::PlayerStatus;
+use shared::{AiDifficulty, PlayerId, PlayerStatus, WorldSnapshot};
+use sim::systems::Strategy;
+use sim::EmpireData;
 
 use super::hud_bar::bar_layout;
 use super::land_race::{self, Claim};
@@ -35,16 +37,23 @@ pub fn ui_empires_panel(
     mut contexts: EguiContexts,
     session: NonSend<SimSession>,
     roster: Res<MatchRoster>,
+    empires: Res<EmpireData>,
     settings: Res<Settings>,
 ) {
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
 
-    show(ctx, &session, &roster, &settings);
+    show(ctx, &session, &roster, &empires, &settings);
 }
 
-fn show(ctx: &egui::Context, session: &SimSession, roster: &MatchRoster, settings: &Settings) {
+fn show(
+    ctx: &egui::Context,
+    session: &SimSession,
+    roster: &MatchRoster,
+    empires: &EmpireData,
+    settings: &Settings,
+) {
     // Alone on the map there is nothing to compare.
     if roster.seats.len() < 2 {
         return;
@@ -140,10 +149,50 @@ fn show(ctx: &egui::Context, session: &SimSession, roster: &MatchRoster, setting
                         .map(|def| def.name.clone())
                         .collect();
                     let score = (score, score_width);
-                    seat_row(ui, seat, score, age, &standing, &wonders, session.seed);
+                    let style = || style_of(seat, roster, snapshot, session.seed, empires);
+                    seat_row(ui, seat, score, age, &standing, &wonders, style);
                 }
             });
         });
+}
+
+/// How the computer opponent in `seat` plays: the sim's own rule
+/// ([`Strategy::of_opponents`]), asked with whom every opponent leads in
+/// `world`.
+fn style_of(
+    seat: &Seat,
+    roster: &MatchRoster,
+    world: &WorldSnapshot,
+    seed: u64,
+    empires: &EmpireData,
+) -> Strategy {
+    let opponents: Vec<(PlayerId, AiDifficulty)> = roster
+        .seats
+        .iter()
+        .filter_map(|seat| match seat.kind {
+            SeatKind::Computer(level) => Some((seat.player, level)),
+            _ => None,
+        })
+        .collect();
+    let led = |id| world.players.iter().find(|p| p.id == id)?.ruler.as_ref();
+    let rulers: Vec<_> = opponents.iter().map(|&(id, l)| (l, led(id))).collect();
+    let styles = Strategy::of_opponents(&rulers, seed, empires);
+    let at = opponents.iter().position(|(id, _)| *id == seat.player);
+    at.map_or(Strategy::Balanced, |at| styles[at])
+}
+
+/// Whose empire a seat's is, and for a computer opponent how it plays.
+fn whose(seat: &Seat, style: impl Fn() -> Strategy) -> String {
+    match seat.kind {
+        SeatKind::Human => "Your empire".to_owned(),
+        SeatKind::Other => format!("{}'s empire", seat.name),
+        SeatKind::Computer(difficulty) => match style() {
+            Strategy::Balanced => {
+                format!("Computer opponent, {}", difficulty.label().to_lowercase())
+            }
+            style => format!("{} AI · {}", difficulty.label(), style.label()),
+        },
+    }
 }
 
 /// How wide a column these scores need.
@@ -302,7 +351,7 @@ fn seat_row(
     age: u32,
     standing: &Standing,
     wonders: &[String],
-    seed: u64,
+    style: impl Fn() -> Strategy,
 ) {
     let size = vec2(ROW.x, ui.spacing().interact_size.y);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
@@ -386,20 +435,8 @@ fn seat_row(
         if !seat.leader.is_empty() {
             super::tooltip::line(ui, &format!("Led by {}", seat.leader), palette::PARCHMENT);
         }
-        let who = match seat.kind {
-            SeatKind::Human => "Your empire".to_owned(),
-            SeatKind::Other => format!("{}'s empire", seat.name),
-            SeatKind::Computer(difficulty) => {
-                let strategy = sim::systems::Strategy::for_seat(difficulty, seed, seat.player);
-                if strategy == sim::systems::Strategy::Balanced {
-                    format!("Computer opponent, {}", difficulty.label().to_lowercase())
-                } else {
-                    format!("{} AI · {}", difficulty.label(), strategy.label())
-                }
-            }
-        };
         ui.label(
-            egui::RichText::new(who)
+            egui::RichText::new(whose(seat, style))
                 .color(palette::PARCHMENT_DIM)
                 .size(11.5),
         );
@@ -457,17 +494,15 @@ fn seat_row(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shared::{AiDifficulty, PlayerId};
 
     #[test]
     fn multiplayer_standings_expand_again_when_a_tip_closes() {
         use crate::{
-            session::computer_players,
             settings::HudLayout,
             ui::{limits, top_bar},
         };
         use egui::{Event, MouseWheelUnit, TouchPhase};
-        use shared::{SkirmishSetup, WorldSnapshot};
+        use shared::SkirmishSetup;
 
         let setup = SkirmishSetup {
             extra_humans: 1,
@@ -481,12 +516,8 @@ mod tests {
             choice: default(),
             connected: true,
         });
-        let roster = MatchRoster::multiplayer(
-            &humans,
-            PlayerId(2),
-            &computer_players(&setup),
-            &sim::load_empire_data(),
-        );
+        let empires = sim::load_empire_data();
+        let roster = MatchRoster::multiplayer(&humans, PlayerId(2), &setup, 7, &empires);
         let mut snapshot = WorldSnapshot::new(1);
         snapshot.players = roster
             .seats
@@ -518,7 +549,7 @@ mod tests {
                     // The tip leaves room for exactly the two human seats.
                     limits::column_reaches(&ctx, bottom - 8. - 2. * MIN_ROW_HEIGHT);
                 }
-                show(&ctx, &session, &roster, &settings);
+                show(&ctx, &session, &roster, &empires, &settings);
                 let output = ctx.end_pass();
                 let mut roles = vec![];
                 for shape in &output.shapes {
@@ -611,7 +642,9 @@ mod tests {
                                 row = Rect::from_min_size(ui.cursor().min, ROW);
                                 let score = points(score);
                                 let width = score_width([score].into_iter());
-                                seat_row(ui, &seat, (Some(score), width), age, &race, &[], 0);
+                                let style = || Strategy::Balanced;
+                                let score = (Some(score), width);
+                                seat_row(ui, &seat, score, age, &race, &[], style);
                             });
                         ctx.end_pass()
                     };
@@ -640,6 +673,46 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_panel_says_the_style_the_sim_has_an_opponent_play() {
+        use shared::SkirmishSetup;
+        let empires = sim::load_empire_data();
+        let mut up_to_the_seed = false;
+        for (seed, level) in [
+            (0, AiDifficulty::Hard),
+            (4, AiDifficulty::Medium),
+            (16, AiDifficulty::Hard),
+            (25, AiDifficulty::Medium),
+            (7, AiDifficulty::Easy),
+        ] {
+            let setup = SkirmishSetup::against_ai(6, level);
+            let mut session = SimSession::default();
+            session.start_skirmish(20, seed, &setup);
+            let roster = MatchRoster::build(&setup, seed, &empires);
+            let world = session.current.as_ref().expect("a snapshot");
+            let sim = session.runtime.as_ref().expect("a sim");
+            for seat in &roster.seats[1..] {
+                let plays = sim.ai_profile(seat.player).expect("a computer").strategy;
+                let style = |seed| style_of(seat, &roster, world, seed, &empires);
+                assert_eq!(style(seed), plays, "player {}", seat.player.0);
+                // Where styles can be shared out as well in another way,
+                // only the match's own seed says which it is.
+                up_to_the_seed |= style(seed + 1) != plays;
+                let line = match level {
+                    AiDifficulty::Easy => "Computer opponent, easy".to_owned(),
+                    _ => format!("{} AI · {}", level.label(), plays.label()),
+                };
+                assert_eq!(whose(seat, || style(seed)), line);
+            }
+            let me = &roster.seats[0];
+            assert_eq!(
+                whose(me, || unreachable!("a human has none")),
+                "Your empire"
+            );
+        }
+        assert!(up_to_the_seed, "no match here where the seed decides");
     }
 
     #[test]

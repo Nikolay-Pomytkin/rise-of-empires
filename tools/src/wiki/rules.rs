@@ -4,7 +4,9 @@
 use std::fmt::Write as _;
 
 use shared::{AiDifficulty, BuildingType, Domain, MapKind, Opening, UnitType, VictoryCondition};
+use sim::systems::Strategy;
 
+use super::catalogue::{empire_page, styles_of};
 use super::{
     building_page, cost, esc, seconds, tiles, unit_page, Data, Page, Wiki, SECTIONS,
     TICKS_PER_SECOND,
@@ -16,7 +18,7 @@ pub(super) fn add(wiki: &mut Wiki, data: &Data) {
     wiki.add("combat.html", combat(data));
     wiki.add("victory.html", victory());
     wiki.add("maps.html", maps(data));
-    wiki.add("opponents.html", opponents());
+    wiki.add("opponents.html", opponents(data));
     wiki.add("controls.html", controls(data));
 }
 
@@ -332,6 +334,7 @@ fn economy(data: &Data) -> Page {
         "On dry land inside your borders, clear of other buildings and resources. Most buildings must have their centre inside a city as well; see each building's placement.".to_owned(),
         "Citizens who finish a farm, lumber camp or mine stay on as its workers, and the first load (30 of its resource) goes straight into store.".to_owned(),
         "Right click one of your buildings with citizens to build, work in or repair it.".to_owned(),
+        "Laid it in the wrong place? Select the foundation and click Cancel, or press Delete. It is gone at once and you get back what was not built yet, less any damage and as far as your stores have room. A finished building can't be taken back, and nor can a foundation in a city you have just captured until the city has settled.".to_owned(),
     ]));
 
     body.push_str("<h2 id=\"work\">Finding work</h2>\n");
@@ -744,6 +747,7 @@ fn combat(data: &Data) -> Page {
             "Gates go in by themselves at road crossings and about every {} tiles along open stretches. Inland, a gate needs open ground on both sides. On a beach, only the land side needs to be clear. Your own units walk through your gates; to anyone else a gate is as shut as the wall.",
             shared::walls::GATE_EVERY
         ),
+        "Select a piece that isn't finished to cancel it alone, or with everything still unbuilt of its wall. Its builders go on to the next piece.".to_owned(),
         "The citizens you have selected build it a piece after another, each going on to the nearest piece left when one is done. Where a building stands on the border, the wall leaves that tile to it. Through a wood or past a mountain it goes right up to the trees and peaks, and puts a piece among them wherever two stand far enough apart for someone to walk between.".to_owned(),
         format!(
             "Where something people walk over lies on the border (a farm, an oil seep, or a rare resource with the ground round it where merchants camp), the wall goes round its far side, up to {} tiles past your border on land no one holds, so it ends up inside the wall. Where that side is someone else's land, the wall goes round the near side instead, with a gate in it so your own can still get there.",
@@ -968,9 +972,9 @@ fn maps(data: &Data) -> Page {
 // Opponents
 // ---------------------------------------------------------------------------
 
-fn opponents() -> Page {
+fn opponents(data: &Data) -> Page {
     let mut body = format!(
-        "<p>Up to {} computer opponents, at one difficulty. They play by the same rules as you, through the same orders, and get no free resources.</p>\n",
+        "<p>Up to {} computer opponents, at one difficulty. They play by the same rules as you, through the same orders, and get no free resources. Whom they lead is drawn anew for every match, from the empires nobody else has chosen and under either leader.</p>\n",
         shared::MAX_AI_OPPONENTS
     );
     body.push_str("<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Difficulty</th><th>Plays</th><th>First attack after</th></tr></thead>\n<tbody>\n");
@@ -1019,18 +1023,52 @@ fn opponents() -> Page {
         );
     }
     body.push_str("</tbody></table></div>\n");
-    body.push_str("<h2>How they play</h2>\n");
-    body.push_str("<p>On Medium and Hard, hover over an opponent in the empire standings to see its strategy. The match seed and player seat set the strategy. Even opponents with the same strategy can differ in timing, army size and how they divide their workers.</p>\n");
+    body.push_str("<h2 id=\"styles\">How they play</h2>\n");
+    body.push_str("<p>On Medium and Hard, an opponent plays in the style that suits its empire and its leader. Hover over it in the empire standings to see which.</p>\n");
     body.push_str("<ul>\n");
-    for (strategy, description) in [
-        (sim::systems::Strategy::Expansionist, "Looks for land for a second city early. Watch the space between your borders."),
-        (sim::systems::Strategy::Isolationist, "Invests in fortifications and keeps more soldiers at home. Expect guards even while its army is away."),
-        (sim::systems::Strategy::Merchant, "Builds up trade between cities, even with fishing grounds nearby. Look for caravan routes."),
-        (sim::systems::Strategy::Warmonger, "Starts its barracks early and works toward cavalry. Protect the sides of your army."),
+    for (strategy, description, bonuses) in [
+        (
+            Strategy::Expansionist,
+            "Looks for land for a second city early. Watch the space between your borders.",
+            "More cities, wider borders, taxation and better ships",
+        ),
+        (
+            Strategy::Isolationist,
+            "Invests in fortifications, and leaves a quarter of its soldiers at home when it attacks. Expect guards even while its army is away.",
+            "Stronger cities, attrition, healing, and quicker building and research",
+        ),
+        (
+            Strategy::Merchant,
+            "Builds up trade between cities, even with fishing grounds nearby. Look for caravan routes.",
+            "Trade, tribute, gold and storage",
+        ),
+        (
+            Strategy::Warmonger,
+            "Starts its barracks early and works toward cavalry. Protect the sides of your army.",
+            "Better soldiers and siege engines, and quicker training",
+        ),
     ] {
-        let _ = writeln!(body, "<li><b>{}</b> {description}</li>", strategy.label());
+        let leaders: Vec<String> = data
+            .empires
+            .iter()
+            .flat_map(|empire| empire.leaders.iter().map(move |leader| (empire, leader)))
+            .filter(|(empire, leader)| styles_of(data, empire, leader).contains(&strategy))
+            .map(|(empire, leader)| {
+                format!("<a href=\"{}\">{}</a>", empire_page(empire), esc(&leader.name))
+            })
+            .collect();
+        let leaders: Vec<&str> = leaders.iter().map(String::as_str).collect();
+        let suits = match and_list(&leaders) {
+            nobody if nobody.is_empty() => nobody,
+            leaders => format!(" It suits {leaders}."),
+        };
+        let _ = writeln!(
+            body,
+            "<li><b>{}</b> {description} {bonuses} speak for it.{suits}</li>",
+            strategy.label(),
+        );
     }
-    body.push_str("</ul>\n<p>On Easy an army marches directly on a city. On Medium and Hard, watch for troops coming around the side. They can raid a staffed workplace if it lacks defenders, then rejoin the main attack. A few soldiers near an exposed farm can deter a raid.</p>\n");
+    body.push_str("</ul>\n<p>Several opponents share the styles out. The first four each have a different one, and any after them share them out again. They get the ones that suit them best together, so a leader may have to take another. Even opponents with the same style can differ in timing, army size and how they divide their workers.</p>\n<p>On Easy an army marches directly on a city. On Medium and Hard it runs after nobody on the way, makes for the town center past your farms, and fights whoever of your soldiers stands in between. There its archers and horsemen turn on your guards with as many of the infantry as it takes, and the rest take the city, so a few guards won't hold it. Everyone fit to fight comes along: while an army stands at your gates few guard its own cities, unless an Isolationist sent it. Watch for horsemen coming around the side: they can raid a staffed workplace if it lacks defenders, then rejoin the main attack. A few soldiers near an exposed farm can deter a raid. Don't count on leading their guards into an ambush: on Medium and Hard they turn back a few tiles outside their border, and wait there for a while in case you return.</p>\n");
     let scouts = |level| sim::systems::AiProfile::for_difficulty(level).scouts;
     let _ = writeln!(
         body,
@@ -1039,7 +1077,16 @@ fn opponents() -> Page {
         scouts(AiDifficulty::Medium),
         scouts(AiDifficulty::Easy),
     );
-    body.push_str("<p>Opponents can guard gates and narrow approaches, withdraw wounded troops and call an expedition back to defend the capital. On water maps they can send a warship to cover a landing and wait for most soldiers to get ashore before advancing.</p>\n");
+    body.push_str("<p>On Medium and Hard they train the soldiers that beat the ones they have seen, so an army of one kind won't last: archers will meet cavalry, cavalry will meet infantry and infantry will meet archers. What they haven't seen they can't answer. They also have more of the soldiers that their ruler makes stronger.</p>\n");
+    body.push_str("<p>Opponents can guard gates and narrow approaches, send home the wounded of a large army and call an expedition back to defend the capital. On water maps they wait for most soldiers to get ashore before advancing.</p>\n");
+    let ships = |level| sim::systems::AiProfile::for_difficulty(level).warships;
+    let _ = writeln!(
+        body,
+        "<p>With every rival over the sea, or once they have seen a rival's warship, Hard opponents keep up to {} <a href=\"combat.html#warships\">warships</a> and Medium ones up to {}. They sink fishing boats, shoot at soldiers near the shore, and shell dockyards and cities there. They meet your ships if theirs are stronger there, and otherwise make for their port. With your ships off it, no fishing boat goes out. Soldiers on the water can't fight back but row as fast as warships sail, so a few ships sink only a few of them. Easy opponents build none, but once they have seen yours their soldiers row over together instead of one by one.</p>",
+        ships(AiDifficulty::Hard),
+        ships(AiDifficulty::Medium),
+    );
+    body.push_str("<p>A wall holds an army up, on every level, until it has broken through a piece of it: everybody near goes for the same one, and a few seconds are enough for eight soldiers. Keep soldiers behind it, best of all archers, who shoot over it. Soldiers can't fight from their boats, so where your beach is walled up they land beside your borders and come from there. An island with a wall along every beach keeps them out, but not their ships.</p>\n");
     let _ = writeln!(
         body,
         "<p>In a match won by <a href=\"victory.html#wonders\">wonders</a>, an opponent that raises wonders goes for all {wonders}: one in every city of its that has room, each as soon as it can pay for one (it saves up only for its first), and one that founds cities founds up to {wonders} of them.</p>",
@@ -1087,14 +1134,16 @@ fn controls(data: &Data) -> Page {
         }
     );
     let mut body = String::new();
+    body.push_str("<p>These are the keys the game starts with, as a US keyboard prints them. Settings, under Keys, lists every action and lets you give it another key. Esc, <kbd>Shift</kbd>, <kbd>Ctrl</kbd>, the arrows and the numbers stay as they are. The game goes by where a key is, so on a French keyboard <kbd>Z</kbd><kbd>Q</kbd><kbd>S</kbd><kbd>D</kbd> pan, and it names each key as yours prints it.</p>\n");
     body.push_str("<h2 id=\"mouse\">Mouse</h2>\n");
     body.push_str(&keys(&[
         ("Left click", "Select. A rival's unit or building can be selected to look at"),
         ("Drag", "Faint rings preview the units you will select. Buildings stay out of the selection. If the box holds both the army (soldiers, warships and scouts) and others (citizens, fishing boats, caravans), it takes whichever there are more of, the army on a tie"),
         ("<kbd>Shift</kbd> + drag", "Add the units in the box to the selection"),
         ("<kbd>Shift</kbd> + click", "Add to the selection"),
+        ("Double-click a unit", "Select all your units of its kind in view, on the screen and not under a panel. <kbd>Ctrl</kbd> (or <kbd>⌘</kbd>) + click does the same. With <kbd>Shift</kbd> they join the selection. Buildings are selected one at a time"),
         ("Right click", "The pointer previews the action. Click open ground to move or an enemy to attack. Red brackets briefly mark the target. Citizens build, work and repair. Soldiers enter castles. Fishing boats fish, caravans trade with markets and cities, and merchants camp on rare resources"),
-        ("Hold <kbd>Alt</kbd> or <kbd>Option</kbd>", "Inspect orders for the selected units. Gold shows a shared destination. Red shows a visible enemy they are fighting. The lines point to goals and units can take detours"),
+        ("Hold <kbd>Alt</kbd> or <kbd>Option</kbd>", "Inspect orders for the selected units. Gold shows a shared destination. Red shows a visible enemy they are fighting. The lines point to goals and units can take detours. Where orders wait, the lines go on through all of them"),
         ("Right drag", "Line the selection up in a formation where you pressed, facing the way you drag: hand-to-hand foot soldiers in front, then archers, then riders and vehicles, then siege engines and civilians. Rings on the ground show where each will stand"),
         ("Right click, building selected", rally.as_str()),
         ("Wheel", "Zoom"),
@@ -1103,7 +1152,13 @@ fn controls(data: &Data) -> Page {
     ]));
 
     body.push_str("<h2 id=\"orders\">Orders</h2>\n");
+    let waiting = format!(
+        "Do it after what they are doing, instead of now: a right click, an attack-move, a patrol or exploring. Up to {} orders wait. Work that never ends, such as a farm, makes way at once. An order without <kbd>Shift</kbd> drops everything that waits",
+        shared::MOST_WAITING
+    );
     body.push_str(&keys(&[
+        ("<kbd>Shift</kbd> + any order", waiting.as_str()),
+        ("<kbd>Shift</kbd> while placing", "Keep the building or wall in hand. Each is laid and paid for as you click, and the builders put them up one after another"),
         (
             "<kbd>A</kbd>, then click",
             "Attack-move: fight whatever you meet on the way",
@@ -1118,7 +1173,11 @@ fn controls(data: &Data) -> Page {
             "<kbd>Delete</kbd>",
             "Delete the selected units, to make room under the population cap (also the cross in the corner of the selection). Nothing is refunded",
         ),
-        ("<kbd>Esc</kbd>", "Cancel, or pause. The pause menu saves a single-player match, at once with Quick Save or under a name, and loads a saved one"),
+        (
+            "<kbd>Delete</kbd>, foundation selected",
+            "Cancel it (also Cancel in its menu). What isn't built yet is paid back. Finished buildings are safe from the key",
+        ),
+        ("<kbd>Esc</kbd>", "Cancel, close the building catalog or a research tree, or pause. The pause menu saves a single-player match, at once with Quick Save or under a name, and loads a saved one"),
     ]));
 
     body.push_str("<h2 id=\"training\">Training</h2>\n");

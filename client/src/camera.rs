@@ -12,6 +12,7 @@ use bevy::ecs::system::NonSend;
 use bevy_egui::{egui, EguiContexts, PrimaryEguiContext};
 
 use crate::game_state::GameState;
+use crate::keys::{Action, Keys};
 use crate::presentation::MapExtents;
 
 pub struct CameraPlugin;
@@ -270,7 +271,7 @@ fn move_camera(
     let keys = if typing {
         Vec2::ZERO
     } else {
-        keyboard_pan(&keyboard)
+        keyboard_pan(&keyboard, &game_settings.keys)
     };
     let mut direction = keys;
     if motion.zoom.is_some() {
@@ -312,24 +313,20 @@ fn move_camera(
     motion.last_center = Some(center);
 }
 
-fn keyboard_pan(keyboard: &ButtonInput<KeyCode>) -> Vec2 {
-    let mut direction = Vec2::ZERO;
-
-    // WASD / Arrow keys - in 2D, X is left/right, Y is up/down
-    if keyboard.pressed(KeyCode::KeyW) || keyboard.pressed(KeyCode::ArrowUp) {
-        direction.y += 1.0;
-    }
-    if keyboard.pressed(KeyCode::KeyS) || keyboard.pressed(KeyCode::ArrowDown) {
-        direction.y -= 1.0;
-    }
-    if keyboard.pressed(KeyCode::KeyA) || keyboard.pressed(KeyCode::ArrowLeft) {
-        direction.x -= 1.0;
-    }
-    if keyboard.pressed(KeyCode::KeyD) || keyboard.pressed(KeyCode::ArrowRight) {
-        direction.x += 1.0;
-    }
-
-    direction.normalize_or_zero()
+fn keyboard_pan(keyboard: &ButtonInput<KeyCode>, keys: &Keys) -> Vec2 {
+    // The player's own keys (W, A, S and D unless changed) and the arrows,
+    // which always do. In 2D, X is left/right, Y is up/down.
+    [
+        (Action::PanUp, KeyCode::ArrowUp, Vec2::Y),
+        (Action::PanDown, KeyCode::ArrowDown, Vec2::NEG_Y),
+        (Action::PanLeft, KeyCode::ArrowLeft, Vec2::NEG_X),
+        (Action::PanRight, KeyCode::ArrowRight, Vec2::X),
+    ]
+    .into_iter()
+    .filter(|&(action, arrow, _)| keys.pressed(action, keyboard) || keyboard.pressed(arrow))
+    .map(|(.., way)| way)
+    .sum::<Vec2>()
+    .normalize_or_zero()
 }
 
 /// Handle the left, right and top of the screen, and the strip of map
@@ -536,6 +533,31 @@ mod tests {
     const WINDOW: Vec2 = Vec2::new(1000.0, 800.0);
     /// The top of the panel in these tests.
     const FLOOR: f32 = 616.0;
+
+    #[test]
+    fn the_camera_moves_by_the_players_keys_and_always_by_the_arrows() {
+        let mut keys = Keys::default();
+        let pan = |held: &[KeyCode], keys: &Keys| {
+            let mut keyboard = ButtonInput::default();
+            for &key in held {
+                keyboard.press(key);
+            }
+            keyboard_pan(&keyboard, keys)
+        };
+        assert_eq!(pan(&[KeyCode::KeyW], &keys), Vec2::Y);
+        // Both keys for one way are no faster than one, and opposite ways
+        // cancel out.
+        assert_eq!(pan(&[KeyCode::KeyA, KeyCode::ArrowLeft], &keys), -Vec2::X);
+        assert_eq!(
+            pan(&[KeyCode::KeyA, KeyCode::ArrowRight], &keys),
+            Vec2::ZERO
+        );
+        assert!((pan(&[KeyCode::KeyS, KeyCode::KeyD], &keys).length() - 1.0).abs() < 1e-5);
+        keys.choose(Action::PanUp, KeyCode::KeyI).unwrap();
+        assert_eq!(pan(&[KeyCode::KeyW], &keys), Vec2::ZERO);
+        assert_eq!(pan(&[KeyCode::KeyI], &keys), Vec2::Y);
+        assert_eq!(pan(&[KeyCode::ArrowUp], &keys), Vec2::Y);
+    }
 
     #[test]
     fn edge_pan_is_zero_away_from_edges() {

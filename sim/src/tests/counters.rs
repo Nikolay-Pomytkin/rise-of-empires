@@ -9,6 +9,7 @@
 use super::combat::{hp, no_mans_land, order, two_player_match, RIVAL};
 use super::economy::{step, ME};
 use super::spawn_unit_at;
+use crate::systems::{answer_to, expected};
 use crate::*;
 use shared::*;
 use UnitType::{Archer, Cavalry, Infantry, MountedArcher};
@@ -153,6 +154,15 @@ fn counters_hold(tier: u8) {
                 (0.2..most).contains(&margin),
                 "tier {tier}, {what}: {ours} {winner:?} against {theirs} {loser:?} came to {margin:+.2}"
             );
+            // Computer opponents pick their soldiers by an estimate of this,
+            // here by how the loser would fare. No two fights with somebody
+            // who rides off and turns again go quite alike.
+            let estimate = -expected(loser, winner, tier);
+            let near = if winner == MountedArcher { 0.3 } else { 0.2 };
+            assert!(
+                what == "the same number" || (margin - estimate).abs() < near,
+                "tier {tier}: {winner:?} against {loser:?} came to {margin:+.2}, not {estimate:+.2}"
+            );
         }
     }
 }
@@ -181,6 +191,31 @@ fn a_mixed_army_answers_each(tier: u8) {
             "tier {tier}: infantry and {answer:?} against {plain:?} of the same price came to {margin:+.2}"
         );
     }
+}
+
+/// What a computer opponent raises against an army of one kind beats it for
+/// the same price.
+fn an_answer_wins(tier: u8) {
+    let (mut runtime, ends) = field(tier);
+    let money = SIDE as u32 * price(Infantry, tier);
+    for theirs in [Infantry, Archer, Cavalry, MountedArcher] {
+        let answer: Army = answer_to(theirs, tier)
+            .into_iter()
+            .map(|(unit, share)| (unit, worth(unit, tier, (money as f32 * share) as u32)))
+            .collect();
+        let army = vec![(theirs, worth(theirs, tier, money))];
+        let margin = fair_margin(&mut runtime, ends, &answer, &army);
+        assert!(
+            margin > 0.3,
+            "tier {tier}: {answer:?} against {army:?} came to {margin:+.2}"
+        );
+    }
+}
+
+#[test]
+fn computer_opponents_answer_every_kind_of_soldier() {
+    an_answer_wins(1);
+    an_answer_wins(LAST_TIER);
 }
 
 #[test]
