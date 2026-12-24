@@ -10,7 +10,7 @@ A real-time strategy game. The simulation is a deterministic Rust core. The play
 - **Combat**: infantry, archers, cavalry and mounted archers, each strong against another, and catapults and trebuchets to knock down buildings; cities are captured, not razed; win by taking capitals or every city, holding most of the settled land, or raising wonders
 - **Fleets**: regular warships fight other ships, while heavy warships lay siege to buildings along the shore
 - **Wonders**: seventeen huge, one-of-a-kind buildings, two or more for every age after the first, each with a bonus of its own, for the empires to race for
-- **Empires and leaders**: nine empires, each with bonuses of its own for the whole match and a little more to start with, under one of two leaders who each add two more
+- **Empires and leaders**: nine empires, each with bonuses of its own for the whole match and a little more to start with, under one of two leaders who each add two more or three
 - **Computer opponents**: up to 7 AI empires at easy, medium or hard, chosen when setting up a game
 - **Match history**: every match played, with its results, graphs of how it went and, for a multiplayer match, a replay to watch; kept by the game's server for a guest, or for an email address signed in with
 - **Browser build**: Bevy in a canvas via Trunk. Assets load over HTTP
@@ -237,17 +237,17 @@ A match has goals to work toward, each paying a reward the moment you have every
 
 ### Empires and leaders
 
-You lead one of nine empires under one of its two leaders. The empire sets the look of your buildings and citizens and your cities' names, gives you two bonuses for the whole match and a little more to start with; the leader adds two more (Ivan IV's second covers both siege engines, and Isabella I's both scouts and land units rowing). Computer opponents have their empire's and leader's bonuses too. Whom they lead is drawn anew for every match, from the empires nobody else leads and under either leader; only the tutorial's rival is always the same. The numbers are in `assets/data/empires/*.roe`, as `effects` like a technology's.
+You lead one of nine empires under one of its two leaders. The empire sets the look of your buildings and citizens and your cities' names, gives you two bonuses for the whole match and a little more to start with; the leader adds two more, or three. Computer opponents have their empire's and leader's bonuses too. Whom they lead is drawn anew for every match, from the empires nobody else leads and under either leader; only the tutorial's rival is always the same. The numbers are in `assets/data/empires/*.roe`, as `effects` like a technology's.
 
 | Empire | Bonuses | Leaders |
 |---|---|---|
-| British Empire | +10% wood, taxes up 25%; 100 more wood | Elizabeth I: warships +1 armour, 15% faster. Victoria: units train 10% faster, caravans paid 10% more |
+| British Empire | +10% wood, taxes up 25%; 100 more food | Elizabeth I: warships +1 armour, 15% faster, archers +10% attack. Victoria: units train 10% faster, caravans paid 10% more |
 | Chinese Empire | research 10% cheaper and faster, borders 1 tile further; 100 more stone | Qin Shi Huang: buildings go up 10% faster, archers +1 armour. Wu Zetian: archers +10% attack, 10% faster |
 | French Empire | +10% food, cavalry +1 armour; 100 more food | Louis XIV: taxes up 50% (a gold a minute for every 60 land tiles inside your borders, before any Taxation research), 100 more storage of each resource. Napoleon: units train 10% faster, catapults +15% attack |
-| Greek City-States | +15% knowledge, caravans paid 15% more; 100 more food | Alexander: cavalry +10% attack, 10% faster. Pericles: infantry +1 armour, research 5% cheaper and faster |
+| Greek City-States | +15% knowledge, caravans paid 15% more; 100 more food | Alexander: cavalry +10% attack, 10% faster, +10% food. Pericles: infantry +1 armour, research 5% cheaper and faster |
 | Japanese Shogunate | +10% food, units train 10% faster; 100 more food | Oda Nobunaga: infantry and archers +10% attack. Tokugawa Ieyasu: infantry +1 armour, wounded units heal 1 more HP a second at home |
 | Korean Kingdom | +10% knowledge, enemies on your land lose 1 more HP a second; 100 more stone | Sejong: research 5% cheaper and faster, +10% food. Yi Sun-sin: warships +15% attack, +1 armour |
-| Roman Empire | +10% stone, buildings go up 10% faster; 100 more stone | Julius Caesar: infantry +10% attack, 10% faster. Augustus: buildings go up 10% faster, borders 1 tile further |
+| Roman Empire | +10% stone, buildings go up 10% faster; 100 more stone | Julius Caesar: infantry +10% attack, 10% faster. Augustus: +10% food, borders 1 tile further |
 | Russian Empire | +10% wood, enemies on your land lose 2 more HP a second; 100 more wood | Ivan IV: infantry, catapults and trebuchets +10% attack. Peter I: warships +10% attack, buildings go up 10% faster |
 | Spanish Empire | taxes up 25%, 1 more city allowed; 100 more food | Isabella I: a level of Religion without the research (temples push borders 1 tile further, the cities they arm shoot 1 tile further, cities have 25% more hit points), scouts 20% faster, and land units 20% faster on water. Philip II: +10 gold a minute, infantry +1 armour |
 
