@@ -447,7 +447,7 @@ pub(crate) fn unit_art(unit: UnitType) -> (&'static str, bool) {
         UnitType::Trebuchet => ("trebuchet", false),
         UnitType::Caravan => ("caravan", false),
         UnitType::Merchant => ("merchant", false),
-        UnitType::Squadron => ("squadron", false),
+        UnitType::Squadron => ("squadron_industrial", false),
     }
 }
 

@@ -3,14 +3,18 @@
 use std::collections::HashSet;
 
 use bevy::prelude::*;
+use shared::UnitType;
 
 use super::{CitizenVisual, SimVisual};
+use crate::aircraft::{Apron, Squadron};
 use crate::camera::MainCamera;
 use crate::overlays::{camera_view, Silhouette};
-use crate::render::{ArtAssets, Drawn, MatchArtLoading};
+use crate::render::{ArtAssets, CitizenAnim, Drawn, MatchArtLoading};
 
 /// About how far a unit reaches from its ground point, in world px.
 const REACH: f32 = 96.0;
+/// The same of a squadron in the air, and of an airfield's apron.
+const WIDE: f32 = 220.0;
 
 /// Put the sheets on their way in order ([`ArtAssets::rank_sheets`]), and
 /// have a match that is opening wait for the ones in view.
@@ -19,6 +23,10 @@ pub(super) fn rank_sheets(
     loading: Res<MatchArtLoading>,
     camera: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
     units: Query<(Entity, &SimVisual, &Transform, &CitizenVisual)>,
+    (squadrons, aprons): (
+        Query<(&SimVisual, &Transform, &Squadron)>,
+        Query<(&SimVisual, &Transform, &Apron)>,
+    ),
     silhouettes: Query<(&Silhouette, &Visibility)>,
 ) {
     let opening = loading.opening();
@@ -53,6 +61,30 @@ pub(super) fn rank_sheets(
                 stands_in: true,
                 ..now
             });
+        }
+    }
+    // Aircraft over the land, and those that stand at home.
+    let sky = camera_view(&camera, WIDE);
+    let mut plane = |visual: &SimVisual, transform: &Transform, (culture, era), anim| {
+        if visual.revealed {
+            let at = transform.translation.truncate();
+            drawn.insert(Drawn {
+                kind: UnitType::Squadron,
+                culture,
+                era,
+                anim,
+                in_view: sky.is_none_or(|view| view.contains(at)),
+                behind: false,
+                stands_in: false,
+            });
+        }
+    };
+    for (visual, transform, squadron) in &squadrons {
+        plane(visual, transform, squadron.look, squadron.anim());
+    }
+    for (visual, transform, apron) in &aprons {
+        for look in apron.looks.into_iter().flatten() {
+            plane(visual, transform, look, CitizenAnim::Idle);
         }
     }
     // Which sheets come first changes nothing for whoever watches the art.

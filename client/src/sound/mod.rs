@@ -372,14 +372,14 @@ impl Mixer {
             };
             // Reserve capacity for local feedback even at a crowded siege,
             // and for a siege in the middle of a busy town.
-            let (all, own) = cue.part().room();
-            let mine = self
-                .voices
-                .iter()
-                .filter(|p| p.cue.part() == cue.part())
-                .count();
+            let part = cue.part();
+            let (all, own) = part.room();
+            let sounding = self.voices.iter().map(|p| p.cue.part());
+            let mine = sounding.clone().filter(|&other| other == part).count();
+            let air = |part: Part| part == Part::Air;
+            let others = sounding.filter(|&other| air(other) == air(part)).count();
             let level = source.volume * cue.volume(settings) * held(cue);
-            if self.voices.len() >= all
+            if others >= all
                 || mine >= own
                 || level <= FAINT
                 || self.cooldowns.contains_key(&cue.kin())
@@ -866,6 +866,36 @@ mod tests {
         for cue in [Cue::Clash, Cue::Spear, Cue::Bayonet] {
             assert!(all.contains(&cue), "{cue:?}");
         }
+    }
+
+    #[test]
+    fn a_raid_takes_no_sound_from_the_battle_and_the_troops_below_it() {
+        // Half a minute with everything there is going on at once.
+        let half_a_minute = |raided: bool| {
+            let (mut mixer, mut samples) = fixture(&everything());
+            let below = [Part::Battle, Part::Travel, Part::Nature];
+            let mut most = 0;
+            for _ in 0..30 * 20 {
+                for cue in Cue::all() {
+                    if below.contains(&cue.part()) || raided && cue.part() == Part::Air {
+                        mixer.requests.notify(cue);
+                    }
+                }
+                mixer.play(0.05, &Settings::default());
+                most = most.max(heard(&mixer, Part::Air).len());
+                samples.by_ref().take(3200).for_each(drop);
+            }
+            let (air, below): (Vec<Cue>, Vec<Cue>) =
+                mixer.log.iter().partition(|cue| cue.part() == Part::Air);
+            (below.len() as f32, air.len(), most)
+        };
+        let (alone, none, _) = half_a_minute(false);
+        let (below, raid, most) = half_a_minute(true);
+        assert_eq!(none, 0);
+        assert!(raid > 60, "{raid} sounds of the raid");
+        // But for the chance in how long each waits for its next.
+        assert!((below / alone - 1.0).abs() < 0.05, "{below} of {alone}");
+        assert_eq!(most, Part::Air.room().1);
     }
 
     #[test]

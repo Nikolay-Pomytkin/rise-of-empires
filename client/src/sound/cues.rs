@@ -12,6 +12,8 @@ pub(crate) enum Cue {
     Lost,
     Fallen,
     Alarm,
+    /// Aircraft on their way to bomb something of the player's.
+    Siren,
     RaceRival,
     Race,
     Taken,
@@ -50,6 +52,14 @@ pub(crate) enum Cue {
     Bayonet,
     Bullet,
     Hit,
+    // Aircraft, their bombs, and the guns that shoot at them.
+    ShotDown,
+    Bomb,
+    Flak,
+    Jets,
+    Biplanes,
+    Airburst,
+    BombFalls,
     // On the move.
     Engine,
     Steamer,
@@ -66,6 +76,7 @@ pub(crate) enum Cue {
     Saw,
     Mill,
     Refinery,
+    Airfield,
     Chop,
     Pick,
     Nets,
@@ -87,6 +98,7 @@ pub(super) enum Part {
     News,
     Hand,
     Battle,
+    Air,
     Travel,
     Work,
     Nature,
@@ -100,6 +112,7 @@ impl Part {
             Self::News => 1.0,
             Self::Hand => 1.0,
             Self::Battle => 1.0,
+            Self::Air => 1.0,
             Self::Travel => 1.0,
             Self::Work => 1.0,
             Self::Nature => 1.0,
@@ -107,11 +120,14 @@ impl Part {
     }
 
     /// The most voices sounding at once when one of this part may still
-    /// begin, and the most of its own. News always finds room.
+    /// begin, and the most of its own. News always finds room. Those of
+    /// aircraft count by themselves: a raid takes no voice from the battle
+    /// below it, nor the battle from the raid.
     pub(super) fn room(self) -> (usize, usize) {
         match self {
             Self::News | Self::Hand => (16, 6),
             Self::Battle => (12, 10),
+            Self::Air => (6, 6),
             Self::Travel => (9, 3),
             Self::Work => (8, 3),
             Self::Nature => (8, 2),
@@ -122,7 +138,7 @@ impl Part {
     pub(super) fn yields(self) -> f32 {
         match self {
             Self::News | Self::Hand => 0.0,
-            Self::Battle => 0.3,
+            Self::Battle | Self::Air => 0.3,
             Self::Travel | Self::Work | Self::Nature => 0.55,
         }
     }
@@ -174,6 +190,7 @@ const TABLE: [Spec; Cue::Owl as usize + 1] = {
         spec(Cue::Lost, News, &["lost"], 0.70, 9.0, 1),
         spec(Cue::Fallen, News, &["fallen"], 0.70, 3.0, 1),
         spec(Cue::Alarm, News, &["alarm"], 0.65, 12.0, 1),
+        spec(Cue::Siren, News, &["siren"], 0.80, 15.0, 3),
         spec(Cue::RaceRival, News, &["race_rival"], 0.66, 3.0, 1),
         spec(Cue::Race, News, &["race"], 0.58, 3.0, 1),
         spec(Cue::Taken, News, &["taken"], 0.60, 3.0, 1),
@@ -200,7 +217,7 @@ const TABLE: [Spec; Cue::Owl as usize + 1] = {
         spec(Cue::Tank, Battle, &["tank"], 0.62, 0.45, 4),
         spec(Cue::Blast, Battle, &["blast"], 0.48, 0.57, 1),
         spec(Cue::Splash, Battle, &["splash"], 0.40, 0.7, 1),
-        spec(Cue::Burst, Battle, &["burst", "burst_2", "burst_3"], 0.56, 0.24, 4),
+        spec(Cue::Burst, Battle, &["burst", "burst_2", "burst_3"], 0.56, 0.24, 3),
         spec(Cue::Shot, Battle, &["shot", "shot_2", "shot_3"], 0.38, 0.175, 2),
         spec(Cue::Siege, Battle, &["siege"], 0.38, 0.45, 1),
         spec(Cue::Bow, Battle, &["bow", "bow_2", "bow_3"], 0.34, 0.22, 1),
@@ -210,6 +227,13 @@ const TABLE: [Spec; Cue::Owl as usize + 1] = {
         spec(Cue::Bayonet, Battle, &["bayonet", "bayonet_2"], 0.50, 0.25, 3),
         spec(Cue::Bullet, Battle, &["bullet", "bullet_2"], 0.32, 0.18, 2),
         spec(Cue::Hit, Battle, &["hit", "hit_2", "hit_3"], 0.29, 0.18, 1),
+        spec(Cue::ShotDown, Air, &["shot_down"], 0.70, 2.5, 3),
+        spec(Cue::Bomb, Air, &["bomb", "bomb_2", "bomb_3"], 0.68, 0.45, 3),
+        spec(Cue::Flak, Air, &["flak", "flak_2", "flak_3"], 0.54, 0.3, 3),
+        spec(Cue::Jets, Air, &["jets"], 0.50, 3.1, 4),
+        spec(Cue::Biplanes, Air, &["biplanes"], 0.47, 3.6, 3),
+        spec(Cue::Airburst, Air, &["airburst", "airburst_2"], 0.34, 0.35, 3),
+        spec(Cue::BombFalls, Air, &["bomb_falls"], 0.43, 1.2, 3),
         spec(Cue::Engine, Travel, &["engine"], 0.22, 1.5, 4),
         spec(Cue::Steamer, Travel, &["steamer"], 0.19, 2.0, 3),
         spec(Cue::Hoof, Travel, &["hoof", "hoof_2"], 0.22, 0.51, 1),
@@ -224,6 +248,7 @@ const TABLE: [Spec; Cue::Owl as usize + 1] = {
         spec(Cue::Saw, Work, &["saw"], 0.27, 8.5, 3),
         spec(Cue::Mill, Work, &["mill"], 0.25, 8.5, 1),
         spec(Cue::Refinery, Work, &["refinery"], 0.27, 9.5, 3),
+        spec(Cue::Airfield, Work, &["airfield"], 0.33, 8.5, 3),
         spec(Cue::Chop, Work, &["chop", "chop_2", "chop_3"], 0.48, 5.5, 1),
         spec(Cue::Pick, Work, &["pick", "pick_2", "pick_3"], 0.42, 6.0, 1),
         spec(Cue::Nets, Work, &["nets"], 0.27, 7.0, 1),
@@ -277,6 +302,7 @@ impl Cue {
         match self {
             Self::Gun | Self::Tank => Self::Cannon,
             Self::Splash => Self::Blast,
+            Self::Jets => Self::Biplanes,
             Self::Burst => Self::Shot,
             Self::Sling => Self::Bow,
             Self::Spear | Self::Bayonet => Self::Clash,

@@ -11,9 +11,16 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageFilter
 
+import post
+
 OUTPUT = Path(__file__).resolve().parents[2] / "client/assets/activity"
 GUTTER = 2
+# Pixels of a sheet for each of the world's. A gun that aims is most of what
+# there is to see of its building, and as sharp as the rest of it.
 DENSITY = 2
+AIMED_DENSITY = 3
+# And of a render (`bake` in blender/activity.py).
+RENDERED = 4
 
 
 def sheet(name, frames, ticks):
@@ -32,12 +39,34 @@ def sheet(name, frames, ticks):
 
 def bake(path):
     clip = json.loads((path / "clip.json").read_text())
-    w, h = [v * DENSITY for v in clip["size"]]
+    density = AIMED_DENSITY if clip.get("painted") else DENSITY
+    w, h = [v * density for v in clip["size"]]
+    full = tuple(v * RENDERED for v in clip["size"])
 
     def read(stem):
         with Image.open(path / (stem + ".png")) as im:
-            assert im.size == (w * 2, h * 2)
+            assert im.size == full
             return np.asarray(im.resize((w, h), Image.Resampling.LANCZOS))
+
+    # What wears its owner's colours is packed as post.py packs a building: a
+    # neutral picture, and the colours apart.
+    team = []
+    if clip.get("painted"):
+        plain, stems = read, [f"{i:03}" for i in range(clip["frames"])]
+
+        def split(stem):
+            colour = post.load(Image.fromarray(plain(stem)))
+            mask = plain(stem + "_mask")[..., 0] / 255
+            return [np.rint(layer * 255).astype(np.uint8) for layer in (
+                straight(post.tint(colour, mask, post.TEAM_NEUTRAL)),
+                straight(post.team_layer(colour, mask)),
+            )]
+
+        layers = {stem: split(stem) for stem in ["rest", *stems]}
+        team = [layers[stem][1] for stem in stems]
+
+        def read(stem):
+            return layers[stem][0]
 
     rest = read("rest")
     poses = np.stack([read(f"{i:03}") for i in range(clip["frames"])])
@@ -48,28 +77,44 @@ def bake(path):
     moving = (high[:, :, :3] - low[:, :, :3]).max(axis=2) > 22
     moving &= high[:, :, 3] > 100
     mask = Image.fromarray(moving.astype(np.uint8) * 255).filter(ImageFilter.MedianFilter(3))
-    mask = mask.filter(ImageFilter.MaxFilter(7)).filter(ImageFilter.GaussianBlur(1.0))
+    wide = 2 * ceil(1.5 * density) + 1
+    mask = mask.filter(ImageFilter.MaxFilter(wide)).filter(ImageFilter.GaussianBlur(density / 2))
     # Long cast shadows can reach the camera edge. Fade those back into
     # the original lot rather than cutting a hard rectangle into the dirt.
     yy, xx = np.ogrid[:h, :w]
     edge = np.minimum(np.minimum(xx, w - 1 - xx), np.minimum(yy, h - 1 - yy))
-    mask = Image.fromarray((np.asarray(mask) * smooth(edge / 8)).astype(np.uint8))
+    mask = Image.fromarray((np.asarray(mask) * smooth(edge / (4 * density))).astype(np.uint8))
     box = mask.getbbox()
     assert box, f"no motion in {path.name}"
     x0, y0, x1, y1 = box
     x, y = clip["center"]
-    center = [x + (x0 + x1 - w) / (2 * DENSITY), y - (y0 + y1 - h) / (2 * DENSITY)]
+    center = [round(x + (x0 + x1 - w) / (2 * density), 3), round(y - (y0 + y1 - h) / (2 * density), 3)]
     # Suppress EEVEE sampling noise on the unmoving ground and walls.
     mean = poses.mean(axis=0).round().astype(np.uint8)
     stable = np.ptp(poses[:, :, :, :3], axis=0).max(axis=2) < 12
     poses[:, stable] = mean[stable]
     matte = np.asarray(mask).astype(np.float32) / 255
+    if team:
+        for layer in team:
+            layer[:, :, 3] = layer[:, :, 3] * matte
+            layer[layer[:, :, 3] == 0] = 0
+        sheet(path.name + "_team", [Image.fromarray(layer).crop(box) for layer in team], clip["ticks"])
     frames = []
     for frame in poses:
         frame[:, :, 3] = np.minimum(255, frame[:, :, 3] * 1.16) * matte
         frame[frame[:, :, 3] == 0] = 0
         frames.append(Image.fromarray(frame).crop(box))
-    return dict(sheet(path.name, frames, clip["ticks"]), center=center, size=[(x1 - x0) / DENSITY, (y1 - y0) / DENSITY])
+    entry = dict(sheet(path.name, frames, clip["ticks"]), center=center, size=[round((x1 - x0) / density, 3), round((y1 - y0) / density, 3)])
+    if team:
+        entry["team"] = path.name + "_team"
+    return entry
+
+
+def straight(image):
+    """Colours as a picture keeps them, not multiplied by their alpha."""
+    out = image.copy()
+    out[..., :3] = np.where(image[..., 3:] > 1e-4, image[..., :3] / np.maximum(image[..., 3:], 1e-4), 0)
+    return out.clip(0, 1)
 
 
 def smooth(x):
@@ -147,6 +192,7 @@ if __name__ == "__main__":
         for culture in ("", "_asian", "_mediterranean")
     )
     names.update({"barracks_industrial", "barracks_modern", "stable_industrial"})
+    names.update({"airfield", "airfield_modern", "airfield_modern_aerial", "anti_air_gun_pit", "anti_air_gun_pit_modern"})
     catalog = OUTPUT / "clips.json"
     if args.only:
         unknown = set(args.only) - names
@@ -157,7 +203,13 @@ if __name__ == "__main__":
     if missing:
         parser.error("Missing renders for " + ", ".join(missing))
     clips = json.loads(catalog.read_text()) if args.only else dict(smelters())
+    fresh = {}
     for name in sorted(names):
-        clips[name] = [bake(args.root / name)]
+        look = json.loads((args.root / name / "clip.json").read_text()).get("look", name)
+        fresh.setdefault(look, []).append(bake(args.root / name))
+    for look, baked in fresh.items():
+        # A building may have others that are not being taken again.
+        retaken = {clip["image"] for clip in baked}
+        clips[look] = [c for c in clips.get(look, []) if args.only and c["image"] not in retaken] + baked
     rows = [f'  "{name}": {json.dumps(clips[name])}' for name in sorted(clips)]
     catalog.write_text("{\n" + ",\n".join(rows) + "\n}\n")

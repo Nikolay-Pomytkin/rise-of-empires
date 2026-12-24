@@ -5,6 +5,7 @@
 //! ```sh
 //! cargo test -p client count_a_match -- --ignored --nocapture
 //! cargo test -p client record_a_match -- --ignored --nocapture
+//! cargo test -p client raid_over_a_battle -- --ignored --nocapture
 //! ```
 //!
 //! The camera goes where a player's would: to a fight of theirs while there is
@@ -49,6 +50,89 @@ struct Rehearsal {
     zoom: f32,
     fights: usize,
     standing: BTreeMap<EntityId, Vec2>,
+    raid: Option<Raid>,
+}
+
+/// Nine of the player's squadrons that come over a place, one behind the
+/// other, and four guns round it that shoot three of them down. The computers
+/// have no aircraft, so all of it is put into the match's snapshots.
+struct Raid {
+    /// The tick it is on its way from.
+    from: u64,
+    over: Vec2,
+    guns: PlayerId,
+}
+
+impl Raid {
+    const SQUADRONS: u64 = 9;
+    /// How far off the first is as it begins, and each from the next, in
+    /// tiles.
+    const OFF: f32 = 27.0;
+    const APART: f32 = 4.0;
+    const SPEED: f32 = 9.0;
+
+    /// Put it into `world`. Whoever has just been shot down, and where.
+    fn join(&self, world: &mut shared::WorldSnapshot, me: PlayerId) -> Option<Vec2> {
+        use crate::input::sorties::tests::{airfield, squadron};
+        // Past any the match has given.
+        let id = |n: u64| EntityId((1 << 40) + n);
+        let near = |e: &&shared::EntitySnapshot| {
+            Vec2::new(e.position[0], e.position[2]).distance_squared(self.over)
+        };
+        let mark = world.entities.iter().filter(|e| e.owner.is_some());
+        let mark = mark.min_by(|a, b| near(a).total_cmp(&near(b)))?.id;
+        let step = Self::SPEED / 20.0;
+        let flown = (world.tick - self.from) as f32 * step;
+        let way = Vec2::from_angle(0.6);
+        let mut fallen = None;
+        let mut raiders = Vec::new();
+        for n in 0..Self::SQUADRONS {
+            // Past the place, once it is over 0.
+            let past = flown - Self::OFF - Self::APART * n as f32;
+            let at = self.over + way * past;
+            if n % 3 == 2 && past > 1.0 {
+                fallen = fallen.or((past - step <= 1.0).then_some(at));
+                continue;
+            }
+            let mut raider = squadron(0, 0, shared::AirPhase::Raiding);
+            raider.id = id(n);
+            raider.owner = Some(me);
+            raider.position = [at.x, 0.0, at.y];
+            let air = raider.air.as_mut().unwrap();
+            (air.base, air.heading) = (None, way.into());
+            raider.combat = Some(shared::CombatState {
+                target: mark,
+                in_range: past.abs() < 2.0,
+                strikes: u32::from(past >= 0.0),
+            });
+            raiders.push((past, raider));
+        }
+        let within = |past: f32| past.abs() < 14.0;
+        let nearest = raiders.iter().filter(|(past, _)| within(*past));
+        let nearest = nearest.min_by(|a, b| a.0.abs().total_cmp(&b.0.abs()));
+        let target = nearest.map(|(_, raider)| raider.id);
+        let guns = (0..4u64).map(|n| {
+            let mut gun = airfield(0, 0.0);
+            gun.id = id(Self::SQUADRONS + n);
+            gun.entity_type = EntityType::Building(BuildingType::AntiAirGun);
+            gun.owner = Some(self.guns);
+            let at = self.over + Vec2::from_angle(n as f32 * 1.6) * 5.0;
+            gun.position = [at.x, 0.0, at.y];
+            gun.combat = target.map(|target| shared::CombatState {
+                target,
+                in_range: true,
+                // One every half second, none together.
+                strikes: ((world.tick + n * 3) / 10) as u32,
+            });
+            gun
+        });
+        let guns: Vec<_> = guns.collect();
+        world
+            .entities
+            .extend(raiders.into_iter().map(|(_, raider)| raider));
+        world.entities.extend(guns);
+        fallen
+    }
 }
 
 impl Rehearsal {
@@ -153,6 +237,7 @@ impl Rehearsal {
             zoom,
             fights: 0,
             standing: default(),
+            raid: None,
         }
     }
 
@@ -255,7 +340,19 @@ impl Rehearsal {
     /// Show one frame, and add what it sounds like to `out`.
     fn frame(&mut self, out: &mut Vec<f32>) {
         let world = self.app.world_mut();
-        world.non_send_mut::<SimSession>().advance(FRAME, 5);
+        let mut session = world.non_send_mut::<SimSession>();
+        let shown = session.tick();
+        session.advance(FRAME, 5);
+        let moved = session.tick() != shown;
+        let now = session.current.as_mut().filter(|_| moved);
+        let shot_down = self.raid.as_ref().zip(now);
+        let shot_down = shot_down.and_then(|(raid, now)| raid.join(now, self.me));
+        if let Some(at) = shot_down {
+            world.write_message(WorldSound {
+                cue: Cue::ShotDown,
+                position: grid_to_screen(at.x, at.y),
+            });
+        }
         self.look();
         let (at, zoom, me) = (self.at, self.zoom, self.me);
         let seconds = self.seconds();
@@ -503,6 +600,75 @@ fn record_a_match() {
         );
         write_wav(&folder().join(format!("scene-{i}.wav")), &out);
     }
+}
+
+/// A battle of the match, and the same battle with nine squadrons coming over
+/// it: what is still heard of the battle, and how loud it all is, second by
+/// second. Both are written to `target/match`.
+#[test]
+#[ignore = "plays a battle twice, and writes sound files to target/match"]
+fn raid_over_a_battle() {
+    let from = number("FROM", 2310.0);
+    let seconds = number("SECONDS", 16.0);
+    let run = |raided: bool| {
+        let mut play = Rehearsal::new(number("SEED", SEED) as u64, 1.0, Settings::default());
+        play.skip_to(from - 8.0);
+        let mut out = Vec::new();
+        for _ in 0..(8.0 / FRAME) as usize {
+            out.clear();
+            play.frame(&mut out);
+        }
+        play.heard();
+        out.clear();
+        if raided {
+            play.raid = Some(Raid {
+                from: play.session().tick(),
+                over: play.at,
+                guns: PlayerId(1),
+            });
+        }
+        let mut voices = 0;
+        for _ in 0..(seconds / FRAME) as usize {
+            play.frame(&mut out);
+            voices = voices.max(play.app.world().non_send::<Mixer>().voices.len());
+        }
+        let name = if raided { "raid" } else { "battle" };
+        write_wav(&folder().join(format!("{name}.wav")), &out);
+        let mut counts = BTreeMap::<u8, (Cue, u32)>::new();
+        for cue in play.heard() {
+            counts.entry(cue as u8).or_insert((cue, 0)).1 += 1;
+        }
+        let level = |part: &[f32]| {
+            let power = part.iter().map(|s| s * s).sum::<f32>() / part.len() as f32;
+            10.0 * power.max(1e-9).log10()
+        };
+        let levels: Vec<f32> = out.chunks(2 * RATE).map(level).collect();
+        let peak = out.iter().fold(0.0f32, |p, s| p.max(s.abs()));
+        (counts, levels, level(&out), peak, voices)
+    };
+    let (alone, raided) = std::thread::scope(|threads| {
+        let raided = threads.spawn(|| run(true));
+        (run(false), raided.join().unwrap())
+    });
+    println!("times heard, of the battle alone and with the raid");
+    let cues: std::collections::BTreeSet<u8> =
+        alone.0.keys().chain(raided.0.keys()).copied().collect();
+    for cue in cues {
+        let times = |of: &BTreeMap<u8, (Cue, u32)>| of.get(&cue).map_or(0, |(_, n)| *n);
+        let (cue, _) = alone.0.get(&cue).or(raided.0.get(&cue)).unwrap();
+        println!(
+            "{:12}{:5}{:5}",
+            format!("{cue:?}"),
+            times(&alone.0),
+            times(&raided.0)
+        );
+    }
+    println!("loudness by the second, in dB");
+    println!("  alone {:.0?}\n  raid  {:.0?}", alone.1, raided.1);
+    println!(
+        "in all {:.1} and {:.1} dB, peaks {:.2} and {:.2}, at most {} and {} sounds at once",
+        alone.2, raided.2, alone.3, raided.3, alone.4, raided.4
+    );
 }
 
 /// The scenes of `docs/audio-preview.mp3`: a quiet town, a night, blades and
