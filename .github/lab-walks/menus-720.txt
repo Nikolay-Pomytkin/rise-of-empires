@@ -1,0 +1,144 @@
+walk 1280x720
+
+size 1280x720
+ui 1.0
+until Quick Battle
+wait 60
+shot main-720-100
+click Tutorial
+wait 60
+shot parts-720-100
+key Escape
+wait 10
+click Play Game
+until Continue
+wait 60
+click British Empire
+wait 12
+shot empire-british-720-100
+click Chinese Empire
+wait 12
+shot empire-chinese-720-100
+click French Empire
+wait 12
+shot empire-french-720-100
+click Greek City-States
+wait 12
+shot empire-greek-720-100
+click Japanese Shogunate
+wait 12
+shot empire-japanese-720-100
+click Korean Kingdom
+wait 12
+shot empire-korean-720-100
+click Roman Empire
+wait 12
+shot empire-roman-720-100
+click Russian Empire
+wait 12
+shot empire-russian-720-100
+click Spanish Empire
+wait 12
+shot empire-spanish-720-100
+scroll -2000
+shot empire-end-720-100
+click Continue
+until Start Game
+wait 60
+shot match-720-100
+click Territory
+click 7
+click Hard
+wait 10
+shot match-territory-720-100
+hover Goals
+shot match-goals-tip-720-100
+click Wonders
+shot match-wonders-720-100
+click Conquest
+shot match-conquest-720-100
+click Islands
+until Use Map
+wait 240
+shot maps-720-100
+scroll -2000
+shot maps-end-720-100
+click Back
+until Start Game
+click Change
+until Apply
+wait 20
+shot change-720-100
+click Cancel
+until Start Game
+click Load Game
+until Delete
+wait 40
+shot load-720-100
+scroll -300
+shot load-mid-720-100
+scroll -9000
+shot load-end-720-100
+scroll 9000
+click Delete
+shot load-delete-720-100
+click Keep
+click Back
+until Start Game
+key Escape
+wait 10
+key Escape
+until Quick Battle
+wait 20
+click Settings
+until Defaults
+wait 60
+click Graphics
+wait 20
+shot settings-graphics-720-100
+hover 740,360
+scroll -4000
+shot settings-graphics-end-720-100
+click Interface
+wait 20
+shot settings-interface-720-100
+hover 740,360
+scroll -4000
+shot settings-interface-end-720-100
+click Audio
+wait 20
+shot settings-audio-720-100
+hover 740,360
+scroll -4000
+shot settings-audio-end-720-100
+click Gameplay
+wait 20
+shot settings-gameplay-720-100
+hover 740,360
+scroll -4000
+shot settings-gameplay-end-720-100
+click Keys
+wait 20
+shot settings-keys-720-100
+hover 740,360
+scroll -4000
+shot settings-keys-end-720-100
+click Privacy
+wait 20
+shot settings-privacy-720-100
+hover 740,360
+scroll -4000
+shot settings-privacy-end-720-100
+click Done
+until Quick Battle
+wait 10
+click Multiplayer
+wait 200
+shot multiplayer-720-100
+key Escape
+wait 30
+click 169.7,668.0
+wait 120
+shot profile-720-100
+key Escape
+wait 30

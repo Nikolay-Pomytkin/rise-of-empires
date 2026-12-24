@@ -1,0 +1,92 @@
+# Photographs work in progress. Throwaway: this branch is written anew for
+# every run and never merged.
+name: Picture lab
+
+on:
+  push:
+    branches: ['lab/shots-**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  # As in ci.yml, so that what main has compiled fits.
+  RUSTFLAGS: -D warnings
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      groups: ${{ steps.groups.outputs.groups }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github
+      - id: groups
+        run: echo "groups=$(jq -Rcs 'split("\n") | map(select(. != ""))' .github/lab-groups.txt)" >> "$GITHUB_OUTPUT"
+
+  shots:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        group: ${{ fromJSON(needs.plan.outputs.groups) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+      - name: What the client is built with, and a renderer
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libx11-dev pkg-config mesa-vulkan-drivers libvulkan1
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-1.100.1-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-1.100.1-
+      - name: Build and walk
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          mkdir -p out; out=$PWD/out; began=$SECONDS
+          cargo build -p client > out/build-$GROUP.log 2>&1 || { tail -80 out/build-$GROUP.log; exit 1; }
+          echo "built after $((SECONDS - began)) s"
+          python3 .github/lab-home.py "$PWD/home"
+          export BEVY_ASSET_ROOT=$PWD/client VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1) WGPU_BACKEND=vulkan
+          client=$(ls target/debug/client)
+          walk() {
+            file=$1; name=$(basename "$file" .txt); began=$SECONDS
+            # "scene size" first, then VAR=value lines up to a blank line, then the steps.
+            read -r scene size < "$file"
+            env=$(sed -n '2,/^$/p' "$file" | grep . || true)
+            sed '1,/^$/d' "$file" > "/tmp/$name.steps"
+            cp -r home "home-$name"
+            # No network at all: a user namespace of its own has none.
+            sudo -E env HOME="$PWD/home-$name" XDG_CONFIG_HOME="$PWD/home-$name/.config" XDG_DATA_HOME="$PWD/home-$name/.local/share" $env ROE_STEPS="@/tmp/$name.steps" \
+              unshare -n timeout 2400 "$client" --dev-capture "$scene" "$out/$name.png" "$size" > "$out/$name.log" 2>&1 && ok=ok || ok=FAILED
+            echo "$name: $ok after $((SECONDS - began)) s"
+          }
+          export -f walk; export out client
+          ls .github/lab-walks/$GROUP-*.txt | xargs -P 2 -I{} bash -c 'walk {}'
+          sudo chown -R "$USER" out
+          grep -hE "panicked|AdapterInfo" -A3 out/*.log | cut -c1-400 | head -40 || true
+          ls out | head -200
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shots-${{ matrix.group }}
+          path: out

@@ -1,0 +1,37 @@
+hud_none 1280x720
+ROE_SCENERY=1
+ROE_CAPTURE_TICK=9600
+
+wait 60
+shot hud-early
+key KeyG
+wait 30
+shot goals-early
+key KeyG
+select citizen
+shot card-citizen-early
+select citizens
+shot card-citizens-early
+select army
+shot card-army-early
+select town_center
+shot card-town_center-early
+select library
+shot card-library-early
+select barracks
+shot card-barracks-early
+select library
+click Tree
+wait 30
+shot tree-early
+key Escape
+select none
+play 20
+wait 10
+shot events-early
+key Escape
+wait 30
+shot pause-early
+click Save Game
+wait 30
+shot save-early
