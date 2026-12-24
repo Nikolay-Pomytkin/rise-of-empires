@@ -4,6 +4,8 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+import { brotliCompress, brotliDecompressSync, constants } from "node:zlib";
 
 const MiB = 1024 * 1024;
 const pagesLimit = 25 * MiB;
@@ -177,11 +179,12 @@ function mebibytes(bytes) {
   return (bytes / MiB).toFixed(2);
 }
 
-export function formatReport(site, { wasm, size, count }) {
+export function formatReport(site, { wasm, size, count, sent }) {
   const assets = directoryUsage(join(site, "play", "assets"));
   const whole = directoryUsage(site);
   return [
     `Bevy wasm artifact: ${wasm} (${size} bytes, ${mebibytes(size)} MiB) in ${count} file(s)`,
+    ...(sent ? [`Sent to a browser as: ${sent} bytes (${mebibytes(sent)} MiB), packed with brotli.`] : []),
     `Play assets on disk: ${assets.bytes} bytes (${mebibytes(assets.bytes)} MiB) across ${assets.files} files. A match fetches the files it needs.`,
     `Whole site on disk: ${whole.bytes} bytes (${mebibytes(whole.bytes)} MiB) across ${whole.files} files, including the landing page and wiki.`,
     `Largest file: ${whole.largest} bytes (${mebibytes(whole.largest)} MiB) ${whole.largestPath}. Each file must stay within 25 MiB.`,
@@ -230,11 +233,37 @@ export function packageWasm(site, partMiB) {
   return { wasm, size: bytes.length, count: Math.ceil(bytes.length / step) };
 }
 
+// Beside each file the program is published as, the same as small as brotli
+// makes it, which takes too long to do for every visitor. Whoever can unpack
+// it is sent this one instead (functions/play/[file].js).
+export async function pressWasm(site) {
+  const dir = join(site, "play");
+  const press = promisify(brotliCompress);
+  const names = readdirSync(dir).filter(name => name.endsWith(".wasm"));
+  const sizes = await Promise.all(names.map(async name => {
+    const bytes = readFileSync(join(dir, name));
+    const pressed = await press(bytes, {
+      params: {
+        [constants.BROTLI_PARAM_QUALITY]: constants.BROTLI_MAX_QUALITY,
+        [constants.BROTLI_PARAM_LGWIN]: constants.BROTLI_MAX_WINDOW_BITS,
+        [constants.BROTLI_PARAM_SIZE_HINT]: bytes.length,
+      },
+    });
+    if (!brotliDecompressSync(pressed).equals(bytes)) throw new Error(`Doesn't unpack to what it was: ${name}`);
+    writeFileSync(join(dir, `${name}.br`), pressed);
+    return pressed.length;
+  }));
+  return sizes.reduce((sum, size) => sum + size, 0);
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const site = process.argv[2];
   if (!site) {
     console.error("usage: node scripts/package-wasm.mjs <site-dir>");
     process.exit(1);
   }
-  console.log(formatReport(site, packageWasm(site, process.env.WASM_PART_MIB)));
+  const published = packageWasm(site, process.env.WASM_PART_MIB);
+  published.sent = await pressWasm(site);
+  checkSite(site);
+  console.log(formatReport(site, published));
 }
