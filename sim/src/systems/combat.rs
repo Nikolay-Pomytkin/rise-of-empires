@@ -41,7 +41,7 @@ use shared::{
 
 use crate::components::*;
 use crate::data::{GameData, PlayerModifiers, UnitDef};
-use crate::systems::{cell_of, garrison_exits, Obstacles, TerritoryMap};
+use crate::systems::{cell_of, clear_line, garrison_exits, Obstacles, TerritoryMap, Walker};
 use crate::world::{SimWorld, Victory, WorldMap};
 use crate::TickScheduler;
 
@@ -580,6 +580,32 @@ pub fn combat_system(
         let open_to = |mark: &Mark| {
             in_reach(mark) || !field.walled_off(&obstacles, me, here, (mark.x, mark.z))
         };
+        // Everyone looks round every few ticks, each on its own.
+        let looks = (now + id.0) % SCAN_EVERY == 0;
+        // Its way has led it as near as it gets to somebody, and they are still
+        // out of reach: a citizen can be at work in between a mine and the
+        // rocks round it. Unless told to attack them, it looks for something
+        // else to take on.
+        let out_of_reach = current.filter(|&index| {
+            let mark = &field.marks[index];
+            own_fight
+                && looks
+                && matches!(mark.kind, MarkKind::Unit(_))
+                && !in_reach(mark)
+                && fighter.chase.is_some_and(|chase| match move_target {
+                    // A goal that isn't free is moved to the free spot nearest
+                    // it.
+                    Some(to) => {
+                        shared::distance(to.x, to.z, chase.0, chase.1)
+                            > def.attack_range + 2.0 * UNIT_RADIUS
+                    }
+                    None => unreached,
+                })
+        });
+        if out_of_reach.is_some() {
+            cut_off = true;
+            current = None;
+        }
         // Ships hold their place and shoot what is in reach, unless told to
         // go after what they see.
         let keeps_place = holding || (domain == Domain::Sea && stance != Stance::Aggressive);
@@ -599,7 +625,6 @@ pub fn combat_system(
             } else {
                 TURNS_ON.max(def.attack_range)
             };
-            let looks = (now + id.0) % SCAN_EVERY == 0;
             current = provoker
                 .filter(|&index| soldier(&field.marks[index]) && open_to(&field.marks[index]))
                 .or_else(|| {
@@ -627,10 +652,18 @@ pub fn combat_system(
                     current = provoker
                         .filter(|&index| edge_distance(here, &field.marks[index]) <= CITIZEN_LEASH);
                 } else {
-                    // Whoever a wall just kept it from isn't worth another
-                    // try: it takes on the wall, at once, or it would walk
-                    // back and try again for good.
-                    let worth_it = |mark: &Mark| !cut_off || open_to(mark);
+                    // Whoever it just couldn't get at isn't worth another try,
+                    // or it would walk back and try again for good: it takes on
+                    // whoever it can walk straight to, or else what is in its
+                    // way, the wall or the mine.
+                    let worth_it = |mark: &Mark| {
+                        let walker = Walker::new(&obstacles, None, here.0, here.1)
+                            .on(domain)
+                            .of(me);
+                        !cut_off
+                            || in_reach(mark)
+                            || clear_line(&map.0, &obstacles, &walker, here, (mark.x, mark.z))
+                    };
                     // An attack-move that has a way to where it goes passes
                     // walls by, and gates that shoot at it.
                     let gets_there = move_target.is_some()
@@ -647,7 +680,7 @@ pub fn combat_system(
                     let looking = cut_off
                         || fighter.chase.is_some()
                         || fighter.order != CombatOrder::None
-                        || (now + id.0) % SCAN_EVERY == 0;
+                        || looks;
                     if current.is_none() && looking {
                         let reach = if keeps_place {
                             def.attack_range
@@ -668,6 +701,14 @@ pub fn combat_system(
                             });
                     }
                 }
+            }
+        }
+        if let Some(index) = out_of_reach {
+            if current.is_some() {
+                fighter.chase = None;
+            } else {
+                // Nothing else to do: it waits for them to come out.
+                current = Some(index);
             }
         }
         // Where a defensive unit goes back to.
