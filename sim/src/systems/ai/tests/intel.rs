@@ -77,6 +77,7 @@ impl Watch {
             map: &self.world.map,
             territory: &self.world.territory,
             regions: None,
+            waters: None,
             victory: self.world.victory,
             requirements: true,
             market: shared::MarketPrices::default(),

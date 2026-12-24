@@ -285,8 +285,8 @@ impl<'a> Turn<'a> {
     }
 
     /// Gold it likes to have in store: the next age's price, a piece of its
-    /// own age's research and a few soldiers'. None in an age where none of
-    /// them cost any.
+    /// own age's research, a few soldiers' and the warships it lacks. None in
+    /// an age where none of them cost any.
     pub(super) fn gold_wanted(&self) -> u32 {
         let tree = &self.rules.data.tech_tree;
         let age = self.next_age().map_or(0, |next| next.cost.gold);
@@ -302,7 +302,7 @@ impl<'a> Turn<'a> {
             .unit_defs
             .for_tier(UnitType::Infantry, mods.tier(UnitType::Infantry))
             .map_or(0, |def| def.cost.gold);
-        age + research + soldier * PAID_AHEAD
+        age + research + soldier * PAID_AHEAD + self.gold_for_ships()
     }
 
     /// A finished, settled market of its own.
@@ -317,17 +317,23 @@ impl<'a> Turn<'a> {
     }
 
     /// What to sell for gold: when it has less than it wants, the resource
-    /// it has most of beyond its comfort, while that sells well.
+    /// it has most of beyond its comfort, while that sells well. For ships
+    /// against a fleet it couldn't beat it goes without comfort, and
+    /// everything else it was saving up for waits.
     pub(super) fn to_sell_for_gold(&self, traded: &[ResourceType]) -> Option<ResourceType> {
         if self.budget.gold >= self.gold_wanted() {
             return None;
         }
-        let plenty = |r: ResourceType| self.comfort() + self.saving.get(r) + 2 * shared::LOT;
+        let ship = self.unpaid_ship();
+        let keeps = |r: ResourceType| match &ship {
+            Some(ship) => ship.get(r),
+            None => self.comfort() + self.saving.get(r) + shared::LOT,
+        };
         let prices = self.rules.market;
         traded
             .iter()
             .copied()
-            .filter(|&r| self.budget.get(r) >= plenty(r))
+            .filter(|&r| self.budget.get(r) >= keeps(r) + shared::LOT)
             .filter(|&r| {
                 prices.price(r).unwrap_or(0) * 100 >= shared::base_price(r) * CHEAPEST_SALE
             })

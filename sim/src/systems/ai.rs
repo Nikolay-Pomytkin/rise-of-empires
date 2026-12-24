@@ -18,6 +18,7 @@
 
 mod assault;
 mod economy;
+mod fleet;
 mod growth;
 mod intel;
 mod land;
@@ -26,6 +27,7 @@ mod scouts;
 mod strategy;
 mod styles;
 mod tactics;
+use fleet::Fleet;
 use intel::{Intel, Sight, Sighting};
 use land::Standing;
 #[cfg(test)]
@@ -141,6 +143,11 @@ pub struct AiProfile {
     /// Scouts it keeps while there is a rival it hasn't found. After that it
     /// keeps one, to look in on them.
     pub scouts: u32,
+    /// The most warships it keeps, while its rivals live over the sea or once
+    /// it has seen a rival's (`ai/fleet.rs`).
+    /// At 0 it builds one at most, to go along with a landing, and takes no
+    /// notice of anybody else's.
+    pub warships: u32,
     /// Whether it trains the soldiers that beat those it has seen, and more
     /// of those its ruler makes stronger, rather than the usual mix; and
     /// more of them while raiders outnumber them at home.
@@ -185,6 +192,7 @@ impl AiProfile {
             besieges: false,
             mends: false,
             scouts: 0,
+            warships: 0,
             answers: false,
         };
         match difficulty {
@@ -218,6 +226,7 @@ impl AiProfile {
                 besieges: true,
                 mends: true,
                 scouts: 2,
+                warships: 6,
                 answers: true,
                 ..plain
             },
@@ -239,6 +248,7 @@ impl AiProfile {
                 besieges: true,
                 mends: true,
                 scouts: 2,
+                warships: 12,
                 answers: true,
                 ..plain
             },
@@ -390,6 +400,7 @@ struct Mind {
     /// What it has seen of the others.
     intel: Intel,
     scouting: Scouting,
+    fleet: Fleet,
 }
 
 /// A building it found no room for, or that the sim refused: it isn't tried
@@ -424,6 +435,9 @@ impl Mind {
         }
         h.u64(self.intel.fingerprint());
         h.u64(self.scouting.fingerprint());
+        if let Some(fleet) = self.fleet.fingerprint() {
+            h.u64(fleet);
+        }
         h.finish()
     }
 }
@@ -432,7 +446,7 @@ impl Mind {
 /// sequence number of its next command, the tick of its next decision, its
 /// generator's state, spending pause, any expedition in the field, the
 /// buildings it has just ordered or given up on, what it is saving up, and
-/// what it knows of the others and has its scouts do.
+/// what it knows of the others and has its scouts and its ships do.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SavedOpponent {
     pub player: u8,
@@ -452,6 +466,8 @@ pub struct SavedOpponent {
     intel: Intel,
     #[serde(default)]
     scouting: Scouting,
+    #[serde(default)]
+    fleet: Fleet,
 }
 
 /// The computer-controlled players in this match.
@@ -495,6 +511,7 @@ impl AiPlayers {
                     saving: ResourceBundle::ZERO,
                     intel: Intel::default(),
                     scouting: Scouting::default(),
+                    fleet: Fleet::default(),
                 },
             },
         );
@@ -539,6 +556,7 @@ impl AiPlayers {
                 saving: c.mind.saving,
                 intel: c.mind.intel.clone(),
                 scouting: c.mind.scouting.clone(),
+                fleet: c.mind.fleet.clone(),
             })
             .collect()
     }
@@ -564,6 +582,7 @@ impl AiPlayers {
             controller.mind.intel.clone_from(&opponent.intel);
             controller.mind.intel.seal();
             controller.mind.scouting.clone_from(&opponent.scouting);
+            controller.mind.fleet.clone_from(&opponent.fleet);
         }
         true
     }
@@ -572,9 +591,10 @@ impl AiPlayers {
     /// state hash: (player, difficulty, next command sequence, tick of its
     /// next decision, generator state, end of its current pause, and the rest
     /// of its mind: its campaign, what it has ordered or given up on, what it
-    /// is saving up, what it knows of the others and its scouts' errands). Its
-    /// profile is not listed: it follows from the match seed, the player, the
-    /// difficulty and who the opponents lead, which every snapshot says.
+    /// is saving up, what it knows of the others and its scouts' and ships'
+    /// errands). Its profile is not listed: it follows from the match seed,
+    /// the player, the difficulty and who the opponents lead, which every
+    /// snapshot says.
     pub(crate) fn fingerprint(&self) -> impl Iterator<Item = [u64; 7]> + '_ {
         self.controllers.iter().map(|(id, c)| {
             [
@@ -739,6 +759,8 @@ struct UnitView {
     target: Option<EntityId>,
     /// Health, as a percentage of the current tier's maximum.
     health: u32,
+    hit_points: u32,
+    tier: u8,
     /// A fishing boat sent to a fish site.
     fishing: bool,
     /// A caravan with a trade route, or waiting at its market for one.
@@ -831,6 +853,8 @@ struct Rules<'a> {
     /// Which stretch of land each tile is on, to tell a city its army can
     /// walk to from one across the water. `None` treats all land as one.
     regions: Option<&'a LandRegions>,
+    /// The same for water: which sea, lake or river, for its ships.
+    waters: Option<&'a LandRegions>,
     /// How the match is won.
     victory: VictoryCondition,
     /// Whether buildings' requirements apply (`BuildingDef::requires`).
@@ -905,7 +929,7 @@ pub fn ai_system(
     exploration: Res<Exploration>,
     modifiers: Res<PlayerModifiers>,
     // Derived from the map alone, so not part of the state.
-    mut regions: Local<Option<(u64, LandRegions)>>,
+    mut regions: Local<Option<(u64, LandRegions, LandRegions)>>,
 ) {
     let now = tick.tick();
     // Whoever decides now or takes a look around, of those still playing.
@@ -918,8 +942,8 @@ pub fn ai_system(
         return;
     }
     let digest = map.0.digest();
-    if regions.as_ref().is_none_or(|(d, _)| *d != digest) {
-        *regions = Some((digest, map.0.land_regions()));
+    if regions.as_ref().is_none_or(|(d, ..)| *d != digest) {
+        *regions = Some((digest, map.0.land_regions(), map.0.water_regions()));
     }
 
     let mut world = collect_view(&units, &buildings, &nodes, &rares);
@@ -936,7 +960,8 @@ pub fn ai_system(
         data: &game_data,
         map: &map.0,
         territory: &territory.0,
-        regions: regions.as_ref().map(|(_, regions)| regions),
+        regions: regions.as_ref().map(|(_, land, _)| land),
+        waters: regions.as_ref().map(|(.., water)| water),
         victory: victory.0,
         requirements: requirements.0,
         market: sim_world.market,
@@ -1027,6 +1052,8 @@ fn collect_view(
             }),
             target: fighter.and_then(|f| f.target),
             health: health.current.saturating_mul(100) / health.max.max(1),
+            hit_points: health.current,
+            tier: unit.tier,
             fishing: fisher.is_some_and(|f| f.node.is_some()),
             trading: trader.is_some_and(|t| t.home.is_some() || t.away.is_some()),
             inside: inside.map(|inside| inside.0),
@@ -1127,6 +1154,7 @@ struct Turn<'a> {
     /// Buildings it isn't trying for a while (see [`GivenUp`]).
     given_up: Vec<GivenUp>,
     scouting: Scouting,
+    fleet: Fleet,
     /// The opponent's generator, for its whims.
     dice: Dice,
     /// The current tick.
@@ -1196,6 +1224,7 @@ fn decide(
         reassigned: Vec::new(),
         given_up: std::mem::take(&mut mind.given_up),
         scouting: std::mem::take(&mut mind.scouting),
+        fleet: std::mem::take(&mut mind.fleet),
         dice: mind.dice,
         now,
     };
@@ -1207,6 +1236,7 @@ fn decide(
         turn.retake_the_capital();
         mind.given_up = turn.given_up;
         mind.scouting = turn.scouting;
+        mind.fleet = turn.fleet;
         return turn.commands;
     }
     for unit in view.units.iter().filter(|unit| unit.owner == player) {
@@ -1230,6 +1260,7 @@ fn decide(
     turn.move_workers();
     turn.mend();
     turn.command_army(&mut mind.campaign);
+    turn.command_fleet();
     turn.send_scouts(&mind.campaign);
     turn.trade_at_the_market();
     // Units with work to go back to (boats, caravans, merchants, a wonder's
@@ -1247,6 +1278,7 @@ fn decide(
     mind.ordered = turn.buildings_ordered();
     mind.given_up = turn.given_up;
     mind.scouting = turn.scouting;
+    mind.fleet = turn.fleet;
     mind.saving = turn.saving;
     turn.commands
 }
@@ -1876,15 +1908,28 @@ impl<'a> Turn<'a> {
         let Some(target) = target else {
             return false;
         };
-        let free: Vec<EntityId> = self
+        let mut free: Vec<&UnitView> = self
             .army()
-            .iter()
+            .into_iter()
             .filter(|u| !u.engaged && !u.moving)
-            .map(|u| u.id)
             .collect();
+        // Past a rival's ships one after another would drown. They row
+        // together, without a fight they can't win, and attack from where
+        // they land.
+        if self.across_water(home, target) && self.knows_of_ships() {
+            if let Some((land, _)) = self.beach(home, target) {
+                let there = |u: &&UnitView| self.same_ground(u.point(), target.point());
+                let (landed, others): (Vec<&UnitView>, Vec<&UnitView>) =
+                    free.into_iter().partition(there);
+                if others.len() as u32 >= wave {
+                    self.march(others.iter().map(|u| u.id).collect(), land);
+                }
+                free = landed;
+            }
+        }
         if !free.is_empty() {
             self.commands.push(GameCommand::AttackMove {
-                entities: free,
+                entities: free.iter().map(|u| u.id).collect(),
                 target_x: target.x,
                 target_z: target.z,
             });
@@ -2320,7 +2365,21 @@ impl<'a> Turn<'a> {
         if !self.budget.can_afford(&def.cost) {
             return false;
         }
-        let Some(site) = self.find_site_in(def, town) else {
+        // No dockyard goes up under the guns of a rival's ships, or on a pond
+        // if it could be by the sea.
+        let coast = def.placement == Placement::Coast;
+        let dangers = if coast { self.dangers() } else { Vec::new() };
+        let safe = |(x, z): (i32, i32)| !fleet::in_danger(&dangers, (x as f32, z as f32));
+        let by_the_sea = |(x, z): (i32, i32)| {
+            safe((x, z)) && self.quay(def.footprint, (x as f32, z as f32)).is_some()
+        };
+        let sails = coast && self.profile.warships > 0 && self.rivals_overseas();
+        let offsets = site_offsets();
+        let site = sails
+            .then(|| self.find_site_among(def, town, &offsets, by_the_sea))
+            .flatten()
+            .or_else(|| self.find_site_among(def, town, &offsets, safe));
+        let Some(site) = site else {
             self.give_up_on(building_type, within, LOOK_AGAIN);
             return false;
         };
@@ -2423,6 +2482,9 @@ impl<'a> Turn<'a> {
             return true;
         }
         if self.hire_a_scout() {
+            return true;
+        }
+        if army >= guard && self.build_a_fleet(army) {
             return true;
         }
         if army >= guard && self.strategic_purchase(army) {
@@ -3111,9 +3173,14 @@ impl<'a> Turn<'a> {
         true
     }
 
-    /// Fish sites (food in the water) near one of its town centers.
+    /// Fish sites (food in the water) near one of its town centers, but for
+    /// those a rival's warships are at, and none with those off its port.
     fn fish_sites(&self) -> Vec<&'a NodeView> {
         let towns: Vec<&BuildingView> = self.towns().collect();
+        let dangers = self.dangers();
+        if self.shut_in(&dangers) {
+            return Vec::new();
+        }
         self.view
             .nodes
             .iter()
@@ -3124,6 +3191,7 @@ impl<'a> Turn<'a> {
                     shared::distance(node.x, node.z, town.x, town.z) <= (SITE_REACH + 8) as f32
                 })
             })
+            .filter(|node| !fleet::in_danger(&dangers, (node.x, node.z)))
             .collect()
     }
 
@@ -4831,6 +4899,7 @@ fn muster_post(home: &BuildingView, index: usize) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     mod assault;
+    mod fleet;
     mod growth;
     mod intel;
     mod land;
@@ -4942,6 +5011,8 @@ mod tests {
                 attacking: None,
                 target: None,
                 health: 100,
+                hit_points: 100,
+                tier: 1,
                 fishing: false,
                 trading: false,
                 inside: None,
@@ -4971,7 +5042,11 @@ mod tests {
         /// A decision by `profile` at tick `now`.
         fn decide_as(&self, profile: &AiProfile, now: u64, mind: &mut Mind) -> Vec<GameCommand> {
             let regions = self.map.land_regions();
-            let rules = self.rules(Some(&regions));
+            let waters = self.map.water_regions();
+            let rules = Rules {
+                waters: Some(&waters),
+                ..self.rules(Some(&regions))
+            };
             decide(ME, profile, &self.state, &self.view, &rules, now, mind)
         }
 
@@ -4983,6 +5058,7 @@ mod tests {
                 map: &self.map,
                 territory: &self.territory,
                 regions,
+                waters: None,
                 victory: self.victory,
                 requirements: self.requirements,
                 market: shared::MarketPrices::default(),
@@ -5055,6 +5131,7 @@ mod tests {
             saving: ResourceBundle::ZERO,
             intel: Intel::default(),
             scouting: Scouting::default(),
+            fleet: Fleet::default(),
         }
     }
 
@@ -6545,6 +6622,7 @@ mod tests {
             reassigned: Vec::new(),
             given_up: Vec::new(),
             scouting: Scouting::default(),
+            fleet: Fleet::default(),
             dice: Dice(1),
             now: 0,
         };
@@ -6733,6 +6811,7 @@ mod tests {
             reassigned: Vec::new(),
             given_up: Vec::new(),
             scouting: Scouting::default(),
+            fleet: Fleet::default(),
             dice: Dice(1),
             now: 0,
         };
@@ -7781,6 +7860,7 @@ mod tests {
                 reassigned: Vec::new(),
                 given_up: Vec::new(),
                 scouting: Scouting::default(),
+                fleet: Fleet::default(),
                 dice: Dice(1),
                 now: 0,
             };

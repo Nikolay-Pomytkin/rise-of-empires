@@ -525,6 +525,7 @@ fn settlers_are_the_nearest_on_the_sites_side_of_the_water_if_anyone_is() {
                 reassigned: Vec::new(),
                 given_up: Vec::new(),
                 scouting: Scouting::default(),
+                fleet: Fleet::default(),
                 ..*turn
             };
             settlers = turn.take_settlers(site, count);
