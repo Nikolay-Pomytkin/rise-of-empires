@@ -1,8 +1,8 @@
 //! A match won by land: most of what is settled, enough cities, and the
 //! three minutes a rival has to stop it.
 
-use super::combat::{order, status, RIVAL};
-use super::economy::{snapshot, step, ME};
+use super::combat::{order, squad, status, RIVAL};
+use super::economy::{snapshot, spawn_citizen, step, ME};
 use super::spawn_finished;
 use crate::components::LastHit;
 use crate::*;
@@ -258,4 +258,95 @@ fn land_wins_only_a_territory_match_and_means_the_same_in_all_of_them() {
         assert_eq!(status(&runtime, ME), PlayerStatus::Playing, "{victory:?}");
     }
     assert!(shares.windows(2).all(|pair| pair[0] == pair[1]));
+}
+
+/// The computer's seat in [`against`].
+const OPPONENT: PlayerId = PlayerId(3);
+
+/// Player 1 with a countdown just begun, a second player who does nothing,
+/// and an opponent at `level` who has come through the opening: a barracks,
+/// a library, eight citizens and a charter for a second city, but nothing
+/// in store.
+fn against(level: AiDifficulty) -> (SimRuntime, (f32, f32)) {
+    let setup = SkirmishSetup {
+        extra_humans: 1,
+        map: MapKind::Open,
+        victory: VictoryCondition::Territory,
+        ..SkirmishSetup::against_ai(1, level)
+    };
+    let (runtime, bases) = SimRuntime::start_match(20, 4242, &setup);
+    let mut runtime = late(runtime);
+    runtime.capture_snapshot();
+    let home = bases[2].start;
+    for (kind, dx) in [(BuildingType::Barracks, 8.0), (BuildingType::Library, -8.0)] {
+        let def = runtime.building_def(kind).unwrap().clone();
+        spawn_finished(&mut runtime, &def, OPPONENT, (home.0 + dx, home.1));
+    }
+    for i in 0..5 {
+        let at = (home.0 - 4.0 + 2.0 * i as f32, home.1 + 5.0);
+        spawn_citizen(&mut runtime, OPPONENT, at);
+    }
+    let mut world = runtime.sim_world_mut();
+    let state = world.get_player_mut(OPPONENT).unwrap();
+    state.current_age = AgeId::new("classical_age");
+    state.researched_techs.push("civic_1".to_owned());
+    state.resources = ResourceBundle::ZERO;
+    found(&mut runtime, ME, 3);
+    count_the_land(&mut runtime);
+    let me = standing(&runtime, ME);
+    assert!(me.wins_at.is_some(), "{me:?}");
+    (runtime, home)
+}
+
+/// Run until player 1's countdown stops or their time is up, and give the
+/// seconds that took if it stopped.
+fn stopped_after(runtime: &mut SimRuntime) -> Option<u32> {
+    let seconds = TERRITORY_HOLD_SECONDS + 1;
+    (1..=seconds).find(|_| {
+        step(runtime, 20);
+        let me = standing(runtime, ME);
+        me.status == PlayerStatus::Playing && me.wins_at.is_none()
+    })
+}
+
+#[test]
+fn opponents_settle_to_stop_a_countdown_and_easy_ones_let_it_run() {
+    for level in AiDifficulty::ALL {
+        let (mut runtime, _) = against(level);
+        // Enough for a city, and for the workplaces its citizens lay first.
+        runtime
+            .sim_world_mut()
+            .get_player_mut(OPPONENT)
+            .unwrap()
+            .resources = ResourceBundle::new(0, 600, 300);
+        let stopped = stopped_after(&mut runtime);
+        let (mine, theirs) = (
+            cities(&runtime, Some(ME)).len(),
+            cities(&runtime, Some(OPPONENT)).len(),
+        );
+        if level == AiDifficulty::Easy {
+            assert_eq!(stopped, None);
+            assert_eq!(status(&runtime, ME), PlayerStatus::Won);
+        } else {
+            // Within a minute, by a city of their own and not one of mine.
+            assert!(stopped.is_some_and(|s| s <= 60), "{level:?}: {stopped:?}");
+            assert_eq!((mine, theirs), (4, 2), "{level:?}");
+        }
+    }
+}
+
+#[test]
+fn opponents_take_a_city_to_stop_a_countdown() {
+    for level in [AiDifficulty::Medium, AiDifficulty::Hard] {
+        let (mut runtime, home) = against(level);
+        squad(&mut runtime, UnitType::Infantry, OPPONENT, home, 24);
+        let before = cities(&runtime, Some(ME));
+        let stopped = stopped_after(&mut runtime);
+        assert!(stopped.is_some(), "{level:?}");
+        let mine = cities(&runtime, Some(ME));
+        assert_eq!(mine.len(), 3, "{level:?}");
+        let (lost, ..) = before.iter().find(|city| !mine.contains(city)).unwrap();
+        let taken = cities(&runtime, Some(OPPONENT));
+        assert!(taken.iter().any(|(city, ..)| city == lost), "{level:?}");
+    }
 }

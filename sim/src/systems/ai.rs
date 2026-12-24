@@ -18,8 +18,10 @@
 
 mod economy;
 mod growth;
+mod land;
 mod strategy;
 mod tactics;
+use land::Standing;
 pub use strategy::Strategy;
 use tactics::Campaign;
 
@@ -30,7 +32,8 @@ use shared::{
     check_site, gold_per_trip, route_tiles, tile_grid_step, AiDifficulty, BuildingDef,
     BuildingType, EntityId, GameCommand, GameMap, LandRegions, Occupant, OccupantKind, Placement,
     PlayerId, QueueKind, Requirement, ResourceBundle, ResourceType, StampedCommand, TechId,
-    Territory, UnitType, VictoryCondition, WorkDef, BORDER_RADIUS, WONDERS_TO_WIN,
+    Territory, UnitType, VictoryCondition, WorkDef, BORDER_RADIUS, TERRITORY_CITIES,
+    WONDERS_TO_WIN,
 };
 
 use crate::{
@@ -107,6 +110,16 @@ pub struct AiProfile {
     /// as it can pay for one, ahead of its next age. Only for its first does
     /// it save up.
     pub wonders: u32,
+    /// Cities it founds in a match won by land
+    /// ([`VictoryCondition::Territory`]), and never fewer than win one: each
+    /// as soon as half its army is up and its city limit allows. It pushes
+    /// its borders as early, stays at home while a countdown of its own runs,
+    /// and stops a rival's by settling or by taking a city of theirs
+    /// (`ai/land.rs`). At 0 it plays such a match like any other.
+    pub land_cities: u32,
+    /// Whether it turns on a rival who is close to a countdown there before
+    /// it starts.
+    pub foresees: bool,
     /// Whether it raises a castle in its capital once its age allows one
     /// and most of its army is up.
     pub fortifies: bool,
@@ -149,6 +162,8 @@ impl AiProfile {
             rides: false,
             last_age: 1,
             wonders: 0,
+            land_cities: 0,
+            foresees: false,
             fortifies: false,
             besieges: false,
             mends: false,
@@ -178,6 +193,7 @@ impl AiProfile {
                 rides: true,
                 last_age: 8,
                 wonders: 1,
+                land_cities: 4,
                 fortifies: true,
                 besieges: true,
                 mends: true,
@@ -195,6 +211,8 @@ impl AiProfile {
                 rides: true,
                 last_age: 8,
                 wonders: 2,
+                land_cities: 6,
+                foresees: true,
                 fortifies: true,
                 besieges: true,
                 mends: true,
@@ -746,6 +764,9 @@ struct WorldView {
     /// The town center each player began with, whoever holds it now, of
     /// those still playing: in a match won by capitals, what puts them out.
     capitals: BTreeMap<PlayerId, EntityId>,
+    /// In a match won by land, how everyone still playing stands in the race
+    /// for it: what every player is shown. Empty in any other.
+    race: BTreeMap<PlayerId, Standing>,
 }
 
 /// What a decision reads besides the world: the rules and the land.
@@ -844,6 +865,9 @@ pub fn ai_system(
         .filter(|state| state.playing())
         .filter_map(|state| Some((state.id, state.capital?)))
         .collect();
+    if victory.0 == VictoryCondition::Territory {
+        view.race = land::race(sim_world.players.values(), &view.buildings);
+    }
     let rules = Rules {
         data: &game_data,
         map: &map.0,
@@ -1001,8 +1025,10 @@ struct Turn<'a> {
     budget: ResourceBundle,
     /// What the last [`Progress::Saving`] was for.
     price: ResourceBundle,
-    /// How many things it has set resources aside for this turn.
+    /// How many things it has set resources aside for this turn, and the
+    /// price of the last of them.
     savings: u32,
+    last_aside: ResourceBundle,
     /// What it set aside when it last looked at what to buy: at an earlier
     /// decision, until it does so at this one.
     saving: ResourceBundle,
@@ -1081,6 +1107,7 @@ fn decide(
         budget: state.resources,
         price: ResourceBundle::ZERO,
         savings: 0,
+        last_aside: ResourceBundle::ZERO,
         saving: mind.saving,
         idle: Vec::new(),
         crew: BTreeMap::new(),
@@ -1128,7 +1155,9 @@ fn decide(
     if profile.last_age > 1 {
         turn.send_back_to_work();
     }
-    if now >= mind.rest_until && turn.spend_some() {
+    // No pause while a rival's countdown runs.
+    let rests = now < mind.rest_until && turn.rival_winning().is_none();
+    if !rests && turn.spend_some() {
         mind.rest_until = now + turn.dice.below(profile.breather + 1);
     }
     mind.dice = turn.dice;
@@ -1218,10 +1247,15 @@ impl<'a> Turn<'a> {
     /// set aside first (for [`MOST_SAVINGS`] things at most), so what comes
     /// after may only spend the rest.
     fn settle(&mut self, progress: Progress) -> bool {
+        // Playing for land, another city and the next age both wait for
+        // Civic research: its price is set aside once.
+        let again = self.savings > 0 && self.price == self.last_aside && self.after_land();
         match progress {
             Progress::Ordered => return true,
+            Progress::Saving if again => {}
             Progress::Saving if self.savings < MOST_SAVINGS => {
                 self.savings += 1;
+                self.last_aside = self.price;
                 self.set_aside(self.price);
             }
             Progress::Saving | Progress::Underway | Progress::OutOfReach => {}
@@ -2259,6 +2293,15 @@ impl<'a> Turn<'a> {
             return self.count_units(UnitType::Citizen) >= citizens && self.spend_simply(army);
         }
         let (guard, floor) = (self.guard(), self.army_floor());
+        // In a match won by land: a rival about to win it, or itself. What
+        // stops them, or keeps what it has, comes before everything else.
+        if self.settle_against_the_clock() {
+            return true;
+        }
+        let decided_soon = self.rival_winning().is_some() || self.winning();
+        if decided_soon && self.muster_toward(self.army_wanted()) {
+            return true;
+        }
         if army >= guard && self.strategic_purchase(army) {
             return true;
         }
@@ -2334,6 +2377,10 @@ impl<'a> Turn<'a> {
             }
         }
         if self.muster_toward(self.most_of_the_army()) {
+            return true;
+        }
+        let progress = self.push_borders();
+        if self.settle(progress) {
             return true;
         }
         if self.round_out_the_realm() || self.a_wonder_in_reach() {
@@ -2461,7 +2508,8 @@ impl<'a> Turn<'a> {
     /// Another city, for land and room to build, once two thirds of its army
     /// is up (a few soldiers sooner for a profile that looks ahead) and it
     /// is out of the first age: at its city limit, the research that raises
-    /// that first.
+    /// that first. In a match won by land it waits for neither, and only a
+    /// level that otherwise stays in one city for the first age to pass.
     fn another_city(&mut self, army: u32) -> Progress {
         let towns = self.count_buildings(BuildingType::TownCenter);
         // Even an opponent that normally stays in one city needs a way off
@@ -2472,7 +2520,10 @@ impl<'a> Turn<'a> {
             && self.needs_a_dockyard()
             && !self.coast_in_reach();
         let ready = !early && army + self.profile.expand_lead >= self.army_wanted() * 2 / 3;
-        if !(to_the_sea || self.profile.expands && ready) || towns as usize >= self.towns_wanted() {
+        let for_land = self.after_land() && (!early || self.profile.expands);
+        if !(to_the_sea || self.profile.expands && ready || for_land)
+            || towns as usize >= self.towns_wanted()
+        {
             return Progress::OutOfReach;
         }
         let growing = self
@@ -2731,9 +2782,12 @@ impl<'a> Turn<'a> {
         let discount = self.modifiers().research_discount();
         // What it unlocks first: a university (knowledge, which later ages
         // cost), then any building, then the rest.
-        let data = self.rules.data;
-        let rank = |id: &str| {
-            let unlocks = data.unlocked_by(id);
+        let (data, after_land) = (self.rules.data, self.after_land());
+        let rank = |tech: &crate::data::TechDef| {
+            if after_land {
+                return Self::rank_for_land(tech);
+            }
+            let unlocks = data.unlocked_by(&tech.id);
             if unlocks
                 .iter()
                 .any(|def| def.building_type == BuildingType::University)
@@ -2756,7 +2810,7 @@ impl<'a> Turn<'a> {
             .filter_map(|tech| {
                 let (cost, _) = tree.research_price(&tech.id, discount)?;
                 let step = u32::from(tree.age_of_tech(tech).id != current);
-                Some(((step, rank(&tech.id), cost.total()), tech.id.as_str(), cost))
+                Some(((step, rank(tech), cost.total()), tech.id.as_str(), cost))
             })
             .filter(|(_, _, cost)| self.can_come_by(cost))
             .collect();
@@ -3218,7 +3272,8 @@ impl<'a> Turn<'a> {
     /// Lay a town center for a new city, or save up for one: as far from the
     /// capital as its borders allow, on its land and clear of its other
     /// cities, where trips between them would pay (so it can trade), or else
-    /// on the nearest clear site. Out of reach where there is none.
+    /// on the nearest clear site. In a match won by land it goes first where
+    /// it brings the most of that. Out of reach where there is none.
     fn found_city(&mut self) -> Progress {
         let kind = BuildingType::TownCenter;
         let Some(def) = self.def(kind) else {
@@ -3234,6 +3289,11 @@ impl<'a> Turn<'a> {
             return self.save_for(def.cost);
         }
         let coastal = self.needs_a_dockyard() && !self.coast_in_reach();
+        if self.after_land() && !coastal {
+            if let Some(progress) = self.settle_for_land(def) {
+                return progress;
+            }
+        }
         let Some(site) = coastal
             .then(|| self.port_city_site(def))
             .flatten()
@@ -3243,11 +3303,7 @@ impl<'a> Turn<'a> {
             self.give_up_on(kind, None, LOOK_AGAIN);
             return Progress::OutOfReach;
         };
-        let Some(builder) = self.take_builder() else {
-            return Progress::OutOfReach;
-        };
-        self.lay_at(def, vec![builder], site);
-        Progress::Ordered
+        self.settle_at(def, site)
     }
 
     /// Found a city as far from the capital as its borders allow, on the
@@ -3271,15 +3327,17 @@ impl<'a> Turn<'a> {
         if !self.budget.can_afford(&def.cost) {
             return self.save_for(def.cost);
         }
-        let Some(site) = self.find_far_site(def) else {
+        // With nowhere far enough to trade with, one that brings land will do
+        // in a match won by it.
+        let site = self.find_far_site(def).or_else(|| {
+            let for_land = self.after_land();
+            for_land.then(|| self.find_land_site(def)).flatten()
+        });
+        let Some(site) = site else {
             self.give_up_on(kind, None, LOOK_AGAIN);
             return Progress::OutOfReach;
         };
-        let Some(builder) = self.take_builder() else {
-            return Progress::OutOfReach;
-        };
-        self.lay_at(def, vec![builder], site);
-        Progress::Ordered
+        self.settle_at(def, site)
     }
 
     fn is_wonder(&self, kind: BuildingType) -> bool {
@@ -3311,10 +3369,12 @@ impl<'a> Turn<'a> {
 
     /// Most town centers it builds, if it expands: [`MAX_TOWNS`], or, a city
     /// holding one wonder, a city for each wonder it is after if that is
-    /// more.
+    /// more; in a match won by land, [`AiProfile::land_cities`].
     fn towns_wanted(&self) -> usize {
         if self.races_for_wonders() {
             MAX_TOWNS.max(WONDERS_TO_WIN as usize)
+        } else if self.after_land() {
+            self.profile.land_cities.max(TERRITORY_CITIES) as usize
         } else {
             MAX_TOWNS
         }
@@ -4603,6 +4663,7 @@ fn muster_post(home: &BuildingView, index: usize) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     mod growth;
+    mod land;
     mod maneuvers;
     use super::*;
     use shared::{grid_position, Claim, GateUpgrade, MapKind};
@@ -6302,6 +6363,7 @@ mod tests {
             budget: table.state.resources,
             price: ResourceBundle::ZERO,
             savings: 0,
+            last_aside: ResourceBundle::ZERO,
             saving: ResourceBundle::ZERO,
             idle: Vec::new(),
             crew: BTreeMap::new(),
@@ -6496,6 +6558,7 @@ mod tests {
             budget: table.state.resources,
             price: ResourceBundle::ZERO,
             savings: 0,
+            last_aside: ResourceBundle::ZERO,
             saving: ResourceBundle::ZERO,
             idle: Vec::new(),
             crew: BTreeMap::new(),
@@ -7544,6 +7607,7 @@ mod tests {
                 budget: table.state.resources,
                 price: ResourceBundle::ZERO,
                 savings: 0,
+                last_aside: ResourceBundle::ZERO,
                 saving: ResourceBundle::ZERO,
                 idle: Vec::new(),
                 crew: BTreeMap::new(),

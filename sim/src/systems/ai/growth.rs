@@ -109,7 +109,8 @@ impl Turn<'_> {
 
     /// Citizens it keeps: its opening's, more with each age, or its level's
     /// share of the population cap ([`AiProfile::work_share`]) if that is
-    /// more. None beyond those it has while some have nothing to do.
+    /// more, and a few for every city it founds for land. None beyond those
+    /// it has while some have nothing to do.
     pub(super) fn citizens_wanted(&self) -> u32 {
         let mut steady = self.profile.citizens + self.citizens_for_the_age();
         if self.profile.work_share == 0 && self.age_order() > 1 {
@@ -121,7 +122,7 @@ impl Turn<'_> {
         let first = room.min(FULL_HOUSE);
         let share = (first * 2 + (room - first)) * share / 200;
         if self.idle.is_empty() {
-            steady.max(share)
+            steady.max(share) + self.hands_for_its_land()
         } else {
             steady
         }
