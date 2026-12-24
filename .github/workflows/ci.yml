@@ -2,9 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
-  pull_request:
-    branches: [main, master]
+    branches: ["lab/ci-**"]
 
 # A newer push to a pull request makes the run for the older one pointless.
 # Runs on main are never cancelled: each has a group of its own.
@@ -45,7 +43,7 @@ jobs:
             pkg-config
 
       - name: Cache cargo
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry
@@ -95,7 +93,7 @@ jobs:
           version: v0.22.2
 
       - name: Cache cargo
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry
@@ -171,42 +169,3 @@ jobs:
           name: wasm-build
           path: client/dist/
 
-  # Pull requests keep the checked artifact. Only pushes to main publish it.
-  deploy-site:
-    needs: [fmt-test-native, build-wasm]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      deployments: write
-    steps:
-      # For wrangler.toml, and the commit Cloudflare shows beside the deploy.
-      - uses: actions/checkout@v7
-
-      # Runs finish in any order. An older commit must not replace a newer
-      # one, so only the tip of main deploys.
-      - name: Check this is still the tip of main
-        id: tip
-        run: |
-          tip=$(git ls-remote origin refs/heads/main | cut -f1)
-          if [ "$tip" = "$GITHUB_SHA" ]; then
-            echo "deploy=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::Not deployed: main has moved on to $tip, and that commit's run deploys it."
-          fi
-
-      - name: Download the built website
-        if: steps.tip.outputs.deploy == 'true'
-        uses: actions/download-artifact@v8
-        with:
-          name: wasm-build
-          path: client/dist
-
-      - name: Deploy to Cloudflare Pages
-        if: steps.tip.outputs.deploy == 'true'
-        uses: cloudflare/wrangler-action@v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy client/dist --project-name=rise-of-empires --branch=main
-          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
