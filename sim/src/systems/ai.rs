@@ -19,6 +19,7 @@
 mod air;
 mod assault;
 mod breach;
+mod castle;
 mod economy;
 mod fleet;
 mod growth;
@@ -2260,9 +2261,11 @@ impl<'a> Turn<'a> {
     }
 
     /// A castle in its capital, if its profile fortifies and it has none,
-    /// once its age allows one.
+    /// once its age allows one. It costs as much as seven soldiers, and who
+    /// goes without those for it does worse: only with plenty in store.
     fn fortify(&mut self) -> Progress {
-        if !self.profile.fortifies || self.has_any(BuildingType::Castle) {
+        let wants = self.profile.fortifies && !self.has_any(BuildingType::Castle);
+        if !wants || !self.can_replace_an_army() {
             return Progress::OutOfReach;
         }
         let capital = self.towns().next();
@@ -2402,7 +2405,8 @@ impl<'a> Turn<'a> {
         let site = sails
             .then(|| self.find_site_among(def, town, &offsets, by_the_sea))
             .flatten()
-            .or_else(|| self.find_site_among(def, town, &offsets, safe));
+            .or_else(|| self.find_site_among(def, town, &offsets, safe))
+            .or_else(|| self.find_any_site(def, town, &offsets, safe));
         let Some(site) = site else {
             self.give_up_on(building_type, within, LOOK_AGAIN);
             return false;
@@ -3801,12 +3805,10 @@ impl<'a> Turn<'a> {
         if !self.budget.can_afford(&def.cost) {
             return self.save_for(def.cost);
         }
-        // Its cities full by its own tidy rules (every third tile, clear of
-        // trees and deposits), anywhere one fits; with none, a new city for
-        // it, while its city limit allows one.
+        // Its cities full, a new one for it, while its city limit allows one.
         let site = self
             .find_site(def)
-            .or_else(|| self.search_sites(def, None, &site_offsets(), |_| true, true, false));
+            .or_else(|| self.find_any_site(def, None, &site_offsets(), |_| true));
         let Some(site) = site else {
             return self.found_a_city_for_a_wonder();
         };
@@ -4630,6 +4632,23 @@ impl<'a> Turn<'a> {
         self.search_sites(def, city, offsets, wanted, true, true)
     }
 
+    /// [`Self::find_site_among`] where a city is full by its own tidy rules
+    /// (every third tile, clear of trees and deposits): anywhere `def` fits
+    /// with a gap around it. What is as big as a castle or a wonder rarely
+    /// finds room by those rules.
+    fn find_any_site(
+        &self,
+        def: &BuildingDef,
+        city: Option<&BuildingView>,
+        offsets: &[(i32, i32)],
+        wanted: impl Fn((i32, i32)) -> bool,
+    ) -> Option<(i32, i32)> {
+        let free_standing = def.placement == Placement::Anywhere;
+        free_standing
+            .then(|| self.search_sites(def, city, offsets, wanted, true, false))
+            .flatten()
+    }
+
     /// Every building (its own laid this turn too), node and rare site
     /// whose centre `near` likes, as placement rules see them.
     fn occupants(&self, near: impl Fn(f32, f32) -> bool) -> Vec<Occupant> {
@@ -4716,9 +4735,9 @@ impl<'a> Turn<'a> {
 
         // Free-standing buildings keep a gap from the others if they can;
         // when the city is too full for that, they go wherever they fit. A
-        // wonder always keeps it: it is too big to squeeze in without
-        // walling something in.
-        let gaps: &[f32] = if def.is_wonder() {
+        // wonder always keeps it, and so does what goes between the trees:
+        // it could wall something in.
+        let gaps: &[f32] = if def.is_wonder() || !tidy {
             &[BUILDING_GAP]
         } else if free_standing {
             &[BUILDING_GAP, 0.0]
@@ -4948,6 +4967,7 @@ mod tests {
     mod air;
     mod assault;
     mod breach;
+    mod castle;
     mod fleet;
     mod growth;
     mod intel;
@@ -6278,6 +6298,14 @@ mod tests {
         let commands = table.decide_as(&profile, 0, &mut fresh());
         assert!(laid(&table, &commands).is_empty());
         table.state.resources.stone = 3000;
+        // Nor while a lost army would cost it dear.
+        let store = table.state.resources;
+        table.state.resources.food = 700;
+        let commands = table.decide_as(&profile, 0, &mut fresh());
+        assert!(!laid(&table, &commands).contains(&BuildingType::Castle));
+        table.state.resources = store;
+        let commands = table.decide_as(&profile, 0, &mut fresh());
+        assert!(laid(&table, &commands).contains(&BuildingType::Castle));
         table.building(BuildingType::Castle, (12.0, 12.0), false);
         let commands = table.decide_as(&profile, 0, &mut fresh());
         assert!(!laid(&table, &commands).contains(&BuildingType::Castle));

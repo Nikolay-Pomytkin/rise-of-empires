@@ -196,7 +196,7 @@ impl<'a> Turn<'a> {
 
     /// Whether a soldier under way is given its orders afresh at this
     /// decision: about once every [`CHASE_AGAIN`], each at a time of its own.
-    fn turn_comes(&self, u: &UnitView) -> bool {
+    pub(super) fn turn_comes(&self, u: &UnitView) -> bool {
         (self.now + u.id.0 * SECOND) % CHASE_AGAIN < self.profile.think_interval.max(1)
     }
 
@@ -482,17 +482,6 @@ impl<'a> Turn<'a> {
             campaign.sortie = None;
             return;
         }
-        let (engines, mut army): (Vec<_>, Vec<_>) = self
-            .army()
-            .into_iter()
-            .partition(|u| ENGINES.contains(&u.unit_type));
-        if army.is_empty() {
-            if campaign.sortie.take().is_some() {
-                campaign.retry_at = self.now + RECOVER;
-            }
-            self.park(&engines);
-            return;
-        }
         let threats: Vec<_> = self
             .view
             .units
@@ -506,6 +495,18 @@ impl<'a> Turn<'a> {
                     && self.rules.territory.owner_at(u.x, u.z) == Some(self.player)
             })
             .collect();
+        self.open_its_castles(&threats);
+        let (engines, mut army): (Vec<_>, Vec<_>) = self
+            .army()
+            .into_iter()
+            .partition(|u| ENGINES.contains(&u.unit_type));
+        if army.is_empty() {
+            if campaign.sortie.take().is_some() {
+                campaign.retry_at = self.now + RECOVER;
+            }
+            self.park(&engines);
+            return;
+        }
         // Keep the tutorial and Easy attack orders simple. All levels
         // answer intruders with troops on the correct island.
         if self.profile.strategy == Strategy::Balanced {
@@ -674,6 +675,7 @@ impl<'a> Turn<'a> {
                 }
             }
         }
+        self.man_its_castles(&mut army, &threats);
         self.call_off_the_chase(&army, &threats);
         self.home_guard(&army, &threats);
         let parked: Vec<_> = engines
