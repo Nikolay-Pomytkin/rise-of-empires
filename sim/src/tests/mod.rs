@@ -27,6 +27,7 @@ mod roads;
 mod runtime_flow;
 mod save;
 mod scout;
+mod skirmish;
 mod stances;
 mod temple;
 mod territory;
