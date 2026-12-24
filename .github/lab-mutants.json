@@ -1,0 +1,184 @@
+[
+ {
+  "name": "stays at the building whatever comes",
+  "file": "sim/src/systems/combat.rs",
+  "old": "        if at_a_building {\n",
+  "new": "        if false && at_a_building {\n",
+  "tests": "sim tests::own_fights"
+ },
+ {
+  "name": "doesn't turn on who strikes it",
+  "file": "sim/src/systems/combat.rs",
+  "old": ".filter(|&index| soldier(&field.marks[index]) && open_to(&field.marks[index]))",
+  "new": ".filter(|_| false)",
+  "tests": "sim tests::own_fights"
+ },
+ {
+  "name": "turns on anybody",
+  "file": "sim/src/systems/combat.rs",
+  "old": "|mark: &Mark| matches!(mark.kind, MarkKind::Unit(unit) if unit.is_military());",
+  "new": "|mark: &Mark| matches!(mark.kind, MarkKind::Unit(_));",
+  "tests": "sim tests::own_fights"
+ },
+ {
+  "name": "engines turn, too",
+  "file": "sim/src/systems/combat.rs",
+  "old": "            && def.vs_units >= 100\n",
+  "new": "",
+  "tests": "sim tests::own_fights"
+ },
+ {
+  "name": "an order to attack is given up",
+  "file": "sim/src/systems/combat.rs",
+  "old": "        let at_a_building = own_fight\n            && !citizen\n",
+  "new": "        let at_a_building = !citizen\n",
+  "tests": "sim tests::own_fights"
+ },
+ {
+  "name": "citizens turn, too",
+  "file": "sim/src/systems/combat.rs",
+  "old": "        let at_a_building = own_fight\n            && !citizen\n",
+  "new": "        let at_a_building = own_fight\n",
+  "tests": "sim tests::own_fights"
+ },
+ {
+  "name": "sees no wall between",
+  "file": "sim/src/systems/combat.rs",
+  "old": "in_reach(mark) || !field.walled_off(&obstacles, me, here, (mark.x, mark.z))",
+  "new": "in_reach(mark) || here.0.is_finite()",
+  "tests": "sim tests::own_fights"
+ },
+ {
+  "name": "its own gate stops it",
+  "file": "sim/src/systems/combat.rs",
+  "old": "                !obstacles.opens_for(id, Some(player))\n                    && self.by_id",
+  "new": "                self.by_id",
+  "tests": "sim tests::own_fights"
+ },
+ {
+  "name": "houses shut off, too",
+  "file": "sim/src/systems/combat.rs",
+  "old": "MarkKind::Building(kind) if kind.is_wall())\n                    })\n            })",
+  "new": "MarkKind::Building(_))\n                    })\n            })",
+  "tests": "sim tests::own_fights"
+ },
+ {
+  "name": "holding its ground it goes after them",
+  "file": "sim/src/systems/combat.rs",
+  "old": "        let keeps_place = holding || (domain == Domain::Sea && stance != Stance::Aggressive);",
+  "new": "        let keeps_place = domain == Domain::Sea && stance != Stance::Aggressive;",
+  "tests": "sim tests::own_fights"
+ },
+ {
+  "name": "ships leave their place",
+  "file": "sim/src/systems/combat.rs",
+  "old": "        let keeps_place = holding || (domain == Domain::Sea && stance != Stance::Aggressive);",
+  "new": "        let keeps_place = holding;",
+  "tests": "sim tests::own_fights"
+ },
+ {
+  "name": "aggressive ships keep their place",
+  "file": "sim/src/systems/combat.rs",
+  "old": "        let keeps_place = holding || (domain == Domain::Sea && stance != Stance::Aggressive);",
+  "new": "        let keeps_place = holding || domain == Domain::Sea;",
+  "tests": "sim tests::own_fights"
+ },
+ {
+  "name": "stops at a wall though there is a way",
+  "file": "sim/src/systems/combat.rs",
+  "old": "                    let gets_there = move_target.is_some()\n",
+  "new": "                    let gets_there = false && move_target.is_some()\n",
+  "tests": "sim tests::own_fights"
+ },
+ {
+  "name": "passes the wall though there is no way",
+  "file": "sim/src/systems/combat.rs",
+  "old": "                        && !unreached\n",
+  "new": "",
+  "tests": "sim tests::own_fights"
+ },
+ {
+  "name": "turns on the gate that shoots at it",
+  "file": "sim/src/systems/combat.rs",
+  "old": "                        worth_it(mark) && !passes(mark)\n",
+  "new": "                        worth_it(mark)\n",
+  "tests": "sim tests::own_fights"
+ },
+ {
+  "name": "tries again for good behind a wall",
+  "file": "sim/src/systems/combat.rs",
+  "old": "                cut_off = true;\n",
+  "new": "",
+  "tests": "sim tests::own_fights"
+ },
+ {
+  "name": "turns from further off",
+  "file": "sim/src/systems/combat.rs",
+  "old": "pub const TURNS_ON: f32 = 6.0;",
+  "new": "pub const TURNS_ON: f32 = 8.0;",
+  "tests": "sim tests::own_fights"
+ },
+ {
+  "name": "turns only close by",
+  "file": "sim/src/systems/combat.rs",
+  "old": "pub const TURNS_ON: f32 = 6.0;",
+  "new": "pub const TURNS_ON: f32 = 4.0;",
+  "tests": "sim tests::own_fights"
+ },
+ {
+  "name": "doesn't look round at once",
+  "file": "sim/src/systems/combat.rs",
+  "old": "                    let looking = cut_off\n                        || fighter.chase.is_some()",
+  "new": "                    let looking = fighter.chase.is_some()",
+  "tests": "sim tests::own_fights"
+ },
+ {
+  "name": "waits though its way ends out of reach",
+  "file": "sim/src/systems/combat.rs",
+  "old": "                    Some(to) => {\n                        shared::distance(to.x, to.z, chase.0, chase.1)\n                            > def.attack_range + 2.0 * UNIT_RADIUS\n                    }\n                    None => unreached,",
+  "new": "                    Some(_) => false,\n                    None => unreached,",
+  "tests": "sim tests::own_fights tests::stances tests::combat"
+ },
+ {
+  "name": "waits though no way gets there",
+  "file": "sim/src/systems/combat.rs",
+  "old": "                    None => unreached,",
+  "new": "                    None => false,",
+  "tests": "sim tests::own_fights tests::stances tests::combat"
+ },
+ {
+  "name": "gives up on whom it was told to attack",
+  "file": "sim/src/systems/combat.rs",
+  "old": "            own_fight\n                && looks\n",
+  "new": "            looks\n",
+  "tests": "sim tests::own_fights tests::stances tests::combat"
+ },
+ {
+  "name": "forgets whom it was after",
+  "file": "sim/src/systems/combat.rs",
+  "old": "                current = Some(index);\n            }\n        }\n        // Where a defensive",
+  "new": "                current = None;\n            }\n        }\n        // Where a defensive",
+  "tests": "sim tests::own_fights tests::stances tests::combat"
+ },
+ {
+  "name": "goes on to where the last one is",
+  "file": "sim/src/systems/combat.rs",
+  "old": "            if current.is_some() {\n                fighter.chase = None;\n            } else {",
+  "new": "            if current.is_some() {\n            } else {",
+  "tests": "sim tests::own_fights tests::stances tests::combat"
+ },
+ {
+  "name": "tries those behind trees and houses again",
+  "file": "sim/src/systems/combat.rs",
+  "old": "                        !cut_off\n                            || in_reach(mark)\n                            || clear_line(&map.0, &obstacles, &walker, here, (mark.x, mark.z))",
+  "new": "                        let _ = walker;\n                        !cut_off || open_to(mark)",
+  "tests": "sim tests::own_fights tests::stances tests::combat"
+ },
+ {
+  "name": "tries nobody but a building",
+  "file": "sim/src/systems/combat.rs",
+  "old": "                        !cut_off\n                            || in_reach(mark)\n                            || clear_line(&map.0, &obstacles, &walker, here, (mark.x, mark.z))",
+  "new": "                        let _ = walker;\n                        !cut_off",
+  "tests": "sim tests::own_fights tests::stances tests::combat"
+ }
+]

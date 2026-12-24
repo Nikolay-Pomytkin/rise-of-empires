@@ -1,0 +1,5 @@
+sim/src/systems/combat.rs
+sim/src/tests/combat.rs
+sim/src/tests/mod.rs
+sim/src/tests/own_fights.rs
+tools/src/wiki/rules.rs

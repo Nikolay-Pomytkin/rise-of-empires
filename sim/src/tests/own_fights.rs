@@ -2,9 +2,10 @@
 //! building, by a wall, and behind one.
 
 use super::combat::{at, bring_down, entity, hp, order, two_player_match, until, RIVAL};
-use super::economy::{rich_runtime, snapshot, step, ME};
+use super::economy::{rich_runtime, snapshot, spawn_citizen, step, ME};
 use super::naval::by_the_water;
 use super::{spawn_finished, spawn_unit_at};
+use crate::components::{CitizenTask, Task};
 use crate::*;
 use shared::*;
 
@@ -344,6 +345,137 @@ fn a_soldier_who_sees_somebody_behind_a_closed_wall_takes_on_the_wall() {
         step(&mut runtime, 1);
         assert_eq!(after(&runtime, mine), Some(struck));
     }
+}
+
+/// A rival's oil well in the middle of open land, and a citizen at work in the
+/// middle of it, where no sword reaches (in a match they stand in between a
+/// mine and the rocks round it), who comes from `out` of there, if anywhere.
+fn at_work(out: Option<Spot>) -> (SimRuntime, EntityId, EntityId, Spot) {
+    let (mut runtime, (x, z)) = open_ground();
+    let middle = (x + 20.0, z);
+    let well = build(&mut runtime, BuildingType::OilWell, RIVAL, middle);
+    let from = out.map_or(middle, |(dx, dz)| (middle.0 + dx, middle.1 + dz));
+    let citizen = spawn_citizen(&mut runtime, RIVAL, from);
+    let entity = runtime.sim_world_mut().get_bevy_entity(citizen).unwrap();
+    runtime.world_mut().entity_mut(entity).insert(CitizenTask {
+        task: Task::Work {
+            building: well,
+            slot: 0,
+        },
+        goal: middle,
+        facing: middle,
+        arrived: out.is_none(),
+    });
+    (runtime, well, citizen, middle)
+}
+
+#[test]
+fn riders_who_cannot_reach_a_citizen_at_work_take_on_the_building() {
+    let (mut runtime, well, citizen, (x, z)) = at_work(None);
+    let riders: Vec<EntityId> = [-1.0, 0.0, 1.0]
+        .into_iter()
+        .map(|dz| put(&mut runtime, UnitType::Cavalry, ME, (x - 9.0, z + dz)))
+        .collect();
+    march(&mut runtime, &riders, (x + 9.0, z));
+    until(&mut runtime, 20 * 8, |r| {
+        riders.iter().all(|&rider| after(r, rider) == Some(well))
+    });
+    until(&mut runtime, 20 * 2, |r| !whole(r, well));
+    // And stay at it.
+    for _ in 0..100 {
+        step(&mut runtime, 1);
+        assert!(riders.iter().all(|&r| after(&runtime, r) == Some(well)));
+    }
+    assert!(whole(&runtime, citizen));
+}
+
+#[test]
+fn riders_who_cannot_reach_a_citizen_at_work_turn_on_whom_they_can() {
+    let (mut runtime, well, citizen, (x, z)) = at_work(None);
+    let rider = put(&mut runtime, UnitType::Cavalry, ME, (x - 7.0, z));
+    // Further off than the citizen, and in plain sight.
+    let archer = put(&mut runtime, UnitType::Archer, RIVAL, (x - 1.0, z - 7.0));
+    stand(&mut runtime, RIVAL, archer, Stance::HoldGround);
+    march(&mut runtime, &[rider], (x + 9.0, z));
+    until(&mut runtime, 20 * 20, |r| entity(r, archer).is_none());
+    assert!(whole(&runtime, well) && whole(&runtime, citizen));
+}
+
+#[test]
+fn a_soldier_gives_up_on_a_citizen_who_got_away_inside() {
+    let (mut runtime, well, citizen, (x, z)) = at_work(Some((0.0, -3.5)));
+    let soldier = put(&mut runtime, UnitType::Infantry, ME, (x - 7.0, z - 3.5));
+    march(&mut runtime, &[soldier], (x + 9.0, z - 3.5));
+    assert_eq!(after(&runtime, soldier), Some(citizen));
+    until(&mut runtime, 20 * 12, |r| !whole(r, well));
+    assert!(whole(&runtime, citizen));
+}
+
+#[test]
+fn a_rider_sent_at_a_citizen_waits_for_them_to_come_out() {
+    let (mut runtime, well, citizen, (x, z)) = at_work(None);
+    let rider = put(&mut runtime, UnitType::Cavalry, ME, (x - 8.0, z));
+    let attack = GameCommand::Attack {
+        entities: vec![rider],
+        target: citizen,
+    };
+    order(&mut runtime, ME, attack);
+    step(&mut runtime, 20 * 10);
+    assert_eq!(after(&runtime, rider), Some(citizen));
+    assert!(apart(at(&runtime, rider), (x, z)) < 2.5);
+    assert!(whole(&runtime, well) && whole(&runtime, citizen));
+    let out = GameCommand::Move {
+        entities: vec![citizen],
+        target_x: x,
+        target_z: z + 6.0,
+        facing: None,
+    };
+    order(&mut runtime, RIVAL, out);
+    until(&mut runtime, 20 * 5, |r| !whole(r, citizen));
+}
+
+/// A citizen of the rival's in the middle of open land, with trees all round
+/// them: less than two tiles from open ground, and out of a sword's reach.
+fn among_trees() -> (SimRuntime, EntityId, Spot) {
+    let (mut runtime, (x, z)) = open_ground();
+    let (x, z) = (x + 20.0, z);
+    for (dx, dz) in [-1, 0, 1].map(|dz| [-1, 0, 1].map(|dx| (dx, dz))).concat() {
+        if (dx, dz) != (0, 0) {
+            let tree = (x + 0.75 * dx as f32, z + 0.75 * dz as f32);
+            crate::scenario::spawn_resource(
+                runtime.world_mut(),
+                ResourceType::Wood,
+                tree.0,
+                tree.1,
+            );
+        }
+    }
+    let citizen = put(&mut runtime, UnitType::Citizen, RIVAL, (x, z));
+    (runtime, citizen, (x, z))
+}
+
+#[test]
+fn a_soldier_goes_on_to_a_building_past_a_citizen_trees_keep_from_it() {
+    let (mut runtime, citizen, (x, z)) = among_trees();
+    let barracks = build(&mut runtime, BuildingType::Barracks, RIVAL, (x + 5.0, z));
+    let soldier = put(&mut runtime, UnitType::Infantry, ME, (x - 5.0, z));
+    march(&mut runtime, &[soldier], (x + 15.0, z));
+    assert_eq!(after(&runtime, soldier), Some(citizen));
+    until(&mut runtime, 20 * 12, |r| !whole(r, barracks));
+    assert!(whole(&runtime, citizen));
+}
+
+#[test]
+fn a_soldier_with_nobody_else_to_turn_on_waits_for_whom_it_cannot_reach() {
+    let (mut runtime, citizen, (x, z)) = among_trees();
+    let soldier = put(&mut runtime, UnitType::Infantry, ME, (x - 5.0, z));
+    march(&mut runtime, &[soldier], (x + 15.0, z));
+    for _ in 0..20 * 12 {
+        step(&mut runtime, 1);
+        assert_eq!(after(&runtime, soldier), Some(citizen));
+    }
+    let gap = apart(at(&runtime, soldier), (x, z));
+    assert!((1.1..1.5).contains(&gap), "{gap} tiles");
 }
 
 #[test]
