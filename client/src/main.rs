@@ -13,6 +13,7 @@ use bevy_egui::EguiPlugin;
 mod account;
 mod arrows;
 mod camera;
+mod chronicle;
 mod cities;
 mod control_groups;
 mod crops;
@@ -25,6 +26,7 @@ mod history;
 mod http;
 mod input;
 mod iso;
+mod keys;
 mod net;
 mod overlays;
 mod pacing;
@@ -36,12 +38,11 @@ mod replay;
 mod save_load;
 mod session;
 mod settings;
+mod shipped_assets;
 mod sound;
 mod telemetry;
 mod ui;
 mod update;
-#[cfg(any(target_arch = "wasm32", test))]
-mod web_assets;
 
 use camera::CameraPlugin;
 use game_state::GameStatePlugin;
@@ -97,6 +98,12 @@ fn run_constructors() {
 }
 
 fn main() {
+    // The page's helpers run this program, too, and only to unpack pictures
+    // (render/pictures/helpers.rs).
+    #[cfg(target_arch = "wasm32")]
+    if web_sys::window().is_none() {
+        return;
+    }
     #[cfg(target_arch = "wasm32")]
     run_constructors();
     #[cfg(target_arch = "wasm32")]
@@ -115,7 +122,7 @@ fn main() {
         });
     // Before the default plugins: the asset plugin keeps this source.
     #[cfg(target_arch = "wasm32")]
-    web_assets::register(&mut app);
+    shipped_assets::register(&mut app);
     app.add_plugins(plugins)
         .insert_resource(ClearColor(Color::srgb(0.07, 0.1, 0.12)))
         .add_plugins(EguiPlugin::default())
@@ -149,9 +156,20 @@ fn main() {
 }
 
 fn configured_plugins() -> bevy::app::PluginGroupBuilder {
+    let log = bevy::log::LogPlugin {
+        // Two loaders read pictures, ours and the engine's, and it warns that
+        // files have to say which. They needn't: the last one registered is
+        // asked, which is ours (render/pictures.rs).
+        filter: format!(
+            "bevy_asset::server::loaders=error,{}",
+            bevy::log::DEFAULT_FILTER
+        ),
+        ..default()
+    };
     #[cfg(target_arch = "wasm32")]
     {
         DefaultPlugins
+            .set(log)
             .set(WindowPlugin {
                 primary_window: Some(Window {
                     title: "Rise of Empires".to_string(),
@@ -172,6 +190,7 @@ fn configured_plugins() -> bevy::app::PluginGroupBuilder {
     #[cfg(not(target_arch = "wasm32"))]
     {
         DefaultPlugins
+            .set(log)
             .set(WindowPlugin {
                 primary_window: Some(Window {
                     title: "Rise of Empires".to_string(),

@@ -345,11 +345,14 @@ pub fn construction_system(
         ),
         (Without<UnderConstruction>, Without<Assimilating>),
     >,
-    mut citizens: Query<(&SimEntity, &mut CitizenTask, &SimPosition), Without<Building>>,
+    mut citizens: Query<
+        (&SimEntity, &mut CitizenTask, &SimPosition, Has<OrderQueue>),
+        Without<Building>,
+    >,
 ) {
     let mut builders: BTreeMap<EntityId, u32> = BTreeMap::new();
     let mut repairers: BTreeMap<EntityId, u32> = BTreeMap::new();
-    for (_, task, _) in citizens.iter() {
+    for (_, task, ..) in citizens.iter() {
         match (task.task, task.arrived) {
             (Task::Build(site), true) => *builders.entry(site).or_default() += 1,
             (Task::Repair(building), true) => *repairers.entry(building).or_default() += 1,
@@ -412,8 +415,7 @@ pub fn construction_system(
             site.progress = site.total - 1;
         }
         // Hit points grow with the building, from a tenth to full.
-        let built = site.progress as u64 * 90 / site.total as u64;
-        health.current = (health.max as u64 * (10 + built) / 100).max(1) as u32;
+        health.current = shared::foundation_health(health.max, (site.progress, site.total));
         if site.progress >= site.total {
             health.current = health.max;
             commands.entity(entity).remove::<UnderConstruction>();
@@ -492,17 +494,17 @@ pub fn construction_system(
         // Its workers carry on; menders join them while slots are free.
         let busy: Vec<u32> = citizens
             .iter()
-            .filter_map(|(_, task, _)| match task.task {
+            .filter_map(|(_, task, ..)| match task.task {
                 Task::Work { building, slot } if building == site => Some(slot),
                 _ => None,
             })
             .collect();
-        let mut crew: Vec<(EntityId, Mut<CitizenTask>, (f32, f32))> = citizens
+        let mut crew: Vec<(EntityId, Mut<CitizenTask>, (f32, f32), bool)> = citizens
             .iter_mut()
-            .filter(|(_, task, _)| {
+            .filter(|(_, task, ..)| {
                 task.task == Task::Build(site) || task.task == Task::Repair(site)
             })
-            .map(|(entity, task, at)| (entity.id, task, (at.x, at.z)))
+            .map(|(entity, task, at, leaves)| (entity.id, task, (at.x, at.z), leaves))
             .collect();
         crew.sort_by_key(|(id, ..)| *id);
         if building_type.is_wall() {
@@ -518,7 +520,7 @@ pub fn construction_system(
                 })
                 .copied();
             if let Some((next, _, at)) = next {
-                for (_, mut task, from) in crew {
+                for (_, mut task, from, _) in crew {
                     assign_build(&mut task, next, at, def.footprint, from);
                 }
                 continue;
@@ -533,8 +535,14 @@ pub fn construction_system(
             .map_or(0, |w| w.slots);
         let claims = workplace.as_ref().map_or(&[][..], |w| &w.nodes[..]);
         let mut free = (0..slots).filter(|slot| !busy.contains(slot));
-        for (_, mut task, _) in crew {
-            let slot = free.next().unwrap_or(slots);
+        for (_, mut task, _, leaves) in crew {
+            // One with orders waiting goes on to them, and leaves the place
+            // to someone who stays.
+            let slot = if leaves {
+                slots
+            } else {
+                free.next().unwrap_or(slots)
+            };
             if slot < slots {
                 let (goal, facing) = work_spot(def, pos, slot, claims, &map);
                 *task = CitizenTask {

@@ -8,6 +8,7 @@
 //!
 //! Everything here is read from snapshots; nothing is sent to the sim.
 
+mod borders;
 mod finale;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,6 +30,7 @@ use crate::iso::grid_to_screen;
 use crate::presentation::VisualMap;
 use crate::session::SimSession;
 use crate::settings::Settings;
+use crate::sound::{Cue, Told};
 
 /// How long a notice stays up, in seconds.
 const NOTICE_SECONDS: f32 = 8.0;
@@ -125,6 +127,47 @@ fn wonder_news(
         }
     }
     news
+}
+
+/// What [`wonder_news`] sounds like: the player's own wonder finished, a
+/// rival's, or a foundation laid. Everyone is told of all three, so nothing
+/// is given away.
+fn wonders_heard(
+    before: &BTreeMap<EntityId, WonderSeen>,
+    now: &BTreeMap<EntityId, WonderSeen>,
+    me: PlayerId,
+) -> Option<Cue> {
+    let mut heard = None;
+    for (id, wonder) in now {
+        heard = match before.get(id) {
+            Some(was) if !was.finished && wonder.finished => {
+                return Some(if was.owner == Some(me) {
+                    Cue::Wonder
+                } else {
+                    Cue::WonderRival
+                });
+            }
+            None if !wonder.finished => Some(Cue::WonderBegun),
+            _ => heard,
+        };
+    }
+    heard
+}
+
+/// A foundation can be taken back and laid again, for nothing. The world is
+/// told the first time an empire begins a wonder (`begun`) and not again, or
+/// one player could keep everyone else's notices full: a foundation of one
+/// begun before counts as seen `before`.
+fn known_as_begun(
+    begun: &mut BTreeSet<(BuildingType, Option<PlayerId>)>,
+    before: &mut BTreeMap<EntityId, WonderSeen>,
+    now: &BTreeMap<EntityId, WonderSeen>,
+) {
+    for (id, wonder) in now.iter().filter(|(_, wonder)| !wonder.finished) {
+        if !begun.insert((wonder.kind, wonder.owner)) {
+            before.entry(*id).or_insert(*wonder);
+        }
+    }
 }
 
 /// In a match won by wonders: who has come within one wonder of winning
@@ -375,6 +418,8 @@ pub struct BattleNews {
     cities: BTreeMap<EntityId, Option<PlayerId>>,
     /// Every wonder, finished or going up, as last seen.
     wonders: BTreeMap<EntityId, WonderSeen>,
+    /// Who was told of as having begun which wonder.
+    begun: BTreeSet<(BuildingType, Option<PlayerId>)>,
     /// In a match won by wonders, the wonders each player held that count
     /// towards the win, as last seen.
     wonders_held: BTreeMap<PlayerId, u32>,
@@ -397,6 +442,9 @@ pub struct BattleNews {
     dismissed: bool,
     /// The screen waits: the tutorial has steps left ([`Self::hold`]).
     held: bool,
+    /// How the borders moved, while the player looks back on it from the
+    /// end-of-match screen.
+    story: Option<borders::Story>,
     /// The match this is the news of.
     seed: Option<u64>,
 }
@@ -405,6 +453,17 @@ impl BattleNews {
     /// Whether the end-of-match screen is up.
     pub fn ending_shown(&self) -> bool {
         self.ending.is_some() && !self.dismissed && !self.held
+    }
+
+    /// While that screen is up: whether the player has won, or lost. Neither,
+    /// if it tells of a match they were already out of.
+    pub(crate) fn outcome(&self) -> Option<bool> {
+        let report = self.ending.as_ref().filter(|_| self.ending_shown())?;
+        match report.outcome {
+            Ending::Victory => Some(true),
+            Ending::Defeat => Some(false),
+            Ending::Finished { .. } => None,
+        }
     }
 
     /// Keep the end-of-match screen back, or let it come up. The tutorial's
@@ -436,6 +495,23 @@ impl BattleNews {
             )),
             ..Self::default()
         }
+    }
+
+    /// The end-of-match screen over a match still being played, for a review
+    /// picture, and at a `moment` (0..1) of it the map opened from there.
+    #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+    pub(crate) fn stage_end(
+        &mut self,
+        session: &SimSession,
+        roster: &crate::session::MatchRoster,
+        cities: &crate::cities::CityNames,
+        moment: Option<f64>,
+    ) {
+        let (won, me) = (Ending::Victory, session.player);
+        self.ending = Some(finale::Report::new(won, session, roster, me, None));
+        self.dismissed = false;
+        let story = look_back(session, roster, cities);
+        self.story = moment.and_then(|moment| Some(story?.hold_at(moment)));
     }
 
     /// Where the player is under attack, for as long as the notice saying
@@ -472,6 +548,7 @@ pub fn watch_the_war(
     selection: Res<SelectionState>,
     roster: Res<crate::session::MatchRoster>,
     mut news: ResMut<BattleNews>,
+    mut told: MessageWriter<Told>,
 ) {
     // Notices wait while the game is paused.
     let dt = if *state.get() == GameState::Paused {
@@ -543,11 +620,13 @@ pub fn watch_the_war(
                     "A city of yours has fallen! It can be taken back for a minute."
                 };
                 news.tell(text, palette::DANGER);
+                told.write(Told(Cue::Fallen));
             } else if *owner == Some(me) {
                 news.tell(
                     "You have taken a city. It settles in for a minute.",
                     palette::BONUS,
                 );
+                told.write(Told(Cue::Taken));
             }
         }
     }
@@ -572,10 +651,13 @@ pub fn watch_the_war(
             ))
         })
         .collect();
+    let news = &mut *news;
+    known_as_begun(&mut news.begun, &mut news.wonders, &wonders);
     if !first {
         for (text, tone) in wonder_news(&news.wonders, &wonders, me, |p| roster.empire_name(p)) {
             news.tell(text, tone.colour());
         }
+        told.write_batch(wonders_heard(&news.wonders, &wonders, me).map(Told));
     }
     news.wonders = wonders;
 
@@ -613,6 +695,7 @@ pub fn watch_the_war(
         for (text, tone) in land_race::news(&news.countdowns, &countdowns, me, names) {
             news.tell(text, tone.colour());
         }
+        told.write_batch(land_race::heard(&news.countdowns, &countdowns, me).map(Told));
         news.countdowns = countdowns;
     }
 
@@ -637,6 +720,10 @@ pub fn watch_the_war(
             };
             for (text, tone) in age_news(&news.ages, &ages, me, named, |p| roster.empire_name(p)) {
                 news.tell(text, tone.colour());
+                // The player's own age has a chime already.
+                if tone == Tone::Plain {
+                    told.write(Told(Cue::News));
+                }
             }
         }
     }
@@ -657,6 +744,10 @@ pub fn watch_the_war(
             for (text, tone) in goal_news(&news.goals, &goals, me, goal, |p| roster.empire_name(p))
             {
                 news.tell(text, tone.colour());
+                told.write(Told(match tone {
+                    Tone::Good => Cue::Goal,
+                    _ => Cue::News,
+                }));
             }
         }
     }
@@ -675,6 +766,7 @@ pub fn watch_the_war(
                     format!("Player {} has been defeated.", player.0),
                     palette::GOLD_BRIGHT,
                 );
+                told.write(Told(Cue::News));
             }
         }
     }
@@ -881,6 +973,23 @@ fn ending_words(
     }
 }
 
+/// The borders of the match on screen, from its first day to this one.
+fn look_back(
+    session: &SimSession,
+    roster: &crate::session::MatchRoster,
+    cities: &crate::cities::CityNames,
+) -> Option<borders::Story> {
+    let info = session.info.as_ref()?;
+    Some(borders::Story::new(
+        info.chronicle(),
+        session.tick(),
+        session.tick_rate,
+        session.player,
+        |player| roster.empire_name(player),
+        |city| cities.of(city).map(str::to_owned),
+    ))
+}
+
 /// Victory or defeat, once, and once more when a match the player lost and
 /// went on watching is won.
 #[allow(clippy::too_many_arguments)]
@@ -894,10 +1003,27 @@ pub fn ui_match_end(
     settings: Res<Settings>,
     pause: Res<super::PauseMenuState>,
     server: Res<AssetServer>,
-    images: Res<Assets<Image>>,
+    mut images: ResMut<Assets<Image>>,
+    mut ground: ResMut<super::MapPicture>,
+    roster: Res<crate::session::MatchRoster>,
+    cities: Res<crate::cities::CityNames>,
 ) {
     // A replay's end is told by its controls.
     if news.dismissed || news.held || session.watching() {
+        return;
+    }
+    let info = session.info.as_ref();
+    if let (Some(story), Some(info)) = (news.story.as_mut(), info) {
+        let Ok(ctx) = contexts.ctx_mut() else { return };
+        let seconds = ctx.input(|input| input.unstable_dt);
+        let ground = ground.of(ctx, info.map());
+        let land = story.follow(seconds, info.chronicle(), info.map(), &mut images);
+        let land = contexts.add_image(EguiTextureHandle::Weak(land.id()));
+        let frame = pause.texture(&mut contexts, &images);
+        let Ok(ctx) = contexts.ctx_mut() else { return };
+        if story.show(ctx, frame, ground, land) {
+            news.story = None;
+        }
         return;
     }
     let Some(report) = news.ending.as_mut() else {
@@ -918,6 +1044,10 @@ pub fn ui_match_end(
     match report.show(ctx, frame, picture, &session, entry) {
         None => return,
         Some(finale::Action::Watch) => (),
+        Some(finale::Action::Map) => {
+            news.story = look_back(&session, &roster, &cities);
+            return;
+        }
         Some(finale::Action::Leave) => next_state.set(GameState::MainMenu),
         Some(finale::Action::Results(id)) => {
             // The main menu tears down the match before opening its record.
@@ -977,6 +1107,30 @@ pub(super) mod tests {
             goal_news(&BTreeMap::new(), &mine, ME, goal, name)[0].0,
             "Goal reached first: Three Cities! You receive 200 gold."
         );
+    }
+
+    #[test]
+    fn a_wonder_is_heard_begun_finished_and_lost_to_a_rival() {
+        let wonder = |owner, finished| WonderSeen {
+            kind: BuildingType::Colossus,
+            owner: Some(owner),
+            finished,
+        };
+        let seen = |list: &[(u64, PlayerId, bool)]| -> BTreeMap<EntityId, WonderSeen> {
+            list.iter()
+                .map(|&(id, owner, finished)| (EntityId::new(id), wonder(owner, finished)))
+                .collect()
+        };
+        let none = seen(&[]);
+        let both = seen(&[(1, ME, false), (2, RIVAL, false)]);
+        assert_eq!(wonders_heard(&none, &both, ME), Some(Cue::WonderBegun));
+        assert_eq!(wonders_heard(&both, &both, ME), None);
+        // The rival's foundation goes as the player's is finished.
+        let mine = seen(&[(1, ME, true)]);
+        assert_eq!(wonders_heard(&both, &mine, ME), Some(Cue::Wonder));
+        assert_eq!(wonders_heard(&both, &mine, RIVAL), Some(Cue::WonderRival));
+        // One that was finished before the match was joined is no news.
+        assert_eq!(wonders_heard(&none, &mine, ME), None);
     }
 
     /// The screens that come up over a match's snapshots, one after another.
@@ -1198,6 +1352,7 @@ pub(super) mod tests {
             .init_resource::<SelectionState>()
             .init_resource::<BattleNews>()
             .insert_non_send(SimSession::default())
+            .add_message::<Told>()
             .add_systems(Update, watch_the_war);
         let see = |app: &mut App, tick: u64, players: &[(PlayerId, PlayerStatus)]| {
             app.world_mut().non_send_mut::<SimSession>().current = Some(world(tick, players));
@@ -1376,6 +1531,42 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_wonder_taken_back_and_laid_again_is_told_of_once() {
+        let library = BuildingType::GreatLibrary;
+        let mut begun = BTreeSet::new();
+        let mut before = BTreeMap::new();
+        let mut told = Vec::new();
+        for now in [
+            // Laid, taken back, laid again; then another empire's; then the
+            // first is finished.
+            vec![(7, seen(library, RIVAL, false))],
+            vec![],
+            vec![(8, seen(library, RIVAL, false))],
+            vec![
+                (8, seen(library, RIVAL, false)),
+                (9, seen(library, PlayerId(3), false)),
+            ],
+            vec![(8, seen(library, RIVAL, true))],
+        ] {
+            let now: BTreeMap<_, _> = now
+                .into_iter()
+                .map(|(id, wonder)| (EntityId(id), wonder))
+                .collect();
+            known_as_begun(&mut begun, &mut before, &now);
+            let news = wonder_news(&before, &now, ME, name);
+            told.push(news.into_iter().map(|(text, _)| text).collect::<Vec<_>>());
+            before = now;
+        }
+        let begins = |empire| {
+            vec![format!(
+                "The Empire of {empire} has begun the Great Library."
+            )]
+        };
+        assert_eq!(told[..4], [begins(2), vec![], vec![], begins(3)]);
+        assert_eq!(told[4], ["The Empire of 2 has finished the Great Library!"]);
+    }
+
+    #[test]
     fn losing_the_race_costs_the_foundation() {
         let gardens = BuildingType::HangingGardens;
         let before = BTreeMap::from([
@@ -1534,6 +1725,7 @@ pub(super) mod tests {
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
                 1000 / FRAMES_A_SECOND,
             )))
+            .add_message::<Told>()
             .add_systems(Update, watch_the_war);
         // One frame, with a new snapshot of these units.
         let mut tick = 0;
