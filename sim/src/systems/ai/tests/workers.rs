@@ -168,3 +168,48 @@ fn what_another_citizen_costs_stays_in_store_while_there_are_raiders() {
         assert!(musters(&it.t.decide(level)), "{level:?}");
     }
 }
+
+#[test]
+fn soldiers_come_before_anything_else_while_raiders_outnumber_them() {
+    // Two raiders at its town, its army elsewhere, and so many soldiers at
+    // home and in training.
+    let calls_up = |level: AiDifficulty, raiders: u32, at_home: u32, training: u32| {
+        let mut it = town(20);
+        for slot in 0..AiProfile::for_difficulty(level).citizens {
+            it.t.worker([it.farm, it.camp, it.mine][slot as usize % 3], slot / 3);
+        }
+        // As large as it wants one, so that it trains nobody otherwise.
+        for _ in 0..40 {
+            it.t.unit(UnitType::Infantry, None);
+            let u = it.t.view.units.last_mut().unwrap();
+            (u.x, u.z) = (200., 200.);
+        }
+        for _ in 0..raiders {
+            it.raider();
+        }
+        for _ in 0..at_home {
+            it.t.unit(UnitType::Infantry, None);
+        }
+        it.t.building(BuildingType::Barracks, (-6., 6.), false);
+        let barracks = it.t.view.buildings.last_mut().unwrap();
+        for _ in 0..training {
+            let soldier = QueueKind::Unit(UnitType::Infantry);
+            barracks.queue.push((soldier, 1));
+        }
+        it.t.state.population_cap = it.t.state.population + 20;
+        it.t.resources(400, 400, 0);
+        it.t.state.current_age = shared::AgeId::new(&it.t.data.tech_tree.ages[1].id);
+        musters(&it.t.decide(level))
+    };
+    for level in [AiDifficulty::Medium, AiDifficulty::Hard] {
+        assert!(!calls_up(level, 0, 0, 0), "{level:?}");
+        // Three make up for two raiders, those in training counted.
+        let calls = [(0, 0), (0, 2), (1, 1), (0, 3), (1, 2)]
+            .map(|(at_home, training)| calls_up(level, 2, at_home, training));
+        assert_eq!(calls, [true, true, true, false, false], "{level:?}");
+        // As many at home as there are raiders see to them alone.
+        assert!(!calls_up(level, 2, 2, 0), "{level:?}");
+    }
+    // Easy goes on as it is.
+    assert!(!calls_up(AiDifficulty::Easy, 2, 0, 0));
+}

@@ -139,7 +139,8 @@ pub struct AiProfile {
     /// keeps one, to look in on them.
     pub scouts: u32,
     /// Whether it trains the soldiers that beat those it has seen, and more
-    /// of those its ruler makes stronger, rather than the usual mix.
+    /// of those its ruler makes stronger, rather than the usual mix; and
+    /// more of them while raiders outnumber them at home.
     pub answers: bool,
 }
 
@@ -2403,6 +2404,9 @@ impl<'a> Turn<'a> {
             // Its few citizens come before anything else.
             return self.count_units(UnitType::Citizen) >= citizens && self.spend_simply(army);
         }
+        if self.call_up_soldiers() {
+            return true;
+        }
         let (guard, floor) = (self.guard(), self.army_floor());
         // In a match won by land: a rival about to win it, or itself. What
         // stops them, or keeps what it has, comes before everything else.
@@ -2690,6 +2694,21 @@ impl<'a> Turn<'a> {
         });
         let (own, enemies): (Vec<&UnitView>, Vec<_>) = there.partition(|u| u.owner == self.player);
         (own.len() as u32, enemies.len() as u32)
+    }
+
+    /// While it is overrun, a level that answers its rivals trains soldiers
+    /// before anything else until there are half as many again as raiders,
+    /// those in training included. Returns whether one was ordered.
+    fn call_up_soldiers(&mut self) -> bool {
+        let (own, raiders) = self.soldiers_on_its_land();
+        if raiders <= own || !self.profile.answers {
+            return false;
+        }
+        let queues = self.own_buildings().flat_map(|b| &b.queue);
+        let soldier = |kind: &QueueKind| matches!(kind, QueueKind::Unit(u) if u.is_land_military());
+        let coming = queues.filter(|(kind, _)| soldier(kind)).count() as u32;
+        let short = (raiders * 3 / 2).saturating_sub(own + coming);
+        short > 0 && self.muster_toward(self.army_size() + short)
     }
 
     /// A wonder, with its realm seen to, while it has fewer than it is
