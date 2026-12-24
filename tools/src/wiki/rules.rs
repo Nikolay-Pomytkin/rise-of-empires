@@ -629,7 +629,11 @@ fn combat(data: &Data) -> Page {
             "Idle soldiers take on enemies they see, and return to their spot once the fight is over or has drawn them {} tiles away.",
             tiles(sim::systems::LEASH)
         ),
-        "A move walks past enemies. An attack-move (<kbd>A</kbd>, then click) fights on the way. A right click on an enemy fights that one until it falls.".to_owned(),
+        "A move walks past enemies. An attack-move (<kbd>A</kbd>, then click) fights on the way; it walks round walls while there is a way round, and breaks through where there is none. A right click on an enemy fights that one until it falls.".to_owned(),
+        format!(
+            "Soldiers who have taken on a building by themselves turn on enemy soldiers who strike them or come within {} tiles, unless a wall is between them. Siege engines and heavy warships stay at the building, and so does everyone you ordered to attack it.",
+            tiles(sim::systems::TURNS_ON)
+        ),
         format!(
             "A soldier's stance says how far it goes after an enemy it takes on by itself, and is set on the army's card. Aggressive: as far as it takes, and it stays where the fight ends. Defensive, which every soldier starts with: up to {} tiles from where it stood, then it walks back, taking on nobody on the way. Hold ground: not a step, it strikes only what comes within its reach. A stance lasts until you change it, whatever else you order, and an order to attack something is always carried out.",
             tiles(sim::systems::LEASH)

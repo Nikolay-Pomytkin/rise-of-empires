@@ -860,7 +860,7 @@ fn looted(runtime: &SimRuntime, player: PlayerId) -> ResourceBundle {
 }
 
 /// Bring `building` down at once, struck last by `by` (or by nobody).
-fn bring_down(runtime: &mut SimRuntime, building: EntityId, by: Option<PlayerId>) {
+pub(super) fn bring_down(runtime: &mut SimRuntime, building: EntityId, by: Option<PlayerId>) {
     let fallen = runtime.sim_world_mut().get_bevy_entity(building).unwrap();
     runtime
         .world_mut()
