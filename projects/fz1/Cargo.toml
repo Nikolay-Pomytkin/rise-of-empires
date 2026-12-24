@@ -1,0 +1,18 @@
+[workspace]
+[package]
+name = "arena"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+sim = { path = "../fz1-src/sim" }
+shared = { path = "../fz1-src/shared" }
+protocol = { path = "../fz1-src/protocol" }
+ron = "0.8.1"
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 8
+panic = "unwind"
+overflow-checks = true
+debug-assertions = true
+debug = 1
