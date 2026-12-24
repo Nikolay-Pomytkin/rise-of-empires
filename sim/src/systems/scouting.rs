@@ -158,6 +158,11 @@ impl Seen {
         !self.on_map(tile) || bit(&self.tiles, self.index(tile))
     }
 
+    /// Whether the player has seen the tile under grid position (x, z).
+    pub(crate) fn at(&self, (x, z): (f32, f32)) -> bool {
+        self.has(tile_of(x, z))
+    }
+
     /// How many tiles the player has seen.
     pub fn count(&self) -> u32 {
         self.count

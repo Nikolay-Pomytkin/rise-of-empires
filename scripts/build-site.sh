@@ -27,7 +27,9 @@ trap 'rm -rf "$ROE_WEB_SPRITES"' EXIT
 python3 scripts/pack-web-units.py client/assets/sprites/units "$ROE_WEB_SPRITES/units"
 python3 scripts/pack-web-world.py client/assets/sprites "$ROE_WEB_SPRITES"
 
-rm -rf client/dist
+# wasm-bindgen leaves the scripts of earlier builds where they are (CI keeps
+# target between runs), and Trunk has the page fetch every one it finds there.
+rm -rf client/dist target/wasm-bindgen
 (
   cd client
   # Trunk treats NO_COLOR=1 as an invalid color setting.

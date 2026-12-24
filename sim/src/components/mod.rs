@@ -6,6 +6,7 @@ mod building;
 mod citizen;
 mod combat;
 mod health;
+mod orders;
 mod owner;
 mod resource_node;
 mod unit;
@@ -14,6 +15,7 @@ pub use building::*;
 pub use citizen::*;
 pub use combat::*;
 pub use health::*;
+pub use orders::*;
 pub use owner::*;
 pub use resource_node::*;
 pub use unit::*;
@@ -134,8 +136,9 @@ pub struct Repath;
 
 /// Waits for `pathfinding_system` to plan its path: its player's units have
 /// had all the searching a player gets for now (`pathfinding::PathWork`).
-/// Until its turn comes the unit heads straight for where it was sent, and
-/// stands at whatever is in its way (`movement_system`).
+/// Until its turn comes the unit keeps to its last path, if that still leads
+/// to about where it is sent, or heads straight for there and stands at
+/// whatever is in its way (`movement_system`).
 #[derive(Component, Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct PathDue {
     /// The tick it began to wait. Of a player's units that wait, the one
