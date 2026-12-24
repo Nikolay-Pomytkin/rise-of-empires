@@ -1,0 +1,12 @@
+slow-1-castle-inf-1000 a=Infantry*12 tier=1 at=home build=Castle aim=build limit=300
+slow-1-castle-inf-2000 a=Infantry*25 tier=1 at=home build=Castle aim=build limit=300
+slow-1-city-inf-1000 a=Infantry*12 tier=1 at=home build=TownCenter aim=build limit=300
+slow-1-city-inf-2000 a=Infantry*25 tier=1 at=home build=TownCenter aim=build limit=300
+slow-2-castle-inf-1000 a=Infantry*10 tier=2 at=home build=Castle aim=build limit=300
+slow-2-castle-inf-2000 a=Infantry*20 tier=2 at=home build=Castle aim=build limit=300
+slow-2-city-inf-1000 a=Infantry*10 tier=2 at=home build=TownCenter aim=build limit=300
+slow-2-city-inf-2000 a=Infantry*20 tier=2 at=home build=TownCenter aim=build limit=300
+slow-4-castle-inf-2000 a=Infantry*11 tier=4 at=home build=Castle aim=build limit=300
+slow-4-castle-inf-4000 a=Infantry*22 tier=4 at=home build=Castle aim=build limit=300
+slow-4-city-inf-2000 a=Infantry*11 tier=4 at=home build=TownCenter aim=build limit=300
+slow-4-city-inf-4000 a=Infantry*22 tier=4 at=home build=TownCenter aim=build limit=300
