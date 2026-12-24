@@ -1,0 +1,11 @@
+# Known already, so a check of the staged fights: same price, first tier and last
+inf-cav-1 a=Infantry*16 b=Cavalry*10 tier=1
+arc-inf-1 a=Archer*16 b=Infantry*16 tier=1
+cav-arc-1 a=Cavalry*10 b=Archer*16 tier=1
+inf-inf-1 a=Infantry*16 b=Infantry*16 tier=1
+inf-inf-armour a=Infantry*16 b=Infantry*16 tier=1 rulers=lab:infarmour1,lab:plain
+inf-inf-attack a=Infantry*16 b=Infantry*16 tier=1 rulers=lab:infattack10,lab:plain
+castle-empty a=Infantry*16 build=Castle at=home aim=build
+castle-ten a=Infantry*24 build=Castle at=home aim=build inside=Archer*10
+ships a=Warship*8 b=Warship*8 at=sea
+ship-castle a=HeavyWarship*4 build=Castle at=shore aim=build
