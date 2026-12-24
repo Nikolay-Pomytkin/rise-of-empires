@@ -1121,6 +1121,48 @@ fn a_heavy_warship_hits_a_dockyard_beyond_a_triremes_reach() {
 }
 
 #[test]
+fn a_siege_engines_stone_does_half_as_much_again_to_a_ship() {
+    let defs = GameData::embedded().unit_defs;
+    for tier in 1..=4 {
+        for engine in [UnitType::Catapult, UnitType::Trebuchet] {
+            let engine = defs.for_tier(engine, tier).unwrap();
+            for ship in [UnitType::Warship, UnitType::HeavyWarship] {
+                let blow = engine.damage_to_unit(ship, 0, 0);
+                assert_eq!(blow, engine.attack * 3 / 2, "{}", engine.name);
+            }
+            // Against people it stays a poor shot.
+            let person = engine.damage_to_unit(UnitType::Infantry, 0, 0);
+            assert!(person < engine.attack, "{}", engine.name);
+        }
+    }
+}
+
+#[test]
+fn an_onager_on_the_shore_sinks_a_war_galley_that_comes_for_it() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (water, shore) = by_the_water(&mut runtime, &layout, 9);
+    let onager = super::spawn_unit_at(&mut runtime, UnitType::Trebuchet, ME, shore);
+    // Told to go after a ship it would row out, and nobody strikes from a
+    // boat. It waits for the galley, as an engine that guards a shore does.
+    let hold = GameCommand::SetStance {
+        entities: vec![onager],
+        stance: Stance::HoldGround,
+    };
+    order(&mut runtime, ME, hold);
+    let galley = super::spawn_unit_at(&mut runtime, UnitType::HeavyWarship, RIVAL, water);
+    let attack = GameCommand::Attack {
+        entities: vec![galley],
+        target: onager,
+    };
+    order(&mut runtime, RIVAL, attack);
+    until(&mut runtime, 4000, |r| {
+        [galley, onager].iter().any(|&id| hp(r, id).is_none())
+    });
+    assert!(hp(&runtime, onager).is_some(), "the galley sank it");
+    assert_eq!(hp(&runtime, galley), None);
+}
+
+#[test]
 fn two_triremes_beat_one_war_galley_at_equal_population() {
     let (mut runtime, layout) = rich_runtime(12345);
     let (water, _) = by_the_water(&mut runtime, &layout, 5);
