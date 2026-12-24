@@ -189,7 +189,7 @@ Citizens build everything and work in what they build:
 
 ### Ages and eras
 
-Eight ages, as in Rise of Nations: Ancient (where everyone starts), Classical, Medieval, Gunpowder, Enlightenment, Industrial, Modern and Information. Every two ages make an era (Antiquity, the Middle Ages, the Industrial era and the Modern era), which is the look of your buildings, soldiers, citizens and roads. The Industrial and Modern eras look the same in every culture: brick, slate and cast iron, then concrete, steel and glass, with Fusiliers, Cuirassiers and ironclads, then infantry, tanks and destroyers, and citizens who work with the tools of their day (bow saws and sledges, then chainsaws and jackhammers). The Middle Ages has a look per culture, which Antiquity borrows until it has art of its own. From the Industrial era riflemen, dragoons and castles fire bullets, and guns and warships shells.
+Eight ages, as in Rise of Nations: Ancient (where everyone starts), Classical, Medieval, Gunpowder, Enlightenment, Industrial, Modern and Information. Every two ages make an era (Antiquity, the Middle Ages, the Industrial era and the Modern era), which is the look of your buildings, soldiers, citizens and roads. Antiquity and the Middle Ages have a look per culture. The Industrial and Modern eras keep one for soldiers and for a city's main buildings (town center, library, university, market and temple). The rest looks the same everywhere: brick, slate and cast iron, then concrete, steel and glass, with ironclads, then tanks and destroyers, and citizens who work with the tools of their day (bow saws and sledges, then chainsaws and jackhammers). From the Industrial era riflemen, dragoons and castles fire bullets, and guns and warships shells.
 
 - **Advancing:** at a library, one age after another. Finish the current level of any three of the four Library tracks to unlock the next age. You can return to the fourth track later, completing its earlier levels in order. Only current-age levels count. Pay the advance cost at the Library when you're ready. Each age raises the population cap and storage, and opens the next level of every Library line; the tooltip lists what an age opens.
 - **News:** everyone is told when any empire reaches an age, and louder when it enters a new era.
@@ -307,7 +307,7 @@ Next time, Play Game goes straight to Match Setup with your last custom choices 
 
 Units behind a building, tree or mountain show through as an outline in their empire's colour.
 
-**Day and night** follow match time. Each ten-minute cycle starts in the morning and gives you eight minutes of daylight, thirty seconds of dusk, a minute of night and thirty seconds of dawn. Shadows move as the sun crosses the map. Lamps come on at dusk and occupied universities show scholars reading. Switch off **Day and night cycle** in Settings to keep the afternoon light.
+**Day and night** follow match time. Each ten-minute cycle starts in the morning and gives you seven minutes of daylight, then a minute each of dusk, night and dawn. Shadows move as the sun crosses the map. Lamps come on at dusk and occupied universities show scholars reading. Switch off **Day and night cycle** in Settings to keep the afternoon light.
 
 **Scenery and building effects** brings activity to completed buildings. Horses graze, waterwheels turn and traders show their wares. A drill in your barracks means a unit is in training. You can turn these effects off independently of the day cycle. Turn both off and choose **Shroud** for the simplest rendering. Both preferences are local and can change during a match.
 
@@ -431,7 +431,6 @@ An empire's file in `assets/data/empires/` gives its `effects` and `starting_res
 - Arrows always hit, and buildings don't shoot
 - Computer opponents fight at sea with one warship at most, as an escort, and build no heavy warships; they build a dockyard only to reach rivals over the sea or to fish for gold
 - In multiplayer every client is sent the whole world, enemies in the fog included (the fog is drawn by the client)
-- Sprites exist in two team colours. Opponents after the first share the red sprites; the minimap and the empires list give each its own colour
 
 ## Licensing
 
