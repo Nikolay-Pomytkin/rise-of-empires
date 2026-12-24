@@ -903,6 +903,30 @@ fn a_squadron_goes_where_there_is_a_berth_and_only_if_one_more_is_wanted() {
 }
 
 #[test]
+fn it_saves_up_for_no_squadron_that_it_has_no_room_for() {
+    let mut table = oil_town(INDUSTRIAL, 60.0);
+    airfield(&mut table, ME, (-8.0, 8.0), (1, 1));
+    table.state.resources.gold = 20;
+    let progress = |table: &Table| asked_for(table, &hard(), |turn| turn.scramble()).0;
+    assert_eq!(progress(&table), Progress::Saving);
+    // Its crews take three places.
+    table.state.population_cap = table.state.population + 3;
+    assert_eq!(progress(&table), Progress::Saving);
+    table.state.population_cap -= 1;
+    assert_eq!(progress(&table), Progress::OutOfReach);
+}
+
+#[test]
+fn squadrons_that_flew_from_an_airfield_it_has_taken_keep_no_berths_there() {
+    // It took a rival's airfield while they were out, and remembers them.
+    let mut table = oil_town(INDUSTRIAL, 60.0);
+    let taken = airfield(&mut table, RIVAL, (-8.0, 8.0), (3, 1));
+    building_mut(&mut table, taken).owner = ME;
+    let (_, orders) = asked_for(&table, &hard(), |turn| turn.scramble());
+    assert!(trains(&orders, UnitType::Squadron), "{}", said(&orders));
+}
+
+#[test]
 fn its_fighter_bombers_and_a_second_airfield_wait_for_the_rest() {
     let research = |table: &Table| {
         let (progress, orders) = asked_for(table, &hard(), |turn| turn.raise_an_air_arm());
