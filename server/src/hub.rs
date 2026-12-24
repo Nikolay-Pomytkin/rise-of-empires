@@ -793,6 +793,7 @@ impl Hub {
             victory: lobby.settings.victory,
             requirements: lobby.settings.requirements,
             goals: lobby.settings.goals,
+            fair_starts: true,
             // Each human leads the empire and leader they chose, in seat
             // order (their player order); the sim deals the computers'.
             rulers: lobby
