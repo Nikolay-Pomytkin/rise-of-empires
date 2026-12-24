@@ -952,7 +952,7 @@ mod tests {
                 landing: None,
             },
         ));
-        let mut puffs = |world: &mut World| {
+        let puffs = |world: &mut World| {
             let mut puffs = world.query::<(&Effect, &Transform, &Sprite)>();
             let puffs = puffs.iter(world).filter(|(puff, ..)| !puff.counts());
             let look = |(_, at, sprite): (_, &Transform, &Sprite)| {

@@ -1277,8 +1277,10 @@ mod tests {
     fn planes_fall_as_they_are_shot_down_and_not_as_a_squadron_takes_off() {
         let mut sky = Sky::new();
         let shot = |phase, hp| [airfield(1, 0.), flight(2, phase, Vec2::new(30., 0.), hp)];
-        sky.root(&shot(AirPhase::Ready, 60)[1]);
-        // Off with two planes of its three: none has just been shot down.
+        sky.root(&shot(AirPhase::Raiding, 150)[1]);
+        // Seen whole, and then at home with two planes, as after a jump in a
+        // replay. None has been shot down as those two take off.
+        sky.show(shot(AirPhase::Raiding, 150));
         sky.show(shot(AirPhase::Ready, 60));
         sky.show(shot(AirPhase::Raiding, 60));
         assert_eq!(sky.count::<Shot>(), 0);
