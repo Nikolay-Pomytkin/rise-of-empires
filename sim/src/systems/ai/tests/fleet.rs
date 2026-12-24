@@ -252,7 +252,7 @@ fn it_keeps_a_share_of_its_army_at_sea_while_its_rivals_are_over_it() {
 #[test]
 fn it_outbuilds_a_fleet_it_has_seen_as_far_as_its_army_allows() {
     // Of 34 soldiers' places it may put 22 more at sea: eleven warships.
-    for (theirs, wants) in [(3, 4), (6, 7), (9, 11), (20, 11)] {
+    for (theirs, wants) in [(3, 4), (6, 7), (9, 10), (20, 11)] {
         let mut s = Strait::new();
         s.army(34);
         let at = s.off(s.there, 2.);
@@ -418,26 +418,6 @@ fn it_wants_gold_for_the_ships_it_lacks() {
     assert!(!fishes(0));
 }
 
-#[test]
-fn a_ship_counts_for_the_places_it_takes_when_it_picks_an_upgrade() {
-    // Every first upgrade costs the same: one for six soldiers, or for four
-    // ships that take eight places.
-    for (warships, upgrade) in [(12, "galley_2"), (0, "infantry_2")] {
-        let mut s = Strait::new();
-        s.army(6);
-        let port = port(&s);
-        s.ships(4, ME, port);
-        in_age(&mut s.t, "medieval_age");
-        s.t.state.resources = ResourceBundle::splat(1000);
-        s.t.state.storage = ResourceBundle::splat(1000);
-        let profile = AiProfile { warships, ..hard() };
-        let commands = turn_orders_as(&s.t, &profile, |turn| {
-            turn.upgrade_its_soldiers();
-        });
-        assert_eq!(researches(&commands), [upgrade]);
-    }
-}
-
 /// Its harbour, off the dockyard.
 fn port(s: &Strait) -> Point {
     s.off(s.home, 3.)
@@ -453,48 +433,6 @@ fn water(s: &Strait, asked: impl Fn(Point) -> bool) -> Point {
         .filter(|&p| sea(p).is_some() && sea(p) == sea(port(s)))
         .find(|&p| asked(p))
         .expect("such water")
-}
-
-#[test]
-fn boats_make_for_home_when_a_rivals_ship_comes_near() {
-    let mut s = Strait::new();
-    let home = port(&s);
-    let foe_at = water(&s, |p| (26. ..30.).contains(&apart(p, home)));
-    let fish_at = water(&s, |p| {
-        (6. ..9.).contains(&apart(p, foe_at)) && apart(p, home) > 18.
-    });
-    let boat = s.unit(UnitType::FishingBoat, ME, fish_at);
-    s.unit_mut(boat).fishing = true;
-    assert!(!told(&s.decides(), &[boat]));
-    let foes = s.ships(1, RIVAL, foe_at);
-    let cmds = s.decides();
-    assert!(apart(sent(&cmds, boat).expect("called in"), home) < 8.);
-    // Once is enough.
-    let unit = s.unit_mut(boat);
-    (unit.fishing, unit.moving) = (false, true);
-    assert!(!told(&s.decides(), &[boat]));
-    // The one it was told of is as good as there for a minute more.
-    let unit = s.unit_mut(boat);
-    (unit.fishing, unit.moving) = (true, false);
-    s.lose_sight_of(&foes);
-    assert!(told(&s.decides(), &[boat]));
-    s.now += MINUTE;
-    assert!(!told(&s.decides(), &[boat]));
-}
-
-#[test]
-fn boats_flee_the_other_way_from_ships_off_their_own_dockyard() {
-    let mut s = Strait::new();
-    let home = port(&s);
-    let boat_at = water(&s, |p| (6. ..9.).contains(&apart(p, home)));
-    let boat = s.unit(UnitType::FishingBoat, ME, boat_at);
-    s.unit_mut(boat).fishing = true;
-    s.ships(1, RIVAL, home);
-    let to = sent(&s.decides(), boat).expect("sent off");
-    assert!(apart(to, home) > apart(boat_at, home) + 4.);
-    // With enough of its own ships by, it fishes on.
-    s.ships(2, ME, home);
-    assert!(!told(&s.decides(), &[boat]));
 }
 
 #[test]
@@ -851,85 +789,17 @@ fn lands(s: &Strait, cmds: &[GameCommand], army: &[EntityId]) -> Option<Point> {
 }
 
 #[test]
-fn an_army_rows_past_a_few_ships_and_its_own_go_along() {
-    // They sink one at most of a wave that lands inland.
-    for foes in [0, 3] {
+fn an_army_rows_past_a_rivals_ships() {
+    // They would sink one or two of it, and nobody else could clear the way.
+    for own in [0, 4] {
         let (mut s, army) = mustered();
         let home = port(&s);
-        let own = s.ships(4, ME, home);
+        s.ships(own, ME, home);
         let shore = s.off(s.there, 2.);
-        s.ships(foes, RIVAL, shore);
+        s.ships(3, RIVAL, shore);
         let cmds = s.decides();
-        assert!(lands(&s, &cmds, &army).is_some(), "{foes}");
-        let post = sent(&cmds, own[0]).expect("they too");
-        assert!(apart(post, shore) < 8., "{post:?} is off {shore:?}");
+        assert!(lands(&s, &cmds, &army).is_some(), "{own}");
     }
-}
-
-#[test]
-fn off_a_landing_they_strike_who_stands_by_the_shore() {
-    for (inland, struck) in [(4., true), (14., false)] {
-        let (mut s, army) = mustered();
-        let shore = s.off(s.there, 0.);
-        let own = s.ships(4, ME, shore);
-        let stands = s.toward_the_other(s.there, |_, p| apart(p, shore) < inland);
-        let foe = s.unit(UnitType::Archer, RIVAL, stands);
-        let cmds = s.decides();
-        assert!(lands(&s, &cmds, &army).is_some());
-        assert_eq!(strikes(&cmds, own[0]), struck.then_some(foe), "{inland}");
-    }
-}
-
-#[test]
-fn they_lie_off_a_landing_until_everyone_is_across() {
-    let (mut s, army) = mustered();
-    let shore = s.off(s.there, 2.);
-    let own = s.ships(4, ME, shore);
-    let cmds = s.decides();
-    let land = lands(&s, &cmds, &army).expect("they go");
-    let (half_way, home) = (s.off(s.there, 20.), s.home);
-    s.put(&army, half_way);
-    s.put(&army[..1], home);
-    let boat_at = water(&s, |p| (24. ..28.).contains(&apart(p, shore)));
-    s.unit(UnitType::FishingBoat, RIVAL, boat_at);
-    for &soldier in &army[1..] {
-        s.unit_mut(soldier).moving = true;
-    }
-    for _ in 0..30 {
-        assert!(!told(&s.decides(), &own));
-    }
-    // Now they go for what else there is.
-    s.put(&army[1..], land);
-    let told: Vec<bool> = (0..15).map(|_| told(&s.decides(), &own)).collect();
-    assert!(told.contains(&true));
-}
-
-#[test]
-fn ships_too_far_off_do_not_go_along() {
-    // The soldiers would long be ashore.
-    for (far, goes) in [(80. ..90., true), (110. ..120., false)] {
-        let (mut s, army) = mustered();
-        let shore = s.off(s.there, 2.);
-        let at = water(&s, |p| far.contains(&apart(p, shore)));
-        let own = s.ships(4, ME, at);
-        let cmds = s.decides();
-        assert!(lands(&s, &cmds, &army).is_some());
-        let to = sent(&cmds, own[0]).expect("home, then");
-        assert_eq!(apart(to, shore) < 8., goes, "{far:?}: to {to:?}");
-    }
-}
-
-#[test]
-fn ships_do_not_go_along_into_a_fleet_that_would_sink_them() {
-    let (mut s, army) = mustered();
-    let home = port(&s);
-    let own = s.ships(3, ME, home);
-    let shore = s.off(s.there, 2.);
-    s.ships(4, RIVAL, shore);
-    let cmds = s.decides();
-    // The soldiers are across before four ships have sunk two of them.
-    assert!(lands(&s, &cmds, &army).is_some());
-    assert!(!told(&cmds, &own));
 }
 
 #[test]
@@ -982,21 +852,28 @@ fn easy_rows_over_as_a_whole_wave_once_it_has_seen_a_rivals_ship() {
 }
 
 #[test]
-fn what_lies_out_of_their_reach_they_leave_alone() {
-    // A rival's town stands too far inland, a wall is worth no shot, and a
-    // farm by the shore is.
-    let goes = |kind: BuildingType, inland: f32| {
+fn they_shoot_at_who_and_what_is_near_the_shore() {
+    // Nobody and nothing further inland, and no wall.
+    let goes = |what: &str, inland: f32| {
         let mut s = Strait::new();
         let home = port(&s);
         let own = s.ships(3, ME, home);
         let shore = s.off(s.there, 0.);
         let at = s.toward_the_other(s.there, |_, p| apart(p, shore) < inland);
-        s.builds(kind, at, RIVAL);
+        match what {
+            "a soldier" => drop(s.unit(UnitType::Archer, RIVAL, at)),
+            "a citizen" => drop(s.unit(UnitType::Citizen, RIVAL, at)),
+            "a farm" => drop(s.builds(BuildingType::Farm, at, RIVAL)),
+            _ => drop(s.builds(BuildingType::Wall, at, RIVAL)),
+        }
         sent(&s.decides(), own[0]).is_some_and(|to| apart(to, at) < 9.)
     };
-    assert!(goes(BuildingType::Farm, 4.));
-    assert!(!goes(BuildingType::Farm, 14.));
-    assert!(!goes(BuildingType::Wall, 4.));
+    assert!(goes("a soldier", 4.));
+    assert!(!goes("a soldier", 14.));
+    assert!(goes("a farm", 4.));
+    assert!(!goes("a farm", 14.));
+    assert!(!goes("a citizen", 4.));
+    assert!(!goes("a wall", 4.));
 }
 
 #[test]

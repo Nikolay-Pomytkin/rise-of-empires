@@ -31,8 +31,6 @@ const AT_SEA: u32 = 15;
 const AT_SEA_FOR_ADMIRALS: u32 = 25;
 /// And at most, against a rival's.
 const MOST_AT_SEA: u32 = 40;
-/// It wants this many times what the strongest rival has at sea.
-const OUTBUILDS: f32 = 1.3;
 /// It keeps gold for this many of them in store while it lacks some.
 const SHIPS_AHEAD: u32 = 2;
 /// It saves up for ships if the gold comes in within this many minutes.
@@ -58,9 +56,6 @@ const AT_GRIPS: f32 = 8.;
 /// It goes to a rival's shores with this many times what the strongest rival
 /// it knows of has at sea. With less it takes what comes near.
 const RULES_THE_WAVES: f32 = 1.5;
-/// It goes along with a landing this far away, in tiles: from further off it
-/// would come when everyone is ashore.
-const FAR_FOR_A_LANDING: f32 = 100.;
 
 /// A ship with this much of its health or less, in percent, goes home to
 /// mend, and whoever is in port stays there until it has this much.
@@ -331,13 +326,6 @@ impl<'a> Turn<'a> {
         SHIPS.into_iter().map(places).sum()
     }
 
-    /// How many of `unit` an upgrade would make stronger. A warship counts
-    /// for the places it takes: one is worth as many soldiers.
-    pub(super) fn fielded(&self, unit: UnitType) -> u32 {
-        let ship = self.profile.warships > 0 && is_ship(unit);
-        self.count_units(unit) * if ship { self.places_of(unit) } else { 1 }
-    }
-
     /// Whether it should have more warships, with `army` places of its army
     /// up: a share of that while its rivals live over the sea, and enough to
     /// beat the strongest fleet it has seen.
@@ -361,7 +349,7 @@ impl<'a> Turn<'a> {
             (0..self.count_units(unit)).map(move |_| ship)
         };
         let ours: Might = SHIPS.into_iter().flat_map(each).sum();
-        let outbuilt = !ours.beats(self.strongest_rival_fleet(), OUTBUILDS);
+        let outbuilt = !ours.beats(self.strongest_rival_fleet(), TAKES_ON);
         let share = if outbuilt { MOST_AT_SEA } else { share };
         let most = self.profile.warships * self.places_of(UnitType::Warship);
         match self.places_at_sea() < (army * share / (100 - share)).min(most) {
@@ -475,29 +463,6 @@ impl<'a> Turn<'a> {
         own.filter(|u| is_ship(u.unit_type)).collect()
     }
 
-    /// Its fishing boats near a rival's warship make for home, or away from
-    /// it if it lies off their own dockyard.
-    fn call_the_boats_in(&mut self, harbour: Option<Point>) {
-        let dangers = self.dangers();
-        if dangers.is_empty() {
-            return;
-        }
-        let (me, boats) = (self.player, UnitType::FishingBoat);
-        let own = self.view.units.iter().filter(|u| u.owner == me);
-        for boat in own.filter(|u| u.unit_type == boats) {
-            let far = |foe: &Point| distance(*foe, boat.point());
-            let foe = dangers.iter().min_by(|a, b| far(a).total_cmp(&far(b)));
-            let foe = foe.filter(|foe| far(foe) <= NEAR);
-            let under_way = boat.moving && !boat.fishing;
-            if let Some(&foe) = foe.filter(|_| !under_way) {
-                let refuge = self.refuge(boat.point(), None, foe, harbour);
-                if let Some(at) = refuge.filter(|&at| distance(at, boat.point()) > ON_STATION) {
-                    self.march(vec![boat.id], at);
-                }
-            }
-        }
-    }
-
     /// Where whoever is on the water at `at` goes to get away from a rival's
     /// ships at `foe`: to its `harbour`. With them off that, to where it was
     /// `told` to go already, if it gets there before them, or else to the
@@ -514,21 +479,20 @@ impl<'a> Turn<'a> {
         let first = |p: &Point| (ON_STATION..far(*p)).contains(&distance(*p, at));
         home.or(told.filter(first)).or_else(|| {
             let round = |out: f32| COMPASS.map(|(dx, dz)| (at.0 + dx * out, at.1 + dz * out));
-            [round(NEAR), round(NEAR * 2.)]
+            [round(NEAR), round(NEAR * 1.5)]
                 .into_iter()
                 .flatten()
-                .filter(|p| self.sails_to(at, *p) && first(p))
+                .filter(|&p| self.sails_to(at, p) && far(p) > far(at))
                 .max_by(|&a, &b| far(a).total_cmp(&far(b)))
         })
     }
 
     /// Give its ships something to do.
-    pub(super) fn command_fleet(&mut self, campaign: &Campaign) {
+    pub(super) fn command_fleet(&mut self) {
         if self.profile.warships == 0 {
             return;
         }
         let port = self.harbour();
-        self.call_the_boats_in(port);
         let foes = self.rival_ships_about(LATELY);
         let ships = self.ships();
         let known = |id: &EntityId, _: &mut Tile| ships.iter().any(|u| u.id == *id);
@@ -556,7 +520,7 @@ impl<'a> Turn<'a> {
                     _ if group.is_empty() => {}
                     // The others join them.
                     Some(first) => self.sail(&group, first, false),
-                    None => self.lead(&group, at, port, campaign),
+                    None => self.lead(&group, at, port),
                 }
             }
             first = first.or(Some(at));
@@ -635,38 +599,19 @@ impl<'a> Turn<'a> {
 
     /// Give the largest group of its ships, which is at `at` with nobody
     /// about, something to do.
-    fn lead(&mut self, ships: &[&UnitView], at: Point, port: Option<Point>, campaign: &Campaign) {
+    fn lead(&mut self, ships: &[&UnitView], at: Point, port: Option<Point>) {
         let ours = self.might_of(ships);
-        let strongest = self.strongest_rival_fleet();
         // Where there are more of a rival's than it could beat it doesn't go.
         let avoids = self.unbeaten(|_| ours);
-        // With its army on the way over the sea they go along, and shoot
-        // whoever stands where it lands.
-        let post = self
-            .landing_under_way(campaign)
-            .filter(|_| ours.beats(strongest, TAKES_ON))
-            .filter(|&post| !in_danger(&avoids, post) && self.sails_to(at, post))
-            .filter(|&post| distance(at, post) <= FAR_FOR_A_LANDING);
-        let (around, within) = match post {
-            Some(post) => (post, NEAR),
-            None if ours.beats(strongest, RULES_THE_WAVES) => (at, f32::MAX),
-            None => (at, NEAR),
-        };
-        if distance(at, around) <= NEAR {
-            if let Some(prey) = self.prey(ships, at, around, within, &avoids) {
-                self.strike_at(ships, &prey);
-                return;
-            }
+        // With the sea to itself it goes for whatever it can get at.
+        let rules = ours.beats(self.strongest_rival_fleet(), RULES_THE_WAVES);
+        let within = if rules { f32::MAX } else { NEAR };
+        if let Some(prey) = self.prey(ships, at, within, &avoids) {
+            self.strike_at(ships, &prey);
+            return;
         }
         let port = port.filter(|&port| !in_danger(&avoids, port));
-        self.sail(ships, post.or(port).unwrap_or(at), false);
-    }
-
-    /// The water off where its army goes ashore, while it is on its way there.
-    fn landing_under_way(&self, campaign: &Campaign) -> Option<Point> {
-        let city = campaign.crosses_to()?;
-        let t = self.enemy_cities().find(|t| t.id == city)?;
-        self.beach(self.towns().next()?, t).map(|(_, sea)| sea)
+        self.sail(ships, port.unwrap_or(at), false);
     }
 
     /// How far a ship of its own shoots, in tiles.
@@ -676,17 +621,10 @@ impl<'a> Turn<'a> {
         def.map_or(0., |def| def.attack_range)
     }
 
-    /// What of its rivals' is most worth the time of `ships` at `at`, within
-    /// so many tiles of `around`: boats and soldiers it sees, and buildings
-    /// near the shore.
-    fn prey(
-        &self,
-        ships: &[&UnitView],
-        at: Point,
-        around: Point,
-        within: f32,
-        avoids: &[Point],
-    ) -> Option<Prey> {
+    /// What of its rivals' is most worth the time of `ships` at `at`, `within`
+    /// so many tiles: boats and soldiers it sees, and buildings near the
+    /// shore.
+    fn prey(&self, ships: &[&UnitView], at: Point, within: f32, avoids: &[Point]) -> Option<Prey> {
         let reach = ships.iter().map(|u| self.reach_of(u) - SURE);
         let (shortest, longest) = (
             reach.clone().fold(f32::MAX, f32::min),
@@ -713,7 +651,7 @@ impl<'a> Turn<'a> {
         });
         units
             .chain(buildings)
-            .filter(|&(_, p, ..)| distance(p, around) <= within && !in_danger(avoids, p))
+            .filter(|&(_, p, ..)| distance(p, at) <= within && !in_danger(avoids, p))
             .filter_map(|(id, p, half, worth)| {
                 // Everyone goes where those with the shortest reach can
                 // strike it, or else those with the longest.

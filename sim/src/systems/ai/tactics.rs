@@ -119,12 +119,6 @@ enum Phase {
 }
 
 impl Campaign {
-    /// The city its army is on its way over the water to.
-    pub(super) fn crosses_to(&self) -> Option<EntityId> {
-        let crosses = |s: &&Sortie| s.phase == Phase::Crossing;
-        self.sortie.as_ref().filter(crosses).map(|s| s.city)
-    }
-
     pub(super) fn fingerprint(&self) -> u64 {
         let mut h = shared::StateHasher::new();
         h.u64(self.retry_at);

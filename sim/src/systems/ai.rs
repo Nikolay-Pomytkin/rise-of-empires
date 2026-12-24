@@ -1252,7 +1252,7 @@ fn decide(
     turn.move_workers();
     turn.mend();
     turn.command_army(&mut mind.campaign);
-    turn.command_fleet(&mind.campaign);
+    turn.command_fleet();
     turn.send_scouts(&mind.campaign);
     turn.trade_at_the_market();
     // Units with work to go back to (boats, caravans, merchants, a wonder's
@@ -2807,7 +2807,7 @@ impl<'a> Turn<'a> {
         {
             for tech in tree.offered_at(place.building_type, researched) {
                 let stronger = tech.effects.iter().find_map(|effect| match effect {
-                    TechEffect::UnitUpgrade { unit, .. } => Some(self.fielded(*unit)),
+                    TechEffect::UnitUpgrade { unit, .. } => Some(self.count_units(*unit)),
                     TechEffect::CityDefenceBonus { .. } | TechEffect::Taxation { .. } => Some(1),
                     _ => None,
                 });
