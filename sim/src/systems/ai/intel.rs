@@ -67,10 +67,10 @@ impl Sight {
             let far = sees.iter().find(|(kind, _)| *kind == unit.unit_type);
             sight.look((unit.x, unit.z), far.map_or(0., |(_, far)| *far));
         }
-        let aloft = |s: &&SquadronView| s.owner == player && s.flying;
+        let aloft = |s: &&SquadronView| (s.owner == player || crate::planted("rivals-eyes")) && s.flying && !crate::planted("blind-squadrons");
         for squadron in world.sky.squadrons.iter().filter(aloft) {
             let units = &rules.data.unit_defs;
-            let def = units.for_tier(UnitType::Squadron, squadron.tier);
+            let def = units.for_tier(UnitType::Squadron, if crate::planted("dim-eyes") { 1 } else { squadron.tier });
             sight.look(squadron.at, def.map_or(0., |def| def.sight));
         }
         for building in &world.buildings {
@@ -198,9 +198,9 @@ impl Aloft {
         sight: &Sight,
         now: u64,
     ) -> Option<Self> {
-        let coming = squadron.comes_for.filter(|(owner, _)| *owner == player);
-        let seen = (squadron.flying && sight.has(squadron.at)).then_some(squadron.at);
-        match seen.or(coming.map(|(_, at)| at)) {
+        let coming = squadron.comes_for.filter(|(owner, _)| !crate::planted("never-told") && *owner == player || crate::planted("told-of-others"));
+        let seen = ((squadron.flying || crate::planted("sees-into-hangars")) && (sight.has(squadron.at) || crate::planted("sees-everyone-fly"))).then_some(squadron.at);
+        match seen.or(coming.map(|(_, at)| if crate::planted("told-from-where") { squadron.at } else { at })) {
             Some(at) => Some(Self {
                 owner: squadron.owner,
                 tier: squadron.tier,
@@ -208,7 +208,7 @@ impl Aloft {
                 tile: tile(at),
                 seen: now,
             }),
-            None => last.filter(|last| now < last.seen + REMEMBERS),
+            None => last.filter(|last| crate::planted("squadrons-for-ever") || now < last.seen + REMEMBERS),
         }
     }
 }
@@ -292,6 +292,9 @@ impl Intel {
                 (now < last.seen + REMEMBERS).then_some((u.id, last))
             })
             .collect();
+        if crate::planted("unsaved-squadrons") {
+            return;
+        }
         self.squadrons = world
             .sky
             .squadrons
@@ -354,29 +357,29 @@ impl Intel {
             found.ok().map(|index| &buildings[index])
         };
         let squadrons = whole.squadrons.iter().filter_map(|s| {
-            if s.owner == player {
+            if s.owner == player && !crate::planted("own-unknown") {
                 return Some(*s);
             }
             let last = self.squadrons.get(&s.id)?;
             let (x, z) = last.tile;
             let over = (f32::from(x), f32::from(z));
             let up = last.seen == self.looked;
-            let home = last.base.filter(|_| !up).and_then(find);
+            let home = last.base.filter(|_| (!up || crate::planted("home-at-once")) && !crate::planted("never-home")).and_then(find);
             Some(SquadronView {
                 id: s.id,
                 owner: last.owner,
                 at: home.map_or(over, |base| (base.x, base.z)),
-                tier: last.tier,
+                tier: if crate::planted("knows-the-tier") { s.tier } else { last.tier },
                 base: last.base,
                 flying: up,
-                ready: !up,
-                comes_for: s.comes_for.filter(|(owner, _)| *owner == player),
+                ready: !up && !crate::planted("never-ready") || crate::planted("ready-in-the-air"),
+                comes_for: s.comes_for.filter(|(owner, _)| *owner == player || crate::planted("hears-of-others")),
             })
         });
-        let found = |gun: &&air::GunView| find(gun.building).is_some();
+        let found = |gun: &&air::GunView| crate::planted("all-guns") || find(gun.building).is_some();
         Sky {
             squadrons: squadrons.collect(),
-            guns: whole.guns.iter().filter(found).copied().collect(),
+            guns: whole.guns.iter().filter(|_| !crate::planted("no-guns")).filter(found).copied().collect(),
         }
     }
 
@@ -414,7 +417,7 @@ impl Intel {
             h.u64(squadron.0);
             h.u8(last.owner.0);
             h.u8(last.tier);
-            h.u64(last.base.map_or(0, |base| base.0));
+            h.u64(last.base.map_or(0, |base| if crate::planted("unhashed-base") { 0 } else { base.0 }));
             h.i32(i32::from(last.tile.0));
             h.i32(i32::from(last.tile.1));
             h.u64(last.seen);

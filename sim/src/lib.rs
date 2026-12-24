@@ -22,6 +22,12 @@
 //!     .run();
 //! ```
 
+/// The lab's: whether PLANT names this mistake.
+pub(crate) fn planted(name: &str) -> bool {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| std::env::var("PLANT").unwrap_or_default()) == name
+}
+
 pub mod components;
 pub mod data;
 pub mod rng;
@@ -204,4 +210,83 @@ impl bevy_app::Plugin for SimPlugin {
 #[derive(bevy_ecs::message::Message, Clone)]
 pub struct SnapshotEvent {
     pub snapshot: shared::WorldSnapshot,
+}
+
+#[cfg(test)]
+mod planted_mistakes {
+    use std::process::{Command, Stdio};
+
+    /// The tests named `what` that fail with mistake `name` planted.
+    fn failing(name: &str, what: &str) -> Vec<String> {
+        let at = std::env::temp_dir().join(format!("planted-{name}-{}.txt", what.replace(':', "-")));
+        let file = std::fs::File::create(&at).unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([what, "--test-threads=2"])
+            .env("PLANT", name)
+            .stdout(Stdio::from(file))
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let began = std::time::Instant::now();
+        let ended = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break Some(status);
+            }
+            if began.elapsed().as_secs() > 240 {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                break None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        let text = std::fs::read_to_string(&at).unwrap_or_default();
+        let mut failed: Vec<String> = text
+            .lines()
+            .filter(|l| l.starts_with("test ") && l.ends_with("FAILED"))
+            .map(|l| l.split(' ').nth(1).unwrap().rsplit("::").next().unwrap().to_owned())
+            .collect();
+        match ended {
+            None => failed.push("(goes on for ever)".into()),
+            Some(status) if !status.success() && failed.is_empty() => failed.push("(crashes)".into()),
+            _ => {}
+        }
+        failed
+    }
+
+    #[test]
+    fn which_are_caught() {
+        if std::env::var("PLANT").is_ok() {
+            return;
+        }
+        let names: Vec<&str> = "margin flak-on-the-way flak-over-it flak-fighters own-guns no-ships ships-in-sight-only ships-long-gone own-ships any-ship ships-reach-nothing ships-harmless too-far none-short free-oil tired one-raid same-reach two-in-one-city more-with-more-fields dry no-age squadrons-anyway second-soon second-before-the-army no-better better-first waits-for-room berths queued-ones on-the-seep crowded short-guns always-ready all-guns-at-once first-post-only never-tight better-with-soldiers grounded unguarded guns-first-of-all air-first no-scramble no-air-arm medium-more hard-fewer easy-flies medium-two-fields any-room worthless unexplored same-again told-from-afar told-on-the-way-home blind-squadrons rivals-eyes dim-eyes told-of-others never-told sees-into-hangars sees-everyone-fly told-from-where own-unknown knows-the-tier never-home home-at-once ready-in-the-air never-ready all-guns no-guns unhashed-base unsaved-squadrons foundations soldiers-too too-few flak-tired burns-oil-it-has-not own-bases unfinished-bases bases-of-the-first-tier only-found-bases guards-farms guns-anyway whatever-it-takes everywhere lone-guns far-spots hears-of-others squadrons-for-ever any-city worth-nothing-there counts-guns two-wells-will-do captured-city no-squeeze bombs-cities bombs-wonders nobody-inside guards-captured guns-by-castles no-foundations chases-planes".split(' ').collect();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let lines = std::sync::Mutex::new(Vec::new());
+        // Whatever fails with nothing planted says nothing.
+        let known: Vec<String> = ["systems::ai", "tests::ai_air"].iter().flat_map(|what| failing("nothing", what)).collect();
+        println!("FAILS ANYWAY: {known:?}");
+        let failing = |name: &str, what: &str| -> Vec<String> { failing(name, what).into_iter().filter(|t| !known.contains(t)).collect() };
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(name) = names.get(i) else { return };
+                    let mut by = failing(name, "systems::ai::tests::air");
+                    if by.is_empty() {
+                        by = failing(name, "tests::ai_air");
+                    }
+                    if by.is_empty() {
+                        by = failing(name, "systems::ai").into_iter().map(|t| format!("{t} (older)")).collect();
+                    }
+                    let said = if by.is_empty() { "NOT CAUGHT".into() } else { format!("caught by {}", by.join(", ")) };
+                    lines.lock().unwrap().push((i, format!("PLANTED {name}: {said}")));
+                });
+            }
+        });
+        let mut lines = lines.into_inner().unwrap();
+        lines.sort();
+        for (_, line) in &lines {
+            println!("{line}");
+        }
+        panic!("{} of {} caught", lines.iter().filter(|l| !l.1.ends_with("NOT CAUGHT")).count(), lines.len());
+    }
 }

@@ -200,7 +200,7 @@ impl AiProfile {
             wonders: 0,
             land_cities: 0,
             foresees: false,
-            squadrons: 0,
+            squadrons: if crate::planted("easy-flies") { 2 } else { 0 },
             airfields: 0,
             fortifies: false,
             besieges: false,
@@ -236,8 +236,8 @@ impl AiProfile {
                 last_age: 8,
                 wonders: 1,
                 land_cities: 4,
-                squadrons: 2,
-                airfields: 1,
+                squadrons: if crate::planted("medium-more") { 3 } else { 2 },
+                airfields: if crate::planted("medium-two-fields") { 2 } else { 1 },
                 fortifies: true,
                 besieges: true,
                 mends: true,
@@ -260,7 +260,7 @@ impl AiProfile {
                 wonders: 2,
                 land_cities: 6,
                 foresees: true,
-                squadrons: 3,
+                squadrons: if crate::planted("hard-fewer") { 2 } else { 3 },
                 airfields: 2,
                 fortifies: true,
                 besieges: true,
@@ -900,11 +900,11 @@ type AiUnits<'w, 's> = Query<
         &'static Health,
         Option<&'static Fisher>,
         Option<&'static Trader>,
-        (Option<&'static Inside>, Option<&'static Merchant>),
+        (Option<&'static Inside>, Option<&'static Merchant>, Has<Airborne>),
     ),
     // Aircraft in flight are in the [`Sky`]: nobody on the ground is ordered
     // after them.
-    Without<Airborne>,
+    (),
 >;
 
 type AiBuildings<'w, 's> = Query<
@@ -1059,9 +1059,12 @@ fn collect_view(
         health,
         fisher,
         trader,
-        (inside, merchant),
+        (inside, merchant, airborne),
     ) in units.iter()
     {
+        if airborne && !crate::planted("chases-planes") {
+            continue;
+        }
         view.units.push(UnitView {
             id: sim.id,
             owner: owner.player_id,
@@ -1288,7 +1291,9 @@ fn decide(
     turn.mend();
     turn.command_army(&mut mind.campaign);
     turn.command_fleet();
-    turn.send_raids();
+    if !crate::planted("grounded") {
+        turn.send_raids();
+    }
     turn.send_scouts(&mind.campaign);
     turn.trade_at_the_market();
     // Units with work to go back to (boats, caravans, merchants, a wonder's
@@ -2197,7 +2202,7 @@ impl<'a> Turn<'a> {
     fn has_room_inside(&self, building: &BuildingView, unit: UnitType) -> bool {
         let def = self.def(building.building_type);
         if unit == UnitType::Squadron {
-            return def.is_some_and(|def| self.has_a_berth(building, def.squadrons));
+            return crate::planted("any-room") || def.is_some_and(|def| self.has_a_berth(building, def.squadrons));
         }
         def.and_then(|def| def.work_inside())
             .filter(|work| work.workers == unit)
@@ -2528,8 +2533,8 @@ impl<'a> Turn<'a> {
             return true;
         }
         // Guns, once a rival's aircraft reach it: a few, and soon.
-        if army >= guard {
-            let progress = self.guard_the_sky();
+        if army >= guard || crate::planted("guns-first-of-all") {
+            let progress = if crate::planted("unguarded") { Progress::OutOfReach } else { self.guard_the_sky() };
             if self.settle(progress) {
                 return true;
             }
@@ -2568,7 +2573,7 @@ impl<'a> Turn<'a> {
             if self.settle(progress) {
                 return true;
             }
-            scrambled = self.scramble();
+            scrambled = if crate::planted("no-scramble") { Progress::OutOfReach } else { self.scramble() };
             if self.settle(scrambled) {
                 return true;
             }
@@ -2608,13 +2613,13 @@ impl<'a> Turn<'a> {
                 return true;
             }
         }
-        if self.muster_toward(self.most_of_the_army()) {
+        if !crate::planted("air-first") && self.muster_toward(self.most_of_the_army()) {
             return true;
         }
         // The rest of its aircraft only behind the army that keeps them alive:
         // a squadron takes the gold of half a dozen soldiers.
         if scrambled != Progress::Saving {
-            let progress = self.raise_an_air_arm();
+            let progress = if crate::planted("no-air-arm") { Progress::OutOfReach } else { self.raise_an_air_arm() };
             if self.settle(progress) {
                 return true;
             }
@@ -2923,7 +2928,7 @@ impl<'a> Turn<'a> {
             for tech in tree.offered_at(place.building_type, researched) {
                 let stronger = tech.effects.iter().find_map(|effect| match effect {
                     // Its aircraft wait until most of its army is up.
-                    TechEffect::UnitUpgrade { unit, .. } if *unit != UnitType::Squadron => {
+                    TechEffect::UnitUpgrade { unit, .. } if *unit != UnitType::Squadron || crate::planted("better-with-soldiers") => {
                         Some(self.count_units(*unit))
                     }
                     TechEffect::CityDefenceBonus { .. } | TechEffect::Taxation { .. } => Some(1),

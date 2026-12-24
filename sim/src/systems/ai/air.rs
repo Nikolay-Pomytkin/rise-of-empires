@@ -119,7 +119,7 @@ pub(super) fn look_up(
         }
         let at = (at.x, at.z);
         let bombs = match squadron.mission {
-            Mission::Raid { target, .. } if squadron.laden => target,
+            Mission::Raid { target, .. } if squadron.laden && !crate::planted("told-on-the-way-home") => target,
             _ => None,
         };
         sky.squadrons.push(SquadronView {
@@ -129,10 +129,10 @@ pub(super) fn look_up(
             tier: unit.tier,
             base: squadron.base,
             flying,
-            ready: squadron.ready(),
+            ready: squadron.ready() || crate::planted("always-ready"),
             comes_for: bombs
                 .and_then(target)
-                .filter(|(_, target)| apart(*target, at) <= shared::RAID_WARNING),
+                .filter(|(_, target)| crate::planted("told-from-afar") || apart(*target, at) <= shared::RAID_WARNING),
         });
     }
     sky.squadrons.sort_by_key(|squadron| squadron.id);
@@ -155,7 +155,7 @@ pub(super) fn look_up(
                 building: b.id,
                 owner: b.owner,
                 at: (b.x, b.z),
-                range: guns.range + b.footprint as f32 / 2.,
+                range: if crate::planted("short-guns") { guns.range / 2. } else { guns.range + b.footprint as f32 / 2. },
                 attack: guns.attack,
                 every: guns.cooldown_ticks.max(1),
             });
@@ -277,7 +277,7 @@ impl<'a> Turn<'a> {
         self.profile.squadrons > 0
             && self
                 .def(BuildingType::AntiAirGun)
-                .is_some_and(|def| self.age_allows(def))
+                .is_some_and(|def| self.age_allows(def) || crate::planted("no-age"))
     }
 
     fn own_squadrons(&self) -> impl Iterator<Item = &'a SquadronView> + '_ {
@@ -298,7 +298,7 @@ impl<'a> Turn<'a> {
             .filter(|(queued, _)| *queued == QueueKind::Unit(kind))
             .count();
         let ordered = self.trained.iter().filter(|(_, u, _)| *u == kind).count();
-        (self.own_squadrons().count() + queued + ordered) as u32
+        (self.own_squadrons().count() + if crate::planted("queued-ones") { 0 } else { queued + ordered }) as u32
     }
 
     /// Whether `base` has room for one more squadron: a berth nobody has, at
@@ -311,7 +311,7 @@ impl<'a> Turn<'a> {
             .iter()
             .filter(|s| s.base == Some(base.id))
             .count();
-        (housed as u32) < berths
+        (housed as u32) < berths || crate::planted("berths")
     }
 
     /// How squadrons of `tier` fly.
@@ -337,7 +337,7 @@ impl<'a> Turn<'a> {
     /// they don't touch.
     fn cost_of_losing(&self, b: &BuildingView) -> f32 {
         let town = b.building_type == BuildingType::TownCenter;
-        let falls = |def: &&BuildingDef| !town && !def.is_wonder();
+        let falls = |def: &&BuildingDef| (!town || crate::planted("bombs-cities")) && (!def.is_wonder() || crate::planted("bombs-wonders"));
         let def = self.def(b.building_type).filter(falls);
         def.map_or(0., |def| def.cost.total() as f32)
     }
@@ -360,7 +360,7 @@ impl<'a> Turn<'a> {
         let rival = |owner: PlayerId| owner != self.player && !owner.is_neutral();
         let mut marks = Vec::new();
         // A foundation is up before anyone is there.
-        let up = |b: &&BuildingView| rival(b.owner) && !b.under_construction;
+        let up = |b: &&BuildingView| rival(b.owner) && (!b.under_construction || crate::planted("foundations"));
         for b in self.view.buildings.iter().filter(up) {
             let armor = self.def(b.building_type).map_or(0, |def| def.armor);
             marks.push(Mark {
@@ -371,7 +371,7 @@ impl<'a> Turn<'a> {
             });
         }
         // Bombs are for engines and ships: anyone else is too hard to hit.
-        let hit = |u: &&UnitView| rival(u.owner) && wing.def.percent_vs(u.unit_type) >= 100;
+        let hit = |u: &&UnitView| rival(u.owner) && (crate::planted("soldiers-too") || wing.def.percent_vs(u.unit_type) >= 100);
         for u in self.view.units.iter().filter(hit) {
             let units = &self.rules.data.unit_defs;
             let Some(def) = units.for_tier(u.unit_type, u.tier) else {
@@ -385,7 +385,7 @@ impl<'a> Turn<'a> {
             });
         }
         // Nobody can bomb a place they have never seen.
-        marks.retain(|mark| mark.worth >= LEAST_WORTH && self.has_explored(mark.at));
+        marks.retain(|mark| mark.worth >= if crate::planted("worthless") { 0. } else if crate::planted("counts-guns") { 200. } else { LEAST_WORTH } && (self.has_explored(mark.at) || crate::planted("unexplored")));
         marks
     }
 
@@ -397,27 +397,27 @@ impl<'a> Turn<'a> {
             attack.saturating_sub(wing.def.armor) as f32 * 20. / every as f32
         };
         let guns = self.view.sky.guns.iter();
-        let guns = guns.filter(|g| g.owner != self.player).map(|gun| Battery {
+        let guns = guns.filter(|g| g.owner != self.player || crate::planted("own-guns")).map(|gun| Battery {
             at: gun.at,
             range: gun.range,
             strikes: strikes(gun.attack, gun.every),
         });
         let in_sight = self.view.units.iter();
         let in_sight = in_sight.map(|u| (u.owner, u.unit_type, u.tier, u.point()));
-        let gone = self.view.remembered.iter().filter(|s| s.there);
+        let gone = self.view.remembered.iter().filter(|s| (s.there || crate::planted("ships-long-gone")) && !crate::planted("ships-in-sight-only"));
         let gone = gone.map(|s| (s.owner, s.unit_type, s.tier, s.point()));
         let ships = in_sight
             .chain(gone)
-            .filter(|(owner, unit, ..)| *owner != self.player && fleet::is_ship(*unit))
+            .filter(|(owner, unit, ..)| (*owner != self.player || crate::planted("own-ships")) && fleet::is_ship(*unit))
             .filter_map(|(_, unit, tier, at)| {
-                let guns = self.rules.data.unit_defs.for_tier(unit, tier)?.flak?;
+                let guns = self.rules.data.unit_defs.for_tier(unit, if crate::planted("any-ship") { 4 } else { tier })?.flak?;
                 Some(Battery {
                     at,
-                    range: guns.range + 2. * shared::UNIT_RADIUS,
-                    strikes: strikes(guns.attack, guns.cooldown_ticks),
+                    range: if crate::planted("ships-reach-nothing") { 0. } else { guns.range + 2. * shared::UNIT_RADIUS },
+                    strikes: if crate::planted("ships-harmless") { 0. } else { strikes(guns.attack, guns.cooldown_ticks) },
                 })
             });
-        guns.chain(ships).collect()
+        guns.chain(ships.filter(|_| !crate::planted("no-ships"))).collect()
     }
 
     /// What a raid from `from` on `to` flies into, with `batteries` about.
@@ -427,12 +427,12 @@ impl<'a> Turn<'a> {
         let light = fast * wing.flight.light_percent as f32 / 100.;
         let mut flak = Flak::default();
         for battery in batteries {
-            let way = within(from, to, battery.at, battery.range);
+            let way = if crate::planted("flak-on-the-way") && apart(battery.at, to) > battery.range { 0. } else { within(from, to, battery.at, battery.range) };
             if way <= 0. {
                 continue;
             }
             let mut long = way / fast + way / light;
-            if apart(battery.at, to) <= battery.range {
+            if apart(battery.at, to) <= battery.range && !crate::planted("flak-over-it") {
                 long += wing.flight.turn * TURNS_ABOUT / fast;
             }
             flak.going_in += battery.strikes * way / fast;
@@ -440,7 +440,7 @@ impl<'a> Turn<'a> {
         }
         // And squadrons that live near it come up.
         for s in self.view.sky.squadrons.iter() {
-            if s.owner == self.player || !s.ready {
+            if s.owner == self.player || (!s.ready && !crate::planted("flak-tired")) || crate::planted("flak-fighters") {
                 continue;
             }
             let near = apart(s.at, to) <= shared::GUARD_RADIUS;
@@ -459,7 +459,7 @@ impl<'a> Turn<'a> {
     fn plan(&self, wing: &Wing, batteries: &[Battery], mark: Mark, ready: &Ready) -> Option<Plan> {
         let near: Vec<&(EntityId, Point, u32)> = ready
             .iter()
-            .filter(|(_, at, _)| apart(*at, mark.at) <= wing.reach())
+            .filter(|(_, at, _)| apart(*at, mark.at) <= wing.reach() || crate::planted("too-far"))
             .collect();
         let have: u32 = near.iter().map(|(.., count)| count).sum();
         let from = near
@@ -472,12 +472,12 @@ impl<'a> Turn<'a> {
             .1;
         let flak = self.flak(wing, batteries, from, mark.at);
         let hp = wing.def.hp as f32;
-        let short = flak.short_of_it(hp);
+        let short = if crate::planted("none-short") { 0 } else { flak.short_of_it(hp) };
         let loads = mark.hp.div_ceil(mark.load.max(1)).max(1);
         // Enough to bring it down with those who get there.
         let sent = loads + short;
-        let cost = flak.lost(sent, hp) * wing.price + (sent * wing.flight.oil) as f32;
-        (sent <= have && mark.worth >= cost * MARGIN).then_some(Plan {
+        let cost = flak.lost(sent, hp) * wing.price + if crate::planted("free-oil") { 0. } else { (sent * wing.flight.oil) as f32 };
+        ((sent <= have || crate::planted("too-few")) && mark.worth >= cost * if crate::planted("margin") { 0.5 } else { MARGIN }).then_some(Plan {
             mark,
             squadrons: sent,
             gain: mark.worth - cost,
@@ -493,7 +493,7 @@ impl<'a> Turn<'a> {
             .filter(|b| self.def(b.building_type).is_some_and(|d| d.squadrons > 0))
         {
             let at = (base.x, base.z);
-            let home = |s: &&&SquadronView| s.base == Some(base.id) && s.ready;
+            let home = |s: &&&SquadronView| s.base == Some(base.id) && (s.ready || crate::planted("tired"));
             let count = self.own_squadrons().filter(|s| home(&s)).count() as u32;
             if count > 0 {
                 ready.push((base.id, at, count));
@@ -523,7 +523,7 @@ impl<'a> Turn<'a> {
         });
         let batteries = self.batteries(&wing);
         let mut burnt = 0;
-        while !ready.is_empty() {
+        while !ready.is_empty() && !(burnt > 0 && crate::planted("one-raid")) {
             let mut best: Option<Plan> = None;
             for mark in &marks {
                 if best.is_some_and(|best| best.gain >= mark.worth) {
@@ -537,10 +537,10 @@ impl<'a> Turn<'a> {
             }
             let Some(plan) = best else { break };
             burnt += plan.squadrons * wing.flight.oil;
-            if burnt > self.state.resources.oil {
+            if burnt > self.state.resources.oil && !crate::planted("burns-oil-it-has-not") {
                 return;
             }
-            marks.retain(|mark| mark.at != plan.mark.at);
+            marks.retain(|mark| mark.at != plan.mark.at || crate::planted("same-again"));
             self.bomb(&wing, &mut ready, plan.mark.at, plan.squadrons);
         }
     }
@@ -595,7 +595,7 @@ impl<'a> Turn<'a> {
                     _ => None,
                 })
             });
-        let tier = upgrade.unwrap_or_else(|| self.modifiers().tier(UnitType::Squadron));
+        let tier = upgrade.filter(|_| !crate::planted("same-reach")).unwrap_or_else(|| self.modifiers().tier(UnitType::Squadron));
         self.flight_of(tier).map_or(0., |(_, flight)| flight.reach)
     }
 
@@ -623,22 +623,22 @@ impl<'a> Turn<'a> {
             far.fold(f32::INFINITY, f32::min)
         };
         self.towns()
-            .filter(|town| !town.assimilating && !fields.contains(&Some(town.id)))
+            .filter(|town| (!town.assimilating || crate::planted("captured-city")) && (!fields.contains(&Some(town.id)) || crate::planted("two-in-one-city")))
             .filter(|town| !self.gave_up_on(kind, Some(town.id)))
-            .filter(|town| Self::worth_in_reach(&marks, (town.x, town.z), reach) >= LEAST_IN_REACH)
-            .min_by(|a, b| away(a).total_cmp(&away(b)).then(a.id.cmp(&b.id)))
+            .filter(|town| Self::worth_in_reach(&marks, (town.x, town.z), reach) >= if crate::planted("worth-nothing-there") { 0. } else if crate::planted("two-wells-will-do") { 700. } else { LEAST_IN_REACH })
+            .min_by(|a, b| if crate::planted("any-city") { std::cmp::Ordering::Equal } else { away(a).total_cmp(&away(b)) }.then(a.id.cmp(&b.id)))
     }
 
     /// Squadrons it wants: its level's to each of its airfields, but to no
     /// more than its level keeps, however many it has captured.
     fn squadrons_wanted(&self) -> u32 {
         let fields = self.fields().count() as u32;
-        self.profile.squadrons * fields.min(self.profile.airfields)
+        self.profile.squadrons * fields.min(if crate::planted("more-with-more-fields") { 99 } else { self.profile.airfields })
     }
 
     /// Whether it can have aircraft now: its age has them, and oil comes in.
     fn may_fly(&self) -> bool {
-        self.looks_up() && self.state.income.oil > 0
+        self.looks_up() && (self.state.income.oil > 0 || crate::planted("dry"))
     }
 
     /// Its airfields that work.
@@ -665,7 +665,7 @@ impl<'a> Turn<'a> {
         let busy = self
             .fields()
             .any(|b| Self::worth_in_reach(&marks, (b.x, b.z), wing.reach()) >= LEAST_IN_REACH);
-        if busy {
+        if busy || crate::planted("squadrons-anyway") {
             self.train_a_squadron()
         } else {
             Progress::OutOfReach
@@ -685,19 +685,19 @@ impl<'a> Turn<'a> {
         if fields == 0 {
             return self.lay_an_airfield(reach);
         }
-        if self.count_squadrons() < self.squadrons_wanted() {
+        if self.count_squadrons() < self.squadrons_wanted() && !crate::planted("better-first") {
             let trained = self.train_a_squadron();
             if trained != Progress::OutOfReach {
                 return trained;
             }
         }
         let better = self.better_squadrons();
-        if matches!(better, Progress::Ordered | Progress::Saving) {
+        if matches!(better, Progress::Ordered | Progress::Saving) && !crate::planted("no-better") {
             return better;
         }
         if fields < self.profile.airfields
-            && self.next_age().is_none()
-            && self.army_size() >= self.army_wanted()
+            && (self.next_age().is_none() || crate::planted("second-soon"))
+            && (self.army_size() >= self.army_wanted() || crate::planted("second-before-the-army"))
         {
             return self.lay_an_airfield(reach);
         }
@@ -734,7 +734,7 @@ impl<'a> Turn<'a> {
         }
         let site = self
             .find_site_in(def, Some(town))
-            .or_else(|| self.find_any_site(def, Some(town), &site_offsets(), |_| true));
+            .or_else(|| if crate::planted("no-squeeze") { None } else { self.find_any_site(def, Some(town), &site_offsets(), |_| true) });
         let Some(site) = site else {
             self.give_up_on(kind, Some(town.id), LOOK_AGAIN);
             return Progress::OutOfReach;
@@ -763,6 +763,7 @@ impl<'a> Turn<'a> {
         }
         match self.price_of(kind) {
             Some(price) if !self.budget.can_afford(&price) => self.save_for(price),
+            _ if crate::planted("waits-for-room") => Progress::Underway,
             _ => Progress::OutOfReach,
         }
     }
@@ -800,18 +801,18 @@ impl<'a> Turn<'a> {
     /// Where its rivals' aircraft fly from, and how far: their airfields, and
     /// the place where it saw a squadron whose airfield it hasn't found.
     fn rival_bases(&self) -> Vec<(Point, f32)> {
-        let rival = |owner: PlayerId| owner != self.player && !owner.is_neutral();
+        let rival = |owner: PlayerId| (owner != self.player || crate::planted("own-bases")) && !owner.is_neutral();
         let fields = self.view.buildings.iter().filter(|b| {
             rival(b.owner)
-                && !b.under_construction
+                && (!b.under_construction || crate::planted("unfinished-bases"))
                 && self.def(b.building_type).is_some_and(|d| d.squadrons > 0)
         });
         let mut bases: BTreeMap<EntityId, (Point, u8)> =
             fields.map(|b| (b.id, ((b.x, b.z), 1))).collect();
         for s in self.view.sky.squadrons.iter().filter(|s| rival(s.owner)) {
-            if let Some(base) = s.base {
+            if let Some(base) = s.base.filter(|base| !crate::planted("only-found-bases") || bases.contains_key(base)) {
                 let (_, tier) = bases.entry(base).or_insert((s.at, 1));
-                *tier = s.tier.max(*tier);
+                *tier = if crate::planted("bases-of-the-first-tier") { 1 } else { s.tier.max(*tier) };
             }
         }
         let far = |(at, tier)| Some((at, self.flight_of(tier)?.1.reach));
@@ -834,7 +835,7 @@ impl<'a> Turn<'a> {
         }
         if self
             .own_buildings()
-            .any(|b| b.building_type == kind && b.under_construction)
+            .any(|b| b.building_type == kind && b.under_construction && !crate::planted("all-guns-at-once"))
         {
             return Progress::Underway;
         }
@@ -842,7 +843,7 @@ impl<'a> Turn<'a> {
             return self.save_for(def.cost);
         }
         let mut posts = posts.into_iter();
-        let Some(site) = posts.find_map(|at| self.gun_site(def, at)) else {
+        let Some(site) = posts.find_map(|at| self.gun_site(def, at).or(crate::planted("first-post-only").then_some((0, 0)))) else {
             self.give_up_on(kind, None, LOOK_AGAIN);
             return Progress::OutOfReach;
         };
@@ -868,22 +869,22 @@ impl<'a> Turn<'a> {
             .filter(|b| b.building_type == kind)
             .map(|b| (b.x, b.z))
             .collect();
-        if guns.len() >= PLACES * GUNS_TOGETHER {
+        if guns.len() >= if crate::planted("everywhere") { 99 } else { PLACES * GUNS_TOGETHER } {
             return Vec::new();
         }
         let insides = self.insides();
         let mut posts: Vec<(f32, Point)> = self
             .own_buildings()
             // A castle stands more bombs than anyone sends.
-            .filter(|b| !b.assimilating && b.building_type != BuildingType::Castle)
+            .filter(|b| (!b.assimilating || crate::planted("guards-captured")) && (b.building_type != BuildingType::Castle || crate::planted("guns-by-castles")) && !(b.under_construction && crate::planted("no-foundations")))
             .filter_map(|b| {
                 // One that is going up will be worth it by then.
                 let (at, cost) = ((b.x, b.z), self.cost_of_losing(b));
                 let near = guns.iter().filter(|gun| apart(**gun, at) <= GUARDS_WITHIN);
-                let missing = GUNS_TOGETHER.saturating_sub(near.count());
-                let guard = cost >= LEAST_WORTH && missing > 0 && reached(at);
-                let cost = cost + insides.get(&b.id).copied().unwrap_or(0) as f32;
-                guard.then_some((cost / missing as f32, at))
+                let missing = if crate::planted("lone-guns") { 1 } else { GUNS_TOGETHER }.saturating_sub(near.count());
+                let guard = (cost >= LEAST_WORTH || crate::planted("guards-farms")) && missing > 0 && (reached(at) || crate::planted("guns-anyway"));
+                let cost = cost + if crate::planted("nobody-inside") { 0. } else { insides.get(&b.id).copied().unwrap_or(0) as f32 };
+                guard.then_some((cost / if crate::planted("whatever-it-takes") { 1. } else { missing as f32 }, at))
             })
             .collect();
         posts.sort_by(|a, b| {
@@ -905,7 +906,7 @@ impl<'a> Turn<'a> {
         for dz in -reach..=reach {
             for dx in -reach..=reach {
                 let (x, z) = (cx + dx, cz + dz);
-                if apart((x as f32, z as f32), post) <= GUARDS_WITHIN {
+                if crate::planted("far-spots") || apart((x as f32, z as f32), post) <= GUARDS_WITHIN {
                     spots.push((dx * dx + dz * dz, x, z));
                 }
             }
@@ -919,11 +920,11 @@ impl<'a> Turn<'a> {
                     (o.x - px).abs() < reach && (o.z - pz).abs() < reach
                 }
                 OccupantKind::Resource(ResourceType::Oil) => {
-                    !o.claimed && apart((o.x, o.z), (px, pz)) < NODE_MARGIN
+                    !crate::planted("on-the-seep") && !o.claimed && apart((o.x, o.z), (px, pz)) < NODE_MARGIN
                 }
                 OccupantKind::Resource(_) | OccupantKind::Rare => false,
             });
-            !crowded
+            (!crowded || crate::planted("crowded"))
                 && check_site(
                     self.rules.map,
                     self.rules.territory,
@@ -935,7 +936,7 @@ impl<'a> Turn<'a> {
                 )
                 .is_ok()
         };
-        [BUILDING_GAP, 0.].into_iter().find_map(|gap| {
+        [BUILDING_GAP, 0.].into_iter().take(if crate::planted("never-tight") { 1 } else { 2 }).find_map(|gap| {
             let mut spots = spots.iter().map(|&(_, x, z)| (x, z));
             spots.find(|spot| clear(*spot, gap))
         })

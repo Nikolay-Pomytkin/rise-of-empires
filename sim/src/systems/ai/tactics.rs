@@ -490,7 +490,7 @@ impl<'a> Turn<'a> {
                 u.owner != self.player
                     && !u.owner.is_neutral()
                     && u.inside.is_none()
-                    && u.unit_type.is_land_military()
+                    && (u.unit_type.is_land_military() || u.unit_type == UnitType::Squadron && crate::planted("chases-planes"))
                     && self.rules.map.is_land(u.x, u.z)
                     && self.rules.territory.owner_at(u.x, u.z) == Some(self.player)
             })
