@@ -22,6 +22,7 @@ mod naval;
 mod oil;
 mod orders;
 mod own_fights;
+mod passing;
 mod paths;
 mod peaceful;
 mod rares;
