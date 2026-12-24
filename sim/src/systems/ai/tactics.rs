@@ -1229,10 +1229,13 @@ impl<'a> Turn<'a> {
             Phase::Closing | Phase::Turning | Phase::Raid { .. }
         ) {
             // The horsemen come in from the side, unless the others need
-            // them at once.
+            // them at once, or can take the city as it is.
             let main = field.iter().copied().filter(|u| s.main.contains(&u.id));
             let main: Vec<&UnitView> = main.collect();
-            if self.resisted(&main, t) || !self.held_up(&main, t).at.is_empty() {
+            if self.resisted(&main, t)
+                || !self.held_up(&main, t).at.is_empty()
+                || self.can_storm(field, t)
+            {
                 s.phase = Phase::Assault;
             }
         }
