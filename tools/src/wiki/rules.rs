@@ -1022,7 +1022,7 @@ fn opponents() -> Page {
     ] {
         let _ = writeln!(body, "<li><b>{}</b> {description}</li>", strategy.label());
     }
-    body.push_str("</ul>\n<p>On Easy an army marches directly on a city. On Medium and Hard, watch for troops coming around the side. They can raid a staffed workplace if it lacks defenders, then rejoin the main attack. A few soldiers near an exposed farm can deter a raid. Don't count on leading their guards into an ambush: on Medium and Hard they turn back a few tiles outside their border, and wait there for a while in case you return.</p>\n");
+    body.push_str("</ul>\n<p>On Easy an army marches directly on a city. On Medium and Hard it runs after nobody on the way, makes for the town center past your farms, and fights whoever of your soldiers stands in between. There its archers and horsemen turn on your guards with as many of the infantry as it takes, and the rest take the city, so a few guards won't hold it. Watch for horsemen coming around the side: they can raid a staffed workplace if it lacks defenders, then rejoin the main attack. A few soldiers near an exposed farm can deter a raid. Don't count on leading their guards into an ambush: on Medium and Hard they turn back a few tiles outside their border, and wait there for a while in case you return.</p>\n");
     let scouts = |level| sim::systems::AiProfile::for_difficulty(level).scouts;
     let _ = writeln!(
         body,
@@ -1032,7 +1032,7 @@ fn opponents() -> Page {
         scouts(AiDifficulty::Easy),
     );
     body.push_str("<p>On Medium and Hard they train the soldiers that beat the ones they have seen, so an army of one kind won't last: archers will meet cavalry, cavalry will meet infantry and infantry will meet archers. What they haven't seen they can't answer. They also have more of the soldiers that their ruler makes stronger.</p>\n");
-    body.push_str("<p>Opponents can guard gates and narrow approaches, withdraw wounded troops and call an expedition back to defend the capital. On water maps they can send a warship to cover a landing and wait for most soldiers to get ashore before advancing.</p>\n");
+    body.push_str("<p>Opponents can guard gates and narrow approaches, send home the wounded of a large army and call an expedition back to defend the capital. On water maps they can send a warship to cover a landing and wait for most soldiers to get ashore before advancing.</p>\n");
     let _ = writeln!(
         body,
         "<p>In a match won by <a href=\"victory.html#wonders\">wonders</a>, an opponent that raises wonders goes for all {wonders}: one in every city of its that has room, each as soon as it can pay for one (it saves up only for its first), and one that founds cities founds up to {wonders} of them.</p>",
