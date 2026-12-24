@@ -476,6 +476,46 @@ fn against_ships_it_could_not_beat_nothing_else_gets_what_one_costs() {
 }
 
 #[test]
+fn it_upgrades_its_ships_once_it_has_enough_of_them() {
+    // Its soldiers and its ships are upgraded at the same price, so the line
+    // it has more of goes first.
+    let first = |more_ships: bool| {
+        let mut table = advancing(AiDifficulty::Medium);
+        in_age(&mut table, "medieval_age");
+        for (kind, at) in [
+            (BuildingType::Library, (-6., 6.)),
+            (BuildingType::University, (6., 6.)),
+            (BuildingType::HangingGardens, (-14., -14.)),
+            (BuildingType::Dockyard, (14., 14.)),
+        ] {
+            table.building(kind, at, false);
+        }
+        // Its temple going up, so that it lays none.
+        table.building(BuildingType::Temple, (6., -6.), true);
+        for _ in 0..SCHOLARS {
+            table.unit(UnitType::Scholar, None);
+        }
+        let units = table.view.units.iter();
+        let soldiers = units.filter(|u| u.unit_type == UnitType::Infantry).count();
+        for _ in 0..if more_ships {
+            soldiers + 1
+        } else {
+            soldiers - 1
+        } {
+            table.unit(UnitType::Warship, None);
+        }
+        table.state.population_cap = table.state.population;
+        let profile = AiProfile {
+            last_age: 3,
+            ..AiProfile::for_difficulty(AiDifficulty::Medium)
+        };
+        researches(&table.decide_as(&profile, 0, &mut fresh()))
+    };
+    assert_eq!(first(true), ["galley_2"]);
+    assert_eq!(first(false), ["infantry_2"]);
+}
+
+#[test]
 fn it_wants_gold_for_the_ships_it_lacks() {
     // Its boats bring that in, before anything else it buys costs any.
     let fishes = |warships: u32| {
