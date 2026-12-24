@@ -13,7 +13,7 @@ use shared::{Domain, EntityId};
 use crate::components::*;
 use crate::data::PlayerModifiers;
 use crate::systems::pathfinding::{
-    cell_centre, cell_of, nearest_free_cell, step_free, Obstacles, Walker,
+    cell_centre, cell_of, clear_line, nearest_free_cell, step_free, Obstacles, Walker,
 };
 use crate::systems::roads::{road_speed_factor, Roads};
 use crate::world::WorldMap;
@@ -26,6 +26,12 @@ pub const UNIT_SPACING: f32 = 0.6;
 // Keep the sidestep proportional to travel. At the slower march pace
 // the old push could cancel a whole step near a crowded wall or shore.
 const SEPARATION_RATE: f32 = 0.375;
+/// How far ahead a unit that is pushed about looks whether it still gets on,
+/// in tiles.
+const LOOKS_AHEAD: f32 = 2.0;
+/// How far units who hold their spot push a walker back at most, in its own
+/// steps.
+const HELD_BACK: f32 = 0.5;
 /// Distance between neighbours in a group's formation, in tiles.
 pub const FORMATION_SPACING: f32 = 0.8;
 
@@ -273,22 +279,26 @@ struct Body {
 /// Push apart units standing closer than [`UNIT_SPACING`].
 ///
 /// - Citizens at work hold their spot; others go around them, except
-///   citizens on their way to their own job, who pass.
+///   citizens on their way to their own job, who pass. They slow a walker
+///   down, but never stop it: it gets through between two of them.
 /// - Idle units step aside, sideways, for a unit walking into them.
 /// - Otherwise both give way equally.
 ///
 /// A walking unit that is pushed within [`UNIT_SPACING`] of where it is
 /// going has arrived: the spot is taken, so it stops beside it instead of
-/// shoving forever. In the same way, one held off the next waypoint of its
-/// path by a unit that holds its spot has passed that waypoint: the worker
-/// standing on it will not move, so it goes on to the one after. Pushes into
-/// water are skipped.
+/// shoving forever. In the same way, one pushed about that near to the next
+/// waypoint of its path has passed it, if it can walk on to the one after
+/// from there: a worker standing on it won't move, and two engines who want
+/// the same corner would push each other off it for good. Nobody is pushed to
+/// where it can't walk on (somebody works in the only gap between two trees),
+/// so there it squeezes past. Pushes into water are skipped.
 ///
 /// Deterministic: units are visited in sim-id order and only sums and square
 /// roots are used.
 pub fn separation_system(
     mut commands: Commands,
     mut units: SeparationQuery,
+    tick: Res<TickScheduler>,
     map: Res<WorldMap>,
     obstacles: Res<Obstacles>,
 ) {
@@ -336,24 +346,7 @@ pub fn separation_system(
         let Ok(at) = pushed.binary_search_by_key(&sim.id, |(id, _)| *id) else {
             continue;
         };
-        let Push {
-            by: (px, pz),
-            held_off,
-        } = pushed[at].1;
-        // Held off its next waypoint by someone who won't move: as near as
-        // it will ever get, so it goes on from here.
-        if held_off && target.is_some() {
-            if let Some(mut path) = path {
-                let near = path
-                    .waypoints
-                    .first()
-                    .is_some_and(|&(wx, wz)| shared::distance(pos.x, pos.z, wx, wz) < UNIT_SPACING);
-                if near {
-                    path.waypoints.remove(0);
-                }
-            }
-        }
-        let (x, z) = (pos.x + px, pos.z + pz);
+        let push = &pushed[at].1;
         let walker = Walker::new(
             &obstacles,
             task.as_ref().and_then(|t| t.building()),
@@ -362,6 +355,57 @@ pub fn separation_system(
         )
         .on(mobility.map_or(Domain::Land, |m| m.0))
         .of(owner.player_id);
+        let (mut px, mut pz) = push.by;
+        // Two citizens at work side by side: what they push it aside cancels
+        // out, and what they push it back can be more than a slow engine's
+        // step.
+        if let Some(velocity) = velocity.as_ref().filter(|_| push.held_off) {
+            let step = (
+                velocity.x * tick.tick_duration,
+                velocity.z * tick.tick_duration,
+            );
+            let long = step.0 * step.0 + step.1 * step.1;
+            // In steps, and forwards.
+            let along = (px * step.0 + pz * step.1) / long.max(f32::MIN_POSITIVE);
+            let too_far = (-along - HELD_BACK).max(0.0);
+            px += step.0 * too_far;
+            pz += step.1 * too_far;
+        }
+        if let (Some(target), Some(mut path)) = (target, path) {
+            let here = (pos.x, pos.z);
+            let pushed = (here.0 + px, here.1 + pz);
+            let gets_on = |to: (f32, f32)| {
+                let part = LOOKS_AHEAD / shared::distance(pushed.0, pushed.1, to.0, to.1);
+                let to = if part < 1.0 {
+                    (
+                        pushed.0 + (to.0 - pushed.0) * part,
+                        pushed.1 + (to.1 - pushed.1) * part,
+                    )
+                } else {
+                    to
+                };
+                clear_line(&map.0, &obstacles, &walker, pushed, to)
+            };
+            let mut ahead = path.waypoints.iter().copied();
+            let (next, after) = (ahead.next(), ahead.next());
+            let near = |(x, z): (f32, f32)| shared::distance(here.0, here.1, x, z) < UNIT_SPACING;
+            let goes_on = match next {
+                // As near to its next waypoint as it will ever get.
+                Some(next) if near(next) => {
+                    let goes_on = gets_on(after.unwrap_or((target.x, target.z)));
+                    if goes_on {
+                        path.waypoints.remove(0);
+                    }
+                    goes_on
+                }
+                Some(next) => gets_on(next),
+                None => true,
+            };
+            if !goes_on {
+                (px, pz) = (0.0, 0.0);
+            }
+        }
+        let (x, z) = (pos.x + px, pos.z + pz);
         if !step_free(&map.0, &obstacles, &walker, pos.x, pos.z, x, z) {
             continue;
         }
