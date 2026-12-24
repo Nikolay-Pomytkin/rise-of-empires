@@ -90,8 +90,10 @@ fn hidden_state_digest(
     // Roads speed units up and steer their paths.
     h.u64(roads.network().digest());
 
+    // Rows are wide. With the ids sorted by themselves each one is moved
+    // only once, to its place.
     let mut rows: Vec<_> = hidden.iter().collect();
-    rows.sort_by_key(|row| row.0.id);
+    rows.sort_by_cached_key(|row| row.0.id);
 
     h.len(rows.len());
     for (
@@ -265,7 +267,7 @@ fn hidden_state_digest(
                 || facing.is_some()
         })
         .collect();
-    fighting.sort_by_key(|row| row.0.id);
+    fighting.sort_by_cached_key(|row| row.0.id);
     h.len(fighting.len());
     for (sim_entity, combatant, last_hit, assimilating, levy, (tower, garrisoning, facing)) in
         fighting
@@ -654,8 +656,9 @@ pub fn generate_snapshot(
         snapshot.players.push(player_snapshot);
     }
 
-    // Sort for determinism. Ids are unique, so any sort gives one order.
-    snapshot.entities.sort_unstable_by_key(|e| e.id.0);
+    // Sort for determinism. Ids are unique, so any sort gives one order. An
+    // entity takes hundreds of bytes: this moves each one only once.
+    snapshot.entities.sort_by_cached_key(|e| e.id.0);
     snapshot.waiting.sort_unstable_by_key(|unit| unit.unit);
     snapshot.players.sort_by_key(|p| p.id.0);
 
