@@ -347,7 +347,10 @@ pub fn flight_system(
             let entity = sim_world.get_bevy_entity(flyer.raiding?)?;
             let (_, owner, at, ..) = things.get(entity).ok()?;
             let at = (at.x, at.z);
-            (apart(flyer.at, at) <= RAID_WARNING).then_some(Threat {
+            // What its own side has taken since it set out is none of its
+            // targets any more: nobody is to meet it there.
+            let threatens = owner.player_id != flyer.owner && apart(flyer.at, at) <= RAID_WARNING;
+            threatens.then_some(Threat {
                 raider,
                 victim: owner.player_id,
                 at,
