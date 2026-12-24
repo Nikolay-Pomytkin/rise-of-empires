@@ -1,0 +1,79 @@
+[
+ {
+  "name": "every squadron's bombs on the same spots",
+  "file": "client/src/arrows.rs",
+  "old": "Vec2::from_angle((squadron % 1000) as f32 * 2.4) * 0.5",
+  "new": "Vec2::from_angle((squadron % 1) as f32 * 2.4) * 0.5",
+  "tests": "client arrows"
+ },
+ {
+  "name": "bombs in front of the fire",
+  "file": "client/src/arrows.rs",
+  "old": "Self::Bomb => layers::FOG - 0.35,",
+  "new": "Self::Bomb => layers::FOG - 0.15,",
+  "tests": "client arrows"
+ },
+ {
+  "name": "one puff a frame",
+  "file": "client/src/aircraft.rs",
+  "old": "        while shot.fire < way.length() {",
+  "new": "        if shot.fire < way.length() {",
+  "tests": "client aircraft"
+ },
+ {
+  "name": "puffs all in one place",
+  "file": "client/src/aircraft.rs",
+  "old": "let place = was + way.normalize() * shot.fire;",
+  "new": "let place = was;",
+  "tests": "client aircraft"
+ },
+ {
+  "name": "burning planes take the battle's clips",
+  "file": "client/src/arrows/effects.rs",
+  "old": "self.clip != Clip::Burning",
+  "new": "self.clip != Clip::Smoke",
+  "tests": "client arrows"
+ },
+ {
+  "name": "smoke that hangs still",
+  "file": "client/src/arrows/effects.rs",
+  "old": "then_some(Vec2::new(8., 32.))",
+  "new": "then_some(Vec2::new(0., 0.))",
+  "tests": "client arrows"
+ },
+ {
+  "name": "every puff the same",
+  "file": "client/src/arrows.rs",
+  "old": "let [turn, big, x, y] = lots(nth, 7);",
+  "new": "let [turn, big, x, y] = lots(0, 7);",
+  "tests": "client arrows"
+ },
+ {
+  "name": "planes fall as a mended squadron takes off",
+  "file": "client/src/aircraft.rs",
+  "old": "(squadron.left, squadron.bank, squadron.drawn) = (left, 0.0, None);",
+  "new": "(squadron.bank, squadron.drawn) = (0.0, None);",
+  "tests": "client aircraft"
+ },
+ {
+  "name": "guns hold every voice",
+  "file": "client/src/sound/mod.rs",
+  "old": "|| mine >= own - cue.leaves()",
+  "new": "|| mine >= own",
+  "tests": "client sound"
+ },
+ {
+  "name": "a gun's colours go by the clock",
+  "file": "client/src/render/activity.rs",
+  "old": "let colours = clip.team.as_deref().map(|team| (team, aims, true));",
+  "new": "let colours = clip.team.as_deref().map(|team| (team, false, true));",
+  "tests": "client activity"
+ },
+ {
+  "name": "the wiki shows three cultures of an airfield",
+  "file": "tools/src/wiki/catalogue.rs",
+  "old": "matches!(building, BuildingType::Airfield | BuildingType::AntiAirGun)",
+  "new": "false && matches!(building, BuildingType::Airfield | BuildingType::AntiAirGun)",
+  "tests": "tools wiki"
+ }
+]
