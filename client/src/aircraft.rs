@@ -563,7 +563,12 @@ pub(crate) fn fly(
             owner: squadron.owner,
             look: squadron.look,
         };
-        if visual.revealed {
+        // What it lost in a jump in time fell then, unseen.
+        let followed = seen
+            .get(&entity.id)
+            .and_then(|last| snapshot.tick.checked_sub(last.tick))
+            .is_some_and(|ticks| ticks <= JUMP);
+        if visual.revealed && followed {
             for plane in left..squadron.left {
                 fall(&mut commands, &server, art, from, plane, true);
             }
@@ -1303,6 +1308,25 @@ mod tests {
         assert_eq!(sky.count::<Wreck>(), 0);
         // Nothing is left of them.
         assert_eq!(sky.count::<TeamLayer>(), PLANES, "but its root's");
+    }
+
+    #[test]
+    fn no_plane_falls_for_what_a_replay_jumped_over() {
+        let mut sky = Sky::new();
+        let at = Vec2::new(30., 0.);
+        let shown = |hp| [flight(2, AirPhase::Covering, at, hp)];
+        sky.root(&shown(150)[0]);
+        sky.show(shown(150));
+        // Ahead to where it has one plane left, and back to where it had two.
+        sky.tick += 5000;
+        sky.show(shown(40));
+        sky.show(shown(150));
+        sky.tick -= 3000;
+        sky.show(shown(90));
+        assert_eq!((sky.count::<Shot>(), sky.heard.len()), (0, 0));
+        // From there on it is watched again.
+        sky.show(shown(40));
+        assert_eq!(sky.count::<Shot>(), 1);
     }
 
     #[test]
