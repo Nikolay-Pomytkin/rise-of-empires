@@ -642,7 +642,9 @@ mod tests {
                                 row = Rect::from_min_size(ui.cursor().min, ROW);
                                 let score = points(score);
                                 let width = score_width([score].into_iter());
-                                seat_row(ui, &seat, (Some(score), width), age, &race, &[], 0);
+                                let style = || Strategy::Balanced;
+                                let score = (Some(score), width);
+                                seat_row(ui, &seat, score, age, &race, &[], style);
                             });
                         ctx.end_pass()
                     };
