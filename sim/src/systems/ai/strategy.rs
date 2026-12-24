@@ -3,6 +3,13 @@
 //! `ai/styles.rs` says who plays which.
 use super::*;
 
+/// A minute of the match, in ticks.
+const MINUTE: i64 = 60 * 20;
+
+/// The age (its order) from which an expansionist on Medium founds a second
+/// settlement to trade with.
+const CLAIMS_ANOTHER_FROM: u32 = 4;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Strategy {
     Balanced,
@@ -24,9 +31,50 @@ impl Strategy {
     }
 }
 
+/// How a style bends the numbers of the opponent's level. Each pays for what
+/// it has more of with less of something else, so none is stronger than the
+/// others.
+struct Bend {
+    /// Percent of the soldiers it opens with, and of its shares of the
+    /// population cap for soldiers and for workers.
+    soldiers: u32,
+    army: u32,
+    work: u32,
+    /// Minutes its first attack comes later than usual, or sooner.
+    waits: i64,
+}
+
+impl Strategy {
+    fn bend(self) -> Bend {
+        let (soldiers, army, work, waits) = match self {
+            Self::Balanced => (100, 100, 100, 0),
+            // War first, with fewer hands to pay for it.
+            Self::Warmonger => (150, 135, 90, -3),
+            // Land and hands first, and a smaller army that comes later.
+            Self::Expansionist => (65, 80, 115, 5),
+            // As many of each as anybody, but they stay at home.
+            Self::Isolationist => (100, 100, 100, 6),
+            // Rich first: a small guard, and no war of its own for long.
+            Self::Merchant => (60, 70, 120, 10),
+        };
+        Bend {
+            soldiers,
+            army,
+            work,
+            waits,
+        }
+    }
+}
+
 impl AiProfile {
     pub(super) fn specialize(mut self, strategy: Strategy) -> Self {
         self.strategy = strategy;
+        let bend = strategy.bend();
+        let part = |n: u32, percent: u32| (n * percent + 50) / 100;
+        self.soldiers = part(self.soldiers, bend.soldiers).max(1);
+        self.army_share = part(self.army_share, bend.army);
+        self.work_share = part(self.work_share, bend.work);
+        self.first_attack = self.first_attack.saturating_add_signed(bend.waits * MINUTE);
         match strategy {
             Strategy::Balanced => {}
             Strategy::Expansionist => {
@@ -40,22 +88,20 @@ impl AiProfile {
                 self.improves_first = true;
                 self.expand_lead = 0;
                 self.work[2].1 = 6;
-                self.army_share = self.army_share * 95 / 100;
+                // On Medium the others trade with a second city. It puts
+                // more hands to work in its first.
+                if !self.expands {
+                    self.work_share += 3;
+                }
             }
-            // Fewer soldiers and more hands...
             Strategy::Merchant => {
                 self.work[1].1 = 10;
                 self.improves_first = false;
-                self.army_share = self.army_share * 90 / 100;
-                self.work_share += 2;
             }
-            // ...and the other way round.
             Strategy::Warmonger => {
                 self.improves_first = false;
                 self.barracks_lead = 2;
                 self.work[0].1 = 10;
-                self.army_share = self.army_share * 110 / 100;
-                self.work_share = self.work_share.saturating_sub(2);
             }
         }
         self
@@ -111,14 +157,10 @@ impl Turn<'_> {
             }
             Strategy::Expansionist
                 if army * 2 >= self.profile.soldiers
-                    && self
-                        .own_buildings()
-                        .filter(|b| b.building_type == BuildingType::TownCenter)
-                        .count()
-                        == 1
+                    && self.count_buildings(BuildingType::TownCenter) <= self.cities_to_claim()
                     && !self.needs_a_dockyard() =>
             {
-                // Claim the second city at half strength. On Medium this is
+                // Claim the next city at half strength. On Medium this is
                 // the normal trade settlement and must be far enough to pay.
                 if !self.profile.expands {
                     self.found_a_trading_city() == Progress::Ordered
@@ -130,5 +172,12 @@ impl Turn<'_> {
             }
             _ => false,
         }
+    }
+
+    /// The cities besides its capital that an expansionist claims as soon as
+    /// half its army is up: one, and on Medium, which founds no more for its
+    /// growth ([`AiProfile::expands`]), another from the Gunpowder Age.
+    fn cities_to_claim(&self) -> u32 {
+        1 + u32::from(!self.profile.expands && self.age_order() >= CLAIMS_ANOTHER_FROM)
     }
 }
