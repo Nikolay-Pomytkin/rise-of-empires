@@ -1,6 +1,5 @@
 //! Which unit sheets on their way are wanted first, by what the player can
-//! see. Only in the browser, where they come one after another
-//! (`render::sheets`).
+//! see (`render::sheets`).
 use std::collections::HashSet;
 
 use bevy::prelude::*;
@@ -74,8 +73,7 @@ mod tests {
     use crate::settings::Settings;
     use shared::{AgeId, Culture, EntityId, EntityType, PlayerId, UnitType};
 
-    /// A citizen of Antiquity on a page, whose sheets come when the test
-    /// says so.
+    /// A citizen of Antiquity, whose sheets come when the test says so.
     struct Page {
         app: App,
         citizen: EntityId,
@@ -111,9 +109,6 @@ mod tests {
             let citizen = snapshot.entities[0].id;
             let world = app.world_mut();
             world.insert_non_send(session);
-            world.resource_scope(|world, mut art: Mut<ArtAssets>| {
-                art.as_on_a_page(world.resource::<Assets<Image>>());
-            });
             app.add_systems(
                 Update,
                 (sync_presentation, sync_team_layers, rank_sheets).chain(),
