@@ -1,0 +1,100 @@
+[
+ {
+  "name": "a captor gets the squadrons",
+  "file": "sim/src/systems/combat.rs",
+  "old": "        if squadron {\n            // `death_system`",
+  "new": "        if squadron && health.current == 0 {\n            // `death_system`",
+  "tests": "sim tests::air"
+ },
+ {
+  "name": "a busy ship's flak is silent",
+  "file": "sim/src/systems/air/fire.rs",
+  "old": ".filter(|def| def.flak.is_some() || (def.vs_air > 0 && free))",
+  "new": ".filter(|def| free && (def.flak.is_some() || def.vs_air > 0))",
+  "tests": "sim tests::air data::unit_data tests::save"
+ },
+ {
+  "name": "flak never loads",
+  "file": "sim/src/systems/air/fire.rs",
+  "old": "fighter.flak_cooldown = guns.cooldown_ticks;",
+  "new": "fighter.flak_cooldown = 1;",
+  "tests": "sim tests::air data::unit_data tests::save"
+ },
+ {
+  "name": "standing down loads the flak",
+  "file": "sim/src/components/combat.rs",
+  "old": "            flak_cooldown: self.flak_cooldown,\n",
+  "new": "",
+  "tests": "sim tests::air data::unit_data tests::save"
+ },
+ {
+  "name": "flak reaches as far as the big guns",
+  "file": "sim/src/systems/air/fire.rs",
+  "old": "let reach = def.flak.map_or(def.attack_range, |guns| guns.range);",
+  "new": "let reach = def.attack_range;",
+  "tests": "sim tests::air data::unit_data tests::save"
+ },
+ {
+  "name": "soldiers shoot at aircraft in a fight",
+  "file": "sim/src/systems/air/fire.rs",
+  "old": "let free = !fighter.in_range && map.0.is_land(at.x, at.z);",
+  "new": "let free = map.0.is_land(at.x, at.z);",
+  "tests": "sim tests::air data::unit_data tests::save"
+ },
+ {
+  "name": "the ship doesn't show whom its flak shoots at",
+  "file": "sim/src/systems/snapshot.rs",
+  "old": "match (c.flak, c.target) {\n                        (Some(flak), _) => (flak, true),\n                        (None, Some(target)) => (target, c.in_range),",
+  "new": "match (c.flak, c.target) {\n                        (Some(flak), None) => (flak, true),\n                        (_, Some(target)) => (target, c.in_range),",
+  "tests": "sim tests::air data::unit_data tests::save"
+ },
+ {
+  "name": "the hash misses the flak's loading",
+  "file": "sim/src/systems/snapshot.rs",
+  "old": "            h.u32(c.flak_cooldown);\n",
+  "new": "",
+  "tests": "sim tests::air data::unit_data tests::save"
+ },
+ {
+  "name": "a save forgets the flak's loading",
+  "file": "sim/src/components/combat.rs",
+  "old": "    #[serde(default)]\n    pub flak_cooldown: u32,",
+  "new": "    #[serde(skip)]\n    pub flak_cooldown: u32,",
+  "tests": "sim tests::air data::unit_data tests::save"
+ },
+ {
+  "name": "weaker flak",
+  "file": "assets/data/units.roe",
+  "old": "flak: Some((attack: 125, range: 6.5, cooldown_ticks: 10)),",
+  "new": "flak: Some((attack: 70, range: 6.5, cooldown_ticks: 10)),",
+  "tests": "sim tests::air_lab"
+ },
+ {
+  "name": "stronger flak",
+  "file": "assets/data/units.roe",
+  "old": "flak: Some((attack: 125, range: 6.5, cooldown_ticks: 10)),",
+  "new": "flak: Some((attack: 250, range: 6.5, cooldown_ticks: 10)),",
+  "tests": "sim tests::air_lab"
+ },
+ {
+  "name": "unusable flak is let through",
+  "file": "sim/src/data/unit_data.rs",
+  "old": "if !unit.fights() || !reaches || guns.attack == 0 || guns.cooldown_ticks == 0 {",
+  "new": "if !unit.fights() || !reaches || guns.attack == 0 {",
+  "tests": "sim tests::air data::unit_data tests::save"
+ },
+ {
+  "name": "a turning flight sends all it is",
+  "file": "protocol/src/delta.rs",
+  "old": "        let same_flight = same_flight(air.as_ref(), b.air.as_ref());",
+  "new": "        let same_flight = air == b.air && same_flight(air.as_ref(), b.air.as_ref());",
+  "tests": "protocol delta"
+ },
+ {
+  "name": "the wiki forgets the ship",
+  "file": "tools/src/wiki/catalogue.rs",
+  "old": "all.filter(|def| def.flak.is_some()).map(|def| {",
+  "new": "all.filter(|def| def.flak.is_some() && def.tier < 4).map(|def| {",
+  "tests": "tools wiki"
+ }
+]

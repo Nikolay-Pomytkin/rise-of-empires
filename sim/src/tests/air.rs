@@ -1472,6 +1472,28 @@ fn a_destroyers_guns_keep_firing_at_aircraft_whatever_else_it_does() {
 }
 
 #[test]
+fn guns_for_aircraft_have_a_reach_of_their_own() {
+    let (mut runtime, flyer, ship) = under_cover(UnitType::Warship, 4, false);
+    let mut data = runtime.world_mut().resource_mut::<GameData>();
+    let mut defs = data.unit_defs.units.iter_mut();
+    let guns = defs.find_map(|def| def.flak.as_mut()).unwrap();
+    guns.range = 0.5;
+    let hold = at(&runtime, ship);
+    let mut left = hp(&runtime, flyer);
+    for _ in 0..80 {
+        step(&mut runtime, 1);
+        let (x, z) = at(&runtime, flyer);
+        let away = shared::distance(x, z, hold.0, hold.1);
+        let now = hp(&runtime, flyer);
+        // Well within the reach of the big ones all the time.
+        assert!(away < 6.0, "{away}");
+        assert!(now == left || away < 1.6, "hit at {away}");
+        left = now;
+    }
+    assert!(left.is_some());
+}
+
+#[test]
 fn no_other_ship_can_do_anything_about_aircraft() {
     for (ship, tier) in [
         (UnitType::Warship, 3),
@@ -1629,6 +1651,17 @@ fn the_hash_sees_every_part_of_a_flight() {
     runtime.world_mut().get_mut::<AirBase>(field).unwrap().cover = Some((1.0, 2.0));
     let covered = digest(&mut runtime);
     assert!(covered.0 != plain.0 && covered.1 != plain.1);
+    // Nor does it miss whom a ship shoots at up there, or when it can again.
+    let ship = spawn_unit_at(&mut runtime, UnitType::Warship, ME, bases[0].start);
+    let ship = runtime.sim_world_mut().get_bevy_entity(ship).unwrap();
+    let quiet = digest(&mut runtime);
+    let edits: [fn(&mut Combatant); 2] = [|c| c.flak = Some(EntityId(3)), |c| c.flak_cooldown = 3];
+    for (i, edit) in edits.into_iter().enumerate() {
+        let before = runtime.world_mut().get::<Combatant>(ship).cloned().unwrap();
+        edit(&mut runtime.world_mut().get_mut::<Combatant>(ship).unwrap());
+        assert_ne!(digest(&mut runtime).0, quiet.0, "edit {i}");
+        *runtime.world_mut().get_mut::<Combatant>(ship).unwrap() = before;
+    }
     // A foundation is no base, in the snapshot either.
     runtime
         .world_mut()
