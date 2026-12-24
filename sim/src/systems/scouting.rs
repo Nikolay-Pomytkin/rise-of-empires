@@ -211,13 +211,48 @@ impl Seen {
         let reach = radius.ceil() as i32;
         let (cx, cz) = tile_of(x, z);
         let limit = radius * radius;
+        // The tiles seen of a row are one run around `cx`, the nearest of
+        // them all: as wide as in the row before, give or take a few.
+        let mut run = (cx, cx);
         for tz in (cz - reach).max(-self.half)..=(cz + reach).min(self.half) {
-            for tx in (cx - reach).max(-self.half)..=(cx + reach).min(self.half) {
+            let sees = |tx: i32| {
                 let (dx, dz) = (tx as f32 - x, tz as f32 - z);
-                if dx * dx + dz * dz <= limit {
-                    self.mark((tx, tz));
+                dx * dx + dz * dz <= limit
+            };
+            if !sees(cx) {
+                continue;
+            }
+            for (end, out) in [(&mut run.0, -1), (&mut run.1, 1)] {
+                while *end != cx && !sees(*end) {
+                    *end -= out;
+                }
+                while sees(*end + out) {
+                    *end += out;
                 }
             }
+            self.mark_run(tz, run.0.max(-self.half), run.1.min(self.half));
+        }
+    }
+
+    /// See the tiles `from` to `to` of row `z`, which is on the map. A unit
+    /// on the move sees almost nothing new, so whole words of tiles seen
+    /// already are passed over.
+    fn mark_run(&mut self, z: i32, from: i32, to: i32) {
+        if from > to {
+            return;
+        }
+        let (mut at, last) = (self.index((from, z)), self.index((to, z)));
+        while at <= last {
+            let word = at / 64;
+            let end = last.min(word * 64 + 63);
+            let run = (u64::MAX >> (63 - (end - at))) << (at % 64);
+            let mut new = run & !self.tiles[word];
+            while new != 0 {
+                let index = word * 64 + new.trailing_zeros() as usize;
+                new &= new - 1;
+                self.mark(self.tile_at(index));
+            }
+            at = end + 1;
         }
     }
 
@@ -918,6 +953,36 @@ mod tests {
     use shared::MapKind;
 
     const ME: PlayerId = PlayerId::PLAYER_1;
+
+    #[test]
+    fn a_look_sees_the_tiles_within_its_radius_and_no_others() {
+        // Anywhere on a map and a little past its edges, as far as the
+        // farthest a building sees, and right on the edge of a tile.
+        let mut roll = 7u64;
+        let mut next = |most: f32| {
+            roll = mix(roll);
+            (roll % 10_000) as f32 / 10_000.0 * most
+        };
+        let mut looks = vec![(0.5, -0.5, 4.0), (-3.5, 2.0, 0.0), (0.0, 0.0, 0.4)];
+        looks.extend((0..300).map(|_| (next(84.0) - 42.0, next(84.0) - 42.0, next(24.0))));
+        let (mut one_by_one, mut all) = (Seen::new(40), Seen::new(40));
+        for (x, z, radius) in looks {
+            let mut seen = Seen::new(40);
+            seen.see(x, z, radius);
+            all.see(x, z, radius);
+            for index in 0..seen.side * seen.side {
+                let tile = seen.tile_at(index);
+                let (dx, dz) = (tile.0 as f32 - x, tile.1 as f32 - z);
+                let within = dx * dx + dz * dz <= radius * radius;
+                assert_eq!(seen.has(tile), within, "{tile:?} from {x}, {z} by {radius}");
+                if within {
+                    one_by_one.mark(tile);
+                }
+            }
+        }
+        // The count, the cells and the digest are kept as if tile by tile.
+        assert_eq!(all, one_by_one);
+    }
 
     #[test]
     fn a_tile_is_seen_once_it_is_within_sight() {

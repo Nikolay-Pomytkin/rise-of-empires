@@ -30,6 +30,7 @@ fn modifiers(runtime: &mut SimRuntime, player: PlayerId) -> Modifiers {
         .world_mut()
         .resource::<crate::data::PlayerModifiers>()
         .get(player)
+        .clone()
 }
 
 #[test]
