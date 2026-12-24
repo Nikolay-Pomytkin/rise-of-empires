@@ -759,20 +759,33 @@ fn fairest<T>(mut draw: impl FnMut() -> T, starts: impl Fn(&T) -> &[(f32, f32)])
         .expect("several were drawn")
 }
 
-/// How much farther from everyone else the best placed is than the worst, as
-/// a share of the usual distance. Matches of equal opponents showed that this
-/// decides who does well, more than how near the nearest rival is. Two are
-/// always even.
+/// How far a set of starts is from fair. Matches of equal opponents showed what
+/// decides who does well: most of all how far everyone else is, all of them
+/// together. So this is how much farther the best placed has it than the worst,
+/// as a share of the usual distance. It also hurts to be the nearest rival of
+/// several, who then all come to the same place. Two are always even.
 fn unfairness(starts: &[(f32, f32)]) -> f32 {
-    let far = starts.iter().map(|a| {
-        let each = starts.iter().map(|b| crate::distance(a.0, a.1, b.0, b.1));
-        each.sum::<f32>()
-    });
-    let (least, most, sum) = far.fold((f32::MAX, 0f32, 0.0), |(least, most, sum), far| {
-        (least.min(far), most.max(far), sum + far)
-    });
-    (most - least) * starts.len() as f32 / sum
+    let (mut least, mut most, mut sum) = (f32::MAX, 0f32, 0.0);
+    let mut sought = vec![0; starts.len()];
+    for (i, a) in starts.iter().enumerate() {
+        let (mut far, mut nearest) = (0.0, (f32::MAX, i));
+        for (j, b) in starts.iter().enumerate().filter(|&(j, _)| j != i) {
+            let distance = crate::distance(a.0, a.1, b.0, b.1);
+            far += distance;
+            if distance < nearest.0 {
+                nearest = (distance, j);
+            }
+        }
+        (least, most, sum) = (least.min(far), most.max(far), sum + far);
+        sought[nearest.1] += 1;
+    }
+    let same_target = sought.into_iter().max().unwrap_or(1) as f32;
+    (most - least) * starts.len() as f32 / sum + SOUGHT * (same_target - 1.0)
 }
+
+/// What each one more who has the same nearest rival counts, as a share of
+/// the usual distance.
+const SOUGHT: f32 = 0.1;
 
 /// Deal the starts out by the seed. The generator finds them one after
 /// another, and it shows: on the islands map the first is the one in the
@@ -1826,11 +1839,22 @@ mod tests {
             let (old, fair) = (usual(false), usual(true));
             assert!(fair < old / 2.0, "{kind:?}: {fair}, {old} before");
         }
-        // Four in a square have the same lot; one in the middle hasn't.
-        let square = [(0.0, 0.0), (0.0, 90.0), (90.0, 0.0), (90.0, 90.0)];
-        assert!(unfairness(&square) < 1e-5);
+        // Two pairs have the same lot. One in the middle is nearer to all the
+        // others together, and the nearest rival of each of them.
+        let pairs = [(0.0, 0.0), (0.0, 80.0), (90.0, 0.0), (90.0, 80.0)];
+        assert!(unfairness(&pairs) < 1e-5);
         let round_one = [(45.0, 45.0), (0.0, 90.0), (90.0, 0.0), (90.0, 90.0)];
-        assert!(unfairness(&round_one) > 0.3);
+        assert!((unfairness(&round_one) - 0.561).abs() < 0.001);
+    }
+
+    #[test]
+    fn the_first_island_is_no_longer_the_one_in_the_middle() {
+        let from_the_middle = |fair| -> f32 {
+            let firsts = (0..12).map(|seed| islands(seed, HALF, 4, fair).1[0]);
+            firsts.map(|(x, z)| x.hypot(z)).sum()
+        };
+        let (old, fair) = (from_the_middle(false), from_the_middle(true));
+        assert!(fair > 2.0 * old, "{fair}, {old} before");
     }
 
     #[test]
@@ -1885,9 +1909,11 @@ mod tests {
                 assert_eq!(laid_out.digest(), digest, "{map:?} {opening:?}");
             }
         }
-        // The tutorial's open map is the same for everyone.
-        let [now, then] = [true, false].map(|fair| waterside(MapKind::Open, 7, 4, fair));
-        assert_eq!(now.digest(), then.digest());
+        // The tutorial's open map stays as it is, with nothing dealt out.
+        for seed in 1..5 {
+            let [now, then] = [true, false].map(|fair| waterside(MapKind::Open, seed, 4, fair));
+            assert_eq!(now.digest(), then.digest());
+        }
     }
 
     #[test]
