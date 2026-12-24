@@ -44,7 +44,7 @@ pub(super) fn empire_page(empire: &shared::EmpireDef) -> String {
 fn role(unit: UnitType) -> &'static str {
     match unit {
         UnitType::Citizen => {
-            "Builds and repairs, and works farms, lumber camps and mines. Strikes back with its tools when hit."
+            "Builds and repairs, and works farms, lumber camps, mines and oil wells. Strikes back with its tools when hit."
         }
         UnitType::Infantry => "Foot soldiers with spears, then pikes and bayonets. The answer to horsemen, and of all soldiers the hardest on buildings.",
         UnitType::FishingBoat => "Nets food and gold at a fish site, and stays there.",
@@ -54,7 +54,7 @@ fn role(unit: UnitType) -> &'static str {
         UnitType::Scout => "Quick and far-sighted, and spared attrition. Can explore by itself.",
         UnitType::Archer => "Shoots from a distance. Strong against infantry; easy prey for cavalry.",
         UnitType::Cavalry => "Fast and hard-hitting. Rides down archers and anyone working the fields.",
-        UnitType::MountedArcher => "An archer on horseback: fast enough to shoot infantry and ride out of their reach. Left to fight it out, it loses to them.",
+        UnitType::MountedArcher => "An archer on horseback. It keeps its distance by itself: when infantry come near it rides off, turns and shoots again. Told to hold its ground, it loses to them.",
         UnitType::Catapult => "A siege engine. Heavy against buildings, light against people; keep it behind an army.",
         UnitType::Trebuchet => "The longest reach in the game. Brings down walls from out of their sight; helpless up close.",
         UnitType::Caravan => "Carries goods between two of your cities, and is paid in gold at each end. Never fights.",
@@ -987,7 +987,7 @@ fn building_article(data: &Data, building: BuildingType) -> Page {
         };
         format!(
             "Up to {} {who}, {} {} a minute each",
-            work.slots,
+            work.slots * work.workers_per_node,
             work.per_minute,
             work.resource.word()
         )
@@ -1004,9 +1004,15 @@ fn building_article(data: &Data, building: BuildingType) -> Page {
             shared::ResourceType::Food => "farms",
             shared::ResourceType::Wood => "lumber camps",
             shared::ResourceType::Stone => "mines",
+            shared::ResourceType::Oil => "oil wells",
             _ => "workplaces",
         };
-        format!("+{}% from {of} in its city", boost.percent)
+        let area = if boost.lands {
+            "anywhere on its city's lands"
+        } else {
+            "in its city"
+        };
+        format!("+{}% from {of} {area}", boost.percent)
     });
     let age = def
         .required_age
@@ -1558,7 +1564,7 @@ fn a_style(styles: &[Strategy]) -> String {
 
 fn empires_index(data: &Data) -> Page {
     let mut body = String::from(
-        "<p>An empire sets the look of your buildings and citizens and your cities' names, and gives you bonuses for the whole match; the leader you choose gives two more. Computer opponents have their empire's and leader's bonuses too.</p>\n<div class=\"empire-cards\">\n",
+        "<p>An empire sets the look of your buildings and citizens and your cities' names, and gives you bonuses for the whole match; the leader you choose gives two more, or three. Computer opponents have their empire's and leader's bonuses too.</p>\n<div class=\"empire-cards\">\n",
     );
     for empire in &data.empires {
         let leaders: String = empire

@@ -77,6 +77,10 @@ fn cluster_offsets(
 
 /// Spacing of the grid that wild forests and deposits are scattered on.
 const SCATTER_STEP: i32 = 24;
+/// Trees in a forest in the wild, and peaks in a range, from the fewest to
+/// the most.
+pub const WILD_TREES: (u64, u64) = (4, 16);
+pub const WILD_PEAKS: (u64, u64) = (3, 9);
 /// No wild resources this close to a start: each start has its own.
 const START_CLEARING: f32 = 22.0;
 
@@ -219,7 +223,12 @@ pub(crate) fn spawn_cluster(
     }
 }
 
-/// Forests of 4 to 16 trees and mountains of 3 to 9 peaks across the land,
+/// A number from the least to the most, each as likely.
+fn one_in(rng: &mut SplitMix, (least, most): (u64, u64)) -> usize {
+    (least + rng.next() % (most - least + 1)) as usize
+}
+
+/// Forests ([`WILD_TREES`]) and mountains ([`WILD_PEAKS`]) across the land,
 /// away from the starts.
 /// Positions come from a hash of the map's terrain (not its biomes), so
 /// every run of a seed agrees.
@@ -241,8 +250,8 @@ fn scatter_wilds(world: &mut World, map: &GameMap) {
             let jx = (rng.next() % 13) as i32 - 6;
             let jz = (rng.next() % 13) as i32 - 6;
             let roll = rng.next() % 100;
-            let trees = 4 + (rng.next() % 13) as usize;
-            let peaks = 3 + (rng.next() % 7) as usize;
+            let trees = one_in(&mut rng, WILD_TREES);
+            let peaks = one_in(&mut rng, WILD_PEAKS);
             let (cx, cz) = ((x + jx) as f32, (z + jz) as f32);
             x += SCATTER_STEP;
 

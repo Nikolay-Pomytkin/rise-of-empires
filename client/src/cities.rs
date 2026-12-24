@@ -15,7 +15,10 @@ use std::collections::{BTreeMap, HashMap};
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
-use shared::{BuildingType, Culture, EntityId, EntityType, PlayerId, StateHasher};
+use shared::{
+    BuildingType, Culture, EntityId, EntityType, PlayerId, StateHasher, LARGE_CITY_AGE,
+    LARGE_CITY_TYPES, MAJOR_CITY_AGE, MAJOR_CITY_TYPES,
+};
 
 use crate::game_state::GameState;
 use crate::session::{MatchRoster, SimSession};
@@ -31,14 +34,11 @@ pub enum CitySize {
 }
 
 impl CitySize {
-    const LARGE_TYPES: usize = 5;
-    const MAJOR_TYPES: usize = 9;
-
     /// Ages and art eras differ. Enlightenment already uses Industrial art.
     pub fn unlocked(tree: &sim::TechTree, age: &str) -> Self {
-        if tree.age_reached(age, "industrial_age") {
+        if tree.age_reached(age, MAJOR_CITY_AGE) {
             Self::Major
-        } else if tree.age_reached(age, "medieval_age") {
+        } else if tree.age_reached(age, LARGE_CITY_AGE) {
             Self::Large
         } else {
             Self::Small
@@ -47,8 +47,8 @@ impl CitySize {
 
     pub fn with_types(self, types: usize) -> Self {
         match self {
-            Self::Major if types >= Self::MAJOR_TYPES => Self::Major,
-            Self::Major | Self::Large if types >= Self::LARGE_TYPES => Self::Large,
+            Self::Major if types >= MAJOR_CITY_TYPES => Self::Major,
+            Self::Major | Self::Large if types >= LARGE_CITY_TYPES => Self::Large,
             _ => Self::Small,
         }
     }
@@ -71,8 +71,8 @@ impl CitySize {
 
     pub(crate) fn next(self) -> Option<(Self, &'static str, usize)> {
         match self {
-            Self::Small => Some((Self::Large, "Medieval", Self::LARGE_TYPES)),
-            Self::Large => Some((Self::Major, "Industrial", Self::MAJOR_TYPES)),
+            Self::Small => Some((Self::Large, "Medieval", LARGE_CITY_TYPES)),
+            Self::Large => Some((Self::Major, "Industrial", MAJOR_CITY_TYPES)),
             Self::Major => None,
         }
     }
