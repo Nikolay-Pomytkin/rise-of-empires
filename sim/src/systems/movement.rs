@@ -509,70 +509,104 @@ struct Push {
     held_off: bool,
 }
 
-/// How far to move each of `bodies` (sorted by id) so that no two stand
-/// closer than [`UNIT_SPACING`]. Neighbours are found through a grid of
-/// [`UNIT_SPACING`]-sized cells.
-fn separation_pushes(bodies: &[Body]) -> Vec<Push> {
+/// Every two of `bodies` that stand closer than [`UNIT_SPACING`], as places
+/// among them, the lower first. In the order of the first, then row by row
+/// of a grid of [`UNIT_SPACING`]-sized cells, cell by cell, and by place.
+fn close_pairs(bodies: &[Body]) -> Vec<(usize, usize)> {
+    // A cell and who is in it as one number, so that a sort puts the three
+    // cells next to each other in a row in one run.
+    const PLACE_BITS: u32 = 24;
+    const CELL_BITS: u32 = 20;
+    const FAR: i32 = 1 << (CELL_BITS - 1);
+    // Nobody is that far out. If they were, they would share the last cells.
     let cell = |v: f32| (v / UNIT_SPACING).floor() as i32;
-    // Row by row, so that the three cells of a row next to a unit are one
-    // run of it.
-    let mut grid: Vec<(i32, i32, usize)> = bodies
+    let cell = |v: f32| (cell(v).clamp(2 - FAR, FAR - 2) + FAR) as u64;
+    let mut grid: Vec<u64> = bodies
         .iter()
-        .enumerate()
-        .map(|(i, body)| (cell(body.z), cell(body.x), i))
+        .zip(0..)
+        .map(|(body, place): (_, u64)| {
+            let row = cell(body.z) << CELL_BITS | cell(body.x);
+            row << PLACE_BITS | place
+        })
         .collect();
     grid.sort_unstable();
 
-    let mut pushes = vec![Push::default(); bodies.len()];
-    for (i, a) in bodies.iter().enumerate() {
-        let (cx, cz) = (cell(a.x), cell(a.z));
-        for nz in cz - 1..=cz + 1 {
-            let from = grid.partition_point(|&(z, x, _)| (z, x) < (nz, cx - 1));
-            let run = grid[from..]
-                .iter()
-                .take_while(|&&(z, x, _)| z == nz && x <= cx + 1);
-            for &(.., j) in run.filter(|&&(.., j)| j > i) {
-                let b = &bodies[j];
-                let (dx, dz) = (b.x - a.x, b.z - a.z);
-                let d2 = dx * dx + dz * dz;
-                let passes = (a.holds && (b.holds || b.commuting)) || (b.holds && a.commuting);
-                if d2 >= UNIT_SPACING * UNIT_SPACING || passes {
-                    continue;
-                }
-                let d = d2.sqrt();
-                // From a towards b.
-                let u = unit_vector(dx, dz)
-                    .unwrap_or(PUSH_DIRECTIONS[((a.id.0 ^ b.id.0) % 8) as usize]);
-                let amount = (UNIT_SPACING - d) * SEPARATION_RATE;
-                let toward_a = (-u.0, -u.1);
-                // (a's push, b's push) as direction and share.
-                let (push_a, push_b) = match (a.holds, b.holds, a.heading, b.heading) {
-                    (true, ..) => ((0.0, 0.0), give_way(b, u)),
-                    (_, true, ..) => (give_way(a, toward_a), (0.0, 0.0)),
-                    // An idle unit steps aside for a walker coming at it.
-                    (false, false, Some(h), None) if h.0 * u.0 + h.1 * u.1 > 0.0 => {
-                        ((0.0, 0.0), sideways(h, u))
-                    }
-                    (false, false, None, Some(h)) if h.0 * toward_a.0 + h.1 * toward_a.1 > 0.0 => {
-                        (sideways(h, toward_a), (0.0, 0.0))
-                    }
-                    _ => {
-                        let a_dir = give_way(a, toward_a);
-                        let b_dir = give_way(b, u);
-                        (
-                            (a_dir.0 * 0.5, a_dir.1 * 0.5),
-                            (b_dir.0 * 0.5, b_dir.1 * 0.5),
-                        )
-                    }
-                };
-                pushes[i].by.0 += push_a.0 * amount;
-                pushes[i].by.1 += push_a.1 * amount;
-                pushes[j].by.0 += push_b.0 * amount;
-                pushes[j].by.1 += push_b.1 * amount;
-                pushes[i].held_off |= b.holds && !a.holds;
-                pushes[j].held_off |= a.holds && !b.holds;
+    // Looked for from each to those after it in the grid: in its own cell and
+    // the next, and in the three next to it in the row after.
+    let mut pairs: Vec<(usize, usize, usize)> = Vec::new();
+    let who = |key: u64| (key & ((1 << PLACE_BITS) - 1)) as usize;
+    let begins = |cell: u64| cell << PLACE_BITS;
+    let mut row_after = 0;
+    for (at, &key) in grid.iter().enumerate() {
+        let (cell, one) = (key >> PLACE_BITS, who(key));
+        let after = cell + (1 << CELL_BITS);
+        while row_after < grid.len() && grid[row_after] < begins(after - 1) {
+            row_after += 1;
+        }
+        let run = |from: usize, last: u64| {
+            let run = grid[from..].iter().enumerate();
+            run.take_while(move |&(_, &key)| key < begins(last + 1))
+                .map(move |(n, &key)| (from + n, who(key)))
+        };
+        for (other_at, other) in run(at + 1, cell + 1).chain(run(row_after, after + 1)) {
+            let (a, b) = (&bodies[one], &bodies[other]);
+            let (dx, dz) = (b.x - a.x, b.z - a.z);
+            if dx * dx + dz * dz < UNIT_SPACING * UNIT_SPACING {
+                pairs.push(if one < other {
+                    (one, other_at, other)
+                } else {
+                    (other, at, one)
+                });
             }
         }
+    }
+    pairs.sort_unstable();
+    pairs.into_iter().map(|(a, _, b)| (a, b)).collect()
+}
+
+/// How far to move each of `bodies` (sorted by id) so that no two stand
+/// closer than [`UNIT_SPACING`]. What pushes a unit is added up in the order
+/// of [`close_pairs`]: in another the sum could differ in its last digit.
+fn separation_pushes(bodies: &[Body]) -> Vec<Push> {
+    let mut pushes = vec![Push::default(); bodies.len()];
+    for (i, j) in close_pairs(bodies) {
+        let (a, b) = (&bodies[i], &bodies[j]);
+        let passes = (a.holds && (b.holds || b.commuting)) || (b.holds && a.commuting);
+        if passes {
+            continue;
+        }
+        let (dx, dz) = (b.x - a.x, b.z - a.z);
+        let d = (dx * dx + dz * dz).sqrt();
+        // From a towards b.
+        let u = unit_vector(dx, dz).unwrap_or(PUSH_DIRECTIONS[((a.id.0 ^ b.id.0) % 8) as usize]);
+        let amount = (UNIT_SPACING - d) * SEPARATION_RATE;
+        let toward_a = (-u.0, -u.1);
+        // (a's push, b's push) as direction and share.
+        let (push_a, push_b) = match (a.holds, b.holds, a.heading, b.heading) {
+            (true, ..) => ((0.0, 0.0), give_way(b, u)),
+            (_, true, ..) => (give_way(a, toward_a), (0.0, 0.0)),
+            // An idle unit steps aside for a walker coming at it.
+            (false, false, Some(h), None) if h.0 * u.0 + h.1 * u.1 > 0.0 => {
+                ((0.0, 0.0), sideways(h, u))
+            }
+            (false, false, None, Some(h)) if h.0 * toward_a.0 + h.1 * toward_a.1 > 0.0 => {
+                (sideways(h, toward_a), (0.0, 0.0))
+            }
+            _ => {
+                let a_dir = give_way(a, toward_a);
+                let b_dir = give_way(b, u);
+                (
+                    (a_dir.0 * 0.5, a_dir.1 * 0.5),
+                    (b_dir.0 * 0.5, b_dir.1 * 0.5),
+                )
+            }
+        };
+        pushes[i].by.0 += push_a.0 * amount;
+        pushes[i].by.1 += push_a.1 * amount;
+        pushes[j].by.0 += push_b.0 * amount;
+        pushes[j].by.1 += push_b.1 * amount;
+        pushes[i].held_off |= b.holds && !a.holds;
+        pushes[j].held_off |= a.holds && !b.holds;
     }
     pushes
 }
@@ -654,6 +688,38 @@ mod tests {
                 assert!(pushes[0].by != (0.0, 0.0) && pushes[1].by != (0.0, 0.0));
                 let pushes = separation_pushes(&[body(1, x, z), body(2, far.0, far.1)]);
                 assert_eq!(pushes, [Push::default(); 2]);
+            }
+        }
+    }
+
+    #[test]
+    fn close_pairs_are_all_of_them_in_a_fixed_order() {
+        let mut seed = 3u32;
+        let mut next = |bound: u32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) % bound
+        };
+        // Crowds of every density, about the middle of the map and in a
+        // corner of it, some on the very same spot.
+        for (many, wide) in [(2, 1), (40, 3), (150, 8), (300, 20)] {
+            for middle in [0.0, -250.0] {
+                let mut at = || middle + next(wide * 20) as f32 * 0.05 - wide as f32 * 0.5;
+                let bodies: Vec<Body> = (0..many).map(|id| body(id, at(), at())).collect();
+                // Row by row and cell by cell, as a grid would find them.
+                let cell = |v: f32| (v / UNIT_SPACING).floor() as i32;
+                let mut pairs: Vec<(usize, i32, i32, usize)> = Vec::new();
+                for (i, a) in bodies.iter().enumerate() {
+                    for (j, b) in bodies.iter().enumerate().skip(i + 1) {
+                        let (dx, dz) = (b.x - a.x, b.z - a.z);
+                        if dx * dx + dz * dz < UNIT_SPACING * UNIT_SPACING {
+                            pairs.push((i, cell(b.z), cell(b.x), j));
+                        }
+                    }
+                }
+                pairs.sort_unstable();
+                let pairs: Vec<_> = pairs.into_iter().map(|(i, _, _, j)| (i, j)).collect();
+                assert!(many < 100 || pairs.len() > 50, "{}", pairs.len());
+                assert_eq!(close_pairs(&bodies), pairs);
             }
         }
     }
