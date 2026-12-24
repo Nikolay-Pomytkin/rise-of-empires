@@ -3,7 +3,7 @@
 
 use super::combat::{order, squad, status, RIVAL};
 use super::economy::{snapshot, spawn_citizen, step, ME};
-use super::spawn_finished;
+use super::{spawn_finished, with_usual_rivals};
 use crate::components::LastHit;
 use crate::systems::Exploration;
 use crate::*;
@@ -275,7 +275,7 @@ fn against(level: AiDifficulty) -> (SimRuntime, (f32, f32)) {
         victory: VictoryCondition::Territory,
         ..SkirmishSetup::against_ai(1, level)
     };
-    let (runtime, bases) = SimRuntime::start_match(20, 4242, &setup);
+    let (runtime, bases) = SimRuntime::start_match(20, 4242, &with_usual_rivals(setup));
     let mut runtime = late(runtime);
     runtime.capture_snapshot();
     let home = bases[2].start;

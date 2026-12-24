@@ -23,6 +23,7 @@ mod land;
 mod muster;
 mod scouts;
 mod strategy;
+mod styles;
 mod tactics;
 use intel::{Intel, Sight, Sighting};
 use land::Standing;
@@ -54,7 +55,8 @@ use crate::{
 /// How one difficulty level plays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AiProfile {
-    /// Its economic and military priorities, determined by the match and seat.
+    /// Its economic and military priorities: what suits the ruler it plays
+    /// ([`Strategy::of_opponents`]).
     pub strategy: Strategy,
     /// Ticks between decisions.
     pub think_interval: u64,
@@ -263,16 +265,15 @@ impl AiProfile {
     /// ages and how many wonders it builds are its level's alone. It also
     /// assigns some of its citizens on a whim and pauses for a different
     /// while after each purchase, so two opponents with the same leanings
-    /// still drift apart.
+    /// still drift apart. Its style comes on top
+    /// ([`AiPlayers::take_styles`]).
     pub fn for_opponent(difficulty: AiDifficulty, seed: u64, player: PlayerId) -> Self {
         Self::opening(difficulty, seed, player).0
     }
 
     fn opening(difficulty: AiDifficulty, seed: u64, player: PlayerId) -> (Self, Dice) {
         let mut dice = Dice::for_opponent(seed, player);
-        let profile = Self::for_difficulty(difficulty)
-            .tempered(&mut dice)
-            .specialize(Strategy::for_seat(difficulty, seed, player));
+        let profile = Self::for_difficulty(difficulty).tempered(&mut dice);
         (profile, dice)
     }
 
@@ -355,7 +356,8 @@ impl Dice {
 #[derive(Clone, Debug)]
 struct AiController {
     difficulty: AiDifficulty,
-    /// How this opponent plays: its difficulty, with its own temperament.
+    /// How this opponent plays: its difficulty, with its own temperament
+    /// and style.
     profile: AiProfile,
     /// Sequence number of this player's next command.
     next_sequence: u64,
@@ -466,7 +468,8 @@ impl AiPlayers {
             .map(|controller| &mut controller.profile)
     }
 
-    /// Hand `player` to the computer, in the match seeded with `seed`.
+    /// Hand `player` to the computer, in the match seeded with `seed`. It
+    /// is even-handed until [`Self::take_styles`].
     pub fn add(&mut self, player: PlayerId, difficulty: AiDifficulty, seed: u64) {
         let (profile, mut dice) = AiProfile::opening(difficulty, seed, player);
         // Opponents get going at different moments: some at once, some
@@ -517,7 +520,8 @@ impl AiPlayers {
     }
 
     /// Where each opponent's mind is, for a saved match: all a controller
-    /// keeps that the seed, the player and the difficulty don't give again.
+    /// keeps that the seed, the player, the difficulty and the opponents'
+    /// rulers don't give again.
     pub(crate) fn saved(&self) -> Vec<SavedOpponent> {
         self.controllers
             .iter()
@@ -567,8 +571,8 @@ impl AiPlayers {
     /// next decision, generator state, end of its current pause, and the rest
     /// of its mind: its campaign, what it has ordered or given up on, what it
     /// is saving up, what it knows of the others and its scouts' errands). Its
-    /// profile is not listed: it follows from the match seed, the player and
-    /// the difficulty.
+    /// profile is not listed: it follows from the match seed, the player, the
+    /// difficulty and who the opponents lead, which every snapshot says.
     pub(crate) fn fingerprint(&self) -> impl Iterator<Item = [u64; 7]> + '_ {
         self.controllers.iter().map(|(id, c)| {
             [
@@ -4775,6 +4779,7 @@ mod tests {
     mod maneuvers;
     mod muster;
     mod scouts;
+    mod styles;
     use super::*;
     use shared::{grid_position, Claim, GateUpgrade, MapKind};
 
@@ -7320,11 +7325,17 @@ mod tests {
         for seed in [0, 1, 777, 12345, u64::MAX] {
             for difficulty in AiDifficulty::ALL {
                 let plain = AiProfile::for_difficulty(difficulty);
-                for id in 2..=8 {
+                // Whichever style it has, if its level has any.
+                let styles = match difficulty {
+                    AiDifficulty::Easy => &[Strategy::Balanced][..],
+                    _ => &Strategy::STYLES,
+                };
+                for (id, &style) in (2..=8).flat_map(|id| styles.iter().map(move |s| (id, s))) {
                     let own = AiProfile::for_opponent(difficulty, seed, PlayerId(id));
-                    let who = format!("seed {seed}, {difficulty:?}, player {id}: {own:?}");
                     // Repeatable.
                     assert_eq!(own, AiProfile::for_opponent(difficulty, seed, PlayerId(id)));
+                    let own = own.specialize(style);
+                    let who = format!("seed {seed}, {difficulty:?}, player {id}: {own:?}");
 
                     let wait = plain.think_interval;
                     assert!(

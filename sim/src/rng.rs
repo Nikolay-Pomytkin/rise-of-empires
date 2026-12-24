@@ -105,6 +105,28 @@ impl SimRng {
     }
 }
 
+/// SplitMix64: small, fast, and identical everywhere. For what is drawn from
+/// a match's seed as it is set up (where the trees and fish are, who the
+/// computer opponents are), each thing with a generator of its own, so none
+/// moves with another.
+pub(crate) struct SplitMix(pub(crate) u64);
+
+impl SplitMix {
+    pub(crate) fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    /// A number from 0 up to but not including `bound`, which isn't 0. The
+    /// same on machines of any width.
+    pub(crate) fn below(&mut self, bound: usize) -> usize {
+        ((self.next() >> 32) % bound as u64) as usize
+    }
+}
+
 impl Default for SimRng {
     fn default() -> Self {
         Self::new(12345)

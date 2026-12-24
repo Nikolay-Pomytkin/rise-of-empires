@@ -1210,42 +1210,36 @@ impl MatchRoster {
         }
     }
 
-    /// Seat the local player, then each computer opponent with the empire
-    /// the sim deals it (`sim::rulers_of`).
-    pub fn build(
-        player: Option<&shared::PlayerSetup>,
-        opponents: &[(PlayerId, AiDifficulty)],
-        empires: &EmpireData,
-    ) -> Self {
+    /// Seat the players of the match against computers that `setup`
+    /// describes, seeded with `seed`: the local player, then each opponent
+    /// with the empire the sim deals it (`sim::rulers_of`).
+    pub fn build(setup: &SkirmishSetup, seed: u64, empires: &EmpireData) -> Self {
+        let led = sim::rulers_of(setup, seed, empires);
+        let mine = sim::ruler_of(&led, PlayerId::PLAYER_1);
         let mut seats = vec![human_seat(
             PlayerId::PLAYER_1,
             SeatKind::Human,
             "",
-            player.map(|setup| (&setup.empire, &setup.leader)),
+            mine.map(|ruler| (&ruler.empire, &ruler.leader)),
             empires,
         )];
-
-        let humans = [player.map(|setup| shared::Ruler {
-            empire: setup.empire.clone(),
-            leader: setup.leader.clone(),
-        })];
-        seats.extend(computer_seats(&humans, opponents, empires));
+        seats.extend(computer_seats(setup, &led, empires));
         Self { seats }
     }
 
     /// Seat the players of a saved match carried on: as [`Self::build`]
     /// does, but each computer opponent leads who `led` says it led when
     /// the match was saved (the sim's own record, from its snapshot),
-    /// whatever the sim would deal it today. An empire added since the save
-    /// changes the dealing, and the opponents must not change empires with
-    /// it.
+    /// whatever the sim would deal it today. Another version of the game, or
+    /// one with an empire more, deals them differently, and the opponents
+    /// must not change empires with it.
     pub fn resume(
-        player: Option<&shared::PlayerSetup>,
-        opponents: &[(PlayerId, AiDifficulty)],
+        setup: &SkirmishSetup,
+        seed: u64,
         empires: &EmpireData,
         led: &[(PlayerId, Option<shared::Ruler>)],
     ) -> Self {
-        let mut roster = Self::build(player, opponents, empires);
+        let mut roster = Self::build(setup, seed, empires);
         for seat in &mut roster.seats {
             let SeatKind::Computer(difficulty) = seat.kind else {
                 continue;
@@ -1259,11 +1253,13 @@ impl MatchRoster {
 
     /// Seat the humans of a multiplayer match as they chose in the lobby,
     /// `you` being the local player, then each computer opponent with the
-    /// empire the sim deals it (`sim::rulers_of`).
+    /// empire the server's sim deals it, from the same `setup` and `seed`
+    /// (`sim::rulers_of`).
     pub fn multiplayer(
         humans: &[protocol::SeatInfo],
         you: PlayerId,
-        opponents: &[(PlayerId, AiDifficulty)],
+        setup: &SkirmishSetup,
+        seed: u64,
         empires: &EmpireData,
     ) -> Self {
         let mut seats: Vec<Seat> = humans
@@ -1279,16 +1275,8 @@ impl MatchRoster {
             })
             .collect();
 
-        let choices: Vec<Option<shared::Ruler>> = humans
-            .iter()
-            .map(|seat| {
-                Some(shared::Ruler {
-                    empire: seat.choice.empire.clone()?,
-                    leader: seat.choice.leader.clone()?,
-                })
-            })
-            .collect();
-        seats.extend(computer_seats(&choices, opponents, empires));
+        let led = sim::rulers_of(setup, seed, empires);
+        seats.extend(computer_seats(setup, &led, empires));
         Self { seats }
     }
 
@@ -1324,28 +1312,17 @@ fn human_seat(
     }
 }
 
-/// Seats for the computer `opponents`, leading the empires the sim deals
-/// them after the humans' `choices` (`sim::rulers_of`), so the roster names
-/// the empire whose bonuses each one has.
+/// Seats for the computer opponents of the match `setup` describes, each
+/// leading who it has in `led` (`sim::rulers_of`), so the roster names the
+/// empire whose bonuses it has.
 fn computer_seats(
-    choices: &[Option<shared::Ruler>],
-    opponents: &[(PlayerId, AiDifficulty)],
+    setup: &SkirmishSetup,
+    led: &[Option<shared::Ruler>],
     empires: &EmpireData,
 ) -> Vec<Seat> {
-    let setup = SkirmishSetup {
-        extra_humans: u8::try_from(choices.len().saturating_sub(1)).unwrap_or(u8::MAX),
-        ai_opponents: u8::try_from(opponents.len()).unwrap_or(u8::MAX),
-        rulers: choices.to_vec(),
-        ..SkirmishSetup::default()
-    };
-    let dealt = sim::rulers_of(&setup, empires);
-    opponents
-        .iter()
-        .enumerate()
-        .map(|(index, (id, difficulty))| {
-            let ruler = dealt.get(choices.len() + index).and_then(Option::as_ref);
-            computer_seat(*id, *difficulty, ruler, empires)
-        })
+    computer_players(setup)
+        .into_iter()
+        .map(|(id, difficulty)| computer_seat(id, difficulty, sim::ruler_of(led, id), empires))
         .collect()
 }
 
@@ -1455,7 +1432,6 @@ pub fn begin_match(
             });
         }
         record.begin(&session, None, false, console.changes);
-        let opponents = computer_players(&skirmish);
         *roster = if matches!(
             capture.scene.as_str(),
             "medieval_people"
@@ -1470,7 +1446,7 @@ pub fn begin_match(
         ) {
             crate::dev_capture::people_roster(&capture.scene)
         } else {
-            MatchRoster::build(setup.player_setup.as_ref(), &opponents, empires)
+            MatchRoster::build(&skirmish, seed, empires)
         };
         if hud {
             // The match is seen through the eyes of a computer opponent.
@@ -1522,12 +1498,7 @@ pub fn begin_match(
             .flat_map(|snapshot| snapshot.players.iter())
             .map(|player| (player.id, player.ruler.clone()))
             .collect();
-        *roster = MatchRoster::resume(
-            setup.player_setup.as_ref(),
-            &computer_players(&skirmish),
-            empires,
-            &led,
-        );
+        *roster = MatchRoster::resume(&skirmish, seed, empires, &led);
         // What no snapshot gives back: the cities' names, the control
         // groups, the selection and where the player was looking.
         cities.resume(seed, &roster, empires, &view.cities);
@@ -1556,8 +1527,7 @@ pub fn begin_match(
     }
     record.begin(&session, None, reported, console.changes);
 
-    let opponents = computer_players(&skirmish);
-    *roster = MatchRoster::build(setup.player_setup.as_ref(), &opponents, empires);
+    *roster = MatchRoster::build(&skirmish, seed, empires);
     info!(
         "Skirmish ready at {} Hz (seed {}) against {} {} computer opponent(s)",
         DEFAULT_TICK_RATE,
@@ -1623,12 +1593,17 @@ pub fn drive_sim(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shared::{PlayerSetup, MAX_AI_OPPONENTS};
+    use shared::MAX_AI_OPPONENTS;
 
-    fn opponents(count: u8) -> Vec<(PlayerId, AiDifficulty)> {
-        (2..2 + count)
-            .map(|id| (PlayerId(id), AiDifficulty::Hard))
-            .collect()
+    /// Caesar's Romans against `count` hard opponents.
+    fn romans_against(count: u8) -> SkirmishSetup {
+        SkirmishSetup {
+            rulers: vec![Some(shared::Ruler {
+                empire: shared::EmpireId::new("romans"),
+                leader: shared::LeaderId::new("julius_caesar"),
+            })],
+            ..SkirmishSetup::against_ai(count, AiDifficulty::Hard)
+        }
     }
 
     #[test]
@@ -1872,11 +1847,7 @@ mod tests {
         );
         let mut session = SimSession::default();
         session.start_skirmish(DEFAULT_TICK_RATE, DEFAULT_SEED, &setup);
-        let roster = MatchRoster::build(
-            data.player_setup.as_ref(),
-            &computer_players(&setup),
-            &empires,
-        );
+        let roster = MatchRoster::build(&setup, DEFAULT_SEED, &empires);
         let snapshot = session.current.as_ref().unwrap();
         assert_eq!(snapshot.players.len(), roster.seats.len());
         for (player, seat) in snapshot.players.iter().zip(&roster.seats) {
@@ -1885,6 +1856,95 @@ mod tests {
             let (_, leader) = empires.get_leader(&ruler.leader).unwrap();
             assert_eq!(seat.leader, leader.name);
         }
+    }
+
+    #[test]
+    fn everyone_deals_the_opponents_the_same_empires() {
+        // Whoever each seat leads, as the panels name it.
+        let named = |roster: &MatchRoster| -> Vec<(PlayerId, String, String)> {
+            let seats = roster.seats.iter();
+            seats
+                .map(|seat| (seat.player, seat.empire.clone(), seat.leader.clone()))
+                .collect()
+        };
+        let empires = sim::load_empire_data();
+        let all = empires.all_empires();
+        let mut deals = std::collections::BTreeSet::new();
+        for seed in 0..60_u64 {
+            // One to three humans, who lead whatever they like, one of them
+            // now and then nothing, and as many computers as there is room
+            // for or fewer.
+            let count = 1 + (seed % 3) as u8;
+            let choices: Vec<Option<shared::Ruler>> = (0..count)
+                .map(|human| {
+                    let empire = all[(seed as usize * 5 + usize::from(human) * 2) % all.len()];
+                    let leader = &empire.leaders[(seed / 3) as usize % 2];
+                    (seed % 7 != 6 || human > 0).then(|| shared::Ruler {
+                        empire: empire.id.clone(),
+                        leader: leader.id.clone(),
+                    })
+                })
+                .collect();
+            let setup = SkirmishSetup {
+                extra_humans: count - 1,
+                rulers: choices.clone(),
+                ..SkirmishSetup::against_ai(1 + (seed % 7) as u8, AiDifficulty::Medium)
+            };
+            // The sim, on a server or here, says who leads what.
+            let led = sim::rulers_of(&setup, seed, &empires);
+            if seed < 12 {
+                let (mut runtime, _) = sim::SimRuntime::start_match(20, seed, &setup);
+                runtime.capture_snapshot();
+                let players = runtime.get_snapshot().unwrap().players.iter();
+                let ours: Vec<_> = players.take(led.len()).map(|p| p.ruler.clone()).collect();
+                assert_eq!(ours, led, "seed {seed}");
+            }
+            let name = |id: usize| {
+                let ruler = led[id].as_ref();
+                let (empire, leader) = ruler.and_then(|r| empires.get_leader(&r.leader)).unzip();
+                (
+                    empire.map(|e| e.name.clone()),
+                    leader.map_or_else(String::new, |l| l.name.clone()),
+                )
+            };
+            // Every client of the match: from the seats of the lobby, and
+            // the setup and the seed as the server sends them.
+            let humans: Vec<protocol::SeatInfo> = choices
+                .iter()
+                .enumerate()
+                .map(|(human, choice)| protocol::SeatInfo {
+                    player: PlayerId(human as u8 + 1),
+                    name: format!("Player {human}"),
+                    choice: protocol::SeatChoice {
+                        empire: choice.as_ref().map(|ruler| ruler.empire.clone()),
+                        leader: choice.as_ref().map(|ruler| ruler.leader.clone()),
+                        colour: human as u8,
+                    },
+                    connected: true,
+                })
+                .collect();
+            let (sent, sent_seed): (SkirmishSetup, u64) =
+                protocol::decode(&protocol::encode(&(&setup, seed))).unwrap();
+            for you in 1..=count {
+                let you = PlayerId(you);
+                let roster = MatchRoster::multiplayer(&humans, you, &sent, sent_seed, &empires);
+                assert_eq!(roster.seats.len(), led.len());
+                for (id, seat) in roster.seats.iter().enumerate() {
+                    let (empire, leader) = name(id);
+                    let unnamed = seat.empire_id.is_none();
+                    assert_eq!(empire.is_none(), unnamed, "seed {seed}: {seat:?}");
+                    assert!(unnamed || empire.as_ref() == Some(&seat.empire));
+                    assert_eq!(seat.leader, leader, "seed {seed}, player {}", id + 1);
+                }
+                if count == 1 {
+                    // A match played alone: the same, with nobody else in it.
+                    let alone = MatchRoster::build(&setup, seed, &empires);
+                    assert_eq!(named(&alone), named(&roster));
+                }
+            }
+            deals.insert(format!("{:?}", &led[usize::from(count)..]));
+        }
+        assert!(deals.len() > 50, "only {} different deals", deals.len());
     }
 
     /// A match with two humans and a computer opponent, as a server runs
@@ -2081,8 +2141,18 @@ mod tests {
             human(1, "Ada", Some(("romans", "julius_caesar"))),
             human(2, "Ben", None),
         ];
-        let computers = [(PlayerId(3), AiDifficulty::Easy)];
-        let roster = MatchRoster::multiplayer(&humans, PlayerId(2), &computers, &empires);
+        let setup = SkirmishSetup {
+            extra_humans: 1,
+            rulers: vec![
+                Some(shared::Ruler {
+                    empire: shared::EmpireId::new("romans"),
+                    leader: shared::LeaderId::new("julius_caesar"),
+                }),
+                None,
+            ],
+            ..SkirmishSetup::against_ai(1, AiDifficulty::Easy)
+        };
+        let roster = MatchRoster::multiplayer(&humans, PlayerId(2), &setup, 7, &empires);
 
         assert_eq!(roster.seats.len(), 3);
         let ada = roster.seat(PlayerId(1)).unwrap();
@@ -2101,13 +2171,13 @@ mod tests {
     #[test]
     fn every_opponent_gets_an_empire_other_than_the_players() {
         let empires = sim::load_empire_data();
-        let mine = PlayerSetup::new("romans", "julius_caesar");
-        let roster = MatchRoster::build(Some(&mine), &opponents(MAX_AI_OPPONENTS), &empires);
+        let setup = romans_against(MAX_AI_OPPONENTS);
+        let roster = MatchRoster::build(&setup, DEFAULT_SEED, &empires);
 
         assert_eq!(roster.seats.len(), 8);
         let me = roster.seat(PlayerId::PLAYER_1).unwrap();
         assert_eq!(me.kind, SeatKind::Human);
-        assert_eq!(me.empire, empires.get_empire(&mine.empire).unwrap().name);
+        assert_eq!(me.empire, "Roman Empire");
         assert_eq!(me.leader, "Julius Caesar");
 
         // Nobody else leads the player's empire, and no two seats share
@@ -2144,25 +2214,28 @@ mod tests {
                 .unwrap();
             assert_eq!(seat.culture, empire.culture);
         }
-        // The same choices seat the same empires.
-        let again = MatchRoster::build(Some(&mine), &opponents(MAX_AI_OPPONENTS), &empires);
+        // The same choices and seed seat the same empires, another seed
+        // others.
+        let again = MatchRoster::build(&setup, DEFAULT_SEED, &empires);
         assert_eq!(roster.seats, again.seats);
+        let another = MatchRoster::build(&setup, DEFAULT_SEED + 1, &empires);
+        assert_ne!(roster.seats, another.seats);
     }
 
     #[test]
     fn a_saved_match_keeps_the_empires_its_opponents_led() {
         let empires = sim::load_empire_data();
-        let mine = PlayerSetup::new("romans", "julius_caesar");
-        let dealt = MatchRoster::build(Some(&mine), &opponents(2), &empires);
+        let setup = romans_against(2);
+        let dealt = MatchRoster::build(&setup, DEFAULT_SEED, &empires);
         // The save says otherwise for player 2, as one made before an
         // empire was added would, and nothing for player 3.
         let greeks = shared::Ruler {
             empire: shared::EmpireId::new("greeks"),
             leader: shared::LeaderId::new("pericles"),
         };
-        assert_ne!(dealt.seats[1].empire, "Greek City-States");
+        assert_ne!(dealt.seats[1].leader, "Pericles");
         let led = [(PlayerId::PLAYER_1, None), (PlayerId(2), Some(greeks))];
-        let resumed = MatchRoster::resume(Some(&mine), &opponents(2), &empires, &led);
+        let resumed = MatchRoster::resume(&setup, DEFAULT_SEED, &empires, &led);
 
         assert_eq!(resumed.seats[0], dealt.seats[0], "the player is as chosen");
         let second = &resumed.seats[1];
@@ -2176,12 +2249,14 @@ mod tests {
     #[test]
     fn a_quick_battle_and_missing_empire_data_still_seat_everyone() {
         let empires = sim::load_empire_data();
-        let quick = MatchRoster::build(None, &opponents(2), &empires);
+        let setup = SkirmishSetup::against_ai(2, AiDifficulty::Hard);
+        let quick = MatchRoster::build(&setup, DEFAULT_SEED, &empires);
         assert_eq!(quick.seats.len(), 3);
         assert_eq!(quick.seats[0].empire, "Your Empire");
 
-        let bare = MatchRoster::build(None, &opponents(2), &EmpireData::default());
+        let bare = MatchRoster::build(&setup, DEFAULT_SEED, &EmpireData::default());
         assert_eq!(bare.seats[2].empire, "Empire 3");
-        assert_eq!(MatchRoster::build(None, &[], &empires).seats.len(), 1);
+        let alone = MatchRoster::build(&SkirmishSetup::default(), DEFAULT_SEED, &empires);
+        assert_eq!(alone.seats.len(), 1);
     }
 }

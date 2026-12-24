@@ -35,8 +35,6 @@
         "Haeju",
         "Ulsan",
     ],
-    // Sejong first: a computer opponent leads its empire's first leader, and
-    // his bonuses count on a map with no sea.
     leaders: [
         (
             id: LeaderId("sejong"),

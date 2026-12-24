@@ -36,7 +36,30 @@ mod walls;
 mod wonders;
 
 use crate::*;
-use shared::{BuildingDef, EntityId, PlayerId, UnitType};
+use shared::{BuildingDef, EntityId, PlayerId, SkirmishSetup, UnitType};
+
+/// `setup` against the rivals its match was picked with: the empires in
+/// name order, each under its first leader, whatever the seed would deal.
+/// For what plays a match out and looks at how an opponent gets on.
+fn with_usual_rivals(mut setup: SkirmishSetup) -> SkirmishSetup {
+    let rivals = [
+        ("british", "elizabeth"),
+        ("chinese", "qin_shi_huang"),
+        ("french", "louis_xiv"),
+        ("greeks", "alexander"),
+        ("japanese", "nobunaga"),
+        ("koreans", "sejong"),
+        ("romans", "julius_caesar"),
+    ];
+    assert!(setup.rulers.is_empty(), "somebody leads one of them");
+    let humans = usize::from(setup.human_count());
+    setup.rulers.resize(humans, None);
+    let opponents = rivals.iter().take(usize::from(setup.ai_opponents));
+    setup
+        .rulers
+        .extend(opponents.map(|(empire, leader)| Some(empires::ruler(empire, leader))));
+    setup
+}
 
 /// Everything on the map as snapshot entries, in id order: the latest
 /// snapshot's units and buildings, and the resource nodes, which no snapshot

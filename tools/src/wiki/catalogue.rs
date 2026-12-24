@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 use shared::{
     BuildingCategory, BuildingType, Culture, Domain, Effect, Placement, ResourceType, UnitType,
 };
+use sim::systems::Strategy;
 
 use super::{
     building_art, building_page, cost, culture_name, esc, in_culture, infobox, navbox,
@@ -1525,6 +1526,36 @@ fn leader_bonuses(leader: &shared::LeaderDef) -> Vec<String> {
         .collect()
 }
 
+/// The style that suits a computer opponent under `leader` best, or the
+/// styles, if several suit equally.
+pub(super) fn styles_of(
+    data: &Data,
+    empire: &shared::EmpireDef,
+    leader: &shared::LeaderDef,
+) -> Vec<Strategy> {
+    let ruler = shared::Ruler {
+        empire: empire.id.clone(),
+        leader: leader.id.clone(),
+    };
+    Strategy::suiting(&ruler, &data.game.empires)
+}
+
+/// "an Expansionist", "a Merchant or a Warmonger".
+fn a_style(styles: &[Strategy]) -> String {
+    let names: Vec<String> = styles
+        .iter()
+        .map(|style| {
+            let name = style.label();
+            let article = match name.starts_with(['A', 'E', 'I', 'O', 'U']) {
+                true => "an",
+                false => "a",
+            };
+            format!("{article} {name}")
+        })
+        .collect();
+    names.join(" or ")
+}
+
 fn empires_index(data: &Data) -> Page {
     let mut body = String::from(
         "<p>An empire sets the look of your buildings and citizens and your cities' names, and gives you bonuses for the whole match; the leader you choose gives two more. Computer opponents have their empire's and leader's bonuses too.</p>\n<div class=\"empire-cards\">\n",
@@ -1641,6 +1672,22 @@ fn empire_article(data: &Data, empire: &shared::EmpireDef) -> Page {
         );
     }
     body.push_str("</div>\n");
+    let plays: Vec<String> = empire
+        .leaders
+        .iter()
+        .map(|leader| {
+            format!(
+                "{} as {}",
+                esc(&leader.name),
+                a_style(&styles_of(data, empire, leader))
+            )
+        })
+        .collect();
+    let _ = writeln!(
+        body,
+        "<p>As computer opponents on Medium and Hard they play in the <a href=\"opponents.html#styles\">style</a> that suits them best: {}. Beside other opponents they may have to take another.</p>",
+        plays.join(", ")
+    );
 
     body.push_str("<h2 id=\"cities\">Cities</h2>\n<p>The first city takes one of the capitals; every later one a city name, drawn at random and never repeated.</p>\n<dl class=\"counters-list\">\n");
     let capitals: Vec<String> = empire.capitals.iter().map(|c| esc(c)).collect();

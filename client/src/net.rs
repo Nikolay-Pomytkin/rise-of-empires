@@ -20,7 +20,7 @@ use shared::{PlayerId, PlayerSetup, SkirmishSetup};
 
 use crate::game_state::{GameSetupData, GameState};
 use crate::input::SelectionState;
-use crate::session::{computer_players, MatchRoster, SimSession};
+use crate::session::{MatchRoster, SimSession};
 use crate::telemetry::Telemetry;
 
 /// The server a new player is offered: the hosted one in a release build,
@@ -305,7 +305,8 @@ impl MatchParams<'_> {
         *self.roster = MatchRoster::multiplayer(
             humans,
             you,
-            &computer_players(setup),
+            setup,
+            seed,
             self.empires.as_deref().unwrap_or(&no_empires),
         );
         // The HUD shows the local player's leader from here.
@@ -684,6 +685,11 @@ mod tests {
         let roster = world.resource::<MatchRoster>();
         assert_eq!(roster.seats.len(), 2);
         assert_eq!(roster.seats[0].leader, "Julius Caesar");
+        // The opponent is named as the server deals it.
+        let dealt = session(world).current.as_ref().unwrap().players[1]
+            .ruler
+            .clone();
+        assert_eq!(roster.seats[1].empire_id, dealt.map(|ruler| ruler.empire));
         assert_eq!(
             crate::render::team_rgb(Some(PlayerId::PLAYER_1)),
             TEAM_RGB[2]

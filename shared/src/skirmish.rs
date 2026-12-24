@@ -174,8 +174,10 @@ pub struct SkirmishSetup {
     #[serde(default)]
     pub victory: VictoryCondition,
     /// The empire and leader each human chose, in player order (player 1
-    /// first); `None`, or a player past the list's end, leads none. The
-    /// computer opponents' are dealt by the sim (`sim::rulers_of`).
+    /// first); `None`, or a human past the list's end, leads none. The
+    /// computer opponents' are drawn from the seed (`sim::rulers_of`),
+    /// unless the list goes on and names one: the tutorial's rival is
+    /// always the same.
     #[serde(default)]
     pub rulers: Vec<Option<Ruler>>,
     /// Whether buildings' requirements apply (`requires` in buildings.roe:
