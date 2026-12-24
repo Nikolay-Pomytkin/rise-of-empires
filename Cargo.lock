@@ -2309,6 +2309,7 @@ dependencies = [
  "js-sys",
  "libc",
  "miniz_oxide",
+ "png",
  "protocol",
  "rodio",
  "ron 0.8.1",
