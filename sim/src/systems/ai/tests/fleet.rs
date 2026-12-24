@@ -805,6 +805,31 @@ fn nobody_sails_out_to_ships_that_are_on_the_run() {
 }
 
 #[test]
+fn whoever_runs_home_gets_there_first() {
+    let mut s = Strait::new();
+    let home = port(&s);
+    let at = water(&s, |p| (30. ..34.).contains(&apart(p, home)));
+    let foe_at = water(&s, |p| {
+        (9. ..11.).contains(&apart(p, at)) && apart(p, home) > 30.
+    });
+    let away = water(&s, |p| apart(p, home) > 50. && apart(p, foe_at) > 30.);
+    s.ships(3, ME, away);
+    let boat_at = water(&s, |p| (4. ..8.).contains(&apart(p, away)));
+    s.unit(UnitType::FishingBoat, RIVAL, boat_at);
+    let own = s.ships(1, ME, at);
+    let foes = s.ships(3, RIVAL, foe_at);
+    let to = sent(&s.decides(), own[0]).expect("home");
+    assert!(apart(to, home) < 8.);
+    // It doesn't turn round for the others once it is out of their reach.
+    s.t.view.units.retain(|u| !foes.contains(&u.id));
+    s.unit_mut(own[0]).moving = true;
+    assert!(!told(&s.decides(), &own));
+    s.put(&own, home);
+    s.unit_mut(own[0]).moving = false;
+    assert_eq!(sent(&s.decides(), own[0]), Some(away));
+}
+
+#[test]
 fn with_a_stronger_fleet_off_the_port_they_wait_where_they_are() {
     let mut s = Strait::new();
     let home = port(&s);

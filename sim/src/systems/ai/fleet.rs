@@ -433,11 +433,22 @@ impl<'a> Turn<'a> {
             rest = others;
             match (self.meets_or_flees(&group, at, home, &foes), first) {
                 (Some(there), _) => first = first.or(Some(there)),
-                // The others join them.
-                (None, Some(first)) => self.sail(&group, first, false),
+                (None, Some(first)) => {
+                    // The others join them. But whoever is on the way home
+                    // gets there first, or it would run into the ships that
+                    // it runs from again and again.
+                    let homeward = |u: &&UnitView| home.is_some_and(|home| self.makes_for(u, home));
+                    let others: Vec<_> = group.into_iter().filter(|u| !homeward(u)).collect();
+                    self.sail(&others, first, false);
+                }
                 (None, None) => first = Some(self.lead(&group, at, home)),
             }
         }
+    }
+
+    /// Whether `ship` is on its way to `to`.
+    fn makes_for(&self, ship: &UnitView, to: Point) -> bool {
+        ship.moving && self.fleet.bound_for.get(&ship.id) == Some(&tile(to))
     }
 
     /// Have `ships`, which are at `at`, fight a rival's that are near them or
