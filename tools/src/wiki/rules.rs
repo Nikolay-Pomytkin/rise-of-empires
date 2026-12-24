@@ -1116,7 +1116,7 @@ fn controls(data: &Data) -> Page {
             "<kbd>Delete</kbd>, foundation selected",
             "Cancel it (also Cancel in its menu). What isn't built yet is paid back. Finished buildings are safe from the key",
         ),
-        ("<kbd>Esc</kbd>", "Cancel, or pause. The pause menu saves a single-player match, at once with Quick Save or under a name, and loads a saved one"),
+        ("<kbd>Esc</kbd>", "Cancel, close the building catalog or a research tree, or pause. The pause menu saves a single-player match, at once with Quick Save or under a name, and loads a saved one"),
     ]));
 
     body.push_str("<h2 id=\"training\">Training</h2>\n");

@@ -288,7 +288,7 @@ pub(super) fn one_line(
 }
 
 /// `text` on up to two lines, small enough to break only between words.
-fn on_two_lines(
+pub(super) fn on_two_lines(
     painter: &Painter,
     text: &str,
     largest: f32,
@@ -340,7 +340,13 @@ pub(super) fn reason(
 /// The whole picture, as large as `area` takes it, with up to `under` of its
 /// foot below the area. Beside it its ground goes on: a strip along each
 /// edge, mirrored and drawn out.
-fn paint_picture(painter: &Painter, area: Rect, art: theme::Portrait, tint: Color32, under: f32) {
+pub(super) fn paint_picture(
+    painter: &Painter,
+    area: Rect,
+    art: theme::Portrait,
+    tint: Color32,
+    under: f32,
+) {
     let painter = painter.with_clip_rect(area);
     let side = (area.height() / (1.0 - under)).min(area.width());
     let top = if side < area.height() {
@@ -375,14 +381,10 @@ fn paint_picture(painter: &Painter, area: Rect, art: theme::Portrait, tint: Colo
 }
 
 /// How a tile stands, over its `picture`: under way, short of resources, how
-/// many are queued, pinned, done. Then its key and its edge.
+/// many are queued, pinned. Then its key and its edge.
 pub(super) fn paint_state(ui: &egui::Ui, rect: Rect, picture: Rect, tile: &Tile, hovered: bool) {
     let painter = ui.painter();
-    if tile.done {
-        // Keep the check clear of the numeral in compact research cells.
-        let scale = (rect.width() / 44.).clamp(0.64, 1.);
-        tick(painter, rect.right_top() + vec2(-8., 7.75) * scale, scale);
-    } else if let Some(progress) = tile.progress {
+    if let Some(progress) = tile.progress {
         let strip = picture.with_min_y(picture.bottom() - 3.0);
         painter.rect_filled(strip, 0.0, palette::INK_DEEP);
         let done = strip.width() * progress.clamp(0.0, 1.0);
