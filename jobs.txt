@@ -1,0 +1,12 @@
+airm-level-hard-n-0-1 SEAT1=hard ./arena-airm map=islands seed=1011 level=hard n=3 minutes=60
+airm-level-hard-n-1-1 SEAT1=hard ./arena-airm map=east-west seed=1048 level=hard n=3 minutes=60
+airm-level-hard-n-2-1 SEAT1=hard ./arena-airm map=north-south seed=1085 level=hard n=3 minutes=60
+airm-level-hard-n-3-1 SEAT1=hard ./arena-airm map=riverlands seed=1122 level=hard n=3 minutes=60
+airm-level-hard-n-4-1 SEAT1=hard ./arena-airm map=inland-sea seed=1159 level=hard n=3 minutes=60
+airm-level-hard-n-5-1 SEAT1=hard ./arena-airm map=twin-bays seed=1196 level=hard n=3 minutes=60
+airb-level-hard-n-0-1 SEAT1=hard ./arena-airb map=islands seed=1011 level=hard n=3 minutes=60
+airb-level-hard-n-1-1 SEAT1=hard ./arena-airb map=east-west seed=1048 level=hard n=3 minutes=60
+airb-level-hard-n-2-1 SEAT1=hard ./arena-airb map=north-south seed=1085 level=hard n=3 minutes=60
+airb-level-hard-n-3-1 SEAT1=hard ./arena-airb map=riverlands seed=1122 level=hard n=3 minutes=60
+airb-level-hard-n-4-1 SEAT1=hard ./arena-airb map=inland-sea seed=1159 level=hard n=3 minutes=60
+airb-level-hard-n-5-1 SEAT1=hard ./arena-airb map=twin-bays seed=1196 level=hard n=3 minutes=60
