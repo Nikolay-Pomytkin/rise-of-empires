@@ -694,6 +694,13 @@ impl Modifiers {
         self.armor_bonus.get(&unit).copied().unwrap_or(0)
     }
 
+    /// Whether something makes `unit` stronger or faster than others of its
+    /// tier: its empire or its leader.
+    pub fn strengthens(&self, unit: UnitType) -> bool {
+        let has = |bonuses: &BTreeMap<UnitType, u32>| bonuses.get(&unit).is_some_and(|&b| b > 0);
+        has(&self.attack_percent) || has(&self.armor_bonus) || has(&self.speed_percent)
+    }
+
     /// How fast a `unit` whose own speed is `speed` moves.
     pub fn speed(&self, unit: UnitType, speed: f32) -> f32 {
         Self::faster(speed, self.speed_percent.get(&unit).copied().unwrap_or(0))
