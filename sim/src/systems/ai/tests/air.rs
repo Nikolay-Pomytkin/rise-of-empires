@@ -736,6 +736,16 @@ fn an_airfield_comes_as_soon_as_its_squadrons_have_work() {
     airfield(&mut idle, ME, (-8.0, 8.0), (1, 1));
     nothing(&idle, &hard(), "nothing for more squadrons to do");
     nothing(&front(INDUSTRIAL), &hard(), "nothing there to bomb");
+    // Three wells in reach are worth an airfield, two aren't, whatever guns
+    // stand by them.
+    let mut wells = oil_town(INDUSTRIAL, 60.0);
+    let last = wells.view.buildings.len() - 1;
+    wells.view.buildings.truncate(last);
+    let (progress, _) = asked_for(&wells, &hard(), |turn| turn.scramble());
+    assert_eq!(progress, Progress::Ordered);
+    wells.view.buildings.truncate(last - 1);
+    guns(&mut wells, RIVAL, (60.0, 20.0), 3);
+    nothing(&wells, &hard(), "two wells and guns");
     // Engines at its gates are work as well, wherever they come from.
     let mut attacked = oil_town(INDUSTRIAL, 170.0);
     let engines = (UnitType::Trebuchet, 3);
