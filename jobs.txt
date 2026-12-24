@@ -1,0 +1,306 @@
+dl-hard-elizabeth-now-0-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,british:victoria ./play-st12 map=islands seed=300011 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-0-0-b ALIKE=1 SEAT1=hard RULERS=british:victoria,british:elizabeth ./play-st12 map=islands seed=300011 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-1-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,chinese:qin_shi_huang ./play-st12 map=east-west seed=301012 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-1-0-b ALIKE=1 SEAT1=hard RULERS=chinese:qin_shi_huang,british:elizabeth ./play-st12 map=east-west seed=301012 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-2-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,chinese:wu_zetian ./play-st12 map=north-south seed=302013 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-2-0-b ALIKE=1 SEAT1=hard RULERS=chinese:wu_zetian,british:elizabeth ./play-st12 map=north-south seed=302013 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-3-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,french:louis_xiv ./play-st12 map=riverlands seed=303014 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-3-0-b ALIKE=1 SEAT1=hard RULERS=french:louis_xiv,british:elizabeth ./play-st12 map=riverlands seed=303014 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-4-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,french:napoleon ./play-st12 map=inland-sea seed=304015 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-4-0-b ALIKE=1 SEAT1=hard RULERS=french:napoleon,british:elizabeth ./play-st12 map=inland-sea seed=304015 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-5-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,greeks:alexander ./play-st12 map=twin-bays seed=305016 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-5-0-b ALIKE=1 SEAT1=hard RULERS=greeks:alexander,british:elizabeth ./play-st12 map=twin-bays seed=305016 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-6-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,greeks:pericles ./play-st12 map=islands seed=306017 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-6-0-b ALIKE=1 SEAT1=hard RULERS=greeks:pericles,british:elizabeth ./play-st12 map=islands seed=306017 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-7-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,japanese:nobunaga ./play-st12 map=east-west seed=307018 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-7-0-b ALIKE=1 SEAT1=hard RULERS=japanese:nobunaga,british:elizabeth ./play-st12 map=east-west seed=307018 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-8-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,japanese:tokugawa ./play-st12 map=north-south seed=308019 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-8-0-b ALIKE=1 SEAT1=hard RULERS=japanese:tokugawa,british:elizabeth ./play-st12 map=north-south seed=308019 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-9-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,koreans:sejong ./play-st12 map=riverlands seed=309020 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-9-0-b ALIKE=1 SEAT1=hard RULERS=koreans:sejong,british:elizabeth ./play-st12 map=riverlands seed=309020 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-10-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,koreans:yi_sun_sin ./play-st12 map=inland-sea seed=310021 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-10-0-b ALIKE=1 SEAT1=hard RULERS=koreans:yi_sun_sin,british:elizabeth ./play-st12 map=inland-sea seed=310021 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-11-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,romans:julius_caesar ./play-st12 map=twin-bays seed=311022 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-11-0-b ALIKE=1 SEAT1=hard RULERS=romans:julius_caesar,british:elizabeth ./play-st12 map=twin-bays seed=311022 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-12-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,romans:augustus ./play-st12 map=islands seed=312023 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-12-0-b ALIKE=1 SEAT1=hard RULERS=romans:augustus,british:elizabeth ./play-st12 map=islands seed=312023 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-13-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,russians:ivan_the_terrible ./play-st12 map=east-west seed=313024 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-13-0-b ALIKE=1 SEAT1=hard RULERS=russians:ivan_the_terrible,british:elizabeth ./play-st12 map=east-west seed=313024 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-14-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,russians:peter_the_great ./play-st12 map=north-south seed=314025 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-14-0-b ALIKE=1 SEAT1=hard RULERS=russians:peter_the_great,british:elizabeth ./play-st12 map=north-south seed=314025 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-15-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,spanish:isabella ./play-st12 map=riverlands seed=315026 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-15-0-b ALIKE=1 SEAT1=hard RULERS=spanish:isabella,british:elizabeth ./play-st12 map=riverlands seed=315026 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-16-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,spanish:philip_ii ./play-st12 map=inland-sea seed=316027 level=hard n=1 minutes=60
+dl-hard-elizabeth-now-16-0-b ALIKE=1 SEAT1=hard RULERS=spanish:philip_ii,british:elizabeth ./play-st12 map=inland-sea seed=316027 level=hard n=1 minutes=60
+dl-hard-victoria-now-0-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,british:elizabeth ./play-st12 map=islands seed=300048 level=hard n=1 minutes=60
+dl-hard-victoria-now-0-0-b ALIKE=1 SEAT1=hard RULERS=british:elizabeth,british:victoria ./play-st12 map=islands seed=300048 level=hard n=1 minutes=60
+dl-hard-victoria-now-1-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,chinese:qin_shi_huang ./play-st12 map=east-west seed=301049 level=hard n=1 minutes=60
+dl-hard-victoria-now-1-0-b ALIKE=1 SEAT1=hard RULERS=chinese:qin_shi_huang,british:victoria ./play-st12 map=east-west seed=301049 level=hard n=1 minutes=60
+dl-hard-victoria-now-2-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,chinese:wu_zetian ./play-st12 map=north-south seed=302050 level=hard n=1 minutes=60
+dl-hard-victoria-now-2-0-b ALIKE=1 SEAT1=hard RULERS=chinese:wu_zetian,british:victoria ./play-st12 map=north-south seed=302050 level=hard n=1 minutes=60
+dl-hard-victoria-now-3-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,french:louis_xiv ./play-st12 map=riverlands seed=303051 level=hard n=1 minutes=60
+dl-hard-victoria-now-3-0-b ALIKE=1 SEAT1=hard RULERS=french:louis_xiv,british:victoria ./play-st12 map=riverlands seed=303051 level=hard n=1 minutes=60
+dl-hard-victoria-now-4-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,french:napoleon ./play-st12 map=inland-sea seed=304052 level=hard n=1 minutes=60
+dl-hard-victoria-now-4-0-b ALIKE=1 SEAT1=hard RULERS=french:napoleon,british:victoria ./play-st12 map=inland-sea seed=304052 level=hard n=1 minutes=60
+dl-hard-victoria-now-5-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,greeks:alexander ./play-st12 map=twin-bays seed=305053 level=hard n=1 minutes=60
+dl-hard-victoria-now-5-0-b ALIKE=1 SEAT1=hard RULERS=greeks:alexander,british:victoria ./play-st12 map=twin-bays seed=305053 level=hard n=1 minutes=60
+dl-hard-victoria-now-6-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,greeks:pericles ./play-st12 map=islands seed=306054 level=hard n=1 minutes=60
+dl-hard-victoria-now-6-0-b ALIKE=1 SEAT1=hard RULERS=greeks:pericles,british:victoria ./play-st12 map=islands seed=306054 level=hard n=1 minutes=60
+dl-hard-victoria-now-7-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,japanese:nobunaga ./play-st12 map=east-west seed=307055 level=hard n=1 minutes=60
+dl-hard-victoria-now-7-0-b ALIKE=1 SEAT1=hard RULERS=japanese:nobunaga,british:victoria ./play-st12 map=east-west seed=307055 level=hard n=1 minutes=60
+dl-hard-victoria-now-8-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,japanese:tokugawa ./play-st12 map=north-south seed=308056 level=hard n=1 minutes=60
+dl-hard-victoria-now-8-0-b ALIKE=1 SEAT1=hard RULERS=japanese:tokugawa,british:victoria ./play-st12 map=north-south seed=308056 level=hard n=1 minutes=60
+dl-hard-victoria-now-9-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,koreans:sejong ./play-st12 map=riverlands seed=309057 level=hard n=1 minutes=60
+dl-hard-victoria-now-9-0-b ALIKE=1 SEAT1=hard RULERS=koreans:sejong,british:victoria ./play-st12 map=riverlands seed=309057 level=hard n=1 minutes=60
+dl-hard-victoria-now-10-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,koreans:yi_sun_sin ./play-st12 map=inland-sea seed=310058 level=hard n=1 minutes=60
+dl-hard-victoria-now-10-0-b ALIKE=1 SEAT1=hard RULERS=koreans:yi_sun_sin,british:victoria ./play-st12 map=inland-sea seed=310058 level=hard n=1 minutes=60
+dl-hard-victoria-now-11-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,romans:julius_caesar ./play-st12 map=twin-bays seed=311059 level=hard n=1 minutes=60
+dl-hard-victoria-now-11-0-b ALIKE=1 SEAT1=hard RULERS=romans:julius_caesar,british:victoria ./play-st12 map=twin-bays seed=311059 level=hard n=1 minutes=60
+dl-hard-victoria-now-12-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,romans:augustus ./play-st12 map=islands seed=312060 level=hard n=1 minutes=60
+dl-hard-victoria-now-12-0-b ALIKE=1 SEAT1=hard RULERS=romans:augustus,british:victoria ./play-st12 map=islands seed=312060 level=hard n=1 minutes=60
+dl-hard-victoria-now-13-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,russians:ivan_the_terrible ./play-st12 map=east-west seed=313061 level=hard n=1 minutes=60
+dl-hard-victoria-now-13-0-b ALIKE=1 SEAT1=hard RULERS=russians:ivan_the_terrible,british:victoria ./play-st12 map=east-west seed=313061 level=hard n=1 minutes=60
+dl-hard-victoria-now-14-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,russians:peter_the_great ./play-st12 map=north-south seed=314062 level=hard n=1 minutes=60
+dl-hard-victoria-now-14-0-b ALIKE=1 SEAT1=hard RULERS=russians:peter_the_great,british:victoria ./play-st12 map=north-south seed=314062 level=hard n=1 minutes=60
+dl-hard-victoria-now-15-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,spanish:isabella ./play-st12 map=riverlands seed=315063 level=hard n=1 minutes=60
+dl-hard-victoria-now-15-0-b ALIKE=1 SEAT1=hard RULERS=spanish:isabella,british:victoria ./play-st12 map=riverlands seed=315063 level=hard n=1 minutes=60
+dl-hard-victoria-now-16-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,spanish:philip_ii ./play-st12 map=inland-sea seed=316064 level=hard n=1 minutes=60
+dl-hard-victoria-now-16-0-b ALIKE=1 SEAT1=hard RULERS=spanish:philip_ii,british:victoria ./play-st12 map=inland-sea seed=316064 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-0-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,british:victoria DATA=british-taxes-50 ./play-st12 map=islands seed=300011 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-0-0-b ALIKE=1 SEAT1=hard RULERS=british:victoria,british:elizabeth DATA=british-taxes-50 ./play-st12 map=islands seed=300011 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-1-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,chinese:qin_shi_huang DATA=british-taxes-50 ./play-st12 map=east-west seed=301012 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-1-0-b ALIKE=1 SEAT1=hard RULERS=chinese:qin_shi_huang,british:elizabeth DATA=british-taxes-50 ./play-st12 map=east-west seed=301012 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-2-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,chinese:wu_zetian DATA=british-taxes-50 ./play-st12 map=north-south seed=302013 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-2-0-b ALIKE=1 SEAT1=hard RULERS=chinese:wu_zetian,british:elizabeth DATA=british-taxes-50 ./play-st12 map=north-south seed=302013 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-3-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,french:louis_xiv DATA=british-taxes-50 ./play-st12 map=riverlands seed=303014 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-3-0-b ALIKE=1 SEAT1=hard RULERS=french:louis_xiv,british:elizabeth DATA=british-taxes-50 ./play-st12 map=riverlands seed=303014 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-4-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,french:napoleon DATA=british-taxes-50 ./play-st12 map=inland-sea seed=304015 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-4-0-b ALIKE=1 SEAT1=hard RULERS=french:napoleon,british:elizabeth DATA=british-taxes-50 ./play-st12 map=inland-sea seed=304015 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-5-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,greeks:alexander DATA=british-taxes-50 ./play-st12 map=twin-bays seed=305016 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-5-0-b ALIKE=1 SEAT1=hard RULERS=greeks:alexander,british:elizabeth DATA=british-taxes-50 ./play-st12 map=twin-bays seed=305016 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-6-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,greeks:pericles DATA=british-taxes-50 ./play-st12 map=islands seed=306017 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-6-0-b ALIKE=1 SEAT1=hard RULERS=greeks:pericles,british:elizabeth DATA=british-taxes-50 ./play-st12 map=islands seed=306017 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-7-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,japanese:nobunaga DATA=british-taxes-50 ./play-st12 map=east-west seed=307018 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-7-0-b ALIKE=1 SEAT1=hard RULERS=japanese:nobunaga,british:elizabeth DATA=british-taxes-50 ./play-st12 map=east-west seed=307018 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-8-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,japanese:tokugawa DATA=british-taxes-50 ./play-st12 map=north-south seed=308019 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-8-0-b ALIKE=1 SEAT1=hard RULERS=japanese:tokugawa,british:elizabeth DATA=british-taxes-50 ./play-st12 map=north-south seed=308019 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-9-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,koreans:sejong DATA=british-taxes-50 ./play-st12 map=riverlands seed=309020 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-9-0-b ALIKE=1 SEAT1=hard RULERS=koreans:sejong,british:elizabeth DATA=british-taxes-50 ./play-st12 map=riverlands seed=309020 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-10-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,koreans:yi_sun_sin DATA=british-taxes-50 ./play-st12 map=inland-sea seed=310021 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-10-0-b ALIKE=1 SEAT1=hard RULERS=koreans:yi_sun_sin,british:elizabeth DATA=british-taxes-50 ./play-st12 map=inland-sea seed=310021 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-11-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,romans:julius_caesar DATA=british-taxes-50 ./play-st12 map=twin-bays seed=311022 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-11-0-b ALIKE=1 SEAT1=hard RULERS=romans:julius_caesar,british:elizabeth DATA=british-taxes-50 ./play-st12 map=twin-bays seed=311022 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-12-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,romans:augustus DATA=british-taxes-50 ./play-st12 map=islands seed=312023 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-12-0-b ALIKE=1 SEAT1=hard RULERS=romans:augustus,british:elizabeth DATA=british-taxes-50 ./play-st12 map=islands seed=312023 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-13-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,russians:ivan_the_terrible DATA=british-taxes-50 ./play-st12 map=east-west seed=313024 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-13-0-b ALIKE=1 SEAT1=hard RULERS=russians:ivan_the_terrible,british:elizabeth DATA=british-taxes-50 ./play-st12 map=east-west seed=313024 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-14-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,russians:peter_the_great DATA=british-taxes-50 ./play-st12 map=north-south seed=314025 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-14-0-b ALIKE=1 SEAT1=hard RULERS=russians:peter_the_great,british:elizabeth DATA=british-taxes-50 ./play-st12 map=north-south seed=314025 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-15-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,spanish:isabella DATA=british-taxes-50 ./play-st12 map=riverlands seed=315026 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-15-0-b ALIKE=1 SEAT1=hard RULERS=spanish:isabella,british:elizabeth DATA=british-taxes-50 ./play-st12 map=riverlands seed=315026 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-16-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,spanish:philip_ii DATA=british-taxes-50 ./play-st12 map=inland-sea seed=316027 level=hard n=1 minutes=60
+dl-hard-elizabeth-taxes50-16-0-b ALIKE=1 SEAT1=hard RULERS=spanish:philip_ii,british:elizabeth DATA=british-taxes-50 ./play-st12 map=inland-sea seed=316027 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-0-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,british:elizabeth DATA=british-taxes-50 ./play-st12 map=islands seed=300048 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-0-0-b ALIKE=1 SEAT1=hard RULERS=british:elizabeth,british:victoria DATA=british-taxes-50 ./play-st12 map=islands seed=300048 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-1-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,chinese:qin_shi_huang DATA=british-taxes-50 ./play-st12 map=east-west seed=301049 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-1-0-b ALIKE=1 SEAT1=hard RULERS=chinese:qin_shi_huang,british:victoria DATA=british-taxes-50 ./play-st12 map=east-west seed=301049 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-2-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,chinese:wu_zetian DATA=british-taxes-50 ./play-st12 map=north-south seed=302050 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-2-0-b ALIKE=1 SEAT1=hard RULERS=chinese:wu_zetian,british:victoria DATA=british-taxes-50 ./play-st12 map=north-south seed=302050 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-3-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,french:louis_xiv DATA=british-taxes-50 ./play-st12 map=riverlands seed=303051 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-3-0-b ALIKE=1 SEAT1=hard RULERS=french:louis_xiv,british:victoria DATA=british-taxes-50 ./play-st12 map=riverlands seed=303051 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-4-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,french:napoleon DATA=british-taxes-50 ./play-st12 map=inland-sea seed=304052 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-4-0-b ALIKE=1 SEAT1=hard RULERS=french:napoleon,british:victoria DATA=british-taxes-50 ./play-st12 map=inland-sea seed=304052 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-5-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,greeks:alexander DATA=british-taxes-50 ./play-st12 map=twin-bays seed=305053 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-5-0-b ALIKE=1 SEAT1=hard RULERS=greeks:alexander,british:victoria DATA=british-taxes-50 ./play-st12 map=twin-bays seed=305053 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-6-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,greeks:pericles DATA=british-taxes-50 ./play-st12 map=islands seed=306054 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-6-0-b ALIKE=1 SEAT1=hard RULERS=greeks:pericles,british:victoria DATA=british-taxes-50 ./play-st12 map=islands seed=306054 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-7-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,japanese:nobunaga DATA=british-taxes-50 ./play-st12 map=east-west seed=307055 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-7-0-b ALIKE=1 SEAT1=hard RULERS=japanese:nobunaga,british:victoria DATA=british-taxes-50 ./play-st12 map=east-west seed=307055 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-8-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,japanese:tokugawa DATA=british-taxes-50 ./play-st12 map=north-south seed=308056 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-8-0-b ALIKE=1 SEAT1=hard RULERS=japanese:tokugawa,british:victoria DATA=british-taxes-50 ./play-st12 map=north-south seed=308056 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-9-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,koreans:sejong DATA=british-taxes-50 ./play-st12 map=riverlands seed=309057 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-9-0-b ALIKE=1 SEAT1=hard RULERS=koreans:sejong,british:victoria DATA=british-taxes-50 ./play-st12 map=riverlands seed=309057 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-10-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,koreans:yi_sun_sin DATA=british-taxes-50 ./play-st12 map=inland-sea seed=310058 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-10-0-b ALIKE=1 SEAT1=hard RULERS=koreans:yi_sun_sin,british:victoria DATA=british-taxes-50 ./play-st12 map=inland-sea seed=310058 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-11-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,romans:julius_caesar DATA=british-taxes-50 ./play-st12 map=twin-bays seed=311059 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-11-0-b ALIKE=1 SEAT1=hard RULERS=romans:julius_caesar,british:victoria DATA=british-taxes-50 ./play-st12 map=twin-bays seed=311059 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-12-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,romans:augustus DATA=british-taxes-50 ./play-st12 map=islands seed=312060 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-12-0-b ALIKE=1 SEAT1=hard RULERS=romans:augustus,british:victoria DATA=british-taxes-50 ./play-st12 map=islands seed=312060 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-13-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,russians:ivan_the_terrible DATA=british-taxes-50 ./play-st12 map=east-west seed=313061 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-13-0-b ALIKE=1 SEAT1=hard RULERS=russians:ivan_the_terrible,british:victoria DATA=british-taxes-50 ./play-st12 map=east-west seed=313061 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-14-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,russians:peter_the_great DATA=british-taxes-50 ./play-st12 map=north-south seed=314062 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-14-0-b ALIKE=1 SEAT1=hard RULERS=russians:peter_the_great,british:victoria DATA=british-taxes-50 ./play-st12 map=north-south seed=314062 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-15-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,spanish:isabella DATA=british-taxes-50 ./play-st12 map=riverlands seed=315063 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-15-0-b ALIKE=1 SEAT1=hard RULERS=spanish:isabella,british:victoria DATA=british-taxes-50 ./play-st12 map=riverlands seed=315063 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-16-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,spanish:philip_ii DATA=british-taxes-50 ./play-st12 map=inland-sea seed=316064 level=hard n=1 minutes=60
+dl-hard-victoria-taxes50-16-0-b ALIKE=1 SEAT1=hard RULERS=spanish:philip_ii,british:victoria DATA=british-taxes-50 ./play-st12 map=inland-sea seed=316064 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-0-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,british:victoria DATA=british-food ./play-st12 map=islands seed=300011 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-0-0-b ALIKE=1 SEAT1=hard RULERS=british:victoria,british:elizabeth DATA=british-food ./play-st12 map=islands seed=300011 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-1-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,chinese:qin_shi_huang DATA=british-food ./play-st12 map=east-west seed=301012 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-1-0-b ALIKE=1 SEAT1=hard RULERS=chinese:qin_shi_huang,british:elizabeth DATA=british-food ./play-st12 map=east-west seed=301012 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-2-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,chinese:wu_zetian DATA=british-food ./play-st12 map=north-south seed=302013 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-2-0-b ALIKE=1 SEAT1=hard RULERS=chinese:wu_zetian,british:elizabeth DATA=british-food ./play-st12 map=north-south seed=302013 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-3-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,french:louis_xiv DATA=british-food ./play-st12 map=riverlands seed=303014 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-3-0-b ALIKE=1 SEAT1=hard RULERS=french:louis_xiv,british:elizabeth DATA=british-food ./play-st12 map=riverlands seed=303014 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-4-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,french:napoleon DATA=british-food ./play-st12 map=inland-sea seed=304015 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-4-0-b ALIKE=1 SEAT1=hard RULERS=french:napoleon,british:elizabeth DATA=british-food ./play-st12 map=inland-sea seed=304015 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-5-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,greeks:alexander DATA=british-food ./play-st12 map=twin-bays seed=305016 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-5-0-b ALIKE=1 SEAT1=hard RULERS=greeks:alexander,british:elizabeth DATA=british-food ./play-st12 map=twin-bays seed=305016 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-6-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,greeks:pericles DATA=british-food ./play-st12 map=islands seed=306017 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-6-0-b ALIKE=1 SEAT1=hard RULERS=greeks:pericles,british:elizabeth DATA=british-food ./play-st12 map=islands seed=306017 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-7-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,japanese:nobunaga DATA=british-food ./play-st12 map=east-west seed=307018 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-7-0-b ALIKE=1 SEAT1=hard RULERS=japanese:nobunaga,british:elizabeth DATA=british-food ./play-st12 map=east-west seed=307018 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-8-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,japanese:tokugawa DATA=british-food ./play-st12 map=north-south seed=308019 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-8-0-b ALIKE=1 SEAT1=hard RULERS=japanese:tokugawa,british:elizabeth DATA=british-food ./play-st12 map=north-south seed=308019 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-9-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,koreans:sejong DATA=british-food ./play-st12 map=riverlands seed=309020 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-9-0-b ALIKE=1 SEAT1=hard RULERS=koreans:sejong,british:elizabeth DATA=british-food ./play-st12 map=riverlands seed=309020 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-10-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,koreans:yi_sun_sin DATA=british-food ./play-st12 map=inland-sea seed=310021 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-10-0-b ALIKE=1 SEAT1=hard RULERS=koreans:yi_sun_sin,british:elizabeth DATA=british-food ./play-st12 map=inland-sea seed=310021 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-11-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,romans:julius_caesar DATA=british-food ./play-st12 map=twin-bays seed=311022 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-11-0-b ALIKE=1 SEAT1=hard RULERS=romans:julius_caesar,british:elizabeth DATA=british-food ./play-st12 map=twin-bays seed=311022 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-12-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,romans:augustus DATA=british-food ./play-st12 map=islands seed=312023 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-12-0-b ALIKE=1 SEAT1=hard RULERS=romans:augustus,british:elizabeth DATA=british-food ./play-st12 map=islands seed=312023 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-13-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,russians:ivan_the_terrible DATA=british-food ./play-st12 map=east-west seed=313024 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-13-0-b ALIKE=1 SEAT1=hard RULERS=russians:ivan_the_terrible,british:elizabeth DATA=british-food ./play-st12 map=east-west seed=313024 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-14-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,russians:peter_the_great DATA=british-food ./play-st12 map=north-south seed=314025 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-14-0-b ALIKE=1 SEAT1=hard RULERS=russians:peter_the_great,british:elizabeth DATA=british-food ./play-st12 map=north-south seed=314025 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-15-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,spanish:isabella DATA=british-food ./play-st12 map=riverlands seed=315026 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-15-0-b ALIKE=1 SEAT1=hard RULERS=spanish:isabella,british:elizabeth DATA=british-food ./play-st12 map=riverlands seed=315026 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-16-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,spanish:philip_ii DATA=british-food ./play-st12 map=inland-sea seed=316027 level=hard n=1 minutes=60
+dl-hard-elizabeth-food5-16-0-b ALIKE=1 SEAT1=hard RULERS=spanish:philip_ii,british:elizabeth DATA=british-food ./play-st12 map=inland-sea seed=316027 level=hard n=1 minutes=60
+dl-hard-victoria-food5-0-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,british:elizabeth DATA=british-food ./play-st12 map=islands seed=300048 level=hard n=1 minutes=60
+dl-hard-victoria-food5-0-0-b ALIKE=1 SEAT1=hard RULERS=british:elizabeth,british:victoria DATA=british-food ./play-st12 map=islands seed=300048 level=hard n=1 minutes=60
+dl-hard-victoria-food5-1-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,chinese:qin_shi_huang DATA=british-food ./play-st12 map=east-west seed=301049 level=hard n=1 minutes=60
+dl-hard-victoria-food5-1-0-b ALIKE=1 SEAT1=hard RULERS=chinese:qin_shi_huang,british:victoria DATA=british-food ./play-st12 map=east-west seed=301049 level=hard n=1 minutes=60
+dl-hard-victoria-food5-2-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,chinese:wu_zetian DATA=british-food ./play-st12 map=north-south seed=302050 level=hard n=1 minutes=60
+dl-hard-victoria-food5-2-0-b ALIKE=1 SEAT1=hard RULERS=chinese:wu_zetian,british:victoria DATA=british-food ./play-st12 map=north-south seed=302050 level=hard n=1 minutes=60
+dl-hard-victoria-food5-3-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,french:louis_xiv DATA=british-food ./play-st12 map=riverlands seed=303051 level=hard n=1 minutes=60
+dl-hard-victoria-food5-3-0-b ALIKE=1 SEAT1=hard RULERS=french:louis_xiv,british:victoria DATA=british-food ./play-st12 map=riverlands seed=303051 level=hard n=1 minutes=60
+dl-hard-victoria-food5-4-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,french:napoleon DATA=british-food ./play-st12 map=inland-sea seed=304052 level=hard n=1 minutes=60
+dl-hard-victoria-food5-4-0-b ALIKE=1 SEAT1=hard RULERS=french:napoleon,british:victoria DATA=british-food ./play-st12 map=inland-sea seed=304052 level=hard n=1 minutes=60
+dl-hard-victoria-food5-5-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,greeks:alexander DATA=british-food ./play-st12 map=twin-bays seed=305053 level=hard n=1 minutes=60
+dl-hard-victoria-food5-5-0-b ALIKE=1 SEAT1=hard RULERS=greeks:alexander,british:victoria DATA=british-food ./play-st12 map=twin-bays seed=305053 level=hard n=1 minutes=60
+dl-hard-victoria-food5-6-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,greeks:pericles DATA=british-food ./play-st12 map=islands seed=306054 level=hard n=1 minutes=60
+dl-hard-victoria-food5-6-0-b ALIKE=1 SEAT1=hard RULERS=greeks:pericles,british:victoria DATA=british-food ./play-st12 map=islands seed=306054 level=hard n=1 minutes=60
+dl-hard-victoria-food5-7-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,japanese:nobunaga DATA=british-food ./play-st12 map=east-west seed=307055 level=hard n=1 minutes=60
+dl-hard-victoria-food5-7-0-b ALIKE=1 SEAT1=hard RULERS=japanese:nobunaga,british:victoria DATA=british-food ./play-st12 map=east-west seed=307055 level=hard n=1 minutes=60
+dl-hard-victoria-food5-8-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,japanese:tokugawa DATA=british-food ./play-st12 map=north-south seed=308056 level=hard n=1 minutes=60
+dl-hard-victoria-food5-8-0-b ALIKE=1 SEAT1=hard RULERS=japanese:tokugawa,british:victoria DATA=british-food ./play-st12 map=north-south seed=308056 level=hard n=1 minutes=60
+dl-hard-victoria-food5-9-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,koreans:sejong DATA=british-food ./play-st12 map=riverlands seed=309057 level=hard n=1 minutes=60
+dl-hard-victoria-food5-9-0-b ALIKE=1 SEAT1=hard RULERS=koreans:sejong,british:victoria DATA=british-food ./play-st12 map=riverlands seed=309057 level=hard n=1 minutes=60
+dl-hard-victoria-food5-10-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,koreans:yi_sun_sin DATA=british-food ./play-st12 map=inland-sea seed=310058 level=hard n=1 minutes=60
+dl-hard-victoria-food5-10-0-b ALIKE=1 SEAT1=hard RULERS=koreans:yi_sun_sin,british:victoria DATA=british-food ./play-st12 map=inland-sea seed=310058 level=hard n=1 minutes=60
+dl-hard-victoria-food5-11-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,romans:julius_caesar DATA=british-food ./play-st12 map=twin-bays seed=311059 level=hard n=1 minutes=60
+dl-hard-victoria-food5-11-0-b ALIKE=1 SEAT1=hard RULERS=romans:julius_caesar,british:victoria DATA=british-food ./play-st12 map=twin-bays seed=311059 level=hard n=1 minutes=60
+dl-hard-victoria-food5-12-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,romans:augustus DATA=british-food ./play-st12 map=islands seed=312060 level=hard n=1 minutes=60
+dl-hard-victoria-food5-12-0-b ALIKE=1 SEAT1=hard RULERS=romans:augustus,british:victoria DATA=british-food ./play-st12 map=islands seed=312060 level=hard n=1 minutes=60
+dl-hard-victoria-food5-13-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,russians:ivan_the_terrible DATA=british-food ./play-st12 map=east-west seed=313061 level=hard n=1 minutes=60
+dl-hard-victoria-food5-13-0-b ALIKE=1 SEAT1=hard RULERS=russians:ivan_the_terrible,british:victoria DATA=british-food ./play-st12 map=east-west seed=313061 level=hard n=1 minutes=60
+dl-hard-victoria-food5-14-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,russians:peter_the_great DATA=british-food ./play-st12 map=north-south seed=314062 level=hard n=1 minutes=60
+dl-hard-victoria-food5-14-0-b ALIKE=1 SEAT1=hard RULERS=russians:peter_the_great,british:victoria DATA=british-food ./play-st12 map=north-south seed=314062 level=hard n=1 minutes=60
+dl-hard-victoria-food5-15-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,spanish:isabella DATA=british-food ./play-st12 map=riverlands seed=315063 level=hard n=1 minutes=60
+dl-hard-victoria-food5-15-0-b ALIKE=1 SEAT1=hard RULERS=spanish:isabella,british:victoria DATA=british-food ./play-st12 map=riverlands seed=315063 level=hard n=1 minutes=60
+dl-hard-victoria-food5-16-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,spanish:philip_ii DATA=british-food ./play-st12 map=inland-sea seed=316064 level=hard n=1 minutes=60
+dl-hard-victoria-food5-16-0-b ALIKE=1 SEAT1=hard RULERS=spanish:philip_ii,british:victoria DATA=british-food ./play-st12 map=inland-sea seed=316064 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-0-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,british:victoria DATA=elizabeth-longbows ./play-st12 map=islands seed=300011 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-0-0-b ALIKE=1 SEAT1=hard RULERS=british:victoria,british:elizabeth DATA=elizabeth-longbows ./play-st12 map=islands seed=300011 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-1-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,chinese:qin_shi_huang DATA=elizabeth-longbows ./play-st12 map=east-west seed=301012 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-1-0-b ALIKE=1 SEAT1=hard RULERS=chinese:qin_shi_huang,british:elizabeth DATA=elizabeth-longbows ./play-st12 map=east-west seed=301012 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-2-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,chinese:wu_zetian DATA=elizabeth-longbows ./play-st12 map=north-south seed=302013 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-2-0-b ALIKE=1 SEAT1=hard RULERS=chinese:wu_zetian,british:elizabeth DATA=elizabeth-longbows ./play-st12 map=north-south seed=302013 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-3-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,french:louis_xiv DATA=elizabeth-longbows ./play-st12 map=riverlands seed=303014 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-3-0-b ALIKE=1 SEAT1=hard RULERS=french:louis_xiv,british:elizabeth DATA=elizabeth-longbows ./play-st12 map=riverlands seed=303014 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-4-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,french:napoleon DATA=elizabeth-longbows ./play-st12 map=inland-sea seed=304015 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-4-0-b ALIKE=1 SEAT1=hard RULERS=french:napoleon,british:elizabeth DATA=elizabeth-longbows ./play-st12 map=inland-sea seed=304015 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-5-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,greeks:alexander DATA=elizabeth-longbows ./play-st12 map=twin-bays seed=305016 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-5-0-b ALIKE=1 SEAT1=hard RULERS=greeks:alexander,british:elizabeth DATA=elizabeth-longbows ./play-st12 map=twin-bays seed=305016 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-6-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,greeks:pericles DATA=elizabeth-longbows ./play-st12 map=islands seed=306017 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-6-0-b ALIKE=1 SEAT1=hard RULERS=greeks:pericles,british:elizabeth DATA=elizabeth-longbows ./play-st12 map=islands seed=306017 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-7-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,japanese:nobunaga DATA=elizabeth-longbows ./play-st12 map=east-west seed=307018 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-7-0-b ALIKE=1 SEAT1=hard RULERS=japanese:nobunaga,british:elizabeth DATA=elizabeth-longbows ./play-st12 map=east-west seed=307018 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-8-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,japanese:tokugawa DATA=elizabeth-longbows ./play-st12 map=north-south seed=308019 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-8-0-b ALIKE=1 SEAT1=hard RULERS=japanese:tokugawa,british:elizabeth DATA=elizabeth-longbows ./play-st12 map=north-south seed=308019 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-9-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,koreans:sejong DATA=elizabeth-longbows ./play-st12 map=riverlands seed=309020 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-9-0-b ALIKE=1 SEAT1=hard RULERS=koreans:sejong,british:elizabeth DATA=elizabeth-longbows ./play-st12 map=riverlands seed=309020 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-10-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,koreans:yi_sun_sin DATA=elizabeth-longbows ./play-st12 map=inland-sea seed=310021 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-10-0-b ALIKE=1 SEAT1=hard RULERS=koreans:yi_sun_sin,british:elizabeth DATA=elizabeth-longbows ./play-st12 map=inland-sea seed=310021 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-11-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,romans:julius_caesar DATA=elizabeth-longbows ./play-st12 map=twin-bays seed=311022 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-11-0-b ALIKE=1 SEAT1=hard RULERS=romans:julius_caesar,british:elizabeth DATA=elizabeth-longbows ./play-st12 map=twin-bays seed=311022 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-12-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,romans:augustus DATA=elizabeth-longbows ./play-st12 map=islands seed=312023 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-12-0-b ALIKE=1 SEAT1=hard RULERS=romans:augustus,british:elizabeth DATA=elizabeth-longbows ./play-st12 map=islands seed=312023 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-13-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,russians:ivan_the_terrible DATA=elizabeth-longbows ./play-st12 map=east-west seed=313024 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-13-0-b ALIKE=1 SEAT1=hard RULERS=russians:ivan_the_terrible,british:elizabeth DATA=elizabeth-longbows ./play-st12 map=east-west seed=313024 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-14-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,russians:peter_the_great DATA=elizabeth-longbows ./play-st12 map=north-south seed=314025 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-14-0-b ALIKE=1 SEAT1=hard RULERS=russians:peter_the_great,british:elizabeth DATA=elizabeth-longbows ./play-st12 map=north-south seed=314025 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-15-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,spanish:isabella DATA=elizabeth-longbows ./play-st12 map=riverlands seed=315026 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-15-0-b ALIKE=1 SEAT1=hard RULERS=spanish:isabella,british:elizabeth DATA=elizabeth-longbows ./play-st12 map=riverlands seed=315026 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-16-0-a ALIKE=1 SEAT1=hard RULERS=british:elizabeth,spanish:philip_ii DATA=elizabeth-longbows ./play-st12 map=inland-sea seed=316027 level=hard n=1 minutes=60
+dl-hard-elizabeth-longbows-16-0-b ALIKE=1 SEAT1=hard RULERS=spanish:philip_ii,british:elizabeth DATA=elizabeth-longbows ./play-st12 map=inland-sea seed=316027 level=hard n=1 minutes=60
+dl-hard-victoria-train20-0-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,british:elizabeth DATA=victoria-train-20 ./play-st12 map=islands seed=300048 level=hard n=1 minutes=60
+dl-hard-victoria-train20-0-0-b ALIKE=1 SEAT1=hard RULERS=british:elizabeth,british:victoria DATA=victoria-train-20 ./play-st12 map=islands seed=300048 level=hard n=1 minutes=60
+dl-hard-victoria-train20-1-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,chinese:qin_shi_huang DATA=victoria-train-20 ./play-st12 map=east-west seed=301049 level=hard n=1 minutes=60
+dl-hard-victoria-train20-1-0-b ALIKE=1 SEAT1=hard RULERS=chinese:qin_shi_huang,british:victoria DATA=victoria-train-20 ./play-st12 map=east-west seed=301049 level=hard n=1 minutes=60
+dl-hard-victoria-train20-2-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,chinese:wu_zetian DATA=victoria-train-20 ./play-st12 map=north-south seed=302050 level=hard n=1 minutes=60
+dl-hard-victoria-train20-2-0-b ALIKE=1 SEAT1=hard RULERS=chinese:wu_zetian,british:victoria DATA=victoria-train-20 ./play-st12 map=north-south seed=302050 level=hard n=1 minutes=60
+dl-hard-victoria-train20-3-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,french:louis_xiv DATA=victoria-train-20 ./play-st12 map=riverlands seed=303051 level=hard n=1 minutes=60
+dl-hard-victoria-train20-3-0-b ALIKE=1 SEAT1=hard RULERS=french:louis_xiv,british:victoria DATA=victoria-train-20 ./play-st12 map=riverlands seed=303051 level=hard n=1 minutes=60
+dl-hard-victoria-train20-4-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,french:napoleon DATA=victoria-train-20 ./play-st12 map=inland-sea seed=304052 level=hard n=1 minutes=60
+dl-hard-victoria-train20-4-0-b ALIKE=1 SEAT1=hard RULERS=french:napoleon,british:victoria DATA=victoria-train-20 ./play-st12 map=inland-sea seed=304052 level=hard n=1 minutes=60
+dl-hard-victoria-train20-5-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,greeks:alexander DATA=victoria-train-20 ./play-st12 map=twin-bays seed=305053 level=hard n=1 minutes=60
+dl-hard-victoria-train20-5-0-b ALIKE=1 SEAT1=hard RULERS=greeks:alexander,british:victoria DATA=victoria-train-20 ./play-st12 map=twin-bays seed=305053 level=hard n=1 minutes=60
+dl-hard-victoria-train20-6-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,greeks:pericles DATA=victoria-train-20 ./play-st12 map=islands seed=306054 level=hard n=1 minutes=60
+dl-hard-victoria-train20-6-0-b ALIKE=1 SEAT1=hard RULERS=greeks:pericles,british:victoria DATA=victoria-train-20 ./play-st12 map=islands seed=306054 level=hard n=1 minutes=60
+dl-hard-victoria-train20-7-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,japanese:nobunaga DATA=victoria-train-20 ./play-st12 map=east-west seed=307055 level=hard n=1 minutes=60
+dl-hard-victoria-train20-7-0-b ALIKE=1 SEAT1=hard RULERS=japanese:nobunaga,british:victoria DATA=victoria-train-20 ./play-st12 map=east-west seed=307055 level=hard n=1 minutes=60
+dl-hard-victoria-train20-8-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,japanese:tokugawa DATA=victoria-train-20 ./play-st12 map=north-south seed=308056 level=hard n=1 minutes=60
+dl-hard-victoria-train20-8-0-b ALIKE=1 SEAT1=hard RULERS=japanese:tokugawa,british:victoria DATA=victoria-train-20 ./play-st12 map=north-south seed=308056 level=hard n=1 minutes=60
+dl-hard-victoria-train20-9-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,koreans:sejong DATA=victoria-train-20 ./play-st12 map=riverlands seed=309057 level=hard n=1 minutes=60
+dl-hard-victoria-train20-9-0-b ALIKE=1 SEAT1=hard RULERS=koreans:sejong,british:victoria DATA=victoria-train-20 ./play-st12 map=riverlands seed=309057 level=hard n=1 minutes=60
+dl-hard-victoria-train20-10-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,koreans:yi_sun_sin DATA=victoria-train-20 ./play-st12 map=inland-sea seed=310058 level=hard n=1 minutes=60
+dl-hard-victoria-train20-10-0-b ALIKE=1 SEAT1=hard RULERS=koreans:yi_sun_sin,british:victoria DATA=victoria-train-20 ./play-st12 map=inland-sea seed=310058 level=hard n=1 minutes=60
+dl-hard-victoria-train20-11-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,romans:julius_caesar DATA=victoria-train-20 ./play-st12 map=twin-bays seed=311059 level=hard n=1 minutes=60
+dl-hard-victoria-train20-11-0-b ALIKE=1 SEAT1=hard RULERS=romans:julius_caesar,british:victoria DATA=victoria-train-20 ./play-st12 map=twin-bays seed=311059 level=hard n=1 minutes=60
+dl-hard-victoria-train20-12-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,romans:augustus DATA=victoria-train-20 ./play-st12 map=islands seed=312060 level=hard n=1 minutes=60
+dl-hard-victoria-train20-12-0-b ALIKE=1 SEAT1=hard RULERS=romans:augustus,british:victoria DATA=victoria-train-20 ./play-st12 map=islands seed=312060 level=hard n=1 minutes=60
+dl-hard-victoria-train20-13-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,russians:ivan_the_terrible DATA=victoria-train-20 ./play-st12 map=east-west seed=313061 level=hard n=1 minutes=60
+dl-hard-victoria-train20-13-0-b ALIKE=1 SEAT1=hard RULERS=russians:ivan_the_terrible,british:victoria DATA=victoria-train-20 ./play-st12 map=east-west seed=313061 level=hard n=1 minutes=60
+dl-hard-victoria-train20-14-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,russians:peter_the_great DATA=victoria-train-20 ./play-st12 map=north-south seed=314062 level=hard n=1 minutes=60
+dl-hard-victoria-train20-14-0-b ALIKE=1 SEAT1=hard RULERS=russians:peter_the_great,british:victoria DATA=victoria-train-20 ./play-st12 map=north-south seed=314062 level=hard n=1 minutes=60
+dl-hard-victoria-train20-15-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,spanish:isabella DATA=victoria-train-20 ./play-st12 map=riverlands seed=315063 level=hard n=1 minutes=60
+dl-hard-victoria-train20-15-0-b ALIKE=1 SEAT1=hard RULERS=spanish:isabella,british:victoria DATA=victoria-train-20 ./play-st12 map=riverlands seed=315063 level=hard n=1 minutes=60
+dl-hard-victoria-train20-16-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,spanish:philip_ii DATA=victoria-train-20 ./play-st12 map=inland-sea seed=316064 level=hard n=1 minutes=60
+dl-hard-victoria-train20-16-0-b ALIKE=1 SEAT1=hard RULERS=spanish:philip_ii,british:victoria DATA=victoria-train-20 ./play-st12 map=inland-sea seed=316064 level=hard n=1 minutes=60
+dl-hard-victoria-food10-0-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,british:elizabeth DATA=victoria-food ./play-st12 map=islands seed=300048 level=hard n=1 minutes=60
+dl-hard-victoria-food10-0-0-b ALIKE=1 SEAT1=hard RULERS=british:elizabeth,british:victoria DATA=victoria-food ./play-st12 map=islands seed=300048 level=hard n=1 minutes=60
+dl-hard-victoria-food10-1-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,chinese:qin_shi_huang DATA=victoria-food ./play-st12 map=east-west seed=301049 level=hard n=1 minutes=60
+dl-hard-victoria-food10-1-0-b ALIKE=1 SEAT1=hard RULERS=chinese:qin_shi_huang,british:victoria DATA=victoria-food ./play-st12 map=east-west seed=301049 level=hard n=1 minutes=60
+dl-hard-victoria-food10-2-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,chinese:wu_zetian DATA=victoria-food ./play-st12 map=north-south seed=302050 level=hard n=1 minutes=60
+dl-hard-victoria-food10-2-0-b ALIKE=1 SEAT1=hard RULERS=chinese:wu_zetian,british:victoria DATA=victoria-food ./play-st12 map=north-south seed=302050 level=hard n=1 minutes=60
+dl-hard-victoria-food10-3-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,french:louis_xiv DATA=victoria-food ./play-st12 map=riverlands seed=303051 level=hard n=1 minutes=60
+dl-hard-victoria-food10-3-0-b ALIKE=1 SEAT1=hard RULERS=french:louis_xiv,british:victoria DATA=victoria-food ./play-st12 map=riverlands seed=303051 level=hard n=1 minutes=60
+dl-hard-victoria-food10-4-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,french:napoleon DATA=victoria-food ./play-st12 map=inland-sea seed=304052 level=hard n=1 minutes=60
+dl-hard-victoria-food10-4-0-b ALIKE=1 SEAT1=hard RULERS=french:napoleon,british:victoria DATA=victoria-food ./play-st12 map=inland-sea seed=304052 level=hard n=1 minutes=60
+dl-hard-victoria-food10-5-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,greeks:alexander DATA=victoria-food ./play-st12 map=twin-bays seed=305053 level=hard n=1 minutes=60
+dl-hard-victoria-food10-5-0-b ALIKE=1 SEAT1=hard RULERS=greeks:alexander,british:victoria DATA=victoria-food ./play-st12 map=twin-bays seed=305053 level=hard n=1 minutes=60
+dl-hard-victoria-food10-6-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,greeks:pericles DATA=victoria-food ./play-st12 map=islands seed=306054 level=hard n=1 minutes=60
+dl-hard-victoria-food10-6-0-b ALIKE=1 SEAT1=hard RULERS=greeks:pericles,british:victoria DATA=victoria-food ./play-st12 map=islands seed=306054 level=hard n=1 minutes=60
+dl-hard-victoria-food10-7-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,japanese:nobunaga DATA=victoria-food ./play-st12 map=east-west seed=307055 level=hard n=1 minutes=60
+dl-hard-victoria-food10-7-0-b ALIKE=1 SEAT1=hard RULERS=japanese:nobunaga,british:victoria DATA=victoria-food ./play-st12 map=east-west seed=307055 level=hard n=1 minutes=60
+dl-hard-victoria-food10-8-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,japanese:tokugawa DATA=victoria-food ./play-st12 map=north-south seed=308056 level=hard n=1 minutes=60
+dl-hard-victoria-food10-8-0-b ALIKE=1 SEAT1=hard RULERS=japanese:tokugawa,british:victoria DATA=victoria-food ./play-st12 map=north-south seed=308056 level=hard n=1 minutes=60
+dl-hard-victoria-food10-9-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,koreans:sejong DATA=victoria-food ./play-st12 map=riverlands seed=309057 level=hard n=1 minutes=60
+dl-hard-victoria-food10-9-0-b ALIKE=1 SEAT1=hard RULERS=koreans:sejong,british:victoria DATA=victoria-food ./play-st12 map=riverlands seed=309057 level=hard n=1 minutes=60
+dl-hard-victoria-food10-10-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,koreans:yi_sun_sin DATA=victoria-food ./play-st12 map=inland-sea seed=310058 level=hard n=1 minutes=60
+dl-hard-victoria-food10-10-0-b ALIKE=1 SEAT1=hard RULERS=koreans:yi_sun_sin,british:victoria DATA=victoria-food ./play-st12 map=inland-sea seed=310058 level=hard n=1 minutes=60
+dl-hard-victoria-food10-11-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,romans:julius_caesar DATA=victoria-food ./play-st12 map=twin-bays seed=311059 level=hard n=1 minutes=60
+dl-hard-victoria-food10-11-0-b ALIKE=1 SEAT1=hard RULERS=romans:julius_caesar,british:victoria DATA=victoria-food ./play-st12 map=twin-bays seed=311059 level=hard n=1 minutes=60
+dl-hard-victoria-food10-12-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,romans:augustus DATA=victoria-food ./play-st12 map=islands seed=312060 level=hard n=1 minutes=60
+dl-hard-victoria-food10-12-0-b ALIKE=1 SEAT1=hard RULERS=romans:augustus,british:victoria DATA=victoria-food ./play-st12 map=islands seed=312060 level=hard n=1 minutes=60
+dl-hard-victoria-food10-13-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,russians:ivan_the_terrible DATA=victoria-food ./play-st12 map=east-west seed=313061 level=hard n=1 minutes=60
+dl-hard-victoria-food10-13-0-b ALIKE=1 SEAT1=hard RULERS=russians:ivan_the_terrible,british:victoria DATA=victoria-food ./play-st12 map=east-west seed=313061 level=hard n=1 minutes=60
+dl-hard-victoria-food10-14-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,russians:peter_the_great DATA=victoria-food ./play-st12 map=north-south seed=314062 level=hard n=1 minutes=60
+dl-hard-victoria-food10-14-0-b ALIKE=1 SEAT1=hard RULERS=russians:peter_the_great,british:victoria DATA=victoria-food ./play-st12 map=north-south seed=314062 level=hard n=1 minutes=60
+dl-hard-victoria-food10-15-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,spanish:isabella DATA=victoria-food ./play-st12 map=riverlands seed=315063 level=hard n=1 minutes=60
+dl-hard-victoria-food10-15-0-b ALIKE=1 SEAT1=hard RULERS=spanish:isabella,british:victoria DATA=victoria-food ./play-st12 map=riverlands seed=315063 level=hard n=1 minutes=60
+dl-hard-victoria-food10-16-0-a ALIKE=1 SEAT1=hard RULERS=british:victoria,spanish:philip_ii DATA=victoria-food ./play-st12 map=inland-sea seed=316064 level=hard n=1 minutes=60
+dl-hard-victoria-food10-16-0-b ALIKE=1 SEAT1=hard RULERS=spanish:philip_ii,british:victoria DATA=victoria-food ./play-st12 map=inland-sea seed=316064 level=hard n=1 minutes=60
