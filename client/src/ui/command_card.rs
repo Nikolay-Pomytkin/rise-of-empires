@@ -1136,7 +1136,9 @@ pub fn ui_command_card(
         }
     });
     if let (Some(order), true) = (order, running) {
-        session.enqueue(order);
+        // With Shift a scout explores once it is done with the rest.
+        let last = keyboard.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+        crate::input::give(&mut session, order, last);
     }
 }
 

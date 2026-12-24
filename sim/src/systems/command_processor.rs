@@ -6,8 +6,9 @@ use std::collections::HashMap;
 
 use bevy_ecs::prelude::*;
 use shared::{
-    check_site, BuildingType, Domain, EntityId, GameCommand, LandRegions, Occupant, OccupantKind,
-    PlayerId, QueueKind, RallyPoint, ResourceBundle, ResourceType, Stance, UnitType,
+    check_site, BuildingType, Domain, EntityId, GameCommand, LandRegions, Member, Occupant,
+    OccupantKind, PlayerId, QueueKind, RallyPoint, ResourceBundle, ResourceType, StampedCommand,
+    Stance, UnitOrder, UnitType,
 };
 
 use crate::{
@@ -15,9 +16,9 @@ use crate::{
     data::{GameData, PlayerModifiers},
     systems::{
         assign_build, become_unit, formation_spots, foundation::cancel_foundations, free_slot,
-        free_spot, garrison_exits, nearest_other, occupied_slots, reaches, remove_unit, revealed,
-        route_tiles_of, spawn_building, spots_taken, trade_posts, work_spot, Obstacles, Post,
-        Roads, TerritoryMap, PATROL_MIN,
+        free_spot, garrison_exits, nearest_other, occupied_slots, order_queue, reaches,
+        remove_unit, revealed, route_tiles_of, spawn_building, spots_taken, trade_posts, work_spot,
+        DueOrders, Obstacles, Post, Roads, TerritoryMap, PATROL_MIN,
     },
     world::{
         Cheats, CommandBuffer, EntityIdGenerator, MapRares, Requirements, SimWorld, WorldMap,
@@ -107,6 +108,7 @@ pub fn process_commands(
         roads,
         requirements,
         everyone,
+        (queues, mut due),
     ): (
         Query<&Mobility>,
         Query<&mut Fisher>,
@@ -134,15 +136,24 @@ pub fn process_commands(
         Res<Requirements>,
         // Every unit alive, wherever it is, for what a building requires.
         Query<(&Unit, &Owner)>,
+        // The orders units have waiting, and those whose turn has come.
+        (Query<&OrderQueue>, ResMut<DueOrders>),
     ),
 ) {
     // Advance tick
     tick_scheduler.advance();
     let current_tick = tick_scheduler.tick();
     let tick_commands = buffer.drain_for_tick(current_tick);
-    if tick_commands.is_empty() {
+    if tick_commands.is_empty() && due.0.is_empty() {
         return;
     }
+    // Units' next orders first (`next_orders_system`), then what the players
+    // ordered: that has the last word.
+    let in_turn = std::mem::take(&mut due.0)
+        .into_iter()
+        .map(|(player, order)| (true, StampedCommand::new(current_tick, player, 0, order)));
+    let tick_commands = in_turn.chain(tick_commands.into_iter().map(|given| (false, given)));
+    let mut book = order_queue::OrderBook::default();
 
     // Nodes a workplace already claimed, which placement rules skip.
     let mut claimed = claimed_nodes(&sim_world, &buildings);
@@ -150,7 +161,7 @@ pub fn process_commands(
     // building query can't see them yet.
     let mut laid_this_tick: Vec<PlacedBuilding> = Vec::new();
 
-    for stamped in tick_commands {
+    for (in_turn, stamped) in tick_commands {
         let player = stamped.player_id;
         // A player out of the match gives no more orders.
         if sim_world
@@ -225,7 +236,33 @@ pub fn process_commands(
                 }
             });
         }
-        match stamped.command {
+        // And an order that doesn't wait replaces those that do.
+        if let Some(ids) = stamped.command.redirects().filter(|_| !in_turn) {
+            for_each_unit(&sim_world, &mut units, ids, player, |entity, _, _| {
+                book.clear(entity, &queues);
+            });
+        }
+        // A building or a wall is laid as it is ordered. With `waits`, only
+        // its builders get to it later.
+        let (command, waits) = laid_now(stamped.command);
+        if waits {
+            // Not without anyone to build it who can remember one more.
+            let builders = command.redirects().unwrap_or_default();
+            let mut anyone = false;
+            for_each_unit(
+                &sim_world,
+                &mut units,
+                builders,
+                player,
+                |entity, _, task| {
+                    anyone |= task.is_some() && book.has_room(entity, &queues);
+                },
+            );
+            if !anyone {
+                continue;
+            }
+        }
+        match command {
             GameCommand::Move {
                 entities,
                 target_x,
@@ -627,11 +664,22 @@ pub fn process_commands(
                     },
                     id: site,
                 });
-                for_each_unit(&sim_world, &mut units, &builders, player, |_, at, task| {
-                    if let Some(mut task) = task {
-                        assign_build(&mut task, site, pos, def.footprint, at);
-                    }
-                });
+                for_each_unit(
+                    &sim_world,
+                    &mut units,
+                    &builders,
+                    player,
+                    |entity, at, task| {
+                        if let Some(mut task) = task {
+                            if waits {
+                                let order = UnitOrder::Work(site);
+                                book.add(entity, &queues, Waiting { order, spot: None });
+                            } else {
+                                assign_build(&mut task, site, pos, def.footprint, at);
+                            }
+                        }
+                    },
+                );
             }
 
             GameCommand::Exploit {
@@ -760,21 +808,147 @@ pub fn process_commands(
                     occupants.push(occupant);
                     laid.push((id, pos));
                 }
-                // Each builder starts on the piece nearest it, and goes on
-                // to the next as each is finished (`construction_system`).
-                for_each_unit(&sim_world, &mut units, &builders, player, |_, at, task| {
-                    let Some(mut task) = task else {
+                // Each builder starts on the piece nearest it (or nearest
+                // where its orders so far leave it), and goes on to the next
+                // as each is finished (`construction_system`).
+                for_each_unit(
+                    &sim_world,
+                    &mut units,
+                    &builders,
+                    player,
+                    |entity, at, task| {
+                        let Some(mut task) = task else {
+                            return;
+                        };
+                        let at = if waits {
+                            book.ends_at(entity, &queues).unwrap_or(at)
+                        } else {
+                            at
+                        };
+                        let nearest = laid.iter().min_by(|a, b| {
+                            let da = shared::distance(at.0, at.1, a.1 .0, a.1 .1);
+                            let db = shared::distance(at.0, at.1, b.1 .0, b.1 .1);
+                            da.total_cmp(&db).then(a.0.cmp(&b.0))
+                        });
+                        let Some(&(site, pos)) = nearest else {
+                            return;
+                        };
+                        if waits {
+                            let order = UnitOrder::Work(site);
+                            let spot = Some(pos);
+                            book.add(entity, &queues, Waiting { order, spot });
+                        } else {
+                            assign_build(&mut task, site, pos, wall.footprint, at);
+                        }
+                    },
+                );
+            }
+
+            GameCommand::Queue { units: sent, order } => {
+                let order = match order.place() {
+                    None => order,
+                    Some([x, z]) => match sanitize_target(x, z) {
+                        Some(at) => order.to(at),
+                        None => continue,
+                    },
+                };
+                // What is no enemy, or no building of theirs, when ordered
+                // is not worth waiting for.
+                let mut admits = None;
+                let mut spot = None;
+                match order {
+                    UnitOrder::Attack(target) => {
+                        let enemy = sim_world
+                            .get_bevy_entity(target)
+                            .and_then(|entity| targets.get(entity).ok())
+                            .is_some_and(|(owner, unit, building, wonder, site)| {
+                                (unit || building)
+                                    && (!wonder || site)
+                                    && !owner.is_neutral()
+                                    && owner.player_id != player
+                            });
+                        if !enemy {
+                            continue;
+                        }
+                    }
+                    UnitOrder::Work(target)
+                    | UnitOrder::Garrison(target)
+                    | UnitOrder::Trade(target) => {
+                        let Some((at, def, ..)) =
+                            own_building(&sim_world, &buildings, &game_data, target, player)
+                        else {
+                            continue;
+                        };
+                        spot = def.building_type.is_wall().then_some(at);
+                        admits = Some(def);
+                    }
+                    _ => {}
+                }
+                // Those of the player's it suits, with room for one more,
+                // each where the orders before this one leave it.
+                let mut group: Vec<(Entity, (Domain, Member))> = Vec::new();
+                for_each_unit(&sim_world, &mut units, &sent, player, |entity, at, task| {
+                    let citizen = task.is_some();
+                    let Ok((unit, vocation)) = kinds.get(entity) else {
                         return;
                     };
-                    let nearest = laid.iter().min_by(|a, b| {
-                        let da = shared::distance(at.0, at.1, a.1 .0, a.1 .1);
-                        let db = shared::distance(at.0, at.1, b.1 .0, b.1 .1);
-                        da.total_cmp(&db).then(a.0.cmp(&b.0))
-                    });
-                    if let Some(&(site, pos)) = nearest {
-                        assign_build(&mut task, site, pos, wall.footprint, at);
+                    let suits = match order {
+                        UnitOrder::Move { .. } | UnitOrder::AttackMove { .. } => true,
+                        UnitOrder::Patrol { .. } => !citizen && fighters.contains(entity),
+                        UnitOrder::Attack(_) => fighters.contains(entity),
+                        UnitOrder::Work(_) => citizen,
+                        UnitOrder::Garrison(_) => admits.is_some_and(|def| {
+                            let workers = def.work_inside().map(|work| work.workers);
+                            match &def.garrison {
+                                Some(garrison) => garrison.admits(unit.unit_type),
+                                None => vocation.is_some_and(|was| Some(was.0) == workers),
+                            }
+                        }),
+                        UnitOrder::Fish(_) => fishers.contains(entity),
+                        UnitOrder::Trade(_) => traders.contains(entity),
+                        UnitOrder::Exploit(_) => campers.contains(entity),
+                        UnitOrder::Explore => explorers.contains(entity),
+                        // Laid above.
+                        UnitOrder::Build { .. } | UnitOrder::BuildWall { .. } => false,
+                    };
+                    if !suits
+                        || !book.has_room(entity, &queues)
+                        || group.iter().any(|(other, _)| *other == entity)
+                    {
+                        return;
                     }
+                    let member = Member {
+                        position: book.ends_at(entity, &queues).unwrap_or(at),
+                        rank: game_data
+                            .unit_defs
+                            .for_type(unit.unit_type)
+                            .map(|def| def.rank)
+                            .unwrap_or_default(),
+                    };
+                    let domain = domains.get(entity).map_or(Domain::Land, |m| m.0);
+                    group.push((entity, (domain, member)));
                 });
+                let (who, members): (Vec<Entity>, Vec<(Domain, Member)>) =
+                    group.into_iter().unzip();
+                let places = order.place().map(|[x, z]| {
+                    let facing = match order {
+                        UnitOrder::Move { facing, .. } => facing,
+                        _ => None,
+                    };
+                    order_queue::spots(&map.0, (x, z), facing, &members)
+                });
+                for (index, entity) in who.into_iter().enumerate() {
+                    let spot = match &places {
+                        // Kept inside the world, as a formation at its edge
+                        // may not be.
+                        Some(places) => {
+                            let (x, z) = places[index];
+                            sanitize_target(x, z)
+                        }
+                        None => spot,
+                    };
+                    book.add(entity, &queues, Waiting { order, spot });
+                }
             }
 
             GameCommand::UpgradeGate { gate, upgrade } => {
@@ -1382,6 +1556,37 @@ pub fn process_commands(
                 }
             }
         }
+    }
+    book.write_back(&mut commands);
+}
+
+/// A building or wall ordered to wait its turn (`GameCommand::Queue`) as the
+/// command that lays it now, and whether its builders are to come to it
+/// after what they are doing. Any other command as it is.
+fn laid_now(command: GameCommand) -> (GameCommand, bool) {
+    match command {
+        GameCommand::Queue {
+            units: builders,
+            order:
+                UnitOrder::Build {
+                    building_type,
+                    grid_x,
+                    grid_z,
+                },
+        } => (
+            GameCommand::Build {
+                builders,
+                building_type,
+                grid_x,
+                grid_z,
+            },
+            true,
+        ),
+        GameCommand::Queue {
+            units: builders,
+            order: UnitOrder::BuildWall { from, to },
+        } => (GameCommand::BuildWall { builders, from, to }, true),
+        other => (other, false),
     }
 }
 

@@ -11,7 +11,7 @@
 use serde::{Deserialize, Serialize};
 use shared::{
     CitizenState, EntityId, EntitySnapshot, MarketPrices, PlayerSnapshot, ProductionQueueState,
-    RallyPoint, Stance, StandingOrders, WorldSnapshot,
+    RallyPoint, Stance, StandingOrders, WaitingOrders, WorldSnapshot,
 };
 
 /// The difference between a snapshot and the one before it.
@@ -27,6 +27,11 @@ pub struct SnapshotDelta {
     pub players: Option<Vec<PlayerSnapshot>>,
     /// The market's prices, if any moved.
     pub market: Option<MarketPrices>,
+    /// The orders waiting of every unit whose list changed, whole, and empty
+    /// for one that has none left. A unit walking from one of its orders to
+    /// the next is in `changed` every tick, and here only when it starts on
+    /// one.
+    pub waiting: Vec<WaitingOrders>,
     pub sim_digest: u64,
     /// `WorldSnapshot::compute_hash` of the snapshot this delta produces,
     /// on the ticks the sender chooses to include it. A receiver whose own
@@ -60,9 +65,33 @@ pub fn diff(prev: &WorldSnapshot, next: &WorldSnapshot) -> SnapshotDelta {
         removed,
         players: (prev.players != next.players).then(|| next.players.clone()),
         market: (prev.market != next.market).then_some(next.market),
+        waiting: waiting_changes(&prev.waiting, &next.waiting),
         sim_digest: next.sim_digest,
         hash: None,
     }
+}
+
+/// The lists in `next` that are new or differ, and an empty one for each
+/// unit that has none any more. Both are in id order, and so is what comes
+/// out.
+fn waiting_changes(prev: &[WaitingOrders], next: &[WaitingOrders]) -> Vec<WaitingOrders> {
+    let mut old = prev.iter().peekable();
+    let mut changes = Vec::new();
+    let done = |unit| WaitingOrders {
+        unit,
+        orders: Vec::new(),
+    };
+    for unit in next {
+        while let Some(gone) = old.next_if(|before| before.unit < unit.unit) {
+            changes.push(done(gone.unit));
+        }
+        match old.next_if(|before| before.unit == unit.unit) {
+            Some(before) if before == unit => {}
+            _ => changes.push(unit.clone()),
+        }
+    }
+    changes.extend(old.map(|gone| done(gone.unit)));
+    changes
 }
 
 /// Bring `snapshot` forward by one delta. Entities stay in id order, which
@@ -93,6 +122,19 @@ pub fn apply(snapshot: &mut WorldSnapshot, delta: SnapshotDelta) {
     }
     if let Some(market) = delta.market {
         snapshot.market = market;
+    }
+    for unit in delta.waiting {
+        let place = snapshot
+            .waiting
+            .binary_search_by_key(&unit.unit, |held| held.unit);
+        match (place, unit.orders.is_empty()) {
+            (Ok(index), true) => {
+                snapshot.waiting.remove(index);
+            }
+            (Ok(index), false) => snapshot.waiting[index] = unit,
+            (Err(_), true) => {}
+            (Err(index), false) => snapshot.waiting.insert(index, unit),
+        }
     }
     snapshot.tick = delta.tick;
     snapshot.sim_digest = delta.sim_digest;
@@ -289,6 +331,50 @@ mod tests {
             delta_bytes * 3 < keyframe_bytes,
             "deltas {delta_bytes} bytes, keyframes {keyframe_bytes} bytes"
         );
+    }
+
+    #[test]
+    fn orders_waiting_travel_once_and_not_with_every_step() {
+        let setup = SkirmishSetup {
+            map: shared::MapKind::Open,
+            ..two_humans_and_a_computer()
+        };
+        let (mut runtime, bases) = SimRuntime::start_match(20, 77, &setup);
+        runtime.capture_snapshot();
+        let mut server = runtime.get_snapshot().expect("tick 0").clone();
+        let mut client = server.clone();
+        let (x, z) = bases[1].start;
+        let walkers = &bases[1].citizens;
+        // Round the town, a leg at a time.
+        let round = [(-9.0, 0.0), (0.0, -9.0), (9.0, 0.0), (0.0, 9.0)];
+        for (sequence, (dx, dz)) in round.into_iter().enumerate() {
+            let step = GameCommand::Move {
+                entities: walkers.clone(),
+                target_x: x + dx,
+                target_z: z + dz,
+                facing: None,
+            };
+            let order = step.queued();
+            let stamped = StampedCommand::new(1, PlayerId(2), sequence as u64, order);
+            runtime.enqueue_commands(vec![stamped]);
+        }
+        let (mut lists, mut most) = (0, 0);
+        for _ in 0..1200 {
+            runtime.step();
+            let next = runtime.get_snapshot().expect("snapshot").clone();
+            let delta = diff(&server, &next);
+            lists += delta.waiting.len();
+            most = most.max(next.waiting.len());
+            apply(&mut client, crate::decode(&crate::encode(&delta)).unwrap());
+            assert_eq!(client, next, "tick {}", next.tick);
+            assert_eq!(client.compute_hash(), next.compute_hash());
+            server = next;
+        }
+        // Everyone had the four of them, and has walked them all.
+        assert_eq!(most, walkers.len());
+        assert!(server.waiting.is_empty());
+        // Sent as they were given, and as each was started on.
+        assert_eq!(lists, walkers.len() * (1 + round.len()));
     }
 
     #[test]

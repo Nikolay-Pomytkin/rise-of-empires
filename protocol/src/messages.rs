@@ -155,7 +155,9 @@ pub enum MatchEndReason {
 mod tests {
     use super::*;
     use crate::{decode, encode};
-    use shared::{AiDifficulty, EntityId, MapKind, RallyPoint, VictoryCondition};
+    use shared::{
+        AiDifficulty, BuildingType, EntityId, MapKind, RallyPoint, UnitOrder, VictoryCondition,
+    };
 
     fn roundtrip_client(message: ClientMessage) {
         let frame = encode(&message);
@@ -271,6 +273,36 @@ mod tests {
         roundtrip_client(ClientMessage::Command(GameCommand::CancelFoundation {
             sites: vec![EntityId(9), EntityId(u64::MAX)],
         }));
+        for order in [
+            UnitOrder::Move {
+                x: 1.5,
+                z: -2.25,
+                facing: Some([0.6, -0.8]),
+            },
+            UnitOrder::AttackMove { x: 0.0, z: -0.0 },
+            UnitOrder::Patrol { x: 1.0, z: 2.0 },
+            UnitOrder::Attack(EntityId(u64::MAX)),
+            UnitOrder::Work(EntityId(1)),
+            UnitOrder::Garrison(EntityId(2)),
+            UnitOrder::Fish(EntityId(3)),
+            UnitOrder::Trade(EntityId(4)),
+            UnitOrder::Exploit(EntityId(5)),
+            UnitOrder::Explore,
+            UnitOrder::Build {
+                building_type: BuildingType::Farm,
+                grid_x: -7,
+                grid_z: 301,
+            },
+            UnitOrder::BuildWall {
+                from: [-20, 153],
+                to: [54, -142],
+            },
+        ] {
+            roundtrip_client(ClientMessage::Command(GameCommand::Queue {
+                units: vec![EntityId(4), EntityId(5)],
+                order,
+            }));
+        }
         roundtrip_client(ClientMessage::Chat {
             text: "gg, wp — ça va? 你好".to_string(),
         });
