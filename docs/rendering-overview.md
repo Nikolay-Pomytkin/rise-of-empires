@@ -37,7 +37,7 @@ See [native captures, settings and bake instructions](district-light.md) for exa
 
 The native and browser clients share Bevy rendering code. The [build configuration](../client/Cargo.toml) enables multithreading on desktop and uses WebGL2 with a single-threaded Wasm build in the browser. Native graphics APIs depend on the platform and device. A smooth Metal capture on a Mac tells us little about a crowded WebGL2 match.
 
-Units are the largest part of the texture memory. Desktop holds their sheets in full colour. The browser holds them [at 8 bits with a palette each](../client/src/render/sheets.rs) and draws every unit on a sheet in one tint with one material. A page also decodes its art on the thread that runs the match, so [each frame decodes only for as long as it can spare](../client/src/render/decoding.rs).
+Units are the largest part of the texture memory. The website and the desktop packages hold their sheets [at 8 bits with a palette each](../client/src/render/sheets.rs) and draw every unit on a sheet in one tint with one material. A build in a checkout holds the originals in full colour. A page also decodes its art on the thread that runs the match, so [each frame decodes only for as long as it can spare](../client/src/render/decoding.rs).
 
 The [lighting renderer](../client/src/render/sunlight.rs) usually draws one extra rectangle for a building's ground shadow and one for its surfaces. A dockyard adds a reflection. A tree adds a shadow. Each occupied seat adds a sprite. Matching buildings share materials, and unused maps and reader sheets can leave memory as styles and occupants change. Counting rectangles alone cannot tell us the number of GPU draw calls or how many pixels are shaded repeatedly.
 

@@ -109,7 +109,7 @@ pub(crate) struct CitizenVisual {
     /// the art has one.
     era: u8,
     /// The era it is about to be drawn in, once there is any of that look to
-    /// draw (in the browser a sheet is a while on its way).
+    /// draw (a sheet can be a while on its way).
     next_era: Option<u8>,
     /// Nothing of its look is here yet, so it stays as it was last drawn.
     held: bool,

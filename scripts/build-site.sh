@@ -6,7 +6,8 @@
 #   /licenses/ LICENSE, LICENSE-ASSETS.txt, LICENSING.md, Cinzel-OFL.txt
 #
 # CI checks the site on pull requests and deploys it only from main.
-# Needs cargo, wasm32-unknown-unknown, trunk, Node.js 20+ and Python 3 with Pillow.
+# Needs cargo, wasm32-unknown-unknown, trunk, Node.js 20+ and Python 3 with Pillow
+# and NumPy.
 # `trunk serve` does not run this packaging step.
 set -euo pipefail
 
@@ -24,8 +25,8 @@ mkdir -p target
 ROE_WEB_SPRITES="$(mktemp -d "$PWD/target/web-sprites.XXXXXXXX")"
 export ROE_WEB_SPRITES
 trap 'rm -rf "$ROE_WEB_SPRITES"' EXIT
-python3 scripts/pack-web-units.py client/assets/sprites/units "$ROE_WEB_SPRITES/units"
-python3 scripts/pack-web-world.py client/assets/sprites "$ROE_WEB_SPRITES"
+python3 scripts/pack-units.py client/assets/sprites/units "$ROE_WEB_SPRITES/units"
+python3 scripts/pack-world.py client/assets/sprites "$ROE_WEB_SPRITES"
 
 rm -rf client/dist
 (

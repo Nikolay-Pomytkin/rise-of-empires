@@ -1,7 +1,7 @@
-//! Units drawn from 8-bit sheets, in the browser.
+//! Units drawn from 8-bit sheets.
 //!
-//! The website's unit sheets are 8-bit pictures with a palette each, and
-//! [`arrivals`] keeps them so. A sprite can't be drawn from one as it is:
+//! The unit sheets that players get are 8-bit pictures with a palette each,
+//! and [`arrivals`] keeps them so. A sprite can't be drawn from one as it is:
 //! what a pixel holds is a place in the palette. [`dress`] gives every sprite
 //! whose picture is such a sheet a [`SheetMaterial`] in place of the engine's
 //! own. It goes by the sprite's picture alone, so whatever draws a unit (its
@@ -12,7 +12,8 @@
 //! instance's tag says which cell to draw and how solid. The engine makes a
 //! material for every frame of every animation instead.
 //!
-//! Desktop has the sheets in full colour, and none of this.
+//! A build in a checkout has the original sheets, in full colour. They come
+//! the same way, and the engine draws them as it does any other picture.
 
 mod arrivals;
 
@@ -48,11 +49,6 @@ use super::{ArtAssets, MatchArtLoading};
 use crate::game_state::GameState;
 use crate::overlays::{Silhouette, TeamLayer};
 
-/// Whether this build has its unit sheets come through [`Sheets`].
-pub(super) const fn packed() -> bool {
-    cfg!(target_arch = "wasm32")
-}
-
 /// Runs [`dress`] once every system of `Update` has had its say on the
 /// sprites, and before the engine gives new ones a material: no sprite is
 /// ever drawn from an 8-bit sheet as if it were in full colour.
@@ -63,34 +59,29 @@ pub(super) struct SheetPlugin;
 
 impl Plugin for SheetPlugin {
     fn build(&self, app: &mut App) {
-        if packed() {
-            draw_from_sheets(app);
+        app.init_asset::<SheetFile>()
+            .init_asset_loader::<SheetFileLoader>()
+            .init_asset::<Dressed>()
+            .add_plugins(Material2dPlugin::<SheetMaterial>::default())
+            .add_systems(PreUpdate, bring_in)
+            .init_schedule(DressSprites)
+            .add_systems(DressSprites, dress);
+        app.world_mut()
+            .resource_mut::<MainScheduleOrder>()
+            .insert_after(Update, DressSprites);
+        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+            render_app.add_systems(
+                Render,
+                keep_depth
+                    .after(RenderSystems::Queue)
+                    .before(RenderSystems::PhaseSort),
+            );
         }
     }
 }
 
-fn draw_from_sheets(app: &mut App) {
-    app.init_asset::<SheetFile>()
-        .init_asset_loader::<SheetFileLoader>()
-        .init_asset::<Dressed>()
-        .add_plugins(Material2dPlugin::<SheetMaterial>::default())
-        .add_systems(PreUpdate, bring_in)
-        .init_schedule(DressSprites)
-        .add_systems(DressSprites, dress);
-    app.world_mut()
-        .resource_mut::<MainScheduleOrder>()
-        .insert_after(Update, DressSprites);
-    if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
-        render_app.add_systems(
-            Render,
-            keep_depth
-                .after(RenderSystems::Queue)
-                .before(RenderSystems::PhaseSort),
-        );
-    }
-}
-
-/// Bring in the sheets on their way, for as long as the frame allows.
+/// Bring in the sheets on their way: in the browser, where they have yet to
+/// be decoded, for as long as the frame allows.
 fn bring_in(
     art: Option<ResMut<ArtAssets>>,
     server: Res<AssetServer>,
@@ -101,10 +92,11 @@ fn bring_in(
     let Some(mut art) = art else { return };
     // Nothing that watches the art cares which sheets are here.
     let art = art.bypass_change_detection();
-    let Some(sheets) = art.sheets_mut() else {
-        return;
-    };
+    let sheets = art.sheets_mut();
     sheets.let_go();
+    if !files.is_empty() {
+        sheets.renew(&mut files, &mut images);
+    }
     if sheets.all_here() {
         return;
     }
@@ -119,7 +111,9 @@ fn bring_in(
     let settled = sheets.arrivals();
     let began = Instant::now();
     let ms = || began.elapsed().as_secs_f32() * 1000.0;
-    sheets.take_in(&mut files, |file| server.load_state(file).is_failed());
+    sheets.take_in(&mut files, &mut images, |file| {
+        server.load_state(file).is_failed()
+    });
     sheets.decode(&mut images, || ms() >= most);
     decoding::spent(ms());
     sheets.fetch(|path| server.load(path.to_owned()));
@@ -309,7 +303,7 @@ fn dress(
         Option<(&mut MeshMaterial2d<SheetMaterial>, &mut MeshTag)>,
     )>,
 ) {
-    let Some(sheets) = art.as_ref().and_then(|art| art.sheets()) else {
+    let Some(sheets) = art.as_ref().map(|art| art.sheets()) else {
         return;
     };
     let Wardrobe {
@@ -512,7 +506,7 @@ mod tests {
         assert_eq!(corners(&look).0, part);
     }
 
-    /// A page with the engine's own sprites, and ours.
+    /// The game with the engine's own sprites, and ours.
     struct Page {
         app: App,
         sheet: Handle<Image>,
@@ -532,20 +526,16 @@ mod tests {
             .add_plugins((
                 bevy::sprite_render::SpriteMeshPlugin,
                 SpriteMaterialPlugin::<PreserveColor>::default(),
+                SheetPlugin,
             ))
             .insert_resource(State::new(GameState::InGame))
             .init_resource::<MatchArtLoading>()
             .init_resource::<Sunlight>()
             .add_systems(Startup, super::super::load_art_assets)
             .add_systems(Update, sunlight::protect_colors);
-            draw_from_sheets(&mut app);
             app.update();
-            let sheet = app
-                .world_mut()
-                .resource_scope(|world, mut art: Mut<ArtAssets>| {
-                    art.as_on_a_page(world.resource::<Assets<Image>>());
-                    art.sheets_mut().unwrap().ask("sheet.png")
-                });
+            let mut art = app.world_mut().resource_mut::<ArtAssets>();
+            let sheet = art.sheets_mut().ask("sheet.png");
             Self { app, sheet }
         }
 
@@ -565,7 +555,7 @@ mod tests {
             let mut images = world.resource_mut::<Assets<Image>>();
             images.insert(self.sheet.id(), picture).unwrap();
             let mut art = world.resource_mut::<ArtAssets>();
-            art.sheets_mut().unwrap().arrive(self.sheet.id());
+            art.sheets_mut().arrive(self.sheet.id());
         }
 
         fn unit(&mut self, index: usize) -> Entity {
@@ -591,7 +581,7 @@ mod tests {
 
         fn picture(&self, sheet: &Handle<Image>) -> Picture {
             let art = self.app.world().resource::<ArtAssets>();
-            art.sheets().unwrap().picture(sheet.id()).unwrap().clone()
+            art.sheets().picture(sheet.id()).unwrap().clone()
         }
 
         fn marking(&self, material: AssetId<SheetMaterial>) -> bool {
@@ -674,7 +664,7 @@ mod tests {
         let mut page = Page::new();
         let path = "sprites/units/catapult_industrial_idle_base.png";
         let mut art = page.app.world_mut().resource_mut::<ArtAssets>();
-        let sheet = art.sheets_mut().unwrap().ask(path);
+        let sheet = art.sheets_mut().ask(path);
         // The one in the repository is in full colour: an ordinary picture.
         let begun = Instant::now();
         while page.picture(&sheet) == Picture::Coming && begun.elapsed().as_secs() < 30 {
@@ -687,6 +677,6 @@ mod tests {
         assert!(size.x > 256 && size.x <= 2048, "{size}");
         // One that isn't there is given up, and holds nothing up.
         let page = page.app.world().resource::<ArtAssets>();
-        assert!(page.sheets().unwrap().all_here());
+        assert!(page.sheets().all_here());
     }
 }
