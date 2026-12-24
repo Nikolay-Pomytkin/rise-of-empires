@@ -64,9 +64,13 @@ const FEW_INTRUDERS: usize = 5;
 /// A soldier already on its way to an intruder is sent after it again only
 /// this often.
 const CHASE_AGAIN: u64 = 3 * SECOND;
-/// How far past its city's border an opponent that never sets out follows
-/// anyone, in tiles.
+/// How far past the border its guards follow anyone, in tiles.
 const CHASE: f32 = 8.0;
+/// Raiders seen this lately, and this near its land in tiles, may come back.
+const LURKS: u64 = 20 * SECOND;
+const LURKS_WITHIN: i32 = 30;
+/// Its guards wait for them so many tiles inside the border.
+const WAITS_INSIDE: i32 = 4;
 
 #[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Campaign {
@@ -338,9 +342,10 @@ impl<'a> Turn<'a> {
             let Some(town) = self.closest_town(u.point()) else {
                 continue;
             };
-            let post = posts
-                .entry(town.id)
-                .or_insert_with(|| self.guard_post(town));
+            let post = posts.entry(town.id).or_insert_with(|| {
+                let raided = self.where_raiders_would_come_back(town);
+                raided.or_else(|| self.guard_post(town))
+            });
             // A single order at a narrow post lets formation placement
             // spread the soldiers. Wounded troops recover near the town.
             if let Some(p) = post.filter(|_| u.health >= 75) {
@@ -373,18 +378,53 @@ impl<'a> Turn<'a> {
         }
     }
 
-    /// An opponent that never sets out stays by its own land. An order to
-    /// meet an intruder has no leash, so a soldier would follow one who runs
-    /// all the way home: past [`CHASE`] it walks back to its post instead.
-    fn call_off_the_chase(&mut self, army: &[&UnitView]) {
-        if self.profile.first_attack < u64::MAX {
+    /// Where the nearest raiders who are still about would come back to
+    /// `town`: just inside the border, on their way there. Its guards wait
+    /// for them here instead of at home, from where they would come too
+    /// late.
+    fn where_raiders_would_come_back(&self, town: &BuildingView) -> Option<Point> {
+        let owner = |p: Point| self.rules.territory.owner_at(p.0, p.1);
+        let about = |s: &Sighting| {
+            s.unit_type.is_land_military()
+                && s.seen_within(LURKS, self.now)
+                && owner(s.point()) != Some(s.owner)
+                && self.same_ground(s.point(), town.point())
+        };
+        let far = |p: &Point| distance(*p, town.point());
+        let at = self
+            .known_soldiers()
+            .filter(|s| about(s))
+            .map(|s| s.point())
+            .min_by(|a, b| far(a).total_cmp(&far(b)))?;
+        let on_the_way = |tiles: i32| {
+            let part = (tiles as f32 / far(&at).max(1.)).min(1.);
+            (at.0 + (town.x - at.0) * part, at.1 + (town.z - at.1) * part)
+        };
+        let border = (0..=LURKS_WITHIN).find(|t| owner(on_the_way(*t)) == Some(self.player))?;
+        let (x, z) = on_the_way(border + WAITS_INSIDE);
+        self.rules.map.nearest_land(x, z, 3)
+    }
+
+    /// An order to meet an intruder has no leash, so a soldier would follow
+    /// one who runs all the way home, to where the others wait for him. Past
+    /// [`CHASE`] he walks back to his post instead, unless he is at blows. An
+    /// opponent that never sets out calls everyone back who is that far off,
+    /// and Easy lets them run.
+    fn call_off_the_chase(&mut self, guard: &[&UnitView], threats: &[&UnitView]) {
+        let stays_home = self.profile.first_attack == u64::MAX;
+        if self.profile.strategy == Strategy::Balanced && !stays_home {
             return;
         }
-        for (index, u) in army.iter().enumerate().filter(|(_, u)| u.engaged) {
+        let on_its_land = |id: EntityId| threats.iter().any(|t| t.id == id);
+        for (index, u) in guard.iter().enumerate() {
+            let follows = !u.in_range && u.target.is_some_and(|id| !on_its_land(id));
+            if !follows && !(stays_home && u.engaged) {
+                continue;
+            }
             let Some(town) = self.closest_town(u.point()) else {
                 continue;
             };
-            if distance(town.point(), u.point()) <= BORDER_RADIUS + CHASE {
+            if !self.has_strayed(u.point(), town.point()) {
                 continue;
             }
             let (x, z) = muster_post(town, index);
@@ -392,6 +432,16 @@ impl<'a> Turn<'a> {
                 self.march(vec![u.id], post);
             }
         }
+    }
+
+    /// Whether `at` is more than [`CHASE`] tiles outside the land around
+    /// `town`, its nearest city.
+    fn has_strayed(&self, at: Point, town: Point) -> bool {
+        let far = distance(at, town);
+        let back = (far - CHASE).max(0.) / far.max(1.);
+        let x = town.0 + (at.0 - town.0) * back;
+        let z = town.1 + (at.1 - town.1) * back;
+        self.rules.territory.owner_at(x, z) != Some(self.player)
     }
 
     fn rally(&mut self, units: &[&UnitView]) {
@@ -454,7 +504,7 @@ impl<'a> Turn<'a> {
         // Keep the tutorial and Easy attack orders simple. All levels
         // answer intruders with troops on the correct island.
         if self.profile.strategy == Strategy::Balanced {
-            self.call_off_the_chase(&army);
+            self.call_off_the_chase(&army, &threats);
             if !threats.is_empty() {
                 self.home_guard(&army, &threats);
             } else if !self.attack() {
@@ -619,6 +669,7 @@ impl<'a> Turn<'a> {
                 }
             }
         }
+        self.call_off_the_chase(&army, &threats);
         self.home_guard(&army, &threats);
         let parked: Vec<_> = engines
             .into_iter()
