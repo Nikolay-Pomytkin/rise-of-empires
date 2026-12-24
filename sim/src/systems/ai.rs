@@ -382,6 +382,10 @@ impl AiPlayers {
 
     /// Where each opponent's mind is, for a saved match: all a controller
     /// keeps that the seed, the player and the difficulty don't give again.
+    pub fn remove(&mut self, player: PlayerId) {
+        self.controllers.remove(&player.0);
+    }
+
     pub(crate) fn saved(&self) -> Vec<SavedOpponent> {
         self.controllers
             .iter()

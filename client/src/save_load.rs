@@ -647,7 +647,7 @@ fn autosave(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn save_match(
+pub(crate) fn save_match(
     mut events: MessageReader<SaveGameEvent>,
     mut session: NonSendMut<SimSession>,
     setup: Res<GameSetupData>,

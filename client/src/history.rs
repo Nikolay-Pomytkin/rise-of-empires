@@ -289,7 +289,7 @@ pub struct Unsent {
 }
 
 impl Unsent {
-    fn load() -> Self {
+    pub(crate) fn load() -> Self {
         Self {
             reports: store::read(),
             ..Self::default()
@@ -346,22 +346,14 @@ mod store {
     #[cfg(target_arch = "wasm32")]
     const STORAGE: &str = "rise-rts.unsent-history";
 
-    #[cfg(test)]
-    pub fn read() -> Vec<SingleReport> {
-        Vec::new()
-    }
-
-    #[cfg(test)]
-    pub fn write(_reports: &[SingleReport]) {}
-
-    #[cfg(all(not(target_arch = "wasm32"), not(test)))]
+    #[cfg(not(target_arch = "wasm32"))]
     fn path() -> Option<std::path::PathBuf> {
         let account = crate::account::store_path()?;
         let stem = account.file_stem()?.to_string_lossy().into_owned();
         Some(account.with_file_name(format!("{stem}.unsent.json")))
     }
 
-    #[cfg(all(not(target_arch = "wasm32"), not(test)))]
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn read() -> Vec<SingleReport> {
         path()
             .and_then(|path| std::fs::read(path).ok())
@@ -369,7 +361,7 @@ mod store {
             .unwrap_or_default()
     }
 
-    #[cfg(all(not(target_arch = "wasm32"), not(test)))]
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn write(reports: &[SingleReport]) {
         let Some(path) = path() else {
             return;
@@ -476,7 +468,7 @@ fn current_report(live: &Live, session: &SimSession, settings: &Settings) -> Opt
 
 /// Take in each tick of the match being reported, and hand it in when the
 /// player has won or lost.
-fn watch_match(
+pub(crate) fn watch_match(
     mut record: ResMut<MatchRecord>,
     mut unsent: ResMut<Unsent>,
     session: NonSend<SimSession>,
@@ -540,7 +532,7 @@ fn watch_match(
 }
 
 /// The match is left: hand in where it stands, if it is one to keep.
-fn end_match(
+pub(crate) fn end_match(
     mut record: ResMut<MatchRecord>,
     mut unsent: ResMut<Unsent>,
     session: NonSend<SimSession>,

@@ -19,6 +19,8 @@ mod crops;
 mod cursor;
 mod dev_capture;
 mod fog;
+#[cfg(test)]
+mod from_here;
 mod game_state;
 mod history;
 mod http;

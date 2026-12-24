@@ -414,7 +414,7 @@ impl Settings {
         }
     }
 
-    fn encode(&self) -> Option<String> {
+    pub(crate) fn encode(&self) -> Option<String> {
         ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default()).ok()
     }
 }

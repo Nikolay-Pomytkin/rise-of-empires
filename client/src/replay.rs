@@ -484,6 +484,15 @@ mod tests {
         }
     }
 
+    /// A replay as this version stores it, printed for `from_here`.
+    #[test]
+    fn from_here_a_replay() {
+        use base64::Engine as _;
+        let bytes = recorded(1_200, 200).to_bytes();
+        let packed = base64::engine::general_purpose::STANDARD.encode(bytes);
+        println!("\n@@@ match.replay {packed}");
+    }
+
     fn watch(replay: Replay) -> SimSession {
         let mut session = SimSession::default();
         session.start_replay(Watch {

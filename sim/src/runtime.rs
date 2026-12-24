@@ -302,6 +302,18 @@ impl SimRuntime {
         self.app.world().resource::<AiPlayers>().profile(player)
     }
 
+    pub fn play_for(&mut self, player: PlayerId, difficulty: AiDifficulty, seed: u64) {
+        let mut ai = self.app.world_mut().resource_mut::<AiPlayers>();
+        ai.add(player, difficulty, seed);
+    }
+
+    pub fn stop_playing_for(&mut self, player: PlayerId) {
+        self.app
+            .world_mut()
+            .resource_mut::<AiPlayers>()
+            .remove(player);
+    }
+
     /// The computer-controlled players and their difficulty, in player order.
     pub fn ai_players(&self) -> Vec<(PlayerId, AiDifficulty)> {
         self.app.world().resource::<AiPlayers>().players().collect()

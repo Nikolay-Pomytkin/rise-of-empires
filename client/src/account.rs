@@ -257,7 +257,7 @@ impl Account {
 
 /// Where the desktop game keeps the key: other files of the account's go
 /// beside it.
-#[cfg(all(not(target_arch = "wasm32"), not(test)))]
+#[cfg(not(target_arch = "wasm32"))]
 pub fn store_path() -> Option<std::path::PathBuf> {
     store::path()
 }
@@ -299,7 +299,7 @@ mod store {
     use super::DeviceKey;
 
     /// The file's layout on desktop.
-    #[cfg(all(not(target_arch = "wasm32"), not(test)))]
+    #[cfg(not(target_arch = "wasm32"))]
     #[derive(serde::Serialize, serde::Deserialize)]
     struct Kept {
         key: String,
@@ -307,7 +307,7 @@ mod store {
 
     /// Beside `settings.ron`. `RISE_ACCOUNT_FILE` puts it elsewhere: a
     /// second copy on one machine, to try signing in from two.
-    #[cfg(all(not(target_arch = "wasm32"), not(test)))]
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn path() -> Option<std::path::PathBuf> {
         if let Some(path) = std::env::var_os("RISE_ACCOUNT_FILE") {
             return Some(path.into());
@@ -315,23 +315,14 @@ mod store {
         Some(dirs::config_dir()?.join("rise-rts").join("account.ron"))
     }
 
-    /// Tests touch no file.
-    #[cfg(test)]
-    pub fn read() -> Option<DeviceKey> {
-        Some(DeviceKey([7; 32]))
-    }
-
-    #[cfg(test)]
-    pub fn write(_key: &DeviceKey) {}
-
-    #[cfg(all(not(target_arch = "wasm32"), not(test)))]
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn read() -> Option<DeviceKey> {
         let text = std::fs::read_to_string(path()?).ok()?;
         let kept: Kept = ron::from_str(&text).ok()?;
         DeviceKey::from_hex(&kept.key)
     }
 
-    #[cfg(all(not(target_arch = "wasm32"), not(test)))]
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn write(key: &DeviceKey) {
         let Some(path) = path() else {
             return;
@@ -349,7 +340,7 @@ mod store {
     }
 
     /// Readable by this user alone, where the system has such a thing.
-    #[cfg(all(not(target_arch = "wasm32"), not(test)))]
+    #[cfg(not(target_arch = "wasm32"))]
     fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
         #[cfg(unix)]
         {
