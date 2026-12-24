@@ -1,0 +1,168 @@
+air-fw3-front_frontcity-hard-a-0-1 SEAT1=hard PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=islands seed=1011 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-b-0-1 SEAT1=hard PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=islands seed=1011 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-a-1-1 SEAT1=hard PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=east-west seed=1048 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-b-1-1 SEAT1=hard PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=east-west seed=1048 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-a-2-1 SEAT1=hard PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=north-south seed=1085 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-b-2-1 SEAT1=hard PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=north-south seed=1085 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-a-3-1 SEAT1=hard PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=riverlands seed=1122 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-b-3-1 SEAT1=hard PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=riverlands seed=1122 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-a-4-1 SEAT1=hard PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=inland-sea seed=1159 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-b-4-1 SEAT1=hard PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=inland-sea seed=1159 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-a-5-1 SEAT1=hard PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=twin-bays seed=1196 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-b-5-1 SEAT1=hard PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=twin-bays seed=1196 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-a-0-2 SEAT1=hard PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=islands seed=2011 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-b-0-2 SEAT1=hard PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=islands seed=2011 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-a-1-2 SEAT1=hard PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=east-west seed=2048 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-b-1-2 SEAT1=hard PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=east-west seed=2048 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-a-2-2 SEAT1=hard PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=north-south seed=2085 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-b-2-2 SEAT1=hard PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=north-south seed=2085 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-a-3-2 SEAT1=hard PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=riverlands seed=2122 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-b-3-2 SEAT1=hard PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=riverlands seed=2122 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-a-4-2 SEAT1=hard PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=inland-sea seed=2159 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-b-4-2 SEAT1=hard PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=inland-sea seed=2159 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-a-5-2 SEAT1=hard PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=twin-bays seed=2196 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-b-5-2 SEAT1=hard PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=twin-bays seed=2196 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-a-0-3 SEAT1=hard PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=islands seed=3011 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-b-0-3 SEAT1=hard PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=islands seed=3011 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-a-1-3 SEAT1=hard PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=east-west seed=3048 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-b-1-3 SEAT1=hard PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=east-west seed=3048 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-a-2-3 SEAT1=hard PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=north-south seed=3085 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-b-2-3 SEAT1=hard PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=north-south seed=3085 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-a-3-3 SEAT1=hard PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=riverlands seed=3122 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-b-3-3 SEAT1=hard PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=riverlands seed=3122 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-a-4-3 SEAT1=hard PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=inland-sea seed=3159 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-b-4-3 SEAT1=hard PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=inland-sea seed=3159 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-a-5-3 SEAT1=hard PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=twin-bays seed=3196 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-b-5-3 SEAT1=hard PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=twin-bays seed=3196 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-a-0-4 SEAT1=hard PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=islands seed=4011 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-b-0-4 SEAT1=hard PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=islands seed=4011 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-a-1-4 SEAT1=hard PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=east-west seed=4048 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-b-1-4 SEAT1=hard PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=east-west seed=4048 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-a-2-4 SEAT1=hard PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=north-south seed=4085 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-b-2-4 SEAT1=hard PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=north-south seed=4085 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-a-3-4 SEAT1=hard PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=riverlands seed=4122 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-b-3-4 SEAT1=hard PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=riverlands seed=4122 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-a-4-4 SEAT1=hard PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=inland-sea seed=4159 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-b-4-4 SEAT1=hard PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=inland-sea seed=4159 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-a-5-4 SEAT1=hard PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=twin-bays seed=4196 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-hard-b-5-4 SEAT1=hard PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=twin-bays seed=4196 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-a-0-1 SEAT1=medium PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=islands seed=1011 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-b-0-1 SEAT1=medium PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=islands seed=1011 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-a-1-1 SEAT1=medium PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=east-west seed=1048 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-b-1-1 SEAT1=medium PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=east-west seed=1048 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-a-2-1 SEAT1=medium PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=north-south seed=1085 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-b-2-1 SEAT1=medium PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=north-south seed=1085 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-a-3-1 SEAT1=medium PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=riverlands seed=1122 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-b-3-1 SEAT1=medium PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=riverlands seed=1122 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-a-4-1 SEAT1=medium PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=inland-sea seed=1159 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-b-4-1 SEAT1=medium PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=inland-sea seed=1159 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-a-5-1 SEAT1=medium PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=twin-bays seed=1196 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-b-5-1 SEAT1=medium PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=twin-bays seed=1196 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-a-0-2 SEAT1=medium PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=islands seed=2011 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-b-0-2 SEAT1=medium PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=islands seed=2011 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-a-1-2 SEAT1=medium PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=east-west seed=2048 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-b-1-2 SEAT1=medium PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=east-west seed=2048 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-a-2-2 SEAT1=medium PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=north-south seed=2085 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-b-2-2 SEAT1=medium PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=north-south seed=2085 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-a-3-2 SEAT1=medium PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=riverlands seed=2122 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-b-3-2 SEAT1=medium PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=riverlands seed=2122 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-a-4-2 SEAT1=medium PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=inland-sea seed=2159 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-b-4-2 SEAT1=medium PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=inland-sea seed=2159 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-a-5-2 SEAT1=medium PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=twin-bays seed=2196 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-b-5-2 SEAT1=medium PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=twin-bays seed=2196 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-a-0-3 SEAT1=medium PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=islands seed=3011 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-b-0-3 SEAT1=medium PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=islands seed=3011 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-a-1-3 SEAT1=medium PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=east-west seed=3048 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-b-1-3 SEAT1=medium PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=east-west seed=3048 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-a-2-3 SEAT1=medium PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=north-south seed=3085 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-b-2-3 SEAT1=medium PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=north-south seed=3085 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-a-3-3 SEAT1=medium PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=riverlands seed=3122 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-b-3-3 SEAT1=medium PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=riverlands seed=3122 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-a-4-3 SEAT1=medium PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=inland-sea seed=3159 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-b-4-3 SEAT1=medium PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=inland-sea seed=3159 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-a-5-3 SEAT1=medium PARTS=front+frontcity PARTS_OF=2,4 ./fly-air-fw3 map=twin-bays seed=3196 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-front_frontcity-medium-b-5-3 SEAT1=medium PARTS=front+frontcity PARTS_OF=1,3 ./fly-air-fw3 map=twin-bays seed=3196 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-hard-0-1 SEAT1=hard PARTS=front+frontcity ./fly-air-fw3 map=islands seed=1011 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-hard-1-1 SEAT1=hard PARTS=front+frontcity ./fly-air-fw3 map=east-west seed=1048 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-hard-2-1 SEAT1=hard PARTS=front+frontcity ./fly-air-fw3 map=north-south seed=1085 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-hard-3-1 SEAT1=hard PARTS=front+frontcity ./fly-air-fw3 map=riverlands seed=1122 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-hard-4-1 SEAT1=hard PARTS=front+frontcity ./fly-air-fw3 map=inland-sea seed=1159 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-hard-5-1 SEAT1=hard PARTS=front+frontcity ./fly-air-fw3 map=twin-bays seed=1196 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-hard-0-2 SEAT1=hard PARTS=front+frontcity ./fly-air-fw3 map=islands seed=2011 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-hard-1-2 SEAT1=hard PARTS=front+frontcity ./fly-air-fw3 map=east-west seed=2048 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-hard-2-2 SEAT1=hard PARTS=front+frontcity ./fly-air-fw3 map=north-south seed=2085 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-hard-3-2 SEAT1=hard PARTS=front+frontcity ./fly-air-fw3 map=riverlands seed=2122 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-hard-4-2 SEAT1=hard PARTS=front+frontcity ./fly-air-fw3 map=inland-sea seed=2159 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-hard-5-2 SEAT1=hard PARTS=front+frontcity ./fly-air-fw3 map=twin-bays seed=2196 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-hard-0-3 SEAT1=hard PARTS=front+frontcity ./fly-air-fw3 map=islands seed=3011 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-hard-1-3 SEAT1=hard PARTS=front+frontcity ./fly-air-fw3 map=east-west seed=3048 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-hard-2-3 SEAT1=hard PARTS=front+frontcity ./fly-air-fw3 map=north-south seed=3085 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-hard-3-3 SEAT1=hard PARTS=front+frontcity ./fly-air-fw3 map=riverlands seed=3122 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-hard-4-3 SEAT1=hard PARTS=front+frontcity ./fly-air-fw3 map=inland-sea seed=3159 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-hard-5-3 SEAT1=hard PARTS=front+frontcity ./fly-air-fw3 map=twin-bays seed=3196 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-hard-0-4 SEAT1=hard PARTS=front+frontcity ./fly-air-fw3 map=islands seed=4011 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-hard-1-4 SEAT1=hard PARTS=front+frontcity ./fly-air-fw3 map=east-west seed=4048 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-hard-2-4 SEAT1=hard PARTS=front+frontcity ./fly-air-fw3 map=north-south seed=4085 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-hard-3-4 SEAT1=hard PARTS=front+frontcity ./fly-air-fw3 map=riverlands seed=4122 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-hard-4-4 SEAT1=hard PARTS=front+frontcity ./fly-air-fw3 map=inland-sea seed=4159 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-hard-5-4 SEAT1=hard PARTS=front+frontcity ./fly-air-fw3 map=twin-bays seed=4196 level=hard n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-medium-0-1 SEAT1=medium PARTS=front+frontcity ./fly-air-fw3 map=islands seed=1011 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-medium-1-1 SEAT1=medium PARTS=front+frontcity ./fly-air-fw3 map=east-west seed=1048 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-medium-2-1 SEAT1=medium PARTS=front+frontcity ./fly-air-fw3 map=north-south seed=1085 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-medium-3-1 SEAT1=medium PARTS=front+frontcity ./fly-air-fw3 map=riverlands seed=1122 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-medium-4-1 SEAT1=medium PARTS=front+frontcity ./fly-air-fw3 map=inland-sea seed=1159 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-medium-5-1 SEAT1=medium PARTS=front+frontcity ./fly-air-fw3 map=twin-bays seed=1196 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-medium-0-2 SEAT1=medium PARTS=front+frontcity ./fly-air-fw3 map=islands seed=2011 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-medium-1-2 SEAT1=medium PARTS=front+frontcity ./fly-air-fw3 map=east-west seed=2048 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-medium-2-2 SEAT1=medium PARTS=front+frontcity ./fly-air-fw3 map=north-south seed=2085 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-medium-3-2 SEAT1=medium PARTS=front+frontcity ./fly-air-fw3 map=riverlands seed=2122 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-medium-4-2 SEAT1=medium PARTS=front+frontcity ./fly-air-fw3 map=inland-sea seed=2159 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-medium-5-2 SEAT1=medium PARTS=front+frontcity ./fly-air-fw3 map=twin-bays seed=2196 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-medium-0-3 SEAT1=medium PARTS=front+frontcity ./fly-air-fw3 map=islands seed=3011 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-medium-1-3 SEAT1=medium PARTS=front+frontcity ./fly-air-fw3 map=east-west seed=3048 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-medium-2-3 SEAT1=medium PARTS=front+frontcity ./fly-air-fw3 map=north-south seed=3085 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-medium-3-3 SEAT1=medium PARTS=front+frontcity ./fly-air-fw3 map=riverlands seed=3122 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-medium-4-3 SEAT1=medium PARTS=front+frontcity ./fly-air-fw3 map=inland-sea seed=3159 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw3-allfront_frontcity-medium-5-3 SEAT1=medium PARTS=front+frontcity ./fly-air-fw3 map=twin-bays seed=3196 level=medium n=3 minutes=60 log=1 raids=1 reach=1
+air-fw260-all-hard-0-1 SEAT1=hard ./fly-air-fw260 map=islands seed=1011 level=hard n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-hard-1-1 SEAT1=hard ./fly-air-fw260 map=east-west seed=1048 level=hard n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-hard-2-1 SEAT1=hard ./fly-air-fw260 map=north-south seed=1085 level=hard n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-hard-3-1 SEAT1=hard ./fly-air-fw260 map=riverlands seed=1122 level=hard n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-hard-4-1 SEAT1=hard ./fly-air-fw260 map=inland-sea seed=1159 level=hard n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-hard-5-1 SEAT1=hard ./fly-air-fw260 map=twin-bays seed=1196 level=hard n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-hard-0-2 SEAT1=hard ./fly-air-fw260 map=islands seed=2011 level=hard n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-hard-1-2 SEAT1=hard ./fly-air-fw260 map=east-west seed=2048 level=hard n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-hard-2-2 SEAT1=hard ./fly-air-fw260 map=north-south seed=2085 level=hard n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-hard-3-2 SEAT1=hard ./fly-air-fw260 map=riverlands seed=2122 level=hard n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-hard-4-2 SEAT1=hard ./fly-air-fw260 map=inland-sea seed=2159 level=hard n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-hard-5-2 SEAT1=hard ./fly-air-fw260 map=twin-bays seed=2196 level=hard n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-hard-0-3 SEAT1=hard ./fly-air-fw260 map=islands seed=3011 level=hard n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-hard-1-3 SEAT1=hard ./fly-air-fw260 map=east-west seed=3048 level=hard n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-hard-2-3 SEAT1=hard ./fly-air-fw260 map=north-south seed=3085 level=hard n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-hard-3-3 SEAT1=hard ./fly-air-fw260 map=riverlands seed=3122 level=hard n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-hard-4-3 SEAT1=hard ./fly-air-fw260 map=inland-sea seed=3159 level=hard n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-hard-5-3 SEAT1=hard ./fly-air-fw260 map=twin-bays seed=3196 level=hard n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-hard-0-4 SEAT1=hard ./fly-air-fw260 map=islands seed=4011 level=hard n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-hard-1-4 SEAT1=hard ./fly-air-fw260 map=east-west seed=4048 level=hard n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-hard-2-4 SEAT1=hard ./fly-air-fw260 map=north-south seed=4085 level=hard n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-hard-3-4 SEAT1=hard ./fly-air-fw260 map=riverlands seed=4122 level=hard n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-hard-4-4 SEAT1=hard ./fly-air-fw260 map=inland-sea seed=4159 level=hard n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-hard-5-4 SEAT1=hard ./fly-air-fw260 map=twin-bays seed=4196 level=hard n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-medium-0-1 SEAT1=medium ./fly-air-fw260 map=islands seed=1011 level=medium n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-medium-1-1 SEAT1=medium ./fly-air-fw260 map=east-west seed=1048 level=medium n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-medium-2-1 SEAT1=medium ./fly-air-fw260 map=north-south seed=1085 level=medium n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-medium-3-1 SEAT1=medium ./fly-air-fw260 map=riverlands seed=1122 level=medium n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-medium-4-1 SEAT1=medium ./fly-air-fw260 map=inland-sea seed=1159 level=medium n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-medium-5-1 SEAT1=medium ./fly-air-fw260 map=twin-bays seed=1196 level=medium n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-medium-0-2 SEAT1=medium ./fly-air-fw260 map=islands seed=2011 level=medium n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-medium-1-2 SEAT1=medium ./fly-air-fw260 map=east-west seed=2048 level=medium n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-medium-2-2 SEAT1=medium ./fly-air-fw260 map=north-south seed=2085 level=medium n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-medium-3-2 SEAT1=medium ./fly-air-fw260 map=riverlands seed=2122 level=medium n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-medium-4-2 SEAT1=medium ./fly-air-fw260 map=inland-sea seed=2159 level=medium n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-medium-5-2 SEAT1=medium ./fly-air-fw260 map=twin-bays seed=2196 level=medium n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-medium-0-3 SEAT1=medium ./fly-air-fw260 map=islands seed=3011 level=medium n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-medium-1-3 SEAT1=medium ./fly-air-fw260 map=east-west seed=3048 level=medium n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-medium-2-3 SEAT1=medium ./fly-air-fw260 map=north-south seed=3085 level=medium n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-medium-3-3 SEAT1=medium ./fly-air-fw260 map=riverlands seed=3122 level=medium n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-medium-4-3 SEAT1=medium ./fly-air-fw260 map=inland-sea seed=3159 level=medium n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
+air-fw260-all-medium-5-3 SEAT1=medium ./fly-air-fw260 map=twin-bays seed=3196 level=medium n=3 minutes=60 log=1 raids=1 reach=1 reaches=87,257
