@@ -16,6 +16,8 @@
 //! the human's input. A decision ([`decide`]) depends only on what it is
 //! given, that generator's state included.
 
+mod economy;
+mod growth;
 mod strategy;
 mod tactics;
 pub use strategy::Strategy;
@@ -46,14 +48,22 @@ pub struct AiProfile {
     pub strategy: Strategy,
     /// Ticks between decisions.
     pub think_interval: u64,
-    /// Citizens it trains up to.
+    /// Citizens it trains up to in its opening, before its barracks.
     pub citizens: u32,
-    /// Soldiers it trains up to.
+    /// Soldiers it trains up to in the first age.
     pub soldiers: u32,
+    /// The army it aims for once it has grown, in percent of its population
+    /// cap: from the first age's [`Self::soldiers`] its army grows to that
+    /// by the Industrial Age (`Turn::army_wanted`). 0 keeps to `soldiers`.
+    pub army_share: u32,
+    /// The citizens it aims for past its opening, in percent of its
+    /// population cap, where that is more than [`Self::citizens`] and the
+    /// few each age adds (`Turn::citizens_wanted`).
+    pub work_share: u32,
     /// Whether it founds more cities (up to [`MAX_TOWNS`] town centers; in
     /// a match won by wonders, a city for each wonder that wins it, if it
-    /// builds wonders) once its army is at strength, first researching what
-    /// raises its city limit at a library when it is at the limit.
+    /// builds wonders) once two thirds of its army is up, first researching
+    /// what raises its city limit at a library when it is at the limit.
     pub expands: bool,
     /// Whether it builds what raises a city's output: a granary for its
     /// farms, a lumber mill for its lumber camps.
@@ -66,9 +76,8 @@ pub struct AiProfile {
     /// It lays its barracks when this many citizens short of its target,
     /// rather than waiting for all of them.
     pub barracks_lead: u32,
-    /// It founds its next city when this many soldiers short of its full
-    /// army, if it can pay for one then, rather than only once the army is
-    /// at strength.
+    /// It founds its next city when this many soldiers short of the two
+    /// thirds of its army it otherwise waits for.
     pub expand_lead: u32,
     /// Whether every city improvement comes before the soldiers, rather than
     /// only the one for the resource it is short of.
@@ -80,25 +89,32 @@ pub struct AiProfile {
     /// a different length each time, up to this many ticks.
     pub breather: u64,
     /// The tick from which it sends its army against its neighbours, once
-    /// the army is at strength. Before then it only defends.
+    /// it has a wave to send. Before then it only defends.
     pub first_attack: u64,
     /// Whether it builds a stable and trains horsemen.
     pub rides: bool,
-    /// The last age it goes up to (its order; 1 stays in the first). Once
-    /// its army is at strength it goes up the ages: more citizens, a
-    /// library, each age's Library research and then the advance, fishing
-    /// boats or caravans for gold, a university with scholars for knowledge, and
-    /// Commerce research when a price won't fit in its storehouses.
+    /// The last age it goes up to (its order; 1 stays in the first). With a
+    /// guard up in the first age and half its army in the others, it goes on
+    /// up: more citizens, a library, each age's Library research and then
+    /// the advance, fishing boats, a market or caravans for gold, a
+    /// university with scholars for knowledge, and Commerce research when a
+    /// price won't fit in its storehouses.
     pub last_age: u32,
-    /// Wonders it builds, one at a time, once it advances. In a match won
-    /// by wonders ([`VictoryCondition::Wonders`]) a level that builds any
-    /// goes for all it takes to win, one in every city of its that has
-    /// room: each as soon as it can pay for one, ahead of its next age. Only
-    /// for its first does it hold its other spending back.
+    /// Wonders it builds, one at a time, once most of its army is up and
+    /// what it earns pays for one before long. In a match won by wonders
+    /// ([`VictoryCondition::Wonders`]) a level that builds any goes for all
+    /// it takes to win, one in every city of its that has room: each as soon
+    /// as it can pay for one, ahead of its next age. Only for its first does
+    /// it save up.
     pub wonders: u32,
     /// Whether it raises a castle in its capital once its age allows one
-    /// (and its army is at strength), before going further up the ages.
+    /// and most of its army is up.
     pub fortifies: bool,
+    /// Whether it brings siege engines against cities: a siege factory once
+    /// research unlocks one, and engines that follow its army.
+    pub besieges: bool,
+    /// Whether it mends its damaged buildings once the enemy has gone.
+    pub mends: bool,
 }
 
 /// The even-handed workforce: food pays for every unit, wood for every
@@ -118,6 +134,8 @@ impl AiProfile {
             think_interval: 0,
             citizens: 0,
             soldiers: 0,
+            army_share: 0,
+            work_share: 0,
             expands: false,
             improves: false,
             think_jitter: 0,
@@ -132,6 +150,8 @@ impl AiProfile {
             last_age: 1,
             wonders: 0,
             fortifies: false,
+            besieges: false,
+            mends: false,
         };
         match difficulty {
             // Minutes, at 20 ticks a second.
@@ -139,27 +159,36 @@ impl AiProfile {
                 think_interval: 100,
                 citizens: 4,
                 soldiers: 2,
+                // A few more soldiers with each age, no more.
+                army_share: 9,
                 first_attack: 15 * 60 * 20,
                 // Up to the Medieval Age.
                 last_age: 3,
+                mends: true,
                 ..plain
             },
             AiDifficulty::Medium => Self {
                 think_interval: 40,
                 citizens: 6,
                 soldiers: 4,
+                army_share: 24,
+                work_share: 22,
                 improves: true,
                 first_attack: 10 * 60 * 20,
                 rides: true,
                 last_age: 8,
                 wonders: 1,
                 fortifies: true,
+                besieges: true,
+                mends: true,
                 ..plain
             },
             AiDifficulty::Hard => Self {
                 think_interval: 10,
                 citizens: 8,
                 soldiers: 12,
+                army_share: 40,
+                work_share: 42,
                 expands: true,
                 improves: true,
                 first_attack: 6 * 60 * 20,
@@ -167,6 +196,8 @@ impl AiProfile {
                 last_age: 8,
                 wonders: 2,
                 fortifies: true,
+                besieges: true,
+                mends: true,
                 ..plain
             },
             // The tutorial's rival: a small town and a guard of two, which
@@ -187,14 +218,14 @@ impl AiProfile {
     /// The temperament stays within what the difficulty means. An opponent
     /// may be quicker or slower to decide and steadier or more dithering,
     /// want one more citizen and a somewhat larger or smaller army, lean
-    /// its workforce
-    /// towards one resource, raise its barracks early, found its next city
-    /// before its army is complete, or put its city before its army. It never gains what
-    /// its level does not have: an easy opponent still neither improves its
-    /// city nor expands, and how far it goes up the ages and how many wonders
-    /// it builds are its level's alone. It also assigns some of its citizens on a whim and
-    /// pauses for a different while after each purchase, so two opponents
-    /// with the same leanings still drift apart.
+    /// its workforce towards one resource, raise its barracks early, found
+    /// its next city a few soldiers sooner, or put its city before its army.
+    /// It never gains what its level does not have: an easy opponent still
+    /// neither improves its city nor expands, and how far it goes up the
+    /// ages and how many wonders it builds are its level's alone. It also
+    /// assigns some of its citizens on a whim and pauses for a different
+    /// while after each purchase, so two opponents with the same leanings
+    /// still drift apart.
     pub fn for_opponent(difficulty: AiDifficulty, seed: u64, player: PlayerId) -> Self {
         Self::opening(difficulty, seed, player).0
     }
@@ -216,8 +247,11 @@ impl AiProfile {
         self.think_jitter = self.think_interval * (25 + dice.below(126)) / 100;
         // The usual number of citizens, or one more.
         self.citizens += dice.below(2) as u32;
-        // 80% to 120% of the usual army.
-        self.soldiers = ((self.soldiers * (80 + dice.below(41) as u32) + 50) / 100).max(1);
+        // 80% to 120% of the usual army in its opening, and half as far
+        // from the usual share of its population later on.
+        let bold = dice.below(41) as u32;
+        self.soldiers = ((self.soldiers * (80 + bold) + 50) / 100).max(1);
+        self.army_share = (self.army_share * (90 + bold / 2) + 50) / 100;
         // Its own split of the workforce: the even-handed shares, doubled so
         // they can shift by less than a whole one, each raised by up to two
         // thirds for food and wood and by up to half for stone.
@@ -303,11 +337,54 @@ struct Mind {
     /// [`AiProfile::breather`]).
     rest_until: u64,
     campaign: Campaign,
+    /// The buildings it ordered at its last decision, each with how many of
+    /// the kind it had then: one that didn't come was refused.
+    ordered: Vec<(BuildingType, u32)>,
+    /// Buildings it has given up on for a while.
+    given_up: Vec<GivenUp>,
+    /// What it was saving up when it last looked at what to buy: its
+    /// workers go where that is short.
+    saving: ResourceBundle,
+}
+
+/// A building it found no room for, or that the sim refused: it isn't tried
+/// again before `until`, so whatever else it wants goes ahead meanwhile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct GivenUp {
+    building: BuildingType,
+    /// The town center in whose city there was no room, or `None` for
+    /// anywhere.
+    town: Option<EntityId>,
+    until: u64,
+}
+
+impl Mind {
+    /// Everything it carries besides its dice and its pause, in one number.
+    fn fingerprint(&self) -> u64 {
+        let mut h = shared::StateHasher::new();
+        h.u64(self.campaign.fingerprint());
+        h.len(self.ordered.len());
+        for (building, had) in &self.ordered {
+            h.u8(*building as u8);
+            h.u32(*had);
+        }
+        h.len(self.given_up.len());
+        for given_up in &self.given_up {
+            h.u8(given_up.building as u8);
+            h.u64(given_up.town.map_or(0, |town| town.0));
+            h.u64(given_up.until);
+        }
+        for resource in ResourceType::ALL {
+            h.u32(self.saving.get(resource));
+        }
+        h.finish()
+    }
 }
 
 /// Where one computer opponent's mind is, as a saved match keeps it: the
 /// sequence number of its next command, the tick of its next decision, its
-/// generator's state, spending pause and any expedition in the field.
+/// generator's state, spending pause, any expedition in the field, the
+/// buildings it has just ordered or given up on, and what it is saving up.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SavedOpponent {
     pub player: u8,
@@ -317,6 +394,12 @@ pub struct SavedOpponent {
     pub rest_until: u64,
     #[serde(default)]
     campaign: Campaign,
+    #[serde(default)]
+    ordered: Vec<(BuildingType, u32)>,
+    #[serde(default)]
+    given_up: Vec<GivenUp>,
+    #[serde(default)]
+    saving: ResourceBundle,
 }
 
 /// The computer-controlled players in this match.
@@ -354,6 +437,9 @@ impl AiPlayers {
                     dice,
                     rest_until: 0,
                     campaign: Campaign::default(),
+                    ordered: Vec::new(),
+                    given_up: Vec::new(),
+                    saving: ResourceBundle::ZERO,
                 },
             },
         );
@@ -392,6 +478,9 @@ impl AiPlayers {
                 dice: c.mind.dice.0,
                 rest_until: c.mind.rest_until,
                 campaign: c.mind.campaign.clone(),
+                ordered: c.mind.ordered.clone(),
+                given_up: c.mind.given_up.clone(),
+                saving: c.mind.saving,
             })
             .collect()
     }
@@ -411,15 +500,19 @@ impl AiPlayers {
             controller.mind.dice = Dice(opponent.dice);
             controller.mind.rest_until = opponent.rest_until;
             controller.mind.campaign.clone_from(&opponent.campaign);
+            controller.mind.ordered.clone_from(&opponent.ordered);
+            controller.mind.given_up.clone_from(&opponent.given_up);
+            controller.mind.saving = opponent.saving;
         }
         true
     }
 
     /// Everything about each opponent that decides its future, for the
     /// state hash: (player, difficulty, next command sequence, tick of its
-    /// next decision, generator state, end of its current pause, campaign). Its
-    /// profile is not listed: it follows from the match seed, the player and
-    /// the difficulty.
+    /// next decision, generator state, end of its current pause, and the rest
+    /// of its mind: its campaign, what it has ordered or given up on and what
+    /// it is saving up). Its profile is not listed: it follows from the match
+    /// seed, the player and the difficulty.
     pub(crate) fn fingerprint(&self) -> impl Iterator<Item = [u64; 7]> + '_ {
         self.controllers.iter().map(|(id, c)| {
             [
@@ -429,7 +522,7 @@ impl AiPlayers {
                 c.next_think,
                 c.mind.dice.0,
                 c.mind.rest_until,
-                c.mind.campaign.fingerprint(),
+                c.mind.fingerprint(),
             ]
         })
     }
@@ -446,6 +539,10 @@ const LAND_ARMY: [UnitType; 4] = [
 const ARMY_MIX: [u32; 4] = [3, 2, 2, 1];
 /// Trained at a stable.
 const RIDDEN: [UnitType; 2] = [UnitType::Cavalry, UnitType::MountedArcher];
+/// Built at a siege factory: two of the quicker ones to each of the heavy
+/// ones ([`Turn::train_engines`]).
+const ENGINES: [UnitType; 2] = [UnitType::Catapult, UnitType::Trebuchet];
+const ENGINE_MIX: [u32; 2] = [2, 1];
 
 /// Most town centers an expanding computer player builds.
 pub const MAX_TOWNS: usize = 3;
@@ -464,13 +561,13 @@ const SELL_WHEN_FULL: u32 = 90;
 const BUY_WITH_GOLD: u32 = 75;
 const DEAREST_BUY: u32 = 150;
 
-/// Citizens a profile that advances trains beyond its own target, once it
-/// starts to (see [`AiProfile::last_age`]).
 /// The share of its army ([`AiProfile::soldiers`]), one in this many, it
 /// trains before putting the next age first in the first era
 /// ([`Turn::climbs_early`]).
 const EARLY_GUARD: u32 = 3;
 
+/// Citizens a profile that advances trains beyond its own target, once it
+/// has everything else it wants (see [`Turn::train_spare_hands`]).
 const ADVANCING_CITIZENS: u32 = 6;
 /// And this many more for every age past the first: each age's prices
 /// are bigger.
@@ -491,21 +588,28 @@ const RARE_REACH: f32 = 36.0;
 /// It looks for a way to come by gold over land while it has less than
 /// this in store and nothing bringing any in: the most an age costs.
 const GOLD_RESERVE: u32 = 500;
+/// It works toward the port its army needs to reach anyone (a dockyard, and
+/// a city by the sea to lay it in if it has none) from this long before it
+/// may first attack, in ticks.
+const PORT_LEAD: u64 = 3 * 60 * 20;
+/// It saves up for a wonder only if what it earns pays for it within this
+/// many minutes.
+const WONDER_MINUTES: u32 = 6;
 /// A wonder's crew: a third of its citizens, within these bounds (the most
 /// is the data's `max_builders`, past which more add nothing).
 const WONDER_CREW: (u32, u32) = (2, 10);
-/// How working toward a piece of research stands
-/// ([`Turn::research_toward`]): one that raises the city limit, or one that
-/// unlocks a building.
+/// How working toward something it wants stands: a building, a unit, a
+/// piece of research ([`Turn::settle`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Progress {
-    /// The building it is researched at laid, or the research ordered.
+    /// It has just been ordered, or a step toward it has.
     Ordered,
-    /// It can't be paid for yet: what there is stays spoken for.
+    /// It can't be paid for yet: its price (`Turn::price`) is set aside.
     Saving,
-    /// That building is going up, or research is under way.
+    /// A step toward it is under way, so there is nothing to do for now.
     Underway,
-    /// Nothing to research that its age allows, or nowhere to build.
+    /// Nothing its age allows, nothing it can come by the price of, or
+    /// nowhere to build.
     OutOfReach,
 }
 
@@ -566,6 +670,8 @@ struct UnitView {
     engaged: bool,
     /// Close enough to strike, as opposed to still marching.
     in_range: bool,
+    /// What it is under orders to attack, as opposed to whatever it meets.
+    attacking: Option<EntityId>,
     /// Health, as a percentage of the current tier's maximum.
     health: u32,
     /// A fishing boat sent to a fish site.
@@ -596,6 +702,8 @@ struct BuildingView {
     /// Work slots, for workplaces: fewer than the data's for a lumber camp
     /// by a small forest.
     slots: Option<u32>,
+    /// Health, as a percentage of its maximum.
+    health: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -635,6 +743,9 @@ struct WorldView {
     buildings: Vec<BuildingView>,
     nodes: Vec<NodeView>,
     rares: Vec<RareView>,
+    /// The town center each player began with, whoever holds it now, of
+    /// those still playing: in a match won by capitals, what puts them out.
+    capitals: BTreeMap<PlayerId, EntityId>,
 }
 
 /// What a decision reads besides the world: the rules and the land.
@@ -683,6 +794,7 @@ type AiBuildings<'w, 's> = Query<
         Option<&'static UnderConstruction>,
         Option<&'static Workplace>,
         Has<Assimilating>,
+        &'static Health,
     ),
 >;
 
@@ -725,7 +837,13 @@ pub fn ai_system(
         *regions = Some((digest, map.0.land_regions()));
     }
 
-    let view = collect_view(&units, &buildings, &nodes, &rares);
+    let mut view = collect_view(&units, &buildings, &nodes, &rares);
+    view.capitals = sim_world
+        .players
+        .values()
+        .filter(|state| state.playing())
+        .filter_map(|state| Some((state.id, state.capital?)))
+        .collect();
     let rules = Rules {
         data: &game_data,
         map: &map.0,
@@ -802,6 +920,10 @@ fn collect_view(
             moving: target.is_some(),
             engaged: fighter.is_some_and(|f| f.engaged()),
             in_range: fighter.is_some_and(|f| f.in_range),
+            attacking: fighter.and_then(|f| match f.order {
+                CombatOrder::Attack(target) => Some(target),
+                _ => None,
+            }),
             health: health.current.saturating_mul(100) / health.max.max(1),
             fishing: fisher.is_some_and(|f| f.node.is_some()),
             trading: trader.is_some_and(|t| t.home.is_some() || t.away.is_some()),
@@ -811,10 +933,12 @@ fn collect_view(
     }
     let claimed: std::collections::BTreeSet<EntityId> = buildings
         .iter()
-        .filter_map(|(.., workplace, _)| workplace)
+        .filter_map(|(.., workplace, _, _)| workplace)
         .flat_map(|workplace| workplace.nodes.iter().map(|claim| claim.node))
         .collect();
-    for (sim, owner, pos, building, queue, site, workplace, assimilating) in buildings.iter() {
+    for (sim, owner, pos, building, queue, site, workplace, assimilating, health) in
+        buildings.iter()
+    {
         view.buildings.push(BuildingView {
             id: sim.id,
             owner: owner.player_id,
@@ -833,6 +957,7 @@ fn collect_view(
             }),
             queue_full: queue.is_some_and(|queue| !queue.can_queue()),
             slots: workplace.map(|workplace| workplace.slots),
+            health: health.current.saturating_mul(100) / health.max.max(1),
         });
     }
     for (sim, pos, node) in nodes.iter() {
@@ -871,24 +996,47 @@ struct Turn<'a> {
     view: &'a WorldView,
     rules: &'a Rules<'a>,
     commands: Vec<GameCommand>,
-    /// Resources left after this turn's orders.
+    /// Resources left after this turn's orders, less what is set aside for
+    /// what it is saving up for ([`Turn::settle`]).
     budget: ResourceBundle,
+    /// What the last [`Progress::Saving`] was for.
+    price: ResourceBundle,
+    /// How many things it has set resources aside for this turn.
+    savings: u32,
+    /// What it set aside when it last looked at what to buy: at an earlier
+    /// decision, until it does so at this one.
+    saving: ResourceBundle,
     /// Citizens with nothing to do, in id order.
     idle: Vec<EntityId>,
-    /// Citizens building each site, and working in each workplace.
+    /// Citizens building each site, and working in (or mending) each
+    /// workplace.
     crew: BTreeMap<EntityId, u32>,
+    /// Citizens mending each damaged building.
+    mending: BTreeMap<EntityId, u32>,
     /// Foundations ordered this turn. They are not in the view yet.
     laid: Vec<Foundation>,
+    /// Units ordered this turn: where, which, and their population.
+    trained: Vec<(EntityId, UnitType, u32)>,
     /// Workers taken off their job this turn to build something. The view
     /// still shows them at work.
     reassigned: Vec<EntityId>,
+    /// Buildings it isn't trying for a while (see [`GivenUp`]).
+    given_up: Vec<GivenUp>,
     /// The opponent's generator, for its whims.
     dice: Dice,
     /// The current tick.
     now: u64,
 }
 
-/// A foundation ordered this turn.
+/// Things it may set resources aside for at once: a city and the next age,
+/// an upgrade, and a building or two. What comes after them waits for what
+/// is left over, so nothing it can't have yet holds up all the rest.
+const MOST_SAVINGS: u32 = 4;
+/// How long it leaves a building it found no room for, in ticks.
+const LOOK_AGAIN: u64 = 20 * 20;
+/// And one the sim refused.
+const REFUSED_FOR: u64 = 45 * 20;
+
 /// Which city improvements to consider.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Improve {
@@ -897,6 +1045,7 @@ enum Improve {
     Everything,
 }
 
+/// A foundation ordered this turn.
 struct Foundation {
     /// Index of its `Build` order in the turn's commands.
     command: usize,
@@ -930,16 +1079,26 @@ fn decide(
         rules,
         commands: Vec::new(),
         budget: state.resources,
+        price: ResourceBundle::ZERO,
+        savings: 0,
+        saving: mind.saving,
         idle: Vec::new(),
         crew: BTreeMap::new(),
+        mending: BTreeMap::new(),
         laid: Vec::new(),
+        trained: Vec::new(),
         reassigned: Vec::new(),
+        given_up: std::mem::take(&mut mind.given_up),
         dice: mind.dice,
         now,
     };
+    turn.given_up.retain(|given_up| now < given_up.until);
+    turn.notice_refusals(std::mem::take(&mut mind.ordered));
     // A player with no finished town center has no borders to build in and
-    // nowhere to train from.
+    // nowhere to train from: all it can do is take its capital back.
     if turn.towns().next().is_none() {
+        turn.retake_the_capital();
+        mind.given_up = turn.given_up;
         return turn.commands;
     }
     for unit in view.units.iter().filter(|unit| unit.owner == player) {
@@ -948,13 +1107,19 @@ fn decide(
             Some(Task::Build(building) | Task::Work { building, .. }) => {
                 *turn.crew.entry(building).or_default() += 1;
             }
-            Some(Task::Repair(_)) => {}
+            // Whoever mends a workplace works there afterwards.
+            Some(Task::Repair(building)) => {
+                *turn.crew.entry(building).or_default() += 1;
+                *turn.mending.entry(building).or_default() += 1;
+            }
             None => {}
         }
     }
 
     turn.resume_abandoned_sites();
     turn.employ_idle_citizens();
+    turn.move_workers();
+    turn.mend();
     turn.command_army(&mut mind.campaign);
     turn.trade_at_the_market();
     // Units with work to go back to (boats, caravans, merchants, a wonder's
@@ -963,14 +1128,115 @@ fn decide(
     if profile.last_age > 1 {
         turn.send_back_to_work();
     }
-    if now >= mind.rest_until && turn.spend() {
+    if now >= mind.rest_until && turn.spend_some() {
         mind.rest_until = now + turn.dice.below(profile.breather + 1);
     }
     mind.dice = turn.dice;
+    mind.ordered = turn.buildings_ordered();
+    mind.given_up = turn.given_up;
+    mind.saving = turn.saving;
     turn.commands
 }
 
 impl<'a> Turn<'a> {
+    /// Give up for a while on each building it `ordered` at its last
+    /// decision that didn't come: the sim refused it (what it saw as clear
+    /// ground isn't, or someone was there first), and would again.
+    fn notice_refusals(&mut self, ordered: Vec<(BuildingType, u32)>) {
+        for (building, had) in ordered {
+            if self.count_buildings(building) <= had {
+                self.give_up_on(building, None, REFUSED_FOR);
+            }
+        }
+    }
+
+    /// The buildings ordered this turn, each with how many of the kind it
+    /// has now.
+    fn buildings_ordered(&self) -> Vec<(BuildingType, u32)> {
+        let mut ordered: Vec<(BuildingType, u32)> = Vec::new();
+        for command in &self.commands {
+            let kind = match command {
+                GameCommand::Build { building_type, .. } => *building_type,
+                GameCommand::BuildWall { .. } => BuildingType::Wall,
+                _ => continue,
+            };
+            if !ordered.iter().any(|(other, _)| *other == kind) {
+                ordered.push((kind, self.count_buildings(kind)));
+            }
+        }
+        ordered
+    }
+
+    /// Don't try to lay `building` for `ticks` (only in the city of `town`,
+    /// if one is given). A level that takes its time does one thing at a
+    /// time as it is, and looks again every time.
+    fn give_up_on(&mut self, building: BuildingType, town: Option<EntityId>, ticks: u64) {
+        if self.takes_its_time() {
+            return;
+        }
+        self.given_up.push(GivenUp {
+            building,
+            town,
+            until: self.now + ticks,
+        });
+    }
+
+    /// Whether it has given up on `building` for now, in the city of `town`
+    /// if one is given.
+    fn gave_up_on(&self, building: BuildingType, town: Option<EntityId>) -> bool {
+        self.given_up.iter().any(|given_up| {
+            given_up.building == building && (given_up.town.is_none() || given_up.town == town)
+        })
+    }
+
+    /// Its buildings of a kind, finished or going up.
+    fn count_buildings(&self, kind: BuildingType) -> u32 {
+        self.own_buildings()
+            .filter(|b| b.building_type == kind)
+            .count() as u32
+    }
+
+    fn has_any(&self, kind: BuildingType) -> bool {
+        self.own_buildings().any(|b| b.building_type == kind)
+    }
+
+    /// Whether every resource of `cost` fits in its storehouses.
+    fn fits(&self, cost: &ResourceBundle) -> bool {
+        let storage = self.state.storage;
+        ResourceType::ALL
+            .iter()
+            .all(|&r| cost.get(r) <= storage.get(r))
+    }
+
+    /// It can't pay `cost` yet: what it has of it is spoken for.
+    fn save_for(&mut self, cost: ResourceBundle) -> Progress {
+        self.price = cost;
+        Progress::Saving
+    }
+
+    /// Whether `progress` ordered something. What it is saving up for is
+    /// set aside first (for [`MOST_SAVINGS`] things at most), so what comes
+    /// after may only spend the rest.
+    fn settle(&mut self, progress: Progress) -> bool {
+        match progress {
+            Progress::Ordered => return true,
+            Progress::Saving if self.savings < MOST_SAVINGS => {
+                self.savings += 1;
+                self.set_aside(self.price);
+            }
+            Progress::Saving | Progress::Underway | Progress::OutOfReach => {}
+        }
+        false
+    }
+
+    fn set_aside(&mut self, cost: ResourceBundle) {
+        self.saving.add(&cost);
+        for resource in ResourceType::ALL {
+            let left = self.budget.get(resource).saturating_sub(cost.get(resource));
+            self.budget.set(resource, left);
+        }
+    }
+
     /// This player's modifiers: research, the wonders they hold finished
     /// and settled, and their empire's and leader's bonuses (as
     /// `modifiers_system` works them out).
@@ -1020,10 +1286,11 @@ impl<'a> Turn<'a> {
     }
 
     /// This profile's share of the workforce for `resource` (oil's, once it
-    /// pumps it, is [`OIL_WORKERS`]).
+    /// pumps it, is [`OIL_WORKERS`] to the even-handed eight).
     fn weight_of(&self, resource: ResourceType) -> u32 {
         if resource == ResourceType::Oil {
-            return OIL_WORKERS;
+            let whole = |work: &[(ResourceType, u32)]| work.iter().map(|(_, w)| w).sum::<u32>();
+            return (OIL_WORKERS * whole(&self.profile.work)).div_ceil(whole(&WORK_WEIGHTS));
         }
         self.profile
             .work
@@ -1082,9 +1349,10 @@ impl<'a> Turn<'a> {
     }
 
     /// One trade at a market of its own, at most: sell a lot of whatever
-    /// fills its store, or else, with gold piling up, buy a lot of whatever
-    /// it has least of, unless that is dear. What everyone buys and sells
-    /// moves the prices for every player.
+    /// fills its store, or of what it has plenty of while it is short of
+    /// gold; or else, with gold piling up, buy a lot of whatever it has
+    /// least of, unless that is dear. What everyone buys and sells moves the
+    /// prices for every player.
     fn trade_at_the_market(&mut self) {
         let prices = self.rules.market;
         let storage = self.state.storage;
@@ -1099,13 +1367,7 @@ impl<'a> Turn<'a> {
             0 => 0,
             room => budget.get(r) * 100 / room,
         };
-        let exchanges =
-            |b: &BuildingView| self.def(b.building_type).is_some_and(|def| def.exchange);
-        let market = self
-            .own_buildings()
-            .find(|b| exchanges(b) && !b.under_construction && !b.assimilating)
-            .map(|b| b.id);
-        let Some(market) = market else {
+        let Some(market) = self.market() else {
             return;
         };
         // Sell the fullest store, if the gold has room.
@@ -1115,25 +1377,33 @@ impl<'a> Turn<'a> {
             .filter(|&r| self.budget.get(r) >= shared::LOT)
             .filter(|&r| fullness(&self.budget, r) >= SELL_WHEN_FULL)
             .max_by_key(|&r| (fullness(&self.budget, r), std::cmp::Reverse(r as u8)));
-        if let Some(resource) = fullest {
+        if let Some(resource) = fullest.or_else(|| self.to_sell_for_gold(&traded)) {
             let pay = prices.gold_for(resource, shared::Deal::Sell).unwrap_or(0);
             if self.budget.get(gold) + pay <= storage.get(gold) {
                 self.exchange(market, resource, shared::Deal::Sell, pay);
                 return;
             }
         }
-        // Buy what is shortest with gold piling up.
-        if fullness(&self.budget, gold) < BUY_WITH_GOLD {
+        // Buy what is shortest with gold piling up, or what it has run out
+        // of with gold beyond what it likes to keep.
+        let piling_up = fullness(&self.budget, gold) >= BUY_WITH_GOLD;
+        let spare = self.budget.get(gold) > self.gold_wanted() + shared::LOT;
+        if !piling_up && !spare {
             return;
         }
-        let shortest = traded
-            .iter()
-            .copied()
+        let good: Vec<ResourceType> = traded
+            .into_iter()
             .filter(|&r| {
                 prices.price(r).unwrap_or(u32::MAX) * 100 <= shared::base_price(r) * DEAREST_BUY
             })
             .filter(|&r| self.budget.get(r) + shared::LOT <= storage.get(r))
-            .min_by_key(|&r| (fullness(&self.budget, r), r as u8));
+            .collect();
+        let shortest = if piling_up {
+            good.into_iter()
+                .min_by_key(|&r| (fullness(&self.budget, r), r as u8))
+        } else {
+            self.to_buy_with_gold(&good)
+        };
         if let Some(resource) = shortest {
             let cost = prices
                 .gold_for(resource, shared::Deal::Buy)
@@ -1255,8 +1525,8 @@ impl<'a> Turn<'a> {
             else {
                 continue;
             };
-            let (count, weight) = (self.workforce(resource), self.weight_of(resource));
-            // Most workers for its weight; on a tie the later citizen.
+            let (count, weight) = (self.workforce(resource), self.share_of(resource));
+            // Most workers for its share; on a tie the later citizen.
             if spare.is_none_or(|(.., best_count, best_weight)| {
                 count * best_weight >= best_count * weight
             }) {
@@ -1290,75 +1560,86 @@ impl<'a> Turn<'a> {
         // worker before another gets its first). Compared by
         // cross-multiplying, so no division; the sort is stable, so ties
         // keep the order of the profile's list.
-        let mut jobs: Vec<(ResourceType, u32)> = self.profile.work.to_vec();
-        if self.pumps_oil() {
-            jobs.push((ResourceType::Oil, OIL_WORKERS));
-        }
-        let mut needs: Vec<(ResourceType, u32, u32)> = jobs
-            .iter()
-            .map(|&(resource, weight)| (resource, self.workforce(resource), weight))
+        let mut needs: Vec<(ResourceType, u64, u64)> = self
+            .shares()
+            .into_iter()
+            .map(|(resource, share)| (resource, self.workforce(resource).into(), share.into()))
             .collect();
         needs.sort_by(|a, b| ((2 * a.1 + 1) * b.2).cmp(&((2 * b.1 + 1) * a.2)));
         // On a whim, the second most needed job comes first.
         if self.profile.whim > 0 && self.dice.below(100) < self.profile.whim {
             needs.swap(0, 1);
         }
+        needs
+            .into_iter()
+            .any(|(resource, ..)| self.employ_at(citizen, resource))
+    }
 
-        for (resource, ..) in needs {
-            let Some(def) = self.workplace_for(resource) else {
-                continue;
-            };
-            let slots = def.work.map_or(0, |work| work.slots);
-
-            // A finished workplace with a free slot, or one under
-            // construction whose builders will not fill it.
-            let open = self
-                .own_buildings()
-                .find(|b| {
-                    b.building_type == def.building_type
-                        && self.crew_of(b.id) < b.slots.unwrap_or(slots)
-                })
-                .map(|b| b.id);
-            if let Some(building) = open {
-                *self.crew.entry(building).or_default() += 1;
-                self.commands.push(GameCommand::Work {
-                    entities: vec![citizen],
-                    building,
-                });
-                return true;
-            }
-
-            // A foundation laid earlier this turn for the same resource.
-            let joinable = self
-                .laid
-                .iter_mut()
-                .find(|laid| laid.resource == Some(resource) && laid.open_slots > 0);
-            if let Some(laid) = joinable {
-                laid.open_slots -= 1;
-                if let GameCommand::Build { builders, .. } = &mut self.commands[laid.command] {
-                    builders.push(citizen);
-                }
-                return true;
-            }
-
-            // A new workplace.
-            if self.lay(def, vec![citizen]) {
-                return true;
-            }
+    /// Give `citizen` a job on `resource`: the nearest free slot in a
+    /// workplace it can walk to (or one whose builders will not fill it), a
+    /// place on one laid this turn, or a new one to build.
+    fn employ_at(&mut self, citizen: EntityId, resource: ResourceType) -> bool {
+        let Some(def) = self.workplace_for(resource) else {
+            return false;
+        };
+        let slots = def.work.map_or(0, |work| work.slots);
+        let at = self
+            .view
+            .units
+            .iter()
+            .find(|unit| unit.id == citizen)
+            .map(|unit| (unit.x, unit.z));
+        let at_hand = self.takes_its_time();
+        let far = |b: &BuildingView| match at {
+            Some((x, z)) if !at_hand => shared::distance(x, z, b.x, b.z),
+            _ => 0.0,
+        };
+        let open = self
+            .own_buildings()
+            .filter(|b| {
+                b.building_type == def.building_type
+                    && self.crew_of(b.id) < b.slots.unwrap_or(slots)
+            })
+            .filter(|b| at.is_none_or(|at| self.rows_to(at, (b.x, b.z))))
+            .min_by(|a, b| far(a).total_cmp(&far(b)).then(a.id.cmp(&b.id)))
+            .map(|b| b.id);
+        if let Some(building) = open {
+            *self.crew.entry(building).or_default() += 1;
+            self.commands.push(GameCommand::Work {
+                entities: vec![citizen],
+                building,
+            });
+            return true;
         }
-        false
+
+        // A foundation laid earlier this turn for the same resource.
+        let joinable = self
+            .laid
+            .iter_mut()
+            .find(|laid| laid.resource == Some(resource) && laid.open_slots > 0);
+        if let Some(laid) = joinable {
+            laid.open_slots -= 1;
+            if let GameCommand::Build { builders, .. } = &mut self.commands[laid.command] {
+                builders.push(citizen);
+            }
+            return true;
+        }
+
+        // A new workplace.
+        self.lay(def, vec![citizen])
     }
 
     /// Order a foundation for `def` with `builders`, if it can be paid for
     /// and there is a site for it.
     fn lay(&mut self, def: &'a BuildingDef, builders: Vec<EntityId>) -> bool {
-        if !self.budget.can_afford(&def.cost) {
+        if !self.budget.can_afford(&def.cost) || self.gave_up_on(def.building_type, None) {
             return false;
         }
         if self.def_requires(def) && !self.lacking(def, &self.holdings()).is_empty() {
             return false;
         }
         let Some(site) = self.find_site(def) else {
+            self.give_up_on(def.building_type, None, LOOK_AGAIN);
             return false;
         };
         self.lay_at(def, builders, site);
@@ -1435,9 +1716,14 @@ impl<'a> Turn<'a> {
             .filter(move |unit| unit.owner == player && unit.unit_type.is_land_military())
     }
 
-    /// Soldiers on land, alive or in a queue.
+    /// Its army on land, alive or in a queue, in places under its
+    /// population cap: one for each soldier, more for a siege engine.
     fn army_size(&self) -> u32 {
-        LAND_ARMY.iter().map(|unit| self.count_units(*unit)).sum()
+        let places = |unit: UnitType| {
+            let def = self.rules.data.unit_defs.for_type(unit);
+            self.count_units(unit) * def.map_or(1, |def| def.population)
+        };
+        LAND_ARMY.into_iter().chain(ENGINES).map(places).sum()
     }
 
     /// Once its time has come and its army is at strength, send every
@@ -1447,8 +1733,8 @@ impl<'a> Turn<'a> {
         if self.now < self.profile.first_attack {
             return false;
         }
-        let wave = self.profile.soldiers.max(2) as usize;
-        if self.soldiers().count() < wave {
+        let wave = self.profile.soldiers.max(self.army_wanted() * 2 / 3).max(2);
+        if (self.soldiers().count() as u32) < wave {
             return false;
         }
         let Some(home) = self.towns().next() else {
@@ -1529,25 +1815,97 @@ impl<'a> Turn<'a> {
     }
 
     /// Train one more soldier of whichever kind its army is shortest of,
-    /// among those it can train now.
+    /// among those it can train now. One it can pay for before long it waits
+    /// for: or else the cheapest kind would always be bought first, and its
+    /// army would have no other.
     fn train_army(&mut self, target: u32) -> bool {
         if self.army_size() >= target {
             return false;
         }
+        for unit in self.soldiers_shortest_first() {
+            if self.train(unit, u32::MAX) {
+                return true;
+            }
+            let waits = self.trains_somewhere(unit)
+                && self
+                    .price_of(unit)
+                    .is_some_and(|cost| !self.budget.can_afford(&cost) && self.within(&cost, 1));
+            if waits {
+                return false;
+            }
+        }
+        false
+    }
+
+    /// The kinds of soldier it fields, the one it has fewest of for its
+    /// share of the mix first.
+    fn soldiers_shortest_first(&self) -> Vec<UnitType> {
         let mut kinds: Vec<(u32, usize, UnitType)> = LAND_ARMY
             .iter()
             .enumerate()
             .filter(|(_, unit)| self.profile.rides || !RIDDEN.contains(unit))
             .map(|(order, unit)| {
                 let weight = ARMY_MIX[order];
-                // Fewest per share of the mix first.
                 (self.count_units(*unit) * 100 / weight, order, *unit)
             })
             .collect();
         kinds.sort();
+        kinds.into_iter().map(|(.., unit)| unit).collect()
+    }
+
+    /// Train a soldier while its army is short of `target`; what one costs
+    /// is set aside if it can't pay for it now, so that nothing that comes
+    /// after spends it. Returns whether one was ordered.
+    fn muster_toward(&mut self, target: u32) -> bool {
+        if self.army_size() >= target {
+            return false;
+        }
+        if self.train_army(target) {
+            return true;
+        }
+        let next = self
+            .soldiers_shortest_first()
+            .into_iter()
+            .find(|unit| self.trains_somewhere(*unit))
+            .and_then(|unit| self.price_of(unit));
+        if let Some(cost) = next {
+            self.set_aside(cost);
+        }
+        false
+    }
+
+    /// Whether it has a finished building that trains `unit`.
+    fn trains_somewhere(&self, unit: UnitType) -> bool {
+        self.own_buildings().any(|b| {
+            !b.under_construction
+                && !b.assimilating
+                && self
+                    .def(b.building_type)
+                    .is_some_and(|def| def.trains.contains(&unit))
+        })
+    }
+
+    /// What one more `unit` costs it now, at its tier.
+    fn price_of(&self, unit: UnitType) -> Option<ResourceBundle> {
+        let tier = self.modifiers().tier(unit);
+        let def = self.rules.data.unit_defs.for_tier(unit, tier)?;
+        Some(def.cost_for(self.state.ordered(unit)))
+    }
+
+    /// Build one more siege engine if its army should have more.
+    fn train_engines(&mut self) -> bool {
+        let count = |turn: &Self| ENGINES.map(|unit| turn.count_units(unit));
+        if count(self).iter().sum::<u32>() >= self.engines_wanted() {
+            return false;
+        }
+        let have = count(self);
+        let mut kinds: Vec<(u32, usize)> = (0..ENGINES.len())
+            .map(|i| (have[i] * 100 / ENGINE_MIX[i], i))
+            .collect();
+        kinds.sort_unstable();
         kinds
             .into_iter()
-            .any(|(.., unit)| self.train(unit, u32::MAX))
+            .any(|(_, i)| self.train(ENGINES[i], u32::MAX))
     }
 
     /// Units of a type, alive or in a queue.
@@ -1563,7 +1921,12 @@ impl<'a> Turn<'a> {
             .flat_map(|building| building.queue.iter())
             .filter(|(kind, _)| *kind == QueueKind::Unit(unit_type))
             .count();
-        (alive + queued) as u32
+        let ordered = self
+            .trained
+            .iter()
+            .filter(|(_, unit, _)| *unit == unit_type)
+            .count();
+        (alive + queued + ordered) as u32
     }
 
     /// Population in use, counting units still in a queue, as the command
@@ -1574,6 +1937,11 @@ impl<'a> Turn<'a> {
                 .own_buildings()
                 .flat_map(|building| building.queue.iter())
                 .map(|(_, population)| population)
+                .sum::<u32>()
+            + self
+                .trained
+                .iter()
+                .map(|(.., population)| population)
                 .sum::<u32>()
     }
 
@@ -1596,21 +1964,42 @@ impl<'a> Turn<'a> {
         }
         let trainer = self.own_buildings().find(|building| {
             !building.under_construction
+                && !building.assimilating
                 && building.queue.is_empty()
                 && !building.queue_full
+                && !self.trained.iter().any(|(at, ..)| *at == building.id)
                 && self
                     .def(building.building_type)
                     .is_some_and(|def| def.trains.contains(&unit_type))
+                && self.has_room_inside(building, unit_type)
         });
         let Some(trainer) = trainer else {
             return false;
         };
         self.budget.subtract(&cost);
+        self.trained.push((trainer.id, unit_type, def.population));
         self.commands.push(GameCommand::QueueUnit {
             building: trainer.id,
             unit_type,
         });
         true
+    }
+
+    /// Whether one more `unit` fits in `building`, for a unit that works
+    /// inside the building that trains it (a scholar in a university).
+    fn has_room_inside(&self, building: &BuildingView, unit: UnitType) -> bool {
+        self.def(building.building_type)
+            .and_then(|def| def.work_inside())
+            .filter(|work| work.workers == unit)
+            .is_none_or(|work| {
+                let inside = self
+                    .view
+                    .units
+                    .iter()
+                    .filter(|u| u.inside == Some(building.id))
+                    .count();
+                (inside as u32) < work.slots
+            })
     }
 
     /// Whether its age is one `def` may be laid in.
@@ -1621,44 +2010,54 @@ impl<'a> Turn<'a> {
             .is_none_or(|age| tree.age_reached(&self.state.current_age.0, age))
     }
 
-    /// A castle in its capital, if its profile fortifies and it has none:
-    /// once its age allows one and the price fits its storehouses and is
-    /// one it can gather, it saves up for it.
-    fn fortify(&mut self) -> Progress {
-        let Some(def) = self.def(BuildingType::Castle) else {
+    /// Work toward laying `kind`, in the city of `town` if one is given:
+    /// what it requires first, then saving up for it. Out of reach where its
+    /// age or research doesn't allow one, its price doesn't fit in its
+    /// storehouses or has something it can't come by, or there is no room.
+    fn raise(&mut self, kind: BuildingType, town: Option<&BuildingView>) -> Progress {
+        let Some(def) = self.def(kind) else {
             return Progress::OutOfReach;
         };
-        let has_one = self
-            .own_buildings()
-            .any(|b| b.building_type == BuildingType::Castle);
-        let storage = self.state.storage;
-        let fits = ResourceType::ALL
-            .iter()
-            .all(|&r| def.cost.get(r) <= storage.get(r));
-        if !self.profile.fortifies
-            || has_one
+        if def.locked_for(&self.state.researched_techs).is_some()
             || !self.age_allows(def)
-            || def.locked_for(&self.state.researched_techs).is_some()
-            || !fits
+            || !(self.budget.can_afford(&def.cost) || self.fits(&def.cost))
             || !self.can_come_by(&def.cost)
+            || self.gave_up_on(kind, town.map(|town| town.id))
         {
             return Progress::OutOfReach;
         }
-        let Some(capital) = self.towns().next() else {
-            return Progress::OutOfReach;
-        };
-        // Saving up only for one there is room for.
-        if self.find_site_in(def, Some(capital)).is_none() {
-            return Progress::OutOfReach;
+        if self.def_requires(def) {
+            let lacking = self.lacking(def, &self.holdings());
+            if !lacking.is_empty() {
+                return self.meet_requirements(&lacking);
+            }
         }
         if !self.budget.can_afford(&def.cost) {
-            return Progress::Saving;
+            return self.save_for(def.cost);
         }
-        if self.construct_in(BuildingType::Castle, Some(capital)) {
+        if self.construct_in(kind, town) {
             Progress::Ordered
         } else {
             Progress::OutOfReach
         }
+    }
+
+    /// [`Self::raise`], after the research that unlocks it.
+    fn unlock_and_raise(&mut self, kind: BuildingType, town: Option<&BuildingView>) -> Progress {
+        match self.unlock(kind) {
+            Progress::OutOfReach => self.raise(kind, town),
+            progress => progress,
+        }
+    }
+
+    /// A castle in its capital, if its profile fortifies and it has none,
+    /// once its age allows one.
+    fn fortify(&mut self) -> Progress {
+        if !self.profile.fortifies || self.has_any(BuildingType::Castle) {
+            return Progress::OutOfReach;
+        }
+        let capital = self.towns().next();
+        self.raise(BuildingType::Castle, capital)
     }
 
     /// Buy the empire's next gate upgrade through the nearest finished,
@@ -1712,43 +2111,41 @@ impl<'a> Turn<'a> {
         Progress::Ordered
     }
 
-    /// A temple in its capital, if it has none: once its age allows one and
-    /// the price fits its storehouses and is one it can gather, it saves up
-    /// for it. Its city's town center then shoots, and its research
+    /// A temple in its capital, if it has none, once its age allows one. Its
+    /// city's town center then shoots, and its research
     /// (`upgrade_its_soldiers`) brings religion and taxes.
     fn build_a_temple(&mut self) -> Progress {
-        let Some(def) = self.def(BuildingType::Temple) else {
-            return Progress::OutOfReach;
-        };
-        let has_one = self
-            .own_buildings()
-            .any(|b| b.building_type == BuildingType::Temple);
-        let storage = self.state.storage;
-        let fits = ResourceType::ALL
-            .iter()
-            .all(|&r| def.cost.get(r) <= storage.get(r));
-        if has_one
-            || !self.age_allows(def)
-            || def.locked_for(&self.state.researched_techs).is_some()
-            || !fits
-            || !self.can_come_by(&def.cost)
-        {
+        if self.has_any(BuildingType::Temple) {
             return Progress::OutOfReach;
         }
-        let Some(capital) = self.towns().next() else {
-            return Progress::OutOfReach;
-        };
-        // Saving up only for one there is room for.
-        if self.find_site_in(def, Some(capital)).is_none() {
+        let capital = self.towns().next();
+        self.raise(BuildingType::Temple, capital)
+    }
+
+    /// A second barracks (and a third, for an opponent that founds cities)
+    /// in the later ages: one goes on training while another researches an
+    /// upgrade.
+    fn another_barracks(&mut self) -> Progress {
+        if self.count_buildings(BuildingType::Barracks) >= self.barracks_wanted() {
             return Progress::OutOfReach;
         }
-        if !self.budget.can_afford(&def.cost) {
-            return Progress::Saving;
+        self.raise(BuildingType::Barracks, None)
+    }
+
+    /// A siege factory in its capital once its age and research allow one,
+    /// then the engines that go with its army.
+    fn prepare_a_siege(&mut self) -> Progress {
+        if !self.profile.besieges {
+            return Progress::OutOfReach;
         }
-        if self.construct_in(BuildingType::Temple, Some(capital)) {
+        if !self.has_any(BuildingType::SiegeFactory) {
+            let capital = self.towns().next();
+            return self.unlock_and_raise(BuildingType::SiegeFactory, capital);
+        }
+        if self.train_engines() {
             Progress::Ordered
         } else {
-            Progress::OutOfReach
+            Progress::Underway
         }
     }
 
@@ -1765,7 +2162,11 @@ impl<'a> Turn<'a> {
         // Check everything else first: a citizen is only taken off work for
         // a building that will really be laid. Not one research has yet to
         // unlock.
-        if def.locked_for(&self.state.researched_techs).is_some() || !self.age_allows(def) {
+        let within = town.map(|town| town.id);
+        if def.locked_for(&self.state.researched_techs).is_some()
+            || !self.age_allows(def)
+            || self.gave_up_on(building_type, within)
+        {
             return false;
         }
         // Nor one it lacks what it requires for (the sim would refuse it):
@@ -1780,6 +2181,7 @@ impl<'a> Turn<'a> {
             return false;
         }
         let Some(site) = self.find_site_in(def, town) else {
+            self.give_up_on(building_type, within, LOOK_AGAIN);
             return false;
         };
         let Some(builder) = self.take_builder() else {
@@ -1789,54 +2191,119 @@ impl<'a> Turn<'a> {
         true
     }
 
-    /// Spend on at most one more thing: citizens first, then a barracks once
-    /// the economy is staffed, then soldiers, then (for profiles that
-    /// expand) another city once the army is at strength, or a little
-    /// before for a profile that looks ahead. A profile that rides lays a
-    /// stable once nothing else is wanted.
+    /// Spend, on one thing or, once its realm has grown, on a few units at a
+    /// time ([`Turn::orders_at_once`]). A building or research is always the
+    /// last: the view doesn't show it yet. Returns whether it ordered
+    /// anything.
+    fn spend_some(&mut self) -> bool {
+        let purse = self.budget;
+        let mut spent = ResourceBundle::ZERO;
+        for ordered in 0..self.orders_at_once() {
+            // What was set aside is weighed again for each.
+            self.budget = purse;
+            self.budget.subtract(&spent);
+            self.savings = 0;
+            self.saving = ResourceBundle::ZERO;
+            let before = self.trained.len();
+            if !self.spend() {
+                return ordered > 0;
+            }
+            let Some(&(_, unit, _)) = self.trained.get(before) else {
+                return true;
+            };
+            spent.add(&self.price_of(unit).unwrap_or_default());
+        }
+        true
+    }
+
+    /// Spend on at most one more thing, the first of these it can pay for:
+    /// what comes earlier has first call on its stores, and what it is
+    /// saving up for is set aside ([`Self::settle`]), so that whatever comes
+    /// after spends only what that leaves. Nothing it can't have now, or
+    /// can't have at all, keeps the rest waiting.
     ///
-    /// Profiles that improve their cities fit a granary, lumber mill and
-    /// smelter around that: the one for the resource they are short of
-    /// before the soldiers (all of them, for a profile that puts its city
-    /// first), the others once nothing else is wanted.
+    /// Its opening: citizens, then a barracks. From then on, with a guard
+    /// up, what its strategy favours and the citizens its age has room for;
+    /// with half its army up ([`Turn::army_floor`]), another city and the
+    /// next age ([`Self::climb`]). Then its army up to that half, what
+    /// raises its cities' output, ways to earn gold, its soldiers' upgrades,
+    /// most of its army, and what makes a realm: stable, siege factory and
+    /// engines, temple, castle, a wonder. Last the rest of its army.
     ///
     /// Returns whether anything was ordered.
     fn spend(&mut self) -> bool {
         let citizens = self.profile.citizens;
-        // A profile that goes up the ages grows its workforce with them,
-        // while it has room (only its own number holds the rest back).
-        if self.train(UnitType::Citizen, citizens + self.citizens_for_the_age()) {
+        if self.train(UnitType::Citizen, citizens) {
             return true;
         }
-        let has_barracks = self
-            .own_buildings()
-            .any(|b| b.building_type == BuildingType::Barracks);
-        let trained = self.count_units(UnitType::Citizen);
-        if trained < citizens {
-            // Still growing the economy: keep wood for its workplaces,
-            // unless this profile raises its barracks early.
-            return !has_barracks
-                && trained + self.profile.barracks_lead >= citizens
-                && self.construct(BuildingType::Barracks);
-        }
-        if !has_barracks {
-            return self.construct(BuildingType::Barracks);
-        }
-        let soldiers = self.profile.soldiers;
-        // Out of the first age early: with a guard up, the next age's
-        // library, research and advance come before improvements, the rest
-        // of the army and new cities, so an opponent that goes up the ages
-        // is in the second before its army is at full strength.
-        let army = self.army_size();
-        if self.climbs_early() && army * EARLY_GUARD >= soldiers {
-            match self.climb_or_save() {
-                Progress::Ordered => return true,
-                Progress::Saving => return false,
-                Progress::Underway | Progress::OutOfReach => {}
+        let first_age = self.state.current_age.0 == self.rules.data.tech_tree.first_age().id;
+        if !self.has_any(BuildingType::Barracks) {
+            let trained = self.count_units(UnitType::Citizen);
+            if first_age && trained + self.profile.barracks_lead < citizens {
+                // Still growing the economy: keep wood for its workplaces,
+                // unless this profile raises its barracks early.
+                return false;
+            }
+            let progress = self.raise(BuildingType::Barracks, None);
+            if first_age && progress != Progress::OutOfReach {
+                // Its opening waits for this one.
+                return progress == Progress::Ordered;
+            }
+            if self.settle(progress) {
+                return true;
             }
         }
-        if army * EARLY_GUARD >= soldiers && self.strategic_purchase(army) {
+        let army = self.army_size();
+        if self.takes_its_time() {
+            // Its few citizens come before anything else.
+            return self.count_units(UnitType::Citizen) >= citizens && self.spend_simply(army);
+        }
+        let (guard, floor) = (self.guard(), self.army_floor());
+        if army >= guard && self.strategic_purchase(army) {
             return true;
+        }
+        // The workforce its age has room for, behind half a guard: the
+        // sooner it has those hands, the more it can pay for. With an enemy
+        // on its land, soldiers first.
+        if army * 2 >= guard
+            && !(army < floor && self.invaded())
+            && (self.train(UnitType::Citizen, self.citizens_wanted()) || self.train_scholars())
+        {
+            return true;
+        }
+        // A way off its island in time for its first attack, even before its
+        // first wave is up: with every rival over the sea it can't go
+        // anywhere without one.
+        if army >= guard && self.goes_to_war_within(PORT_LEAD) && self.needs_a_dockyard() {
+            let progress = if self.coast_in_reach() {
+                self.raise(BuildingType::Dockyard, None)
+            } else {
+                self.another_city(army)
+            };
+            if self.settle(progress) {
+                return true;
+            }
+        }
+        if army >= floor {
+            // In a match won by wonders, those come before its next age
+            // (though it saves up only for its first).
+            if self.races_for_wonders()
+                && self.age_order() > 1
+                && self.wonders_held_or_building() < self.wonders_wanted()
+            {
+                let progress = self.build_a_wonder();
+                if self.settle(progress) {
+                    return true;
+                }
+            }
+            let progress = self.another_city(army);
+            if self.settle(progress) {
+                return true;
+            }
+            let progress = self.climb();
+            if self.settle(progress) {
+                return true;
+            }
         }
         let before_the_army = if self.profile.improves_first {
             Improve::Everything
@@ -1846,69 +2313,7 @@ impl<'a> Turn<'a> {
         if self.profile.improves && self.improve_a_city(before_the_army) {
             return true;
         }
-        let towns = self
-            .own_buildings()
-            .filter(|b| b.building_type == BuildingType::TownCenter)
-            .count();
-        let growing = self
-            .own_buildings()
-            .any(|b| b.building_type == BuildingType::TownCenter && b.under_construction);
-        let limit = self.modifiers().city_limit() as usize;
-        // Even an opponent that normally stays in one city needs a way off
-        // its island. Buy the same charter as a human and settle toward a
-        // real port before spending that charter on an inland trading city.
-        let needs_port = self.needs_a_dockyard();
-        let expand_to_sea = needs_port && !growing && !self.coast_in_reach();
-        let wants_a_city =
-            (self.profile.expands || expand_to_sea) && !growing && towns < self.towns_wanted();
-        let may_found = wants_a_city && towns < limit;
-        // A profile that looks ahead founds its next city a few soldiers
-        // early, if it can pay for it now; otherwise it carries on with its
-        // army rather than stand idle saving up.
-        let nearly_ready = army + self.profile.expand_lead >= soldiers;
-        if may_found && army < soldiers && nearly_ready && self.found_city() {
-            return true;
-        }
-        // At its city limit, it works toward raising it just as early: a
-        // library, then the research there that raises the limit.
-        let at_the_limit = wants_a_city && !may_found;
-        if at_the_limit
-            && army < soldiers
-            && nearly_ready
-            && self.raise_the_city_limit() == Progress::Ordered
-        {
-            return true;
-        }
-        // At war its army never stays at strength; once it has half of it,
-        // the next age's research and the advance, when it can pay for them
-        // now, come before more soldiers (unless it is after a city).
-        if army * 2 >= soldiers && army < soldiers && !at_the_limit {
-            match self.climb_or_save() {
-                Progress::Ordered => return true,
-                Progress::Saving => return false,
-                Progress::Underway | Progress::OutOfReach => {}
-            }
-        }
-        if self.train_army(soldiers) {
-            return true;
-        }
-        if may_found && army >= soldiers {
-            // Another city, for land and room to build. Whether or not it
-            // can be paid for yet, the resources are spoken for.
-            return self.found_city();
-        }
-        if at_the_limit {
-            // The same for what allows that city, unless it is already under
-            // way or out of reach.
-            match self.raise_the_city_limit() {
-                Progress::Ordered => return true,
-                Progress::Saving => return false,
-                Progress::Underway | Progress::OutOfReach => {}
-            }
-        }
-        // With its army ready, no city to found, and every rival over the
-        // sea, a dockyard, so the army can sail.
-        if self.needs_a_dockyard() && self.construct(BuildingType::Dockyard) {
+        if self.muster_toward(floor) {
             return true;
         }
         if self.profile.improves
@@ -1916,42 +2321,200 @@ impl<'a> Turn<'a> {
         {
             return true;
         }
-        // Then a stable, so the next army has horsemen in it, once the
-        // research that unlocks it is done; a profile that improves its
-        // cities unlocks those improvements first.
-        let has_stable = self
-            .own_buildings()
-            .any(|b| b.building_type == BuildingType::Stable);
-        let improvements_locked = self.profile.improves
-            && self.rules.data.building_defs.buildings.iter().any(|def| {
-                def.boost.is_some() && def.locked_for(&self.state.researched_techs).is_some()
-            });
-        if self.profile.rides && !has_stable {
-            return self.construct(BuildingType::Stable)
-                || (!improvements_locked
-                    && self.unlock(BuildingType::Stable) == Progress::Ordered);
+        let progress = self.earn_gold();
+        if self.settle(progress) {
+            return true;
         }
-        // In peace, with its army ready and its cities seen to, its first
-        // wonder once one is open (every wonder, in a match won by them),
-        // then the next age: what that needs, saved up for if need be.
-        if army >= soldiers {
-            if self.wonder_comes_first() {
-                match self.build_a_wonder() {
+        // A better soldier before one more: an upgrade makes a whole line of
+        // them stronger for the price of a few.
+        if army >= floor {
+            let progress = self.upgrade_its_soldiers();
+            if self.settle(progress) {
+                return true;
+            }
+        }
+        if self.muster_toward(self.most_of_the_army()) {
+            return true;
+        }
+        if self.round_out_the_realm() || self.a_wonder_in_reach() {
+            return true;
+        }
+        if self.muster_toward(self.army_wanted()) {
+            return true;
+        }
+        if self.profile.last_age > 1 && self.idle.is_empty() && self.train_spare_hands() {
+            return true;
+        }
+        self.raise_a_market()
+    }
+
+    /// The first age of a level whose workforce doesn't grow with its room
+    /// ([`Self::takes_its_time`]), once it has a barracks: one thing at a
+    /// time, and nothing else while it saves up for one. With a guard up,
+    /// its library, the research there and the next age; its few soldiers; a
+    /// way off its island if every rival is over the sea; then a few more
+    /// citizens. This is who a first-time player meets, so it is kept apart
+    /// from how the others grow. Returns whether anything was ordered.
+    fn spend_simply(&mut self, army: u32) -> bool {
+        let climbs = self.next_age().is_some();
+        let affords_a_library = self
+            .def(BuildingType::Library)
+            .is_some_and(|def| self.budget.can_afford(&def.cost));
+        if climbs && army >= self.guard() {
+            let ready = self.has_a_finished(BuildingType::Library)
+                || !self.has_any(BuildingType::Library) && affords_a_library;
+            match ready.then(|| self.climb()) {
+                Some(Progress::Ordered) => return true,
+                Some(Progress::Saving) => return false,
+                _ => {}
+            }
+        }
+        if army < self.profile.soldiers
+            && self
+                .soldiers_shortest_first()
+                .into_iter()
+                .any(|unit| self.train(unit, u32::MAX))
+        {
+            return true;
+        }
+        if self.needs_a_dockyard() {
+            if !self.coast_in_reach() {
+                match self.another_city(army) {
                     Progress::Ordered => return true,
                     Progress::Saving => return false,
                     Progress::Underway | Progress::OutOfReach => {}
                 }
             }
-            match self.climb_or_save() {
-                Progress::Ordered => return true,
-                Progress::Saving => return false,
-                Progress::Underway | Progress::OutOfReach => {}
+            if self.construct(BuildingType::Dockyard) {
+                return true;
             }
         }
-        if self.profile.last_age > 1 && self.advance() {
+        if !climbs {
+            return false;
+        }
+        if self.train_spare_hands() {
             return true;
         }
-        self.raise_a_market()
+        let capital = self.towns().next();
+        !self.has_any(BuildingType::Library) && self.construct_in(BuildingType::Library, capital)
+    }
+
+    /// Whether it is still in the first age of a level whose workforce
+    /// doesn't grow with its room (Easy, and the tutorial's rival, who never
+    /// leaves it).
+    fn takes_its_time(&self) -> bool {
+        self.profile.work_share == 0
+            && self.state.current_age.0 == self.rules.data.tech_tree.first_age().id
+    }
+
+    /// With everything else it wants in hand, a few citizens more.
+    fn train_spare_hands(&mut self) -> bool {
+        let more = self.profile.citizens + ADVANCING_CITIZENS + self.citizens_for_the_age();
+        self.train(UnitType::Citizen, more)
+    }
+
+    /// What its army and its cities lack once most of its army is up: a
+    /// stable, so its army has horsemen in it, a siege factory and engines,
+    /// a temple, more barracks, merchants, gold by trade, a castle, its
+    /// gates' upgrades. Each only once it can pay for it from what isn't
+    /// set aside; the first few it can't pay for yet are saved up for.
+    /// Returns whether anything was ordered.
+    fn round_out_the_realm(&mut self) -> bool {
+        if self.profile.rides && !self.has_any(BuildingType::Stable) {
+            let progress = self.unlock_and_raise(BuildingType::Stable, None);
+            if self.settle(progress) {
+                return true;
+            }
+        }
+        if self.profile.last_age <= 1 {
+            return false;
+        }
+        let progress = self.prepare_a_siege();
+        if self.settle(progress) {
+            return true;
+        }
+        let progress = self.build_a_temple();
+        if self.settle(progress) {
+            return true;
+        }
+        let progress = self.another_barracks();
+        if self.settle(progress) {
+            return true;
+        }
+        if self.hire_merchants() {
+            return true;
+        }
+        if self.wants_trade() {
+            let progress = self.trade_for_gold();
+            if self.settle(progress) {
+                return true;
+            }
+        }
+        let progress = self.fortify();
+        if self.settle(progress) {
+            return true;
+        }
+        // An upgrade for all gates, when it can pay now.
+        self.fortify_gates() == Progress::Ordered
+    }
+
+    /// Another city, for land and room to build, once two thirds of its army
+    /// is up (a few soldiers sooner for a profile that looks ahead) and it
+    /// is out of the first age: at its city limit, the research that raises
+    /// that first.
+    fn another_city(&mut self, army: u32) -> Progress {
+        let towns = self.count_buildings(BuildingType::TownCenter);
+        // Even an opponent that normally stays in one city needs a way off
+        // its island. Buy the same charter as a human and settle toward a
+        // real port before spending that charter on an inland trading city.
+        let early = self.climbs_early();
+        let to_the_sea = (!early || self.takes_its_time() || self.goes_to_war_within(PORT_LEAD))
+            && self.needs_a_dockyard()
+            && !self.coast_in_reach();
+        let ready = !early && army + self.profile.expand_lead >= self.army_wanted() * 2 / 3;
+        if !(to_the_sea || self.profile.expands && ready) || towns as usize >= self.towns_wanted() {
+            return Progress::OutOfReach;
+        }
+        let growing = self
+            .own_buildings()
+            .any(|b| b.building_type == BuildingType::TownCenter && b.under_construction);
+        if growing {
+            return Progress::Underway;
+        }
+        if towns < self.modifiers().city_limit() {
+            self.found_city()
+        } else {
+            self.raise_the_city_limit()
+        }
+    }
+
+    /// Whether enemy soldiers are on its land.
+    fn invaded(&self) -> bool {
+        self.view.units.iter().any(|u| {
+            u.owner != self.player
+                && !u.owner.is_neutral()
+                && u.inside.is_none()
+                && u.unit_type.is_land_military()
+                && self.rules.territory.owner_at(u.x, u.z) == Some(self.player)
+        })
+    }
+
+    /// A wonder, with its realm seen to, while it has fewer than it is
+    /// after: once it can pay for one. It saves up for one only while what
+    /// it earns pays for it before long: one that is far off waits for a
+    /// richer age instead of holding this one up. Returns whether anything
+    /// was ordered.
+    fn a_wonder_in_reach(&mut self) -> bool {
+        if self.wonders_held_or_building() >= self.wonders_wanted() {
+            return false;
+        }
+        match self.build_a_wonder() {
+            Progress::Ordered => true,
+            Progress::Saving if self.within(&self.price, WONDER_MINUTES) => {
+                self.settle(Progress::Saving)
+            }
+            Progress::Saving | Progress::Underway | Progress::OutOfReach => false,
+        }
     }
 
     /// Whether it puts the next age first ([`Self::spend`]): it goes on up
@@ -2010,143 +2573,16 @@ impl<'a> Turn<'a> {
         self.send_merchants();
     }
 
-    /// Go up the ages and build wonders (see [`AiProfile::last_age`]), one
-    /// step at a time: more citizens; a library in the capital; the Library
-    /// research this age's advance needs, cheapest first; the advance itself
-    /// when its price is only food, wood and stone; a dockyard and fishing
-    /// boats, where there are fish in reach, for gold; a wonder; where there
-    /// are no fish, a city far enough away to trade with, a market and
-    /// caravans, for gold; a university (after the research that unlocks
-    /// it) and scholars for knowledge; its soldiers' upgrades; a castle in
-    /// the capital (see [`AiProfile::fortifies`]); the advance once it can
-    /// gather what it costs; then the next wonder. A step it can't take (no
-    /// fish, so no boats) is passed over; one it can't yet pay for keeps its
-    /// resources.
-    ///
-    /// Returns whether anything was ordered.
-    fn advance(&mut self) -> bool {
-        let citizens = self.profile.citizens + ADVANCING_CITIZENS + self.citizens_for_the_age();
-        if self.train(UnitType::Citizen, citizens) {
-            return true;
-        }
-        if self.hire_merchants() {
-            return true;
-        }
-        let Some(capital) = self.towns().next() else {
-            return false;
-        };
-        let has_any =
-            |turn: &Self, kind: BuildingType| turn.own_buildings().any(|b| b.building_type == kind);
-        if !has_any(self, BuildingType::Library) {
-            return self.construct_in(BuildingType::Library, Some(capital));
-        }
-        if !self.has_a_finished(BuildingType::Library) {
-            return false;
-        }
-        // Gold, from the sea, once past the first age.
-        let first = self.rules.data.tech_tree.first_age().id.as_str();
-        let gold =
-            self.state.current_age.0 != first && self.fish_in_reach() && self.coast_in_reach();
-        if gold {
-            if !has_any(self, BuildingType::Dockyard) {
-                return self.construct(BuildingType::Dockyard);
-            }
-            if self.train(UnitType::FishingBoat, FISHING_BOATS) {
-                return true;
-            }
-        }
-        // Its first wonder comes before the next age (see
-        // [`Self::wonder_comes_first`]): saving for the next age's research
-        // first, where that costs knowledge it gathers slowly, it would
-        // never get to one.
-        if self.wonder_comes_first() {
-            match self.build_a_wonder() {
-                Progress::Ordered => return true,
-                Progress::Saving => return false,
-                Progress::Underway | Progress::OutOfReach => {}
-            }
-        }
-        let next = self.next_age();
-        if let Some(next) = next {
-            match self.research_for_the_advance(next) {
-                Progress::Ordered => return true,
-                Progress::Saving => return false,
-                Progress::Underway | Progress::OutOfReach => {}
-            }
-            // Ages that cost only what its workers gather, at once.
-            let plain = next.cost.gold == 0 && next.cost.knowledge == 0;
-            if plain && self.research_done_for(next) {
-                return self.age_up(next);
-            }
-        }
-
-        // Gold over land, where it has no fish to net it: a city far enough
-        // away to pay, a market, and caravans between them. While it is short
-        // of gold, or already trading.
-        if !gold && self.wants_trade() {
-            match self.trade_for_gold() {
-                Progress::Ordered => return true,
-                Progress::Saving => return false,
-                Progress::Underway | Progress::OutOfReach => {}
-            }
-        }
-
-        // Knowledge, from scholars, once past the first age.
-        if self.state.current_age.0 != first {
-            if !has_any(self, BuildingType::University) {
-                // The research that unlocks it first.
-                return match self.unlock(BuildingType::University) {
-                    Progress::Ordered => true,
-                    Progress::Saving | Progress::Underway => false,
-                    Progress::OutOfReach => {
-                        self.construct_in(BuildingType::University, Some(capital))
-                    }
-                };
-            }
-            if self.train(UnitType::Scholar, SCHOLARS) {
-                return true;
-            }
-        }
-        // A temple in the capital, once its age allows one: its town center
-        // shoots, and taxes and religion follow.
-        match self.build_a_temple() {
-            Progress::Ordered => return true,
-            Progress::Saving => return false,
-            Progress::Underway | Progress::OutOfReach => {}
-        }
-        // Its soldiers, a tier up, as each era opens their upgrades, and its
-        // temple's research.
-        if self.upgrade_its_soldiers() {
-            return true;
-        }
-        // A castle in the capital, once its age allows one.
-        match self.fortify() {
-            Progress::Ordered => return true,
-            Progress::Saving => return false,
-            Progress::Underway | Progress::OutOfReach => {}
-        }
-        // An upgrade for all gates, when it can pay now.
-        if self.fortify_gates() == Progress::Ordered {
-            return true;
-        }
-        if let Some(next) = next {
-            if self.research_done_for(next) && self.can_come_by(&next.cost) {
-                return self.age_up(next);
-            }
-        }
-
-        self.wonders_held_or_building() < self.wonders_wanted()
-            && self.build_a_wonder() == Progress::Ordered
-    }
-
-    /// Research the cheapest upgrade it may for a line it fields, at a
-    /// finished building that trains that line and isn't researching, or
-    /// its temple's religion or taxation, if it can be paid for now.
-    fn upgrade_its_soldiers(&mut self) -> bool {
+    /// Work toward the next upgrade it may research at one of its buildings
+    /// that isn't researching: of the lines it fields the one that does most
+    /// for its price, by how many soldiers it makes stronger, and after
+    /// those its temple's religion and taxation.
+    fn upgrade_its_soldiers(&mut self) -> Progress {
         let tree = &self.rules.data.tech_tree;
         let current = self.state.current_age.0.as_str();
         let researched = &self.state.researched_techs;
         let discount = self.modifiers().research_discount();
+        // Its price for each soldier it makes stronger, and what it is.
         let mut choices: Vec<(u32, BuildingType, &str, ResourceBundle)> = Vec::new();
         for place in self
             .own_buildings()
@@ -2158,28 +2594,38 @@ impl<'a> Turn<'a> {
             })
         {
             for tech in tree.offered_at(place.building_type, researched) {
-                // Its soldiers' upgrades, for a line it fields, and its
-                // temple's religion and taxation.
-                let fielded = tech.effects.iter().any(|effect| match effect {
-                    TechEffect::UnitUpgrade { unit, .. } => self.count_units(*unit) > 0,
-                    TechEffect::CityDefenceBonus { .. } | TechEffect::Taxation { .. } => true,
-                    _ => false,
+                let stronger = tech.effects.iter().find_map(|effect| match effect {
+                    TechEffect::UnitUpgrade { unit, .. } => Some(self.count_units(*unit)),
+                    TechEffect::CityDefenceBonus { .. } | TechEffect::Taxation { .. } => Some(1),
+                    _ => None,
                 });
-                if !fielded || !tree.can_research(&tech.id, current, researched) {
+                let Some(stronger) = stronger.filter(|&count| count > 0) else {
+                    continue;
+                };
+                if !tree.can_research(&tech.id, current, researched) {
                     continue;
                 }
                 if let Some((cost, _)) = tree.research_price(&tech.id, discount) {
-                    if self.can_come_by(&cost) {
-                        choices.push((cost.total(), place.building_type, tech.id.as_str(), cost));
+                    if self.can_come_by(&cost) && self.fits(&cost) {
+                        let each = cost.total() / stronger;
+                        choices.push((each, place.building_type, tech.id.as_str(), cost));
                     }
                 }
             }
         }
-        choices.sort_by_key(|(total, ..)| *total);
+        // The sort is stable, so ties keep the data's order.
+        choices.sort_by_key(|(each, ..)| *each);
         let Some(&(_, place, id, cost)) = choices.first() else {
-            return false;
+            return Progress::OutOfReach;
         };
-        self.budget.can_afford(&cost) && self.research_at(place, id)
+        if !self.budget.can_afford(&cost) {
+            return self.save_for(cost);
+        }
+        if self.research_at(place, id) {
+            Progress::Ordered
+        } else {
+            Progress::Underway
+        }
     }
 
     /// The order of its age (1 for the first).
@@ -2202,40 +2648,45 @@ impl<'a> Turn<'a> {
 
     /// Knowledge for the ages to come, once past the first: the research
     /// that unlocks a university, then a university and scholars, more of
-    /// them each age.
+    /// them each age, and later a university in another city.
     fn keep_scholars(&mut self) -> Progress {
         if self.age_order() <= 1 {
             return Progress::OutOfReach;
         }
-        let has_any = self
-            .own_buildings()
-            .any(|b| b.building_type == BuildingType::University);
-        if !has_any {
-            return match self.unlock(BuildingType::University) {
-                Progress::OutOfReach => {
-                    let Some(capital) = self.towns().next() else {
-                        return Progress::OutOfReach;
-                    };
-                    let affordable = self
-                        .def(BuildingType::University)
-                        .is_some_and(|def| self.budget.can_afford(&def.cost));
-                    if !affordable {
-                        Progress::Saving
-                    } else if self.construct_in(BuildingType::University, Some(capital)) {
-                        Progress::Ordered
-                    } else {
-                        Progress::OutOfReach
-                    }
-                }
-                progress => progress,
-            };
+        if self.train_scholars() {
+            return Progress::Ordered;
         }
-        let wanted = (SCHOLARS + self.age_order()).min(MOST_SCHOLARS);
-        if self.train(UnitType::Scholar, wanted) {
-            Progress::Ordered
-        } else {
-            Progress::Underway
+        let kind = BuildingType::University;
+        let universities = self.count_buildings(kind);
+        // The places in those it has are filled before another is raised.
+        if universities > 0
+            && (universities >= self.universities_wanted()
+                || self.count_units(UnitType::Scholar) < self.scholars_wanted())
+        {
+            return Progress::Underway;
         }
+        let holdings = self.holdings();
+        let town = self.towns().find(|town| {
+            !holdings.city_has(town.id.0, kind) && !self.gave_up_on(kind, Some(town.id))
+        });
+        match town {
+            Some(town) => self.unlock_and_raise(kind, Some(town)),
+            None => Progress::OutOfReach,
+        }
+    }
+
+    /// Scholars it keeps in the universities it has: more each age, up to
+    /// all their places for an opponent that founds cities, and all but one
+    /// for the others, who go up the ages a little more slowly for it.
+    fn scholars_wanted(&self) -> u32 {
+        let most = MOST_SCHOLARS - u32::from(!self.profile.expands);
+        let each = (SCHOLARS + self.age_order()).min(most);
+        each * self.count_buildings(BuildingType::University)
+    }
+
+    /// Train a scholar while its universities have places for more.
+    fn train_scholars(&mut self) -> bool {
+        self.age_order() > 1 && self.train(UnitType::Scholar, self.scholars_wanted())
     }
 
     /// The age after its own, if its profile goes that far.
@@ -2315,7 +2766,7 @@ impl<'a> Turn<'a> {
             return Progress::OutOfReach;
         };
         if !self.budget.can_afford(&cost) {
-            return Progress::Saving;
+            return self.save_for(cost);
         }
         if self.research_at(BuildingType::Library, id) {
             Progress::Ordered
@@ -2324,97 +2775,76 @@ impl<'a> Turn<'a> {
         }
     }
 
-    /// Advance into `next` at the library, or first research Commerce if its
-    /// price won't fit in its storehouses.
-    fn age_up(&mut self, next: &AgeDef) -> bool {
-        let storage = self.state.storage;
-        let fits = ResourceType::ALL
-            .iter()
-            .all(|&r| next.cost.get(r) <= storage.get(r));
-        if !fits {
-            return self.research_commerce();
-        }
-        self.research_at(BuildingType::Library, &next.id)
-    }
-
-    /// Go on up the ages ahead of the rest of its plans: a library, the next
-    /// age's Library research, then the advance, each only once it can pay
-    /// for it now (nothing is saved up for here).
-    fn climb(&mut self) -> bool {
-        if self.profile.last_age <= 1 {
-            return false;
-        }
-        let Some(next) = self.next_age() else {
-            return false;
-        };
-        let has_library = self
-            .own_buildings()
-            .any(|b| b.building_type == BuildingType::Library);
-        if !has_library {
-            let Some(capital) = self.towns().next() else {
-                return false;
-            };
-            let affordable = self
-                .def(BuildingType::Library)
-                .is_some_and(|def| self.budget.can_afford(&def.cost));
-            return affordable && self.construct_in(BuildingType::Library, Some(capital));
-        }
-        if !self.has_a_finished(BuildingType::Library) {
-            return false;
-        }
-        if self.research_for_the_advance(next) == Progress::Ordered {
-            return true;
-        }
-        // Knowledge, which every age after the second costs.
-        if self.keep_scholars() == Progress::Ordered {
-            return true;
-        }
-        self.advance_now()
-    }
-
-    /// [`Self::climb`], or, if it ordered nothing, whether to save up for
-    /// what the next age needs: its Library research, or the advance
-    /// itself once that research is done and its price is one it can
-    /// gather.
-    fn climb_or_save(&mut self) -> Progress {
-        if self.climb() {
-            return Progress::Ordered;
-        }
-        let Some(next) = self.next_age() else {
+    /// Advance into `next` at the library once it can pay for it, or first
+    /// research Commerce if its price won't fit in its storehouses.
+    fn age_up(&mut self, next: &AgeDef) -> Progress {
+        let discount = self.modifiers().research_discount();
+        let tree = &self.rules.data.tech_tree;
+        let Some((cost, _)) = tree.research_price(&next.id, discount) else {
             return Progress::OutOfReach;
         };
-        // The advance itself under way (paid for): nothing to save up for,
-        // so the rest of its plans go on meanwhile.
+        if !self.fits(&cost) {
+            return if self.research_commerce() {
+                Progress::Ordered
+            } else {
+                Progress::OutOfReach
+            };
+        }
+        if !self.can_come_by(&cost) {
+            return Progress::OutOfReach;
+        }
+        if !self.budget.can_afford(&cost) {
+            return self.save_for(cost);
+        }
+        if self.research_at(BuildingType::Library, &next.id) {
+            Progress::Ordered
+        } else {
+            Progress::Underway
+        }
+    }
+
+    /// Go on up the ages: a library in its capital, the Library research its
+    /// next age needs, scholars for the knowledge the later ones cost, and
+    /// the advance itself, each saved up for in its turn. In its last age,
+    /// scholars alone, for its soldiers' upgrades. Underway while its
+    /// library is busy with any of it.
+    fn climb(&mut self) -> Progress {
+        if self.profile.last_age <= 1 {
+            return Progress::OutOfReach;
+        }
+        if !self.has_any(BuildingType::Library) {
+            let capital = self.towns().next();
+            return self.raise(BuildingType::Library, capital);
+        }
+        if !self.has_a_finished(BuildingType::Library) {
+            return Progress::Underway;
+        }
+        let Some(next) = self.next_age() else {
+            return self.keep_scholars();
+        };
+        // The advance itself under way (paid for): nothing more to save up
+        // for, so the rest of its plans go on meanwhile.
         if self.advancing_into(next) {
             return Progress::Underway;
         }
-        if !self.has_a_finished(BuildingType::Library) {
-            return Progress::OutOfReach;
+        let research = self.research_for_the_advance(next);
+        if research == Progress::Ordered {
+            return Progress::Ordered;
         }
-        if !self.research_done_for(next) {
-            // The research it can gather for, waiting for the resources.
-            return match self.research_for_the_advance(next) {
-                Progress::Saving => Progress::Saving,
-                _ => Progress::OutOfReach,
-            };
+        let saving_for = self.price;
+        // Knowledge, which every age after the second costs: before saving
+        // up for research, since what it brings takes time.
+        let scholars = self.keep_scholars();
+        if matches!(scholars, Progress::Ordered | Progress::Saving) {
+            return scholars;
         }
-        let discount = self.modifiers().research_discount();
-        let price = self
-            .rules
-            .data
-            .tech_tree
-            .research_price(&next.id, discount)
-            .map(|(cost, _)| cost);
-        let storage = self.state.storage;
-        let fits = |cost: &ResourceBundle| {
-            ResourceType::ALL
-                .iter()
-                .all(|&r| cost.get(r) <= storage.get(r))
-        };
-        match price {
-            Some(cost) if fits(&cost) && self.can_come_by(&cost) => Progress::Saving,
-            _ => Progress::OutOfReach,
+        if research == Progress::Saving {
+            return self.save_for(saving_for);
         }
+        if self.research_done_for(next) {
+            return self.age_up(next);
+        }
+        research
     }
 
     /// Whether one of its libraries is researching the advance into `next`.
@@ -2425,27 +2855,6 @@ impl<'a> Turn<'a> {
                     .iter()
                     .any(|(kind, _)| matches!(kind, QueueKind::Research(id) if *id == next.id))
         })
-    }
-
-    /// Advance now, if its profile goes on, the research for it is done, and
-    /// the price can be paid from what it has.
-    fn advance_now(&mut self) -> bool {
-        if !self.has_a_finished(BuildingType::Library) {
-            return false;
-        }
-        let Some(next) = self.next_age() else {
-            return false;
-        };
-        let discount = self.modifiers().research_discount();
-        let price = self
-            .rules
-            .data
-            .tech_tree
-            .research_price(&next.id, discount)
-            .map(|(cost, _)| cost);
-        self.research_done_for(next)
-            && price.is_some_and(|cost| self.budget.can_afford(&cost))
-            && self.age_up(next)
     }
 
     /// Research `id` (a technology or an age) at its finished `place`, if it
@@ -2794,14 +3203,7 @@ impl<'a> Turn<'a> {
             .filter(|b| b.building_type == BuildingType::Market)
             .collect();
         if markets.is_empty() {
-            if !self.budget.can_afford(&market.cost) {
-                return Progress::Saving;
-            }
-            return if self.construct_in(BuildingType::Market, Some(capital)) {
-                Progress::Ordered
-            } else {
-                Progress::OutOfReach
-            };
+            return self.raise(BuildingType::Market, Some(capital));
         }
         if markets.iter().all(|m| m.under_construction) {
             return Progress::Underway;
@@ -2813,18 +3215,23 @@ impl<'a> Turn<'a> {
         }
     }
 
-    /// Lay a town center for a new city: as far from the capital as its
-    /// borders allow, on its land, where trips between them would pay (so
-    /// it can trade), or else on the nearest clear site.
-    fn found_city(&mut self) -> bool {
-        let Some(def) = self.def(BuildingType::TownCenter) else {
-            return false;
+    /// Lay a town center for a new city, or save up for one: as far from the
+    /// capital as its borders allow, on its land and clear of its other
+    /// cities, where trips between them would pay (so it can trade), or else
+    /// on the nearest clear site. Out of reach where there is none.
+    fn found_city(&mut self) -> Progress {
+        let kind = BuildingType::TownCenter;
+        let Some(def) = self.def(kind) else {
+            return Progress::OutOfReach;
         };
         if def.locked_for(&self.state.researched_techs).is_some()
             || !self.age_allows(def)
-            || !self.budget.can_afford(&def.cost)
+            || self.gave_up_on(kind, None)
         {
-            return false;
+            return Progress::OutOfReach;
+        }
+        if !self.budget.can_afford(&def.cost) {
+            return self.save_for(def.cost);
         }
         let coastal = self.needs_a_dockyard() && !self.coast_in_reach();
         let Some(site) = coastal
@@ -2833,13 +3240,14 @@ impl<'a> Turn<'a> {
             .or_else(|| self.find_far_site(def))
             .or_else(|| self.find_site(def))
         else {
-            return false;
+            self.give_up_on(kind, None, LOOK_AGAIN);
+            return Progress::OutOfReach;
         };
         let Some(builder) = self.take_builder() else {
-            return false;
+            return Progress::OutOfReach;
         };
         self.lay_at(def, vec![builder], site);
-        true
+        Progress::Ordered
     }
 
     /// Found a city as far from the capital as its borders allow, on the
@@ -2856,13 +3264,15 @@ impl<'a> Turn<'a> {
         if towns.len() as u32 >= self.modifiers().city_limit() {
             return self.raise_the_city_limit();
         }
-        let Some(def) = self.def(BuildingType::TownCenter) else {
+        let kind = BuildingType::TownCenter;
+        let Some(def) = self.def(kind).filter(|_| !self.gave_up_on(kind, None)) else {
             return Progress::OutOfReach;
         };
         if !self.budget.can_afford(&def.cost) {
-            return Progress::Saving;
+            return self.save_for(def.cost);
         }
         let Some(site) = self.find_far_site(def) else {
+            self.give_up_on(kind, None, LOOK_AGAIN);
             return Progress::OutOfReach;
         };
         let Some(builder) = self.take_builder() else {
@@ -2896,18 +3306,6 @@ impl<'a> Turn<'a> {
             WONDERS_TO_WIN
         } else {
             self.profile.wonders
-        }
-    }
-
-    /// Whether the next wonder comes before its next age: its first always
-    /// does, and every one does in a match won by wonders (though it saves
-    /// up only for its first: see [`Turn::build_a_wonder`]).
-    fn wonder_comes_first(&self) -> bool {
-        let held = self.wonders_held_or_building();
-        if self.races_for_wonders() {
-            held < self.wonders_wanted()
-        } else {
-            self.profile.wonders > 0 && held == 0
         }
     }
 
@@ -3005,6 +3403,7 @@ impl<'a> Turn<'a> {
                 shared::wonder_problem(def.building_type, self.player, standing.iter().copied())
                     .is_none()
             })
+            .filter(|def| !self.gave_up_on(def.building_type, None))
             .filter(|def| self.can_come_by(&def.cost))
             // And only one it has what it requires for, or can build its
             // way to.
@@ -3057,7 +3456,7 @@ impl<'a> Turn<'a> {
             };
         }
         if !self.budget.can_afford(&def.cost) {
-            return Progress::Saving;
+            return self.save_for(def.cost);
         }
         // Its cities full by its own tidy rules (every third tile, clear of
         // trees and deposits), anywhere one fits; with none, a new city for
@@ -3095,17 +3494,7 @@ impl<'a> Turn<'a> {
         if towns.len() as u32 >= self.modifiers().city_limit() {
             return Progress::OutOfReach;
         }
-        let Some(def) = self.def(BuildingType::TownCenter) else {
-            return Progress::OutOfReach;
-        };
-        if !self.budget.can_afford(&def.cost) {
-            return Progress::Saving;
-        }
-        if self.found_city() {
-            Progress::Ordered
-        } else {
-            Progress::OutOfReach
-        }
+        self.found_city()
     }
 
     /// A new city, for a building it must have in more cities than it has:
@@ -3268,7 +3657,7 @@ impl<'a> Turn<'a> {
             };
         };
         if !self.budget.can_afford(&def.cost) {
-            return Progress::Saving;
+            return self.save_for(def.cost);
         }
         if self.construct_in(kind, Some(town).filter(|_| in_city)) {
             Progress::Ordered
@@ -3360,7 +3749,7 @@ impl<'a> Turn<'a> {
             });
             if let Some((def, town)) = room {
                 if !self.budget.can_afford(&def.cost) {
-                    return Progress::Saving;
+                    return self.save_for(def.cost);
                 }
                 if self.construct_in(BuildingType::Market, Some(town)) {
                     return Progress::Ordered;
@@ -3383,7 +3772,7 @@ impl<'a> Turn<'a> {
         let Some(def) = self.def(BuildingType::Wall) else {
             return Progress::OutOfReach;
         };
-        if !self.age_allows(def) {
+        if !self.age_allows(def) || self.gave_up_on(BuildingType::Wall, None) {
             return Progress::OutOfReach;
         }
         let pieces: Vec<&BuildingView> = self
@@ -3402,7 +3791,7 @@ impl<'a> Turn<'a> {
             ..def.cost
         };
         if !self.budget.can_afford(&enough) {
-            return Progress::Saving;
+            return self.save_for(enough);
         }
         let ends = self.border_points((capital.x, capital.z));
         let walled = |(x, z): (i32, i32)| {
@@ -3485,18 +3874,23 @@ impl<'a> Turn<'a> {
     }
 
     /// Whether it has, or has a way to gather, every resource in `cost`:
-    /// workers bring in food, wood and stone, fishing boats and caravans
-    /// gold, scholars knowledge, and oil wells (with someone working them)
-    /// oil.
+    /// workers bring in food, wood and stone, fishing boats, caravans and
+    /// what it sells at a market gold, scholars knowledge, and oil wells
+    /// (with someone working them) oil. Whatever comes in some other way
+    /// (taxes, tribute, a merchant's camp) counts if it brings enough before
+    /// long.
     fn can_come_by(&self, cost: &ResourceBundle) -> bool {
         let gatherers = |unit| self.count_units(unit) > 0;
         ResourceType::ALL.iter().all(|&resource| {
             let need = cost.get(resource);
             need == 0
                 || need <= self.state.resources.get(resource)
+                || self.comes_in(resource, need)
                 || match resource {
                     ResourceType::Gold => {
-                        gatherers(UnitType::FishingBoat) || gatherers(UnitType::Caravan)
+                        gatherers(UnitType::FishingBoat)
+                            || gatherers(UnitType::Caravan)
+                            || self.market().is_some()
                     }
                     ResourceType::Knowledge => gatherers(UnitType::Scholar),
                     ResourceType::Oil => self.workforce(ResourceType::Oil) > 0,
@@ -3579,7 +3973,7 @@ impl<'a> Turn<'a> {
                 return Progress::OutOfReach;
             };
             if !self.budget.can_afford(&def.cost) {
-                return Progress::Saving;
+                return self.save_for(def.cost);
             }
             return if self.construct(at) {
                 Progress::Ordered
@@ -3606,7 +4000,7 @@ impl<'a> Turn<'a> {
             return Progress::OutOfReach;
         }
         if !self.budget.subtract(&cost) {
-            return Progress::Saving;
+            return self.save_for(cost);
         }
         self.commands.push(GameCommand::ResearchTech {
             building: place.id,
@@ -3965,11 +4359,14 @@ impl<'a> Turn<'a> {
         };
         // A town center founds a city of its own, outside the others.
         let in_city = city.filter(|_| def.building_type != BuildingType::TownCenter);
-        // Everything that could be in the way or count for a placement rule.
+        // Everything that could be in the way or count for a placement rule:
+        // within a square, as the sites are. (A circle would leave out what
+        // stands by the sites in its corners, and the sim refuse those.)
         let near_a_town = |x: f32, z: f32| {
+            let reach = (SITE_REACH + 8) as f32;
             towns
                 .iter()
-                .any(|town| shared::distance(x, z, town.x, town.z) <= (SITE_REACH + 8) as f32)
+                .any(|town| (x - town.x).abs() <= reach && (z - town.z).abs() <= reach)
         };
         let occupants = self.occupants(near_a_town);
         let free_standing = def.placement == Placement::Anywhere;
@@ -4205,6 +4602,7 @@ fn muster_post(home: &BuildingView, index: usize) -> (f32, f32) {
 
 #[cfg(test)]
 mod tests {
+    mod growth;
     mod maneuvers;
     use super::*;
     use shared::{grid_position, Claim, GateUpgrade, MapKind};
@@ -4286,6 +4684,7 @@ mod tests {
                 queue: Vec::new(),
                 queue_full: false,
                 slots: None,
+                health: 100,
             });
             id
         }
@@ -4302,6 +4701,7 @@ mod tests {
                 moving: false,
                 engaged: false,
                 in_range: false,
+                attacking: None,
                 health: 100,
                 fishing: false,
                 trading: false,
@@ -4411,6 +4811,9 @@ mod tests {
             dice: Dice(7),
             rest_until: 0,
             campaign: Campaign::default(),
+            ordered: Vec::new(),
+            given_up: Vec::new(),
+            saving: ResourceBundle::ZERO,
         }
     }
 
@@ -4829,6 +5232,24 @@ mod tests {
         }
     }
 
+    /// Room for `more` people, once it has every citizen it wants for that
+    /// much room, busy at its town center.
+    fn fully_staffed(table: &mut Table, difficulty: AiDifficulty, more: u32) {
+        let profile = AiProfile::for_difficulty(difficulty);
+        let town = table.view.buildings[0].id;
+        loop {
+            table.state.population_cap = table.state.population + more;
+            let mut short = false;
+            turn_orders_as(table, &profile, |turn| {
+                short = turn.count_units(UnitType::Citizen) < turn.citizens_wanted();
+            });
+            if !short {
+                return;
+            }
+            table.citizen(Task::Repair(town));
+        }
+    }
+
     /// No gold and no knowledge, and no way to gather either (the table's
     /// map has no sea).
     fn without_gold_or_knowledge(table: &mut Table) {
@@ -4899,7 +5320,9 @@ mod tests {
         // An easy opponent goes no further than the Medieval Age.
         let mut table = advancing(AiDifficulty::Easy);
         table.building(BuildingType::Library, (-6.0, 6.0), false);
+        table.building(BuildingType::Temple, (6.0, -6.0), true);
         in_age_with_research_done(&mut table, "medieval_age");
+        table.state.researched_techs.push("infantry_2".to_owned());
         let commands = table.decide(AiDifficulty::Easy);
         assert!(!researches(&commands).contains(&"gunpowder_age".to_owned()));
         // With every store full and nothing more to climb to, it lays only
@@ -4923,7 +5346,7 @@ mod tests {
             .take((profile.soldiers / 2) as usize)
             .collect();
         table.view.units.retain(|u| !soldiers.contains(&u.id));
-        table.state.population_cap = table.state.population + 10;
+        fully_staffed(&mut table, AiDifficulty::Hard, 10);
         let commands = table.decide(AiDifficulty::Hard);
         assert_eq!(researches(&commands), vec!["classical_age".to_owned()]);
     }
@@ -4945,7 +5368,7 @@ mod tests {
             .take((profile.soldiers / 2) as usize)
             .collect();
         table.view.units.retain(|u| !soldiers.contains(&u.id));
-        table.state.population_cap = table.state.population + 10;
+        fully_staffed(&mut table, AiDifficulty::Hard, 10);
         table
             .view
             .buildings
@@ -4959,6 +5382,14 @@ mod tests {
         assert!(trains_army(&commands), "{commands:?}");
     }
 
+    /// What a medium opponent orders toward its next wonder, when it comes
+    /// to that ([`Turn::a_wonder_in_reach`]).
+    fn toward_a_wonder(table: &Table) -> Vec<GameCommand> {
+        turn_orders(table, |turn| {
+            turn.build_a_wonder();
+        })
+    }
+
     #[test]
     fn it_lays_the_cheapest_wonder_it_can_gather_for_with_a_crew() {
         let mut table = advancing(AiDifficulty::Medium);
@@ -4969,7 +5400,7 @@ mod tests {
         without_gold_or_knowledge(&mut table);
         // The Great Library and the Colossus are cheaper, but cost knowledge
         // and gold it has no way to come by.
-        let commands = table.decide(AiDifficulty::Medium);
+        let commands = toward_a_wonder(&table);
         let laid = table.foundations(&commands);
         assert_eq!(laid.len(), 1);
         let (kind, builders) = &laid[0];
@@ -4978,7 +5409,7 @@ mod tests {
 
         // With gold in store it goes for the cheaper Colossus.
         table.state.resources.gold = 200;
-        let commands = table.decide(AiDifficulty::Medium);
+        let commands = toward_a_wonder(&table);
         assert_eq!(laid_kinds(&table, &commands), vec![BuildingType::Colossus]);
     }
 
@@ -4994,8 +5425,12 @@ mod tests {
         // A boat that has stopped fishing (its site was out of reach, or
         // it fled a fight): the Colossus's gold waits on it.
         let boat = table.unit(UnitType::FishingBoat, None);
+        turn_orders(&table, |turn| {
+            assert_eq!(turn.build_a_wonder(), Progress::Saving);
+            assert_eq!(turn.price.gold, 100);
+        });
         let commands = table.decide(AiDifficulty::Medium);
-        assert!(table.foundations(&commands).is_empty());
+        assert!(!laid(&table, &commands).iter().any(|kind| kind.is_wonder()));
         assert!(
             commands.iter().any(|command| matches!(
                 command,
@@ -5028,7 +5463,7 @@ mod tests {
                 }
             }
         }
-        let commands = table.decide(AiDifficulty::Medium);
+        let commands = toward_a_wonder(&table);
         assert_eq!(
             laid_kinds(&table, &commands),
             vec![BuildingType::TownCenter],
@@ -5057,7 +5492,7 @@ mod tests {
             .find(|b| b.id == theirs)
             .unwrap()
             .owner = PlayerId(3);
-        let commands = table.decide(AiDifficulty::Medium);
+        let commands = toward_a_wonder(&table);
         assert_eq!(laid(&table, &commands), vec![BuildingType::HangingGardens]);
     }
 
@@ -5091,11 +5526,11 @@ mod tests {
     fn it_builds_what_a_wonder_requires_before_the_wonder() {
         // One farm of the six the Hanging Gardens ask for: another farm.
         let mut table = after_the_gardens();
-        let commands = table.decide(AiDifficulty::Medium);
+        let commands = toward_a_wonder(&table);
         assert_eq!(laid(&table, &commands), vec![BuildingType::Farm]);
         // One going up: it waits for that one, and lays no second.
         let rising = table.building(BuildingType::Farm, (-4.0, -11.0), true);
-        let commands = table.decide(AiDifficulty::Medium);
+        let commands = toward_a_wonder(&table);
         let farms_or_wonders = |table: &Table, commands: &[GameCommand]| {
             laid(table, commands)
                 .into_iter()
@@ -5106,11 +5541,11 @@ mod tests {
         table.view.buildings.retain(|b| b.id != rising);
         // Five: still a farm short.
         more_farms(&mut table, 4);
-        let commands = table.decide(AiDifficulty::Medium);
+        let commands = toward_a_wonder(&table);
         assert_eq!(laid(&table, &commands), vec![BuildingType::Farm]);
         // All six: the wonder.
         more_farms(&mut table, 5);
-        let commands = table.decide(AiDifficulty::Medium);
+        let commands = toward_a_wonder(&table);
         assert_eq!(laid(&table, &commands), vec![BuildingType::HangingGardens]);
     }
 
@@ -5125,17 +5560,17 @@ mod tests {
             .buildings
             .retain(|b| b.building_type != BuildingType::Granary);
         table.state.researched_techs.retain(|id| id != "commerce_1");
-        let commands = table.decide(AiDifficulty::Medium);
+        let commands = toward_a_wonder(&table);
         assert_eq!(researches(&commands), vec!["commerce_1".to_owned()]);
         assert!(laid(&table, &commands).is_empty());
         // Researched: the granary, once there is the wood for it.
         table.state.researched_techs.push("commerce_1".to_owned());
         let wood = table.state.resources.wood;
         table.state.resources.wood = 50;
-        let commands = table.decide(AiDifficulty::Medium);
+        let commands = toward_a_wonder(&table);
         assert!(laid(&table, &commands).is_empty(), "{commands:?}");
         table.state.resources.wood = wood;
-        let commands = table.decide(AiDifficulty::Medium);
+        let commands = toward_a_wonder(&table);
         assert_eq!(laid(&table, &commands), vec![BuildingType::Granary]);
     }
 
@@ -5148,11 +5583,11 @@ mod tests {
         table.state.resources.gold = 200;
         table.state.resources.knowledge = 200;
         second_city(&mut table, (32.0, 0.0));
-        let commands = table.decide(AiDifficulty::Medium);
+        let commands = toward_a_wonder(&table);
         assert_eq!(laid(&table, &commands), vec![BuildingType::Colossus]);
         // Played without requirements, the cheapest.
         table.requirements = false;
-        let commands = table.decide(AiDifficulty::Medium);
+        let commands = toward_a_wonder(&table);
         assert_eq!(laid(&table, &commands), vec![BuildingType::GreatLibrary]);
     }
 
@@ -5162,11 +5597,11 @@ mod tests {
         let mut table = after_the_gardens();
         table.state.resources.knowledge = 200;
         // With one city it can't have a library in two: the gardens' farm.
-        let commands = table.decide(AiDifficulty::Medium);
+        let commands = toward_a_wonder(&table);
         assert_eq!(laid(&table, &commands), vec![BuildingType::Farm]);
         // With two, a library in the one that has none.
         let town = second_city(&mut table, (32.0, 0.0));
-        let commands = table.decide(AiDifficulty::Medium);
+        let commands = toward_a_wonder(&table);
         let sites: Vec<(BuildingType, i32, i32)> = commands
             .iter()
             .filter_map(|command| match command {
@@ -5187,7 +5622,7 @@ mod tests {
         assert_eq!(city, Some(town.0));
         // Both cities with one: the wonder itself.
         table.building(BuildingType::Library, (x, z), false);
-        let commands = table.decide(AiDifficulty::Medium);
+        let commands = toward_a_wonder(&table);
         assert_eq!(laid(&table, &commands), vec![BuildingType::GreatLibrary]);
     }
 
@@ -5222,7 +5657,7 @@ mod tests {
         assert!(soldiers < 20, "{soldiers}");
         // The cheapest, the Great Wall, first: a stretch of wall along its
         // border, where the sim's plan lays some.
-        let commands = table.decide(AiDifficulty::Medium);
+        let commands = toward_a_wonder(&table);
         assert!(laid(&table, &commands).iter().all(|kind| !kind.is_wonder()));
         let (from, to) = commands
             .iter()
@@ -5241,7 +5676,7 @@ mod tests {
             table.unit(UnitType::Infantry, None);
         }
         assert_eq!(
-            laid(&table, &table.decide(AiDifficulty::Medium)),
+            laid(&table, &toward_a_wonder(&table)),
             vec![BuildingType::TerracottaArmy]
         );
     }
@@ -5324,14 +5759,9 @@ mod tests {
         // The Hanging Gardens need 600 wood.
         table.state.storage = ResourceBundle::splat(500);
         // Commerce I is done (its storehouses need it), so the next level,
-        // Commerce II, which takes a little knowledge. (A profile that goes
-        // no further up the ages, so the wonder is what it is after.)
+        // Commerce II, which takes a little knowledge.
         table.state.resources.knowledge = 100;
-        let profile = AiProfile {
-            last_age: 2,
-            ..AiProfile::for_difficulty(AiDifficulty::Medium)
-        };
-        let commands = table.decide_as(&profile, 0, &mut fresh());
+        let commands = toward_a_wonder(&table);
         assert!(laid(&table, &commands).is_empty());
         assert_eq!(researches(&commands), vec!["commerce_2".to_owned()]);
     }
@@ -5417,7 +5847,9 @@ mod tests {
             let mut table = advancing(difficulty);
             table.building(BuildingType::Library, (-6.0, 6.0), false);
             table.building(BuildingType::University, (6.0, 6.0), false);
-            // Its temple going up (so it lays none, and researches nothing there).
+            // A second barracks up already, and its temple going up (so it
+            // lays none, and researches nothing there).
+            table.building(BuildingType::Barracks, (12.0, -9.0), false);
             table.building(BuildingType::Temple, (6.0, -6.0), true);
             for _ in 0..SCHOLARS {
                 table.unit(UnitType::Scholar, None);
@@ -5560,6 +5992,7 @@ mod tests {
         table.building(BuildingType::Library, (-6.0, 6.0), false);
         table.building(BuildingType::University, (6.0, 6.0), false);
         table.building(BuildingType::Temple, (6.0, -6.0), true);
+        table.building(BuildingType::Barracks, (12.0, -9.0), false);
         for _ in 0..SCHOLARS {
             table.unit(UnitType::Scholar, None);
         }
@@ -5608,7 +6041,9 @@ mod tests {
             let mut table = advancing(difficulty);
             table.building(BuildingType::Library, (-6.0, 6.0), false);
             table.building(BuildingType::University, (6.0, 6.0), false);
-            // Its temple going up (so it lays none, and researches nothing there).
+            // A second barracks up already, and its temple going up (so it
+            // lays none, and researches nothing there).
+            table.building(BuildingType::Barracks, (12.0, -9.0), false);
             table.building(BuildingType::Temple, (6.0, -6.0), true);
             for _ in 0..SCHOLARS {
                 table.unit(UnitType::Scholar, None);
@@ -5777,10 +6212,15 @@ mod tests {
         for building in &mut table.view.buildings {
             building.queue.clear();
         }
-        // (A profile that goes no further up the ages: the next age's
-        // research, scholars and saving up for it would come first.)
+        // Its temple and its university going up, so it lays neither.
+        table.building(BuildingType::Temple, (6.0, -6.0), true);
+        table.building(BuildingType::University, (6.0, 6.0), true);
+        // (A profile that goes no further up the ages and brings no engines:
+        // the next age's research, saving up for it and a siege factory
+        // would come first.)
         let profile = AiProfile {
             improves: false,
+            besieges: false,
             last_age: 2,
             ..AiProfile::for_difficulty(AiDifficulty::Medium)
         };
@@ -5860,10 +6300,16 @@ mod tests {
             rules: &rules,
             commands: Vec::new(),
             budget: table.state.resources,
+            price: ResourceBundle::ZERO,
+            savings: 0,
+            saving: ResourceBundle::ZERO,
             idle: Vec::new(),
             crew: BTreeMap::new(),
+            mending: BTreeMap::new(),
             laid: Vec::new(),
+            trained: Vec::new(),
             reassigned: Vec::new(),
+            given_up: Vec::new(),
             dice: Dice(1),
             now: 0,
         };
@@ -6048,10 +6494,16 @@ mod tests {
             rules: &rules,
             commands: Vec::new(),
             budget: table.state.resources,
+            price: ResourceBundle::ZERO,
+            savings: 0,
+            saving: ResourceBundle::ZERO,
             idle: Vec::new(),
             crew: BTreeMap::new(),
+            mending: BTreeMap::new(),
             laid: Vec::new(),
+            trained: Vec::new(),
             reassigned: Vec::new(),
+            given_up: Vec::new(),
             dice: Dice(1),
             now: 0,
         };
@@ -6304,7 +6756,7 @@ mod tests {
         table.building(BuildingType::Library, (-6.0, 6.0), false);
         in_age_with_research_done(&mut table, "classical_age");
         without_gold_or_knowledge(&mut table);
-        let commands = table.decide(AiDifficulty::Medium);
+        let commands = toward_a_wonder(&table);
         assert_eq!(laid(&table, &commands), vec![BuildingType::HangingGardens]);
         let caravan = table.unit(UnitType::Caravan, None);
         table
@@ -6314,7 +6766,7 @@ mod tests {
             .find(|u| u.id == caravan)
             .unwrap()
             .trading = true;
-        let commands = table.decide(AiDifficulty::Medium);
+        let commands = toward_a_wonder(&table);
         assert!(laid(&table, &commands).is_empty());
     }
 
@@ -6638,16 +7090,19 @@ mod tests {
             table.unit(UnitType::Infantry, None);
         }
         table.resources(500, 500, 500);
+        // (One that goes no further up the ages, which would come first.)
+        let profile = AiProfile {
+            last_age: 1,
+            ..AiProfile::for_difficulty(AiDifficulty::Medium)
+        };
+        let decide = |table: &Table| table.decide_as(&profile, 0, &mut fresh());
 
         // A lumber mill is going up: the granary waits for it.
         let mill = table.building(BuildingType::LumberMill, (-6.0, 0.0), true);
         table.citizen(Task::Build(mill));
-        assert!(!laid(&table, &table.decide(AiDifficulty::Medium)).contains(&BuildingType::Granary));
+        assert!(!laid(&table, &decide(&table)).contains(&BuildingType::Granary));
         table.view.buildings.last_mut().unwrap().under_construction = false;
-        assert_eq!(
-            laid(&table, &table.decide(AiDifficulty::Medium)),
-            vec![BuildingType::Granary]
-        );
+        assert_eq!(laid(&table, &decide(&table)), vec![BuildingType::Granary]);
 
         // A farm nobody works gains nothing from a granary.
         for unit in &mut table.view.units {
@@ -6656,7 +7111,7 @@ mod tests {
                 unit.unit_type = UnitType::Infantry;
             }
         }
-        assert!(!laid(&table, &table.decide(AiDifficulty::Medium)).contains(&BuildingType::Granary));
+        assert!(!laid(&table, &decide(&table)).contains(&BuildingType::Granary));
     }
 
     #[test]
@@ -6870,19 +7325,23 @@ mod tests {
 
     #[test]
     fn a_forward_looking_profile_founds_a_city_before_its_army_is_complete() {
-        // Every improvement built, and the army two soldiers short.
+        // Every improvement built, and the army two soldiers short of the two
+        // thirds of it that come before another city.
         let (mut table, ..) = garrisoned(AiDifficulty::Hard);
         past_the_first_age(&mut table);
         table.building(BuildingType::Granary, (3.0, -6.0), false);
         table.building(BuildingType::LumberMill, (-6.0, 0.0), false);
         table.building(BuildingType::Smelter, (-3.0, 6.0), false);
         let plain = AiProfile::for_difficulty(AiDifficulty::Hard);
-        table.state.population_cap = 30;
-        // Town Charters is done, so a second city is allowed.
-        table.state.researched_techs = vec!["civic_1".to_owned()];
-        for _ in 0..plain.soldiers - 2 {
+        // Town Charters is done, so a second city is allowed, and so are the
+        // improvements it could research without any stone.
+        table.state.researched_techs = ["civic_1", "tools", "smelter_1"]
+            .map(str::to_owned)
+            .to_vec();
+        for _ in 0..plain.soldiers * 2 / 3 - 2 {
             table.unit(UnitType::Infantry, None);
         }
+        fully_staffed(&mut table, AiDifficulty::Hard, 4);
         table.resources(1000, 1000, 1000);
         let founds = |table: &Table, profile: &AiProfile| {
             laid(table, &table.decide_as(profile, 0, &mut fresh()))
@@ -7083,10 +7542,16 @@ mod tests {
                 rules: &rules,
                 commands: Vec::new(),
                 budget: table.state.resources,
+                price: ResourceBundle::ZERO,
+                savings: 0,
+                saving: ResourceBundle::ZERO,
                 idle: Vec::new(),
                 crew: BTreeMap::new(),
+                mending: BTreeMap::new(),
                 laid: Vec::new(),
+                trained: Vec::new(),
                 reassigned: Vec::new(),
+                given_up: Vec::new(),
                 dice: Dice(1),
                 now: 0,
             };

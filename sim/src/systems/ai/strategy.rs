@@ -54,15 +54,22 @@ impl AiProfile {
                 self.improves_first = true;
                 self.expand_lead = 0;
                 self.work[2].1 = 6;
+                self.army_share = self.army_share * 95 / 100;
             }
+            // Fewer soldiers and more hands...
             Strategy::Merchant => {
                 self.work[1].1 = 10;
                 self.improves_first = false;
+                self.army_share = self.army_share * 90 / 100;
+                self.work_share += 2;
             }
+            // ...and the other way round.
             Strategy::Warmonger => {
                 self.improves_first = false;
                 self.barracks_lead = 2;
                 self.work[0].1 = 10;
+                self.army_share = self.army_share * 110 / 100;
+                self.work_share = self.work_share.saturating_sub(2);
             }
         }
         self
@@ -129,7 +136,7 @@ impl Turn<'_> {
                 } else if self.modifiers().city_limit() < 2 {
                     self.raise_the_city_limit() == Progress::Ordered
                 } else {
-                    self.found_city()
+                    self.found_city() == Progress::Ordered
                 }
             }
             _ => false,
