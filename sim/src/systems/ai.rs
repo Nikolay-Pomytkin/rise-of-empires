@@ -77,11 +77,13 @@ pub struct AiProfile {
     /// population cap, where that is more than [`Self::citizens`] and the
     /// few each age adds (`Turn::citizens_wanted`).
     pub work_share: u32,
-    /// Whether it founds more cities (up to [`MAX_TOWNS`] town centers; in
+    /// Whether it founds more cities (up to [`Self::towns`] town centers; in
     /// a match won by wonders, a city for each wonder that wins it, if it
     /// builds wonders) once two thirds of its army is up, first researching
     /// what raises its city limit at a library when it is at the limit.
     pub expands: bool,
+    /// The most town centers it builds.
+    pub towns: u32,
     /// Whether it builds what raises a city's output: a granary for its
     /// farms, a lumber mill for its lumber camps.
     pub improves: bool,
@@ -176,6 +178,7 @@ impl AiProfile {
             army_share: 0,
             work_share: 0,
             expands: false,
+            towns: MAX_TOWNS,
             improves: false,
             think_jitter: 0,
             work: WORK_WEIGHTS,
@@ -629,7 +632,7 @@ const ENGINES: [UnitType; 2] = [UnitType::Catapult, UnitType::Trebuchet];
 const ENGINE_MIX: [u32; 2] = [2, 1];
 
 /// Most town centers an expanding computer player builds.
-pub const MAX_TOWNS: usize = 3;
+pub const MAX_TOWNS: u32 = 3;
 
 /// A profile's share of the workforce for oil, once its age allows oil wells
 /// and a seep is in reach (the even-handed shares are 3, 3 and 2).
@@ -3598,17 +3601,18 @@ impl<'a> Turn<'a> {
         }
     }
 
-    /// Most town centers it builds, if it expands: [`MAX_TOWNS`], or, a city
-    /// holding one wonder, a city for each wonder it is after if that is
-    /// more; in a match won by land, [`AiProfile::land_cities`].
+    /// Most town centers it builds, if it expands: [`AiProfile::towns`], or,
+    /// a city holding one wonder, a city for each wonder it is after if that
+    /// is more; in a match won by land, [`AiProfile::land_cities`].
     fn towns_wanted(&self) -> usize {
-        if self.races_for_wonders() {
-            MAX_TOWNS.max(WONDERS_TO_WIN as usize)
+        let towns = if self.races_for_wonders() {
+            self.profile.towns.max(WONDERS_TO_WIN)
         } else if self.after_land() {
-            self.profile.land_cities.max(TERRITORY_CITIES) as usize
+            self.profile.land_cities.max(TERRITORY_CITIES)
         } else {
-            MAX_TOWNS
-        }
+            self.profile.towns
+        };
+        towns as usize
     }
 
     /// How many builders a wonder of its gets.
@@ -4902,6 +4906,7 @@ mod tests {
     mod maneuvers;
     mod muster;
     mod scouts;
+    mod strategy;
     mod styles;
     mod workers;
     use super::*;
@@ -7192,9 +7197,9 @@ mod tests {
         assert!(!expands(AiDifficulty::Hard, 1, &[]));
         assert!(!expands(AiDifficulty::Hard, 2, &["civic_1"]));
         // Nor past its own most, whatever the limit.
-        let everything = ["civic_1", "civic_2", "civic_3"];
-        assert!(expands(AiDifficulty::Hard, MAX_TOWNS - 1, &everything));
-        assert!(!expands(AiDifficulty::Hard, MAX_TOWNS, &everything));
+        let (everything, most) = (["civic_1", "civic_2", "civic_3"], MAX_TOWNS as usize);
+        assert!(expands(AiDifficulty::Hard, most - 1, &everything));
+        assert!(!expands(AiDifficulty::Hard, most, &everything));
     }
 
     #[test]
@@ -7210,11 +7215,11 @@ mod tests {
             let commands = table.decide(difficulty);
             laid(&table, &commands).contains(&BuildingType::TownCenter)
         };
-        let enough = WONDERS_TO_WIN as usize;
-        assert!(enough > MAX_TOWNS);
+        let (enough, usual) = (WONDERS_TO_WIN as usize, MAX_TOWNS as usize);
+        assert!(enough > usual);
         // Past its usual most, as far as its city limit goes.
-        assert!(expands(AiDifficulty::Hard, MAX_TOWNS, 3, false));
-        assert!(!expands(AiDifficulty::Hard, MAX_TOWNS + 1, 3, false));
+        assert!(expands(AiDifficulty::Hard, usual, 3, false));
+        assert!(!expands(AiDifficulty::Hard, usual + 1, 3, false));
         // Up to a city for each wonder, and no further whatever the limit.
         assert!(expands(AiDifficulty::Hard, enough - 1, 5, false));
         assert!(expands(AiDifficulty::Hard, enough - 1, 5, true));
@@ -7469,8 +7474,16 @@ mod tests {
                     let own = AiProfile::for_opponent(difficulty, seed, PlayerId(id));
                     // Repeatable.
                     assert_eq!(own, AiProfile::for_opponent(difficulty, seed, PlayerId(id)));
-                    let own = own.specialize(style);
                     let who = format!("seed {seed}, {difficulty:?}, player {id}: {own:?}");
+                    // What its style makes of them is in `tests/strategy.rs`.
+                    assert!(
+                        own.soldiers >= 1
+                            && (plain.soldiers * 80 / 100..=plain.soldiers * 120 / 100 + 1)
+                                .contains(&own.soldiers),
+                        "{who}"
+                    );
+                    let own = own.specialize(style);
+                    let who = format!("{style:?}, {who}");
 
                     let wait = plain.think_interval;
                     assert!(
@@ -7480,12 +7493,6 @@ mod tests {
                     assert!(own.think_jitter <= own.think_interval * 3 / 2, "{who}");
                     assert!(
                         (plain.citizens..=plain.citizens + 1).contains(&own.citizens),
-                        "{who}"
-                    );
-                    assert!(
-                        own.soldiers >= 1
-                            && (plain.soldiers * 80 / 100..=plain.soldiers * 120 / 100 + 1)
-                                .contains(&own.soldiers),
                         "{who}"
                     );
                     for ((resource, share), (plain_resource, plain_share)) in

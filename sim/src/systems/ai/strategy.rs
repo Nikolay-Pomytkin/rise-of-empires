@@ -3,6 +3,12 @@
 //! `ai/styles.rs` says who plays which.
 use super::*;
 
+const MINUTE: u64 = 60 * 20;
+
+/// The age (its order) from which an expansionist whose level founds one
+/// trade settlement founds another.
+const MORE_SETTLEMENTS_FROM: u32 = 4;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Strategy {
     Balanced,
@@ -24,38 +30,60 @@ impl Strategy {
     }
 }
 
+/// `part` percent of `n`, to the nearest whole one, and never none of it.
+fn percent(n: u32, part: u32) -> u32 {
+    ((n * part + 50) / 100).max(n.min(1))
+}
+
 impl AiProfile {
+    /// This profile bent to `strategy`: when it goes to war, and how it
+    /// divides its people between fighting and working. Each style pays for
+    /// what it has more of with less of the other, so none is stronger than
+    /// the rest.
     pub(super) fn specialize(mut self, strategy: Strategy) -> Self {
         self.strategy = strategy;
         match strategy {
             Strategy::Balanced => {}
+            // Land and hands first: more cities than the others, and an army
+            // a little smaller and later than usual.
             Strategy::Expansionist => {
                 if self.expands {
                     self.improves_first = false;
                     self.expand_lead = 2;
                     self.work[1].1 = 10;
+                    self.towns += 2;
                 }
+                self.soldiers = percent(self.soldiers, 75);
+                self.army_share = percent(self.army_share, 90);
+                self.work_share = percent(self.work_share, 110);
+                self.first_attack += 3 * MINUTE;
             }
             Strategy::Isolationist => {
                 self.improves_first = true;
                 self.expand_lead = 0;
                 self.work[2].1 = 6;
-                self.army_share = self.army_share * 95 / 100;
+                self.first_attack += 6 * MINUTE;
             }
-            // Fewer soldiers and more hands...
+            // Rich first: a small guard, many hands, and no war of its own
+            // for a good while...
             Strategy::Merchant => {
                 self.work[1].1 = 10;
                 self.improves_first = false;
-                self.army_share = self.army_share * 90 / 100;
-                self.work_share += 2;
+                self.soldiers = percent(self.soldiers, 60);
+                self.army_share = percent(self.army_share, 70);
+                self.work_share = percent(self.work_share, 120);
+                self.first_attack += 10 * MINUTE;
             }
-            // ...and the other way round.
+            // ...and war first: more soldiers, and off as soon as the first
+            // of them are up.
             Strategy::Warmonger => {
                 self.improves_first = false;
                 self.barracks_lead = 2;
                 self.work[0].1 = 10;
-                self.army_share = self.army_share * 110 / 100;
-                self.work_share = self.work_share.saturating_sub(2);
+                self.soldiers = percent(self.soldiers, 150);
+                self.army_share = percent(self.army_share, 135);
+                self.work_share = percent(self.work_share, 90);
+                self.first_attack /= 2;
             }
         }
         self
@@ -66,9 +94,7 @@ impl Turn<'_> {
     /// One discretionary purchase. Never hold up the ordinary build order
     /// waiting for it, or spend from a second copy of the turn's budget.
     pub(super) fn strategic_purchase(&mut self, army: u32) -> bool {
-        if self.profile.strategy == Strategy::Balanced
-            || self.state.current_age.0 == self.rules.data.tech_tree.first_age().id
-        {
+        if self.profile.strategy == Strategy::Balanced || self.climbs_early() {
             return false;
         }
         // Get a harbor before spending a charter on another inland city.
@@ -110,25 +136,35 @@ impl Turn<'_> {
                 self.build_a_temple() == Progress::Ordered || self.fortify() == Progress::Ordered
             }
             Strategy::Expansionist
-                if army * 2 >= self.profile.soldiers
-                    && self
-                        .own_buildings()
-                        .filter(|b| b.building_type == BuildingType::TownCenter)
-                        .count()
-                        == 1
-                    && !self.needs_a_dockyard() =>
+                if army * 2 >= self.profile.soldiers && !self.needs_a_dockyard() =>
             {
-                // Claim the second city at half strength. On Medium this is
-                // the normal trade settlement and must be far enough to pay.
-                if !self.profile.expands {
-                    self.found_a_trading_city() == Progress::Ordered
-                } else if self.modifiers().city_limit() < 2 {
-                    self.raise_the_city_limit() == Progress::Ordered
-                } else {
-                    self.found_city() == Progress::Ordered
-                }
+                self.spread() == Progress::Ordered
             }
             _ => false,
+        }
+    }
+
+    /// An expansionist's next city, at half its opening strength: its
+    /// second as soon as it is out of the first age. The others, up to
+    /// [`AiProfile::towns`], come like everyone's ([`Self::another_city`]).
+    /// Where its level founds only a trade settlement, it founds a second
+    /// one from the Gunpowder Age. Those must be far enough away to pay.
+    fn spread(&mut self) -> Progress {
+        let towns = self.count_buildings(BuildingType::TownCenter);
+        if !self.profile.expands {
+            let settlements = 1 + u32::from(self.age_order() >= MORE_SETTLEMENTS_FROM);
+            return if towns <= settlements {
+                self.found_a_trading_city()
+            } else {
+                Progress::OutOfReach
+            };
+        }
+        if towns > 1 {
+            Progress::OutOfReach
+        } else if self.modifiers().city_limit() < 2 {
+            self.raise_the_city_limit()
+        } else {
+            self.found_city()
         }
     }
 }

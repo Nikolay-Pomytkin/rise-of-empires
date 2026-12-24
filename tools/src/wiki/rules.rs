@@ -1031,22 +1031,22 @@ fn opponents(data: &Data) -> Page {
     for (strategy, description, bonuses) in [
         (
             Strategy::Expansionist,
-            "Looks for land for a second city early. Watch the space between your borders.",
-            "More cities, wider borders, taxation and better ships",
+            "Wants land. On Hard it founds up to five cities, on Medium one more than the others, and its army is a little smaller and comes a little later. Watch the space between your borders.",
+            "More cities, wider borders and better ships",
         ),
         (
             Strategy::Isolationist,
-            "Invests in fortifications, and leaves a quarter of its soldiers at home when it attacks. Expect guards even while its army is away.",
+            "Stays at home for six minutes more, invests in a temple and a castle, and leaves a quarter of its soldiers at home when it attacks. Expect guards even while its army is away.",
             "Stronger cities, attrition, healing, and quicker building and research",
         ),
         (
             Strategy::Merchant,
-            "Builds up trade between cities, even with fishing grounds nearby. Look for caravan routes.",
-            "Trade, tribute, gold and storage",
+            "Grows rich first: a small guard, the most citizens, and no war of its own for another ten minutes. Raid it early, and look for its caravan routes.",
+            "Trade, tribute, taxation, gold and storage",
         ),
         (
             Strategy::Warmonger,
-            "Starts its barracks early and works toward cavalry. Protect the sides of your army.",
+            "Goes to war first: half as many soldiers again, off in half the time, and fewer citizens to pay for them. It works toward cavalry, so protect the sides of your army.",
             "Better soldiers and siege engines, and quicker training",
         ),
     ] {
