@@ -1016,13 +1016,13 @@ fn opponents() -> Page {
     body.push_str("<ul>\n");
     for (strategy, description) in [
         (sim::systems::Strategy::Expansionist, "Looks for land for a second city early. Watch the space between your borders."),
-        (sim::systems::Strategy::Isolationist, "Invests in fortifications and keeps more soldiers at home. Expect guards even while its army is away."),
+        (sim::systems::Strategy::Isolationist, "Invests in fortifications, and leaves a quarter of its soldiers at home when it attacks. Expect guards even while its army is away."),
         (sim::systems::Strategy::Merchant, "Builds up trade between cities, even with fishing grounds nearby. Look for caravan routes."),
         (sim::systems::Strategy::Warmonger, "Starts its barracks early and works toward cavalry. Protect the sides of your army."),
     ] {
         let _ = writeln!(body, "<li><b>{}</b> {description}</li>", strategy.label());
     }
-    body.push_str("</ul>\n<p>On Easy an army marches directly on a city. On Medium and Hard it runs after nobody on the way, makes for the town center past your farms, and fights whoever of your soldiers stands in between. There its archers and horsemen turn on your guards with as many of the infantry as it takes, and the rest take the city, so a few guards won't hold it. Watch for horsemen coming around the side: they can raid a staffed workplace if it lacks defenders, then rejoin the main attack. A few soldiers near an exposed farm can deter a raid. Don't count on leading their guards into an ambush: on Medium and Hard they turn back a few tiles outside their border, and wait there for a while in case you return.</p>\n");
+    body.push_str("</ul>\n<p>On Easy an army marches directly on a city. On Medium and Hard it runs after nobody on the way, makes for the town center past your farms, and fights whoever of your soldiers stands in between. There its archers and horsemen turn on your guards with as many of the infantry as it takes, and the rest take the city, so a few guards won't hold it. Everyone fit to fight comes along: while an army stands at your gates few guard its own cities, unless an Isolationist sent it. Watch for horsemen coming around the side: they can raid a staffed workplace if it lacks defenders, then rejoin the main attack. A few soldiers near an exposed farm can deter a raid. Don't count on leading their guards into an ambush: on Medium and Hard they turn back a few tiles outside their border, and wait there for a while in case you return.</p>\n");
     let scouts = |level| sim::systems::AiProfile::for_difficulty(level).scouts;
     let _ = writeln!(
         body,
