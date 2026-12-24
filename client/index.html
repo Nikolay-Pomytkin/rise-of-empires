@@ -215,6 +215,19 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
             line-height: 1.6;
         }
 
+        /* The game's own words for a crash, for whoever reports it. */
+        #error-content #error-detail {
+            margin-top: 1rem;
+            color: var(--parchment-dim);
+            font-family: ui-monospace, Menlo, Consolas, monospace;
+            font-size: 0.75rem;
+            overflow-wrap: anywhere;
+        }
+
+        #error-content a {
+            color: var(--gold-bright);
+        }
+
         #error-content button {
             margin-top: 1.5rem;
             padding: 0.7rem 2.2rem;
@@ -273,8 +286,10 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
     <!-- Error overlay -->
     <div id="error-overlay">
         <div id="error-content">
-            <h2>Error</h2>
+            <h2 id="error-title">Error</h2>
             <p id="error-message">An unexpected error occurred.</p>
+            <p id="error-desktop" hidden>There is also a <a href="https://rise-of-empires.com/#download">desktop version</a>.</p>
+            <p id="error-detail" hidden></p>
             <button onclick="location.reload()">Reload</button>
         </div>
     </div>
@@ -392,19 +407,81 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
 
         window.addEventListener('error', (event) => {
             console.error('Game error:', event.error);
-            showError(event.message || 'An unexpected error occurred.');
+            // Without an error of its own it is the browser's remark (a
+            // resize it reports late, say), not something the game threw.
+            fail(event.message || 'An unexpected error occurred.', event.error, !event.error);
         });
 
         window.addEventListener('unhandledrejection', (event) => {
             console.error('Unhandled promise rejection:', event.reason);
-            showError(String(event.reason || 'An unexpected error occurred.'));
+            fail(String(event.reason || 'An unexpected error occurred.'), event.reason, true);
         });
 
+        // The game draws with WebGL 2, and without it can only crash while
+        // it starts.
+        if (!canDraw()) {
+            explain('No 3D graphics', "The game needs WebGL 2, your browser's 3D graphics, which is switched off or missing here. Turn on hardware acceleration in the browser's settings and start the browser again, or try another browser.");
+            document.getElementById('error-desktop').hidden = false;
+            beaconClientError('load', 'No WebGL 2');
+        }
+
+        // The browser took them back while the game ran, and nothing more can
+        // be drawn. The game has saved the match first, if it was the
+        // player's own (client/src/graphics_loss.rs).
+        window.addEventListener('game-graphics-lost', event => {
+            const why = "Your browser has stopped the game's 3D graphics. That can happen when the graphics driver restarts, or when the computer runs short of memory for them.";
+            explain('The graphics have stopped', event.detail
+                ? `${why} Your match is saved: reload, choose Load Game under Play Game, and carry on with \u201cRescued match\u201d.`
+                : `${why} Reload to start the game again.`);
+        });
+
+        function canDraw() {
+            const gl = document.createElement('canvas').getContext('webgl2');
+            // A page has only so many contexts: this one is not needed again.
+            gl?.getExtension('WEBGL_lose_context')?.loseContext();
+            return Boolean(gl);
+        }
+
+        // Something went wrong on the page. While the game loads, that is
+        // the end of it. Once it runs, what stops the game is, but not a
+        // `minor` failure around it: a request the browser turns down (the
+        // clipboard, full screen) must not cost anyone their match.
+        function fail(message, error, minor) {
+            const running = document.getElementById('loading').classList.contains('hidden');
+            // The game's own words, if it had any (`telemetry::hook_panics`).
+            const panic = window.__risePanic;
+            const crash = panic || error instanceof WebAssembly.RuntimeError;
+            if (crash || (running && !minor)) {
+                explain('The game has stopped', 'It ran into an error it could not get past. Reload to start it again. If you were in a single-player match, choose Load Game under Play Game to carry on from the last autosave.', panic?.message || message);
+                if (!panic?.reported) {
+                    beaconClientError('panic', panic?.message || message);
+                }
+            } else if (running) {
+                beaconClientError('page', message);
+            } else {
+                showError(message);
+            }
+        }
+
         function showError(message) {
-            document.getElementById('loading').classList.add('hidden');
-            document.getElementById('error-message').textContent = downloadError || message;
-            document.getElementById('error-overlay').classList.add('visible');
+            explain('Error', downloadError || message);
             beaconClientError('load', downloadError || message);
+        }
+
+        // The first failure stays on screen: it is the cause of what
+        // follows it.
+        function explain(title, message, detail) {
+            const overlay = document.getElementById('error-overlay');
+            if (overlay.classList.contains('visible')) {
+                return;
+            }
+            document.getElementById('loading').classList.add('hidden');
+            document.getElementById('error-title').textContent = title;
+            document.getElementById('error-message').textContent = message;
+            const words = document.getElementById('error-detail');
+            words.textContent = detail || '';
+            words.hidden = !detail;
+            overlay.classList.add('visible');
         }
 
         function usageInstallId() {

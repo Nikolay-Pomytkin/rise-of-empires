@@ -14,7 +14,7 @@
 //! background: a report that can't be delivered is dropped, and nothing in
 //! the game waits for one or learns how it went. Tests send nothing.
 
-#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use bevy::prelude::*;
@@ -454,7 +454,6 @@ impl Telemetry {
             self.last_error = None;
             self.held_launch = None;
             self.launch_wait = 0;
-            #[cfg(not(target_arch = "wasm32"))]
             clear_panic_context();
             clear_unload_snapshot();
         }
@@ -609,7 +608,6 @@ fn report(
     let telemetry = telemetry.bypass_change_detection();
     telemetry.quiet = false;
     let device_hash = Some(account.key_hash_hex());
-    #[cfg(not(target_arch = "wasm32"))]
     record_panic_context(
         events_url(DEFAULT_SERVER_URL).as_deref().unwrap_or(""),
         install,
@@ -944,7 +942,6 @@ fn events_url(server: &str) -> Option<String> {
     (!host.is_empty()).then(|| format!("{scheme}{host}{EVENTS_PATH}"))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone)]
 struct PanicContext {
     url: String,
@@ -955,12 +952,10 @@ struct PanicContext {
     device_hash: Option<String>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 static PANIC_CONTEXT: Mutex<Option<PanicContext>> = Mutex::new(None);
 
-/// Remember enough of this run to send one [`Event::ClientError`] from a
-/// native panic hook. Cleared when reports are off.
-#[cfg(not(target_arch = "wasm32"))]
+/// Remember enough of this run to send one [`Event::ClientError`] from the
+/// panic hook. Cleared when reports are off.
 pub fn record_panic_context(
     url: &str,
     install: &str,
@@ -982,30 +977,41 @@ pub fn record_panic_context(
     });
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn clear_panic_context() {
     if let Ok(mut slot) = PANIC_CONTEXT.lock() {
         *slot = None;
     }
 }
 
-/// One best-effort POST of the panic, then the caller runs the previous hook.
-/// Never panics: a failure here is dropped.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn send_panic_report(info: &std::panic::PanicHookInfo<'_>) {
+/// Report the first panic before the hook that was there writes it down. In
+/// the browser the page is left its words as well: all it hears of a crash
+/// otherwise is "unreachable". There the program can be called again after
+/// it, and what panics then does so because of the first.
+pub fn hook_panics() {
+    static PANICKED: AtomicBool = AtomicBool::new(false);
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if !PANICKED.swap(true, Ordering::Relaxed) {
+            let message = clean_text(&info.to_string(), MAX_ERROR_MESSAGE);
+            let reported = send_panic_report(&message);
+            tell_page_of_panic(&message, reported);
+        }
+        previous(info);
+    }));
+}
+
+/// One best-effort POST of the panic. Never panics: a failure here is
+/// dropped. Says whether there was a report to send.
+fn send_panic_report(message: &str) -> bool {
     let ctx = match PANIC_CONTEXT.lock() {
         Ok(slot) => slot.clone(),
         Err(_) => None,
     };
     let Some(ctx) = ctx else {
-        return;
+        return false;
     };
-    if ctx.url.is_empty() || !is_install_id(&ctx.install) {
-        return;
-    }
-    let message = clean_text(&info.to_string(), MAX_ERROR_MESSAGE);
-    if message.is_empty() {
-        return;
+    if ctx.url.is_empty() || !is_install_id(&ctx.install) || message.is_empty() {
+        return false;
     }
     let report = Report {
         install: ctx.install,
@@ -1015,16 +1021,34 @@ pub fn send_panic_report(info: &std::panic::PanicHookInfo<'_>) {
         device_hash: ctx.device_hash,
         event: Event::ClientError {
             source: "panic".to_owned(),
-            message,
+            message: message.to_owned(),
         },
     };
     if report.validate().is_err() {
-        return;
+        return false;
     }
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         post_panic(&ctx.url, &report.to_json());
     }));
+    true
 }
+
+/// Leave a panic's words where the page finds them when the browser tells
+/// it the program has stopped (`client/index.html`), and whether they have
+/// gone out in a report already.
+#[cfg(all(target_arch = "wasm32", not(test)))]
+fn tell_page_of_panic(message: &str, reported: bool) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let panic = js_sys::Object::new();
+    let _ = js_sys::Reflect::set(&panic, &"message".into(), &message.into());
+    let _ = js_sys::Reflect::set(&panic, &"reported".into(), &reported.into());
+    let _ = js_sys::Reflect::set(&window, &"__risePanic".into(), &panic);
+}
+
+#[cfg(not(all(target_arch = "wasm32", not(test))))]
+fn tell_page_of_panic(_message: &str, _reported: bool) {}
 
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
 fn post_panic(url: &str, body: &str) {
@@ -1040,7 +1064,14 @@ fn post_panic(url: &str, body: &str) {
         .send(body);
 }
 
-#[cfg(all(not(target_arch = "wasm32"), test))]
+#[cfg(all(target_arch = "wasm32", not(test)))]
+fn post_panic(url: &str, body: &str) {
+    if let Some(window) = web_sys::window() {
+        let _ = window.navigator().send_beacon_with_opt_str(url, Some(body));
+    }
+}
+
+#[cfg(test)]
 fn post_panic(_url: &str, _body: &str) {}
 
 /// The way out: a thread of its own on desktop, the browser's own
