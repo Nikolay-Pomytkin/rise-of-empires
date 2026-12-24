@@ -40,11 +40,6 @@ const BATTERIES: usize = 4;
 /// An airfield is worth its price where at least this much of its rivals' is
 /// in reach: about what one of their cities has standing in it.
 const LEAST_IN_REACH: f32 = 1_000.;
-/// What is in reach of two sites is as good as the same up to this much.
-const AS_GOOD: f32 = 500.;
-/// How much nearer to its rivals than the middle of a city an airfield there
-/// may stand, in tiles.
-const FORWARD: f32 = 14.;
 /// Builders who lay an airfield.
 const FIELD_CREW: usize = 3;
 
@@ -557,11 +552,10 @@ impl<'a> Turn<'a> {
         near.map(|m| m.worth).sum()
     }
 
-    /// Where it lays its next airfield: the city without one from which
-    /// squadrons that fly `reach` far get at most of what its rivals have, and
-    /// among several the one nearest to any of theirs. With all they could
-    /// bomb. `None` while no city has enough in reach to be worth it.
-    fn city_for_an_airfield(&self, reach: f32) -> Option<(&'a BuildingView, Vec<Mark>)> {
+    /// The city for its next airfield: of those without one from which
+    /// squadrons that fly `reach` far get at enough to be worth it, the one
+    /// nearest to any of its rivals'.
+    fn city_for_an_airfield(&self, reach: f32) -> Option<&'a BuildingView> {
         let kind = BuildingType::Airfield;
         let marks = self.marks(&self.wing()?);
         let rivals: Vec<Point> = self.enemy_cities().map(|t| (t.x, t.z)).collect();
@@ -570,59 +564,15 @@ impl<'a> Turn<'a> {
             .filter(|b| b.building_type == kind)
             .map(|b| self.city_of(b.x, b.z))
             .collect();
-        let town = self
-            .towns()
+        let away = |town: &BuildingView| {
+            let far = rivals.iter().map(|r| apart(*r, (town.x, town.z)));
+            far.fold(f32::INFINITY, f32::min)
+        };
+        self.towns()
             .filter(|town| !town.assimilating && !fields.contains(&Some(town.id)))
             .filter(|town| !self.gave_up_on(kind, Some(town.id)))
-            .filter_map(|town| {
-                let at = (town.x, town.z);
-                let worth = Self::worth_in_reach(&marks, at, reach + FORWARD);
-                let nearest = rivals
-                    .iter()
-                    .map(|r| apart(*r, at))
-                    .fold(f32::INFINITY, f32::min);
-                (worth >= LEAST_IN_REACH).then_some(((worth / AS_GOOD) as u32, nearest, town))
-            })
-            .min_by(|a, b| {
-                (b.0.cmp(&a.0))
-                    .then(a.1.total_cmp(&b.1))
-                    .then(a.2.id.cmp(&b.2.id))
-            })
-            .map(|(.., town)| town)?;
-        Some((town, marks))
-    }
-
-    /// The site for an airfield in `town`: of the clear ones, one with as
-    /// much as any in reach, the nearest such to the middle of the city.
-    /// None if there is no room, or too little in reach from where there is.
-    fn field_site(
-        &self,
-        def: &BuildingDef,
-        town: &BuildingView,
-        marks: &[Mark],
-        reach: f32,
-    ) -> Option<(i32, i32)> {
-        // Most are in reach from anywhere in the city, or from nowhere.
-        let across = SITE_REACH as f32 * std::f32::consts::SQRT_2 + 1.;
-        let far = |mark: &Mark| apart((town.x, town.z), mark.at);
-        let near = marks.iter().filter(|m| far(m) <= reach - across);
-        let always: f32 = near.map(|mark| mark.worth).sum();
-        let mut some = marks.to_vec();
-        some.retain(|mark| far(mark) > reach - across && far(mark) <= reach + across);
-        let mut offsets: Vec<(u32, (i32, i32))> = site_offsets()
-            .into_iter()
-            .filter_map(|(dx, dz)| {
-                let at = (town.x + dx as f32, town.z + dz as f32);
-                let worth = always + Self::worth_in_reach(&some, at, reach);
-                (worth >= LEAST_IN_REACH).then_some(((worth / AS_GOOD) as u32, (dx, dz)))
-            })
-            .collect();
-        // The nearest first among those as good: the sort keeps their order.
-        offsets.sort_by_key(|(worth, _)| std::cmp::Reverse(*worth));
-        let offsets: Vec<(i32, i32)> = offsets.into_iter().map(|(_, offset)| offset).collect();
-        // On its tidy grid, or else anywhere it fits.
-        self.find_site_among(def, Some(town), &offsets, |_| true)
-            .or_else(|| self.search_sites(def, Some(town), &offsets, |_| true, true, false))
+            .filter(|town| Self::worth_in_reach(&marks, (town.x, town.z), reach) >= LEAST_IN_REACH)
+            .min_by(|a, b| away(a).total_cmp(&away(b)).then(a.id.cmp(&b.id)))
     }
 
     /// Squadrons it wants: its level's to each of its airfields, but to no
@@ -669,10 +619,9 @@ impl<'a> Turn<'a> {
     }
 
     /// The rest of its aircraft, behind most of its army: an airfield from
-    /// which the best its age allows get at something, if need be in a city
-    /// founded for it, squadrons, the research that makes better ones of
-    /// them, and once it has its whole army and its last age another
-    /// airfield, where its level keeps two.
+    /// which the best its age allows get at something, squadrons, the
+    /// research that makes better ones of them, and once it has its whole
+    /// army and its last age another airfield, where its level keeps two.
     pub(super) fn raise_an_air_arm(&mut self) -> Progress {
         if !self.may_fly() {
             return Progress::OutOfReach;
@@ -680,10 +629,7 @@ impl<'a> Turn<'a> {
         let fields = self.count_buildings(BuildingType::Airfield);
         let reach = self.reach_it_may_have() - REACH_TO_SPARE;
         if fields == 0 {
-            return match self.lay_an_airfield(reach) {
-                Progress::OutOfReach => self.settle_nearer(reach),
-                progress => progress,
-            };
+            return self.lay_an_airfield(reach);
         }
         if self.count_squadrons() < self.squadrons_wanted() {
             let trained = self.train_a_squadron();
@@ -704,8 +650,8 @@ impl<'a> Turn<'a> {
         Progress::Underway
     }
 
-    /// Lay an airfield from which squadrons that fly `reach` far get at most
-    /// of what its rivals have, or save up for one.
+    /// Lay an airfield from which squadrons that fly `reach` far get at enough
+    /// to be worth it, or save up for one.
     fn lay_an_airfield(&mut self, reach: f32) -> Progress {
         let kind = BuildingType::Airfield;
         let growing = self
@@ -717,7 +663,7 @@ impl<'a> Turn<'a> {
         let Some(def) = self.def(kind) else {
             return Progress::OutOfReach;
         };
-        let Some((town, marks)) = self.city_for_an_airfield(reach) else {
+        let Some(town) = self.city_for_an_airfield(reach) else {
             return Progress::OutOfReach;
         };
         if !self.fits(&def.cost) || !self.can_come_by(&def.cost) {
@@ -732,7 +678,12 @@ impl<'a> Turn<'a> {
         if !self.budget.can_afford(&def.cost) {
             return self.save_for(def.cost);
         }
-        let Some(site) = self.field_site(def, town, &marks, reach) else {
+        // On the city's tidy grid, or else anywhere it fits.
+        let offsets = site_offsets();
+        let site = self
+            .find_site_in(def, Some(town))
+            .or_else(|| self.search_sites(def, Some(town), &offsets, |_| true, true, false));
+        let Some(site) = site else {
             self.give_up_on(kind, Some(town.id), LOOK_AGAIN);
             return Progress::OutOfReach;
         };
@@ -742,46 +693,6 @@ impl<'a> Turn<'a> {
         }
         self.lay_at(def, builders, site);
         Progress::Ordered
-    }
-
-    /// With too little of its rivals' in reach of any city it has, one more on
-    /// that side of its land to fly from: once its age has the aircraft that
-    /// fly farthest, and only where they then get to something.
-    fn settle_nearer(&mut self, reach: f32) -> Progress {
-        let tree = &self.rules.data.tech_tree;
-        let (age, done) = (&self.state.current_age.0, &self.state.researched_techs);
-        let mut better = tree.offered_at(BuildingType::Airfield, done).into_iter();
-        if better.any(|tech| !tree.can_research(&tech.id, age, done)) {
-            return Progress::OutOfReach;
-        }
-        let kind = BuildingType::TownCenter;
-        let growing = self
-            .own_buildings()
-            .any(|b| b.building_type == kind && b.under_construction);
-        if growing {
-            return Progress::Underway;
-        }
-        let Some(def) = self.def(kind).filter(|_| !self.gave_up_on(kind, None)) else {
-            return Progress::OutOfReach;
-        };
-        let site = self.wing().and_then(|wing| {
-            let marks = self.marks(&wing);
-            self.best_city_site(def, |(x, z)| {
-                let at = (x as f32, z as f32);
-                (Self::worth_in_reach(&marks, at, reach + FORWARD) / LEAST_IN_REACH) as u32
-            })
-        });
-        let Some(site) = site else {
-            self.give_up_on(kind, None, LOOK_AGAIN);
-            return Progress::OutOfReach;
-        };
-        if self.count_buildings(kind) >= self.modifiers().city_limit() {
-            return self.raise_the_city_limit();
-        }
-        if !self.budget.can_afford(&def.cost) {
-            return self.save_for(def.cost);
-        }
-        self.settle_at(def, site)
     }
 
     /// Order one more squadron, or save up for it once an airfield has a

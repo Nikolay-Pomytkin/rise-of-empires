@@ -703,32 +703,23 @@ fn an_airfield_comes_as_soon_as_its_squadrons_have_work() {
 }
 
 #[test]
-fn an_airfield_stands_where_its_squadrons_reach_most() {
-    let field = |table: &Table| {
-        let (_, orders) = asked_for(table, &hard(), |turn| turn.scramble());
+fn an_airfield_goes_to_the_city_nearest_to_a_rival_with_enough_in_reach() {
+    let (capital, nearer) = ((0.0, 0.0), (20.0, 34.0));
+    let field = |away: f32, cities: &[(f32, f32)]| {
+        let mut table = oil_town(INDUSTRIAL, away);
+        for city in cities {
+            standing(&mut table, ME, BuildingType::TownCenter, *city);
+        }
+        draw_borders(&mut table);
+        let (_, orders) = asked_for(&table, &hard(), |turn| turn.scramble());
         let sites = laid(&orders, BuildingType::Airfield);
-        *sites.first().expect("an airfield")
+        let at = *sites.first().expect("an airfield");
+        [capital, nearer].map(|city| apart(at, city) <= 12.0)
     };
-    // With everything near, by its town center.
-    let (x, z) = field(&oil_town(INDUSTRIAL, 60.0));
-    assert!(apart((x, z), (0.0, 0.0)) <= 12.0, "({x}, {z})");
-    // With their wells just out of reach from there, on the side toward them.
-    let table = oil_town(INDUSTRIAL, 158.0);
-    let (x, z) = field(&table);
-    assert!(apart((x, z), (158.0, 0.0)) <= 150.0, "({x}, {z})");
-    // Those near it are in reach from anywhere, so the far ones decide.
-    let mut table = oil_town(INDUSTRIAL, 158.0);
-    for z in [-6.0, -2.0, 2.0, 6.0] {
-        standing(&mut table, RIVAL, BuildingType::OilWell, (60.0, z));
-    }
-    let (x, z) = field(&table);
-    assert!(apart((x, z), (158.0, 0.0)) <= 148.0, "({x}, {z})");
-    // And in the city that is nearer to them, if there is one.
-    let mut table = oil_town(INDUSTRIAL, 158.0);
-    standing(&mut table, ME, BuildingType::TownCenter, (20.0, 34.0));
-    draw_borders(&mut table);
-    let (x, z) = field(&table);
-    assert!(apart((x, z), (20.0, 34.0)) <= 22.0, "({x}, {z})");
+    assert_eq!(field(60.0, &[]), [true, false]);
+    assert_eq!(field(60.0, &[nearer]), [false, true]);
+    // Their wells are far to the west: only the capital gets at those.
+    assert_eq!(field(-140.0, &[nearer]), [true, false]);
 }
 
 #[test]
@@ -976,32 +967,6 @@ fn guns_wait_for_a_guard_of_soldiers() {
         let orders = spent(&mut table, 2_000);
         assert_eq!(laid_guns(&orders).len(), guns, "with {soldiers}");
     }
-}
-
-#[test]
-fn it_settles_nearer_to_rivals_none_of_its_cities_gets_at() {
-    // From its capital the best aircraft don't get to them, from a city by its
-    // border they would.
-    let site = |order: usize, away: f32| {
-        let mut table = oil_town(order, away);
-        table
-            .view
-            .buildings
-            .retain(|b| b.owner == ME || b.building_type != BuildingType::TownCenter);
-        table.state.researched_techs.push("civic_1".to_owned());
-        let (_, orders) = asked_for(&table, &hard(), |turn| turn.raise_an_air_arm());
-        laid(&orders, BuildingType::TownCenter)
-    };
-    let near = site(MODERN, 252.0);
-    assert_eq!(near.len(), 1);
-    assert!(near[0].0 >= 15.0, "toward them: {near:?}");
-    // An age before those aircraft it bides its time, and where not even that
-    // would help it founds nothing.
-    assert_eq!(site(INDUSTRIAL, 252.0), []);
-    assert_eq!(site(INDUSTRIAL, 172.0), []);
-    assert_eq!(site(MODERN, 300.0), []);
-    // With them in reach an airfield will do.
-    assert_eq!(site(MODERN, 200.0), []);
 }
 
 #[test]

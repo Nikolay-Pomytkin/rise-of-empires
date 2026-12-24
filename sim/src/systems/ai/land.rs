@@ -206,24 +206,14 @@ impl<'a> Turn<'a> {
         Progress::Ordered
     }
 
-    /// The clear site on its land for a city that brings the most land. The
-    /// nearest to the capital of those that bring as much.
+    /// The clear site on its land for a city that brings the most land, on
+    /// the capital's landmass and with room between it and every other city.
+    /// The nearest to the capital of those that bring as much.
     pub(super) fn find_land_site(&self, def: &BuildingDef) -> Option<(i32, i32)> {
-        let radius = self.modifiers().reach().radius;
-        self.best_city_site(def, |site| self.land_gained(site, radius))
-    }
-
-    /// The clear site on its land for a city that `gain` likes best, on the
-    /// capital's landmass and with room between it and every other city. The
-    /// nearest to the capital of those it likes as much; none it doesn't.
-    pub(super) fn best_city_site(
-        &self,
-        def: &BuildingDef,
-        gain: impl Fn((i32, i32)) -> u32,
-    ) -> Option<(i32, i32)> {
         let capital = self.towns().next()?;
         let region = |x: f32, z: f32| self.rules.regions.map(|regions| regions.at(x, z));
         let home = region(capital.x, capital.z);
+        let radius = self.modifiers().reach().radius;
         let cities: Vec<(bool, Point)> = self
             .view
             .buildings
@@ -257,8 +247,9 @@ impl<'a> Turn<'a> {
         let mut best: Vec<(u32, u32, (i32, i32))> = sites
             .into_iter()
             .map(|(x, z)| {
+                let gain = self.land_gained((x, z), radius);
                 let far = shared::distance(x as f32, z as f32, capital.x, capital.z);
-                (gain((x, z)), far as u32, (x, z))
+                (gain, far as u32, (x, z))
             })
             .filter(|(gain, ..)| *gain > 0)
             .collect();
