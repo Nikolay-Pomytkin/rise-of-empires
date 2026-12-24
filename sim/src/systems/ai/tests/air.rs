@@ -356,14 +356,44 @@ fn squadrons_that_live_by_what_it_is_after_count_as_guns_do() {
 }
 
 #[test]
+fn a_ship_with_guns_for_it_counts_as_guns_do() {
+    let (well, off_it) = ((56.0, 6.0), (56.0, 12.0));
+    let mut table = front(INDUSTRIAL);
+    airfield(&mut table, ME, (-8.0, 8.0), (3, 1));
+    standing(&mut table, RIVAL, BuildingType::OilWell, well);
+    // An Ironclad can't do anything about aircraft, a Destroyer can.
+    units(&mut table, RIVAL, (UnitType::Warship, 3), off_it, 1);
+    assert_eq!(raids(&table), [(well, 3)]);
+    table.view.units.last_mut().unwrap().tier = 4;
+    assert_eq!(raids(&table), []);
+    // Out of its sight it may be there still, until somebody has looked.
+    let ship = table.view.units.pop().unwrap();
+    table.view.remembered.push(Sighting::of(&ship, 0));
+    assert_eq!(raids(&table), []);
+    table.view.remembered[0].there = false;
+    assert_eq!(raids(&table), [(well, 3)]);
+    // Its own don't shoot at it.
+    units(&mut table, ME, (UnitType::Warship, 4), off_it, 2);
+    assert_eq!(raids(&table), [(well, 3)]);
+}
+
+/// How far squadrons of `tier` fly.
+fn reach_of(tier: u8) -> f32 {
+    let data = GameData::embedded();
+    let def = data.unit_defs.for_tier(UnitType::Squadron, tier).unwrap();
+    def.flight.unwrap().reach
+}
+
+#[test]
 fn it_goes_only_as_far_as_its_squadrons_fly_and_only_ready_ones() {
     let mut table = front(INDUSTRIAL);
     airfield(&mut table, ME, (-8.0, 8.0), (3, 1));
-    standing(&mut table, RIVAL, BuildingType::OilWell, (145.0, 8.0));
-    assert_eq!(raids(&table), [], "that is farther than they get and back");
+    let far = reach_of(1) - 8.0;
+    standing(&mut table, RIVAL, BuildingType::OilWell, (far - 1.0, 8.0));
+    assert_eq!(raids(&table), [], "it may be a little farther by then");
     let near = table.view.buildings.last_mut().unwrap();
-    near.x = 130.0;
-    assert_eq!(raids(&table), [((130.0, 8.0), 3)]);
+    near.x = far - 5.0;
+    assert_eq!(raids(&table), [((far - 5.0, 8.0), 3)]);
     table.view.sky.squadrons[0].ready = false;
     assert_eq!(raids(&table), [], "one of them is still being armed");
 }
@@ -770,7 +800,7 @@ fn an_airfield_goes_to_the_city_nearest_to_a_rival_with_enough_in_reach() {
     assert_eq!(field(60.0, true), [false, true]);
     assert_eq!(field(60.0, false), [true, false], "a city just taken");
     // Their wells are far to the west: only the capital gets at those.
-    assert_eq!(field(-140.0, true), [true, false]);
+    assert_eq!(field(-80.0, true), [true, false]);
 }
 
 #[test]

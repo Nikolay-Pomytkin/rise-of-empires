@@ -126,7 +126,7 @@ fn within_your_reach(difficulty: AiDifficulty) -> Raided {
         let place = (x - 5.0 + i as f32, z + 9.0);
         spawn_unit_at(&mut runtime, UnitType::Infantry, RIVAL, place);
     }
-    let place = toward(bases[1].start, bases[0].start, 100.0);
+    let place = toward(bases[1].start, bases[0].start, 75.0);
     let (field, _) = airfield(&mut runtime, ME, place, 3);
     has_been(&mut runtime, RIVAL, bases[1].start, 40.0);
     let mut seen = runtime.world_mut().resource_mut::<Exploration>();
@@ -197,7 +197,7 @@ fn aircraft_over_an_opponents_town_send_none_of_its_soldiers_anywhere() {
             spawn_unit_at(&mut runtime, UnitType::Infantry, RIVAL, place);
         }
         // It knows of the airfield either way, and lays the same guns.
-        let place = toward(bases[1].start, bases[0].start, 100.0);
+        let place = toward(bases[1].start, bases[0].start, 75.0);
         let (field, _) = airfield(&mut runtime, ME, place, 3);
         let mut seen = runtime.world_mut().resource_mut::<Exploration>();
         seen.see_all(RIVAL);

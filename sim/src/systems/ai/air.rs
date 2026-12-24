@@ -190,6 +190,17 @@ impl Wing<'_> {
     }
 }
 
+/// Something that shoots at its squadrons from below: a gun, or a ship that
+/// has guns for it.
+#[derive(Clone, Copy, Debug)]
+struct Battery {
+    at: Point,
+    /// How far from its middle it reaches, in tiles.
+    range: f32,
+    /// The hit points it takes in a second.
+    strikes: f32,
+}
+
 /// What the guns and fighters a raid meets do to it, in hit points: before
 /// it has let its bombs go, and in all.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -378,24 +389,54 @@ impl<'a> Turn<'a> {
         marks
     }
 
-    /// What a raid from `from` on `to` flies into.
-    fn flak(&self, wing: &Wing, from: Point, to: Point) -> Flak {
+    /// Whatever shoots at squadrons like `wing` from below, as far as it
+    /// knows: its rivals' guns, and those on their ships, where it last saw
+    /// them.
+    fn batteries(&self, wing: &Wing) -> Vec<Battery> {
+        let strikes = |attack: u32, every: u32| {
+            attack.saturating_sub(wing.def.armor) as f32 * 20. / every as f32
+        };
+        let guns = self.view.sky.guns.iter();
+        let guns = guns.filter(|g| g.owner != self.player).map(|gun| Battery {
+            at: gun.at,
+            range: gun.range,
+            strikes: strikes(gun.attack, gun.every),
+        });
+        let in_sight = self.view.units.iter();
+        let in_sight = in_sight.map(|u| (u.owner, u.unit_type, u.tier, u.point()));
+        let gone = self.view.remembered.iter().filter(|s| s.there);
+        let gone = gone.map(|s| (s.owner, s.unit_type, s.tier, s.point()));
+        let ships = in_sight
+            .chain(gone)
+            .filter(|(owner, unit, ..)| *owner != self.player && fleet::is_ship(*unit))
+            .filter_map(|(_, unit, tier, at)| {
+                let guns = self.rules.data.unit_defs.for_tier(unit, tier)?.flak?;
+                Some(Battery {
+                    at,
+                    range: guns.range + 2. * shared::UNIT_RADIUS,
+                    strikes: strikes(guns.attack, guns.cooldown_ticks),
+                })
+            });
+        guns.chain(ships).collect()
+    }
+
+    /// What a raid from `from` on `to` flies into, with `batteries` about.
+    fn flak(&self, wing: &Wing, batteries: &[Battery], from: Point, to: Point) -> Flak {
         let armor = wing.def.armor;
         let fast = wing.def.speed;
         let light = fast * wing.flight.light_percent as f32 / 100.;
         let mut flak = Flak::default();
-        for gun in self.view.sky.guns.iter().filter(|g| g.owner != self.player) {
-            let way = within(from, to, gun.at, gun.range);
+        for battery in batteries {
+            let way = within(from, to, battery.at, battery.range);
             if way <= 0. {
                 continue;
             }
-            let a_second = gun.attack.saturating_sub(armor) as f32 * 20. / gun.every as f32;
             let mut long = way / fast + way / light;
-            if apart(gun.at, to) <= gun.range {
+            if apart(battery.at, to) <= battery.range {
                 long += wing.flight.turn * TURNS_ABOUT / fast;
             }
-            flak.going_in += a_second * way / fast;
-            flak.all += a_second * long;
+            flak.going_in += battery.strikes * way / fast;
+            flak.all += battery.strikes * long;
         }
         // And squadrons that live near it come up.
         for s in self.view.sky.squadrons.iter() {
@@ -415,7 +456,7 @@ impl<'a> Turn<'a> {
     /// The raid on `mark` that is worth most for what it costs, out of what
     /// is `ready`. `None` if there aren't squadrons enough to do any good,
     /// or it would cost too much.
-    fn plan(&self, wing: &Wing, mark: Mark, ready: &Ready) -> Option<Plan> {
+    fn plan(&self, wing: &Wing, batteries: &[Battery], mark: Mark, ready: &Ready) -> Option<Plan> {
         let near: Vec<&(EntityId, Point, u32)> = ready
             .iter()
             .filter(|(_, at, _)| apart(*at, mark.at) <= wing.reach())
@@ -429,7 +470,7 @@ impl<'a> Turn<'a> {
                     .then(a.0.cmp(&b.0))
             })?
             .1;
-        let flak = self.flak(wing, from, mark.at);
+        let flak = self.flak(wing, batteries, from, mark.at);
         let hp = wing.def.hp as f32;
         let short = flak.short_of_it(hp);
         let loads = mark.hp.div_ceil(mark.load.max(1)).max(1);
@@ -480,6 +521,7 @@ impl<'a> Turn<'a> {
                 .then(a.at.0.total_cmp(&b.at.0))
                 .then(a.at.1.total_cmp(&b.at.1))
         });
+        let batteries = self.batteries(&wing);
         let mut burnt = 0;
         while !ready.is_empty() {
             let mut best: Option<Plan> = None;
@@ -487,7 +529,7 @@ impl<'a> Turn<'a> {
                 if best.is_some_and(|best| best.gain >= mark.worth) {
                     break;
                 }
-                if let Some(plan) = self.plan(&wing, *mark, &ready) {
+                if let Some(plan) = self.plan(&wing, &batteries, *mark, &ready) {
                     if best.is_none_or(|best| plan.gain > best.gain) {
                         best = Some(plan);
                     }
