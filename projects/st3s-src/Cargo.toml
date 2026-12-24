@@ -1,0 +1,105 @@
+[workspace]
+members = ["shared", "sim", "protocol", "client", "tools", "server"]
+resolver = "2"
+
+[workspace.package]
+version = "0.14.0"
+edition = "2021"
+license = "PolyForm-Noncommercial-1.0.0"
+authors = ["Rise RTS Team"]
+
+[workspace.lints.rust]
+# Code a future Rust will reject is an error now, rather than a warning that
+# piles up in the release build: a float literal left to fall back to `f32`
+# (write `1.5_f32` where a parameter takes `impl Into<f32>`), and the like.
+future_incompatible = { level = "deny", priority = -1 }
+
+[workspace.dependencies]
+# Bevy ecosystem - pinned versions
+# default-features = false so crates can pick only what they need
+bevy = { version = "0.20.1", default-features = false }
+bevy_app = "0.20.1"
+bevy_ecs = "0.20.1"
+bevy_state = "0.20.1"
+bevy_log = "0.20.1"
+bevy_render = { version = "0.20.1", default-features = false }
+bevy_asset = { version = "0.20.1", default-features = false }
+bevy_image = { version = "0.20.1", default-features = false }
+bevy_reflect = { version = "0.20.1", default-features = false }
+# Without its links to Bevy's own interface and picking, which the game
+# doesn't use: egui draws everything.
+bevy_egui = { version = "0.43.2", default-features = false, features = [
+    "default_fonts", "manage_clipboard", "open_url", "render",
+] }
+bevy_window = { version = "0.20.1", default-features = false }
+bevy_winit = { version = "0.20.1", default-features = false }
+
+# Serialization
+serde = { version = "1.0.217", features = ["derive"] }
+ron = "0.8.1"
+# Compact binary encoding for the multiplayer protocol
+postcard = { version = "1.1", default-features = false, features = ["alloc"] }
+
+# Deterministic RNG
+rand = "0.9.0"
+rand_xoshiro = "0.7.0"
+rand_core = "0.9.0"
+
+# Hashing for determinism validation
+
+# WASM support
+console_error_panic_hook = "0.1"
+web-sys = { version = "0.3", features = [
+    "Window", "Storage", "Document", "Element", "Navigator",
+    # The match history's requests (client/src/http.rs), the account's key
+    # (client/src/account.rs) and "Download my data".
+    "XmlHttpRequest", "XmlHttpRequestEventTarget", "XmlHttpRequestResponseType",
+    "Crypto", "Blob", "BlobPropertyBag", "Url", "HtmlAnchorElement", "HtmlElement",
+    # Hearing that the browser took the graphics back, and telling the page
+    # (client/src/graphics_loss.rs).
+    "EventTarget", "Event", "CustomEvent", "CustomEventInit",
+] }
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+
+# WebSocket client for multiplayer, native and browser
+ewebsock = { version = "0.8", features = ["tls"] }
+
+# Internal crates
+shared = { path = "shared" }
+sim = { path = "sim" }
+protocol = { path = "protocol" }
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+# Compile the web game for speed. client/index.html disables Trunk's
+# wasm-opt pass. scripts/package-wasm.mjs splits modules over Cloudflare
+# Pages' 25 MiB per-file limit into 12 MiB parts for delivery.
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+# Desktop releases (Windows, macOS, Linux).
+# Built by .github/workflows/release.yml with `--profile native-release`.
+# Same opt-level as release, with thin LTO and more codegen units.
+[profile.native-release]
+inherits = "release"
+opt-level = 3
+lto = "thin"
+codegen-units = 16
+
+# The match server uses thin LTO and keeps Rust's default panic unwinding.
+# The web profile aborts on panic, which would end every running match.
+[profile.server-release]
+inherits = "release"
+lto = "thin"
+codegen-units = 16
+strip = "none"
+panic = "unwind"
