@@ -1,0 +1,45 @@
+# A measurement, thrown away afterwards: the game opened again and again in a
+# browser, as a returning player does. This branch is never merged.
+name: Browser lab
+
+on:
+  push:
+    branches: ['lab/visits**']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  visits:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        site: [main, one]
+        round: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: gh run download 51656284353 -R ${{ github.repository }} -n wasm-build -D site-${{ matrix.site }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - if: matrix.site == 'one'
+        run: python3 one.py site-one
+      - run: google-chrome --version && nproc
+      - run: SOFTWARE=1 node visits.mjs "$(which google-chrome)" out "$PWD/site-${{ matrix.site }}" visits=3 battle=20 2>&1 | tee said.txt
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: visits-${{ matrix.site }}-${{ matrix.round }}
+          path: |
+            said.txt
+            out/visits.jsonl
+            out/*/*.png
