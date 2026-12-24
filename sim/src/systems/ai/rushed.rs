@@ -15,6 +15,8 @@ const EARLY: u32 = 2;
 const MENDS_BELOW: u32 = 90;
 /// Enemies this near the middle of a town center are at it, in tiles.
 const AT_THE_TOWN: f32 = 8.;
+/// One citizen makes good what so many men on foot do to it.
+const TO_A_MENDER: u32 = 4;
 /// Citizens further from it than this don't come running, in tiles.
 const COMES_RUNNING: f32 = 24.;
 /// The soldiers wait this far from the town center, in tiles, and no nearer
@@ -42,11 +44,11 @@ fn distance(a: Point, b: Point) -> f32 {
 
 impl<'a> Turn<'a> {
     /// Send the citizens nearest to a town center that is struck to mend it,
-    /// a few at a time ([`AiProfile::menders_under_fire`]). Each makes good
-    /// what four men on foot do to it.
+    /// one for every [`TO_A_MENDER`] enemies, but a few at the most
+    /// ([`AiProfile::menders_under_fire`]).
     pub(super) fn mend_under_fire(&mut self) {
-        let crew = self.profile.menders_under_fire;
-        if crew == 0 || self.age_order() > EARLY {
+        let most = self.profile.menders_under_fire;
+        if most == 0 || self.age_order() > EARLY {
             return;
         }
         let at_it = |t: &BuildingView, u: &UnitView| {
@@ -56,12 +58,15 @@ impl<'a> Turn<'a> {
                 && u.unit_type.is_land_military()
                 && distance(u.point(), t.point()) <= AT_THE_TOWN
         };
-        let struck: Vec<&'a BuildingView> = self
+        let struck: Vec<(&'a BuildingView, u32)> = self
             .towns()
             .filter(|t| !t.assimilating && t.health < MENDS_BELOW)
-            .filter(|t| self.view.units.iter().any(|u| at_it(t, u)))
+            .map(|t| {
+                let enemies = self.view.units.iter().filter(|u| at_it(t, u)).count() as u32;
+                (t, enemies.div_ceil(TO_A_MENDER).min(most))
+            })
             .collect();
-        for town in struck {
+        for (town, crew) in struck {
             let there = self.mending.get(&town.id).copied().unwrap_or(0);
             let far = |u: &UnitView| distance(u.point(), town.point());
             let mut hands: Vec<&UnitView> = self
