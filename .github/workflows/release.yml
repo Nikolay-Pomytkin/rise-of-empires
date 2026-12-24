@@ -113,8 +113,41 @@ jobs:
       - name: Test workspace
         run: cargo test --workspace
 
-  windows:
+  # The assets every package ships, with the art packed (docs/packaging.md).
+  # Packed and checked once, so all of them hold the same files and only this
+  # job needs Python.
+  art:
     needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Pack the art
+        run: |
+          python3 -m pip install Pillow numpy
+          bash scripts/stage-assets.sh dist/assets
+
+      # What CI checks for the website: every frame, team layer, building and
+      # portrait the game's manifest names is there.
+      - name: Check that nothing is missing
+        run: |
+          python3 tools/art/roster_review.py target/roster.html --assets dist/assets --check
+          python3 tools/art/check_buildings.py dist/assets
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: assets
+          path: dist/assets
+          compression-level: 0 # pictures and music: packed already
+          if-no-files-found: error
+
+  windows:
+    needs: [plan, art]
     if: needs.plan.outputs.build == 'true'
     runs-on: windows-latest
     steps:
@@ -138,13 +171,18 @@ jobs:
       - name: Build
         run: cargo build -p client --profile native-release
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: assets
+          path: dist/assets
+
       - name: Package
         shell: pwsh
         run: |
           $dir = "dist/Rise of Empires"
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           Copy-Item target/native-release/client.exe "$dir/Rise of Empires.exe"
-          Copy-Item client/assets -Destination "$dir/assets" -Recurse
+          Copy-Item dist/assets -Destination "$dir/assets" -Recurse
 
       # Same notices as the other packages, beside assets. `shell: bash` is
       # Git Bash on the Windows runner, before the folder is zipped.
@@ -163,7 +201,7 @@ jobs:
           if-no-files-found: error
 
   macos:
-    needs: plan
+    needs: [plan, art]
     if: needs.plan.outputs.build == 'true'
     # The newest macOS image (Apple silicon), as `windows-latest` is for
     # Windows. A numbered image is withdrawn after a couple of years, and a
@@ -199,8 +237,13 @@ jobs:
             target/aarch64-apple-darwin/native-release/client \
             target/x86_64-apple-darwin/native-release/client
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: assets
+          path: dist/assets
+
       - name: Package
-        run: bash scripts/package-macos.sh target/client-universal "${{ needs.plan.outputs.version }}" dist/RiseOfEmpires-macos-universal.zip
+        run: bash scripts/package-macos.sh target/client-universal "${{ needs.plan.outputs.version }}" dist/RiseOfEmpires-macos-universal.zip dist/assets
 
       - uses: actions/upload-artifact@v7
         with:
@@ -209,7 +252,7 @@ jobs:
           if-no-files-found: error
 
   linux:
-    needs: plan
+    needs: [plan, art]
     if: needs.plan.outputs.build == 'true'
     strategy:
       # One architecture failing still shows whether the other builds.
@@ -270,8 +313,13 @@ jobs:
       - name: Build
         run: cargo build -p client --profile native-release
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: assets
+          path: dist/assets
+
       - name: Package
-        run: bash scripts/package-linux.sh target/native-release/client dist/RiseOfEmpires-linux-${{ matrix.arch }}.tar.gz
+        run: bash scripts/package-linux.sh target/native-release/client dist/RiseOfEmpires-linux-${{ matrix.arch }}.tar.gz dist/assets
 
       - uses: actions/upload-artifact@v7
         with:
@@ -292,9 +340,11 @@ jobs:
       # For scripts/release.sh.
       - uses: actions/checkout@v7
 
+      # The packages, and not the assets they were made with.
       - uses: actions/download-artifact@v8
         with:
           path: dist
+          pattern: '{windows,macos,linux-*}'
           merge-multiple: true
 
       # Makes the release, and its tag on the commit these packages were

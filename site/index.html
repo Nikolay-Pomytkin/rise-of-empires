@@ -29,7 +29,7 @@
 <body>
     <header class="topbar">
         <a class="brand" href="#top" aria-label="Rise of Empires, top of page">
-            <svg class="brand-rose" viewBox="0 0 120 120" aria-hidden="true"><use href="#rose"/></svg>
+            <img class="brand-crest" src="img/crest.svg" alt="" width="56" height="22">
             <span>Rise <small>of</small> Empires</span>
         </a>
         <nav aria-label="Sections">
@@ -44,29 +44,40 @@
 
     <main id="top">
         <section class="hero">
-            <div class="hero-art" aria-hidden="true"></div>
-            <div class="hero-content">
-                <svg class="rose" viewBox="0 0 120 120" aria-hidden="true"><use href="#rose"/></svg>
-                <h1>Rise <small>of</small> Empires</h1>
-                <div class="divider" aria-hidden="true"><span></span></div>
-                <p class="tagline">Forge an empire across the ages</p>
-                <p class="lede">Real-time strategy, from hoplites to tanks. Nine empires, up to eight players, a new map every match.</p>
+            <picture><source media="(max-width: 640px)" srcset="img/lantern-small.webp"><img class="paint" src="img/lantern-wide.webp" alt="" fetchpriority="high" width="1920" height="1223"></picture>
+            <h1>Rise <i>of</i> Empires</h1>
+            <p class="tagline">Forge an empire across the ages</p>
+            <p class="lede">Real-time strategy, from hoplites to tanks. Nine empires, up to eight players, a new map every match.</p>
+            <div class="call">
                 <div class="actions">
                     <a class="button primary" href="play/">Play in your browser</a>
                     <a class="button" id="hero-download" href="#download">Download for desktop</a>
                 </div>
                 <p class="release-line" id="release-line">Windows &middot; macOS &middot; Linux &middot; Browser</p>
+                <p class="release-line needs-computer">Played with a mouse and a keyboard, so on a computer</p>
+            </div>
+            <!-- The six ages the game's own title screen goes through. Only the
+                 one shown is fetched; scenes.js fetches another when it is chosen. -->
+            <div class="scenes" role="group" aria-label="Choose the painting">
+                <button type="button" data-scene="thebes" aria-pressed="false" aria-label="Thebes at dawn"></button>
+                <button type="button" data-scene="rome" aria-pressed="false" aria-label="A Roman triumph"></button>
+                <button type="button" data-scene="lantern" aria-pressed="true" aria-label="The first lantern"></button>
+                <button type="button" data-scene="harbor" aria-pressed="false" aria-label="An imperial harbour"></button>
+                <button type="button" data-scene="express" aria-pressed="false" aria-label="The morning express"></button>
+                <button type="button" data-scene="terrace" aria-pressed="false" aria-label="A skyline at sunset"></button>
             </div>
         </section>
 
-        <section class="features" id="features">
+        <section class="intro" id="features">
             <h2>The game</h2>
-            <div class="divider" aria-hidden="true"><span></span></div>
             <figure class="shot">
-                <img src="img/versailles.webp" alt="A French city in the Enlightenment Age, seen in play. Brick streets join a clock tower, a library, a church, a university, farms and a dockyard on the shore, and the Colossus stands on the left. Resources and the ruler, Louis XIV, run along the top. The city's panel and orders are at the bottom, and every empire's age, score and wonders are listed above the minimap." loading="lazy" width="1600" height="900">
+                <picture><source media="(max-width: 640px)" srcset="img/versailles-small.webp"><img src="img/versailles.webp" alt="A French city in the Enlightenment Age, seen in play. Brick streets join a clock tower, a library, a church, a university, farms and a dockyard on the shore, and the Colossus stands on the left. Resources and the ruler, Louis XIV, run along the top. The city's panel and orders are at the bottom, and every empire's age, score and wonders are listed above the minimap." loading="lazy" width="1600" height="900"></picture>
                 <figcaption>Versailles, forty-six minutes in.</figcaption>
             </figure>
-            <div class="feature-grid">
+        </section>
+        <section class="chapter left">
+            <picture><source media="(max-width: 899px)" srcset="img/thebes-small.webp"><img class="paint" src="img/thebes-arch.webp" alt="" loading="lazy" width="1920" height="1080"></picture>
+            <div class="words">
                 <article class="feature">
                     <h3>Economy</h3>
                     <p>Farms, lumber camps, mines and fishing boats. Roads lay themselves, and idle citizens find work.</p>
@@ -79,6 +90,11 @@
                     <h3>Ages</h3>
                     <p>Eight ages in four eras. Horsemen become knights, then cuirassiers, then tanks. Four lines of research: military, civic, commerce and science.</p>
                 </article>
+            </div>
+        </section>
+        <section class="chapter right">
+            <picture><source media="(max-width: 899px)" srcset="img/express-small.webp"><img class="paint" src="img/express-wide.webp" alt="" loading="lazy" width="1920" height="1223"></picture>
+            <div class="words">
                 <article class="feature">
                     <h3>Wonders</h3>
                     <p>Seventeen, from the Hanging Gardens to the Cosmodrome. There is only one of each in the world, so finish yours first.</p>
@@ -91,6 +107,26 @@
                     <h3>Walls</h3>
                     <p>Click two points on your border and citizens build the wall between them. Gates appear where roads cross. Arm them with arrow slits, and later machine guns.</p>
                 </article>
+            </div>
+        </section>
+
+        <section class="reel" aria-label="Screenshots">
+            <figure>
+                <picture><source media="(max-width: 640px)" srcset="img/crossing-small.webp"><img src="img/crossing.webp" alt="Soldiers in blue fill a cluster of rowing boats on a wide river. On the other bank a block of spearmen in orange waits for them." loading="lazy" width="1120" height="630"></picture>
+                <figcaption>No bridge, so everyone rows.</figcaption>
+            </figure>
+            <figure>
+                <picture><source media="(max-width: 640px)" srcset="img/gate-small.webp"><img src="img/gate.webp" alt="Infantry in red press up to the gate of a stone wall, with archers, knights and trebuchets behind them. Defenders in teal hold the gate and shoot from inside, where a tiered castle and a barracks are burning." loading="lazy" width="1120" height="630"></picture>
+                <figcaption>A walled town holds its gate.</figcaption>
+            </figure>
+            <figure>
+                <picture><source media="(max-width: 640px)" srcset="img/night-small.webp"><img src="img/night.webp" alt="A modern city in the snow at night. Lit towers with curved tiled eaves, a pagoda and a clock tower stand along paved roads, and the Taj Mahal is in its garden on the left." loading="lazy" width="1120" height="630"></picture>
+                <figcaption>The Taj Mahal, in the snow.</figcaption>
+            </figure>
+        </section>
+        <section class="chapter left">
+            <picture><source media="(max-width: 899px)" srcset="img/rome-small.webp"><img class="paint" src="img/rome-arch.webp" alt="" loading="lazy" width="1920" height="1080"></picture>
+            <div class="words">
                 <article class="feature">
                     <h3>Conquest</h3>
                     <p>Cities are captured, not razed. Four ways to win: take the capitals, take every city, hold 60% of the settled land for three minutes, or hold six wonders.</p>
@@ -106,94 +142,78 @@
             </div>
         </section>
 
-        <section class="gallery" aria-label="Screenshots">
-            <figure>
-                <img src="img/crossing.webp" alt="Soldiers in blue fill a cluster of rowing boats on a wide river. On the other bank a block of spearmen in orange waits for them." loading="lazy" width="1120" height="630">
-                <figcaption>No bridge, so everyone rows.</figcaption>
-            </figure>
-            <figure>
-                <img src="img/gate.webp" alt="Infantry in red press up to the gate of a stone wall, with archers, knights and trebuchets behind them. Defenders in teal hold the gate and shoot from inside, where a tiered castle and a barracks are burning." loading="lazy" width="1120" height="630">
-                <figcaption>A walled town holds its gate.</figcaption>
-            </figure>
-            <figure>
-                <img src="img/night.webp" alt="A modern city in the snow at night. Lit towers with curved tiled eaves, a pagoda and a clock tower stand along paved roads, and the Taj Mahal is in its garden on the left." loading="lazy" width="1120" height="630">
-                <figcaption>The Taj Mahal, in the snow.</figcaption>
-            </figure>
-        </section>
-
         <section class="empires" id="empires">
             <h2>Nine empires</h2>
-            <div class="divider" aria-hidden="true"><span></span></div>
             <p class="section-note">Each has bonuses of its own, and each leader adds more.</p>
-            <div class="empire-grid">
+            <div class="wall">
                 <article class="empire">
                     <div class="leaders">
-                        <img src="play/assets/sprites/portraits/leader_elizabeth.png" alt="Elizabeth I" loading="lazy" width="72" height="72">
-                        <img src="play/assets/sprites/portraits/leader_victoria.png" alt="Victoria" loading="lazy" width="72" height="72">
+                        <img src="img/leaders/elizabeth.webp" alt="Elizabeth I" loading="lazy" width="192" height="192">
+                        <img src="img/leaders/victoria.webp" alt="Victoria" loading="lazy" width="192" height="192">
                     </div>
                     <h3>British Empire</h3>
                     <p>Elizabeth I &middot; Victoria</p>
                 </article>
                 <article class="empire">
                     <div class="leaders">
-                        <img src="play/assets/sprites/portraits/leader_qin_shi_huang.png" alt="Qin Shi Huang" loading="lazy" width="72" height="72">
-                        <img src="play/assets/sprites/portraits/leader_wu_zetian.png" alt="Wu Zetian" loading="lazy" width="72" height="72">
+                        <img src="img/leaders/qin_shi_huang.webp" alt="Qin Shi Huang" loading="lazy" width="192" height="192">
+                        <img src="img/leaders/wu_zetian.webp" alt="Wu Zetian" loading="lazy" width="192" height="192">
                     </div>
                     <h3>Chinese Empire</h3>
                     <p>Qin Shi Huang &middot; Wu Zetian</p>
                 </article>
                 <article class="empire">
                     <div class="leaders">
-                        <img src="play/assets/sprites/portraits/leader_louis_xiv.png" alt="Louis XIV" loading="lazy" width="72" height="72">
-                        <img src="play/assets/sprites/portraits/leader_napoleon.png" alt="Napoleon" loading="lazy" width="72" height="72">
+                        <img src="img/leaders/louis_xiv.webp" alt="Louis XIV" loading="lazy" width="192" height="192">
+                        <img src="img/leaders/napoleon.webp" alt="Napoleon" loading="lazy" width="192" height="192">
                     </div>
                     <h3>French Empire</h3>
                     <p>Louis XIV &middot; Napoleon</p>
                 </article>
                 <article class="empire">
                     <div class="leaders">
-                        <img src="play/assets/sprites/portraits/leader_alexander.png" alt="Alexander" loading="lazy" width="72" height="72">
-                        <img src="play/assets/sprites/portraits/leader_pericles.png" alt="Pericles" loading="lazy" width="72" height="72">
+                        <img src="img/leaders/alexander.webp" alt="Alexander" loading="lazy" width="192" height="192">
+                        <img src="img/leaders/pericles.webp" alt="Pericles" loading="lazy" width="192" height="192">
                     </div>
                     <h3>Greek City-States</h3>
                     <p>Alexander &middot; Pericles</p>
                 </article>
                 <article class="empire">
                     <div class="leaders">
-                        <img src="play/assets/sprites/portraits/leader_nobunaga.png" alt="Oda Nobunaga" loading="lazy" width="72" height="72">
-                        <img src="play/assets/sprites/portraits/leader_tokugawa.png" alt="Tokugawa Ieyasu" loading="lazy" width="72" height="72">
+                        <img src="img/leaders/nobunaga.webp" alt="Oda Nobunaga" loading="lazy" width="192" height="192">
+                        <img src="img/leaders/tokugawa.webp" alt="Tokugawa Ieyasu" loading="lazy" width="192" height="192">
                     </div>
                     <h3>Japanese Shogunate</h3>
                     <p>Oda Nobunaga &middot; Tokugawa Ieyasu</p>
                 </article>
                 <article class="empire">
                     <div class="leaders">
-                        <img src="play/assets/sprites/portraits/leader_sejong.png" alt="Sejong" loading="lazy" width="72" height="72">
-                        <img src="play/assets/sprites/portraits/leader_yi_sun_sin.png" alt="Yi Sun-sin" loading="lazy" width="72" height="72">
+                        <img src="img/leaders/sejong.webp" alt="Sejong" loading="lazy" width="192" height="192">
+                        <img src="img/leaders/yi_sun_sin.webp" alt="Yi Sun-sin" loading="lazy" width="192" height="192">
                     </div>
                     <h3>Korean Kingdom</h3>
                     <p>Sejong &middot; Yi Sun-sin</p>
                 </article>
                 <article class="empire">
                     <div class="leaders">
-                        <img src="play/assets/sprites/portraits/leader_julius_caesar.png" alt="Julius Caesar" loading="lazy" width="72" height="72">
-                        <img src="play/assets/sprites/portraits/leader_augustus.png" alt="Augustus" loading="lazy" width="72" height="72">
+                        <img src="img/leaders/julius_caesar.webp" alt="Julius Caesar" loading="lazy" width="192" height="192">
+                        <img src="img/leaders/augustus.webp" alt="Augustus" loading="lazy" width="192" height="192">
                     </div>
                     <h3>Roman Empire</h3>
                     <p>Julius Caesar &middot; Augustus</p>
                 </article>
                 <article class="empire">
                     <div class="leaders">
-                        <img src="play/assets/sprites/portraits/leader_ivan_the_terrible.png" alt="Ivan IV" loading="lazy" width="72" height="72">
-                        <img src="play/assets/sprites/portraits/leader_peter_the_great.png" alt="Peter I" loading="lazy" width="72" height="72">
+                        <img src="img/leaders/ivan_the_terrible.webp" alt="Ivan IV" loading="lazy" width="192" height="192">
+                        <img src="img/leaders/peter_the_great.webp" alt="Peter I" loading="lazy" width="192" height="192">
                     </div>
                     <h3>Russian Empire</h3>
                     <p>Ivan IV &middot; Peter I</p>
                 </article>
                 <article class="empire">
                     <div class="leaders">
-                        <img src="play/assets/sprites/portraits/leader_isabella.png" alt="Isabella I" loading="lazy" width="72" height="72">
-                        <img src="play/assets/sprites/portraits/leader_philip_ii.png" alt="Philip II" loading="lazy" width="72" height="72">
+                        <img src="img/leaders/isabella.webp" alt="Isabella I" loading="lazy" width="192" height="192">
+                        <img src="img/leaders/philip_ii.webp" alt="Philip II" loading="lazy" width="192" height="192">
                     </div>
                     <h3>Spanish Empire</h3>
                     <p>Isabella I &middot; Philip II</p>
@@ -202,8 +222,8 @@
         </section>
 
         <section class="download" id="download">
+            <picture><source media="(max-width: 640px)" srcset="img/terrace-small.webp"><img class="paint" src="img/terrace-wide.webp" alt="" loading="lazy" width="1920" height="1223"></picture>
             <h2>Download</h2>
-            <div class="divider" aria-hidden="true"><span></span></div>
             <p class="section-note" id="download-status">Free. No installer, no account.</p>
             <div class="download-grid">
                 <article class="download-card" data-platform="windows">
@@ -242,34 +262,8 @@
         <p><a href="wiki/">Wiki</a> &middot; <a href="https://github.com/Nikolay-Pomytkin/rise-of-empires">Source on GitHub</a> &middot; <a href="terms/#licensing">Licensing</a></p>
     </footer>
 
-    <!-- Compass rose, shared by the header and the hero. Matches the game's loading screen. -->
-    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-        <defs>
-            <g id="rose-minor">
-                <polygon points="60,60 54.7,54.7 60,28.6" fill="#f2d492"/>
-                <polygon points="60,60 60,28.6 65.3,54.7" fill="#84683a"/>
-            </g>
-            <g id="rose-major">
-                <polygon points="60,60 53.2,53.2 60,12.1" fill="#f2d492"/>
-                <polygon points="60,60 60,12.1 66.8,53.2" fill="#84683a"/>
-            </g>
-            <symbol id="rose" viewBox="0 0 120 120">
-                <circle cx="60" cy="60" r="57" fill="rgba(7,13,20,0.8)" stroke="#d4b068" stroke-width="1.5"/>
-                <circle cx="60" cy="60" r="49" fill="none" stroke="#84683a" stroke-width="1"/>
-                <circle cx="60" cy="60" r="53" fill="none" stroke="#84683a" stroke-width="5" stroke-dasharray="1 4.2"/>
-                <use href="#rose-minor" transform="rotate(45 60 60)"/>
-                <use href="#rose-minor" transform="rotate(135 60 60)"/>
-                <use href="#rose-minor" transform="rotate(225 60 60)"/>
-                <use href="#rose-minor" transform="rotate(315 60 60)"/>
-                <use href="#rose-major"/>
-                <use href="#rose-major" transform="rotate(90 60 60)"/>
-                <use href="#rose-major" transform="rotate(180 60 60)"/>
-                <use href="#rose-major" transform="rotate(270 60 60)"/>
-                <circle cx="60" cy="60" r="4" fill="#070d14" stroke="#d4b068"/>
-            </symbol>
-        </defs>
-    </svg>
 
+    <script src="scenes.js" defer></script>
     <script src="downloads.js" defer></script>
     <script src="ref.js" defer></script>
 </body>

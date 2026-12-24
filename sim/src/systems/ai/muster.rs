@@ -25,6 +25,9 @@ const PRIDE: f32 = 50.;
 const TOO_FEW: f32 = 0.05;
 /// Infantry are at least this share of it: they take cities.
 const INFANTRY: f32 = 0.25;
+/// The share of its blows that a soldier who strikes hand to hand gets in at
+/// a faster one who rides off to load: what staged fights come to.
+const CATCHES: f32 = 0.09;
 /// With at least this share of it on horseback, its stable comes before the
 /// rest of its army. Knowing nobody it wants a third.
 const RIDERS: f32 = 0.4;
@@ -67,10 +70,17 @@ impl<'d> Fighter<'d> {
 /// to come up. After that each side wears the other down in proportion to its
 /// own numbers, so that numbers count twice (Lanchester's square law).
 /// `tests/counters.rs` holds this against fights the sim plays.
+///
+/// If `other` rides off from `one`, it is seldom struck. Not so the other
+/// way round: in an army of several kinds somebody else gets those blows,
+/// and in staged fights such an army does no better for its riders.
 fn fares(one: &Fighter, other: &Fighter) -> f32 {
     let count = |f: &Fighter| 1000. / f.def.cost.total().max(1) as f32;
     let (ones, others) = (count(one), count(other));
-    let (ours, theirs) = (one.harm(other), other.harm(one));
+    let slips_away =
+        other.def.skirmishes && !one.def.is_ranged() && one.def.speed < other.def.speed;
+    let ours = one.harm(other) * if slips_away { CATCHES } else { 1. };
+    let theirs = other.harm(one);
     let (mut left, mut right) = (ones, others);
     let reach = one.def.attack_range - other.def.attack_range;
     if reach > 0. {

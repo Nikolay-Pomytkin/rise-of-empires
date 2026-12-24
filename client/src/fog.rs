@@ -20,14 +20,24 @@
 //! The fog is presentation, like the rest of the client: every client runs the
 //! whole deterministic sim, so the fog only decides what this player is shown.
 //! It never feeds back into the sim. It updates once per sim tick, from the
-//! latest snapshot.
+//! latest snapshot, and only where a viewer came, went or moved: late in a
+//! match hundreds of units and buildings see, and most stand still.
+
+use std::collections::HashSet;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::ecs::system::NonSend;
 use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
-use bevy::render::render_resource::{AsBindGroup, Extent3d, TextureDimension, TextureFormat};
+use bevy::render::render_asset::RenderAssets;
+use bevy::render::render_resource::{
+    AsBindGroup, Extent3d, Origin3d, TexelCopyBufferLayout, TexelCopyTextureInfo, TextureDimension,
+    TextureFormat,
+};
+use bevy::render::renderer::RenderQueue;
+use bevy::render::texture::GpuImage;
+use bevy::render::{ExtractSchedule, MainWorld, Render, RenderApp, RenderSystems};
 use bevy::shader::ShaderRef;
 use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dPlugin};
 use shared::{EntityType, PlayerId, WorldSnapshot};
@@ -89,11 +99,29 @@ pub(crate) fn inside_territory(claims: &[shared::Claim], player: PlayerId, p: Ve
     best
 }
 
+/// A rectangle of tiles: its first column and row, then its last.
+type Area = (usize, usize, usize, usize);
+
+/// How wide the squares are that sight is worked out in, in tiles
+/// ([`FogOfWar::restamp`]).
+const BLOCK: usize = 32;
+
+/// How far from the frontier the unexplored side is shaded, in tiles
+/// ([`mark_edge`]).
+const EDGE: usize = 12;
+
 pub struct FogPlugin;
 
 impl Plugin for FogPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(Material2dPlugin::<FogMaterial>::default())
+        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+            render_app
+                .init_resource::<FogPatches>()
+                .add_systems(ExtractSchedule, take_patches)
+                .add_systems(Render, upload_patches.in_set(RenderSystems::Queue));
+        }
+        app.init_resource::<FogPatches>()
+            .add_plugins(Material2dPlugin::<FogMaterial>::default())
             .add_systems(
                 Update,
                 update_fog
@@ -101,6 +129,85 @@ impl Plugin for FogPlugin {
                     .before(crate::presentation::sync_presentation)
                     .run_if(in_state(GameState::InGame).or_else(in_state(GameState::Paused))),
             );
+    }
+}
+
+/// The parts of the fog's texture that changed, on their way to the graphics
+/// card. Marking the image changed instead would make the whole texture anew,
+/// twenty times a second.
+#[derive(Resource, Default)]
+pub(crate) struct FogPatches {
+    image: AssetId<Image>,
+    parts: Vec<Patch>,
+}
+
+struct Patch {
+    at: UVec2,
+    size: UVec2,
+    pixels: Vec<u8>,
+}
+
+impl Patch {
+    /// What `image`, `side` tiles across, shows in `area`.
+    fn cut(image: &Image, side: usize, (c0, r0, c1, r1): Area) -> Option<Self> {
+        let data = image.data.as_ref()?;
+        let size = UVec2::new((c1 - c0 + 1) as u32, (r1 - r0 + 1) as u32);
+        let mut pixels = Vec::with_capacity((size.x * size.y * 4) as usize);
+        for row in r0..=r1 {
+            let from = (row * side + c0) * 4;
+            pixels.extend_from_slice(&data[from..from + size.x as usize * 4]);
+        }
+        Some(Self {
+            at: UVec2::new(c0 as u32, r0 as u32),
+            size,
+            pixels,
+        })
+    }
+}
+
+fn take_patches(mut main: ResMut<MainWorld>, mut patches: ResMut<FogPatches>) {
+    let mut new = main.resource_mut::<FogPatches>();
+    if new.parts.is_empty() {
+        return;
+    }
+    if patches.image != new.image {
+        // Another match's fog.
+        patches.image = new.image;
+        patches.parts.clear();
+    }
+    patches.parts.append(&mut new.parts);
+}
+
+fn upload_patches(
+    mut patches: ResMut<FogPatches>,
+    images: Res<RenderAssets<GpuImage>>,
+    queue: Res<RenderQueue>,
+) {
+    let Some(image) = images.get(patches.image) else {
+        return;
+    };
+    for patch in patches.parts.drain(..) {
+        queue.write_texture(
+            TexelCopyTextureInfo {
+                origin: Origin3d {
+                    x: patch.at.x,
+                    y: patch.at.y,
+                    z: 0,
+                },
+                ..image.texture.as_image_copy()
+            },
+            &patch.pixels,
+            TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(patch.size.x * 4),
+                rows_per_image: None,
+            },
+            Extent3d {
+                width: patch.size.x,
+                height: patch.size.y,
+                depth_or_array_layers: 1,
+            },
+        );
     }
 }
 
@@ -151,9 +258,8 @@ pub struct FogOfWar {
     explored: Vec<f32>,
     /// How much each tile is in sight this tick, 0..=1 (soft at the edges).
     sight: Vec<f32>,
-    /// Tiles touched by the last update, as (min col, min row, max col, max
-    /// row), so the next update only clears and redraws that area.
-    stamped: Option<(usize, usize, usize, usize)>,
+    /// Who saw what at the last update, as grid position and sight radius.
+    viewers: Vec<(Vec2, f32)>,
     last_tick: Option<u64>,
     image: Handle<Image>,
     /// The overlay's material. Touched whenever the image changes: a 2D
@@ -179,7 +285,7 @@ impl FogOfWar {
             side,
             explored: vec![0.0; side * side],
             sight: vec![0.0; side * side],
-            stamped: None,
+            viewers: Vec::new(),
             last_tick: None,
             image,
             material,
@@ -230,7 +336,7 @@ impl FogOfWar {
     pub fn forget(&mut self) {
         self.explored.fill(0.0);
         self.sight.fill(0.0);
-        self.stamped = None;
+        self.viewers.clear();
         self.last_tick = None;
         self.explored_claims.clear();
     }
@@ -345,53 +451,71 @@ impl FogOfWar {
         base * (1.0 - self.sight[index])
     }
 
-    /// Recompute sight from `viewers` (grid position, sight radius in tiles).
-    /// Returns the tile area that changed, if any.
-    pub(crate) fn restamp(
-        &mut self,
-        viewers: &[(Vec2, f32)],
-    ) -> Option<(usize, usize, usize, usize)> {
-        if let Some((c0, r0, c1, r1)) = self.stamped {
-            for row in r0..=r1 {
-                self.sight[row * self.side + c0..=row * self.side + c1].fill(0.0);
+    /// The tiles that a viewer sees anything of.
+    fn reach(&self, (at, radius): (Vec2, f32)) -> Area {
+        let reach = (radius + FADE / 2.0).ceil() as i32 + 1;
+        let on = |tile: i32| (tile + self.half).clamp(0, self.side as i32 - 1) as usize;
+        let (x, z) = (at.x.round() as i32, at.y.round() as i32);
+        (on(x - reach), on(z - reach), on(x + reach), on(z + reach))
+    }
+
+    /// Bring sight up to date with `viewers` (grid position, sight radius in
+    /// tiles). It is worked out again only in the blocks that one who came,
+    /// went or moved can see into. Returns those, the ones side by side in
+    /// one area.
+    pub(crate) fn restamp(&mut self, viewers: &[(Vec2, f32)]) -> Vec<Area> {
+        let key = |&(at, radius): &(Vec2, f32)| [at.x, at.y, radius].map(f32::to_bits);
+        let before: HashSet<_> = self.viewers.iter().map(key).collect();
+        let now: HashSet<_> = viewers.iter().map(key).collect();
+        let gone = self.viewers.iter().filter(|v| !now.contains(&key(v)));
+        let new = viewers.iter().filter(|v| !before.contains(&key(v)));
+        let across = self.side.div_ceil(BLOCK);
+        let mut stale = vec![false; across * across];
+        for &viewer in gone.chain(new) {
+            let (c0, r0, c1, r1) = self.reach(viewer);
+            for row in r0 / BLOCK..=r1 / BLOCK {
+                stale[row * across..][c0 / BLOCK..=c1 / BLOCK].fill(true);
             }
         }
-        let max = self.side as i32 - 1;
-        let mut area: Option<(usize, usize, usize, usize)> = None;
-        for &(at, radius) in viewers {
-            let reach = (radius + FADE / 2.0).ceil() as i32 + 1;
-            let (cx, cz) = (
-                at.x.round() as i32 + self.half,
-                at.y.round() as i32 + self.half,
-            );
-            let (c0, c1) = ((cx - reach).clamp(0, max), (cx + reach).clamp(0, max));
-            let (r0, r1) = ((cz - reach).clamp(0, max), (cz + reach).clamp(0, max));
-            for row in r0..=r1 {
-                for col in c0..=c1 {
-                    let tile = Vec2::new((col - self.half) as f32, (row - self.half) as f32);
-                    let amount = sight_amount(radius, tile.distance(at));
-                    if amount <= 0.0 {
-                        continue;
+        self.viewers = viewers.to_vec();
+
+        let mut areas = Vec::new();
+        let last = |block: usize| ((block + 1) * BLOCK).min(self.side) - 1;
+        for (row, blocks) in stale.chunks_exact(across).enumerate() {
+            let mut col = 0;
+            for run in blocks.chunk_by(|a, b| a == b) {
+                if run[0] {
+                    let end = col + run.len() - 1;
+                    areas.push((col * BLOCK, row * BLOCK, last(end), last(row)));
+                }
+                col += run.len();
+            }
+        }
+        let reaches: Vec<_> = viewers.iter().map(|&v| (v, self.reach(v))).collect();
+        for &(a0, b0, a1, b1) in &areas {
+            for row in b0..=b1 {
+                self.sight[row * self.side + a0..=row * self.side + a1].fill(0.0);
+            }
+            for &((at, radius), (c0, r0, c1, r1)) in &reaches {
+                for row in r0.max(b0)..=r1.min(b1) {
+                    for col in c0.max(a0)..=c1.min(a1) {
+                        let tile = IVec2::new(col as i32, row as i32) - self.half;
+                        let amount = sight_amount(radius, tile.as_vec2().distance(at));
+                        if amount > 0.0 {
+                            let i = row * self.side + col;
+                            self.sight[i] = self.sight[i].max(amount);
+                            self.explored[i] = self.explored[i].max(amount);
+                        }
                     }
-                    let i = row as usize * self.side + col as usize;
-                    self.sight[i] = self.sight[i].max(amount);
-                    self.explored[i] = self.explored[i].max(amount);
                 }
             }
-            let rect = (c0 as usize, r0 as usize, c1 as usize, r1 as usize);
-            area = Some(area.map_or(rect, |a| union(a, rect)));
         }
-        let changed = match (self.stamped, area) {
-            (Some(a), Some(b)) => Some(union(a, b)),
-            (a, b) => a.or(b),
-        };
-        self.stamped = area;
-        changed
+        areas
     }
 
     /// Red and green keep memory separate from live sight. Alpha is the
     /// minimap's original dimming. Blue shades the opaque side of the edge.
-    fn paint(&self, image: &mut Image, area: (usize, usize, usize, usize), reset: bool) {
+    fn paint(&self, image: &mut Image, area: Area, reset: bool) {
         let Some(data) = image.data.as_mut() else {
             return;
         };
@@ -417,6 +541,18 @@ impl FogOfWar {
         }
     }
 
+    /// Every tile that painting `area` may change: a frontier in it shades the
+    /// ground beyond.
+    fn shaded_from(&self, (c0, r0, c1, r1): Area) -> Area {
+        let last = self.side - 1;
+        (
+            c0.saturating_sub(EDGE),
+            r0.saturating_sub(EDGE),
+            (c1 + EDGE).min(last),
+            (r1 + EDGE).min(last),
+        )
+    }
+
     fn on_frontier(&self, i: usize, col: usize) -> bool {
         (col > 0 && self.explored[i - 1] < 0.5)
             || (col + 1 < self.side && self.explored[i + 1] < 0.5)
@@ -425,15 +561,14 @@ impl FogOfWar {
     }
 }
 
-/// Distance to the nearest known tile, fading to zero over twelve tiles.
+/// Distance to the nearest known tile, fading to zero over [`EDGE`] tiles.
 /// It never affects opacity, the minimap or knowledge. No map-wide blur.
 fn mark_edge(data: &mut [u8], side: usize, x: usize, y: usize) {
-    const R: usize = 12;
-    for row in y.saturating_sub(R)..=(y + R).min(side - 1) {
-        for col in x.saturating_sub(R)..=(x + R).min(side - 1) {
+    for row in y.saturating_sub(EDGE)..=(y + EDGE).min(side - 1) {
+        for col in x.saturating_sub(EDGE)..=(x + EDGE).min(side - 1) {
             let d2 = row.abs_diff(y).pow(2) + col.abs_diff(x).pow(2);
-            if d2 < R * R {
-                let proximity = (255.0 * (1.0 - (d2 as f32).sqrt() / R as f32)).round() as u8;
+            if d2 < EDGE * EDGE {
+                let proximity = (255.0 * (1.0 - (d2 as f32).sqrt() / EDGE as f32)).round() as u8;
                 let channel = &mut data[(row * side + col) * 4 + 2];
                 *channel = (*channel).max(proximity);
             }
@@ -478,13 +613,6 @@ fn weather_tile() -> Image {
         ..ImageSamplerDescriptor::linear()
     });
     tile
-}
-
-fn union(
-    a: (usize, usize, usize, usize),
-    b: (usize, usize, usize, usize),
-) -> (usize, usize, usize, usize) {
-    (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))
 }
 
 /// Create the fog resource and its overlay mesh for a map of `half` tiles.
@@ -571,13 +699,14 @@ fn viewers(snapshot: &WorldSnapshot, session: &SimSession, player: PlayerId) -> 
         .collect()
 }
 
-fn update_fog(
+pub(crate) fn update_fog(
     fog: Option<ResMut<FogOfWar>>,
     session: NonSend<SimSession>,
     selection: Res<SelectionState>,
     settings: Res<Settings>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<FogMaterial>>,
+    mut patches: ResMut<FogPatches>,
 ) {
     let Some(mut fog) = fog else {
         return;
@@ -627,23 +756,29 @@ fn update_fog(
     fog.last_tick = Some(snapshot.tick);
 
     let viewers = viewers(snapshot, &session, selection.active_player);
-    let changed = fog.restamp(&viewers);
+    let areas = fog.restamp(&viewers);
     let borders_explored = session
         .info
         .as_ref()
         .is_some_and(|info| fog.explore_territory(info.territory(), selection.active_player));
     let everything_explored = fog.reveals_map && fog.explore_everything();
-    let area = if toggled || reset || borders_explored || everything_explored {
+    if toggled || reset || borders_explored || everything_explored {
         fog.shown_revealed = fog.revealed();
-        Some((0, 0, fog.side - 1, fog.side - 1))
-    } else {
-        changed
-    };
-    let Some(area) = area else {
+        // All of it, in a texture made anew. (The material was touched above,
+        // so it takes that one up.)
+        if let Some(mut image) = images.get_mut(&fog.image) {
+            fog.paint(&mut image, (0, 0, fog.side - 1, fog.side - 1), reset);
+        }
+        return;
+    }
+    let Some(image) = images.get_mut_untracked(&fog.image) else {
         return;
     };
-    if let Some(mut image) = images.get_mut(&fog.image) {
-        fog.paint(&mut image, area, reset);
+    patches.image = fog.image.id();
+    for area in areas {
+        fog.paint(image, area, false);
+        let part = Patch::cut(image, fog.side, fog.shaded_from(area));
+        patches.parts.extend(part);
     }
 }
 
@@ -740,8 +875,9 @@ mod tests {
         assert_eq!((known, live, alpha), (0, 0, 255));
         assert_eq!(pixel(&image, 40), [0, 0, 0, 255]);
 
-        let changed = fog.restamp(&[(Vec2::new(-20., 0.), 4.)]).unwrap();
-        fog.paint(&mut image, changed, false);
+        for changed in fog.restamp(&[(Vec2::new(-20., 0.), 4.)]) {
+            fog.paint(&mut image, changed, false);
+        }
         let [known, live, _, alpha] = pixel(&image, 20);
         assert_eq!((known, live, alpha), (255, 0, 128));
         assert_eq!(pixel(&image, 0)[3], 0);
@@ -1003,13 +1139,117 @@ mod tests {
     }
 
     #[test]
-    fn restamp_reports_old_and_new_areas() {
-        let mut fog = fog(16);
-        let first = fog.restamp(&[(Vec2::new(0.0, 0.0), 2.0)]).unwrap();
-        let second = fog.restamp(&[(Vec2::new(10.0, 0.0), 2.0)]).unwrap();
-        // The second update must clear where the viewer was, too.
-        assert!(second.0 <= first.0 && second.2 >= 10 + 16);
-        assert!(fog.restamp(&[]).is_some());
-        assert_eq!(fog.restamp(&[]), None);
+    fn restamp_reports_where_a_viewer_was_and_where_it_is() {
+        let mut fog = fog(100);
+        let covers = |areas: &[Area], x: usize, z: usize| {
+            areas
+                .iter()
+                .any(|&(c0, r0, c1, r1)| (c0..=c1).contains(&x) && (r0..=r1).contains(&z))
+        };
+        let still = (Vec2::new(-80.0, 80.0), 5.0);
+        fog.restamp(&[still, (Vec2::ZERO, 2.0)]);
+        let moved = fog.restamp(&[still, (Vec2::new(60.0, 0.0), 2.0)]);
+        assert!(covers(&moved, 100, 100) && covers(&moved, 160, 100));
+        // One that stands still is left alone, wherever it is in the list.
+        assert!(!covers(&moved, 20, 180));
+        assert_eq!(fog.tile(-80, 80), Knowledge::InSight);
+        assert!(fog
+            .restamp(&[(Vec2::new(60.0, 0.0), 2.0), still])
+            .is_empty());
+        assert!(covers(&fog.restamp(&[still]), 160, 100));
+        assert!(!fog.restamp(&[]).is_empty());
+        assert!(fog.restamp(&[]).is_empty());
+    }
+
+    /// Sight and memory worked out from nothing but who sees what now.
+    fn stamp_afresh(fog: &mut FogOfWar, viewers: &[(Vec2, f32)]) {
+        fog.sight.fill(0.0);
+        for z in -fog.half..=fog.half {
+            for x in -fog.half..=fog.half {
+                let tile = Vec2::new(x as f32, z as f32);
+                let i = fog.index(x, z).unwrap();
+                for &(at, radius) in viewers {
+                    let amount = sight_amount(radius, tile.distance(at));
+                    fog.sight[i] = fog.sight[i].max(amount);
+                    fog.explored[i] = fog.explored[i].max(amount);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_match_looks_the_same_as_if_all_of_it_were_drawn_each_tick() {
+        const HALF: i32 = 60;
+        const SIDE: usize = HALF as usize * 2 + 1;
+        const ALL: Area = (0, 0, SIDE - 1, SIDE - 1);
+        let blank = || {
+            Image::new_fill(
+                Extent3d {
+                    width: SIDE as u32,
+                    height: SIDE as u32,
+                    depth_or_array_layers: 1,
+                },
+                TextureDimension::D2,
+                &[0, 0, 0, 255],
+                TextureFormat::Rgba8Unorm,
+                RenderAssetUsages::MAIN_WORLD,
+            )
+        };
+        let (mut fog, mut fog_afresh) = (fog(HALF), super::tests::fog(HALF));
+        let (mut image, mut afresh) = (blank(), blank());
+        // Buildings that stand, soldiers that march, a ship at the map's edge.
+        let mut dice = 7u32;
+        let mut roll = |sides: u32| {
+            dice = dice.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (dice >> 16) % sides
+        };
+        let mut army: Vec<(Vec2, f32, Vec2)> = (0..40)
+            .map(|i| {
+                let at = Vec2::new(roll(110) as f32 - 55.0, roll(110) as f32 - 55.0);
+                let step = Vec2::new(roll(9) as f32 - 4.0, roll(9) as f32 - 4.0) * 0.06;
+                let step = if i % 3 == 0 { Vec2::ZERO } else { step };
+                (at, 3.0 + roll(6) as f32, step)
+            })
+            .collect();
+        army.push((Vec2::new(60.0, -60.0), 9.0, Vec2::new(-0.2, 0.0)));
+        let viewers = |army: &[(Vec2, f32, Vec2)]| -> Vec<(Vec2, f32)> {
+            army.iter().map(|&(at, radius, _)| (at, radius)).collect()
+        };
+        fog.restamp(&viewers(&army));
+        fog.paint(&mut image, ALL, true);
+        stamp_afresh(&mut fog_afresh, &viewers(&army));
+        fog_afresh.paint(&mut afresh, ALL, true);
+        // What the graphics card has: only ever sent the parts that changed.
+        let mut card = image.data.clone().unwrap();
+        for tick in 0..400 {
+            for (at, _, step) in &mut army {
+                // They halt now and then, as an army does.
+                if roll(4) > 0 {
+                    *at = (*at + *step).clamp(Vec2::splat(-60.0), Vec2::splat(60.0));
+                }
+            }
+            match tick % 40 {
+                // One falls, another is trained, a third learns to see further.
+                11 => drop(army.swap_remove(roll(army.len() as u32) as usize)),
+                23 => army.push((Vec2::new(roll(90) as f32 - 45.0, 5.0), 6.0, Vec2::Y * 0.1)),
+                31 => army[0].1 += 1.0,
+                _ => {}
+            }
+            for area in fog.restamp(&viewers(&army)) {
+                fog.paint(&mut image, area, false);
+                let patch = Patch::cut(&image, SIDE, fog.shaded_from(area)).unwrap();
+                let width = patch.size.x as usize * 4;
+                for (row, pixels) in patch.pixels.chunks_exact(width).enumerate() {
+                    let from = ((patch.at.y as usize + row) * SIDE + patch.at.x as usize) * 4;
+                    card[from..from + width].copy_from_slice(pixels);
+                }
+            }
+            stamp_afresh(&mut fog_afresh, &viewers(&army));
+            fog_afresh.paint(&mut afresh, ALL, false);
+            assert!(fog.sight == fog_afresh.sight, "sight at {tick}");
+            assert!(fog.explored == fog_afresh.explored, "memory at {tick}");
+            assert!(image.data == afresh.data, "texture at {tick}");
+            assert!(Some(&card) == afresh.data.as_ref(), "on the card at {tick}");
+        }
     }
 }

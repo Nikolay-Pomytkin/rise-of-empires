@@ -124,8 +124,11 @@ pub(crate) struct Page {
     pub summary: String,
     /// Where it sits: the section page above it, if any (file, title).
     pub parent: Option<(&'static str, &'static str)>,
-    /// Shown in place of the plain title, if set (a title with a picture).
-    pub heading: Option<String>,
+    /// What the page is about, in a sentence or two under its title.
+    pub lead: Option<String>,
+    /// The painting behind its title, one of `PAINTINGS`. A page without one
+    /// takes its section's.
+    pub painting: Option<&'static str>,
     pub body: String,
 }
 
@@ -135,7 +138,8 @@ impl Page {
             title: title.into(),
             summary: summary.into(),
             parent: None,
-            heading: None,
+            lead: None,
+            painting: None,
             body: String::new(),
         }
     }
@@ -150,14 +154,17 @@ impl Page {
         if let Some((parent, title)) = self.parent {
             let _ = write!(crumbs, r#" / <a href="{parent}">{}</a>"#, esc(title));
         }
-        let heading = self
-            .heading
-            .clone()
-            .unwrap_or_else(|| format!("<h1>{}</h1>", esc(&self.title)));
+        let section = self.parent.map_or(file, |(parent, _)| parent);
+        let painting = self.painting.unwrap_or_else(|| painting(section));
+        let lead = self
+            .lead
+            .as_ref()
+            .map(|lead| format!("\n            <p class=\"lead\">{}</p>", esc(lead)))
+            .unwrap_or_default();
         let crumbs = if file == "index.html" {
             String::new()
         } else {
-            format!(r#"<p class="crumbs">{crumbs}</p>"#)
+            format!("\n            <p class=\"crumbs\">{crumbs}</p>")
         };
         let side = side_nav(file, self.parent.map(|(parent, _)| parent));
         let title = if file == "index.html" {
@@ -180,7 +187,7 @@ impl Page {
 <body class="wiki">
     <header class="topbar">
         <a class="brand" href="../" aria-label="Rise of Empires, home">
-            <svg class="brand-rose" viewBox="0 0 120 120" aria-hidden="true"><use href="#rose"/></svg>
+            <img class="brand-crest" src="../img/crest.svg" alt="" width="56" height="22">
             <span>Rise <small>of</small> Empires</span>
         </a>
         <nav aria-label="Site">
@@ -190,30 +197,48 @@ impl Page {
             <a class="nav-play" href="../play/">Play</a>
         </nav>
     </header>
-    <div class="wiki-layout">
+    <main>
+        <header class="banner">
+            <picture><source media="(max-width: 640px)" srcset="../img/{painting}-small.webp"><img class="paint" src="../img/{painting}-banner.webp" alt="" width="1600" height="625"></picture>{crumbs}
+            <h1>{heading}</h1>{lead}
+        </header>
         <nav class="wiki-side" aria-label="Wiki">
 {side}        </nav>
-        <main class="wiki-main">
-            {crumbs}
-            {heading}
+        <div class="wiki-main">
 {body}
-        </main>
-    </div>
+        </div>
+    </main>
     <footer>
         <p>Generated from the game's data files. <a href="https://github.com/Nikolay-Pomytkin/rise-of-empires">Source on GitHub</a> &middot; <a href="../terms/#licensing">Licensing</a></p>
     </footer>
-{ROSE}
 </body>
 </html>
 "##,
             title = esc(&title),
+            heading = esc(&self.title),
             summary = esc(&self.summary),
             body = self.body,
         )
     }
 }
 
-/// The wiki's sections, in the side bar and on the main page.
+/// The paintings `site/img` has a `-banner` and a `-small` picture of.
+#[cfg(test)]
+const PAINTINGS: [&str; 6] = ["thebes", "rome", "lantern", "harbor", "express", "terrace"];
+
+/// The painting behind the titles of a section's pages.
+fn painting(section: &str) -> &'static str {
+    match section {
+        "economy.html" | "buildings.html" => "thebes",
+        "combat.html" | "victory.html" | "units.html" | "empires.html" => "rome",
+        "rares.html" | "opponents.html" => "lantern",
+        "technologies.html" => "express",
+        "goals.html" | "controls.html" => "terrace",
+        _ => "harbor",
+    }
+}
+
+/// The wiki's sections, in the bar under a page's title and on the main page.
 pub(crate) const SECTIONS: [(&str, &str); 12] = [
     ("economy.html", "Economy"),
     ("rares.html", "Rare resources"),
@@ -552,34 +577,6 @@ pub(crate) fn navbox(title: &str, href: &str, links: &[(String, String)], curren
     html
 }
 
-/// The compass rose the site's header uses (`site/index.html`).
-const ROSE: &str = r##"    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-        <defs>
-            <g id="rose-minor">
-                <polygon points="60,60 54.7,54.7 60,28.6" fill="#f2d492"/>
-                <polygon points="60,60 60,28.6 65.3,54.7" fill="#84683a"/>
-            </g>
-            <g id="rose-major">
-                <polygon points="60,60 53.2,53.2 60,12.1" fill="#f2d492"/>
-                <polygon points="60,60 60,12.1 66.8,53.2" fill="#84683a"/>
-            </g>
-            <symbol id="rose" viewBox="0 0 120 120">
-                <circle cx="60" cy="60" r="57" fill="rgba(7,13,20,0.8)" stroke="#d4b068" stroke-width="1.5"/>
-                <circle cx="60" cy="60" r="49" fill="none" stroke="#84683a" stroke-width="1"/>
-                <circle cx="60" cy="60" r="53" fill="none" stroke="#84683a" stroke-width="5" stroke-dasharray="1 4.2"/>
-                <use href="#rose-minor" transform="rotate(45 60 60)"/>
-                <use href="#rose-minor" transform="rotate(135 60 60)"/>
-                <use href="#rose-minor" transform="rotate(225 60 60)"/>
-                <use href="#rose-minor" transform="rotate(315 60 60)"/>
-                <use href="#rose-major"/>
-                <use href="#rose-major" transform="rotate(90 60 60)"/>
-                <use href="#rose-major" transform="rotate(180 60 60)"/>
-                <use href="#rose-major" transform="rotate(270 60 60)"/>
-                <circle cx="60" cy="60" r="4" fill="#070d14" stroke="#d4b068"/>
-            </symbol>
-        </defs>
-    </svg>"##;
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -603,7 +600,7 @@ mod tests {
         let wiki = wiki();
         for (file, html) in &wiki.pages {
             for href in hrefs(html) {
-                if href.starts_with("http") || href.starts_with("../") || href == "#rose" {
+                if href.starts_with("http") || href.starts_with("../") {
                     continue;
                 }
                 let (target, anchor) = href.split_once('#').unwrap_or((href, ""));
@@ -640,6 +637,27 @@ mod tests {
     }
 
     #[test]
+    fn every_picture_of_the_sites_own_is_there() {
+        let site = Path::new(env!("CARGO_MANIFEST_DIR")).join("../site/img");
+        for painting in PAINTINGS {
+            for size in ["banner", "small"] {
+                assert!(site.join(format!("{painting}-{size}.webp")).is_file());
+            }
+        }
+        for (file, html) in &wiki().pages {
+            let pictures: Vec<&str> = html
+                .split("\"../img/")
+                .skip(1)
+                .map(|rest| &rest[..rest.find('"').unwrap()])
+                .collect();
+            assert!(pictures.len() >= 3, "{file} has no painting");
+            for picture in pictures {
+                assert!(site.join(picture).is_file(), "{file} shows {picture}");
+            }
+        }
+    }
+
+    #[test]
     fn every_unit_building_and_empire_has_a_page() {
         let pages = &wiki().pages;
         for unit in UnitType::ALL {
@@ -658,6 +676,30 @@ mod tests {
         for (file, _) in SECTIONS {
             assert!(pages.contains_key(file), "{file}");
         }
+    }
+
+    #[test]
+    fn every_leader_is_named_with_the_style_they_play_in() {
+        let (data, pages) = (Data::load(), &wiki().pages);
+        let opponents = &pages["opponents.html"];
+        for empire in &data.empires {
+            let page = &pages[&catalogue::empire_page(empire)];
+            for leader in &empire.leaders {
+                let name = esc(&leader.name);
+                for style in catalogue::styles_of(&data, empire, leader) {
+                    // "Victoria as a Merchant", on the empire's page.
+                    let label = style.label();
+                    let says = |a| page.contains(&format!("{name} as {a} {label}"));
+                    assert!(says("a") || says("an"), "{name}: {label}");
+                    // And under the style, on the page about opponents.
+                    let line = format!("<li><b>{label}</b>");
+                    let line = opponents.lines().find(|l| l.starts_with(&line));
+                    assert!(line.unwrap().contains(&format!(">{name}</a>")), "{name}");
+                }
+            }
+        }
+        assert!(pages["french.html"].contains("Napoleon as a Warmonger"));
+        assert!(pages["chinese.html"].contains("Qin Shi Huang as an Isolationist"));
     }
 
     #[test]
@@ -692,7 +734,7 @@ mod tests {
         let squadron = &pages[unit_page(UnitType::Squadron)];
         for wanted in [
             "3 bombs of 100",
-            "150 tiles from its base",
+            "90 tiles from its base",
             "10 oil a flight",
             "Takes off from its base",
             "Fighter-Bomber Squadron",
@@ -708,6 +750,17 @@ mod tests {
             assert!(hits_it(name), "{name} shoots at aircraft");
         }
         assert!(!hits_it("Pikeman"));
+        // One ship of all has guns for it, and nobody says so of another.
+        let ship = format!(
+            "the <a href=\"{}\">Destroyer</a>, and other",
+            unit_page(UnitType::Warship)
+        );
+        assert!(squadron.contains(&ship));
+        let destroyer = "Once it is a Destroyer it has guns for";
+        for unit in UnitType::ALL {
+            let says = pages[unit_page(unit)].contains(destroyer);
+            assert_eq!(says, unit == UnitType::Warship, "{unit:?}");
+        }
         // Their own pages say so too, tier by tier, and nobody else's.
         let says =
             "once it is a Rifleman (75% of its attack) or Machine Gunner (150% of its attack)";

@@ -14,7 +14,7 @@ use shared::{AirPhase, AirState, COVER_RADIUS, GUARD_RADIUS};
 use super::floating::PLACES;
 use super::tile::Words;
 use super::*;
-use crate::input::sorties::{self, Wing, COVER_KEY, RAID_KEY};
+use crate::input::sorties::{self, Wing};
 
 /// What a press on the card asks for.
 pub(super) enum Press {
@@ -99,6 +99,9 @@ pub(super) struct Look<'a> {
     pub player: &'a PlayerSnapshot,
     pub modifiers: &'a sim::Modifiers,
     pub pictures: &'a HashMap<(UnitType, u8), theme::Portrait>,
+    /// Of what there is to research, by its id.
+    pub research: &'a HashMap<String, theme::Portrait>,
+    pub keys: &'a Keys,
 }
 
 impl Look<'_> {
@@ -165,7 +168,7 @@ impl Look<'_> {
             ),
             enabled: any,
             selected: armed == Some(Armed::Raid),
-            hotkey: Some(RAID_KEY.1),
+            hotkey: self.keys.cap(Action::Raid),
             mark: Some(Mark::Raid),
             ..Default::default()
         };
@@ -187,7 +190,7 @@ impl Look<'_> {
             ),
             enabled: any,
             selected: armed == Some(Armed::Cover),
-            hotkey: Some(COVER_KEY.1),
+            hotkey: self.keys.cap(Action::Cover),
             mark: Some(Mark::Cover),
             ..Default::default()
         };
@@ -202,7 +205,7 @@ impl Look<'_> {
                       none goes out to cover a place again."
                 .to_owned(),
             enabled: away > 0 || covering,
-            hotkey: Some(STOP_KEY),
+            hotkey: self.keys.cap(Action::Stop),
             mark: Some(Mark::Home),
             ..Default::default()
         };
@@ -251,31 +254,26 @@ impl Look<'_> {
         });
         if let Some(kind) = researches {
             let full = research_full(self.snapshot, self.player.id, kind, PRODUCTION_QUEUE_SIZE);
-            let rows = research_rows(
+            let lines = research::lines(
                 self.session,
                 self.snapshot,
                 self.player,
                 self.modifiers.research_discount(),
                 kind,
                 full,
-                self.pictures,
+                self.research,
             );
-            berths.extend(
-                rows.into_iter()
-                    .flat_map(|row| row.cells)
-                    .map(|(id, tile)| {
-                        let subtitle = match &tile.blocker {
-                            Some(blocker) => in_brief(blocker),
-                            None => tile.subtitle.clone(),
-                        };
-                        let tile = Tile {
-                            icon: tile.picture,
-                            subtitle,
-                            ..tile
-                        };
-                        (Berth::Upgrade(base, id), tile)
-                    }),
-            );
+            berths.extend(lines.into_iter().flat_map(|line| line.steps).map(|step| {
+                let subtitle = match &step.tile.blocker {
+                    Some(blocker) => in_brief(blocker),
+                    None => step.tile.subtitle.clone(),
+                };
+                let tile = Tile {
+                    subtitle,
+                    ..step.tile
+                };
+                (Berth::Upgrade(base, step.id), tile)
+            }));
         }
         berths
     }
@@ -399,7 +397,7 @@ impl Look<'_> {
             short,
             enabled: blocker.is_none() && short == ResourceBundle::ZERO,
             blocker,
-            hotkey: train_hotkey(UnitType::Squadron).map(|(_, label)| label),
+            hotkey: self.keys.cap(Action::Train(UnitType::Squadron)),
             icon: self.picture(),
             ..Default::default()
         }
@@ -554,6 +552,8 @@ mod tests {
             player: &snapshot.players[0],
             modifiers: &sim::Modifiers::default(),
             pictures: &HashMap::new(),
+            research: &HashMap::new(),
+            keys: &Keys::default(),
         }
         .board(&bases, armed)
         .expect("a board")
@@ -596,7 +596,7 @@ mod tests {
             ("15 s", Some(0.5))
         );
         assert!(tile(1).tooltip.contains("Health 50%"));
-        assert!(tile(2).enabled && tile(2).hotkey == Some("Q"));
+        assert!(tile(2).enabled && tile(2).hotkey.as_deref() == Some("Q"));
         // The upgrade says what it waits for.
         assert_eq!(tile(3).subtitle, "Needs the Modern Age");
         // Nothing yet: one to train, and two empty.
@@ -639,7 +639,7 @@ mod tests {
         let said = |b: &Board| b.orders.each_ref().map(|t| t.subtitle.clone());
         assert_eq!(said(&shown), ["2 ready", "Guard a place", "1 in the air"]);
         assert_eq!(
-            shown.orders.each_ref().map(|t| t.hotkey),
+            shown.orders.each_ref().map(|t| t.hotkey.as_deref()),
             [Some("R"), Some("C"), Some("S")]
         );
         assert!(shown.orders.iter().all(|t| t.enabled && !t.selected));

@@ -727,6 +727,12 @@ mod imp {
                 .add_systems(Startup, boot_dev_capture)
                 .add_systems(Update, prep_capture.before(crate::session::drive_sim))
                 .add_systems(
+                    Update,
+                    stage_last_screen
+                        .after(crate::ui::watch_the_war)
+                        .run_if(in_state(GameState::InGame)),
+                )
+                .add_systems(
                     PreUpdate,
                     rest_the_pointer
                         .after(bevy_egui::EguiPreUpdateSet::ProcessInput)
@@ -836,6 +842,55 @@ mod imp {
 
     pub fn not_capturing(capture: Option<Res<DevCapture>>) -> bool {
         capture.is_none()
+    }
+
+    impl DevCapture {
+        /// Which of a match's last screens the next shot is of, if it is.
+        fn last_screen(&self) -> Option<Option<f64>> {
+            let subjects = super::hud::subjects(&self.scene)?;
+            super::hud::last_screen(subjects.get(self.shot_index)?)
+        }
+    }
+
+    /// The end-of-match screen, in a match or in a picture of it.
+    pub fn end_allowed(capture: Option<Res<DevCapture>>) -> bool {
+        capture.is_none_or(|cfg| cfg.last_screen().is_some())
+    }
+
+    fn stage_last_screen(
+        capture: Option<Res<DevCapture>>,
+        mut news: ResMut<crate::ui::BattleNews>,
+        session: NonSend<SimSession>,
+        roster: Res<crate::session::MatchRoster>,
+        empires: Res<sim::EmpireData>,
+        mut cities: ResMut<crate::cities::CityNames>,
+        mut staged: Local<Option<usize>>,
+    ) {
+        use crate::chronicle::What;
+        let (Some(capture), Some(info)) = (capture, session.info.as_ref()) else {
+            return;
+        };
+        let Some(moment) = capture.last_screen() else {
+            return;
+        };
+        if *staged == Some(capture.shot_index) {
+            return;
+        }
+        *staged = Some(capture.shot_index);
+        // Each city has the name its founder gave it, though the pictures'
+        // first look at the match is at its end.
+        let borders = info.chronicle();
+        let first = borders.claims(1).into_iter();
+        let first = first.map(|claim| (EntityId(claim.id), claim.owner));
+        let later = borders.events().into_iter().filter_map(|event| {
+            let What::Founded { by } = event.what else {
+                return None;
+            };
+            Some((event.city, by))
+        });
+        let order: Vec<(EntityId, PlayerId)> = first.chain(later).collect();
+        cities.resume(session.seed, &roster, &empires, &order);
+        news.stage_end(&session, &roster, &cities, moment);
     }
 
     /// Command card and related HUD while capturing a gate panel scene.
@@ -1072,7 +1127,7 @@ mod imp {
         {
             *settings = super::hud::settings();
             setup.map = MapKind::Riverlands;
-            setup.ai_opponents = 2;
+            setup.ai_opponents = super::hud::opponents();
             setup.difficulty = shared::AiDifficulty::Hard;
         }
         next.set(GameState::InGame);
@@ -2748,13 +2803,20 @@ mod imp {
 }
 
 #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
-pub use imp::{hud_allowed, not_capturing, DevCapture, AFLOAT_DOCK, DEV_CAPTURE_SEED, PANEL_GATE};
+pub use imp::{
+    end_allowed, hud_allowed, not_capturing, DevCapture, AFLOAT_DOCK, DEV_CAPTURE_SEED, PANEL_GATE,
+};
 
 #[cfg(not(all(not(target_arch = "wasm32"), debug_assertions)))]
 pub use imp::{not_capturing, DevCapture};
 
 #[cfg(not(all(not(target_arch = "wasm32"), debug_assertions)))]
 pub fn hud_allowed(_capture: Option<bevy::prelude::Res<DevCapture>>) -> bool {
+    true
+}
+
+#[cfg(not(all(not(target_arch = "wasm32"), debug_assertions)))]
+pub fn end_allowed(_capture: Option<bevy::prelude::Res<DevCapture>>) -> bool {
     true
 }
 

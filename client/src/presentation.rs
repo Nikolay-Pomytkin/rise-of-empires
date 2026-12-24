@@ -29,6 +29,7 @@ use crate::render::{
 };
 use crate::session::SimSession;
 
+mod arrivals;
 mod casualties;
 mod construction;
 mod destruction;
@@ -112,6 +113,11 @@ pub(crate) struct CitizenVisual {
     /// The era of its tier, kept up to date: a promoted unit's look, where
     /// the art has one.
     era: u8,
+    /// The era it is about to be drawn in, once there is any of that look to
+    /// draw (a sheet can be a while on its way).
+    next_era: Option<u8>,
+    /// Nothing of its look is here yet, so it stays as it was last drawn.
+    held: bool,
     /// Blows struck, as last seen: a new one starts the attack over.
     strikes: u32,
 }
@@ -132,9 +138,10 @@ impl CitizenVisual {
         watercraft(self.kind) || self.anim == CitizenAnim::Row
     }
 
-    /// The sheet the unit is playing.
+    /// The sheet the unit is drawn from, unless it is left as it was.
     pub(crate) fn sheet<'a>(&self, art: &'a ArtAssets) -> Option<&'a crate::render::SheetAnim> {
-        Some(self.looks(art)?.anim(self.anim))
+        let looks = self.looks(art).filter(|_| !self.held)?;
+        Some(looks.shown(self.anim))
     }
 }
 
@@ -370,6 +377,7 @@ impl Plugin for PresentationPlugin {
                     sync_team_layers,
                     seat_scholars,
                     update_silhouettes,
+                    arrivals::rank_sheets,
                     casualties::animate,
                     fade_the_dead,
                     crate::arrows::loose_arrows,
@@ -685,10 +693,7 @@ pub fn sync_presentation(
         // drop. Shift keeps previous picks in the preview at full strength.
         let in_box = hud.input.dragging && hud.input.box_preview.contains(&entity.id);
         let selected = (!hud.input.dragging || in_box) && selection.selected.contains(&entity.id);
-        let targeted = hud
-            .input
-            .routes
-            .contains_key(&crate::input::orders::Destination::Target(entity.id));
+        let targeted = hud.input.routes.end_at(entity.id);
         let ratio = health_ratio(entity);
         let show_bar = revealed
             && hud.settings.health_bars.shows(
@@ -845,9 +850,19 @@ pub fn sync_presentation(
             }
             visibility.set_if_neq(shown_if(revealed));
             if let (Some((mut citizen, mut anchor)), Some(art)) = (citizen, art.as_deref()) {
-                // Promoted: the new tier's look, from this frame on.
-                if citizen.era != era {
+                // Promoted: the new tier's look, from the frame on that
+                // there is any of it to draw.
+                let promoted = (citizen.era != era).then_some(era);
+                if citizen.next_era != promoted {
+                    citizen.next_era = promoted;
+                }
+                if promoted.is_some()
+                    && art
+                        .unit(citizen.kind, citizen.culture, era)
+                        .is_none_or(crate::render::CitizenArt::any_here)
+                {
                     citizen.era = era;
+                    citizen.next_era = None;
                     sprite.color = mount_tint(citizen.kind, era, entity.id);
                 }
                 let on_water = session
@@ -951,14 +966,14 @@ pub fn sync_presentation(
             let casualty = if fade {
                 root.and_then(|(_, transform, sprite, _, actor)| {
                     let (actor, anchor) = actor?;
-                    Some(casualties::Casualty::new(
+                    casualties::Casualty::new(
                         actor,
                         art.as_deref()?,
                         transform,
                         sprite,
                         anchor,
                         link.owner,
-                    ))
+                    )
                 })
             } else {
                 None
@@ -1331,7 +1346,7 @@ fn animate_citizen(
         }
     }
 
-    let sheet = looks.anim(anim);
+    let sheet = looks.shown(anim);
     let entered = anim != citizen.anim || (struck && anim == CitizenAnim::Attack);
     if entered {
         citizen.anim = anim;
@@ -1360,7 +1375,11 @@ fn animate_citizen(
     if opted {
         face_sheet(citizen, sheet.directions);
     }
-    show_frame(sprite, anchor, sheet, citizen.direction, frame);
+    // Rather the last frame of an old look than none of the new one.
+    citizen.held = !sheet.here && art.can_draw_from(&sprite.image);
+    if !citizen.held {
+        show_frame(sprite, anchor, sheet, citizen.direction, frame);
+    }
 }
 
 /// Point `citizen` at `v`, ignoring a wobble and a vector with no direction.
@@ -1614,7 +1633,7 @@ fn spawn_visual(
             kind,
             UnitType::Citizen | UnitType::Scout | UnitType::Infantry | UnitType::Archer
         );
-        let sheet = looks.anim(CitizenAnim::Idle);
+        let sheet = looks.shown(CitizenAnim::Idle);
         let bins = sheet.directions.max(1);
         let facing = locomotion::map_direction(6, 8, bins);
         // Spawning in Idle never runs the normal clip-change branch.
@@ -1632,7 +1651,7 @@ fn spawn_visual(
                 layout: sheet.layout.clone(),
                 index: crate::render::atlas_index(facing, frame, sheet.frames, bins),
             }),
-            custom_size: Some(looks.size),
+            custom_size: Some(sheet.size),
             ..default()
         };
         let root = commands
@@ -1664,10 +1683,12 @@ fn spawn_visual(
                     pace: 0.0,
                     culture,
                     era,
+                    next_era: None,
+                    held: false,
                     strikes: entity.combat.map_or(0, |c| c.strikes),
                 },
                 root_sprite.clone(),
-                looks.anchor,
+                sheet.anchor,
                 Transform::from_translation(position),
             ))
             .id();
@@ -1676,7 +1697,7 @@ fn spawn_visual(
             root,
             &root_sprite,
             &sheet.layers.team,
-            looks.anchor,
+            sheet.anchor,
         );
         if let Some(image) = sheet.layers.silhouette.clone() {
             silhouette = Some(
@@ -1691,7 +1712,7 @@ fn spawn_visual(
                             image,
                             ..root_sprite.clone()
                         },
-                        looks.anchor,
+                        sheet.anchor,
                         Transform::from_translation(position.truncate().extend(layers::SILHOUETTE)),
                         Visibility::Hidden,
                     ))

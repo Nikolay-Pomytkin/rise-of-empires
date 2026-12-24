@@ -499,13 +499,13 @@ impl<'a> Turn<'a> {
                 return;
             }
             marks.retain(|mark| mark.at != plan.mark.at);
-            self.raid(&wing, &mut ready, plan.mark.at, plan.squadrons);
+            self.bomb(&wing, &mut ready, plan.mark.at, plan.squadrons);
         }
     }
 
     /// Order `squadrons` of those `ready` to bomb `place`: from the nearest
     /// base first, as the sim takes them.
-    fn raid(&mut self, wing: &Wing, ready: &mut Ready, place: Point, squadrons: u32) {
+    fn bomb(&mut self, wing: &Wing, ready: &mut Ready, place: Point, squadrons: u32) {
         let mut bases: Vec<&mut (EntityId, Point, u32)> = ready
             .iter_mut()
             .filter(|(_, at, _)| apart(*at, place) <= wing.reach())

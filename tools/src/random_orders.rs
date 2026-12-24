@@ -18,8 +18,8 @@ use protocol::delta;
 use shared::{
     AgeId, AiDifficulty, BuildingType, Deal, EntityId, EntitySnapshot, EntityType, GameCommand,
     GateUpgrade, MapKind, Occupant, OccupantKind, PlayerId, RallyPoint, ResourceBundle,
-    ResourceType, SkirmishSetup, StampedCommand, Stance, TechId, UnitType, VictoryCondition,
-    WorldSnapshot, SITE_SIZE,
+    ResourceType, SkirmishSetup, StampedCommand, Stance, TechId, UnitOrder, UnitType,
+    VictoryCondition, WorldSnapshot, SITE_SIZE,
 };
 use sim::{SavedMatch, SimRng, SimRuntime};
 
@@ -88,13 +88,15 @@ fn name(command: &GameCommand) -> &'static str {
         GameCommand::BuildWall { .. } => "BuildWall",
         GameCommand::Resign => "Resign",
         GameCommand::UpgradeGate { .. } => "UpgradeGate",
+        GameCommand::CancelFoundation { .. } => "CancelFoundation",
+        GameCommand::Queue { .. } => "Queue",
         GameCommand::Raid { .. } => "Raid",
         GameCommand::Cover { .. } => "Cover",
     }
 }
 
 /// Every order's [`name`].
-pub const ORDERS: [&str; 27] = [
+pub const ORDERS: [&str; 29] = [
     "Move",
     "Work",
     "Build",
@@ -120,6 +122,8 @@ pub const ORDERS: [&str; 27] = [
     "BuildWall",
     "Resign",
     "UpgradeGate",
+    "CancelFoundation",
+    "Queue",
     "Raid",
     "Cover",
 ];
@@ -318,13 +322,48 @@ impl View<'_> {
         [x as i32, z as i32]
     }
 
+    /// An order for later.
+    fn waiting(&self, dice: &mut Dice, me: u8) -> UnitOrder {
+        let (x, z) = self.place(dice, me);
+        let id = self.thing(dice, me);
+        match dice.below(13) {
+            0..=1 => UnitOrder::Move {
+                x,
+                z,
+                facing: dice.direction(),
+            },
+            2 => UnitOrder::AttackMove { x, z },
+            3 => UnitOrder::Patrol { x, z },
+            4 => UnitOrder::Attack(id),
+            5 => UnitOrder::Work(self.building(dice, me, |_| true)),
+            6 => UnitOrder::Garrison(id),
+            7 => UnitOrder::Fish(id),
+            8 => UnitOrder::Trade(id),
+            9 => UnitOrder::Exploit(id),
+            10 => UnitOrder::Explore,
+            11 => {
+                let building_type = dice.pick(&BuildingType::ALL).expect("a building");
+                let (grid_x, grid_z) = self.site(dice, me, building_type);
+                UnitOrder::Build {
+                    building_type,
+                    grid_x,
+                    grid_z,
+                }
+            }
+            _ => UnitOrder::BuildWall {
+                from: self.tile(dice, me),
+                to: self.tile(dice, me),
+            },
+        }
+    }
+
     /// The next order `me` gives.
     fn order(&self, dice: &mut Dice, me: u8) -> GameCommand {
         let (target_x, target_z) = self.place(dice, me);
         let citizens = |u| u == UnitType::Citizen;
         let any = |_: UnitType| true;
         let trainers = |b| !self.trains(b).is_empty();
-        match dice.below(195) {
+        match dice.below(220) {
             0..=9 => GameCommand::Move {
                 entities: self.crowd(dice, me, any),
                 target_x,
@@ -456,13 +495,25 @@ impl View<'_> {
                 from: self.tile(dice, me),
                 to: self.tile(dice, me),
             },
-            175..=185 => GameCommand::Raid {
+            180..=184 => {
+                let sites = self.owned(me).filter(|e| e.construction.is_some());
+                let sites: Vec<EntityId> = sites.map(|site| site.id).collect();
+                let one = dice.pick(&sites).filter(|_| !dice.one_in(8));
+                GameCommand::CancelFoundation {
+                    sites: vec![one.unwrap_or_else(|| self.thing(dice, me))],
+                }
+            }
+            185..=204 => GameCommand::Queue {
+                units: self.crowd(dice, me, any),
+                order: self.waiting(dice, me),
+            },
+            205..=215 => GameCommand::Raid {
                 bases: self.airfields(dice, me),
                 target_x,
                 target_z,
                 squadrons: dice.pick(&[0, 1, 3, u32::MAX]).filter(|_| dice.one_in(2)),
             },
-            186..=189 => GameCommand::Cover {
+            216..=219 => GameCommand::Cover {
                 bases: self.airfields(dice, me),
                 target_x,
                 target_z,

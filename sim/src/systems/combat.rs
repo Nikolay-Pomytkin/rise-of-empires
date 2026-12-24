@@ -41,7 +41,7 @@ use shared::{
 
 use crate::components::*;
 use crate::data::{GameData, PlayerModifiers, UnitDef};
-use crate::systems::{cell_of, garrison_exits, Obstacles, TerritoryMap};
+use crate::systems::{cell_of, clear_line, garrison_exits, Obstacles, TerritoryMap, Walker};
 use crate::world::{SimWorld, Victory, WorldMap};
 use crate::TickScheduler;
 
@@ -65,6 +65,30 @@ pub const CITIZEN_LEASH: f32 = 6.0;
 /// A chase that lost its way gives up unless it was this close to where
 /// it was making for.
 const CHASE_SLACK: f32 = 1.5;
+/// Whoever has taken on a building by itself turns on enemy soldiers who come
+/// this near, in tiles, or within its reach.
+pub const TURNS_ON: f32 = 6.0;
+/// Whoever keeps its distance ([`UnitDef::skirmishes`]) rides off while it
+/// loads once somebody who would strike it is this near, in tiles.
+const TOO_NEAR: f32 = 2.5;
+/// How far it rides at a time, in tiles, and how long before it can shoot
+/// again it turns round, in ticks. This and [`TOO_NEAR`] are what lets infantry
+/// land a blow now and then: with less nobody on foot ever does, with twice as
+/// much they always catch it (`tests/counters.rs` stages both).
+const RIDES_OFF: f32 = 5.0;
+const TURNS_ROUND: u32 = 5;
+/// The ways it may ride, as cosine and sine of the angle to straight away
+/// from them, best first. The first is a little to one side, so that it rides
+/// round and not off the map; the last two go past them.
+const WAYS_OFF: [(f32, f32); 7] = [
+    (0.94, 0.34),
+    (0.94, -0.34),
+    (0.64, 0.77),
+    (0.64, -0.77),
+    (0.17, 0.98),
+    (0.17, -0.98),
+    (-0.34, 0.94),
+];
 /// A patrol's two ends are at least this far apart, in tiles: a shorter one
 /// is no patrol, and one whose ends come this close (it could get no
 /// further) is over.
@@ -142,7 +166,7 @@ impl Field {
                 };
                 for &index in indices {
                     let mark = &self.marks[index];
-                    if mark.owner == player || !wanted(mark) {
+                    if mark.owner == player {
                         continue;
                     }
                     let edge = edge_distance((x, z), mark);
@@ -152,13 +176,45 @@ impl Field {
                     let better = best.is_none_or(|(d, id, _)| {
                         edge.total_cmp(&d).then(mark.id.cmp(&id)) == std::cmp::Ordering::Less
                     });
-                    if better {
+                    // Asked last: it can take some looking.
+                    if better && wanted(mark) {
                         best = Some((edge, mark.id, index));
                     }
                 }
             }
         }
         best.map(|(.., index)| index)
+    }
+
+    /// Which way from `here` leads away from the enemies of `player` within
+    /// `reach` that are `wanted`, the nearer ones counting for more: one tile
+    /// of it. `None` if there are none, or they are all round.
+    fn away_from(
+        &self,
+        player: PlayerId,
+        here: (f32, f32),
+        reach: f32,
+        wanted: impl Fn(&Mark) -> bool,
+    ) -> Option<(f32, f32)> {
+        let span = reach + UNIT_RADIUS;
+        let lo = bucket(here.0 - span, here.1 - span);
+        let hi = bucket(here.0 + span, here.1 + span);
+        let mut away = (0.0, 0.0);
+        for index in (lo.0..=hi.0)
+            .flat_map(|bx| (lo.1..=hi.1).map(move |bz| (bx, bz)))
+            .filter_map(|cell| self.grid.get(&cell))
+            .flatten()
+        {
+            let mark = &self.marks[*index];
+            if mark.owner == player || edge_distance(here, mark) > reach || !wanted(mark) {
+                continue;
+            }
+            let (dx, dz) = (here.0 - mark.x, here.1 - mark.z);
+            let square = (dx * dx + dz * dz).max(0.01);
+            away = (away.0 + dx / square, away.1 + dz / square);
+        }
+        let far = (away.0 * away.0 + away.1 * away.1).sqrt();
+        (far > 0.01).then(|| (away.0 / far, away.1 / far))
     }
 
     /// The nearest enemy of `player` within `reach` of the walls of a
@@ -199,6 +255,30 @@ impl Field {
             }
         }
         best.map(|(.., index)| index)
+    }
+
+    /// Whether a wall shuts `to` off from a unit of `player`'s at `from`: a
+    /// piece of wall, or a gate that isn't theirs, stands on the straight
+    /// line between them. Houses and trees it can walk round.
+    fn walled_off(
+        &self,
+        obstacles: &Obstacles,
+        player: PlayerId,
+        from: (f32, f32),
+        to: (f32, f32),
+    ) -> bool {
+        // Two looks to a cell, so none the line crosses is stepped over.
+        let looks = (shared::distance(from.0, from.1, to.0, to.1) * 4.0).ceil() as u32;
+        (1..looks).any(|look| {
+            let t = look as f32 / looks as f32;
+            let (x, z) = (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+            obstacles.building_at(cell_of(x, z)).is_some_and(|id| {
+                !obstacles.opens_for(id, Some(player))
+                    && self.by_id.get(&id).is_some_and(|&index| {
+                        matches!(self.marks[index].kind, MarkKind::Building(kind) if kind.is_wall())
+                    })
+            })
+        })
     }
 }
 
@@ -288,7 +368,7 @@ type Fighters<'w, 's> = Query<
         &'static Unit,
         &'static mut CombatStats,
         &'static mut Combatant,
-        Option<&'static MoveTarget>,
+        (Option<&'static MoveTarget>, Has<Unreached>),
         Option<&'static mut CitizenTask>,
         Option<&'static Mobility>,
         Option<&'static mut Velocity>,
@@ -433,7 +513,7 @@ pub fn combat_system(
             unit,
             mut stats,
             mut fighter,
-            move_target,
+            (move_target, unreached),
             mut task,
             mobility,
             velocity,
@@ -488,10 +568,12 @@ pub fn combat_system(
             .and_then(|t| field.enemy(t, me))
             .filter(|&index| from_land(&field.marks[index]));
         // A chase that lost its way (water, or no path) is given up.
+        let mut cut_off = false;
         if let (Some(_), Some(chase)) = (current, fighter.chase) {
             if move_target.is_none()
                 && shared::distance(here.0, here.1, chase.0, chase.1) > CHASE_SLACK
             {
+                cut_off = true;
                 current = None;
                 fighter.chase = None;
                 if matches!(fighter.order, CombatOrder::Attack(_)) {
@@ -546,6 +628,67 @@ pub fn combat_system(
             .and_then(|t| field.enemy(t, me))
             .filter(|&index| reachable(&field.marks[index]))
             .filter(|&index| !holding || in_reach(&field.marks[index]));
+        // Whom no wall keeps it from.
+        let open_to = |mark: &Mark| {
+            in_reach(mark) || !field.walled_off(&obstacles, me, here, (mark.x, mark.z))
+        };
+        // Everyone looks round every few ticks, each on its own.
+        let looks = (now + id.0) % SCAN_EVERY == 0;
+        // Its way has led it as near as it gets to somebody, and they are still
+        // out of reach: a citizen can be at work in between a mine and the
+        // rocks round it. It looks for something else to take on (told to
+        // attack them, it takes on nothing else and waits).
+        let out_of_reach = current.filter(|&index| {
+            let mark = &field.marks[index];
+            looks
+                && matches!(mark.kind, MarkKind::Unit(_))
+                && !in_reach(mark)
+                && fighter.chase.is_some_and(|chase| match move_target {
+                    // A goal that isn't free is moved to the free spot nearest
+                    // it.
+                    Some(to) => {
+                        shared::distance(to.x, to.z, chase.0, chase.1)
+                            > def.attack_range + 2.0 * UNIT_RADIUS
+                    }
+                    None => unreached,
+                })
+        });
+        if out_of_reach.is_some() {
+            cut_off = true;
+            current = None;
+        }
+        // Ships hold their place and shoot what is in reach, unless told to
+        // go after what they see.
+        let keeps_place = holding || (domain == Domain::Sea && stance != Stance::Aggressive);
+        // Whoever has taken on a building by itself turns on the soldiers who
+        // strike it or come near. Siege engines and heavy warships, made for
+        // buildings, stay at it.
+        let at_a_building = own_fight
+            && !citizen
+            && def.vs_units >= 100
+            && current
+                .is_some_and(|index| matches!(field.marks[index].kind, MarkKind::Building(_)));
+        if at_a_building {
+            let soldier =
+                |mark: &Mark| matches!(mark.kind, MarkKind::Unit(unit) if unit.is_military());
+            let near = if keeps_place {
+                def.attack_range
+            } else {
+                TURNS_ON.max(def.attack_range)
+            };
+            current = provoker
+                .filter(|&index| soldier(&field.marks[index]) && open_to(&field.marks[index]))
+                .or_else(|| {
+                    looks
+                        .then(|| {
+                            field.nearest(me, here, near, |mark| {
+                                soldier(mark) && reachable(mark) && open_to(mark)
+                            })
+                        })
+                        .flatten()
+                })
+                .or(current);
+        }
         if current.is_none() {
             let free = match fighter.order {
                 CombatOrder::AttackMove { .. } => true,
@@ -560,27 +703,63 @@ pub fn combat_system(
                     current = provoker
                         .filter(|&index| edge_distance(here, &field.marks[index]) <= CITIZEN_LEASH);
                 } else {
-                    current = provoker;
-                    let looking = fighter.chase.is_some()
+                    // Whoever it just couldn't get at isn't worth another try,
+                    // or it would walk back and try again for good: it takes on
+                    // whoever it can walk straight to, or else what is in its
+                    // way, the wall or the mine.
+                    let worth_it = |mark: &Mark| {
+                        let walker = Walker::new(&obstacles, None, here.0, here.1)
+                            .on(domain)
+                            .of(me);
+                        !cut_off
+                            || in_reach(mark)
+                            || clear_line(&map.0, &obstacles, &walker, here, (mark.x, mark.z))
+                    };
+                    // An attack-move that has a way to where it goes passes
+                    // walls by, and gates that shoot at it.
+                    let gets_there = move_target.is_some()
+                        && !unreached
+                        && matches!(fighter.order, CombatOrder::AttackMove { .. });
+                    let passes = |mark: &Mark| {
+                        gets_there
+                            && matches!(mark.kind, MarkKind::Building(kind) if kind.is_wall())
+                    };
+                    current = provoker.filter(|&index| {
+                        let mark = &field.marks[index];
+                        worth_it(mark) && !passes(mark)
+                    });
+                    let looking = cut_off
+                        || fighter.chase.is_some()
                         || fighter.order != CombatOrder::None
-                        || (now + id.0) % SCAN_EVERY == 0;
+                        || looks;
                     if current.is_none() && looking {
-                        // Ships hold their place and shoot what is in
-                        // reach, unless told to go after what they see.
-                        let reach =
-                            if holding || (domain == Domain::Sea && stance != Stance::Aggressive) {
-                                def.attack_range
-                            } else {
-                                def.sight
-                            };
+                        let reach = if keeps_place {
+                            def.attack_range
+                        } else {
+                            def.sight
+                        };
                         let wanted = |m: &Mark| reachable(m) && (!holding || in_reach(m));
                         current = field
                             .nearest(me, here, reach, |m| {
-                                matches!(m.kind, MarkKind::Unit(_)) && wanted(m)
+                                matches!(m.kind, MarkKind::Unit(_)) && wanted(m) && worth_it(m)
                             })
-                            .or_else(|| field.nearest(me, here, reach, wanted));
+                            .or_else(|| {
+                                field.nearest(me, here, reach, |m| {
+                                    matches!(m.kind, MarkKind::Building(_))
+                                        && wanted(m)
+                                        && !passes(m)
+                                })
+                            });
                     }
                 }
+            }
+        }
+        if let Some(index) = out_of_reach {
+            if current.is_some() {
+                fighter.chase = None;
+            } else {
+                // Nothing else to do: it waits for them to come out.
+                current = Some(index);
             }
         }
         // Where a defensive unit goes back to.
@@ -588,7 +767,62 @@ pub fn combat_system(
             fighter.anchor.get_or_insert(here);
         }
 
+        // While it loads, whoever keeps its distance rides off from soldiers
+        // who come to strike it and couldn't catch it.
+        let loads = stats.cooldown_remaining > TURNS_ROUND;
+        let rides_off = (def.skirmishes && loads && !holding && !afloat)
+            .then(|| {
+                let comes = |mark: &Mark| {
+                    let MarkKind::Unit(unit) = mark.kind else {
+                        return false;
+                    };
+                    let them = game_data.unit_defs.for_type(unit);
+                    unit.is_military()
+                        && them.is_some_and(|d| d.fights() && !d.is_ranged() && d.speed < def.speed)
+                };
+                let (dx, dz) = field.away_from(me, here, TOO_NEAR, comes)?;
+                // On its way already.
+                if let (Some(to), Some(_)) = (fighter.chase, move_target) {
+                    let left = (to.0 - here.0, to.1 - here.1);
+                    if left.0 * dx + left.1 * dz > 0.0 && left.0.abs() + left.1.abs() > 1.0 {
+                        return Some(to);
+                    }
+                }
+                let walker = Walker::new(&obstacles, None, here.0, here.1)
+                    .on(domain)
+                    .of(me);
+                WAYS_OFF
+                    .map(|(cos, sin)| {
+                        let (wx, wz) = (dx * cos - dz * sin, dz * cos + dx * sin);
+                        (here.0 + wx * RIDES_OFF, here.1 + wz * RIDES_OFF)
+                    })
+                    .into_iter()
+                    .filter(|to| {
+                        fighter
+                            .anchor
+                            .is_none_or(|post| shared::distance(to.0, to.1, post.0, post.1) < LEASH)
+                    })
+                    .find(|&to| {
+                        map.0.is_land(to.0, to.1)
+                            && clear_line(&map.0, &obstacles, &walker, here, to)
+                    })
+            })
+            .flatten();
+
         match current {
+            Some(index) if rides_off.is_some() => {
+                let mark = &field.marks[index];
+                fighter.target = Some(mark.id);
+                fighter.in_range = in_reach(mark);
+                if let Some(to) = rides_off.filter(|to| fighter.chase != Some(*to)) {
+                    commands.entity(entity).insert(MoveTarget {
+                        x: to.0,
+                        z: to.1,
+                        stop_on_arrival: false,
+                    });
+                    fighter.chase = Some(to);
+                }
+            }
             Some(index) => {
                 let mark = &field.marks[index];
                 if fighter.target.is_none() {
@@ -925,9 +1159,10 @@ pub fn capture_system(world: &mut World) {
 
 /// Hand the city of town center `city` to `to`: the town center and every
 /// building of its owner on the land it holds, with anyone working inside
-/// them. Their queues are emptied and paid back to the old owner, and they
-/// assimilate. The old owner's citizens working there go idle
-/// (`citizen_system`).
+/// them. Squadrons on the ground at its airfield are lost, as if that had
+/// been destroyed. The buildings' queues are emptied and paid back to the
+/// old owner, and they assimilate. The old owner's citizens working there go
+/// idle (`citizen_system`).
 fn transfer_city(world: &mut World, city: Entity, to: PlayerId) {
     let ticks = ASSIMILATION_SECONDS * world.resource::<TickScheduler>().tick_rate.max(1);
     let (Some(city_id), Some(from)) = (
@@ -1009,14 +1244,20 @@ fn transfer_city(world: &mut World, city: Entity, to: PlayerId) {
         }
     }
 
-    let mut inside = world.query::<(&Inside, &Unit, &mut Owner)>();
+    let mut inside = world.query::<(&Inside, &Unit, &mut Owner, &mut Health, Has<Squadron>)>();
     let mut moved_inside: Vec<(EntityId, UnitType)> = Vec::new();
     let member_ids: Vec<EntityId> = members.iter().map(|(id, _)| *id).collect();
-    for (within, unit, mut owner) in inside.iter_mut(world) {
-        if member_ids.contains(&within.0) && owner.player_id == from {
-            owner.player_id = to;
-            moved_inside.push((within.0, unit.unit_type));
+    for (within, unit, mut owner, mut health, squadron) in inside.iter_mut(world) {
+        if !member_ids.contains(&within.0) || owner.player_id != from {
+            continue;
         }
+        if squadron {
+            // `death_system` comes next and clears it away.
+            health.current = 0;
+            continue;
+        }
+        owner.player_id = to;
+        moved_inside.push((within.0, unit.unit_type));
     }
 
     let mut refunds: Vec<ProductionItem> = Vec::new();
@@ -1084,7 +1325,7 @@ fn transfer_city(world: &mut World, city: Entity, to: PlayerId) {
 /// shares and a territory match's countdown, and name the winner: of a
 /// territory or a wonders match the first to hold enough, of any match the
 /// last player left. See the module docs.
-pub fn victory_system(world: &mut World, mut land: Local<Option<(u64, u32)>>) {
+pub fn victory_system(world: &mut World, mut land: Local<LandHeld>) {
     let rate = u64::from(world.resource::<TickScheduler>().tick_rate.max(1));
     let now = world.resource::<TickScheduler>().tick();
     let condition = world
@@ -1143,16 +1384,20 @@ pub fn victory_system(world: &mut World, mut land: Local<Option<(u64, u32)>>) {
     // Land shares, every whole second, in every match: the history's figures
     // read them.
     if now % rate == 0 {
-        let (held, all_land) = land_held(world, &mut land);
+        land.follow(
+            &world.resource::<WorldMap>().0,
+            &world.resource::<TerritoryMap>().0,
+        );
+        let LandHeld { held, all, .. } = &*land;
         for state in world.resource_mut::<SimWorld>().players.values_mut() {
-            state.land_share = permille(held[usize::from(state.id.0)], all_land);
+            state.land_share = permille(held[usize::from(state.id.0)], *all);
         }
         // A territory match: whoever holds enough of the land that is
         // anyone's wins once their time is up.
         if condition == VictoryCondition::Territory {
             let ends = (now + u64::from(TERRITORY_HOLD_SECONDS) * rate)
                 .max(u64::from(TERRITORY_EARLIEST_SECONDS) * rate);
-            if let Some(winner) = count_down(world, &held, now, ends) {
+            if let Some(winner) = count_down(world, held, now, ends) {
                 win_outright(world, winner);
             }
         }
@@ -1482,25 +1727,34 @@ fn permille(tiles: u32, all: u32) -> u32 {
     (u64::from(tiles) * 1000 / u64::from(all.max(1))) as u32
 }
 
-/// How many tiles of land each player holds, by player id (the land that is
-/// nobody's at 0), and how many the map has.
-fn land_held(world: &World, land: &mut Option<(u64, u32)>) -> (Vec<u32>, u32) {
-    let map = &world.resource::<WorldMap>().0;
-    let territory = &world.resource::<TerritoryMap>().0;
-    let digest = map.digest();
-    let is_land = |x: i32, z: i32| map.is_land(x as f32, z as f32);
-    let held = territory.tally(is_land);
-    if land.is_none_or(|(d, _)| d != digest) {
-        let half = map.half();
-        let mut count = 0u32;
-        for z in -half..=half {
-            for x in -half..=half {
-                if is_land(x, z) {
-                    count += 1;
-                }
-            }
+/// Who holds how much of the land. It follows from the borders and the map
+/// alone, so it is no state, and is counted again only when one of them has
+/// changed.
+#[derive(Default)]
+pub struct LandHeld {
+    /// The map's digest.
+    map: Option<u64>,
+    /// How many tiles of land the map has.
+    all: u32,
+    borders: Vec<shared::Claim>,
+    /// How many of them each player holds, by player id (the land that is
+    /// nobody's at 0).
+    held: Vec<u32>,
+}
+
+impl LandHeld {
+    fn follow(&mut self, map: &shared::GameMap, territory: &shared::Territory) {
+        let digest = Some(map.digest());
+        let is_land = |x: i32, z: i32| map.is_land(x as f32, z as f32);
+        if self.map != digest {
+            let half = map.half();
+            let tiles = (-half..=half).flat_map(|z| (-half..=half).map(move |x| (x, z)));
+            self.all = tiles.filter(|&(x, z)| is_land(x, z)).count() as u32;
+        } else if self.borders == territory.claims() {
+            return;
         }
-        *land = Some((digest, count));
+        self.map = digest;
+        self.borders = territory.claims().to_vec();
+        self.held = territory.tally(is_land);
     }
-    (held, land.map_or(0, |(_, count)| count))
 }
