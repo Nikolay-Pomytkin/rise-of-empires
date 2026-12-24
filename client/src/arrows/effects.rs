@@ -91,10 +91,22 @@ impl Clip {
             Self::Flash => (0.14, 12, 960, 1040, 80),
             Self::Smoke => (0.68, 24, 0, 1120, 80),
             Self::Flak => (1.5, 24, 0, 1280, 80),
-            Self::Burning => (1.25, 24, 0, 1360, 80),
+            Self::Burning => (1.7, 24, 0, 1360, 80),
         };
         let index = (age / duration * count as f32) as u32;
         (index < count).then(|| cell(x, y, size, index))
+    }
+
+    pub(super) fn layer(self) -> f32 {
+        match self {
+            Self::Flash => layers::FOG - 0.2,
+            _ => layers::FOG - 0.3,
+        }
+    }
+
+    /// World px a second it goes: the smoke of a fire rises on the wind.
+    fn drift(self) -> Option<Vec2> {
+        (self == Self::Burning).then_some(Vec2::new(8., 32.))
     }
 }
 
@@ -106,7 +118,12 @@ pub(crate) struct Effect {
 }
 
 impl Effect {
-    pub(super) fn advance(&mut self, dt: f32, sprite: &mut Sprite) -> bool {
+    pub(super) fn advance(
+        &mut self,
+        dt: f32,
+        sprite: &mut Sprite,
+        mut place: Mut<Transform>,
+    ) -> bool {
         self.age += dt;
         let Some(frame) = self.clip.frame(self.age) else {
             return false;
@@ -114,7 +131,17 @@ impl Effect {
         if sprite.rect != Some(frame) {
             sprite.rect = Some(frame);
         }
+        if let Some(drift) = self.clip.drift() {
+            place.translation += (drift * dt).extend(0.);
+        }
         true
+    }
+
+    /// Whether it is one of those there may only be so many of. A burning
+    /// aircraft trails some thirty at a time, and must not keep a battle's
+    /// from being drawn.
+    pub(super) fn counts(&self) -> bool {
+        self.clip != Clip::Burning
     }
 }
 
@@ -159,11 +186,6 @@ impl Budget {
             Clip::Flak | Clip::Burning => Vec2::ZERO,
             _ => Vec2::new(0., -0.2),
         };
-        let z = if flash {
-            layers::FOG - 0.2
-        } else {
-            layers::FOG - 0.3
-        };
         commands.spawn((
             Effect {
                 site,
@@ -178,7 +200,8 @@ impl Budget {
                 ..default()
             },
             Anchor(pivot),
-            Transform::from_translation(pos.extend(z)).with_rotation(Quat::from_rotation_z(angle)),
+            Transform::from_translation(pos.extend(clip.layer()))
+                .with_rotation(Quat::from_rotation_z(angle)),
         ));
     }
 }
@@ -198,7 +221,7 @@ mod tests {
             Blast, Stone, Splash, Skip, Spark, Chip, Flash, Smoke, Flak, Burning,
         ] {
             let mut last = None;
-            for ms in 0..=1600 {
+            for ms in 0..=1700 {
                 let Some(rect) = clip.frame(ms as f32 / 1000.) else {
                     break;
                 };
@@ -210,7 +233,7 @@ mod tests {
                     last = Some(rect);
                 }
             }
-            assert_eq!(clip.frame(1.6), None);
+            assert_eq!(clip.frame(1.7), None);
         }
         assert_eq!(frames.len(), 6 * 24 + 4 * 12);
     }

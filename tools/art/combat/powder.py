@@ -113,7 +113,8 @@ def flak(t, size):
 
 def burning(t, size):
     """What a burning aircraft leaves behind it: a lick of flame for a moment,
-    and black smoke that swells, rises and thins."""
+    and black smoke that swells, rises and thins. Many are drawn over each
+    other, turned every way, so no one of them is thick."""
     im, x, y = _plane(size, (0.5, 0.5))
     rise = 0.13 * t
     r = 0.105 + 0.24 * (1 - exp(-3.2 * t))
@@ -122,10 +123,10 @@ def burning(t, size):
     body = _step(-0.15, 0.7, 1 - u * u - v * v + 0.6 * n)
     light = _step(-0.9, 1.15, 0.7 * v - 0.55 * u + 0.8 * n)
     tone = _mix([0.03, 0.028, 0.03], [0.28, 0.265, 0.26], light)
-    _over(im, tone, body * _step(1.0, 0.3, t) * _step(0.0, 0.1, t) * 0.88)
+    _over(im, tone, body * _step(1.0, 0.2, t) * _step(0.0, 0.1, t) * 0.6)
     # Tongues of flame, red at their edges and nearly white at the heart.
-    heat = 1.05 - (u * u + 0.7 * v * v) * (1.25 + 3.4 * t) + 0.95 * _lumps(x, y - 0.9 * t, 3 * t, 5.1, 0.25)
-    fire = _step(0.42, 0.1, t)
+    heat = 1.05 - (u * u + 0.7 * v * v) * (1.25 + 7.1 * t) + 0.95 * _lumps(x, y - 0.9 * t, 3 * t, 5.1, 0.25)
+    fire = _step(0.2, 0.05, t)
     colour = _mix([0.72, 0.1, 0.01], [1, 0.45, 0.06], _step(0.0, 0.55, heat))
     colour = colour + (np.array([1, 0.9, 0.55], np.float32) - colour) * _step(0.6, 1.5, heat)[..., None]
     _over(im, colour, _step(0.0, 0.6, heat) * fire * 0.95)

@@ -24,7 +24,7 @@ use shared::{
     WorldSnapshot,
 };
 
-use crate::arrows::{play_clip, Clip};
+use crate::arrows::{burn, play_clip, Clip};
 use crate::fog::FogOfWar;
 use crate::game_state::{GameState, PlayerCultures};
 use crate::input::SelectionState;
@@ -706,7 +706,7 @@ pub(crate) struct Shot {
     spin: f32,
     owner: Option<PlayerId>,
     look: Look,
-    /// Seconds to its next lick of fire.
+    /// World px to its next puff of fire and smoke.
     fire: f32,
     /// Whether it is still to be heard as it lands.
     unheard: bool,
@@ -723,6 +723,7 @@ pub(crate) struct Wreck {
     owner: Option<PlayerId>,
     look: Look,
     age: f32,
+    /// Seconds to its next one.
     fire: f32,
     plane: Plane,
 }
@@ -734,6 +735,8 @@ const LIES: f32 = 22.0;
 const FADES: f32 = 3.0;
 /// The most of them at a time. The oldest go first.
 const WRECKS: usize = 24;
+/// World px between the puffs of a plane that falls.
+const PUFF: f32 = 8.0;
 
 /// Start the `plane`th of a formation falling.
 fn fall(
@@ -800,6 +803,7 @@ pub(crate) fn bring_down(
     selection: Res<SelectionState>,
     mut shot: Query<(Entity, &mut Shot)>,
     mut wrecks: Query<(Entity, &mut Wreck)>,
+    mut puffs: Local<u32>,
     mut parts: Query<&mut Transform, Without<SimVisual>>,
     mut sprites: Sprites,
     mut sounds: MessageWriter<WorldSound>,
@@ -817,6 +821,7 @@ pub(crate) fn bring_down(
         // Down in the 2.3 seconds that `shot_down` takes to its crash
         // (`tools/audio/aircraft.py`).
         shot.down += 29.0 * dt;
+        let was = grid_to_screen(shot.grid.x, shot.grid.y) + Vec2::Y * shot.lift;
         shot.lift -= shot.down * dt;
         shot.angle += shot.spin * dt;
         let along = shot.along * dt;
@@ -835,7 +840,7 @@ pub(crate) fn bring_down(
             } else {
                 (Clip::Splash, Cue::Splash)
             };
-            play_clip(&mut commands, &server, ground, 0.0, clip, 92.0);
+            play_clip(&mut commands, &server, ground, clip, 92.0);
             if shot.unheard {
                 sounds.write(WorldSound { cue, position: at });
             }
@@ -884,18 +889,15 @@ pub(crate) fn bring_down(
         if let Ok(mut place) = parts.get_mut(turned) {
             place.rotation = Quat::from_rotation_z(shot.angle + FRAC_PI_4);
         }
-        shot.fire -= dt;
-        if shot.fire <= 0.0 && dt > 0.0 {
-            shot.fire = 0.055;
-            play_clip(
-                &mut commands,
-                &server,
-                ground,
-                shot.lift,
-                Clip::Burning,
-                46.0,
-            );
+        // All along its way, however few frames that takes.
+        let way = at + Vec2::Y * shot.lift - was;
+        while shot.fire < way.length() {
+            let place = was + way.normalize() * shot.fire;
+            burn(&mut commands, &server, ground, place, 68.0, *puffs);
+            *puffs = puffs.wrapping_add(1);
+            shot.fire += PUFF;
         }
+        shot.fire -= way.length();
     }
     let mut ages: Vec<f32> = wrecks.iter().map(|(_, wreck)| wreck.age).collect();
     ages.sort_unstable_by(f32::total_cmp);
@@ -915,10 +917,12 @@ pub(crate) fn bring_down(
         if wreck.fire <= 0.0 && dt > 0.0 && wreck.age < BURNS {
             // Less and less as it burns out.
             let spent = wreck.age / BURNS;
-            wreck.fire = 0.16 + 0.5 * spent;
+            wreck.fire = 0.1 + 0.18 * spent;
             let ground = (wreck.owner, wreck.grid);
-            let size = 52.0 - 20.0 * spent;
-            play_clip(&mut commands, &server, ground, 13.0, Clip::Burning, size);
+            let at = grid_to_screen(wreck.grid.x, wreck.grid.y) + Vec2::Y * 13.0;
+            let size = 66.0 - 23.0 * spent;
+            burn(&mut commands, &server, ground, at, size, *puffs);
+            *puffs = puffs.wrapping_add(1);
         }
     }
 }
@@ -926,6 +930,7 @@ pub(crate) fn bring_down(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::arrows::Effect;
     use crate::input::sorties::tests::{airfield, squadron};
     use crate::render::{load_art_assets, Need};
     use bevy::ecs::system::RunSystemOnce;
@@ -1211,6 +1216,35 @@ mod tests {
                 let ahead = grid_to_screen(way.x, way.y);
                 assert!(nose.truncate().distance(ahead) < 0.02, "{nose} {ahead}");
             }
+        }
+    }
+
+    #[test]
+    fn a_falling_plane_trails_smoke_without_a_gap_however_few_the_frames() {
+        for ms in [200, 16] {
+            let mut sky = Sky::new();
+            let frame = std::time::Duration::from_millis(ms);
+            sky.app
+                .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(frame));
+            // The last plane of its squadron.
+            let plane = flight(2, AirPhase::Covering, Vec2::new(30., 0.), 20);
+            sky.root(&plane);
+            sky.show([plane]);
+            for _ in 0..1800 / ms {
+                sky.show([]);
+            }
+            let world = sky.app.world_mut();
+            assert_eq!(world.query::<&Shot>().iter(world).count(), 1, "still falls");
+            let mut puffs = world.query_filtered::<&Transform, With<Effect>>();
+            let puffs: Vec<Vec2> = puffs.iter(world).map(|at| at.translation.xy()).collect();
+            // Down it goes by 86 px and more than that along the ground.
+            let way = puffs[0].distance(puffs[puffs.len() - 1]);
+            assert!(way > 200., "{way}");
+            let gaps = puffs.windows(2).map(|two| two[0].distance(two[1]));
+            let widest = gaps.fold(0., f32::max);
+            // The puffs are over 50 px across.
+            assert!(widest < 25., "{widest} px at {ms} ms a frame");
+            assert!(puffs.len() < 50, "{} at {ms} ms a frame", puffs.len());
         }
     }
 
