@@ -160,7 +160,7 @@ jobs:
           # Re-check digests, lengths, reassembly, and the loader here,
           # including a forced split when the module still fits in one file.
           grep -q "game-download-error" client/dist/play/index.html
-          TEST_SITE=client/dist node --test scripts/test-package-wasm.mjs scripts/test-web-audio.mjs scripts/test-web-pictures.mjs
+          TEST_SITE=client/dist node --test scripts/test-package-wasm.mjs scripts/test-web-audio.mjs scripts/test-web-pictures.mjs scripts/test-web-page.mjs
           exports=$(find target/wasm32-unknown-unknown/release -name 'sim.wasm' -print -quit)
           test -n "$exports"
           echo "sim wasm exports: $exports"
