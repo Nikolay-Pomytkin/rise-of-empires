@@ -1,0 +1,9 @@
+[
+ {
+  "name": "puts the maker of surfaces back where it was",
+  "file": "client/src/threads.rs",
+  "old": "    render.add_systems(\n        ExtractSchedule,",
+  "new": "    render.add_systems(\n        Render,",
+  "tests": "client threads"
+ }
+]
