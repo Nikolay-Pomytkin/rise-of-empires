@@ -27,6 +27,7 @@ enum Pose {
 }
 
 impl Casualty {
+    /// `None` when its fall can't be drawn yet: it only fades.
     pub(super) fn new(
         actor: &CitizenVisual,
         art: &ArtAssets,
@@ -34,11 +35,14 @@ impl Casualty {
         sprite: &Sprite,
         anchor: &Anchor,
         owner: Option<PlayerId>,
-    ) -> Self {
+    ) -> Option<Self> {
         let fall = actor.looks(art).and_then(|look| look.fall.as_ref());
         let pose = if actor.afloat() {
             Pose::Sink(sprite.texture_atlas.clone())
         } else if let Some(sheet) = fall {
+            if !sheet.here {
+                return None;
+            }
             Pose::Fall(
                 sheet.clone(),
                 locomotion::direction_of(actor.displayed_heading(), sheet.directions),
@@ -46,7 +50,7 @@ impl Casualty {
         } else {
             Pose::Wreck
         };
-        Self {
+        Some(Self {
             elapsed: 0.,
             owner,
             grid: actor.last_grid,
@@ -56,7 +60,7 @@ impl Casualty {
             anchor: *anchor,
             colour: sprite.color,
             smoke: None,
-        }
+        })
     }
 
     fn duration(&self) -> f32 {
@@ -262,6 +266,7 @@ mod tests {
             anchor: Anchor(Vec2::new(0.1, -0.2)),
             directions: 8,
             stride: None,
+            here: true,
         };
         let mut body = casualty(Pose::Fall(sheet, 3), 0.);
         let layouts = Assets::default();

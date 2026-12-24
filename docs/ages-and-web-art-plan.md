@@ -4,6 +4,8 @@ Status: in progress. Built so far: the texture memory readout in the debug
 window (part of A0), units and wonders loaded on demand (A1.1), terrain,
 trees and peaks loaded by the map's climates (A1.3), and rival cultures loaded
 as they come near explored ground (A1.4; biomes still load with the map).
+In the browser, unit sheets stay at 8 bits with a palette each, which does
+there what steps 3 and 4 of A2 were for (`docs/texture-shrinking.md`).
 
 Part B's framework is built, in a changed shape (December 2026): Rise of
 Nations' eight ages (Ancient, Classical | Medieval, Gunpowder |

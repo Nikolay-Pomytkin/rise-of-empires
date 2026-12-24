@@ -10,6 +10,7 @@ mod auto_scale;
 mod borders;
 mod building;
 pub mod curved_walls;
+pub(crate) mod decoding;
 mod doodads;
 mod formation;
 mod gate_range;
@@ -21,6 +22,7 @@ mod rally;
 mod resolution;
 mod roads;
 mod scenery;
+mod sheets;
 pub mod sunlight;
 mod terrain;
 pub mod walls;
@@ -53,6 +55,7 @@ pub struct RenderPlugin;
 impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((SceneryPlugin, sunlight::SunlightPlugin, wind::WindPlugin));
+        app.add_plugins((decoding::DecodingPlugin, sheets::SheetPlugin));
         app.add_plugins((
             WaterPlugin,
             RoadMaterialPlugin,

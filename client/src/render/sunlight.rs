@@ -125,7 +125,12 @@ pub(super) fn protect_colors(
             Has<SpriteMaterial<PreserveColor>>,
             Option<&mut Mesh2d>,
         ),
-        (Marking, Without<SpriteMaterial<super::wind::Breeze>>),
+        (
+            Marking,
+            Without<SpriteMaterial<super::wind::Breeze>>,
+            // These see to it themselves (`SheetMaterial`).
+            Without<SpriteMaterial<super::sheets::Dressed>>,
+        ),
     >,
 ) {
     if !sun.enabled && handle.is_none() {
