@@ -361,6 +361,21 @@ fn a_ship_on_order_counts() {
         s.can_pay_for_ships();
         assert_eq!(trains(&s.decides(), UnitType::Warship), builds);
     }
+    // One at sea and one on order would beat a rival's one.
+    for on_order in [false, true] {
+        let mut s = Strait::new();
+        s.army(10);
+        let (port, away) = (s.off(s.home, 3.), s.off(s.there, 2.));
+        s.ships(1, ME, port);
+        s.ships(1, RIVAL, away);
+        s.dockyard(s.home, ME);
+        if on_order {
+            let yard = s.t.view.buildings.last_mut().unwrap();
+            yard.queue = vec![(QueueKind::Unit(UnitType::Warship), 2)];
+        }
+        s.can_pay_for_ships();
+        assert_eq!(trains(&s.decides(), UnitType::Warship), !on_order);
+    }
 }
 
 #[test]
@@ -737,7 +752,7 @@ fn they_come_for_a_boat_a_dockyard_a_town_and_whoever_rows() {
     let beach = |s: &Strait, at: Point| {
         let round = (-12..=12).flat_map(|z| (-12..=12).map(move |x| (x as f32, z as f32)));
         let mut round = round.map(|(x, z)| (at.0 + x, at.1 + z));
-        round.find(|&(x, z)| s.t.map.is_land(x, z))
+        round.find(|&p| s.t.map.is_land(p.0, p.1) && apart(p, at) < 14.)
     };
     let comes = |what: &str| {
         let mut s = Strait::new();
