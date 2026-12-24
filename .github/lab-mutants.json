@@ -1,0 +1,9 @@
+[
+ {
+  "name": "a turning flight sends all it is",
+  "file": "protocol/src/delta.rs",
+  "old": "        let same_flight = same_flight(air.as_ref(), b.air.as_ref());",
+  "new": "        let same_flight = *air == b.air && same_flight(air.as_ref(), b.air.as_ref());",
+  "tests": "protocol delta"
+ }
+]
