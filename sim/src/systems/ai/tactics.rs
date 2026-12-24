@@ -174,7 +174,7 @@ impl BuildingView {
     }
 }
 
-fn ids(group: &[&UnitView]) -> Vec<EntityId> {
+pub(super) fn ids(group: &[&UnitView]) -> Vec<EntityId> {
     group.iter().map(|u| u.id).collect()
 }
 
@@ -211,7 +211,7 @@ impl<'a> Turn<'a> {
         }
     }
 
-    fn advance_on(&mut self, entities: Vec<EntityId>, (target_x, target_z): Point) {
+    pub(super) fn advance_on(&mut self, entities: Vec<EntityId>, (target_x, target_z): Point) {
         if !entities.is_empty() {
             self.commands.push(GameCommand::AttackMove {
                 entities,
@@ -1010,7 +1010,8 @@ impl<'a> Turn<'a> {
             rush: false,
         };
         if self.across_water(home, t) {
-            if let Some((land, sea)) = self.beach(home, t) {
+            if let Some((beach, sea)) = self.beach(home, t) {
+                let land = self.shore(home.point(), t).or(beach);
                 self.escort(sea);
                 // The horsemen wait, to land with the rest.
                 let (_, afoot) = by_mount(ready);
@@ -1159,6 +1160,11 @@ impl<'a> Turn<'a> {
         field: &[&UnitView],
     ) -> bool {
         let age = self.now.saturating_sub(s.started);
+        let shore = self.shore(home.point(), t);
+        let ashore = |u: &&UnitView| self.same_ground(u.point(), t.point());
+        if shore == Shore::Closed && !field.iter().any(ashore) {
+            return false;
+        }
         if matches!(
             s.phase,
             Phase::Closing | Phase::Turning | Phase::Raid { .. }
@@ -1166,7 +1172,8 @@ impl<'a> Turn<'a> {
             // The horsemen come in from the side, unless the others need
             // them at once.
             let main = field.iter().copied().filter(|u| s.main.contains(&u.id));
-            if self.resisted(&main.collect::<Vec<_>>(), t) {
+            let main: Vec<&UnitView> = main.collect();
+            if self.resisted(&main, t) || !self.held_up(&main, t).at.is_empty() {
                 s.phase = Phase::Assault;
             }
         }
@@ -1230,7 +1237,11 @@ impl<'a> Turn<'a> {
                     let point = landed.first().map_or(field[0].point(), |u| u.point());
                     s.phase = Phase::Assault;
                     self.close_in(s, point, t, field);
-                } else if let Some((land, sea)) = self.beach(home, t) {
+                } else if let Some((beach, sea)) = self.beach(home, t) {
+                    // Whoever has found the beach walled up rows on.
+                    let afloat = field.iter().copied().filter(|u| self.is_afloat(u));
+                    self.go_round(afloat.collect(), t);
+                    let land = shore.or(beach);
                     // A ship commissioned after departure can still help.
                     self.escort(sea);
                     let (mounted, afoot) = by_mount(field);

@@ -2,10 +2,10 @@
 use super::*;
 use UnitType::{Archer, Cavalry, Citizen, Infantry, Scout};
 
-const RIVAL: PlayerId = PlayerId(1);
+pub(super) const RIVAL: PlayerId = PlayerId(1);
 
 /// An opponent that may set out from tick 100.
-fn raider() -> AiProfile {
+pub(super) fn raider() -> AiProfile {
     AiProfile {
         strategy: Strategy::Warmonger,
         first_attack: 100,
@@ -15,31 +15,57 @@ fn raider() -> AiProfile {
 }
 
 /// A wave under way: the table, what it carries over and who went.
-struct Wave {
-    t: Table,
+pub(super) struct Wave {
+    pub(super) t: Table,
     mind: Mind,
-    who: Vec<EntityId>,
-    city: EntityId,
+    pub(super) who: Vec<EntityId>,
+    pub(super) city: EntityId,
 }
 
 impl Wave {
     /// `army`, and a rival's capital `far` tiles off. They have just set out,
     /// all of them.
-    fn of(army: &[(UnitType, usize)], far: f32) -> Wave {
+    pub(super) fn of(army: &[(UnitType, usize)], far: f32) -> Wave {
+        let map = GameMap::generate(MapKind::Open, 1, 256);
+        Wave::between(map, (0., 0.), (far, 0.), BORDER_RADIUS, army)
+    }
+
+    /// The same on `map`, from `home` to a rival's capital at `city` whose
+    /// land reaches `radius` tiles.
+    pub(super) fn between(
+        map: GameMap,
+        home: (f32, f32),
+        city: (f32, f32),
+        radius: f32,
+        army: &[(UnitType, usize)],
+    ) -> Wave {
         let mut t = Table::new();
-        t.map = GameMap::generate(MapKind::Open, 1, 256);
-        t.building(BuildingType::TownCenter, (far, 0.), false);
-        let city = t.view.buildings.last_mut().unwrap();
-        city.owner = RIVAL;
-        let city = city.id;
-        t.territory = Territory::compute(
-            t.map.half(),
-            &[Claim::new(1, ME, 0., 0.), Claim::new(2, RIVAL, far, 0.)],
-        );
+        t.map = map;
+        (t.view.buildings[0].x, t.view.buildings[0].z) = home;
+        t.building(BuildingType::TownCenter, city, false);
+        let theirs = t.view.buildings.last_mut().unwrap();
+        theirs.owner = RIVAL;
+        let city_id = theirs.id;
+        let claims = [
+            Claim::new(1, ME, home.0, home.1),
+            Claim {
+                radius,
+                ..Claim::new(2, RIVAL, city.0, city.1)
+            },
+        ];
+        t.territory = Territory::compute(t.map.half(), &claims);
         for &(unit, count) in army {
             for _ in 0..count {
                 t.unit(unit, None);
+                let u = t.view.units.last_mut().unwrap();
+                (u.x, u.z) = (home.0, home.1 + 4.);
             }
+        }
+        if !t
+            .map
+            .is_land((home.0 + city.0) / 2., (home.1 + city.1) / 2.)
+        {
+            t.building(BuildingType::Dockyard, home, false);
         }
         let mut mind = fresh();
         t.decide_as(&raider(), 100, &mut mind);
@@ -47,11 +73,16 @@ impl Wave {
         let went = |u: &UnitView| saved.contains(&format!("({})", u.id.0));
         let who: Vec<_> = t.view.units.iter().filter(|u| went(u)).collect();
         let who = who.iter().map(|u| u.id).collect();
-        Wave { t, mind, who, city }
+        Wave {
+            t,
+            mind,
+            who,
+            city: city_id,
+        }
     }
 
     /// `army` in the assault on a city 40 tiles off, 18 short of it.
-    fn at_the_city(army: &[(UnitType, usize)]) -> Wave {
+    pub(super) fn at_the_city(army: &[(UnitType, usize)]) -> Wave {
         let mut w = Wave::of(army, 40.);
         w.put((22., 0.), false);
         w.decide(400);
@@ -60,7 +91,7 @@ impl Wave {
     }
 
     /// Those of the wave who are `unit`s.
-    fn all(&self, unit: UnitType) -> Vec<EntityId> {
+    pub(super) fn all(&self, unit: UnitType) -> Vec<EntityId> {
         let mine = |u: &&UnitView| self.who.contains(&u.id) && u.unit_type == unit;
         self.t
             .view
@@ -71,12 +102,12 @@ impl Wave {
             .collect()
     }
 
-    fn decide(&mut self, now: u64) -> Vec<GameCommand> {
+    pub(super) fn decide(&mut self, now: u64) -> Vec<GameCommand> {
         self.t.decide_as(&raider(), now, &mut self.mind)
     }
 
     /// What it orders those who went at `now`, without going on from there.
-    fn orders(&self, now: u64) -> Vec<GameCommand> {
+    pub(super) fn orders(&self, now: u64) -> Vec<GameCommand> {
         let mut orders = self.t.decide_as(&raider(), now, &mut self.mind.clone());
         orders.retain(|order| match order {
             GameCommand::Move { entities, .. }
@@ -89,11 +120,11 @@ impl Wave {
     }
 
     /// Put its soldiers at `at`, marching or standing.
-    fn put(&mut self, at: (f32, f32), moving: bool) {
+    pub(super) fn put(&mut self, at: (f32, f32), moving: bool) {
         self.put_those(&self.who.clone(), at, moving);
     }
 
-    fn put_those(&mut self, who: &[EntityId], at: (f32, f32), moving: bool) {
+    pub(super) fn put_those(&mut self, who: &[EntityId], at: (f32, f32), moving: bool) {
         for u in self.t.view.units.iter_mut().filter(|u| who.contains(&u.id)) {
             (u.x, u.z, u.moving) = (at.0, at.1, moving);
             (u.engaged, u.in_range, u.target, u.attacking) = (false, false, None, None);
@@ -101,7 +132,7 @@ impl Wave {
     }
 
     /// Somebody of the rival's at `at`.
-    fn meet(&mut self, unit: UnitType, at: (f32, f32)) -> EntityId {
+    pub(super) fn meet(&mut self, unit: UnitType, at: (f32, f32)) -> EntityId {
         let task = (unit == Citizen).then_some(Task::Idle);
         let id = self.t.unit(unit, task);
         let u = self.t.view.units.last_mut().unwrap();
@@ -110,7 +141,7 @@ impl Wave {
     }
 
     /// All of them fight `target`, or hack at it.
-    fn all_at(&mut self, target: EntityId) {
+    pub(super) fn all_at(&mut self, target: EntityId) {
         for u in &mut self.t.view.units {
             if self.who.contains(&u.id) {
                 (u.engaged, u.in_range, u.target, u.moving) = (true, true, Some(target), false);
@@ -120,7 +151,7 @@ impl Wave {
 }
 
 /// Whom `orders` send to attack `target`.
-fn sent_at(orders: &[GameCommand], target: EntityId) -> Vec<EntityId> {
+pub(super) fn sent_at(orders: &[GameCommand], target: EntityId) -> Vec<EntityId> {
     let one = |order: &GameCommand| match order {
         GameCommand::Attack {
             entities,
