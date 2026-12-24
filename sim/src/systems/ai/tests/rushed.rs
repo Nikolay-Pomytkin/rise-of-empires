@@ -60,38 +60,74 @@ impl Town {
     }
 }
 
+/// The town at `health` with `count` of a rival's infantry at (`x`, 0).
+fn struck(health: u32, count: usize, x: f32) -> Town {
+    let mut it = town(health);
+    soldiers(&mut it.t, RIVAL, count, (x, 0.));
+    it
+}
+
 #[test]
 fn citizens_mend_a_town_center_while_it_is_struck() {
-    let mut it = town(60);
-    soldiers(&mut it.t, RIVAL, 4, (4., 0.));
-    // The two who are nearest.
-    assert_eq!(it.menders(&medium()), it.hands[1..3]);
-    // No more than that at a time.
+    // One for every four at it, two at the most: those who are nearest.
+    for (enemies, menders) in [(1, 1), (4, 1), (5, 2), (8, 2), (12, 2)] {
+        let it = struck(60, enemies, 4.);
+        assert_eq!(it.menders(&medium()), it.hands[1..=menders], "{enemies}");
+    }
+    // Whoever is at it already counts.
+    let mut it = struck(60, 8, 4.);
     it.t.view.units[1].task = Some(Task::Repair(it.center));
     assert_eq!(it.menders(&medium()), it.hands[2..3]);
     it.t.view.units[2].task = Some(Task::Repair(it.center));
     assert!(it.menders(&medium()).is_empty());
+    // Nobody comes from the other end of its land.
+    let mut it = struck(60, 8, 4.);
+    for u in &mut it.t.view.units[..7] {
+        u.x = -25.;
+    }
+    assert!(it.menders(&medium()).is_empty());
+}
+
+#[test]
+fn whoever_mends_gets_no_other_work_at_the_same_time() {
+    // With most of its citizens dead it sends the others to the farms, all but
+    // those it needs at the town center.
+    let mut it = struck(60, 8, 4.);
+    let hands = it.hands[..3].to_vec();
+    it.t.view
+        .units
+        .retain(|u| u.unit_type != UnitType::Citizen || hands.contains(&u.id));
+    it.t.state.ordered.insert(UnitType::Citizen, 20);
+    let camp = it.t.view.buildings.last().unwrap().id;
+    for (slot, u) in it.t.view.units[..3].iter_mut().enumerate() {
+        (u.x, u.z) = (-4. - slot as f32, 0.);
+        u.task = Some(Task::Work {
+            building: camp,
+            slot: slot as u32,
+        });
+    }
+    let orders = work_orders(&it.t.decide_as(&medium(), 100, &mut fresh()));
+    for hand in &hands[..2] {
+        let theirs: Vec<_> = orders.iter().filter(|(who, _)| who == hand).collect();
+        assert_eq!(theirs, vec![&(*hand, it.center)]);
+    }
+    assert!(orders
+        .iter()
+        .any(|&(who, at)| who == hands[2] && at != it.center));
 }
 
 #[test]
 fn only_medium_mends_under_fire_and_only_early() {
-    let struck = |health: u32| {
-        let mut it = town(health);
-        soldiers(&mut it.t, RIVAL, 4, (4., 0.));
-        it
-    };
     for level in [AiDifficulty::Easy, AiDifficulty::Hard] {
-        let sent = struck(60).menders(&AiProfile::for_difficulty(level));
+        let sent = struck(60, 8, 4.).menders(&AiProfile::for_difficulty(level));
         assert!(sent.is_empty(), "{level:?}");
     }
-    // A scratch can wait, and so can an enemy who is only passing.
-    assert!(struck(95).menders(&medium()).is_empty());
-    let mut it = town(60);
-    soldiers(&mut it.t, RIVAL, 4, (10., 0.));
-    assert!(it.menders(&medium()).is_empty());
+    // A scratch can wait, and so can enemies who are only passing.
+    assert!(struck(95, 8, 4.).menders(&medium()).is_empty());
+    assert!(struck(60, 8, 10.).menders(&medium()).is_empty());
     // Its third age has other answers.
     for (age, mends) in [("classical_age", true), ("medieval_age", false)] {
-        let mut it = struck(60);
+        let mut it = struck(60, 8, 4.);
         in_age(&mut it.t, age);
         assert_eq!(!it.menders(&medium()).is_empty(), mends, "{age}");
     }
