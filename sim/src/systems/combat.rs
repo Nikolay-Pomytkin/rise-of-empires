@@ -68,6 +68,27 @@ const CHASE_SLACK: f32 = 1.5;
 /// Whoever has taken on a building by itself turns on enemy soldiers who come
 /// this near, in tiles, or within its reach.
 pub const TURNS_ON: f32 = 6.0;
+/// Whoever keeps its distance ([`UnitDef::skirmishes`]) rides off while it
+/// loads once somebody who would strike it is this near, in tiles.
+const TOO_NEAR: f32 = 2.5;
+/// How far it rides at a time, in tiles, and how long before it can shoot
+/// again it turns round, in ticks. This and [`TOO_NEAR`] are what lets infantry
+/// land a blow now and then: with less nobody on foot ever does, with twice as
+/// much they always catch it (`tests/counters.rs` stages both).
+const RIDES_OFF: f32 = 5.0;
+const TURNS_ROUND: u32 = 5;
+/// The ways it may ride, as cosine and sine of the angle to straight away
+/// from them, best first. The first is a little to one side, so that it rides
+/// round and not off the map; the last two go past them.
+const WAYS_OFF: [(f32, f32); 7] = [
+    (0.94, 0.34),
+    (0.94, -0.34),
+    (0.64, 0.77),
+    (0.64, -0.77),
+    (0.17, 0.98),
+    (0.17, -0.98),
+    (-0.34, 0.94),
+];
 /// A patrol's two ends are at least this far apart, in tiles: a shorter one
 /// is no patrol, and one whose ends come this close (it could get no
 /// further) is over.
@@ -163,6 +184,37 @@ impl Field {
             }
         }
         best.map(|(.., index)| index)
+    }
+
+    /// Which way from `here` leads away from the enemies of `player` within
+    /// `reach` that are `wanted`, the nearer ones counting for more: one tile
+    /// of it. `None` if there are none, or they are all round.
+    fn away_from(
+        &self,
+        player: PlayerId,
+        here: (f32, f32),
+        reach: f32,
+        wanted: impl Fn(&Mark) -> bool,
+    ) -> Option<(f32, f32)> {
+        let span = reach + UNIT_RADIUS;
+        let lo = bucket(here.0 - span, here.1 - span);
+        let hi = bucket(here.0 + span, here.1 + span);
+        let mut away = (0.0, 0.0);
+        for index in (lo.0..=hi.0)
+            .flat_map(|bx| (lo.1..=hi.1).map(move |bz| (bx, bz)))
+            .filter_map(|cell| self.grid.get(&cell))
+            .flatten()
+        {
+            let mark = &self.marks[*index];
+            if mark.owner == player || edge_distance(here, mark) > reach || !wanted(mark) {
+                continue;
+            }
+            let (dx, dz) = (here.0 - mark.x, here.1 - mark.z);
+            let square = (dx * dx + dz * dz).max(0.01);
+            away = (away.0 + dx / square, away.1 + dz / square);
+        }
+        let far = (away.0 * away.0 + away.1 * away.1).sqrt();
+        (far > 0.01).then(|| (away.0 / far, away.1 / far))
     }
 
     /// The nearest enemy of `player` within `reach` of the walls of a
@@ -714,7 +766,62 @@ pub fn combat_system(
             fighter.anchor.get_or_insert(here);
         }
 
+        // While it loads, whoever keeps its distance rides off from soldiers
+        // who come to strike it and couldn't catch it.
+        let loads = stats.cooldown_remaining > TURNS_ROUND;
+        let rides_off = (def.skirmishes && loads && !holding && !afloat)
+            .then(|| {
+                let comes = |mark: &Mark| {
+                    let MarkKind::Unit(unit) = mark.kind else {
+                        return false;
+                    };
+                    let them = game_data.unit_defs.for_type(unit);
+                    unit.is_military()
+                        && them.is_some_and(|d| d.fights() && !d.is_ranged() && d.speed < def.speed)
+                };
+                let (dx, dz) = field.away_from(me, here, TOO_NEAR, comes)?;
+                // On its way already.
+                if let (Some(to), Some(_)) = (fighter.chase, move_target) {
+                    let left = (to.0 - here.0, to.1 - here.1);
+                    if left.0 * dx + left.1 * dz > 0.0 && left.0.abs() + left.1.abs() > 1.0 {
+                        return Some(to);
+                    }
+                }
+                let walker = Walker::new(&obstacles, None, here.0, here.1)
+                    .on(domain)
+                    .of(me);
+                WAYS_OFF
+                    .map(|(cos, sin)| {
+                        let (wx, wz) = (dx * cos - dz * sin, dz * cos + dx * sin);
+                        (here.0 + wx * RIDES_OFF, here.1 + wz * RIDES_OFF)
+                    })
+                    .into_iter()
+                    .filter(|to| {
+                        fighter
+                            .anchor
+                            .is_none_or(|post| shared::distance(to.0, to.1, post.0, post.1) < LEASH)
+                    })
+                    .find(|&to| {
+                        map.0.is_land(to.0, to.1)
+                            && clear_line(&map.0, &obstacles, &walker, here, to)
+                    })
+            })
+            .flatten();
+
         match current {
+            Some(index) if rides_off.is_some() => {
+                let mark = &field.marks[index];
+                fighter.target = Some(mark.id);
+                fighter.in_range = in_reach(mark);
+                if let Some(to) = rides_off.filter(|to| fighter.chase != Some(*to)) {
+                    commands.entity(entity).insert(MoveTarget {
+                        x: to.0,
+                        z: to.1,
+                        stop_on_arrival: false,
+                    });
+                    fighter.chase = Some(to);
+                }
+            }
             Some(index) => {
                 let mark = &field.marks[index];
                 if fighter.target.is_none() {
