@@ -2338,15 +2338,18 @@ impl<'a> Turn<'a> {
         self.raise(BuildingType::Barracks, None)
     }
 
-    /// A siege factory in its capital once its age and research allow one,
-    /// then the engines that go with its army.
+    /// A siege factory once its age and research allow one, then the engines
+    /// that go with its army.
     fn prepare_a_siege(&mut self) -> Progress {
         if !self.profile.besieges {
             return Progress::OutOfReach;
         }
-        if !self.has_any(BuildingType::SiegeFactory) {
-            let capital = self.towns().next();
-            return self.unlock_and_raise(BuildingType::SiegeFactory, capital);
+        let kind = BuildingType::SiegeFactory;
+        if !self.has_any(kind) {
+            return match self.unlock(kind) {
+                Progress::OutOfReach => self.raise_in_a_city(kind),
+                progress => progress,
+            };
         }
         if self.train_engines() {
             Progress::Ordered
@@ -3498,8 +3501,8 @@ impl<'a> Turn<'a> {
 
     /// Work toward gold by trade, once its age allows a market: a city far
     /// enough from the capital for trips to pay, if it has none (first the
-    /// research that allows another, at its city limit); a market in the
-    /// capital; then caravans, which set out by themselves.
+    /// research that allows another, at its city limit); a market, in the
+    /// capital if it can; then caravans, which set out by themselves.
     fn trade_for_gold(&mut self) -> Progress {
         let Some(market) = self.def(BuildingType::Market) else {
             return Progress::OutOfReach;
@@ -3510,15 +3513,12 @@ impl<'a> Turn<'a> {
         if self.trading_cities().is_empty() {
             return self.found_a_trading_city();
         }
-        let Some(capital) = self.towns().next() else {
-            return Progress::OutOfReach;
-        };
         let markets: Vec<&BuildingView> = self
             .own_buildings()
             .filter(|b| b.building_type == BuildingType::Market)
             .collect();
         if markets.is_empty() {
-            return self.raise(BuildingType::Market, Some(capital));
+            return self.raise_in_a_city(BuildingType::Market);
         }
         if markets.iter().all(|m| m.under_construction) {
             return Progress::Underway;
