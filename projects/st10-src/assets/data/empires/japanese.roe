@@ -1,0 +1,90 @@
+// Japanese Empire - Infantry and discipline
+(
+    id: EmpireId("japanese"),
+    name: "Japanese Shogunate",
+    description: "Island warlords bound by a code of honour. Samurai fight to the last, and terraced paddies feed armies that never break.",
+    theme: "Infantry, Discipline",
+    effects: [
+        GatherRateBonus(resource: Food, percent: 10),
+        ProductionSpeedBonus(percent: 10),
+    ],
+    starting_resources: (food: 100),
+    culture: Asian,
+    // Its first city takes one of the capitals; later ones, other cities.
+    capitals: [
+        "Kyoto",
+        "Nara",
+        "Kamakura",
+        "Edo",
+    ],
+    cities: [
+        "Osaka",
+        "Sakai",
+        "Nagoya",
+        "Sendai",
+        "Kanazawa",
+        "Hiroshima",
+        "Hakata",
+        "Nagasaki",
+        "Himeji",
+        "Kagoshima",
+        "Odawara",
+        "Kumamoto",
+        "Matsue",
+        "Niigata",
+    ],
+    leaders: [
+        (
+            id: LeaderId("nobunaga"),
+            name: "Oda Nobunaga",
+            title: "The Great Unifier",
+            description: "Broke the old order with bold tactics and massed firearms, and began the unification of Japan.",
+            effects: [
+                AttackBonus(unit: Infantry, percent: 10),
+                AttackBonus(unit: Archer, percent: 10),
+            ],
+        ),
+        (
+            id: LeaderId("tokugawa"),
+            name: "Tokugawa Ieyasu",
+            title: "The Shogun",
+            description: "Patient and methodical, he founded a shogunate that kept the peace for two and a half centuries.",
+            effects: [
+                ArmorBonus(unit: Infantry, amount: 1),
+                Healing(per_second: 1),
+            ],
+        ),
+    ],
+    unique_units: [
+        (
+            id: "samurai",
+            name: "Samurai",
+            replaces: Some(Infantry),
+            stats: (
+                health: 65,
+                attack: 10,
+                defense: 6,
+                speed: 3.8,
+                range: 1.0,
+                category: Infantry,
+            ),
+            cost: (food: 60, stone: 30),
+            train_time: 32,
+            description: "Elite swordsmen in lacquered armour. Strong against other infantry.",
+        ),
+    ],
+    unique_buildings: [
+        (
+            id: "dojo",
+            name: "Dojo",
+            replaces: Some(Barracks),
+            cost: (wood: 150, stone: 75),
+            build_time: 60,
+            description: "A training hall where soldiers learn faster and hit harder.",
+            effects: [
+                TrainingSpeedBonus(0.15),
+                AttackAura(1),
+            ],
+        ),
+    ],
+)
