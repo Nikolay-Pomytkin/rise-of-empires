@@ -32,9 +32,17 @@ struct Strait {
 
 impl Strait {
     fn new() -> Self {
+        let map = GameMap::generate_for_players(MapKind::Islands, 7, 128, 2);
+        let (home, there) = (map.starts()[1], map.starts()[0]);
+        let mut strait = Self::on(map, home, there);
+        strait.dockyard(home, ME);
+        strait
+    }
+
+    /// Towns at `home` and `there`, and no dockyard yet.
+    fn on(map: GameMap, home: Point, there: Point) -> Self {
         let mut t = Table::new();
-        t.map = GameMap::generate_for_players(MapKind::Islands, 7, 128, 2);
-        let (home, there) = (t.map.starts()[1], t.map.starts()[0]);
+        t.map = map;
         t.territory = Territory::compute(
             t.map.half(),
             &[
@@ -54,7 +62,6 @@ impl Strait {
         };
         strait.builds(BuildingType::TownCenter, there, RIVAL);
         strait.builds(BuildingType::Barracks, home, ME);
-        strait.dockyard(home, ME);
         strait
     }
 
@@ -537,6 +544,53 @@ fn no_boat_is_built_or_sent_out_with_a_rivals_ships_off_the_port() {
 }
 
 #[test]
+fn its_dockyard_goes_by_the_sea_and_no_warship_on_a_pond() {
+    // A pond on one side of the town, and the sea on the other a little
+    // further off.
+    let map = || GameMap::generate_for_players(MapKind::EastWest, 2, 96, 2);
+    let (home, pond, sea) = ((-13., 34.), (-9., 40.), (-5., 26.));
+    let lands = map().land_regions();
+    let over = |at: &&Point| lands.at(at.0, at.1) != lands.at(home.0, home.1);
+    let there = *map().starts().iter().find(over).expect("a rival's land");
+    let lays = |warships: u32| {
+        let mut s = Strait::on(map(), home, there);
+        s.army(12);
+        s.now = 7 * MINUTE;
+        s.farmed();
+        s.t.resources(0, 400, 200);
+        let profile = AiProfile { warships, ..hard() };
+        let cmds = s.decides_as(&profile);
+        let site = cmds.iter().find_map(|cmd| match cmd {
+            GameCommand::Build {
+                building_type: BuildingType::Dockyard,
+                grid_x,
+                grid_z,
+                ..
+            } => Some(grid_position(*grid_x, *grid_z)),
+            _ => None,
+        });
+        site.expect("a dockyard")
+    };
+    let waters = map().water_regions();
+    let by_the_sea = |at: Point| {
+        let round = (-4..=4).flat_map(|z| (-4..=4).map(move |x| (x as f32, z as f32)));
+        round
+            .into_iter()
+            .any(|(x, z)| waters.at(at.0 + x, at.1 + z).is_some())
+    };
+    assert!(!by_the_sea(lays(0)));
+    assert!(by_the_sea(lays(12)));
+    // On the pond it builds no warships, whoever has some.
+    for (yard, builds) in [(pond, false), (sea, true)] {
+        let mut s = Strait::on(map(), home, there);
+        s.army(34);
+        s.builds(BuildingType::Dockyard, yard, ME);
+        s.can_pay_for_ships();
+        assert_eq!(trains(&s.decides(), UnitType::Warship), builds, "{yard:?}");
+    }
+}
+
+#[test]
 fn no_dockyard_goes_up_under_the_guns_of_a_rivals_ships() {
     let lays = |foe: bool| {
         let mut s = Strait::new();
@@ -622,27 +676,25 @@ fn they_go_to_where_a_raid_was_last_seen() {
 
 #[test]
 fn they_leave_a_raid_alone_that_they_can_not_sail_to() {
-    // The sea, and a lake.
-    let mut s = Strait::new();
-    s.t.map = GameMap::generate_for_players(MapKind::EastWest, 2, 96, 2);
-    let waters = s.t.map.water_regions();
-    let half = s.t.map.half();
-    let mut places: BTreeMap<u32, Point> = BTreeMap::new();
-    for (x, z) in (-half..=half).flat_map(|z| (-half..=half).map(move |x| (x as f32, z as f32))) {
-        if let Some(water) = waters.at(x, z) {
-            places.entry(water).or_insert((x, z));
-        }
-    }
-    let places: Vec<Point> = places.into_values().collect();
-    let comes = |s: &mut Strait, raid: Point| {
-        s.t.view.units.clear();
-        let own = s.ships(4, ME, places[0]);
+    // The sea, and a pond.
+    let map = GameMap::generate_for_players(MapKind::EastWest, 2, 96, 2);
+    let waters = map.water_regions();
+    let half = map.half();
+    let mut wet = (-half..=half)
+        .flat_map(|z| (-half..=half).map(move |x| (x as f32, z as f32)))
+        .filter(|&(x, z)| !map.is_land(x, z));
+    let at_sea = wet.find(|&(x, z)| waters.at(x, z).is_some()).unwrap();
+    let on_a_pond = wet.find(|&(x, z)| waters.at(x, z).is_none()).unwrap();
+    let (home, there) = (map.starts()[1], map.starts()[0]);
+    let comes = |raid: Point| {
+        let mut s = Strait::on(map.clone(), home, there);
+        let own = s.ships(4, ME, at_sea);
         s.unit(UnitType::FishingBoat, ME, raid);
         let foe = s.ships(1, RIVAL, raid);
         strikes(&s.decides(), own[0]) == Some(foe[0])
     };
-    assert!(comes(&mut s, places[0]));
-    assert!(!comes(&mut s, places[1]));
+    assert!(comes(at_sea));
+    assert!(!comes(on_a_pond));
 }
 
 #[test]

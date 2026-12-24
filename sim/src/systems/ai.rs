@@ -2354,13 +2354,21 @@ impl<'a> Turn<'a> {
         if !self.budget.can_afford(&def.cost) {
             return false;
         }
-        // No dockyard goes up under the guns of a rival's ships.
-        let dangers = match def.placement {
-            Placement::Coast => self.dangers(),
-            _ => Vec::new(),
-        };
+        // No dockyard goes up under the guns of a rival's ships, or on a pond
+        // if it could be by the sea.
+        let coast = def.placement == Placement::Coast;
+        let dangers = if coast { self.dangers() } else { Vec::new() };
         let safe = |(x, z): (i32, i32)| !fleet::in_danger(&dangers, (x as f32, z as f32));
-        let Some(site) = self.find_site_among(def, town, &site_offsets(), safe) else {
+        let by_the_sea = |(x, z): (i32, i32)| {
+            safe((x, z)) && self.quay(def.footprint, (x as f32, z as f32)).is_some()
+        };
+        let sails = coast && self.profile.warships > 0 && self.rivals_overseas();
+        let offsets = site_offsets();
+        let site = sails
+            .then(|| self.find_site_among(def, town, &offsets, by_the_sea))
+            .flatten()
+            .or_else(|| self.find_site_among(def, town, &offsets, safe));
+        let Some(site) = site else {
             self.give_up_on(building_type, within, LOOK_AGAIN);
             return false;
         };

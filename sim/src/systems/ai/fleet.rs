@@ -280,31 +280,41 @@ impl<'a> Turn<'a> {
         !self.rival_ships(|_| true).is_empty()
     }
 
-    /// Whether a ship can sail from `from` to `at`: both are on the same sea,
-    /// lake or river.
-    fn sails_to(&self, from: Point, at: Point) -> bool {
-        let water = |p: Point| self.rules.waters.and_then(|waters| waters.at(p.0, p.1));
-        water(from).is_some() && water(from) == water(at)
+    /// Which sea, lake or river `at` is on.
+    fn water_at(&self, at: Point) -> Option<u32> {
+        self.rules.waters.and_then(|waters| waters.at(at.0, at.1))
     }
 
-    /// Where its ships lie: off the waterside of its oldest dockyard. They
-    /// mend there, inside its borders.
-    fn harbour(&self) -> Option<Point> {
-        let yard = self
-            .own_buildings()
-            .find(|b| b.building_type == BuildingType::Dockyard && !b.under_construction)?;
+    /// Whether a ship can sail from `from` to `at`.
+    fn sails_to(&self, from: Point, at: Point) -> bool {
+        let water = self.water_at(from);
+        water.is_some() && water == self.water_at(at)
+    }
+
+    /// Where the ships of a dockyard at (`x`, `z`) come out, if there is
+    /// anywhere to sail to from there: not on a pond.
+    pub(super) fn quay(&self, footprint: u32, (x, z): Point) -> Option<Point> {
         let map = self.rules.map;
-        let (dx, dz) = shared::coast_side(map, yard.footprint, yard.x, yard.z)?.step();
-        let out = yard.footprint as f32 / 2. + 2.5;
-        let (x, z) = (yard.x + dx as f32 * out, yard.z + dz as f32 * out);
-        map.nearest_for(shared::Domain::Sea, x, z, 4)
+        let (dx, dz) = shared::coast_side(map, footprint, x, z)?.step();
+        let out = footprint as f32 / 2. + 2.5;
+        let (x, z) = (x + dx as f32 * out, z + dz as f32 * out);
+        let quay = map.nearest_for(shared::Domain::Sea, x, z, 4)?;
+        self.water_at(quay).map(|_| quay)
+    }
+
+    /// Where its ships lie: off its oldest dockyard by the sea. They mend
+    /// there, inside its borders.
+    fn harbour(&self) -> Option<Point> {
+        self.own_buildings()
+            .filter(|b| b.building_type == BuildingType::Dockyard && !b.under_construction)
+            .find_map(|b| self.quay(b.footprint, b.point()))
     }
 
     /// Whether it should have more warships, with `army` places of its army
     /// up: a share of that while its rivals live over the sea, and enough to
     /// beat the strongest fleet it has seen.
     fn lacks_ships(&self, army: u32) -> Lack {
-        if !self.has_a_finished(BuildingType::Dockyard) {
+        if self.harbour().is_none() {
             return Lack::Nothing;
         }
         let modifiers = self.modifiers();

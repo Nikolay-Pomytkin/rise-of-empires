@@ -602,9 +602,17 @@ impl GameMap {
         self.regions(Terrain::Land)
     }
 
-    /// The same for water: which sea, lake or river each water tile is on.
+    /// The same for water: which sea, lake or river each water tile is on,
+    /// or `None` for one on a pond. There is nowhere to sail to on that.
     pub fn water_regions(&self) -> LandRegions {
-        self.regions(Terrain::Water)
+        let mut waters = self.regions(Terrain::Water);
+        let sizes = waters.sizes();
+        for region in waters.regions.iter_mut().filter(|region| **region != 0) {
+            if sizes[*region as usize - 1] < POND {
+                *region = 0;
+            }
+        }
+        waters
     }
 
     fn regions(&self, terrain: Terrain) -> LandRegions {
@@ -642,6 +650,9 @@ impl GameMap {
         }
     }
 }
+
+/// Water of fewer tiles than this is a pond.
+const POND: usize = 1000;
 
 /// Which stretch of dry land each land tile is on. Two land tiles are in the
 /// same region when a walk over land, from tile to tile across their sides,
@@ -1482,22 +1493,22 @@ mod tests {
     }
 
     #[test]
-    fn each_lake_is_a_region_of_the_water() {
-        let map = sketch(&[
-            "##...", //
-            "##...", //
-            "..#..", //
-            "...##", //
-            "...##",
-        ]);
-        let waters = map.water_regions();
-        // The two touch at corners only: nobody sails from one to the other.
-        let top_right = waters.at(2.0, 2.0).unwrap();
-        let bottom_left = waters.at(-2.0, -2.0).unwrap();
-        assert_ne!(top_right, bottom_left);
-        assert_eq!(waters.at(2.0, 0.0), Some(top_right));
-        assert_eq!(waters.at(0.0, 0.0), None);
-        assert_eq!(waters.sizes(), [8, 8]);
+    fn each_sea_is_a_region_of_the_water_and_a_pond_is_none() {
+        // Two seas with a strip of land between them, which a pond is on.
+        let side = 2 * 40 + 1;
+        let (sea, land) = (".".repeat(side), "#".repeat(side));
+        let pond = format!("{}{}{}", "#".repeat(30), ".".repeat(21), "#".repeat(30));
+        let mut rows = vec![sea.as_str(); side];
+        for (i, row) in rows.iter_mut().enumerate().skip(30).take(12) {
+            *row = if (32..40).contains(&i) { &pond } else { &land };
+        }
+        let waters = sketch(&rows).water_regions();
+        let (north, south) = (waters.at(0.0, 40.0), waters.at(0.0, -40.0));
+        assert!(north.is_some() && south.is_some());
+        assert_ne!(north, south);
+        assert_eq!(waters.at(-40.0, 38.0), north);
+        assert_eq!(waters.at(0.0, 5.0), None, "a pond");
+        assert_eq!(waters.at(-40.0, 5.0), None, "land");
     }
 
     #[test]
