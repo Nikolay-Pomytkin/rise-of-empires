@@ -10,6 +10,7 @@ use std::task::Waker;
 /// The files on their way into a page.
 #[derive(Default)]
 pub struct Line {
+    under_way: usize,
     /// Whether the menu's painting has come, or never will. Then the name.
     painted: bool,
     named: bool,
@@ -24,9 +25,16 @@ impl Line {
         self.open || asset.starts_with("menu/")
     }
 
+    /// Whether the menu has its picture and only `ahead` files are under way,
+    /// which nobody waits for.
+    pub fn quiet(&self, ahead: usize) -> bool {
+        self.open && self.under_way <= ahead
+    }
+
     /// `asset` has come, or never will. Returns whom to wake.
     #[must_use]
     pub fn settled(&mut self, asset: &str) -> Vec<Waker> {
+        self.under_way = self.under_way.saturating_sub(1);
         self.named |= asset == "menu/wordmark.png";
         self.painted |= asset.starts_with("menu/") && asset.ends_with("-1080.webp");
         if self.named && self.painted {
@@ -44,7 +52,6 @@ impl Line {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
 mod page {
     use std::cell::RefCell;
     use std::task::Poll;
@@ -60,6 +67,7 @@ mod page {
         std::future::poll_fn(|context| {
             LINE.with_borrow_mut(|line| {
                 if line.may_go(asset) {
+                    line.under_way += 1;
                     return Poll::Ready(());
                 }
                 line.waiting.push(context.waker().clone());
@@ -76,6 +84,11 @@ mod page {
         }
     }
 
+    /// Whether nothing but `ahead` files that nobody waits for is under way.
+    pub fn quiet(ahead: usize) -> bool {
+        LINE.with_borrow(|line| line.quiet(ahead))
+    }
+
     /// The player has left the menu: nothing waits for its picture any more.
     pub fn open() {
         for file in LINE.with_borrow_mut(Line::open) {
@@ -84,8 +97,7 @@ mod page {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-pub use page::{open, settled, turn};
+pub use page::{open, quiet, settled, turn};
 
 #[cfg(test)]
 mod tests {
@@ -123,6 +135,25 @@ mod tests {
             // Nobody is woken twice.
             assert!(line.settled("menu/lantern-1080.webp").is_empty());
         }
+    }
+
+    #[test]
+    fn a_file_held_back_goes_once_its_turn_comes() {
+        use std::future::Future;
+        let mut context = std::task::Context::from_waker(Waker::noop());
+        let mut held = std::pin::pin!(turn(REST[0]));
+        assert!(held.as_mut().poll(&mut context).is_pending());
+        assert!(!quiet(0));
+        for asset in ["menu/rome-1080.webp", "menu/wordmark.png"] {
+            bevy::tasks::block_on(turn(asset));
+            settled(asset);
+        }
+        assert!(quiet(0));
+        assert!(held.as_mut().poll(&mut context).is_ready());
+        // Somebody may wait for this one, unless it was fetched ahead.
+        assert!(!quiet(0) && quiet(1));
+        settled(REST[0]);
+        assert!(quiet(0));
     }
 
     #[test]

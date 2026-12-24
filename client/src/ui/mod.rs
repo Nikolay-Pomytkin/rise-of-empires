@@ -51,6 +51,8 @@ mod workplace_label;
 
 pub use account_panel::AccountPanel;
 pub use battle::*;
+#[cfg(any(target_arch = "wasm32", test))]
+pub use build_icons::first_files as first_build_icons;
 pub use build_icons::BuildIcons;
 pub use chat::{close_chat, ChatBox};
 pub use command_card::*;
@@ -71,6 +73,8 @@ use settings_menu::ui_settings_menu;
 pub use tech_icons::TechIcons;
 pub use tips::Tips;
 pub(crate) use top_bar::top_bar_depth;
+#[cfg(any(target_arch = "wasm32", test))]
+pub use unit_icons::first_files as first_unit_icons;
 
 #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
 pub(crate) use tips::suppress_for_capture as suppress_tips_for_capture;

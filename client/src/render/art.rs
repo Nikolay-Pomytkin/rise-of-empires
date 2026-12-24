@@ -4,6 +4,9 @@
 //! The manifest (`assets/data/art.roe`) is embedded at compile time; images
 //! load through Bevy's asset server so the browser fetches them over HTTP.
 
+#[cfg(any(target_arch = "wasm32", test))]
+mod ahead;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::LazyLock;
@@ -2650,6 +2653,12 @@ fn casualty_clips() -> &'static HashMap<String, AnimDef> {
     })
 }
 
+/// The manifest path of the clip `name` of the unit `c`.
+fn clip_path(c: &CitizenDef, def: &AnimDef, name: &str) -> String {
+    let own = def.sheet.clone();
+    own.unwrap_or_else(|| c.sheet.replace("{anim}", name))
+}
+
 /// A unit's sheets, on their way from now on.
 fn citizen_art(
     sheets: &mut Sheets,
@@ -2662,10 +2671,7 @@ fn citizen_art(
         let rows = resolved_directions(def, c.directions);
         let frame = Vec2::new(def.frame.0 as f32, def.frame.1 as f32);
         let layout = TextureAtlasLayout::from_grid(frame.as_uvec2(), def.frames, rows, None, None);
-        let path = def
-            .sheet
-            .clone()
-            .unwrap_or_else(|| c.sheet.replace("{anim}", name));
+        let path = clip_path(c, def, name);
         let (base, team, outline) = layer_paths(&path, silhouette);
         let layers = Layered {
             base: sheets.ask(&base),

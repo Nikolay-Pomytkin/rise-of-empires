@@ -24,6 +24,8 @@
 
 /// Only a browser fetches its files.
 #[cfg(any(target_arch = "wasm32", test))]
+mod ahead;
+#[cfg(any(target_arch = "wasm32", test))]
 pub mod line;
 
 /// Every file under `assets/` and the hash of its contents, sorted by name.
@@ -162,6 +164,8 @@ mod reader {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+pub use ahead::AheadPlugin;
 #[cfg(target_arch = "wasm32")]
 pub use reader::register;
 
