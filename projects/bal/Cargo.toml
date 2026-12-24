@@ -1,0 +1,13 @@
+[workspace]
+[package]
+name = "balance"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+sim = { path = "../bal-src/sim" }
+shared = { path = "../bal-src/shared" }
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 8
+panic = "abort"

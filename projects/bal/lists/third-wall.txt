@@ -1,0 +1,18 @@
+wall-1-usual-bare a=Infantry*6+Cavalry*4+MountedArcher*2+Archer*4 b=Archer*12 tier=1 stay=yes
+wall-1-usual-wall a=Infantry*6+Cavalry*4+MountedArcher*2+Archer*4 b=Archer*12 tier=1 stay=yes build=Wall*15 aim=breach
+wall-1-inf-bare a=Infantry*19 b=Archer*12 tier=1 stay=yes
+wall-1-inf-wall a=Infantry*19 b=Archer*12 tier=1 stay=yes build=Wall*15 aim=breach
+wall-1-cat-bare a=Infantry*12+Catapult*2 b=Archer*12 tier=1 stay=yes
+wall-1-cat-wall a=Infantry*12+Catapult*2 b=Archer*12 tier=1 stay=yes build=Wall*15 aim=breach
+wall-2-usual-bare a=Infantry*4+Cavalry*3+MountedArcher*1+Archer*3 b=Archer*10 tier=2 stay=yes
+wall-2-usual-wall a=Infantry*4+Cavalry*3+MountedArcher*1+Archer*3 b=Archer*10 tier=2 stay=yes build=Wall*15 aim=breach
+wall-2-inf-bare a=Infantry*15 b=Archer*10 tier=2 stay=yes
+wall-2-inf-wall a=Infantry*15 b=Archer*10 tier=2 stay=yes build=Wall*15 aim=breach
+wall-2-cat-bare a=Infantry*10+Catapult*2 b=Archer*10 tier=2 stay=yes
+wall-2-cat-wall a=Infantry*10+Catapult*2 b=Archer*10 tier=2 stay=yes build=Wall*15 aim=breach
+wall-4-usual-bare a=Infantry*2+Cavalry*2+MountedArcher*1+Archer*2 b=Archer*5 tier=4 stay=yes
+wall-4-usual-wall a=Infantry*2+Cavalry*2+MountedArcher*1+Archer*2 b=Archer*5 tier=4 stay=yes build=Wall*15 aim=breach
+wall-4-inf-bare a=Infantry*8 b=Archer*5 tier=4 stay=yes
+wall-4-inf-wall a=Infantry*8 b=Archer*5 tier=4 stay=yes build=Wall*15 aim=breach
+wall-4-cat-bare a=Infantry*5+Catapult*1 b=Archer*5 tier=4 stay=yes
+wall-4-cat-wall a=Infantry*5+Catapult*1 b=Archer*5 tier=4 stay=yes build=Wall*15 aim=breach
