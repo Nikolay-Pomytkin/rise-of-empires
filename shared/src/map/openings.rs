@@ -2,8 +2,8 @@
 //! channel, erase an island or block a river.
 
 use super::{
-    coastal, fairest, GameMap, LandRegions, MapKind, Opening, Rng, Terrain, START_ROOM,
-    START_SPACING,
+    coastal, fairest, uneven_land, unfairness, GameMap, LandRegions, MapKind, Opening, Rng,
+    Terrain, LAND_STEP, START_ROOM, START_SPACING,
 };
 use crate::{coast_side, BORDER_RADIUS};
 
@@ -225,11 +225,24 @@ pub(super) fn starts(
             .map(|(x, z)| (x as f32, z as f32))
             .collect::<Vec<_>>()
     };
-    if fair {
-        fairest(draw, |drawn| drawn)
-    } else {
-        draw()
+    if !fair {
+        return draw();
     }
+    let sample: Vec<((f32, f32), u32)> = (0..map.side)
+        .step_by(LAND_STEP)
+        .flat_map(|row| (0..map.side).step_by(LAND_STEP).map(move |col| (row, col)))
+        .map(|(row, col)| (row * map.side + col, land.regions[row * map.side + col]))
+        .filter(|&(_, region)| region != 0)
+        .map(|(i, region)| {
+            let (x, z) = coords(map, i);
+            ((x as f32, z as f32), region)
+        })
+        .collect();
+    fairest(draw, |drawn| {
+        let home = |&(x, z): &(f32, f32)| ((x, z), land.at(x, z).unwrap_or(0));
+        let starts: Vec<_> = drawn.iter().map(home).collect();
+        unfairness(drawn) + uneven_land(&starts, &sample)
+    })
 }
 
 #[cfg(test)]

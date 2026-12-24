@@ -785,12 +785,44 @@ impl Rng {
 const DRAWS: usize = 32;
 
 /// Of several sets of starts, the one that treats everyone most alike.
-fn fairest<T>(mut draw: impl FnMut() -> T, starts: impl Fn(&T) -> &[(f32, f32)]) -> T {
+fn fairest<T>(mut draw: impl FnMut() -> T, unfairness: impl Fn(&T) -> f32) -> T {
     (0..DRAWS)
         .map(|_| draw())
-        .min_by(|a, b| unfairness(starts(a)).total_cmp(&unfairness(starts(b))))
+        .map(|drawn| (unfairness(&drawn), drawn))
+        .min_by(|a, b| a.0.total_cmp(&b.0))
         .expect("several were drawn")
+        .1
 }
+
+/// The land is looked at on every so many tiles to see who has how much.
+const LAND_STEP: usize = 12;
+
+/// How much more land the best placed of `starts` has nearer to it than to
+/// anyone else than the worst, as a share of the usual. `land` is a sample of
+/// it: where, and on which land mass. Each has only what is on its own.
+fn uneven_land(starts: &[((f32, f32), u32)], land: &[((f32, f32), u32)]) -> f32 {
+    let mut each = vec![0u32; starts.len()];
+    for &((x, z), region) in land {
+        let mut nearest = (f32::MAX, None);
+        for (i, &((sx, sz), home)) in starts.iter().enumerate() {
+            let far = crate::distance(x, z, sx, sz);
+            if home == region && far < nearest.0 {
+                nearest = (far, Some(i));
+            }
+        }
+        if let Some(i) = nearest.1 {
+            each[i] += 1;
+        }
+    }
+    let (least, most) = (each.iter().min(), each.iter().max());
+    let spread = most.unwrap_or(&0) - least.unwrap_or(&0);
+    let sum = each.iter().sum::<u32>().max(1);
+    LAND * (spread as usize * starts.len()) as f32 / sum as f32
+}
+
+/// What a difference in land counts, against the same difference in how far
+/// everyone else is.
+const LAND: f32 = 0.25;
 
 /// How far a set of starts is from fair. Matches of equal opponents showed what
 /// decides who does well: most of all how far everyone else is, all of them
@@ -860,7 +892,10 @@ fn islands(seed: u64, half: i32, players: usize, fair: bool) -> (Vec<Terrain>, V
     } = if fair {
         // The best place for the first island is the middle, with all the
         // others round it: put it anywhere instead.
-        fairest(|| draw(1), |drawn| &drawn.starts)
+        fairest(
+            || draw(1),
+            |drawn| unfairness(&drawn.starts) + drawn.uneven_land(h),
+        )
     } else {
         draw(CANDIDATES)
     };
@@ -875,6 +910,22 @@ fn islands(seed: u64, half: i32, players: usize, fair: bool) -> (Vec<Terrain>, V
         }
     }
     (tiles, starts)
+}
+
+impl Archipelago {
+    /// [`uneven_land`] on these islands, each a land mass of its own, on a
+    /// map that reaches `h` tiles from its middle.
+    fn uneven_land(&self, h: f32) -> f32 {
+        let line = || (0..=2 * h as usize).step_by(LAND_STEP);
+        let tile = |x, z| continent_tile(&self.islands, &self.starts, x, z, h, self.noise_seed);
+        let land: Vec<_> = line()
+            .flat_map(|row| line().map(move |col| (col as f32 - h, row as f32 - h)))
+            .filter(|&(x, z)| tile(x, z) == Terrain::Land)
+            .map(|at| (at, 0))
+            .collect();
+        let starts: Vec<_> = self.starts.iter().map(|&start| (start, 0)).collect();
+        uneven_land(&starts, &land)
+    }
 }
 
 /// Random spots tried for each island.
