@@ -6167,6 +6167,50 @@ mod tests {
     }
 
     #[test]
+    fn it_makes_research_cheaper_before_it_makes_room_for_more() {
+        // Where nothing at the library opens a building any more, Commerce
+        // costs the least, but Science saves a share of all that follows.
+        let mut table = advancing(AiDifficulty::Hard);
+        table.building(BuildingType::Library, (-6.0, 6.0), false);
+        in_age(&mut table, "medieval_age");
+        table.state.researched_techs = ["military", "civic", "commerce", "science"]
+            .iter()
+            .flat_map(|line| [1, 2].map(|level| format!("{line}_{level}")))
+            .collect();
+        let library = |table: &Table| {
+            let orders = turn_orders(table, |turn| {
+                let next = turn.next_age().expect("an age after it");
+                turn.research_for_the_advance(next);
+            });
+            researches(&orders)
+        };
+        assert_eq!(library(&table), ["science_3"]);
+        // And then the cheapest.
+        table.state.researched_techs.push("science_3".to_owned());
+        assert_eq!(library(&table), ["commerce_3"]);
+    }
+
+    #[test]
+    fn it_pays_for_no_better_scouts() {
+        let mut table = advancing(AiDifficulty::Medium);
+        // What its library offers, it takes on its way up the ages alone.
+        table.building(BuildingType::Library, (-6.0, 6.0), false);
+        in_age(&mut table, "medieval_age");
+        table.unit(UnitType::Scout, None);
+        table.state.researched_techs.push("infantry_2".to_owned());
+        let upgrades = |table: &Table| {
+            let orders = turn_orders(table, |turn| {
+                turn.upgrade_its_soldiers();
+            });
+            researches(&orders)
+        };
+        assert!(upgrades(&table).is_empty(), "{:?}", upgrades(&table));
+        // An archer would be worth it.
+        table.unit(UnitType::Archer, None);
+        assert_eq!(upgrades(&table), ["archer_2"]);
+    }
+
+    #[test]
     fn in_a_new_era_it_upgrades_the_soldiers_it_fields() {
         let mut table = advancing(AiDifficulty::Medium);
         table.building(BuildingType::Library, (-6.0, 6.0), false);

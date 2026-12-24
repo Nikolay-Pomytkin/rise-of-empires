@@ -231,9 +231,9 @@ UnitDefs(
         // infantry, far-reaching and slow to load. They fight like any other
         // unit, but their stones are made for walls: heavy against buildings,
         // light against soldiers. For their price they bring a building down as
-        // fast as infantry do, and from afar. They also hole a ship that comes within
-        // reach: nothing else on land can answer a heavy warship. They shrug
-        // off arrows, and fall to a charge.
+        // fast as infantry do, and from afar. They also hole a ship that comes
+        // within reach: nothing else on land can answer a heavy warship. They
+        // shrug off arrows, and fall to a charge.
         (
             id: "catapult",
             name: "Catapult",
