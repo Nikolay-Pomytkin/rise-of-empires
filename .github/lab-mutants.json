@@ -1,0 +1,72 @@
+[
+ {
+  "name": "goes on whether it can or not",
+  "file": "sim/src/systems/movement.rs",
+  "old": "                    let goes_on = gets_on(after.unwrap_or((target.x, target.z)));",
+  "new": "                    let goes_on = true;",
+  "tests": "sim tests::passing systems::movement"
+ },
+ {
+  "name": "looks from where it stands",
+  "file": "sim/src/systems/movement.rs",
+  "old": "            let pushed = (here.0 + px, here.1 + pz);",
+  "new": "            let pushed = here;",
+  "tests": "sim tests::passing systems::movement"
+ },
+ {
+  "name": "lets itself be pushed off its way",
+  "file": "sim/src/systems/movement.rs",
+  "old": "                Some(next) => gets_on(next),",
+  "new": "                Some(_) => true,",
+  "tests": "sim tests::passing systems::movement"
+ },
+ {
+  "name": "walks through everybody",
+  "file": "sim/src/systems/movement.rs",
+  "old": "            if !goes_on {\n",
+  "new": "            if true {\n",
+  "tests": "sim tests::passing systems::movement"
+ },
+ {
+  "name": "is still pushed by the worker",
+  "file": "sim/src/systems/movement.rs",
+  "old": "                (px, pz) = (0.0, 0.0);",
+  "new": "                (px, pz) = (px, pz);",
+  "tests": "sim tests::passing systems::movement"
+ },
+ {
+  "name": "only for those held off by somebody at work",
+  "file": "sim/src/systems/movement.rs",
+  "old": "                Some(next) if near(next) => {",
+  "new": "                Some(next) if near(next) && push.held_off => {",
+  "tests": "sim tests::passing systems::movement"
+ },
+ {
+  "name": "never passes a waypoint",
+  "file": "sim/src/systems/movement.rs",
+  "old": "                    if goes_on {\n                        path.waypoints.remove(0);\n                    }\n",
+  "new": "",
+  "tests": "sim tests::passing systems::movement"
+ },
+ {
+  "name": "is held back as far as they push it",
+  "file": "sim/src/systems/movement.rs",
+  "old": "const HELD_BACK: f32 = 0.5;",
+  "new": "const HELD_BACK: f32 = 100.0;",
+  "tests": "sim tests::passing systems::movement"
+ },
+ {
+  "name": "is held back by one whole step",
+  "file": "sim/src/systems/movement.rs",
+  "old": "const HELD_BACK: f32 = 0.5;",
+  "new": "const HELD_BACK: f32 = 1.0;",
+  "tests": "sim tests::passing systems::movement"
+ },
+ {
+  "name": "is pushed forwards instead",
+  "file": "sim/src/systems/movement.rs",
+  "old": "            let too_far = (-along - HELD_BACK).max(0.0);",
+  "new": "            let too_far = (-along - HELD_BACK).abs();",
+  "tests": "sim tests::passing systems::movement"
+ }
+]

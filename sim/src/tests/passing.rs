@@ -160,3 +160,22 @@ fn two_engines_who_want_the_same_corner_of_their_path_both_get_on() {
         });
     }
 }
+
+#[test]
+fn citizens_who_work_side_by_side_hold_nobody_off() {
+    for unit in [UnitType::Catapult, UnitType::Infantry, UnitType::Cavalry] {
+        for gap in [0.2, 0.4, 0.6, 0.8] {
+            for slant in [-0.1, 0.0, 0.1] {
+                let (mut runtime, (x, z)) = open_ground();
+                let farm = build(&mut runtime, BuildingType::Farm, (x - 7.0, z + 7.0));
+                worker(&mut runtime, farm, (x + slant, z - gap / 2.0));
+                worker(&mut runtime, farm, (x - slant, z + gap / 2.0));
+                let walker = spawn_unit_at(&mut runtime, unit, ME, (x - 3.0, z));
+                step(&mut runtime, 1);
+                let to = (x + 5.0, z);
+                go(&mut runtime, walker, to);
+                until(&mut runtime, 20 * 9, |r| apart(at(r, walker), to) < 0.5);
+            }
+        }
+    }
+}

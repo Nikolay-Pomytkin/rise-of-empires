@@ -30,6 +30,9 @@ const SEPARATION_RATE: f32 = 0.375;
 /// How far ahead a unit that is pushed about looks whether it still gets on,
 /// in tiles.
 const LOOKS_AHEAD: f32 = 2.0;
+/// How far units who hold their spot push a walker back at most, in its own
+/// steps.
+const HELD_BACK: f32 = 0.5;
 /// Distance between neighbours in a group's formation, in tiles.
 pub const FORMATION_SPACING: f32 = 0.8;
 
@@ -280,7 +283,8 @@ struct Body {
 /// Push apart units standing closer than [`UNIT_SPACING`].
 ///
 /// - Citizens at work hold their spot; others go around them, except
-///   citizens on their way to their own job, who pass.
+///   citizens on their way to their own job, who pass. They slow a walker
+///   down, but never stop it: it gets through between two of them.
 /// - Idle units step aside, sideways, for a unit walking into them.
 /// - Otherwise both give way equally.
 ///
@@ -289,15 +293,16 @@ struct Body {
 /// shoving forever. In the same way, one pushed about that near to the next
 /// waypoint of its path has passed it, if it can walk on to the one after
 /// from there: a worker standing on it won't move, and two engines who want
-/// the same corner would push each other off it for good. If it can't walk on
-/// (the worker stands in the only gap between two trees), it squeezes past
-/// the worker. Pushes into water are skipped.
+/// the same corner would push each other off it for good. Nobody is pushed to
+/// where it can't walk on (somebody works in the only gap between two trees),
+/// so there it squeezes past. Pushes into water are skipped.
 ///
 /// Deterministic: units are visited in sim-id order and only sums and square
 /// roots are used.
 pub fn separation_system(
     mut commands: Commands,
     mut units: SeparationQuery,
+    tick: Res<TickScheduler>,
     map: Res<WorldMap>,
     obstacles: Res<Obstacles>,
 ) {
@@ -353,6 +358,21 @@ pub fn separation_system(
         .on(mobility.map_or(Domain::Land, |m| m.0))
         .of(owner.player_id);
         let (mut px, mut pz) = push.by;
+        // Two citizens at work side by side: what they push it aside cancels
+        // out, and what they push it back can be more than a slow engine's
+        // step.
+        if let Some(velocity) = velocity.as_ref().filter(|_| push.held_off) {
+            let step = (
+                velocity.x * tick.tick_duration,
+                velocity.z * tick.tick_duration,
+            );
+            let long = step.0 * step.0 + step.1 * step.1;
+            // In steps, and forwards.
+            let along = (px * step.0 + pz * step.1) / long.max(f32::MIN_POSITIVE);
+            let too_far = (-along - HELD_BACK).max(0.0);
+            px += step.0 * too_far;
+            pz += step.1 * too_far;
+        }
         if let (Some(target), Some(mut path)) = (target, path) {
             let here = (pos.x, pos.z);
             let pushed = (here.0 + px, here.1 + pz);
@@ -380,11 +400,10 @@ pub fn separation_system(
                     }
                     goes_on
                 }
-                Some(next) => !push.held_off || gets_on(next),
+                Some(next) => gets_on(next),
                 None => true,
             };
-            // Whoever holds its spot pushes nobody to where they can't go on.
-            if push.held_off && !goes_on {
+            if !goes_on {
                 (px, pz) = (0.0, 0.0);
             }
         }
