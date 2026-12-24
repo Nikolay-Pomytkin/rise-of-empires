@@ -49,10 +49,10 @@
             id: LeaderId("pericles"),
             name: "Pericles",
             title: "The Statesman",
-            description: "Led Athens through its golden age. Its thinkers flourished, and its hoplites held the line.",
+            description: "Led Athens through its golden age. Its hoplites held the line, and whoever invaded wore himself out before its Long Walls.",
             effects: [
                 ArmorBonus(unit: Infantry, amount: 1),
-                ResearchDiscount(percent: 5),
+                AttritionBonus(per_second: 1),
             ],
         ),
     ],
