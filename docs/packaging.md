@@ -68,6 +68,8 @@ bash scripts/build-site.sh
 
 The build writes the landing page at `/`, the game at `/play/`, and the wiki at `/wiki/` under `client/dist/`. Trunk uses Cargo's `release` profile (`opt-level = 3`, LTO, `strip`) and wasm-bindgen. The `data-wasm-opt="0"` setting disables Trunk's additional optimization pass.
 
+The game draws its whole interface with egui, so Bevy's own interface, text and picking are left out of the features in `Cargo.toml` and `client/Cargo.toml`. They would add 7 MB to what a browser has to compile. After adding a feature or a plugin, `cargo tree -p client --target wasm32-unknown-unknown -i bevy_ui` should still find nothing.
+
 Serve the directory over HTTPS or on localhost so the browser can verify the parts with Web Crypto. Opening `index.html` directly from disk will fail. Supported static hosts include the following.
 
 - Cloudflare Pages
