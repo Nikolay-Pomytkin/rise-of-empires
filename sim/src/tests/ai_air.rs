@@ -307,8 +307,8 @@ fn a_war_in_the_air_is_the_same_every_time_and_carries_over_in_a_save() {
         if tick % 240 == 0 {
             let saved = one.save().expect("a match that was set up");
             let text = ron::ser::to_string(&saved).expect("written");
-            // Somebody knows of squadrons that have come through a raid.
-            remembers |= text.contains("raids:1");
+            // Somebody knows of squadrons that have come for them.
+            remembers |= text.contains("squadrons:{(");
             let saved: SavedMatch = ron::from_str(&text).expect("read back");
             let next = SimRuntime::restore(&saved).expect("restores");
             assert_eq!(hash(&one), hash(&next), "as saved at {tick}");

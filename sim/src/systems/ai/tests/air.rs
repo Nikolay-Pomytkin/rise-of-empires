@@ -7,7 +7,6 @@ use crate::tests::air as match_with;
 use crate::SimRuntime;
 
 const RIVAL: PlayerId = PlayerId(1);
-const OTHER: PlayerId = PlayerId(3);
 const INDUSTRIAL: usize = 6;
 const MODERN: usize = 7;
 const LAST: usize = 8;
@@ -36,7 +35,7 @@ fn standing(table: &mut Table, owner: PlayerId, kind: BuildingType, at: (f32, f3
     let id = table.building(kind, at, false);
     let building = table.view.buildings.last_mut().unwrap();
     building.owner = owner;
-    (building.hit_points, building.most_hit_points) = (hp, hp);
+    building.hit_points = hp;
     id
 }
 
@@ -87,7 +86,6 @@ fn airfield(
             flying: false,
             ready: true,
             comes_for: None,
-            raids: 0,
         });
         if owner == ME {
             table.state.population += 3;
@@ -124,14 +122,6 @@ fn front(order: usize) -> Table {
     table.state.resources = ResourceBundle::splat(2_000);
     table.state.storage = ResourceBundle::splat(5_000);
     table.state.income.oil = 60;
-    let hp = table
-        .data
-        .building_defs
-        .for_type(BuildingType::TownCenter)
-        .unwrap()
-        .hp;
-    let home = &mut table.view.buildings[0];
-    (home.hit_points, home.most_hit_points) = (hp, hp);
     standing(&mut table, RIVAL, BuildingType::TownCenter, THERE);
     // A few on every farm: none of those is worth a bomb.
     for farm in 0..4 {
@@ -262,54 +252,25 @@ fn a_raid_takes_as_many_squadrons_as_bring_down_what_it_is_after() {
 }
 
 #[test]
-fn scholars_make_a_university_worth_more_than_a_well() {
-    let (well, school) = ((56.0, 6.0), (44.0, -8.0));
-    let mut table = front(MODERN);
-    // Fighter-Bombers: three bring down a university, two a well.
-    table.state.researched_techs.push("squadron_2".to_owned());
-    airfield(&mut table, ME, (-8.0, 8.0), (3, 2));
-    standing(&mut table, RIVAL, BuildingType::OilWell, well);
-    let university = standing(&mut table, RIVAL, BuildingType::University, school);
-    assert_eq!(raids(&table), [(well, 2)], "an empty one is worth less");
-    scholars(&mut table, RIVAL, university, 4);
-    assert_eq!(raids(&table), [(school, 3)]);
-}
-
-#[test]
-fn whoever_works_there_makes_a_camp_worth_bombs() {
-    let camp = (50.0, 12.0);
-    let mut table = front(INDUSTRIAL);
-    airfield(&mut table, ME, (-8.0, 8.0), (3, 1));
-    let building = standing(&mut table, RIVAL, BuildingType::LumberCamp, camp);
-    assert_eq!(raids(&table), []);
-    let crew = units(&mut table, RIVAL, (UnitType::Citizen, 1), camp, 9);
-    for (slot, id) in crew.into_iter().enumerate() {
-        let slot = slot as u32;
-        let mut units = table.view.units.iter_mut();
-        let citizen = units.find(|u| u.id == id).unwrap();
-        citizen.task = Some(Task::Work { building, slot });
-    }
-    assert_eq!(raids(&table), [(camp, 2)]);
-}
-
-#[test]
 fn guns_make_it_send_more_or_stay_at_home() {
-    let school = (44.0, -8.0);
-    let sent = |gunners: usize, inside: usize| {
+    let place = (44.0, -8.0);
+    let sent = |target: BuildingType, gunners: usize| {
         let mut table = front(INDUSTRIAL);
         for at in [(-8.0, 8.0), (8.0, -8.0)] {
             airfield(&mut table, ME, at, (3, 1));
         }
-        let university = standing(&mut table, RIVAL, BuildingType::University, school);
-        scholars(&mut table, RIVAL, university, inside);
-        guns(&mut table, RIVAL, school, gunners);
+        standing(&mut table, RIVAL, target, place);
+        guns(&mut table, RIVAL, place, gunners);
         raids(&table)
     };
-    assert_eq!(sent(0, 0), [(school, 5)]);
+    let (refinery, school) = (BuildingType::Refinery, BuildingType::University);
+    assert_eq!(sent(refinery, 0), [(place, 5)]);
     // Two guns bring one down on the way in, so one more goes along.
-    assert_eq!(sent(2, 4), [(school, 6)]);
-    // They are worth more than they cost with nobody inside, but not by much.
-    assert_eq!(sent(2, 0), []);
+    assert_eq!(sent(refinery, 2), [(place, 6)]);
+    assert_eq!(sent(refinery, 3), []);
+    // A university takes as many bombs, but is worth less.
+    assert_eq!(sent(school, 0), [(place, 5)]);
+    assert_eq!(sent(school, 2), []);
     // Guns they only pass on the way shoot at them as well.
     let well = (56.0, 8.0);
     for (aside, expected) in [(20.0, vec![(well, 3)]), (0.0, vec![])] {
@@ -319,23 +280,6 @@ fn guns_make_it_send_more_or_stay_at_home() {
         guns(&mut table, RIVAL, (24.0, 8.0 + aside), 6);
         assert_eq!(raids(&table), expected, "{aside} tiles from their way");
     }
-}
-
-#[test]
-fn soldiers_who_shoot_at_aircraft_count_as_long_as_they_have_nobody_to_fight() {
-    let well = (56.0, 6.0);
-    let mut table = front(MODERN);
-    table.state.researched_techs.push("squadron_2".to_owned());
-    airfield(&mut table, ME, (-8.0, 8.0), (3, 2));
-    standing(&mut table, RIVAL, BuildingType::OilWell, well);
-    units(&mut table, RIVAL, (UnitType::Infantry, 4), well, 40);
-    assert_eq!(raids(&table), [(well, 2)], "these can't");
-    units(&mut table, RIVAL, (UnitType::Archer, 4), well, 40);
-    assert_eq!(raids(&table), []);
-    for soldier in table.view.units.iter_mut().filter(|u| u.owner == RIVAL) {
-        soldier.in_range = true;
-    }
-    assert_eq!(raids(&table), [(well, 2)]);
 }
 
 #[test]
@@ -358,59 +302,6 @@ fn bombs_are_for_ships_and_engines_and_of_two_alike_the_one_that_takes_fewer() {
 }
 
 #[test]
-fn engines_and_ships_it_saw_standing_somewhere_may_still_be_there() {
-    let mut table = front(MODERN);
-    airfield(&mut table, ME, (-8.0, 8.0), (1, 1));
-    let place = (56.0, 20.0);
-    let line = (UnitType::Trebuchet, 1);
-    let engine = units(&mut table, RIVAL, line, place, 1)[0];
-    assert_eq!(raids(&table), [(place, 1)]);
-    let parked = table.view.units.pop().unwrap();
-    assert_eq!(parked.id, engine);
-    // Out of sight for `seconds`, and how it was when it was last seen.
-    let after = |seconds: u64, change: &dyn Fn(&mut Sighting)| {
-        let mut table = front(MODERN);
-        airfield(&mut table, ME, (-8.0, 8.0), (1, 1));
-        let mut last = Sighting::of(&parked, 0);
-        change(&mut last);
-        table.view.remembered.push(last);
-        let orders = turn_orders_as(&table, &hard(), |turn| {
-            turn.now = seconds * 20;
-            turn.send_raids();
-        });
-        raids_in(&orders)
-    };
-    // At 420 it is worth a raid for two minutes.
-    assert_eq!(after(1, &|_| ()), [(place, 1)]);
-    assert_eq!(after(120, &|_| ()), [(place, 1)]);
-    assert_eq!(after(125, &|_| ()), []);
-    // Somebody has looked since, or it was on the move.
-    assert_eq!(after(1, &|last| last.there = false), []);
-    assert_eq!(after(1, &|last| last.halted = false), []);
-    // Infantry aren't worth bombs, seen or remembered.
-    let infantry = |last: &mut Sighting| last.unit_type = UnitType::Infantry;
-    assert_eq!(after(1, &infantry), []);
-}
-
-#[test]
-fn siege_engines_on_their_way_to_it_come_first() {
-    let (well, engine) = ((56.0, 6.0), (24.0, 10.0));
-    let mut table = front(INDUSTRIAL);
-    airfield(&mut table, ME, (-8.0, 8.0), (3, 1));
-    standing(&mut table, RIVAL, BuildingType::OilWell, well);
-    units(&mut table, RIVAL, (UnitType::Catapult, 1), (56.0, -6.0), 1);
-    // Parked at home it is worth less than the well.
-    assert_eq!(raids(&table), [(well, 3)]);
-    let marching = table.view.units.last_mut().unwrap();
-    (marching.x, marching.z) = engine;
-    // One squadron stops it, and two more can't take the well.
-    assert_eq!(raids(&table), [(engine, 1)]);
-    // Its own guns don't shoot at them there.
-    guns(&mut table, ME, engine, 4);
-    assert_eq!(raids(&table), [(engine, 1)]);
-}
-
-#[test]
 fn it_bombs_nothing_that_costs_it_more_than_it_is_worth() {
     let well = (56.0, 6.0);
     let mut table = front(INDUSTRIAL);
@@ -420,7 +311,9 @@ fn it_bombs_nothing_that_costs_it_more_than_it_is_worth() {
     assert_eq!(raids(&table), []);
     standing(&mut table, RIVAL, BuildingType::OilWell, well);
     assert_eq!(raids(&table), [(well, 3)]);
-    // One gun does little; three bring down everyone who comes.
+    // One gun does little; three bring down everyone who comes. Its own don't
+    // shoot at it.
+    guns(&mut table, ME, (58.0, 8.0), 3);
     guns(&mut table, RIVAL, (58.0, 8.0), 1);
     assert_eq!(raids(&table), [(well, 3)]);
     guns(&mut table, RIVAL, (58.0, 8.0), 2);
@@ -458,27 +351,6 @@ fn it_goes_only_as_far_as_its_squadrons_fly_and_only_ready_ones() {
     assert_eq!(raids(&table), [((130.0, 8.0), 3)]);
     table.view.sky.squadrons[0].ready = false;
     assert_eq!(raids(&table), [], "one of them is still being armed");
-}
-
-#[test]
-fn its_squadrons_stay_to_meet_a_raid_on_what_they_guard() {
-    let mut table = front(INDUSTRIAL);
-    airfield(&mut table, ME, (-8.0, 8.0), (3, 1));
-    standing(&mut table, RIVAL, BuildingType::OilWell, (56.0, 6.0));
-    let (near, far) = ((-10.0, -6.0), (-55.0, -20.0));
-    airfield(&mut table, RIVAL, (110.0, 0.0), (1, 1));
-    let raider = table.view.sky.squadrons.len() - 1;
-    for (comes_for, sent) in [
-        (None, 1),
-        (Some((ME, far)), 1),
-        (Some((OTHER, near)), 1),
-        (Some((ME, near)), 0),
-    ] {
-        let raider = &mut table.view.sky.squadrons[raider];
-        (raider.flying, raider.ready) = (true, false);
-        raider.comes_for = comes_for;
-        assert_eq!(raids(&table).len(), sent, "{comes_for:?}");
-    }
 }
 
 #[test]
@@ -528,7 +400,7 @@ fn it_sees_what_flies_and_what_shoots_at_it() {
         assert_eq!((squadron.id, squadron.owner), (*id, raider));
         assert_eq!((squadron.base, squadron.at), (Some(base), (60.0, 60.0)));
         assert_eq!((squadron.comes_for, squadron.tier), (None, 1));
-        assert!(squadron.ready && !squadron.flying && squadron.raids == 0);
+        assert!(squadron.ready && !squadron.flying);
     }
     // Nine tiles from its walls, a burst every half second.
     let [gun] = sky.guns[..] else {
@@ -602,12 +474,10 @@ fn guns_go_together_where_bombs_would_hurt_most() {
         let at = next_gun(&table, &plain(level)).expect("a gun");
         assert!(apart(at, well) <= 6.0, "{level:?}: {at:?}");
     }
-    // Two by the well, and that is that, for one airfield nobody has flown
-    // from yet.
+    // Three by the well, and that is that: the barracks aren't worth it.
     let laid = all_guns(&mut table);
-    assert_eq!(laid.len(), 2, "{laid:?}");
+    assert_eq!(laid.len(), 3, "{laid:?}");
     assert!(laid.iter().all(|at| apart(*at, well) <= 6.0), "{laid:?}");
-    assert!(apart(laid[0], laid[1]) <= 6.0, "{laid:?}");
     // Nobody is shut in by them.
     assert!(laid.iter().all(|at| room_between(*at, well, 3)));
     // Easy leaves the sky alone.
@@ -619,27 +489,33 @@ fn guns_go_together_where_bombs_would_hurt_most() {
 
 #[test]
 fn guns_go_up_one_by_one_and_one_place_after_another() {
-    let (pair, busy) = ([(-12.0, -8.0), (-12.0, -4.0)], (12.0, 8.0));
+    let (well, school) = ((-12.0, -8.0), (12.0, 8.0));
     let mut table = front(INDUSTRIAL);
-    let [_, second] = pair.map(|at| standing(&mut table, ME, BuildingType::OilWell, at));
-    let well = standing(&mut table, ME, BuildingType::OilWell, busy);
-    for slot in 0..5 {
-        table.worker(well, slot);
-    }
+    standing(&mut table, ME, BuildingType::University, school);
+    standing(&mut table, ME, BuildingType::OilWell, well);
     airfield(&mut table, RIVAL, (60.0, 8.0), (3, 1));
-    // Two wells side by side are worth more than one with a full crew.
+    // The well is worth more.
     let first = next_gun(&table, &hard()).unwrap();
-    assert!(apart(first, (-12.0, -6.0)) <= 8.0, "{first:?}");
+    assert!(apart(first, well) <= 6.0, "{first:?}");
     table.building(BuildingType::AntiAirGun, first, true);
     let (progress, orders) = asked_for(&table, &hard(), |turn| turn.guard_the_sky());
     assert_eq!(progress, Progress::Underway);
     assert_eq!(said(&orders), "[]");
-    // One well is worth less, but it needs only one gun more.
     table.view.buildings.last_mut().unwrap().under_construction = false;
-    table.view.buildings.retain(|b| b.id != second);
-    let next = next_gun(&table, &hard()).unwrap();
-    assert!(apart(next, first) <= 12.0, "{next:?} after {first:?}");
-    assert!(apart(next, busy) > 12.0, "{next:?}");
+    // A refinery is worth more than either, but first the well gets the rest.
+    let refinery = (-10.0, 14.0);
+    standing(&mut table, ME, BuildingType::Refinery, refinery);
+    let by = |gun: &(f32, f32)| {
+        let places = [("well", well), ("refinery", refinery), ("school", school)];
+        let near = places.iter().filter(|(_, at)| apart(*gun, *at) <= 6.0);
+        near.map(|(name, _)| *name)
+            .collect::<Vec<_>>()
+            .join(" and ")
+    };
+    let laid: Vec<String> = all_guns(&mut table).iter().map(by).collect();
+    assert_eq!(laid[..2], ["well"; 2], "{laid:?}");
+    assert_eq!(laid[2..5], ["refinery"; 3], "{laid:?}");
+    assert_eq!(laid[5..], ["school"; 3], "{laid:?}");
 }
 
 #[test]
@@ -647,20 +523,16 @@ fn guns_stand_by_what_can_be_bombed_where_there_is_room_for_them() {
     let (bombed, gardens, far) = ((-10.0, -6.0), (12.0, 10.0), (-50.0, -50.0));
     let mut table = front(INDUSTRIAL);
     airfield(&mut table, RIVAL, (60.0, 8.0), (3, 1));
-    // No bomb touches a finished wonder: rather the town center than that.
+    // Bombs take no town center, and don't touch a finished wonder.
     standing(&mut table, ME, BuildingType::HangingGardens, gardens);
-    let gun = next_gun(&table, &hard()).unwrap();
-    assert!(apart(gun, (0.0, 0.0)) <= 6.0, "{gun:?}");
+    assert_eq!(next_gun(&table, &hard()), None);
     // A well that has been bombed is going up again.
     let well = standing(&mut table, ME, BuildingType::OilWell, bombed);
     building_mut(&mut table, well).under_construction = true;
     let gun = next_gun(&table, &hard()).unwrap();
     assert!(apart(gun, bombed) <= 6.0, "{gun:?}");
     // One worth more, but off its land, where it can lay no gun.
-    let well = standing(&mut table, ME, BuildingType::OilWell, far);
-    for slot in 0..5 {
-        table.worker(well, slot);
-    }
+    standing(&mut table, ME, BuildingType::Refinery, far);
     let gun = next_gun(&table, &hard()).unwrap();
     assert!(apart(gun, bombed) <= 6.0, "{gun:?}");
     // In a crowded city they go wherever they fit.
@@ -697,33 +569,15 @@ fn guns_wait_until_an_airfield_can_get_at_it() {
 }
 
 #[test]
-fn it_guards_more_places_the_more_airfields_raid_it_but_never_many() {
+fn it_guards_four_places_at_most() {
     let wells = [(-12.0, -6.0), (12.0, 10.0), (-4.0, 16.0), (10.0, -14.0)];
     let more = [(-17.0, 6.0), (17.0, -2.0)];
-    let count = |fields: usize, tier: u8, raids: u32| {
-        let mut table = front(INDUSTRIAL);
-        for well in wells.into_iter().chain(more) {
-            standing(&mut table, ME, BuildingType::OilWell, well);
-        }
-        for field in 0..fields {
-            let at = (60.0, 12.0 * field as f32);
-            airfield(&mut table, RIVAL, at, (3, tier));
-        }
-        for squadron in &mut table.view.sky.squadrons {
-            squadron.raids = raids;
-        }
-        all_guns(&mut table).len()
-    };
-    // At one place until bombs fall: two against three squadrons, another
-    // against three more, and another where they are of the better kind.
-    let one_place = [(1, 1), (2, 1), (1, 2), (2, 2), (4, 2)];
-    let guns = one_place.map(|(fields, tier)| count(fields, tier, 0));
-    assert_eq!(guns, [2, 3, 3, 4, 4]);
-    // Then at one more for each raid they come home from, up to four.
-    let guns = [1, 2, 3, 9].map(|raids| count(1, 1, raids));
-    assert_eq!(guns, [4, 6, 8, 8]);
-    // Two airfields have two raids to one, and four places again are all.
-    assert_eq!([count(2, 1, 1), count(6, 2, 9)], [9, 16]);
+    let mut table = front(INDUSTRIAL);
+    for well in wells.into_iter().chain(more) {
+        standing(&mut table, ME, BuildingType::OilWell, well);
+    }
+    airfield(&mut table, RIVAL, (60.0, 0.0), (3, 1));
+    assert_eq!(all_guns(&mut table).len(), 12);
 }
 
 #[test]
@@ -762,7 +616,7 @@ fn raiders_overhead_move_none_of_its_soldiers() {
         for squadron in &mut table.view.sky.squadrons {
             assert_eq!(squadron.base, Some(field));
             (squadron.at, squadron.ready) = ((-9.0, -6.0), false);
-            (squadron.flying, squadron.raids) = (true, 1);
+            squadron.flying = true;
             squadron.comes_for = Some((ME, well));
         }
         assert_eq!(quiet, decide(&table), "{level:?}");
@@ -840,15 +694,10 @@ fn an_airfield_comes_as_soon_as_its_squadrons_have_work() {
     airfield(&mut idle, ME, (-8.0, 8.0), (1, 1));
     nothing(&idle, &hard(), "nothing for more squadrons to do");
     nothing(&front(INDUSTRIAL), &hard(), "nothing there to bomb");
-    // Engines on their way to it are work as well, wherever they come from.
+    // Engines at its gates are work as well, wherever they come from.
     let mut attacked = oil_town(INDUSTRIAL, 170.0);
-    units(
-        &mut attacked,
-        RIVAL,
-        (UnitType::Trebuchet, 3),
-        (30.0, 9.0),
-        1,
-    );
+    let engines = (UnitType::Trebuchet, 3);
+    units(&mut attacked, RIVAL, engines, (30.0, 9.0), 2);
     let (progress, _) = asked_for(&attacked, &hard(), |turn| turn.scramble());
     assert_eq!(progress, Progress::Ordered);
 }
@@ -912,7 +761,6 @@ fn it_trains_as_many_squadrons_as_its_level_keeps_besides_its_army() {
                 flying: true,
                 ready: false,
                 comes_for: None,
-                raids: 1,
             });
         }
         assert!(!ordered(&table), "{level:?} has all it wants");

@@ -75,7 +75,6 @@ impl Watch {
             flying: false,
             ready: true,
             comes_for: None,
-            raids: 0,
         });
         id
     }
@@ -375,31 +374,23 @@ fn it_is_told_of_a_raid_on_what_is_its_own() {
         assert_eq!((told.id, told.at), (raider, own));
         assert_eq!(told.comes_for, Some((ME, own)));
         assert!(told.flying && !told.ready);
-        told.raids
     };
-    assert_eq!(raid(&mut w, 40), 0);
-    assert_eq!(raid(&mut w, 60), 0, "the same raid");
-    // Its bombs are gone, and it is on its way home: it has come through.
-    let over = |w: &mut Watch, now: u64| {
-        w.flies(raider, (30., 20.)).comes_for = None;
-        w.looks(now).sky.squadrons[0]
-    };
-    let back = over(&mut w, 80);
-    assert_eq!((back.raids, back.comes_for), (1, None));
+    raid(&mut w, 40);
+    // Its bombs are gone, and it is on its way home.
+    w.flies(raider, (30., 20.)).comes_for = None;
+    let back = w.looks(60).sky.squadrons[0];
+    assert_eq!((back.at, back.comes_for), (own, None));
     assert!(back.ready, "at home for all it knows");
-    assert_eq!(over(&mut w, 100).raids, 1);
     // And again.
-    assert_eq!(raid(&mut w, 120), 1);
-    assert_eq!(over(&mut w, 140).raids, 2);
-    // What it does to others in sight tells it nothing about itself.
+    raid(&mut w, 80);
+    // What it does to others in sight isn't its business.
     w.flies(raider, (8., 0.)).comes_for = Some((OTHER, other));
-    let passing = w.looks(160).sky.squadrons[0];
-    assert_eq!((passing.at, passing.raids), ((8., 0.), 2));
-    assert_eq!(passing.comes_for, None);
+    let passing = w.looks(100).sky.squadrons[0];
+    assert_eq!((passing.at, passing.comes_for), ((8., 0.), None));
     // Of its own squadrons it knows all there is.
     let field = w.builds(BuildingType::Airfield, (10., 10.), ME);
     let own = w.squadron(ME, field, (10., 10.));
-    let sky = w.looks(180).sky;
+    let sky = w.looks(120).sky;
     let mine = sky.squadrons.iter().find(|s| s.id == own).unwrap();
     assert!(mine.ready && mine.at == (10., 10.));
 }
@@ -425,27 +416,14 @@ fn its_squadrons_show_it_what_they_fly_over() {
     w.flies(own, (45., 0.)).tier = 2;
     let view = w.looks(60);
     assert!(buildings(&view).contains(&well));
-    // Once it is gone, what stood there is remembered, and the engine as
-    // one that was standing still.
+    // Once it is gone, what stood there is remembered.
     w.flies(own, (20., 4.));
     let view = w.looks(80);
     assert!(buildings(&view).contains(&well) && !units(&view).contains(&engine));
     let [last] = view.remembered[..] else {
         panic!("{:?}", view.remembered)
     };
-    assert!(last.there && last.halted && last.unit_type == UnitType::Catapult);
-    // It counts on that less and less, for five minutes.
-    let left = |now: u64| last.freshness(now);
-    assert_eq!((left(60), left(60 + 5 * MINUTE)), (1., 0.));
-    assert_eq!(left(60 + 150 * SECOND), 0.5);
-    assert_eq!(left(60 + 9 * MINUTE), 0.);
-    // Not one that was on the move.
-    w.flies(own, (45., 0.));
-    let units = &mut w.world.view.units;
-    units.iter_mut().find(|u| u.id == engine).unwrap().moving = true;
-    w.looks(100);
-    w.flies(own, (20., 4.));
-    assert!(!w.looks(120).remembered[0].halted);
+    assert!(last.there && last.unit_type == UnitType::Catapult);
 }
 
 #[test]
@@ -511,11 +489,11 @@ fn all_it_knows_counts_in_the_state_hash_and_is_saved() {
     w.put(scout, (34., 0.));
     w.looks(20);
     differs(&w.intel);
-    // A squadron that has come for its town before, and does again.
+    // A squadron that comes for its town, and then for something else there.
     let base = w.builds(BuildingType::Airfield, (60., 40.), RIVAL);
     let raider = w.squadron(RIVAL, base, (60., 40.));
-    for comes_for in [Some((ME, (2., 6.))), None, Some((ME, (2., 6.)))] {
-        w.flies(raider, (30., 20.)).comes_for = comes_for;
+    for own in [(2., 6.), (8., 6.)] {
+        w.flies(raider, (30., 20.)).comes_for = Some((ME, own));
         w.looks(20);
         differs(&w.intel);
     }

@@ -781,7 +781,6 @@ struct BuildingView {
     /// Health, as a percentage of its maximum.
     health: u32,
     hit_points: u32,
-    most_hit_points: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1083,7 +1082,6 @@ fn collect_view(
             slots: workplace.map(|workplace| workplace.slots),
             health: health.current.saturating_mul(100) / health.max.max(1),
             hit_points: health.current,
-            most_hit_points: health.max,
         });
     }
     for (sim, pos, node) in nodes.iter() {
@@ -4922,7 +4920,6 @@ mod tests {
                 slots: None,
                 health: 100,
                 hit_points: 100,
-                most_hit_points: 100,
             });
             id
         }

@@ -3,10 +3,9 @@
 //! they cost it, and anti-air guns where a rival's bombs would hurt it most.
 //!
 //! What a raid is worth and what it costs are counted alike, in resources of
-//! any kind and by the game's own numbers: what falls, whoever is inside and
-//! what they bring in on one side; on the other the oil, and the squadrons
-//! that guns, riflemen and fighters are likely to shoot down ([`Flak`]). It
-//! guards its own by the same reckoning.
+//! any kind and by the game's own numbers: the price of what falls on one
+//! side; on the other the oil, and the squadrons that guns and fighters are
+//! likely to shoot down ([`Flak`]). It guards its own by the same reckoning.
 //!
 //! All of that goes by what it knows (`intel.rs`).
 use super::*;
@@ -19,9 +18,6 @@ type Point = (f32, f32);
 const LEAST_WORTH: f32 = 250.;
 /// What a raid is worth is at least this many times what it costs.
 const MARGIN: f32 = 1.5;
-/// Siege engines this near one of its cities, in tiles, are on their way to
-/// it, and count twice.
-const MARCHING_ON_US: f32 = 45.;
 /// A raid is sent this much less far than it could go, in tiles: what it is
 /// after may move on.
 const REACH_TO_SPARE: f32 = 3.;
@@ -36,12 +32,10 @@ const TURNS_ABOUT: f32 = 1.6;
 /// Bursts a squadron that comes up to meet a raid gets in.
 const DOGFIGHT: f32 = 12.;
 
-/// Guns are laid this near what they guard, in tiles, and those a little
-/// farther off still reach most of the way round it.
+/// Guns are laid this near what they guard, in tiles.
 const GUARDS_WITHIN: f32 = 6.;
-const GUARDS_AS_WELL: f32 = 1.5;
-/// Most guns together at one place, and most such places.
-const BATTERY: usize = 4;
+/// So many together, at so many places.
+const BATTERY: usize = 3;
 const BATTERIES: usize = 4;
 /// An airfield is worth its price where at least this much of its rivals' is
 /// in reach: about what one of their cities has standing in it.
@@ -70,20 +64,6 @@ pub(super) struct SquadronView {
     /// Whose thing it is about to bomb, and where that is, once it is so
     /// near that they are told.
     pub comes_for: Option<(PlayerId, Point)>,
-    /// Raids on the opponent that it has come through, for a rival's as an
-    /// opponent knows of it.
-    pub raids: u32,
-}
-
-/// An airfield of a rival's, and the squadrons that live there. One that has
-/// none yet counts for two: they won't be long.
-#[derive(Clone, Copy, Debug)]
-struct RivalBase {
-    at: Point,
-    squadrons: u32,
-    tier: u8,
-    /// Raids on it that the most seasoned of them has come through.
-    raids: u32,
 }
 
 /// A gun that shoots at aircraft, as its owner's age has it.
@@ -158,7 +138,6 @@ pub(super) fn look_up(
             comes_for: bombs
                 .and_then(target)
                 .filter(|(_, target)| apart(*target, at) <= shared::RAID_WARNING),
-            raids: 0,
         });
     }
     sky.squadrons.sort_by_key(|squadron| squadron.id);
@@ -262,9 +241,6 @@ struct Plan {
 /// Its bases with squadrons ready to go: which, where, and how many.
 type Ready = Vec<(EntityId, Point, u32)>;
 
-/// How many are inside a building or work there, and what those inside cost.
-type Crews = BTreeMap<EntityId, (u32, u32)>;
-
 fn apart(a: Point, b: Point) -> f32 {
     shared::distance(a.0, a.1, b.0, b.1)
 }
@@ -350,100 +326,44 @@ impl<'a> Turn<'a> {
         })
     }
 
-    /// Who is inside each building or works there.
-    fn crews(&self) -> Crews {
-        let mut crews = Crews::new();
-        for u in &self.view.units {
-            let works = match u.task {
-                Some(Task::Work { building, .. }) => Some(building),
-                _ => None,
-            };
-            let Some(building) = u.inside.or(works) else {
-                continue;
-            };
-            let (hands, price) = crews.entry(building).or_default();
-            *hands += 1;
-            if u.inside.is_some() {
-                let def = self.rules.data.unit_defs.for_tier(u.unit_type, u.tier);
-                *price += def.map_or(0, |def| def.cost.total());
-            }
-        }
-        crews
-    }
-
-    /// What losing building `b` costs its owner: its price, whoever dies
-    /// inside it, and a minute of what those who work there bring in.
-    fn cost_of_losing(&self, b: &BuildingView, crews: &Crews) -> f32 {
-        let Some(def) = self.def(b.building_type) else {
-            return 0.;
-        };
-        let (hands, inside) = crews.get(&b.id).copied().unwrap_or_default();
-        let mut cost = def.cost.total();
-        // A garrison comes out alive.
-        if def.garrison.is_none() {
-            cost += inside;
-        }
-        cost += def.work.map_or(0, |work| work.per_minute * hands);
-        cost as f32
+    /// What it costs its owner if bombs bring `b` down. Nothing for a town
+    /// center or a finished wonder: alone they take no city, and the other
+    /// they don't touch.
+    fn cost_of_losing(&self, b: &BuildingView) -> f32 {
+        let def = self.def(b.building_type);
+        let falls =
+            |def: &&BuildingDef| b.building_type != BuildingType::TownCenter && !def.is_wonder();
+        def.filter(falls).map_or(0., |def| def.cost.total() as f32)
     }
 
     /// Everything of its rivals' that it knows of and its squadrons could bomb
     /// for a gain, near or far.
     fn marks(&self, wing: &Wing) -> Vec<Mark> {
         let rival = |owner: PlayerId| owner != self.player && !owner.is_neutral();
-        let crews = self.crews();
         let mut marks = Vec::new();
-        for b in self.view.buildings.iter().filter(|b| rival(b.owner)) {
-            let Some(def) = self.def(b.building_type) else {
-                continue;
-            };
-            // Bombs alone take no city and don't touch a finished wonder, and a
-            // foundation is up before anyone is there.
-            let town = b.building_type == BuildingType::TownCenter;
-            if town || def.is_wonder() || b.under_construction {
-                continue;
-            }
+        // A foundation is up before anyone is there.
+        let up = |b: &&BuildingView| rival(b.owner) && !b.under_construction;
+        for b in self.view.buildings.iter().filter(up) {
+            let armor = self.def(b.building_type).map_or(0, |def| def.armor);
             marks.push(Mark {
                 at: (b.x, b.z),
                 hp: b.hit_points,
-                load: wing.on_building(def.armor),
-                worth: self.cost_of_losing(b, &crews),
+                load: wing.on_building(armor),
+                worth: self.cost_of_losing(b),
             });
         }
-        let cities: Vec<Point> = self.towns().map(|t| (t.x, t.z)).collect();
         // Bombs are for engines and ships: anyone else is too hard to hit.
-        let bombed = |kind: UnitType, tier: u8| {
-            let def = self.rules.data.unit_defs.for_tier(kind, tier);
-            def.filter(|_| wing.def.percent_vs(kind) >= 100)
-        };
-        for u in self.view.units.iter().filter(|u| rival(u.owner)) {
-            let Some(def) = bombed(u.unit_type, u.tier) else {
+        let hit = |u: &&UnitView| rival(u.owner) && wing.def.percent_vs(u.unit_type) >= 100;
+        for u in self.view.units.iter().filter(hit) {
+            let units = &self.rules.data.unit_defs;
+            let Some(def) = units.for_tier(u.unit_type, u.tier) else {
                 continue;
             };
-            let at = (u.x, u.z);
-            let marching = ENGINES.contains(&u.unit_type)
-                && cities.iter().any(|c| apart(at, *c) <= MARCHING_ON_US);
-            let twice = if marching { 2. } else { 1. };
             marks.push(Mark {
-                at,
+                at: (u.x, u.z),
                 hp: u.hit_points,
                 load: wing.on_unit(u.unit_type, def.armor),
-                worth: def.cost.total() as f32 * twice,
-            });
-        }
-        // Engines and ships that stood somewhere when it last saw them may
-        // still be there, as good as its own by now: the longer ago, the less
-        // it counts on that.
-        let modifiers = self.modifiers();
-        for s in self.view.remembered.iter().filter(|s| s.there && s.halted) {
-            let Some(def) = bombed(s.unit_type, modifiers.tier(s.unit_type)) else {
-                continue;
-            };
-            marks.push(Mark {
-                at: s.point(),
-                hp: def.hp,
-                load: wing.on_unit(s.unit_type, def.armor),
-                worth: def.cost.total() as f32 * s.freshness(self.now),
+                worth: def.cost.total() as f32,
             });
         }
         // Nobody can bomb a place they have never seen.
@@ -452,7 +372,7 @@ impl<'a> Turn<'a> {
     }
 
     /// What a raid from `from` on `to` flies into.
-    fn flak(&self, wing: &Wing, from: Point, to: Point, gunners: &[(Point, f32, f32)]) -> Flak {
+    fn flak(&self, wing: &Wing, from: Point, to: Point) -> Flak {
         let armor = wing.def.armor;
         let fast = wing.def.speed;
         let light = fast * wing.flight.light_percent as f32 / 100.;
@@ -470,14 +390,6 @@ impl<'a> Turn<'a> {
             flak.going_in += a_second * way / fast;
             flak.all += a_second * long;
         }
-        // Soldiers get a shot in each, over the target.
-        for (_, _, blow) in gunners
-            .iter()
-            .filter(|(at, reach, _)| apart(*at, to) <= *reach + 1.)
-        {
-            flak.going_in += blow / 2.;
-            flak.all += blow;
-        }
         // And squadrons that live near it come up.
         for s in self.view.sky.squadrons.iter() {
             if s.owner == self.player || !s.ready {
@@ -493,33 +405,10 @@ impl<'a> Turn<'a> {
         flak
     }
 
-    /// Rivals' soldiers on the ground who can hit a squadron, and aren't busy
-    /// with anyone: where, how far they reach, and what a shot does.
-    fn gunners(&self, wing: &Wing) -> Vec<(Point, f32, f32)> {
-        self.view
-            .units
-            .iter()
-            .filter(|u| u.owner != self.player && u.inside.is_none() && !u.in_range)
-            .filter_map(|u| {
-                let def = self.rules.data.unit_defs.for_tier(u.unit_type, u.tier)?;
-                (def.vs_air > 0).then(|| {
-                    let blow = def.damage_to_aircraft(wing.def.armor, 0) as f32;
-                    ((u.x, u.z), def.attack_range, blow)
-                })
-            })
-            .collect()
-    }
-
     /// The raid on `mark` that is worth most for what it costs, out of what
     /// is `ready`. `None` if there aren't squadrons enough to do any good,
     /// or it would cost too much.
-    fn plan(
-        &self,
-        wing: &Wing,
-        mark: Mark,
-        ready: &Ready,
-        gunners: &[(Point, f32, f32)],
-    ) -> Option<Plan> {
+    fn plan(&self, wing: &Wing, mark: Mark, ready: &Ready) -> Option<Plan> {
         let near: Vec<&(EntityId, Point, u32)> = ready
             .iter()
             .filter(|(_, at, _)| apart(*at, mark.at) <= wing.reach())
@@ -533,7 +422,7 @@ impl<'a> Turn<'a> {
                     .then(a.0.cmp(&b.0))
             })?
             .1;
-        let flak = self.flak(wing, from, mark.at, gunners);
+        let flak = self.flak(wing, from, mark.at);
         let hp = wing.def.hp as f32;
         let short = flak.short_of_it(hp);
         let loads = mark.hp.div_ceil(mark.load.max(1)).max(1);
@@ -547,8 +436,7 @@ impl<'a> Turn<'a> {
         })
     }
 
-    /// Its bases that can send squadrons now. Those with a raid on its way to
-    /// something they guard keep theirs at home: they go up to meet it.
+    /// Its bases that can send squadrons now.
     fn ready_to_go(&self) -> Ready {
         let mut ready: Ready = Vec::new();
         for base in self
@@ -559,12 +447,7 @@ impl<'a> Turn<'a> {
             let at = (base.x, base.z);
             let home = |s: &&&SquadronView| s.base == Some(base.id) && s.ready;
             let count = self.own_squadrons().filter(|s| home(&s)).count() as u32;
-            let raided = self.view.sky.squadrons.iter().any(|s| {
-                s.comes_for.is_some_and(|(owner, target)| {
-                    owner == self.player && apart(target, at) <= shared::GUARD_RADIUS
-                })
-            });
-            if count > 0 && !raided {
+            if count > 0 {
                 ready.push((base.id, at, count));
             }
         }
@@ -582,7 +465,6 @@ impl<'a> Turn<'a> {
         if ready.is_empty() {
             return;
         }
-        let gunners = self.gunners(&wing);
         let mut marks = self.marks(&wing);
         // What is worth most first: once a raid gains more than anything
         // after it could be worth, there is no need to look on.
@@ -598,7 +480,7 @@ impl<'a> Turn<'a> {
                 if best.is_some_and(|best| best.gain >= mark.worth) {
                     break;
                 }
-                if let Some(plan) = self.plan(&wing, *mark, &ready, &gunners) {
+                if let Some(plan) = self.plan(&wing, *mark, &ready) {
                     if best.is_none_or(|best| plan.gain > best.gain) {
                         best = Some(plan);
                     }
@@ -952,50 +834,30 @@ impl<'a> Turn<'a> {
         }
     }
 
-    /// Its rivals' airfields, in id order.
-    fn rival_bases(&self) -> Vec<RivalBase> {
-        let mut bases: BTreeMap<EntityId, RivalBase> = BTreeMap::new();
-        let new = |at| RivalBase {
-            at,
-            squadrons: 0,
-            tier: 1,
-            raids: 0,
-        };
-        for b in self.view.buildings.iter().filter(|b| {
-            b.owner != self.player
-                && !b.owner.is_neutral()
+    /// Where its rivals' aircraft fly from, and how far: their airfields, and
+    /// the place where it saw a squadron whose airfield it hasn't found.
+    fn rival_bases(&self) -> Vec<(Point, f32)> {
+        let rival = |owner: PlayerId| owner != self.player && !owner.is_neutral();
+        let fields = self.view.buildings.iter().filter(|b| {
+            rival(b.owner)
                 && !b.under_construction
                 && !b.assimilating
                 && self.def(b.building_type).is_some_and(|d| d.squadrons > 0)
-        }) {
-            bases.insert(b.id, new((b.x, b.z)));
-        }
-        for s in self.view.sky.squadrons.iter() {
-            if s.owner == self.player || s.owner.is_neutral() {
-                continue;
+        });
+        let mut bases: BTreeMap<EntityId, (Point, u8)> =
+            fields.map(|b| (b.id, ((b.x, b.z), 1))).collect();
+        for s in self.view.sky.squadrons.iter().filter(|s| rival(s.owner)) {
+            if let Some(base) = s.base {
+                let (_, tier) = bases.entry(base).or_insert((s.at, 1));
+                *tier = s.tier.max(*tier);
             }
-            let Some(base) = s.base else { continue };
-            // A base that is no building is where those at home there are.
-            let base = bases.entry(base).or_insert_with(|| new(s.at));
-            base.squadrons += 1;
-            base.tier = base.tier.max(s.tier);
-            base.raids = base.raids.max(s.raids);
         }
-        for base in bases.values_mut() {
-            base.squadrons = base.squadrons.max(2);
-        }
-        bases.into_values().collect()
-    }
-
-    /// Whether squadrons from `base` get as far as `place`.
-    fn gets_to(&self, base: &RivalBase, place: Point) -> bool {
-        let flight = self.flight_of(base.tier);
-        flight.is_some_and(|(_, flight)| apart(base.at, place) <= flight.reach)
+        let far = |(at, tier)| Some((at, self.flight_of(tier)?.1.reach));
+        bases.into_values().filter_map(far).collect()
     }
 
     /// Anti-air guns against rivals whose squadrons reach its land: a few
-    /// together where bombs would cost it most, and at another such place for
-    /// every raid on it that they have come through.
+    /// together at each of the places where bombs would cost it most.
     pub(super) fn guard_the_sky(&mut self) -> Progress {
         let kind = BuildingType::AntiAirGun;
         if !self.looks_up() || self.gave_up_on(kind, None) {
@@ -1030,74 +892,33 @@ impl<'a> Turn<'a> {
     }
 
     /// What its next gun is to stand by, the best first: where it takes the
-    /// fewest more to keep most from what its rivals have in reach. Nothing
-    /// once it has enough.
+    /// fewest more to guard what is worth most, of all that its rivals'
+    /// squadrons reach. Nothing once it has all it wants.
     fn next_posts(&self, def: &BuildingDef) -> Vec<Point> {
         let bases = self.rival_bases();
-        if bases.is_empty() {
-            return Vec::new();
-        }
+        let reached = |at: Point| {
+            let mut bases = bases.iter();
+            bases.any(|(from, reach)| apart(*from, at) <= *reach)
+        };
         let kind = def.building_type;
         let guns: Vec<Point> = self
             .own_buildings()
             .filter(|b| b.building_type == kind)
             .map(|b| (b.x, b.z))
             .collect();
-        // What it would lose, building by building, and the guns it takes to
-        // make that dear. One that is going up will be worth it by then, and
-        // no bomb touches a finished wonder.
-        let crews = self.crews();
-        let mut exposed: Vec<(f32, Point, usize)> = Vec::new();
-        let mut raids = vec![0; bases.len()];
-        for b in self
-            .own_buildings()
-            .filter(|b| !b.assimilating && b.building_type != kind)
-        {
-            let cost = self.cost_of_losing(b, &crews);
-            let wonder = self.def(b.building_type).is_some_and(|def| def.is_wonder());
-            if cost < LEAST_WORTH || wonder {
-                continue;
-            }
-            let at = (b.x, b.z);
-            let (mut raiders, mut tier) = (0, 1);
-            for (base, raids) in bases.iter().zip(&mut raids) {
-                if self.gets_to(base, at) {
-                    raiders += base.squadrons;
-                    tier = tier.max(base.tier);
-                    *raids = base.raids.min(BATTERIES as u32);
-                }
-            }
-            let Some((squadron, flight)) = self.flight_of(tier).filter(|_| raiders > 0) else {
-                continue;
-            };
-            let armor = self.def(b.building_type).map_or(0, |def| def.armor);
-            let bombs = squadron.damage_to_building(armor, 0) * flight.bombs * raiders;
-            // What they can't bring down in one go is soon mended.
-            let falls = bombs >= b.most_hit_points && b.building_type != BuildingType::TownCenter;
-            let cost = if falls { cost } else { cost / 4. };
-            let battery = 1 + raiders.div_ceil(3) as usize + usize::from(tier > 1);
-            exposed.push((cost, at, battery.min(BATTERY)));
-        }
-        let places = 1 + raids.iter().sum::<u32>() as usize;
-        let battery = exposed.iter().map(|(.., battery)| *battery).max();
-        if guns.len() >= places.min(BATTERIES) * battery.unwrap_or(0) {
+        if guns.len() >= BATTERIES * BATTERY {
             return Vec::new();
         }
-        let guarding = |at: Point, reach: f32| {
-            let near = guns.iter().filter(|g| apart(**g, at) <= reach);
-            near.count()
-        };
-        let mut posts: Vec<(f32, Point)> = exposed
-            .iter()
-            .filter_map(|&(_, at, battery)| {
-                let missing = battery
-                    .checked_sub(guarding(at, GUARDS_WITHIN + GUARDS_AS_WELL))
-                    .filter(|missing| *missing > 0)?;
-                let close = exposed
-                    .iter()
-                    .filter(|(_, other, _)| apart(*other, at) <= GUARDS_WITHIN - 1.);
-                let kept: f32 = close.map(|(cost, ..)| cost).sum();
-                Some((kept / missing as f32, at))
+        let mut posts: Vec<(f32, Point)> = self
+            .own_buildings()
+            .filter(|b| !b.assimilating && b.building_type != kind)
+            .filter_map(|b| {
+                // One that is going up will be worth it by then.
+                let (at, cost) = ((b.x, b.z), self.cost_of_losing(b));
+                let near = guns.iter().filter(|gun| apart(**gun, at) <= GUARDS_WITHIN);
+                let missing = BATTERY.saturating_sub(near.count());
+                let guard = cost >= LEAST_WORTH && missing > 0 && reached(at);
+                guard.then_some((cost / missing as f32, at))
             })
             .collect();
         posts.sort_by(|a, b| {
@@ -1118,8 +939,9 @@ impl<'a> Turn<'a> {
         let mut spots: Vec<(i32, i32, i32)> = Vec::new();
         for dz in -reach..=reach {
             for dx in -reach..=reach {
-                if dx * dx + dz * dz <= reach * reach {
-                    spots.push((dx * dx + dz * dz, cx + dx, cz + dz));
+                let (x, z) = (cx + dx, cz + dz);
+                if apart((x as f32, z as f32), post) <= GUARDS_WITHIN {
+                    spots.push((dx * dx + dz * dz, x, z));
                 }
             }
         }

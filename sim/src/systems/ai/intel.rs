@@ -144,9 +144,6 @@ pub(super) struct Sighting {
     seen: u64,
     /// It may still be there: nobody has looked since and found it gone.
     pub there: bool,
-    /// It was standing still.
-    #[serde(default)]
-    pub halted: bool,
 }
 
 impl Sighting {
@@ -157,14 +154,7 @@ impl Sighting {
             tile: tile((unit.x, unit.z)),
             seen: now,
             there: true,
-            halted: !unit.moving,
         }
-    }
-
-    /// How much of the time it is remembered for is left at tick `now`, from
-    /// 1 down to 0.
-    pub(super) fn freshness(&self, now: u64) -> f32 {
-        1. - (now - self.seen).min(REMEMBERS) as f32 / REMEMBERS as f32
     }
 
     pub(super) fn point(&self) -> Point {
@@ -183,10 +173,6 @@ struct Aloft {
     /// The tile it was over, or that of what it was coming for.
     tile: (i16, i16),
     seen: u64,
-    /// It is coming for something of the opponent's now.
-    comes: bool,
-    /// How many times it did, and was still in the air when that was over.
-    raids: u32,
 }
 
 impl Aloft {
@@ -200,8 +186,6 @@ impl Aloft {
         now: u64,
     ) -> Option<Self> {
         let coming = squadron.comes_for.filter(|(owner, _)| *owner == player);
-        let through = last.is_some_and(|last| last.comes) && coming.is_none();
-        let raids = last.map_or(0, |last| last.raids) + u32::from(through);
         let seen = (squadron.flying && sight.has(squadron.at)).then_some(squadron.at);
         match seen.or(coming.map(|(_, at)| at)) {
             Some(at) => Some(Self {
@@ -210,16 +194,8 @@ impl Aloft {
                 base: squadron.base,
                 tile: tile(at),
                 seen: now,
-                comes: coming.is_some(),
-                raids,
             }),
-            None => last
-                .filter(|last| now < last.seen + REMEMBERS)
-                .map(|last| Self {
-                    comes: false,
-                    raids,
-                    ..last
-                }),
+            None => last.filter(|last| now < last.seen + REMEMBERS),
         }
     }
 }
@@ -381,8 +357,7 @@ impl Intel {
                 base: last.base,
                 flying: up,
                 ready: !up,
-                comes_for: s.comes_for.filter(|_| last.comes),
-                raids: last.raids,
+                comes_for: s.comes_for.filter(|(owner, _)| *owner == player),
             })
         });
         let found = |gun: &&air::GunView| find(gun.building).is_some();
@@ -419,7 +394,6 @@ impl Intel {
             h.i32(i32::from(last.tile.1));
             h.u64(last.seen);
             h.bool(last.there);
-            h.bool(last.halted);
         }
         h.len(self.squadrons.len());
         for (squadron, last) in &self.squadrons {
@@ -430,8 +404,6 @@ impl Intel {
             h.i32(i32::from(last.tile.0));
             h.i32(i32::from(last.tile.1));
             h.u64(last.seen);
-            h.bool(last.comes);
-            h.u32(last.raids);
         }
         self.digest = h.finish();
     }
