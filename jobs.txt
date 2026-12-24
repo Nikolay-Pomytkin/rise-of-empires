@@ -1,0 +1,504 @@
+st15s-army.Warmonger.pace-medium-islands-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=islands seed=1011 minutes=45
+st15s-army.Merchant.pace-medium-islands-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=islands seed=1011 minutes=45
+st15s-army.Expansionist.pace-medium-islands-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=islands seed=1011 minutes=45
+st15s-army.Isolationist.pace-medium-islands-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=islands seed=1011 minutes=45
+st15s-boom.Warmonger.pace-medium-islands-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=islands seed=1011 minutes=45
+st15s-boom.Merchant.pace-medium-islands-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=islands seed=1011 minutes=45
+st15s-boom.Expansionist.pace-medium-islands-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=islands seed=1011 minutes=45
+st15s-boom.Isolationist.pace-medium-islands-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=islands seed=1011 minutes=45
+st15s-counter.Warmonger.pace-medium-islands-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=islands seed=1011 minutes=45
+st15s-counter.Merchant.pace-medium-islands-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=islands seed=1011 minutes=45
+st15s-counter.Expansionist.pace-medium-islands-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=islands seed=1011 minutes=45
+st15s-counter.Isolationist.pace-medium-islands-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=islands seed=1011 minutes=45
+st15s-lead.Warmonger.pace-medium-islands-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=islands seed=1011 minutes=45
+st15s-lead.Merchant.pace-medium-islands-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=islands seed=1011 minutes=45
+st15s-lead.Expansionist.pace-medium-islands-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=islands seed=1011 minutes=45
+st15s-lead.Isolationist.pace-medium-islands-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=islands seed=1011 minutes=45
+st15s-lure.Warmonger.pace-medium-islands-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=islands seed=1011 minutes=45
+st15s-lure.Merchant.pace-medium-islands-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=islands seed=1011 minutes=45
+st15s-lure.Expansionist.pace-medium-islands-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=islands seed=1011 minutes=45
+st15s-lure.Isolationist.pace-medium-islands-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=islands seed=1011 minutes=45
+st15s-raid.Warmonger.pace-medium-islands-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=islands seed=1011 minutes=45
+st15s-raid.Merchant.pace-medium-islands-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=islands seed=1011 minutes=45
+st15s-raid.Expansionist.pace-medium-islands-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=islands seed=1011 minutes=45
+st15s-raid.Isolationist.pace-medium-islands-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=islands seed=1011 minutes=45
+st15s-rush.Warmonger.pace-medium-islands-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=islands seed=1011 minutes=45
+st15s-rush.Merchant.pace-medium-islands-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=islands seed=1011 minutes=45
+st15s-rush.Expansionist.pace-medium-islands-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=islands seed=1011 minutes=45
+st15s-rush.Isolationist.pace-medium-islands-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=islands seed=1011 minutes=45
+st15s-army.Warmonger.pace-hard-islands-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=hard map=islands seed=1011 minutes=45
+st15s-army.Merchant.pace-hard-islands-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=hard map=islands seed=1011 minutes=45
+st15s-army.Expansionist.pace-hard-islands-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=hard map=islands seed=1011 minutes=45
+st15s-army.Isolationist.pace-hard-islands-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=hard map=islands seed=1011 minutes=45
+st15s-boom.Warmonger.pace-hard-islands-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=hard map=islands seed=1011 minutes=45
+st15s-boom.Merchant.pace-hard-islands-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=hard map=islands seed=1011 minutes=45
+st15s-boom.Expansionist.pace-hard-islands-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=hard map=islands seed=1011 minutes=45
+st15s-boom.Isolationist.pace-hard-islands-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=hard map=islands seed=1011 minutes=45
+st15s-counter.Warmonger.pace-hard-islands-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=hard map=islands seed=1011 minutes=45
+st15s-counter.Merchant.pace-hard-islands-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=hard map=islands seed=1011 minutes=45
+st15s-counter.Expansionist.pace-hard-islands-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=hard map=islands seed=1011 minutes=45
+st15s-counter.Isolationist.pace-hard-islands-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=hard map=islands seed=1011 minutes=45
+st15s-lead.Warmonger.pace-hard-islands-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=hard map=islands seed=1011 minutes=45
+st15s-lead.Merchant.pace-hard-islands-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=hard map=islands seed=1011 minutes=45
+st15s-lead.Expansionist.pace-hard-islands-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=hard map=islands seed=1011 minutes=45
+st15s-lead.Isolationist.pace-hard-islands-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=hard map=islands seed=1011 minutes=45
+st15s-lure.Warmonger.pace-hard-islands-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=hard map=islands seed=1011 minutes=45
+st15s-lure.Merchant.pace-hard-islands-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=hard map=islands seed=1011 minutes=45
+st15s-lure.Expansionist.pace-hard-islands-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=hard map=islands seed=1011 minutes=45
+st15s-lure.Isolationist.pace-hard-islands-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=hard map=islands seed=1011 minutes=45
+st15s-raid.Warmonger.pace-hard-islands-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=hard map=islands seed=1011 minutes=45
+st15s-raid.Merchant.pace-hard-islands-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=hard map=islands seed=1011 minutes=45
+st15s-raid.Expansionist.pace-hard-islands-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=hard map=islands seed=1011 minutes=45
+st15s-raid.Isolationist.pace-hard-islands-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=hard map=islands seed=1011 minutes=45
+st15s-rush.Warmonger.pace-hard-islands-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=hard map=islands seed=1011 minutes=45
+st15s-rush.Merchant.pace-hard-islands-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=hard map=islands seed=1011 minutes=45
+st15s-rush.Expansionist.pace-hard-islands-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=hard map=islands seed=1011 minutes=45
+st15s-rush.Isolationist.pace-hard-islands-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=hard map=islands seed=1011 minutes=45
+st15s-army.Warmonger.pace-medium-east-west-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=east-west seed=1048 minutes=45
+st15s-army.Merchant.pace-medium-east-west-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=east-west seed=1048 minutes=45
+st15s-army.Expansionist.pace-medium-east-west-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=east-west seed=1048 minutes=45
+st15s-army.Isolationist.pace-medium-east-west-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=east-west seed=1048 minutes=45
+st15s-boom.Warmonger.pace-medium-east-west-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=east-west seed=1048 minutes=45
+st15s-boom.Merchant.pace-medium-east-west-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=east-west seed=1048 minutes=45
+st15s-boom.Expansionist.pace-medium-east-west-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=east-west seed=1048 minutes=45
+st15s-boom.Isolationist.pace-medium-east-west-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=east-west seed=1048 minutes=45
+st15s-counter.Warmonger.pace-medium-east-west-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=east-west seed=1048 minutes=45
+st15s-counter.Merchant.pace-medium-east-west-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=east-west seed=1048 minutes=45
+st15s-counter.Expansionist.pace-medium-east-west-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=east-west seed=1048 minutes=45
+st15s-counter.Isolationist.pace-medium-east-west-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=east-west seed=1048 minutes=45
+st15s-lead.Warmonger.pace-medium-east-west-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=east-west seed=1048 minutes=45
+st15s-lead.Merchant.pace-medium-east-west-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=east-west seed=1048 minutes=45
+st15s-lead.Expansionist.pace-medium-east-west-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=east-west seed=1048 minutes=45
+st15s-lead.Isolationist.pace-medium-east-west-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=east-west seed=1048 minutes=45
+st15s-lure.Warmonger.pace-medium-east-west-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=east-west seed=1048 minutes=45
+st15s-lure.Merchant.pace-medium-east-west-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=east-west seed=1048 minutes=45
+st15s-lure.Expansionist.pace-medium-east-west-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=east-west seed=1048 minutes=45
+st15s-lure.Isolationist.pace-medium-east-west-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=east-west seed=1048 minutes=45
+st15s-raid.Warmonger.pace-medium-east-west-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=east-west seed=1048 minutes=45
+st15s-raid.Merchant.pace-medium-east-west-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=east-west seed=1048 minutes=45
+st15s-raid.Expansionist.pace-medium-east-west-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=east-west seed=1048 minutes=45
+st15s-raid.Isolationist.pace-medium-east-west-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=east-west seed=1048 minutes=45
+st15s-rush.Warmonger.pace-medium-east-west-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=east-west seed=1048 minutes=45
+st15s-rush.Merchant.pace-medium-east-west-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=east-west seed=1048 minutes=45
+st15s-rush.Expansionist.pace-medium-east-west-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=east-west seed=1048 minutes=45
+st15s-rush.Isolationist.pace-medium-east-west-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=east-west seed=1048 minutes=45
+st15s-army.Warmonger.pace-hard-east-west-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=hard map=east-west seed=1048 minutes=45
+st15s-army.Merchant.pace-hard-east-west-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=hard map=east-west seed=1048 minutes=45
+st15s-army.Expansionist.pace-hard-east-west-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=hard map=east-west seed=1048 minutes=45
+st15s-army.Isolationist.pace-hard-east-west-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=hard map=east-west seed=1048 minutes=45
+st15s-boom.Warmonger.pace-hard-east-west-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=hard map=east-west seed=1048 minutes=45
+st15s-boom.Merchant.pace-hard-east-west-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=hard map=east-west seed=1048 minutes=45
+st15s-boom.Expansionist.pace-hard-east-west-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=hard map=east-west seed=1048 minutes=45
+st15s-boom.Isolationist.pace-hard-east-west-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=hard map=east-west seed=1048 minutes=45
+st15s-counter.Warmonger.pace-hard-east-west-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=hard map=east-west seed=1048 minutes=45
+st15s-counter.Merchant.pace-hard-east-west-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=hard map=east-west seed=1048 minutes=45
+st15s-counter.Expansionist.pace-hard-east-west-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=hard map=east-west seed=1048 minutes=45
+st15s-counter.Isolationist.pace-hard-east-west-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=hard map=east-west seed=1048 minutes=45
+st15s-lead.Warmonger.pace-hard-east-west-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=hard map=east-west seed=1048 minutes=45
+st15s-lead.Merchant.pace-hard-east-west-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=hard map=east-west seed=1048 minutes=45
+st15s-lead.Expansionist.pace-hard-east-west-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=hard map=east-west seed=1048 minutes=45
+st15s-lead.Isolationist.pace-hard-east-west-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=hard map=east-west seed=1048 minutes=45
+st15s-lure.Warmonger.pace-hard-east-west-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=hard map=east-west seed=1048 minutes=45
+st15s-lure.Merchant.pace-hard-east-west-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=hard map=east-west seed=1048 minutes=45
+st15s-lure.Expansionist.pace-hard-east-west-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=hard map=east-west seed=1048 minutes=45
+st15s-lure.Isolationist.pace-hard-east-west-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=hard map=east-west seed=1048 minutes=45
+st15s-raid.Warmonger.pace-hard-east-west-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=hard map=east-west seed=1048 minutes=45
+st15s-raid.Merchant.pace-hard-east-west-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=hard map=east-west seed=1048 minutes=45
+st15s-raid.Expansionist.pace-hard-east-west-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=hard map=east-west seed=1048 minutes=45
+st15s-raid.Isolationist.pace-hard-east-west-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=hard map=east-west seed=1048 minutes=45
+st15s-rush.Warmonger.pace-hard-east-west-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=hard map=east-west seed=1048 minutes=45
+st15s-rush.Merchant.pace-hard-east-west-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=hard map=east-west seed=1048 minutes=45
+st15s-rush.Expansionist.pace-hard-east-west-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=hard map=east-west seed=1048 minutes=45
+st15s-rush.Isolationist.pace-hard-east-west-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=hard map=east-west seed=1048 minutes=45
+st15s-army.Warmonger.pace-medium-north-south-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=north-south seed=1085 minutes=45
+st15s-army.Merchant.pace-medium-north-south-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=north-south seed=1085 minutes=45
+st15s-army.Expansionist.pace-medium-north-south-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=north-south seed=1085 minutes=45
+st15s-army.Isolationist.pace-medium-north-south-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=north-south seed=1085 minutes=45
+st15s-boom.Warmonger.pace-medium-north-south-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=north-south seed=1085 minutes=45
+st15s-boom.Merchant.pace-medium-north-south-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=north-south seed=1085 minutes=45
+st15s-boom.Expansionist.pace-medium-north-south-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=north-south seed=1085 minutes=45
+st15s-boom.Isolationist.pace-medium-north-south-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=north-south seed=1085 minutes=45
+st15s-counter.Warmonger.pace-medium-north-south-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=north-south seed=1085 minutes=45
+st15s-counter.Merchant.pace-medium-north-south-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=north-south seed=1085 minutes=45
+st15s-counter.Expansionist.pace-medium-north-south-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=north-south seed=1085 minutes=45
+st15s-counter.Isolationist.pace-medium-north-south-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=north-south seed=1085 minutes=45
+st15s-lead.Warmonger.pace-medium-north-south-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=north-south seed=1085 minutes=45
+st15s-lead.Merchant.pace-medium-north-south-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=north-south seed=1085 minutes=45
+st15s-lead.Expansionist.pace-medium-north-south-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=north-south seed=1085 minutes=45
+st15s-lead.Isolationist.pace-medium-north-south-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=north-south seed=1085 minutes=45
+st15s-lure.Warmonger.pace-medium-north-south-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=north-south seed=1085 minutes=45
+st15s-lure.Merchant.pace-medium-north-south-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=north-south seed=1085 minutes=45
+st15s-lure.Expansionist.pace-medium-north-south-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=north-south seed=1085 minutes=45
+st15s-lure.Isolationist.pace-medium-north-south-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=north-south seed=1085 minutes=45
+st15s-raid.Warmonger.pace-medium-north-south-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=north-south seed=1085 minutes=45
+st15s-raid.Merchant.pace-medium-north-south-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=north-south seed=1085 minutes=45
+st15s-raid.Expansionist.pace-medium-north-south-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=north-south seed=1085 minutes=45
+st15s-raid.Isolationist.pace-medium-north-south-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=north-south seed=1085 minutes=45
+st15s-rush.Warmonger.pace-medium-north-south-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=north-south seed=1085 minutes=45
+st15s-rush.Merchant.pace-medium-north-south-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=north-south seed=1085 minutes=45
+st15s-rush.Expansionist.pace-medium-north-south-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=north-south seed=1085 minutes=45
+st15s-rush.Isolationist.pace-medium-north-south-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=north-south seed=1085 minutes=45
+st15s-army.Warmonger.pace-hard-north-south-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=hard map=north-south seed=1085 minutes=45
+st15s-army.Merchant.pace-hard-north-south-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=hard map=north-south seed=1085 minutes=45
+st15s-army.Expansionist.pace-hard-north-south-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=hard map=north-south seed=1085 minutes=45
+st15s-army.Isolationist.pace-hard-north-south-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=hard map=north-south seed=1085 minutes=45
+st15s-boom.Warmonger.pace-hard-north-south-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=hard map=north-south seed=1085 minutes=45
+st15s-boom.Merchant.pace-hard-north-south-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=hard map=north-south seed=1085 minutes=45
+st15s-boom.Expansionist.pace-hard-north-south-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=hard map=north-south seed=1085 minutes=45
+st15s-boom.Isolationist.pace-hard-north-south-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=hard map=north-south seed=1085 minutes=45
+st15s-counter.Warmonger.pace-hard-north-south-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=hard map=north-south seed=1085 minutes=45
+st15s-counter.Merchant.pace-hard-north-south-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=hard map=north-south seed=1085 minutes=45
+st15s-counter.Expansionist.pace-hard-north-south-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=hard map=north-south seed=1085 minutes=45
+st15s-counter.Isolationist.pace-hard-north-south-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=hard map=north-south seed=1085 minutes=45
+st15s-lead.Warmonger.pace-hard-north-south-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=hard map=north-south seed=1085 minutes=45
+st15s-lead.Merchant.pace-hard-north-south-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=hard map=north-south seed=1085 minutes=45
+st15s-lead.Expansionist.pace-hard-north-south-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=hard map=north-south seed=1085 minutes=45
+st15s-lead.Isolationist.pace-hard-north-south-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=hard map=north-south seed=1085 minutes=45
+st15s-lure.Warmonger.pace-hard-north-south-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=hard map=north-south seed=1085 minutes=45
+st15s-lure.Merchant.pace-hard-north-south-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=hard map=north-south seed=1085 minutes=45
+st15s-lure.Expansionist.pace-hard-north-south-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=hard map=north-south seed=1085 minutes=45
+st15s-lure.Isolationist.pace-hard-north-south-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=hard map=north-south seed=1085 minutes=45
+st15s-raid.Warmonger.pace-hard-north-south-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=hard map=north-south seed=1085 minutes=45
+st15s-raid.Merchant.pace-hard-north-south-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=hard map=north-south seed=1085 minutes=45
+st15s-raid.Expansionist.pace-hard-north-south-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=hard map=north-south seed=1085 minutes=45
+st15s-raid.Isolationist.pace-hard-north-south-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=hard map=north-south seed=1085 minutes=45
+st15s-rush.Warmonger.pace-hard-north-south-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=hard map=north-south seed=1085 minutes=45
+st15s-rush.Merchant.pace-hard-north-south-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=hard map=north-south seed=1085 minutes=45
+st15s-rush.Expansionist.pace-hard-north-south-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=hard map=north-south seed=1085 minutes=45
+st15s-rush.Isolationist.pace-hard-north-south-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=hard map=north-south seed=1085 minutes=45
+st15s-army.Warmonger.pace-medium-riverlands-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=riverlands seed=1122 minutes=45
+st15s-army.Merchant.pace-medium-riverlands-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=riverlands seed=1122 minutes=45
+st15s-army.Expansionist.pace-medium-riverlands-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=riverlands seed=1122 minutes=45
+st15s-army.Isolationist.pace-medium-riverlands-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=riverlands seed=1122 minutes=45
+st15s-boom.Warmonger.pace-medium-riverlands-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=riverlands seed=1122 minutes=45
+st15s-boom.Merchant.pace-medium-riverlands-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=riverlands seed=1122 minutes=45
+st15s-boom.Expansionist.pace-medium-riverlands-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=riverlands seed=1122 minutes=45
+st15s-boom.Isolationist.pace-medium-riverlands-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=riverlands seed=1122 minutes=45
+st15s-counter.Warmonger.pace-medium-riverlands-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=riverlands seed=1122 minutes=45
+st15s-counter.Merchant.pace-medium-riverlands-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=riverlands seed=1122 minutes=45
+st15s-counter.Expansionist.pace-medium-riverlands-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=riverlands seed=1122 minutes=45
+st15s-counter.Isolationist.pace-medium-riverlands-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=riverlands seed=1122 minutes=45
+st15s-lead.Warmonger.pace-medium-riverlands-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=riverlands seed=1122 minutes=45
+st15s-lead.Merchant.pace-medium-riverlands-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=riverlands seed=1122 minutes=45
+st15s-lead.Expansionist.pace-medium-riverlands-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=riverlands seed=1122 minutes=45
+st15s-lead.Isolationist.pace-medium-riverlands-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=riverlands seed=1122 minutes=45
+st15s-lure.Warmonger.pace-medium-riverlands-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=riverlands seed=1122 minutes=45
+st15s-lure.Merchant.pace-medium-riverlands-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=riverlands seed=1122 minutes=45
+st15s-lure.Expansionist.pace-medium-riverlands-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=riverlands seed=1122 minutes=45
+st15s-lure.Isolationist.pace-medium-riverlands-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=riverlands seed=1122 minutes=45
+st15s-raid.Warmonger.pace-medium-riverlands-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=riverlands seed=1122 minutes=45
+st15s-raid.Merchant.pace-medium-riverlands-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=riverlands seed=1122 minutes=45
+st15s-raid.Expansionist.pace-medium-riverlands-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=riverlands seed=1122 minutes=45
+st15s-raid.Isolationist.pace-medium-riverlands-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=riverlands seed=1122 minutes=45
+st15s-rush.Warmonger.pace-medium-riverlands-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=riverlands seed=1122 minutes=45
+st15s-rush.Merchant.pace-medium-riverlands-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=riverlands seed=1122 minutes=45
+st15s-rush.Expansionist.pace-medium-riverlands-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=riverlands seed=1122 minutes=45
+st15s-rush.Isolationist.pace-medium-riverlands-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=riverlands seed=1122 minutes=45
+st15s-army.Warmonger.pace-hard-riverlands-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=hard map=riverlands seed=1122 minutes=45
+st15s-army.Merchant.pace-hard-riverlands-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=hard map=riverlands seed=1122 minutes=45
+st15s-army.Expansionist.pace-hard-riverlands-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=hard map=riverlands seed=1122 minutes=45
+st15s-army.Isolationist.pace-hard-riverlands-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=hard map=riverlands seed=1122 minutes=45
+st15s-boom.Warmonger.pace-hard-riverlands-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=hard map=riverlands seed=1122 minutes=45
+st15s-boom.Merchant.pace-hard-riverlands-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=hard map=riverlands seed=1122 minutes=45
+st15s-boom.Expansionist.pace-hard-riverlands-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=hard map=riverlands seed=1122 minutes=45
+st15s-boom.Isolationist.pace-hard-riverlands-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=hard map=riverlands seed=1122 minutes=45
+st15s-counter.Warmonger.pace-hard-riverlands-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=hard map=riverlands seed=1122 minutes=45
+st15s-counter.Merchant.pace-hard-riverlands-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=hard map=riverlands seed=1122 minutes=45
+st15s-counter.Expansionist.pace-hard-riverlands-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=hard map=riverlands seed=1122 minutes=45
+st15s-counter.Isolationist.pace-hard-riverlands-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=hard map=riverlands seed=1122 minutes=45
+st15s-lead.Warmonger.pace-hard-riverlands-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=hard map=riverlands seed=1122 minutes=45
+st15s-lead.Merchant.pace-hard-riverlands-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=hard map=riverlands seed=1122 minutes=45
+st15s-lead.Expansionist.pace-hard-riverlands-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=hard map=riverlands seed=1122 minutes=45
+st15s-lead.Isolationist.pace-hard-riverlands-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=hard map=riverlands seed=1122 minutes=45
+st15s-lure.Warmonger.pace-hard-riverlands-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=hard map=riverlands seed=1122 minutes=45
+st15s-lure.Merchant.pace-hard-riverlands-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=hard map=riverlands seed=1122 minutes=45
+st15s-lure.Expansionist.pace-hard-riverlands-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=hard map=riverlands seed=1122 minutes=45
+st15s-lure.Isolationist.pace-hard-riverlands-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=hard map=riverlands seed=1122 minutes=45
+st15s-raid.Warmonger.pace-hard-riverlands-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=hard map=riverlands seed=1122 minutes=45
+st15s-raid.Merchant.pace-hard-riverlands-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=hard map=riverlands seed=1122 minutes=45
+st15s-raid.Expansionist.pace-hard-riverlands-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=hard map=riverlands seed=1122 minutes=45
+st15s-raid.Isolationist.pace-hard-riverlands-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=hard map=riverlands seed=1122 minutes=45
+st15s-rush.Warmonger.pace-hard-riverlands-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=hard map=riverlands seed=1122 minutes=45
+st15s-rush.Merchant.pace-hard-riverlands-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=hard map=riverlands seed=1122 minutes=45
+st15s-rush.Expansionist.pace-hard-riverlands-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=hard map=riverlands seed=1122 minutes=45
+st15s-rush.Isolationist.pace-hard-riverlands-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=hard map=riverlands seed=1122 minutes=45
+st15s-army.Warmonger.pace-medium-inland-sea-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=inland-sea seed=1159 minutes=45
+st15s-army.Merchant.pace-medium-inland-sea-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=inland-sea seed=1159 minutes=45
+st15s-army.Expansionist.pace-medium-inland-sea-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=inland-sea seed=1159 minutes=45
+st15s-army.Isolationist.pace-medium-inland-sea-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=inland-sea seed=1159 minutes=45
+st15s-boom.Warmonger.pace-medium-inland-sea-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=inland-sea seed=1159 minutes=45
+st15s-boom.Merchant.pace-medium-inland-sea-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=inland-sea seed=1159 minutes=45
+st15s-boom.Expansionist.pace-medium-inland-sea-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=inland-sea seed=1159 minutes=45
+st15s-boom.Isolationist.pace-medium-inland-sea-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=inland-sea seed=1159 minutes=45
+st15s-counter.Warmonger.pace-medium-inland-sea-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=inland-sea seed=1159 minutes=45
+st15s-counter.Merchant.pace-medium-inland-sea-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=inland-sea seed=1159 minutes=45
+st15s-counter.Expansionist.pace-medium-inland-sea-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=inland-sea seed=1159 minutes=45
+st15s-counter.Isolationist.pace-medium-inland-sea-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=inland-sea seed=1159 minutes=45
+st15s-lead.Warmonger.pace-medium-inland-sea-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=inland-sea seed=1159 minutes=45
+st15s-lead.Merchant.pace-medium-inland-sea-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=inland-sea seed=1159 minutes=45
+st15s-lead.Expansionist.pace-medium-inland-sea-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=inland-sea seed=1159 minutes=45
+st15s-lead.Isolationist.pace-medium-inland-sea-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=inland-sea seed=1159 minutes=45
+st15s-lure.Warmonger.pace-medium-inland-sea-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=inland-sea seed=1159 minutes=45
+st15s-lure.Merchant.pace-medium-inland-sea-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=inland-sea seed=1159 minutes=45
+st15s-lure.Expansionist.pace-medium-inland-sea-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=inland-sea seed=1159 minutes=45
+st15s-lure.Isolationist.pace-medium-inland-sea-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=inland-sea seed=1159 minutes=45
+st15s-raid.Warmonger.pace-medium-inland-sea-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=inland-sea seed=1159 minutes=45
+st15s-raid.Merchant.pace-medium-inland-sea-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=inland-sea seed=1159 minutes=45
+st15s-raid.Expansionist.pace-medium-inland-sea-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=inland-sea seed=1159 minutes=45
+st15s-raid.Isolationist.pace-medium-inland-sea-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=inland-sea seed=1159 minutes=45
+st15s-rush.Warmonger.pace-medium-inland-sea-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=inland-sea seed=1159 minutes=45
+st15s-rush.Merchant.pace-medium-inland-sea-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=inland-sea seed=1159 minutes=45
+st15s-rush.Expansionist.pace-medium-inland-sea-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=inland-sea seed=1159 minutes=45
+st15s-rush.Isolationist.pace-medium-inland-sea-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=inland-sea seed=1159 minutes=45
+st15s-army.Warmonger.pace-hard-inland-sea-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=hard map=inland-sea seed=1159 minutes=45
+st15s-army.Merchant.pace-hard-inland-sea-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=hard map=inland-sea seed=1159 minutes=45
+st15s-army.Expansionist.pace-hard-inland-sea-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=hard map=inland-sea seed=1159 minutes=45
+st15s-army.Isolationist.pace-hard-inland-sea-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=hard map=inland-sea seed=1159 minutes=45
+st15s-boom.Warmonger.pace-hard-inland-sea-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=hard map=inland-sea seed=1159 minutes=45
+st15s-boom.Merchant.pace-hard-inland-sea-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=hard map=inland-sea seed=1159 minutes=45
+st15s-boom.Expansionist.pace-hard-inland-sea-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=hard map=inland-sea seed=1159 minutes=45
+st15s-boom.Isolationist.pace-hard-inland-sea-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=hard map=inland-sea seed=1159 minutes=45
+st15s-counter.Warmonger.pace-hard-inland-sea-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=hard map=inland-sea seed=1159 minutes=45
+st15s-counter.Merchant.pace-hard-inland-sea-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=hard map=inland-sea seed=1159 minutes=45
+st15s-counter.Expansionist.pace-hard-inland-sea-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=hard map=inland-sea seed=1159 minutes=45
+st15s-counter.Isolationist.pace-hard-inland-sea-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=hard map=inland-sea seed=1159 minutes=45
+st15s-lead.Warmonger.pace-hard-inland-sea-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=hard map=inland-sea seed=1159 minutes=45
+st15s-lead.Merchant.pace-hard-inland-sea-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=hard map=inland-sea seed=1159 minutes=45
+st15s-lead.Expansionist.pace-hard-inland-sea-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=hard map=inland-sea seed=1159 minutes=45
+st15s-lead.Isolationist.pace-hard-inland-sea-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=hard map=inland-sea seed=1159 minutes=45
+st15s-lure.Warmonger.pace-hard-inland-sea-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=hard map=inland-sea seed=1159 minutes=45
+st15s-lure.Merchant.pace-hard-inland-sea-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=hard map=inland-sea seed=1159 minutes=45
+st15s-lure.Expansionist.pace-hard-inland-sea-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=hard map=inland-sea seed=1159 minutes=45
+st15s-lure.Isolationist.pace-hard-inland-sea-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=hard map=inland-sea seed=1159 minutes=45
+st15s-raid.Warmonger.pace-hard-inland-sea-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=hard map=inland-sea seed=1159 minutes=45
+st15s-raid.Merchant.pace-hard-inland-sea-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=hard map=inland-sea seed=1159 minutes=45
+st15s-raid.Expansionist.pace-hard-inland-sea-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=hard map=inland-sea seed=1159 minutes=45
+st15s-raid.Isolationist.pace-hard-inland-sea-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=hard map=inland-sea seed=1159 minutes=45
+st15s-rush.Warmonger.pace-hard-inland-sea-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=hard map=inland-sea seed=1159 minutes=45
+st15s-rush.Merchant.pace-hard-inland-sea-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=hard map=inland-sea seed=1159 minutes=45
+st15s-rush.Expansionist.pace-hard-inland-sea-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=hard map=inland-sea seed=1159 minutes=45
+st15s-rush.Isolationist.pace-hard-inland-sea-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=hard map=inland-sea seed=1159 minutes=45
+st15s-army.Warmonger.pace-medium-twin-bays-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=twin-bays seed=1196 minutes=45
+st15s-army.Merchant.pace-medium-twin-bays-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=twin-bays seed=1196 minutes=45
+st15s-army.Expansionist.pace-medium-twin-bays-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=twin-bays seed=1196 minutes=45
+st15s-army.Isolationist.pace-medium-twin-bays-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=twin-bays seed=1196 minutes=45
+st15s-boom.Warmonger.pace-medium-twin-bays-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=twin-bays seed=1196 minutes=45
+st15s-boom.Merchant.pace-medium-twin-bays-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=twin-bays seed=1196 minutes=45
+st15s-boom.Expansionist.pace-medium-twin-bays-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=twin-bays seed=1196 minutes=45
+st15s-boom.Isolationist.pace-medium-twin-bays-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=twin-bays seed=1196 minutes=45
+st15s-counter.Warmonger.pace-medium-twin-bays-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=twin-bays seed=1196 minutes=45
+st15s-counter.Merchant.pace-medium-twin-bays-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=twin-bays seed=1196 minutes=45
+st15s-counter.Expansionist.pace-medium-twin-bays-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=twin-bays seed=1196 minutes=45
+st15s-counter.Isolationist.pace-medium-twin-bays-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=twin-bays seed=1196 minutes=45
+st15s-lead.Warmonger.pace-medium-twin-bays-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=twin-bays seed=1196 minutes=45
+st15s-lead.Merchant.pace-medium-twin-bays-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=twin-bays seed=1196 minutes=45
+st15s-lead.Expansionist.pace-medium-twin-bays-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=twin-bays seed=1196 minutes=45
+st15s-lead.Isolationist.pace-medium-twin-bays-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=twin-bays seed=1196 minutes=45
+st15s-lure.Warmonger.pace-medium-twin-bays-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=twin-bays seed=1196 minutes=45
+st15s-lure.Merchant.pace-medium-twin-bays-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=twin-bays seed=1196 minutes=45
+st15s-lure.Expansionist.pace-medium-twin-bays-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=twin-bays seed=1196 minutes=45
+st15s-lure.Isolationist.pace-medium-twin-bays-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=twin-bays seed=1196 minutes=45
+st15s-raid.Warmonger.pace-medium-twin-bays-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=twin-bays seed=1196 minutes=45
+st15s-raid.Merchant.pace-medium-twin-bays-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=twin-bays seed=1196 minutes=45
+st15s-raid.Expansionist.pace-medium-twin-bays-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=twin-bays seed=1196 minutes=45
+st15s-raid.Isolationist.pace-medium-twin-bays-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=twin-bays seed=1196 minutes=45
+st15s-rush.Warmonger.pace-medium-twin-bays-1 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=twin-bays seed=1196 minutes=45
+st15s-rush.Merchant.pace-medium-twin-bays-1 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=twin-bays seed=1196 minutes=45
+st15s-rush.Expansionist.pace-medium-twin-bays-1 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=twin-bays seed=1196 minutes=45
+st15s-rush.Isolationist.pace-medium-twin-bays-1 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=twin-bays seed=1196 minutes=45
+st15s-army.Warmonger.pace-hard-twin-bays-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=hard map=twin-bays seed=1196 minutes=45
+st15s-army.Merchant.pace-hard-twin-bays-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=hard map=twin-bays seed=1196 minutes=45
+st15s-army.Expansionist.pace-hard-twin-bays-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=hard map=twin-bays seed=1196 minutes=45
+st15s-army.Isolationist.pace-hard-twin-bays-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=hard map=twin-bays seed=1196 minutes=45
+st15s-boom.Warmonger.pace-hard-twin-bays-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=hard map=twin-bays seed=1196 minutes=45
+st15s-boom.Merchant.pace-hard-twin-bays-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=hard map=twin-bays seed=1196 minutes=45
+st15s-boom.Expansionist.pace-hard-twin-bays-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=hard map=twin-bays seed=1196 minutes=45
+st15s-boom.Isolationist.pace-hard-twin-bays-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=hard map=twin-bays seed=1196 minutes=45
+st15s-counter.Warmonger.pace-hard-twin-bays-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=hard map=twin-bays seed=1196 minutes=45
+st15s-counter.Merchant.pace-hard-twin-bays-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=hard map=twin-bays seed=1196 minutes=45
+st15s-counter.Expansionist.pace-hard-twin-bays-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=hard map=twin-bays seed=1196 minutes=45
+st15s-counter.Isolationist.pace-hard-twin-bays-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=hard map=twin-bays seed=1196 minutes=45
+st15s-lead.Warmonger.pace-hard-twin-bays-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=hard map=twin-bays seed=1196 minutes=45
+st15s-lead.Merchant.pace-hard-twin-bays-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=hard map=twin-bays seed=1196 minutes=45
+st15s-lead.Expansionist.pace-hard-twin-bays-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=hard map=twin-bays seed=1196 minutes=45
+st15s-lead.Isolationist.pace-hard-twin-bays-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=hard map=twin-bays seed=1196 minutes=45
+st15s-lure.Warmonger.pace-hard-twin-bays-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=hard map=twin-bays seed=1196 minutes=45
+st15s-lure.Merchant.pace-hard-twin-bays-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=hard map=twin-bays seed=1196 minutes=45
+st15s-lure.Expansionist.pace-hard-twin-bays-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=hard map=twin-bays seed=1196 minutes=45
+st15s-lure.Isolationist.pace-hard-twin-bays-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=hard map=twin-bays seed=1196 minutes=45
+st15s-raid.Warmonger.pace-hard-twin-bays-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=hard map=twin-bays seed=1196 minutes=45
+st15s-raid.Merchant.pace-hard-twin-bays-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=hard map=twin-bays seed=1196 minutes=45
+st15s-raid.Expansionist.pace-hard-twin-bays-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=hard map=twin-bays seed=1196 minutes=45
+st15s-raid.Isolationist.pace-hard-twin-bays-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=hard map=twin-bays seed=1196 minutes=45
+st15s-rush.Warmonger.pace-hard-twin-bays-1 SEAT1=hard STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=hard map=twin-bays seed=1196 minutes=45
+st15s-rush.Merchant.pace-hard-twin-bays-1 SEAT1=hard STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=hard map=twin-bays seed=1196 minutes=45
+st15s-rush.Expansionist.pace-hard-twin-bays-1 SEAT1=hard STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=hard map=twin-bays seed=1196 minutes=45
+st15s-rush.Isolationist.pace-hard-twin-bays-1 SEAT1=hard STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=hard map=twin-bays seed=1196 minutes=45
+st15s-army.Warmonger.full-medium-islands-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=islands seed=1011 minutes=45
+st15s-army.Merchant.full-medium-islands-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=islands seed=1011 minutes=45
+st15s-army.Expansionist.full-medium-islands-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=islands seed=1011 minutes=45
+st15s-army.Isolationist.full-medium-islands-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=islands seed=1011 minutes=45
+st15s-boom.Warmonger.full-medium-islands-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=islands seed=1011 minutes=45
+st15s-boom.Merchant.full-medium-islands-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=islands seed=1011 minutes=45
+st15s-boom.Expansionist.full-medium-islands-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=islands seed=1011 minutes=45
+st15s-boom.Isolationist.full-medium-islands-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=islands seed=1011 minutes=45
+st15s-counter.Warmonger.full-medium-islands-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=islands seed=1011 minutes=45
+st15s-counter.Merchant.full-medium-islands-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=islands seed=1011 minutes=45
+st15s-counter.Expansionist.full-medium-islands-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=islands seed=1011 minutes=45
+st15s-counter.Isolationist.full-medium-islands-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=islands seed=1011 minutes=45
+st15s-lead.Warmonger.full-medium-islands-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=islands seed=1011 minutes=45
+st15s-lead.Merchant.full-medium-islands-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=islands seed=1011 minutes=45
+st15s-lead.Expansionist.full-medium-islands-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=islands seed=1011 minutes=45
+st15s-lead.Isolationist.full-medium-islands-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=islands seed=1011 minutes=45
+st15s-lure.Warmonger.full-medium-islands-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=islands seed=1011 minutes=45
+st15s-lure.Merchant.full-medium-islands-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=islands seed=1011 minutes=45
+st15s-lure.Expansionist.full-medium-islands-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=islands seed=1011 minutes=45
+st15s-lure.Isolationist.full-medium-islands-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=islands seed=1011 minutes=45
+st15s-raid.Warmonger.full-medium-islands-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=islands seed=1011 minutes=45
+st15s-raid.Merchant.full-medium-islands-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=islands seed=1011 minutes=45
+st15s-raid.Expansionist.full-medium-islands-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=islands seed=1011 minutes=45
+st15s-raid.Isolationist.full-medium-islands-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=islands seed=1011 minutes=45
+st15s-rush.Warmonger.full-medium-islands-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=islands seed=1011 minutes=45
+st15s-rush.Merchant.full-medium-islands-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=islands seed=1011 minutes=45
+st15s-rush.Expansionist.full-medium-islands-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=islands seed=1011 minutes=45
+st15s-rush.Isolationist.full-medium-islands-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=islands seed=1011 minutes=45
+st15s-army.Warmonger.full-medium-east-west-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=east-west seed=1048 minutes=45
+st15s-army.Merchant.full-medium-east-west-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=east-west seed=1048 minutes=45
+st15s-army.Expansionist.full-medium-east-west-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=east-west seed=1048 minutes=45
+st15s-army.Isolationist.full-medium-east-west-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=east-west seed=1048 minutes=45
+st15s-boom.Warmonger.full-medium-east-west-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=east-west seed=1048 minutes=45
+st15s-boom.Merchant.full-medium-east-west-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=east-west seed=1048 minutes=45
+st15s-boom.Expansionist.full-medium-east-west-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=east-west seed=1048 minutes=45
+st15s-boom.Isolationist.full-medium-east-west-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=east-west seed=1048 minutes=45
+st15s-counter.Warmonger.full-medium-east-west-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=east-west seed=1048 minutes=45
+st15s-counter.Merchant.full-medium-east-west-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=east-west seed=1048 minutes=45
+st15s-counter.Expansionist.full-medium-east-west-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=east-west seed=1048 minutes=45
+st15s-counter.Isolationist.full-medium-east-west-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=east-west seed=1048 minutes=45
+st15s-lead.Warmonger.full-medium-east-west-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=east-west seed=1048 minutes=45
+st15s-lead.Merchant.full-medium-east-west-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=east-west seed=1048 minutes=45
+st15s-lead.Expansionist.full-medium-east-west-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=east-west seed=1048 minutes=45
+st15s-lead.Isolationist.full-medium-east-west-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=east-west seed=1048 minutes=45
+st15s-lure.Warmonger.full-medium-east-west-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=east-west seed=1048 minutes=45
+st15s-lure.Merchant.full-medium-east-west-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=east-west seed=1048 minutes=45
+st15s-lure.Expansionist.full-medium-east-west-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=east-west seed=1048 minutes=45
+st15s-lure.Isolationist.full-medium-east-west-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=east-west seed=1048 minutes=45
+st15s-raid.Warmonger.full-medium-east-west-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=east-west seed=1048 minutes=45
+st15s-raid.Merchant.full-medium-east-west-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=east-west seed=1048 minutes=45
+st15s-raid.Expansionist.full-medium-east-west-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=east-west seed=1048 minutes=45
+st15s-raid.Isolationist.full-medium-east-west-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=east-west seed=1048 minutes=45
+st15s-rush.Warmonger.full-medium-east-west-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=east-west seed=1048 minutes=45
+st15s-rush.Merchant.full-medium-east-west-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=east-west seed=1048 minutes=45
+st15s-rush.Expansionist.full-medium-east-west-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=east-west seed=1048 minutes=45
+st15s-rush.Isolationist.full-medium-east-west-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=east-west seed=1048 minutes=45
+st15s-army.Warmonger.full-medium-north-south-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=north-south seed=1085 minutes=45
+st15s-army.Merchant.full-medium-north-south-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=north-south seed=1085 minutes=45
+st15s-army.Expansionist.full-medium-north-south-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=north-south seed=1085 minutes=45
+st15s-army.Isolationist.full-medium-north-south-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=north-south seed=1085 minutes=45
+st15s-boom.Warmonger.full-medium-north-south-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=north-south seed=1085 minutes=45
+st15s-boom.Merchant.full-medium-north-south-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=north-south seed=1085 minutes=45
+st15s-boom.Expansionist.full-medium-north-south-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=north-south seed=1085 minutes=45
+st15s-boom.Isolationist.full-medium-north-south-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=north-south seed=1085 minutes=45
+st15s-counter.Warmonger.full-medium-north-south-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=north-south seed=1085 minutes=45
+st15s-counter.Merchant.full-medium-north-south-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=north-south seed=1085 minutes=45
+st15s-counter.Expansionist.full-medium-north-south-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=north-south seed=1085 minutes=45
+st15s-counter.Isolationist.full-medium-north-south-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=north-south seed=1085 minutes=45
+st15s-lead.Warmonger.full-medium-north-south-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=north-south seed=1085 minutes=45
+st15s-lead.Merchant.full-medium-north-south-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=north-south seed=1085 minutes=45
+st15s-lead.Expansionist.full-medium-north-south-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=north-south seed=1085 minutes=45
+st15s-lead.Isolationist.full-medium-north-south-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=north-south seed=1085 minutes=45
+st15s-lure.Warmonger.full-medium-north-south-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=north-south seed=1085 minutes=45
+st15s-lure.Merchant.full-medium-north-south-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=north-south seed=1085 minutes=45
+st15s-lure.Expansionist.full-medium-north-south-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=north-south seed=1085 minutes=45
+st15s-lure.Isolationist.full-medium-north-south-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=north-south seed=1085 minutes=45
+st15s-raid.Warmonger.full-medium-north-south-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=north-south seed=1085 minutes=45
+st15s-raid.Merchant.full-medium-north-south-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=north-south seed=1085 minutes=45
+st15s-raid.Expansionist.full-medium-north-south-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=north-south seed=1085 minutes=45
+st15s-raid.Isolationist.full-medium-north-south-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=north-south seed=1085 minutes=45
+st15s-rush.Warmonger.full-medium-north-south-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=north-south seed=1085 minutes=45
+st15s-rush.Merchant.full-medium-north-south-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=north-south seed=1085 minutes=45
+st15s-rush.Expansionist.full-medium-north-south-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=north-south seed=1085 minutes=45
+st15s-rush.Isolationist.full-medium-north-south-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=north-south seed=1085 minutes=45
+st15s-army.Warmonger.full-medium-riverlands-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=riverlands seed=1122 minutes=45
+st15s-army.Merchant.full-medium-riverlands-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=riverlands seed=1122 minutes=45
+st15s-army.Expansionist.full-medium-riverlands-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=riverlands seed=1122 minutes=45
+st15s-army.Isolationist.full-medium-riverlands-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=riverlands seed=1122 minutes=45
+st15s-boom.Warmonger.full-medium-riverlands-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=riverlands seed=1122 minutes=45
+st15s-boom.Merchant.full-medium-riverlands-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=riverlands seed=1122 minutes=45
+st15s-boom.Expansionist.full-medium-riverlands-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=riverlands seed=1122 minutes=45
+st15s-boom.Isolationist.full-medium-riverlands-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=riverlands seed=1122 minutes=45
+st15s-counter.Warmonger.full-medium-riverlands-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=riverlands seed=1122 minutes=45
+st15s-counter.Merchant.full-medium-riverlands-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=riverlands seed=1122 minutes=45
+st15s-counter.Expansionist.full-medium-riverlands-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=riverlands seed=1122 minutes=45
+st15s-counter.Isolationist.full-medium-riverlands-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=riverlands seed=1122 minutes=45
+st15s-lead.Warmonger.full-medium-riverlands-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=riverlands seed=1122 minutes=45
+st15s-lead.Merchant.full-medium-riverlands-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=riverlands seed=1122 minutes=45
+st15s-lead.Expansionist.full-medium-riverlands-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=riverlands seed=1122 minutes=45
+st15s-lead.Isolationist.full-medium-riverlands-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=riverlands seed=1122 minutes=45
+st15s-lure.Warmonger.full-medium-riverlands-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=riverlands seed=1122 minutes=45
+st15s-lure.Merchant.full-medium-riverlands-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=riverlands seed=1122 minutes=45
+st15s-lure.Expansionist.full-medium-riverlands-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=riverlands seed=1122 minutes=45
+st15s-lure.Isolationist.full-medium-riverlands-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=riverlands seed=1122 minutes=45
+st15s-raid.Warmonger.full-medium-riverlands-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=riverlands seed=1122 minutes=45
+st15s-raid.Merchant.full-medium-riverlands-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=riverlands seed=1122 minutes=45
+st15s-raid.Expansionist.full-medium-riverlands-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=riverlands seed=1122 minutes=45
+st15s-raid.Isolationist.full-medium-riverlands-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=riverlands seed=1122 minutes=45
+st15s-rush.Warmonger.full-medium-riverlands-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=riverlands seed=1122 minutes=45
+st15s-rush.Merchant.full-medium-riverlands-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=riverlands seed=1122 minutes=45
+st15s-rush.Expansionist.full-medium-riverlands-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=riverlands seed=1122 minutes=45
+st15s-rush.Isolationist.full-medium-riverlands-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=riverlands seed=1122 minutes=45
+st15s-army.Warmonger.full-medium-inland-sea-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=inland-sea seed=1159 minutes=45
+st15s-army.Merchant.full-medium-inland-sea-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=inland-sea seed=1159 minutes=45
+st15s-army.Expansionist.full-medium-inland-sea-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=inland-sea seed=1159 minutes=45
+st15s-army.Isolationist.full-medium-inland-sea-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=inland-sea seed=1159 minutes=45
+st15s-boom.Warmonger.full-medium-inland-sea-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=inland-sea seed=1159 minutes=45
+st15s-boom.Merchant.full-medium-inland-sea-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=inland-sea seed=1159 minutes=45
+st15s-boom.Expansionist.full-medium-inland-sea-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=inland-sea seed=1159 minutes=45
+st15s-boom.Isolationist.full-medium-inland-sea-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=inland-sea seed=1159 minutes=45
+st15s-counter.Warmonger.full-medium-inland-sea-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=inland-sea seed=1159 minutes=45
+st15s-counter.Merchant.full-medium-inland-sea-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=inland-sea seed=1159 minutes=45
+st15s-counter.Expansionist.full-medium-inland-sea-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=inland-sea seed=1159 minutes=45
+st15s-counter.Isolationist.full-medium-inland-sea-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=inland-sea seed=1159 minutes=45
+st15s-lead.Warmonger.full-medium-inland-sea-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=inland-sea seed=1159 minutes=45
+st15s-lead.Merchant.full-medium-inland-sea-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=inland-sea seed=1159 minutes=45
+st15s-lead.Expansionist.full-medium-inland-sea-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=inland-sea seed=1159 minutes=45
+st15s-lead.Isolationist.full-medium-inland-sea-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=inland-sea seed=1159 minutes=45
+st15s-lure.Warmonger.full-medium-inland-sea-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=inland-sea seed=1159 minutes=45
+st15s-lure.Merchant.full-medium-inland-sea-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=inland-sea seed=1159 minutes=45
+st15s-lure.Expansionist.full-medium-inland-sea-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=inland-sea seed=1159 minutes=45
+st15s-lure.Isolationist.full-medium-inland-sea-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=inland-sea seed=1159 minutes=45
+st15s-raid.Warmonger.full-medium-inland-sea-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=inland-sea seed=1159 minutes=45
+st15s-raid.Merchant.full-medium-inland-sea-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=inland-sea seed=1159 minutes=45
+st15s-raid.Expansionist.full-medium-inland-sea-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=inland-sea seed=1159 minutes=45
+st15s-raid.Isolationist.full-medium-inland-sea-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=inland-sea seed=1159 minutes=45
+st15s-rush.Warmonger.full-medium-inland-sea-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=inland-sea seed=1159 minutes=45
+st15s-rush.Merchant.full-medium-inland-sea-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=inland-sea seed=1159 minutes=45
+st15s-rush.Expansionist.full-medium-inland-sea-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=inland-sea seed=1159 minutes=45
+st15s-rush.Isolationist.full-medium-inland-sea-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=inland-sea seed=1159 minutes=45
+st15s-army.Warmonger.full-medium-twin-bays-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=twin-bays seed=1196 minutes=45
+st15s-army.Merchant.full-medium-twin-bays-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=twin-bays seed=1196 minutes=45
+st15s-army.Expansionist.full-medium-twin-bays-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=twin-bays seed=1196 minutes=45
+st15s-army.Isolationist.full-medium-twin-bays-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=army level=medium map=twin-bays seed=1196 minutes=45
+st15s-boom.Warmonger.full-medium-twin-bays-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=twin-bays seed=1196 minutes=45
+st15s-boom.Merchant.full-medium-twin-bays-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=twin-bays seed=1196 minutes=45
+st15s-boom.Expansionist.full-medium-twin-bays-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=twin-bays seed=1196 minutes=45
+st15s-boom.Isolationist.full-medium-twin-bays-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=boom level=medium map=twin-bays seed=1196 minutes=45
+st15s-counter.Warmonger.full-medium-twin-bays-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=twin-bays seed=1196 minutes=45
+st15s-counter.Merchant.full-medium-twin-bays-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=twin-bays seed=1196 minutes=45
+st15s-counter.Expansionist.full-medium-twin-bays-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=twin-bays seed=1196 minutes=45
+st15s-counter.Isolationist.full-medium-twin-bays-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=counter level=medium map=twin-bays seed=1196 minutes=45
+st15s-lead.Warmonger.full-medium-twin-bays-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=twin-bays seed=1196 minutes=45
+st15s-lead.Merchant.full-medium-twin-bays-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=twin-bays seed=1196 minutes=45
+st15s-lead.Expansionist.full-medium-twin-bays-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=twin-bays seed=1196 minutes=45
+st15s-lead.Isolationist.full-medium-twin-bays-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lead level=medium map=twin-bays seed=1196 minutes=45
+st15s-lure.Warmonger.full-medium-twin-bays-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=twin-bays seed=1196 minutes=45
+st15s-lure.Merchant.full-medium-twin-bays-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=twin-bays seed=1196 minutes=45
+st15s-lure.Expansionist.full-medium-twin-bays-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=twin-bays seed=1196 minutes=45
+st15s-lure.Isolationist.full-medium-twin-bays-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=lure level=medium map=twin-bays seed=1196 minutes=45
+st15s-raid.Warmonger.full-medium-twin-bays-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=twin-bays seed=1196 minutes=45
+st15s-raid.Merchant.full-medium-twin-bays-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=twin-bays seed=1196 minutes=45
+st15s-raid.Expansionist.full-medium-twin-bays-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=twin-bays seed=1196 minutes=45
+st15s-raid.Isolationist.full-medium-twin-bays-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=raid level=medium map=twin-bays seed=1196 minutes=45
+st15s-rush.Warmonger.full-medium-twin-bays-1 PACE=2:100 SEAT1=medium STYLES=2:Warmonger OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=twin-bays seed=1196 minutes=45
+st15s-rush.Merchant.full-medium-twin-bays-1 PACE=2:100 SEAT1=medium STYLES=2:Merchant OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=twin-bays seed=1196 minutes=45
+st15s-rush.Expansionist.full-medium-twin-bays-1 PACE=2:100 SEAT1=medium STYLES=2:Expansionist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=twin-bays seed=1196 minutes=45
+st15s-rush.Isolationist.full-medium-twin-bays-1 PACE=2:100 SEAT1=medium STYLES=2:Isolationist OLD=1 UNDO=apart,wary ./spar-st15s plan=rush level=medium map=twin-bays seed=1196 minutes=45
