@@ -8,7 +8,9 @@ use bevy_egui::egui::{
 use shared::{EntityId, QueueItem, PRODUCTION_QUEUE_SIZE};
 
 use super::tile::{one_line, paint_state, Words};
-use super::{heading_at, icon_tooltip, palette, research, theme, tooltip, Card, Tile, TileClick};
+use super::{
+    heading_at, icon_tooltip, palette, refuse, research, theme, tooltip, Card, Tile, TileClick,
+};
 use crate::ui::hud_bar::{BarLayout, WELL_MARGIN};
 
 /// The menu is divided in as many columns as the civilian buildings need,
@@ -203,6 +205,8 @@ pub(super) fn tiles(ui: &mut Ui, places: &Places, tiles: &[&Tile]) -> Option<Til
         words.paint_tile(ui, index, rect, tile, response.hovered());
         if response.clicked() && tile.enabled {
             clicked = Some(TileClick::Primary(index));
+        } else if response.clicked() && !tile.done {
+            refuse(ui.ctx());
         } else if response.secondary_clicked() {
             clicked = Some(TileClick::Secondary(index));
         }
@@ -350,6 +354,8 @@ pub(super) fn rows(ui: &mut Ui, area: Rect, tiles: &[Tile], columns: usize) -> O
         paint_row(ui, rect, tile, response.hovered());
         if response.clicked() && tile.enabled {
             clicked = Some(index);
+        } else if response.clicked() && !tile.done {
+            refuse(ui.ctx());
         }
         let response = response.on_hover_ui(|ui| icon_tooltip(ui, tile));
         if tile.enabled {

@@ -492,9 +492,11 @@ pub fn handle_pointer(
                             } else {
                                 placement.placing = None;
                             }
+                        } else {
+                            session.feedback.refuse();
                         }
                     }
-                    _ => {}
+                    (_, None) => session.feedback.refuse(),
                 }
             }
             return;
@@ -512,6 +514,7 @@ pub fn handle_pointer(
                 )
                 .is_some()
                 {
+                    session.feedback.refuse();
                     return;
                 }
                 let site = GameCommand::Build {

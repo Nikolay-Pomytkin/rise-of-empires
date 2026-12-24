@@ -30,6 +30,7 @@ use crate::iso::grid_to_screen;
 use crate::presentation::VisualMap;
 use crate::session::SimSession;
 use crate::settings::Settings;
+use crate::sound::{Cue, Told};
 
 /// How long a notice stays up, in seconds.
 const NOTICE_SECONDS: f32 = 8.0;
@@ -126,6 +127,31 @@ fn wonder_news(
         }
     }
     news
+}
+
+/// What [`wonder_news`] sounds like: the player's own wonder finished, a
+/// rival's, or a foundation laid. Everyone is told of all three, so nothing
+/// is given away.
+fn wonders_heard(
+    before: &BTreeMap<EntityId, WonderSeen>,
+    now: &BTreeMap<EntityId, WonderSeen>,
+    me: PlayerId,
+) -> Option<Cue> {
+    let mut heard = None;
+    for (id, wonder) in now {
+        heard = match before.get(id) {
+            Some(was) if !was.finished && wonder.finished => {
+                return Some(if was.owner == Some(me) {
+                    Cue::Wonder
+                } else {
+                    Cue::WonderRival
+                });
+            }
+            None if !wonder.finished => Some(Cue::WonderBegun),
+            _ => heard,
+        };
+    }
+    heard
 }
 
 /// A foundation can be taken back and laid again, for nothing. The world is
@@ -429,6 +455,17 @@ impl BattleNews {
         self.ending.is_some() && !self.dismissed && !self.held
     }
 
+    /// While that screen is up: whether the player has won, or lost. Neither,
+    /// if it tells of a match they were already out of.
+    pub(crate) fn outcome(&self) -> Option<bool> {
+        let report = self.ending.as_ref().filter(|_| self.ending_shown())?;
+        match report.outcome {
+            Ending::Victory => Some(true),
+            Ending::Defeat => Some(false),
+            Ending::Finished { .. } => None,
+        }
+    }
+
     /// Keep the end-of-match screen back, or let it come up. The tutorial's
     /// player may win before its last step, and still has things to learn.
     pub fn hold(&mut self, held: bool) {
@@ -511,6 +548,7 @@ pub fn watch_the_war(
     selection: Res<SelectionState>,
     roster: Res<crate::session::MatchRoster>,
     mut news: ResMut<BattleNews>,
+    mut told: MessageWriter<Told>,
 ) {
     // Notices wait while the game is paused.
     let dt = if *state.get() == GameState::Paused {
@@ -582,11 +620,13 @@ pub fn watch_the_war(
                     "A city of yours has fallen! It can be taken back for a minute."
                 };
                 news.tell(text, palette::DANGER);
+                told.write(Told(Cue::Fallen));
             } else if *owner == Some(me) {
                 news.tell(
                     "You have taken a city. It settles in for a minute.",
                     palette::BONUS,
                 );
+                told.write(Told(Cue::Taken));
             }
         }
     }
@@ -617,6 +657,7 @@ pub fn watch_the_war(
         for (text, tone) in wonder_news(&news.wonders, &wonders, me, |p| roster.empire_name(p)) {
             news.tell(text, tone.colour());
         }
+        told.write_batch(wonders_heard(&news.wonders, &wonders, me).map(Told));
     }
     news.wonders = wonders;
 
@@ -654,6 +695,7 @@ pub fn watch_the_war(
         for (text, tone) in land_race::news(&news.countdowns, &countdowns, me, names) {
             news.tell(text, tone.colour());
         }
+        told.write_batch(land_race::heard(&news.countdowns, &countdowns, me).map(Told));
         news.countdowns = countdowns;
     }
 
@@ -678,6 +720,10 @@ pub fn watch_the_war(
             };
             for (text, tone) in age_news(&news.ages, &ages, me, named, |p| roster.empire_name(p)) {
                 news.tell(text, tone.colour());
+                // The player's own age has a chime already.
+                if tone == Tone::Plain {
+                    told.write(Told(Cue::News));
+                }
             }
         }
     }
@@ -698,6 +744,10 @@ pub fn watch_the_war(
             for (text, tone) in goal_news(&news.goals, &goals, me, goal, |p| roster.empire_name(p))
             {
                 news.tell(text, tone.colour());
+                told.write(Told(match tone {
+                    Tone::Good => Cue::Goal,
+                    _ => Cue::News,
+                }));
             }
         }
     }
@@ -716,6 +766,7 @@ pub fn watch_the_war(
                     format!("Player {} has been defeated.", player.0),
                     palette::GOLD_BRIGHT,
                 );
+                told.write(Told(Cue::News));
             }
         }
     }
@@ -1058,6 +1109,30 @@ pub(super) mod tests {
         );
     }
 
+    #[test]
+    fn a_wonder_is_heard_begun_finished_and_lost_to_a_rival() {
+        let wonder = |owner, finished| WonderSeen {
+            kind: BuildingType::Colossus,
+            owner: Some(owner),
+            finished,
+        };
+        let seen = |list: &[(u64, PlayerId, bool)]| -> BTreeMap<EntityId, WonderSeen> {
+            list.iter()
+                .map(|&(id, owner, finished)| (EntityId::new(id), wonder(owner, finished)))
+                .collect()
+        };
+        let none = seen(&[]);
+        let both = seen(&[(1, ME, false), (2, RIVAL, false)]);
+        assert_eq!(wonders_heard(&none, &both, ME), Some(Cue::WonderBegun));
+        assert_eq!(wonders_heard(&both, &both, ME), None);
+        // The rival's foundation goes as the player's is finished.
+        let mine = seen(&[(1, ME, true)]);
+        assert_eq!(wonders_heard(&both, &mine, ME), Some(Cue::Wonder));
+        assert_eq!(wonders_heard(&both, &mine, RIVAL), Some(Cue::WonderRival));
+        // One that was finished before the match was joined is no news.
+        assert_eq!(wonders_heard(&none, &mine, ME), None);
+    }
+
     /// The screens that come up over a match's snapshots, one after another.
     fn endings(match_: &[&[(PlayerId, PlayerStatus)]]) -> Vec<Option<Ending>> {
         let mut was = BTreeMap::new();
@@ -1277,6 +1352,7 @@ pub(super) mod tests {
             .init_resource::<SelectionState>()
             .init_resource::<BattleNews>()
             .insert_non_send(SimSession::default())
+            .add_message::<Told>()
             .add_systems(Update, watch_the_war);
         let see = |app: &mut App, tick: u64, players: &[(PlayerId, PlayerStatus)]| {
             app.world_mut().non_send_mut::<SimSession>().current = Some(world(tick, players));
@@ -1649,6 +1725,7 @@ pub(super) mod tests {
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
                 1000 / FRAMES_A_SECOND,
             )))
+            .add_message::<Told>()
             .add_systems(Update, watch_the_war);
         // One frame, with a new snapshot of these units.
         let mut tick = 0;
