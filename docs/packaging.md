@@ -22,6 +22,8 @@ The binary is `target/release/client`. This uses the `release` profile (`opt-lev
 
 Releases for players are built by `.github/workflows/release.yml`, with `--profile native-release` (see the README): a zip for Windows, a universal app for macOS (`scripts/package-macos.sh`) and a tarball for each of Linux x64 and ARM64 (`scripts/package-linux.sh`). The game finds its `assets` folder beside the executable, or in the macOS app's `Contents/Resources`.
 
+The packages don't hold `client/assets` as it is, but [packed for players](#packed-art). `scripts/stage-assets.sh` gathers what they ship. The workflow runs it once, in its `art` job, checks that no frame, team layer, building or portrait is missing, and all four packages get that same folder. The package scripts take the folder as their last argument. Without it they pack the art themselves, which needs Python 3 with Pillow and NumPy.
+
 The workflow asks for the newest Windows and macOS runners (`windows-latest`, `macos-latest`) rather than numbered ones. GitHub withdraws a numbered image after a couple of years, and a job that asks for one that is gone fails before it starts with "The configuration ... is not supported". The Linux jobs run inside an `ubuntu:22.04` container whatever the runner, which fixes the oldest C library the game needs.
 
 Headless tools, which do not open a window:
@@ -29,6 +31,23 @@ Headless tools, which do not open a window:
 ```bash
 cargo build -p tools --release
 ```
+
+## Packed art
+
+`client/assets` holds the original art. A build in a checkout draws from it, so `cargo run` and `trunk serve` need no Python. Players get packed copies:
+
+| | Originals | Website | Desktop packages |
+|---|---|---|---|
+| Unit sheets | 1,141 MB | 183 MB, a palette each | the same files |
+| Terrain, resources, buildings | 176 MB | 59 MB, WebP at quality 94 | 110 MB, lossless WebP |
+
+`scripts/pack-units.py` makes an 8-bit PNG of each animation, with a palette of its own. The sheets keep every frame, heading, anchor and source pixel dimension. A unit gets the 224 colours that stand best for its own, and its soft shadow 32 steps, so a fine gradient can band a little when magnified. Silhouettes have 16 shades and 16 levels of opacity. Every machine gives a sheet the same texels and colours. [Packed art beside the original](reviews/packed-art/README.md) shows what gets lost. See [unit review](miniatures.md) for checking packed sheets beside the originals.
+
+`scripts/pack-world.py` makes full-resolution WebP copies of terrain, resources and buildings. The website's colours have quality 94, which can soften fine details. The desktop packages keep every texel (`--lossless`). Packing verifies exact alpha coverage on every image and exact RGBA on every lossless one. On the website those are the team masks, wave maps and winter ground data.
+
+The game holds a packed sheet at 8 bits: a byte a texel and its palette in graphics memory, a quarter of full colour, and nothing in main memory. The [sheet material](../client/src/render/sheets.rs) looks the colours up as it draws.
+
+No build is told which art it has. A unit sheet says itself whether it has a palette, and [`world_image`](../client/src/shipped_assets.rs) takes the WebP copy of a building where there is one. So a package that was unpacked over an older one still draws every unit and building.
 
 ## Browser
 
@@ -41,13 +60,15 @@ cd client
 trunk serve
 ```
 
-The release build is the whole website. It needs Node.js 20 or newer, Rust, Trunk and Python 3 with Pillow (`python3 -m pip install Pillow`). CI installs Trunk 0.22.2.
+The release build is the whole website. It needs Node.js 20 or newer, Rust, Trunk and Python 3 with Pillow and NumPy (`python3 -m pip install Pillow numpy`). CI installs Trunk 0.22.2.
 
 ```bash
 bash scripts/build-site.sh
 ```
 
 The build writes the landing page at `/`, the game at `/play/`, and the wiki at `/wiki/` under `client/dist/`. Trunk uses Cargo's `release` profile (`opt-level = 3`, LTO, `strip`) and wasm-bindgen. The `data-wasm-opt="0"` setting disables Trunk's additional optimization pass.
+
+The game draws its whole interface with egui, so Bevy's own interface, text and picking are left out of the features in `Cargo.toml` and `client/Cargo.toml`. They would add 7 MB to what a browser has to compile. After adding a feature or a plugin, `cargo tree -p client --target wasm32-unknown-unknown -i bevy_ui` should still find nothing.
 
 Serve the directory over HTTPS or on localhost so the browser can verify the parts with Web Crypto. Opening `index.html` directly from disk will fail. Supported static hosts include the following.
 
@@ -64,21 +85,23 @@ GitHub Actions builds the site with `bash scripts/build-site.sh` and publishes p
 
 - At 25 MiB or under, Trunk's wasm file and the page that loads it stay as Trunk wrote them.
 - Above 25 MiB, the build writes 12 MiB parts with a shorter final part as needed. Each filename includes a hash of its contents and the `.wasm` extension. The build verifies each part, replaces Trunk's wasm preload and initializer URL, then removes the original file. Unexpected Trunk output fails the build.
-- The browser preloads the parts in parallel. The loader verifies each part's SHA-256 digest and decoded length before streaming the bytes in order into one `application/wasm` response for wasm-bindgen. All parts are required to start the game. If any part fails, the loading screen names it and offers a reload.
+- A small script in the page's head asks for all parts at once (`downloadGame`). It verifies each part's SHA-256 digest and decoded length before streaming the bytes in order into one `application/wasm` response for wasm-bindgen. All parts are required to start the game.
+- The loading screen shows how much has arrived and stays for as long as something still comes, since a slow connection needs minutes. A part whose connection drops or goes silent is asked for again, six times in all, and time spent offline doesn't count. If a part can't be had, the loading screen names it and offers a reload.
+- On a phone or a tablet without a mouse or trackpad, the page says the game needs one and downloads nothing until the visitor asks for it anyway.
 
 **Player download size.** Budget up to **400 MB** (400,000,000 bytes) for the compressed web bundle and all game assets a player downloads over a match. Include the page, JavaScript, every Wasm part, fonts, shaders and art. Count actual transfers with the browser cache enabled.
 
 Start with a fresh browser profile and open the Network panel before loading `/play/`. Record transferred bytes when the Quick Battle clock starts, then keep recording through later ages and encounters with other cultures. The first number measures startup only. Compare the cumulative transfer at the end of the match with the budget. Repeat with different empires.
 
-The website build runs `scripts/pack-web-units.py` before Trunk. Each animation gets an indexed PNG palette. The unit sheets keep every frame, heading, anchor and source pixel dimension. Fewer colours and opacity levels can produce some banding. Native builds and plain Trunk builds use the original RGBA sheets. The production client hashes the staged files for cache invalidation. Decoded GPU memory is unchanged. See [unit review](miniatures.md) for checking the two sets side by side.
+The website build [packs the art](#packed-art) before Trunk, and the production client hashes the packed files for cache invalidation. The browser chooses the shipped extension from the asset version table. Only content-versioned game files should use the long-lived cache rules in `site/_headers`.
 
-`scripts/pack-web-world.py` stages full-resolution WebP copies of terrain, resources and buildings for production web builds. Colour uses quality 94, which can soften fine details. Packing verifies exact alpha coverage on every image and exact RGBA on lossless team masks, wave maps and winter ground data. The source PNGs stay in place for native and plain Trunk builds. The browser chooses the shipped extension from the asset version table. Only content-versioned game files should use the long-lived cache rules in `site/_headers`.
+Unit sheets are [fetched and decoded in the order the player would miss them](../client/src/render/sheets/arrivals.rs), a few rows at a time within what each frame can spare. Units in view come first, then units elsewhere that the player can see, then the other animations of those in view. Until an animation arrives its unit plays another that has, and a promoted unit keeps its old look. The engine still decodes every other picture whole, but [one after another across frames](../client/src/render/decoding.rs).
 
 The main menu keeps its wordmark and six paintings in `client/assets/menu/`. Pause and Settings share `pause.png` in the same folder. Settings loads its icons and fog previews from `settings.webp` when first opened. To rebuild that sheet, decode `docs/fog/{clouds,atlas,shroud}.webp` to same-named PNGs beside a copy of `tools/art/settings.svg`, render the SVG at 1344 × 256 with resvg and encode with `cwebp -lossless -exact -m 6`. Transparent pixels must keep their original RGB for egui. Render `tools/art/pause.svg` at its intrinsic size (884 × 1024) after the wordmark, since it uses the crest from `wordmark.png`. Desktop packages include 1080p, 1440p and 2160p copies of each painting. The client chooses the smallest that covers the physical viewport, up to 4K. The browser always requests 1080p. `client/build.rs` skips both larger sizes when hashing browser assets, and `scripts/build-site.sh` removes them after Trunk copies the asset tree. The site test checks the published files and Wasm asset paths together.
 
-On web, the shared temperate terrain starts loading in the menu. A fresh solo match waits for the map's climates, the starting city and the player's citizen sheets. Other buildings prefetch three at a time after that, and placement can request a building early. Restored cities with existing buildings wait for the full set. Portraits and command icons load on demand. For startup comparisons, use the same Quick Battle seed and network speed in fresh profiles. Time from the click until the loading note disappears and the game accepts orders. Measure the initial engine download separately.
+On web, the shared temperate terrain starts loading in the menu. A fresh solo match waits for the map's climates, the starting city, the player's citizen sheets and the sheets of the units in view. Other buildings prefetch three at a time after that, and placement can request a building early. Restored cities with existing buildings wait for the full set of buildings, and for their units in view. Portraits and command icons load on demand. For startup comparisons, use the same Quick Battle seed and network speed in fresh profiles. Time from the click until the loading note disappears and the game accepts orders. Measure the initial engine download separately.
 
-To force parts on a smaller build, run `WASM_PART_MIB=12 bash scripts/build-site.sh` (an integer from 1 to 25). `node --test scripts/test-package-wasm.mjs` runs the fixture checks, including a single file, an oversized module, a file over 25 MiB, and a missing, short, or corrupt part. `TEST_SITE=client/dist node --test scripts/test-package-wasm.mjs` also checks the built site: every file's size, and the wasm module's digests, reassembly, and validation. CI runs that before upload.
+To force parts on a smaller build, run `WASM_PART_MIB=12 bash scripts/build-site.sh` (an integer from 1 to 25). `node --test scripts/test-package-wasm.mjs` runs the fixture checks, including a single file, an oversized module, a file over 25 MiB, dropped and silent connections, and a missing, short, or corrupt part. `TEST_SITE=client/dist node --test scripts/test-package-wasm.mjs` also checks the built site: every file's size, and the wasm module's digests, reassembly, and validation. CI runs that before upload.
 
 A plain `trunk build --release` in `client/` still builds only the game, into `client/dist/`, without the landing page, the wiki, or the part split.
 

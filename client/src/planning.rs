@@ -289,7 +289,7 @@ impl Forecast {
                 } else if count + 1 >= goal {
                     format!("{} types  ·  {} in the {age} Age", count + 1, next.name())
                 } else {
-                    format!("{count} → {}/{goal} types for {}", count + 1, next.name())
+                    format!("New type  ·  {}/{goal} for {}", count + 1, next.name())
                 })
             });
         let site = RoadSite {
