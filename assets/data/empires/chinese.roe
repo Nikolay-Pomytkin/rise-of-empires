@@ -5,7 +5,7 @@
     description: "Ancient civilization with unmatched technological advancement. Chinese inventions and fortifications have shaped history.",
     theme: "Tech, Defense",
     effects: [
-        ResearchDiscount(percent: 10),
+        ResearchDiscount(percent: 8),
         BorderBonus(tiles: 1),
     ],
     starting_resources: (stone: 100),
