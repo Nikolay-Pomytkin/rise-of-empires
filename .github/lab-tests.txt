@@ -1,0 +1,6 @@
+sim air_lab_guns --ignored --nocapture --test-threads 1
+sim air_lab_foot_and_squadrons --ignored --nocapture --test-threads 1
+sim air_lab_targets --ignored --nocapture --test-threads 1
+sim air_lab_clearing_guns --ignored --nocapture --test-threads 1
+sim air_lab_only_aircraft --ignored --nocapture --test-threads 1
+sim air_lab_destroyers --ignored --nocapture --test-threads 1

@@ -1,8 +1,9 @@
 //! Circles on the ground for aircraft: how far an air base's squadrons
 //! reach while a place is being chosen for them, what a raid would bomb
 //! there, the place a selected base keeps covered and those its squadrons
-//! are out to bomb, and how far an anti-air gun shoots, selected or about to
-//! be built (and any rival's in sight, while a raid is being aimed past it).
+//! are out to bomb, and how far an anti-air gun or a Destroyer's guns shoot,
+//! selected or about to be built (and any rival's in sight, while a raid is
+//! being aimed past it).
 
 use std::f32::consts::TAU;
 
@@ -115,10 +116,11 @@ fn circles(
         fog.is_none_or(|fog| fog.shows(me, entity.owner, at.x, at.y))
     };
     let gun = |entity: &EntitySnapshot| {
-        let EntityType::Building(kind) = entity.entity_type else {
-            return None;
+        let reach = match entity.entity_type {
+            EntityType::Building(kind) => guns_reach(info, snapshot, entity.owner?, kind)?,
+            EntityType::Unit(unit) => info.unit_def_of(entity.owner, unit)?.flak?.range,
+            EntityType::ResourceNode(_) => return None,
         };
-        let reach = guns_reach(info, snapshot, entity.owner?, kind)?;
         (entity.construction.is_none()).then(|| circle(About::Guns, grid(entity), reach))
     };
     let mut circles = Vec::new();
@@ -131,6 +133,8 @@ fn circles(
             .iter()
             .filter_map(|&id| find(id))
             .filter(|e| e.owner == Some(me))
+            // One ship's; a fleet's would only be in each other's way.
+            .filter(|_| selected.len() == 1)
             .filter_map(gun),
     );
     if let (Some(armed), Some(aim)) = (armed, aim) {
@@ -398,12 +402,53 @@ mod tests {
     }
 
     #[test]
+    fn a_destroyer_shows_how_far_its_guns_reach_aircraft() {
+        let ship = |id, owner, x| {
+            let warship = EntityType::Unit(UnitType::Warship);
+            scene_piece(EntityId(id), owner, warship, x, 9.)
+        };
+        let mut world = world();
+        world.players[0].researched_techs.push("galley_4".into());
+        world.entities.push(ship(6, ME, 20.));
+        world.entities.push(ship(7, ME, 25.));
+        world.entities.push(ship(8, RIVAL, 70.));
+        let guns = |world: &WorldSnapshot, selected: &[u64], armed| {
+            let mut info = info();
+            info.observe(world);
+            let selected: Vec<EntityId> = selected.iter().copied().map(EntityId).collect();
+            let aim = sorties::Aim::default();
+            let armed = (armed, Some(&aim));
+            circles((&info, world), ME, &selected, armed, None, None)
+                .into_iter()
+                .filter(|c| c.about == About::Guns)
+                .map(|c| (c.center.x, c.radius))
+                .collect::<Vec<_>>()
+        };
+        let data = sim::GameData::embedded();
+        let destroyer = data.unit_defs.for_tier(UnitType::Warship, 4).unwrap();
+        let reach = destroyer.flak.unwrap().range;
+        // One that is selected, not a whole fleet.
+        assert_eq!(guns(&world, &[6], None), [(20., reach)]);
+        assert!(guns(&world, &[6, 7], None).is_empty());
+        // A rival's is one to fly round, like a gun, once it is a Destroyer.
+        assert_eq!(guns(&world, &[1], Some(Armed::Raid)), [(80., 12.)]);
+        world.players[1].researched_techs.push("galley_4".into());
+        assert_eq!(
+            guns(&world, &[1], Some(Armed::Raid)),
+            [(80., 12.), (70., reach)]
+        );
+        // Mine was an Ironclad before that.
+        world.players[0].researched_techs.pop();
+        assert!(guns(&world, &[6], None).is_empty());
+    }
+
+    #[test]
     fn choosing_a_target_shows_reach_guns_in_sight_and_the_target() {
         let aim = |target, problem| {
             Some(sorties::Aim {
                 at: Vec2::new(88., 0.),
                 over_map: true,
-                reach: vec![(Vec2::ZERO, 150.)],
+                reach: vec![(Vec2::ZERO, 90.)],
                 target,
                 problem,
                 ..default()
@@ -412,7 +457,7 @@ mod tests {
         let well = Some((Vec2::new(90., 0.), 1.5));
         let about = |rings: Vec<(About, f32, f32)>| rings.iter().map(|r| r.0).collect::<Vec<_>>();
         let raid = shown(&[1], Some(Armed::Raid), aim(well, None), None);
-        assert_eq!(raid[0], (About::Reach, 0., 150.));
+        assert_eq!(raid[0], (About::Reach, 0., 90.));
         // The rival's gun shoots further: they are an age ahead.
         assert_eq!(raid[1], (About::Guns, 80., 1. + 11.));
         assert_eq!((raid[2].0, raid[2].1, raid.len()), (About::Target, 90., 3));
@@ -434,7 +479,7 @@ mod tests {
 
     #[test]
     fn a_long_reach_is_still_round() {
-        for radius in [1.5, 20., 150., 230.] {
+        for radius in [1.5, 20., 90., 230.] {
             let whole = pieces(radius, false);
             // How far the middle of a piece falls inside the circle.
             let [a, b] = whole[0];

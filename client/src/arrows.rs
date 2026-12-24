@@ -68,7 +68,7 @@ pub enum Missile {
         radius: f32,
         lobbed: bool,
     },
-    /// An anti-air gun's, which bursts up among the aircraft.
+    /// An anti-air gun's or a ship's, which bursts up among the aircraft.
     Flak,
     /// Let fall from an aircraft.
     Bomb,
@@ -127,6 +127,17 @@ impl Missile {
         match rung {
             3 | 4 => Missile::Bullet,
             _ => Missile::Arrow,
+        }
+    }
+
+    /// What leaves a shooter who looses this, once either end is in the air.
+    /// A squadron has guns for others up there, and bombs for the rest. A
+    /// ship has guns that reach so high beside its big ones.
+    fn between(self, from_air: bool, into_air: bool) -> Self {
+        match self {
+            _ if from_air && !into_air => Self::Bomb,
+            Self::Shell { .. } if into_air => Self::Flak,
+            _ => self,
         }
     }
 
@@ -398,12 +409,7 @@ pub fn loose_arrows(
         else {
             continue;
         };
-        // A squadron has guns for others in the air, and bombs for the rest.
-        let missile = if shooter.airborne() && !target.airborne() {
-            Missile::Bomb
-        } else {
-            missile
-        };
+        let missile = missile.between(shooter.airborne(), target.airborne());
         let source = Endpoint::of(shooter);
         let target_site = Endpoint::of(&target);
         if !source.shown(fog.as_deref(), me) && !target_site.shown(fog.as_deref(), me) {
@@ -447,7 +453,7 @@ pub fn loose_arrows(
         };
         let (offset, needs_flash) = if let Some(up) = aloft(shooter, source) {
             (up, false)
-        } else if missile == Missile::Flak {
+        } else if missile == Missile::Flak && walls.is_some() {
             (Vec2::Y * GUN_HEIGHT, true)
         } else if let EntityType::Unit(unit) = shooter.entity_type {
             let (heading, water, delta) = pose(shooter, source, to - from);
@@ -775,6 +781,20 @@ mod tests {
         assert_eq!(Stone(6.).struck(false), Cue::Blast);
         assert_eq!(Stone(6.).struck(true), Cue::Splash);
         assert_eq!(shell.struck(true), Cue::Splash);
+    }
+
+    #[test]
+    fn a_ship_fires_flak_at_aircraft_and_shells_at_the_rest() {
+        let destroyer = Missile::of(UnitType::Warship, 4);
+        assert_eq!(destroyer.between(false, true), Missile::Flak);
+        assert_eq!(destroyer.between(false, false), destroyer);
+        // A squadron's guns are for others in the air, a soldier's rifle for
+        // either.
+        let squadron = Missile::of(UnitType::Squadron, 2);
+        assert_eq!(squadron.between(true, true), squadron);
+        assert_eq!(squadron.between(true, false), Missile::Bomb);
+        let rifle = Missile::of(UnitType::Archer, 3);
+        assert_eq!(rifle.between(false, true), rifle);
     }
 
     #[test]

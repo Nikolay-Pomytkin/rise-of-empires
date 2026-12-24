@@ -734,7 +734,7 @@ mod tests {
         let squadron = &pages[unit_page(UnitType::Squadron)];
         for wanted in [
             "3 bombs of 100",
-            "150 tiles from its base",
+            "90 tiles from its base",
             "10 oil a flight",
             "Takes off from its base",
             "Fighter-Bomber Squadron",
@@ -750,6 +750,17 @@ mod tests {
             assert!(hits_it(name), "{name} shoots at aircraft");
         }
         assert!(!hits_it("Pikeman"));
+        // One ship of all has guns for it, and nobody says so of another.
+        let ship = format!(
+            "the <a href=\"{}\">Destroyer</a>, and other",
+            unit_page(UnitType::Warship)
+        );
+        assert!(squadron.contains(&ship));
+        let destroyer = "Once it is a Destroyer it has guns for";
+        for unit in UnitType::ALL {
+            let says = pages[unit_page(unit)].contains(destroyer);
+            assert_eq!(says, unit == UnitType::Warship, "{unit:?}");
+        }
         // Their own pages say so too, tier by tier, and nobody else's.
         let says =
             "once it is a Rifleman (75% of its attack) or Machine Gunner (150% of its attack)";

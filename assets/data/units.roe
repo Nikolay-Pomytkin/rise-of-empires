@@ -34,6 +34,9 @@
 //   flight, which a unit without it (0, the default) can't hit at all; one
 //   with it shoots at those in its reach, as it stands or walks, whenever
 //   it isn't busy with somebody on the ground.
+// - flak: guns it has only for aircraft in flight, and fires whatever else
+//   it is about: a burst of `attack` every `cooldown_ticks` within `range`
+//   tiles, as an anti-air gun's (`anti_air` in buildings.roe).
 // - rank: where it stands in a formation (a right-button drag), front to
 //   back: Front (the default: foot soldiers who fight hand to hand), Ranged
 //   (foot soldiers who shoot), Mounted (riders and vehicles), Rear (siege
@@ -787,6 +790,9 @@ UnitDefs(
             population: 2,
             domain: Sea,
             vs_buildings: 60,
+            // A Fighter-Bomber Squadron takes two bursts, and so does a
+            // Biplane Squadron. The only ship with any.
+            flak: Some((attack: 125, range: 6.5, cooldown_ticks: 10)),
             tier: 4,
         ),
         (
@@ -870,7 +876,7 @@ UnitDefs(
             vs_air: 12,
             first_era: 3,
             flight: Some((
-                reach: 150.0,
+                reach: 90.0,
                 bombs: 3,
                 oil: 10,
                 rearm_seconds: 30,

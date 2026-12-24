@@ -814,7 +814,7 @@ fn combat(data: &Data) -> Page {
     let assimilation = sim::ASSIMILATION_SECONDS;
     body.push_str(&list(&[
         "A finished city brought to nothing passes to whoever struck the last blow, at a third of its health.".to_owned(),
-        "The buildings in its city go with it, and the units inside them. What they were training is refunded to the old owner. The borders follow.".to_owned(),
+        "The buildings in its city go with it, and the units inside them, but no aircraft: squadrons on the ground at an airfield are lost. What the buildings were training is refunded to the old owner. The borders follow.".to_owned(),
         format!(
             "It then assimilates for {}: it trains and researches nothing and can't be repaired, and the old owner can still take it back.",
             seconds(assimilation * TICKS_PER_SECOND)
@@ -872,12 +872,17 @@ fn aircraft(data: &Data) -> String {
             shared::CITY_FLOOR_PERCENT
         ),
         format!(
-            "What brings them down: the {}, other squadrons, and soldiers with the weapons for it, who shoot at those overhead as they stand or walk while nobody on the ground keeps them busy: {}. One gun lets most of a raid through; two or three together shoot most of it down.",
-            name_of(data, BuildingType::AntiAirGun),
-            super::catalogue::against_aircraft(data).join(", ")
+            "What brings them down: the {gun}, the {ship}, other squadrons, and soldiers with the weapons for it, who shoot at those overhead as they stand or walk while nobody on the ground keeps them busy: {soldiers}. One gun or one {ship} lets most of a raid through; two or three together shoot most of it down.",
+            gun = name_of(data, BuildingType::AntiAirGun),
+            ship = super::catalogue::ships_against_aircraft(data),
+            soldiers = super::catalogue::against_aircraft(data)
         ),
         format!(
-            "A squadron on the ground is lost with its base, or taken with it. One in the air whose base is gone makes for your nearest other with room; with none, it circles for {} seconds in case a place comes free, and is lost.",
+            "At sea only the {} can do anything about them, and it does whatever else it is shooting at. Every other ship, the biggest included, needs one or two beside it.",
+            super::catalogue::ships_against_aircraft(data)
+        ),
+        format!(
+            "A squadron on the ground is lost with its base, whether that is destroyed or captured. One in the air whose base is gone makes for your nearest other with room; with none, it circles for {} seconds in case a place comes free, and is lost.",
             shared::DITCH_SECONDS
         ),
         "Computer opponents don't use aircraft, or guns against them, yet.".to_owned(),

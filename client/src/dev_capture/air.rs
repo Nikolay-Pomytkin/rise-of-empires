@@ -42,8 +42,6 @@ const MINUTES: u64 = 8;
 /// all they are told to do. Without knowledge their computers can't take them
 /// on to the next age.
 const STORES: u32 = 1_600;
-/// How far Biplanes fly, in tiles (units.roe).
-const REACH: f32 = 150.0;
 /// Snapshots shown before a picture is taken, a second of play, and the
 /// frames each is on screen for.
 const LEAD: u32 = 20;
@@ -52,6 +50,14 @@ const FRAMES_A_TICK: u32 = 3;
 /// moment its picture would be taken.
 const SEQUENCE: u32 = 170;
 const AFTER: u32 = 125;
+
+/// How far Biplanes fly, in tiles.
+fn reach() -> f32 {
+    let data = sim::GameData::embedded();
+    let biplane = data.unit_defs.for_type(UnitType::Squadron);
+    let flight = biplane.and_then(|def| def.flight);
+    flight.expect("a squadron flies").reach
+}
 
 /// Whether `scene` is one of these.
 pub(crate) fn is_air(scene: &str) -> bool {
@@ -426,7 +432,7 @@ impl Stage {
         marks.sort_by(|a, b| a.0.total_cmp(&b.0));
         let (away, mark, place) = marks[0];
         info!("Air scene: raiding {mark:?} at {place}, {away:.0} tiles from the airfield");
-        assert!(away < REACH, "out of a Biplane's reach");
+        assert!(away < reach(), "out of a Biplane's reach");
         self.mark = mark;
     }
 
@@ -572,7 +578,7 @@ impl Stage {
                     "aim" => (Armed::Raid, mark),
                     "far" => (
                         Armed::Raid,
-                        home - home.normalize_or(Vec2::X) * (REACH + 6.0),
+                        home - home.normalize_or(Vec2::X) * (reach() + 6.0),
                     ),
                     _ => (Armed::Cover, home + out * 34.0),
                 };

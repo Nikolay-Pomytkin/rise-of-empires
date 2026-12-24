@@ -418,14 +418,14 @@ pub(crate) mod tests {
                 EntityId(5),
                 RIVAL,
                 EntityType::Building(BuildingType::OilWell),
-                100.,
+                80.,
                 0.,
             ),
             scene_piece(
                 EntityId(6),
                 RIVAL,
                 EntityType::Unit(UnitType::Infantry),
-                100.,
+                70.,
                 40.,
             ),
         ];
@@ -455,34 +455,34 @@ pub(crate) mod tests {
     fn a_raid_names_what_it_will_bomb_and_says_what_stops_it() {
         let mut world = world();
         let raid = |world: &WorldSnapshot, bases: &[u64], x, z| at(world, Armed::Raid, bases, x, z);
-        let good = raid(&world, &[1], 97., 0.);
+        let good = raid(&world, &[1], 77., 0.);
         assert_eq!(good.problem, None);
         assert_eq!(good.label, "Raid: Oil Well");
-        assert_eq!(good.target, Some((Vec2::new(100., 0.), 1.5)));
-        assert_eq!(good.reach, [(Vec2::ZERO, 150.)]);
+        assert_eq!(good.target, Some((Vec2::new(80., 0.), 1.5)));
+        assert_eq!(good.reach, [(Vec2::ZERO, 90.)]);
         // A soldier only when there is nothing better, and with a warning.
-        let foot = raid(&world, &[1], 100., 41.);
+        let foot = raid(&world, &[1], 70., 41.);
         assert!(
             foot.label.contains("bombs do them little"),
             "{}",
             foot.label
         );
         // Nothing there, nowhere it can reach, nobody to go, nothing to burn.
-        let nothing = raid(&world, &[1], 60., 0.);
+        let nothing = raid(&world, &[1], 50., 0.);
         assert_eq!(nothing.problem, Some("Nothing there to bomb"));
         assert_eq!(
-            raid(&world, &[2], 97., 0.).problem,
+            raid(&world, &[2], 77., 0.).problem,
             Some("No squadrons yet: train some here")
         );
         world.entities[3].air.as_mut().unwrap().base = Some(EntityId(2));
-        assert_eq!(raid(&world, &[2], 97., 0.).problem, Some("Out of reach"));
-        assert_eq!(raid(&world, &[1, 2], 97., 0.).problem, None);
+        assert_eq!(raid(&world, &[2], 77., 0.).problem, Some("Out of reach"));
+        assert_eq!(raid(&world, &[1, 2], 77., 0.).problem, None);
         world.players[0].resources.oil = 9;
-        assert_eq!(raid(&world, &[1], 97., 0.).problem, Some("Not enough oil"));
+        assert_eq!(raid(&world, &[1], 77., 0.).problem, Some("Not enough oil"));
         world.players[0].resources.oil = 10;
         world.entities[2].air.as_mut().unwrap().phase = AirPhase::Rearming;
         assert_eq!(
-            raid(&world, &[1], 97., 0.).problem,
+            raid(&world, &[1], 77., 0.).problem,
             Some("No squadron is ready")
         );
     }
@@ -492,9 +492,9 @@ pub(crate) mod tests {
         let mut world = world();
         world.entities[4].entity_type = EntityType::Building(BuildingType::TownCenter);
         world.entities[4].health = Some((601, 2400));
-        assert_eq!(at(&world, Armed::Raid, &[1], 100., 0.).problem, None);
+        assert_eq!(at(&world, Armed::Raid, &[1], 80., 0.).problem, None);
         world.entities[4].health = Some((600, 2400));
-        let low = at(&world, Armed::Raid, &[1], 100., 0.);
+        let low = at(&world, Armed::Raid, &[1], 80., 0.);
         assert_eq!(
             low.problem,
             Some("Bombs can bring a city no lower: send soldiers")
@@ -512,21 +512,21 @@ pub(crate) mod tests {
         };
         let mut fog = FogOfWar::new(256, default(), default());
         // Never been there.
-        let dark = look(&fog, 97.);
+        let dark = look(&fog, 77.);
         assert_eq!(dark.problem, Some("You have never been there"));
         assert_eq!((dark.target, dark.label.contains("Oil")), (None, false));
         // Been there once: it may be tried, but nothing is told, whether
         // there is something there or not.
-        fog.restamp(&[(Vec2::new(97., 0.), 12.), (Vec2::new(60., 0.), 6.)]);
+        fog.restamp(&[(Vec2::new(77., 0.), 12.), (Vec2::new(50., 0.), 6.)]);
         fog.restamp(&[]);
-        for x in [97., 60.] {
+        for x in [77., 50.] {
             let dim = look(&fog, x);
             assert_eq!((dim.problem, dim.target), (None, None), "{x}");
             assert!(dim.label.contains("out of sight"), "{}", dim.label);
         }
         // In sight.
-        fog.restamp(&[(Vec2::new(97., 0.), 12.)]);
-        assert_eq!(look(&fog, 97.).label, "Raid: Oil Well");
+        fog.restamp(&[(Vec2::new(77., 0.), 12.)]);
+        assert_eq!(look(&fog, 77.).label, "Raid: Oil Well");
     }
 
     #[test]
@@ -536,7 +536,7 @@ pub(crate) mod tests {
         // Anywhere in reach, seen or not, whoever is ready.
         let good = at(&world, Armed::Cover, &[1], 60., 20.);
         assert_eq!((good.problem, good.target), (None, None));
-        let far = at(&world, Armed::Cover, &[1], 160., 0.);
+        let far = at(&world, Armed::Cover, &[1], 95., 0.);
         assert_eq!(far.problem, Some("Out of reach"));
         assert_eq!(far.label, "Out of reach");
     }

@@ -266,7 +266,7 @@ fn an_airfield_waits_for_its_age_and_an_oil_well_and_trains_three_squadrons() {
 #[test]
 fn a_raid_flies_out_bombs_comes_home_and_rearms() {
     let (mut runtime, bases) = air_match("industrial_age");
-    let place = afield(&mut runtime, &bases, 100.0);
+    let place = afield(&mut runtime, &bases, 80.0);
     let town = bases[0].start;
     let (base, home) = airfield(&mut runtime, ME, town, 3);
     let well = building(&mut runtime, BuildingType::OilWell, RIVAL, place);
@@ -376,7 +376,7 @@ fn a_raid_flies_out_bombs_comes_home_and_rearms() {
 #[test]
 fn raids_go_only_where_their_owner_has_been_and_they_can_reach() {
     let (mut runtime, bases) = air_match("industrial_age");
-    let place = afield(&mut runtime, &bases, 100.0);
+    let place = afield(&mut runtime, &bases, 80.0);
     let town = bases[0].start;
     let (base, home) = airfield(&mut runtime, ME, town, 3);
     let well = building(&mut runtime, BuildingType::OilWell, RIVAL, place);
@@ -387,13 +387,10 @@ fn raids_go_only_where_their_owner_has_been_and_they_can_reach() {
         assert_eq!(phase(runtime, home[0]), Some(AirPhase::Ready), "{why}");
         assert_eq!(oil(runtime, ME), stock, "{why}");
     };
-    // Past its reach, or not a place.
-    let far = bases[1].start;
-    assert!(shared::distance(town.0, town.1, far.0, far.1) > 150.0);
-    runtime
-        .world_mut()
-        .resource_mut::<crate::systems::Exploration>()
-        .see(ME, far.0, far.1, 10.0);
+    // A step past its reach, or not a place.
+    let reach = def(1).flight.unwrap().reach;
+    let far = afield(&mut runtime, &bases, reach + 1.0);
+    building(&mut runtime, BuildingType::OilWell, RIVAL, far);
     grounded(&mut runtime, raid(&[base], far), "out of reach");
     grounded(&mut runtime, raid(&[base], (f32::NAN, 0.0)), "nowhere");
     // Somewhere never seen, whatever is there.
@@ -432,7 +429,7 @@ fn raids_go_only_where_their_owner_has_been_and_they_can_reach() {
 #[test]
 fn several_bases_raid_together_the_nearest_first() {
     let (mut runtime, bases) = air_match("industrial_age");
-    let place = afield(&mut runtime, &bases, 100.0);
+    let place = afield(&mut runtime, &bases, 80.0);
     let near = (
         (bases[0].start.0 + place.0) / 2.0,
         (bases[0].start.1 + place.1) / 2.0,
@@ -814,7 +811,7 @@ fn a_soldier_busy_on_the_ground_leaves_aircraft_alone() {
 /// home beside it: damage done, raiders lost, defenders lost.
 fn raid_on_squadrons(raiders: usize, guard: usize) -> (u32, usize, usize) {
     let (mut runtime, bases) = air_match("industrial_age");
-    let place = afield(&mut runtime, &bases, 120.0);
+    let place = afield(&mut runtime, &bases, 85.0);
     let (base, mine) = airfield(&mut runtime, ME, bases[0].start, raiders);
     let castle = building(&mut runtime, BuildingType::Castle, RIVAL, place);
     let (_, theirs) = airfield(&mut runtime, RIVAL, (place.0 + 9.0, place.1 + 4.0), guard);
@@ -856,7 +853,7 @@ fn squadrons_at_home_go_up_to_meet_a_raid() {
 #[test]
 fn they_go_up_only_for_what_is_theirs_and_only_with_oil() {
     let (mut runtime, bases) = air_match("industrial_age");
-    let place = afield(&mut runtime, &bases, 120.0);
+    let place = afield(&mut runtime, &bases, 85.0);
     let (base, _) = airfield(&mut runtime, ME, bases[0].start, 1);
     building(&mut runtime, BuildingType::Castle, RIVAL, place);
     let (_, guard) = airfield(&mut runtime, RIVAL, (place.0 + 9.0, place.1), 1);
@@ -901,7 +898,7 @@ fn they_go_up_only_for_what_is_theirs_and_only_with_oil() {
 fn cover_meets_raiders_and_shields_what_is_under_it() {
     let covered = |escort: usize| {
         let (mut runtime, bases) = air_match("industrial_age");
-        let place = afield(&mut runtime, &bases, 120.0);
+        let place = afield(&mut runtime, &bases, 85.0);
         let (base, mine) = airfield(&mut runtime, ME, bases[0].start, 3);
         building(&mut runtime, BuildingType::Castle, RIVAL, place);
         // Their airfield is too far off to meet the raid from home.
@@ -1040,7 +1037,7 @@ fn a_foundation_and_an_engine_are_bombed_in_full_and_a_soldier_hardly() {
 #[test]
 fn raiders_follow_what_moves_and_turn_to_what_is_left() {
     let (mut runtime, bases) = air_match("industrial_age");
-    let place = afield(&mut runtime, &bases, 100.0);
+    let place = afield(&mut runtime, &bases, 80.0);
     let (base, home) = airfield(&mut runtime, ME, bases[0].start, 3);
     let engine = spawn_unit_at(&mut runtime, UnitType::Trebuchet, RIVAL, place);
     let farm = building(
@@ -1072,7 +1069,7 @@ fn raiders_follow_what_moves_and_turn_to_what_is_left() {
 #[test]
 fn a_raid_that_finds_nothing_there_brings_its_bombs_home() {
     let (mut runtime, bases) = air_match("industrial_age");
-    let place = afield(&mut runtime, &bases, 100.0);
+    let place = afield(&mut runtime, &bases, 80.0);
     let (base, home) = airfield(&mut runtime, ME, bases[0].start, 1);
     let farm = building(&mut runtime, BuildingType::Farm, RIVAL, place);
     order(&mut runtime, ME, raid(&[base], place));
@@ -1188,7 +1185,7 @@ fn with_nowhere_to_land_they_circle_and_are_lost_unless_a_berth_comes_free() {
 }
 
 #[test]
-fn squadrons_on_the_ground_share_their_bases_fate() {
+fn squadrons_on_the_ground_are_lost_with_their_base() {
     // Destroyed, they go with it.
     let (mut runtime, bases) = air_match("industrial_age");
     let (base, home) = airfield(&mut runtime, ME, bases[0].start, 2);
@@ -1196,13 +1193,14 @@ fn squadrons_on_the_ground_share_their_bases_fate() {
     step(&mut runtime, 2);
     assert!(home.iter().all(|id| entity(&runtime, *id).is_none()));
 
-    // Taken with its city, they are the captor's, once it has settled in,
-    // and those in the air are not.
+    // Taken with its city, they are lost just the same: the captor gets an
+    // empty field. Those in the air are not.
     let (mut runtime, bases) = air_match("industrial_age");
     let place = afield(&mut runtime, &bases, 60.0);
     let city = building(&mut runtime, BuildingType::TownCenter, ME, place);
     step(&mut runtime, 1);
-    let (base, home) = airfield(&mut runtime, ME, (place.0 + 7.0, place.1), 2);
+    let field = (place.0 + 7.0, place.1);
+    let (base, home) = airfield(&mut runtime, ME, field, 3);
     let (other, _) = airfield(&mut runtime, ME, bases[0].start, 0);
     let castle = (place.0, place.1 + 30.0);
     building(&mut runtime, BuildingType::Castle, RIVAL, castle);
@@ -1221,32 +1219,35 @@ fn squadrons_on_the_ground_share_their_bases_fate() {
     // Told to cover somewhere, with no oil to go there on.
     set_oil(&mut runtime, ME, 0);
     order(&mut runtime, ME, cover(&[base], place));
-    assert!(entity(&runtime, base)
-        .unwrap()
-        .air_base
-        .unwrap()
-        .cover
-        .is_some());
+    let covers = |r: &SimRuntime| entity(r, base).unwrap().air_base.unwrap().cover;
+    assert!(covers(&runtime).is_some());
+    let people = |r: &SimRuntime| [0, 1].map(|player| snapshot(r).players[player].population);
+    let before = people(&runtime);
     fell(&mut runtime, city, RIVAL);
-    step(&mut runtime, 2);
+    step(&mut runtime, 1);
     assert_eq!(entity(&runtime, base).unwrap().owner, Some(RIVAL));
-    assert_eq!(entity(&runtime, home[1]).unwrap().owner, Some(RIVAL));
+    for id in &home[1..] {
+        assert!(entity(&runtime, *id).is_none(), "one on the ground");
+    }
+    let room = def(1).population;
+    assert_eq!(people(&runtime), [before[0] - 2 * room, before[1]]);
+    step(&mut runtime, 1);
     assert_eq!(entity(&runtime, home[0]).unwrap().owner, Some(ME));
     assert_eq!(air(&runtime, home[0]).unwrap().base, Some(other));
+
     // Nobody flies from it while it settles, whatever it was told before.
-    assert_eq!(
-        entity(&runtime, base).unwrap().air_base.unwrap().cover,
-        None
-    );
+    let theirs = squadrons(&mut runtime, RIVAL, base, 1)[0];
+    runtime.capture_snapshot();
+    assert_eq!(covers(&runtime), None);
     order(&mut runtime, RIVAL, cover(&[base], place));
     step(&mut runtime, 20);
-    assert_eq!(phase(&runtime, home[1]), Some(AirPhase::Ready));
+    assert_eq!(phase(&runtime, theirs), Some(AirPhase::Ready));
     until(&mut runtime, 20 * 70, |r| {
         entity(r, base).unwrap().assimilating.is_none()
     });
     order(&mut runtime, RIVAL, cover(&[base], place));
     step(&mut runtime, 2);
-    assert_eq!(phase(&runtime, home[1]), Some(AirPhase::Covering));
+    assert_eq!(phase(&runtime, theirs), Some(AirPhase::Covering));
 }
 
 #[test]
@@ -1349,7 +1350,7 @@ fn aircraft_take_no_attrition_push_nobody_and_see_where_they_fly() {
 #[test]
 fn research_makes_fighter_bombers_of_them_even_in_the_air() {
     let (mut runtime, bases) = air_match("industrial_age");
-    let place = afield(&mut runtime, &bases, 100.0);
+    let place = afield(&mut runtime, &bases, 80.0);
     let (base, home) = airfield(&mut runtime, ME, bases[0].start, 1);
     let research = GameCommand::ResearchTech {
         building: base,
@@ -1384,11 +1385,110 @@ fn research_makes_fighter_bombers_of_them_even_in_the_air() {
     assert_eq!(berths(&GameData::embedded(), None), 0);
 }
 
-/// Everything at once: raids out and home, cover, a guard going up, guns and
-/// riflemen shooting, a base lost with its squadrons out.
+/// A ship of the rival's under a squadron of player 1's that covers the
+/// place, in the ship's reach: the match, the squadron and the ship. If
+/// `busy`, it is shooting at a university of player 1's meanwhile.
+fn under_cover(ship: UnitType, tier: u8, busy: bool) -> (SimRuntime, EntityId, EntityId) {
+    let (mut runtime, bases) = air_match("modern_age");
+    let place = afield(&mut runtime, &bases, 60.0);
+    let (base, home) = airfield(&mut runtime, ME, bases[0].start, 1);
+    at_tier(&mut runtime, RIVAL, ship, tier);
+    let ship = spawn_unit_at(&mut runtime, ship, RIVAL, place);
+    if busy {
+        let shore = (place.0 + 5.0, place.1);
+        let target = building(&mut runtime, BuildingType::University, ME, shore);
+        let entities = vec![ship];
+        order(
+            &mut runtime,
+            RIVAL,
+            GameCommand::Attack { entities, target },
+        );
+    }
+    order(&mut runtime, ME, cover(&[base], place));
+    until(&mut runtime, 20 * 20, |r| {
+        let (x, z) = at(r, home[0]);
+        shared::distance(x, z, place.0, place.1) < 5.0
+    });
+    (runtime, home[0], ship)
+}
+
+#[test]
+fn a_destroyers_guns_keep_firing_at_aircraft_whatever_else_it_does() {
+    let guns = GameData::embedded().unit_defs;
+    let guns = guns.for_tier(UnitType::Warship, 4).unwrap().flak.unwrap();
+    for busy in [false, true] {
+        let (mut runtime, flyer, ship) = under_cover(UnitType::Warship, 4, busy);
+        let flying = runtime.sim_world_mut().get_bevy_entity(flyer).unwrap();
+        // Told over and over to stand where it is, which doesn't load them
+        // any faster. Only the order to stop is one it can carry out.
+        let mut hits = Vec::new();
+        for tick in 0..4 * guns.cooldown_ticks {
+            let mut health = runtime.world_mut().get_mut::<Health>(flying).unwrap();
+            health.current = health.max;
+            if !busy {
+                let entities = vec![ship];
+                order(&mut runtime, RIVAL, GameCommand::Stop { entities });
+            } else {
+                step(&mut runtime, 1);
+            }
+            let hurt = 150 - hp(&runtime, flyer).unwrap();
+            if hurt > 0 {
+                assert_eq!(hurt, guns.attack);
+                hits.push(tick);
+            }
+        }
+        assert_eq!(hits.len(), 4, "busy {busy}: {hits:?}");
+        let gaps = hits.windows(2).map(|pair| pair[1] - pair[0]);
+        assert!(gaps.eq([guns.cooldown_ticks; 3]), "{hits:?}");
+        // It shows whom they are shooting at.
+        let fighting = entity(&runtime, ship).unwrap().combat.unwrap();
+        assert_eq!((fighting.target, fighting.in_range), (flyer, true));
+    }
+    // The big ones go on at the enemy on the shore all the while, as often as
+    // with nobody in the air.
+    let (mut runtime, _, ship) = under_cover(UnitType::Warship, 4, true);
+    let university = EntityType::Building(BuildingType::University);
+    let shore = |r: &SimRuntime| {
+        let there = snapshot(r)
+            .entities
+            .iter()
+            .find(|e| e.entity_type == university);
+        there.unwrap().health.unwrap().0
+    };
+    let data = GameData::embedded();
+    let def = data.unit_defs.for_tier(UnitType::Warship, 4).unwrap();
+    let armor = data
+        .building_defs
+        .for_type(BuildingType::University)
+        .unwrap()
+        .armor;
+    let before = shore(&runtime);
+    step(&mut runtime, 2 * def.attack_cooldown_ticks);
+    assert_eq!(
+        before - shore(&runtime),
+        2 * def.damage_to_building(armor, 0)
+    );
+    assert!(entity(&runtime, ship).is_some());
+}
+
+#[test]
+fn no_other_ship_can_do_anything_about_aircraft() {
+    for (ship, tier) in [
+        (UnitType::Warship, 3),
+        (UnitType::HeavyWarship, 3),
+        (UnitType::HeavyWarship, 4),
+    ] {
+        let (mut runtime, flyer, _) = under_cover(ship, tier, false);
+        step(&mut runtime, 100);
+        assert_eq!(hp(&runtime, flyer), Some(150), "{ship:?} of tier {tier}");
+    }
+}
+
+/// Everything at once: raids out and home, cover, a guard going up, guns,
+/// riflemen and a Destroyer shooting, a base lost with its squadrons out.
 fn a_busy_sky() -> SimRuntime {
     let (mut runtime, bases) = air_match("modern_age");
-    let place = afield(&mut runtime, &bases, 90.0);
+    let place = afield(&mut runtime, &bases, 80.0);
     at_tier(&mut runtime, RIVAL, UnitType::Archer, 4);
     at_tier(&mut runtime, ME, UnitType::Squadron, 2);
     let (base, _) = airfield(&mut runtime, ME, bases[0].start, 3);
@@ -1414,6 +1514,9 @@ fn a_busy_sky() -> SimRuntime {
             (place.0 - 4.0, place.1 + i as f32),
         );
     }
+    at_tier(&mut runtime, RIVAL, UnitType::Warship, 4);
+    let berth = (place.0, place.1 - 6.0);
+    spawn_unit_at(&mut runtime, UnitType::Warship, RIVAL, berth);
     let stamped =
         |tick, sequence, player, command| StampedCommand::new(tick, player, sequence, command);
     runtime.enqueue_commands(vec![
