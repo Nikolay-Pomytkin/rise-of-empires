@@ -176,7 +176,7 @@ fn opaque_at(image: &Image, uv: Vec2) -> bool {
 
 /// The part of the world the camera shows, grown by `margin` world px.
 /// `None` when there is no camera to ask, and then everything counts.
-fn camera_view(
+pub(crate) fn camera_view(
     camera: &Query<(&Camera, &GlobalTransform), With<crate::camera::MainCamera>>,
     margin: f32,
 ) -> Option<Rect> {

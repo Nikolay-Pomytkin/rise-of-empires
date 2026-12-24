@@ -8,61 +8,138 @@ import { pathToFileURL } from "node:url";
 const MiB = 1024 * 1024;
 const pagesLimit = 25 * MiB;
 
-// Inlined into Trunk's module script only when splitting. Preload links
-// start downloads in parallel; drain them in order. SRI and a SHA-256 check
-// each run before the bytes reach the compiler, including a 200 HTML
-// fallback for a 404. Length is checked as well.
-export function wasmResponse(parts) {
-  let index = 0;
-  async function sha256Base64(buffer) {
-    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", buffer));
+// Inlined into the page's head, only when splitting. It asks for every part
+// at once, counts in `gameDownload` what has arrived, for the loading screen
+// (client/index.html), and hands the parts in order to the compiler, each
+// only after its length and its SHA-256 are right: a 404 can come as 200
+// with a page of HTML.
+//
+// Players have slow and unsteady connections, so nothing here is late as
+// long as something still comes. A part whose connection drops, or that gets
+// nothing for `patience` ms while no other part does either, is asked for
+// again, `tries` times in all, waiting twice as long each time. Time spent
+// offline doesn't count. A damaged part is fetched once more past the
+// browser's cache, and one the server says it doesn't have is not asked for
+// again.
+//
+// Where the page has a question first (`gameMayLoad`, in client/index.html),
+// nothing is asked for until it is answered.
+export function downloadGame(parts, { tries = 6, pause = 1000, patience = 20000 } = {}) {
+  const game = { received: 0, total: 0, error: null, response: null };
+  for (const { size } of parts) game.total += size;
+  const arrived = parts.map(() => 0);
+  const asking = new Set();
+  let heard = Date.now();
+  let left = parts.length;
+  const problem = (message, more) => Object.assign(new Error(message), more);
+  const wait = ms => new Promise(done => setTimeout(done, ms));
+
+  async function sha256Base64(bytes) {
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
     let binary = "";
     for (const byte of digest) binary += String.fromCharCode(byte);
     return btoa(binary);
   }
-  return new Response(new ReadableStream({
-    async pull(controller) {
-      const { url, integrity, size } = parts[index++];
-      try {
-        const response = await fetch(url, { integrity });
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const bytes = await response.arrayBuffer();
-        if (bytes.byteLength !== size) throw new Error("wrong length");
-        const expected = typeof integrity === "string" && integrity.startsWith("sha256-")
-          ? integrity.slice("sha256-".length)
-          : "";
-        if (!expected || await sha256Base64(bytes) !== expected) throw new Error("integrity mismatch");
-        controller.enqueue(new Uint8Array(bytes));
-        if (index === parts.length) controller.close();
-      } catch (error) {
-        // instantiateStreaming can replace a stream error with a generic
-        // TypeError. Let the loading screen keep the useful message.
-        const message = `Could not load game part ${index}/${parts.length}. Please reload to try again.`;
-        globalThis.dispatchEvent?.(new CustomEvent("game-download-error", { detail: message }));
-        throw new Error(`${message} ${error.message}`);
+
+  async function ask(i, signal, cache) {
+    const { url, integrity, size } = parts[i];
+    const response = await fetch(url, { signal, cache });
+    if (!response.ok) {
+      const gone = response.status >= 400 && response.status < 500 && ![408, 425, 429].includes(response.status);
+      throw problem(`HTTP ${response.status}`, { gone });
+    }
+    const bytes = new Uint8Array(size);
+    let at = 0;
+    const reader = response.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (at + value.length > size) throw problem("wrong length", { damaged: true });
+      bytes.set(value, at);
+      at += value.length;
+      heard = Date.now();
+      // A part that starts over never takes the bar back.
+      if (at > arrived[i]) {
+        game.received += at - arrived[i];
+        arrived[i] = at;
       }
+    }
+    if (at !== size) throw problem("wrong length", { damaged: true });
+    if (`sha256-${await sha256Base64(bytes)}` !== integrity) throw problem("integrity mismatch", { damaged: true });
+    return bytes;
+  }
+
+  async function part(i) {
+    let cache = "default";
+    for (let tried = 1; ; tried++) {
+      const stop = new AbortController();
+      asking.add(stop);
+      try {
+        return await ask(i, stop.signal, cache);
+      } catch (error) {
+        if (game.error || error.gone || tried >= (error.damaged ? 2 : tries)) throw error;
+        if (error.damaged) cache = "reload";
+        if (globalThis.navigator?.onLine === false) tried--;
+      } finally {
+        asking.delete(stop);
+      }
+      await wait(Math.min(pause * 2 ** Math.max(tried - 1, 0), 10 * pause));
+    }
+  }
+
+  const stopAll = () => { for (const stop of asking) stop.abort(); };
+  const watch = setInterval(() => {
+    if (Date.now() - heard < patience) return;
+    heard = Date.now();
+    stopAll();
+  }, Math.min(patience, 1000));
+  const begin = i => globalThis.gameMayLoad?.then(() => {
+    heard = Date.now();
+    return part(i);
+  }) ?? part(i);
+  const loads = parts.map((_, i) => begin(i).catch(error => {
+    // instantiateStreaming can replace a stream error with a generic
+    // TypeError. Let the loading screen keep the useful message.
+    const message = `Could not load game part ${i + 1}/${parts.length}. Please reload to try again.`;
+    if (!game.error) {
+      game.error = message;
+      globalThis.dispatchEvent?.(new CustomEvent("game-download-error", { detail: message }));
+      stopAll();
+    }
+    throw new Error(`${message} ${error.message}`);
+  }).finally(() => {
+    if (--left === 0) clearInterval(watch);
+  }));
+  // Each is waited for in its turn below.
+  for (const load of loads) load.catch(() => {});
+
+  let next = 0;
+  game.response = new Response(new ReadableStream({
+    async pull(controller) {
+      controller.enqueue(await loads[next]);
+      loads[next++] = null;
+      if (next === parts.length) controller.close();
     },
   }), { headers: { "Content-Type": "application/wasm" } });
+  globalThis.gameDownload = game;
+  return game;
 }
 
 function chunkedHtml(html, filename, parts) {
   // Only substitute the URL, leaving Trunk's JS import, bindings and
   // TrunkApplicationStarted event in place. Fail closed on template changes.
   const url = `/play/${filename}`;
-  const preload = parts.map(({ url, integrity }) =>
-    `<link rel="preload" href="${url}" as="fetch" type="application/wasm" crossorigin integrity="${integrity}">`
-  ).join("\n");
-  const expression = `(${wasmResponse.toString()})(${JSON.stringify(parts)})`;
+  const download = `<script>(${downloadGame.toString()})(${JSON.stringify(parts)});</script>`;
   let links = 0;
   let calls = 0;
   html = html.replace(/<link\b[^>]*>/gi, tag => {
     if (!tag.includes(url) || !tag.includes("preload")) return tag;
     links++;
-    return preload;
+    return download;
   }).replace(/(module_or_path\s*:\s*|\binit\(\s*)(['"])([^'"]+)\2/g, (match, prefix, _, path) => {
     if (path !== url) return match;
     calls++;
-    return prefix + expression;
+    return `${prefix}gameDownload.response`;
   });
   if (links !== 1 || calls !== 1 || html.includes(url)) {
     throw new Error(`Unexpected Trunk WASM preload or initializer for ${url}`);

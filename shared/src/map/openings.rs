@@ -2,7 +2,8 @@
 //! channel, erase an island or block a river.
 
 use super::{
-    coastal, GameMap, LandRegions, MapKind, Opening, Rng, Terrain, START_ROOM, START_SPACING,
+    coastal, fairest, GameMap, LandRegions, MapKind, Opening, Rng, Terrain, START_ROOM,
+    START_SPACING,
 };
 use crate::{coast_side, BORDER_RADIUS};
 
@@ -104,11 +105,13 @@ enum Site {
 
 /// The naval layouts already have one assigned island per empire or
 /// alternate sides of a strait. Elsewhere everyone starts on the mainland.
+/// `fair` draws several sets and keeps the fairest.
 pub(super) fn starts(
     map: &GameMap,
     seed: u64,
     players: usize,
     opening: Opening,
+    fair: bool,
 ) -> Vec<(f32, f32)> {
     let inland = opening == Opening::Inland;
     let naval = requires_ships(map.kind);
@@ -123,7 +126,6 @@ pub(super) fn starts(
     let mainland = largest(&land);
     let mut rng = Rng(seed ^ 0x6361_7069_7461_6c73);
     let mut candidates = Vec::new();
-    let mut chosen: Vec<(i32, i32)> = Vec::with_capacity(players);
 
     // Sample inland loosely. Waterside has a very narrow band to search.
     let step = if inland && map.half >= 64 { 3 } else { 1 };
@@ -179,47 +181,55 @@ pub(super) fn starts(
     // the outermost corners.
     let spread_cap = map.half * map.half;
     let variation = (spread_cap / 8).max(1) as u64;
-    for seat in 0..players {
-        let home = map
-            .starts
-            .get(seat)
-            .and_then(|&(x, z)| land.at(x, z))
-            .unwrap_or(mainland);
-        let best = candidates
-            .iter()
-            .filter(|&&(region, ..)| region == home)
-            .max_by_key(|&&(_, x, z, site)| {
-                let gap = chosen
-                    .iter()
-                    .map(|&(a, b)| (x - a) * (x - a) + (z - b) * (z - b))
-                    .min()
-                    .unwrap_or(i32::MAX);
-                let spacing = START_SPACING as i32;
-                let spread = gap.min(spread_cap);
-                let jitter = (rng.next() % variation) as i32;
-                (
-                    gap > 0,
-                    site >= Site::Dry(0),
-                    gap >= spacing * spacing,
-                    site,
-                    spread + jitter,
-                )
-            });
-        let pos = best
-            .map(|&(_, x, z, ..)| (x, z))
-            .or_else(|| {
-                land.regions
-                    .iter()
-                    .position(|&r| r == home)
-                    .map(|i| coords(map, i))
-            })
-            .unwrap_or((0, 0));
-        chosen.push(pos);
+    let mut draw = || {
+        let mut chosen: Vec<(i32, i32)> = Vec::with_capacity(players);
+        for seat in 0..players {
+            let home = map
+                .starts
+                .get(seat)
+                .and_then(|&(x, z)| land.at(x, z))
+                .unwrap_or(mainland);
+            let best = candidates
+                .iter()
+                .filter(|&&(region, ..)| region == home)
+                .max_by_key(|&&(_, x, z, site)| {
+                    let gap = chosen
+                        .iter()
+                        .map(|&(a, b)| (x - a) * (x - a) + (z - b) * (z - b))
+                        .min()
+                        .unwrap_or(i32::MAX);
+                    let spacing = START_SPACING as i32;
+                    let spread = gap.min(spread_cap);
+                    let jitter = (rng.next() % variation) as i32;
+                    (
+                        gap > 0,
+                        site >= Site::Dry(0),
+                        gap >= spacing * spacing,
+                        site,
+                        spread + jitter,
+                    )
+                });
+            let pos = best
+                .map(|&(_, x, z, ..)| (x, z))
+                .or_else(|| {
+                    land.regions
+                        .iter()
+                        .position(|&r| r == home)
+                        .map(|i| coords(map, i))
+                })
+                .unwrap_or((0, 0));
+            chosen.push(pos);
+        }
+        chosen
+            .into_iter()
+            .map(|(x, z)| (x as f32, z as f32))
+            .collect::<Vec<_>>()
+    };
+    if fair {
+        fairest(draw, |drawn| drawn)
+    } else {
+        draw()
     }
-    chosen
-        .into_iter()
-        .map(|(x, z)| (x as f32, z as f32))
-        .collect()
 }
 
 #[cfg(test)]
@@ -277,26 +287,27 @@ mod tests {
         false
     }
 
-    fn sample(kind: MapKind, seed: u64, players: usize, opening: Opening) -> Vec<i32> {
+    fn sample(kind: MapKind, seed: u64, players: usize, opening: Opening, fair: bool) -> Vec<i32> {
         let mut ranges = Vec::new();
-        let map = GameMap::generate_with_opening(kind, seed, HALF, players, opening);
+        let lay_out = |opening| GameMap::lay_out(kind, seed, HALF, players, opening, fair);
+        let map = lay_out(opening);
         let naval = requires_ships(kind);
         let land = map.land_regions();
         let mainland = largest(&land);
-        let old = naval.then(|| GameMap::generate_for_players(kind, seed, HALF, players));
+        let old = naval.then(|| lay_out(Opening::Waterside));
         let water = map.regions(Terrain::Water);
         let sea = largest(&water);
         assert_eq!(map.starts.len(), players);
         for (seat, &(x, z)) in map.starts.iter().enumerate() {
             let message = format!(
-                "{kind:?} {opening:?}, seed {seed}, {players} players, seat {seat} ({x},{z})"
+                "{kind:?} {opening:?}, seed {seed}, fair {fair}, {players} players, seat {seat} ({x},{z})"
             );
             let home = old.as_ref().map_or(Some(mainland), |coastal| {
                 let (x, z) = coastal.starts[seat];
                 land.at(x, z)
             });
             assert_eq!(land.at(x, z), home, "{message}");
-            if matches!(kind, MapKind::EastWest | MapKind::NorthSouth) {
+            if !fair && matches!(kind, MapKind::EastWest | MapKind::NorthSouth) {
                 let across = if kind == MapKind::EastWest {
                     x - z
                 } else {
@@ -350,7 +361,9 @@ mod tests {
     #[test]
     fn starts_leave_building_room_and_access_to_navigable_water() {
         for (kind, opening) in cases() {
-            sample(kind, 23, 8, opening);
+            for fair in [false, true] {
+                sample(kind, 23, 8, opening, fair);
+            }
         }
     }
 
@@ -358,11 +371,13 @@ mod tests {
     fn tiny_maps_degrade_gracefully() {
         for half in [1, 10, 32, 64] {
             for (kind, opening) in cases() {
-                let map = GameMap::generate_with_opening(kind, 9, half, 8, opening);
-                assert_eq!(map.starts.len(), 8);
-                if map.tiles.contains(&Terrain::Land) {
-                    for &(x, z) in &map.starts {
-                        assert!(map.is_land(x, z), "{kind:?} {half} {opening:?} ({x},{z})");
+                for fair in [false, true] {
+                    let map = GameMap::lay_out(kind, 9, half, 8, opening, fair);
+                    assert_eq!(map.starts.len(), 8);
+                    if map.tiles.contains(&Terrain::Land) {
+                        for &(x, z) in &map.starts {
+                            assert!(map.is_land(x, z), "{kind:?} {half} {opening:?} ({x},{z})");
+                        }
                     }
                 }
             }
@@ -374,7 +389,11 @@ mod tests {
     fn opening_sweep() {
         for (kind, opening) in cases() {
             let mut ranges: Vec<_> = (0..105)
-                .flat_map(|seed| sample(kind, seed, 2 + seed as usize % 7, opening))
+                .flat_map(|seed| {
+                    let players = 2 + seed as usize % 7;
+                    [false, true].map(|fair| sample(kind, seed, players, opening, fair))
+                })
+                .flatten()
                 .collect();
             ranges.sort_unstable();
             eprintln!(

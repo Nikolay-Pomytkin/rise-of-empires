@@ -321,7 +321,7 @@ fn catalog_rect(screen: Rect, hud: &BarLayout, category: BuildingCategory) -> Re
     // empires' scores on the right.
     let free = screen.right() - crate::ui::empires_panel::ROW.x - 4.;
     let menu = hud.commands.left();
-    let width = if free - menu >= 800. {
+    let width = if free - menu >= 782. {
         (free - menu).min(845.)
     } else {
         (screen.width() - 16.).clamp(0., 845.)
