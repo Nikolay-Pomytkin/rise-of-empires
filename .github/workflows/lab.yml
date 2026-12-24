@@ -1,0 +1,88 @@
+# Plays matches between computer opponents to measure them. Throwaway: this
+# branch is written anew for every set of matches and never merged.
+name: Match lab
+
+on:
+  push:
+    branches: ['lab/**']
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      shards: ${{ steps.split.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: lab-${{ runner.os }}-1.100.1-${{ hashFiles('projects/*/Cargo.lock') }}
+      - name: Build the match programs
+        run: |
+          mkdir -p programs
+          for project in projects/*/; do
+            name=$(basename "$project")
+            case "$name" in *-src) continue ;; esac
+            (cd "$project" && CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo build --release)
+            for program in "$project"src/bin/*.rs; do
+              program=$(basename "$program" .rs)
+              cp "target/release/$program" "programs/$program-$name"
+            done
+          done
+          ls -la programs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: programs
+          path: programs
+      - id: split
+        name: Share the matches out
+        run: |
+          jobs=$(grep -c . jobs.txt || true)
+          shards=$(( (jobs + 7) / 8 )); [ "$shards" -gt 14 ] && shards=14; [ "$shards" -lt 1 ] && shards=1
+          echo "shards=$(seq 0 $((shards - 1)) | jq -cs .)" >> "$GITHUB_OUTPUT"
+          echo "$jobs matches on $shards machines"
+
+  play:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      # Of the 20 machines there are for everyone; tests need some too.
+      max-parallel: 10
+      matrix:
+        shard: ${{ fromJSON(needs.build.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: programs
+          path: programs
+      - name: Play
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
+        run: |
+          chmod +x programs/*; mkdir -p out
+          # A match a line: the name of its output, VAR=value..., the program and its words.
+          awk -v s="$SHARD" -v n="$SHARDS" 'NF && NR % n == s' jobs.txt > mine.txt
+          wc -l < mine.txt
+          xargs -P 4 -L 1 bash -c 'o=$1; shift; cd programs && env "$@" > "../out/$o.txt" 2>&1 || echo "FAILED $o"' _ < mine.txt
+          ls out | wc -l
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: out-${{ matrix.shard }}
+          path: out
