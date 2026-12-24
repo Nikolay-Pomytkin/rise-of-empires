@@ -36,8 +36,8 @@ impl Panel {
             picture: self.picture,
             kicker: format!("TIP {} OF {}", index + 1, TIPS.len()),
             title: tip.title,
-            lead: tip.lead,
-            detail: tip.detail,
+            lead: tip.lead.map(|part| settings.keys.fill(part)),
+            detail: settings.keys.fill(tip.detail),
             note: None,
             body: 0.,
         }
