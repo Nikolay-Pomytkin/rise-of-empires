@@ -175,13 +175,12 @@ pub(super) fn ui_main_menu(
         );
     }
 
-    // A newer version is out (the desktop game checks: update.rs). In the
-    // corner, where it is clear of the menu whatever the window's size.
-    if let Some(version) = update.newer(&settings) {
+    // A newer version is out (update.rs looks). In the corner, where it is
+    // clear of the menu whatever the window's size.
+    if let Some((label, about)) = update.offer(&settings) {
         egui::Area::new(egui::Id::new("update_notice"))
             .anchor(egui::Align2::RIGHT_BOTTOM, vec2(-20.0, -31.0))
             .show(&ctx, |ui| {
-                let label = format!("Download version {version}");
                 if crate::ui::play_menu::frame::flow_button(
                     ui,
                     &label,
@@ -189,14 +188,10 @@ pub(super) fn ui_main_menu(
                     true,
                     true,
                 )
-                .on_hover_text(
-                    "A newer version of Rise of Empires is out.\n\
-                         Opens its page in your browser.",
-                )
+                .on_hover_text(about)
                 .clicked()
                 {
-                    ui.ctx()
-                        .open_url(egui::OpenUrl::new_tab(crate::update::DOWNLOAD_URL));
+                    crate::update::get(ui.ctx());
                 }
             });
     }

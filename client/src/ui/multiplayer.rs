@@ -601,14 +601,12 @@ fn field(ui: &mut Ui, r: Rect, id: &str, text: &mut String, limit: usize, hint: 
 }
 
 fn alert(ui: &mut Ui, r: Rect, message: &str, s: f32, art: &Art) {
-    let download = cfg!(not(target_arch = "wasm32")) && message == crate::net::OUTDATED;
     let mut text = r.shrink(6. * s);
-    if download {
+    if message == crate::net::OUTDATED {
         let link =
             Rect::from_center_size(r.right_center() - vec2(84. * s, 0.), vec2(164., 36.) * s);
-        if action_button(ui, link, "Get update", art.frame, false, true) {
-            ui.ctx()
-                .open_url(egui::OpenUrl::new_tab(crate::update::DOWNLOAD_URL));
+        if action_button(ui, link, crate::update::GET, art.frame, false, true) {
+            crate::update::get(ui.ctx());
         }
         text.max.x = link.left() - 10. * s;
     }

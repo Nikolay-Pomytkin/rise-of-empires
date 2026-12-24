@@ -332,13 +332,26 @@ impl MatchParams<'_> {
     }
 }
 
-/// What the player is told when the server speaks another version of the
-/// protocol. The multiplayer screen offers the download under it.
-pub const OUTDATED: &str = "This version of the game cannot play on that server. Update the game.";
+/// What the player is told when the server speaks a newer version of the
+/// protocol. The multiplayer screen offers the way to the new game beside it
+/// (`update::get`): its download, or in the browser the page loaded again.
+pub const OUTDATED: &str = if cfg!(target_arch = "wasm32") {
+    "The game has been updated since you opened this page. Reload it to play online."
+} else {
+    "This version of the game is too old for that server. Get the new one to play online."
+};
+
+/// The same when the server speaks an older one: nothing the player could
+/// download helps.
+pub const SERVER_BEHIND: &str =
+    "That server still runs an older version of the game. Try again once it has been updated.";
 
 fn refusal(code: ErrorCode, message: String) -> String {
     match code {
-        ErrorCode::ProtocolMismatch => OUTDATED.to_owned(),
+        ErrorCode::ProtocolMismatch => match protocol::mismatch_version(&message) {
+            Some(theirs) if theirs < PROTOCOL_VERSION => SERVER_BEHIND.to_owned(),
+            _ => OUTDATED.to_owned(),
+        },
         ErrorCode::LobbyNotFound => "No lobby has that code.".to_owned(),
         ErrorCode::LobbyFull => "That lobby is full.".to_owned(),
         ErrorCode::MatchInProgress => "That lobby's match has already started.".to_owned(),
@@ -764,6 +777,23 @@ mod tests {
             net(w).lobby.is_none()
                 && *w.resource::<State<GameState>>().get() == GameState::Multiplayer
         });
+    }
+
+    #[test]
+    fn a_player_hears_whether_the_game_or_the_server_is_behind() {
+        let told = |theirs| {
+            refusal(
+                ErrorCode::ProtocolMismatch,
+                protocol::mismatch_message(theirs),
+            )
+        };
+        assert_eq!(told(PROTOCOL_VERSION + 1), OUTDATED);
+        assert_eq!(told(PROTOCOL_VERSION - 1), SERVER_BEHIND);
+        // Whatever else a server of another version might say.
+        let other = refusal(ErrorCode::ProtocolMismatch, "Update the game.".to_owned());
+        assert_eq!(other, OUTDATED);
+        // It is said as it is: only what the player can do has a button.
+        assert!(OUTDATED.contains("Get the new one"));
     }
 
     #[test]

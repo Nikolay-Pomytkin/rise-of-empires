@@ -1,21 +1,30 @@
-//! Tells a desktop player when a newer version of the game is out.
+//! Tells the player when a newer version of the game is out.
 //!
-//! The browser game is always the newest. A downloaded one stays as it was
-//! and falls behind, until one day it can't join a server. So the desktop
-//! game asks GitHub once, when it starts, which release is the latest, and
-//! if that is newer than itself the main menu says so, with a button that
-//! opens the download in the player's browser. Nothing is downloaded or
-//! installed here: that stays the player's to do.
+//! A downloaded game stays as it was and falls behind, until one day it
+//! can't join a server. So the desktop game asks GitHub once, when it
+//! starts, which release is the latest, and if that is newer than itself
+//! the main menu says so, with a button that opens the download in the
+//! player's browser. Nothing is downloaded or installed here: that stays
+//! the player's to do.
 //!
 //! The question is one request for the releases' `latest` address, which
 //! GitHub answers by pointing at the latest release's page; the tag that
 //! address ends in is the version. It is asked on a thread of its own, and
 //! an answer that doesn't come (no network, a proxy in the way) only means no
 //! notice. The settings have a switch for it.
+//!
+//! The browser game is the newest when its page is loaded, and then stays as
+//! it was too, for as long as the page is open. Meanwhile a newer one may go
+//! online: the website no longer has the art of the old one, and the server
+//! turns it away. So a page that has been open for a while looks now and
+//! then, while the player is in the main menu, which program the website
+//! starts ([`program_in`]). If it is another than this one, the menu offers
+//! to load the page again. That is never done unasked.
 
 use std::sync::{Arc, OnceLock};
 
 use bevy::prelude::*;
+use bevy_egui::egui;
 
 use crate::settings::Settings;
 
@@ -23,6 +32,27 @@ use crate::settings::Settings;
 /// what the check asks for.
 pub const DOWNLOAD_URL: &str =
     "https://github.com/Nikolay-Pomytkin/rise-of-empires/releases/latest";
+
+/// What the button beside a server's refusal says ([`get`]).
+pub const GET: &str = if cfg!(target_arch = "wasm32") {
+    "Reload"
+} else {
+    "Get update"
+};
+
+/// Take the player to the newer version: to its download, or in the browser
+/// by loading the page again.
+pub fn get(ctx: &egui::Context) {
+    #[cfg(not(target_arch = "wasm32"))]
+    ctx.open_url(egui::OpenUrl::new_tab(DOWNLOAD_URL));
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = ctx;
+        if let Some(window) = web_sys::window() {
+            let _ = window.location().reload();
+        }
+    }
+}
 
 /// A version of the game: major, minor, patch.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -67,6 +97,9 @@ pub struct UpdateNotice {
     /// Filled in by the thread that asks: the latest release's version, or
     /// `None` if it couldn't be had. `None` out here until the check starts.
     answer: Option<Arc<OnceLock<Option<Version>>>>,
+    /// In the browser: the website has another program now than the one this
+    /// page started.
+    page_is_old: bool,
 }
 
 impl UpdateNotice {
@@ -82,6 +115,24 @@ impl UpdateNotice {
         self.latest()
             .filter(|latest| settings.check_for_updates && *latest > current)
     }
+
+    /// What the main menu's button says while there is a newer version to
+    /// [`get`], and what it says of itself when pointed at.
+    pub fn offer(&self, settings: &Settings) -> Option<(String, &'static str)> {
+        if self.page_is_old {
+            return Some((
+                "Reload for a new version".to_owned(),
+                "A newer version of Rise of Empires is online.\n\
+                 Your saved matches and settings stay as they are.",
+            ));
+        }
+        let version = self.newer(settings)?;
+        Some((
+            format!("Download version {version}"),
+            "A newer version of Rise of Empires is out.\n\
+             Opens its page in your browser.",
+        ))
+    }
 }
 
 pub struct UpdatePlugin;
@@ -91,6 +142,69 @@ impl Plugin for UpdatePlugin {
         app.init_resource::<UpdateNotice>();
         #[cfg(not(target_arch = "wasm32"))]
         app.add_systems(Update, check);
+        #[cfg(target_arch = "wasm32")]
+        app.add_systems(
+            Update,
+            look_at_the_website.run_if(in_state(crate::game_state::GameState::MainMenu)),
+        );
+    }
+}
+
+/// How long a page is taken for the newest, in seconds, from when it was
+/// loaded and from each look at the website.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+const LOOK_AFTER_SECONDS: f64 = 300.0;
+
+/// The program a page of the website starts: the name of its script, which
+/// Trunk gives a hash of what is in it (`client-1f0c2e….js`). `None` for a
+/// page that starts none, such as the one a website may send in place of
+/// what it doesn't have.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+fn program_in(page: &str) -> Option<&str> {
+    page.split(['"', '\'', ' ', '>'])
+        .filter(|word| word.ends_with(".js"))
+        .filter_map(|word| word.rsplit('/').next())
+        .find(|name| name.starts_with("client-"))
+}
+
+/// Look now and then whether the website still starts the program that runs
+/// here.
+#[cfg(target_arch = "wasm32")]
+fn look_at_the_website(
+    time: Res<Time<Real>>,
+    mut update: ResMut<UpdateNotice>,
+    mut looked: Local<f64>,
+    mut asking: Local<Option<crate::http::Pending>>,
+) {
+    use crate::http::{send, Method, Request};
+
+    if update.page_is_old {
+        return;
+    }
+    if let Some(answer) = asking.as_ref().and_then(|asking| asking.take()) {
+        *asking = None;
+        let page = answer.ok().filter(|answer| answer.ok());
+        let page = page.and_then(|page| String::from_utf8(page.body).ok());
+        let theirs = page.as_deref().and_then(program_in);
+        let ours = web_sys::window()
+            .and_then(|window| window.document())
+            .and_then(|page| page.query_selector("link[rel=modulepreload]").ok()?)
+            .and_then(|link| link.get_attribute("href"));
+        let ours = ours.as_deref().and_then(program_in);
+        update.page_is_old = theirs.is_some() && ours.is_some() && theirs != ours;
+    }
+    let now = time.elapsed_secs_f64();
+    if asking.is_none() && now >= *looked + LOOK_AFTER_SECONDS {
+        *looked = now;
+        let path = web_sys::window().and_then(|window| window.location().pathname().ok());
+        *asking = path.map(|url| {
+            send(Request {
+                method: Method::Get,
+                url,
+                bearer: None,
+                json: None,
+            })
+        });
     }
 }
 
@@ -195,6 +309,7 @@ mod tests {
             answer.set(latest).unwrap();
             UpdateNotice {
                 answer: Some(answer),
+                ..UpdateNotice::default()
             }
         };
         let settings = Settings::default();
@@ -211,6 +326,7 @@ mod tests {
         // Still being asked.
         let asking = UpdateNotice {
             answer: Some(Arc::new(OnceLock::new())),
+            ..UpdateNotice::default()
         };
         assert_eq!(asking.newer(&settings), None);
         // Switched off after the answer came: the notice goes.
@@ -219,5 +335,67 @@ mod tests {
             ..Settings::default()
         };
         assert_eq!(found(Some(newer)).newer(&unwanted), None);
+
+        // And what the main menu makes of it.
+        let (label, _) = found(Some(newer)).offer(&settings).expect("a button");
+        assert_eq!(label, format!("Download version {newer}"));
+        assert_eq!(found(Some(newer)).offer(&unwanted), None);
+        assert_eq!(found(Some(current)).offer(&settings), None);
+    }
+
+    #[test]
+    fn the_whole_way_from_a_release_to_the_notice() {
+        // GitHub's part, played by something on this machine.
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let url = format!("http://{}/releases/latest", listener.local_addr().unwrap());
+        let github = std::thread::spawn(move || {
+            let (mut asked, _) = listener.accept().expect("asked");
+            let mut request = [0; 1024];
+            let read = asked.read(&mut request).unwrap_or(0);
+            asked
+                .write_all(
+                    b"HTTP/1.1 302 Found\r\nLocation: https://example.com/someone/game/releases/tag/v99.1.0\r\n\
+                      Content-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .expect("answered");
+            String::from_utf8_lossy(&request[..read]).into_owned()
+        });
+        assert_eq!(ask(&url), Some(Version(99, 1, 0)));
+        assert!(github.join().unwrap().starts_with("GET /releases/latest "));
+        // Nobody there: nothing to say, and no harm done.
+        assert_eq!(ask("http://127.0.0.1:9/releases/latest"), None);
+    }
+
+    #[test]
+    fn a_page_left_open_knows_its_program_from_another() {
+        // As Trunk writes the page, and as the build cuts the program up.
+        let page = |hash: &str| {
+            format!(
+                r#"<link rel="modulepreload" href="/play/client-{hash}.js" crossorigin="anonymous">
+                <script type="module">
+                import init, * as bindings from '/play/client-{hash}.js';
+                const wasm = await init({{ module_or_path: '/play/client-{hash}_bg.wasm' }});
+                </script>"#
+            )
+        };
+        let (old, new) = (page("123abc"), page("456def"));
+        assert_eq!(program_in(&old), Some("client-123abc.js"));
+        assert_ne!(program_in(&old), program_in(&new));
+        assert_eq!(program_in("/play/client-123abc.js"), program_in(&old));
+        // The landing page, or an error's: no program, so no news either.
+        for other in [
+            "",
+            "<script src=\"/downloads.js\" defer></script>",
+            "Not found",
+        ] {
+            assert_eq!(program_in(other), None, "{other}");
+        }
+
+        let mut notice = UpdateNotice::default();
+        assert_eq!(notice.offer(&Settings::default()), None);
+        notice.page_is_old = true;
+        let (label, about) = notice.offer(&Settings::default()).expect("a button");
+        assert!(label.contains("Reload") && about.contains("saved matches"));
     }
 }

@@ -12,6 +12,7 @@ use bevy_egui::EguiPlugin;
 
 mod account;
 mod arrows;
+mod by_field;
 mod camera;
 mod chronicle;
 mod cities;
