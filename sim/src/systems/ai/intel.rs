@@ -161,9 +161,9 @@ impl Sighting {
         (f32::from(self.tile.0), f32::from(self.tile.1))
     }
 
-    /// How long ago that was at tick `now`.
-    pub(super) fn age(&self, now: u64) -> u64 {
-        now.saturating_sub(self.seen)
+    /// Whether it was in sight less than `ticks` ago.
+    pub(super) fn seen_within(&self, ticks: u64, now: u64) -> bool {
+        now.saturating_sub(self.seen) < ticks
     }
 }
 

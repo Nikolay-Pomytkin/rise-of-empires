@@ -731,11 +731,40 @@ fn a_new_ship_joins_the_others() {
     let cmds = s.decides();
     assert!(strikes(&cmds, fleet[0]).is_some());
     assert_eq!(sent(&cmds, new[0]), Some(at));
-    // Once is enough, until it stops on the way.
+    // Once is enough, until it stops on the way or they have sailed on for a
+    // good part of it.
     s.unit_mut(new[0]).moving = true;
     assert!(!told(&s.decides(), &new));
+    let sailed = |far: std::ops::Range<f32>| water(&s, |p| far.contains(&apart(p, at)));
+    let (a_little, far) = (sailed(4. ..6.), sailed(20. ..24.));
+    s.put(&fleet, a_little);
+    assert!(!told(&s.decides(), &new));
+    s.put(&fleet, far);
+    assert_eq!(sent(&s.decides(), new[0]), Some(far));
     s.unit_mut(new[0]).moving = false;
     assert!(told(&s.decides(), &new));
+}
+
+#[test]
+fn whoever_flees_round_about_keeps_to_one_place_until_it_is_there() {
+    let mut s = Strait::new();
+    let home = port(&s);
+    // With their ships off the port there is nowhere to go but away.
+    let at = water(&s, |p| (6. ..9.).contains(&apart(p, home)));
+    let own = s.ships(1, ME, at);
+    let foes = s.ships(3, RIVAL, home);
+    let to = sent(&s.decides(), own[0]).expect("away");
+    assert!(apart(to, at) < apart(to, home));
+    // On its way there it isn't told again, wherever they are, unless they
+    // would be there first.
+    s.unit_mut(own[0]).moving = true;
+    let half_way = ((at.0 + to.0) / 2., (at.1 + to.1) / 2.);
+    s.put(&own, half_way);
+    s.put(&foes, at);
+    assert!(!told(&s.decides(), &own));
+    s.put(&foes, to);
+    let other = sent(&s.decides(), own[0]).expect("somewhere else");
+    assert!(apart(other, to) > 8., "{other:?} for {to:?}");
 }
 
 #[test]

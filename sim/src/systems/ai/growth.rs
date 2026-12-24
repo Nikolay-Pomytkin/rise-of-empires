@@ -133,7 +133,8 @@ impl Turn<'_> {
         if !self.profile.besieges {
             return 0;
         }
-        (self.army_wanted() / ENGINE_PLACES / 2).clamp(1, MOST_ENGINES)
+        let usual = (self.army_wanted() / ENGINE_PLACES / 2).clamp(1, MOST_ENGINES);
+        usual + u32::from(self.profile.answers && self.is_known_for(&ENGINES))
     }
 
     /// Fishing boats it keeps: more once ages, research and soldiers cost

@@ -66,8 +66,10 @@ const FAR_FOR_A_LANDING: f32 = 100.;
 /// mend, and whoever is in port stays there until it has this much.
 const HURT: u32 = 30;
 const MENDED: u32 = 85;
-/// A ship this near where it is going, in tiles, is there.
+/// A ship this near where it is going, in tiles, is there. It isn't told
+/// again when that has moved by less than this part of the way it has left.
 const ON_STATION: f32 = 4.;
+const ABOUT_THERE: f32 = 0.25;
 /// A shot from this much less than its reach, in tiles, is sure to carry.
 const SURE: f32 = 0.7;
 
@@ -107,6 +109,10 @@ fn tile((x, z): Point) -> Tile {
     (x.round() as i16, z.round() as i16)
 }
 
+fn middle((x, z): Tile) -> Point {
+    (f32::from(x), f32::from(z))
+}
+
 /// What ships are worth in a fight at sea: how much they stand, and what they
 /// do to a warship in a tick. Ships shoot side by side, so of two fleets the
 /// one with the larger product of the two wins, and the further apart they
@@ -143,9 +149,6 @@ struct Foe {
     /// While it is in sight.
     id: Option<EntityId>,
     at: Point,
-    /// How long ago that was, in ticks. `None` if it has gone from there
-    /// since, who knows where.
-    news: Option<u64>,
     might: Might,
 }
 
@@ -241,9 +244,9 @@ impl<'a> Turn<'a> {
         self.might(unit, tier, def.map_or(0, |def| def.hp), modifiers)
     }
 
-    /// Its rivals' warships that it knows of: those in sight, and those it
-    /// has seen in the last few minutes.
-    fn rival_ships(&self) -> Vec<Foe> {
+    /// Its rivals' warships that it knows of: those in sight, and of those it
+    /// has seen in the last few minutes the ones that `count`.
+    fn rival_ships(&self, count: impl Fn(&Sighting) -> bool) -> Vec<Foe> {
         let plain = Modifiers::new();
         let theirs = |owner: PlayerId| owner != self.player && !owner.is_neutral();
         let in_sight = self
@@ -255,19 +258,17 @@ impl<'a> Turn<'a> {
                 owner: u.owner,
                 id: Some(u.id),
                 at: u.point(),
-                news: Some(0),
                 might: self.might(u.unit_type, u.tier, u.hit_points, &plain),
             });
         let gone = self
             .view
             .remembered
             .iter()
-            .filter(|s| is_ship(s.unit_type))
+            .filter(|s| is_ship(s.unit_type) && count(s))
             .map(|s| Foe {
                 owner: s.owner,
                 id: None,
                 at: s.point(),
-                news: s.there.then(|| s.age(self.now)),
                 might: self.might_of_a_new(s.unit_type, s.tier, &plain),
             });
         in_sight.chain(gone).collect()
@@ -276,16 +277,14 @@ impl<'a> Turn<'a> {
     /// Those it knows the whereabouts of: seen there in the last `ticks`,
     /// and not gone from there since.
     fn rival_ships_about(&self, ticks: u64) -> Vec<Foe> {
-        let mut ships = self.rival_ships();
-        ships.retain(|foe| foe.news.is_some_and(|age| age <= ticks));
-        ships
+        self.rival_ships(|s| s.there && s.seen_within(ticks, self.now))
     }
 
     /// The strongest fleet a rival has, of what it has seen in the last few
     /// minutes.
     fn strongest_rival_fleet(&self) -> Might {
         let mut fleets: BTreeMap<PlayerId, Vec<Might>> = BTreeMap::new();
-        for foe in self.rival_ships() {
+        for foe in self.rival_ships(|_| true) {
             fleets.entry(foe.owner).or_default().push(foe.might);
         }
         fleets
@@ -297,7 +296,7 @@ impl<'a> Turn<'a> {
 
     /// Whether it has seen a rival's warship in the last few minutes.
     pub(super) fn knows_of_ships(&self) -> bool {
-        !self.rival_ships().is_empty()
+        !self.rival_ships(|_| true).is_empty()
     }
 
     /// Whether a ship can sail from `from` to `at`: both are on the same sea,
@@ -351,12 +350,7 @@ impl<'a> Turn<'a> {
             return Lack::Nothing;
         }
         let modifiers = self.modifiers();
-        // Whether its ruler makes warships stronger.
-        let stronger = |bonus: &BTreeMap<UnitType, u32>| bonus.contains_key(&UnitType::Warship);
-        let admiral = stronger(&modifiers.attack_percent)
-            || stronger(&modifiers.armor_bonus)
-            || stronger(&modifiers.speed_percent);
-        let share = match (overseas, admiral) {
+        let share = match (overseas, modifiers.strengthens(UnitType::Warship)) {
             (false, _) => 0,
             (true, false) => AT_SEA,
             (true, true) => AT_SEA_FOR_ADMIRALS,
@@ -496,7 +490,7 @@ impl<'a> Turn<'a> {
             let foe = foe.filter(|foe| far(foe) <= NEAR);
             let under_way = boat.moving && !boat.fishing;
             if let Some(&foe) = foe.filter(|_| !under_way) {
-                let refuge = self.refuge(boat.point(), foe, harbour);
+                let refuge = self.refuge(boat.point(), None, foe, harbour);
                 if let Some(at) = refuge.filter(|&at| distance(at, boat.point()) > ON_STATION) {
                     self.march(vec![boat.id], at);
                 }
@@ -505,17 +499,25 @@ impl<'a> Turn<'a> {
     }
 
     /// Where whoever is on the water at `at` goes to get away from a rival's
-    /// ships at `foe`: to its `harbour`, or, with them off that, to the
+    /// ships at `foe`: to its `harbour`. With them off that, to where it was
+    /// `told` to go already, if it gets there before them, or else to the
     /// water round about that is furthest from them.
-    fn refuge(&self, at: Point, foe: Point, harbour: Option<Point>) -> Option<Point> {
+    fn refuge(
+        &self,
+        at: Point,
+        told: Option<Point>,
+        foe: Point,
+        harbour: Option<Point>,
+    ) -> Option<Point> {
         let home = harbour.filter(|&port| distance(foe, port) > NEAR);
-        home.or_else(|| {
-            let far = |p: Point| distance(p, foe);
+        let far = |p: Point| distance(p, foe);
+        let first = |p: &Point| (ON_STATION..far(*p)).contains(&distance(*p, at));
+        home.or(told.filter(first)).or_else(|| {
             let round = |out: f32| COMPASS.map(|(dx, dz)| (at.0 + dx * out, at.1 + dz * out));
-            [round(NEAR), round(NEAR * 1.5)]
+            [round(NEAR), round(NEAR * 2.)]
                 .into_iter()
                 .flatten()
-                .filter(|&p| self.sails_to(at, p) && far(p) > far(at))
+                .filter(|p| self.sails_to(at, *p) && first(p))
                 .max_by(|&a, &b| far(a).total_cmp(&far(b)))
         })
     }
@@ -594,7 +596,11 @@ impl<'a> Turn<'a> {
                 // Where it was last seen.
                 None => self.sail(ships, foe.at, false),
             }
-        } else if let Some(refuge) = self.refuge(at, foe.at, port) {
+            return true;
+        }
+        let mut told = ships.iter().filter_map(|u| self.fleet.bound_for.get(&u.id));
+        let told = told.next().copied().map(middle);
+        if let Some(refuge) = self.refuge(at, told, foe.at, port) {
             self.sail(ships, refuge, true);
         }
         true
@@ -765,15 +771,18 @@ impl<'a> Turn<'a> {
         self.strike(others, foe);
     }
 
-    /// `ships` make for `to`: whoever isn't told yet, and whoever has stopped
-    /// on the way. Those who are shooting at somebody finish that first,
-    /// unless they are to `flee`.
+    /// `ships` make for `to`: whoever has stopped on the way, and whoever was
+    /// told to go somewhere else. Those who are shooting at somebody finish
+    /// that first, unless they are to `flee`.
     fn sail(&mut self, ships: &[&UnitView], to: Point, flee: bool) {
         let mut told = vec![];
         for ship in ships {
-            let on_its_way = self.fleet.bound_for.get(&ship.id) == Some(&tile(to)) && ship.moving;
-            let there = distance(ship.point(), to) <= ON_STATION;
-            if !on_its_way && !there && (flee || !ship.in_range) {
+            let far = distance(ship.point(), to);
+            // Far off, about there will do: a fleet they join sails on.
+            let about_there = |&at: &Tile| distance(middle(at), to) <= far * ABOUT_THERE;
+            let heads_for = self.fleet.bound_for.get(&ship.id);
+            let on_its_way = ship.moving && heads_for.is_some_and(about_there);
+            if !on_its_way && far > ON_STATION && (flee || !ship.in_range) {
                 self.fleet.bound_for.insert(ship.id, tile(to));
                 told.push(ship.id);
             }

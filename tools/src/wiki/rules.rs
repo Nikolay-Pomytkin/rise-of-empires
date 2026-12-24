@@ -1022,7 +1022,7 @@ fn opponents() -> Page {
     ] {
         let _ = writeln!(body, "<li><b>{}</b> {description}</li>", strategy.label());
     }
-    body.push_str("</ul>\n<p>On Easy an army marches directly on a city. On Medium and Hard, watch for troops coming around the side. They can raid a staffed workplace if it lacks defenders, then rejoin the main attack. A few soldiers near an exposed farm can deter a raid.</p>\n");
+    body.push_str("</ul>\n<p>On Easy an army marches directly on a city. On Medium and Hard, watch for troops coming around the side. They can raid a staffed workplace if it lacks defenders, then rejoin the main attack. A few soldiers near an exposed farm can deter a raid. Don't count on leading their guards into an ambush: on Medium and Hard they turn back a few tiles outside their border, and wait there for a while in case you return.</p>\n");
     let scouts = |level| sim::systems::AiProfile::for_difficulty(level).scouts;
     let _ = writeln!(
         body,
@@ -1031,11 +1031,12 @@ fn opponents() -> Page {
         scouts(AiDifficulty::Medium),
         scouts(AiDifficulty::Easy),
     );
+    body.push_str("<p>On Medium and Hard they train the soldiers that beat the ones they have seen, so an army of one kind won't last: archers will meet cavalry, cavalry will meet infantry and infantry will meet archers. What they haven't seen they can't answer. They also have more of the soldiers that their ruler makes stronger.</p>\n");
     body.push_str("<p>Opponents can guard gates and narrow approaches, withdraw wounded troops and call an expedition back to defend the capital. On water maps they wait for most soldiers to get ashore before advancing.</p>\n");
     let ships = |level| sim::systems::AiProfile::for_difficulty(level).warships;
     let _ = writeln!(
         body,
-        "<p>With every rival over the sea, or once they have seen a rival's warship, Hard opponents keep up to {} <a href=\"combat.html#warships\">warships</a> and Medium ones up to {} (a heavy one counts for two). They sink fishing boats, shell dockyards and what else stands by the shore, and go along with a landing. They meet your ships if theirs are stronger there, and otherwise call their boats in and gather in port. Soldiers on the water can't fight back but row as fast as warships sail, so an army rows past a few of them; a fleet that would sink a quarter of it makes it land elsewhere or wait. Easy opponents build none, but once they have seen yours their soldiers row over together instead of one by one.</p>",
+        "<p>With every rival over the sea, or once they have seen a rival's warship, Hard opponents keep up to {} <a href=\"combat.html#warships\">warships</a> and Medium ones up to {} (a heavy one counts for two). They sink fishing boats, shell dockyards and what else stands by the shore, and go along with a landing. They meet your ships if theirs are stronger there, and otherwise call their boats in and stay in port. Soldiers on the water can't fight back but row as fast as warships sail, so a few ships sink only a few of them. Easy opponents build none, but once they have seen yours their soldiers row over together instead of one by one.</p>",
         ships(AiDifficulty::Hard),
         ships(AiDifficulty::Medium),
     );
