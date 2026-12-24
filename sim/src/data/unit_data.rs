@@ -50,6 +50,11 @@ pub struct UnitDef {
     /// usual attack (a siege engine's stones are made for walls).
     #[serde(default = "whole")]
     pub vs_units: u32,
+    /// Whether it keeps its distance: while it loads it rides off from a
+    /// slower soldier who would strike it hand to hand, then turns and shoots
+    /// again (a mounted archer).
+    #[serde(default)]
+    pub skirmishes: bool,
     /// Which of its type's tiers this is, from 1: a type's tiers are its
     /// name and numbers in each era. Research at its building
     /// (`Effect::UnitUpgrade`) moves a player on to the next, and promotes
@@ -140,6 +145,7 @@ fn same_shape(a: &UnitDef, b: &UnitDef) -> bool {
         && a.exploits == b.exploits
         && a.fights() == b.fights()
         && a.is_ranged() == b.is_ranged()
+        && a.skirmishes == b.skirmishes
         && a.rank == b.rank
 }
 
@@ -221,7 +227,7 @@ impl UnitDefs {
                     return Err(format!(
                         "'{}' must be the same kind of unit as '{}' (population, domain, \
                          fishing, exploring, attrition, water, carrying, trade, rares, fighting, \
-                         range, rank)",
+                         range, skirmishing, rank)",
                         other.id, first.id
                     ));
                 }
@@ -242,6 +248,14 @@ impl UnitDefs {
             }
             if unit.hp == 0 {
                 return Err(format!("unit '{}' has zero hp", unit.id));
+            }
+            if unit.skirmishes
+                && !(unit.fights() && unit.is_ranged() && unit.domain == Domain::Land)
+            {
+                return Err(format!(
+                    "unit '{}' skirmishes, so it must be a land unit that shoots",
+                    unit.id
+                ));
             }
             if unit.trades && unit.fights() {
                 return Err(format!("unit '{}' trades, so it can't fight", unit.id));
