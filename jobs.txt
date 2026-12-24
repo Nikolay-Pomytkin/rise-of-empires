@@ -1,0 +1,258 @@
+raider-fin-hard-t1-wary-0-1 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=islands seed=800 level=hard age=6 tier=1 policy=wary minutes=15
+raider-fin-hard-t1-wary-0-2 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=islands seed=900 level=hard age=6 tier=1 policy=wary minutes=15
+raider-fin-hard-t1-wary-0-3 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=islands seed=1000 level=hard age=6 tier=1 policy=wary minutes=15
+raider-fin-hard-t1-wary-0-4 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=islands seed=1100 level=hard age=6 tier=1 policy=wary minutes=15
+raider-fin-hard-t1-wary-1-1 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=east-west seed=801 level=hard age=6 tier=1 policy=wary minutes=15
+raider-fin-hard-t1-wary-1-2 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=east-west seed=901 level=hard age=6 tier=1 policy=wary minutes=15
+raider-fin-hard-t1-wary-1-3 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=east-west seed=1001 level=hard age=6 tier=1 policy=wary minutes=15
+raider-fin-hard-t1-wary-1-4 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=east-west seed=1101 level=hard age=6 tier=1 policy=wary minutes=15
+raider-fin-hard-t1-wary-2-1 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=north-south seed=802 level=hard age=6 tier=1 policy=wary minutes=15
+raider-fin-hard-t1-wary-2-2 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=north-south seed=902 level=hard age=6 tier=1 policy=wary minutes=15
+raider-fin-hard-t1-wary-2-3 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=north-south seed=1002 level=hard age=6 tier=1 policy=wary minutes=15
+raider-fin-hard-t1-wary-2-4 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=north-south seed=1102 level=hard age=6 tier=1 policy=wary minutes=15
+raider-fin-hard-t1-wary-3-1 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=riverlands seed=803 level=hard age=6 tier=1 policy=wary minutes=15
+raider-fin-hard-t1-wary-3-2 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=riverlands seed=903 level=hard age=6 tier=1 policy=wary minutes=15
+raider-fin-hard-t1-wary-3-3 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=riverlands seed=1003 level=hard age=6 tier=1 policy=wary minutes=15
+raider-fin-hard-t1-wary-3-4 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=riverlands seed=1103 level=hard age=6 tier=1 policy=wary minutes=15
+raider-fin-hard-t1-wary-4-1 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=inland-sea seed=804 level=hard age=6 tier=1 policy=wary minutes=15
+raider-fin-hard-t1-wary-4-2 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=inland-sea seed=904 level=hard age=6 tier=1 policy=wary minutes=15
+raider-fin-hard-t1-wary-4-3 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=inland-sea seed=1004 level=hard age=6 tier=1 policy=wary minutes=15
+raider-fin-hard-t1-wary-4-4 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=inland-sea seed=1104 level=hard age=6 tier=1 policy=wary minutes=15
+raider-fin-hard-t1-wary-5-1 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=twin-bays seed=805 level=hard age=6 tier=1 policy=wary minutes=15
+raider-fin-hard-t1-wary-5-2 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=twin-bays seed=905 level=hard age=6 tier=1 policy=wary minutes=15
+raider-fin-hard-t1-wary-5-3 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=twin-bays seed=1005 level=hard age=6 tier=1 policy=wary minutes=15
+raider-fin-hard-t1-wary-5-4 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=twin-bays seed=1105 level=hard age=6 tier=1 policy=wary minutes=15
+raider-fin-hard-t2-wary-0-1 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=islands seed=800 level=hard age=7 tier=2 policy=wary minutes=15
+raider-fin-hard-t2-wary-0-2 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=islands seed=900 level=hard age=7 tier=2 policy=wary minutes=15
+raider-fin-hard-t2-wary-0-3 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=islands seed=1000 level=hard age=7 tier=2 policy=wary minutes=15
+raider-fin-hard-t2-wary-0-4 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=islands seed=1100 level=hard age=7 tier=2 policy=wary minutes=15
+raider-fin-hard-t2-wary-1-1 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=east-west seed=801 level=hard age=7 tier=2 policy=wary minutes=15
+raider-fin-hard-t2-wary-1-2 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=east-west seed=901 level=hard age=7 tier=2 policy=wary minutes=15
+raider-fin-hard-t2-wary-1-3 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=east-west seed=1001 level=hard age=7 tier=2 policy=wary minutes=15
+raider-fin-hard-t2-wary-1-4 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=east-west seed=1101 level=hard age=7 tier=2 policy=wary minutes=15
+raider-fin-hard-t2-wary-2-1 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=north-south seed=802 level=hard age=7 tier=2 policy=wary minutes=15
+raider-fin-hard-t2-wary-2-2 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=north-south seed=902 level=hard age=7 tier=2 policy=wary minutes=15
+raider-fin-hard-t2-wary-2-3 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=north-south seed=1002 level=hard age=7 tier=2 policy=wary minutes=15
+raider-fin-hard-t2-wary-2-4 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=north-south seed=1102 level=hard age=7 tier=2 policy=wary minutes=15
+raider-fin-hard-t2-wary-3-1 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=riverlands seed=803 level=hard age=7 tier=2 policy=wary minutes=15
+raider-fin-hard-t2-wary-3-2 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=riverlands seed=903 level=hard age=7 tier=2 policy=wary minutes=15
+raider-fin-hard-t2-wary-3-3 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=riverlands seed=1003 level=hard age=7 tier=2 policy=wary minutes=15
+raider-fin-hard-t2-wary-3-4 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=riverlands seed=1103 level=hard age=7 tier=2 policy=wary minutes=15
+raider-fin-hard-t2-wary-4-1 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=inland-sea seed=804 level=hard age=7 tier=2 policy=wary minutes=15
+raider-fin-hard-t2-wary-4-2 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=inland-sea seed=904 level=hard age=7 tier=2 policy=wary minutes=15
+raider-fin-hard-t2-wary-4-3 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=inland-sea seed=1004 level=hard age=7 tier=2 policy=wary minutes=15
+raider-fin-hard-t2-wary-4-4 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=inland-sea seed=1104 level=hard age=7 tier=2 policy=wary minutes=15
+raider-fin-hard-t2-wary-5-1 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=twin-bays seed=805 level=hard age=7 tier=2 policy=wary minutes=15
+raider-fin-hard-t2-wary-5-2 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=twin-bays seed=905 level=hard age=7 tier=2 policy=wary minutes=15
+raider-fin-hard-t2-wary-5-3 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=twin-bays seed=1005 level=hard age=7 tier=2 policy=wary minutes=15
+raider-fin-hard-t2-wary-5-4 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=twin-bays seed=1105 level=hard age=7 tier=2 policy=wary minutes=15
+raider-fin-medium-t1-wary-0-1 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=islands seed=800 level=medium age=6 tier=1 policy=wary minutes=15
+raider-fin-medium-t1-wary-0-2 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=islands seed=900 level=medium age=6 tier=1 policy=wary minutes=15
+raider-fin-medium-t1-wary-0-3 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=islands seed=1000 level=medium age=6 tier=1 policy=wary minutes=15
+raider-fin-medium-t1-wary-0-4 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=islands seed=1100 level=medium age=6 tier=1 policy=wary minutes=15
+raider-fin-medium-t1-wary-1-1 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=east-west seed=801 level=medium age=6 tier=1 policy=wary minutes=15
+raider-fin-medium-t1-wary-1-2 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=east-west seed=901 level=medium age=6 tier=1 policy=wary minutes=15
+raider-fin-medium-t1-wary-1-3 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=east-west seed=1001 level=medium age=6 tier=1 policy=wary minutes=15
+raider-fin-medium-t1-wary-1-4 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=east-west seed=1101 level=medium age=6 tier=1 policy=wary minutes=15
+raider-fin-medium-t1-wary-2-1 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=north-south seed=802 level=medium age=6 tier=1 policy=wary minutes=15
+raider-fin-medium-t1-wary-2-2 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=north-south seed=902 level=medium age=6 tier=1 policy=wary minutes=15
+raider-fin-medium-t1-wary-2-3 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=north-south seed=1002 level=medium age=6 tier=1 policy=wary minutes=15
+raider-fin-medium-t1-wary-2-4 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=north-south seed=1102 level=medium age=6 tier=1 policy=wary minutes=15
+raider-fin-medium-t1-wary-3-1 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=riverlands seed=803 level=medium age=6 tier=1 policy=wary minutes=15
+raider-fin-medium-t1-wary-3-2 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=riverlands seed=903 level=medium age=6 tier=1 policy=wary minutes=15
+raider-fin-medium-t1-wary-3-3 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=riverlands seed=1003 level=medium age=6 tier=1 policy=wary minutes=15
+raider-fin-medium-t1-wary-3-4 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=riverlands seed=1103 level=medium age=6 tier=1 policy=wary minutes=15
+raider-fin-medium-t1-wary-4-1 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=inland-sea seed=804 level=medium age=6 tier=1 policy=wary minutes=15
+raider-fin-medium-t1-wary-4-2 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=inland-sea seed=904 level=medium age=6 tier=1 policy=wary minutes=15
+raider-fin-medium-t1-wary-4-3 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=inland-sea seed=1004 level=medium age=6 tier=1 policy=wary minutes=15
+raider-fin-medium-t1-wary-4-4 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=inland-sea seed=1104 level=medium age=6 tier=1 policy=wary minutes=15
+raider-fin-medium-t1-wary-5-1 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=twin-bays seed=805 level=medium age=6 tier=1 policy=wary minutes=15
+raider-fin-medium-t1-wary-5-2 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=twin-bays seed=905 level=medium age=6 tier=1 policy=wary minutes=15
+raider-fin-medium-t1-wary-5-3 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=twin-bays seed=1005 level=medium age=6 tier=1 policy=wary minutes=15
+raider-fin-medium-t1-wary-5-4 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=twin-bays seed=1105 level=medium age=6 tier=1 policy=wary minutes=15
+raider-fin-medium-t2-wary-0-1 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=islands seed=800 level=medium age=7 tier=2 policy=wary minutes=15
+raider-fin-medium-t2-wary-0-2 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=islands seed=900 level=medium age=7 tier=2 policy=wary minutes=15
+raider-fin-medium-t2-wary-0-3 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=islands seed=1000 level=medium age=7 tier=2 policy=wary minutes=15
+raider-fin-medium-t2-wary-0-4 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=islands seed=1100 level=medium age=7 tier=2 policy=wary minutes=15
+raider-fin-medium-t2-wary-1-1 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=east-west seed=801 level=medium age=7 tier=2 policy=wary minutes=15
+raider-fin-medium-t2-wary-1-2 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=east-west seed=901 level=medium age=7 tier=2 policy=wary minutes=15
+raider-fin-medium-t2-wary-1-3 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=east-west seed=1001 level=medium age=7 tier=2 policy=wary minutes=15
+raider-fin-medium-t2-wary-1-4 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=east-west seed=1101 level=medium age=7 tier=2 policy=wary minutes=15
+raider-fin-medium-t2-wary-2-1 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=north-south seed=802 level=medium age=7 tier=2 policy=wary minutes=15
+raider-fin-medium-t2-wary-2-2 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=north-south seed=902 level=medium age=7 tier=2 policy=wary minutes=15
+raider-fin-medium-t2-wary-2-3 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=north-south seed=1002 level=medium age=7 tier=2 policy=wary minutes=15
+raider-fin-medium-t2-wary-2-4 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=north-south seed=1102 level=medium age=7 tier=2 policy=wary minutes=15
+raider-fin-medium-t2-wary-3-1 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=riverlands seed=803 level=medium age=7 tier=2 policy=wary minutes=15
+raider-fin-medium-t2-wary-3-2 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=riverlands seed=903 level=medium age=7 tier=2 policy=wary minutes=15
+raider-fin-medium-t2-wary-3-3 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=riverlands seed=1003 level=medium age=7 tier=2 policy=wary minutes=15
+raider-fin-medium-t2-wary-3-4 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=riverlands seed=1103 level=medium age=7 tier=2 policy=wary minutes=15
+raider-fin-medium-t2-wary-4-1 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=inland-sea seed=804 level=medium age=7 tier=2 policy=wary minutes=15
+raider-fin-medium-t2-wary-4-2 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=inland-sea seed=904 level=medium age=7 tier=2 policy=wary minutes=15
+raider-fin-medium-t2-wary-4-3 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=inland-sea seed=1004 level=medium age=7 tier=2 policy=wary minutes=15
+raider-fin-medium-t2-wary-4-4 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=inland-sea seed=1104 level=medium age=7 tier=2 policy=wary minutes=15
+raider-fin-medium-t2-wary-5-1 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=twin-bays seed=805 level=medium age=7 tier=2 policy=wary minutes=15
+raider-fin-medium-t2-wary-5-2 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=twin-bays seed=905 level=medium age=7 tier=2 policy=wary minutes=15
+raider-fin-medium-t2-wary-5-3 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=twin-bays seed=1005 level=medium age=7 tier=2 policy=wary minutes=15
+raider-fin-medium-t2-wary-5-4 PEACE=1,2 SEER=1 LOOKS=1 ./fly-raider-fin map=twin-bays seed=1105 level=medium age=7 tier=2 policy=wary minutes=15
+raider-finold-hard-t1-wary-0-1 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=islands seed=800 level=hard age=6 tier=1 policy=wary minutes=15
+raider-finold-hard-t1-wary-0-2 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=islands seed=900 level=hard age=6 tier=1 policy=wary minutes=15
+raider-finold-hard-t1-wary-0-3 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=islands seed=1000 level=hard age=6 tier=1 policy=wary minutes=15
+raider-finold-hard-t1-wary-0-4 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=islands seed=1100 level=hard age=6 tier=1 policy=wary minutes=15
+raider-finold-hard-t1-wary-1-1 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=east-west seed=801 level=hard age=6 tier=1 policy=wary minutes=15
+raider-finold-hard-t1-wary-1-2 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=east-west seed=901 level=hard age=6 tier=1 policy=wary minutes=15
+raider-finold-hard-t1-wary-1-3 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=east-west seed=1001 level=hard age=6 tier=1 policy=wary minutes=15
+raider-finold-hard-t1-wary-1-4 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=east-west seed=1101 level=hard age=6 tier=1 policy=wary minutes=15
+raider-finold-hard-t1-wary-2-1 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=north-south seed=802 level=hard age=6 tier=1 policy=wary minutes=15
+raider-finold-hard-t1-wary-2-2 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=north-south seed=902 level=hard age=6 tier=1 policy=wary minutes=15
+raider-finold-hard-t1-wary-2-3 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=north-south seed=1002 level=hard age=6 tier=1 policy=wary minutes=15
+raider-finold-hard-t1-wary-2-4 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=north-south seed=1102 level=hard age=6 tier=1 policy=wary minutes=15
+raider-finold-hard-t1-wary-3-1 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=riverlands seed=803 level=hard age=6 tier=1 policy=wary minutes=15
+raider-finold-hard-t1-wary-3-2 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=riverlands seed=903 level=hard age=6 tier=1 policy=wary minutes=15
+raider-finold-hard-t1-wary-3-3 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=riverlands seed=1003 level=hard age=6 tier=1 policy=wary minutes=15
+raider-finold-hard-t1-wary-3-4 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=riverlands seed=1103 level=hard age=6 tier=1 policy=wary minutes=15
+raider-finold-hard-t1-wary-4-1 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=inland-sea seed=804 level=hard age=6 tier=1 policy=wary minutes=15
+raider-finold-hard-t1-wary-4-2 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=inland-sea seed=904 level=hard age=6 tier=1 policy=wary minutes=15
+raider-finold-hard-t1-wary-4-3 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=inland-sea seed=1004 level=hard age=6 tier=1 policy=wary minutes=15
+raider-finold-hard-t1-wary-4-4 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=inland-sea seed=1104 level=hard age=6 tier=1 policy=wary minutes=15
+raider-finold-hard-t1-wary-5-1 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=twin-bays seed=805 level=hard age=6 tier=1 policy=wary minutes=15
+raider-finold-hard-t1-wary-5-2 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=twin-bays seed=905 level=hard age=6 tier=1 policy=wary minutes=15
+raider-finold-hard-t1-wary-5-3 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=twin-bays seed=1005 level=hard age=6 tier=1 policy=wary minutes=15
+raider-finold-hard-t1-wary-5-4 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=twin-bays seed=1105 level=hard age=6 tier=1 policy=wary minutes=15
+raider-finold-hard-t2-wary-0-1 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=islands seed=800 level=hard age=7 tier=2 policy=wary minutes=15
+raider-finold-hard-t2-wary-0-2 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=islands seed=900 level=hard age=7 tier=2 policy=wary minutes=15
+raider-finold-hard-t2-wary-0-3 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=islands seed=1000 level=hard age=7 tier=2 policy=wary minutes=15
+raider-finold-hard-t2-wary-0-4 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=islands seed=1100 level=hard age=7 tier=2 policy=wary minutes=15
+raider-finold-hard-t2-wary-1-1 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=east-west seed=801 level=hard age=7 tier=2 policy=wary minutes=15
+raider-finold-hard-t2-wary-1-2 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=east-west seed=901 level=hard age=7 tier=2 policy=wary minutes=15
+raider-finold-hard-t2-wary-1-3 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=east-west seed=1001 level=hard age=7 tier=2 policy=wary minutes=15
+raider-finold-hard-t2-wary-1-4 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=east-west seed=1101 level=hard age=7 tier=2 policy=wary minutes=15
+raider-finold-hard-t2-wary-2-1 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=north-south seed=802 level=hard age=7 tier=2 policy=wary minutes=15
+raider-finold-hard-t2-wary-2-2 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=north-south seed=902 level=hard age=7 tier=2 policy=wary minutes=15
+raider-finold-hard-t2-wary-2-3 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=north-south seed=1002 level=hard age=7 tier=2 policy=wary minutes=15
+raider-finold-hard-t2-wary-2-4 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=north-south seed=1102 level=hard age=7 tier=2 policy=wary minutes=15
+raider-finold-hard-t2-wary-3-1 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=riverlands seed=803 level=hard age=7 tier=2 policy=wary minutes=15
+raider-finold-hard-t2-wary-3-2 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=riverlands seed=903 level=hard age=7 tier=2 policy=wary minutes=15
+raider-finold-hard-t2-wary-3-3 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=riverlands seed=1003 level=hard age=7 tier=2 policy=wary minutes=15
+raider-finold-hard-t2-wary-3-4 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=riverlands seed=1103 level=hard age=7 tier=2 policy=wary minutes=15
+raider-finold-hard-t2-wary-4-1 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=inland-sea seed=804 level=hard age=7 tier=2 policy=wary minutes=15
+raider-finold-hard-t2-wary-4-2 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=inland-sea seed=904 level=hard age=7 tier=2 policy=wary minutes=15
+raider-finold-hard-t2-wary-4-3 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=inland-sea seed=1004 level=hard age=7 tier=2 policy=wary minutes=15
+raider-finold-hard-t2-wary-4-4 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=inland-sea seed=1104 level=hard age=7 tier=2 policy=wary minutes=15
+raider-finold-hard-t2-wary-5-1 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=twin-bays seed=805 level=hard age=7 tier=2 policy=wary minutes=15
+raider-finold-hard-t2-wary-5-2 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=twin-bays seed=905 level=hard age=7 tier=2 policy=wary minutes=15
+raider-finold-hard-t2-wary-5-3 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=twin-bays seed=1005 level=hard age=7 tier=2 policy=wary minutes=15
+raider-finold-hard-t2-wary-5-4 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=twin-bays seed=1105 level=hard age=7 tier=2 policy=wary minutes=15
+raider-finold-medium-t1-wary-0-1 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=islands seed=800 level=medium age=6 tier=1 policy=wary minutes=15
+raider-finold-medium-t1-wary-0-2 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=islands seed=900 level=medium age=6 tier=1 policy=wary minutes=15
+raider-finold-medium-t1-wary-0-3 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=islands seed=1000 level=medium age=6 tier=1 policy=wary minutes=15
+raider-finold-medium-t1-wary-0-4 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=islands seed=1100 level=medium age=6 tier=1 policy=wary minutes=15
+raider-finold-medium-t1-wary-1-1 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=east-west seed=801 level=medium age=6 tier=1 policy=wary minutes=15
+raider-finold-medium-t1-wary-1-2 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=east-west seed=901 level=medium age=6 tier=1 policy=wary minutes=15
+raider-finold-medium-t1-wary-1-3 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=east-west seed=1001 level=medium age=6 tier=1 policy=wary minutes=15
+raider-finold-medium-t1-wary-1-4 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=east-west seed=1101 level=medium age=6 tier=1 policy=wary minutes=15
+raider-finold-medium-t1-wary-2-1 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=north-south seed=802 level=medium age=6 tier=1 policy=wary minutes=15
+raider-finold-medium-t1-wary-2-2 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=north-south seed=902 level=medium age=6 tier=1 policy=wary minutes=15
+raider-finold-medium-t1-wary-2-3 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=north-south seed=1002 level=medium age=6 tier=1 policy=wary minutes=15
+raider-finold-medium-t1-wary-2-4 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=north-south seed=1102 level=medium age=6 tier=1 policy=wary minutes=15
+raider-finold-medium-t1-wary-3-1 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=riverlands seed=803 level=medium age=6 tier=1 policy=wary minutes=15
+raider-finold-medium-t1-wary-3-2 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=riverlands seed=903 level=medium age=6 tier=1 policy=wary minutes=15
+raider-finold-medium-t1-wary-3-3 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=riverlands seed=1003 level=medium age=6 tier=1 policy=wary minutes=15
+raider-finold-medium-t1-wary-3-4 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=riverlands seed=1103 level=medium age=6 tier=1 policy=wary minutes=15
+raider-finold-medium-t1-wary-4-1 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=inland-sea seed=804 level=medium age=6 tier=1 policy=wary minutes=15
+raider-finold-medium-t1-wary-4-2 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=inland-sea seed=904 level=medium age=6 tier=1 policy=wary minutes=15
+raider-finold-medium-t1-wary-4-3 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=inland-sea seed=1004 level=medium age=6 tier=1 policy=wary minutes=15
+raider-finold-medium-t1-wary-4-4 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=inland-sea seed=1104 level=medium age=6 tier=1 policy=wary minutes=15
+raider-finold-medium-t1-wary-5-1 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=twin-bays seed=805 level=medium age=6 tier=1 policy=wary minutes=15
+raider-finold-medium-t1-wary-5-2 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=twin-bays seed=905 level=medium age=6 tier=1 policy=wary minutes=15
+raider-finold-medium-t1-wary-5-3 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=twin-bays seed=1005 level=medium age=6 tier=1 policy=wary minutes=15
+raider-finold-medium-t1-wary-5-4 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=twin-bays seed=1105 level=medium age=6 tier=1 policy=wary minutes=15
+raider-finold-medium-t2-wary-0-1 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=islands seed=800 level=medium age=7 tier=2 policy=wary minutes=15
+raider-finold-medium-t2-wary-0-2 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=islands seed=900 level=medium age=7 tier=2 policy=wary minutes=15
+raider-finold-medium-t2-wary-0-3 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=islands seed=1000 level=medium age=7 tier=2 policy=wary minutes=15
+raider-finold-medium-t2-wary-0-4 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=islands seed=1100 level=medium age=7 tier=2 policy=wary minutes=15
+raider-finold-medium-t2-wary-1-1 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=east-west seed=801 level=medium age=7 tier=2 policy=wary minutes=15
+raider-finold-medium-t2-wary-1-2 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=east-west seed=901 level=medium age=7 tier=2 policy=wary minutes=15
+raider-finold-medium-t2-wary-1-3 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=east-west seed=1001 level=medium age=7 tier=2 policy=wary minutes=15
+raider-finold-medium-t2-wary-1-4 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=east-west seed=1101 level=medium age=7 tier=2 policy=wary minutes=15
+raider-finold-medium-t2-wary-2-1 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=north-south seed=802 level=medium age=7 tier=2 policy=wary minutes=15
+raider-finold-medium-t2-wary-2-2 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=north-south seed=902 level=medium age=7 tier=2 policy=wary minutes=15
+raider-finold-medium-t2-wary-2-3 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=north-south seed=1002 level=medium age=7 tier=2 policy=wary minutes=15
+raider-finold-medium-t2-wary-2-4 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=north-south seed=1102 level=medium age=7 tier=2 policy=wary minutes=15
+raider-finold-medium-t2-wary-3-1 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=riverlands seed=803 level=medium age=7 tier=2 policy=wary minutes=15
+raider-finold-medium-t2-wary-3-2 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=riverlands seed=903 level=medium age=7 tier=2 policy=wary minutes=15
+raider-finold-medium-t2-wary-3-3 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=riverlands seed=1003 level=medium age=7 tier=2 policy=wary minutes=15
+raider-finold-medium-t2-wary-3-4 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=riverlands seed=1103 level=medium age=7 tier=2 policy=wary minutes=15
+raider-finold-medium-t2-wary-4-1 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=inland-sea seed=804 level=medium age=7 tier=2 policy=wary minutes=15
+raider-finold-medium-t2-wary-4-2 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=inland-sea seed=904 level=medium age=7 tier=2 policy=wary minutes=15
+raider-finold-medium-t2-wary-4-3 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=inland-sea seed=1004 level=medium age=7 tier=2 policy=wary minutes=15
+raider-finold-medium-t2-wary-4-4 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=inland-sea seed=1104 level=medium age=7 tier=2 policy=wary minutes=15
+raider-finold-medium-t2-wary-5-1 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=twin-bays seed=805 level=medium age=7 tier=2 policy=wary minutes=15
+raider-finold-medium-t2-wary-5-2 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=twin-bays seed=905 level=medium age=7 tier=2 policy=wary minutes=15
+raider-finold-medium-t2-wary-5-3 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=twin-bays seed=1005 level=medium age=7 tier=2 policy=wary minutes=15
+raider-finold-medium-t2-wary-5-4 PEACE=1,2 SEER=1 LOOKS=1 OLD=2 UNDO=squadrons ./fly-raider-fin map=twin-bays seed=1105 level=medium age=7 tier=2 policy=wary minutes=15
+same-C1-easy-capital-0 SEAT1=easy ./fly-air-C1 map=islands seed=510 level=easy n=3 minutes=45 hash=1200
+same-C1-easy-capital-1 SEAT1=easy ./fly-air-C1 map=east-west seed=511 level=easy n=3 minutes=45 hash=1200
+same-C1-easy-capital-2 SEAT1=easy ./fly-air-C1 map=north-south seed=512 level=easy n=3 minutes=45 hash=1200
+same-C1-easy-capital-3 SEAT1=easy ./fly-air-C1 map=riverlands seed=513 level=easy n=3 minutes=45 hash=1200
+same-C1-easy-capital-4 SEAT1=easy ./fly-air-C1 map=inland-sea seed=514 level=easy n=3 minutes=45 hash=1200
+same-C1-easy-capital-5 SEAT1=easy ./fly-air-C1 map=twin-bays seed=515 level=easy n=3 minutes=45 hash=1200
+same-C1-medium-capital-0 SEAT1=medium ./fly-air-C1 map=islands seed=600 level=medium n=3 minutes=45 hash=1200 victory=capital
+same-C1-medium-capital-2 SEAT1=medium ./fly-air-C1 map=north-south seed=602 level=medium n=3 minutes=45 hash=1200 victory=capital
+same-C1-medium-capital-4 SEAT1=medium ./fly-air-C1 map=inland-sea seed=604 level=medium n=3 minutes=45 hash=1200 victory=capital
+same-C1-medium-territory-1 SEAT1=medium ./fly-air-C1 map=east-west seed=611 level=medium n=3 minutes=45 hash=1200 victory=territory
+same-C1-medium-territory-3 SEAT1=medium ./fly-air-C1 map=riverlands seed=613 level=medium n=3 minutes=45 hash=1200 victory=territory
+same-C1-medium-territory-5 SEAT1=medium ./fly-air-C1 map=twin-bays seed=615 level=medium n=3 minutes=45 hash=1200 victory=territory
+same-C1-medium-wonders-0 SEAT1=medium ./fly-air-C1 map=islands seed=620 level=medium n=3 minutes=45 hash=1200 victory=wonders
+same-C1-medium-wonders-2 SEAT1=medium ./fly-air-C1 map=north-south seed=622 level=medium n=3 minutes=45 hash=1200 victory=wonders
+same-C1-medium-wonders-4 SEAT1=medium ./fly-air-C1 map=inland-sea seed=624 level=medium n=3 minutes=45 hash=1200 victory=wonders
+same-C1-medium-conquest-1 SEAT1=medium ./fly-air-C1 map=east-west seed=631 level=medium n=3 minutes=45 hash=1200 victory=conquest
+same-C1-medium-conquest-3 SEAT1=medium ./fly-air-C1 map=riverlands seed=633 level=medium n=3 minutes=45 hash=1200 victory=conquest
+same-C1-medium-conquest-5 SEAT1=medium ./fly-air-C1 map=twin-bays seed=635 level=medium n=3 minutes=45 hash=1200 victory=conquest
+same-C1-hard-capital-1 SEAT1=hard ./fly-air-C1 map=east-west seed=701 level=hard n=3 minutes=38 hash=1200 victory=capital
+same-C1-hard-capital-3 SEAT1=hard ./fly-air-C1 map=riverlands seed=703 level=hard n=3 minutes=38 hash=1200 victory=capital
+same-C1-hard-capital-5 SEAT1=hard ./fly-air-C1 map=twin-bays seed=705 level=hard n=3 minutes=38 hash=1200 victory=capital
+same-C1-hard-territory-0 SEAT1=hard ./fly-air-C1 map=islands seed=710 level=hard n=3 minutes=38 hash=1200 victory=territory
+same-C1-hard-territory-2 SEAT1=hard ./fly-air-C1 map=north-south seed=712 level=hard n=3 minutes=38 hash=1200 victory=territory
+same-C1-hard-territory-4 SEAT1=hard ./fly-air-C1 map=inland-sea seed=714 level=hard n=3 minutes=38 hash=1200 victory=territory
+same-C1-hard-wonders-1 SEAT1=hard ./fly-air-C1 map=east-west seed=721 level=hard n=3 minutes=38 hash=1200 victory=wonders
+same-C1-hard-wonders-3 SEAT1=hard ./fly-air-C1 map=riverlands seed=723 level=hard n=3 minutes=38 hash=1200 victory=wonders
+same-C1-hard-wonders-5 SEAT1=hard ./fly-air-C1 map=twin-bays seed=725 level=hard n=3 minutes=38 hash=1200 victory=wonders
+same-C1-hard-conquest-0 SEAT1=hard ./fly-air-C1 map=islands seed=730 level=hard n=3 minutes=38 hash=1200 victory=conquest
+same-C1-hard-conquest-2 SEAT1=hard ./fly-air-C1 map=north-south seed=732 level=hard n=3 minutes=38 hash=1200 victory=conquest
+same-C1-hard-conquest-4 SEAT1=hard ./fly-air-C1 map=inland-sea seed=734 level=hard n=3 minutes=38 hash=1200 victory=conquest
+same-fin-easy-capital-0 SEAT1=easy ./fly-air-fin map=islands seed=510 level=easy n=3 minutes=45 hash=1200
+same-fin-easy-capital-1 SEAT1=easy ./fly-air-fin map=east-west seed=511 level=easy n=3 minutes=45 hash=1200
+same-fin-easy-capital-2 SEAT1=easy ./fly-air-fin map=north-south seed=512 level=easy n=3 minutes=45 hash=1200
+same-fin-easy-capital-3 SEAT1=easy ./fly-air-fin map=riverlands seed=513 level=easy n=3 minutes=45 hash=1200
+same-fin-easy-capital-4 SEAT1=easy ./fly-air-fin map=inland-sea seed=514 level=easy n=3 minutes=45 hash=1200
+same-fin-easy-capital-5 SEAT1=easy ./fly-air-fin map=twin-bays seed=515 level=easy n=3 minutes=45 hash=1200
+same-fin-medium-capital-0 SEAT1=medium ./fly-air-fin map=islands seed=600 level=medium n=3 minutes=45 hash=1200 victory=capital
+same-fin-medium-capital-2 SEAT1=medium ./fly-air-fin map=north-south seed=602 level=medium n=3 minutes=45 hash=1200 victory=capital
+same-fin-medium-capital-4 SEAT1=medium ./fly-air-fin map=inland-sea seed=604 level=medium n=3 minutes=45 hash=1200 victory=capital
+same-fin-medium-territory-1 SEAT1=medium ./fly-air-fin map=east-west seed=611 level=medium n=3 minutes=45 hash=1200 victory=territory
+same-fin-medium-territory-3 SEAT1=medium ./fly-air-fin map=riverlands seed=613 level=medium n=3 minutes=45 hash=1200 victory=territory
+same-fin-medium-territory-5 SEAT1=medium ./fly-air-fin map=twin-bays seed=615 level=medium n=3 minutes=45 hash=1200 victory=territory
+same-fin-medium-wonders-0 SEAT1=medium ./fly-air-fin map=islands seed=620 level=medium n=3 minutes=45 hash=1200 victory=wonders
+same-fin-medium-wonders-2 SEAT1=medium ./fly-air-fin map=north-south seed=622 level=medium n=3 minutes=45 hash=1200 victory=wonders
+same-fin-medium-wonders-4 SEAT1=medium ./fly-air-fin map=inland-sea seed=624 level=medium n=3 minutes=45 hash=1200 victory=wonders
+same-fin-medium-conquest-1 SEAT1=medium ./fly-air-fin map=east-west seed=631 level=medium n=3 minutes=45 hash=1200 victory=conquest
+same-fin-medium-conquest-3 SEAT1=medium ./fly-air-fin map=riverlands seed=633 level=medium n=3 minutes=45 hash=1200 victory=conquest
+same-fin-medium-conquest-5 SEAT1=medium ./fly-air-fin map=twin-bays seed=635 level=medium n=3 minutes=45 hash=1200 victory=conquest
+same-fin-hard-capital-1 SEAT1=hard ./fly-air-fin map=east-west seed=701 level=hard n=3 minutes=38 hash=1200 victory=capital
+same-fin-hard-capital-3 SEAT1=hard ./fly-air-fin map=riverlands seed=703 level=hard n=3 minutes=38 hash=1200 victory=capital
+same-fin-hard-capital-5 SEAT1=hard ./fly-air-fin map=twin-bays seed=705 level=hard n=3 minutes=38 hash=1200 victory=capital
+same-fin-hard-territory-0 SEAT1=hard ./fly-air-fin map=islands seed=710 level=hard n=3 minutes=38 hash=1200 victory=territory
+same-fin-hard-territory-2 SEAT1=hard ./fly-air-fin map=north-south seed=712 level=hard n=3 minutes=38 hash=1200 victory=territory
+same-fin-hard-territory-4 SEAT1=hard ./fly-air-fin map=inland-sea seed=714 level=hard n=3 minutes=38 hash=1200 victory=territory
+same-fin-hard-wonders-1 SEAT1=hard ./fly-air-fin map=east-west seed=721 level=hard n=3 minutes=38 hash=1200 victory=wonders
+same-fin-hard-wonders-3 SEAT1=hard ./fly-air-fin map=riverlands seed=723 level=hard n=3 minutes=38 hash=1200 victory=wonders
+same-fin-hard-wonders-5 SEAT1=hard ./fly-air-fin map=twin-bays seed=725 level=hard n=3 minutes=38 hash=1200 victory=wonders
+same-fin-hard-conquest-0 SEAT1=hard ./fly-air-fin map=islands seed=730 level=hard n=3 minutes=38 hash=1200 victory=conquest
+same-fin-hard-conquest-2 SEAT1=hard ./fly-air-fin map=north-south seed=732 level=hard n=3 minutes=38 hash=1200 victory=conquest
+same-fin-hard-conquest-4 SEAT1=hard ./fly-air-fin map=inland-sea seed=734 level=hard n=3 minutes=38 hash=1200 victory=conquest
+time3-islands-38-all0 SEAT1=hard bash -c "for i in 1 2 3 4; do for v in T0 T1; do echo $i $v; ./late-$v islands-38 seconds=60 all=0; done; done; echo END"
+time3-islands-38-all1 SEAT1=hard bash -c "for i in 1 2 3 4; do for v in T0 T1; do echo $i $v; ./late-$v islands-38 seconds=60 all=1; done; done; echo END"
+time3-north-south-38-all0 SEAT1=hard bash -c "for i in 1 2 3 4; do for v in T0 T1; do echo $i $v; ./late-$v north-south-38 seconds=60 all=0; done; done; echo END"
+time3-north-south-38-all1 SEAT1=hard bash -c "for i in 1 2 3 4; do for v in T0 T1; do echo $i $v; ./late-$v north-south-38 seconds=60 all=1; done; done; echo END"
+time3-north-south-44-all0 SEAT1=hard bash -c "for i in 1 2 3 4; do for v in T0 T1; do echo $i $v; ./late-$v north-south-44 seconds=60 all=0; done; done; echo END"
+time3-north-south-44-all1 SEAT1=hard bash -c "for i in 1 2 3 4; do for v in T0 T1; do echo $i $v; ./late-$v north-south-44 seconds=60 all=1; done; done; echo END"
