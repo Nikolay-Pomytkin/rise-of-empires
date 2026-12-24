@@ -17,6 +17,10 @@ const MOST: u32 = 75;
 /// of what is past that it takes half as much, and its army the rest.
 const FULL_HOUSE: u32 = 120;
 
+/// With fewer places left than this it has no room for a larger army: what
+/// it wants next may be a trebuchet, which takes so many.
+const LAST_PLACES: u32 = 4;
+
 /// It trains its first wave this long before it may first attack, in ticks.
 const WAVE_LEAD: u64 = 2 * 60 * 20;
 
@@ -70,9 +74,17 @@ impl Turn<'_> {
     /// The part of [`Self::army_wanted`] that comes before anything it
     /// saves up for: a guard in the first age, or its first wave once it may
     /// soon attack, and half its army after. With a larger army known to it,
-    /// enough to keep pace with that.
+    /// enough to keep pace with that. But no more than it has room for:
+    /// its citizens, scholars and ships may leave too little, and then only
+    /// the next age brings more.
     pub(super) fn army_floor(&self) -> u32 {
-        self.planned_floor().max(self.army_to_match())
+        let floor = self.planned_floor().max(self.army_to_match());
+        let left = self.room().saturating_sub(self.committed_population());
+        if left < LAST_PLACES {
+            floor.min(self.army_size())
+        } else {
+            floor
+        }
     }
 
     /// The soldiers it needs to keep pace with the largest army it knows a

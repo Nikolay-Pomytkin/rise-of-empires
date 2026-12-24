@@ -779,6 +779,38 @@ fn it_keeps_pace_with_the_largest_army_it_has_seen() {
 }
 
 #[test]
+fn with_no_room_for_more_soldiers_it_goes_on_to_its_next_age() {
+    // It has all that the Medieval Age takes, and a rival twenty soldiers.
+    let mut table = advancing(AiDifficulty::Hard);
+    table.building(BuildingType::Library, (-6.0, 6.0), false);
+    table.building(BuildingType::University, (6.0, 6.0), true);
+    in_age_with_research_done(&mut table, "classical_age");
+    table.state.resources = ResourceBundle::splat(1000);
+    table.state.storage = ResourceBundle::splat(1000);
+    for _ in 0..20 {
+        let id = table.unit(UnitType::Infantry, None);
+        let u = table.view.units.iter_mut().find(|u| u.id == id).unwrap();
+        (u.owner, u.x) = (PlayerId(3), 60.0);
+    }
+    let hard = AiProfile::for_difficulty(AiDifficulty::Hard);
+    let next = |table: &Table| {
+        let mut short = false;
+        let commands = turn_orders_as(table, &hard, |turn| {
+            short = turn.army_size() < turn.army_to_match();
+            turn.spend();
+        });
+        assert!(short, "it has fewer than they");
+        (trains_army(&commands), researches(&commands))
+    };
+    // With four places for them, soldiers come first.
+    table.state.population_cap = table.state.population + 4;
+    assert_eq!(next(&table), (true, vec![]));
+    // With three it is as good as full: only the next age brings more room.
+    table.state.population_cap -= 1;
+    assert_eq!(next(&table), (false, vec!["medieval_age".to_string()]));
+}
+
+#[test]
 fn most_of_its_army_comes_before_the_rest_of_its_realm_and_the_last_of_it_after() {
     let mut table = ready_to_expand(AiDifficulty::Medium, 1, &[]);
     in_age(&mut table, "medieval_age");

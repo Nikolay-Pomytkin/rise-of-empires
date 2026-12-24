@@ -111,6 +111,7 @@ type Marking = Or<(
     With<SelectionRing>,
     With<super::HealthBar>,
     With<super::HealthFill>,
+    With<super::activity::Colours>,
 )>;
 
 pub(super) fn protect_colors(

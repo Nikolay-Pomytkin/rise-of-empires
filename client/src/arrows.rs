@@ -3,10 +3,11 @@
 //! The projectile and its contact clip keep playing if the target dies.
 
 mod effects;
-pub(crate) use effects::Effect;
-use effects::{Budget, Clip};
+use effects::Budget;
+pub(crate) use effects::{Clip, Effect};
 
 use std::collections::HashMap;
+use std::f32::consts::TAU;
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
@@ -17,6 +18,7 @@ use crate::game_state::GameState;
 use crate::input::SelectionState;
 use crate::iso::grid_to_screen;
 use crate::presentation::{CitizenVisual, VisualMap};
+use crate::render::activity::{Activity, AT_REST};
 use crate::render::layers;
 use crate::session::SimSession;
 use crate::sound::{Cue, WorldSound};
@@ -32,8 +34,9 @@ const STRIKE_HEIGHT: f32 = 18.0;
 
 /// How high on its walls a building looses its arrows, in world px.
 const WALL_HEIGHT: f32 = 60.0;
-/// And an anti-air gun, from the ends of its barrels.
-const GUN_HEIGHT: f32 = 44.0;
+/// Where the barrels of an anti-air gun end, the first age's and the next
+/// one's: how far out from its middle, in tiles, and how high up, in world px.
+const GUN_MUZZLES: [(f32, f32); 2] = [(0.47, 52.0), (0.7, 56.0)];
 /// The most arrows drawn for one volley.
 const MOST_IN_A_VOLLEY: u32 = 6;
 
@@ -151,7 +154,19 @@ impl Missile {
 
     /// Whether it is long, and drawn along its flight.
     fn points(self) -> bool {
-        matches!(self, Missile::Arrow | Missile::Bullet | Missile::Flak)
+        matches!(
+            self,
+            Missile::Arrow | Missile::Bullet | Missile::Flak | Missile::Bomb
+        )
+    }
+
+    /// Over the clips, but for a bomb: it is hidden in the fire of those that
+    /// fell before it.
+    fn layer(self) -> f32 {
+        match self {
+            Self::Bomb => layers::FOG - 0.35,
+            _ => layers::FOG - 0.1,
+        }
     }
 
     /// What one volley sounds like as it leaves, from the hands of soldiers
@@ -163,7 +178,9 @@ impl Missile {
             Self::Sling => Cue::Sling,
             Self::Stone(_) => Cue::Siege,
             Self::Bullet if tier >= 4 => Cue::Burst,
-            Self::Bullet | Self::Flak | Self::Bomb => Cue::Shot,
+            Self::Bullet => Cue::Shot,
+            Self::Flak => Cue::Flak,
+            Self::Bomb => Cue::BombFalls,
             Self::Shell { .. } if tier >= 4 => Cue::Gun,
             Self::Shell { .. } => Cue::Cannon,
         }
@@ -174,10 +191,12 @@ impl Missile {
     /// stone or a bullet only strikes.
     fn struck(self, water: bool) -> Cue {
         match self {
-            Self::Arrow | Self::Sling | Self::Flak => Cue::Hit,
+            Self::Arrow | Self::Sling => Cue::Hit,
             Self::Bullet => Cue::Bullet,
+            Self::Flak => Cue::Airburst,
             Self::Stone(_) | Self::Shell { .. } | Self::Bomb if water => Cue::Splash,
-            Self::Stone(_) | Self::Shell { .. } | Self::Bomb => Cue::Blast,
+            Self::Bomb => Cue::Bomb,
+            Self::Stone(_) | Self::Shell { .. } => Cue::Blast,
         }
     }
 }
@@ -329,6 +348,7 @@ pub fn loose_arrows(
     curved_network: Res<crate::render::curved_walls::CurvedWallNetwork>,
     visuals: Res<VisualMap>,
     poses: Query<(&CitizenVisual, &Transform)>,
+    guns: Query<&Activity>,
     server: Res<AssetServer>,
     mut art: Local<Option<Handle<Image>>>,
     // Blows each ranged unit had struck when last seen fighting (zero for
@@ -353,10 +373,12 @@ pub fn loose_arrows(
         let (missile, walls) = match shooter.entity_type {
             EntityType::Unit(unit) if info.unit_def(unit).is_some_and(|def| def.is_ranged()) => {
                 tier = info.tier_of(shooter.owner, unit);
-                (Missile::of(unit, tier), None)
+                let missile = Missile::of(unit, tier);
+                tier = heard_as(unit, tier);
+                (missile, None)
             }
             EntityType::Building(kind) => match info.building_def(kind) {
-                Some(def) if !def.anti_air.is_empty() => (Missile::Flak, Some(0.4)),
+                Some(def) if !def.anti_air.is_empty() => (Missile::Flak, Some(0.1)),
                 // A town center shoots while a temple arms it; a gate once
                 // fitted with arrow slits (its snapshot `combat` then says
                 // so, and an unfitted gate never has any).
@@ -454,7 +476,12 @@ pub fn loose_arrows(
         let (offset, needs_flash) = if let Some(up) = aloft(shooter, source) {
             (up, false)
         } else if missile == Missile::Flak && walls.is_some() {
-            (Vec2::Y * GUN_HEIGHT, true)
+            // It may still be turning.
+            let turret = visuals
+                .root(shooter.id)
+                .and_then(|root| guns.get(root).ok());
+            let heading = turret.map_or(AT_REST, Activity::heading);
+            (gun_muzzle(heading, tier), true)
         } else if let EntityType::Unit(unit) = shooter.entity_type {
             let (heading, water, delta) = pose(shooter, source, to - from);
             let offset = if water {
@@ -473,7 +500,12 @@ pub fn loose_arrows(
             ))
         .then_some(source);
         let (contact, water) = if let Some(up) = aloft(&target, target_site) {
-            (up, false)
+            // Shells burst all round what they are meant for.
+            let round = match missile {
+                Missile::Flak => flak_miss(shooter.id.0 as u32, combat.strikes),
+                _ => Vec2::ZERO,
+            };
+            (up + round, false)
         } else if let EntityType::Unit(unit) = target.entity_type {
             let (heading, water, delta) = pose(&target, target_site, from - to);
             let offset = if water {
@@ -501,7 +533,7 @@ pub fn loose_arrows(
                 (Missile::Bomb, Some(air)) => {
                     let place = crate::aircraft::FORMATION[k as usize];
                     let side = Vec2::from(air.heading).rotate(place);
-                    (from + side, to + side * 0.8)
+                    (from + side, to + bomb_spread(side, shooter.id.0))
                 }
                 _ => walls.map_or((from, to), |half| volley_spread(from, to, half, k)),
             };
@@ -512,14 +544,14 @@ pub fn loose_arrows(
                 missile,
             );
             // One report per volley. Check each end separately when it occurs.
-            if k == 0 && missile != Missile::Bomb && source.shown(fog.as_deref(), me) {
+            if k == 0 && source.shown(fog.as_deref(), me) {
                 sounds.write(WorldSound {
                     cue: missile.loosed(tier),
                     position: path.from,
                 });
             }
             let (place, angle) = path.at(0.);
-            let mut at = Transform::from_translation(place.extend(layers::FOG - 0.1));
+            let mut at = Transform::from_translation(place.extend(missile.layer()));
             if missile.points() {
                 at.rotation = Quat::from_rotation_z(angle);
             }
@@ -540,28 +572,84 @@ pub fn loose_arrows(
     *seen = now;
 }
 
-/// A burst on the ground at `grid` where something of `owner`'s has come
-/// down, or this high above it a puff of its smoke.
-pub(crate) fn burst(
+/// Where the barrels of an anti-air gun of this tier end that points this
+/// way, in world px from its ground point.
+fn gun_muzzle(heading: f32, tier: u8) -> Vec2 {
+    let (out, up) = GUN_MUZZLES[usize::from(tier >= 4)];
+    let end = Vec2::from_angle(heading) * out;
+    grid_to_screen(end.x, end.y) + Vec2::Y * up
+}
+
+/// The tier whose shots a `unit` of this one sounds like: the guns of any
+/// aircraft fire as fast as a machine gunner's.
+fn heard_as(unit: UnitType, tier: u8) -> u8 {
+    match unit {
+        UnitType::Squadron => 4,
+        _ => tier,
+    }
+}
+
+/// How far from what it is meant for a bomb lands that is let go this far to
+/// the side of its squadron's middle, in tiles. Each squadron aims a little
+/// off in its own way, or the second would hit the very spots of the first.
+fn bomb_spread(side: Vec2, squadron: u64) -> Vec2 {
+    side * 0.65 + Vec2::from_angle((squadron % 1000) as f32 * 2.4) * 0.5
+}
+
+/// Four numbers from 0 to 1 as if drawn by lot, the same for the same two.
+fn lots(a: u32, b: u32) -> [f32; 4] {
+    let mix = a
+        .wrapping_mul(0x9e37_79b1)
+        .wrapping_add(b.wrapping_mul(0x85eb_ca6b));
+    let mix = (mix ^ (mix >> 15)).wrapping_mul(0xc2b2_ae35);
+    let mix = mix ^ (mix >> 13);
+    [0, 8, 16, 24].map(|shift| ((mix >> shift) & 0xff) as f32 / 255.0)
+}
+
+/// How far from a squadron the `strike`th shell of gun number `gun` bursts, in
+/// world px: near enough to look meant for it, and never twice the same.
+fn flak_miss(gun: u32, strike: u32) -> Vec2 {
+    let [turn, away, ..] = lots(gun, strike);
+    let away = 12.0 + 40.0 * away;
+    Vec2::from_angle(TAU * turn) * Vec2::new(away, away * 0.7)
+}
+
+/// Play `clip`, `size` world px across, on the ground at `grid`, where an
+/// aircraft of `owner`'s has come down.
+pub(crate) fn play_clip(
     commands: &mut Commands,
     server: &AssetServer,
     (owner, grid): (Option<PlayerId>, Vec2),
-    height: f32,
+    clip: Clip,
+    size: f32,
 ) {
-    let (clip, size) = if height > 0.0 {
-        (Clip::Smoke, 30.)
-    } else {
-        (Clip::Blast, 92.)
-    };
+    let (image, at) = (effects::atlas(server), grid_to_screen(grid.x, grid.y));
+    let site = Endpoint { grid, owner };
+    Budget(0).spawn(commands, &image, site, at, clip, size, 0., false);
+}
+
+/// Let go of the `nth` puff of fire and smoke at `at`, in world px, where an
+/// aircraft of `owner`'s burns over `grid` or on it. No two look the same,
+/// so that many of them make one flame and one trail of smoke.
+pub(crate) fn burn(
+    commands: &mut Commands,
+    server: &AssetServer,
+    (owner, grid): (Option<PlayerId>, Vec2),
+    at: Vec2,
+    size: f32,
+    nth: u32,
+) {
+    let [turn, big, x, y] = lots(nth, 7);
+    let at = at + Vec2::new(14.0 * x - 7.0, 8.0 * y - 4.0);
     Budget(0).spawn(
         commands,
         &effects::atlas(server),
         Endpoint { grid, owner },
-        grid_to_screen(grid.x, grid.y) + Vec2::Y * height,
-        clip,
-        size,
-        0.,
-        false,
+        at,
+        Clip::Burning,
+        size * (0.78 + 0.46 * big),
+        TAU * turn,
+        nth.is_multiple_of(2),
     );
 }
 
@@ -586,7 +674,7 @@ pub fn fly_arrows(
     selection: Res<SelectionState>,
     fog: Option<Res<FogOfWar>>,
     mut arrows: Query<(Entity, &mut Arrow, &mut Transform, &Sprite)>,
-    mut effects: Query<(Entity, &mut Effect, &mut Sprite), Without<Arrow>>,
+    mut effects: Query<(Entity, &mut Effect, &mut Sprite, &mut Transform), Without<Arrow>>,
     mut sounds: MessageWriter<WorldSound>,
 ) {
     if *state.get() != GameState::InGame {
@@ -595,9 +683,9 @@ pub fn fly_arrows(
     let shown = |site: Endpoint| site.shown(fog.as_deref(), selection.active_player);
     let dt = time.delta_secs();
     let mut budget = Budget(0);
-    for (entity, mut effect, mut sprite) in &mut effects {
-        if shown(effect.site) && effect.advance(dt, &mut sprite) {
-            budget.0 += 1;
+    for (entity, mut effect, mut sprite, place) in &mut effects {
+        if shown(effect.site) && effect.advance(dt, &mut sprite, place) {
+            budget.0 += usize::from(effect.counts());
         } else {
             commands.entity(entity).despawn();
         }
@@ -672,7 +760,7 @@ mod tests {
         let muzzle = barrel(UnitType::Trebuchet, 4, right);
         assert!(muzzle.distance(Vec2::new(60., 55.)) < 0.1);
         for i in 0..16 {
-            let heading = std::f32::consts::TAU * i as f32 / 16.;
+            let heading = TAU * i as f32 / 16.;
             let (gun, contact) = hull(UnitType::HeavyWarship, heading, Vec2::X);
             assert!(contact.y < -12., "splash must stay below deck at {i}");
             assert!(gun.y > contact.y);
@@ -772,6 +860,8 @@ mod tests {
             (shell, 4, Cue::Gun),
             (Bullet, 3, Cue::Shot),
             (Bullet, 4, Cue::Burst),
+            (Flak, 3, Cue::Flak),
+            (Bomb, 2, Cue::BombFalls),
         ] {
             assert_eq!(missile.loosed(tier), cue, "{missile:?} of tier {tier}");
         }
@@ -781,6 +871,12 @@ mod tests {
         assert_eq!(Stone(6.).struck(false), Cue::Blast);
         assert_eq!(Stone(6.).struck(true), Cue::Splash);
         assert_eq!(shell.struck(true), Cue::Splash);
+        // A biplane has machine guns before the infantry does.
+        assert_eq!(Bullet.loosed(heard_as(UnitType::Squadron, 1)), Cue::Burst);
+        assert_eq!(Bullet.loosed(heard_as(UnitType::Archer, 3)), Cue::Shot);
+        assert_eq!(Flak.struck(false), Cue::Airburst);
+        assert_eq!(Bomb.struck(false), Cue::Bomb);
+        assert_eq!(Bomb.struck(true), Cue::Splash);
     }
 
     #[test]
@@ -795,6 +891,110 @@ mod tests {
         assert_eq!(squadron.between(true, false), Missile::Bomb);
         let rifle = Missile::of(UnitType::Archer, 3);
         assert_eq!(rifle.between(false, true), rifle);
+    }
+
+    #[test]
+    fn a_gun_fires_the_way_it_points_and_its_shells_burst_all_round() {
+        for tier in [3, 4] {
+            for turn in 0..8 {
+                let heading = turn as f32 * std::f32::consts::FRAC_PI_4;
+                let off = gun_muzzle(heading, tier) - gun_muzzle(heading + 3.1416, tier);
+                let way = Vec2::from_angle(heading);
+                let ahead = grid_to_screen(way.x, way.y);
+                assert!(off.normalize().distance(ahead.normalize()) < 1e-3);
+            }
+        }
+        // No two alike, and on every side of what they are meant for.
+        let bursts: Vec<Vec2> = (0..24).map(|strike| flak_miss(7, strike)).collect();
+        for (i, burst) in bursts.iter().enumerate() {
+            assert!(burst.length() > 7.0 && burst.length() < 53.0, "{burst}");
+            assert!(bursts[..i].iter().all(|other| other.distance(*burst) > 0.1));
+        }
+        for side in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
+            assert!(bursts.iter().any(|burst| burst.dot(side) > 5.0), "{side}");
+        }
+        assert_ne!(flak_miss(7, 1), flak_miss(8, 1));
+    }
+
+    #[test]
+    fn the_smoke_of_burning_planes_rises_and_leaves_room_for_the_battle() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        world.init_resource::<Time>();
+        world.init_resource::<SelectionState>();
+        world.init_resource::<Messages<WorldSound>>();
+        world.insert_resource(State::new(GameState::InGame));
+        // What twenty of them trail, and a shell about to land.
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<Image>();
+        let server = app.world().resource::<AssetServer>().clone();
+        for nth in 0..600 {
+            let site = (Some(PlayerId(2)), Vec2::ZERO);
+            burn(&mut world.commands(), &server, site, Vec2::ZERO, 50., nth);
+        }
+        world.flush();
+        let shell = Missile::Shell {
+            radius: 3.,
+            lobbed: false,
+        };
+        world.spawn((
+            Sprite::default(),
+            Arrow {
+                path: Flight::new(Vec2::ZERO, Vec2::X, 1., shell),
+                muzzle: None,
+                target: Endpoint {
+                    grid: Vec2::ZERO,
+                    owner: None,
+                },
+                water: false,
+                flip: false,
+                landing: None,
+            },
+        ));
+        let puffs = |world: &mut World| {
+            let mut puffs = world.query::<(&Effect, &Transform, &Sprite)>();
+            let puffs = puffs.iter(world).filter(|(puff, ..)| !puff.counts());
+            let look = |(_, at, sprite): (_, &Transform, &Sprite)| {
+                (at.translation.xy(), at.rotation, sprite.custom_size)
+            };
+            puffs.map(look).collect::<Vec<_>>()
+        };
+        let before = puffs(&mut world);
+        assert_eq!(before.len(), 600);
+        for (i, (at, turn, size)) in before.iter().enumerate() {
+            // Each near its place, and none like the one before it.
+            assert!(at.length() < 8.1, "{at}");
+            let size = size.unwrap().x;
+            assert!((39.0..62.1).contains(&size), "{size}");
+            assert!(i == 0 || (before[i - 1].0, before[i - 1].1) != (*at, *turn));
+        }
+        world
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_millis(500));
+        world.run_system_once(fly_arrows).unwrap();
+        for ((now, ..), (was, ..)) in puffs(&mut world).iter().zip(&before) {
+            assert_eq!((*now - *was).round(), Vec2::new(4., 16.));
+        }
+        let mut clips = world.query::<&Effect>();
+        assert_eq!(clips.iter(&world).filter(|clip| clip.counts()).count(), 1);
+    }
+
+    #[test]
+    fn squadrons_one_behind_the_other_hit_different_spots() {
+        let sides = crate::aircraft::FORMATION;
+        let spots: Vec<Vec2> = (2301..2307)
+            .flat_map(|squadron| sides.map(|side| bomb_spread(side, squadron)))
+            .collect();
+        for (i, spot) in spots.iter().enumerate() {
+            // On what they are meant for, or right beside it.
+            assert!(spot.length() < 1.6, "{spot}");
+            assert!(spots[..i].iter().all(|other| other.distance(*spot) > 0.05));
+        }
+        // Nor are they seen in front of the first ones' fire, as arrows are.
+        assert!(Missile::Bomb.layer() < Clip::Blast.layer());
+        assert!(Missile::Bomb.layer() > layers::AIRCRAFT);
+        assert!(Missile::Arrow.layer() > Clip::Blast.layer());
     }
 
     #[test]

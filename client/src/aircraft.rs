@@ -1,24 +1,37 @@
-//! Aircraft in flight: a squadron is three planes in formation, drawn high
-//! over the ground it is really over, with their shadows on that ground. It
-//! climbs away from its base and comes down to it, loses a plane for each
-//! third of its hit points, and falls out of the sky when it is shot down.
+//! Aircraft: a squadron is three planes in formation, drawn high over the
+//! ground it is really over, with their shadows on that ground. It climbs
+//! away from its base and comes down to it, leans into its turns, loses a
+//! plane for each third of its hit points, and falls out of the sky, burning,
+//! when it is shot down. For each squadron that is at home a plane stands on
+//! the airfield's apron.
 //!
-//! The planes are flat stand-ins (`tools/art/placeholders.py`) laid on the
-//! grid's plane and turned the way they fly, until their models are made:
-//! see "Aircraft" in AGENTS.md. Presentation only.
+//! The planes' sheets hold poses, not steps in time (`tools/art/blender/
+//! aircraft.py`): eight rows, and along each the turn from its heading to the
+//! next one's. [`pose`] finds the nearest. What is missing to the real
+//! heading, up to 6 degrees, is made up by turning the picture on the
+//! ground's plane, so a turn is smooth.
+//!
+//! Presentation only.
 
 use std::collections::HashMap;
-use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_4};
+use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_4, TAU};
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
-use shared::{AirState, EntityId, EntitySnapshot, PlayerId, WorldSnapshot};
+use bevy::sprite::Anchor;
+use shared::{
+    AirState, BuildingType, Culture, EntityId, EntitySnapshot, EntityType, PlayerId, UnitType,
+    WorldSnapshot,
+};
 
-use crate::game_state::GameState;
+use crate::arrows::{burn, play_clip, Clip};
+use crate::fog::FogOfWar;
+use crate::game_state::{GameState, PlayerCultures};
+use crate::input::SelectionState;
 use crate::iso::{grid_to_screen, screen_to_grid, TILE_H, TILE_W};
-use crate::overlays::{team_layer_sprite, team_tint, TeamLayer};
-use crate::presentation::SimVisual;
-use crate::render::layers;
+use crate::overlays::{team_tint, TeamLayer};
+use crate::presentation::{depth, SimVisual};
+use crate::render::{atlas_index, layers, ArtAssets, CitizenAnim, CitizenArt, SheetAnim};
 use crate::session::SimSession;
 use crate::sound::{Cue, WorldSound};
 
@@ -26,22 +39,41 @@ use crate::sound::{Cue, WorldSound};
 pub(crate) const ALTITUDE: f32 = 84.0;
 /// How far from its base it is up there, in tiles.
 const CLIMB: f32 = 8.0;
+/// Over the last of that it takes shape as it leaves the ground, and is lost
+/// from sight again as it lands: from and to, in tiles.
+const LIFT_OFF: [f32; 2] = [0.8, 2.6];
 /// Planes in a squadron.
 const PLANES: usize = 3;
 /// Each one's place in the formation, in tiles ahead and to the left of its
 /// middle: the leader, and one behind each wing.
 pub(crate) const FORMATION: [Vec2; PLANES] = [
-    Vec2::new(0.6, 0.0),
-    Vec2::new(-0.5, 1.1),
-    Vec2::new(-0.5, -1.1),
+    Vec2::new(0.8, 0.0),
+    Vec2::new(-0.55, 1.4),
+    Vec2::new(-0.55, -1.4),
 ];
-/// A plane's picture, in tiles a side.
-const PLANE: f32 = 1.6;
+/// How close together they are as they take off, of that.
+const CLOSE: f32 = 0.45;
+/// The ground a shadow's picture shows, in tiles a side (`PLANFORM` in
+/// aircraft.py), and how dark it is.
+const SHADOW_TILES: f32 = 1.8;
+const SHADE: f32 = 0.34;
 /// What lies flat on the grid's plane, turned an eighth and then scaled by
 /// this, is as `grid_to_screen` projects it.
 const FLATTEN: Vec3 = Vec3::new(TILE_W * FRAC_1_SQRT_2, TILE_H * FRAC_1_SQRT_2, 1.0);
 /// The shadows, under everything that stands on the ground.
 const SHADOWS: f32 = layers::GROUND_DECAL + 0.1;
+/// Its owner's colours are drawn this far over a plane, and the next plane in
+/// front of it this far.
+const COLOURS: f32 = 1.0e-5;
+const IN_FRONT: f32 = 2.0e-5;
+/// Headings in a sheet of planes in the air, from one row to the next
+/// (`STEPS` in aircraft.py). A turn's has as many for each of its banks.
+pub(crate) const STEPS: usize = 4;
+/// The banks a turn is drawn at, in degrees (`BANKS` in aircraft.py).
+pub(crate) const BANKS: [f32; 2] = [16.0, 32.0];
+/// The turn that takes the steepest of them, in radians a second: about what
+/// a Biplane needs to circle.
+const HARD_TURN: f32 = 2.0;
 /// Snapshots further apart than this, in ticks, are a jump in time (a
 /// replay's), not a fight in which something was shot down.
 const JUMP: u64 = 100;
@@ -51,15 +83,23 @@ fn drawn_angle(heading: Vec2) -> f32 {
     heading.to_angle() + FRAC_PI_4
 }
 
+/// How far a squadron at `grid` is from its base, in tiles. As far as makes
+/// no difference while it has none.
+fn away(snapshot: &WorldSnapshot, air: &AirState, grid: Vec2) -> f32 {
+    let base = air.base.and_then(|id| find(snapshot, id));
+    base.map_or(CLIMB, |base| grid.distance(place_of(base)))
+}
+
+/// 0 up to `from`, 1 past `to`, and smoothly between.
+fn ease([from, to]: [f32; 2], x: f32) -> f32 {
+    let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 /// How high a squadron at `grid` flies: up from its base and down to it over
 /// the last few tiles, and high everywhere else.
 pub(crate) fn height(snapshot: &WorldSnapshot, air: &AirState, grid: Vec2) -> f32 {
-    let base = air.base.and_then(|id| find(snapshot, id));
-    let away = base.map_or(CLIMB, |base| {
-        grid.distance(Vec2::new(base.position[0], base.position[2]))
-    });
-    let t = (away / CLIMB).clamp(0.0, 1.0);
-    ALTITUDE * t * t * (3.0 - 2.0 * t)
+    ALTITUDE * ease([0.0, CLIMB], away(snapshot, air, grid))
 }
 
 /// How many of its planes a squadron still has at this share of its health.
@@ -72,28 +112,158 @@ fn find(snapshot: &WorldSnapshot, id: EntityId) -> Option<&EntitySnapshot> {
     Some(&snapshot.entities[index])
 }
 
+fn place_of(entity: &EntitySnapshot) -> Vec2 {
+    Vec2::new(entity.position[0], entity.position[2])
+}
+
 fn health(entity: &EntitySnapshot) -> f32 {
     let (left, most) = entity.health.unwrap_or((1, 1));
     left as f32 / most.max(1) as f32
 }
 
-/// The pictures of one tier's planes.
-#[derive(Clone)]
-struct Look {
-    base: Handle<Image>,
-    team: Handle<Image>,
+/// The row and the step in a sheet of eight rows of `steps` headings each
+/// that is nearest to `angle`, and the angle that is left to it.
+fn pose(angle: f32, steps: usize) -> (usize, usize, f32) {
+    let all = 8 * steps;
+    let step = TAU / all as f32;
+    let nearest = (angle / step).round();
+    let index = (nearest as i64).rem_euclid(all as i64) as usize;
+    (index / steps, index % steps, angle - nearest * step)
 }
 
-fn look(server: &AssetServer, tier: u8) -> Look {
-    let name = if tier > 1 {
-        "squadron_modern"
-    } else {
-        "squadron_industrial"
+/// Which of the [`BANKS`] a plane is drawn at that leans this far, in
+/// degrees, or `None` if it is as good as level. It holds the one it has,
+/// `now`, until it is well past halfway to the next.
+fn lean(bank: f32, now: Option<usize>) -> Option<usize> {
+    const SLACK: f32 = 2.5;
+    let bank = bank.abs();
+    let nearest = |bank: f32| {
+        let middle = (BANKS[0] + BANKS[1]) / 2.0;
+        (bank > BANKS[0] / 2.0).then_some(usize::from(bank > middle))
     };
-    let load = |layer: &str| server.load(format!("sprites/aircraft/{name}_{layer}.png"));
-    Look {
-        base: load("base"),
-        team: load("team"),
+    if [bank - SLACK, bank + SLACK].map(nearest).contains(&now) {
+        now
+    } else {
+        nearest(bank)
+    }
+}
+
+/// Which planes a squadron has: its owner's culture and its tier's era.
+type Look = (Culture, u8);
+
+fn art_of(art: Option<&ArtAssets>, look: Look) -> Option<&CitizenArt> {
+    art?.unit(UnitType::Squadron, look.0, look.1)
+}
+
+/// The sheet of one of its clips, once it is here.
+fn sheet(art: Option<&ArtAssets>, look: Look, anim: CitizenAnim) -> Option<&SheetAnim> {
+    let art = art_of(art, look)?;
+    art.has(anim).then(|| art.anim(anim)).filter(|s| s.here)
+}
+
+/// A cell of a sheet: its row, and which one along it.
+type Cell<'a> = (&'a SheetAnim, usize, usize);
+
+/// The cell of `anim`'s sheet nearest to `angle`, for the clips that are all
+/// headings.
+fn cell(
+    art: Option<&ArtAssets>,
+    look: Look,
+    anim: CitizenAnim,
+    angle: f32,
+) -> Option<(Cell<'_>, f32)> {
+    let sheet = sheet(art, look, anim)?;
+    let (row, step, rest) = pose(angle, sheet.frames);
+    Some(((sheet, row, step), rest))
+}
+
+/// The sprites of planes and of their owners' colours. Their own code moves
+/// them.
+type Sprites<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static mut Sprite,
+        &'static mut Anchor,
+        &'static mut Visibility,
+    ),
+    Without<SimVisual>,
+>;
+
+/// A plane drawn from a sheet, whether it flies, falls, stands or lies there:
+/// its sprite, and its owner's colours over it.
+#[derive(Clone, Copy)]
+struct Plane {
+    body: Entity,
+    team: Entity,
+}
+
+impl Plane {
+    /// One with nothing to see until [`Self::show`] says from what.
+    fn spawn(commands: &mut Commands, tint: Color, at: Transform) -> Self {
+        let team = commands
+            .spawn((
+                TeamLayer { tint },
+                Sprite::from_color(tint, Vec2::ONE),
+                Transform::from_xyz(0.0, 0.0, COLOURS),
+            ))
+            .id();
+        let body = commands
+            .spawn((Sprite::default(), at, Visibility::Hidden))
+            .add_child(team)
+            .id();
+        Self { body, team }
+    }
+
+    /// Draw it from this cell, this solid, or not at all.
+    fn show(self, sprites: &mut Sprites, cell: Option<Cell>, alpha: f32) {
+        if let Ok((.., mut shown)) = sprites.get_mut(self.body) {
+            shown.set_if_neq(match cell {
+                Some(_) => Visibility::Inherited,
+                None => Visibility::Hidden,
+            });
+        }
+        let Some((sheet, row, column)) = cell else {
+            return;
+        };
+        let index = atlas_index(row, column, sheet.frames, sheet.directions);
+        let layers = [
+            (self.body, Some(&sheet.layers.base)),
+            (self.team, sheet.layers.team.as_ref()),
+        ];
+        for (entity, image) in layers {
+            let (Some(image), Ok((mut sprite, mut anchor, _))) = (image, sprites.get_mut(entity))
+            else {
+                continue;
+            };
+            anchor.set_if_neq(sheet.anchor);
+            // Only a sprite that changes is looked at again to be drawn.
+            let atlas = sprite.texture_atlas.as_ref();
+            let same = sprite.image == *image
+                && sprite.color.alpha() == alpha
+                && atlas.is_some_and(|atlas| atlas.index == index && atlas.layout == sheet.layout);
+            if !same {
+                sprite.image = image.clone();
+                sprite.custom_size = Some(sheet.size);
+                sprite.color.set_alpha(alpha);
+                sprite.texture_atlas = Some(TextureAtlas {
+                    layout: sheet.layout.clone(),
+                    index,
+                });
+            }
+        }
+    }
+}
+
+/// The shape of the shadow of a plane of this look, nose along x.
+fn shadow(server: &AssetServer, art: Option<&ArtAssets>, look: Look) -> Sprite {
+    let era = art.and_then(|art| art.era_key(look.1));
+    let era = era.unwrap_or("industrial");
+    Sprite {
+        image: server.load(format!("sprites/aircraft/squadron_{era}_shadow.png")),
+        custom_size: Some(Vec2::splat(SHADOW_TILES)),
+        color: Color::WHITE.with_alpha(SHADE),
+        ..default()
     }
 }
 
@@ -104,16 +274,45 @@ pub(crate) struct Unmade;
 /// The planes and shadows under a squadron's root.
 #[derive(Component)]
 pub(crate) struct Squadron {
-    tier: u8,
+    pub(crate) look: Look,
     owner: Option<PlayerId>,
-    /// What lies flat on the ground's plane: the planes, lifted off it, and
-    /// their shadows on it.
+    /// What lies flat on the ground's plane: where the planes are, lifted off
+    /// it, and their shadows on it.
     flat: [Entity; 2],
     /// Under each of those, what turns the way they fly.
     turned: [Entity; 2],
-    planes: [[Entity; PLANES]; 2],
+    planes: [Plane; PLANES],
+    shadows: [Entity; PLANES],
     /// How many were flying when last looked at.
     left: usize,
+    /// How far it leans to its left, in degrees, and the bank it is drawn at.
+    bank: f32,
+    drawn: Option<usize>,
+}
+
+impl Squadron {
+    /// The clip its planes are drawn from.
+    pub(crate) fn anim(&self) -> CitizenAnim {
+        match self.drawn {
+            None => CitizenAnim::Fly,
+            Some(_) if self.bank > 0.0 => CitizenAnim::Left,
+            Some(_) => CitizenAnim::Right,
+        }
+    }
+
+    /// The cell its planes are drawn from that fly this way: level, while the
+    /// sheet for the turn is on its way.
+    fn cell<'a>(
+        &self,
+        art: Option<&'a ArtAssets>,
+        (row, step): (usize, usize),
+    ) -> Option<Cell<'a>> {
+        let turning = sheet(art, self.look, self.anim());
+        match (self.drawn, turning) {
+            (Some(bank), Some(sheet)) => Some((sheet, row, bank * STEPS + step)),
+            _ => Some((sheet(art, self.look, CitizenAnim::Fly)?, row, step)),
+        }
+    }
 }
 
 /// The root of a squadron's visual: nothing to see itself, at the ground it
@@ -146,62 +345,24 @@ pub(crate) fn spawn_root(
     (root, ALTITUDE + 30.0)
 }
 
-/// Three planes in their places, or their shadows, turning together on the
-/// ground's plane.
-fn spawn_formation(
+/// What lies on the ground's plane under `root` at this depth, turning
+/// together, with `held` on it.
+fn spawn_flat(
     commands: &mut Commands,
     root: Entity,
-    look: &Look,
-    owner: Option<PlayerId>,
     depth: f32,
-    shadow: bool,
-) -> (Entity, Entity, [Entity; PLANES]) {
-    let hold = |at: Transform| (at, Visibility::default());
-    let flat = commands
-        .spawn(hold(
-            Transform::from_xyz(0.0, 0.0, depth).with_scale(FLATTEN),
-        ))
+    held: &[Entity; PLANES],
+) -> (Entity, Entity) {
+    let turned = commands
+        .spawn((Transform::default(), Visibility::default()))
+        .add_children(held)
         .id();
-    let turned = commands.spawn(hold(Transform::default())).id();
-    let planes = FORMATION.map(|place| {
-        let plane = spawn_plane(commands, look, owner, shadow);
-        commands
-            .entity(plane)
-            .insert(Transform::from_translation(place.extend(0.0)));
-        plane
-    });
-    commands.entity(turned).add_children(&planes);
-    commands.entity(flat).add_child(turned);
-    commands.entity(root).add_child(flat);
-    (flat, turned, planes)
-}
-
-/// One plane, its nose along the x of whatever it is put on, or its shadow.
-fn spawn_plane(
-    commands: &mut Commands,
-    look: &Look,
-    owner: Option<PlayerId>,
-    shadow: bool,
-) -> Entity {
-    let body = Sprite {
-        image: look.base.clone(),
-        custom_size: Some(Vec2::splat(PLANE)),
-        color: if shadow {
-            Color::srgba(0.0, 0.0, 0.0, 0.32)
-        } else {
-            Color::WHITE
-        },
-        ..default()
-    };
-    if shadow {
-        return commands.spawn(body).id();
-    }
-    let tint = team_tint(owner);
-    let team = team_layer_sprite(&body, look.team.clone(), tint);
-    commands
-        .spawn(body)
-        .with_child((TeamLayer { tint }, team, Transform::from_xyz(0., 0., 1e-5)))
-        .id()
+    let at = Transform::from_xyz(0.0, 0.0, depth).with_scale(FLATTEN);
+    let flat = commands
+        .spawn((at, Visibility::default(), ChildOf(root)))
+        .add_child(turned)
+        .id();
+    (flat, turned)
 }
 
 /// Put the planes on the squadrons that have none yet, or whose owner has
@@ -210,38 +371,48 @@ pub(crate) fn make_planes(
     mut commands: Commands,
     session: NonSend<SimSession>,
     server: Res<AssetServer>,
+    art: Option<Res<ArtAssets>>,
+    cultures: Res<PlayerCultures>,
     new: Query<(Entity, &SimVisual), With<Unmade>>,
     made: Query<(Entity, &SimVisual, &Squadron), Without<Unmade>>,
 ) {
     let (Some(info), Some(snapshot)) = (session.info.as_ref(), session.current.as_ref()) else {
         return;
     };
+    let art = art.as_deref();
     let mut make = |root: Entity, visual: &SimVisual, old: Option<&Squadron>| {
         let Some(entity) = find(snapshot, visual.sim_id) else {
             return;
         };
         let owner = entity.owner;
-        let tier = info.tier_of(owner, shared::UnitType::Squadron);
+        let look = (cultures.of(owner), info.look_era(owner, UnitType::Squadron));
         if let Some(old) = old {
-            if old.tier == tier {
+            // Not before there is something of the new ones to draw.
+            if old.look == look || !art_of(art, look).is_none_or(CitizenArt::any_here) {
                 return;
             }
             for flat in old.flat {
                 commands.entity(flat).despawn();
             }
         }
-        let look = look(&server, tier);
-        let mut formation =
-            |depth, shadow| spawn_formation(&mut commands, root, &look, owner, depth, shadow);
-        let (flat, turned, planes) = formation(0.0, false);
-        let (under, turning, shadows) = formation(SHADOWS - layers::AIRCRAFT, true);
+        let tint = team_tint(owner);
+        let planes = [(); PLANES].map(|()| Plane::spawn(&mut commands, tint, default()));
+        let shape = shadow(&server, art, look);
+        let shadows = [(); PLANES].map(|()| commands.spawn(shape.clone()).id());
+        let bodies = planes.map(|plane| plane.body);
+        let (flat, turned) = spawn_flat(&mut commands, root, 0.0, &bodies);
+        let below = SHADOWS - layers::AIRCRAFT;
+        let (under, turning) = spawn_flat(&mut commands, root, below, &shadows);
         commands.entity(root).remove::<Unmade>().insert(Squadron {
-            tier,
+            look,
             owner,
             flat: [flat, under],
             turned: [turned, turning],
-            planes: [planes, shadows],
+            planes,
+            shadows,
             left: flying(health(entity)),
+            bank: 0.0,
+            drawn: None,
         });
     };
     for (root, visual) in &new {
@@ -256,19 +427,25 @@ pub(crate) fn make_planes(
 pub(crate) struct LastSeen {
     tick: u64,
     revealed: bool,
-    from: Falling,
+    from: Hit,
     left: usize,
 }
 
-/// Where a plane was when it was hit, and which way it was going.
+/// Where a squadron was when it was hit, and which way it was going.
 #[derive(Clone, Copy)]
-struct Falling {
+struct Hit {
     grid: Vec2,
     lift: f32,
     heading: Vec2,
+    /// How far apart its planes were, of [`FORMATION`].
+    apart: f32,
     owner: Option<PlayerId>,
-    tier: u8,
+    look: Look,
 }
+
+/// A plane in view: how far back on the map it is, its sprite, and the depth
+/// of its squadron's root.
+type InView = (f32, Entity, f32);
 
 /// Turn and lift each formation, and let the planes it has lost fall.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -278,76 +455,117 @@ pub(crate) fn fly(
     state: Res<State<GameState>>,
     session: NonSend<SimSession>,
     server: Res<AssetServer>,
+    art: Option<Res<ArtAssets>>,
     mut squadrons: Query<(&SimVisual, &Transform, &mut Squadron)>,
-    mut parts: Query<(&mut Transform, &mut Visibility), Without<SimVisual>>,
+    mut parts: Query<&mut Transform, Without<SimVisual>>,
+    mut sprites: Sprites,
+    mut sounds: MessageWriter<WorldSound>,
     mut clock: Local<f32>,
-    mut seen: Local<HashMap<EntityId, LastSeen>>,
+    (mut seen, mut in_view): (Local<HashMap<EntityId, LastSeen>>, Local<Vec<InView>>),
 ) {
     let Some(snapshot) = session.current.as_ref() else {
         seen.clear();
         return;
     };
-    if *state.get() == GameState::InGame {
-        *clock += time.delta_secs();
-    }
+    let art = art.as_deref();
+    let dt = match state.get() {
+        GameState::InGame => time.delta_secs(),
+        _ => 0.0,
+    };
+    *clock += dt;
     let alpha = session.alpha.clamp(0.0, 1.0);
     let mut now = HashMap::with_capacity(seen.len());
     for (visual, place, mut squadron) in &mut squadrons {
         let Some(entity) = find(snapshot, visual.sim_id) else {
             continue;
         };
-        // One at home is indoors, and hidden with its root. It takes off with
-        // as many planes as are mended by then.
+        // One at home is on the apron ([`park`]), and its root hidden. It
+        // takes off with as many planes as are mended by then.
         let left = flying(health(entity));
         let Some(air) = entity.air.filter(|air| air.phase.airborne()) else {
-            squadron.left = left;
+            (squadron.left, squadron.bank, squadron.drawn) = (left, 0.0, None);
             continue;
         };
         let grid = screen_to_grid(place.translation.truncate());
-        let lift = height(snapshot, &air, grid);
+        let away = away(snapshot, &air, grid);
+        let (up, solid) = (ease([0.0, CLIMB], away), ease(LIFT_OFF, away));
         let toward = Vec2::from(air.heading);
-        let heading = session
+        let before = session
             .previous
             .as_ref()
-            .and_then(|before| find(before, visual.sim_id)?.air)
-            .map_or(toward, |before| {
-                Vec2::from(before.heading).lerp(toward, alpha)
-            })
+            .and_then(|was| Some((was.tick, find(was, visual.sim_id)?.air?.heading)));
+        let heading = before
+            .map_or(toward, |(_, was)| Vec2::from(was).lerp(toward, alpha))
             .try_normalize()
             .unwrap_or(toward);
-        for (i, up) in [lift, 0.0].into_iter().enumerate() {
-            if let Ok((mut at, _)) = parts.get_mut(squadron.flat[i]) {
-                at.translation.y = up;
+        let turn = before.map_or(0.0, |(tick, was)| {
+            let ticks = snapshot.tick.saturating_sub(tick).max(1) as f32;
+            Vec2::from(was).angle_to(toward) * session.tick_rate as f32 / ticks
+        });
+        let wanted = (turn / HARD_TURN).clamp(-1.0, 1.0) * BANKS[1];
+        squadron.bank += (wanted - squadron.bank) * (1.0 - (-3.5 * dt).exp());
+        squadron.drawn = lean(squadron.bank, squadron.drawn);
+
+        let turned = Quat::from_rotation_z(drawn_angle(heading));
+        for (i, y) in [ALTITUDE * up, 0.0].into_iter().enumerate() {
+            if let Ok(mut at) = parts.get_mut(squadron.flat[i]) {
+                at.translation.y = y;
             }
-            if let Ok((mut at, _)) = parts.get_mut(squadron.turned[i]) {
-                at.rotation = Quat::from_rotation_z(drawn_angle(heading));
+            if let Ok(mut at) = parts.get_mut(squadron.turned[i]) {
+                at.rotation = turned;
             }
         }
+        let (row, step, rest) = pose(heading.to_angle(), STEPS);
+        let cell = squadron.cell(art, (row, step));
+        // A picture as it is seen, not one laid on the ground's plane like
+        // what holds it: that undone, but for what the sheet lacks.
+        let upright = turned.inverse() * Quat::from_rotation_z(rest);
+        let apart = CLOSE + (1.0 - CLOSE) * up;
         for i in 0..PLANES {
             // Each drifts a little about its place, all in their own time.
             let beat = *clock * 1.9 + i as f32 * 2.1 + entity.id.0 as f32;
             let drift = Vec2::new((beat * 0.7).sin() * 0.05, beat.sin() * 0.06);
-            for plane in [squadron.planes[0][i], squadron.planes[1][i]] {
-                if let Ok((mut at, mut shown)) = parts.get_mut(plane) {
-                    at.translation = (FORMATION[i] + drift).extend(at.translation.z);
-                    shown.set_if_neq(if i < left {
-                        Visibility::Inherited
-                    } else {
-                        Visibility::Hidden
-                    });
+            let at = FORMATION[i] * apart + drift;
+            let Plane { body, .. } = squadron.planes[i];
+            if let Ok(mut place) = parts.get_mut(body) {
+                let z = place.translation.z;
+                *place = Transform {
+                    translation: at.extend(z),
+                    rotation: upright,
+                    scale: 1.0 / FLATTEN,
+                };
+            }
+            if let Ok(mut place) = parts.get_mut(squadron.shadows[i]) {
+                place.translation = at.extend(0.0);
+                place.scale.y = squadron.bank.to_radians().cos();
+            }
+            squadron.planes[i].show(&mut sprites, cell.filter(|_| i < left), solid);
+            if let Ok((mut shade, _, mut shown)) = sprites.get_mut(squadron.shadows[i]) {
+                if shade.color.alpha() != SHADE * solid {
+                    shade.color.set_alpha(SHADE * solid);
                 }
+                shown.set_if_neq(if i < left {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                });
+            }
+            if i < left && visual.revealed {
+                let at = grid + heading.rotate(at);
+                in_view.push((at.x + at.y, body, place.translation.z));
             }
         }
-        let from = Falling {
+        let from = Hit {
             grid,
-            lift,
+            lift: ALTITUDE * up,
             heading,
+            apart,
             owner: squadron.owner,
-            tier: squadron.tier,
+            look: squadron.look,
         };
         if visual.revealed {
             for plane in left..squadron.left {
-                fall(&mut commands, &server, from, plane);
+                fall(&mut commands, &server, art, from, plane, true);
             }
         }
         squadron.left = left;
@@ -361,107 +579,350 @@ pub(crate) fn fly(
             },
         );
     }
+    // The nearer in front, each with its own colours on it.
+    in_view.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    for (rank, (_, body, root)) in in_view.drain(..).enumerate() {
+        if let Ok(mut place) = parts.get_mut(body) {
+            place.translation.z = layers::AIRCRAFT - root + rank as f32 * IN_FRONT;
+        }
+    }
     // Shot down: those in the air a moment ago that are gone altogether.
     for (id, last) in seen.drain() {
         let since = snapshot.tick.checked_sub(last.tick);
         if last.revealed && since.is_some_and(|ticks| ticks <= JUMP) && find(snapshot, id).is_none()
         {
+            // Its engine cuts out, and it is heard to hit the ground.
+            let from = last.from;
+            sounds.write(WorldSound {
+                cue: Cue::ShotDown,
+                position: grid_to_screen(from.grid.x, from.grid.y) + Vec2::Y * from.lift,
+            });
             for plane in 0..last.left {
-                fall(&mut commands, &server, last.from, plane);
+                fall(&mut commands, &server, art, from, plane, false);
             }
         }
     }
     *seen = now;
 }
 
-/// A plane coming down.
+/// Where an airfield's squadrons stand while they are at home, in tiles from
+/// its middle, and which way their noses point, in degrees (`STANDS` in
+/// `tools/art/blender/industrial_air.py`).
+const STANDS: [(Vec2, f32); 3] = [
+    (Vec2::new(-1.5, -0.5), 246.0),
+    (Vec2::new(0.12, -0.24), 246.0),
+    (Vec2::new(1.62, -0.5), 246.0),
+];
+
+/// The apron of an airfield, with a plane on each stand while its squadron is
+/// at home.
 #[derive(Component)]
-pub(crate) struct Wreck {
+pub(crate) struct Apron {
+    planes: [Plane; STANDS.len()],
+    /// What stands on each.
+    pub(crate) looks: [Option<Look>; STANDS.len()],
+}
+
+impl Apron {
+    /// The planes for the stands of the airfield at `root`.
+    pub(crate) fn lay(commands: &mut Commands, root: Entity, owner: Option<PlayerId>) {
+        let planes = STANDS.map(|(at, _)| {
+            // Over the airfield and the light on it, the nearer in front.
+            let z = 5.0e-5 - (at.x + at.y) * 1.0e-5;
+            let place = grid_to_screen(at.x, at.y).extend(z);
+            Plane::spawn(
+                commands,
+                team_tint(owner),
+                Transform::from_translation(place),
+            )
+        });
+        commands
+            .entity(root)
+            .add_children(&planes.map(|plane| plane.body))
+            .insert(Self {
+                planes,
+                looks: default(),
+            });
+    }
+}
+
+/// Stand the squadrons that are at home on their airfields' aprons. Each has
+/// a stand of its own, so an empty one says which are out.
+pub(crate) fn park(
+    session: NonSend<SimSession>,
+    art: Option<Res<ArtAssets>>,
+    cultures: Res<PlayerCultures>,
+    mut aprons: Query<(&SimVisual, &mut Apron)>,
+    mut sprites: Sprites,
+) {
+    if aprons.is_empty() {
+        return;
+    }
+    let (Some(info), Some(snapshot)) = (session.info.as_ref(), session.current.as_ref()) else {
+        return;
+    };
+    let art = art.as_deref();
+    // By their base, in the order they were trained.
+    let mut living: HashMap<EntityId, Vec<&EntitySnapshot>> = HashMap::new();
+    for squadron in &snapshot.entities {
+        if let Some(base) = squadron.air.and_then(|air| air.base) {
+            living.entry(base).or_default().push(squadron);
+        }
+    }
+    for (visual, mut apron) in &mut aprons {
+        let lives = living.get(&visual.sim_id).map_or(&[][..], |lives| lives);
+        for (i, (_, degrees)) in STANDS.into_iter().enumerate() {
+            let home = lives.get(i).filter(|_| visual.revealed);
+            let look = home
+                .filter(|squadron| !squadron.airborne())
+                .map(|squadron| {
+                    let owner = squadron.owner;
+                    (cultures.of(owner), info.look_era(owner, UnitType::Squadron))
+                });
+            let stand = |look| cell(art, look, CitizenAnim::Idle, f32::to_radians(degrees));
+            let new = look.and_then(stand);
+            // Its old look, until there is something of the new one.
+            if apron.looks[i] != look
+                && (new.is_some() || look.is_none() || apron.looks[i].is_none())
+            {
+                apron.looks[i] = look;
+            }
+            let shown = new.or_else(|| apron.looks[i].and_then(stand));
+            apron.planes[i].show(&mut sprites, shown.map(|(cell, _)| cell), 1.0);
+        }
+    }
+}
+
+/// A plane coming down. Its shadow is held by its sprite.
+#[derive(Component)]
+pub(crate) struct Shot {
     grid: Vec2,
     lift: f32,
     /// Tiles a second along the ground, and world px a second down.
     along: Vec2,
     down: f32,
+    /// Where its nose points, and how fast it spins, in radians.
+    angle: f32,
     spin: f32,
     owner: Option<PlayerId>,
-    /// Seconds to its next puff of smoke.
-    smoke: f32,
-    turned: Entity,
+    look: Look,
+    /// World px to its next puff of fire and smoke.
+    fire: f32,
+    /// Whether it is still to be heard as it lands.
+    unheard: bool,
+    plane: Plane,
+    /// What lies flat on the ground under it, and the shadow turning there.
+    shadow: [Entity; 2],
 }
+
+/// What is left of one that came down on open land.
+#[derive(Component)]
+pub(crate) struct Wreck {
+    grid: Vec2,
+    angle: f32,
+    owner: Option<PlayerId>,
+    look: Look,
+    age: f32,
+    /// Seconds to its next one.
+    fire: f32,
+    plane: Plane,
+}
+
+/// Seconds a wreck burns, how long it lies there in all, and how long it
+/// takes to fade at the end of that.
+const BURNS: f32 = 9.0;
+const LIES: f32 = 22.0;
+const FADES: f32 = 3.0;
+/// The most of them at a time. The oldest go first.
+const WRECKS: usize = 24;
+/// World px between the puffs of a plane that falls.
+const PUFF: f32 = 8.0;
 
 /// Start the `plane`th of a formation falling.
-fn fall(commands: &mut Commands, server: &AssetServer, from: Falling, plane: usize) {
-    let grid = from.grid + from.heading.rotate(FORMATION[plane]);
-    let body = spawn_plane(commands, &look(server, from.tier), from.owner, false);
-    let turned = commands
-        .spawn((
-            Transform::from_rotation(Quat::from_rotation_z(drawn_angle(from.heading))),
-            Visibility::default(),
-        ))
-        .add_child(body)
-        .id();
+fn fall(
+    commands: &mut Commands,
+    server: &AssetServer,
+    art: Option<&ArtAssets>,
+    from: Hit,
+    plane: usize,
+    unheard: bool,
+) {
     // Each its own way.
-    let side = [0.4, 1.0, -1.0][plane];
-    commands
+    let side = [0.5, 1.0, -1.0][plane];
+    let body = Plane::spawn(commands, team_tint(from.owner), default());
+    let turned = commands.spawn(shadow(server, art, from.look)).id();
+    let flat = commands
         .spawn((
-            Wreck {
-                grid,
-                lift: from.lift,
-                along: from.heading * 5.0 + from.heading.perp() * side,
-                down: 6.0,
-                spin: 4.5 * side,
-                owner: from.owner,
-                smoke: 0.0,
-                turned,
-            },
-            Transform::from_translation(at_height(grid, from.lift)).with_scale(FLATTEN),
+            Transform::default(),
             Visibility::default(),
+            ChildOf(body.body),
         ))
-        .add_child(turned);
+        .add_child(turned)
+        .id();
+    commands.entity(body.body).insert(Shot {
+        grid: from.grid + from.heading.rotate(FORMATION[plane] * from.apart),
+        lift: from.lift,
+        along: from.heading * 4.5 + from.heading.perp() * side,
+        down: 4.0,
+        angle: from.heading.to_angle(),
+        spin: 4.2 * side,
+        owner: from.owner,
+        look: from.look,
+        fire: 0.0,
+        unheard,
+        plane: body,
+        shadow: [flat, turned],
+    });
 }
 
-fn at_height(grid: Vec2, lift: f32) -> Vec3 {
-    let ground = grid_to_screen(grid.x, grid.y);
-    Vec3::new(ground.x, ground.y + lift, layers::AIRCRAFT)
+/// Whether a building stands at `grid`, so that a wreck would lie in it.
+fn built_on(session: &SimSession, grid: Vec2) -> bool {
+    let (Some(info), Some(snapshot)) = (session.info.as_ref(), session.current.as_ref()) else {
+        return false;
+    };
+    snapshot.entities.iter().any(|entity| {
+        let EntityType::Building(kind) = entity.entity_type else {
+            return false;
+        };
+        let wide = info.building_def(kind).map_or(1, |def| def.footprint) as f32;
+        let off = (grid - place_of(entity)).abs().max_element();
+        kind != BuildingType::Farm && off < wide / 2.0 + 0.7
+    })
 }
 
-/// Bring the wrecks down, smoking, to a burst where they land.
+/// Bring those that are shot down to the ground, burning, and leave the wreck
+/// there for a while, or send up a column of water.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn bring_down(
     mut commands: Commands,
-    time: Res<Time>,
-    state: Res<State<GameState>>,
+    (time, state): (Res<Time>, Res<State<GameState>>),
+    session: NonSend<SimSession>,
     server: Res<AssetServer>,
-    mut wrecks: Query<(Entity, &mut Wreck, &mut Transform)>,
-    mut turned: Query<&mut Transform, Without<Wreck>>,
+    art: Option<Res<ArtAssets>>,
+    fog: Option<Res<FogOfWar>>,
+    selection: Res<SelectionState>,
+    mut shot: Query<(Entity, &mut Shot)>,
+    mut wrecks: Query<(Entity, &mut Wreck)>,
+    mut puffs: Local<u32>,
+    mut parts: Query<&mut Transform, Without<SimVisual>>,
+    mut sprites: Sprites,
     mut sounds: MessageWriter<WorldSound>,
 ) {
-    if *state.get() != GameState::InGame {
-        return;
-    }
-    let dt = time.delta_secs();
-    for (entity, mut wreck, mut place) in &mut wrecks {
-        wreck.down += 130.0 * dt;
-        wreck.lift -= wreck.down * dt;
-        let along = wreck.along * dt;
-        wreck.grid += along;
-        let ground = (wreck.owner, wreck.grid);
-        if wreck.lift <= 0.0 {
+    let art = art.as_deref();
+    let hidden = |owner: Option<PlayerId>, at: Vec2| {
+        fog.as_ref()
+            .is_some_and(|fog| !fog.shows(selection.active_player, owner, at.x, at.y))
+    };
+    let dt = match state.get() {
+        GameState::InGame => time.delta_secs(),
+        _ => 0.0,
+    };
+    for (rank, (entity, mut shot)) in shot.iter_mut().enumerate() {
+        // Down in the 2.3 seconds that `shot_down` takes to its crash
+        // (`tools/audio/aircraft.py`).
+        shot.down += 29.0 * dt;
+        let was = grid_to_screen(shot.grid.x, shot.grid.y) + Vec2::Y * shot.lift;
+        shot.lift -= shot.down * dt;
+        shot.angle += shot.spin * dt;
+        let along = shot.along * dt;
+        shot.grid += along;
+        let ground = (shot.owner, shot.grid);
+        let at = grid_to_screen(shot.grid.x, shot.grid.y);
+        if shot.lift <= 0.0 {
             commands.entity(entity).despawn();
-            crate::arrows::burst(&mut commands, &server, ground, 0.0);
-            sounds.write(WorldSound {
-                cue: Cue::Blast,
-                position: grid_to_screen(wreck.grid.x, wreck.grid.y),
-            });
+            if hidden(shot.owner, shot.grid) {
+                continue;
+            }
+            let map = session.info.as_ref().map(|info| info.map());
+            let land = map.is_none_or(|map| map.is_land(shot.grid.x, shot.grid.y));
+            let (clip, cue) = if land {
+                (Clip::Blast, Cue::Blast)
+            } else {
+                (Clip::Splash, Cue::Splash)
+            };
+            play_clip(&mut commands, &server, ground, clip, 92.0);
+            if shot.unheard {
+                sounds.write(WorldSound { cue, position: at });
+            }
+            if land && !built_on(&session, shot.grid) {
+                let place = Transform::from_translation(at.extend(depth(shot.grid)));
+                // Sooty.
+                let tint = team_tint(shot.owner).mix(&Color::BLACK, 0.45);
+                let plane = Plane::spawn(&mut commands, tint, place);
+                commands.entity(plane.body).insert(Wreck {
+                    grid: shot.grid,
+                    angle: shot.angle,
+                    owner: shot.owner,
+                    look: shot.look,
+                    age: 0.0,
+                    fire: 0.0,
+                    plane,
+                });
+            }
             continue;
         }
-        place.translation = at_height(wreck.grid, wreck.lift);
-        if let Ok(mut turned) = turned.get_mut(wreck.turned) {
-            turned.rotate_z(wreck.spin * dt);
+        let falls = cell(art, shot.look, CitizenAnim::Spin, shot.angle);
+        // Its picture turned by what the sheet lacks, as its nose would be.
+        let nose = |angle: f32| {
+            let way = Vec2::from_angle(angle);
+            grid_to_screen(way.x, way.y)
+        };
+        let rest = falls.map_or(0.0, |(_, rest)| rest);
+        let lacks = Quat::from_rotation_z(nose(shot.angle - rest).angle_to(nose(shot.angle)));
+        shot.plane
+            .show(&mut sprites, falls.map(|(cell, _)| cell), 1.0);
+        // Behind those still flying.
+        let z = layers::AIRCRAFT - 0.02 + rank as f32 * IN_FRONT;
+        if let Ok(mut place) = parts.get_mut(entity) {
+            place.translation = (at + Vec2::Y * shot.lift).extend(z);
+            place.rotation = lacks;
         }
-        wreck.smoke -= dt;
-        if wreck.smoke <= 0.0 {
-            wreck.smoke = 0.09;
-            crate::arrows::burst(&mut commands, &server, ground, wreck.lift);
+        let [flat, turned] = shot.shadow;
+        if let Ok(mut place) = parts.get_mut(flat) {
+            let down = Vec3::new(0.0, -shot.lift, SHADOWS - z);
+            *place = Transform {
+                translation: lacks.inverse() * down,
+                rotation: lacks.inverse(),
+                scale: FLATTEN,
+            };
+        }
+        if let Ok(mut place) = parts.get_mut(turned) {
+            place.rotation = Quat::from_rotation_z(shot.angle + FRAC_PI_4);
+        }
+        // All along its way, however few frames that takes.
+        let way = at + Vec2::Y * shot.lift - was;
+        while shot.fire < way.length() {
+            let place = was + way.normalize() * shot.fire;
+            burn(&mut commands, &server, ground, place, 68.0, *puffs);
+            *puffs = puffs.wrapping_add(1);
+            shot.fire += PUFF;
+        }
+        shot.fire -= way.length();
+    }
+    let mut ages: Vec<f32> = wrecks.iter().map(|(_, wreck)| wreck.age).collect();
+    ages.sort_unstable_by(f32::total_cmp);
+    let oldest = ages.get(WRECKS).copied().unwrap_or(LIES);
+    for (entity, mut wreck) in &mut wrecks {
+        if wreck.age >= oldest || hidden(wreck.owner, wreck.grid) {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        wreck.age += dt;
+        let lies = cell(art, wreck.look, CitizenAnim::Wreck, wreck.angle);
+        let alpha = ((LIES - wreck.age) / FADES).clamp(0.0, 1.0);
+        wreck
+            .plane
+            .show(&mut sprites, lies.map(|(cell, _)| cell), alpha);
+        wreck.fire -= dt;
+        if wreck.fire <= 0.0 && dt > 0.0 && wreck.age < BURNS {
+            // Less and less as it burns out.
+            let spent = wreck.age / BURNS;
+            wreck.fire = 0.1 + 0.18 * spent;
+            let ground = (wreck.owner, wreck.grid);
+            let at = grid_to_screen(wreck.grid.x, wreck.grid.y) + Vec2::Y * 13.0;
+            let size = 66.0 - 23.0 * spent;
+            burn(&mut commands, &server, ground, at, size, *puffs);
+            *puffs = puffs.wrapping_add(1);
         }
     }
 }
@@ -469,19 +930,11 @@ pub(crate) fn bring_down(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::arrows::Effect;
     use crate::input::sorties::tests::{airfield, squadron};
+    use crate::render::{load_art_assets, Need};
+    use bevy::ecs::system::RunSystemOnce;
     use shared::AirPhase;
-
-    #[test]
-    fn a_plane_points_the_way_the_map_shows_it_flying() {
-        for degrees in (0..360).step_by(30) {
-            let heading = Vec2::from_angle((degrees as f32).to_radians());
-            // The nose is along x in the picture. Turned, then flattened.
-            let nose = Vec2::from_angle(drawn_angle(heading)) * FLATTEN.truncate();
-            let ahead = grid_to_screen(heading.x, heading.y);
-            assert!(nose.distance(ahead) < 1e-3, "{degrees}: {nose} {ahead}");
-        }
-    }
 
     #[test]
     fn it_climbs_from_its_base_wherever_that_is() {
@@ -513,64 +966,431 @@ mod tests {
     }
 
     #[test]
-    fn planes_fall_as_they_are_shot_down_and_not_as_a_squadron_takes_off() {
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
-            .init_asset::<Image>()
-            .insert_resource(State::new(GameState::InGame))
-            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
-                std::time::Duration::from_millis(50),
-            ))
-            .add_message::<WorldSound>()
-            .insert_non_send(SimSession::default())
-            .add_systems(Update, (make_planes, fly, bring_down).chain());
-        let setup = shared::SkirmishSetup {
-            map: shared::MapKind::Open,
-            ..default()
-        };
-        let world = app.world_mut();
-        world.non_send_mut::<SimSession>().info =
-            Some(crate::session::MatchInfo::new(1, &setup, default()));
-        let at = Vec2::new(30., 0.);
-        let shot = |phase, hp| {
-            let mut planes = squadron(2, 1, phase);
-            planes.position = [at.x, 0., at.y];
-            planes.health = Some((hp, 150));
-            planes
-        };
-        let place = grid_to_screen(at.x, at.y).extend(0.);
-        spawn_root(
-            &mut world.commands(),
-            &shot(AirPhase::Ready, 60),
-            true,
-            place,
-        );
-        world.flush();
-
-        let mut tick = 0;
-        let mut show = |app: &mut App, planes: Option<EntitySnapshot>| {
-            tick += 1;
-            let mut now = WorldSnapshot::new(tick);
-            now.entities = [airfield(1, 0.)].into_iter().chain(planes).collect();
-            app.world_mut().non_send_mut::<SimSession>().current = Some(now);
-            app.update();
-            let world = app.world_mut();
-            world.query::<&Wreck>().iter(world).count()
-        };
-        // Off with two planes of its three: none has just been shot down.
-        assert_eq!(show(&mut app, Some(shot(AirPhase::Ready, 60))), 0);
-        assert_eq!(show(&mut app, Some(shot(AirPhase::Raiding, 60))), 0);
-        // One is, and then the last.
-        assert_eq!(show(&mut app, Some(shot(AirPhase::Raiding, 40))), 1);
-        assert_eq!(show(&mut app, None), 2);
-        // Down they come, with a bang each.
-        let mut fallen = 2;
-        for _ in 0..60 {
-            fallen = show(&mut app, None);
+    fn it_leans_further_the_harder_it_turns_and_does_not_waver() {
+        assert_eq!(lean(0.0, None), None);
+        assert_eq!(lean(-15.0, None), Some(0));
+        assert_eq!(lean(31.0, None), Some(1));
+        // About halfway between two banks it stays at the one it has.
+        for now in [None, Some(0)] {
+            assert_eq!(lean(BANKS[0] / 2.0 + 0.5, now), now);
+            assert_eq!(lean(BANKS[0] / 2.0 - 0.5, now), now);
         }
-        assert_eq!(fallen, 0);
-        let mut sounds = app.world_mut().resource_mut::<Messages<WorldSound>>();
-        assert!(sounds.drain().count() <= 2, "one each at the most");
+        for now in [Some(0), Some(1)] {
+            assert_eq!(lean(24.5, now), now);
+            assert_eq!(lean(23.5, now), now);
+        }
+        assert_eq!(lean(1.0, Some(1)), None);
+    }
+
+    /// A match with whatever a test puts in it, and what draws aircraft.
+    struct Sky {
+        app: App,
+        tick: u64,
+        heard: Vec<Cue>,
+    }
+
+    /// The planes of a test's squadrons.
+    const BIPLANES: Look = (Culture::European, 3);
+
+    impl Sky {
+        fn new() -> Self {
+            Self::over(shared::MapKind::Open)
+        }
+
+        fn over(map: shared::MapKind) -> Self {
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+                .init_asset::<Image>()
+                .init_resource::<PlayerCultures>()
+                .init_resource::<SelectionState>()
+                .insert_resource(State::new(GameState::InGame))
+                .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                    std::time::Duration::from_millis(50),
+                ))
+                .add_message::<WorldSound>()
+                .insert_non_send(SimSession::default())
+                .add_systems(Update, (make_planes, fly, bring_down, park).chain());
+            let setup = shared::SkirmishSetup { map, ..default() };
+            let mut session = app.world_mut().non_send_mut::<SimSession>();
+            session.info = Some(crate::session::MatchInfo::new(1, &setup, default()));
+            session.alpha = 1.0;
+            Self {
+                app,
+                tick: 0,
+                heard: Vec::new(),
+            }
+        }
+
+        /// With the sheets of the [`BIPLANES`] here, but for what is on them.
+        fn with_art() -> Self {
+            let mut sky = Self::new();
+            let world = sky.app.world_mut();
+            world.run_system_once(load_art_assets).unwrap();
+            let server = world.resource::<AssetServer>().clone();
+            let mut layouts = Assets::<TextureAtlasLayout>::default();
+            let mut art = world.resource_mut::<ArtAssets>();
+            let need = Need::Unit(UnitType::Squadron, BIPLANES.0, BIPLANES.1);
+            art.load_needs(&[need].into(), 0.0, &server, &mut layouts);
+            let clips = Self::CLIPS.map(|anim| {
+                let look = art_of(Some(&*art), BIPLANES).expect("they were asked for");
+                look.anim(anim).layers.clone()
+            });
+            for layers in &clips {
+                art.arrive(layers);
+            }
+            sky
+        }
+
+        const CLIPS: [CitizenAnim; 6] = [
+            CitizenAnim::Fly,
+            CitizenAnim::Left,
+            CitizenAnim::Right,
+            CitizenAnim::Idle,
+            CitizenAnim::Spin,
+            CitizenAnim::Wreck,
+        ];
+
+        /// The clip, the row and the column that `plane` is drawn from.
+        fn picture(&self, plane: Plane) -> (CitizenAnim, usize, usize) {
+            let world = self.app.world();
+            let art = art_of(world.get_resource::<ArtAssets>(), BIPLANES).unwrap();
+            let sprite = world.get::<Sprite>(plane.body).unwrap();
+            let mut clips = Self::CLIPS.into_iter();
+            let anim = clips
+                .find(|&anim| art.anim(anim).layers.base == sprite.image)
+                .expect("one of its sheets");
+            let sheet = art.anim(anim);
+            let index = sprite.texture_atlas.as_ref().unwrap().index;
+            let mut cells = (0..8).flat_map(|row| (0..sheet.frames).map(move |step| (row, step)));
+            let (row, step) = cells
+                .find(|&(row, step)| {
+                    atlas_index(row, step, sheet.frames, sheet.directions) == index
+                })
+                .unwrap();
+            (anim, row, step)
+        }
+
+        /// The only squadron there is.
+        fn squadron(&mut self) -> &Squadron {
+            let world = self.app.world_mut();
+            world.query::<&Squadron>().single(world).unwrap()
+        }
+
+        /// What is held by the first of these, which holds the next, as all
+        /// of them together place it.
+        fn held<const N: usize>(&self, parts: [Entity; N]) -> Mat4 {
+            let world = self.app.world();
+            let parts = parts.map(|part| world.get::<Transform>(part).unwrap().to_matrix());
+            parts.into_iter().product()
+        }
+
+        /// The root of a squadron's visual, as `spawn_visual` makes it.
+        fn root(&mut self, of: &EntitySnapshot) {
+            let at = place_of(of);
+            let z = layers::AIRCRAFT - (at.x + at.y) * 1e-5;
+            let place = grid_to_screen(at.x, at.y).extend(z);
+            let world = self.app.world_mut();
+            spawn_root(&mut world.commands(), of, true, place);
+            world.flush();
+        }
+
+        fn show(&mut self, entities: impl IntoIterator<Item = EntitySnapshot>) {
+            self.tick += 1;
+            let mut now = WorldSnapshot::new(self.tick);
+            now.entities = entities.into_iter().collect();
+            let mut session = self.app.world_mut().non_send_mut::<SimSession>();
+            session.previous = session.current.replace(now);
+            self.app.update();
+            let mut sounds = self.app.world_mut().resource_mut::<Messages<WorldSound>>();
+            self.heard.extend(sounds.drain().map(|sound| sound.cue));
+        }
+
+        fn count<T: Component>(&mut self) -> usize {
+            let world = self.app.world_mut();
+            world.query::<&T>().iter(world).count()
+        }
+    }
+
+    fn flight(id: u64, phase: AirPhase, at: Vec2, hp: u32) -> EntitySnapshot {
+        let mut planes = squadron(id, 1, phase);
+        planes.position = [at.x, 0., at.y];
+        planes.health = Some((hp, 150));
+        planes
+    }
+
+    fn headed(flight: &mut EntitySnapshot, degrees: f32) {
+        let way = Vec2::from_angle(degrees.to_radians());
+        flight.air.as_mut().unwrap().heading = way.into();
+    }
+
+    #[test]
+    fn planes_and_their_shadows_point_the_way_the_map_shows_them_flying() {
+        let mut sky = Sky::with_art();
+        let mut planes = flight(2, AirPhase::Covering, Vec2::new(30., 0.), 150);
+        sky.root(&planes);
+        for degrees in (0..360).step_by(7) {
+            headed(&mut planes, degrees as f32);
+            // So long after that it isn't turning.
+            sky.tick += 1000;
+            sky.show([planes.clone()]);
+            let heading = Vec2::from(planes.air.unwrap().heading);
+            let ahead = grid_to_screen(heading.x, heading.y);
+
+            let squadron = sky.squadron();
+            let [flat, under] = squadron.flat;
+            let [turned, turning] = squadron.turned;
+            let (leader, shade) = (squadron.planes[0], squadron.shadows[0]);
+            let (anim, row, step) = sky.picture(leader);
+            assert_eq!(anim, CitizenAnim::Fly);
+            // Its nose in that picture, and where that is on the map.
+            let drawn = Vec2::from_angle((row * STEPS + step) as f32 * TAU / 32.0);
+            let plane = sky.held([flat, turned, leader.body]);
+            let nose = plane.transform_vector3(grid_to_screen(drawn.x, drawn.y).extend(0.0));
+            assert!(
+                nose.truncate().distance(ahead) < 0.02,
+                "{degrees}: {nose} {ahead}"
+            );
+            // A shadow's is along x.
+            let shadow = sky.held([under, turning, shade]);
+            let nose = shadow.transform_vector3(Vec3::X).truncate();
+            assert!(nose.distance(ahead) < 0.02, "{degrees}: {nose} {ahead}");
+            // It is right under its plane, and the leader is ahead of the
+            // others.
+            let up = plane.transform_point3(Vec3::ZERO).truncate();
+            let down = shadow.transform_point3(Vec3::ZERO).truncate();
+            assert!((up - down).distance(Vec2::Y * ALTITUDE) < 0.02);
+            let place = screen_to_grid(down);
+            assert!((place.dot(heading) - FORMATION[0].x).abs() < 0.1, "{place}");
+        }
+    }
+
+    #[test]
+    fn a_plane_is_drawn_from_the_picture_of_its_heading_and_its_turn() {
+        let mut sky = Sky::with_art();
+        let mut planes = flight(2, AirPhase::Covering, Vec2::new(30., 0.), 150);
+        sky.root(&planes);
+        let mut fly = |sky: &mut Sky, degrees: f32| {
+            headed(&mut planes, degrees);
+            sky.show([planes.clone()]);
+            let leader = sky.squadron().planes[0];
+            sky.picture(leader)
+        };
+        // 45 degrees, and a step of 11 more.
+        assert_eq!(fly(&mut sky, 58.), (CitizenAnim::Fly, 1, 1));
+        // Round to its left as hard as it can, once and a bit: the steeper
+        // bank has the second half of the row.
+        let turns = |turn: usize| 58. + 5.8 * turn as f32;
+        let last = (1..=60).map(|turn| fly(&mut sky, turns(turn))).last();
+        assert_eq!(turns(60) - 360., 46.);
+        assert_eq!(last, Some((CitizenAnim::Left, 1, STEPS)));
+        // Back again, to its right.
+        let last = (0..60).rev().map(|turn| fly(&mut sky, turns(turn))).last();
+        assert_eq!(last, Some((CitizenAnim::Right, 1, STEPS + 1)));
+        // It comes level once it flies straight.
+        let last = (0..60).map(|_| fly(&mut sky, 58.)).last();
+        assert_eq!(last, Some((CitizenAnim::Fly, 1, 1)));
+    }
+
+    #[test]
+    fn the_shadow_of_a_falling_plane_stays_under_it_on_the_ground() {
+        let mut sky = Sky::with_art();
+        let mut planes = flight(2, AirPhase::Covering, Vec2::new(30., 0.), 150);
+        headed(&mut planes, 200.);
+        sky.root(&planes);
+        sky.show([planes]);
+        for _ in 0..40 {
+            sky.show([]);
+            let world = sky.app.world_mut();
+            let mut falling = world.query_filtered::<Entity, With<Shot>>();
+            let falling: Vec<Entity> = falling.iter(world).collect();
+            assert_eq!(falling.len(), PLANES);
+            for plane in falling {
+                let shot = sky.app.world().get::<Shot>(plane).unwrap();
+                let [flat, turned] = shot.shadow;
+                let place = sky.held([plane, flat]).transform_point3(Vec3::ZERO);
+                let ground = grid_to_screen(shot.grid.x, shot.grid.y);
+                assert!(place.truncate().distance(ground) < 0.02, "{place} {ground}");
+                assert!((place.z - SHADOWS).abs() < 1e-4, "{place}");
+                let nose = sky.held([plane, flat, turned]).transform_vector3(Vec3::X);
+                let way = Vec2::from_angle(shot.angle);
+                let ahead = grid_to_screen(way.x, way.y);
+                assert!(nose.truncate().distance(ahead) < 0.02, "{nose} {ahead}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_falling_plane_trails_smoke_without_a_gap_however_few_the_frames() {
+        for ms in [200, 16] {
+            let mut sky = Sky::new();
+            let frame = std::time::Duration::from_millis(ms);
+            sky.app
+                .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(frame));
+            // The last plane of its squadron.
+            let plane = flight(2, AirPhase::Covering, Vec2::new(30., 0.), 20);
+            sky.root(&plane);
+            sky.show([plane]);
+            for _ in 0..1800 / ms {
+                sky.show([]);
+            }
+            let world = sky.app.world_mut();
+            assert_eq!(world.query::<&Shot>().iter(world).count(), 1, "still falls");
+            let mut puffs = world.query_filtered::<&Transform, With<Effect>>();
+            let puffs: Vec<Vec2> = puffs.iter(world).map(|at| at.translation.xy()).collect();
+            // Down it goes by 86 px and more than that along the ground.
+            let way = puffs[0].distance(puffs[puffs.len() - 1]);
+            assert!(way > 200., "{way}");
+            let gaps = puffs.windows(2).map(|two| two[0].distance(two[1]));
+            let widest = gaps.fold(0., f32::max);
+            // The puffs are over 50 px across.
+            assert!(widest < 25., "{widest} px at {ms} ms a frame");
+            assert!(puffs.len() < 50, "{} at {ms} ms a frame", puffs.len());
+        }
+    }
+
+    #[test]
+    fn one_that_falls_into_the_sea_leaves_nothing_there() {
+        let mut sky = Sky::over(shared::MapKind::EastWest);
+        // Open water, as far as it can fall.
+        let session = sky.app.world().non_send::<SimSession>();
+        let map = session.info.as_ref().unwrap().map();
+        let sea = |x: i32| {
+            let mut round = (-12..=12).flat_map(|z| (-12..=12).map(move |off| (x + off, z)));
+            round.all(|(x, z)| !map.is_land(x as f32, z as f32))
+        };
+        let x = (-100..100).find(|&x| sea(x)).expect("a sea in the middle");
+        let at = Vec2::new(x as f32, 0.);
+        let whole = flight(2, AirPhase::Raiding, at, 150);
+        let last = flight(3, AirPhase::Raiding, at, 20);
+        sky.root(&whole);
+        sky.root(&last);
+        sky.show([whole, last]);
+        // One of the first's planes is shot down, and the second's only one.
+        for _ in 0..60 {
+            sky.show([flight(2, AirPhase::Raiding, at, 90)]);
+        }
+        assert_eq!((sky.count::<Shot>(), sky.count::<Wreck>()), (0, 0));
+        assert_eq!(sky.heard, [Cue::ShotDown, Cue::Splash]);
+    }
+
+    #[test]
+    fn planes_fall_as_they_are_shot_down_and_not_as_a_squadron_takes_off() {
+        let mut sky = Sky::new();
+        let shot = |phase, hp| [airfield(1, 0.), flight(2, phase, Vec2::new(30., 0.), hp)];
+        sky.root(&shot(AirPhase::Raiding, 150)[1]);
+        // Seen whole, and then at home with two planes, as after a jump in a
+        // replay. None has been shot down as those two take off.
+        sky.show(shot(AirPhase::Raiding, 150));
+        sky.show(shot(AirPhase::Ready, 60));
+        sky.show(shot(AirPhase::Raiding, 60));
+        assert_eq!(sky.count::<Shot>(), 0);
+        // One is, and then the last.
+        sky.show(shot(AirPhase::Raiding, 40));
+        assert_eq!(sky.count::<Shot>(), 1);
+        sky.show([airfield(1, 0.)]);
+        assert_eq!(sky.count::<Shot>(), 2);
+        // Down they come, with a bang each, and lie there for a while.
+        for _ in 0..60 {
+            sky.show([airfield(1, 0.)]);
+        }
+        assert_eq!((sky.count::<Shot>(), sky.count::<Wreck>()), (0, 2));
+        // The end of a squadron is one sound, fall and crash. A plane of one
+        // that flies on is heard as it hits the ground.
+        assert_eq!(sky.heard, [Cue::ShotDown, Cue::Blast]);
+        for _ in 0..(LIES / 0.05) as usize {
+            sky.show([airfield(1, 0.)]);
+        }
+        assert_eq!(sky.count::<Wreck>(), 0);
+        // Nothing is left of them.
+        assert_eq!(sky.count::<TeamLayer>(), PLANES, "but its root's");
+    }
+
+    #[test]
+    fn no_wreck_lies_in_a_building() {
+        let mut sky = Sky::new();
+        sky.show([airfield(1, 30.)]);
+        let session = sky.app.world().non_send::<SimSession>();
+        assert!(built_on(session, Vec2::new(30., 0.)));
+        assert!(built_on(session, Vec2::new(27.4, 2.5)));
+        assert!(!built_on(session, Vec2::new(26.5, 0.)));
+    }
+
+    #[test]
+    fn the_nearer_plane_is_drawn_over_the_other_with_its_colours_between() {
+        let mut sky = Sky::new();
+        let mut flights: Vec<_> = (0..4)
+            .map(|i| {
+                let at = Vec2::new(30.0 + i as f32 * 0.7, -(i as f32) * 0.4);
+                flight(2 + i, AirPhase::Covering, at, 150)
+            })
+            .collect();
+        for flight in &flights {
+            sky.root(flight);
+        }
+        for turn in 0..32 {
+            for flight in &mut flights {
+                let way = Vec2::from_angle(turn as f32 * TAU / 32.0);
+                flight.air.as_mut().unwrap().heading = way.into();
+            }
+            sky.show(flights.iter().cloned());
+            let world = sky.app.world_mut();
+            let mut squadrons = world.query::<(&SimVisual, &Transform, &Squadron)>();
+            // Where each is over the ground, and how deep it is drawn.
+            let mut planes: Vec<(f32, f32)> = Vec::new();
+            for (visual, root, squadron) in squadrons.iter(world) {
+                let at = flights.iter().find(|f| f.id == visual.sim_id).unwrap();
+                let heading = Vec2::from(at.air.unwrap().heading);
+                for plane in squadron.planes {
+                    let own = world.get::<Transform>(plane.body).unwrap().translation;
+                    let at = place_of(at) + heading.rotate(own.truncate());
+                    planes.push((at.x + at.y, root.translation.z + own.z));
+                }
+            }
+            assert_eq!(planes.len(), 4 * PLANES);
+            planes.sort_by(|a, b| b.0.total_cmp(&a.0));
+            for pair in planes.windows(2) {
+                let gap = pair[1].1 - pair[0].1;
+                let level = pair[0].0 - pair[1].0 < 1e-3;
+                assert!(level || gap > COLOURS * 1.5, "{turn}: {pair:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_plane_stands_on_the_apron_for_each_squadron_at_home() {
+        let mut sky = Sky::new();
+        let base = airfield(1, 0.);
+        let world = sky.app.world_mut();
+        let root = world
+            .spawn(SimVisual {
+                sim_id: base.id,
+                kind: base.entity_type,
+                revealed: true,
+                pick: Rect::default(),
+                occludes: true,
+            })
+            .id();
+        Apron::lay(&mut world.commands(), root, base.owner);
+        world.flush();
+        let at_home = |sky: &mut Sky, phases: &[AirPhase]| {
+            let squadrons = phases.iter().zip(2..);
+            let squadrons = squadrons.map(|(&phase, id)| squadron(id, 1, phase));
+            sky.show([airfield(1, 0.)].into_iter().chain(squadrons));
+            let apron = sky.app.world().get::<Apron>(root).unwrap();
+            apron.looks.map(|look| look.is_some())
+        };
+        use AirPhase::*;
+        assert_eq!(at_home(&mut sky, &[]), [false; 3]);
+        assert_eq!(at_home(&mut sky, &[Ready, Rearming]), [true, true, false]);
+        // Each has its own place: the others stay where they are.
+        assert_eq!(
+            at_home(&mut sky, &[Ready, Raiding, Rearming]),
+            [true, false, true]
+        );
+        // Out of sight, an airfield doesn't say who is at home.
+        let world = sky.app.world_mut();
+        world.get_mut::<SimVisual>(root).unwrap().revealed = false;
+        assert_eq!(at_home(&mut sky, &[Ready, Ready, Ready]), [false; 3]);
     }
 
     #[test]
