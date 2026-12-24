@@ -753,6 +753,38 @@ fn an_opponent_across_the_sea_rows_its_army_over() {
 }
 
 #[test]
+fn where_nobody_needs_the_sea_fleets_change_nothing() {
+    // The same match order for order, whether its opponents may keep a
+    // fleet or not: everyone can walk to everyone, so nobody builds a ship.
+    for (map, opponents) in [
+        (MapKind::Riverlands, 2),
+        (MapKind::InlandSea, 3),
+        (MapKind::TwinBays, 2),
+    ] {
+        let play = |fleets: bool| -> Vec<u64> {
+            let setup = SkirmishSetup {
+                map,
+                ..SkirmishSetup::against_ai(opponents, AiDifficulty::Hard)
+            };
+            let mut runtime = SimRuntime::start_skirmish(20, 12345, &setup).0;
+            let world = runtime.world_mut();
+            let mut ai = world.resource_mut::<crate::systems::AiPlayers>();
+            for seat in 2..2 + opponents {
+                let profile = ai.profile_mut(PlayerId(seat)).expect("an opponent");
+                assert!(profile.warships > 0);
+                if !fleets {
+                    profile.warships = 0;
+                }
+            }
+            (0..16)
+                .map(|_| run(&mut runtime, 1200).compute_hash())
+                .collect()
+        };
+        assert_eq!(play(true), play(false), "{map:?}");
+    }
+}
+
+#[test]
 fn an_opponent_finds_its_rival_before_it_goes_to_war() {
     // On one land with a player who does nothing. It begins knowing nothing
     // of them: a scout of its comes upon their land, and its army doesn't

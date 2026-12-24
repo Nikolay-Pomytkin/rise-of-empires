@@ -950,7 +950,7 @@ impl<'a> Turn<'a> {
 
     /// Trace from the objective towards home until leaving its island.
     /// The landing order is on land; the escort's order is on the wet side.
-    fn beach(&self, home: &BuildingView, t: &BuildingView) -> Option<(Point, Point)> {
+    pub(super) fn beach(&self, home: &BuildingView, t: &BuildingView) -> Option<(Point, Point)> {
         let len = distance(home.point(), t.point()).max(1.);
         let mut land = t.point();
         for step in 1..=len.ceil() as u32 {
@@ -971,6 +971,9 @@ impl<'a> Turn<'a> {
     }
 
     fn escort(&mut self, sea: Point) {
+        if self.profile.warships > 0 {
+            return; // They have their own orders (`fleet.rs`).
+        }
         let ships = self
             .view
             .units

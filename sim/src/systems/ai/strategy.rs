@@ -83,7 +83,10 @@ impl Turn<'_> {
                 if self.fish_in_reach() && self.train(UnitType::FishingBoat, 1) {
                     return true;
                 }
-                if army * 2 >= self.profile.soldiers && self.train(UnitType::Warship, 1) {
+                if self.profile.warships == 0
+                    && army * 2 >= self.profile.soldiers
+                    && self.train(UnitType::Warship, 1)
+                {
                     return true;
                 }
             }
