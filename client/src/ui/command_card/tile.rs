@@ -211,7 +211,16 @@ impl Laid {
                     SMALLEST_PRICE,
                 ))
             }
-            _ => Under::Nothing,
+            _ => match &tile.refund {
+                Some(refund) => Under::Price(cost::fit_refund(
+                    painter,
+                    refund,
+                    room,
+                    size,
+                    SMALLEST_PRICE,
+                )),
+                None => Under::Nothing,
+            },
         };
         Self { name, under }
     }
@@ -423,15 +432,14 @@ pub(super) fn paint_state(ui: &egui::Ui, rect: Rect, picture: Rect, tile: &Tile,
     }
     if let Some(key) = tile.hotkey {
         let side = (rect.width() * 0.19).clamp(12.0, 17.0);
-        let cap = Rect::from_min_size(rect.left_top() + vec2(3.0, 3.0), vec2(side, side));
+        let font = FontId::monospace(side * 0.68);
+        let name = painter.layout_no_wrap(key.to_owned(), font, palette::GOLD_BRIGHT);
+        // Wider for a key with more than a letter to its name.
+        let size = vec2(side.max(name.size().x + 5.0), side);
+        let cap = Rect::from_min_size(rect.left_top() + vec2(3.0, 3.0), size);
         painter.rect_filled(cap, 2.0, Color32::from_black_alpha(190));
-        painter.text(
-            cap.center(),
-            Align2::CENTER_CENTER,
-            key,
-            FontId::monospace(side * 0.68),
-            palette::GOLD_BRIGHT,
-        );
+        let at = cap.center() - name.size() / 2.0;
+        painter.galley(at, name, palette::GOLD_BRIGHT);
     }
     let (stroke, width) = if tile.selected {
         (palette::GOLD_BRIGHT, 2.0)
@@ -469,6 +477,9 @@ pub(super) enum Mark {
     /// Out through a doorway, and back in.
     LetOut,
     CallBack,
+    /// A plot crossed out, and a row of them.
+    Cancel,
+    CancelAll,
 }
 
 impl Mark {
@@ -512,6 +523,25 @@ impl Mark {
                 ));
                 let from = if self == Mark::LetOut { -0.35 } else { -1. };
                 painter.arrow(at(from, 0.), vec2(1.35, 0.) * radius, pen);
+            }
+            Mark::Cancel | Mark::CancelAll => {
+                // Plots as they lie on the map, one or three in a row.
+                let plots: &[(f32, f32, f32)] = if self == Mark::Cancel {
+                    &[(0., 0.25, 1.15)]
+                } else {
+                    &[(-0.8, 0.65, 0.55), (0., 0.25, 0.55), (0.8, -0.15, 0.55)]
+                };
+                for &(x, y, half) in plots {
+                    let low = half * 0.5;
+                    let corners = [(-half, 0.), (0., -low), (half, 0.), (0., low)];
+                    let plot = corners.map(|(dx, dy)| at(x + dx, y + dy)).to_vec();
+                    painter.add(egui::Shape::closed_line(plot, pen));
+                }
+                let cross =
+                    Stroke::new(pen.width * 1.3, if usable { palette::DANGER } else { ink });
+                let (x, y, arm) = (0., if self == Mark::Cancel { 0.25 } else { 0.05 }, 0.62);
+                painter.line_segment([at(x - arm, y - arm), at(x + arm, y + arm)], cross);
+                painter.line_segment([at(x + arm, y - arm), at(x - arm, y + arm)], cross);
             }
         }
     }

@@ -1,7 +1,7 @@
 //! Local order feedback. The clicked goal belongs to the player. The sim
 //! can spread a group and retarget each member independently, and does not
 //! transmit those private pathfinding waypoints.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
@@ -51,6 +51,9 @@ pub(crate) struct Feedback {
     pub(crate) refusals: u64,
     attack: Option<(EntityId, f32)>,
     notice: Option<(&'static str, f32)>,
+    /// Foundations the player took back: gone by their own order, so no
+    /// loss (`ui/event_log.rs`).
+    pub(crate) taken_back: BTreeSet<EntityId>,
 }
 
 impl Feedback {
@@ -113,6 +116,10 @@ impl Feedback {
             Explore { scouts } => (scouts, None),
             Trade { caravans, .. } => (caravans, None),
             Exploit { merchants, .. } => (merchants, None),
+            CancelFoundation { sites } => {
+                self.taken_back.extend(sites);
+                return;
+            }
             _ => return,
         };
         let tolerance = 1.5 + 1.5 * (ids.len() as f32).sqrt();

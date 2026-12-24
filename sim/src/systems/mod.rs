@@ -6,6 +6,7 @@ mod ai;
 mod combat;
 mod command_processor;
 mod economy;
+mod foundation;
 mod garrison;
 mod goals;
 mod movement;

@@ -53,6 +53,7 @@ pub(super) fn well(hud: &BarLayout, card: &Card) -> Option<Rect> {
         Card::Research { lines, notes, .. } => research(*lines, !notes.is_empty()),
         Card::Gate { .. } => research(1, true),
         Card::Orders { .. }
+        | Card::Site(_)
         | Card::Garrison { .. }
         | Card::Train {
             upgrades: None,

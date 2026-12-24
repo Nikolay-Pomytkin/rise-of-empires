@@ -137,6 +137,37 @@ pub fn fit(
     largest: f32,
     smallest: f32,
 ) -> Fitted {
+    fit_signed(
+        painter,
+        "",
+        cost,
+        (colour, short),
+        room,
+        (largest, smallest),
+    )
+}
+
+/// What comes back to the player, laid out like a price ([`fit`]): each
+/// amount with a plus before it.
+pub fn fit_refund(
+    painter: &Painter,
+    refund: &ResourceBundle,
+    room: f32,
+    largest: f32,
+    smallest: f32,
+) -> Fitted {
+    let ink = (palette::BONUS, &ResourceBundle::ZERO);
+    fit_signed(painter, "+", refund, ink, room, (largest, smallest))
+}
+
+fn fit_signed(
+    painter: &Painter,
+    sign: &str,
+    cost: &ResourceBundle,
+    (colour, short): (Color32, &ResourceBundle),
+    room: f32,
+    (largest, smallest): (f32, f32),
+) -> Fitted {
     let parts = parts(cost);
     if parts.is_empty() {
         let free = painter.layout_no_wrap(
@@ -151,7 +182,7 @@ pub fn fit(
         };
     }
     let at = |size: f32, split: usize| {
-        let items = amounts(painter, &parts, size, colour, short);
+        let items = amounts(painter, sign, &parts, size, colour, short);
         let mut lines = vec![items];
         if split < parts.len() {
             let rest = lines[0].split_off(split);
@@ -214,7 +245,8 @@ pub(super) fn row(
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(9., 2.);
         ui.label(egui::RichText::new(label).size(SIZE).color(colour));
-        let amounts = amounts(ui.painter(), &parts(cost), SIZE, palette::PARCHMENT, short);
+        let ink = palette::PARCHMENT;
+        let amounts = amounts(ui.painter(), "", &parts(cost), SIZE, ink, short);
         if amounts.is_empty() {
             ui.label(
                 egui::RichText::new("Free")
@@ -233,6 +265,7 @@ pub(super) fn row(
 
 fn amounts(
     painter: &Painter,
+    sign: &str,
     parts: &[(ResourceType, u32)],
     size: f32,
     colour: Color32,
@@ -246,8 +279,8 @@ fn amounts(
             } else {
                 colour
             };
-            let text =
-                painter.layout_no_wrap(amount.to_string(), FontId::proportional(size), colour);
+            let font = FontId::proportional(size);
+            let text = painter.layout_no_wrap(format!("{sign}{amount}"), font, colour);
             (resource, text)
         })
         .collect()

@@ -268,6 +268,9 @@ mod tests {
             entities: vec![EntityId(2), EntityId(u64::MAX)],
         }));
         roundtrip_client(ClientMessage::Command(GameCommand::Resign));
+        roundtrip_client(ClientMessage::Command(GameCommand::CancelFoundation {
+            sites: vec![EntityId(9), EntityId(u64::MAX)],
+        }));
         roundtrip_client(ClientMessage::Chat {
             text: "gg, wp — ça va? 你好".to_string(),
         });
