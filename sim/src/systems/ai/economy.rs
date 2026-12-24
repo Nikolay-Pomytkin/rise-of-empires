@@ -265,9 +265,9 @@ impl<'a> Turn<'a> {
         if self.budget.gold >= self.gold_wanted() {
             return None;
         }
-        let ships = self.unpaid_ships();
-        let keeps = |r: ResourceType| match &ships {
-            Some(ships) => ships.get(r),
+        let ship = self.unpaid_ship();
+        let keeps = |r: ResourceType| match &ship {
+            Some(ship) => ship.get(r),
             None => self.comfort() + self.saving.get(r) + shared::LOT,
         };
         let prices = self.rules.market;

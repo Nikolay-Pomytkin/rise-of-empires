@@ -618,12 +618,10 @@ impl<'a> Turn<'a> {
                     ready.sort_by_key(|u| (!RIDDEN.contains(&u.unit_type), u.id));
                     ready.truncate(wave);
                     let train: Vec<_> = engines.iter().copied().filter(fit).collect();
-                    if !self.waits_for_its_ships(home, t, &ready) {
-                        let s = self.launch(home, t, &ready, &train);
-                        army.retain(|u| !ready.iter().any(|v| v.id == u.id));
-                        besieging.clone_from(&s.engines);
-                        campaign.sortie = Some(s);
-                    }
+                    let s = self.launch(home, t, &ready, &train);
+                    army.retain(|u| !ready.iter().any(|v| v.id == u.id));
+                    besieging.clone_from(&s.engines);
+                    campaign.sortie = Some(s);
                 }
             }
         }
@@ -903,10 +901,7 @@ impl<'a> Turn<'a> {
 
     /// Trace from the objective towards home until leaving its island.
     /// The landing order is on land; the escort's order is on the wet side.
-    fn beach(&self, home: &BuildingView, t: &BuildingView) -> Option<(Point, Point)> {
-        if self.profile.warships > 0 {
-            return self.landing(home, t);
-        }
+    pub(super) fn beach(&self, home: &BuildingView, t: &BuildingView) -> Option<(Point, Point)> {
         let len = distance(home.point(), t.point()).max(1.);
         let mut land = t.point();
         for step in 1..=len.ceil() as u32 {

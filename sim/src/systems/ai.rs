@@ -24,7 +24,7 @@ mod land;
 mod scouts;
 mod strategy;
 mod tactics;
-use fleet::{Fleet, Waters};
+use fleet::Fleet;
 use intel::{Intel, Sight, Sighting};
 use land::Standing;
 use scouts::Scouting;
@@ -835,8 +835,8 @@ struct Rules<'a> {
     /// Which stretch of land each tile is on, to tell a city its army can
     /// walk to from one across the water. `None` treats all land as one.
     regions: Option<&'a LandRegions>,
-    /// The same for water, for its ships.
-    waters: Option<&'a Waters>,
+    /// The same for water: which sea, lake or river, for its ships.
+    waters: Option<&'a LandRegions>,
     /// How the match is won.
     victory: VictoryCondition,
     /// Whether buildings' requirements apply (`BuildingDef::requires`).
@@ -911,7 +911,7 @@ pub fn ai_system(
     exploration: Res<Exploration>,
     modifiers: Res<PlayerModifiers>,
     // Derived from the map alone, so not part of the state.
-    mut regions: Local<Option<(u64, LandRegions, Waters)>>,
+    mut regions: Local<Option<(u64, LandRegions, LandRegions)>>,
 ) {
     let now = tick.tick();
     // Whoever decides now or takes a look around, of those still playing.
@@ -925,7 +925,7 @@ pub fn ai_system(
     }
     let digest = map.0.digest();
     if regions.as_ref().is_none_or(|(d, ..)| *d != digest) {
-        *regions = Some((digest, map.0.land_regions(), Waters::of(&map.0)));
+        *regions = Some((digest, map.0.land_regions(), map.0.water_regions()));
     }
 
     let mut world = collect_view(&units, &buildings, &nodes, &rares);
@@ -1890,10 +1890,10 @@ impl<'a> Turn<'a> {
             .filter(|u| !u.engaged && !u.moving)
             .collect();
         // Past a rival's ships one after another would drown. They row
-        // together, without a fight they can't win, to where a ship can't
-        // reach them, and attack from there.
+        // together, without a fight they can't win, and attack from where
+        // they land.
         if self.across_water(home, target) && self.knows_of_ships() {
-            if let Some((land, _)) = self.landing(home, target) {
+            if let Some((land, _)) = self.beach(home, target) {
                 let there = |u: &&UnitView| self.same_ground(u.point(), target.point());
                 let (landed, others): (Vec<&UnitView>, Vec<&UnitView>) =
                     free.into_iter().partition(there);
@@ -4948,7 +4948,7 @@ mod tests {
         /// A decision by `profile` at tick `now`.
         fn decide_as(&self, profile: &AiProfile, now: u64, mind: &mut Mind) -> Vec<GameCommand> {
             let regions = self.map.land_regions();
-            let waters = Waters::of(&self.map);
+            let waters = self.map.water_regions();
             let rules = Rules {
                 waters: Some(&waters),
                 ..self.rules(Some(&regions))
