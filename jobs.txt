@@ -1,0 +1,680 @@
+dl-hard-alexander-now-0-0-a SEAT1=hard RULERS=greeks:alexander,british:elizabeth ./play-st12 map=islands seed=300233 level=hard n=1 minutes=60
+dl-hard-alexander-now-0-0-b SEAT1=hard RULERS=british:elizabeth,greeks:alexander ./play-st12 map=islands seed=300233 level=hard n=1 minutes=60
+dl-hard-alexander-now-0-1-a SEAT1=hard RULERS=greeks:alexander,british:elizabeth ./play-st12 map=east-west seed=317250 level=hard n=1 minutes=60
+dl-hard-alexander-now-0-1-b SEAT1=hard RULERS=british:elizabeth,greeks:alexander ./play-st12 map=east-west seed=317250 level=hard n=1 minutes=60
+dl-hard-alexander-now-1-0-a SEAT1=hard RULERS=greeks:alexander,british:victoria ./play-st12 map=east-west seed=301234 level=hard n=1 minutes=60
+dl-hard-alexander-now-1-0-b SEAT1=hard RULERS=british:victoria,greeks:alexander ./play-st12 map=east-west seed=301234 level=hard n=1 minutes=60
+dl-hard-alexander-now-1-1-a SEAT1=hard RULERS=greeks:alexander,british:victoria ./play-st12 map=north-south seed=318251 level=hard n=1 minutes=60
+dl-hard-alexander-now-1-1-b SEAT1=hard RULERS=british:victoria,greeks:alexander ./play-st12 map=north-south seed=318251 level=hard n=1 minutes=60
+dl-hard-alexander-now-2-0-a SEAT1=hard RULERS=greeks:alexander,chinese:qin_shi_huang ./play-st12 map=north-south seed=302235 level=hard n=1 minutes=60
+dl-hard-alexander-now-2-0-b SEAT1=hard RULERS=chinese:qin_shi_huang,greeks:alexander ./play-st12 map=north-south seed=302235 level=hard n=1 minutes=60
+dl-hard-alexander-now-2-1-a SEAT1=hard RULERS=greeks:alexander,chinese:qin_shi_huang ./play-st12 map=riverlands seed=319252 level=hard n=1 minutes=60
+dl-hard-alexander-now-2-1-b SEAT1=hard RULERS=chinese:qin_shi_huang,greeks:alexander ./play-st12 map=riverlands seed=319252 level=hard n=1 minutes=60
+dl-hard-alexander-now-3-0-a SEAT1=hard RULERS=greeks:alexander,chinese:wu_zetian ./play-st12 map=riverlands seed=303236 level=hard n=1 minutes=60
+dl-hard-alexander-now-3-0-b SEAT1=hard RULERS=chinese:wu_zetian,greeks:alexander ./play-st12 map=riverlands seed=303236 level=hard n=1 minutes=60
+dl-hard-alexander-now-3-1-a SEAT1=hard RULERS=greeks:alexander,chinese:wu_zetian ./play-st12 map=inland-sea seed=320253 level=hard n=1 minutes=60
+dl-hard-alexander-now-3-1-b SEAT1=hard RULERS=chinese:wu_zetian,greeks:alexander ./play-st12 map=inland-sea seed=320253 level=hard n=1 minutes=60
+dl-hard-alexander-now-4-0-a SEAT1=hard RULERS=greeks:alexander,french:louis_xiv ./play-st12 map=inland-sea seed=304237 level=hard n=1 minutes=60
+dl-hard-alexander-now-4-0-b SEAT1=hard RULERS=french:louis_xiv,greeks:alexander ./play-st12 map=inland-sea seed=304237 level=hard n=1 minutes=60
+dl-hard-alexander-now-4-1-a SEAT1=hard RULERS=greeks:alexander,french:louis_xiv ./play-st12 map=twin-bays seed=321254 level=hard n=1 minutes=60
+dl-hard-alexander-now-4-1-b SEAT1=hard RULERS=french:louis_xiv,greeks:alexander ./play-st12 map=twin-bays seed=321254 level=hard n=1 minutes=60
+dl-hard-alexander-now-5-0-a SEAT1=hard RULERS=greeks:alexander,french:napoleon ./play-st12 map=twin-bays seed=305238 level=hard n=1 minutes=60
+dl-hard-alexander-now-5-0-b SEAT1=hard RULERS=french:napoleon,greeks:alexander ./play-st12 map=twin-bays seed=305238 level=hard n=1 minutes=60
+dl-hard-alexander-now-5-1-a SEAT1=hard RULERS=greeks:alexander,french:napoleon ./play-st12 map=islands seed=322255 level=hard n=1 minutes=60
+dl-hard-alexander-now-5-1-b SEAT1=hard RULERS=french:napoleon,greeks:alexander ./play-st12 map=islands seed=322255 level=hard n=1 minutes=60
+dl-hard-alexander-now-6-0-a SEAT1=hard RULERS=greeks:alexander,greeks:pericles ./play-st12 map=islands seed=306239 level=hard n=1 minutes=60
+dl-hard-alexander-now-6-0-b SEAT1=hard RULERS=greeks:pericles,greeks:alexander ./play-st12 map=islands seed=306239 level=hard n=1 minutes=60
+dl-hard-alexander-now-6-1-a SEAT1=hard RULERS=greeks:alexander,greeks:pericles ./play-st12 map=east-west seed=323256 level=hard n=1 minutes=60
+dl-hard-alexander-now-6-1-b SEAT1=hard RULERS=greeks:pericles,greeks:alexander ./play-st12 map=east-west seed=323256 level=hard n=1 minutes=60
+dl-hard-alexander-now-7-0-a SEAT1=hard RULERS=greeks:alexander,japanese:nobunaga ./play-st12 map=east-west seed=307240 level=hard n=1 minutes=60
+dl-hard-alexander-now-7-0-b SEAT1=hard RULERS=japanese:nobunaga,greeks:alexander ./play-st12 map=east-west seed=307240 level=hard n=1 minutes=60
+dl-hard-alexander-now-7-1-a SEAT1=hard RULERS=greeks:alexander,japanese:nobunaga ./play-st12 map=north-south seed=324257 level=hard n=1 minutes=60
+dl-hard-alexander-now-7-1-b SEAT1=hard RULERS=japanese:nobunaga,greeks:alexander ./play-st12 map=north-south seed=324257 level=hard n=1 minutes=60
+dl-hard-alexander-now-8-0-a SEAT1=hard RULERS=greeks:alexander,japanese:tokugawa ./play-st12 map=north-south seed=308241 level=hard n=1 minutes=60
+dl-hard-alexander-now-8-0-b SEAT1=hard RULERS=japanese:tokugawa,greeks:alexander ./play-st12 map=north-south seed=308241 level=hard n=1 minutes=60
+dl-hard-alexander-now-8-1-a SEAT1=hard RULERS=greeks:alexander,japanese:tokugawa ./play-st12 map=riverlands seed=325258 level=hard n=1 minutes=60
+dl-hard-alexander-now-8-1-b SEAT1=hard RULERS=japanese:tokugawa,greeks:alexander ./play-st12 map=riverlands seed=325258 level=hard n=1 minutes=60
+dl-hard-alexander-now-9-0-a SEAT1=hard RULERS=greeks:alexander,koreans:sejong ./play-st12 map=riverlands seed=309242 level=hard n=1 minutes=60
+dl-hard-alexander-now-9-0-b SEAT1=hard RULERS=koreans:sejong,greeks:alexander ./play-st12 map=riverlands seed=309242 level=hard n=1 minutes=60
+dl-hard-alexander-now-9-1-a SEAT1=hard RULERS=greeks:alexander,koreans:sejong ./play-st12 map=inland-sea seed=326259 level=hard n=1 minutes=60
+dl-hard-alexander-now-9-1-b SEAT1=hard RULERS=koreans:sejong,greeks:alexander ./play-st12 map=inland-sea seed=326259 level=hard n=1 minutes=60
+dl-hard-alexander-now-10-0-a SEAT1=hard RULERS=greeks:alexander,koreans:yi_sun_sin ./play-st12 map=inland-sea seed=310243 level=hard n=1 minutes=60
+dl-hard-alexander-now-10-0-b SEAT1=hard RULERS=koreans:yi_sun_sin,greeks:alexander ./play-st12 map=inland-sea seed=310243 level=hard n=1 minutes=60
+dl-hard-alexander-now-10-1-a SEAT1=hard RULERS=greeks:alexander,koreans:yi_sun_sin ./play-st12 map=twin-bays seed=327260 level=hard n=1 minutes=60
+dl-hard-alexander-now-10-1-b SEAT1=hard RULERS=koreans:yi_sun_sin,greeks:alexander ./play-st12 map=twin-bays seed=327260 level=hard n=1 minutes=60
+dl-hard-alexander-now-11-0-a SEAT1=hard RULERS=greeks:alexander,romans:julius_caesar ./play-st12 map=twin-bays seed=311244 level=hard n=1 minutes=60
+dl-hard-alexander-now-11-0-b SEAT1=hard RULERS=romans:julius_caesar,greeks:alexander ./play-st12 map=twin-bays seed=311244 level=hard n=1 minutes=60
+dl-hard-alexander-now-11-1-a SEAT1=hard RULERS=greeks:alexander,romans:julius_caesar ./play-st12 map=islands seed=328261 level=hard n=1 minutes=60
+dl-hard-alexander-now-11-1-b SEAT1=hard RULERS=romans:julius_caesar,greeks:alexander ./play-st12 map=islands seed=328261 level=hard n=1 minutes=60
+dl-hard-alexander-now-12-0-a SEAT1=hard RULERS=greeks:alexander,romans:augustus ./play-st12 map=islands seed=312245 level=hard n=1 minutes=60
+dl-hard-alexander-now-12-0-b SEAT1=hard RULERS=romans:augustus,greeks:alexander ./play-st12 map=islands seed=312245 level=hard n=1 minutes=60
+dl-hard-alexander-now-12-1-a SEAT1=hard RULERS=greeks:alexander,romans:augustus ./play-st12 map=east-west seed=329262 level=hard n=1 minutes=60
+dl-hard-alexander-now-12-1-b SEAT1=hard RULERS=romans:augustus,greeks:alexander ./play-st12 map=east-west seed=329262 level=hard n=1 minutes=60
+dl-hard-alexander-now-13-0-a SEAT1=hard RULERS=greeks:alexander,russians:ivan_the_terrible ./play-st12 map=east-west seed=313246 level=hard n=1 minutes=60
+dl-hard-alexander-now-13-0-b SEAT1=hard RULERS=russians:ivan_the_terrible,greeks:alexander ./play-st12 map=east-west seed=313246 level=hard n=1 minutes=60
+dl-hard-alexander-now-13-1-a SEAT1=hard RULERS=greeks:alexander,russians:ivan_the_terrible ./play-st12 map=north-south seed=330263 level=hard n=1 minutes=60
+dl-hard-alexander-now-13-1-b SEAT1=hard RULERS=russians:ivan_the_terrible,greeks:alexander ./play-st12 map=north-south seed=330263 level=hard n=1 minutes=60
+dl-hard-alexander-now-14-0-a SEAT1=hard RULERS=greeks:alexander,russians:peter_the_great ./play-st12 map=north-south seed=314247 level=hard n=1 minutes=60
+dl-hard-alexander-now-14-0-b SEAT1=hard RULERS=russians:peter_the_great,greeks:alexander ./play-st12 map=north-south seed=314247 level=hard n=1 minutes=60
+dl-hard-alexander-now-14-1-a SEAT1=hard RULERS=greeks:alexander,russians:peter_the_great ./play-st12 map=riverlands seed=331264 level=hard n=1 minutes=60
+dl-hard-alexander-now-14-1-b SEAT1=hard RULERS=russians:peter_the_great,greeks:alexander ./play-st12 map=riverlands seed=331264 level=hard n=1 minutes=60
+dl-hard-alexander-now-15-0-a SEAT1=hard RULERS=greeks:alexander,spanish:isabella ./play-st12 map=riverlands seed=315248 level=hard n=1 minutes=60
+dl-hard-alexander-now-15-0-b SEAT1=hard RULERS=spanish:isabella,greeks:alexander ./play-st12 map=riverlands seed=315248 level=hard n=1 minutes=60
+dl-hard-alexander-now-15-1-a SEAT1=hard RULERS=greeks:alexander,spanish:isabella ./play-st12 map=inland-sea seed=332265 level=hard n=1 minutes=60
+dl-hard-alexander-now-15-1-b SEAT1=hard RULERS=spanish:isabella,greeks:alexander ./play-st12 map=inland-sea seed=332265 level=hard n=1 minutes=60
+dl-hard-alexander-now-16-0-a SEAT1=hard RULERS=greeks:alexander,spanish:philip_ii ./play-st12 map=inland-sea seed=316249 level=hard n=1 minutes=60
+dl-hard-alexander-now-16-0-b SEAT1=hard RULERS=spanish:philip_ii,greeks:alexander ./play-st12 map=inland-sea seed=316249 level=hard n=1 minutes=60
+dl-hard-alexander-now-16-1-a SEAT1=hard RULERS=greeks:alexander,spanish:philip_ii ./play-st12 map=twin-bays seed=333266 level=hard n=1 minutes=60
+dl-hard-alexander-now-16-1-b SEAT1=hard RULERS=spanish:philip_ii,greeks:alexander ./play-st12 map=twin-bays seed=333266 level=hard n=1 minutes=60
+dl-hard-alexander-three-0-0-a SEAT1=hard RULERS=greeks:alexander,british:elizabeth DATA=alexander-three ./play-st12 map=islands seed=300233 level=hard n=1 minutes=60
+dl-hard-alexander-three-0-0-b SEAT1=hard RULERS=british:elizabeth,greeks:alexander DATA=alexander-three ./play-st12 map=islands seed=300233 level=hard n=1 minutes=60
+dl-hard-alexander-three-0-1-a SEAT1=hard RULERS=greeks:alexander,british:elizabeth DATA=alexander-three ./play-st12 map=east-west seed=317250 level=hard n=1 minutes=60
+dl-hard-alexander-three-0-1-b SEAT1=hard RULERS=british:elizabeth,greeks:alexander DATA=alexander-three ./play-st12 map=east-west seed=317250 level=hard n=1 minutes=60
+dl-hard-alexander-three-1-0-a SEAT1=hard RULERS=greeks:alexander,british:victoria DATA=alexander-three ./play-st12 map=east-west seed=301234 level=hard n=1 minutes=60
+dl-hard-alexander-three-1-0-b SEAT1=hard RULERS=british:victoria,greeks:alexander DATA=alexander-three ./play-st12 map=east-west seed=301234 level=hard n=1 minutes=60
+dl-hard-alexander-three-1-1-a SEAT1=hard RULERS=greeks:alexander,british:victoria DATA=alexander-three ./play-st12 map=north-south seed=318251 level=hard n=1 minutes=60
+dl-hard-alexander-three-1-1-b SEAT1=hard RULERS=british:victoria,greeks:alexander DATA=alexander-three ./play-st12 map=north-south seed=318251 level=hard n=1 minutes=60
+dl-hard-alexander-three-2-0-a SEAT1=hard RULERS=greeks:alexander,chinese:qin_shi_huang DATA=alexander-three ./play-st12 map=north-south seed=302235 level=hard n=1 minutes=60
+dl-hard-alexander-three-2-0-b SEAT1=hard RULERS=chinese:qin_shi_huang,greeks:alexander DATA=alexander-three ./play-st12 map=north-south seed=302235 level=hard n=1 minutes=60
+dl-hard-alexander-three-2-1-a SEAT1=hard RULERS=greeks:alexander,chinese:qin_shi_huang DATA=alexander-three ./play-st12 map=riverlands seed=319252 level=hard n=1 minutes=60
+dl-hard-alexander-three-2-1-b SEAT1=hard RULERS=chinese:qin_shi_huang,greeks:alexander DATA=alexander-three ./play-st12 map=riverlands seed=319252 level=hard n=1 minutes=60
+dl-hard-alexander-three-3-0-a SEAT1=hard RULERS=greeks:alexander,chinese:wu_zetian DATA=alexander-three ./play-st12 map=riverlands seed=303236 level=hard n=1 minutes=60
+dl-hard-alexander-three-3-0-b SEAT1=hard RULERS=chinese:wu_zetian,greeks:alexander DATA=alexander-three ./play-st12 map=riverlands seed=303236 level=hard n=1 minutes=60
+dl-hard-alexander-three-3-1-a SEAT1=hard RULERS=greeks:alexander,chinese:wu_zetian DATA=alexander-three ./play-st12 map=inland-sea seed=320253 level=hard n=1 minutes=60
+dl-hard-alexander-three-3-1-b SEAT1=hard RULERS=chinese:wu_zetian,greeks:alexander DATA=alexander-three ./play-st12 map=inland-sea seed=320253 level=hard n=1 minutes=60
+dl-hard-alexander-three-4-0-a SEAT1=hard RULERS=greeks:alexander,french:louis_xiv DATA=alexander-three ./play-st12 map=inland-sea seed=304237 level=hard n=1 minutes=60
+dl-hard-alexander-three-4-0-b SEAT1=hard RULERS=french:louis_xiv,greeks:alexander DATA=alexander-three ./play-st12 map=inland-sea seed=304237 level=hard n=1 minutes=60
+dl-hard-alexander-three-4-1-a SEAT1=hard RULERS=greeks:alexander,french:louis_xiv DATA=alexander-three ./play-st12 map=twin-bays seed=321254 level=hard n=1 minutes=60
+dl-hard-alexander-three-4-1-b SEAT1=hard RULERS=french:louis_xiv,greeks:alexander DATA=alexander-three ./play-st12 map=twin-bays seed=321254 level=hard n=1 minutes=60
+dl-hard-alexander-three-5-0-a SEAT1=hard RULERS=greeks:alexander,french:napoleon DATA=alexander-three ./play-st12 map=twin-bays seed=305238 level=hard n=1 minutes=60
+dl-hard-alexander-three-5-0-b SEAT1=hard RULERS=french:napoleon,greeks:alexander DATA=alexander-three ./play-st12 map=twin-bays seed=305238 level=hard n=1 minutes=60
+dl-hard-alexander-three-5-1-a SEAT1=hard RULERS=greeks:alexander,french:napoleon DATA=alexander-three ./play-st12 map=islands seed=322255 level=hard n=1 minutes=60
+dl-hard-alexander-three-5-1-b SEAT1=hard RULERS=french:napoleon,greeks:alexander DATA=alexander-three ./play-st12 map=islands seed=322255 level=hard n=1 minutes=60
+dl-hard-alexander-three-6-0-a SEAT1=hard RULERS=greeks:alexander,greeks:pericles DATA=alexander-three ./play-st12 map=islands seed=306239 level=hard n=1 minutes=60
+dl-hard-alexander-three-6-0-b SEAT1=hard RULERS=greeks:pericles,greeks:alexander DATA=alexander-three ./play-st12 map=islands seed=306239 level=hard n=1 minutes=60
+dl-hard-alexander-three-6-1-a SEAT1=hard RULERS=greeks:alexander,greeks:pericles DATA=alexander-three ./play-st12 map=east-west seed=323256 level=hard n=1 minutes=60
+dl-hard-alexander-three-6-1-b SEAT1=hard RULERS=greeks:pericles,greeks:alexander DATA=alexander-three ./play-st12 map=east-west seed=323256 level=hard n=1 minutes=60
+dl-hard-alexander-three-7-0-a SEAT1=hard RULERS=greeks:alexander,japanese:nobunaga DATA=alexander-three ./play-st12 map=east-west seed=307240 level=hard n=1 minutes=60
+dl-hard-alexander-three-7-0-b SEAT1=hard RULERS=japanese:nobunaga,greeks:alexander DATA=alexander-three ./play-st12 map=east-west seed=307240 level=hard n=1 minutes=60
+dl-hard-alexander-three-7-1-a SEAT1=hard RULERS=greeks:alexander,japanese:nobunaga DATA=alexander-three ./play-st12 map=north-south seed=324257 level=hard n=1 minutes=60
+dl-hard-alexander-three-7-1-b SEAT1=hard RULERS=japanese:nobunaga,greeks:alexander DATA=alexander-three ./play-st12 map=north-south seed=324257 level=hard n=1 minutes=60
+dl-hard-alexander-three-8-0-a SEAT1=hard RULERS=greeks:alexander,japanese:tokugawa DATA=alexander-three ./play-st12 map=north-south seed=308241 level=hard n=1 minutes=60
+dl-hard-alexander-three-8-0-b SEAT1=hard RULERS=japanese:tokugawa,greeks:alexander DATA=alexander-three ./play-st12 map=north-south seed=308241 level=hard n=1 minutes=60
+dl-hard-alexander-three-8-1-a SEAT1=hard RULERS=greeks:alexander,japanese:tokugawa DATA=alexander-three ./play-st12 map=riverlands seed=325258 level=hard n=1 minutes=60
+dl-hard-alexander-three-8-1-b SEAT1=hard RULERS=japanese:tokugawa,greeks:alexander DATA=alexander-three ./play-st12 map=riverlands seed=325258 level=hard n=1 minutes=60
+dl-hard-alexander-three-9-0-a SEAT1=hard RULERS=greeks:alexander,koreans:sejong DATA=alexander-three ./play-st12 map=riverlands seed=309242 level=hard n=1 minutes=60
+dl-hard-alexander-three-9-0-b SEAT1=hard RULERS=koreans:sejong,greeks:alexander DATA=alexander-three ./play-st12 map=riverlands seed=309242 level=hard n=1 minutes=60
+dl-hard-alexander-three-9-1-a SEAT1=hard RULERS=greeks:alexander,koreans:sejong DATA=alexander-three ./play-st12 map=inland-sea seed=326259 level=hard n=1 minutes=60
+dl-hard-alexander-three-9-1-b SEAT1=hard RULERS=koreans:sejong,greeks:alexander DATA=alexander-three ./play-st12 map=inland-sea seed=326259 level=hard n=1 minutes=60
+dl-hard-alexander-three-10-0-a SEAT1=hard RULERS=greeks:alexander,koreans:yi_sun_sin DATA=alexander-three ./play-st12 map=inland-sea seed=310243 level=hard n=1 minutes=60
+dl-hard-alexander-three-10-0-b SEAT1=hard RULERS=koreans:yi_sun_sin,greeks:alexander DATA=alexander-three ./play-st12 map=inland-sea seed=310243 level=hard n=1 minutes=60
+dl-hard-alexander-three-10-1-a SEAT1=hard RULERS=greeks:alexander,koreans:yi_sun_sin DATA=alexander-three ./play-st12 map=twin-bays seed=327260 level=hard n=1 minutes=60
+dl-hard-alexander-three-10-1-b SEAT1=hard RULERS=koreans:yi_sun_sin,greeks:alexander DATA=alexander-three ./play-st12 map=twin-bays seed=327260 level=hard n=1 minutes=60
+dl-hard-alexander-three-11-0-a SEAT1=hard RULERS=greeks:alexander,romans:julius_caesar DATA=alexander-three ./play-st12 map=twin-bays seed=311244 level=hard n=1 minutes=60
+dl-hard-alexander-three-11-0-b SEAT1=hard RULERS=romans:julius_caesar,greeks:alexander DATA=alexander-three ./play-st12 map=twin-bays seed=311244 level=hard n=1 minutes=60
+dl-hard-alexander-three-11-1-a SEAT1=hard RULERS=greeks:alexander,romans:julius_caesar DATA=alexander-three ./play-st12 map=islands seed=328261 level=hard n=1 minutes=60
+dl-hard-alexander-three-11-1-b SEAT1=hard RULERS=romans:julius_caesar,greeks:alexander DATA=alexander-three ./play-st12 map=islands seed=328261 level=hard n=1 minutes=60
+dl-hard-alexander-three-12-0-a SEAT1=hard RULERS=greeks:alexander,romans:augustus DATA=alexander-three ./play-st12 map=islands seed=312245 level=hard n=1 minutes=60
+dl-hard-alexander-three-12-0-b SEAT1=hard RULERS=romans:augustus,greeks:alexander DATA=alexander-three ./play-st12 map=islands seed=312245 level=hard n=1 minutes=60
+dl-hard-alexander-three-12-1-a SEAT1=hard RULERS=greeks:alexander,romans:augustus DATA=alexander-three ./play-st12 map=east-west seed=329262 level=hard n=1 minutes=60
+dl-hard-alexander-three-12-1-b SEAT1=hard RULERS=romans:augustus,greeks:alexander DATA=alexander-three ./play-st12 map=east-west seed=329262 level=hard n=1 minutes=60
+dl-hard-alexander-three-13-0-a SEAT1=hard RULERS=greeks:alexander,russians:ivan_the_terrible DATA=alexander-three ./play-st12 map=east-west seed=313246 level=hard n=1 minutes=60
+dl-hard-alexander-three-13-0-b SEAT1=hard RULERS=russians:ivan_the_terrible,greeks:alexander DATA=alexander-three ./play-st12 map=east-west seed=313246 level=hard n=1 minutes=60
+dl-hard-alexander-three-13-1-a SEAT1=hard RULERS=greeks:alexander,russians:ivan_the_terrible DATA=alexander-three ./play-st12 map=north-south seed=330263 level=hard n=1 minutes=60
+dl-hard-alexander-three-13-1-b SEAT1=hard RULERS=russians:ivan_the_terrible,greeks:alexander DATA=alexander-three ./play-st12 map=north-south seed=330263 level=hard n=1 minutes=60
+dl-hard-alexander-three-14-0-a SEAT1=hard RULERS=greeks:alexander,russians:peter_the_great DATA=alexander-three ./play-st12 map=north-south seed=314247 level=hard n=1 minutes=60
+dl-hard-alexander-three-14-0-b SEAT1=hard RULERS=russians:peter_the_great,greeks:alexander DATA=alexander-three ./play-st12 map=north-south seed=314247 level=hard n=1 minutes=60
+dl-hard-alexander-three-14-1-a SEAT1=hard RULERS=greeks:alexander,russians:peter_the_great DATA=alexander-three ./play-st12 map=riverlands seed=331264 level=hard n=1 minutes=60
+dl-hard-alexander-three-14-1-b SEAT1=hard RULERS=russians:peter_the_great,greeks:alexander DATA=alexander-three ./play-st12 map=riverlands seed=331264 level=hard n=1 minutes=60
+dl-hard-alexander-three-15-0-a SEAT1=hard RULERS=greeks:alexander,spanish:isabella DATA=alexander-three ./play-st12 map=riverlands seed=315248 level=hard n=1 minutes=60
+dl-hard-alexander-three-15-0-b SEAT1=hard RULERS=spanish:isabella,greeks:alexander DATA=alexander-three ./play-st12 map=riverlands seed=315248 level=hard n=1 minutes=60
+dl-hard-alexander-three-15-1-a SEAT1=hard RULERS=greeks:alexander,spanish:isabella DATA=alexander-three ./play-st12 map=inland-sea seed=332265 level=hard n=1 minutes=60
+dl-hard-alexander-three-15-1-b SEAT1=hard RULERS=spanish:isabella,greeks:alexander DATA=alexander-three ./play-st12 map=inland-sea seed=332265 level=hard n=1 minutes=60
+dl-hard-alexander-three-16-0-a SEAT1=hard RULERS=greeks:alexander,spanish:philip_ii DATA=alexander-three ./play-st12 map=inland-sea seed=316249 level=hard n=1 minutes=60
+dl-hard-alexander-three-16-0-b SEAT1=hard RULERS=spanish:philip_ii,greeks:alexander DATA=alexander-three ./play-st12 map=inland-sea seed=316249 level=hard n=1 minutes=60
+dl-hard-alexander-three-16-1-a SEAT1=hard RULERS=greeks:alexander,spanish:philip_ii DATA=alexander-three ./play-st12 map=twin-bays seed=333266 level=hard n=1 minutes=60
+dl-hard-alexander-three-16-1-b SEAT1=hard RULERS=spanish:philip_ii,greeks:alexander DATA=alexander-three ./play-st12 map=twin-bays seed=333266 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-0-0-a SEAT1=hard RULERS=greeks:alexander,british:elizabeth DATA=alexander-15 ./play-st12 map=islands seed=300233 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-0-0-b SEAT1=hard RULERS=british:elizabeth,greeks:alexander DATA=alexander-15 ./play-st12 map=islands seed=300233 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-0-1-a SEAT1=hard RULERS=greeks:alexander,british:elizabeth DATA=alexander-15 ./play-st12 map=east-west seed=317250 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-0-1-b SEAT1=hard RULERS=british:elizabeth,greeks:alexander DATA=alexander-15 ./play-st12 map=east-west seed=317250 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-1-0-a SEAT1=hard RULERS=greeks:alexander,british:victoria DATA=alexander-15 ./play-st12 map=east-west seed=301234 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-1-0-b SEAT1=hard RULERS=british:victoria,greeks:alexander DATA=alexander-15 ./play-st12 map=east-west seed=301234 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-1-1-a SEAT1=hard RULERS=greeks:alexander,british:victoria DATA=alexander-15 ./play-st12 map=north-south seed=318251 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-1-1-b SEAT1=hard RULERS=british:victoria,greeks:alexander DATA=alexander-15 ./play-st12 map=north-south seed=318251 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-2-0-a SEAT1=hard RULERS=greeks:alexander,chinese:qin_shi_huang DATA=alexander-15 ./play-st12 map=north-south seed=302235 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-2-0-b SEAT1=hard RULERS=chinese:qin_shi_huang,greeks:alexander DATA=alexander-15 ./play-st12 map=north-south seed=302235 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-2-1-a SEAT1=hard RULERS=greeks:alexander,chinese:qin_shi_huang DATA=alexander-15 ./play-st12 map=riverlands seed=319252 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-2-1-b SEAT1=hard RULERS=chinese:qin_shi_huang,greeks:alexander DATA=alexander-15 ./play-st12 map=riverlands seed=319252 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-3-0-a SEAT1=hard RULERS=greeks:alexander,chinese:wu_zetian DATA=alexander-15 ./play-st12 map=riverlands seed=303236 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-3-0-b SEAT1=hard RULERS=chinese:wu_zetian,greeks:alexander DATA=alexander-15 ./play-st12 map=riverlands seed=303236 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-3-1-a SEAT1=hard RULERS=greeks:alexander,chinese:wu_zetian DATA=alexander-15 ./play-st12 map=inland-sea seed=320253 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-3-1-b SEAT1=hard RULERS=chinese:wu_zetian,greeks:alexander DATA=alexander-15 ./play-st12 map=inland-sea seed=320253 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-4-0-a SEAT1=hard RULERS=greeks:alexander,french:louis_xiv DATA=alexander-15 ./play-st12 map=inland-sea seed=304237 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-4-0-b SEAT1=hard RULERS=french:louis_xiv,greeks:alexander DATA=alexander-15 ./play-st12 map=inland-sea seed=304237 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-4-1-a SEAT1=hard RULERS=greeks:alexander,french:louis_xiv DATA=alexander-15 ./play-st12 map=twin-bays seed=321254 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-4-1-b SEAT1=hard RULERS=french:louis_xiv,greeks:alexander DATA=alexander-15 ./play-st12 map=twin-bays seed=321254 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-5-0-a SEAT1=hard RULERS=greeks:alexander,french:napoleon DATA=alexander-15 ./play-st12 map=twin-bays seed=305238 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-5-0-b SEAT1=hard RULERS=french:napoleon,greeks:alexander DATA=alexander-15 ./play-st12 map=twin-bays seed=305238 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-5-1-a SEAT1=hard RULERS=greeks:alexander,french:napoleon DATA=alexander-15 ./play-st12 map=islands seed=322255 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-5-1-b SEAT1=hard RULERS=french:napoleon,greeks:alexander DATA=alexander-15 ./play-st12 map=islands seed=322255 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-6-0-a SEAT1=hard RULERS=greeks:alexander,greeks:pericles DATA=alexander-15 ./play-st12 map=islands seed=306239 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-6-0-b SEAT1=hard RULERS=greeks:pericles,greeks:alexander DATA=alexander-15 ./play-st12 map=islands seed=306239 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-6-1-a SEAT1=hard RULERS=greeks:alexander,greeks:pericles DATA=alexander-15 ./play-st12 map=east-west seed=323256 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-6-1-b SEAT1=hard RULERS=greeks:pericles,greeks:alexander DATA=alexander-15 ./play-st12 map=east-west seed=323256 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-7-0-a SEAT1=hard RULERS=greeks:alexander,japanese:nobunaga DATA=alexander-15 ./play-st12 map=east-west seed=307240 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-7-0-b SEAT1=hard RULERS=japanese:nobunaga,greeks:alexander DATA=alexander-15 ./play-st12 map=east-west seed=307240 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-7-1-a SEAT1=hard RULERS=greeks:alexander,japanese:nobunaga DATA=alexander-15 ./play-st12 map=north-south seed=324257 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-7-1-b SEAT1=hard RULERS=japanese:nobunaga,greeks:alexander DATA=alexander-15 ./play-st12 map=north-south seed=324257 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-8-0-a SEAT1=hard RULERS=greeks:alexander,japanese:tokugawa DATA=alexander-15 ./play-st12 map=north-south seed=308241 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-8-0-b SEAT1=hard RULERS=japanese:tokugawa,greeks:alexander DATA=alexander-15 ./play-st12 map=north-south seed=308241 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-8-1-a SEAT1=hard RULERS=greeks:alexander,japanese:tokugawa DATA=alexander-15 ./play-st12 map=riverlands seed=325258 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-8-1-b SEAT1=hard RULERS=japanese:tokugawa,greeks:alexander DATA=alexander-15 ./play-st12 map=riverlands seed=325258 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-9-0-a SEAT1=hard RULERS=greeks:alexander,koreans:sejong DATA=alexander-15 ./play-st12 map=riverlands seed=309242 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-9-0-b SEAT1=hard RULERS=koreans:sejong,greeks:alexander DATA=alexander-15 ./play-st12 map=riverlands seed=309242 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-9-1-a SEAT1=hard RULERS=greeks:alexander,koreans:sejong DATA=alexander-15 ./play-st12 map=inland-sea seed=326259 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-9-1-b SEAT1=hard RULERS=koreans:sejong,greeks:alexander DATA=alexander-15 ./play-st12 map=inland-sea seed=326259 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-10-0-a SEAT1=hard RULERS=greeks:alexander,koreans:yi_sun_sin DATA=alexander-15 ./play-st12 map=inland-sea seed=310243 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-10-0-b SEAT1=hard RULERS=koreans:yi_sun_sin,greeks:alexander DATA=alexander-15 ./play-st12 map=inland-sea seed=310243 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-10-1-a SEAT1=hard RULERS=greeks:alexander,koreans:yi_sun_sin DATA=alexander-15 ./play-st12 map=twin-bays seed=327260 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-10-1-b SEAT1=hard RULERS=koreans:yi_sun_sin,greeks:alexander DATA=alexander-15 ./play-st12 map=twin-bays seed=327260 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-11-0-a SEAT1=hard RULERS=greeks:alexander,romans:julius_caesar DATA=alexander-15 ./play-st12 map=twin-bays seed=311244 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-11-0-b SEAT1=hard RULERS=romans:julius_caesar,greeks:alexander DATA=alexander-15 ./play-st12 map=twin-bays seed=311244 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-11-1-a SEAT1=hard RULERS=greeks:alexander,romans:julius_caesar DATA=alexander-15 ./play-st12 map=islands seed=328261 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-11-1-b SEAT1=hard RULERS=romans:julius_caesar,greeks:alexander DATA=alexander-15 ./play-st12 map=islands seed=328261 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-12-0-a SEAT1=hard RULERS=greeks:alexander,romans:augustus DATA=alexander-15 ./play-st12 map=islands seed=312245 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-12-0-b SEAT1=hard RULERS=romans:augustus,greeks:alexander DATA=alexander-15 ./play-st12 map=islands seed=312245 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-12-1-a SEAT1=hard RULERS=greeks:alexander,romans:augustus DATA=alexander-15 ./play-st12 map=east-west seed=329262 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-12-1-b SEAT1=hard RULERS=romans:augustus,greeks:alexander DATA=alexander-15 ./play-st12 map=east-west seed=329262 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-13-0-a SEAT1=hard RULERS=greeks:alexander,russians:ivan_the_terrible DATA=alexander-15 ./play-st12 map=east-west seed=313246 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-13-0-b SEAT1=hard RULERS=russians:ivan_the_terrible,greeks:alexander DATA=alexander-15 ./play-st12 map=east-west seed=313246 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-13-1-a SEAT1=hard RULERS=greeks:alexander,russians:ivan_the_terrible DATA=alexander-15 ./play-st12 map=north-south seed=330263 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-13-1-b SEAT1=hard RULERS=russians:ivan_the_terrible,greeks:alexander DATA=alexander-15 ./play-st12 map=north-south seed=330263 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-14-0-a SEAT1=hard RULERS=greeks:alexander,russians:peter_the_great DATA=alexander-15 ./play-st12 map=north-south seed=314247 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-14-0-b SEAT1=hard RULERS=russians:peter_the_great,greeks:alexander DATA=alexander-15 ./play-st12 map=north-south seed=314247 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-14-1-a SEAT1=hard RULERS=greeks:alexander,russians:peter_the_great DATA=alexander-15 ./play-st12 map=riverlands seed=331264 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-14-1-b SEAT1=hard RULERS=russians:peter_the_great,greeks:alexander DATA=alexander-15 ./play-st12 map=riverlands seed=331264 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-15-0-a SEAT1=hard RULERS=greeks:alexander,spanish:isabella DATA=alexander-15 ./play-st12 map=riverlands seed=315248 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-15-0-b SEAT1=hard RULERS=spanish:isabella,greeks:alexander DATA=alexander-15 ./play-st12 map=riverlands seed=315248 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-15-1-a SEAT1=hard RULERS=greeks:alexander,spanish:isabella DATA=alexander-15 ./play-st12 map=inland-sea seed=332265 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-15-1-b SEAT1=hard RULERS=spanish:isabella,greeks:alexander DATA=alexander-15 ./play-st12 map=inland-sea seed=332265 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-16-0-a SEAT1=hard RULERS=greeks:alexander,spanish:philip_ii DATA=alexander-15 ./play-st12 map=inland-sea seed=316249 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-16-0-b SEAT1=hard RULERS=spanish:philip_ii,greeks:alexander DATA=alexander-15 ./play-st12 map=inland-sea seed=316249 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-16-1-a SEAT1=hard RULERS=greeks:alexander,spanish:philip_ii DATA=alexander-15 ./play-st12 map=twin-bays seed=333266 level=hard n=1 minutes=60
+dl-hard-alexander-twenty-16-1-b SEAT1=hard RULERS=spanish:philip_ii,greeks:alexander DATA=alexander-15 ./play-st12 map=twin-bays seed=333266 level=hard n=1 minutes=60
+dl-hard-alexander-food-0-0-a SEAT1=hard RULERS=greeks:alexander,british:elizabeth DATA=alexander-food ./play-st12 map=islands seed=300233 level=hard n=1 minutes=60
+dl-hard-alexander-food-0-0-b SEAT1=hard RULERS=british:elizabeth,greeks:alexander DATA=alexander-food ./play-st12 map=islands seed=300233 level=hard n=1 minutes=60
+dl-hard-alexander-food-0-1-a SEAT1=hard RULERS=greeks:alexander,british:elizabeth DATA=alexander-food ./play-st12 map=east-west seed=317250 level=hard n=1 minutes=60
+dl-hard-alexander-food-0-1-b SEAT1=hard RULERS=british:elizabeth,greeks:alexander DATA=alexander-food ./play-st12 map=east-west seed=317250 level=hard n=1 minutes=60
+dl-hard-alexander-food-1-0-a SEAT1=hard RULERS=greeks:alexander,british:victoria DATA=alexander-food ./play-st12 map=east-west seed=301234 level=hard n=1 minutes=60
+dl-hard-alexander-food-1-0-b SEAT1=hard RULERS=british:victoria,greeks:alexander DATA=alexander-food ./play-st12 map=east-west seed=301234 level=hard n=1 minutes=60
+dl-hard-alexander-food-1-1-a SEAT1=hard RULERS=greeks:alexander,british:victoria DATA=alexander-food ./play-st12 map=north-south seed=318251 level=hard n=1 minutes=60
+dl-hard-alexander-food-1-1-b SEAT1=hard RULERS=british:victoria,greeks:alexander DATA=alexander-food ./play-st12 map=north-south seed=318251 level=hard n=1 minutes=60
+dl-hard-alexander-food-2-0-a SEAT1=hard RULERS=greeks:alexander,chinese:qin_shi_huang DATA=alexander-food ./play-st12 map=north-south seed=302235 level=hard n=1 minutes=60
+dl-hard-alexander-food-2-0-b SEAT1=hard RULERS=chinese:qin_shi_huang,greeks:alexander DATA=alexander-food ./play-st12 map=north-south seed=302235 level=hard n=1 minutes=60
+dl-hard-alexander-food-2-1-a SEAT1=hard RULERS=greeks:alexander,chinese:qin_shi_huang DATA=alexander-food ./play-st12 map=riverlands seed=319252 level=hard n=1 minutes=60
+dl-hard-alexander-food-2-1-b SEAT1=hard RULERS=chinese:qin_shi_huang,greeks:alexander DATA=alexander-food ./play-st12 map=riverlands seed=319252 level=hard n=1 minutes=60
+dl-hard-alexander-food-3-0-a SEAT1=hard RULERS=greeks:alexander,chinese:wu_zetian DATA=alexander-food ./play-st12 map=riverlands seed=303236 level=hard n=1 minutes=60
+dl-hard-alexander-food-3-0-b SEAT1=hard RULERS=chinese:wu_zetian,greeks:alexander DATA=alexander-food ./play-st12 map=riverlands seed=303236 level=hard n=1 minutes=60
+dl-hard-alexander-food-3-1-a SEAT1=hard RULERS=greeks:alexander,chinese:wu_zetian DATA=alexander-food ./play-st12 map=inland-sea seed=320253 level=hard n=1 minutes=60
+dl-hard-alexander-food-3-1-b SEAT1=hard RULERS=chinese:wu_zetian,greeks:alexander DATA=alexander-food ./play-st12 map=inland-sea seed=320253 level=hard n=1 minutes=60
+dl-hard-alexander-food-4-0-a SEAT1=hard RULERS=greeks:alexander,french:louis_xiv DATA=alexander-food ./play-st12 map=inland-sea seed=304237 level=hard n=1 minutes=60
+dl-hard-alexander-food-4-0-b SEAT1=hard RULERS=french:louis_xiv,greeks:alexander DATA=alexander-food ./play-st12 map=inland-sea seed=304237 level=hard n=1 minutes=60
+dl-hard-alexander-food-4-1-a SEAT1=hard RULERS=greeks:alexander,french:louis_xiv DATA=alexander-food ./play-st12 map=twin-bays seed=321254 level=hard n=1 minutes=60
+dl-hard-alexander-food-4-1-b SEAT1=hard RULERS=french:louis_xiv,greeks:alexander DATA=alexander-food ./play-st12 map=twin-bays seed=321254 level=hard n=1 minutes=60
+dl-hard-alexander-food-5-0-a SEAT1=hard RULERS=greeks:alexander,french:napoleon DATA=alexander-food ./play-st12 map=twin-bays seed=305238 level=hard n=1 minutes=60
+dl-hard-alexander-food-5-0-b SEAT1=hard RULERS=french:napoleon,greeks:alexander DATA=alexander-food ./play-st12 map=twin-bays seed=305238 level=hard n=1 minutes=60
+dl-hard-alexander-food-5-1-a SEAT1=hard RULERS=greeks:alexander,french:napoleon DATA=alexander-food ./play-st12 map=islands seed=322255 level=hard n=1 minutes=60
+dl-hard-alexander-food-5-1-b SEAT1=hard RULERS=french:napoleon,greeks:alexander DATA=alexander-food ./play-st12 map=islands seed=322255 level=hard n=1 minutes=60
+dl-hard-alexander-food-6-0-a SEAT1=hard RULERS=greeks:alexander,greeks:pericles DATA=alexander-food ./play-st12 map=islands seed=306239 level=hard n=1 minutes=60
+dl-hard-alexander-food-6-0-b SEAT1=hard RULERS=greeks:pericles,greeks:alexander DATA=alexander-food ./play-st12 map=islands seed=306239 level=hard n=1 minutes=60
+dl-hard-alexander-food-6-1-a SEAT1=hard RULERS=greeks:alexander,greeks:pericles DATA=alexander-food ./play-st12 map=east-west seed=323256 level=hard n=1 minutes=60
+dl-hard-alexander-food-6-1-b SEAT1=hard RULERS=greeks:pericles,greeks:alexander DATA=alexander-food ./play-st12 map=east-west seed=323256 level=hard n=1 minutes=60
+dl-hard-alexander-food-7-0-a SEAT1=hard RULERS=greeks:alexander,japanese:nobunaga DATA=alexander-food ./play-st12 map=east-west seed=307240 level=hard n=1 minutes=60
+dl-hard-alexander-food-7-0-b SEAT1=hard RULERS=japanese:nobunaga,greeks:alexander DATA=alexander-food ./play-st12 map=east-west seed=307240 level=hard n=1 minutes=60
+dl-hard-alexander-food-7-1-a SEAT1=hard RULERS=greeks:alexander,japanese:nobunaga DATA=alexander-food ./play-st12 map=north-south seed=324257 level=hard n=1 minutes=60
+dl-hard-alexander-food-7-1-b SEAT1=hard RULERS=japanese:nobunaga,greeks:alexander DATA=alexander-food ./play-st12 map=north-south seed=324257 level=hard n=1 minutes=60
+dl-hard-alexander-food-8-0-a SEAT1=hard RULERS=greeks:alexander,japanese:tokugawa DATA=alexander-food ./play-st12 map=north-south seed=308241 level=hard n=1 minutes=60
+dl-hard-alexander-food-8-0-b SEAT1=hard RULERS=japanese:tokugawa,greeks:alexander DATA=alexander-food ./play-st12 map=north-south seed=308241 level=hard n=1 minutes=60
+dl-hard-alexander-food-8-1-a SEAT1=hard RULERS=greeks:alexander,japanese:tokugawa DATA=alexander-food ./play-st12 map=riverlands seed=325258 level=hard n=1 minutes=60
+dl-hard-alexander-food-8-1-b SEAT1=hard RULERS=japanese:tokugawa,greeks:alexander DATA=alexander-food ./play-st12 map=riverlands seed=325258 level=hard n=1 minutes=60
+dl-hard-alexander-food-9-0-a SEAT1=hard RULERS=greeks:alexander,koreans:sejong DATA=alexander-food ./play-st12 map=riverlands seed=309242 level=hard n=1 minutes=60
+dl-hard-alexander-food-9-0-b SEAT1=hard RULERS=koreans:sejong,greeks:alexander DATA=alexander-food ./play-st12 map=riverlands seed=309242 level=hard n=1 minutes=60
+dl-hard-alexander-food-9-1-a SEAT1=hard RULERS=greeks:alexander,koreans:sejong DATA=alexander-food ./play-st12 map=inland-sea seed=326259 level=hard n=1 minutes=60
+dl-hard-alexander-food-9-1-b SEAT1=hard RULERS=koreans:sejong,greeks:alexander DATA=alexander-food ./play-st12 map=inland-sea seed=326259 level=hard n=1 minutes=60
+dl-hard-alexander-food-10-0-a SEAT1=hard RULERS=greeks:alexander,koreans:yi_sun_sin DATA=alexander-food ./play-st12 map=inland-sea seed=310243 level=hard n=1 minutes=60
+dl-hard-alexander-food-10-0-b SEAT1=hard RULERS=koreans:yi_sun_sin,greeks:alexander DATA=alexander-food ./play-st12 map=inland-sea seed=310243 level=hard n=1 minutes=60
+dl-hard-alexander-food-10-1-a SEAT1=hard RULERS=greeks:alexander,koreans:yi_sun_sin DATA=alexander-food ./play-st12 map=twin-bays seed=327260 level=hard n=1 minutes=60
+dl-hard-alexander-food-10-1-b SEAT1=hard RULERS=koreans:yi_sun_sin,greeks:alexander DATA=alexander-food ./play-st12 map=twin-bays seed=327260 level=hard n=1 minutes=60
+dl-hard-alexander-food-11-0-a SEAT1=hard RULERS=greeks:alexander,romans:julius_caesar DATA=alexander-food ./play-st12 map=twin-bays seed=311244 level=hard n=1 minutes=60
+dl-hard-alexander-food-11-0-b SEAT1=hard RULERS=romans:julius_caesar,greeks:alexander DATA=alexander-food ./play-st12 map=twin-bays seed=311244 level=hard n=1 minutes=60
+dl-hard-alexander-food-11-1-a SEAT1=hard RULERS=greeks:alexander,romans:julius_caesar DATA=alexander-food ./play-st12 map=islands seed=328261 level=hard n=1 minutes=60
+dl-hard-alexander-food-11-1-b SEAT1=hard RULERS=romans:julius_caesar,greeks:alexander DATA=alexander-food ./play-st12 map=islands seed=328261 level=hard n=1 minutes=60
+dl-hard-alexander-food-12-0-a SEAT1=hard RULERS=greeks:alexander,romans:augustus DATA=alexander-food ./play-st12 map=islands seed=312245 level=hard n=1 minutes=60
+dl-hard-alexander-food-12-0-b SEAT1=hard RULERS=romans:augustus,greeks:alexander DATA=alexander-food ./play-st12 map=islands seed=312245 level=hard n=1 minutes=60
+dl-hard-alexander-food-12-1-a SEAT1=hard RULERS=greeks:alexander,romans:augustus DATA=alexander-food ./play-st12 map=east-west seed=329262 level=hard n=1 minutes=60
+dl-hard-alexander-food-12-1-b SEAT1=hard RULERS=romans:augustus,greeks:alexander DATA=alexander-food ./play-st12 map=east-west seed=329262 level=hard n=1 minutes=60
+dl-hard-alexander-food-13-0-a SEAT1=hard RULERS=greeks:alexander,russians:ivan_the_terrible DATA=alexander-food ./play-st12 map=east-west seed=313246 level=hard n=1 minutes=60
+dl-hard-alexander-food-13-0-b SEAT1=hard RULERS=russians:ivan_the_terrible,greeks:alexander DATA=alexander-food ./play-st12 map=east-west seed=313246 level=hard n=1 minutes=60
+dl-hard-alexander-food-13-1-a SEAT1=hard RULERS=greeks:alexander,russians:ivan_the_terrible DATA=alexander-food ./play-st12 map=north-south seed=330263 level=hard n=1 minutes=60
+dl-hard-alexander-food-13-1-b SEAT1=hard RULERS=russians:ivan_the_terrible,greeks:alexander DATA=alexander-food ./play-st12 map=north-south seed=330263 level=hard n=1 minutes=60
+dl-hard-alexander-food-14-0-a SEAT1=hard RULERS=greeks:alexander,russians:peter_the_great DATA=alexander-food ./play-st12 map=north-south seed=314247 level=hard n=1 minutes=60
+dl-hard-alexander-food-14-0-b SEAT1=hard RULERS=russians:peter_the_great,greeks:alexander DATA=alexander-food ./play-st12 map=north-south seed=314247 level=hard n=1 minutes=60
+dl-hard-alexander-food-14-1-a SEAT1=hard RULERS=greeks:alexander,russians:peter_the_great DATA=alexander-food ./play-st12 map=riverlands seed=331264 level=hard n=1 minutes=60
+dl-hard-alexander-food-14-1-b SEAT1=hard RULERS=russians:peter_the_great,greeks:alexander DATA=alexander-food ./play-st12 map=riverlands seed=331264 level=hard n=1 minutes=60
+dl-hard-alexander-food-15-0-a SEAT1=hard RULERS=greeks:alexander,spanish:isabella DATA=alexander-food ./play-st12 map=riverlands seed=315248 level=hard n=1 minutes=60
+dl-hard-alexander-food-15-0-b SEAT1=hard RULERS=spanish:isabella,greeks:alexander DATA=alexander-food ./play-st12 map=riverlands seed=315248 level=hard n=1 minutes=60
+dl-hard-alexander-food-15-1-a SEAT1=hard RULERS=greeks:alexander,spanish:isabella DATA=alexander-food ./play-st12 map=inland-sea seed=332265 level=hard n=1 minutes=60
+dl-hard-alexander-food-15-1-b SEAT1=hard RULERS=spanish:isabella,greeks:alexander DATA=alexander-food ./play-st12 map=inland-sea seed=332265 level=hard n=1 minutes=60
+dl-hard-alexander-food-16-0-a SEAT1=hard RULERS=greeks:alexander,spanish:philip_ii DATA=alexander-food ./play-st12 map=inland-sea seed=316249 level=hard n=1 minutes=60
+dl-hard-alexander-food-16-0-b SEAT1=hard RULERS=spanish:philip_ii,greeks:alexander DATA=alexander-food ./play-st12 map=inland-sea seed=316249 level=hard n=1 minutes=60
+dl-hard-alexander-food-16-1-a SEAT1=hard RULERS=greeks:alexander,spanish:philip_ii DATA=alexander-food ./play-st12 map=twin-bays seed=333266 level=hard n=1 minutes=60
+dl-hard-alexander-food-16-1-b SEAT1=hard RULERS=spanish:philip_ii,greeks:alexander DATA=alexander-food ./play-st12 map=twin-bays seed=333266 level=hard n=1 minutes=60
+dl-hard-alexander-train-0-0-a SEAT1=hard RULERS=greeks:alexander,british:elizabeth DATA=alexander-train ./play-st12 map=islands seed=300233 level=hard n=1 minutes=60
+dl-hard-alexander-train-0-0-b SEAT1=hard RULERS=british:elizabeth,greeks:alexander DATA=alexander-train ./play-st12 map=islands seed=300233 level=hard n=1 minutes=60
+dl-hard-alexander-train-0-1-a SEAT1=hard RULERS=greeks:alexander,british:elizabeth DATA=alexander-train ./play-st12 map=east-west seed=317250 level=hard n=1 minutes=60
+dl-hard-alexander-train-0-1-b SEAT1=hard RULERS=british:elizabeth,greeks:alexander DATA=alexander-train ./play-st12 map=east-west seed=317250 level=hard n=1 minutes=60
+dl-hard-alexander-train-1-0-a SEAT1=hard RULERS=greeks:alexander,british:victoria DATA=alexander-train ./play-st12 map=east-west seed=301234 level=hard n=1 minutes=60
+dl-hard-alexander-train-1-0-b SEAT1=hard RULERS=british:victoria,greeks:alexander DATA=alexander-train ./play-st12 map=east-west seed=301234 level=hard n=1 minutes=60
+dl-hard-alexander-train-1-1-a SEAT1=hard RULERS=greeks:alexander,british:victoria DATA=alexander-train ./play-st12 map=north-south seed=318251 level=hard n=1 minutes=60
+dl-hard-alexander-train-1-1-b SEAT1=hard RULERS=british:victoria,greeks:alexander DATA=alexander-train ./play-st12 map=north-south seed=318251 level=hard n=1 minutes=60
+dl-hard-alexander-train-2-0-a SEAT1=hard RULERS=greeks:alexander,chinese:qin_shi_huang DATA=alexander-train ./play-st12 map=north-south seed=302235 level=hard n=1 minutes=60
+dl-hard-alexander-train-2-0-b SEAT1=hard RULERS=chinese:qin_shi_huang,greeks:alexander DATA=alexander-train ./play-st12 map=north-south seed=302235 level=hard n=1 minutes=60
+dl-hard-alexander-train-2-1-a SEAT1=hard RULERS=greeks:alexander,chinese:qin_shi_huang DATA=alexander-train ./play-st12 map=riverlands seed=319252 level=hard n=1 minutes=60
+dl-hard-alexander-train-2-1-b SEAT1=hard RULERS=chinese:qin_shi_huang,greeks:alexander DATA=alexander-train ./play-st12 map=riverlands seed=319252 level=hard n=1 minutes=60
+dl-hard-alexander-train-3-0-a SEAT1=hard RULERS=greeks:alexander,chinese:wu_zetian DATA=alexander-train ./play-st12 map=riverlands seed=303236 level=hard n=1 minutes=60
+dl-hard-alexander-train-3-0-b SEAT1=hard RULERS=chinese:wu_zetian,greeks:alexander DATA=alexander-train ./play-st12 map=riverlands seed=303236 level=hard n=1 minutes=60
+dl-hard-alexander-train-3-1-a SEAT1=hard RULERS=greeks:alexander,chinese:wu_zetian DATA=alexander-train ./play-st12 map=inland-sea seed=320253 level=hard n=1 minutes=60
+dl-hard-alexander-train-3-1-b SEAT1=hard RULERS=chinese:wu_zetian,greeks:alexander DATA=alexander-train ./play-st12 map=inland-sea seed=320253 level=hard n=1 minutes=60
+dl-hard-alexander-train-4-0-a SEAT1=hard RULERS=greeks:alexander,french:louis_xiv DATA=alexander-train ./play-st12 map=inland-sea seed=304237 level=hard n=1 minutes=60
+dl-hard-alexander-train-4-0-b SEAT1=hard RULERS=french:louis_xiv,greeks:alexander DATA=alexander-train ./play-st12 map=inland-sea seed=304237 level=hard n=1 minutes=60
+dl-hard-alexander-train-4-1-a SEAT1=hard RULERS=greeks:alexander,french:louis_xiv DATA=alexander-train ./play-st12 map=twin-bays seed=321254 level=hard n=1 minutes=60
+dl-hard-alexander-train-4-1-b SEAT1=hard RULERS=french:louis_xiv,greeks:alexander DATA=alexander-train ./play-st12 map=twin-bays seed=321254 level=hard n=1 minutes=60
+dl-hard-alexander-train-5-0-a SEAT1=hard RULERS=greeks:alexander,french:napoleon DATA=alexander-train ./play-st12 map=twin-bays seed=305238 level=hard n=1 minutes=60
+dl-hard-alexander-train-5-0-b SEAT1=hard RULERS=french:napoleon,greeks:alexander DATA=alexander-train ./play-st12 map=twin-bays seed=305238 level=hard n=1 minutes=60
+dl-hard-alexander-train-5-1-a SEAT1=hard RULERS=greeks:alexander,french:napoleon DATA=alexander-train ./play-st12 map=islands seed=322255 level=hard n=1 minutes=60
+dl-hard-alexander-train-5-1-b SEAT1=hard RULERS=french:napoleon,greeks:alexander DATA=alexander-train ./play-st12 map=islands seed=322255 level=hard n=1 minutes=60
+dl-hard-alexander-train-6-0-a SEAT1=hard RULERS=greeks:alexander,greeks:pericles DATA=alexander-train ./play-st12 map=islands seed=306239 level=hard n=1 minutes=60
+dl-hard-alexander-train-6-0-b SEAT1=hard RULERS=greeks:pericles,greeks:alexander DATA=alexander-train ./play-st12 map=islands seed=306239 level=hard n=1 minutes=60
+dl-hard-alexander-train-6-1-a SEAT1=hard RULERS=greeks:alexander,greeks:pericles DATA=alexander-train ./play-st12 map=east-west seed=323256 level=hard n=1 minutes=60
+dl-hard-alexander-train-6-1-b SEAT1=hard RULERS=greeks:pericles,greeks:alexander DATA=alexander-train ./play-st12 map=east-west seed=323256 level=hard n=1 minutes=60
+dl-hard-alexander-train-7-0-a SEAT1=hard RULERS=greeks:alexander,japanese:nobunaga DATA=alexander-train ./play-st12 map=east-west seed=307240 level=hard n=1 minutes=60
+dl-hard-alexander-train-7-0-b SEAT1=hard RULERS=japanese:nobunaga,greeks:alexander DATA=alexander-train ./play-st12 map=east-west seed=307240 level=hard n=1 minutes=60
+dl-hard-alexander-train-7-1-a SEAT1=hard RULERS=greeks:alexander,japanese:nobunaga DATA=alexander-train ./play-st12 map=north-south seed=324257 level=hard n=1 minutes=60
+dl-hard-alexander-train-7-1-b SEAT1=hard RULERS=japanese:nobunaga,greeks:alexander DATA=alexander-train ./play-st12 map=north-south seed=324257 level=hard n=1 minutes=60
+dl-hard-alexander-train-8-0-a SEAT1=hard RULERS=greeks:alexander,japanese:tokugawa DATA=alexander-train ./play-st12 map=north-south seed=308241 level=hard n=1 minutes=60
+dl-hard-alexander-train-8-0-b SEAT1=hard RULERS=japanese:tokugawa,greeks:alexander DATA=alexander-train ./play-st12 map=north-south seed=308241 level=hard n=1 minutes=60
+dl-hard-alexander-train-8-1-a SEAT1=hard RULERS=greeks:alexander,japanese:tokugawa DATA=alexander-train ./play-st12 map=riverlands seed=325258 level=hard n=1 minutes=60
+dl-hard-alexander-train-8-1-b SEAT1=hard RULERS=japanese:tokugawa,greeks:alexander DATA=alexander-train ./play-st12 map=riverlands seed=325258 level=hard n=1 minutes=60
+dl-hard-alexander-train-9-0-a SEAT1=hard RULERS=greeks:alexander,koreans:sejong DATA=alexander-train ./play-st12 map=riverlands seed=309242 level=hard n=1 minutes=60
+dl-hard-alexander-train-9-0-b SEAT1=hard RULERS=koreans:sejong,greeks:alexander DATA=alexander-train ./play-st12 map=riverlands seed=309242 level=hard n=1 minutes=60
+dl-hard-alexander-train-9-1-a SEAT1=hard RULERS=greeks:alexander,koreans:sejong DATA=alexander-train ./play-st12 map=inland-sea seed=326259 level=hard n=1 minutes=60
+dl-hard-alexander-train-9-1-b SEAT1=hard RULERS=koreans:sejong,greeks:alexander DATA=alexander-train ./play-st12 map=inland-sea seed=326259 level=hard n=1 minutes=60
+dl-hard-alexander-train-10-0-a SEAT1=hard RULERS=greeks:alexander,koreans:yi_sun_sin DATA=alexander-train ./play-st12 map=inland-sea seed=310243 level=hard n=1 minutes=60
+dl-hard-alexander-train-10-0-b SEAT1=hard RULERS=koreans:yi_sun_sin,greeks:alexander DATA=alexander-train ./play-st12 map=inland-sea seed=310243 level=hard n=1 minutes=60
+dl-hard-alexander-train-10-1-a SEAT1=hard RULERS=greeks:alexander,koreans:yi_sun_sin DATA=alexander-train ./play-st12 map=twin-bays seed=327260 level=hard n=1 minutes=60
+dl-hard-alexander-train-10-1-b SEAT1=hard RULERS=koreans:yi_sun_sin,greeks:alexander DATA=alexander-train ./play-st12 map=twin-bays seed=327260 level=hard n=1 minutes=60
+dl-hard-alexander-train-11-0-a SEAT1=hard RULERS=greeks:alexander,romans:julius_caesar DATA=alexander-train ./play-st12 map=twin-bays seed=311244 level=hard n=1 minutes=60
+dl-hard-alexander-train-11-0-b SEAT1=hard RULERS=romans:julius_caesar,greeks:alexander DATA=alexander-train ./play-st12 map=twin-bays seed=311244 level=hard n=1 minutes=60
+dl-hard-alexander-train-11-1-a SEAT1=hard RULERS=greeks:alexander,romans:julius_caesar DATA=alexander-train ./play-st12 map=islands seed=328261 level=hard n=1 minutes=60
+dl-hard-alexander-train-11-1-b SEAT1=hard RULERS=romans:julius_caesar,greeks:alexander DATA=alexander-train ./play-st12 map=islands seed=328261 level=hard n=1 minutes=60
+dl-hard-alexander-train-12-0-a SEAT1=hard RULERS=greeks:alexander,romans:augustus DATA=alexander-train ./play-st12 map=islands seed=312245 level=hard n=1 minutes=60
+dl-hard-alexander-train-12-0-b SEAT1=hard RULERS=romans:augustus,greeks:alexander DATA=alexander-train ./play-st12 map=islands seed=312245 level=hard n=1 minutes=60
+dl-hard-alexander-train-12-1-a SEAT1=hard RULERS=greeks:alexander,romans:augustus DATA=alexander-train ./play-st12 map=east-west seed=329262 level=hard n=1 minutes=60
+dl-hard-alexander-train-12-1-b SEAT1=hard RULERS=romans:augustus,greeks:alexander DATA=alexander-train ./play-st12 map=east-west seed=329262 level=hard n=1 minutes=60
+dl-hard-alexander-train-13-0-a SEAT1=hard RULERS=greeks:alexander,russians:ivan_the_terrible DATA=alexander-train ./play-st12 map=east-west seed=313246 level=hard n=1 minutes=60
+dl-hard-alexander-train-13-0-b SEAT1=hard RULERS=russians:ivan_the_terrible,greeks:alexander DATA=alexander-train ./play-st12 map=east-west seed=313246 level=hard n=1 minutes=60
+dl-hard-alexander-train-13-1-a SEAT1=hard RULERS=greeks:alexander,russians:ivan_the_terrible DATA=alexander-train ./play-st12 map=north-south seed=330263 level=hard n=1 minutes=60
+dl-hard-alexander-train-13-1-b SEAT1=hard RULERS=russians:ivan_the_terrible,greeks:alexander DATA=alexander-train ./play-st12 map=north-south seed=330263 level=hard n=1 minutes=60
+dl-hard-alexander-train-14-0-a SEAT1=hard RULERS=greeks:alexander,russians:peter_the_great DATA=alexander-train ./play-st12 map=north-south seed=314247 level=hard n=1 minutes=60
+dl-hard-alexander-train-14-0-b SEAT1=hard RULERS=russians:peter_the_great,greeks:alexander DATA=alexander-train ./play-st12 map=north-south seed=314247 level=hard n=1 minutes=60
+dl-hard-alexander-train-14-1-a SEAT1=hard RULERS=greeks:alexander,russians:peter_the_great DATA=alexander-train ./play-st12 map=riverlands seed=331264 level=hard n=1 minutes=60
+dl-hard-alexander-train-14-1-b SEAT1=hard RULERS=russians:peter_the_great,greeks:alexander DATA=alexander-train ./play-st12 map=riverlands seed=331264 level=hard n=1 minutes=60
+dl-hard-alexander-train-15-0-a SEAT1=hard RULERS=greeks:alexander,spanish:isabella DATA=alexander-train ./play-st12 map=riverlands seed=315248 level=hard n=1 minutes=60
+dl-hard-alexander-train-15-0-b SEAT1=hard RULERS=spanish:isabella,greeks:alexander DATA=alexander-train ./play-st12 map=riverlands seed=315248 level=hard n=1 minutes=60
+dl-hard-alexander-train-15-1-a SEAT1=hard RULERS=greeks:alexander,spanish:isabella DATA=alexander-train ./play-st12 map=inland-sea seed=332265 level=hard n=1 minutes=60
+dl-hard-alexander-train-15-1-b SEAT1=hard RULERS=spanish:isabella,greeks:alexander DATA=alexander-train ./play-st12 map=inland-sea seed=332265 level=hard n=1 minutes=60
+dl-hard-alexander-train-16-0-a SEAT1=hard RULERS=greeks:alexander,spanish:philip_ii DATA=alexander-train ./play-st12 map=inland-sea seed=316249 level=hard n=1 minutes=60
+dl-hard-alexander-train-16-0-b SEAT1=hard RULERS=spanish:philip_ii,greeks:alexander DATA=alexander-train ./play-st12 map=inland-sea seed=316249 level=hard n=1 minutes=60
+dl-hard-alexander-train-16-1-a SEAT1=hard RULERS=greeks:alexander,spanish:philip_ii DATA=alexander-train ./play-st12 map=twin-bays seed=333266 level=hard n=1 minutes=60
+dl-hard-alexander-train-16-1-b SEAT1=hard RULERS=spanish:philip_ii,greeks:alexander DATA=alexander-train ./play-st12 map=twin-bays seed=333266 level=hard n=1 minutes=60
+dl-medium-alexander-now-0-0-a SEAT1=medium RULERS=greeks:alexander,british:elizabeth ./play-st12 map=islands seed=300233 level=medium n=1 minutes=60
+dl-medium-alexander-now-0-0-b SEAT1=medium RULERS=british:elizabeth,greeks:alexander ./play-st12 map=islands seed=300233 level=medium n=1 minutes=60
+dl-medium-alexander-now-0-1-a SEAT1=medium RULERS=greeks:alexander,british:elizabeth ./play-st12 map=east-west seed=317250 level=medium n=1 minutes=60
+dl-medium-alexander-now-0-1-b SEAT1=medium RULERS=british:elizabeth,greeks:alexander ./play-st12 map=east-west seed=317250 level=medium n=1 minutes=60
+dl-medium-alexander-now-1-0-a SEAT1=medium RULERS=greeks:alexander,british:victoria ./play-st12 map=east-west seed=301234 level=medium n=1 minutes=60
+dl-medium-alexander-now-1-0-b SEAT1=medium RULERS=british:victoria,greeks:alexander ./play-st12 map=east-west seed=301234 level=medium n=1 minutes=60
+dl-medium-alexander-now-1-1-a SEAT1=medium RULERS=greeks:alexander,british:victoria ./play-st12 map=north-south seed=318251 level=medium n=1 minutes=60
+dl-medium-alexander-now-1-1-b SEAT1=medium RULERS=british:victoria,greeks:alexander ./play-st12 map=north-south seed=318251 level=medium n=1 minutes=60
+dl-medium-alexander-now-2-0-a SEAT1=medium RULERS=greeks:alexander,chinese:qin_shi_huang ./play-st12 map=north-south seed=302235 level=medium n=1 minutes=60
+dl-medium-alexander-now-2-0-b SEAT1=medium RULERS=chinese:qin_shi_huang,greeks:alexander ./play-st12 map=north-south seed=302235 level=medium n=1 minutes=60
+dl-medium-alexander-now-2-1-a SEAT1=medium RULERS=greeks:alexander,chinese:qin_shi_huang ./play-st12 map=riverlands seed=319252 level=medium n=1 minutes=60
+dl-medium-alexander-now-2-1-b SEAT1=medium RULERS=chinese:qin_shi_huang,greeks:alexander ./play-st12 map=riverlands seed=319252 level=medium n=1 minutes=60
+dl-medium-alexander-now-3-0-a SEAT1=medium RULERS=greeks:alexander,chinese:wu_zetian ./play-st12 map=riverlands seed=303236 level=medium n=1 minutes=60
+dl-medium-alexander-now-3-0-b SEAT1=medium RULERS=chinese:wu_zetian,greeks:alexander ./play-st12 map=riverlands seed=303236 level=medium n=1 minutes=60
+dl-medium-alexander-now-3-1-a SEAT1=medium RULERS=greeks:alexander,chinese:wu_zetian ./play-st12 map=inland-sea seed=320253 level=medium n=1 minutes=60
+dl-medium-alexander-now-3-1-b SEAT1=medium RULERS=chinese:wu_zetian,greeks:alexander ./play-st12 map=inland-sea seed=320253 level=medium n=1 minutes=60
+dl-medium-alexander-now-4-0-a SEAT1=medium RULERS=greeks:alexander,french:louis_xiv ./play-st12 map=inland-sea seed=304237 level=medium n=1 minutes=60
+dl-medium-alexander-now-4-0-b SEAT1=medium RULERS=french:louis_xiv,greeks:alexander ./play-st12 map=inland-sea seed=304237 level=medium n=1 minutes=60
+dl-medium-alexander-now-4-1-a SEAT1=medium RULERS=greeks:alexander,french:louis_xiv ./play-st12 map=twin-bays seed=321254 level=medium n=1 minutes=60
+dl-medium-alexander-now-4-1-b SEAT1=medium RULERS=french:louis_xiv,greeks:alexander ./play-st12 map=twin-bays seed=321254 level=medium n=1 minutes=60
+dl-medium-alexander-now-5-0-a SEAT1=medium RULERS=greeks:alexander,french:napoleon ./play-st12 map=twin-bays seed=305238 level=medium n=1 minutes=60
+dl-medium-alexander-now-5-0-b SEAT1=medium RULERS=french:napoleon,greeks:alexander ./play-st12 map=twin-bays seed=305238 level=medium n=1 minutes=60
+dl-medium-alexander-now-5-1-a SEAT1=medium RULERS=greeks:alexander,french:napoleon ./play-st12 map=islands seed=322255 level=medium n=1 minutes=60
+dl-medium-alexander-now-5-1-b SEAT1=medium RULERS=french:napoleon,greeks:alexander ./play-st12 map=islands seed=322255 level=medium n=1 minutes=60
+dl-medium-alexander-now-6-0-a SEAT1=medium RULERS=greeks:alexander,greeks:pericles ./play-st12 map=islands seed=306239 level=medium n=1 minutes=60
+dl-medium-alexander-now-6-0-b SEAT1=medium RULERS=greeks:pericles,greeks:alexander ./play-st12 map=islands seed=306239 level=medium n=1 minutes=60
+dl-medium-alexander-now-6-1-a SEAT1=medium RULERS=greeks:alexander,greeks:pericles ./play-st12 map=east-west seed=323256 level=medium n=1 minutes=60
+dl-medium-alexander-now-6-1-b SEAT1=medium RULERS=greeks:pericles,greeks:alexander ./play-st12 map=east-west seed=323256 level=medium n=1 minutes=60
+dl-medium-alexander-now-7-0-a SEAT1=medium RULERS=greeks:alexander,japanese:nobunaga ./play-st12 map=east-west seed=307240 level=medium n=1 minutes=60
+dl-medium-alexander-now-7-0-b SEAT1=medium RULERS=japanese:nobunaga,greeks:alexander ./play-st12 map=east-west seed=307240 level=medium n=1 minutes=60
+dl-medium-alexander-now-7-1-a SEAT1=medium RULERS=greeks:alexander,japanese:nobunaga ./play-st12 map=north-south seed=324257 level=medium n=1 minutes=60
+dl-medium-alexander-now-7-1-b SEAT1=medium RULERS=japanese:nobunaga,greeks:alexander ./play-st12 map=north-south seed=324257 level=medium n=1 minutes=60
+dl-medium-alexander-now-8-0-a SEAT1=medium RULERS=greeks:alexander,japanese:tokugawa ./play-st12 map=north-south seed=308241 level=medium n=1 minutes=60
+dl-medium-alexander-now-8-0-b SEAT1=medium RULERS=japanese:tokugawa,greeks:alexander ./play-st12 map=north-south seed=308241 level=medium n=1 minutes=60
+dl-medium-alexander-now-8-1-a SEAT1=medium RULERS=greeks:alexander,japanese:tokugawa ./play-st12 map=riverlands seed=325258 level=medium n=1 minutes=60
+dl-medium-alexander-now-8-1-b SEAT1=medium RULERS=japanese:tokugawa,greeks:alexander ./play-st12 map=riverlands seed=325258 level=medium n=1 minutes=60
+dl-medium-alexander-now-9-0-a SEAT1=medium RULERS=greeks:alexander,koreans:sejong ./play-st12 map=riverlands seed=309242 level=medium n=1 minutes=60
+dl-medium-alexander-now-9-0-b SEAT1=medium RULERS=koreans:sejong,greeks:alexander ./play-st12 map=riverlands seed=309242 level=medium n=1 minutes=60
+dl-medium-alexander-now-9-1-a SEAT1=medium RULERS=greeks:alexander,koreans:sejong ./play-st12 map=inland-sea seed=326259 level=medium n=1 minutes=60
+dl-medium-alexander-now-9-1-b SEAT1=medium RULERS=koreans:sejong,greeks:alexander ./play-st12 map=inland-sea seed=326259 level=medium n=1 minutes=60
+dl-medium-alexander-now-10-0-a SEAT1=medium RULERS=greeks:alexander,koreans:yi_sun_sin ./play-st12 map=inland-sea seed=310243 level=medium n=1 minutes=60
+dl-medium-alexander-now-10-0-b SEAT1=medium RULERS=koreans:yi_sun_sin,greeks:alexander ./play-st12 map=inland-sea seed=310243 level=medium n=1 minutes=60
+dl-medium-alexander-now-10-1-a SEAT1=medium RULERS=greeks:alexander,koreans:yi_sun_sin ./play-st12 map=twin-bays seed=327260 level=medium n=1 minutes=60
+dl-medium-alexander-now-10-1-b SEAT1=medium RULERS=koreans:yi_sun_sin,greeks:alexander ./play-st12 map=twin-bays seed=327260 level=medium n=1 minutes=60
+dl-medium-alexander-now-11-0-a SEAT1=medium RULERS=greeks:alexander,romans:julius_caesar ./play-st12 map=twin-bays seed=311244 level=medium n=1 minutes=60
+dl-medium-alexander-now-11-0-b SEAT1=medium RULERS=romans:julius_caesar,greeks:alexander ./play-st12 map=twin-bays seed=311244 level=medium n=1 minutes=60
+dl-medium-alexander-now-11-1-a SEAT1=medium RULERS=greeks:alexander,romans:julius_caesar ./play-st12 map=islands seed=328261 level=medium n=1 minutes=60
+dl-medium-alexander-now-11-1-b SEAT1=medium RULERS=romans:julius_caesar,greeks:alexander ./play-st12 map=islands seed=328261 level=medium n=1 minutes=60
+dl-medium-alexander-now-12-0-a SEAT1=medium RULERS=greeks:alexander,romans:augustus ./play-st12 map=islands seed=312245 level=medium n=1 minutes=60
+dl-medium-alexander-now-12-0-b SEAT1=medium RULERS=romans:augustus,greeks:alexander ./play-st12 map=islands seed=312245 level=medium n=1 minutes=60
+dl-medium-alexander-now-12-1-a SEAT1=medium RULERS=greeks:alexander,romans:augustus ./play-st12 map=east-west seed=329262 level=medium n=1 minutes=60
+dl-medium-alexander-now-12-1-b SEAT1=medium RULERS=romans:augustus,greeks:alexander ./play-st12 map=east-west seed=329262 level=medium n=1 minutes=60
+dl-medium-alexander-now-13-0-a SEAT1=medium RULERS=greeks:alexander,russians:ivan_the_terrible ./play-st12 map=east-west seed=313246 level=medium n=1 minutes=60
+dl-medium-alexander-now-13-0-b SEAT1=medium RULERS=russians:ivan_the_terrible,greeks:alexander ./play-st12 map=east-west seed=313246 level=medium n=1 minutes=60
+dl-medium-alexander-now-13-1-a SEAT1=medium RULERS=greeks:alexander,russians:ivan_the_terrible ./play-st12 map=north-south seed=330263 level=medium n=1 minutes=60
+dl-medium-alexander-now-13-1-b SEAT1=medium RULERS=russians:ivan_the_terrible,greeks:alexander ./play-st12 map=north-south seed=330263 level=medium n=1 minutes=60
+dl-medium-alexander-now-14-0-a SEAT1=medium RULERS=greeks:alexander,russians:peter_the_great ./play-st12 map=north-south seed=314247 level=medium n=1 minutes=60
+dl-medium-alexander-now-14-0-b SEAT1=medium RULERS=russians:peter_the_great,greeks:alexander ./play-st12 map=north-south seed=314247 level=medium n=1 minutes=60
+dl-medium-alexander-now-14-1-a SEAT1=medium RULERS=greeks:alexander,russians:peter_the_great ./play-st12 map=riverlands seed=331264 level=medium n=1 minutes=60
+dl-medium-alexander-now-14-1-b SEAT1=medium RULERS=russians:peter_the_great,greeks:alexander ./play-st12 map=riverlands seed=331264 level=medium n=1 minutes=60
+dl-medium-alexander-now-15-0-a SEAT1=medium RULERS=greeks:alexander,spanish:isabella ./play-st12 map=riverlands seed=315248 level=medium n=1 minutes=60
+dl-medium-alexander-now-15-0-b SEAT1=medium RULERS=spanish:isabella,greeks:alexander ./play-st12 map=riverlands seed=315248 level=medium n=1 minutes=60
+dl-medium-alexander-now-15-1-a SEAT1=medium RULERS=greeks:alexander,spanish:isabella ./play-st12 map=inland-sea seed=332265 level=medium n=1 minutes=60
+dl-medium-alexander-now-15-1-b SEAT1=medium RULERS=spanish:isabella,greeks:alexander ./play-st12 map=inland-sea seed=332265 level=medium n=1 minutes=60
+dl-medium-alexander-now-16-0-a SEAT1=medium RULERS=greeks:alexander,spanish:philip_ii ./play-st12 map=inland-sea seed=316249 level=medium n=1 minutes=60
+dl-medium-alexander-now-16-0-b SEAT1=medium RULERS=spanish:philip_ii,greeks:alexander ./play-st12 map=inland-sea seed=316249 level=medium n=1 minutes=60
+dl-medium-alexander-now-16-1-a SEAT1=medium RULERS=greeks:alexander,spanish:philip_ii ./play-st12 map=twin-bays seed=333266 level=medium n=1 minutes=60
+dl-medium-alexander-now-16-1-b SEAT1=medium RULERS=spanish:philip_ii,greeks:alexander ./play-st12 map=twin-bays seed=333266 level=medium n=1 minutes=60
+dl-medium-alexander-three-0-0-a SEAT1=medium RULERS=greeks:alexander,british:elizabeth DATA=alexander-three ./play-st12 map=islands seed=300233 level=medium n=1 minutes=60
+dl-medium-alexander-three-0-0-b SEAT1=medium RULERS=british:elizabeth,greeks:alexander DATA=alexander-three ./play-st12 map=islands seed=300233 level=medium n=1 minutes=60
+dl-medium-alexander-three-0-1-a SEAT1=medium RULERS=greeks:alexander,british:elizabeth DATA=alexander-three ./play-st12 map=east-west seed=317250 level=medium n=1 minutes=60
+dl-medium-alexander-three-0-1-b SEAT1=medium RULERS=british:elizabeth,greeks:alexander DATA=alexander-three ./play-st12 map=east-west seed=317250 level=medium n=1 minutes=60
+dl-medium-alexander-three-1-0-a SEAT1=medium RULERS=greeks:alexander,british:victoria DATA=alexander-three ./play-st12 map=east-west seed=301234 level=medium n=1 minutes=60
+dl-medium-alexander-three-1-0-b SEAT1=medium RULERS=british:victoria,greeks:alexander DATA=alexander-three ./play-st12 map=east-west seed=301234 level=medium n=1 minutes=60
+dl-medium-alexander-three-1-1-a SEAT1=medium RULERS=greeks:alexander,british:victoria DATA=alexander-three ./play-st12 map=north-south seed=318251 level=medium n=1 minutes=60
+dl-medium-alexander-three-1-1-b SEAT1=medium RULERS=british:victoria,greeks:alexander DATA=alexander-three ./play-st12 map=north-south seed=318251 level=medium n=1 minutes=60
+dl-medium-alexander-three-2-0-a SEAT1=medium RULERS=greeks:alexander,chinese:qin_shi_huang DATA=alexander-three ./play-st12 map=north-south seed=302235 level=medium n=1 minutes=60
+dl-medium-alexander-three-2-0-b SEAT1=medium RULERS=chinese:qin_shi_huang,greeks:alexander DATA=alexander-three ./play-st12 map=north-south seed=302235 level=medium n=1 minutes=60
+dl-medium-alexander-three-2-1-a SEAT1=medium RULERS=greeks:alexander,chinese:qin_shi_huang DATA=alexander-three ./play-st12 map=riverlands seed=319252 level=medium n=1 minutes=60
+dl-medium-alexander-three-2-1-b SEAT1=medium RULERS=chinese:qin_shi_huang,greeks:alexander DATA=alexander-three ./play-st12 map=riverlands seed=319252 level=medium n=1 minutes=60
+dl-medium-alexander-three-3-0-a SEAT1=medium RULERS=greeks:alexander,chinese:wu_zetian DATA=alexander-three ./play-st12 map=riverlands seed=303236 level=medium n=1 minutes=60
+dl-medium-alexander-three-3-0-b SEAT1=medium RULERS=chinese:wu_zetian,greeks:alexander DATA=alexander-three ./play-st12 map=riverlands seed=303236 level=medium n=1 minutes=60
+dl-medium-alexander-three-3-1-a SEAT1=medium RULERS=greeks:alexander,chinese:wu_zetian DATA=alexander-three ./play-st12 map=inland-sea seed=320253 level=medium n=1 minutes=60
+dl-medium-alexander-three-3-1-b SEAT1=medium RULERS=chinese:wu_zetian,greeks:alexander DATA=alexander-three ./play-st12 map=inland-sea seed=320253 level=medium n=1 minutes=60
+dl-medium-alexander-three-4-0-a SEAT1=medium RULERS=greeks:alexander,french:louis_xiv DATA=alexander-three ./play-st12 map=inland-sea seed=304237 level=medium n=1 minutes=60
+dl-medium-alexander-three-4-0-b SEAT1=medium RULERS=french:louis_xiv,greeks:alexander DATA=alexander-three ./play-st12 map=inland-sea seed=304237 level=medium n=1 minutes=60
+dl-medium-alexander-three-4-1-a SEAT1=medium RULERS=greeks:alexander,french:louis_xiv DATA=alexander-three ./play-st12 map=twin-bays seed=321254 level=medium n=1 minutes=60
+dl-medium-alexander-three-4-1-b SEAT1=medium RULERS=french:louis_xiv,greeks:alexander DATA=alexander-three ./play-st12 map=twin-bays seed=321254 level=medium n=1 minutes=60
+dl-medium-alexander-three-5-0-a SEAT1=medium RULERS=greeks:alexander,french:napoleon DATA=alexander-three ./play-st12 map=twin-bays seed=305238 level=medium n=1 minutes=60
+dl-medium-alexander-three-5-0-b SEAT1=medium RULERS=french:napoleon,greeks:alexander DATA=alexander-three ./play-st12 map=twin-bays seed=305238 level=medium n=1 minutes=60
+dl-medium-alexander-three-5-1-a SEAT1=medium RULERS=greeks:alexander,french:napoleon DATA=alexander-three ./play-st12 map=islands seed=322255 level=medium n=1 minutes=60
+dl-medium-alexander-three-5-1-b SEAT1=medium RULERS=french:napoleon,greeks:alexander DATA=alexander-three ./play-st12 map=islands seed=322255 level=medium n=1 minutes=60
+dl-medium-alexander-three-6-0-a SEAT1=medium RULERS=greeks:alexander,greeks:pericles DATA=alexander-three ./play-st12 map=islands seed=306239 level=medium n=1 minutes=60
+dl-medium-alexander-three-6-0-b SEAT1=medium RULERS=greeks:pericles,greeks:alexander DATA=alexander-three ./play-st12 map=islands seed=306239 level=medium n=1 minutes=60
+dl-medium-alexander-three-6-1-a SEAT1=medium RULERS=greeks:alexander,greeks:pericles DATA=alexander-three ./play-st12 map=east-west seed=323256 level=medium n=1 minutes=60
+dl-medium-alexander-three-6-1-b SEAT1=medium RULERS=greeks:pericles,greeks:alexander DATA=alexander-three ./play-st12 map=east-west seed=323256 level=medium n=1 minutes=60
+dl-medium-alexander-three-7-0-a SEAT1=medium RULERS=greeks:alexander,japanese:nobunaga DATA=alexander-three ./play-st12 map=east-west seed=307240 level=medium n=1 minutes=60
+dl-medium-alexander-three-7-0-b SEAT1=medium RULERS=japanese:nobunaga,greeks:alexander DATA=alexander-three ./play-st12 map=east-west seed=307240 level=medium n=1 minutes=60
+dl-medium-alexander-three-7-1-a SEAT1=medium RULERS=greeks:alexander,japanese:nobunaga DATA=alexander-three ./play-st12 map=north-south seed=324257 level=medium n=1 minutes=60
+dl-medium-alexander-three-7-1-b SEAT1=medium RULERS=japanese:nobunaga,greeks:alexander DATA=alexander-three ./play-st12 map=north-south seed=324257 level=medium n=1 minutes=60
+dl-medium-alexander-three-8-0-a SEAT1=medium RULERS=greeks:alexander,japanese:tokugawa DATA=alexander-three ./play-st12 map=north-south seed=308241 level=medium n=1 minutes=60
+dl-medium-alexander-three-8-0-b SEAT1=medium RULERS=japanese:tokugawa,greeks:alexander DATA=alexander-three ./play-st12 map=north-south seed=308241 level=medium n=1 minutes=60
+dl-medium-alexander-three-8-1-a SEAT1=medium RULERS=greeks:alexander,japanese:tokugawa DATA=alexander-three ./play-st12 map=riverlands seed=325258 level=medium n=1 minutes=60
+dl-medium-alexander-three-8-1-b SEAT1=medium RULERS=japanese:tokugawa,greeks:alexander DATA=alexander-three ./play-st12 map=riverlands seed=325258 level=medium n=1 minutes=60
+dl-medium-alexander-three-9-0-a SEAT1=medium RULERS=greeks:alexander,koreans:sejong DATA=alexander-three ./play-st12 map=riverlands seed=309242 level=medium n=1 minutes=60
+dl-medium-alexander-three-9-0-b SEAT1=medium RULERS=koreans:sejong,greeks:alexander DATA=alexander-three ./play-st12 map=riverlands seed=309242 level=medium n=1 minutes=60
+dl-medium-alexander-three-9-1-a SEAT1=medium RULERS=greeks:alexander,koreans:sejong DATA=alexander-three ./play-st12 map=inland-sea seed=326259 level=medium n=1 minutes=60
+dl-medium-alexander-three-9-1-b SEAT1=medium RULERS=koreans:sejong,greeks:alexander DATA=alexander-three ./play-st12 map=inland-sea seed=326259 level=medium n=1 minutes=60
+dl-medium-alexander-three-10-0-a SEAT1=medium RULERS=greeks:alexander,koreans:yi_sun_sin DATA=alexander-three ./play-st12 map=inland-sea seed=310243 level=medium n=1 minutes=60
+dl-medium-alexander-three-10-0-b SEAT1=medium RULERS=koreans:yi_sun_sin,greeks:alexander DATA=alexander-three ./play-st12 map=inland-sea seed=310243 level=medium n=1 minutes=60
+dl-medium-alexander-three-10-1-a SEAT1=medium RULERS=greeks:alexander,koreans:yi_sun_sin DATA=alexander-three ./play-st12 map=twin-bays seed=327260 level=medium n=1 minutes=60
+dl-medium-alexander-three-10-1-b SEAT1=medium RULERS=koreans:yi_sun_sin,greeks:alexander DATA=alexander-three ./play-st12 map=twin-bays seed=327260 level=medium n=1 minutes=60
+dl-medium-alexander-three-11-0-a SEAT1=medium RULERS=greeks:alexander,romans:julius_caesar DATA=alexander-three ./play-st12 map=twin-bays seed=311244 level=medium n=1 minutes=60
+dl-medium-alexander-three-11-0-b SEAT1=medium RULERS=romans:julius_caesar,greeks:alexander DATA=alexander-three ./play-st12 map=twin-bays seed=311244 level=medium n=1 minutes=60
+dl-medium-alexander-three-11-1-a SEAT1=medium RULERS=greeks:alexander,romans:julius_caesar DATA=alexander-three ./play-st12 map=islands seed=328261 level=medium n=1 minutes=60
+dl-medium-alexander-three-11-1-b SEAT1=medium RULERS=romans:julius_caesar,greeks:alexander DATA=alexander-three ./play-st12 map=islands seed=328261 level=medium n=1 minutes=60
+dl-medium-alexander-three-12-0-a SEAT1=medium RULERS=greeks:alexander,romans:augustus DATA=alexander-three ./play-st12 map=islands seed=312245 level=medium n=1 minutes=60
+dl-medium-alexander-three-12-0-b SEAT1=medium RULERS=romans:augustus,greeks:alexander DATA=alexander-three ./play-st12 map=islands seed=312245 level=medium n=1 minutes=60
+dl-medium-alexander-three-12-1-a SEAT1=medium RULERS=greeks:alexander,romans:augustus DATA=alexander-three ./play-st12 map=east-west seed=329262 level=medium n=1 minutes=60
+dl-medium-alexander-three-12-1-b SEAT1=medium RULERS=romans:augustus,greeks:alexander DATA=alexander-three ./play-st12 map=east-west seed=329262 level=medium n=1 minutes=60
+dl-medium-alexander-three-13-0-a SEAT1=medium RULERS=greeks:alexander,russians:ivan_the_terrible DATA=alexander-three ./play-st12 map=east-west seed=313246 level=medium n=1 minutes=60
+dl-medium-alexander-three-13-0-b SEAT1=medium RULERS=russians:ivan_the_terrible,greeks:alexander DATA=alexander-three ./play-st12 map=east-west seed=313246 level=medium n=1 minutes=60
+dl-medium-alexander-three-13-1-a SEAT1=medium RULERS=greeks:alexander,russians:ivan_the_terrible DATA=alexander-three ./play-st12 map=north-south seed=330263 level=medium n=1 minutes=60
+dl-medium-alexander-three-13-1-b SEAT1=medium RULERS=russians:ivan_the_terrible,greeks:alexander DATA=alexander-three ./play-st12 map=north-south seed=330263 level=medium n=1 minutes=60
+dl-medium-alexander-three-14-0-a SEAT1=medium RULERS=greeks:alexander,russians:peter_the_great DATA=alexander-three ./play-st12 map=north-south seed=314247 level=medium n=1 minutes=60
+dl-medium-alexander-three-14-0-b SEAT1=medium RULERS=russians:peter_the_great,greeks:alexander DATA=alexander-three ./play-st12 map=north-south seed=314247 level=medium n=1 minutes=60
+dl-medium-alexander-three-14-1-a SEAT1=medium RULERS=greeks:alexander,russians:peter_the_great DATA=alexander-three ./play-st12 map=riverlands seed=331264 level=medium n=1 minutes=60
+dl-medium-alexander-three-14-1-b SEAT1=medium RULERS=russians:peter_the_great,greeks:alexander DATA=alexander-three ./play-st12 map=riverlands seed=331264 level=medium n=1 minutes=60
+dl-medium-alexander-three-15-0-a SEAT1=medium RULERS=greeks:alexander,spanish:isabella DATA=alexander-three ./play-st12 map=riverlands seed=315248 level=medium n=1 minutes=60
+dl-medium-alexander-three-15-0-b SEAT1=medium RULERS=spanish:isabella,greeks:alexander DATA=alexander-three ./play-st12 map=riverlands seed=315248 level=medium n=1 minutes=60
+dl-medium-alexander-three-15-1-a SEAT1=medium RULERS=greeks:alexander,spanish:isabella DATA=alexander-three ./play-st12 map=inland-sea seed=332265 level=medium n=1 minutes=60
+dl-medium-alexander-three-15-1-b SEAT1=medium RULERS=spanish:isabella,greeks:alexander DATA=alexander-three ./play-st12 map=inland-sea seed=332265 level=medium n=1 minutes=60
+dl-medium-alexander-three-16-0-a SEAT1=medium RULERS=greeks:alexander,spanish:philip_ii DATA=alexander-three ./play-st12 map=inland-sea seed=316249 level=medium n=1 minutes=60
+dl-medium-alexander-three-16-0-b SEAT1=medium RULERS=spanish:philip_ii,greeks:alexander DATA=alexander-three ./play-st12 map=inland-sea seed=316249 level=medium n=1 minutes=60
+dl-medium-alexander-three-16-1-a SEAT1=medium RULERS=greeks:alexander,spanish:philip_ii DATA=alexander-three ./play-st12 map=twin-bays seed=333266 level=medium n=1 minutes=60
+dl-medium-alexander-three-16-1-b SEAT1=medium RULERS=spanish:philip_ii,greeks:alexander DATA=alexander-three ./play-st12 map=twin-bays seed=333266 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-0-0-a SEAT1=medium RULERS=greeks:alexander,british:elizabeth DATA=alexander-15 ./play-st12 map=islands seed=300233 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-0-0-b SEAT1=medium RULERS=british:elizabeth,greeks:alexander DATA=alexander-15 ./play-st12 map=islands seed=300233 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-0-1-a SEAT1=medium RULERS=greeks:alexander,british:elizabeth DATA=alexander-15 ./play-st12 map=east-west seed=317250 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-0-1-b SEAT1=medium RULERS=british:elizabeth,greeks:alexander DATA=alexander-15 ./play-st12 map=east-west seed=317250 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-1-0-a SEAT1=medium RULERS=greeks:alexander,british:victoria DATA=alexander-15 ./play-st12 map=east-west seed=301234 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-1-0-b SEAT1=medium RULERS=british:victoria,greeks:alexander DATA=alexander-15 ./play-st12 map=east-west seed=301234 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-1-1-a SEAT1=medium RULERS=greeks:alexander,british:victoria DATA=alexander-15 ./play-st12 map=north-south seed=318251 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-1-1-b SEAT1=medium RULERS=british:victoria,greeks:alexander DATA=alexander-15 ./play-st12 map=north-south seed=318251 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-2-0-a SEAT1=medium RULERS=greeks:alexander,chinese:qin_shi_huang DATA=alexander-15 ./play-st12 map=north-south seed=302235 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-2-0-b SEAT1=medium RULERS=chinese:qin_shi_huang,greeks:alexander DATA=alexander-15 ./play-st12 map=north-south seed=302235 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-2-1-a SEAT1=medium RULERS=greeks:alexander,chinese:qin_shi_huang DATA=alexander-15 ./play-st12 map=riverlands seed=319252 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-2-1-b SEAT1=medium RULERS=chinese:qin_shi_huang,greeks:alexander DATA=alexander-15 ./play-st12 map=riverlands seed=319252 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-3-0-a SEAT1=medium RULERS=greeks:alexander,chinese:wu_zetian DATA=alexander-15 ./play-st12 map=riverlands seed=303236 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-3-0-b SEAT1=medium RULERS=chinese:wu_zetian,greeks:alexander DATA=alexander-15 ./play-st12 map=riverlands seed=303236 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-3-1-a SEAT1=medium RULERS=greeks:alexander,chinese:wu_zetian DATA=alexander-15 ./play-st12 map=inland-sea seed=320253 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-3-1-b SEAT1=medium RULERS=chinese:wu_zetian,greeks:alexander DATA=alexander-15 ./play-st12 map=inland-sea seed=320253 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-4-0-a SEAT1=medium RULERS=greeks:alexander,french:louis_xiv DATA=alexander-15 ./play-st12 map=inland-sea seed=304237 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-4-0-b SEAT1=medium RULERS=french:louis_xiv,greeks:alexander DATA=alexander-15 ./play-st12 map=inland-sea seed=304237 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-4-1-a SEAT1=medium RULERS=greeks:alexander,french:louis_xiv DATA=alexander-15 ./play-st12 map=twin-bays seed=321254 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-4-1-b SEAT1=medium RULERS=french:louis_xiv,greeks:alexander DATA=alexander-15 ./play-st12 map=twin-bays seed=321254 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-5-0-a SEAT1=medium RULERS=greeks:alexander,french:napoleon DATA=alexander-15 ./play-st12 map=twin-bays seed=305238 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-5-0-b SEAT1=medium RULERS=french:napoleon,greeks:alexander DATA=alexander-15 ./play-st12 map=twin-bays seed=305238 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-5-1-a SEAT1=medium RULERS=greeks:alexander,french:napoleon DATA=alexander-15 ./play-st12 map=islands seed=322255 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-5-1-b SEAT1=medium RULERS=french:napoleon,greeks:alexander DATA=alexander-15 ./play-st12 map=islands seed=322255 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-6-0-a SEAT1=medium RULERS=greeks:alexander,greeks:pericles DATA=alexander-15 ./play-st12 map=islands seed=306239 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-6-0-b SEAT1=medium RULERS=greeks:pericles,greeks:alexander DATA=alexander-15 ./play-st12 map=islands seed=306239 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-6-1-a SEAT1=medium RULERS=greeks:alexander,greeks:pericles DATA=alexander-15 ./play-st12 map=east-west seed=323256 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-6-1-b SEAT1=medium RULERS=greeks:pericles,greeks:alexander DATA=alexander-15 ./play-st12 map=east-west seed=323256 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-7-0-a SEAT1=medium RULERS=greeks:alexander,japanese:nobunaga DATA=alexander-15 ./play-st12 map=east-west seed=307240 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-7-0-b SEAT1=medium RULERS=japanese:nobunaga,greeks:alexander DATA=alexander-15 ./play-st12 map=east-west seed=307240 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-7-1-a SEAT1=medium RULERS=greeks:alexander,japanese:nobunaga DATA=alexander-15 ./play-st12 map=north-south seed=324257 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-7-1-b SEAT1=medium RULERS=japanese:nobunaga,greeks:alexander DATA=alexander-15 ./play-st12 map=north-south seed=324257 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-8-0-a SEAT1=medium RULERS=greeks:alexander,japanese:tokugawa DATA=alexander-15 ./play-st12 map=north-south seed=308241 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-8-0-b SEAT1=medium RULERS=japanese:tokugawa,greeks:alexander DATA=alexander-15 ./play-st12 map=north-south seed=308241 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-8-1-a SEAT1=medium RULERS=greeks:alexander,japanese:tokugawa DATA=alexander-15 ./play-st12 map=riverlands seed=325258 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-8-1-b SEAT1=medium RULERS=japanese:tokugawa,greeks:alexander DATA=alexander-15 ./play-st12 map=riverlands seed=325258 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-9-0-a SEAT1=medium RULERS=greeks:alexander,koreans:sejong DATA=alexander-15 ./play-st12 map=riverlands seed=309242 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-9-0-b SEAT1=medium RULERS=koreans:sejong,greeks:alexander DATA=alexander-15 ./play-st12 map=riverlands seed=309242 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-9-1-a SEAT1=medium RULERS=greeks:alexander,koreans:sejong DATA=alexander-15 ./play-st12 map=inland-sea seed=326259 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-9-1-b SEAT1=medium RULERS=koreans:sejong,greeks:alexander DATA=alexander-15 ./play-st12 map=inland-sea seed=326259 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-10-0-a SEAT1=medium RULERS=greeks:alexander,koreans:yi_sun_sin DATA=alexander-15 ./play-st12 map=inland-sea seed=310243 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-10-0-b SEAT1=medium RULERS=koreans:yi_sun_sin,greeks:alexander DATA=alexander-15 ./play-st12 map=inland-sea seed=310243 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-10-1-a SEAT1=medium RULERS=greeks:alexander,koreans:yi_sun_sin DATA=alexander-15 ./play-st12 map=twin-bays seed=327260 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-10-1-b SEAT1=medium RULERS=koreans:yi_sun_sin,greeks:alexander DATA=alexander-15 ./play-st12 map=twin-bays seed=327260 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-11-0-a SEAT1=medium RULERS=greeks:alexander,romans:julius_caesar DATA=alexander-15 ./play-st12 map=twin-bays seed=311244 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-11-0-b SEAT1=medium RULERS=romans:julius_caesar,greeks:alexander DATA=alexander-15 ./play-st12 map=twin-bays seed=311244 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-11-1-a SEAT1=medium RULERS=greeks:alexander,romans:julius_caesar DATA=alexander-15 ./play-st12 map=islands seed=328261 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-11-1-b SEAT1=medium RULERS=romans:julius_caesar,greeks:alexander DATA=alexander-15 ./play-st12 map=islands seed=328261 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-12-0-a SEAT1=medium RULERS=greeks:alexander,romans:augustus DATA=alexander-15 ./play-st12 map=islands seed=312245 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-12-0-b SEAT1=medium RULERS=romans:augustus,greeks:alexander DATA=alexander-15 ./play-st12 map=islands seed=312245 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-12-1-a SEAT1=medium RULERS=greeks:alexander,romans:augustus DATA=alexander-15 ./play-st12 map=east-west seed=329262 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-12-1-b SEAT1=medium RULERS=romans:augustus,greeks:alexander DATA=alexander-15 ./play-st12 map=east-west seed=329262 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-13-0-a SEAT1=medium RULERS=greeks:alexander,russians:ivan_the_terrible DATA=alexander-15 ./play-st12 map=east-west seed=313246 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-13-0-b SEAT1=medium RULERS=russians:ivan_the_terrible,greeks:alexander DATA=alexander-15 ./play-st12 map=east-west seed=313246 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-13-1-a SEAT1=medium RULERS=greeks:alexander,russians:ivan_the_terrible DATA=alexander-15 ./play-st12 map=north-south seed=330263 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-13-1-b SEAT1=medium RULERS=russians:ivan_the_terrible,greeks:alexander DATA=alexander-15 ./play-st12 map=north-south seed=330263 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-14-0-a SEAT1=medium RULERS=greeks:alexander,russians:peter_the_great DATA=alexander-15 ./play-st12 map=north-south seed=314247 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-14-0-b SEAT1=medium RULERS=russians:peter_the_great,greeks:alexander DATA=alexander-15 ./play-st12 map=north-south seed=314247 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-14-1-a SEAT1=medium RULERS=greeks:alexander,russians:peter_the_great DATA=alexander-15 ./play-st12 map=riverlands seed=331264 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-14-1-b SEAT1=medium RULERS=russians:peter_the_great,greeks:alexander DATA=alexander-15 ./play-st12 map=riverlands seed=331264 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-15-0-a SEAT1=medium RULERS=greeks:alexander,spanish:isabella DATA=alexander-15 ./play-st12 map=riverlands seed=315248 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-15-0-b SEAT1=medium RULERS=spanish:isabella,greeks:alexander DATA=alexander-15 ./play-st12 map=riverlands seed=315248 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-15-1-a SEAT1=medium RULERS=greeks:alexander,spanish:isabella DATA=alexander-15 ./play-st12 map=inland-sea seed=332265 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-15-1-b SEAT1=medium RULERS=spanish:isabella,greeks:alexander DATA=alexander-15 ./play-st12 map=inland-sea seed=332265 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-16-0-a SEAT1=medium RULERS=greeks:alexander,spanish:philip_ii DATA=alexander-15 ./play-st12 map=inland-sea seed=316249 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-16-0-b SEAT1=medium RULERS=spanish:philip_ii,greeks:alexander DATA=alexander-15 ./play-st12 map=inland-sea seed=316249 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-16-1-a SEAT1=medium RULERS=greeks:alexander,spanish:philip_ii DATA=alexander-15 ./play-st12 map=twin-bays seed=333266 level=medium n=1 minutes=60
+dl-medium-alexander-twenty-16-1-b SEAT1=medium RULERS=spanish:philip_ii,greeks:alexander DATA=alexander-15 ./play-st12 map=twin-bays seed=333266 level=medium n=1 minutes=60
+dl-medium-alexander-food-0-0-a SEAT1=medium RULERS=greeks:alexander,british:elizabeth DATA=alexander-food ./play-st12 map=islands seed=300233 level=medium n=1 minutes=60
+dl-medium-alexander-food-0-0-b SEAT1=medium RULERS=british:elizabeth,greeks:alexander DATA=alexander-food ./play-st12 map=islands seed=300233 level=medium n=1 minutes=60
+dl-medium-alexander-food-0-1-a SEAT1=medium RULERS=greeks:alexander,british:elizabeth DATA=alexander-food ./play-st12 map=east-west seed=317250 level=medium n=1 minutes=60
+dl-medium-alexander-food-0-1-b SEAT1=medium RULERS=british:elizabeth,greeks:alexander DATA=alexander-food ./play-st12 map=east-west seed=317250 level=medium n=1 minutes=60
+dl-medium-alexander-food-1-0-a SEAT1=medium RULERS=greeks:alexander,british:victoria DATA=alexander-food ./play-st12 map=east-west seed=301234 level=medium n=1 minutes=60
+dl-medium-alexander-food-1-0-b SEAT1=medium RULERS=british:victoria,greeks:alexander DATA=alexander-food ./play-st12 map=east-west seed=301234 level=medium n=1 minutes=60
+dl-medium-alexander-food-1-1-a SEAT1=medium RULERS=greeks:alexander,british:victoria DATA=alexander-food ./play-st12 map=north-south seed=318251 level=medium n=1 minutes=60
+dl-medium-alexander-food-1-1-b SEAT1=medium RULERS=british:victoria,greeks:alexander DATA=alexander-food ./play-st12 map=north-south seed=318251 level=medium n=1 minutes=60
+dl-medium-alexander-food-2-0-a SEAT1=medium RULERS=greeks:alexander,chinese:qin_shi_huang DATA=alexander-food ./play-st12 map=north-south seed=302235 level=medium n=1 minutes=60
+dl-medium-alexander-food-2-0-b SEAT1=medium RULERS=chinese:qin_shi_huang,greeks:alexander DATA=alexander-food ./play-st12 map=north-south seed=302235 level=medium n=1 minutes=60
+dl-medium-alexander-food-2-1-a SEAT1=medium RULERS=greeks:alexander,chinese:qin_shi_huang DATA=alexander-food ./play-st12 map=riverlands seed=319252 level=medium n=1 minutes=60
+dl-medium-alexander-food-2-1-b SEAT1=medium RULERS=chinese:qin_shi_huang,greeks:alexander DATA=alexander-food ./play-st12 map=riverlands seed=319252 level=medium n=1 minutes=60
+dl-medium-alexander-food-3-0-a SEAT1=medium RULERS=greeks:alexander,chinese:wu_zetian DATA=alexander-food ./play-st12 map=riverlands seed=303236 level=medium n=1 minutes=60
+dl-medium-alexander-food-3-0-b SEAT1=medium RULERS=chinese:wu_zetian,greeks:alexander DATA=alexander-food ./play-st12 map=riverlands seed=303236 level=medium n=1 minutes=60
+dl-medium-alexander-food-3-1-a SEAT1=medium RULERS=greeks:alexander,chinese:wu_zetian DATA=alexander-food ./play-st12 map=inland-sea seed=320253 level=medium n=1 minutes=60
+dl-medium-alexander-food-3-1-b SEAT1=medium RULERS=chinese:wu_zetian,greeks:alexander DATA=alexander-food ./play-st12 map=inland-sea seed=320253 level=medium n=1 minutes=60
+dl-medium-alexander-food-4-0-a SEAT1=medium RULERS=greeks:alexander,french:louis_xiv DATA=alexander-food ./play-st12 map=inland-sea seed=304237 level=medium n=1 minutes=60
+dl-medium-alexander-food-4-0-b SEAT1=medium RULERS=french:louis_xiv,greeks:alexander DATA=alexander-food ./play-st12 map=inland-sea seed=304237 level=medium n=1 minutes=60
+dl-medium-alexander-food-4-1-a SEAT1=medium RULERS=greeks:alexander,french:louis_xiv DATA=alexander-food ./play-st12 map=twin-bays seed=321254 level=medium n=1 minutes=60
+dl-medium-alexander-food-4-1-b SEAT1=medium RULERS=french:louis_xiv,greeks:alexander DATA=alexander-food ./play-st12 map=twin-bays seed=321254 level=medium n=1 minutes=60
+dl-medium-alexander-food-5-0-a SEAT1=medium RULERS=greeks:alexander,french:napoleon DATA=alexander-food ./play-st12 map=twin-bays seed=305238 level=medium n=1 minutes=60
+dl-medium-alexander-food-5-0-b SEAT1=medium RULERS=french:napoleon,greeks:alexander DATA=alexander-food ./play-st12 map=twin-bays seed=305238 level=medium n=1 minutes=60
+dl-medium-alexander-food-5-1-a SEAT1=medium RULERS=greeks:alexander,french:napoleon DATA=alexander-food ./play-st12 map=islands seed=322255 level=medium n=1 minutes=60
+dl-medium-alexander-food-5-1-b SEAT1=medium RULERS=french:napoleon,greeks:alexander DATA=alexander-food ./play-st12 map=islands seed=322255 level=medium n=1 minutes=60
+dl-medium-alexander-food-6-0-a SEAT1=medium RULERS=greeks:alexander,greeks:pericles DATA=alexander-food ./play-st12 map=islands seed=306239 level=medium n=1 minutes=60
+dl-medium-alexander-food-6-0-b SEAT1=medium RULERS=greeks:pericles,greeks:alexander DATA=alexander-food ./play-st12 map=islands seed=306239 level=medium n=1 minutes=60
+dl-medium-alexander-food-6-1-a SEAT1=medium RULERS=greeks:alexander,greeks:pericles DATA=alexander-food ./play-st12 map=east-west seed=323256 level=medium n=1 minutes=60
+dl-medium-alexander-food-6-1-b SEAT1=medium RULERS=greeks:pericles,greeks:alexander DATA=alexander-food ./play-st12 map=east-west seed=323256 level=medium n=1 minutes=60
+dl-medium-alexander-food-7-0-a SEAT1=medium RULERS=greeks:alexander,japanese:nobunaga DATA=alexander-food ./play-st12 map=east-west seed=307240 level=medium n=1 minutes=60
+dl-medium-alexander-food-7-0-b SEAT1=medium RULERS=japanese:nobunaga,greeks:alexander DATA=alexander-food ./play-st12 map=east-west seed=307240 level=medium n=1 minutes=60
+dl-medium-alexander-food-7-1-a SEAT1=medium RULERS=greeks:alexander,japanese:nobunaga DATA=alexander-food ./play-st12 map=north-south seed=324257 level=medium n=1 minutes=60
+dl-medium-alexander-food-7-1-b SEAT1=medium RULERS=japanese:nobunaga,greeks:alexander DATA=alexander-food ./play-st12 map=north-south seed=324257 level=medium n=1 minutes=60
+dl-medium-alexander-food-8-0-a SEAT1=medium RULERS=greeks:alexander,japanese:tokugawa DATA=alexander-food ./play-st12 map=north-south seed=308241 level=medium n=1 minutes=60
+dl-medium-alexander-food-8-0-b SEAT1=medium RULERS=japanese:tokugawa,greeks:alexander DATA=alexander-food ./play-st12 map=north-south seed=308241 level=medium n=1 minutes=60
+dl-medium-alexander-food-8-1-a SEAT1=medium RULERS=greeks:alexander,japanese:tokugawa DATA=alexander-food ./play-st12 map=riverlands seed=325258 level=medium n=1 minutes=60
+dl-medium-alexander-food-8-1-b SEAT1=medium RULERS=japanese:tokugawa,greeks:alexander DATA=alexander-food ./play-st12 map=riverlands seed=325258 level=medium n=1 minutes=60
+dl-medium-alexander-food-9-0-a SEAT1=medium RULERS=greeks:alexander,koreans:sejong DATA=alexander-food ./play-st12 map=riverlands seed=309242 level=medium n=1 minutes=60
+dl-medium-alexander-food-9-0-b SEAT1=medium RULERS=koreans:sejong,greeks:alexander DATA=alexander-food ./play-st12 map=riverlands seed=309242 level=medium n=1 minutes=60
+dl-medium-alexander-food-9-1-a SEAT1=medium RULERS=greeks:alexander,koreans:sejong DATA=alexander-food ./play-st12 map=inland-sea seed=326259 level=medium n=1 minutes=60
+dl-medium-alexander-food-9-1-b SEAT1=medium RULERS=koreans:sejong,greeks:alexander DATA=alexander-food ./play-st12 map=inland-sea seed=326259 level=medium n=1 minutes=60
+dl-medium-alexander-food-10-0-a SEAT1=medium RULERS=greeks:alexander,koreans:yi_sun_sin DATA=alexander-food ./play-st12 map=inland-sea seed=310243 level=medium n=1 minutes=60
+dl-medium-alexander-food-10-0-b SEAT1=medium RULERS=koreans:yi_sun_sin,greeks:alexander DATA=alexander-food ./play-st12 map=inland-sea seed=310243 level=medium n=1 minutes=60
+dl-medium-alexander-food-10-1-a SEAT1=medium RULERS=greeks:alexander,koreans:yi_sun_sin DATA=alexander-food ./play-st12 map=twin-bays seed=327260 level=medium n=1 minutes=60
+dl-medium-alexander-food-10-1-b SEAT1=medium RULERS=koreans:yi_sun_sin,greeks:alexander DATA=alexander-food ./play-st12 map=twin-bays seed=327260 level=medium n=1 minutes=60
+dl-medium-alexander-food-11-0-a SEAT1=medium RULERS=greeks:alexander,romans:julius_caesar DATA=alexander-food ./play-st12 map=twin-bays seed=311244 level=medium n=1 minutes=60
+dl-medium-alexander-food-11-0-b SEAT1=medium RULERS=romans:julius_caesar,greeks:alexander DATA=alexander-food ./play-st12 map=twin-bays seed=311244 level=medium n=1 minutes=60
+dl-medium-alexander-food-11-1-a SEAT1=medium RULERS=greeks:alexander,romans:julius_caesar DATA=alexander-food ./play-st12 map=islands seed=328261 level=medium n=1 minutes=60
+dl-medium-alexander-food-11-1-b SEAT1=medium RULERS=romans:julius_caesar,greeks:alexander DATA=alexander-food ./play-st12 map=islands seed=328261 level=medium n=1 minutes=60
+dl-medium-alexander-food-12-0-a SEAT1=medium RULERS=greeks:alexander,romans:augustus DATA=alexander-food ./play-st12 map=islands seed=312245 level=medium n=1 minutes=60
+dl-medium-alexander-food-12-0-b SEAT1=medium RULERS=romans:augustus,greeks:alexander DATA=alexander-food ./play-st12 map=islands seed=312245 level=medium n=1 minutes=60
+dl-medium-alexander-food-12-1-a SEAT1=medium RULERS=greeks:alexander,romans:augustus DATA=alexander-food ./play-st12 map=east-west seed=329262 level=medium n=1 minutes=60
+dl-medium-alexander-food-12-1-b SEAT1=medium RULERS=romans:augustus,greeks:alexander DATA=alexander-food ./play-st12 map=east-west seed=329262 level=medium n=1 minutes=60
+dl-medium-alexander-food-13-0-a SEAT1=medium RULERS=greeks:alexander,russians:ivan_the_terrible DATA=alexander-food ./play-st12 map=east-west seed=313246 level=medium n=1 minutes=60
+dl-medium-alexander-food-13-0-b SEAT1=medium RULERS=russians:ivan_the_terrible,greeks:alexander DATA=alexander-food ./play-st12 map=east-west seed=313246 level=medium n=1 minutes=60
+dl-medium-alexander-food-13-1-a SEAT1=medium RULERS=greeks:alexander,russians:ivan_the_terrible DATA=alexander-food ./play-st12 map=north-south seed=330263 level=medium n=1 minutes=60
+dl-medium-alexander-food-13-1-b SEAT1=medium RULERS=russians:ivan_the_terrible,greeks:alexander DATA=alexander-food ./play-st12 map=north-south seed=330263 level=medium n=1 minutes=60
+dl-medium-alexander-food-14-0-a SEAT1=medium RULERS=greeks:alexander,russians:peter_the_great DATA=alexander-food ./play-st12 map=north-south seed=314247 level=medium n=1 minutes=60
+dl-medium-alexander-food-14-0-b SEAT1=medium RULERS=russians:peter_the_great,greeks:alexander DATA=alexander-food ./play-st12 map=north-south seed=314247 level=medium n=1 minutes=60
+dl-medium-alexander-food-14-1-a SEAT1=medium RULERS=greeks:alexander,russians:peter_the_great DATA=alexander-food ./play-st12 map=riverlands seed=331264 level=medium n=1 minutes=60
+dl-medium-alexander-food-14-1-b SEAT1=medium RULERS=russians:peter_the_great,greeks:alexander DATA=alexander-food ./play-st12 map=riverlands seed=331264 level=medium n=1 minutes=60
+dl-medium-alexander-food-15-0-a SEAT1=medium RULERS=greeks:alexander,spanish:isabella DATA=alexander-food ./play-st12 map=riverlands seed=315248 level=medium n=1 minutes=60
+dl-medium-alexander-food-15-0-b SEAT1=medium RULERS=spanish:isabella,greeks:alexander DATA=alexander-food ./play-st12 map=riverlands seed=315248 level=medium n=1 minutes=60
+dl-medium-alexander-food-15-1-a SEAT1=medium RULERS=greeks:alexander,spanish:isabella DATA=alexander-food ./play-st12 map=inland-sea seed=332265 level=medium n=1 minutes=60
+dl-medium-alexander-food-15-1-b SEAT1=medium RULERS=spanish:isabella,greeks:alexander DATA=alexander-food ./play-st12 map=inland-sea seed=332265 level=medium n=1 minutes=60
+dl-medium-alexander-food-16-0-a SEAT1=medium RULERS=greeks:alexander,spanish:philip_ii DATA=alexander-food ./play-st12 map=inland-sea seed=316249 level=medium n=1 minutes=60
+dl-medium-alexander-food-16-0-b SEAT1=medium RULERS=spanish:philip_ii,greeks:alexander DATA=alexander-food ./play-st12 map=inland-sea seed=316249 level=medium n=1 minutes=60
+dl-medium-alexander-food-16-1-a SEAT1=medium RULERS=greeks:alexander,spanish:philip_ii DATA=alexander-food ./play-st12 map=twin-bays seed=333266 level=medium n=1 minutes=60
+dl-medium-alexander-food-16-1-b SEAT1=medium RULERS=spanish:philip_ii,greeks:alexander DATA=alexander-food ./play-st12 map=twin-bays seed=333266 level=medium n=1 minutes=60
+dl-medium-alexander-train-0-0-a SEAT1=medium RULERS=greeks:alexander,british:elizabeth DATA=alexander-train ./play-st12 map=islands seed=300233 level=medium n=1 minutes=60
+dl-medium-alexander-train-0-0-b SEAT1=medium RULERS=british:elizabeth,greeks:alexander DATA=alexander-train ./play-st12 map=islands seed=300233 level=medium n=1 minutes=60
+dl-medium-alexander-train-0-1-a SEAT1=medium RULERS=greeks:alexander,british:elizabeth DATA=alexander-train ./play-st12 map=east-west seed=317250 level=medium n=1 minutes=60
+dl-medium-alexander-train-0-1-b SEAT1=medium RULERS=british:elizabeth,greeks:alexander DATA=alexander-train ./play-st12 map=east-west seed=317250 level=medium n=1 minutes=60
+dl-medium-alexander-train-1-0-a SEAT1=medium RULERS=greeks:alexander,british:victoria DATA=alexander-train ./play-st12 map=east-west seed=301234 level=medium n=1 minutes=60
+dl-medium-alexander-train-1-0-b SEAT1=medium RULERS=british:victoria,greeks:alexander DATA=alexander-train ./play-st12 map=east-west seed=301234 level=medium n=1 minutes=60
+dl-medium-alexander-train-1-1-a SEAT1=medium RULERS=greeks:alexander,british:victoria DATA=alexander-train ./play-st12 map=north-south seed=318251 level=medium n=1 minutes=60
+dl-medium-alexander-train-1-1-b SEAT1=medium RULERS=british:victoria,greeks:alexander DATA=alexander-train ./play-st12 map=north-south seed=318251 level=medium n=1 minutes=60
+dl-medium-alexander-train-2-0-a SEAT1=medium RULERS=greeks:alexander,chinese:qin_shi_huang DATA=alexander-train ./play-st12 map=north-south seed=302235 level=medium n=1 minutes=60
+dl-medium-alexander-train-2-0-b SEAT1=medium RULERS=chinese:qin_shi_huang,greeks:alexander DATA=alexander-train ./play-st12 map=north-south seed=302235 level=medium n=1 minutes=60
+dl-medium-alexander-train-2-1-a SEAT1=medium RULERS=greeks:alexander,chinese:qin_shi_huang DATA=alexander-train ./play-st12 map=riverlands seed=319252 level=medium n=1 minutes=60
+dl-medium-alexander-train-2-1-b SEAT1=medium RULERS=chinese:qin_shi_huang,greeks:alexander DATA=alexander-train ./play-st12 map=riverlands seed=319252 level=medium n=1 minutes=60
+dl-medium-alexander-train-3-0-a SEAT1=medium RULERS=greeks:alexander,chinese:wu_zetian DATA=alexander-train ./play-st12 map=riverlands seed=303236 level=medium n=1 minutes=60
+dl-medium-alexander-train-3-0-b SEAT1=medium RULERS=chinese:wu_zetian,greeks:alexander DATA=alexander-train ./play-st12 map=riverlands seed=303236 level=medium n=1 minutes=60
+dl-medium-alexander-train-3-1-a SEAT1=medium RULERS=greeks:alexander,chinese:wu_zetian DATA=alexander-train ./play-st12 map=inland-sea seed=320253 level=medium n=1 minutes=60
+dl-medium-alexander-train-3-1-b SEAT1=medium RULERS=chinese:wu_zetian,greeks:alexander DATA=alexander-train ./play-st12 map=inland-sea seed=320253 level=medium n=1 minutes=60
+dl-medium-alexander-train-4-0-a SEAT1=medium RULERS=greeks:alexander,french:louis_xiv DATA=alexander-train ./play-st12 map=inland-sea seed=304237 level=medium n=1 minutes=60
+dl-medium-alexander-train-4-0-b SEAT1=medium RULERS=french:louis_xiv,greeks:alexander DATA=alexander-train ./play-st12 map=inland-sea seed=304237 level=medium n=1 minutes=60
+dl-medium-alexander-train-4-1-a SEAT1=medium RULERS=greeks:alexander,french:louis_xiv DATA=alexander-train ./play-st12 map=twin-bays seed=321254 level=medium n=1 minutes=60
+dl-medium-alexander-train-4-1-b SEAT1=medium RULERS=french:louis_xiv,greeks:alexander DATA=alexander-train ./play-st12 map=twin-bays seed=321254 level=medium n=1 minutes=60
+dl-medium-alexander-train-5-0-a SEAT1=medium RULERS=greeks:alexander,french:napoleon DATA=alexander-train ./play-st12 map=twin-bays seed=305238 level=medium n=1 minutes=60
+dl-medium-alexander-train-5-0-b SEAT1=medium RULERS=french:napoleon,greeks:alexander DATA=alexander-train ./play-st12 map=twin-bays seed=305238 level=medium n=1 minutes=60
+dl-medium-alexander-train-5-1-a SEAT1=medium RULERS=greeks:alexander,french:napoleon DATA=alexander-train ./play-st12 map=islands seed=322255 level=medium n=1 minutes=60
+dl-medium-alexander-train-5-1-b SEAT1=medium RULERS=french:napoleon,greeks:alexander DATA=alexander-train ./play-st12 map=islands seed=322255 level=medium n=1 minutes=60
+dl-medium-alexander-train-6-0-a SEAT1=medium RULERS=greeks:alexander,greeks:pericles DATA=alexander-train ./play-st12 map=islands seed=306239 level=medium n=1 minutes=60
+dl-medium-alexander-train-6-0-b SEAT1=medium RULERS=greeks:pericles,greeks:alexander DATA=alexander-train ./play-st12 map=islands seed=306239 level=medium n=1 minutes=60
+dl-medium-alexander-train-6-1-a SEAT1=medium RULERS=greeks:alexander,greeks:pericles DATA=alexander-train ./play-st12 map=east-west seed=323256 level=medium n=1 minutes=60
+dl-medium-alexander-train-6-1-b SEAT1=medium RULERS=greeks:pericles,greeks:alexander DATA=alexander-train ./play-st12 map=east-west seed=323256 level=medium n=1 minutes=60
+dl-medium-alexander-train-7-0-a SEAT1=medium RULERS=greeks:alexander,japanese:nobunaga DATA=alexander-train ./play-st12 map=east-west seed=307240 level=medium n=1 minutes=60
+dl-medium-alexander-train-7-0-b SEAT1=medium RULERS=japanese:nobunaga,greeks:alexander DATA=alexander-train ./play-st12 map=east-west seed=307240 level=medium n=1 minutes=60
+dl-medium-alexander-train-7-1-a SEAT1=medium RULERS=greeks:alexander,japanese:nobunaga DATA=alexander-train ./play-st12 map=north-south seed=324257 level=medium n=1 minutes=60
+dl-medium-alexander-train-7-1-b SEAT1=medium RULERS=japanese:nobunaga,greeks:alexander DATA=alexander-train ./play-st12 map=north-south seed=324257 level=medium n=1 minutes=60
+dl-medium-alexander-train-8-0-a SEAT1=medium RULERS=greeks:alexander,japanese:tokugawa DATA=alexander-train ./play-st12 map=north-south seed=308241 level=medium n=1 minutes=60
+dl-medium-alexander-train-8-0-b SEAT1=medium RULERS=japanese:tokugawa,greeks:alexander DATA=alexander-train ./play-st12 map=north-south seed=308241 level=medium n=1 minutes=60
+dl-medium-alexander-train-8-1-a SEAT1=medium RULERS=greeks:alexander,japanese:tokugawa DATA=alexander-train ./play-st12 map=riverlands seed=325258 level=medium n=1 minutes=60
+dl-medium-alexander-train-8-1-b SEAT1=medium RULERS=japanese:tokugawa,greeks:alexander DATA=alexander-train ./play-st12 map=riverlands seed=325258 level=medium n=1 minutes=60
+dl-medium-alexander-train-9-0-a SEAT1=medium RULERS=greeks:alexander,koreans:sejong DATA=alexander-train ./play-st12 map=riverlands seed=309242 level=medium n=1 minutes=60
+dl-medium-alexander-train-9-0-b SEAT1=medium RULERS=koreans:sejong,greeks:alexander DATA=alexander-train ./play-st12 map=riverlands seed=309242 level=medium n=1 minutes=60
+dl-medium-alexander-train-9-1-a SEAT1=medium RULERS=greeks:alexander,koreans:sejong DATA=alexander-train ./play-st12 map=inland-sea seed=326259 level=medium n=1 minutes=60
+dl-medium-alexander-train-9-1-b SEAT1=medium RULERS=koreans:sejong,greeks:alexander DATA=alexander-train ./play-st12 map=inland-sea seed=326259 level=medium n=1 minutes=60
+dl-medium-alexander-train-10-0-a SEAT1=medium RULERS=greeks:alexander,koreans:yi_sun_sin DATA=alexander-train ./play-st12 map=inland-sea seed=310243 level=medium n=1 minutes=60
+dl-medium-alexander-train-10-0-b SEAT1=medium RULERS=koreans:yi_sun_sin,greeks:alexander DATA=alexander-train ./play-st12 map=inland-sea seed=310243 level=medium n=1 minutes=60
+dl-medium-alexander-train-10-1-a SEAT1=medium RULERS=greeks:alexander,koreans:yi_sun_sin DATA=alexander-train ./play-st12 map=twin-bays seed=327260 level=medium n=1 minutes=60
+dl-medium-alexander-train-10-1-b SEAT1=medium RULERS=koreans:yi_sun_sin,greeks:alexander DATA=alexander-train ./play-st12 map=twin-bays seed=327260 level=medium n=1 minutes=60
+dl-medium-alexander-train-11-0-a SEAT1=medium RULERS=greeks:alexander,romans:julius_caesar DATA=alexander-train ./play-st12 map=twin-bays seed=311244 level=medium n=1 minutes=60
+dl-medium-alexander-train-11-0-b SEAT1=medium RULERS=romans:julius_caesar,greeks:alexander DATA=alexander-train ./play-st12 map=twin-bays seed=311244 level=medium n=1 minutes=60
+dl-medium-alexander-train-11-1-a SEAT1=medium RULERS=greeks:alexander,romans:julius_caesar DATA=alexander-train ./play-st12 map=islands seed=328261 level=medium n=1 minutes=60
+dl-medium-alexander-train-11-1-b SEAT1=medium RULERS=romans:julius_caesar,greeks:alexander DATA=alexander-train ./play-st12 map=islands seed=328261 level=medium n=1 minutes=60
+dl-medium-alexander-train-12-0-a SEAT1=medium RULERS=greeks:alexander,romans:augustus DATA=alexander-train ./play-st12 map=islands seed=312245 level=medium n=1 minutes=60
+dl-medium-alexander-train-12-0-b SEAT1=medium RULERS=romans:augustus,greeks:alexander DATA=alexander-train ./play-st12 map=islands seed=312245 level=medium n=1 minutes=60
+dl-medium-alexander-train-12-1-a SEAT1=medium RULERS=greeks:alexander,romans:augustus DATA=alexander-train ./play-st12 map=east-west seed=329262 level=medium n=1 minutes=60
+dl-medium-alexander-train-12-1-b SEAT1=medium RULERS=romans:augustus,greeks:alexander DATA=alexander-train ./play-st12 map=east-west seed=329262 level=medium n=1 minutes=60
+dl-medium-alexander-train-13-0-a SEAT1=medium RULERS=greeks:alexander,russians:ivan_the_terrible DATA=alexander-train ./play-st12 map=east-west seed=313246 level=medium n=1 minutes=60
+dl-medium-alexander-train-13-0-b SEAT1=medium RULERS=russians:ivan_the_terrible,greeks:alexander DATA=alexander-train ./play-st12 map=east-west seed=313246 level=medium n=1 minutes=60
+dl-medium-alexander-train-13-1-a SEAT1=medium RULERS=greeks:alexander,russians:ivan_the_terrible DATA=alexander-train ./play-st12 map=north-south seed=330263 level=medium n=1 minutes=60
+dl-medium-alexander-train-13-1-b SEAT1=medium RULERS=russians:ivan_the_terrible,greeks:alexander DATA=alexander-train ./play-st12 map=north-south seed=330263 level=medium n=1 minutes=60
+dl-medium-alexander-train-14-0-a SEAT1=medium RULERS=greeks:alexander,russians:peter_the_great DATA=alexander-train ./play-st12 map=north-south seed=314247 level=medium n=1 minutes=60
+dl-medium-alexander-train-14-0-b SEAT1=medium RULERS=russians:peter_the_great,greeks:alexander DATA=alexander-train ./play-st12 map=north-south seed=314247 level=medium n=1 minutes=60
+dl-medium-alexander-train-14-1-a SEAT1=medium RULERS=greeks:alexander,russians:peter_the_great DATA=alexander-train ./play-st12 map=riverlands seed=331264 level=medium n=1 minutes=60
+dl-medium-alexander-train-14-1-b SEAT1=medium RULERS=russians:peter_the_great,greeks:alexander DATA=alexander-train ./play-st12 map=riverlands seed=331264 level=medium n=1 minutes=60
+dl-medium-alexander-train-15-0-a SEAT1=medium RULERS=greeks:alexander,spanish:isabella DATA=alexander-train ./play-st12 map=riverlands seed=315248 level=medium n=1 minutes=60
+dl-medium-alexander-train-15-0-b SEAT1=medium RULERS=spanish:isabella,greeks:alexander DATA=alexander-train ./play-st12 map=riverlands seed=315248 level=medium n=1 minutes=60
+dl-medium-alexander-train-15-1-a SEAT1=medium RULERS=greeks:alexander,spanish:isabella DATA=alexander-train ./play-st12 map=inland-sea seed=332265 level=medium n=1 minutes=60
+dl-medium-alexander-train-15-1-b SEAT1=medium RULERS=spanish:isabella,greeks:alexander DATA=alexander-train ./play-st12 map=inland-sea seed=332265 level=medium n=1 minutes=60
+dl-medium-alexander-train-16-0-a SEAT1=medium RULERS=greeks:alexander,spanish:philip_ii DATA=alexander-train ./play-st12 map=inland-sea seed=316249 level=medium n=1 minutes=60
+dl-medium-alexander-train-16-0-b SEAT1=medium RULERS=spanish:philip_ii,greeks:alexander DATA=alexander-train ./play-st12 map=inland-sea seed=316249 level=medium n=1 minutes=60
+dl-medium-alexander-train-16-1-a SEAT1=medium RULERS=greeks:alexander,spanish:philip_ii DATA=alexander-train ./play-st12 map=twin-bays seed=333266 level=medium n=1 minutes=60
+dl-medium-alexander-train-16-1-b SEAT1=medium RULERS=spanish:philip_ii,greeks:alexander DATA=alexander-train ./play-st12 map=twin-bays seed=333266 level=medium n=1 minutes=60
