@@ -82,6 +82,65 @@ impl<'a> Turn<'a> {
             .map_or(1, |(_, share)| share)
     }
 
+    /// Whether it has to start over: fewer citizens are left than it has in
+    /// its opening, and fewer than it has trained since, so that several
+    /// have died. Nothing is worth more to it then than the next one.
+    pub(super) fn starts_over(&self) -> bool {
+        let left = self.count_units(UnitType::Citizen);
+        left < self.profile.citizens && left < self.state.ordered(UnitType::Citizen)
+    }
+
+    /// Whether nobody grows the food that it lacks for another citizen.
+    fn starves(&self) -> bool {
+        self.workforce(ResourceType::Food) == 0
+            && self
+                .price_of(UnitType::Citizen)
+                .is_some_and(|price| self.state.resources.food < price.food)
+    }
+
+    /// Food before anything else for an opponent that would never have
+    /// another citizen otherwise: whoever is left grows some while it starts
+    /// over, or one of them if nobody else does. Those without work go
+    /// first. Whoever finds no room at the farms, and no wood for another,
+    /// cuts some if nobody does.
+    pub(super) fn feed_itself(&mut self) {
+        let everyone = self.starts_over();
+        if !everyone && !self.starves() {
+            return;
+        }
+        let farms: BTreeSet<EntityId> = self
+            .own_buildings()
+            .filter(|b| b.building_type == BuildingType::Farm)
+            .map(|b| b.id)
+            .collect();
+        let works = |u: &UnitView| match u.task {
+            Some(Task::Work { building, .. }) => Some(building),
+            _ => None,
+        };
+        let mine = self.view.units.iter().filter(|u| u.owner == self.player);
+        let mut hands: Vec<(EntityId, Option<EntityId>)> = mine
+            .filter(|u| self.idle.contains(&u.id) || works(u).is_some_and(|b| !farms.contains(&b)))
+            .map(|u| (u.id, works(u)))
+            .collect();
+        hands.sort_by_key(|(_, workplace)| workplace.is_some());
+        for (citizen, workplace) in hands {
+            let goes = self.employ_at(citizen, ResourceType::Food)
+                || self.workforce(ResourceType::Wood) == 0
+                    && self.employ_at(citizen, ResourceType::Wood);
+            if !goes {
+                return;
+            }
+            self.idle.retain(|idle| *idle != citizen);
+            if let Some(crew) = workplace.and_then(|b| self.crew.get_mut(&b)) {
+                *crew = crew.saturating_sub(1);
+            }
+            self.reassigned.push(citizen);
+            if !everyone {
+                return;
+            }
+        }
+    }
+
     /// With everyone at work and its opening behind it, move a worker (more
     /// in a large workforce) from the resource with the most hands to spare
     /// for its share to the one shortest of them that has a place for one.
