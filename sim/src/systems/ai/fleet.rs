@@ -500,7 +500,8 @@ impl<'a> Turn<'a> {
         if let Some(port) = port.filter(|&at| foes.iter().all(|foe| distance(foe.at, at) > NEAR)) {
             let at_home = |u: &UnitView| distance(u.point(), port) <= NEAR;
             let mends = |u: &&UnitView| u.health < if at_home(u) { MENDED } else { HURT };
-            let (mut hurt, fit): (Vec<_>, Vec<_>) = rest.into_iter().partition(mends);
+            let (mut hurt, fit): (Vec<&UnitView>, Vec<&UnitView>) =
+                rest.into_iter().partition(mends);
             hurt.retain(|u| !at_home(u));
             self.sail(&hurt, port, true);
             rest = fit;
