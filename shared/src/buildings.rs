@@ -260,6 +260,14 @@ impl BuildingCategory {
     }
 }
 
+/// Different types of finished building that make a Small City a Large one,
+/// and a Large one a Major one, and the age (its id) each size waits for. The
+/// city's own description in `buildings.roe` says the same.
+pub const LARGE_CITY_TYPES: usize = 5;
+pub const LARGE_CITY_AGE: &str = "medieval_age";
+pub const MAJOR_CITY_TYPES: usize = 9;
+pub const MAJOR_CITY_AGE: &str = "industrial_age";
+
 /// Tiles around a finished wonder that everyone sees.
 pub const WONDER_REVEAL_MARGIN: f32 = 2.0;
 
