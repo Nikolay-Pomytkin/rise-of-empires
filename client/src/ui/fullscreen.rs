@@ -2,9 +2,9 @@
 //! click or key press (`client/index.html`: a browser allows it only in
 //! answer to one), and this draws a faint button in the top right corner
 //! that leaves it, whatever screen is up. Esc is the game's key, so the
-//! page keeps it from leaving full screen where the browser lets it (a
-//! keyboard lock, in `client/index.html`): there this button is the way
-//! out, with Esc held down or pressed twice, which its tooltip says
+//! page keeps it from leaving full screen where the browser lets it (all but
+//! older versions of Firefox and Safari): there this button is the way out,
+//! with Esc held down or pressed twice, which its tooltip says
 //! ([`esc_kept`]); a sign-in (on the Profile page or in the account panel)
 //! also leaves by one press of Esc while it waits for an emailed code, which
 //! the player must leave to read.
@@ -34,8 +34,8 @@ pub(super) fn is_fullscreen() -> bool {
 }
 
 /// Whether the page is keeping Esc for the game, so that one press no
-/// longer leaves full screen: `client/index.html` marks itself while its
-/// keyboard lock holds.
+/// longer leaves full screen: `client/index.html` marks itself while it
+/// does.
 fn esc_kept() -> bool {
     #[cfg(target_arch = "wasm32")]
     {
