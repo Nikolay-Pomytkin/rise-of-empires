@@ -135,7 +135,7 @@ impl Effect {
             place.translation += (drift * dt).extend(0.);
             // The fire over the smoke it leaves. It also puts those that
             // show the same frame next to each other, to be drawn at once.
-            place.translation.z = self.clip.layer() - self.age * 1e-3;
+            place.translation.z = self.clip.layer();
         }
         true
     }
@@ -195,7 +195,7 @@ impl Budget {
         // A burning aircraft trails puffs of every size. With a size of its
         // own each would be a material and a draw of its own, and a new one
         // for every frame of it. Scaled, they are all one picture.
-        let burning = clip == Clip::Burning;
+        let burning = clip == Clip::Burning && size < 0.0;
         let (size, scale) = if burning {
             let scale = Vec3::new(if flip { -size } else { size }, size, PUFF);
             (PUFF, scale / PUFF)

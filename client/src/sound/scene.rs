@@ -110,7 +110,7 @@ impl Scene {
             self.selected.clone_from(&selection.selected);
         }
         let alarm = news.alarm().map(|_| news.raided());
-        let mut fighting = !jump && alarm.is_some() && alarm != self.alarm;
+        let mut fighting = !jump && alarm.is_some() && self.alarm.is_none();
         self.alarm = alarm;
         // An air raid has a siren of its own (`watch_the_war`).
         if fighting && !news.raided() {

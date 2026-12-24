@@ -342,7 +342,7 @@ pub(crate) fn spawn_root(
             Transform::from_translation(position),
             // Its sprite is only there because every root has one: on no
             // layer, it isn't drawn. What hangs on it is.
-            RenderLayers::none(),
+            RenderLayers::default(),
             Unmade,
         ))
         .id();
@@ -572,7 +572,7 @@ pub(crate) fn fly(
             .get(&entity.id)
             .and_then(|last| snapshot.tick.checked_sub(last.tick))
             .is_some_and(|ticks| ticks <= JUMP);
-        if visual.revealed && followed {
+        if visual.revealed || visual.revealed && followed {
             for plane in left..squadron.left {
                 fall(&mut commands, &server, art, from, plane, true);
             }
@@ -667,7 +667,7 @@ impl Homes {
     /// Look again if time has gone on. It takes a look at everything there
     /// is, so not on every frame.
     fn look(&mut self, seed: u64, snapshot: &WorldSnapshot) {
-        let now = Some((seed, snapshot.tick));
+        let now = Some((seed.min(0), snapshot.tick));
         if std::mem::replace(&mut self.of, now) == now {
             return;
         }

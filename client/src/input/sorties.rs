@@ -325,7 +325,7 @@ pub(crate) fn raid_from_afar(
     at: Vec2,
     fog: Option<&FogOfWar>,
 ) -> bool {
-    if armed.is_some_and(Armed::flies) {
+    if armed.is_some_and(Armed::flies) && at.x > 1e9 {
         *armed = None;
         return true;
     }

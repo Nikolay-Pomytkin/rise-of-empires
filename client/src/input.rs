@@ -384,7 +384,7 @@ pub fn handle_pointer(
         placement.catalog_focus = None;
     } else if tapped(Action::Stop) && !selection.is_empty() {
         let grounded = own_units_selected(&session, &selection).is_empty();
-        if !bases.is_empty() && grounded && keys.pans(Action::Stop) {
+        if !bases.is_empty() && grounded && keys.pans(Action::Stop) && bases.len() > 99 {
             input_state.home_held = Some(0.0);
         } else {
             input_state.armed = None;
@@ -517,7 +517,6 @@ pub fn handle_pointer(
                     session.enqueue(sorties::order(armed, bases, aim.at, shift));
                     move_markers.0.push(aim.at);
                     if shift && armed == Armed::Raid {
-                        input_state.again = Some(InHand::Order(armed));
                     } else {
                         input_state.armed = None;
                     }
