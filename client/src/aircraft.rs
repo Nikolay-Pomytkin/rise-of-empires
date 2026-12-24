@@ -651,6 +651,32 @@ impl Apron {
     }
 }
 
+/// Who lives at each base, in the order they were trained: whose each is, and
+/// whether it is out. And the match and the tick that was looked up for.
+#[derive(Default)]
+pub(crate) struct Homes {
+    of: Option<(u64, u64)>,
+    living: HashMap<EntityId, Vec<(Option<PlayerId>, bool)>>,
+}
+
+impl Homes {
+    /// Look again if time has gone on. It takes a look at everything there
+    /// is, so not on every frame.
+    fn look(&mut self, seed: u64, snapshot: &WorldSnapshot) {
+        let now = Some((seed, snapshot.tick));
+        if std::mem::replace(&mut self.of, now) == now {
+            return;
+        }
+        self.living.clear();
+        for squadron in &snapshot.entities {
+            if let Some(base) = squadron.air.and_then(|air| air.base) {
+                let lives = self.living.entry(base).or_default();
+                lives.push((squadron.owner, squadron.airborne()));
+            }
+        }
+    }
+}
+
 /// Stand the squadrons that are at home on their airfields' aprons. Each has
 /// a stand of its own, so an empty one says which are out.
 pub(crate) fn park(
@@ -659,6 +685,7 @@ pub(crate) fn park(
     cultures: Res<PlayerCultures>,
     mut aprons: Query<(&SimVisual, &mut Apron)>,
     mut sprites: Sprites,
+    mut homes: Local<Homes>,
 ) {
     if aprons.is_empty() {
         return;
@@ -667,23 +694,15 @@ pub(crate) fn park(
         return;
     };
     let art = art.as_deref();
-    // By their base, in the order they were trained.
-    let mut living: HashMap<EntityId, Vec<&EntitySnapshot>> = HashMap::new();
-    for squadron in &snapshot.entities {
-        if let Some(base) = squadron.air.and_then(|air| air.base) {
-            living.entry(base).or_default().push(squadron);
-        }
-    }
+    homes.look(session.seed, snapshot);
     for (visual, mut apron) in &mut aprons {
-        let lives = living.get(&visual.sim_id).map_or(&[][..], |lives| lives);
+        let lives = homes.living.get(&visual.sim_id);
+        let lives = lives.map_or(&[][..], |lives| lives);
         for (i, (_, degrees)) in STANDS.into_iter().enumerate() {
             let home = lives.get(i).filter(|_| visual.revealed);
             let look = home
-                .filter(|squadron| !squadron.airborne())
-                .map(|squadron| {
-                    let owner = squadron.owner;
-                    (cultures.of(owner), info.look_era(owner, UnitType::Squadron))
-                });
+                .filter(|(_, out)| !out)
+                .map(|&(owner, _)| (cultures.of(owner), info.look_era(owner, UnitType::Squadron)));
             let stand = |look| cell(art, look, CitizenAnim::Idle, f32::to_radians(degrees));
             let new = look.and_then(stand);
             // Its old look, until there is something of the new one.
@@ -1411,6 +1430,10 @@ mod tests {
             at_home(&mut sky, &[Ready, Raiding, Rearming]),
             [true, false, true]
         );
+        // Another match that is loaded at the very same tick has its own.
+        sky.tick -= 1;
+        sky.app.world_mut().non_send_mut::<SimSession>().seed = 7;
+        assert_eq!(at_home(&mut sky, &[Raiding, Ready]), [false, true, false]);
         // Out of sight, an airfield doesn't say who is at home.
         let world = sky.app.world_mut();
         world.get_mut::<SimVisual>(root).unwrap().revealed = false;
