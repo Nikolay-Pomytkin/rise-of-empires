@@ -1,0 +1,89 @@
+// Roman Empire - Infantry and Engineering focus
+(
+    id: EmpireId("romans"),
+    name: "Roman Empire",
+    description: "Masters of infantry tactics and engineering. Roman legions are among the most disciplined soldiers in history, and their roads and aqueducts stand as testaments to their engineering prowess.",
+    theme: "Infantry, Engineering",
+    effects: [
+        GatherRateBonus(resource: Stone, percent: 10),
+        BuildSpeedBonus(percent: 10),
+    ],
+    starting_resources: (stone: 100),
+    culture: Mediterranean,
+    // Its first city takes one of the capitals; later ones, other cities.
+    capitals: [
+        "Roma",
+        "Constantinopolis",
+        "Mediolanum",
+        "Ravenna",
+    ],
+    cities: [
+        "Ostia",
+        "Capua",
+        "Neapolis",
+        "Aquileia",
+        "Massilia",
+        "Lugdunum",
+        "Lutetia",
+        "Londinium",
+        "Carthago",
+        "Alexandria",
+        "Antiochia",
+        "Corduba",
+        "Tarraco",
+        "Treveri",
+    ],
+    leaders: [
+        (
+            id: LeaderId("julius_caesar"),
+            name: "Julius Caesar",
+            title: "The Conqueror",
+            description: "A brilliant military commander who expanded Rome's borders. His legions strike faster and harder.",
+            effects: [
+                AttackBonus(unit: Infantry, percent: 10),
+                SpeedBonus(unit: Infantry, percent: 10),
+            ],
+        ),
+        (
+            id: LeaderId("augustus"),
+            name: "Augustus",
+            title: "The Builder",
+            description: "First emperor of Rome, who found it a city of brick and left it one of marble. Egypt's grain feeds his people, and his frontiers reach far.",
+            effects: [
+                GatherRateBonus(resource: Food, percent: 10),
+                BorderBonus(tiles: 1),
+            ],
+        ),
+    ],
+    unique_units: [
+        (
+            id: "legionary",
+            name: "Legionary",
+            replaces: Some(Infantry),
+            stats: (
+                health: 80,
+                attack: 12,
+                defense: 8,
+                speed: 3.0,
+                range: 1.0,
+                category: Infantry,
+            ),
+            cost: (food: 50, wood: 0, stone: 0),
+            train_time: 30,
+            description: "Elite heavy infantry with superior armor and discipline. Forms the backbone of Roman military might.",
+        ),
+    ],
+    unique_buildings: [
+        (
+            id: "colosseum",
+            name: "Colosseum",
+            replaces: None,
+            cost: (food: 0, wood: 200, stone: 300),
+            build_time: 120,
+            description: "A grand arena that entertains the masses and increases population capacity.",
+            effects: [
+                PopulationBonus(15),
+            ],
+        ),
+    ],
+)
