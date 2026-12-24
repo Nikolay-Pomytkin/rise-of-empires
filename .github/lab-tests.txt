@@ -1,0 +1,3 @@
+sim systems::pathfinding systems::scouting tests::walls tests::diagonal_walls tests::dockyard_shore tests::paths tests::determinism
+lint
+fmt
