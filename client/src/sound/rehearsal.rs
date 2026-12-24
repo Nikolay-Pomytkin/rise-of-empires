@@ -109,6 +109,7 @@ impl Rehearsal {
             ..default()
         })
         .insert_resource(FogOfWar::new(half, default(), default()))
+        .init_resource::<crate::fog::FogPatches>()
         .insert_resource(settings)
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
             FRAME,
