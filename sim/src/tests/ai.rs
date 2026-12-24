@@ -140,12 +140,14 @@ fn opponents_build_an_economy_and_an_army() {
         // Each opponent has its own targets.
         let profile = runtime.ai_profile(id).expect("a computer player");
         let state = player(&snapshot, id);
-        // More hands than it opened with, a quarter of its room or more,
-        // and its first wave ready.
+        // More hands than it opened with, a fifth of its room or more (its
+        // scouts eat what a citizen or two would have, and an age it has
+        // only just reached makes room for ten more), and its first wave
+        // ready.
         let citizens = count(&snapshot, id, CITIZEN) as u32;
         assert!(citizens > profile.citizens, "{who}: {citizens} citizens");
         assert!(
-            citizens * 4 >= state.population_cap,
+            citizens * 5 >= state.population_cap,
             "{who}: {citizens} citizens of {} people",
             state.population_cap
         );
@@ -183,8 +185,10 @@ fn opponents_build_an_economy_and_an_army() {
 fn opponents_improve_their_city_and_easy_ones_do_not() {
     let boosted = |difficulty, ticks| {
         let mut runtime = start(1, difficulty);
-        let snapshot = run(&mut runtime, ticks);
         let me = PlayerId(2);
+        // Or the match may be won before it comes to that.
+        stays_at_home(&mut runtime, me);
+        let snapshot = run(&mut runtime, ticks);
         // A second city may now be earning its own improvements. Require
         // one of each in the capital and never two of a kind in any city.
         let capital = player(&snapshot, me).capital.unwrap();
@@ -243,7 +247,8 @@ fn opponents_improve_their_city_and_easy_ones_do_not() {
     // Commerce I at a library to unlock them, and every farm and lumber camp
     // stands inside the city, so all of them get at least the extra quarter.
     // It researches upgrades there as it goes, each of which adds another.
-    let (granaries, mills, boosts, researched) = boosted(AiDifficulty::Medium, 24000);
+    // Half an hour: most build the two by minute fifteen, a few much later.
+    let (granaries, mills, boosts, researched) = boosted(AiDifficulty::Medium, 36000);
     assert!(
         researched.contains(&"commerce_1".to_owned()),
         "{researched:?}"
@@ -675,6 +680,57 @@ fn an_opponent_across_the_sea_rows_its_army_over() {
     }
     assert!(rowing, "its soldiers rowed across");
     assert!(landed, "and came ashore on player 1's island");
+}
+
+#[test]
+fn an_opponent_finds_its_rival_before_it_goes_to_war() {
+    // On one land with a player who does nothing. It begins knowing nothing
+    // of them: a scout of its comes upon their land, and its army doesn't
+    // leave home before.
+    let setup = SkirmishSetup {
+        map: MapKind::Riverlands,
+        ..SkirmishSetup::against_ai(1, AiDifficulty::Hard)
+    };
+    let mut runtime = SimRuntime::start_skirmish(20, 12345, &setup).0;
+    let opponent = PlayerId(2);
+    let [ours, theirs] = runtime.map().starts()[..] else {
+        panic!("a start for each");
+    };
+    let reach = BORDER_RADIUS as i32 - 1;
+    let tiles = (-reach..=reach).flat_map(|z| (-reach..=reach).map(move |x| (x, z)));
+    let land: Vec<(i32, i32)> = tiles
+        .filter(|(x, z)| x * x + z * z <= reach * reach)
+        .map(|(x, z)| (ours.0 as i32 + x, ours.1 as i32 + z))
+        .collect();
+    let mut found = false;
+    loop {
+        let snapshot = run(&mut runtime, 20);
+        assert!(snapshot.tick < 15 * 1200, "at peace for 15 minutes");
+        let far = |e: &EntitySnapshot, from: (f32, f32)| {
+            distance(e.position[0], e.position[2], from.0, from.1)
+        };
+        let mine = snapshot
+            .entities
+            .iter()
+            .filter(|e| e.owner == Some(opponent));
+        let units = mine.filter_map(|e| match e.entity_type {
+            EntityType::Unit(unit) => Some((unit, e)),
+            _ => None,
+        });
+        let (scouts, others): (Vec<_>, Vec<_>) =
+            units.partition(|(unit, _)| *unit == UnitType::Scout);
+        if !found && land.iter().any(|&(x, z)| runtime.has_seen(opponent, x, z)) {
+            found = true;
+            assert!(scouts.iter().any(|(_, e)| far(e, ours) < 40.0));
+        }
+        let marching = others
+            .iter()
+            .filter(|(unit, e)| unit.is_land_military() && far(e, theirs) > 60.0);
+        if marching.count() >= 2 {
+            assert!(found, "it set out for a city it had not found");
+            break;
+        }
+    }
 }
 
 #[test]

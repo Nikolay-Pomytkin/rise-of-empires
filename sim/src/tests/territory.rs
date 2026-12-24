@@ -5,6 +5,7 @@ use super::combat::{order, squad, status, RIVAL};
 use super::economy::{snapshot, spawn_citizen, step, ME};
 use super::spawn_finished;
 use crate::components::LastHit;
+use crate::systems::Exploration;
 use crate::*;
 use shared::*;
 
@@ -295,6 +296,9 @@ fn against(level: AiDifficulty) -> (SimRuntime, (f32, f32)) {
     count_the_land(&mut runtime);
     let me = standing(&runtime, ME);
     assert!(me.wins_at.is_some(), "{me:?}");
+    // By now its scouts have been everywhere, so it knows every city.
+    let mut seen = runtime.world_mut().resource_mut::<Exploration>();
+    seen.see_all(OPPONENT);
     (runtime, home)
 }
 
