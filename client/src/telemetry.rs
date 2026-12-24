@@ -143,13 +143,15 @@ struct OpenMatch {
 }
 
 impl OpenMatch {
-    /// Take in a frame of the match, `seconds` after the last.
-    fn frame(&mut self, seconds: f32) {
+    /// Take in a frame of the match, `seconds` after the last. One that is
+    /// not `drawn`, because nobody can see the window, says nothing of how
+    /// fast this machine draws.
+    fn frame(&mut self, seconds: f32, drawn: bool) {
         if !seconds.is_finite() || seconds <= 0.0 {
             return;
         }
         self.played += seconds.min(LONGEST_FRAME);
-        if seconds <= LONGEST_FRAME {
+        if drawn && seconds <= LONGEST_FRAME {
             self.frames += 1;
             self.frame_seconds += seconds;
         }
@@ -216,6 +218,8 @@ struct Scene<'a> {
     age: u8,
     /// Whether the match is going on this frame (not under a pause).
     runs: bool,
+    /// Whether this frame is drawn (`pacing::Seen`).
+    drawn: bool,
     /// How far the player is, in the tutorial.
     tutorial: Option<TutorialProgress>,
     match_id: String,
@@ -336,7 +340,7 @@ impl Telemetry {
             return events;
         }
         if scene.runs {
-            open.frame(seconds);
+            open.frame(seconds, scene.drawn);
         }
 
         let result = match scene.status() {
@@ -538,7 +542,7 @@ fn report(
     account: Res<Account>,
     record: Res<MatchRecord>,
     console: Res<DevConsole>,
-    auto: Res<AutoScale>,
+    (auto, seen): (Res<AutoScale>, Res<crate::pacing::Seen>),
     windows: Query<&Window, With<PrimaryWindow>>,
     adapter: Option<Res<bevy::render::renderer::RenderAdapterInfo>>,
 ) {
@@ -592,6 +596,7 @@ fn report(
                 tick_rate: session.tick_rate,
                 age,
                 runs: crate::pacing::match_runs(state.get(), session.remote),
+                drawn: seen.0,
                 tutorial: tutorial.progress(),
                 match_id,
                 quick_battle: setup.quick_battle && !session.remote && !session.loaded,
@@ -1201,6 +1206,7 @@ mod tests {
             tick_rate: 20,
             age: 2,
             runs: true,
+            drawn: true,
             tutorial: None,
             match_id: String::new(),
             quick_battle: false,
@@ -1379,6 +1385,25 @@ mod tests {
         assert_eq!((open.played, open.frames), (1.0, 0));
         // Too few frames to speak of a pace.
         assert_eq!(telemetry.open.as_mut().map(OpenMatch::take_fps), Some(0));
+    }
+
+    #[test]
+    fn a_match_nobody_sees_is_played_but_not_drawn_slowly() {
+        let setup = SkirmishSetup::default();
+        let playing = snapshot(40, PlayerStatus::Playing);
+        let mut telemetry = Telemetry::default();
+        let seen = scene(7, &setup, &playing, "multiplayer");
+        let hidden = Scene {
+            drawn: false,
+            ..scene(7, &setup, &playing, "multiplayer")
+        };
+        for _ in 0..20 * 60 {
+            telemetry.observe(Some(&seen), 1.0 / 60.0);
+            telemetry.observe(Some(&hidden), 1.0 / 25.0);
+        }
+        let open = telemetry.open.as_mut().expect("the match is open");
+        assert!((open.played - 20.0 * (1.0 + 60.0 / 25.0)).abs() < 0.1);
+        assert_eq!(open.take_fps(), 60);
     }
 
     #[test]
