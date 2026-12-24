@@ -629,7 +629,11 @@ fn combat(data: &Data) -> Page {
             "Idle soldiers take on enemies they see, and return to their spot once the fight is over or has drawn them {} tiles away.",
             tiles(sim::systems::LEASH)
         ),
-        "A move walks past enemies. An attack-move (<kbd>A</kbd>, then click) fights on the way. A right click on an enemy fights that one until it falls.".to_owned(),
+        "A move walks past enemies. An attack-move (<kbd>A</kbd>, then click) fights on the way; it walks round walls while there is a way round, and breaks through where there is none. A right click on an enemy fights that one until it falls.".to_owned(),
+        format!(
+            "Soldiers who have taken on a building by themselves turn on enemy soldiers who strike them or come within {} tiles, unless a wall is between them. Siege engines and heavy warships stay at the building, and so does everyone you ordered to attack it. If they can't get at a citizen, at work between a mine and the rocks round it, they take on somebody else, or the mine.",
+            tiles(sim::systems::TURNS_ON)
+        ),
         format!(
             "A soldier's stance says how far it goes after an enemy it takes on by itself, and is set on the army's card. Aggressive: as far as it takes, and it stays where the fight ends. Defensive, which every soldier starts with: up to {} tiles from where it stood, then it walks back, taking on nobody on the way. Hold ground: not a step, it strikes only what comes within its reach. A stance lasts until you change it, whatever else you order, and an order to attack something is always carried out.",
             tiles(sim::systems::LEASH)
@@ -905,8 +909,8 @@ fn maps(data: &Data) -> Page {
     for kind in MapKind::CHOICES {
         let layout = match kind {
             MapKind::Islands => "Each empire has an island of its own. This is the default map.",
-            MapKind::EastWest => "A channel separates the western and eastern continents. Players alternate sides.",
-            MapKind::NorthSouth => "A channel separates the northern and southern continents. Players alternate sides.",
+            MapKind::EastWest => "A channel separates the western and eastern continents, with half of the players on each.",
+            MapKind::NorthSouth => "A channel separates the northern and southern continents, with half of the players on each.",
             MapKind::Riverlands => "Two tributaries join and flow to the sea. Ships can sail upriver from the coast. Land units can walk around the sources or row across after you build a dockyard.",
             MapKind::InlandSea => "A continuous ring of land surrounds a central sea dotted with islands. March around the shore or take a ship across.",
             MapKind::TwinBays => "Two bays cut into opposite coasts. The land bridge between them gives armies a short route across the mainland.",
@@ -935,7 +939,7 @@ fn maps(data: &Data) -> Page {
             "Every start has a forest of {} trees and a mountain of {} peaks nearby.",
             data.start.forest, data.start.peaks
         ),
-        "Starts are placed at random, at least 50 tiles apart.".to_owned(),
+        "Starts are placed at random, at least 50 tiles apart and about equally far from their rivals. The match seed decides who gets which.".to_owned(),
         "Elsewhere, forests have 4 to 16 trees and mountains 3 to 9 peaks.".to_owned(),
         "Fish are most plentiful along the coasts.".to_owned(),
     ]));
@@ -1023,6 +1027,14 @@ fn opponents() -> Page {
         let _ = writeln!(body, "<li><b>{}</b> {description}</li>", strategy.label());
     }
     body.push_str("</ul>\n<p>On Easy an army marches directly on a city. On Medium and Hard, watch for troops coming around the side. They can raid a staffed workplace if it lacks defenders, then rejoin the main attack. A few soldiers near an exposed farm can deter a raid.</p>\n");
+    let scouts = |level| sim::systems::AiProfile::for_difficulty(level).scouts;
+    let _ = writeln!(
+        body,
+        "<p>The <a href=\"maps.html#fog\">fog of war</a> hides you from them as it hides them from you. An opponent knows what its own people and buildings see, your borders wherever it has been, and what everyone is told. It sends out scouts to find you ({} on Hard, {} on Medium and {} on Easy) and to come by your cities every few minutes, and for five minutes it remembers the soldiers it saw there. It attacks only a city it has found. Kill its scout and it goes without for a while.</p>",
+        scouts(AiDifficulty::Hard),
+        scouts(AiDifficulty::Medium),
+        scouts(AiDifficulty::Easy),
+    );
     body.push_str("<p>Opponents can guard gates and narrow approaches, withdraw wounded troops and call an expedition back to defend the capital. On water maps they can send a warship to cover a landing and wait for most soldiers to get ashore before advancing.</p>\n");
     let _ = writeln!(
         body,
@@ -1077,6 +1089,7 @@ fn controls(data: &Data) -> Page {
         ("Drag", "Faint rings preview the units you will select. Buildings stay out of the selection. If the box holds both the army (soldiers, warships and scouts) and others (citizens, fishing boats, caravans), it takes whichever there are more of, the army on a tie"),
         ("<kbd>Shift</kbd> + drag", "Add the units in the box to the selection"),
         ("<kbd>Shift</kbd> + click", "Add to the selection"),
+        ("Double-click a unit", "Select all your units of its kind in view, on the screen and not under a panel. <kbd>Ctrl</kbd> (or <kbd>⌘</kbd>) + click does the same. With <kbd>Shift</kbd> they join the selection. Buildings are selected one at a time"),
         ("Right click", "The pointer previews the action. Click open ground to move or an enemy to attack. Red brackets briefly mark the target. Citizens build, work and repair. Soldiers enter castles. Fishing boats fish, caravans trade with markets and cities, and merchants camp on rare resources"),
         ("Hold <kbd>Alt</kbd> or <kbd>Option</kbd>", "Inspect orders for the selected units. Gold shows a shared destination. Red shows a visible enemy they are fighting. The lines point to goals and units can take detours"),
         ("Right drag", "Line the selection up in a formation where you pressed, facing the way you drag: hand-to-hand foot soldiers in front, then archers, then riders and vehicles, then siege engines and civilians. Rings on the ground show where each will stand"),
@@ -1102,7 +1115,7 @@ fn controls(data: &Data) -> Page {
             "<kbd>Delete</kbd>",
             "Delete the selected units, to make room under the population cap (also the cross in the corner of the selection). Nothing is refunded",
         ),
-        ("<kbd>Esc</kbd>", "Cancel, or pause. The pause menu saves a single-player match, at once with Quick Save or under a name, and loads a saved one"),
+        ("<kbd>Esc</kbd>", "Cancel, close the building catalog or a research tree, or pause. The pause menu saves a single-player match, at once with Quick Save or under a name, and loads a saved one"),
     ]));
 
     body.push_str("<h2 id=\"training\">Training</h2>\n");
