@@ -34,8 +34,10 @@ use crate::input::{Armed, InputState};
 use crate::iso::grid_to_screen;
 use crate::session::{MatchInfo, SimSession};
 
-/// The match they are played in. In most, no two capitals are this near.
-const SEED: u64 = 9_001_504;
+/// The match they are played in. In most, no two capitals are this near, or
+/// one of the two is taken too soon. If the opponents learn to fight better,
+/// another may be needed: try some with ROE_CAPTURE_SEED.
+const SEED: u64 = 9_001_524;
 const MAP: MapKind = MapKind::EastWest;
 /// Minutes of play before the first order.
 const MINUTES: u64 = 8;
