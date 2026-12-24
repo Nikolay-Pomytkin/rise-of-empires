@@ -1,6 +1,7 @@
 //! Pointer input.
 //!
 //! Selection stays on the client. Orders become stamped commands on `SimSession`.
+//! With Shift held they wait their turn ([`give`]).
 
 use bevy::ecs::system::NonSendMut;
 use bevy::prelude::*;
@@ -13,8 +14,11 @@ use crate::iso::screen_to_grid;
 use crate::presentation::SimVisual;
 use crate::session::SimSession;
 
+mod by_type;
 mod intent;
 pub(crate) mod orders;
+#[cfg(test)]
+mod queue_tests;
 
 pub struct InputPlugin;
 
@@ -52,6 +56,8 @@ pub struct InputState {
     pub left_held: bool,
     pub drag_start: Option<Vec2>,
     pub dragging: bool,
+    /// Tells a double-click on a unit, which takes all of its kind in view.
+    clicks: by_type::Clicks,
     pub mouse_screen: Option<Vec2>,
     /// Camera-plane position under the cursor.
     pub mouse_world: Option<Vec2>,
@@ -63,6 +69,9 @@ pub struct InputState {
     /// An order armed by its key (or the command card), which the next
     /// left click on the map gives the selected soldiers.
     pub armed: Option<Armed>,
+    /// What was given with Shift held and stays in hand for the next click.
+    /// Letting go of Shift puts it away.
+    again: Option<InHand>,
     /// The left press under way gave the armed order: letting it go
     /// selects nothing, so the soldiers it went to stay selected.
     pub order_press: bool,
@@ -112,11 +121,20 @@ impl Armed {
     }
 }
 
-/// Where a right-button press began, on screen and on the grid.
+/// What a left click on the map gives instead of selecting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InHand {
+    Order(Armed),
+    Building(BuildingType),
+}
+
+/// Where a right-button press began, on screen and on the grid, and whether
+/// the order it gives is to wait its turn.
 #[derive(Clone, Copy, Debug)]
 pub struct RightPress {
     pub screen: Vec2,
     pub grid: Vec2,
+    pub last: bool,
 }
 
 impl InputState {
@@ -195,6 +213,9 @@ pub struct BuildingPlacementState {
     pub category: shared::BuildingCategory,
     /// The building being inspected, or None while the catalog is closed.
     pub catalog_focus: Option<BuildingType>,
+    /// The building whose whole tree of research is open over the map. It
+    /// closes with the building's card.
+    pub research_tree: Option<EntityId>,
     /// Why the building can't go under the cursor, if it can't (water,
     /// overlap, cost). Updated every frame by the placement ghost.
     pub blocked: Option<String>,
@@ -257,8 +278,12 @@ pub fn handle_pointer(
         Err(_) => (false, false),
     };
 
-    input_state.inspect =
-        !keyboard_blocked && keyboard.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
+    // Shift adds: to the selection, or an order to the end of those given.
+    let shift = keyboard.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    // What it adds to is worth seeing meanwhile.
+    input_state.inspect = !keyboard_blocked
+        && (keyboard.any_pressed([KeyCode::AltLeft, KeyCode::AltRight])
+            || shift && orders::any_waiting(&session, &selection));
     let cursor = window.cursor_position();
     if let Some(cursor) = cursor {
         input_state.mouse_screen = Some(cursor);
@@ -294,9 +319,20 @@ pub fn handle_pointer(
     if !mouse.pressed(MouseButton::Left) && !mouse.just_released(MouseButton::Left) {
         input_state.order_press = false;
     }
+    if let Some(given) = input_state.again.filter(|_| !shift) {
+        input_state.again = None;
+        if input_state.armed.map(InHand::Order) == Some(given) {
+            input_state.armed = None;
+        }
+        if placement.placing.map(InHand::Building) == Some(given) {
+            placement.placing = None;
+        }
+    }
 
     if keyboard_blocked {
         // The UI owns the keys.
+    } else if keyboard.just_pressed(KeyCode::Escape) && placement.research_tree.is_some() {
+        placement.research_tree = None;
     } else if keyboard.just_pressed(KeyCode::Escape) && input_state.armed.is_some() {
         input_state.armed = None;
     } else if keyboard.just_pressed(KeyCode::Escape) && placement.placing.is_some() {
@@ -309,9 +345,8 @@ pub fn handle_pointer(
             entities: selection.selected.clone(),
         });
     } else if DELETE_KEYS.iter().any(|&key| keyboard.just_pressed(key)) {
-        let doomed = own_units_selected(&session, &selection);
-        if !doomed.is_empty() {
-            session.enqueue(GameCommand::Delete { entities: doomed });
+        if let Some(order) = delete_order(&session, &selection) {
+            session.enqueue(order);
         }
     } else if keyboard.just_pressed(KeyCode::KeyA)
         && !fighters.is_empty()
@@ -371,13 +406,13 @@ pub fn handle_pointer(
                     None => (press.grid, None),
                 };
                 travel_hint(&mut session, &selection.selected, target, fog.as_deref());
-                session.enqueue(GameCommand::Move {
+                let order = GameCommand::Move {
                     entities: selection.selected.clone(),
                     target_x: target.x,
                     target_z: target.y,
                     facing,
-                });
-                if facing.is_none() {
+                };
+                if give(&mut session, order, press.last) && facing.is_none() {
                     move_markers.0.push(target);
                 }
             }
@@ -397,8 +432,13 @@ pub fn handle_pointer(
         if let Some(armed) = input_state.armed.take() {
             if let Some(grid) = input_state.mouse_grid {
                 travel_hint(&mut session, &fighters, grid, fog.as_deref());
-                session.enqueue(armed.order(fighters.clone(), grid));
-                move_markers.0.push(grid);
+                if give(&mut session, armed.order(fighters.clone(), grid), shift) {
+                    move_markers.0.push(grid);
+                }
+            }
+            if shift {
+                input_state.armed = Some(armed);
+                input_state.again = Some(InHand::Order(armed));
             }
             input_state.order_press = true;
             return;
@@ -423,16 +463,23 @@ pub fn handle_pointer(
                         let preview =
                             crate::render::walls::wall_preview(&session, me, Some(start), grid);
                         if preview.problem.is_none() && !preview.plan.is_empty() {
-                            session.enqueue(GameCommand::BuildWall {
+                            let wall = GameCommand::BuildWall {
                                 builders: selection.selected.clone(),
                                 from: [start.0, start.1],
                                 to: [end.0, end.1],
-                            });
-                            placement.placing = None;
+                            };
+                            give(&mut session, wall, shift);
                             placement.wall_from = None;
+                            if shift {
+                                input_state.again = Some(InHand::Building(BuildingType::Wall));
+                            } else {
+                                placement.placing = None;
+                            }
+                        } else {
+                            session.feedback.refuse();
                         }
                     }
-                    _ => {}
+                    (_, None) => session.feedback.refuse(),
                 }
             }
             return;
@@ -450,16 +497,24 @@ pub fn handle_pointer(
                 )
                 .is_some()
                 {
+                    session.feedback.refuse();
                     return;
                 }
-                session.enqueue(GameCommand::Build {
+                let site = GameCommand::Build {
                     // Every selected citizen helps; the sim ignores the rest.
                     builders: selection.selected.clone(),
                     building_type: building,
                     grid_x: step.x,
                     grid_z: step.y,
-                });
-                placement.placing = None;
+                };
+                give(&mut session, site, shift);
+                if shift {
+                    // Its builders stay selected for the next.
+                    input_state.order_press = true;
+                    input_state.again = Some(InHand::Building(building));
+                } else {
+                    placement.placing = None;
+                }
             }
             return;
         }
@@ -476,7 +531,6 @@ pub fn handle_pointer(
         }
     }
 
-    let shift = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
     let snapshot = session.current.as_ref();
     if let (true, Some(start), Some(end)) = (
         input_state.dragging,
@@ -504,13 +558,34 @@ pub fn handle_pointer(
         input_state.order_press = false;
     } else if mouse.just_released(MouseButton::Left) {
         if input_state.dragging {
+            input_state.clicks.forget();
             selection.select(std::mem::take(&mut input_state.box_preview));
-        } else if let Some(world) = input_state.mouse_world {
-            if let Some(id) = pick_closest(&visuals, snapshot, selection.active_player, world) {
+        } else if let (Some(world), Some(screen)) =
+            (input_state.mouse_world, input_state.mouse_screen)
+        {
+            let clicked = pick_closest(&visuals, snapshot, me, world);
+            let unit = clicked.filter(|&id| by_type::kind_of(snapshot, id, me).is_some());
+            let twice = input_state
+                .clicks
+                .note(unit, screen, time.elapsed_secs_f64());
+            // Ctrl and a click does what a double-click does.
+            let ctrl = keyboard.any_pressed(crate::control_groups::SET_KEYS);
+            let picks = twice
+                .or(unit.filter(|_| ctrl))
+                .map(|unit| {
+                    let ctx = egui.ctx_mut().ok().map(|ctx| &*ctx);
+                    let in_view = by_type::in_view(&visuals, camera, camera_transform, window, ctx);
+                    by_type::like(snapshot, unit, in_view, me)
+                })
+                .filter(|units| !units.is_empty())
+                .unwrap_or_else(|| clicked.into_iter().collect());
+            if !picks.is_empty() {
                 if shift && mine_only(snapshot, &selection) {
-                    selection.add(id);
+                    for id in picks {
+                        selection.add(id);
+                    }
                 } else {
-                    selection.select(vec![id]);
+                    selection.select(picks);
                 }
             } else if let Some(enemy) = hits.object.filter(|id| enemy_of(snapshot, *id, me)) {
                 // A rival's, to look at: it takes no orders.
@@ -549,7 +624,11 @@ pub fn handle_pointer(
     }
     session.feedback.explain(intent.notice);
     if intent.move_ground {
-        input_state.right_press = Some(RightPress { screen, grid });
+        input_state.right_press = Some(RightPress {
+            screen,
+            grid,
+            last: shift,
+        });
         input_state.formation_to = None;
         return;
     }
@@ -557,8 +636,23 @@ pub fn handle_pointer(
         move_markers.0.push(grid);
     }
     for command in intent.commands {
-        session.enqueue(command);
+        give(&mut session, command, shift);
     }
+}
+
+/// Give an order. With `last` it goes to the end of what its units are
+/// doing, rather than replacing it. Whether it went out: units with as many
+/// orders waiting as they can have take no more, and the player is told.
+pub(crate) fn give(session: &mut SimSession, command: GameCommand, last: bool) -> bool {
+    let command = if last { command.queued() } else { command };
+    if let (GameCommand::Queue { units, order }, Some(world)) = (&command, &session.current) {
+        if !orders::room_for(world, units, order) {
+            session.feedback.explain(Some("Too many orders waiting"));
+            return false;
+        }
+    }
+    session.enqueue(command);
+    true
 }
 
 /// Travel is still issued. On incompatible terrain the sim usually moves
@@ -702,9 +796,37 @@ fn trainers_only(session: &SimSession, selection: &SelectionState) -> Vec<Entity
         .collect()
 }
 
-/// The keys that delete the selected units: Delete, and Backspace, which is
-/// what a Mac keyboard's delete key sends.
+/// The keys that delete the selected units, or take back the selected
+/// foundations: Delete, and Backspace, which is what a Mac keyboard's delete
+/// key sends.
 const DELETE_KEYS: [KeyCode; 2] = [KeyCode::Delete, KeyCode::Backspace];
+
+/// What the Delete key orders. With a foundation of the player's among the
+/// selection it takes that back and spares any units: a slip of the key costs
+/// no more than it has to. Finished buildings it never touches.
+fn delete_order(session: &SimSession, selection: &SelectionState) -> Option<GameCommand> {
+    let snapshot = session.current.as_ref()?;
+    let sites = own_foundations(snapshot, &selection.selected, selection.active_player);
+    if !sites.is_empty() {
+        return Some(GameCommand::CancelFoundation { sites });
+    }
+    let entities = own_units(snapshot, &selection.selected, selection.active_player);
+    (!entities.is_empty()).then_some(GameCommand::Delete { entities })
+}
+
+/// Which of `selected` are foundations of `player`'s, in the order selected.
+fn own_foundations(
+    snapshot: &shared::WorldSnapshot,
+    selected: &[EntityId],
+    player: PlayerId,
+) -> Vec<EntityId> {
+    selected
+        .iter()
+        .filter_map(|id| lookup(snapshot, *id))
+        .filter(|e| e.owner == Some(player) && e.construction.is_some())
+        .map(|e| e.id)
+        .collect()
+}
 
 /// The selected units of the player's own, which they may delete.
 pub fn own_units_selected(session: &SimSession, selection: &SelectionState) -> Vec<EntityId> {
@@ -944,6 +1066,54 @@ mod tests {
             own_units(&snapshot, &selected, me),
             vec![EntityId::new(5), EntityId::new(1)]
         );
+    }
+
+    #[test]
+    fn delete_takes_back_foundations_and_never_a_finished_building() {
+        let me = PlayerId::PLAYER_1;
+        let barracks = EntityType::Building(BuildingType::Barracks);
+        let site = |id, owner| EntitySnapshot {
+            construction: Some(0.4),
+            ..entity(id, barracks, owner)
+        };
+        let mut snapshot = WorldSnapshot::new(0);
+        snapshot.entities = vec![
+            entity(1, EntityType::Unit(UnitType::Citizen), me),
+            // Finished, and nearly brought down.
+            EntitySnapshot {
+                health: Some((1, 1500)),
+                ..entity(2, barracks, me)
+            },
+            site(3, me),
+            site(4, PlayerId::PLAYER_2),
+            site(5, me),
+        ];
+        let mut session = SimSession::default();
+        session.current = Some(snapshot);
+        let ids = |list: &[u64]| list.iter().map(|id| EntityId::new(*id)).collect::<Vec<_>>();
+        let press = |selected: &[u64]| {
+            let selection = SelectionState {
+                selected: ids(selected),
+                active_player: me,
+            };
+            delete_order(&session, &selection)
+        };
+        assert!(matches!(
+            press(&[5, 3]),
+            Some(GameCommand::CancelFoundation { sites }) if sites == ids(&[5, 3])
+        ));
+        // With units among them, only the foundation goes.
+        assert!(matches!(
+            press(&[1, 2, 3]),
+            Some(GameCommand::CancelFoundation { sites }) if sites == ids(&[3])
+        ));
+        assert!(matches!(
+            press(&[1, 2]),
+            Some(GameCommand::Delete { entities }) if entities == ids(&[1])
+        ));
+        for spared in [&[2][..], &[4], &[]] {
+            assert!(press(spared).is_none(), "{spared:?}");
+        }
     }
 
     #[test]

@@ -188,6 +188,14 @@ pub struct SkirmishSetup {
     /// [`crate::goals`].
     #[serde(default = "on")]
     pub goals: bool,
+    /// Whether the starts are chosen so that nobody's is much better than
+    /// another's, and dealt out among the players ([`GameMap::for_match`]).
+    /// Off in saves and replays from before this: their maps have to come
+    /// out as they were.
+    ///
+    /// [`GameMap::for_match`]: crate::GameMap::for_match
+    #[serde(default)]
+    pub fair_starts: bool,
 }
 
 /// What a setting that is on unless switched off reads as when a file
@@ -214,6 +222,7 @@ impl SkirmishSetup {
             rulers: Vec::new(),
             requirements: true,
             goals: true,
+            fair_starts: true,
         }
     }
 
@@ -337,5 +346,12 @@ mod tests {
         assert!(old.goals);
         let off: SkirmishSetup = ron::from_str("(goals: false)").unwrap();
         assert!(!off.goals);
+    }
+
+    #[test]
+    fn starts_are_fair_but_not_in_a_setup_from_before() {
+        assert!(SkirmishSetup::default().fair_starts);
+        let old: SkirmishSetup = ron::from_str("(map: Islands, ai_opponents: 2)").unwrap();
+        assert!(!old.fair_starts);
     }
 }
