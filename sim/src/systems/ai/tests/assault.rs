@@ -399,6 +399,20 @@ fn horsemen_go_round_the_side_unless_those_on_foot_need_them() {
 }
 
 #[test]
+fn the_horsemen_come_at_once_to_a_city_that_is_about_to_fall() {
+    let mut w = Wave::of(&[(Infantry, 6), (Cavalry, 3)], 200.);
+    let afoot = w.all(Infantry);
+    w.put((168., 0.), false);
+    w.decide(2000);
+    // Those on foot are nearly there, and the horsemen still wait.
+    w.put_those(&afoot, (184., 0.), true);
+    assert!(w.orders(2020).is_empty());
+    let city = w.t.view.buildings.iter_mut().find(|b| b.id == w.city);
+    city.unwrap().health = 20;
+    assert_eq!(sent_at(&w.orders(2020), w.city), w.who);
+}
+
+#[test]
 fn horsemen_hunt_citizens_but_not_a_soldier_who_rides_off() {
     let mut w = Wave::at_the_city(&[(Cavalry, 6)]);
     w.put((36., 0.), false);
