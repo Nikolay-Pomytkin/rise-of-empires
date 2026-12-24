@@ -28,6 +28,8 @@ pub(super) struct Report {
 pub(super) enum Action {
     Watch,
     Leave,
+    /// How the borders moved ([`super::borders`]).
+    Map,
     Results(MatchId),
 }
 
@@ -110,6 +112,17 @@ impl Report {
             .filter(|p| p.status == PlayerStatus::Playing)
             .count();
         self.outcome == Ending::Defeat && playing >= 2 && !crate::history::decided(snapshot)
+    }
+
+    /// Whether the player may look back on everyone's borders: once nobody
+    /// still playing could be told of them, if they ever moved.
+    fn can_look_back(session: &SimSession) -> bool {
+        let over = session
+            .current
+            .as_ref()
+            .is_some_and(crate::history::decided);
+        let told = session.info.as_ref().map(|info| info.chronicle());
+        (over || !session.remote) && told.is_some_and(|told| told.moved())
     }
 
     pub fn show(
@@ -236,47 +249,58 @@ impl Report {
         let r = layout.panel;
         let y = r.top() + layout.banner + (STATS + FOOTER * 0.5) * s;
         let gap = 12. * s;
-        let can_watch = self.can_watch(session);
-        let count: f32 = match (entry, can_watch) {
-            (Some(_), true) => 3.,
-            (None, false) => 1.,
-            _ => 2.,
-        };
-        // A lone exit stays centered at the two-button width.
-        let columns = count.max(2.);
-        let width = (r.width() - 2. * INSET * s - (columns - 1.) * gap) / columns;
-        let button = |index: f32, name: &str, primary| {
-            let x = r.center().x + (index - (count - 1.) * 0.5) * (width + gap);
-            let rect = Rect::from_center_size(pos2(x, y), vec2(width, 44. * s));
-            frame::action_button(ui, rect, name, sheet, primary, true)
-        };
         let leave = if session.remote {
             "Leave Match"
         } else {
             "Main Menu"
         };
-        if button(0., leave, entry.is_none() && !can_watch) {
-            return Some(Action::Leave);
+        let map = Self::can_look_back(session);
+        let watch = self.can_watch(session);
+        let choices: Vec<(&str, Action)> = [
+            Some((leave, Action::Leave)),
+            map.then_some(("Map", Action::Map)),
+            entry.map(|id| ("Results", Action::Results(id))),
+            watch.then_some(("Keep Watching", Action::Watch)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        // The way on: to watch, else to the results, else out.
+        let primary = choices
+            .iter()
+            .rposition(|(_, action)| *action != Action::Map)
+            .unwrap_or(0);
+        let count = choices.len() as f32;
+        // A lone exit stays centered at the two-button width.
+        let columns = count.max(2.);
+        let width = (r.width() - 2. * INSET * s - (columns - 1.) * gap) / columns;
+        let mut chosen = None;
+        for (index, (name, action)) in choices.into_iter().enumerate() {
+            let x = r.center().x + (index as f32 - (count - 1.) * 0.5) * (width + gap);
+            let rect = Rect::from_center_size(pos2(x, y), vec2(width, 44. * s));
+            if frame::action_button(ui, rect, name, sheet, index == primary, true) {
+                chosen = Some(action);
+            }
+            let about = match action {
+                Action::Map => "See how the borders moved",
+                Action::Results(_) => "Leave the match for its results and graphs",
+                Action::Leave | Action::Watch => continue,
+            };
+            if let Some(response) = ui.ctx().read_response(ui.id().with(name)) {
+                response.on_hover_text(about);
+            }
         }
-        if let Some(id) = entry {
-            if button(1., "Results", !can_watch) {
-                return Some(Action::Results(id));
-            }
-            if let Some(response) = ui.ctx().read_response(ui.id().with("Results")) {
-                response.on_hover_text("Leave the match for its results and graphs");
-            }
-            // The server only confirms replay availability in the match record.
-            if session.remote {
-                ui.painter().text(
-                    r.center_bottom() - vec2(0., 22. * s),
-                    Align2::CENTER_CENTER,
-                    "Open Results to watch or download a replay when available.",
-                    FontId::proportional(14. * s),
-                    MUTED,
-                );
-            }
+        // The server only confirms replay availability in the match record.
+        if session.remote && entry.is_some() {
+            ui.painter().text(
+                r.center_bottom() - vec2(0., 22. * s),
+                Align2::CENTER_CENTER,
+                "Open Results to watch or download a replay when available.",
+                FontId::proportional(14. * s),
+                MUTED,
+            );
         }
-        (can_watch && button(count - 1., "Keep Watching", true)).then_some(Action::Watch)
+        chosen
     }
 }
 

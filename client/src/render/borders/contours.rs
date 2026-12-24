@@ -122,7 +122,7 @@ impl Graph {
     }
 }
 
-pub(super) fn contours(territory: &Territory) -> Vec<Contour> {
+pub(crate) fn contours(territory: &Territory) -> Vec<Contour> {
     let mut graph = Graph::default();
     let half = territory.half();
     let owner = |x, z| territory.owner(x, z).unwrap_or(PlayerId::NEUTRAL);

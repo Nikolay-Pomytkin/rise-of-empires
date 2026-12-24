@@ -13,6 +13,7 @@ use bevy_egui::EguiPlugin;
 mod account;
 mod arrows;
 mod camera;
+mod chronicle;
 mod cities;
 mod control_groups;
 mod crops;
