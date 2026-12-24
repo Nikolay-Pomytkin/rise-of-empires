@@ -20,6 +20,13 @@
 //! adds selectable capital openings, three layouts and navigable rivers.
 //! Version 40 changes grove shapes and the positions of starting resources.
 //! Version 41 adds each player's share of the settled land and countdown.
+//! Version 42 adds whether a match's starts are fair to its setup.
+//! Version 43 sends only what changed about an entity or a player.
+//! Version 44 adds the order that takes a foundation back.
+//! Version 45 adds orders that wait their turn.
+//! The same goes for the empires in the data: computer opponents
+//! are dealt theirs from the list each end has compiled in, so an empire
+//! or a leader added, removed or renamed is a change of version.
 //! The same goes for the empires in the data and for how they are dealt:
 //! each end draws the computer opponents' from the seed and the list it has
 //! compiled in, so an empire or a leader added, removed or renamed is a

@@ -15,6 +15,11 @@
 //! ROE_CLICKS=x,y;x,y has clicked some. ROE_GIFT=800 gives that much of
 //! everything every minute, for a look at a later age, and ROE_GROUPS=1 puts
 //! the army and the citizens in the first two control groups.
+//! ROE_OPPONENTS=7 fills the map with players (two of them otherwise).
+//!
+//! Two subjects are screens instead: `end` is the end-of-match screen, and
+//! `borders` the map opened from it, at the match's end or, as `borders-60`,
+//! that many hundredths of the way there.
 
 use bevy_egui::egui;
 use shared::{
@@ -38,6 +43,12 @@ pub(super) fn subjects(scene: &str) -> Option<Vec<&str>> {
         .filter(|subject| !subject.is_empty())
         .collect();
     (!list.is_empty()).then_some(list)
+}
+
+/// How many computer opponents play the match, the viewer's empire among
+/// them.
+pub(super) fn opponents() -> u8 {
+    number("ROE_OPPONENTS").map_or(2, |count| count as u8)
 }
 
 /// The player's own choices don't belong in a review picture.
@@ -123,9 +134,21 @@ fn point(text: &str) -> Option<(f32, f32)> {
     Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
 }
 
+/// Which of the match's last screens `subject` is, if it is one, and for
+/// the map how far along, 0..1.
+pub(super) fn last_screen(subject: &str) -> Option<Option<f64>> {
+    match subject.split_once('-') {
+        None if subject == "end" => Some(None),
+        None if subject == "borders" => Some(Some(1.)),
+        Some(("borders", percent)) => Some(Some(percent.parse::<f64>().ok()? / 100.)),
+        _ => None,
+    }
+}
+
 /// Play the match to its moment. The opponents play it as they would any
-/// other; only the last few seconds hold orders of ours.
-pub(crate) fn play(runtime: &mut sim::SimRuntime) {
+/// other; only the last few seconds hold orders of ours. `look` is shown the
+/// match every few seconds of it.
+pub(crate) fn play(runtime: &mut sim::SimRuntime, mut look: impl FnMut(&WorldSnapshot)) {
     let rate = u64::from(runtime.tick_rate());
     let end = std::env::var("ROE_CAPTURE_TICK")
         .ok()
@@ -144,6 +167,10 @@ pub(crate) fn play(runtime: &mut sim::SimRuntime) {
             runtime.enqueue_for_next_tick(VIEWER, 0, gift.iter().cloned().collect());
         }
         runtime.step();
+        if tick % (5 * rate) == 0 {
+            runtime.capture_snapshot();
+            runtime.get_snapshot().into_iter().for_each(&mut look);
+        }
     }
     runtime.capture_snapshot();
     if let Some(world) = runtime.get_snapshot().cloned() {

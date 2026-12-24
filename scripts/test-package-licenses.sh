@@ -21,13 +21,13 @@ verify_package() {
 }
 
 printf 'test executable\n' > "$tmp/game"
-bash "$repo/scripts/package-linux.sh" "$tmp/game" "$tmp/linux.tar.gz"
+bash "$repo/scripts/package-linux.sh" "$tmp/game" "$tmp/linux.tar.gz" "$repo/client/assets"
 tar -xzf "$tmp/linux.tar.gz" -C "$tmp"
 verify_package "$tmp/rise-of-empires"
 
 if command -v codesign >/dev/null && command -v ditto >/dev/null && command -v clang >/dev/null; then
   echo 'int main(void) { return 0; }' | clang -x c - -o "$tmp/game"
-  bash "$repo/scripts/package-macos.sh" "$tmp/game" "0.0.0-test" "$tmp/mac.zip"
+  bash "$repo/scripts/package-macos.sh" "$tmp/game" "0.0.0-test" "$tmp/mac.zip" "$repo/client/assets"
   ditto -x -k "$tmp/mac.zip" "$tmp/mac"
   app="$tmp/mac/Rise of Empires.app"
   verify_package "$app/Contents/Resources"

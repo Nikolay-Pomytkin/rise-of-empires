@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use shared::{
     CitizenActivity, CitizenState, CombatState, EntityId, EntitySnapshot, EntityType, FishingState,
     PlayerId, PlayerSnapshot, ProductionQueueState, QueueItem, ResourceType, StandingOrders,
-    StateHasher, TradeState, UnitType, WorkplaceState, WorldSnapshot,
+    StateHasher, TradeState, UnitType, WaitingOrders, WorkplaceState, WorldSnapshot,
 };
 
 use crate::{
@@ -41,6 +41,7 @@ type HiddenState<'a> = (
         Option<&'a Merchant>,
         Option<&'a PathDue>,
         Has<Unreached>,
+        Option<&'a OrderQueue>,
     ),
 );
 
@@ -89,8 +90,10 @@ fn hidden_state_digest(
     // Roads speed units up and steer their paths.
     h.u64(roads.network().digest());
 
+    // Rows are wide. With the ids sorted by themselves each one is moved
+    // only once, to its place.
     let mut rows: Vec<_> = hidden.iter().collect();
-    rows.sort_by_key(|row| row.0.id);
+    rows.sort_by_cached_key(|row| row.0.id);
 
     h.len(rows.len());
     for (
@@ -108,7 +111,7 @@ fn hidden_state_digest(
         mobility,
         fisher,
         idle,
-        (explorer, trader, merchant, path_due, unreached),
+        (explorer, trader, merchant, path_due, unreached, waiting),
     ) in rows
     {
         h.option(merchant, |h, merchant| {
@@ -224,6 +227,17 @@ fn hidden_state_digest(
         h.bool(repath.is_some());
         h.option(path_due, |h, due| h.u64(due.since));
         h.bool(unreached);
+        // The orders waiting are in the snapshot; the unit's own place in
+        // each is not. A unit with none adds nothing.
+        if let Some(waiting) = waiting {
+            h.u8(0xB3);
+            for waiting in &waiting.0 {
+                h.option(waiting.spot, |h, (x, z)| {
+                    h.f32(x);
+                    h.f32(z);
+                });
+            }
+        }
         h.option(queue, |h, queue| {
             h.len(queue.max_size);
             for item in &queue.items {
@@ -253,7 +267,7 @@ fn hidden_state_digest(
                 || facing.is_some()
         })
         .collect();
-    fighting.sort_by_key(|row| row.0.id);
+    fighting.sort_by_cached_key(|row| row.0.id);
     h.len(fighting.len());
     for (sim_entity, combatant, last_hit, assimilating, levy, (tower, garrisoning, facing)) in
         fighting
@@ -429,6 +443,7 @@ pub fn generate_snapshot(
                 Option<&Facing>,
                 Option<&Vocation>,
                 Option<&Merchant>,
+                Option<&OrderQueue>,
             ),
         ),
         Without<ResourceNode>,
@@ -481,9 +496,15 @@ pub fn generate_snapshot(
         workplace,
         fisher,
         inside,
-        (explorer, combatant, assimilating, tower, trader, facing, vocation, merchant),
+        (explorer, combatant, assimilating, tower, trader, facing, vocation, merchant, waiting),
     ) in entities.iter()
     {
+        if let Some(waiting) = waiting.filter(|waiting| !waiting.0.is_empty()) {
+            snapshot.waiting.push(WaitingOrders {
+                unit: sim_entity.id,
+                orders: waiting.0.iter().map(|waiting| waiting.order).collect(),
+            });
+        }
         let entity_type = if let Some(u) = unit {
             EntityType::Unit(u.unit_type)
         } else if let Some(b) = building {
@@ -635,8 +656,10 @@ pub fn generate_snapshot(
         snapshot.players.push(player_snapshot);
     }
 
-    // Sort for determinism. Ids are unique, so any sort gives one order.
-    snapshot.entities.sort_unstable_by_key(|e| e.id.0);
+    // Sort for determinism. Ids are unique, so any sort gives one order. An
+    // entity takes hundreds of bytes: this moves each one only once.
+    snapshot.entities.sort_by_cached_key(|e| e.id.0);
+    snapshot.waiting.sort_unstable_by_key(|unit| unit.unit);
     snapshot.players.sort_by_key(|p| p.id.0);
 
     snapshot.sim_digest = hidden_state_digest(
