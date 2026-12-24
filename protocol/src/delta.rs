@@ -1114,6 +1114,43 @@ mod tests {
     }
 
     #[test]
+    fn a_flight_sends_only_where_it_is_and_which_way_it_heads() {
+        let mut before = a_world();
+        before.entities[2].air = Some(AirState {
+            base: Some(EntityId(300)),
+            phase: shared::AirPhase::Covering,
+            target: Some(EntityId(4321)),
+            place: Some([40.5, -51.25]),
+            heading: [0.6, 0.8],
+            ticks_left: 700,
+            laden: true,
+        });
+        let (_, nothing) = sent(&before, &before);
+        let flies_on = |e: &mut EntitySnapshot| {
+            e.position[0] += 0.39;
+            e.position[2] += 0.52;
+        };
+        // Straight on, on a turn, and round and round over a place.
+        let changes: Vec<Change<EntitySnapshot>> = vec![
+            (8, |_| {}),
+            (17, |e| e.air.as_mut().unwrap().heading = [0.8, 0.6]),
+            (19, |e| {
+                let air = e.air.as_mut().unwrap();
+                (air.heading, air.ticks_left) = ([0.8, 0.6], 699);
+            }),
+        ];
+        for (i, (most, change)) in changes.iter().enumerate() {
+            let mut after = before.clone();
+            flies_on(&mut after.entities[2]);
+            change(&mut after.entities[2]);
+            let (client, bytes) = sent(&before, &after);
+            same(&client, &after);
+            let bytes = bytes - nothing;
+            assert!(bytes <= *most, "change {i}: {bytes} bytes");
+        }
+    }
+
+    #[test]
     fn every_change_to_a_player_is_carried_and_small() {
         let changes: Vec<Change<PlayerSnapshot>> = vec![
             // Someone brought food home and gold was spent.
