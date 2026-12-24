@@ -13,6 +13,7 @@ use bevy_egui::EguiPlugin;
 mod account;
 mod arrows;
 mod camera;
+mod chronicle;
 mod cities;
 mod control_groups;
 mod crops;
@@ -20,10 +21,12 @@ mod cursor;
 mod dev_capture;
 mod fog;
 mod game_state;
+mod graphics_loss;
 mod history;
 mod http;
 mod input;
 mod iso;
+mod keys;
 mod net;
 mod overlays;
 mod pacing;
@@ -105,14 +108,7 @@ fn main() {
     run_constructors();
     #[cfg(target_arch = "wasm32")]
     console_error_panic_hook::set_once();
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let previous = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            telemetry::send_panic_report(info);
-            previous(info);
-        }));
-    }
+    telemetry::hook_panics();
     #[cfg(unix)]
     raise_open_file_limit();
 
@@ -149,7 +145,7 @@ fn main() {
             telemetry::TelemetryPlugin,
             control_groups::ControlGroupsPlugin,
         ))
-        .add_plugins(sound::SoundPlugin)
+        .add_plugins((sound::SoundPlugin, graphics_loss::GraphicsLossPlugin))
         // The account on the game's server, and the matches it keeps.
         .add_plugins((
             account::AccountPlugin,
@@ -187,6 +183,8 @@ fn configured_plugins() -> bevy::app::PluginGroupBuilder {
                 meta_check: AssetMetaCheck::Never,
                 ..default()
             })
+            // It would take the place of the hook `main` has set.
+            .disable::<bevy::app::PanicHandlerPlugin>()
     }
 
     #[cfg(not(target_arch = "wasm32"))]

@@ -42,7 +42,8 @@ fn draw(lots: &[Lot], trade: &[(u64, u64)], trees: &[Tile]) -> (RoadNetwork, Str
     )
     .with_trade_roads(trade.iter().copied());
     let plain = RoadNetwork::compute(&map, &territory, inputs.clone());
-    let (roads, finishes) = layout(&map, &territory, inputs, &kinds);
+    let before = RoadNetwork::default();
+    let (roads, finishes) = layout(&before, &map, &territory, inputs, &kinds);
     assert_eq!(roads, plain);
     assert!(finishes.keys().all(|&(x, z)| roads.is_road(x, z)));
     (roads, finishes)

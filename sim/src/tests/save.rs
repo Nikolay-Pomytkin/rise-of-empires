@@ -2,7 +2,8 @@
 
 use bevy_ecs::prelude::*;
 use shared::{
-    AiDifficulty, GameCommand, MapKind, PlayerId, SkirmishSetup, StampedCommand, Stance, UnitType,
+    AiDifficulty, BuildingType, EntityId, GameCommand, MapKind, PlayerId, SkirmishSetup,
+    StampedCommand, Stance, UnitType,
 };
 
 use super::spawn_unit_at;
@@ -117,6 +118,57 @@ fn a_match_saved_before_there_was_a_countdown_is_carried_on() {
     }
     let player = &restored.get_snapshot().unwrap().players[0];
     assert!(player.wins_at.is_some_and(|tick| tick > ends));
+}
+
+#[test]
+fn orders_that_wait_carry_over() {
+    let open = SkirmishSetup {
+        extra_humans: 1,
+        ..setup(MapKind::Open, 0, AiDifficulty::Easy)
+    };
+    let (mut runtime, bases) = SimRuntime::start_match(TICK_RATE, 77, &open);
+    runtime.capture_snapshot();
+    let me = PlayerId::PLAYER_1;
+    let (x, z) = bases[0].start;
+    let citizens = &bases[0].citizens;
+    let army: Vec<EntityId> = (0..5)
+        .map(|i| {
+            spawn_unit_at(
+                &mut runtime,
+                UnitType::Infantry,
+                me,
+                (x + 5.0, z + i as f32),
+            )
+        })
+        .collect();
+    let site = super::economy::find_site(&runtime, &bases[0], BuildingType::Farm, |_, _| true);
+    let go = |units: &[EntityId], dx: f32, dz: f32, facing| GameCommand::Move {
+        entities: units.to_vec(),
+        target_x: x + dx,
+        target_z: z + dz,
+        facing,
+    };
+    let orders = [
+        go(&army, -8.0, 3.0, None),
+        go(&army, 6.0, 9.0, Some([0.0, 1.0])),
+        go(&army, 9.0, -7.0, None),
+        super::economy::build(citizens, BuildingType::Farm, site),
+        go(citizens, -6.0, -6.0, None),
+    ];
+    let stamped = orders
+        .into_iter()
+        .enumerate()
+        .map(|(sequence, order)| StampedCommand::new(1, me, sequence as u64, order.queued()));
+    runtime.enqueue_commands(stamped.collect());
+    runtime.step();
+    let saved = runtime.save().expect("a match that was set up");
+    let waits = |unit: &&crate::save::SavedEntity| unit.orders.is_some();
+    let waiting = saved.entities.iter().filter(waits).count();
+    assert_eq!(waiting, army.len() + citizens.len());
+    // Before the first, on the way, and between one and the next.
+    let runtime = carried_on_from(runtime, &[2], 60);
+    let runtime = carried_on_from(runtime, &[90], 100);
+    carried_on_from(runtime, &[200], 300);
 }
 
 #[test]
@@ -242,6 +294,33 @@ fn a_match_saved_right_after_it_is_restored_is_the_same_save() {
     let mut restored = SimRuntime::restore(&through_a_file(&saved)).expect("restores");
     let again = ron::ser::to_string(&restored.save().expect("set up")).expect("written");
     assert_eq!(first, again);
+}
+
+#[test]
+fn matches_saved_before_fair_starts_find_their_world() {
+    // What the map, the trees, the fish and all came to then, for four.
+    let before = [
+        ("Islands", 2024, 5184993258859162913),
+        ("EastWest", 99, 4098986554549064385),
+        ("Riverlands", 12345, 17647946184841146161),
+    ];
+    for (map, seed, world) in before {
+        // The setup as a save from then has it.
+        let setup = format!("(map: {map}, ai_opponents: 3, difficulty: Hard)");
+        let setup: SkirmishSetup = ron::from_str(&setup).expect("a setup");
+        let (mut runtime, _) = SimRuntime::start_match(TICK_RATE, seed, &setup);
+        let saved = runtime.save().expect("a match that was set up");
+        assert_eq!(saved.world, world, "{map}");
+        // And a new match on the same map isn't that one.
+        let fair = SkirmishSetup {
+            fair_starts: true,
+            ..setup
+        };
+        let (mut runtime, _) = SimRuntime::start_match(TICK_RATE, seed, &fair);
+        let now = runtime.save().expect("a match that was set up");
+        assert_ne!(now.world, world, "{map}");
+        assert!(SimRuntime::restore(&through_a_file(&now)).is_ok(), "{map}");
+    }
 }
 
 #[test]

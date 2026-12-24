@@ -41,6 +41,8 @@ Units are the largest part of the texture memory. The website and the desktop pa
 
 The [lighting renderer](../client/src/render/sunlight.rs) usually draws one extra rectangle for a building's ground shadow and one for its surfaces. A dockyard adds a reflection. A tree adds a shadow. Each occupied seat adds a sprite. Matching buildings share materials, and unused maps and reader sheets can leave memory as styles and occupants change. Counting rectangles alone cannot tell us the number of GPU draw calls or how many pixels are shaded repeatedly.
 
+Most of a late match looks the same from one frame to the next, and what hasn't changed isn't worked out again. The [fog](../client/src/fog.rs) goes by squares of 32 tiles: a tick works out the ones that some viewer came into, left or moved in, and sends the graphics card those. The materials follow the sun in steps of a hundredth of an hour. In the browser, meshes [keep their bindings](../client/src/render/bindings.rs) for as long as the buffers behind them stay the same.
+
 The browser defaults to **Auto** map resolution. The [scaler](../client/src/render/auto_scale.rs) aims for 30 FPS and tests whether drawing fewer pixels helps. Actual frame rates can go higher or lower, and the frame limit is a separate setting. Native play defaults to **Sharp**. The [map resolution pass](../client/src/render/resolution.rs) keeps the interface at display resolution even when the map softens.
 
 ## Proposed browser investigation

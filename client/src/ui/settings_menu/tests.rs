@@ -83,6 +83,11 @@ impl Screen {
         closed
     }
 
+    /// The right edge of the settings, at the usual size.
+    fn panel_right(&self) -> f32 {
+        (self.size.x + 958.) / 2. - 2.
+    }
+
     fn choose(&mut self, label: &str) -> bool {
         let pos = self.at(label);
         self.click(pos)
@@ -103,6 +108,10 @@ fn all_pages_fit_and_only_desktop_has_window_and_update_controls() {
             assert!(has("Defaults") && has("Done"));
             assert_eq!(has("Fullscreen"), desktop && page == Page::Graphics);
             assert_eq!(has("Check for updates"), desktop && page == Page::Privacy);
+            if page == Page::Keys {
+                // Longer than the window: it scrolls.
+                continue;
+            }
             let footer = view.at("Done").y - 24.;
             for (s, r) in texts {
                 if !matches!(
@@ -208,4 +217,76 @@ fn fog_choices_fit_a_900_by_600_web_window_at_large_scale() {
     assert!(fog.y + 12. < footer.y - 32.);
     view.choose("Shroud");
     assert_eq!(view.settings.fog_style, FogStyle::Shroud);
+}
+
+#[test]
+fn every_action_is_listed_with_its_key_and_a_clash_is_said_on_both() {
+    let mut view = Screen::new(true);
+    view.choose("Keys");
+    assert_eq!(view.panel.page, Page::Keys);
+    let has = |view: &mut Screen, text: &str| view.texts().iter().any(|(s, _)| s == text);
+    for text in [
+        "Move up",
+        "W",
+        "Attack-move",
+        "Patrol",
+        "P",
+        "Stop",
+        "Explore",
+        "Delete units",
+        "Delete",
+        "Citizen",
+        "C",
+        "Scout",
+        "None",
+        "Goals",
+        "G",
+        "Developer console",
+        "~",
+        "F3",
+    ] {
+        assert!(has(&mut view, text), "{text}");
+    }
+    let before = view.settings.clone();
+    // Asked, and left as it is.
+    view.choose("P");
+    assert!(has(&mut view, "Press a key"));
+    let press = |view: &mut Screen, key| {
+        view.panel.asking.answer(&mut view.settings.keys, key);
+    };
+    press(&mut view, KeyCode::Escape);
+    assert!(!has(&mut view, "Press a key"));
+    assert_eq!(view.settings, before);
+    // One it can't have is refused, and it goes on asking.
+    view.choose("P");
+    press(&mut view, KeyCode::Digit1);
+    assert!(has(&mut view, "The numbers are for control groups."));
+    press(&mut view, KeyCode::KeyG);
+    assert!(!has(&mut view, "P") && !has(&mut view, "Press a key"));
+    assert!(has(&mut view, "Same key as Goals.") && has(&mut view, "Same key as Patrol."));
+    // Back by the arrow beside it, and all of them by the button.
+    let patrol = view.at("Patrol");
+    view.click(pos2(view.panel_right() - 32. - 144. - 24., patrol.y + 8.));
+    assert_eq!(view.settings, before);
+    view.settings
+        .keys
+        .choose(Action::Stop, KeyCode::KeyX)
+        .unwrap();
+    view.choose("Reset keys");
+    assert_eq!(view.settings, before);
+}
+
+#[test]
+fn leaving_the_page_stops_asking_and_defaults_put_the_keys_back() {
+    let mut view = Screen::new(false);
+    view.choose("Keys");
+    view.choose("P");
+    view.choose("Audio");
+    assert!(view.panel.asking.about.is_none());
+    view.settings
+        .keys
+        .choose(Action::Stop, KeyCode::KeyX)
+        .unwrap();
+    view.choose("Defaults");
+    assert!(view.settings.keys.all_usual());
 }

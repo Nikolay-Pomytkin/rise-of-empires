@@ -39,6 +39,10 @@ bevy_asset = { workspace = true }
 bevy_image = { workspace = true }
 bevy_reflect = { workspace = true }
 bevy_render = { workspace = true }
+# The game's own pointers (src/cursor.rs). Asking `bevy` for its
+# `custom_cursor` would build Bevy's picking as well.
+bevy_window = { workspace = true, features = ["custom_cursor"] }
+bevy_winit = { workspace = true, features = ["custom_cursor"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 console_error_panic_hook = { workspace = true }
@@ -73,13 +77,10 @@ features = [
     "async_executor",
     "bevy_asset",
     "bevy_winit",
-    "custom_cursor",
     "bevy_render",
     "bevy_core_pipeline",
     "bevy_sprite",
     "bevy_sprite_render",
-    "bevy_text",
-    "bevy_ui",
     "bevy_state",
     "bevy_log",
     "keyboard",
@@ -87,7 +88,6 @@ features = [
     "webgl2",
     "webp",
     "png",
-    "default_font",
 ]
 
 [target.'cfg(all(not(target_arch = "wasm32"), target_os = "linux"))'.dependencies]
@@ -100,14 +100,10 @@ features = [
     "async_executor",
     "bevy_asset",
     "bevy_winit",
-    "custom_cursor",
     "bevy_render",
     "bevy_core_pipeline",
     "bevy_sprite",
     "bevy_sprite_render",
-    "bevy_text",
-    "bevy_ui",
-    "bevy_picking",
     "bevy_state",
     "bevy_log",
     "keyboard",
@@ -118,7 +114,6 @@ features = [
     "wayland",
     "webp",
     "png",
-    "default_font",
 ]
 
 [target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "linux")))'.dependencies]
@@ -131,14 +126,10 @@ features = [
     "async_executor",
     "bevy_asset",
     "bevy_winit",
-    "custom_cursor",
     "bevy_render",
     "bevy_core_pipeline",
     "bevy_sprite",
     "bevy_sprite_render",
-    "bevy_text",
-    "bevy_ui",
-    "bevy_picking",
     "bevy_state",
     "bevy_log",
     "keyboard",
@@ -147,7 +138,6 @@ features = [
     "multi_threaded",
     "webp",
     "png",
-    "default_font",
 ]
 
 [lints]
