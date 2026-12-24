@@ -1,0 +1,168 @@
+bonus-infattack10-1-100 a=Infantry*25 b=Infantry*25 tier=1 rulers=lab:infattack10,lab:plain
+bonus-infattack10-1-110 a=Infantry*25 b=Infantry*28 tier=1 rulers=lab:infattack10,lab:plain
+bonus-infattack10-1-120 a=Infantry*25 b=Infantry*30 tier=1 rulers=lab:infattack10,lab:plain
+bonus-infattack10-1-130 a=Infantry*25 b=Infantry*32 tier=1 rulers=lab:infattack10,lab:plain
+bonus-infattack10-1-145 a=Infantry*25 b=Infantry*36 tier=1 rulers=lab:infattack10,lab:plain
+against-infattack10-1 a=Infantry*25 b=Archer*25 tier=1 rulers=lab:infattack10,lab:plain
+against-none-Infantry-1 a=Infantry*25 b=Archer*25 tier=1
+bonus-infattack10-2-100 a=Infantry*20 b=Infantry*20 tier=2 rulers=lab:infattack10,lab:plain
+bonus-infattack10-2-110 a=Infantry*20 b=Infantry*22 tier=2 rulers=lab:infattack10,lab:plain
+bonus-infattack10-2-120 a=Infantry*20 b=Infantry*24 tier=2 rulers=lab:infattack10,lab:plain
+bonus-infattack10-2-130 a=Infantry*20 b=Infantry*26 tier=2 rulers=lab:infattack10,lab:plain
+bonus-infattack10-2-145 a=Infantry*20 b=Infantry*29 tier=2 rulers=lab:infattack10,lab:plain
+against-infattack10-2 a=Infantry*20 b=Archer*20 tier=2 rulers=lab:infattack10,lab:plain
+against-none-Infantry-2 a=Infantry*20 b=Archer*20 tier=2
+bonus-infattack10-3-100 a=Infantry*14 b=Infantry*14 tier=3 rulers=lab:infattack10,lab:plain
+bonus-infattack10-3-110 a=Infantry*14 b=Infantry*16 tier=3 rulers=lab:infattack10,lab:plain
+bonus-infattack10-3-120 a=Infantry*14 b=Infantry*17 tier=3 rulers=lab:infattack10,lab:plain
+bonus-infattack10-3-130 a=Infantry*14 b=Infantry*19 tier=3 rulers=lab:infattack10,lab:plain
+bonus-infattack10-3-145 a=Infantry*14 b=Infantry*21 tier=3 rulers=lab:infattack10,lab:plain
+against-infattack10-3 a=Infantry*14 b=Archer*14 tier=3 rulers=lab:infattack10,lab:plain
+against-none-Infantry-3 a=Infantry*14 b=Archer*14 tier=3
+bonus-infattack10-4-100 a=Infantry*11 b=Infantry*11 tier=4 rulers=lab:infattack10,lab:plain
+bonus-infattack10-4-110 a=Infantry*11 b=Infantry*12 tier=4 rulers=lab:infattack10,lab:plain
+bonus-infattack10-4-120 a=Infantry*11 b=Infantry*13 tier=4 rulers=lab:infattack10,lab:plain
+bonus-infattack10-4-130 a=Infantry*11 b=Infantry*14 tier=4 rulers=lab:infattack10,lab:plain
+bonus-infattack10-4-145 a=Infantry*11 b=Infantry*16 tier=4 rulers=lab:infattack10,lab:plain
+against-infattack10-4 a=Infantry*11 b=Archer*11 tier=4 rulers=lab:infattack10,lab:plain
+against-none-Infantry-4 a=Infantry*11 b=Archer*11 tier=4
+bonus-infarmour1-1-100 a=Infantry*25 b=Infantry*25 tier=1 rulers=lab:infarmour1,lab:plain
+bonus-infarmour1-1-110 a=Infantry*25 b=Infantry*28 tier=1 rulers=lab:infarmour1,lab:plain
+bonus-infarmour1-1-120 a=Infantry*25 b=Infantry*30 tier=1 rulers=lab:infarmour1,lab:plain
+bonus-infarmour1-1-130 a=Infantry*25 b=Infantry*32 tier=1 rulers=lab:infarmour1,lab:plain
+bonus-infarmour1-1-145 a=Infantry*25 b=Infantry*36 tier=1 rulers=lab:infarmour1,lab:plain
+against-infarmour1-1 a=Infantry*25 b=Archer*25 tier=1 rulers=lab:infarmour1,lab:plain
+against-none-Infantry-1 a=Infantry*25 b=Archer*25 tier=1
+bonus-infarmour1-2-100 a=Infantry*20 b=Infantry*20 tier=2 rulers=lab:infarmour1,lab:plain
+bonus-infarmour1-2-110 a=Infantry*20 b=Infantry*22 tier=2 rulers=lab:infarmour1,lab:plain
+bonus-infarmour1-2-120 a=Infantry*20 b=Infantry*24 tier=2 rulers=lab:infarmour1,lab:plain
+bonus-infarmour1-2-130 a=Infantry*20 b=Infantry*26 tier=2 rulers=lab:infarmour1,lab:plain
+bonus-infarmour1-2-145 a=Infantry*20 b=Infantry*29 tier=2 rulers=lab:infarmour1,lab:plain
+against-infarmour1-2 a=Infantry*20 b=Archer*20 tier=2 rulers=lab:infarmour1,lab:plain
+against-none-Infantry-2 a=Infantry*20 b=Archer*20 tier=2
+bonus-infarmour1-3-100 a=Infantry*14 b=Infantry*14 tier=3 rulers=lab:infarmour1,lab:plain
+bonus-infarmour1-3-110 a=Infantry*14 b=Infantry*16 tier=3 rulers=lab:infarmour1,lab:plain
+bonus-infarmour1-3-120 a=Infantry*14 b=Infantry*17 tier=3 rulers=lab:infarmour1,lab:plain
+bonus-infarmour1-3-130 a=Infantry*14 b=Infantry*19 tier=3 rulers=lab:infarmour1,lab:plain
+bonus-infarmour1-3-145 a=Infantry*14 b=Infantry*21 tier=3 rulers=lab:infarmour1,lab:plain
+against-infarmour1-3 a=Infantry*14 b=Archer*14 tier=3 rulers=lab:infarmour1,lab:plain
+against-none-Infantry-3 a=Infantry*14 b=Archer*14 tier=3
+bonus-infarmour1-4-100 a=Infantry*11 b=Infantry*11 tier=4 rulers=lab:infarmour1,lab:plain
+bonus-infarmour1-4-110 a=Infantry*11 b=Infantry*12 tier=4 rulers=lab:infarmour1,lab:plain
+bonus-infarmour1-4-120 a=Infantry*11 b=Infantry*13 tier=4 rulers=lab:infarmour1,lab:plain
+bonus-infarmour1-4-130 a=Infantry*11 b=Infantry*14 tier=4 rulers=lab:infarmour1,lab:plain
+bonus-infarmour1-4-145 a=Infantry*11 b=Infantry*16 tier=4 rulers=lab:infarmour1,lab:plain
+against-infarmour1-4 a=Infantry*11 b=Archer*11 tier=4 rulers=lab:infarmour1,lab:plain
+against-none-Infantry-4 a=Infantry*11 b=Archer*11 tier=4
+bonus-arcattack10-1-100 a=Archer*25 b=Archer*25 tier=1 rulers=lab:arcattack10,lab:plain
+bonus-arcattack10-1-110 a=Archer*25 b=Archer*28 tier=1 rulers=lab:arcattack10,lab:plain
+bonus-arcattack10-1-120 a=Archer*25 b=Archer*30 tier=1 rulers=lab:arcattack10,lab:plain
+bonus-arcattack10-1-130 a=Archer*25 b=Archer*32 tier=1 rulers=lab:arcattack10,lab:plain
+bonus-arcattack10-1-145 a=Archer*25 b=Archer*36 tier=1 rulers=lab:arcattack10,lab:plain
+against-arcattack10-1 a=Archer*25 b=Cavalry*15 tier=1 rulers=lab:arcattack10,lab:plain
+against-none-Archer-1 a=Archer*25 b=Cavalry*15 tier=1
+bonus-arcattack10-2-100 a=Archer*20 b=Archer*20 tier=2 rulers=lab:arcattack10,lab:plain
+bonus-arcattack10-2-110 a=Archer*20 b=Archer*22 tier=2 rulers=lab:arcattack10,lab:plain
+bonus-arcattack10-2-120 a=Archer*20 b=Archer*24 tier=2 rulers=lab:arcattack10,lab:plain
+bonus-arcattack10-2-130 a=Archer*20 b=Archer*26 tier=2 rulers=lab:arcattack10,lab:plain
+bonus-arcattack10-2-145 a=Archer*20 b=Archer*29 tier=2 rulers=lab:arcattack10,lab:plain
+against-arcattack10-2 a=Archer*20 b=Cavalry*12 tier=2 rulers=lab:arcattack10,lab:plain
+against-none-Archer-2 a=Archer*20 b=Cavalry*12 tier=2
+bonus-arcattack10-3-100 a=Archer*14 b=Archer*14 tier=3 rulers=lab:arcattack10,lab:plain
+bonus-arcattack10-3-110 a=Archer*14 b=Archer*16 tier=3 rulers=lab:arcattack10,lab:plain
+bonus-arcattack10-3-120 a=Archer*14 b=Archer*17 tier=3 rulers=lab:arcattack10,lab:plain
+bonus-arcattack10-3-130 a=Archer*14 b=Archer*19 tier=3 rulers=lab:arcattack10,lab:plain
+bonus-arcattack10-3-145 a=Archer*14 b=Archer*21 tier=3 rulers=lab:arcattack10,lab:plain
+against-arcattack10-3 a=Archer*14 b=Cavalry*9 tier=3 rulers=lab:arcattack10,lab:plain
+against-none-Archer-3 a=Archer*14 b=Cavalry*9 tier=3
+bonus-arcattack10-4-100 a=Archer*11 b=Archer*11 tier=4 rulers=lab:arcattack10,lab:plain
+bonus-arcattack10-4-110 a=Archer*11 b=Archer*12 tier=4 rulers=lab:arcattack10,lab:plain
+bonus-arcattack10-4-120 a=Archer*11 b=Archer*13 tier=4 rulers=lab:arcattack10,lab:plain
+bonus-arcattack10-4-130 a=Archer*11 b=Archer*14 tier=4 rulers=lab:arcattack10,lab:plain
+bonus-arcattack10-4-145 a=Archer*11 b=Archer*16 tier=4 rulers=lab:arcattack10,lab:plain
+against-arcattack10-4 a=Archer*11 b=Cavalry*7 tier=4 rulers=lab:arcattack10,lab:plain
+against-none-Archer-4 a=Archer*11 b=Cavalry*7 tier=4
+bonus-arcarmour1-1-100 a=Archer*25 b=Archer*25 tier=1 rulers=lab:arcarmour1,lab:plain
+bonus-arcarmour1-1-110 a=Archer*25 b=Archer*28 tier=1 rulers=lab:arcarmour1,lab:plain
+bonus-arcarmour1-1-120 a=Archer*25 b=Archer*30 tier=1 rulers=lab:arcarmour1,lab:plain
+bonus-arcarmour1-1-130 a=Archer*25 b=Archer*32 tier=1 rulers=lab:arcarmour1,lab:plain
+bonus-arcarmour1-1-145 a=Archer*25 b=Archer*36 tier=1 rulers=lab:arcarmour1,lab:plain
+against-arcarmour1-1 a=Archer*25 b=Cavalry*15 tier=1 rulers=lab:arcarmour1,lab:plain
+against-none-Archer-1 a=Archer*25 b=Cavalry*15 tier=1
+bonus-arcarmour1-2-100 a=Archer*20 b=Archer*20 tier=2 rulers=lab:arcarmour1,lab:plain
+bonus-arcarmour1-2-110 a=Archer*20 b=Archer*22 tier=2 rulers=lab:arcarmour1,lab:plain
+bonus-arcarmour1-2-120 a=Archer*20 b=Archer*24 tier=2 rulers=lab:arcarmour1,lab:plain
+bonus-arcarmour1-2-130 a=Archer*20 b=Archer*26 tier=2 rulers=lab:arcarmour1,lab:plain
+bonus-arcarmour1-2-145 a=Archer*20 b=Archer*29 tier=2 rulers=lab:arcarmour1,lab:plain
+against-arcarmour1-2 a=Archer*20 b=Cavalry*12 tier=2 rulers=lab:arcarmour1,lab:plain
+against-none-Archer-2 a=Archer*20 b=Cavalry*12 tier=2
+bonus-arcarmour1-3-100 a=Archer*14 b=Archer*14 tier=3 rulers=lab:arcarmour1,lab:plain
+bonus-arcarmour1-3-110 a=Archer*14 b=Archer*16 tier=3 rulers=lab:arcarmour1,lab:plain
+bonus-arcarmour1-3-120 a=Archer*14 b=Archer*17 tier=3 rulers=lab:arcarmour1,lab:plain
+bonus-arcarmour1-3-130 a=Archer*14 b=Archer*19 tier=3 rulers=lab:arcarmour1,lab:plain
+bonus-arcarmour1-3-145 a=Archer*14 b=Archer*21 tier=3 rulers=lab:arcarmour1,lab:plain
+against-arcarmour1-3 a=Archer*14 b=Cavalry*9 tier=3 rulers=lab:arcarmour1,lab:plain
+against-none-Archer-3 a=Archer*14 b=Cavalry*9 tier=3
+bonus-arcarmour1-4-100 a=Archer*11 b=Archer*11 tier=4 rulers=lab:arcarmour1,lab:plain
+bonus-arcarmour1-4-110 a=Archer*11 b=Archer*12 tier=4 rulers=lab:arcarmour1,lab:plain
+bonus-arcarmour1-4-120 a=Archer*11 b=Archer*13 tier=4 rulers=lab:arcarmour1,lab:plain
+bonus-arcarmour1-4-130 a=Archer*11 b=Archer*14 tier=4 rulers=lab:arcarmour1,lab:plain
+bonus-arcarmour1-4-145 a=Archer*11 b=Archer*16 tier=4 rulers=lab:arcarmour1,lab:plain
+against-arcarmour1-4 a=Archer*11 b=Cavalry*7 tier=4 rulers=lab:arcarmour1,lab:plain
+against-none-Archer-4 a=Archer*11 b=Cavalry*7 tier=4
+bonus-cavattack10-1-100 a=Cavalry*15 b=Cavalry*15 tier=1 rulers=lab:cavattack10,lab:plain
+bonus-cavattack10-1-110 a=Cavalry*15 b=Cavalry*17 tier=1 rulers=lab:cavattack10,lab:plain
+bonus-cavattack10-1-120 a=Cavalry*15 b=Cavalry*18 tier=1 rulers=lab:cavattack10,lab:plain
+bonus-cavattack10-1-130 a=Cavalry*15 b=Cavalry*20 tier=1 rulers=lab:cavattack10,lab:plain
+bonus-cavattack10-1-145 a=Cavalry*15 b=Cavalry*22 tier=1 rulers=lab:cavattack10,lab:plain
+against-cavattack10-1 a=Cavalry*15 b=Infantry*25 tier=1 rulers=lab:cavattack10,lab:plain
+against-none-Cavalry-1 a=Cavalry*15 b=Infantry*25 tier=1
+bonus-cavattack10-2-100 a=Cavalry*12 b=Cavalry*12 tier=2 rulers=lab:cavattack10,lab:plain
+bonus-cavattack10-2-110 a=Cavalry*12 b=Cavalry*13 tier=2 rulers=lab:cavattack10,lab:plain
+bonus-cavattack10-2-120 a=Cavalry*12 b=Cavalry*15 tier=2 rulers=lab:cavattack10,lab:plain
+bonus-cavattack10-2-130 a=Cavalry*12 b=Cavalry*16 tier=2 rulers=lab:cavattack10,lab:plain
+bonus-cavattack10-2-145 a=Cavalry*12 b=Cavalry*18 tier=2 rulers=lab:cavattack10,lab:plain
+against-cavattack10-2 a=Cavalry*12 b=Infantry*20 tier=2 rulers=lab:cavattack10,lab:plain
+against-none-Cavalry-2 a=Cavalry*12 b=Infantry*20 tier=2
+bonus-cavattack10-3-100 a=Cavalry*9 b=Cavalry*9 tier=3 rulers=lab:cavattack10,lab:plain
+bonus-cavattack10-3-110 a=Cavalry*9 b=Cavalry*10 tier=3 rulers=lab:cavattack10,lab:plain
+bonus-cavattack10-3-120 a=Cavalry*9 b=Cavalry*11 tier=3 rulers=lab:cavattack10,lab:plain
+bonus-cavattack10-3-130 a=Cavalry*9 b=Cavalry*12 tier=3 rulers=lab:cavattack10,lab:plain
+bonus-cavattack10-3-145 a=Cavalry*9 b=Cavalry*13 tier=3 rulers=lab:cavattack10,lab:plain
+against-cavattack10-3 a=Cavalry*9 b=Infantry*14 tier=3 rulers=lab:cavattack10,lab:plain
+against-none-Cavalry-3 a=Cavalry*9 b=Infantry*14 tier=3
+bonus-cavattack10-4-100 a=Cavalry*7 b=Cavalry*7 tier=4 rulers=lab:cavattack10,lab:plain
+bonus-cavattack10-4-110 a=Cavalry*7 b=Cavalry*8 tier=4 rulers=lab:cavattack10,lab:plain
+bonus-cavattack10-4-120 a=Cavalry*7 b=Cavalry*8 tier=4 rulers=lab:cavattack10,lab:plain
+bonus-cavattack10-4-130 a=Cavalry*7 b=Cavalry*9 tier=4 rulers=lab:cavattack10,lab:plain
+bonus-cavattack10-4-145 a=Cavalry*7 b=Cavalry*10 tier=4 rulers=lab:cavattack10,lab:plain
+against-cavattack10-4 a=Cavalry*7 b=Infantry*11 tier=4 rulers=lab:cavattack10,lab:plain
+against-none-Cavalry-4 a=Cavalry*7 b=Infantry*11 tier=4
+bonus-cavarmour1-1-100 a=Cavalry*15 b=Cavalry*15 tier=1 rulers=lab:cavarmour1,lab:plain
+bonus-cavarmour1-1-110 a=Cavalry*15 b=Cavalry*17 tier=1 rulers=lab:cavarmour1,lab:plain
+bonus-cavarmour1-1-120 a=Cavalry*15 b=Cavalry*18 tier=1 rulers=lab:cavarmour1,lab:plain
+bonus-cavarmour1-1-130 a=Cavalry*15 b=Cavalry*20 tier=1 rulers=lab:cavarmour1,lab:plain
+bonus-cavarmour1-1-145 a=Cavalry*15 b=Cavalry*22 tier=1 rulers=lab:cavarmour1,lab:plain
+against-cavarmour1-1 a=Cavalry*15 b=Infantry*25 tier=1 rulers=lab:cavarmour1,lab:plain
+against-none-Cavalry-1 a=Cavalry*15 b=Infantry*25 tier=1
+bonus-cavarmour1-2-100 a=Cavalry*12 b=Cavalry*12 tier=2 rulers=lab:cavarmour1,lab:plain
+bonus-cavarmour1-2-110 a=Cavalry*12 b=Cavalry*13 tier=2 rulers=lab:cavarmour1,lab:plain
+bonus-cavarmour1-2-120 a=Cavalry*12 b=Cavalry*15 tier=2 rulers=lab:cavarmour1,lab:plain
+bonus-cavarmour1-2-130 a=Cavalry*12 b=Cavalry*16 tier=2 rulers=lab:cavarmour1,lab:plain
+bonus-cavarmour1-2-145 a=Cavalry*12 b=Cavalry*18 tier=2 rulers=lab:cavarmour1,lab:plain
+against-cavarmour1-2 a=Cavalry*12 b=Infantry*20 tier=2 rulers=lab:cavarmour1,lab:plain
+against-none-Cavalry-2 a=Cavalry*12 b=Infantry*20 tier=2
+bonus-cavarmour1-3-100 a=Cavalry*9 b=Cavalry*9 tier=3 rulers=lab:cavarmour1,lab:plain
+bonus-cavarmour1-3-110 a=Cavalry*9 b=Cavalry*10 tier=3 rulers=lab:cavarmour1,lab:plain
+bonus-cavarmour1-3-120 a=Cavalry*9 b=Cavalry*11 tier=3 rulers=lab:cavarmour1,lab:plain
+bonus-cavarmour1-3-130 a=Cavalry*9 b=Cavalry*12 tier=3 rulers=lab:cavarmour1,lab:plain
+bonus-cavarmour1-3-145 a=Cavalry*9 b=Cavalry*13 tier=3 rulers=lab:cavarmour1,lab:plain
+against-cavarmour1-3 a=Cavalry*9 b=Infantry*14 tier=3 rulers=lab:cavarmour1,lab:plain
+against-none-Cavalry-3 a=Cavalry*9 b=Infantry*14 tier=3
+bonus-cavarmour1-4-100 a=Cavalry*7 b=Cavalry*7 tier=4 rulers=lab:cavarmour1,lab:plain
+bonus-cavarmour1-4-110 a=Cavalry*7 b=Cavalry*8 tier=4 rulers=lab:cavarmour1,lab:plain
+bonus-cavarmour1-4-120 a=Cavalry*7 b=Cavalry*8 tier=4 rulers=lab:cavarmour1,lab:plain
+bonus-cavarmour1-4-130 a=Cavalry*7 b=Cavalry*9 tier=4 rulers=lab:cavarmour1,lab:plain
+bonus-cavarmour1-4-145 a=Cavalry*7 b=Cavalry*10 tier=4 rulers=lab:cavarmour1,lab:plain
+against-cavarmour1-4 a=Cavalry*7 b=Infantry*11 tier=4 rulers=lab:cavarmour1,lab:plain
+against-none-Cavalry-4 a=Cavalry*7 b=Infantry*11 tier=4

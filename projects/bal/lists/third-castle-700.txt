@@ -1,0 +1,4 @@
+castle700-1 a=Infantry*8+Cavalry*5+MountedArcher*2+Archer*5 b=Infantry*5+Cavalry*3+MountedArcher*2+Archer*3 tier=1 at=home build=Castle limit=180
+castle700-2 a=Infantry*6+Cavalry*4+MountedArcher*2+Archer*4 b=Infantry*4+Cavalry*3+MountedArcher*1+Archer*3 tier=2 at=home build=Castle limit=180
+castle700-3 a=Infantry*4+Cavalry*3+MountedArcher*1+Archer*3 b=Infantry*3+Cavalry*2+MountedArcher*1+Archer*2 tier=3 at=home build=Castle limit=180
+castle700-4 a=Infantry*3+Cavalry*2+MountedArcher*1+Archer*2 b=Infantry*2+Cavalry*1+MountedArcher*1+Archer*1 tier=4 at=home build=Castle limit=180
