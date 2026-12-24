@@ -7,7 +7,10 @@
 //! collects go back out.
 //!
 //! A dropped connection is retried with the session token the server gave,
-//! which takes back the player's seat in the lobby or the running match.
+//! which takes back the player's seat in the lobby or the running match. A
+//! connection that only goes quiet counts as dropped after a few seconds
+//! ([`NetClient::patience`]): where the network under it is gone (another
+//! WLAN, a phone's hotspot, a laptop that slept), nobody says so.
 
 use bevy::ecs::system::{NonSendMut, SystemParam};
 use bevy::prelude::*;
@@ -16,7 +19,7 @@ use protocol::{
     ClientMessage, ErrorCode, LobbyInfo, LobbySummary, MatchEndReason, SeatInfo, ServerMessage,
     SessionToken, PROTOCOL_VERSION,
 };
-use shared::{PlayerId, PlayerSetup, SkirmishSetup};
+use shared::{GameCommand, PlayerId, PlayerSetup, SkirmishSetup};
 
 use crate::game_state::{GameSetupData, GameState};
 use crate::input::SelectionState;
@@ -48,6 +51,30 @@ const RETRY_SECS: f32 = 2.0;
 /// Attempts to reconnect before giving up: about as long as a server holds
 /// a dropped player's seat.
 const MAX_RETRIES: u32 = 150;
+/// Seconds a new connection may take, up to the server's welcome. An attempt
+/// made while there is no network can go unanswered for minutes.
+const CONNECT_SECS: f32 = 10.0;
+/// A running match sends twenty updates a second. After so many seconds
+/// without one, orders wait here instead of going into a connection that may
+/// be dead ...
+const HOLD_ORDERS_SECS: f32 = 0.5;
+/// ... after so many the player is told ...
+const TELL_SECS: f32 = 2.0;
+/// ... and after so many a new connection is made. The old one might still
+/// come back, but it takes up to as long again as the line was gone: TCP
+/// doubles the time between its tries. A new one gets through at once.
+const SILENT_SECS: f32 = 5.0;
+/// The same where nothing need come for a while: in a lobby, and until the
+/// whole world has arrived, which is one message and takes a slow line
+/// several seconds.
+const SILENT_LOBBY_SECS: f32 = 30.0;
+/// Seconds between the pings that make sure of an answer there.
+const PING_SECS: f32 = 10.0;
+/// Orders kept while the server can't be reached, the newest: fewer than it
+/// takes from one player at once. And how many seconds: what was meant for
+/// the match as it was then is worth less every second.
+const KEPT_ORDERS: usize = 40;
+const KEPT_ORDERS_SECS: f64 = 20.0;
 /// Seconds between refreshes of the public lobby list while it is shown.
 const LOBBY_LIST_SECS: f32 = 3.0;
 /// Lines of chat kept; older ones are dropped.
@@ -97,9 +124,21 @@ pub struct NetClient {
     pub chat: Vec<ChatLine>,
     /// Failed attempts to reconnect so far, and seconds until the next.
     retry: Option<(u32, f32)>,
+    /// Seconds since anything came from the server, or since this
+    /// connection was asked for.
+    quiet: f32,
+    /// This connection has brought an update of a running match: from then
+    /// on they never stop.
+    updating: bool,
+    ping_timer: f32,
+    /// Orders given while the server could not be reached, and when.
+    held: Vec<(f64, GameCommand)>,
     /// The server refused us outright and is about to hang up; the notice
     /// already says why.
     refused: bool,
+    /// The server said it is stopping. The next one won't know our seat, and
+    /// the notice already says why.
+    stopped: bool,
     list_timer: f32,
     /// The hello carried this copy's key: the server records our matches
     /// to its account (the game's own server only).
@@ -120,7 +159,12 @@ impl Default for NetClient {
             notice: None,
             chat: Vec::new(),
             retry: None,
+            quiet: 0.0,
+            updating: false,
+            ping_timer: 0.0,
+            held: Vec::new(),
             refused: false,
+            stopped: false,
             list_timer: 0.0,
             keyed: false,
         }
@@ -159,9 +203,25 @@ impl NetClient {
         };
     }
 
-    /// Whether the connection is down and being retried.
+    /// Whether the connection is down and being retried, or a match has
+    /// gone quiet for so long that it must be.
     pub fn reconnecting(&self) -> bool {
-        self.retry.is_some()
+        self.retry.is_some() || self.updating && self.quiet >= TELL_SECS
+    }
+
+    /// Seconds the server may stay quiet before this connection is given up.
+    fn patience(&self) -> f32 {
+        match self.status {
+            Status::Offline => f32::INFINITY,
+            Status::Connecting => CONNECT_SECS,
+            Status::Online if self.updating => SILENT_SECS,
+            Status::Online => SILENT_LOBBY_SECS,
+        }
+    }
+
+    /// Whether an order sent now would get anywhere.
+    fn takes_orders(&self) -> bool {
+        self.status == Status::Online && !(self.updating && self.quiet >= HOLD_ORDERS_SECS)
     }
 
     /// Whether we host the lobby we are in.
@@ -178,6 +238,23 @@ impl NetClient {
             .seats
             .iter()
             .find(|seat| seat.player == self.you)
+    }
+
+    /// Keep `orders`, given at `now`, until they get through.
+    fn hold(&mut self, orders: Vec<GameCommand>, now: f64) {
+        self.held
+            .extend(orders.into_iter().map(|order| (now, order)));
+        let extra = self.held.len().saturating_sub(KEPT_ORDERS);
+        self.held.drain(..extra);
+    }
+
+    /// The orders kept that are still worth giving at `now`.
+    fn held(&mut self, now: f64) -> Vec<GameCommand> {
+        std::mem::take(&mut self.held)
+            .into_iter()
+            .filter(|(given, _)| now - given <= KEPT_ORDERS_SECS)
+            .map(|(_, order)| order)
+            .collect()
     }
 
     /// Say `text` to everyone in the lobby and its match. Returns whether
@@ -219,6 +296,9 @@ impl NetClient {
 
     fn open(&mut self) {
         self.status = Status::Connecting;
+        self.quiet = 0.0;
+        self.updating = false;
+        self.ping_timer = PING_SECS;
         // A `wss://` connection needs to be told which cryptography to use,
         // once per process. An error only means it already was.
         #[cfg(not(target_arch = "wasm32"))]
@@ -235,6 +315,7 @@ impl NetClient {
         if let Some((mut sender, _)) = self.socket.take() {
             sender.close();
         }
+        self.updating = false;
         let attempts = self.retry.map_or(0, |(attempts, _)| attempts + 1);
         if self.token.is_some() && self.lobby.is_some() && attempts < MAX_RETRIES {
             self.status = Status::Connecting;
@@ -250,6 +331,11 @@ impl NetClient {
     /// world built from its updates is no longer the one it has.
     fn resync(&mut self) {
         self.lost("The match fell out of step with the server.");
+        self.retry_now();
+    }
+
+    /// Make the next attempt at once instead of after [`RETRY_SECS`].
+    fn retry_now(&mut self) {
         if let Some(retry) = self.retry.as_mut() {
             retry.1 = 0.0;
         }
@@ -358,7 +444,10 @@ fn pump(
 ) {
     let net = &mut *net;
 
+    let now = time.elapsed_secs_f64();
+
     if net.socket.is_none() {
+        net.hold(std::mem::take(&mut game.session.outgoing), now);
         if let Some((attempts, wait)) = net.retry {
             let wait = wait - time.delta_secs();
             net.retry = Some((attempts, wait));
@@ -369,12 +458,27 @@ fn pump(
         return;
     }
 
+    // While the connection is new, the whole world is on its way anyway.
+    if game.session.out_of_step && net.updating {
+        warn!("Out of step with the server; asking for the whole world again");
+        net.resync();
+        return;
+    }
+
     let mut events = Vec::new();
     if let Some((_, receiver)) = net.socket.as_ref() {
         while let Some(event) = receiver.try_recv() {
             events.push(event);
         }
     }
+    // Whatever it is, a word from the server. Frames that were not drawn (a
+    // tab in the background, a laptop asleep) don't count as silence: the
+    // clock moves on by a quarter of a second at most.
+    net.quiet = if events.is_empty() {
+        net.quiet + time.delta_secs()
+    } else {
+        0.0
+    };
     for event in events {
         match event {
             WsEvent::Opened => {
@@ -392,13 +496,7 @@ fn pump(
                 }
             }
             WsEvent::Message(WsMessage::Binary(frame)) => match protocol::decode(&frame) {
-                Ok(message) => receive(
-                    net,
-                    &mut game,
-                    &mut telemetry,
-                    message,
-                    time.elapsed_secs_f64(),
-                ),
+                Ok(message) => receive(net, &mut game, &mut telemetry, message, now),
                 Err(err) => warn!("Unreadable message from the server: {err}"),
             },
             WsEvent::Message(_) => {}
@@ -426,6 +524,27 @@ fn pump(
             break;
         }
     }
+    if net.socket.is_some() && net.quiet >= net.patience() {
+        let reached = net.status == Status::Online;
+        warn!(
+            "No word from the server for {:.0} s: giving this connection up",
+            net.quiet
+        );
+        let why = if reached {
+            "The connection to the server was lost."
+        } else {
+            "Could not reach the server."
+        };
+        note_lost(&mut telemetry, net, game.in_match(), why);
+        if reached {
+            net.retry_now();
+        }
+    }
+
+    net.updating &= game.in_match();
+    if !game.in_match() {
+        net.held.clear();
+    }
 
     // A connection that could not be brought back takes the match with it.
     if net.status == Status::Offline {
@@ -433,8 +552,23 @@ fn pump(
         return;
     }
 
-    for command in std::mem::take(&mut game.session.outgoing) {
-        net.send(ClientMessage::Command(command));
+    let orders = std::mem::take(&mut game.session.outgoing);
+    if net.takes_orders() {
+        for command in net.held(now).into_iter().chain(orders) {
+            net.send(ClientMessage::Command(command));
+        }
+    } else {
+        net.hold(orders, now);
+    }
+
+    // Where nothing need come, ask for an answer now and then: silence is
+    // how a dead connection is told from a lobby where nothing happens.
+    if net.status == Status::Online && !net.updating {
+        net.ping_timer -= time.delta_secs();
+        if net.ping_timer <= 0.0 {
+            net.ping_timer = PING_SECS;
+            net.send(ClientMessage::Ping { nonce: 0 });
+        }
     }
 
     // Keep the public list fresh while the player is looking at it.
@@ -475,9 +609,14 @@ fn receive(
             net.retry = None;
             net.list_timer = 0.0;
             if !resumed && net.lobby.take().is_some() {
-                net.notice = Some("The server no longer holds your seat.".to_owned());
+                // Unless it said itself, before it stopped, that the match is
+                // over.
+                if !net.stopped {
+                    net.notice = Some("The server no longer holds your seat.".to_owned());
+                }
                 game.leave_match();
             }
+            net.stopped = false;
         }
         ServerMessage::LobbyList(lobbies) => net.lobbies = lobbies,
         ServerMessage::LobbyState { lobby, you } => {
@@ -508,13 +647,12 @@ fn receive(
             game.record.multiplayer(match_id, net.keyed);
         }
         ServerMessage::Keyframe(snapshot) => game.session.keyframe(snapshot),
-        ServerMessage::Update(delta) => {
-            if !game.session.apply_update(delta) {
-                warn!("Out of step with the server; asking for the whole world again");
-                net.resync();
-            }
+        ServerMessage::Update(update) => {
+            net.updating = game.in_match();
+            game.session.receive(update);
         }
         ServerMessage::MatchEnded { reason } => {
+            net.stopped = reason == MatchEndReason::ServerShutdown;
             net.notice = Some(
                 match reason {
                     MatchEndReason::ServerError => "The match stopped: the server hit a problem.",
@@ -602,7 +740,10 @@ mod tests {
             .init_resource::<crate::history::MatchRecord>()
             .insert_resource(crate::account::Account::load_or_make())
             .init_resource::<crate::telemetry::Telemetry>()
-            .add_plugins(NetPlugin);
+            .init_resource::<crate::render::MatchArtLoading>()
+            .init_resource::<crate::ui::Tips>()
+            .add_plugins(NetPlugin)
+            .add_systems(Update, crate::session::drive_sim);
         // Enter the main menu, as the game does on its first frame.
         app.update();
         app
@@ -624,6 +765,243 @@ mod tests {
 
     fn session(world: &World) -> &SimSession {
         world.non_send::<SimSession>()
+    }
+
+    /// A match with a server that is only this: what `say` is given arrives,
+    /// and what the game sends goes nowhere. Every frame takes a twentieth
+    /// of a second, as a tick does.
+    struct Line {
+        app: App,
+        server: sim::SimRuntime,
+        say: Box<dyn Send + Fn(WsEvent) -> std::ops::ControlFlow<()>>,
+    }
+
+    impl Line {
+        fn in_a_match() -> Self {
+            let mut app = headless();
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(50),
+            ));
+            let setup = SkirmishSetup::against_ai(1, shared::AiDifficulty::Easy);
+            let (mut server, _) = sim::SimRuntime::start_match(20, 7, &setup);
+            server.step();
+            let mut line = Self {
+                app,
+                server,
+                say: Box::new(|_| std::ops::ControlFlow::Continue(())),
+            };
+            line.connected(false);
+            line.update();
+            line.frame();
+            line.frame();
+            let world = line.app.world();
+            assert_eq!(
+                world.resource::<State<GameState>>().get(),
+                &GameState::InGame
+            );
+            assert!(!net(world).reconnecting());
+            line
+        }
+
+        /// A connection opens, and the server says what it says to a player
+        /// whose seat is in a running match.
+        fn connected(&mut self, resumed: bool) {
+            // Nobody listens there. The sender is all that is needed of it.
+            let options = ewebsock::Options::default();
+            let (sender, _) = ewebsock::connect("ws://127.0.0.1:9/", options).unwrap();
+            let (receiver, say) = WsReceiver::new();
+            self.say = say;
+            let mut net = self.app.world_mut().non_send_mut::<NetClient>();
+            net.open();
+            net.socket = Some((sender, receiver));
+            self.tell(ServerMessage::Welcome {
+                session: SessionToken(7),
+                resumed,
+            });
+            self.tell(ServerMessage::LobbyState {
+                lobby: LobbyInfo {
+                    code: protocol::LobbyCode("ABCDE".to_owned()),
+                    name: "Game".to_owned(),
+                    public: false,
+                    host: PlayerId::PLAYER_1,
+                    seats: vec![seat(1, 0)],
+                    settings: protocol::LobbySettings::default(),
+                    in_match: true,
+                },
+                you: PlayerId::PLAYER_1,
+            });
+            self.tell(ServerMessage::MatchStarted {
+                seed: 7,
+                tick_rate: 20,
+                setup: SkirmishSetup::against_ai(1, shared::AiDifficulty::Easy),
+                you: PlayerId::PLAYER_1,
+                roster: vec![seat(1, 0)],
+                match_id: protocol::history::MatchId::from_random(3),
+            });
+            let world = self.server.get_snapshot().unwrap().clone();
+            self.tell(ServerMessage::Keyframe(world));
+        }
+
+        fn tell(&self, message: ServerMessage) {
+            let frame = protocol::encode(&message);
+            let _ = (self.say)(WsEvent::Message(WsMessage::Binary(frame)));
+        }
+
+        /// The server plays a tick and tells of it.
+        fn update(&mut self) {
+            let before = self.server.get_snapshot().unwrap().clone();
+            self.server.step();
+            let after = self.server.get_snapshot().unwrap();
+            self.tell(ServerMessage::Update(protocol::diff(&before, after)));
+        }
+
+        fn frame(&mut self) {
+            self.app.update();
+        }
+
+        /// So many seconds in which nothing arrives.
+        fn silence(&mut self, seconds: f32) {
+            for _ in 0..(seconds * 20.0).round() as u32 {
+                self.frame();
+            }
+        }
+
+        fn net(&self) -> &NetClient {
+            net(self.app.world())
+        }
+
+        fn order(&mut self) {
+            self.app
+                .world_mut()
+                .non_send_mut::<SimSession>()
+                .enqueue(GameCommand::Resign);
+        }
+    }
+
+    #[test]
+    fn a_match_that_goes_quiet_is_told_and_then_taken_up_on_a_new_connection() {
+        let mut line = Line::in_a_match();
+        line.silence(1.5);
+        assert!(!line.net().reconnecting(), "a hiccup");
+        line.silence(1.0);
+        assert!(line.net().reconnecting());
+        assert!(line.net().socket.is_some(), "it may still come back");
+        // It does.
+        line.update();
+        line.frame();
+        assert!(!line.net().reconnecting());
+
+        // It doesn't: the connection is given up, and a new one asked for at
+        // once.
+        line.silence(5.5);
+        assert!(line.net().reconnecting());
+        assert_eq!(line.net().status, Status::Connecting);
+        let state = |line: &Line| {
+            line.app
+                .world()
+                .resource::<State<GameState>>()
+                .get()
+                .clone()
+        };
+        assert_eq!(state(&line), GameState::InGame);
+        // The seat is taken back, and the match goes on where it is by now.
+        for _ in 0..200 {
+            line.server.step();
+        }
+        line.connected(true);
+        line.update();
+        line.frame();
+        line.frame();
+        assert!(!line.net().reconnecting());
+        assert_eq!(state(&line), GameState::InGame);
+        assert!(session(line.app.world()).tick() > 200);
+    }
+
+    #[test]
+    fn a_whole_world_may_take_a_slow_line_a_while() {
+        let mut line = Line::in_a_match();
+        line.connected(true);
+        line.frame();
+        // No update has come on this connection yet, and it asks for signs
+        // of life meanwhile.
+        line.silence(20.0);
+        assert_eq!(line.net().status, Status::Online);
+        assert!(!line.net().reconnecting());
+        line.silence(11.0);
+        assert!(line.net().reconnecting());
+    }
+
+    #[test]
+    fn an_attempt_nobody_answers_is_given_up() {
+        let mut line = Line::in_a_match();
+        line.silence(5.5);
+        let attempt = |line: &mut Line| {
+            // As a network that swallows everything has it.
+            let options = ewebsock::Options::default();
+            let (sender, _) = ewebsock::connect("ws://127.0.0.1:9/", options).unwrap();
+            let (receiver, say) = WsReceiver::new();
+            line.say = say;
+            let mut net = line.app.world_mut().non_send_mut::<NetClient>();
+            net.open();
+            net.socket = Some((sender, receiver));
+        };
+        attempt(&mut line);
+        let before = line.net().retry.unwrap().0;
+        line.silence(9.0);
+        assert!(line.net().socket.is_some());
+        line.silence(1.5);
+        assert_eq!(line.net().retry.unwrap().0, before + 1);
+        assert_eq!(line.net().status, Status::Connecting);
+    }
+
+    #[test]
+    fn orders_given_while_the_line_is_down_go_out_when_it_is_back() {
+        let mut line = Line::in_a_match();
+        line.order();
+        line.frame();
+        assert!(line.net().held.is_empty(), "sent");
+        line.silence(1.0);
+        line.order();
+        line.frame();
+        assert_eq!(line.net().held.len(), 1);
+        // The line comes back by itself.
+        line.update();
+        line.frame();
+        assert!(line.net().held.is_empty());
+
+        // On a new connection too, those not older than twenty seconds.
+        line.silence(5.5);
+        line.order();
+        line.silence(15.0);
+        for _ in 0..KEPT_ORDERS + 5 {
+            line.order();
+        }
+        line.frame();
+        assert_eq!(line.net().held.len(), KEPT_ORDERS);
+        let now = line.app.world().resource::<Time>().elapsed_secs_f64();
+        let mut net = line.app.world_mut().non_send_mut::<NetClient>();
+        net.held[0].0 = now - 21.0;
+        assert_eq!(net.held(now).len(), KEPT_ORDERS - 1);
+        assert!(net.held.is_empty());
+    }
+
+    #[test]
+    fn a_server_that_said_it_stops_has_the_last_word() {
+        let mut line = Line::in_a_match();
+        line.tell(ServerMessage::MatchEnded {
+            reason: MatchEndReason::ServerShutdown,
+        });
+        line.frame();
+        let _ = (line.say)(WsEvent::Closed);
+        line.frame();
+        assert!(line.net().reconnecting(), "for the next one");
+        // The new server knows nothing of the seat.
+        line.connected(false);
+        line.frame();
+        assert_eq!(
+            line.net().notice.as_deref(),
+            Some("The match stopped: the server shut down.")
+        );
     }
 
     /// Hosts and plays a match on a real server. Needs one running, so it
