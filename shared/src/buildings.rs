@@ -446,6 +446,74 @@ pub fn loot(cost: &ResourceBundle, built: Option<(u32, u32)>) -> ResourceBundle 
     }
 }
 
+/// Hit points of a foundation nobody has harmed, of a building that has
+/// `most` when finished, with `built` out of `total` done: a tenth of them
+/// when it is laid, growing with the work to all of them.
+pub fn foundation_health(most: u32, (built, total): (u32, u32)) -> u32 {
+    let share = u64::from(built.min(total)) * 90 / u64::from(total.max(1));
+    (u64::from(most) * (10 + share) / 100).max(1) as u32
+}
+
+/// What taking back a foundation of price `cost` pays its owner
+/// ([`crate::GameCommand::CancelFoundation`]): the share of the price that
+/// is not built yet, less what enemies have knocked off it (`health` is its
+/// hit points, and those of the finished building). So a site laid by
+/// mistake costs nothing, one half built costs half, and taking one back
+/// just before it falls saves next to nothing. Rounded down.
+pub fn foundation_refund(
+    cost: &ResourceBundle,
+    (built, total): (u32, u32),
+    (health, most): (u32, u32),
+) -> ResourceBundle {
+    let unharmed = foundation_health(most, (built, total));
+    cost.scaled(total.saturating_sub(built), total)
+        .scaled(health.min(unharmed), unharmed)
+}
+
+#[cfg(test)]
+mod foundation_tests {
+    use super::*;
+
+    const COST: ResourceBundle = ResourceBundle {
+        wood: 150,
+        stone: 51,
+        ..ResourceBundle::ZERO
+    };
+
+    #[test]
+    fn a_foundation_grows_from_a_tenth_of_its_hit_points_to_all_of_them() {
+        assert_eq!(foundation_health(1500, (0, 1000)), 150);
+        assert_eq!(foundation_health(1500, (500, 1000)), 825);
+        assert_eq!(foundation_health(1500, (1000, 1000)), 1500);
+        assert_eq!(foundation_health(3, (0, 1000)), 1);
+    }
+
+    #[test]
+    fn what_is_not_built_is_paid_back() {
+        let refund = |built| {
+            let health = foundation_health(1500, (built, 1000));
+            let back = foundation_refund(&COST, (built, 1000), (health, 1500));
+            (back.wood, back.stone, back.gold)
+        };
+        assert_eq!(refund(0), (150, 51, 0));
+        assert_eq!(refund(1), (149, 50, 0));
+        assert_eq!(refund(500), (75, 25, 0));
+        assert_eq!(refund(999), (0, 0, 0));
+        assert_eq!(refund(1000), (0, 0, 0));
+    }
+
+    #[test]
+    fn what_enemies_knocked_off_is_not() {
+        let refund = |health| foundation_refund(&COST, (0, 1000), (health, 1500)).wood;
+        assert_eq!(refund(150), 150);
+        assert_eq!(refund(75), 75);
+        assert_eq!(refund(1), 1);
+        assert_eq!(refund(0), 0);
+        // More than it should have is no more than all of it.
+        assert_eq!(refund(1500), 150);
+    }
+}
+
 #[cfg(test)]
 mod loot_tests {
     use super::*;

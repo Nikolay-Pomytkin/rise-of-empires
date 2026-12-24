@@ -23,6 +23,7 @@ use super::hud_bar::WELL_MARGIN;
 use super::theme::{self, palette};
 use super::tooltip;
 use crate::input::SelectionState;
+use crate::keys::{Action, Keys};
 use crate::render::ArtAssets;
 use crate::session::SimSession;
 
@@ -328,7 +329,7 @@ pub fn ui_selection_panel(
         }
         // Over what is under it, so it takes the pointer.
         if !doomed.is_empty() {
-            delete = delete_button(ui);
+            delete = delete_button(ui, &settings.keys);
         }
     });
     // Behind the pause menu, or while a local match waits for its art or
@@ -342,7 +343,7 @@ pub fn ui_selection_panel(
 
 /// A small cross in the panel's top right corner, which deletes the
 /// selected units of the player's own. Whether it was clicked.
-fn delete_button(ui: &mut egui::Ui) -> bool {
+fn delete_button(ui: &mut egui::Ui, keys: &Keys) -> bool {
     let corner = ui.max_rect().right_top();
     let rect = Rect::from_min_size(
         pos2(corner.x - DELETE_SIDE, corner.y),
@@ -351,12 +352,14 @@ fn delete_button(ui: &mut egui::Ui) -> bool {
     let response = ui
         .interact(rect, ui.id().with("delete"), egui::Sense::click())
         .on_hover_ui(|ui| {
-            tooltip::heading(ui, "Delete units", Some("Delete"));
-            tooltip::line(
-                ui,
-                "Immediately kill your selected units to free up population. Backspace also works.",
-                palette::PARCHMENT,
-            );
+            tooltip::heading(ui, "Delete units", keys.cap(Action::Delete).as_deref());
+            let about = "Immediately kill your selected units to free up population.";
+            let backspace = if keys.is_usual(Action::Delete) {
+                " Backspace also works."
+            } else {
+                ""
+            };
+            tooltip::line(ui, &format!("{about}{backspace}"), palette::PARCHMENT);
             tooltip::line(ui, "Nothing is refunded.", palette::DANGER);
         })
         .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -590,7 +593,7 @@ struct Lines<'a> {
 /// What an entity is shown as, by name and portrait: a citizen let out of
 /// the building it worked inside goes by what it was (a scholar), and is a
 /// citizen in the line below.
-fn shown_as(entity: &EntitySnapshot) -> EntityType {
+pub(crate) fn shown_as(entity: &EntitySnapshot) -> EntityType {
     match entity.vocation {
         Some(unit) => EntityType::Unit(unit),
         None => entity.entity_type,
@@ -1707,7 +1710,7 @@ fn resource_name(resource: ResourceType) -> &'static str {
 
 /// A thing's name without the match's data: a unit's first tier's, as a
 /// stand-in (`MatchInfo::name_of` names units by their owner's tier).
-fn kind_label(kind: EntityType) -> &'static str {
+pub(crate) fn kind_label(kind: EntityType) -> &'static str {
     match kind {
         EntityType::Unit(UnitType::Citizen) => "Citizen",
         EntityType::Unit(UnitType::Infantry) => "Infantry",
@@ -1914,7 +1917,7 @@ mod tests {
                     if let Some(ids) = group.show(ui, army, &art, &NAMES, &session) {
                         picked = Some(ids);
                     }
-                    assert!(!delete_button(ui));
+                    assert!(!delete_button(ui, &Keys::default()));
                 });
                 ctx.end_pass().drop_without_applying_deltas();
             }
