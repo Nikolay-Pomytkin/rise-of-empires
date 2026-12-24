@@ -5,16 +5,15 @@
 //! Paths around buildings and water come from `pathfinding`. Land units walk
 //! faster on roads (see `roads`).
 
-use std::collections::BTreeMap;
 use std::f32::consts::FRAC_1_SQRT_2;
 
 use bevy_ecs::prelude::*;
-use shared::{Domain, EntityId, PlayerId};
+use shared::{Domain, EntityId};
 
 use crate::components::*;
-use crate::data::{Modifiers, PlayerModifiers};
+use crate::data::PlayerModifiers;
 use crate::systems::pathfinding::{
-    cell_centre, cell_of, nearest_free_cell, step_free, Obstacles, Walker,
+    cell_centre, cell_of, clear_line, nearest_free_cell, step_free, Obstacles, Walker,
 };
 use crate::systems::roads::{road_speed_factor, Roads};
 use crate::world::WorldMap;
@@ -27,6 +26,12 @@ pub const UNIT_SPACING: f32 = 0.6;
 // Keep the sidestep proportional to travel. At the slower march pace
 // the old push could cancel a whole step near a crowded wall or shore.
 const SEPARATION_RATE: f32 = 0.375;
+/// How far ahead a unit that is pushed about looks whether it still gets on,
+/// in tiles.
+const LOOKS_AHEAD: f32 = 2.0;
+/// How far units who hold their spot push a walker back at most, in its own
+/// steps.
+const HELD_BACK: f32 = 0.5;
 /// Distance between neighbours in a group's formation, in tiles.
 pub const FORMATION_SPACING: f32 = 0.8;
 
@@ -77,10 +82,10 @@ type MovementQuery<'w, 's> = Query<
 /// for a new path. Past its last waypoint a unit is heading for somewhere no
 /// path gets to, and the water ends its order.
 ///
-/// A unit that waits for its path (`PathDue`) has none yet, so it heads
-/// straight for its target. Water or a building in its way only holds it
-/// where it is: it keeps its order, and the path it is waiting for is the
-/// way round.
+/// A unit that waits for its path (`PathDue`) goes on by its last one, if
+/// `pathfinding_system` left it that, and otherwise heads straight for its
+/// target. Water or a building in its way only holds it where it is: it
+/// keeps its order, and the path it is waiting for is the way round.
 ///
 /// [`ROAD_SPEED_PERCENT`]: crate::systems::ROAD_SPEED_PERCENT
 pub fn movement_system(
@@ -94,9 +99,6 @@ pub fn movement_system(
 ) {
     let dt = tick.tick_duration;
     const ARRIVAL_THRESHOLD: f32 = 0.1;
-    // Each player's modifiers, for how much faster their units of a type
-    // move (a leader's bonus), looked up once a tick.
-    let mut faster: BTreeMap<PlayerId, Modifiers> = BTreeMap::new();
 
     for (entity, unit, mut pos, target, mut path, task, mut velocity, mobility, owner, waits) in
         units.iter_mut()
@@ -127,9 +129,9 @@ pub fn movement_system(
             continue;
         }
 
-        let mods = faster
-            .entry(owner.player_id)
-            .or_insert_with(|| modifiers.get(owner.player_id));
+        // How much faster their owner's units of a type move (a leader's
+        // bonus).
+        let mods = modifiers.get(owner.player_id);
         // A land unit rows faster while it is on the water (a leader's
         // bonus). On land, roads still count; ships are not land units.
         let on_water = domain == Domain::Amphibious && !map.0.is_land(pos.x, pos.z);
@@ -277,22 +279,26 @@ struct Body {
 /// Push apart units standing closer than [`UNIT_SPACING`].
 ///
 /// - Citizens at work hold their spot; others go around them, except
-///   citizens on their way to their own job, who pass.
+///   citizens on their way to their own job, who pass. They slow a walker
+///   down, but never stop it: it gets through between two of them.
 /// - Idle units step aside, sideways, for a unit walking into them.
 /// - Otherwise both give way equally.
 ///
 /// A walking unit that is pushed within [`UNIT_SPACING`] of where it is
 /// going has arrived: the spot is taken, so it stops beside it instead of
-/// shoving forever. In the same way, one held off the next waypoint of its
-/// path by a unit that holds its spot has passed that waypoint: the worker
-/// standing on it will not move, so it goes on to the one after. Pushes into
-/// water are skipped.
+/// shoving forever. In the same way, one pushed about that near to the next
+/// waypoint of its path has passed it, if it can walk on to the one after
+/// from there: a worker standing on it won't move, and two engines who want
+/// the same corner would push each other off it for good. Nobody is pushed to
+/// where it can't walk on (somebody works in the only gap between two trees),
+/// so there it squeezes past. Pushes into water are skipped.
 ///
 /// Deterministic: units are visited in sim-id order and only sums and square
 /// roots are used.
 pub fn separation_system(
     mut commands: Commands,
     mut units: SeparationQuery,
+    tick: Res<TickScheduler>,
     map: Res<WorldMap>,
     obstacles: Res<Obstacles>,
 ) {
@@ -323,7 +329,8 @@ pub fn separation_system(
     bodies.sort_by_key(|body| body.id);
 
     let pushes = separation_pushes(&bodies);
-    let pushed: BTreeMap<EntityId, Push> = bodies
+    // Still in id order.
+    let pushed: Vec<(EntityId, Push)> = bodies
         .iter()
         .zip(pushes)
         .filter(|(_, push)| push.by != (0.0, 0.0) || push.held_off)
@@ -336,27 +343,10 @@ pub fn separation_system(
     for (entity, sim, mut pos, target, task, velocity, mobility, _, path, (owner, _)) in
         units.iter_mut()
     {
-        let Some(&Push {
-            by: (px, pz),
-            held_off,
-        }) = pushed.get(&sim.id)
-        else {
+        let Ok(at) = pushed.binary_search_by_key(&sim.id, |(id, _)| *id) else {
             continue;
         };
-        // Held off its next waypoint by someone who won't move: as near as
-        // it will ever get, so it goes on from here.
-        if held_off && target.is_some() {
-            if let Some(mut path) = path {
-                let near = path
-                    .waypoints
-                    .first()
-                    .is_some_and(|&(wx, wz)| shared::distance(pos.x, pos.z, wx, wz) < UNIT_SPACING);
-                if near {
-                    path.waypoints.remove(0);
-                }
-            }
-        }
-        let (x, z) = (pos.x + px, pos.z + pz);
+        let push = &pushed[at].1;
         let walker = Walker::new(
             &obstacles,
             task.as_ref().and_then(|t| t.building()),
@@ -365,6 +355,57 @@ pub fn separation_system(
         )
         .on(mobility.map_or(Domain::Land, |m| m.0))
         .of(owner.player_id);
+        let (mut px, mut pz) = push.by;
+        // Two citizens at work side by side: what they push it aside cancels
+        // out, and what they push it back can be more than a slow engine's
+        // step.
+        if let Some(velocity) = velocity.as_ref().filter(|_| push.held_off) {
+            let step = (
+                velocity.x * tick.tick_duration,
+                velocity.z * tick.tick_duration,
+            );
+            let long = step.0 * step.0 + step.1 * step.1;
+            // In steps, and forwards.
+            let along = (px * step.0 + pz * step.1) / long.max(f32::MIN_POSITIVE);
+            let too_far = (-along - HELD_BACK).max(0.0);
+            px += step.0 * too_far;
+            pz += step.1 * too_far;
+        }
+        if let (Some(target), Some(mut path)) = (target, path) {
+            let here = (pos.x, pos.z);
+            let pushed = (here.0 + px, here.1 + pz);
+            let gets_on = |to: (f32, f32)| {
+                let part = LOOKS_AHEAD / shared::distance(pushed.0, pushed.1, to.0, to.1);
+                let to = if part < 1.0 {
+                    (
+                        pushed.0 + (to.0 - pushed.0) * part,
+                        pushed.1 + (to.1 - pushed.1) * part,
+                    )
+                } else {
+                    to
+                };
+                clear_line(&map.0, &obstacles, &walker, pushed, to)
+            };
+            let mut ahead = path.waypoints.iter().copied();
+            let (next, after) = (ahead.next(), ahead.next());
+            let near = |(x, z): (f32, f32)| shared::distance(here.0, here.1, x, z) < UNIT_SPACING;
+            let goes_on = match next {
+                // As near to its next waypoint as it will ever get.
+                Some(next) if near(next) => {
+                    let goes_on = gets_on(after.unwrap_or((target.x, target.z)));
+                    if goes_on {
+                        path.waypoints.remove(0);
+                    }
+                    goes_on
+                }
+                Some(next) => gets_on(next),
+                None => true,
+            };
+            if !goes_on {
+                (px, pz) = (0.0, 0.0);
+            }
+        }
+        let (x, z) = (pos.x + px, pos.z + pz);
         if !step_free(&map.0, &obstacles, &walker, pos.x, pos.z, x, z) {
             continue;
         }
@@ -473,64 +514,63 @@ struct Push {
 /// [`UNIT_SPACING`]-sized cells.
 fn separation_pushes(bodies: &[Body]) -> Vec<Push> {
     let cell = |v: f32| (v / UNIT_SPACING).floor() as i32;
-    let mut grid: BTreeMap<(i32, i32), Vec<usize>> = BTreeMap::new();
-    for (i, body) in bodies.iter().enumerate() {
-        grid.entry((cell(body.x), cell(body.z)))
-            .or_default()
-            .push(i);
-    }
+    // Row by row, so that the three cells of a row next to a unit are one
+    // run of it.
+    let mut grid: Vec<(i32, i32, usize)> = bodies
+        .iter()
+        .enumerate()
+        .map(|(i, body)| (cell(body.z), cell(body.x), i))
+        .collect();
+    grid.sort_unstable();
 
     let mut pushes = vec![Push::default(); bodies.len()];
     for (i, a) in bodies.iter().enumerate() {
         let (cx, cz) = (cell(a.x), cell(a.z));
         for nz in cz - 1..=cz + 1 {
-            for nx in cx - 1..=cx + 1 {
-                let Some(others) = grid.get(&(nx, nz)) else {
+            let from = grid.partition_point(|&(z, x, _)| (z, x) < (nz, cx - 1));
+            let run = grid[from..]
+                .iter()
+                .take_while(|&&(z, x, _)| z == nz && x <= cx + 1);
+            for &(.., j) in run.filter(|&&(.., j)| j > i) {
+                let b = &bodies[j];
+                let (dx, dz) = (b.x - a.x, b.z - a.z);
+                let d2 = dx * dx + dz * dz;
+                let passes = (a.holds && (b.holds || b.commuting)) || (b.holds && a.commuting);
+                if d2 >= UNIT_SPACING * UNIT_SPACING || passes {
                     continue;
-                };
-                for &j in others.iter().filter(|&&j| j > i) {
-                    let b = &bodies[j];
-                    let (dx, dz) = (b.x - a.x, b.z - a.z);
-                    let d2 = dx * dx + dz * dz;
-                    let passes = (a.holds && (b.holds || b.commuting)) || (b.holds && a.commuting);
-                    if d2 >= UNIT_SPACING * UNIT_SPACING || passes {
-                        continue;
-                    }
-                    let d = d2.sqrt();
-                    // From a towards b.
-                    let u = unit_vector(dx, dz)
-                        .unwrap_or(PUSH_DIRECTIONS[((a.id.0 ^ b.id.0) % 8) as usize]);
-                    let amount = (UNIT_SPACING - d) * SEPARATION_RATE;
-                    let toward_a = (-u.0, -u.1);
-                    // (a's push, b's push) as direction and share.
-                    let (push_a, push_b) = match (a.holds, b.holds, a.heading, b.heading) {
-                        (true, ..) => ((0.0, 0.0), give_way(b, u)),
-                        (_, true, ..) => (give_way(a, toward_a), (0.0, 0.0)),
-                        // An idle unit steps aside for a walker coming at it.
-                        (false, false, Some(h), None) if h.0 * u.0 + h.1 * u.1 > 0.0 => {
-                            ((0.0, 0.0), sideways(h, u))
-                        }
-                        (false, false, None, Some(h))
-                            if h.0 * toward_a.0 + h.1 * toward_a.1 > 0.0 =>
-                        {
-                            (sideways(h, toward_a), (0.0, 0.0))
-                        }
-                        _ => {
-                            let a_dir = give_way(a, toward_a);
-                            let b_dir = give_way(b, u);
-                            (
-                                (a_dir.0 * 0.5, a_dir.1 * 0.5),
-                                (b_dir.0 * 0.5, b_dir.1 * 0.5),
-                            )
-                        }
-                    };
-                    pushes[i].by.0 += push_a.0 * amount;
-                    pushes[i].by.1 += push_a.1 * amount;
-                    pushes[j].by.0 += push_b.0 * amount;
-                    pushes[j].by.1 += push_b.1 * amount;
-                    pushes[i].held_off |= b.holds && !a.holds;
-                    pushes[j].held_off |= a.holds && !b.holds;
                 }
+                let d = d2.sqrt();
+                // From a towards b.
+                let u = unit_vector(dx, dz)
+                    .unwrap_or(PUSH_DIRECTIONS[((a.id.0 ^ b.id.0) % 8) as usize]);
+                let amount = (UNIT_SPACING - d) * SEPARATION_RATE;
+                let toward_a = (-u.0, -u.1);
+                // (a's push, b's push) as direction and share.
+                let (push_a, push_b) = match (a.holds, b.holds, a.heading, b.heading) {
+                    (true, ..) => ((0.0, 0.0), give_way(b, u)),
+                    (_, true, ..) => (give_way(a, toward_a), (0.0, 0.0)),
+                    // An idle unit steps aside for a walker coming at it.
+                    (false, false, Some(h), None) if h.0 * u.0 + h.1 * u.1 > 0.0 => {
+                        ((0.0, 0.0), sideways(h, u))
+                    }
+                    (false, false, None, Some(h)) if h.0 * toward_a.0 + h.1 * toward_a.1 > 0.0 => {
+                        (sideways(h, toward_a), (0.0, 0.0))
+                    }
+                    _ => {
+                        let a_dir = give_way(a, toward_a);
+                        let b_dir = give_way(b, u);
+                        (
+                            (a_dir.0 * 0.5, a_dir.1 * 0.5),
+                            (b_dir.0 * 0.5, b_dir.1 * 0.5),
+                        )
+                    }
+                };
+                pushes[i].by.0 += push_a.0 * amount;
+                pushes[i].by.1 += push_a.1 * amount;
+                pushes[j].by.0 += push_b.0 * amount;
+                pushes[j].by.1 += push_b.1 * amount;
+                pushes[i].held_off |= b.holds && !a.holds;
+                pushes[j].held_off |= a.holds && !b.holds;
             }
         }
     }
@@ -598,6 +638,23 @@ mod tests {
             holds: false,
             commuting: false,
             heading: None,
+        }
+    }
+
+    #[test]
+    fn a_neighbour_is_found_on_every_side() {
+        // Around a unit in the middle of its cell and one in a corner of it.
+        for (x, z) in [(0.5, 0.5), (0.01, 0.01), (-0.01, 0.99)] {
+            let (x, z) = (x * UNIT_SPACING, z * UNIT_SPACING);
+            for turn in 0..16 {
+                let (dz, dx) = (turn as f32 * std::f32::consts::FRAC_PI_8).sin_cos();
+                let away = |by: f32| (x + dx * by * UNIT_SPACING, z + dz * by * UNIT_SPACING);
+                let (near, far) = (away(0.95), away(1.05));
+                let pushes = separation_pushes(&[body(1, x, z), body(2, near.0, near.1)]);
+                assert!(pushes[0].by != (0.0, 0.0) && pushes[1].by != (0.0, 0.0));
+                let pushes = separation_pushes(&[body(1, x, z), body(2, far.0, far.1)]);
+                assert_eq!(pushes, [Push::default(); 2]);
+            }
         }
     }
 

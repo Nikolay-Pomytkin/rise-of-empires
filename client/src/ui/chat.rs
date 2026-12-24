@@ -17,6 +17,7 @@ use protocol::MAX_CHAT_CHARS;
 
 use super::hud_bar::bar_layout;
 use super::theme::{self, palette};
+use crate::keys::Action;
 use crate::net::{ChatLine, NetClient};
 use crate::session::SimSession;
 use crate::settings::Settings;
@@ -132,12 +133,17 @@ pub fn ui_chat(
         return;
     };
     let input_id = egui::Id::new("chat_input");
-    let enter =
-        keyboard.just_pressed(KeyCode::Enter) || keyboard.just_pressed(KeyCode::NumpadEnter);
-    // Enter opens it, unless something else is being typed into.
-    let opened = !chat.open && enter && !crate::ui::blocks_shortcuts(ctx);
+    // Enter opens it (unless the player changed that), unless something else
+    // is being typed into.
+    let asked = settings.keys.just_pressed(Action::Chat, &keyboard);
+    let opened = !chat.open && asked && !crate::ui::blocks_shortcuts(ctx);
     if opened {
         chat.open = true;
+        // A letter that opens it isn't the first of the message.
+        ctx.input_mut(|input| {
+            let typed = |event: &egui::Event| matches!(event, egui::Event::Text(_));
+            input.events.retain(|event| !typed(event));
+        });
     }
     if chat.open && keyboard.just_pressed(KeyCode::Escape) {
         chat.open = false;

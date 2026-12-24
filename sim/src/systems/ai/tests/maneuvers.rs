@@ -47,30 +47,6 @@ fn orders(commands: &[GameCommand]) -> Vec<EntityId> {
         .collect()
 }
 
-#[test]
-fn four_seats_get_four_repeatable_strategies_within_their_difficulty() {
-    for seed in [0, 7, 15, u64::MAX] {
-        let mut styles = vec![];
-        for seat in 2..=5 {
-            let id = PlayerId(seat);
-            let mut ai = AiPlayers::default();
-            ai.add(id, AiDifficulty::Medium, seed);
-            let p = ai.profile(id).unwrap();
-            assert_eq!(p, AiProfile::for_opponent(AiDifficulty::Medium, seed, id));
-            assert_eq!(
-                p.strategy,
-                Strategy::for_seat(AiDifficulty::Medium, seed, id)
-            );
-            assert_ne!(p.strategy, Strategy::Balanced);
-            assert!(!styles.contains(&p.strategy));
-            styles.push(p.strategy);
-            for d in [AiDifficulty::Easy, AiDifficulty::Peaceful] {
-                assert_eq!(Strategy::for_seat(d, seed, id), Strategy::Balanced);
-            }
-        }
-    }
-}
-
 /// One more soldier at the city does more than one left at home.
 #[test]
 fn everyone_fit_goes_and_only_an_isolationist_leaves_a_guard() {

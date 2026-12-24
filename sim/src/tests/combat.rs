@@ -4,7 +4,7 @@ use super::economy::{
     command, find_site, finish_at_nearest_site, me, resources, rich_runtime, set_stock, snapshot,
     step, ME,
 };
-use super::{spawn_finished, spawn_unit_at};
+use super::{spawn_finished, spawn_unit_at, with_usual_rivals};
 use crate::components::LastHit;
 use crate::*;
 use shared::*;
@@ -81,6 +81,8 @@ pub(super) fn two_player_match(victory: VictoryCondition) -> (SimRuntime, Vec<Sk
     let setup = SkirmishSetup {
         extra_humans: 1,
         victory,
+        // The tests know the land this seed gives without.
+        fair_starts: false,
         ..SkirmishSetup::default()
     };
     let (mut runtime, bases) = SimRuntime::start_match(20, 4242, &setup);
@@ -786,7 +788,7 @@ fn computer_opponents_go_to_war_the_same_way_every_time() {
             map: MapKind::Open,
             ..SkirmishSetup::against_ai(3, AiDifficulty::Hard)
         };
-        let (mut runtime, _) = SimRuntime::start_match(20, 7, &setup);
+        let (mut runtime, _) = SimRuntime::start_match(20, 7, &with_usual_rivals(setup));
         let mut hashes = Vec::new();
         for _ in 0..12 {
             step(&mut runtime, 1000);
@@ -860,7 +862,7 @@ fn looted(runtime: &SimRuntime, player: PlayerId) -> ResourceBundle {
 }
 
 /// Bring `building` down at once, struck last by `by` (or by nobody).
-fn bring_down(runtime: &mut SimRuntime, building: EntityId, by: Option<PlayerId>) {
+pub(super) fn bring_down(runtime: &mut SimRuntime, building: EntityId, by: Option<PlayerId>) {
     let fallen = runtime.sim_world_mut().get_bevy_entity(building).unwrap();
     runtime
         .world_mut()
@@ -907,7 +909,7 @@ fn whoever_brings_a_building_down_takes_its_loot() {
         &mut runtime,
         ME,
         GameCommand::Attack {
-            entities: raiders,
+            entities: raiders.clone(),
             target: finished,
         },
     );
@@ -916,6 +918,10 @@ fn whoever_brings_a_building_down_takes_its_loot() {
     assert!(whole.wood > 0);
     assert_eq!(looted(&runtime, ME), whole);
     assert_eq!(resources(&runtime), whole);
+
+    // Nobody left who would strike the next ones by themselves.
+    let gone = GameCommand::Delete { entities: raiders };
+    order(&mut runtime, ME, gone);
 
     // A foundation half built: that share of what was built.
     let site = rivals(&mut runtime);

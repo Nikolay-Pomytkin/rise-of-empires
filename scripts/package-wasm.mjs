@@ -21,6 +21,9 @@ const pagesLimit = 25 * MiB;
 // offline doesn't count. A damaged part is fetched once more past the
 // browser's cache, and one the server says it doesn't have is not asked for
 // again.
+//
+// Where the page has a question first (`gameMayLoad`, in client/index.html),
+// nothing is asked for until it is answered.
 export function downloadGame(parts, { tries = 6, pause = 1000, patience = 20000 } = {}) {
   const game = { received: 0, total: 0, error: null, response: null };
   for (const { size } of parts) game.total += size;
@@ -90,7 +93,11 @@ export function downloadGame(parts, { tries = 6, pause = 1000, patience = 20000 
     heard = Date.now();
     stopAll();
   }, Math.min(patience, 1000));
-  const loads = parts.map((_, i) => part(i).catch(error => {
+  const begin = i => globalThis.gameMayLoad?.then(() => {
+    heard = Date.now();
+    return part(i);
+  }) ?? part(i);
+  const loads = parts.map((_, i) => begin(i).catch(error => {
     // instantiateStreaming can replace a stream error with a generic
     // TypeError. Let the loading screen keep the useful message.
     const message = `Could not load game part ${i + 1}/${parts.length}. Please reload to try again.`;
