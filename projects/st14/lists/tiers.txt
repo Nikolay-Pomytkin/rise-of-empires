@@ -1,0 +1,120 @@
+tier-inf-2-80 a=Infantry*18 b=Infantry*18 atier=2 btier=1
+tier-inf-2-100 a=Infantry*18 b=Infantry*22 atier=2 btier=1
+tier-inf-2-125 a=Infantry*18 b=Infantry*28 atier=2 btier=1
+tier-inf-2-150 a=Infantry*18 b=Infantry*34 atier=2 btier=1
+tier-inf-2-180 a=Infantry*18 b=Infantry*40 atier=2 btier=1
+tier-inf-3-80 a=Infantry*13 b=Infantry*14 atier=3 btier=2
+tier-inf-3-100 a=Infantry*13 b=Infantry*18 atier=3 btier=2
+tier-inf-3-125 a=Infantry*13 b=Infantry*22 atier=3 btier=2
+tier-inf-3-150 a=Infantry*13 b=Infantry*27 atier=3 btier=2
+tier-inf-3-180 a=Infantry*13 b=Infantry*32 atier=3 btier=2
+tier-inf-4-80 a=Infantry*10 b=Infantry*10 atier=4 btier=3
+tier-inf-4-100 a=Infantry*10 b=Infantry*13 atier=4 btier=3
+tier-inf-4-125 a=Infantry*10 b=Infantry*16 atier=4 btier=3
+tier-inf-4-150 a=Infantry*10 b=Infantry*19 atier=4 btier=3
+tier-inf-4-180 a=Infantry*10 b=Infantry*23 atier=4 btier=3
+tier-arc-2-80 a=Archer*18 b=Archer*18 atier=2 btier=1
+tier-arc-2-100 a=Archer*18 b=Archer*22 atier=2 btier=1
+tier-arc-2-125 a=Archer*18 b=Archer*28 atier=2 btier=1
+tier-arc-2-150 a=Archer*18 b=Archer*34 atier=2 btier=1
+tier-arc-2-180 a=Archer*18 b=Archer*40 atier=2 btier=1
+tier-arc-3-80 a=Archer*13 b=Archer*14 atier=3 btier=2
+tier-arc-3-100 a=Archer*13 b=Archer*18 atier=3 btier=2
+tier-arc-3-125 a=Archer*13 b=Archer*22 atier=3 btier=2
+tier-arc-3-150 a=Archer*13 b=Archer*27 atier=3 btier=2
+tier-arc-3-180 a=Archer*13 b=Archer*32 atier=3 btier=2
+tier-arc-4-80 a=Archer*10 b=Archer*10 atier=4 btier=3
+tier-arc-4-100 a=Archer*10 b=Archer*13 atier=4 btier=3
+tier-arc-4-125 a=Archer*10 b=Archer*16 atier=4 btier=3
+tier-arc-4-150 a=Archer*10 b=Archer*19 atier=4 btier=3
+tier-arc-4-180 a=Archer*10 b=Archer*23 atier=4 btier=3
+tier-cav-2-80 a=Cavalry*11 b=Cavalry*11 atier=2 btier=1
+tier-cav-2-100 a=Cavalry*11 b=Cavalry*14 atier=2 btier=1
+tier-cav-2-125 a=Cavalry*11 b=Cavalry*17 atier=2 btier=1
+tier-cav-2-150 a=Cavalry*11 b=Cavalry*21 atier=2 btier=1
+tier-cav-2-180 a=Cavalry*11 b=Cavalry*25 atier=2 btier=1
+tier-cav-3-80 a=Cavalry*8 b=Cavalry*9 atier=3 btier=2
+tier-cav-3-100 a=Cavalry*8 b=Cavalry*11 atier=3 btier=2
+tier-cav-3-125 a=Cavalry*8 b=Cavalry*14 atier=3 btier=2
+tier-cav-3-150 a=Cavalry*8 b=Cavalry*16 atier=3 btier=2
+tier-cav-3-180 a=Cavalry*8 b=Cavalry*20 atier=3 btier=2
+tier-cav-4-80 a=Cavalry*6 b=Cavalry*7 atier=4 btier=3
+tier-cav-4-100 a=Cavalry*6 b=Cavalry*8 atier=4 btier=3
+tier-cav-4-125 a=Cavalry*6 b=Cavalry*10 atier=4 btier=3
+tier-cav-4-150 a=Cavalry*6 b=Cavalry*13 atier=4 btier=3
+tier-cav-4-180 a=Cavalry*6 b=Cavalry*15 atier=4 btier=3
+tier-mou-2-80 a=MountedArcher*10 b=MountedArcher*10 atier=2 btier=1
+tier-mou-2-100 a=MountedArcher*10 b=MountedArcher*13 atier=2 btier=1
+tier-mou-2-125 a=MountedArcher*10 b=MountedArcher*16 atier=2 btier=1
+tier-mou-2-150 a=MountedArcher*10 b=MountedArcher*19 atier=2 btier=1
+tier-mou-2-180 a=MountedArcher*10 b=MountedArcher*23 atier=2 btier=1
+tier-mou-3-80 a=MountedArcher*8 b=MountedArcher*8 atier=3 btier=2
+tier-mou-3-100 a=MountedArcher*8 b=MountedArcher*10 atier=3 btier=2
+tier-mou-3-125 a=MountedArcher*8 b=MountedArcher*13 atier=3 btier=2
+tier-mou-3-150 a=MountedArcher*8 b=MountedArcher*15 atier=3 btier=2
+tier-mou-3-180 a=MountedArcher*8 b=MountedArcher*19 atier=3 btier=2
+tier-mou-4-80 a=MountedArcher*6 b=MountedArcher*6 atier=4 btier=3
+tier-mou-4-100 a=MountedArcher*6 b=MountedArcher*8 atier=4 btier=3
+tier-mou-4-125 a=MountedArcher*6 b=MountedArcher*10 atier=4 btier=3
+tier-mou-4-150 a=MountedArcher*6 b=MountedArcher*12 atier=4 btier=3
+tier-mou-4-180 a=MountedArcher*6 b=MountedArcher*14 atier=4 btier=3
+tier-cat-2-80 a=Catapult*8 b=Catapult*8 atier=2 btier=1
+tier-cat-2-100 a=Catapult*8 b=Catapult*10 atier=2 btier=1
+tier-cat-2-125 a=Catapult*8 b=Catapult*12 atier=2 btier=1
+tier-cat-2-150 a=Catapult*8 b=Catapult*15 atier=2 btier=1
+tier-cat-2-180 a=Catapult*8 b=Catapult*18 atier=2 btier=1
+tier-cat-3-80 a=Catapult*6 b=Catapult*6 atier=3 btier=2
+tier-cat-3-100 a=Catapult*6 b=Catapult*8 atier=3 btier=2
+tier-cat-3-125 a=Catapult*6 b=Catapult*10 atier=3 btier=2
+tier-cat-3-150 a=Catapult*6 b=Catapult*12 atier=3 btier=2
+tier-cat-3-180 a=Catapult*6 b=Catapult*14 atier=3 btier=2
+tier-cat-4-80 a=Catapult*4 b=Catapult*5 atier=4 btier=3
+tier-cat-4-100 a=Catapult*4 b=Catapult*6 atier=4 btier=3
+tier-cat-4-125 a=Catapult*4 b=Catapult*7 atier=4 btier=3
+tier-cat-4-150 a=Catapult*4 b=Catapult*9 atier=4 btier=3
+tier-cat-4-180 a=Catapult*4 b=Catapult*10 atier=4 btier=3
+tier-usual-2-80 a=Infantry*5+Cavalry*4+MountedArcher*2+Archer*4 b=Infantry*5+Cavalry*4+MountedArcher*2+Archer*4 atier=2 btier=1
+tier-usual-2-100 a=Infantry*5+Cavalry*4+MountedArcher*2+Archer*4 b=Infantry*7+Cavalry*4+MountedArcher*2+Archer*4 atier=2 btier=1
+tier-usual-2-125 a=Infantry*5+Cavalry*4+MountedArcher*2+Archer*4 b=Infantry*8+Cavalry*6+MountedArcher*3+Archer*6 atier=2 btier=1
+tier-usual-2-150 a=Infantry*5+Cavalry*4+MountedArcher*2+Archer*4 b=Infantry*10+Cavalry*7+MountedArcher*3+Archer*7 atier=2 btier=1
+tier-usual-2-180 a=Infantry*5+Cavalry*4+MountedArcher*2+Archer*4 b=Infantry*12+Cavalry*8+MountedArcher*4+Archer*8 atier=2 btier=1
+tier-usual-3-80 a=Infantry*4+Cavalry*3+MountedArcher*1+Archer*3 b=Infantry*4+Cavalry*3+MountedArcher*1+Archer*3 atier=3 btier=2
+tier-usual-3-100 a=Infantry*4+Cavalry*3+MountedArcher*1+Archer*3 b=Infantry*5+Cavalry*4+MountedArcher*2+Archer*4 atier=3 btier=2
+tier-usual-3-125 a=Infantry*4+Cavalry*3+MountedArcher*1+Archer*3 b=Infantry*7+Cavalry*4+MountedArcher*2+Archer*4 atier=3 btier=2
+tier-usual-3-150 a=Infantry*4+Cavalry*3+MountedArcher*1+Archer*3 b=Infantry*8+Cavalry*5+MountedArcher*3+Archer*5 atier=3 btier=2
+tier-usual-3-180 a=Infantry*4+Cavalry*3+MountedArcher*1+Archer*3 b=Infantry*10+Cavalry*6+MountedArcher*3+Archer*6 atier=3 btier=2
+tier-usual-4-80 a=Infantry*3+Cavalry*2+MountedArcher*1+Archer*2 b=Infantry*3+Cavalry*2+MountedArcher*1+Archer*2 atier=4 btier=3
+tier-usual-4-100 a=Infantry*3+Cavalry*2+MountedArcher*1+Archer*2 b=Infantry*4+Cavalry*3+MountedArcher*1+Archer*3 atier=4 btier=3
+tier-usual-4-125 a=Infantry*3+Cavalry*2+MountedArcher*1+Archer*2 b=Infantry*5+Cavalry*3+MountedArcher*2+Archer*3 atier=4 btier=3
+tier-usual-4-150 a=Infantry*3+Cavalry*2+MountedArcher*1+Archer*2 b=Infantry*6+Cavalry*4+MountedArcher*2+Archer*4 atier=4 btier=3
+tier-usual-4-180 a=Infantry*3+Cavalry*2+MountedArcher*1+Archer*2 b=Infantry*7+Cavalry*5+MountedArcher*2+Archer*5 atier=4 btier=3
+tier-light-2-80 a=Warship*11 b=Warship*11 atier=2 btier=1 at=sea
+tier-light-2-100 a=Warship*11 b=Warship*14 atier=2 btier=1 at=sea
+tier-light-2-125 a=Warship*11 b=Warship*18 atier=2 btier=1 at=sea
+tier-light-2-150 a=Warship*11 b=Warship*21 atier=2 btier=1 at=sea
+tier-light-2-180 a=Warship*11 b=Warship*25 atier=2 btier=1 at=sea
+tier-light-3-80 a=Warship*9 b=Warship*9 atier=3 btier=2 at=sea
+tier-light-3-100 a=Warship*9 b=Warship*11 atier=3 btier=2 at=sea
+tier-light-3-125 a=Warship*9 b=Warship*14 atier=3 btier=2 at=sea
+tier-light-3-150 a=Warship*9 b=Warship*17 atier=3 btier=2 at=sea
+tier-light-3-180 a=Warship*9 b=Warship*20 atier=3 btier=2 at=sea
+tier-light-4-80 a=Warship*7 b=Warship*7 atier=4 btier=3 at=sea
+tier-light-4-100 a=Warship*7 b=Warship*9 atier=4 btier=3 at=sea
+tier-light-4-125 a=Warship*7 b=Warship*11 atier=4 btier=3 at=sea
+tier-light-4-150 a=Warship*7 b=Warship*13 atier=4 btier=3 at=sea
+tier-light-4-180 a=Warship*7 b=Warship*16 atier=4 btier=3 at=sea
+tier-heavy-2-80 a=HeavyWarship*6 b=HeavyWarship*6 atier=2 btier=1 at=sea
+tier-heavy-2-100 a=HeavyWarship*6 b=HeavyWarship*8 atier=2 btier=1 at=sea
+tier-heavy-2-125 a=HeavyWarship*6 b=HeavyWarship*10 atier=2 btier=1 at=sea
+tier-heavy-2-150 a=HeavyWarship*6 b=HeavyWarship*12 atier=2 btier=1 at=sea
+tier-heavy-2-180 a=HeavyWarship*6 b=HeavyWarship*14 atier=2 btier=1 at=sea
+tier-heavy-3-80 a=HeavyWarship*5 b=HeavyWarship*5 atier=3 btier=2 at=sea
+tier-heavy-3-100 a=HeavyWarship*5 b=HeavyWarship*6 atier=3 btier=2 at=sea
+tier-heavy-3-125 a=HeavyWarship*5 b=HeavyWarship*8 atier=3 btier=2 at=sea
+tier-heavy-3-150 a=HeavyWarship*5 b=HeavyWarship*10 atier=3 btier=2 at=sea
+tier-heavy-3-180 a=HeavyWarship*5 b=HeavyWarship*11 atier=3 btier=2 at=sea
+tier-heavy-4-80 a=HeavyWarship*4 b=HeavyWarship*4 atier=4 btier=3 at=sea
+tier-heavy-4-100 a=HeavyWarship*4 b=HeavyWarship*5 atier=4 btier=3 at=sea
+tier-heavy-4-125 a=HeavyWarship*4 b=HeavyWarship*6 atier=4 btier=3 at=sea
+tier-heavy-4-150 a=HeavyWarship*4 b=HeavyWarship*8 atier=4 btier=3 at=sea
+tier-heavy-4-180 a=HeavyWarship*4 b=HeavyWarship*9 atier=4 btier=3 at=sea
