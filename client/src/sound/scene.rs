@@ -110,7 +110,8 @@ impl Scene {
         let alarm = news.alarm().is_some();
         let mut fighting = !jump && alarm && !self.alarm;
         self.alarm = alarm;
-        if fighting {
+        // An air raid has a siren of its own (`watch_the_war`).
+        if fighting && !news.raided() {
             requests.notify(Cue::Alarm);
         }
         if !jump {
@@ -155,18 +156,46 @@ impl Scene {
             if entity.inside.is_some() {
                 continue;
             }
+            let shown = || {
+                fog.map_or(entity.owner == Some(me), |fog| {
+                    fog.shows(me, entity.owner, x, z)
+                })
+            };
+            if let Some(air) = entity.air.filter(|air| air.phase.airborne()) {
+                let speed = info
+                    .unit_def_of(entity.owner, UnitType::Squadron)
+                    .map_or(0.0, |def| def.speed);
+                let then = before.entities.binary_search_by_key(&entity.id, |e| e.id);
+                let then = then.ok().and_then(|i| before.entities[i].air);
+                let turns = then.is_some_and(|then| then.heading != air.heading);
+                let (at, level) = overhead(Vec2::new(x, z), air.heading.into(), speed, turns);
+                let source = listener.source(grid_to_screen(at.x, at.y));
+                if let Some(source) = source.filter(|_| shown()) {
+                    let era = info.look_era(entity.owner, UnitType::Squadron);
+                    let volume = source.volume * level;
+                    requests.offer(
+                        passing(UnitType::Squadron, era, false),
+                        Source { volume, ..source },
+                    );
+                }
+                continue;
+            }
             let Some(source) = listener.source(grid_to_screen(x, z)) else {
                 continue;
             };
-            if !fog.map_or(entity.owner == Some(me), |fog| {
-                fog.shows(me, entity.owner, x, z)
-            }) {
+            if !shown() {
                 continue;
             }
             let unit = match entity.entity_type {
                 EntityType::Building(kind) => {
                     if entity.construction.is_none() && entity.assimilating.is_none() {
-                        if let Some(cue) = workshop(kind, info.era_of(entity.owner)) {
+                        let cue = workshop(kind, info.era_of(entity.owner));
+                        // An airfield is heard while there is anyone at home.
+                        let home = || {
+                            let mut flights = now.entities.iter().filter_map(|e| e.air);
+                            flights.any(|a| a.base == Some(entity.id) && !a.phase.airborne())
+                        };
+                        if let Some(cue) = cue.filter(|&cue| cue != Cue::Airfield || home()) {
                             requests.offer(cue, source);
                         }
                     }
@@ -241,6 +270,25 @@ impl Scene {
     }
 }
 
+/// Seconds after it begins that the sound of aircraft going over is at its
+/// height (`biplanes` and `jets` in `tools/audio/aircraft.py`).
+const OVERHEAD: f32 = 1.8;
+/// How loud one is that circles, beside one that goes over. It may go on for
+/// as long as the player likes.
+const CIRCLING: f32 = 0.45;
+
+/// Where a squadron is to be heard from that is `at` this place, flying this
+/// way and this fast, and how loud: where it is about to be, so that it is
+/// heard coming and is loudest as it passes. One that `turns` is going
+/// round, and stays about where it is.
+fn overhead(at: Vec2, heading: Vec2, speed: f32, turns: bool) -> (Vec2, f32) {
+    if turns {
+        (at, CIRCLING)
+    } else {
+        (at + heading * speed * OVERHEAD, 1.0)
+    }
+}
+
 /// The countdown everyone sees, in whole seconds left.
 fn countdown(world: &WorldSnapshot, tick_rate: u32) -> Option<u64> {
     world
@@ -265,6 +313,7 @@ fn workshop(kind: BuildingType, era: u8) -> Option<Cue> {
         BuildingType::LumberMill => Cue::Mill,
         BuildingType::Dockyard => Cue::Harbor,
         BuildingType::Refinery => Cue::Refinery,
+        BuildingType::Airfield => Cue::Airfield,
         // It keeps tanks in the last era, and no horses.
         BuildingType::Stable if era < 4 => Cue::Stable,
         _ => return None,
@@ -306,7 +355,8 @@ fn passing(unit: UnitType, era: u8, afloat: bool) -> Cue {
         Cavalry | MountedArcher | Catapult | Trebuchet | Caravan if era >= 4 => Cue::Engine,
         Cavalry | MountedArcher => Cue::Hoof,
         Catapult | Trebuchet | Caravan => Cue::Wheels,
-        Squadron => Cue::Engine,
+        Squadron if era >= 4 => Cue::Jets,
+        Squadron => Cue::Biplanes,
         Citizen | Infantry | Scout | Archer | Scholar | Merchant => Cue::Step,
     }
 }
@@ -360,6 +410,21 @@ mod tests {
         assert_eq!(passing(HeavyWarship, 1, true), Cue::Oars);
         assert_eq!(passing(HeavyWarship, 3, true), Cue::Steamer);
         assert_eq!(passing(Infantry, 4, true), Cue::Oars);
+    }
+
+    #[test]
+    fn aircraft_are_heard_coming_and_a_circling_one_where_it_is() {
+        use UnitType::Squadron;
+        assert_eq!(passing(Squadron, 3, false), Cue::Biplanes);
+        assert_eq!(passing(Squadron, 4, false), Cue::Jets);
+        let at = Vec2::new(10., 4.);
+        // Loudest as it goes over, which is where it will be by then.
+        let (ahead, level) = overhead(at, Vec2::Y, 9., false);
+        assert!(ahead.distance(at + Vec2::Y * 9. * OVERHEAD) < 1e-3 && level == 1.);
+        // Going round it never gets there, and it may go on for hours.
+        let (there, level) = overhead(at, Vec2::Y, 9., true);
+        assert!(there == at && level < 0.6);
+        assert_eq!(workshop(BuildingType::Airfield, 3), Some(Cue::Airfield));
     }
 
     #[test]
@@ -484,5 +549,87 @@ mod snapshot_tests {
             .current_age = AgeId("medieval_age".into());
         session.show(world, true);
         assert!(sample(&session, &selection).is_empty(), "correction");
+    }
+
+    #[test]
+    fn an_airfield_is_heard_while_someone_is_home_and_aircraft_where_they_are_seen() {
+        use crate::input::sorties::tests::{airfield, squadron};
+        use shared::AirPhase::{Covering, Ready};
+        let mut session = SimSession::default();
+        session.start_skirmish(20, 101, &SkirmishSetup::against_ai(1, AiDifficulty::Easy));
+        let mut world = session.current.clone().unwrap();
+        let mut scene = Scene::default();
+        let fog = FogOfWar::new(64, default(), default());
+        let mut heard = |entities: Vec<shared::EntitySnapshot>| {
+            world.tick += 1;
+            world.entities = entities;
+            session.show(world.clone(), false);
+            let mut requests = Requests::default();
+            let listener = Listener {
+                center: Vec2::ZERO,
+                half: Vec2::splat(900.),
+                zoom: 1.0,
+            };
+            scene.collect(
+                &session,
+                &SelectionState::default(),
+                &BattleNews::default(),
+                Some(&fog),
+                None,
+                &listener,
+                std::iter::empty(),
+                &mut requests,
+            );
+            let mut cues: Vec<Cue> = requests.best.into_keys().collect();
+            cues.sort_by_key(|&cue| cue as u8);
+            cues
+        };
+        let base = || airfield(1, 0.);
+        assert_eq!(heard(vec![base()]), []);
+        assert_eq!(heard(vec![base()]), [], "nobody is home");
+        assert_eq!(heard(vec![base(), squadron(2, 1, Ready)]), [Cue::Airfield]);
+        // Off it goes: what is heard is that.
+        let mut away = squadron(2, 1, Covering);
+        away.position = [6., 0., 0.];
+        assert_eq!(heard(vec![base(), away.clone()]), [Cue::Biplanes]);
+        // A rival's, over land that the player doesn't see.
+        away.owner = Some(PlayerId(2));
+        assert_eq!(heard(vec![base(), away]), []);
+    }
+
+    #[test]
+    fn the_alarm_is_for_a_battle_and_an_air_raid_has_its_siren() {
+        for raid in [false, true] {
+            let mut session = SimSession::default();
+            session.start_skirmish(20, 101, &SkirmishSetup::against_ai(1, AiDifficulty::Easy));
+            let mut world = session.current.clone().unwrap();
+            let mut scene = Scene::default();
+            let mut heard = |session: &SimSession, news: &BattleNews| {
+                let mut requests = Requests::default();
+                let listener = Listener {
+                    center: Vec2::ZERO,
+                    half: Vec2::splat(250.),
+                    zoom: 1.0,
+                };
+                // Music for a fight, either way.
+                let battle = scene.collect(
+                    session,
+                    &SelectionState::default(),
+                    news,
+                    None,
+                    None,
+                    &listener,
+                    std::iter::empty(),
+                    &mut requests,
+                );
+                (battle, requests.best.contains_key(&Cue::Alarm))
+            };
+            let mut news = BattleNews::default();
+            assert_eq!(heard(&session, &news), (false, false));
+            world.tick += 1;
+            session.show(world, false);
+            news.alarm_at(vec![Vec2::ZERO], raid);
+            assert_eq!(heard(&session, &news), (true, !raid));
+        }
     }
 }

@@ -409,6 +409,8 @@ fn attack_sites(snapshot: &shared::WorldSnapshot, me: PlayerId) -> Vec<Vec2> {
 struct Alarm {
     sites: Vec<Vec2>,
     age: f32,
+    /// Whether it is aircraft on their way.
+    raid: bool,
 }
 
 /// What the player has been told, and what the last snapshot looked like.
@@ -527,6 +529,18 @@ impl BattleNews {
         let alarm = self.alarm.as_ref()?;
         let fade = (NOTICE_SECONDS - alarm.age).clamp(0.0, 1.0);
         Some((&alarm.sites, alarm.age, fade))
+    }
+
+    /// Whether that is of aircraft on their way.
+    pub(crate) fn raided(&self) -> bool {
+        self.alarm.as_ref().is_some_and(|alarm| alarm.raid)
+    }
+
+    /// Raise it, for a test.
+    #[cfg(test)]
+    pub(crate) fn alarm_at(&mut self, sites: Vec<Vec2>, raid: bool) {
+        let age = 0.0;
+        self.alarm = Some(Alarm { sites, age, raid });
     }
 
     pub(crate) fn tell(&mut self, text: impl Into<String>, colour: egui::Color32) {
@@ -795,7 +809,11 @@ pub fn watch_the_war(
         if !sites.is_empty() {
             news.tell("You are under attack!", palette::DANGER);
             news.alarm_in = ALARM_EVERY;
-            news.alarm = Some(Alarm { sites, age: 0.0 });
+            news.alarm = Some(Alarm {
+                sites,
+                age: 0.0,
+                raid: false,
+            });
         }
     }
 
@@ -803,7 +821,12 @@ pub fn watch_the_war(
     let named = |kind| session.info.as_ref()?.name_of(kind, Some(me));
     if let Some((text, sites)) = news.raids.look(snapshot, me, named) {
         news.tell(text, palette::DANGER);
-        news.alarm = Some(Alarm { sites, age: 0.0 });
+        told.write(Told(Cue::Siren));
+        news.alarm = Some(Alarm {
+            sites,
+            age: 0.0,
+            raid: true,
+        });
     }
 }
 
@@ -1612,6 +1635,45 @@ pub(super) mod tests {
                 Tone::Good
             )]
         );
+    }
+
+    #[test]
+    fn a_raid_on_its_way_is_told_of_by_a_siren() {
+        use crate::input::sorties::tests::squadron;
+        use PlayerStatus::Playing;
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+            .init_state::<GameState>()
+            .init_resource::<crate::session::MatchRoster>()
+            .init_resource::<SelectionState>()
+            .init_resource::<BattleNews>()
+            .insert_non_send(SimSession::default())
+            .add_message::<Told>()
+            .add_systems(Update, watch_the_war);
+        let mut tick = 0;
+        // What is heard as these are seen, and whether the alarm on the
+        // minimap is of a raid.
+        let mut see = |entities: Vec<shared::EntitySnapshot>| {
+            tick += 1;
+            let mut snapshot = world(tick, &[(ME, Playing), (RIVAL, Playing)]);
+            snapshot.entities = entities;
+            app.world_mut().non_send_mut::<SimSession>().current = Some(snapshot);
+            app.update();
+            let mut told = app.world_mut().resource_mut::<Messages<Told>>();
+            let heard: Vec<Cue> = told.drain().map(|Told(cue)| cue).collect();
+            (heard, app.world().resource::<BattleNews>().raided())
+        };
+        let mine = || soldier(1, ME, (0.0, 0.0), None);
+        let mut raider = squadron(2, 9, shared::AirPhase::Raiding);
+        raider.owner = Some(RIVAL);
+        raider.position = [40.0, 0.0, 0.0];
+        raider.air.as_mut().unwrap().target = Some(EntityId(1));
+        assert_eq!(see(vec![mine()]), (vec![], false));
+        assert_eq!(see(vec![mine(), raider.clone()]), (vec![Cue::Siren], true));
+        // Once.
+        raider.position = [20.0, 0.0, 0.0];
+        assert_eq!(see(vec![mine(), raider]), (vec![], true));
     }
 
     /// A soldier of `owner`'s at grid `at`, fighting `fight` if any: its

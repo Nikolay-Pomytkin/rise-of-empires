@@ -1,20 +1,19 @@
-"""Render the sounds of aircraft: engines overhead, bombs, and guns that point up.
+"""Render the sounds of aircraft: engines overhead, bombs, guns that point up,
+and the siren that says a raid is coming.
 
 python3 tools/audio/aircraft.py [name ...]
 
-Nothing plays these yet. They are written to tools/audio/aircraft, ready for
-client/assets/audio and a row each in cues.rs once squadrons fly:
-
-biplanes, jets      a squadron in flight, the first until the Modern Age
-airfield            work: squadrons on the ground there
+biplanes, jets      a squadron in flight, the first until the Modern Age. It is
+                    at its loudest 1.8 seconds in (`OVERHEAD` in scene.rs)
+airfield            work: squadrons at home
 bomb_falls          as a load of bombs is let go: they fall for 0.6 seconds
-bomb, _2, _3        as it lands, in place of `blast`
+bomb, _2, _3        as it lands
 flak, _2, _3        an anti-air gun's burst, one every half second
 airburst, _2        its shells going off among the aircraft
-shot_down           a squadron losing its last plane
+shot_down           the last plane of a squadron: it hits the ground 2.35
+                    seconds in (`bring_down` in aircraft.rs)
+siren               aircraft on their way to something of the player's
 """
-
-from pathlib import Path
 
 import acoustics
 import numpy as np
@@ -24,7 +23,6 @@ from acoustics import (
 )
 from instruments import band
 
-acoustics.OUT = Path(__file__).resolve().parent / "aircraft"
 AIR = 340.0
 
 
@@ -215,6 +213,26 @@ def shot_down():
     place(x, 2.35, thump(55, 0.5, 1.3), 1.4)
     place(x, 2.4, modes(310, [1, 1.7, 2.9, 4.3], [0.3, 0.25, 0.2, 0.12], [1, 0.7, 0.5, 0.3], 0.4), 0.35)
     return outdoors(x, 0.18, 0.4, 0.8, 1600)
+
+
+# A raid on its way: a siren wound up by hand, eased, wound up again and let go,
+# somewhere in the town. Its two rows of ports are a minor third apart.
+@sound("siren", -13.5)
+def siren():
+    n = 4.4
+    t = time(n)
+    wind = rise(t, 1.25) - 0.36 * rise(t - 1.35, 0.6) + 0.36 * rise(t - 1.95, 0.65) - 0.8 * rise(t - 2.85, 1.55)
+    pitch = (150 + 290 * wind) * (1 + 0.003 * wander(n, 0.12, -1, 1))
+    x = blank(n)
+    for ports, level in [(1.0, 1.0), (1.2, 0.85)]:
+        phase = np.cumsum(pitch * ports) / RATE + acoustics.rng.random()
+        tone = sum(h**-1.05 * np.sin(TAU * h * phase + 0.6 * h) for h in range(1, 14))
+        # Air let through in puffs, one for each port that passes.
+        puffs = (0.5 + 0.5 * np.sin(TAU * phase)) ** 3
+        x += level * (tone + 0.55 * puffs * noise(n, 500, 5200))
+    # It is louder the faster it turns.
+    x *= (0.12 + 0.88 * np.clip(wind, 0, 1)) ** 1.4 * rise(t, 0.15) * rise(t[::-1], 0.8)
+    return outdoors(far(x, 55), 0.2, 0.38, 0.9, 2100)
 
 
 if __name__ == "__main__":
