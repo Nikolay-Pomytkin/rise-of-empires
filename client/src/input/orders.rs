@@ -69,6 +69,9 @@ pub(crate) struct Feedback {
     pub(crate) refusals: u64,
     attack: Option<(EntityId, f32)>,
     notice: Option<(&'static str, f32)>,
+    /// Foundations the player took back: gone by their own order, so no
+    /// loss (`ui/event_log.rs`).
+    pub(crate) taken_back: BTreeSet<EntityId>,
 }
 
 impl Feedback {
@@ -142,6 +145,10 @@ impl Feedback {
             Explore { scouts } => (scouts, None),
             Trade { caravans, .. } => (caravans, None),
             Exploit { merchants, .. } => (merchants, None),
+            CancelFoundation { sites } => {
+                self.taken_back.extend(sites);
+                return;
+            }
             Queue { order, .. } => {
                 // What they are doing now goes on.
                 if let UnitOrder::Attack(target) = order {

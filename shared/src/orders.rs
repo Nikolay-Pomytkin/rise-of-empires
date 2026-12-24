@@ -210,6 +210,7 @@ impl GameCommand {
             | GameCommand::Ungarrison { .. }
             | GameCommand::ReachAge { .. }
             | GameCommand::Delete { .. }
+            | GameCommand::CancelFoundation { .. }
             | GameCommand::Exchange { .. }
             | GameCommand::SetStance { .. }
             | GameCommand::Resign

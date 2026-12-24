@@ -88,12 +88,13 @@ fn name(command: &GameCommand) -> &'static str {
         GameCommand::BuildWall { .. } => "BuildWall",
         GameCommand::Resign => "Resign",
         GameCommand::UpgradeGate { .. } => "UpgradeGate",
+        GameCommand::CancelFoundation { .. } => "CancelFoundation",
         GameCommand::Queue { .. } => "Queue",
     }
 }
 
 /// Every order's [`name`].
-pub const ORDERS: [&str; 26] = [
+pub const ORDERS: [&str; 27] = [
     "Move",
     "Work",
     "Build",
@@ -119,6 +120,7 @@ pub const ORDERS: [&str; 26] = [
     "BuildWall",
     "Resign",
     "UpgradeGate",
+    "CancelFoundation",
     "Queue",
 ];
 
@@ -349,7 +351,7 @@ impl View<'_> {
         let citizens = |u| u == UnitType::Citizen;
         let any = |_: UnitType| true;
         let trainers = |b| !self.trains(b).is_empty();
-        match dice.below(200) {
+        match dice.below(205) {
             0..=9 => GameCommand::Move {
                 entities: self.crowd(dice, me, any),
                 target_x,
@@ -481,7 +483,15 @@ impl View<'_> {
                 from: self.tile(dice, me),
                 to: self.tile(dice, me),
             },
-            180..=199 => GameCommand::Queue {
+            180..=184 => {
+                let sites = self.owned(me).filter(|e| e.construction.is_some());
+                let sites: Vec<EntityId> = sites.map(|site| site.id).collect();
+                let one = dice.pick(&sites).filter(|_| !dice.one_in(8));
+                GameCommand::CancelFoundation {
+                    sites: vec![one.unwrap_or_else(|| self.thing(dice, me))],
+                }
+            }
+            185..=204 => GameCommand::Queue {
                 units: self.crowd(dice, me, any),
                 order: self.waiting(dice, me),
             },

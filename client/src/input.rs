@@ -345,9 +345,8 @@ pub fn handle_pointer(
             entities: selection.selected.clone(),
         });
     } else if DELETE_KEYS.iter().any(|&key| keyboard.just_pressed(key)) {
-        let doomed = own_units_selected(&session, &selection);
-        if !doomed.is_empty() {
-            session.enqueue(GameCommand::Delete { entities: doomed });
+        if let Some(order) = delete_order(&session, &selection) {
+            session.enqueue(order);
         }
     } else if keyboard.just_pressed(KeyCode::KeyA)
         && !fighters.is_empty()
@@ -797,9 +796,37 @@ fn trainers_only(session: &SimSession, selection: &SelectionState) -> Vec<Entity
         .collect()
 }
 
-/// The keys that delete the selected units: Delete, and Backspace, which is
-/// what a Mac keyboard's delete key sends.
+/// The keys that delete the selected units, or take back the selected
+/// foundations: Delete, and Backspace, which is what a Mac keyboard's delete
+/// key sends.
 const DELETE_KEYS: [KeyCode; 2] = [KeyCode::Delete, KeyCode::Backspace];
+
+/// What the Delete key orders. With a foundation of the player's among the
+/// selection it takes that back and spares any units: a slip of the key costs
+/// no more than it has to. Finished buildings it never touches.
+fn delete_order(session: &SimSession, selection: &SelectionState) -> Option<GameCommand> {
+    let snapshot = session.current.as_ref()?;
+    let sites = own_foundations(snapshot, &selection.selected, selection.active_player);
+    if !sites.is_empty() {
+        return Some(GameCommand::CancelFoundation { sites });
+    }
+    let entities = own_units(snapshot, &selection.selected, selection.active_player);
+    (!entities.is_empty()).then_some(GameCommand::Delete { entities })
+}
+
+/// Which of `selected` are foundations of `player`'s, in the order selected.
+fn own_foundations(
+    snapshot: &shared::WorldSnapshot,
+    selected: &[EntityId],
+    player: PlayerId,
+) -> Vec<EntityId> {
+    selected
+        .iter()
+        .filter_map(|id| lookup(snapshot, *id))
+        .filter(|e| e.owner == Some(player) && e.construction.is_some())
+        .map(|e| e.id)
+        .collect()
+}
 
 /// The selected units of the player's own, which they may delete.
 pub fn own_units_selected(session: &SimSession, selection: &SelectionState) -> Vec<EntityId> {
@@ -1039,6 +1066,54 @@ mod tests {
             own_units(&snapshot, &selected, me),
             vec![EntityId::new(5), EntityId::new(1)]
         );
+    }
+
+    #[test]
+    fn delete_takes_back_foundations_and_never_a_finished_building() {
+        let me = PlayerId::PLAYER_1;
+        let barracks = EntityType::Building(BuildingType::Barracks);
+        let site = |id, owner| EntitySnapshot {
+            construction: Some(0.4),
+            ..entity(id, barracks, owner)
+        };
+        let mut snapshot = WorldSnapshot::new(0);
+        snapshot.entities = vec![
+            entity(1, EntityType::Unit(UnitType::Citizen), me),
+            // Finished, and nearly brought down.
+            EntitySnapshot {
+                health: Some((1, 1500)),
+                ..entity(2, barracks, me)
+            },
+            site(3, me),
+            site(4, PlayerId::PLAYER_2),
+            site(5, me),
+        ];
+        let mut session = SimSession::default();
+        session.current = Some(snapshot);
+        let ids = |list: &[u64]| list.iter().map(|id| EntityId::new(*id)).collect::<Vec<_>>();
+        let press = |selected: &[u64]| {
+            let selection = SelectionState {
+                selected: ids(selected),
+                active_player: me,
+            };
+            delete_order(&session, &selection)
+        };
+        assert!(matches!(
+            press(&[5, 3]),
+            Some(GameCommand::CancelFoundation { sites }) if sites == ids(&[5, 3])
+        ));
+        // With units among them, only the foundation goes.
+        assert!(matches!(
+            press(&[1, 2, 3]),
+            Some(GameCommand::CancelFoundation { sites }) if sites == ids(&[3])
+        ));
+        assert!(matches!(
+            press(&[1, 2]),
+            Some(GameCommand::Delete { entities }) if entities == ids(&[1])
+        ));
+        for spared in [&[2][..], &[4], &[]] {
+            assert!(press(spared).is_none(), "{spared:?}");
+        }
     }
 
     #[test]

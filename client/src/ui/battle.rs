@@ -153,6 +153,22 @@ fn wonders_heard(
     heard
 }
 
+/// A foundation can be taken back and laid again, for nothing. The world is
+/// told the first time an empire begins a wonder (`begun`) and not again, or
+/// one player could keep everyone else's notices full: a foundation of one
+/// begun before counts as seen `before`.
+fn known_as_begun(
+    begun: &mut BTreeSet<(BuildingType, Option<PlayerId>)>,
+    before: &mut BTreeMap<EntityId, WonderSeen>,
+    now: &BTreeMap<EntityId, WonderSeen>,
+) {
+    for (id, wonder) in now.iter().filter(|(_, wonder)| !wonder.finished) {
+        if !begun.insert((wonder.kind, wonder.owner)) {
+            before.entry(*id).or_insert(*wonder);
+        }
+    }
+}
+
 /// In a match won by wonders: who has come within one wonder of winning
 /// between two looks (the wonders each player holds that count), as notices
 /// for `me`. Empires are named by `name`.
@@ -401,6 +417,8 @@ pub struct BattleNews {
     cities: BTreeMap<EntityId, Option<PlayerId>>,
     /// Every wonder, finished or going up, as last seen.
     wonders: BTreeMap<EntityId, WonderSeen>,
+    /// Who was told of as having begun which wonder.
+    begun: BTreeSet<(BuildingType, Option<PlayerId>)>,
     /// In a match won by wonders, the wonders each player held that count
     /// towards the win, as last seen.
     wonders_held: BTreeMap<PlayerId, u32>,
@@ -612,6 +630,8 @@ pub fn watch_the_war(
             ))
         })
         .collect();
+    let news = &mut *news;
+    known_as_begun(&mut news.begun, &mut news.wonders, &wonders);
     if !first {
         for (text, tone) in wonder_news(&news.wonders, &wonders, me, |p| roster.empire_name(p)) {
             news.tell(text, tone.colour());
@@ -1449,6 +1469,42 @@ pub(super) mod tests {
         );
         // Nothing more while it stands.
         assert!(wonder_news(&finished, &finished, ME, name).is_empty());
+    }
+
+    #[test]
+    fn a_wonder_taken_back_and_laid_again_is_told_of_once() {
+        let library = BuildingType::GreatLibrary;
+        let mut begun = BTreeSet::new();
+        let mut before = BTreeMap::new();
+        let mut told = Vec::new();
+        for now in [
+            // Laid, taken back, laid again; then another empire's; then the
+            // first is finished.
+            vec![(7, seen(library, RIVAL, false))],
+            vec![],
+            vec![(8, seen(library, RIVAL, false))],
+            vec![
+                (8, seen(library, RIVAL, false)),
+                (9, seen(library, PlayerId(3), false)),
+            ],
+            vec![(8, seen(library, RIVAL, true))],
+        ] {
+            let now: BTreeMap<_, _> = now
+                .into_iter()
+                .map(|(id, wonder)| (EntityId(id), wonder))
+                .collect();
+            known_as_begun(&mut begun, &mut before, &now);
+            let news = wonder_news(&before, &now, ME, name);
+            told.push(news.into_iter().map(|(text, _)| text).collect::<Vec<_>>());
+            before = now;
+        }
+        let begins = |empire| {
+            vec![format!(
+                "The Empire of {empire} has begun the Great Library."
+            )]
+        };
+        assert_eq!(told[..4], [begins(2), vec![], vec![], begins(3)]);
+        assert_eq!(told[4], ["The Empire of 2 has finished the Great Library!"]);
     }
 
     #[test]

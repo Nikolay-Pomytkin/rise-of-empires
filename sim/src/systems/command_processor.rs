@@ -15,10 +15,10 @@ use crate::{
     components::*,
     data::{GameData, PlayerModifiers},
     systems::{
-        assign_build, become_unit, formation_spots, free_slot, free_spot, garrison_exits,
-        nearest_other, occupied_slots, order_queue, reaches, remove_unit, revealed, route_tiles_of,
-        spawn_building, spots_taken, trade_posts, work_spot, DueOrders, Obstacles, Post, Roads,
-        TerritoryMap, PATROL_MIN,
+        assign_build, become_unit, formation_spots, foundation::cancel_foundations, free_slot,
+        free_spot, garrison_exits, nearest_other, occupied_slots, order_queue, reaches,
+        remove_unit, revealed, route_tiles_of, spawn_building, spots_taken, trade_posts, work_spot,
+        DueOrders, Obstacles, Post, Roads, TerritoryMap, PATROL_MIN,
     },
     world::{
         Cheats, CommandBuffer, EntityIdGenerator, MapRares, Requirements, SimWorld, WorldMap,
@@ -41,7 +41,7 @@ fn sanitize_target(x: f32, z: f32) -> Option<(f32, f32)> {
     ))
 }
 
-type Units<'w, 's> = Query<
+pub(super) type Units<'w, 's> = Query<
     'w,
     's,
     (
@@ -59,7 +59,7 @@ type Units<'w, 's> = Query<
 /// the first look for free fish sites of their own, in tiles.
 const FISH_SPREAD: f32 = 10.0;
 
-type Buildings<'w, 's> = Query<
+pub(super) type Buildings<'w, 's> = Query<
     'w,
     's,
     (
@@ -156,11 +156,7 @@ pub fn process_commands(
     let mut book = order_queue::OrderBook::default();
 
     // Nodes a workplace already claimed, which placement rules skip.
-    let claimed: std::collections::BTreeSet<EntityId> = buildings
-        .iter()
-        .filter_map(|(.., workplace, _)| workplace)
-        .flat_map(|workplace| workplace.nodes.iter().map(|claim| claim.node))
-        .collect();
+    let mut claimed = claimed_nodes(&sim_world, &buildings);
     // Buildings laid this tick are spawned through deferred commands, so the
     // building query can't see them yet.
     let mut laid_this_tick: Vec<PlacedBuilding> = Vec::new();
@@ -557,9 +553,13 @@ pub fn process_commands(
                     }
                 }
                 if def.is_wonder() {
-                    let standing = buildings.iter().map(|(_, owner, b, _, _, site, ..)| {
-                        (b.building_type, Some(owner.player_id), site.is_none())
-                    });
+                    let standing = buildings
+                        .iter()
+                        // One taken back this tick is still in the query.
+                        .filter(|(sim, ..)| sim_world.get_bevy_entity(sim.id).is_some())
+                        .map(|(_, owner, b, _, _, site, ..)| {
+                            (b.building_type, Some(owner.player_id), site.is_none())
+                        });
                     let laid = laid_this_tick.iter().map(|laid| match laid.occupant.kind {
                         OccupantKind::Building(kind) => (kind, laid.occupant.owner, false),
                         OccupantKind::Resource(_) | OccupantKind::Rare => {
@@ -1465,6 +1465,23 @@ pub fn process_commands(
                 }
             }
 
+            GameCommand::CancelFoundation { sites } => {
+                let any = cancel_foundations(
+                    &mut commands,
+                    &mut sim_world,
+                    &game_data,
+                    &mut units,
+                    &fighters,
+                    &buildings,
+                    player,
+                    &sites,
+                );
+                if any {
+                    // Their nodes are free for whatever is laid next.
+                    claimed = claimed_nodes(&sim_world, &buildings);
+                }
+            }
+
             GameCommand::Exchange {
                 market,
                 resource,
@@ -1594,6 +1611,20 @@ fn standing_buildings<'a>(buildings: &'a Buildings) -> impl Iterator<Item = Plac
                 claimed: false,
             },
         })
+}
+
+/// The resource nodes that workplaces have claimed.
+fn claimed_nodes(
+    sim_world: &SimWorld,
+    buildings: &Buildings,
+) -> std::collections::BTreeSet<EntityId> {
+    buildings
+        .iter()
+        // One removed earlier this tick is still in the query.
+        .filter(|(sim, ..)| sim_world.get_bevy_entity(sim.id).is_some())
+        .filter_map(|(.., workplace, _)| workplace)
+        .flat_map(|workplace| workplace.nodes.iter().map(|claim| claim.node))
+        .collect()
 }
 
 /// Everything a new building may not overlap: every building, resource

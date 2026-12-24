@@ -393,6 +393,14 @@ pub enum GameCommand {
         upgrade: GateUpgrade,
     },
 
+    /// Take back some of the player's own foundations: buildings laid and
+    /// not finished yet. Each is gone at once, and what has not been built
+    /// of it is paid back ([`crate::foundation_refund`]), as far as there is
+    /// room in store. Its builders stop, or go on to the next piece of a
+    /// wall. A finished building is left alone, however damaged, and so is
+    /// a foundation in a city that has not settled in under its new owner.
+    CancelFoundation { sites: Vec<EntityId> },
+
     /// Add an order to the end of what `units` are doing. Each carries out
     /// its orders one after another, and there may be
     /// [`crate::MOST_WAITING`] waiting. Work that never ends by itself
