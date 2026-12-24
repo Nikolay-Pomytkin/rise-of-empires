@@ -378,12 +378,17 @@ pub fn track_events(
     let (Some(snapshot), Some(info)) = (session.current.as_ref(), session.info.as_ref()) else {
         return;
     };
-    let now = Seen::of(snapshot, session.player);
     let key = (session.seed, snapshot.tick);
-    let before = match &log.seen {
-        // A new match, or the same snapshot: start over or wait.
-        Some((seed, tick, _)) if *seed == key.0 && *tick == key.1 => return,
-        Some((seed, tick, before)) if *seed == key.0 && *tick < key.1 => before.clone(),
+    let last = log.seen.take();
+    // Most frames show the snapshot of the one before: nothing to look at.
+    if matches!(&last, Some((seed, tick, _)) if (*seed, *tick) == key) {
+        log.seen = last;
+        return;
+    }
+    let now = Seen::of(snapshot, session.player);
+    let before = match last {
+        Some((seed, tick, before)) if seed == key.0 && tick < key.1 => before,
+        // A new match: start over.
         _ => {
             log.lines.clear();
             log.seen = Some((key.0, key.1, now));
