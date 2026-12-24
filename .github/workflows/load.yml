@@ -1,0 +1,80 @@
+# Measures how many matches a server carries. Throwaway: this branch is
+# written anew for every run and never merged.
+name: Server load
+
+on:
+  push:
+    branches: ['lab/load-**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      jobs: ${{ steps.jobs.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: server-load-${{ runner.os }}-1.100.1-${{ hashFiles('Cargo.lock') }}
+      - name: Build
+        run: |
+          cargo test --locked --profile server-release -p rise-server --test load --no-run 2>&1 | tee build.txt
+          mkdir -p programs
+          cp target/server-release/rise-server programs/
+          cp "$(sed -n 's/.*Executable tests\/load.rs (\(.*\))/\1/p' build.txt)" programs/load
+          ls -la programs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: programs
+          path: programs
+      - id: jobs
+        run: echo "jobs=$(jq -Rcs 'split("\n") | map(select(. != ""))' .github/load-jobs.txt)" >> "$GITHUB_OUTPUT"
+
+  play:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        job: ${{ fromJSON(needs.build.outputs.jobs) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: programs
+          path: programs
+      - name: Play
+        env:
+          JOB: ${{ matrix.job }}
+        run: |
+          mkdir -p out target/server-release; cp programs/rise-server target/server-release/; chmod +x programs/* target/server-release/*
+          ulimit -n 65536
+          # The name of the output, settings, and the test.
+          read -r name rest <<< "$JOB"; settings=$(tr ' ' '\n' <<< "$rest" | grep = || true); test=$(tr ' ' '\n' <<< "$rest" | grep -v = )
+          { echo "== $JOB"; lscpu | grep -E 'Model name|^CPU\(s\)|Thread|L3'; free -m | sed -n 2p; } > "out/$name.txt"
+          cd server && env $settings ../programs/load --ignored --nocapture --exact $test >> "../out/$name.txt" 2>&1; echo "== exit $?" >> "../out/$name.txt"
+          tail -80 "../out/$name.txt"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: tests-${{ strategy.job-index }}
+          path: out

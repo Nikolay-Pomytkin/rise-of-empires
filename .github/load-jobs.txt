@@ -1,0 +1,4 @@
+cost-8 LOAD_PLAYERS=8 LOAD_MINUTES=60 a_match_by_the_minute
+fit-40 LOAD_MATCHES=40 LOAD_MINUTES=4 LOAD_SERVER_CPUS=0,1 LOAD_OWN_CPUS=2,3 matches_at_once
+cost-2 LOAD_PLAYERS=2 LOAD_MINUTES=60 a_match_by_the_minute
+cost-4 LOAD_PLAYERS=4 LOAD_MINUTES=60 a_match_by_the_minute
