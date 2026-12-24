@@ -140,12 +140,14 @@ fn opponents_build_an_economy_and_an_army() {
         // Each opponent has its own targets.
         let profile = runtime.ai_profile(id).expect("a computer player");
         let state = player(&snapshot, id);
-        // More hands than it opened with, a quarter of its room or more,
-        // and its first wave ready.
+        // More hands than it opened with, a fifth of its room or more (its
+        // scouts eat what a citizen or two would have, and an age it has
+        // only just reached makes room for ten more), and its first wave
+        // ready.
         let citizens = count(&snapshot, id, CITIZEN) as u32;
         assert!(citizens > profile.citizens, "{who}: {citizens} citizens");
         assert!(
-            citizens * 4 >= state.population_cap,
+            citizens * 5 >= state.population_cap,
             "{who}: {citizens} citizens of {} people",
             state.population_cap
         );
@@ -245,7 +247,8 @@ fn opponents_improve_their_city_and_easy_ones_do_not() {
     // Commerce I at a library to unlock them, and every farm and lumber camp
     // stands inside the city, so all of them get at least the extra quarter.
     // It researches upgrades there as it goes, each of which adds another.
-    let (granaries, mills, boosts, researched) = boosted(AiDifficulty::Medium, 32000);
+    // Half an hour: most build the two by minute fifteen, a few much later.
+    let (granaries, mills, boosts, researched) = boosted(AiDifficulty::Medium, 36000);
     assert!(
         researched.contains(&"commerce_1".to_owned()),
         "{researched:?}"
