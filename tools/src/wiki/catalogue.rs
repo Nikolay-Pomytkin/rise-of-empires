@@ -59,6 +59,7 @@ fn role(unit: UnitType) -> &'static str {
         UnitType::Trebuchet => "The longest reach in the game. Brings down walls from out of their sight; helpless up close.",
         UnitType::Caravan => "Carries goods between two of your cities, and is paid in gold at each end. Never fights.",
         UnitType::Merchant => "Sets up camp at a rare resource. While one is camped there you hold the rare, with its bonus, and each merchant there brings in a little of its resource. Never fights; see <a href=\"rares.html\">Rare resources</a>.",
+        UnitType::Squadron => "Aircraft, three to a squadron. They live at an airfield and fly by its orders: bomb a place, or cover one. Made for buildings, ships and siege engines, and little use against soldiers.",
     }
 }
 
@@ -100,10 +101,14 @@ fn unit_portrait(unit: UnitType, culture: Culture, name: &str, class: &str) -> S
     portrait(&art, name, class)
 }
 
-/// Attack, as the stat line reads it: "6 (melee)", "5 (range 5)".
+/// Attack, as the stat line reads it: "6 (melee)", "5 (range 5)", "3 bombs
+/// of 100".
 fn attack_line(def: &sim::UnitDef) -> String {
     if !def.fights() {
         return "None".to_owned();
+    }
+    if let Some(flight) = def.flight {
+        return format!("{} bombs of {}", flight.bombs, def.attack);
     }
     if def.is_ranged() {
         format!("{} (range {})", def.attack, tiles(def.attack_range))
@@ -115,6 +120,38 @@ fn attack_line(def: &sim::UnitDef) -> String {
 /// Blows to bring down `hp` at `damage` a blow.
 fn blows(hp: u32, damage: u32) -> u32 {
     hp.div_ceil(damage.max(1))
+}
+
+/// Damage a blow of `def`'s (a bomb, for aircraft on the ground's units)
+/// does to `target`, as first trained. `None` for a unit that can't hit
+/// aircraft in flight.
+fn dealt(data: &Data, def: &sim::UnitDef, target: UnitType) -> Option<u32> {
+    let victim = data.unit(target);
+    if victim.flight.is_none() {
+        return Some(def.damage_to_unit(target, victim.armor, 0));
+    }
+    (def.vs_air > 0).then(|| def.damage_to_aircraft(victim.armor, 0))
+}
+
+/// The unit tiers with a weapon for aircraft, but aircraft themselves.
+fn shoots_at_aircraft(data: &Data) -> impl Iterator<Item = &sim::UnitDef> {
+    let all = data.game.unit_defs.units.iter();
+    all.filter(|def| def.vs_air > 0 && def.flight.is_none())
+}
+
+/// Everything that can hit aircraft, but aircraft: each unit tier with a
+/// weapon for it, and how much of its attack it does.
+pub(super) fn against_aircraft(data: &Data) -> Vec<String> {
+    shoots_at_aircraft(data)
+        .map(|def| {
+            format!(
+                "<a href=\"{}\">{}</a> ({}%)",
+                unit_page(def.unit_type),
+                esc(&def.name),
+                def.vs_air
+            )
+        })
+        .collect()
 }
 
 fn fighters(data: &Data) -> Vec<UnitType> {
@@ -183,13 +220,12 @@ fn counter_chart(data: &Data) -> String {
             unit_link(data, attacker)
         );
         for target in UnitType::ALL {
-            let victim = data.unit(target);
-            let n = blows(victim.hp, def.damage_to_unit(target, victim.armor, 0));
-            let class = if def.bonus_vs.contains_key(&target) {
-                " class=\"bonus\""
-            } else {
-                ""
-            };
+            let n = dealt(data, def, target).map_or_else(
+                || "–".to_owned(),
+                |damage| blows(data.unit(target).hp, damage).to_string(),
+            );
+            let bonus = def.percent_vs(target) > 100;
+            let class = if bonus { " class=\"bonus\"" } else { "" };
             let _ = write!(html, "<td{class}>{n}</td>");
         }
         html.push_str("</tr>\n");
@@ -215,14 +251,29 @@ fn unit_article(data: &Data, unit: UnitType) -> Page {
         .collect();
     let moves = match def.domain {
         Domain::Sea => "Water".to_owned(),
+        Domain::Air => "Takes off from its base, and flies over anything".to_owned(),
         _ => "Land; rows across water once you have a <a href=\"dockyard.html\">dockyard</a>"
             .to_owned(),
     };
-    let rate = if def.fights() {
+    let rate = if def.fights() && def.flight.is_none() {
         seconds(def.attack_cooldown_ticks)
     } else {
         String::new()
     };
+    let speed = match def.flight {
+        Some(flight) => format!(
+            "{} tiles/s, {} without its bombs",
+            def.speed,
+            def.speed * flight.light_percent as f32 / 100.0
+        ),
+        None => format!("{} tiles/s", def.speed),
+    };
+    let (reach, oil) = def.flight.map_or_else(Default::default, |flight| {
+        (
+            format!("{} tiles from its base", tiles(flight.reach)),
+            format!("{} oil a flight", flight.oil),
+        )
+    });
     let rows = [
         ("Cost", cost_line),
         ("Trained at", trained.join(", ")),
@@ -231,7 +282,9 @@ fn unit_article(data: &Data, unit: UnitType) -> Page {
         ("Attack", attack_line(def)),
         ("Strikes every", rate),
         ("Armour", def.armor.to_string()),
-        ("Speed", format!("{} tiles/s", def.speed)),
+        ("Speed", speed),
+        ("Reach", reach),
+        ("Oil", oil),
         ("Sight", format!("{} tiles", tiles(def.sight))),
         ("Population", def.population.to_string()),
         ("Moves on", moves),
@@ -252,10 +305,44 @@ fn unit_article(data: &Data, unit: UnitType) -> Page {
     if def.explores {
         notes.push("Press <kbd>E</kbd> (or the Explore button) and it explores by itself, making for wherever it will see the most it hasn't, until you give it another order.".to_owned());
     }
-    if def.fights() && def.vs_units < 100 {
+    if let Some(flight) = def.flight {
+        notes.push(format!(
+            "Lives at an {}, with a place kept for it while it is away, and is ordered from there: see <a href=\"combat.html#aircraft\">Aircraft</a>.",
+            building_link(data, BuildingType::Airfield)
+        ));
+        notes.push(format!(
+            "Its bombs do all of their attack to buildings, ships and siege engines, and {}% to anyone else.",
+            def.vs_units
+        ));
+        notes.push(format!(
+            "Its guns do {} to other aircraft every {} within {} tiles, but not while it carries bombs.",
+            def.damage_to_aircraft(0, 0),
+            seconds(def.attack_cooldown_ticks),
+            tiles(def.attack_range)
+        ));
+        notes.push(format!(
+            "Back from a flight it takes {} seconds to rearm.",
+            flight.rearm_seconds
+        ));
+        notes.push(format!(
+            "What can shoot it down: {}, the {}, and other squadrons. The percentage is how much of its attack each does.",
+            against_aircraft(data).join(", "),
+            building_link(data, BuildingType::AntiAirGun)
+        ));
+    } else if def.fights() && def.vs_units < 100 {
         notes.push(format!(
             "Against a unit it has no bonus for, it does only {}% of its attack.",
             def.vs_units
+        ));
+    }
+    let up: Vec<String> = shoots_at_aircraft(data)
+        .filter(|def| def.unit_type == unit)
+        .map(|def| format!("{} ({}% of its attack)", esc(&def.name), def.vs_air))
+        .collect();
+    if !up.is_empty() {
+        notes.push(format!(
+            "Shoots at <a href=\"combat.html#aircraft\">aircraft</a> in its reach once it is a {}, while nobody on the ground is.",
+            up.join(" or ")
         ));
     }
     if def.attrition_immune {
@@ -318,7 +405,7 @@ fn unit_article(data: &Data, unit: UnitType) -> Page {
             let era = data
                 .game
                 .tech_tree
-                .era(tier)
+                .era(at.era())
                 .map_or_else(String::new, |era| esc(&era.name));
             let research = match upgrade(tier) {
                 Some(tech) => format!(
@@ -346,6 +433,7 @@ fn unit_article(data: &Data, unit: UnitType) -> Page {
     let strong: Vec<String> = def
         .bonus_vs
         .iter()
+        .filter(|(_, percent)| **percent > 100)
         .map(|(target, percent)| {
             format!(
                 "{} (+{}%)",
@@ -358,6 +446,7 @@ fn unit_article(data: &Data, unit: UnitType) -> Page {
         .into_iter()
         .filter_map(|attacker| {
             let percent = data.unit(attacker).bonus_vs.get(&unit)?;
+            (*percent > 100).then_some(())?;
             Some(format!(
                 "{} (+{}%)",
                 unit_link(data, attacker),
@@ -380,30 +469,39 @@ fn unit_article(data: &Data, unit: UnitType) -> Page {
         body.push_str("</dl>\n");
     }
 
-    // Blow by blow.
-    body.push_str("<h2 id=\"combat\">Blow by blow</h2>\n<p>Damage per blow, and blows to kill.</p>\n<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Unit</th>");
+    // Blow by blow. For aircraft a blow is a bomb, and a unit that can't hit
+    // them does nothing to them.
+    let _ = write!(
+        body,
+        "<h2 id=\"combat\">Blow by blow</h2>\n<p>Damage per {one}, and {one}s to kill, each as first trained.</p>\n<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Unit</th>",
+        one = if def.flight.is_some() { "bomb" } else { "blow" }
+    );
     if def.fights() {
         body.push_str("<th colspan=\"2\">It deals</th>");
     }
     body.push_str("<th colspan=\"2\">It takes</th></tr></thead>\n<tbody>\n");
+    let cells = |attacker: &sim::UnitDef, target: UnitType| match dealt(data, attacker, target) {
+        Some(damage) => {
+            let blow = if attacker.flight.is_some() {
+                "bombs"
+            } else {
+                "blows"
+            };
+            format!(
+                "<td>{damage}</td><td>{} {blow}</td>",
+                blows(data.unit(target).hp, damage)
+            )
+        }
+        None => "<td colspan=\"2\" class=\"none\">Can't reach it</td>".to_owned(),
+    };
     for other in UnitType::ALL {
         let them = data.unit(other);
         let mut row = format!("<tr><td class=\"name\">{}</td>", unit_link(data, other));
         if def.fights() {
-            let dealt = def.damage_to_unit(other, them.armor, 0);
-            let _ = write!(
-                row,
-                "<td>{dealt}</td><td>{} blows</td>",
-                blows(them.hp, dealt)
-            );
+            row.push_str(&cells(def, other));
         }
         if them.fights() {
-            let taken = them.damage_to_unit(unit, def.armor, 0);
-            let _ = write!(
-                row,
-                "<td>{taken}</td><td>{} blows</td>",
-                blows(def.hp, taken)
-            );
+            row.push_str(&cells(them, unit));
         } else {
             row.push_str("<td colspan=\"2\" class=\"none\">Doesn't fight</td>");
         }
@@ -415,8 +513,16 @@ fn unit_article(data: &Data, unit: UnitType) -> Page {
     if def.fights() {
         let _ = writeln!(
             body,
-            "<h3 id=\"buildings\">Against buildings</h3>\n<p>{}% of its attack, less the building's armour. A finished wonder can't be attacked.</p>",
-            def.vs_buildings
+            "<h3 id=\"buildings\">Against buildings</h3>\n<p>{}% of its attack, less the building's armour. A finished wonder can't be attacked.{}</p>",
+            def.vs_buildings,
+            if def.flight.is_some() {
+                format!(
+                    " Bombs never bring a city below {}% of its hit points.",
+                    shared::CITY_FLOOR_PERCENT
+                )
+            } else {
+                String::new()
+            }
         );
         body.push_str("<div class=\"table-wrap\"><table class=\"stats compact\">\n<thead><tr><th>Building</th><th>Per blow</th><th>Blows to bring down</th></tr></thead>\n<tbody>\n");
         for building in BuildingType::ALL {
@@ -694,6 +800,19 @@ fn building_notes(data: &Data, building: BuildingType) -> Vec<String> {
                 "When laid it claims the nearest free nodes in reach that a worker can stand beside, {each} (a peak in the middle of a range can't be worked); the nodes it would claim turn red while you place it. Resources never run out."
             )]
         }
+        BuildingType::Airfield => vec![
+            format!(
+                "Select it to order its squadrons: raid a place (<kbd>R</kbd>, then click) or keep one covered (<kbd>C</kbd>, then click). See <a href=\"combat.html#aircraft\">Aircraft</a>.",
+            ),
+            "If it is destroyed, the squadrons on the ground in it are lost; if it is captured, they are the captor's. Those in the air make for your nearest other airfield with room.".to_owned(),
+        ],
+        BuildingType::AntiAirGun => vec![
+            "Shoots at the nearest aircraft in reach, by itself. Selected, a ring shows how far that is.".to_owned(),
+            format!(
+                "Soldiers can shoot at aircraft too: {}. See <a href=\"combat.html#aircraft\">Aircraft</a>.",
+                against_aircraft(data).join(", ")
+            ),
+        ],
         BuildingType::Farm => {
             let _ = data;
             vec!["Its field grows through the seasons while it is worked. Units walk across farms.".to_owned()]
@@ -1046,6 +1165,26 @@ fn building_article(data: &Data, building: BuildingType) -> Page {
             attack.max_arrows
         )
     });
+    // Guns against aircraft, as each age has them.
+    let guns: Vec<String> = def
+        .anti_air
+        .iter()
+        .map(|guns| {
+            let from = guns.from_age.as_deref().map_or_else(String::new, |age| {
+                format!(" from the {}", esc(&age_name(data, age)))
+            });
+            format!(
+                "{} attack{from}, every {}, within {} tiles of its walls",
+                guns.attack,
+                seconds(guns.cooldown_ticks),
+                tiles(guns.range)
+            )
+        })
+        .collect();
+    let squadrons = match def.squadrons {
+        0 => String::new(),
+        most => format!("Home to {most}, in the air or not"),
+    };
     let garrison = def.garrison.as_ref().map_or(String::new(), |garrison| {
         let units: Vec<String> = garrison
             .units
@@ -1086,6 +1225,8 @@ fn building_article(data: &Data, building: BuildingType) -> Page {
         ("Hit points", def.hp.to_string()),
         ("Armour", def.armor.to_string()),
         ("Arrows", arrows),
+        ("Against aircraft", guns.join("<br>")),
+        ("Squadrons", squadrons),
         ("Garrison", garrison),
         ("Border", border),
         ("Size", format!("{n}×{n} tiles", n = def.footprint)),
@@ -1425,7 +1566,7 @@ fn technologies(data: &Data) -> Page {
         body.push_str(&tech_table(data, &levels));
     }
     // Unit upgrades, an era each, at the buildings that train them.
-    body.push_str("<h2 id=\"soldiers\">Unit upgrades</h2>\n<p>One each era for every line of soldiers, scouts, siege engines and warships, researched where they are trained. Every one you have takes the new tier at once.</p>\n");
+    body.push_str("<h2 id=\"soldiers\">Unit upgrades</h2>\n<p>One each era for every line of soldiers, scouts, siege engines and warships, and for aircraft from the era they open in, researched where they are trained. Every one you have takes the new tier at once.</p>\n");
     for unit in UnitType::ALL {
         let upgrades: Vec<&sim::TechDef> = tree
             .techs

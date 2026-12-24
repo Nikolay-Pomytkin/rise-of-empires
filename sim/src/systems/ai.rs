@@ -16,6 +16,7 @@
 //! the human's input. A decision ([`decide`]) depends only on what it is
 //! given, that generator's state included.
 
+mod air;
 mod assault;
 mod economy;
 mod growth;
@@ -26,6 +27,7 @@ mod scouts;
 mod strategy;
 mod styles;
 mod tactics;
+use air::Sky;
 use intel::{Intel, Sight, Sighting};
 use land::Standing;
 #[cfg(test)]
@@ -130,6 +132,13 @@ pub struct AiProfile {
     /// Whether it turns on a rival who is close to a countdown there before
     /// it starts.
     pub foresees: bool,
+    /// Squadrons of aircraft it keeps at each of its airfields once oil comes
+    /// in, besides its army. A level that keeps any raids its rivals with them
+    /// and guards its own against theirs (`ai/air.rs`); at 0 it does neither,
+    /// and takes no notice of aircraft.
+    pub squadrons: u32,
+    /// Airfields it keeps, the second only in its last age.
+    pub airfields: u32,
     /// Whether it raises a castle in its capital once its age allows one
     /// and most of its army is up.
     pub fortifies: bool,
@@ -181,6 +190,8 @@ impl AiProfile {
             wonders: 0,
             land_cities: 0,
             foresees: false,
+            squadrons: 0,
+            airfields: 0,
             fortifies: false,
             besieges: false,
             mends: false,
@@ -214,6 +225,8 @@ impl AiProfile {
                 last_age: 8,
                 wonders: 1,
                 land_cities: 4,
+                squadrons: 2,
+                airfields: 1,
                 fortifies: true,
                 besieges: true,
                 mends: true,
@@ -235,6 +248,8 @@ impl AiProfile {
                 wonders: 2,
                 land_cities: 6,
                 foresees: true,
+                squadrons: 3,
+                airfields: 2,
                 fortifies: true,
                 besieges: true,
                 mends: true,
@@ -739,6 +754,8 @@ struct UnitView {
     target: Option<EntityId>,
     /// Health, as a percentage of the current tier's maximum.
     health: u32,
+    hit_points: u32,
+    tier: u8,
     /// A fishing boat sent to a fish site.
     fishing: bool,
     /// A caravan with a trade route, or waiting at its market for one.
@@ -769,6 +786,7 @@ struct BuildingView {
     slots: Option<u32>,
     /// Health, as a percentage of its maximum.
     health: u32,
+    hit_points: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -815,6 +833,8 @@ struct WorldView {
     /// In a match won by land, how everyone still playing stands in the race
     /// for it: what every player is shown. Empty in any other.
     race: BTreeMap<PlayerId, Standing>,
+    /// Aircraft, and what shoots at them.
+    sky: Sky,
     /// Its rivals' soldiers that it has seen lately and are out of its sight
     /// now, in id order too.
     remembered: Vec<Sighting>,
@@ -857,6 +877,9 @@ type AiUnits<'w, 's> = Query<
         Option<&'static Trader>,
         (Option<&'static Inside>, Option<&'static Merchant>),
     ),
+    // Aircraft in flight are in the [`Sky`]: nobody on the ground is ordered
+    // after them.
+    Without<Airborne>,
 >;
 
 type AiBuildings<'w, 's> = Query<
@@ -899,11 +922,12 @@ pub fn ai_system(
     victory: Res<Victory>,
     requirements: Res<Requirements>,
     units: AiUnits,
+    squadrons: air::AiSquadrons,
     buildings: AiBuildings,
     nodes: AiNodes,
     rares: Res<MapRares>,
-    exploration: Res<Exploration>,
-    modifiers: Res<PlayerModifiers>,
+    // (Together only because a system takes sixteen at most.)
+    (exploration, modifiers): (Res<Exploration>, Res<PlayerModifiers>),
     // Derived from the map alone, so not part of the state.
     mut regions: Local<Option<(u64, LandRegions)>>,
 ) {
@@ -932,6 +956,7 @@ pub fn ai_system(
     if victory.0 == VictoryCondition::Territory {
         world.race = land::race(sim_world.players.values(), &world.buildings);
     }
+    world.sky = air::look_up(&squadrons, &world, &sim_world.players, &game_data);
     let mut rules = Rules {
         data: &game_data,
         map: &map.0,
@@ -1027,6 +1052,8 @@ fn collect_view(
             }),
             target: fighter.and_then(|f| f.target),
             health: health.current.saturating_mul(100) / health.max.max(1),
+            hit_points: health.current,
+            tier: unit.tier,
             fishing: fisher.is_some_and(|f| f.node.is_some()),
             trading: trader.is_some_and(|t| t.home.is_some() || t.away.is_some()),
             inside: inside.map(|inside| inside.0),
@@ -1060,6 +1087,7 @@ fn collect_view(
             queue_full: queue.is_some_and(|queue| !queue.can_queue()),
             slots: workplace.map(|workplace| workplace.slots),
             health: health.current.saturating_mul(100) / health.max.max(1),
+            hit_points: health.current,
         });
     }
     for (sim, pos, node) in nodes.iter() {
@@ -1230,6 +1258,7 @@ fn decide(
     turn.move_workers();
     turn.mend();
     turn.command_army(&mut mind.campaign);
+    turn.send_raids();
     turn.send_scouts(&mind.campaign);
     turn.trade_at_the_market();
     // Units with work to go back to (boats, caravans, merchants, a wonder's
@@ -2126,10 +2155,14 @@ impl<'a> Turn<'a> {
     }
 
     /// Whether one more `unit` fits in `building`, for a unit that works
-    /// inside the building that trains it (a scholar in a university).
+    /// inside the building that trains it (a scholar in a university) or
+    /// lives there (a squadron at its airfield).
     fn has_room_inside(&self, building: &BuildingView, unit: UnitType) -> bool {
-        self.def(building.building_type)
-            .and_then(|def| def.work_inside())
+        let def = self.def(building.building_type);
+        if unit == UnitType::Squadron {
+            return def.is_some_and(|def| self.has_a_berth(building, def.squadrons));
+        }
+        def.and_then(|def| def.work_inside())
             .filter(|work| work.workers == unit)
             .is_none_or(|work| {
                 let inside = self
@@ -2437,6 +2470,13 @@ impl<'a> Turn<'a> {
         {
             return true;
         }
+        // Guns, once a rival's aircraft reach it: a few, and soon.
+        if army >= guard {
+            let progress = self.guard_the_sky();
+            if self.settle(progress) {
+                return true;
+            }
+        }
         // A way off its island in time for its first attack, even before its
         // first wave is up: with every rival over the sea it can't go
         // anywhere without one.
@@ -2450,6 +2490,7 @@ impl<'a> Turn<'a> {
                 return true;
             }
         }
+        let mut scrambled = Progress::OutOfReach;
         if army >= floor {
             // In a match won by wonders, those come before its next age
             // (though it saves up only for its first).
@@ -2468,6 +2509,10 @@ impl<'a> Turn<'a> {
             }
             let progress = self.climb();
             if self.settle(progress) {
+                return true;
+            }
+            scrambled = self.scramble();
+            if self.settle(scrambled) {
                 return true;
             }
         }
@@ -2508,6 +2553,14 @@ impl<'a> Turn<'a> {
         }
         if self.muster_toward(self.most_of_the_army()) {
             return true;
+        }
+        // The rest of its aircraft only behind the army that keeps them alive:
+        // a squadron takes the gold of half a dozen soldiers.
+        if scrambled != Progress::Saving {
+            let progress = self.raise_an_air_arm();
+            if self.settle(progress) {
+                return true;
+            }
         }
         let progress = self.push_borders();
         if self.settle(progress) {
@@ -2812,7 +2865,10 @@ impl<'a> Turn<'a> {
         {
             for tech in tree.offered_at(place.building_type, researched) {
                 let stronger = tech.effects.iter().find_map(|effect| match effect {
-                    TechEffect::UnitUpgrade { unit, .. } => Some(self.count_units(*unit)),
+                    // Its aircraft wait until most of its army is up.
+                    TechEffect::UnitUpgrade { unit, .. } if *unit != UnitType::Squadron => {
+                        Some(self.count_units(*unit))
+                    }
                     TechEffect::CityDefenceBonus { .. } | TechEffect::Taxation { .. } => Some(1),
                     _ => None,
                 });
@@ -4830,6 +4886,7 @@ fn muster_post(home: &BuildingView, index: usize) -> (f32, f32) {
 
 #[cfg(test)]
 mod tests {
+    mod air;
     mod assault;
     mod growth;
     mod intel;
@@ -4923,6 +4980,7 @@ mod tests {
                 queue_full: false,
                 slots: None,
                 health: 100,
+                hit_points: 100,
             });
             id
         }
@@ -4942,6 +5000,8 @@ mod tests {
                 attacking: None,
                 target: None,
                 health: 100,
+                hit_points: 100,
+                tier: 1,
                 fishing: false,
                 trading: false,
                 inside: None,

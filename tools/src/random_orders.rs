@@ -90,6 +90,8 @@ fn name(command: &GameCommand) -> &'static str {
         GameCommand::UpgradeGate { .. } => "UpgradeGate",
         GameCommand::CancelFoundation { .. } => "CancelFoundation",
         GameCommand::Queue { .. } => "Queue",
+        GameCommand::Raid { .. } => "Raid",
+        GameCommand::Cover { .. } => "Cover",
     }
 }
 
@@ -122,6 +124,8 @@ pub const ORDERS: [&str; 27] = [
     "UpgradeGate",
     "CancelFoundation",
     "Queue",
+    "Raid",
+    "Cover",
 ];
 
 /// Random numbers, as the choices here need them.
@@ -279,6 +283,14 @@ impl View<'_> {
         }
     }
 
+    /// A few of one's airfields, or none.
+    fn airfields(&self, dice: &mut Dice, me: u8) -> Vec<EntityId> {
+        let airfield = |b| b == BuildingType::Airfield;
+        (0..dice.below(4))
+            .map(|_| self.building(dice, me, airfield))
+            .collect()
+    }
+
     fn trains(&self, building: BuildingType) -> &[UnitType] {
         let def = self.sim.building_def(building);
         def.map_or(&[], |def| &def.trains)
@@ -351,7 +363,7 @@ impl View<'_> {
         let citizens = |u| u == UnitType::Citizen;
         let any = |_: UnitType| true;
         let trainers = |b| !self.trains(b).is_empty();
-        match dice.below(205) {
+        match dice.below(220) {
             0..=9 => GameCommand::Move {
                 entities: self.crowd(dice, me, any),
                 target_x,
@@ -494,6 +506,17 @@ impl View<'_> {
             185..=204 => GameCommand::Queue {
                 units: self.crowd(dice, me, any),
                 order: self.waiting(dice, me),
+            },
+            205..=215 => GameCommand::Raid {
+                bases: self.airfields(dice, me),
+                target_x,
+                target_z,
+                squadrons: dice.pick(&[0, 1, 3, u32::MAX]).filter(|_| dice.one_in(2)),
+            },
+            216..=219 => GameCommand::Cover {
+                bases: self.airfields(dice, me),
+                target_x,
+                target_z,
             },
             _ => GameCommand::UpgradeGate {
                 gate: self.building(dice, me, |b| b == BuildingType::Gate),

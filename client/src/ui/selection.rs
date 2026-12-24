@@ -15,8 +15,8 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
 use egui::{pos2, vec2, Align2, Color32, FontId, Galley, Rect, Stroke};
 use shared::{
-    CitizenActivity, EntityId, EntitySnapshot, EntityType, GameCommand, QueueKind, ResourceType,
-    UnitType,
+    CitizenActivity, EntityId, EntitySnapshot, EntityType, GameCommand, PlayerId, QueueKind,
+    ResourceType, UnitType,
 };
 
 use super::hud_bar::WELL_MARGIN;
@@ -145,7 +145,8 @@ pub fn ui_selection_panel(
         _ => None,
     };
     let trade = match selected.as_slice() {
-        [one] => trade_line(&session, one, &cities),
+        [one] => air_line(&session, one, selection.active_player)
+            .or_else(|| trade_line(&session, one, &cities)),
         _ => None,
     };
     let me = selection.active_player;
@@ -925,6 +926,23 @@ fn merchant_line(session: &SimSession, entity: &EntitySnapshot) -> Option<String
     ))
 }
 
+/// What a squadron of `me`'s is about ("Covering · 32 s left"), or how the
+/// squadrons of a base of theirs stand. Nothing of a rival's, but in a replay.
+fn air_line(session: &SimSession, entity: &EntitySnapshot, me: PlayerId) -> Option<String> {
+    let own = entity.owner == Some(me) || session.watching();
+    let snapshot = session.current.as_ref().filter(|_| own)?;
+    if let Some(air) = &entity.air {
+        let (doing, left) = super::command_card::squadron_doing(air, session.tick_rate);
+        return Some(if left.is_empty() {
+            doing.to_owned()
+        } else {
+            format!("{doing} · {left}")
+        });
+    }
+    entity.air_base?;
+    super::command_card::squadrons_in_a_line(snapshot, entity.id)
+}
+
 /// A caravan's route: "Trading with Lyon · 3 gold a trip", or that it has
 /// none.
 fn trade_line(
@@ -983,6 +1001,8 @@ pub(super) struct UnitStats {
     armor: u32,
     range: Option<f32>,
     sight: f32,
+    /// Aircraft: the bombs each flight carries, and how far they fly.
+    flight: Option<(u32, f32)>,
 }
 
 impl UnitStats {
@@ -1000,6 +1020,7 @@ impl UnitStats {
             armor: def.armor + mods.armor(unit),
             range: def.is_ranged().then_some(def.attack_range),
             sight: def.sight,
+            flight: def.flight.map(|flight| (flight.bombs, flight.reach)),
         }
     }
 
@@ -1029,6 +1050,13 @@ enum Mark {
 }
 
 fn traits(def: &UnitStats) -> [(Mark, &'static str, String); 3] {
+    if let Some((bombs, reach)) = def.flight {
+        return [
+            (Mark::Attack, "Bombs", format!("{bombs} × {}", def.attack)),
+            (Mark::Armour, "Armour", def.armor.to_string()),
+            (Mark::Range, "Reach", reach.to_string()),
+        ];
+    }
     [
         (Mark::Attack, "Attack", def.attack.to_string()),
         (Mark::Armour, "Armour", def.armor.to_string()),
@@ -1227,19 +1255,16 @@ fn building_report(session: &SimSession, entity: &EntitySnapshot) -> Option<Stri
             .count() as u32
     });
     let stats = building_stats(def, inside);
-    match armed_range(session, entity).or_else(|| gate_range(session, entity)) {
-        Some(range) => Some(
-            stats
-                .into_iter()
-                .chain([format!(
-                    "Shoots · Range {}",
-                    super::command_card::format_range_tiles(range)
-                )])
-                .collect::<Vec<_>>()
-                .join(" · "),
-        ),
-        None => stats,
-    }
+    let shoots = armed_range(session, entity)
+        .or_else(|| gate_range(session, entity))
+        .map(|range| ("Shoots", range))
+        .or_else(|| Some(("Shoots aircraft", anti_air_range(session, entity)?)))
+        .map(|(shoots, range)| {
+            let range = super::command_card::format_range_tiles(range);
+            format!("{shoots} · Range {range}")
+        });
+    let parts: Vec<String> = stats.into_iter().chain(shoots).collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 /// How far a town center shoots, while a finished temple of its owner's in
@@ -1287,6 +1312,22 @@ fn gate_range(session: &SimSession, entity: &EntitySnapshot) -> Option<f32> {
         .map(|attack| attack.range)
 }
 
+/// How far an anti-air gun shoots in its owner's age.
+fn anti_air_range(session: &SimSession, entity: &EntitySnapshot) -> Option<f32> {
+    let EntityType::Building(kind) = entity.entity_type else {
+        return None;
+    };
+    let (info, snapshot) = (session.info.as_ref()?, session.current.as_ref()?);
+    let owner = snapshot
+        .players
+        .iter()
+        .find(|p| Some(p.id) == entity.owner)?;
+    let gun = info
+        .building_def(kind)?
+        .anti_air_for(|age| info.tech_tree().age_reached(&owner.current_age.0, age))?;
+    entity.construction.is_none().then_some(gun.range)
+}
+
 /// "Armour 4 · Garrison 3 / 10": a building's armour, and for one that
 /// holds a garrison, how many of how many are `inside`.
 fn building_stats(def: &shared::BuildingDef, inside: Option<u32>) -> Option<String> {
@@ -1312,7 +1353,8 @@ fn combat_line(entity: &EntitySnapshot, tick_rate: u32) -> Option<String> {
             left.div_ceil(tick_rate.max(1))
         ));
     }
-    let combat = entity.combat?;
+    // What a squadron is about says more.
+    let combat = entity.combat.filter(|_| entity.air.is_none())?;
     Some(
         if combat.in_range {
             "Fighting"
@@ -1726,6 +1768,7 @@ pub(crate) fn kind_label(kind: EntityType) -> &'static str {
         EntityType::Unit(UnitType::Trebuchet) => "Trebuchet",
         EntityType::Unit(UnitType::Caravan) => "Caravan",
         EntityType::Unit(UnitType::Merchant) => "Merchant",
+        EntityType::Unit(UnitType::Squadron) => "Squadron",
         EntityType::Building(shared::BuildingType::TownCenter) => "Small City",
         EntityType::Building(shared::BuildingType::Barracks) => "Barracks",
         EntityType::Building(shared::BuildingType::Farm) => "Farm",
@@ -1761,6 +1804,8 @@ pub(crate) fn kind_label(kind: EntityType) -> &'static str {
         EntityType::Building(shared::BuildingType::Gate) => "Gate",
         EntityType::Building(shared::BuildingType::OilWell) => "Oil Well",
         EntityType::Building(shared::BuildingType::Castle) => "Castle",
+        EntityType::Building(shared::BuildingType::Airfield) => "Airfield",
+        EntityType::Building(shared::BuildingType::AntiAirGun) => "Anti-Air Gun",
         EntityType::Building(shared::BuildingType::Market) => "Market",
         EntityType::Building(shared::BuildingType::Temple) => "Temple",
         EntityType::ResourceNode(ResourceType::Food) => "Fish",
@@ -1801,6 +1846,8 @@ mod tests {
             standing: None,
             merchant: None,
             gate_upgrades: Vec::new(),
+            air: None,
+            air_base: None,
         }
     }
 

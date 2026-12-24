@@ -43,11 +43,16 @@ pub enum UnitType {
     Merchant,
     /// Trained at a dockyard to attack coastal buildings.
     HeavyWarship,
+    /// Trained at an airfield, where it lives: aircraft that raid and cover
+    /// places by their base's orders (`GameCommand::Raid`,
+    /// `GameCommand::Cover`; see [`crate::air`]). One unit, drawn as three
+    /// planes.
+    Squadron,
 }
 
 impl UnitType {
     /// Every unit type. Unit data must define each of these exactly once.
-    pub const ALL: [UnitType; 14] = [
+    pub const ALL: [UnitType; 15] = [
         UnitType::Citizen,
         UnitType::Infantry,
         UnitType::FishingBoat,
@@ -62,11 +67,12 @@ impl UnitType {
         UnitType::Caravan,
         UnitType::Merchant,
         UnitType::HeavyWarship,
+        UnitType::Squadron,
     ];
 
     /// The units that make up an army: those trained to fight. Citizens
     /// fight back too, but are not soldiers.
-    pub const MILITARY: [UnitType; 8] = [
+    pub const MILITARY: [UnitType; 9] = [
         UnitType::Infantry,
         UnitType::Archer,
         UnitType::Cavalry,
@@ -75,6 +81,7 @@ impl UnitType {
         UnitType::Catapult,
         UnitType::Trebuchet,
         UnitType::HeavyWarship,
+        UnitType::Squadron,
     ];
 
     /// Every tier of the unit, as a bonus names them: "infantry",
@@ -95,6 +102,7 @@ impl UnitType {
             UnitType::Trebuchet => "trebuchets",
             UnitType::Caravan => "caravans",
             UnitType::Merchant => "merchants",
+            UnitType::Squadron => "squadrons",
         }
     }
 
@@ -104,7 +112,7 @@ impl UnitType {
 
     /// Soldiers that can muster and fight on land, even if currently rowing.
     pub fn is_land_military(self) -> bool {
-        self.is_military() && !matches!(self, Self::Warship | Self::HeavyWarship)
+        self.is_military() && !matches!(self, Self::Warship | Self::HeavyWarship | Self::Squadron)
     }
 
     /// A soldier or a scout: the army, which the idle military button and a
@@ -179,6 +187,13 @@ pub enum BuildingType {
     /// A tile of wall its owner's units walk through and nobody else's: laid
     /// by itself in a wall, where a road crosses it and every few tiles.
     Gate,
+    /// From the Industrial Age, one per city: trains squadrons of aircraft
+    /// and is their base. They fly by its orders (`GameCommand::Raid`,
+    /// `GameCommand::Cover`).
+    Airfield,
+    /// From the Industrial Age: shoots at aircraft in reach, and at nothing
+    /// else.
+    AntiAirGun,
 }
 
 /// Where a building sends the units it trains.
@@ -247,7 +262,8 @@ pub enum GameCommand {
         rally: Option<RallyPoint>,
     },
 
-    /// Stop current action for entities
+    /// Stop current action for entities. An air base stands down: its
+    /// squadrons come home, and it no longer covers anywhere.
     Stop { entities: Vec<EntityId> },
 
     /// Send fishing boats to a fish site (a food node in the water), where
@@ -409,6 +425,33 @@ pub enum GameCommand {
     Queue {
         units: Vec<EntityId>,
         order: crate::UnitOrder,
+    },
+
+    /// Send the squadrons at some of the player's air bases to bomb a place:
+    /// what [`crate::air::raid_target`] finds near it. Only those armed and
+    /// ready go, from bases with the place in reach, the nearest base's
+    /// first; each burns oil as it takes off. They bomb, fly home and rearm;
+    /// where they find nothing, they bring their bombs home. Refused where
+    /// the player has never been.
+    Raid {
+        bases: Vec<EntityId>,
+        target_x: f32,
+        target_z: f32,
+        /// At most this many squadrons, over all the bases; `None` sends
+        /// every one that is ready.
+        #[serde(default)]
+        squadrons: Option<u32>,
+    },
+
+    /// Have some of the player's air bases keep a place covered: their
+    /// squadrons fly there, circle for a while and fight any enemy aircraft
+    /// that comes near, then fly home, rearm and go again, burning oil each
+    /// time. It stands until the base is given another place, or told to
+    /// [`GameCommand::Stop`], which also calls home whoever is in the air.
+    Cover {
+        bases: Vec<EntityId>,
+        target_x: f32,
+        target_z: f32,
     },
 }
 

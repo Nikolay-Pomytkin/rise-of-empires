@@ -21,10 +21,10 @@ mod sparse;
 
 use serde::{Deserialize, Serialize};
 use shared::{
-    AgeId, CitizenState, CombatState, EntityId, EntitySnapshot, EntityType, FishingState,
-    GateUpgrade, MarketPrices, PlayerId, PlayerSnapshot, PlayerStatus, ProductionQueueState,
-    RallyPoint, ResourceBundle, ResourceType, Stance, StandingOrders, TradeState, UnitType,
-    WaitingOrders, WorkplaceState, WorldSnapshot,
+    AgeId, AirBaseState, AirState, CitizenState, CombatState, EntityId, EntitySnapshot, EntityType,
+    FishingState, GateUpgrade, MarketPrices, PlayerId, PlayerSnapshot, PlayerStatus,
+    ProductionQueueState, RallyPoint, ResourceBundle, ResourceType, Stance, StandingOrders,
+    TradeState, UnitType, WaitingOrders, WorkplaceState, WorldSnapshot,
 };
 
 use sparse::sparse;
@@ -87,6 +87,7 @@ sparse! {
         construction: Option<f32>,
         facing: Option<[f32; 2]>,
         production_queue: Option<ProductionQueueState>,
+        air: Option<AirState>,
         workplace: Option<WorkplaceState>,
         fishing: Option<FishingState>,
         assimilating: Option<u32>,
@@ -97,6 +98,7 @@ sparse! {
         exploring: bool,
         vocation: Option<UnitType>,
         gate_upgrades: Vec<GateUpgrade>,
+        air_base: Option<AirBaseState>,
         owner: Option<PlayerId>,
         entity_type: EntityType,
         selected_by: Vec<PlayerId>,
@@ -323,6 +325,8 @@ impl EntityChange {
             standing,
             merchant,
             gate_upgrades,
+            air,
+            air_base,
         } = a;
         let [x, y, z] = [0, 1, 2].map(|i| step(position[i], b.position[i]));
         let (old, new) = (production_queue.as_ref(), b.production_queue.as_ref());
@@ -350,6 +354,11 @@ impl EntityChange {
             standing: unless(
                 standing.map(standing_bits) == b.standing.map(standing_bits),
                 &b.standing,
+            ),
+            air: unless(same_air(air.as_ref(), b.air.as_ref()), &b.air),
+            air_base: unless(
+                air_base.map(air_base_bits) == b.air_base.map(air_base_bits),
+                &b.air_base,
             ),
             // No floats in these.
             entity_type: unless(*entity_type == b.entity_type, &b.entity_type),
@@ -379,6 +388,7 @@ impl EntityChange {
             construction,
             facing,
             production_queue,
+            air,
             workplace,
             fishing,
             assimilating,
@@ -389,6 +399,7 @@ impl EntityChange {
             exploring,
             vocation,
             gate_upgrades,
+            air_base,
             owner,
             entity_type,
             selected_by,
@@ -410,6 +421,8 @@ impl EntityChange {
         set(&mut entity.citizen, citizen);
         set(&mut entity.construction, construction);
         set(&mut entity.facing, facing);
+        set(&mut entity.air, air);
+        set(&mut entity.air_base, air_base);
         set(&mut entity.workplace, workplace);
         set(&mut entity.fishing, fishing);
         set(&mut entity.assimilating, assimilating);
@@ -527,6 +540,36 @@ impl PlayerChange {
         set(&mut player.goals, goals);
         set(&mut player.resigned, resigned);
     }
+}
+
+fn same_air(a: Option<&AirState>, b: Option<&AirState>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            let AirState {
+                base,
+                phase,
+                target,
+                place,
+                heading,
+                ticks_left,
+                laden,
+            } = a;
+            *base == b.base
+                && *phase == b.phase
+                && *target == b.target
+                && place.map(|at| at.map(f32::to_bits)) == b.place.map(|at| at.map(f32::to_bits))
+                && heading.map(f32::to_bits) == b.heading.map(f32::to_bits)
+                && *ticks_left == b.ticks_left
+                && *laden == b.laden
+        }
+        _ => false,
+    }
+}
+
+/// An air base with its floats as bit patterns.
+fn air_base_bits(base: AirBaseState) -> (u32, Option<[u32; 2]>) {
+    (base.squadrons, base.cover.map(|at| at.map(f32::to_bits)))
 }
 
 /// A soldier's standing orders with their floats as bit patterns.
@@ -756,6 +799,54 @@ mod tests {
             .entities
             .windows(2)
             .all(|pair| pair[0].id < pair[1].id));
+    }
+
+    #[test]
+    fn whatever_changes_of_a_flight_is_carried() {
+        let (mut runtime, _) = SimRuntime::start_match(20, 5, &two_humans_and_a_computer());
+        runtime.capture_snapshot();
+        let mut before = runtime.get_snapshot().expect("tick 0").clone();
+        let flight = AirState {
+            base: Some(EntityId(1)),
+            phase: shared::AirPhase::Raiding,
+            target: Some(EntityId(9)),
+            place: Some([4.0, 5.0]),
+            heading: [1.0, 0.0],
+            ticks_left: 0,
+            laden: true,
+        };
+        let base = AirBaseState {
+            squadrons: 3,
+            cover: None,
+        };
+        before.entities[0].air_base = Some(base);
+        before.entities[1].air = Some(flight);
+        type Edit = fn(&mut WorldSnapshot);
+        fn air(s: &mut WorldSnapshot) -> &mut AirState {
+            s.entities[1].air.as_mut().unwrap()
+        }
+        let edits: [Edit; 10] = [
+            |s| air(s).base = None,
+            |s| air(s).phase = shared::AirPhase::Returning,
+            |s| air(s).target = None,
+            |s| air(s).place = Some([4.0, 5.5]),
+            |s| air(s).heading = [0.0, 1.0],
+            |s| air(s).ticks_left = 7,
+            |s| air(s).laden = false,
+            |s| s.entities[1].air = None,
+            |s| s.entities[0].air_base.as_mut().unwrap().squadrons = 2,
+            |s| s.entities[0].air_base.as_mut().unwrap().cover = Some([1.0, 2.0]),
+        ];
+        assert!(diff(&before, &before).changed.is_empty());
+        for (i, edit) in edits.into_iter().enumerate() {
+            let mut after = before.clone();
+            edit(&mut after);
+            let sent = crate::encode(&diff(&before, &after));
+            let mut client = before.clone();
+            apply(&mut client, crate::decode(&sent).unwrap());
+            assert_eq!(client.compute_hash(), after.compute_hash(), "edit {i}");
+            assert_ne!(client.compute_hash(), before.compute_hash(), "edit {i}");
+        }
     }
 
     #[test]

@@ -302,8 +302,13 @@ pub fn ui_minimap(
                 transform.translation.y = world.y;
             }
         }
-        if response.secondary_clicked() && d.contains(pointer) && !selection.is_empty() {
-            let grid = d.to_grid(pointer);
+        let grid = d.to_grid(pointer);
+        if response.secondary_clicked()
+            && d.contains(pointer)
+            && crate::input::sorties::raid_from_afar(&mut session, &selection, grid, fog.as_deref())
+        {
+            // Air bases don't walk: their squadrons went.
+        } else if response.secondary_clicked() && d.contains(pointer) && !selection.is_empty() {
             crate::input::travel_hint(&mut session, &selection.selected, grid, fog.as_deref());
             let order = GameCommand::Move {
                 entities: selection.selected.clone(),
@@ -590,6 +595,21 @@ fn paint_entities(
                     outline_diamond(painter, at, 6.5);
                 }
             }
+            EntityType::Unit(_) if entity.air.is_some() => {
+                // An arrowhead, the way they fly; nothing while they are in
+                // their base.
+                if let Some(air) = entity.air.filter(|_| entity.airborne()) {
+                    let ahead = d.to_minimap(
+                        Vec2::new(entity.position[0], entity.position[2]) + Vec2::from(air.heading),
+                    );
+                    let edge = if selected {
+                        Color32::WHITE
+                    } else {
+                        palette::INK_DEEP
+                    };
+                    paint_arrowhead(painter, at, (ahead - at).normalized(), team, edge);
+                }
+            }
             EntityType::Unit(_) => {
                 let dot = Rect::from_center_size(at, vec2(3.0, 3.0));
                 painter.rect_filled(dot.expand(0.75), 0.0, palette::INK_DEEP);
@@ -605,6 +625,26 @@ fn paint_entities(
             }
         }
     }
+}
+
+/// Aircraft, pointing along `ahead`.
+fn paint_arrowhead(
+    painter: &egui::Painter,
+    at: Pos2,
+    ahead: egui::Vec2,
+    ink: Color32,
+    edge: Color32,
+) {
+    let side = ahead.rot90();
+    painter.add(Shape::convex_polygon(
+        vec![
+            at + ahead * 6.0,
+            at - ahead * 3.5 + side * 4.0,
+            at - ahead * 3.5 - side * 4.0,
+        ],
+        ink,
+        Stroke::new(1.25_f32, edge),
+    ));
 }
 
 /// Borders as thin team-coloured lines. They are drawn over the fog, so

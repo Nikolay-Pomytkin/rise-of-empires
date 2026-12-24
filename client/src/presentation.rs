@@ -59,6 +59,11 @@ pub struct SimVisual {
 }
 
 impl SimVisual {
+    /// Aircraft: in the air over whatever else is there.
+    pub fn flies(&self) -> bool {
+        self.kind == EntityType::Unit(shared::UnitType::Squadron)
+    }
+
     /// Centre of the clickable area, for box selection.
     pub fn pick_center(&self, ground: Vec2) -> Vec2 {
         ground + self.pick.center()
@@ -356,6 +361,12 @@ impl Plugin for PresentationPlugin {
                 Update,
                 (
                     sync_presentation,
+                    (
+                        crate::aircraft::make_planes,
+                        crate::aircraft::fly,
+                        crate::aircraft::bring_down,
+                    )
+                        .chain(),
                     destruction::scorch,
                     destruction::collapse,
                     destruction::settle,
@@ -494,6 +505,7 @@ pub(crate) fn teardown_match(
             With<casualties::Casualty>,
             With<crate::arrows::Arrow>,
             With<crate::arrows::Effect>,
+            With<crate::aircraft::Wreck>,
         )>,
     >,
 ) {
@@ -1787,6 +1799,8 @@ fn spawn_visual(
                 .add_child(fade);
         }
         (root, top)
+    } else if entity.air.is_some() {
+        crate::aircraft::spawn_root(commands, entity, revealed, position)
     } else {
         // No art yet (soldiers): a team-coloured placeholder block.
         let size = Vec2::new(26.0, 44.0);
@@ -1879,10 +1893,12 @@ fn spawn_visual(
         },
         stand_in: entity.owner.is_some_and(|owner| !owner.is_neutral())
             && art.is_some_and(|art| !art.loaded_cultures().contains(&culture)),
-        fades: matches!(
-            entity.entity_type,
-            EntityType::Unit(_) | EntityType::Building(_)
-        ),
+        // Aircraft fall (`aircraft::bring_down`).
+        fades: entity.air.is_none()
+            && matches!(
+                entity.entity_type,
+                EntityType::Unit(_) | EntityType::Building(_)
+            ),
         building_variant,
         building_view: None,
     }
@@ -2121,10 +2137,12 @@ fn square_ring_width(tiles: u32) -> f32 {
 
 /// One depth order for every object: further back (higher x + z) draws first.
 /// Where `kind` at `grid` draws: flat fields and oil seeps on the ground
-/// (so the oil well built over a seep covers it), everything else by
-/// [`depth`].
+/// (so the oil well built over a seep covers it), aircraft over everything,
+/// and the rest by [`depth`].
 fn object_depth(kind: EntityType, grid: Vec2) -> f32 {
-    if matches!(
+    if kind == EntityType::Unit(UnitType::Squadron) {
+        layers::AIRCRAFT - (grid.x + grid.y) * 1e-5
+    } else if matches!(
         kind,
         EntityType::Building(BuildingType::Farm) | EntityType::ResourceNode(ResourceType::Oil)
     ) {
@@ -2141,6 +2159,7 @@ pub(crate) fn depth(grid: Vec2) -> f32 {
 /// Fallback selection ring width in world pixels, used when there is no art.
 fn footprint_px(kind: EntityType) -> f32 {
     match kind {
+        EntityType::Unit(UnitType::Squadron) => 110.0,
         EntityType::Unit(_) => 40.0,
         EntityType::Building(BuildingType::TownCenter) => 250.0,
         EntityType::Building(_) => 140.0,

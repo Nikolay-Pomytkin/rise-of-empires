@@ -4,14 +4,15 @@ use bevy_ecs::prelude::*;
 use std::collections::BTreeMap;
 
 use shared::{
-    CitizenActivity, CitizenState, CombatState, EntityId, EntitySnapshot, EntityType, FishingState,
-    PlayerId, PlayerSnapshot, ProductionQueueState, QueueItem, ResourceType, StandingOrders,
-    StateHasher, TradeState, UnitType, WaitingOrders, WorkplaceState, WorldSnapshot,
+    AirBaseState, AirPhase, AirState, CitizenActivity, CitizenState, CombatState, EntityId,
+    EntitySnapshot, EntityType, FishingState, PlayerId, PlayerSnapshot, ProductionQueueState,
+    QueueItem, ResourceType, StandingOrders, StateHasher, TradeState, UnitType, WaitingOrders,
+    WorkplaceState, WorldSnapshot,
 };
 
 use crate::{
     components::*,
-    data::PlayerModifiers,
+    data::{GameData, PlayerModifiers},
     rng::SimRng,
     systems::{AiPlayers, Exploration, PathWork, Roads},
     world::{EntityIdGenerator, MapNodes, MapRares, SimWorld, WorldMap},
@@ -46,8 +47,8 @@ type HiddenState<'a> = (
 );
 
 /// Fighting state that the snapshot carries only in part, the countdowns
-/// of wonders that send out soldiers, towers' aim and cooldown, and
-/// soldiers on their way into a garrison.
+/// of wonders that send out soldiers, towers' aim and cooldown, soldiers on
+/// their way into a garrison, and squadrons and their bases.
 type FightState<'a> = (
     &'a SimEntity,
     Option<&'a Combatant>,
@@ -58,6 +59,9 @@ type FightState<'a> = (
         Option<&'a Tower>,
         Option<&'a Garrisoning>,
         Option<&'a Facing>,
+        Option<&'a Squadron>,
+        Option<&'a AirBase>,
+        Has<Airborne>,
     ),
 );
 
@@ -257,20 +261,30 @@ fn hidden_state_digest(
     // its way to a garrison is making for.
     let mut fighting: Vec<_> = fights
         .iter()
-        .filter(|(_, c, hit, a, levy, (tower, garrisoning, facing))| {
-            c.is_some()
-                || hit.is_some()
-                || a.is_some()
-                || levy.is_some()
-                || tower.is_some()
-                || garrisoning.is_some()
-                || facing.is_some()
-        })
+        .filter(
+            |(_, c, hit, a, levy, (tower, garrisoning, facing, squadron, base, _))| {
+                c.is_some()
+                    || hit.is_some()
+                    || a.is_some()
+                    || levy.is_some()
+                    || tower.is_some()
+                    || garrisoning.is_some()
+                    || facing.is_some()
+                    || squadron.is_some()
+                    || base.is_some()
+            },
+        )
         .collect();
     fighting.sort_by_cached_key(|row| row.0.id);
     h.len(fighting.len());
-    for (sim_entity, combatant, last_hit, assimilating, levy, (tower, garrisoning, facing)) in
-        fighting
+    for (
+        sim_entity,
+        combatant,
+        last_hit,
+        assimilating,
+        levy,
+        (tower, garrisoning, facing, squadron, base, airborne),
+    ) in fighting
     {
         h.u64(sim_entity.id.0);
         h.option(combatant, |h, c| {
@@ -305,6 +319,7 @@ fn hidden_state_digest(
             h.u32(c.strikes);
             h.bool(c.in_range);
             h.option(c.provoked_by, |h, unit| h.u64(unit.0));
+            h.option(c.flak, |h, unit| h.u64(unit.0));
         });
         h.option(last_hit, |h, hit| h.u8(hit.0 .0));
         h.option(assimilating, |h, a| h.u8(a.from.0));
@@ -327,6 +342,42 @@ fn hidden_state_digest(
             ] {
                 h.f32(value);
             }
+        });
+        h.option(squadron, |h, squadron| {
+            let point = |h: &mut StateHasher, (x, z): (f32, f32)| {
+                h.f32(x);
+                h.f32(z);
+            };
+            h.option(squadron.base, |h, base| h.u64(base.0));
+            match squadron.mission {
+                Mission::None => h.u8(0),
+                Mission::Raid { place, target } => {
+                    h.u8(1);
+                    point(h, place);
+                    h.option(target, |h, target| h.u64(target.0));
+                }
+                Mission::Cover { place } => {
+                    h.u8(2);
+                    point(h, place);
+                }
+                Mission::Intercept => h.u8(3),
+                Mission::Return => h.u8(4),
+            }
+            h.u32(squadron.rearm);
+            h.u32(squadron.hold);
+            point(h, squadron.heading);
+            h.bool(squadron.laden);
+            h.option(squadron.foe, |h, foe| h.u64(foe.0));
+            h.u32(squadron.fuel);
+            h.u32(squadron.strikes);
+            h.option(squadron.struck, |h, struck| h.u64(struck.0));
+            h.bool(airborne);
+        });
+        h.option(base, |h, base| {
+            h.option(base.cover, |h, (x, z)| {
+                h.f32(x);
+                h.f32(z);
+            });
         });
     }
 
@@ -412,6 +463,40 @@ fn hidden_state_digest(
     h.finish()
 }
 
+/// A squadron as the snapshot shows it.
+fn air_state(squadron: &Squadron, airborne: bool) -> AirState {
+    let phase = match squadron.mission {
+        _ if !airborne && squadron.rearm > 0 => AirPhase::Rearming,
+        _ if !airborne => AirPhase::Ready,
+        Mission::Raid { .. } => AirPhase::Raiding,
+        Mission::Cover { .. } => AirPhase::Covering,
+        Mission::Intercept => AirPhase::Intercepting,
+        Mission::Return | Mission::None => AirPhase::Returning,
+    };
+    AirState {
+        base: squadron.base,
+        phase,
+        target: match squadron.mission {
+            Mission::Raid { target, .. } if airborne => target,
+            _ => squadron.foe,
+        },
+        place: match squadron.mission {
+            Mission::Raid { place, .. } | Mission::Cover { place } if airborne => {
+                Some([place.0, place.1])
+            }
+            _ => None,
+        },
+        heading: [squadron.heading.0, squadron.heading.1],
+        ticks_left: match phase {
+            AirPhase::Rearming => squadron.rearm,
+            AirPhase::Covering => squadron.fuel,
+            AirPhase::Returning if squadron.base.is_none() => squadron.fuel,
+            _ => 0,
+        },
+        laden: squadron.laden,
+    }
+}
+
 /// Generate a world snapshot for rendering
 #[allow(deprecated)]
 pub fn generate_snapshot(
@@ -444,6 +529,7 @@ pub fn generate_snapshot(
                 Option<&Vocation>,
                 Option<&Merchant>,
                 Option<&OrderQueue>,
+                (Option<&Squadron>, Option<&AirBase>, Has<Airborne>),
             ),
         ),
         Without<ResourceNode>,
@@ -458,7 +544,7 @@ pub fn generate_snapshot(
     map: Res<WorldMap>,
     ai: Res<AiPlayers>,
     exploration: Res<Exploration>,
-    (roads, path_work): (Res<Roads>, Res<PathWork>),
+    (roads, path_work, game_data): (Res<Roads>, Res<PathWork>, Res<GameData>),
     mut snapshot_events: bevy_ecs::message::MessageWriter<SnapshotEvent>,
 ) {
     let mut snapshot = WorldSnapshot::new(tick.tick());
@@ -496,7 +582,18 @@ pub fn generate_snapshot(
         workplace,
         fisher,
         inside,
-        (explorer, combatant, assimilating, tower, trader, facing, vocation, merchant, waiting),
+        (
+            explorer,
+            combatant,
+            assimilating,
+            tower,
+            trader,
+            facing,
+            vocation,
+            merchant,
+            waiting,
+            air,
+        ),
     ) in entities.iter()
     {
         if let Some(waiting) = waiting.filter(|waiting| !waiting.0.is_empty()) {
@@ -565,10 +662,18 @@ pub fn generate_snapshot(
             exploring: explorer.is_some_and(|explorer| explorer.exploring),
             combat: combatant
                 .and_then(|c| {
-                    c.target.map(|target| CombatState {
+                    // Whom it is fighting, or the aircraft it shoots at
+                    // meanwhile, or else whom it is after.
+                    let (target, in_range) = match (c.target, c.flak) {
+                        (Some(target), None) => (target, c.in_range),
+                        (Some(target), _) if c.in_range => (target, true),
+                        (_, Some(flak)) => (flak, true),
+                        (None, None) => return None,
+                    };
+                    Some(CombatState {
                         target,
                         strikes: c.strikes,
-                        in_range: c.in_range,
+                        in_range,
                     })
                 })
                 // A castle shoots only what is in its reach.
@@ -579,6 +684,16 @@ pub fn generate_snapshot(
                             strikes: t.strikes,
                             in_range: true,
                         })
+                    })
+                })
+                // What a squadron last let go at.
+                .or_else(|| {
+                    let (squadron, ..) = air;
+                    let squadron = squadron.filter(|_| air.2)?;
+                    squadron.struck.map(|target| CombatState {
+                        target,
+                        strikes: squadron.strikes,
+                        in_range: true,
                     })
                 }),
             assimilating: assimilating.map(|a| a.ticks_left),
@@ -620,6 +735,11 @@ pub fn generate_snapshot(
             } else {
                 Vec::new()
             },
+            air: air.0.map(|squadron| air_state(squadron, air.2)),
+            air_base: air.1.filter(|_| site.is_none()).map(|base| AirBaseState {
+                squadrons: crate::systems::berths(&game_data, building),
+                cover: base.cover.map(|(x, z)| [x, z]),
+            }),
         };
 
         snapshot.entities.push(entity_snapshot);

@@ -480,6 +480,11 @@ pub(super) enum Mark {
     /// A plot crossed out, and a row of them.
     Cancel,
     CancelAll,
+    /// An aircraft over a target, round a place it guards, and down to its
+    /// strip.
+    Raid,
+    Cover,
+    Home,
 }
 
 impl Mark {
@@ -542,8 +547,63 @@ impl Mark {
                 let (x, y, arm) = (0., if self == Mark::Cancel { 0.25 } else { 0.05 }, 0.62);
                 painter.line_segment([at(x - arm, y - arm), at(x + arm, y + arm)], cross);
                 painter.line_segment([at(x + arm, y - arm), at(x - arm, y + arm)], cross);
+            Mark::Raid => {
+                for size in [0.26, 0.52] {
+                    painter.circle_stroke(at(0.55, 0.6), size * radius, pen);
+                }
+                plane(painter, at(-0.4, -0.45), radius * 0.72, vec2(0.7, 0.7), ink);
+            }
+            Mark::Cover => {
+                painter.circle_stroke(at(0., 0.15), 0.85 * radius, pen);
+                painter.circle_filled(at(0., 0.15), 0.16 * radius, ink);
+                plane(painter, at(0., -0.7), radius * 0.6, vec2(1., 0.), ink);
+            }
+            Mark::Home => {
+                painter.line_segment([at(-1., 0.9), at(1., 0.9)], pen);
+                painter.line_segment([at(-0.55, 0.6), at(0.55, 0.6)], pen);
+                plane(painter, at(0., -0.3), radius * 0.72, vec2(0.92, 0.39), ink);
             }
         }
+    }
+}
+
+/// An aircraft from above, `size` from its middle to its nose, which points
+/// along `ahead`.
+fn plane(painter: &Painter, middle: Pos2, size: f32, ahead: Vec2, ink: Color32) {
+    let side = ahead.rot90();
+    let at = |x: f32, y: f32| middle + (ahead * x + side * y) * size;
+    for part in [
+        [
+            at(1., 0.),
+            at(0.6, 0.15),
+            at(-0.95, 0.07),
+            at(-0.95, -0.07),
+            at(0.6, -0.15),
+        ],
+        [
+            at(0.35, 0.),
+            at(0.3, 1.),
+            at(-0.05, 1.),
+            at(-0.1, 0.),
+            at(0.1, 0.),
+        ],
+        [
+            at(0.35, 0.),
+            at(0.3, -1.),
+            at(-0.05, -1.),
+            at(-0.1, 0.),
+            at(0.1, 0.),
+        ],
+        [
+            at(-0.65, 0.),
+            at(-0.7, 0.38),
+            at(-0.95, 0.38),
+            at(-0.95, -0.38),
+            at(-0.7, -0.38),
+        ],
+    ] {
+        let part = egui::Shape::convex_polygon(part.to_vec(), ink, Stroke::NONE);
+        painter.add(part);
     }
 }
 
