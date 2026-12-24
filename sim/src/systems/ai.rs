@@ -4955,6 +4955,7 @@ mod tests {
     mod maneuvers;
     mod muster;
     mod scouts;
+    mod strategy;
     mod styles;
     mod workers;
     use super::*;
@@ -7523,8 +7524,16 @@ mod tests {
                     let own = AiProfile::for_opponent(difficulty, seed, PlayerId(id));
                     // Repeatable.
                     assert_eq!(own, AiProfile::for_opponent(difficulty, seed, PlayerId(id)));
-                    let own = own.specialize(style);
                     let who = format!("seed {seed}, {difficulty:?}, player {id}: {own:?}");
+                    // What its style makes of them is in `tests/strategy.rs`.
+                    assert!(
+                        own.soldiers >= 1
+                            && (plain.soldiers * 80 / 100..=plain.soldiers * 120 / 100 + 1)
+                                .contains(&own.soldiers),
+                        "{who}"
+                    );
+                    let own = own.specialize(style);
+                    let who = format!("{style:?}, {who}");
 
                     let wait = plain.think_interval;
                     assert!(
@@ -7534,12 +7543,6 @@ mod tests {
                     assert!(own.think_jitter <= own.think_interval * 3 / 2, "{who}");
                     assert!(
                         (plain.citizens..=plain.citizens + 1).contains(&own.citizens),
-                        "{who}"
-                    );
-                    assert!(
-                        own.soldiers >= 1
-                            && (plain.soldiers * 80 / 100..=plain.soldiers * 120 / 100 + 1)
-                                .contains(&own.soldiers),
                         "{who}"
                     );
                     for ((resource, share), (plain_resource, plain_share)) in

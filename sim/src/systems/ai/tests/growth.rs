@@ -94,24 +94,6 @@ fn a_workforce_grows_with_its_room_unless_someone_has_nothing_to_do() {
     }
 }
 
-#[test]
-fn strategies_divide_their_people_differently() {
-    for difficulty in [AiDifficulty::Medium, AiDifficulty::Hard] {
-        let plain = AiProfile::for_difficulty(difficulty);
-        let [war, trade, keep, land] = [
-            Strategy::Warmonger,
-            Strategy::Merchant,
-            Strategy::Isolationist,
-            Strategy::Expansionist,
-        ]
-        .map(|strategy| plain.specialize(strategy));
-        assert!(war.army_share > land.army_share, "{difficulty:?}");
-        assert!(land.army_share > keep.army_share, "{difficulty:?}");
-        assert!(keep.army_share > trade.army_share, "{difficulty:?}");
-        assert!(trade.work_share > land.work_share && land.work_share > war.work_share);
-    }
-}
-
 /// Farms, camps and mines with room for more, and this many at each.
 fn working(table: &mut Table, farmers: u32, cutters: u32, quarrymen: u32) -> [EntityId; 3] {
     let sites = [
