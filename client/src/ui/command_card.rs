@@ -454,14 +454,14 @@ pub fn ui_command_card(
     let wanted = focus.as_ref().and_then(|focus| focus.building());
     let wanted_category =
         wanted.and_then(|building| Some(session.info.as_ref()?.building_def(building)?.category));
-    let Some(snapshot) = session.current.clone() else {
+    let Some(snapshot) = session.current.as_ref() else {
         return;
     };
     let me = selection.active_player;
-    let Some(player) = snapshot.players.iter().find(|p| p.id == me).cloned() else {
+    let Some(player) = snapshot.players.iter().find(|p| p.id == me) else {
         return;
     };
-    let card = choose_card(&snapshot, &selection, &session, input.armed);
+    let card = choose_card(snapshot, &selection, &session, input.armed);
     // Register only the pictures this card can show. Registering a
     // texture also starts its download in the browser.
     let (training, research) = match &card {
@@ -605,7 +605,7 @@ pub fn ui_command_card(
             session
                 .info
                 .as_ref()
-                .map(|info| info.modifiers(&player, &snapshot))
+                .map(|info| info.modifiers(player, snapshot))
                 .unwrap_or_default()
         });
         // What there is to research at a building whose queue holds so much.
@@ -640,7 +640,7 @@ pub fn ui_command_card(
                 let holdings = session
                     .info
                     .as_ref()
-                    .map(|info| info.holdings(player.id, &snapshot));
+                    .map(|info| info.holdings(player.id, snapshot));
                 let tiles: Vec<_> = BUILD_MENU
                     .iter()
                     .filter_map(|&building| {
@@ -649,17 +649,17 @@ pub fn ui_command_card(
                         if def.category != placement.category {
                             return None;
                         }
-                        let mut tile = build_tile(def, &player, &placement);
+                        let mut tile = build_tile(def, player, &placement);
                         tile.icon = icons.get(&building).copied();
                         tile.glow = wanted == Some(building);
                         let blocker = info
                             .locked_because(building, &player.researched_techs)
                             .or_else(|| {
                                 (building == BuildingType::TownCenter)
-                                    .then(|| city_limit_reached(&session, &snapshot, &player))
+                                    .then(|| city_limit_reached(&session, snapshot, player))
                                     .flatten()
                             })
-                            .or_else(|| build_blocker(def, &player, &snapshot, info, &roster));
+                            .or_else(|| build_blocker(def, player, snapshot, info, &roster));
                         if def.is_wonder() {
                             tile.time = crew_time(def, session.tick_rate);
                         }
@@ -674,7 +674,7 @@ pub fn ui_command_card(
                         }
                         // What it requires, ticked off, unless it is no
                         // longer theirs to build at all.
-                        if wonder_taken(def, &player, &snapshot, &roster).is_none() {
+                        if wonder_taken(def, player, snapshot, &roster).is_none() {
                             tile.checklist = holdings
                                 .as_ref()
                                 .map(|holdings| info.checklist(building, holdings))
@@ -723,7 +723,7 @@ pub fn ui_command_card(
                     let place = e.workplace.as_ref()?;
                     Some((work.workers, place.workers, place.slots))
                 });
-                let queued_population = queued_population(&snapshot, &session, me);
+                let queued_population = queued_population(snapshot, &session, me);
                 let tiles: Vec<(UnitType, Tile)> = units
                     .iter()
                     .filter_map(|&unit| {
@@ -794,7 +794,7 @@ pub fn ui_command_card(
                 // them: not those someone is being trained for.
                 let out: Vec<EntityId> = match (inside, trainer) {
                     (Some((workers, ..)), Some(trainer)) => {
-                        let_out_of(&snapshot, me, workers, trainer.position)
+                        let_out_of(snapshot, me, workers, trainer.position)
                     }
                     _ => Vec::new(),
                 };
@@ -906,7 +906,7 @@ pub fn ui_command_card(
                 if *exchange {
                     let title = format!("Market · gold per {}", shared::LOT);
                     heading_at(ui, places.side_head, &title);
-                    let mut rows = exchange_rows(&session, &snapshot.market, &player);
+                    let mut rows = exchange_rows(&session, &snapshot.market, player);
                     if focus == Some(super::tutorial::Focus::SellWood) {
                         let wood = exchange_id("sell", ResourceType::Wood);
                         for (id, tile) in rows.iter_mut().flat_map(|row| &mut row.cells) {
@@ -1038,7 +1038,7 @@ pub fn ui_command_card(
                         let shoots = gate_shooting(fitting, session.tick_rate);
                         let lock = (!fitted)
                             .then(|| {
-                                gate_upgrade_blocker(fitting, &gate.gate_upgrades, &player, info)
+                                gate_upgrade_blocker(fitting, &gate.gate_upgrades, player, info)
                             })
                             .flatten();
                         let short = if fitted {
