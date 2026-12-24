@@ -417,11 +417,14 @@ pub struct PlayerModifiers {
     /// The wonders each player holds finished and settled, as of the start
     /// of the tick (`modifiers_system`).
     wonders: HashMap<PlayerId, Vec<BuildingType>>,
+    /// Those of a player who has none.
+    none: Modifiers,
 }
 
 impl PlayerModifiers {
-    pub fn get(&self, player_id: PlayerId) -> Modifiers {
-        self.modifiers.get(&player_id).cloned().unwrap_or_default()
+    /// Asked for every unit, every tick: nothing is copied.
+    pub fn get(&self, player_id: PlayerId) -> &Modifiers {
+        self.modifiers.get(&player_id).unwrap_or(&self.none)
     }
 
     pub fn get_mut(&mut self, player_id: PlayerId) -> &mut Modifiers {

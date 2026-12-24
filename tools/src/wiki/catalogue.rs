@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 use shared::{
     BuildingCategory, BuildingType, Culture, Domain, Effect, Placement, ResourceType, UnitType,
 };
+use sim::systems::Strategy;
 
 use super::{
     building_art, building_page, cost, culture_name, esc, in_culture, infobox, navbox,
@@ -132,25 +133,36 @@ fn dealt(data: &Data, def: &sim::UnitDef, target: UnitType) -> Option<u32> {
     (def.vs_air > 0).then(|| def.damage_to_aircraft(victim.armor, 0))
 }
 
-/// The unit tiers with a weapon for aircraft, but aircraft themselves.
+/// The soldiers whose own weapons reach aircraft, tier by tier.
 fn shoots_at_aircraft(data: &Data) -> impl Iterator<Item = &sim::UnitDef> {
     let all = data.game.unit_defs.units.iter();
     all.filter(|def| def.vs_air > 0 && def.flight.is_none())
 }
 
-/// Everything that can hit aircraft, but aircraft: each unit tier with a
-/// weapon for it, and how much of its attack it does.
-pub(super) fn against_aircraft(data: &Data) -> Vec<String> {
-    shoots_at_aircraft(data)
-        .map(|def| {
-            format!(
-                "<a href=\"{}\">{}</a> ({}%)",
-                unit_page(def.unit_type),
-                esc(&def.name),
-                def.vs_air
-            )
-        })
-        .collect()
+/// Those soldiers, and how much of their attack each does.
+pub(super) fn against_aircraft(data: &Data) -> String {
+    let soldiers = shoots_at_aircraft(data).map(|def| {
+        format!(
+            "<a href=\"{}\">{}</a> ({}%)",
+            unit_page(def.unit_type),
+            esc(&def.name),
+            def.vs_air
+        )
+    });
+    soldiers.collect::<Vec<_>>().join(", ")
+}
+
+/// The ships with guns for aircraft and nothing else.
+pub(super) fn ships_against_aircraft(data: &Data) -> String {
+    let all = data.game.unit_defs.units.iter();
+    let ships = all.filter(|def| def.flak.is_some()).map(|def| {
+        format!(
+            "<a href=\"{}\">{}</a>",
+            unit_page(def.unit_type),
+            esc(&def.name)
+        )
+    });
+    ships.collect::<Vec<_>>().join(" and the ")
 }
 
 fn fighters(data: &Data) -> Vec<UnitType> {
@@ -292,7 +304,6 @@ fn unit_article(data: &Data, unit: UnitType) -> Page {
         &unit_portrait(unit, Culture::European, &name, "large"),
         &rows,
     );
-    let _ = writeln!(body, "<p class=\"lead\">{}</p>", esc(role(unit)));
 
     let mut notes = Vec::new();
     if let Some(fishing) = def.fishing {
@@ -324,9 +335,10 @@ fn unit_article(data: &Data, unit: UnitType) -> Page {
             flight.rearm_seconds
         ));
         notes.push(format!(
-            "What can shoot it down: {}, the {}, and other squadrons. The percentage is how much of its attack each does.",
-            against_aircraft(data).join(", "),
-            building_link(data, BuildingType::AntiAirGun)
+            "What can shoot it down: {}, the {}, the {}, and other squadrons. The percentage is how much of its attack a soldier does.",
+            against_aircraft(data),
+            building_link(data, BuildingType::AntiAirGun),
+            ships_against_aircraft(data)
         ));
     } else if def.fights() && def.vs_units < 100 {
         notes.push(format!(
@@ -343,6 +355,18 @@ fn unit_article(data: &Data, unit: UnitType) -> Page {
             "Shoots at <a href=\"combat.html#aircraft\">aircraft</a> in its reach once it is a {}, while nobody on the ground is.",
             up.join(" or ")
         ));
+    }
+    let tiers = data.game.unit_defs.units.iter();
+    for ship in tiers.filter(|def| def.unit_type == unit) {
+        if let Some(guns) = ship.flak {
+            notes.push(format!(
+                "Once it is a {} it has guns for <a href=\"combat.html#aircraft\">aircraft</a> too: {} every {} within {} tiles, whatever else it is shooting at. No other ship can hit them.",
+                esc(&ship.name),
+                guns.attack,
+                seconds(guns.cooldown_ticks),
+                tiles(guns.range)
+            ));
+        }
     }
     if def.attrition_immune {
         notes.push("Takes no attrition inside other empires' borders.".to_owned());
@@ -554,6 +578,7 @@ fn unit_article(data: &Data, unit: UnitType) -> Page {
 
     body.push_str(&units_navbox(data, unit_page(unit)));
     Page {
+        lead: Some(role(unit).to_owned()),
         body,
         ..Page::new(
             name.clone(),
@@ -803,13 +828,14 @@ fn building_notes(data: &Data, building: BuildingType) -> Vec<String> {
             format!(
                 "Select it to order its squadrons: raid a place (<kbd>R</kbd>, then click) or keep one covered (<kbd>C</kbd>, then click). See <a href=\"combat.html#aircraft\">Aircraft</a>.",
             ),
-            "If it is destroyed, the squadrons on the ground in it are lost; if it is captured, they are the captor's. Those in the air make for your nearest other airfield with room.".to_owned(),
+            "Destroyed or captured, the squadrons on the ground in it are lost: a captor gets the airfield and no aircraft. Those in the air make for your nearest other airfield with room.".to_owned(),
         ],
         BuildingType::AntiAirGun => vec![
             "Shoots at the nearest aircraft in reach, by itself. Selected, a ring shows how far that is.".to_owned(),
             format!(
-                "Soldiers can shoot at aircraft too: {}. See <a href=\"combat.html#aircraft\">Aircraft</a>.",
-                against_aircraft(data).join(", ")
+                "Soldiers can shoot at aircraft too: {}. So can the {}, at sea. See <a href=\"combat.html#aircraft\">Aircraft</a>.",
+                against_aircraft(data),
+                ships_against_aircraft(data)
             ),
         ],
         BuildingType::Farm => {
@@ -997,7 +1023,7 @@ fn wonders_page(data: &Data) -> Page {
         "Some wonders require something more of you, listed with their age below: buildings standing finished, a building in several of your cities, an army. It is asked once, when you lay the foundation; what you lose afterwards neither stops the work nor takes the wonder away. The wonder's tile on the build menu ticks off what you have. A match can be set up without requirements.".to_owned(),
         format!("They cost a great deal and take long to build: at most {crew} builders count at once, and more add nothing."),
         "Everyone is told when a wonder is begun, and when it is finished.".to_owned(),
-        "If two empires build the same wonder, the first to finish keeps it. The others' foundations are lost, with nothing paid back. Once it stands, nobody else may lay it.".to_owned(),
+        "If two empires build the same wonder, the first to finish keeps it. The others' foundations are lost, with nothing paid back. Cancel yours before that and you get back what was not built. Once it stands, nobody else may lay it.".to_owned(),
         "A finished wonder shows through the fog of war to everyone: the building and the land right round it.".to_owned(),
         "A finished wonder can't be attacked. It changes hands only with the city it stands in, and its bonus goes to the new owner once the city has <a href=\"combat.html#capture\">assimilated</a>. Its foundation can be attacked like any building.".to_owned(),
     ] {
@@ -1243,7 +1269,6 @@ fn building_article(data: &Data, building: BuildingType) -> Page {
         &building_portrait(data, building, Culture::European, &name, "large"),
         &rows,
     );
-    let _ = writeln!(body, "<p class=\"lead\">{}.</p>", esc(&def.description));
     let notes = building_notes(data, building);
     if !notes.is_empty() {
         body.push_str("<ul class=\"notes\">\n");
@@ -1291,6 +1316,7 @@ fn building_article(data: &Data, building: BuildingType) -> Page {
         building_page(building),
     ));
     Page {
+        lead: Some(format!("{}.", def.description)),
         body,
         ..Page::new(
             name.clone(),
@@ -1484,12 +1510,12 @@ fn technologies(data: &Data) -> Page {
     }
     body.push_str("</tbody></table></div>\n");
 
-    // The library's lines as the game shows them: a row per line, a
-    // column per level.
+    // The library's lines as the tree in the game shows them: a row per
+    // line, a column per level.
     let levels = line_levels(data, LINES[0].0).len();
     let _ = writeln!(
         body,
-        "<h2 id=\"library\">Library research</h2>\n<p>Each of the four tracks has one level per age. You can return to a skipped track later. Finish its earlier levels in order to catch up.</p>"
+        "<h2 id=\"library\">Library research</h2>\n<p>Each of the four tracks has one level per age. You can return to a skipped track later. Finish its earlier levels in order to catch up. In the game the library shows the next level of each, and its Tree button opens them all.</p>"
     );
     body.push_str(
         "<div class=\"table-wrap\"><table class=\"tech-grid\">\n<thead><tr><th>Line</th>",
@@ -1666,6 +1692,36 @@ fn leader_bonuses(leader: &shared::LeaderDef) -> Vec<String> {
         .collect()
 }
 
+/// The style that suits a computer opponent under `leader` best, or the
+/// styles, if several suit equally.
+pub(super) fn styles_of(
+    data: &Data,
+    empire: &shared::EmpireDef,
+    leader: &shared::LeaderDef,
+) -> Vec<Strategy> {
+    let ruler = shared::Ruler {
+        empire: empire.id.clone(),
+        leader: leader.id.clone(),
+    };
+    Strategy::suiting(&ruler, &data.game.empires)
+}
+
+/// "an Expansionist", "a Merchant or a Warmonger".
+fn a_style(styles: &[Strategy]) -> String {
+    let names: Vec<String> = styles
+        .iter()
+        .map(|style| {
+            let name = style.label();
+            let article = match name.starts_with(['A', 'E', 'I', 'O', 'U']) {
+                true => "an",
+                false => "a",
+            };
+            format!("{article} {name}")
+        })
+        .collect();
+    names.join(" or ")
+}
+
 fn empires_index(data: &Data) -> Page {
     let mut body = String::from(
         "<p>An empire sets the look of your buildings and citizens and your cities' names, and gives you bonuses for the whole match; the leader you choose gives two more. Computer opponents have their empire's and leader's bonuses too.</p>\n<div class=\"empire-cards\">\n",
@@ -1762,7 +1818,6 @@ fn empire_article(data: &Data, empire: &shared::EmpireDef) -> Page {
         "large",
     );
     let mut body = infobox(&picture, &rows);
-    let _ = writeln!(body, "<p class=\"lead\">{}</p>", esc(&empire.description));
 
     body.push_str("<h2 id=\"bonuses\">Bonuses</h2>\n<p>For the whole match, whichever leader you choose:</p>\n<ul>\n");
     for line in empire_bonuses(empire) {
@@ -1782,6 +1837,22 @@ fn empire_article(data: &Data, empire: &shared::EmpireDef) -> Page {
         );
     }
     body.push_str("</div>\n");
+    let plays: Vec<String> = empire
+        .leaders
+        .iter()
+        .map(|leader| {
+            format!(
+                "{} as {}",
+                esc(&leader.name),
+                a_style(&styles_of(data, empire, leader))
+            )
+        })
+        .collect();
+    let _ = writeln!(
+        body,
+        "<p>As computer opponents on Medium and Hard they play in the <a href=\"opponents.html#styles\">style</a> that suits them best: {}. Beside other opponents they may have to take another.</p>",
+        plays.join(", ")
+    );
 
     body.push_str("<h2 id=\"cities\">Cities</h2>\n<p>The first city takes one of the capitals; every later one a city name, drawn at random and never repeated.</p>\n<dl class=\"counters-list\">\n");
     let capitals: Vec<String> = empire.capitals.iter().map(|c| esc(c)).collect();
@@ -1845,6 +1916,12 @@ fn empire_article(data: &Data, empire: &shared::EmpireDef) -> Page {
         &empire_page(empire),
     ));
     Page {
+        lead: Some(empire.description.clone()),
+        painting: Some(match empire.culture {
+            Culture::European => "harbor",
+            Culture::Mediterranean => "rome",
+            Culture::Asian => "lantern",
+        }),
         body,
         ..Page::new(
             empire.name.clone(),

@@ -1129,7 +1129,7 @@ TechTree(
         (
             id: "galley_4",
             name: "Destroyers",
-            description: "Ironclads become Destroyers: every one you have, and every one you train",
+            description: "Ironclads become Destroyers, with guns for aircraft too: every one you have, and every one you train",
             cost: (food: 600, wood: 450, gold: 300, knowledge: 300, oil: 150),
             research_time_ticks: 1000,
             effects: [

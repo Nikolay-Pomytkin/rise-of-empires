@@ -1,9 +1,10 @@
 //! Which soldier beats which, in staged fights that nobody steers.
 //!
-//! Infantry beat cavalry and mounted archers, archers beat infantry, and
-//! cavalry beat archers and mounted archers: soldier for soldier, and coin
-//! for coin. Their numbers in `units.roe` have to keep it so at every tier.
-//! The first and the last are tried here.
+//! Infantry beat cavalry, archers beat infantry, cavalry beat archers and
+//! mounted archers, and mounted archers, who keep their distance, beat
+//! infantry: soldier for soldier, and coin for coin. Their numbers in
+//! `units.roe` have to keep it so at every tier. The first and the last are
+//! tried here.
 
 use super::combat::{hp, no_mans_land, order, two_player_match, RIVAL};
 use super::economy::{step, ME};
@@ -125,7 +126,7 @@ fn counters_hold(tier: u8) {
     let (mut runtime, ends) = field(tier);
     for (winner, loser) in [
         (Infantry, Cavalry),
-        (Infantry, MountedArcher),
+        (MountedArcher, Infantry),
         (Archer, Infantry),
         (Cavalry, Archer),
         (Cavalry, MountedArcher),
@@ -145,15 +146,21 @@ fn counters_hold(tier: u8) {
                 &vec![(winner, ours)],
                 &vec![(loser, theirs)],
             );
-            // Clearly, but not without losses.
+            // Clearly, but not without losses: only as many mounted archers
+            // as infantry, at nearly twice the price, may come off unhurt.
+            let unhurt = winner == MountedArcher && ours == theirs;
+            let most = if unhurt { 1.01 } else { 0.95 };
             assert!(
-                (0.2..0.95).contains(&margin),
+                (0.2..most).contains(&margin),
                 "tier {tier}, {what}: {ours} {winner:?} against {theirs} {loser:?} came to {margin:+.2}"
             );
-            // Computer opponents pick their soldiers by an estimate of this.
-            let estimate = expected(winner, loser, tier);
+            // Computer opponents pick their soldiers by an estimate of this,
+            // here by how the loser would fare. No two fights with somebody
+            // who rides off and turns again go quite alike.
+            let estimate = -expected(loser, winner, tier);
+            let near = if winner == MountedArcher { 0.3 } else { 0.2 };
             assert!(
-                what == "the same number" || (margin - estimate).abs() < 0.2,
+                what == "the same number" || (margin - estimate).abs() < near,
                 "tier {tier}: {winner:?} against {loser:?} came to {margin:+.2}, not {estimate:+.2}"
             );
         }
@@ -226,4 +233,30 @@ fn each_soldier_beats_the_ones_it_should_at_the_last_tier() {
 fn no_army_of_one_soldier_beats_every_mixed_army() {
     a_mixed_army_answers_each(1);
     a_mixed_army_answers_each(LAST_TIER);
+}
+
+#[test]
+fn an_army_keeps_together_on_the_march() {
+    // Riders outrun infantry and engines fall behind, but by no more than a
+    // quarter: over a hundred tiles nobody is a quarter of a minute off.
+    let defs = GameData::embedded().unit_defs;
+    for tier in 1..=LAST_TIER {
+        let pace = |unit: UnitType| defs.for_tier(unit, tier).expect("a tier").speed;
+        let infantry = pace(Infantry);
+        assert_eq!(pace(Archer), infantry);
+        for rider in [Cavalry, MountedArcher] {
+            assert!(
+                (1.1..=1.25).contains(&(pace(rider) / infantry)),
+                "{rider:?}"
+            );
+        }
+        for engine in [UnitType::Catapult, UnitType::Trebuchet] {
+            assert!(
+                (0.75..=0.95).contains(&(pace(engine) / infantry)),
+                "{engine:?}"
+            );
+        }
+        // Whoever scouts gets away from all of them.
+        assert!(pace(UnitType::Scout) > pace(Cavalry));
+    }
 }

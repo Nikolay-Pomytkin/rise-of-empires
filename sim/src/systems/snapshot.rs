@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use shared::{
     AirBaseState, AirPhase, AirState, CitizenActivity, CitizenState, CombatState, EntityId,
     EntitySnapshot, EntityType, FishingState, PlayerId, PlayerSnapshot, ProductionQueueState,
-    QueueItem, ResourceType, StandingOrders, StateHasher, TradeState, UnitType, WorkplaceState,
-    WorldSnapshot,
+    QueueItem, ResourceType, StandingOrders, StateHasher, TradeState, UnitType, WaitingOrders,
+    WorkplaceState, WorldSnapshot,
 };
 
 use crate::{
@@ -42,6 +42,7 @@ type HiddenState<'a> = (
         Option<&'a Merchant>,
         Option<&'a PathDue>,
         Has<Unreached>,
+        Option<&'a OrderQueue>,
     ),
 );
 
@@ -93,8 +94,10 @@ fn hidden_state_digest(
     // Roads speed units up and steer their paths.
     h.u64(roads.network().digest());
 
+    // Rows are wide. With the ids sorted by themselves each one is moved
+    // only once, to its place.
     let mut rows: Vec<_> = hidden.iter().collect();
-    rows.sort_by_key(|row| row.0.id);
+    rows.sort_by_cached_key(|row| row.0.id);
 
     h.len(rows.len());
     for (
@@ -112,7 +115,7 @@ fn hidden_state_digest(
         mobility,
         fisher,
         idle,
-        (explorer, trader, merchant, path_due, unreached),
+        (explorer, trader, merchant, path_due, unreached, waiting),
     ) in rows
     {
         h.option(merchant, |h, merchant| {
@@ -228,6 +231,17 @@ fn hidden_state_digest(
         h.bool(repath.is_some());
         h.option(path_due, |h, due| h.u64(due.since));
         h.bool(unreached);
+        // The orders waiting are in the snapshot; the unit's own place in
+        // each is not. A unit with none adds nothing.
+        if let Some(waiting) = waiting {
+            h.u8(0xB3);
+            for waiting in &waiting.0 {
+                h.option(waiting.spot, |h, (x, z)| {
+                    h.f32(x);
+                    h.f32(z);
+                });
+            }
+        }
         h.option(queue, |h, queue| {
             h.len(queue.max_size);
             for item in &queue.items {
@@ -261,7 +275,7 @@ fn hidden_state_digest(
             },
         )
         .collect();
-    fighting.sort_by_key(|row| row.0.id);
+    fighting.sort_by_cached_key(|row| row.0.id);
     h.len(fighting.len());
     for (
         sim_entity,
@@ -306,6 +320,7 @@ fn hidden_state_digest(
             h.bool(c.in_range);
             h.option(c.provoked_by, |h, unit| h.u64(unit.0));
             h.option(c.flak, |h, unit| h.u64(unit.0));
+            h.u32(c.flak_cooldown);
         });
         h.option(last_hit, |h, hit| h.u8(hit.0 .0));
         h.option(assimilating, |h, a| h.u8(a.from.0));
@@ -514,6 +529,7 @@ pub fn generate_snapshot(
                 Option<&Facing>,
                 Option<&Vocation>,
                 Option<&Merchant>,
+                Option<&OrderQueue>,
                 (Option<&Squadron>, Option<&AirBase>, Has<Airborne>),
             ),
         ),
@@ -567,9 +583,26 @@ pub fn generate_snapshot(
         workplace,
         fisher,
         inside,
-        (explorer, combatant, assimilating, tower, trader, facing, vocation, merchant, air),
+        (
+            explorer,
+            combatant,
+            assimilating,
+            tower,
+            trader,
+            facing,
+            vocation,
+            merchant,
+            waiting,
+            air,
+        ),
     ) in entities.iter()
     {
+        if let Some(waiting) = waiting.filter(|waiting| !waiting.0.is_empty()) {
+            snapshot.waiting.push(WaitingOrders {
+                unit: sim_entity.id,
+                orders: waiting.0.iter().map(|waiting| waiting.order).collect(),
+            });
+        }
         let entity_type = if let Some(u) = unit {
             EntityType::Unit(u.unit_type)
         } else if let Some(b) = building {
@@ -630,12 +663,12 @@ pub fn generate_snapshot(
             exploring: explorer.is_some_and(|explorer| explorer.exploring),
             combat: combatant
                 .and_then(|c| {
-                    // Whom it is fighting, or the aircraft it shoots at
-                    // meanwhile, or else whom it is after.
-                    let (target, in_range) = match (c.target, c.flak) {
-                        (Some(target), None) => (target, c.in_range),
-                        (Some(target), _) if c.in_range => (target, true),
-                        (_, Some(flak)) => (flak, true),
+                    // The aircraft it shoots at (a ship meanwhile, soldiers
+                    // while nobody else is in their reach), or else whom it
+                    // is fighting or after.
+                    let (target, in_range) = match (c.flak, c.target) {
+                        (Some(flak), _) => (flak, true),
+                        (None, Some(target)) => (target, c.in_range),
                         (None, None) => return None,
                     };
                     Some(CombatState {
@@ -744,8 +777,10 @@ pub fn generate_snapshot(
         snapshot.players.push(player_snapshot);
     }
 
-    // Sort for determinism. Ids are unique, so any sort gives one order.
-    snapshot.entities.sort_unstable_by_key(|e| e.id.0);
+    // Sort for determinism. Ids are unique, so any sort gives one order. An
+    // entity takes hundreds of bytes: this moves each one only once.
+    snapshot.entities.sort_by_cached_key(|e| e.id.0);
+    snapshot.waiting.sort_unstable_by_key(|unit| unit.unit);
     snapshot.players.sort_by_key(|p| p.id.0);
 
     snapshot.sim_digest = hidden_state_digest(

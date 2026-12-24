@@ -7,7 +7,7 @@ use shared::{EntityId, PlayerId, COVER_RADIUS, DITCH_SECONDS, GUARD_RADIUS, RAID
 
 use super::{berths, flying, mark_of, mend_per_second, oil_for, target_near, Things, TAKE_OFF_GAP};
 use crate::components::*;
-use crate::data::{FlightDef, GameData, Modifiers, PlayerModifiers, UnitDef};
+use crate::data::{FlightDef, GameData, PlayerModifiers, UnitDef};
 use crate::world::{SimWorld, WORLD_HALF_EXTENT};
 use crate::TickScheduler;
 
@@ -296,8 +296,6 @@ pub fn flight_system(
     }
     let rate = tick.tick_rate.max(1);
     let ditch = DITCH_SECONDS * rate;
-    // Each player's modifiers, looked up once a tick.
-    let mut mods: BTreeMap<PlayerId, Modifiers> = BTreeMap::new();
 
     let mut order: Vec<(EntityId, Entity)> = Vec::new();
     let mut flyers: Vec<Flyer> = Vec::new();
@@ -320,9 +318,8 @@ pub fn flight_system(
         if !airborne {
             continue;
         }
-        let speed = mods
-            .entry(owner.player_id)
-            .or_insert_with(|| modifiers.get(owner.player_id))
+        let speed = modifiers
+            .get(owner.player_id)
             .speed(unit.unit_type, unit.move_speed);
         let percent = if squadron.laden {
             100

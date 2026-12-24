@@ -23,6 +23,7 @@ use super::hud_bar::WELL_MARGIN;
 use super::theme::{self, palette};
 use super::tooltip;
 use crate::input::SelectionState;
+use crate::keys::{Action, Keys};
 use crate::render::ArtAssets;
 use crate::session::SimSession;
 
@@ -329,7 +330,7 @@ pub fn ui_selection_panel(
         }
         // Over what is under it, so it takes the pointer.
         if !doomed.is_empty() {
-            delete = delete_button(ui);
+            delete = delete_button(ui, &settings.keys);
         }
     });
     // Behind the pause menu, or while a local match waits for its art or
@@ -343,7 +344,7 @@ pub fn ui_selection_panel(
 
 /// A small cross in the panel's top right corner, which deletes the
 /// selected units of the player's own. Whether it was clicked.
-fn delete_button(ui: &mut egui::Ui) -> bool {
+fn delete_button(ui: &mut egui::Ui, keys: &Keys) -> bool {
     let corner = ui.max_rect().right_top();
     let rect = Rect::from_min_size(
         pos2(corner.x - DELETE_SIDE, corner.y),
@@ -352,12 +353,14 @@ fn delete_button(ui: &mut egui::Ui) -> bool {
     let response = ui
         .interact(rect, ui.id().with("delete"), egui::Sense::click())
         .on_hover_ui(|ui| {
-            tooltip::heading(ui, "Delete units", Some("Delete"));
-            tooltip::line(
-                ui,
-                "Immediately kill your selected units to free up population. Backspace also works.",
-                palette::PARCHMENT,
-            );
+            tooltip::heading(ui, "Delete units", keys.cap(Action::Delete).as_deref());
+            let about = "Immediately kill your selected units to free up population.";
+            let backspace = if keys.is_usual(Action::Delete) {
+                " Backspace also works."
+            } else {
+                ""
+            };
+            tooltip::line(ui, &format!("{about}{backspace}"), palette::PARCHMENT);
             tooltip::line(ui, "Nothing is refunded.", palette::DANGER);
         })
         .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -591,7 +594,7 @@ struct Lines<'a> {
 /// What an entity is shown as, by name and portrait: a citizen let out of
 /// the building it worked inside goes by what it was (a scholar), and is a
 /// citizen in the line below.
-fn shown_as(entity: &EntitySnapshot) -> EntityType {
+pub(crate) fn shown_as(entity: &EntitySnapshot) -> EntityType {
     match entity.vocation {
         Some(unit) => EntityType::Unit(unit),
         None => entity.entity_type,
@@ -1000,6 +1003,8 @@ pub(super) struct UnitStats {
     sight: f32,
     /// Aircraft: the bombs each flight carries, and how far they fly.
     flight: Option<(u32, f32)>,
+    /// How far it shoots at aircraft overhead, if it can.
+    flak: Option<f32>,
 }
 
 impl UnitStats {
@@ -1018,6 +1023,10 @@ impl UnitStats {
             range: def.is_ranged().then_some(def.attack_range),
             sight: def.sight,
             flight: def.flight.map(|flight| (flight.bombs, flight.reach)),
+            flak: match def.flak {
+                Some(guns) => Some(guns.range),
+                None => (def.vs_air > 0 && def.flight.is_none()).then_some(def.attack_range),
+            },
         }
     }
 
@@ -1031,6 +1040,9 @@ impl UnitStats {
             text.push_str(&format!("\nArmour {}  ·  Sight {}", self.armor, self.sight));
         } else if self.range.is_some() || self.attack == 0 {
             text.push_str(&format!("  ·  Sight {}", self.sight));
+        }
+        if let Some(range) = self.flak {
+            text.push_str(&format!("\nShoots at aircraft  ·  Range {range}"));
         }
         tooltip::line(ui, &text, palette::PARCHMENT);
         unit_traits(ui, self);
@@ -1749,7 +1761,7 @@ fn resource_name(resource: ResourceType) -> &'static str {
 
 /// A thing's name without the match's data: a unit's first tier's, as a
 /// stand-in (`MatchInfo::name_of` names units by their owner's tier).
-fn kind_label(kind: EntityType) -> &'static str {
+pub(crate) fn kind_label(kind: EntityType) -> &'static str {
     match kind {
         EntityType::Unit(UnitType::Citizen) => "Citizen",
         EntityType::Unit(UnitType::Infantry) => "Infantry",
@@ -1880,6 +1892,26 @@ mod tests {
     }
 
     #[test]
+    fn who_shoots_at_aircraft_says_how_far() {
+        let mut defs = sim::GameData::embedded().unit_defs;
+        let destroyer = defs.units.iter_mut().find(|def| def.flak.is_some());
+        // (Its big guns reach as far, which would hide a mistake.)
+        destroyer.unwrap().flak.as_mut().unwrap().range = 8.0;
+        let flak = |unit, tier| {
+            let def = defs.for_tier(unit, tier).unwrap();
+            UnitStats::new(def, &sim::Modifiers::default()).flak
+        };
+        assert_eq!(flak(UnitType::Warship, 4), Some(8.0));
+        assert_eq!(flak(UnitType::Warship, 3), None);
+        // A Rifleman does it with the rifle.
+        let rifle = defs.for_tier(UnitType::Archer, 3).unwrap().attack_range;
+        assert_eq!(flak(UnitType::Archer, 3), Some(rifle));
+        assert_eq!(flak(UnitType::Archer, 2), None);
+        // That aircraft do goes without saying.
+        assert_eq!(flak(UnitType::Squadron, 1), None);
+    }
+
+    #[test]
     fn kinds_keep_their_order_and_never_mix_owners() {
         let archer = entity(EntityType::Unit(UnitType::Archer));
         let infantry = entity(EntityType::Unit(UnitType::Infantry));
@@ -1961,7 +1993,7 @@ mod tests {
                     if let Some(ids) = group.show(ui, army, &art, &NAMES, &session) {
                         picked = Some(ids);
                     }
-                    assert!(!delete_button(ui));
+                    assert!(!delete_button(ui, &Keys::default()));
                 });
                 ctx.end_pass().drop_without_applying_deltas();
             }

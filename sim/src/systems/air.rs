@@ -2,9 +2,9 @@
 //!
 //! - A squadron ([`Squadron`]) lives at a base ([`AirBase`]) with room for
 //!   it: an airfield. On the ground it is [`Inside`] its base, out of sight
-//!   and out of harm's way, and shares its fate: lost with it, or taken with
-//!   it when it is captured. In the air it is [`Airborne`], with a berth kept
-//!   for it at home.
+//!   and out of harm's way, and is lost with it, whether that is destroyed or
+//!   captured: nobody gets their hands on an enemy's aircraft. In the air it
+//!   is [`Airborne`], with a berth kept for it at home.
 //! - Orders go to the base, never to a squadron ([`AirOrders`]): raid a
 //!   place, keep one covered, stand down.
 //! - [`flight_system`] flies them: off the ground, burning oil; to the place

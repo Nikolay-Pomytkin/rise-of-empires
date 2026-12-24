@@ -60,6 +60,10 @@ pub struct Combatant {
     /// whatever else it is about.
     #[serde(default)]
     pub flak: Option<EntityId>,
+    /// Ticks until its guns against aircraft fire again, if it has any
+    /// (`UnitDef::flak`).
+    #[serde(default)]
+    pub flak_cooldown: u32,
 }
 
 impl Combatant {
@@ -69,6 +73,7 @@ impl Combatant {
         *self = Self {
             strikes: self.strikes,
             stance: self.stance,
+            flak_cooldown: self.flak_cooldown,
             ..Self::default()
         };
     }

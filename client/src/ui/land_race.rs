@@ -22,6 +22,7 @@ use super::battle::Tone;
 use super::theme::{self, palette};
 use crate::input::SelectionState;
 use crate::session::{MatchRoster, SimSession};
+use crate::sound::Cue;
 
 /// An empire this near the share that wins, in thousandths, is close.
 const CLOSE: u32 = 100;
@@ -174,6 +175,30 @@ pub(super) fn news(
         });
     }
     news
+}
+
+/// What [`news`] sounds like: a countdown of the player's own begun, a
+/// rival's, or one stopped. One that runs out ends the match, which has a
+/// sound of its own.
+pub(super) fn heard(before: &Countdowns, now: &Countdowns, me: PlayerId) -> Option<Cue> {
+    let mut heard = None;
+    for (player, seen) in now {
+        let Some(was) = before.get(player).filter(|_| !seen.won) else {
+            continue;
+        };
+        match (was.ends, seen.ends) {
+            (_, Some(_)) if was.ends != seen.ends => {
+                return Some(if *player == me {
+                    Cue::Race
+                } else {
+                    Cue::RaceRival
+                });
+            }
+            (Some(_), None) => heard = Some(Cue::RaceOver),
+            _ => {}
+        }
+    }
+    heard
 }
 
 /// Why the match ended, on the end-of-match screen, if it was won by land.
@@ -383,6 +408,11 @@ mod tests {
             )]
         );
         assert!(tell(&running, &running, ME).is_empty());
+        assert_eq!(heard(&quiet, &running, ME), Some(Cue::RaceRival));
+        assert_eq!(heard(&quiet, &running, RIVAL), Some(Cue::Race));
+        assert_eq!(heard(&running, &running, ME), None);
+        assert_eq!(heard(&running, &quiet, ME), Some(Cue::RaceOver));
+        assert_eq!(heard(&Countdowns::new(), &running, ME), None);
         // Someone who is out can't do anything about it.
         let out = look(&[(ME, Defeated, 0, None), (RIVAL, Playing, 627, Some(3_700))]);
         assert_eq!(
@@ -411,6 +441,7 @@ mod tests {
             [("The Roman Empire has won by land.".to_owned(), Tone::Bad)]
         );
         assert_eq!(tell(&running, &over, RIVAL)[0].0, "You have won by land!");
+        assert_eq!(heard(&running, &over, RIVAL), None);
         assert!(tell(&over, &over, ME).is_empty());
         // Nothing to tell of a match joined part-way.
         assert!(tell(&Countdowns::new(), &running, ME).is_empty());

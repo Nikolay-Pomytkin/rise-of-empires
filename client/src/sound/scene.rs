@@ -1,9 +1,13 @@
 //! Sound follows the viewed player. Only the player's own alerts and UI
 //! acknowledgements are global. Never infer a target's location from a shot.
 use bevy::prelude::*;
-use shared::{AgeId, BuildingType, CitizenActivity, EntityId, EntityType, PlayerId, UnitType};
+use shared::{
+    AgeId, BuildingType, CitizenActivity, EntityId, EntityType, PlayerId, PlayerStatus, UnitType,
+    WorldSnapshot,
+};
 
 use super::{Cue, Requests, Source, WorldSound};
+use crate::crops::{keeps_pigs, FarmStage, FarmStages};
 use crate::fog::FogOfWar;
 use crate::input::SelectionState;
 use crate::iso::grid_to_screen;
@@ -16,8 +20,14 @@ pub(super) struct Listener {
     pub zoom: f32,
 }
 
+/// Seconds of a countdown to a win by land that are struck: each of the last
+/// ten, and two before to say it is getting near.
+fn struck(left: u64) -> bool {
+    matches!(left, 1..=10 | 30 | 60)
+}
+
 impl Listener {
-    fn source(&self, position: Vec2) -> Option<Source> {
+    pub(super) fn source(&self, position: Vec2) -> Option<Source> {
         let relative = (position - self.center) / self.half;
         let edge = relative.abs().max_element();
         if !relative.is_finite() || edge >= 1.0 {
@@ -36,8 +46,12 @@ pub(super) struct Scene {
     last: Option<(u64, PlayerId, u32, u64)>,
     selected: Vec<EntityId>,
     orders: u64,
+    deals: u64,
+    refusals: u64,
     progress: Option<(AgeId, usize)>,
     alarm: bool,
+    /// Whole seconds left of a countdown to a win by land.
+    countdown: Option<u64>,
 }
 
 impl Scene {
@@ -50,7 +64,8 @@ impl Scene {
         selection: &SelectionState,
         news: &BattleNews,
         fog: Option<&FogOfWar>,
-        listener: Listener,
+        stages: Option<&FarmStages>,
+        listener: &Listener,
         events: impl Iterator<Item = &'a WorldSound>,
         requests: &mut Requests,
     ) -> bool {
@@ -72,13 +87,22 @@ impl Scene {
                     .previous
                     .as_ref()
                     .is_some_and(|p| p.tick == now.tick);
-        let ordered = self.orders != session.feedback.orders;
-        self.orders = session.feedback.orders;
-        if !jump && ordered {
-            requests.notify(Cue::Order);
+        let feedback = &session.feedback;
+        let ordered = self.orders != feedback.orders;
+        let dealt = self.deals != feedback.deals;
+        let refused = self.refusals != feedback.refusals;
+        (self.orders, self.deals, self.refusals) =
+            (feedback.orders, feedback.deals, feedback.refusals);
+        if !jump && (ordered || refused) {
+            // One answer to one click.
+            requests.notify(match (refused, dealt) {
+                (true, _) => Cue::Refused,
+                (_, true) => Cue::Deal,
+                _ => Cue::Order,
+            });
         }
         if self.selected != selection.selected {
-            if !jump && !ordered && !selection.selected.is_empty() {
+            if !jump && !ordered && !refused && !selection.selected.is_empty() {
                 requests.notify(Cue::Select);
             }
             self.selected.clone_from(&selection.selected);
@@ -115,6 +139,11 @@ impl Scene {
             }
             self.progress = Some((player.current_age.clone(), count));
         }
+        let countdown = countdown(now, session.tick_rate);
+        if !jump && countdown != self.countdown && countdown.is_some_and(struck) {
+            requests.notify(Cue::Tick);
+        }
+        self.countdown = countdown;
         let Some(before) = session.previous.as_ref().filter(|_| !jump) else {
             return fighting;
         };
@@ -137,11 +166,8 @@ impl Scene {
             let unit = match entity.entity_type {
                 EntityType::Building(kind) => {
                     if entity.construction.is_none() && entity.assimilating.is_none() {
-                        match kind {
-                            BuildingType::Market => requests.offer(Cue::Market, source),
-                            BuildingType::Smelter => requests.offer(Cue::Forge, source),
-                            BuildingType::Dockyard => requests.offer(Cue::Harbor, source),
-                            _ => {}
+                        if let Some(cue) = workshop(kind, info.era_of(entity.owner)) {
+                            requests.offer(cue, source);
                         }
                     }
                     continue;
@@ -149,12 +175,28 @@ impl Scene {
                 EntityType::Unit(unit) => unit,
                 _ => continue,
             };
-            if entity
-                .citizen
-                .as_ref()
-                .is_some_and(|c| c.activity == CitizenActivity::Building)
-            {
-                requests.offer(Cue::Build, source);
+            if let Some(citizen) = &entity.citizen {
+                let cue = match citizen.activity {
+                    CitizenActivity::Building => Some(Cue::Build),
+                    CitizenActivity::Working => citizen.building.and_then(|site| {
+                        let i = now.entities.binary_search_by_key(&site, |e| e.id).ok()?;
+                        let EntityType::Building(kind) = now.entities[i].entity_type else {
+                            return None;
+                        };
+                        labour(
+                            kind,
+                            stages.and_then(|s| s.0.get(&site).copied()),
+                            keeps_pigs(session.seed, site),
+                        )
+                    }),
+                    _ => None,
+                };
+                if let Some(cue) = cue {
+                    requests.offer(cue, source);
+                }
+            }
+            if entity.fishing.is_some_and(|fishing| fishing.casting) {
+                requests.offer(Cue::Nets, source);
             }
             while old.peek().is_some_and(|e| e.id < entity.id) {
                 old.next();
@@ -165,6 +207,15 @@ impl Scene {
             else {
                 continue;
             };
+            // A caravan turns round where it is paid.
+            let turned = |then: shared::TradeState| {
+                entity
+                    .trade
+                    .is_some_and(|trade| trade.heading_away != then.heading_away)
+            };
+            if entity.owner == Some(me) && prior.trade.is_some_and(turned) {
+                requests.offer(Cue::Coins, source);
+            }
             if let Some(combat) = entity.combat {
                 if combat.in_range
                     && combat.strikes > prior.combat.map_or(0, |c| c.strikes)
@@ -177,32 +228,86 @@ impl Scene {
                 }
             }
             let travel = Vec2::new(x - prior.position[0], z - prior.position[2]).length_squared();
-            if !(0.000001..1.0).contains(&travel) || !info.map().is_land(x, z) {
+            if !(0.000001..1.0).contains(&travel) {
                 continue;
             }
-            if let Some(cue) = step(unit, info.tier_of(entity.owner, unit)) {
-                requests.offer(cue, source);
-            }
+            let afloat = !info.map().is_land(x, z);
+            requests.offer(
+                passing(unit, info.look_era(entity.owner, unit), afloat),
+                source,
+            );
         }
         fighting
     }
 }
 
-// Tanks resolve strikes at contact range even though they fire a gun.
-fn strike(unit: UnitType, tier: u8) -> Cue {
-    if unit == UnitType::Cavalry && tier >= 4 {
-        Cue::Cannon
-    } else {
-        Cue::Clash
+/// The countdown everyone sees, in whole seconds left.
+fn countdown(world: &WorldSnapshot, tick_rate: u32) -> Option<u64> {
+    world
+        .players
+        .iter()
+        .filter(|p| p.status == PlayerStatus::Playing)
+        .find_map(|p| p.wins_at)
+        .map(|tick| {
+            tick.saturating_sub(world.tick)
+                .div_ceil(u64::from(tick_rate.max(1)))
+        })
+}
+
+/// A finished building going about its business. Steam and steel change the
+/// smelter and the sawmill, as they do their pictures.
+fn workshop(kind: BuildingType, era: u8) -> Option<Cue> {
+    Some(match kind {
+        BuildingType::Market => Cue::Market,
+        BuildingType::Smelter if era >= 3 => Cue::Factory,
+        BuildingType::Smelter => Cue::Forge,
+        BuildingType::LumberMill if era >= 3 => Cue::Saw,
+        BuildingType::LumberMill => Cue::Mill,
+        BuildingType::Dockyard => Cue::Harbor,
+        BuildingType::Refinery => Cue::Refinery,
+        // It keeps tanks in the last era, and no horses.
+        BuildingType::Stable if era < 4 => Cue::Stable,
+        _ => return None,
+    })
+}
+
+/// A citizen at work, as they are drawn: farmers mow only a ripe field, and
+/// some farms keep pigs.
+fn labour(kind: BuildingType, field: Option<FarmStage>, pigs: bool) -> Option<Cue> {
+    match kind {
+        BuildingType::LumberCamp => Some(Cue::Chop),
+        BuildingType::Mine => Some(Cue::Pick),
+        BuildingType::OilWell => Some(Cue::Pump),
+        BuildingType::Farm if pigs => Some(Cue::Pigs),
+        BuildingType::Farm if field == Some(FarmStage::Ripe) => Some(Cue::Reap),
+        _ => None,
     }
 }
 
-fn step(unit: UnitType, tier: u8) -> Option<Cue> {
+/// A blow struck hand to hand. A tank resolves its strikes at contact range
+/// even though it fires a gun.
+fn strike(unit: UnitType, tier: u8) -> Cue {
+    match (unit, tier) {
+        (UnitType::Cavalry, 4..) => Cue::Tank,
+        (UnitType::Infantry, 3..) => Cue::Bayonet,
+        (UnitType::Citizen, _) | (_, ..=1) => Cue::Spear,
+        _ => Cue::Clash,
+    }
+}
+
+/// What a unit on the move sounds like, drawn as in `era`.
+fn passing(unit: UnitType, era: u8, afloat: bool) -> Cue {
     use UnitType::*;
     match unit {
-        Cavalry | MountedArcher if tier < 4 => Some(Cue::Hoof),
-        Citizen | Infantry | Scout | Archer | Scholar | Merchant => Some(Cue::Step),
-        _ => None,
+        FishingBoat | Warship | HeavyWarship if era >= 3 => Cue::Steamer,
+        // Soldiers and citizens cross water in rowing boats in any age.
+        _ if afloat => Cue::Oars,
+        FishingBoat | Warship | HeavyWarship => Cue::Oars,
+        Cavalry | MountedArcher | Catapult | Trebuchet | Caravan if era >= 4 => Cue::Engine,
+        Cavalry | MountedArcher => Cue::Hoof,
+        Catapult | Trebuchet | Caravan => Cue::Wheels,
+        Squadron => Cue::Engine,
+        Citizen | Infantry | Scout | Archer | Scholar | Merchant => Cue::Step,
     }
 }
 
@@ -211,10 +316,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tanks_fire_while_horses_and_bayonets_clash() {
-        assert_eq!(strike(UnitType::Cavalry, 4), Cue::Cannon);
-        assert_eq!(strike(UnitType::Cavalry, 3), Cue::Clash);
-        assert_eq!(strike(UnitType::Infantry, 4), Cue::Clash);
+    fn each_era_fights_with_its_own_arms() {
+        use UnitType::*;
+        // Bronze and ash, then steel, then the bayonet; and horses, until
+        // they are tanks.
+        assert_eq!(
+            [1, 2, 3, 4].map(|tier| strike(Infantry, tier)),
+            [Cue::Spear, Cue::Clash, Cue::Bayonet, Cue::Bayonet]
+        );
+        assert_eq!(
+            [1, 2, 3, 4].map(|tier| strike(Cavalry, tier)),
+            [Cue::Spear, Cue::Clash, Cue::Clash, Cue::Tank]
+        );
+        assert_eq!(strike(Citizen, 1), Cue::Spear);
     }
 
     #[test]
@@ -238,10 +352,45 @@ mod tests {
 
     #[test]
     fn a_tank_or_ship_never_clops() {
-        assert_eq!(step(UnitType::Cavalry, 3), Some(Cue::Hoof));
-        assert_eq!(step(UnitType::Cavalry, 4), None);
-        assert_eq!(step(UnitType::MountedArcher, 4), None);
-        assert_eq!(step(UnitType::HeavyWarship, 1), None);
+        use UnitType::*;
+        assert_eq!(passing(Cavalry, 3, false), Cue::Hoof);
+        assert_eq!(passing(Cavalry, 4, false), Cue::Engine);
+        assert_eq!(passing(MountedArcher, 4, false), Cue::Engine);
+        assert_eq!(passing(Caravan, 3, false), Cue::Wheels);
+        assert_eq!(passing(HeavyWarship, 1, true), Cue::Oars);
+        assert_eq!(passing(HeavyWarship, 3, true), Cue::Steamer);
+        assert_eq!(passing(Infantry, 4, true), Cue::Oars);
+    }
+
+    #[test]
+    fn work_sounds_like_its_picture() {
+        use BuildingType::*;
+        assert_eq!(labour(LumberCamp, None, false), Some(Cue::Chop));
+        assert_eq!(labour(Mine, None, false), Some(Cue::Pick));
+        assert_eq!(labour(OilWell, None, false), Some(Cue::Pump));
+        // Sowing makes no sound worth hearing, and a pen has pigs all year.
+        assert_eq!(labour(Farm, Some(FarmStage::Growing), false), None);
+        assert_eq!(labour(Farm, Some(FarmStage::Ripe), false), Some(Cue::Reap));
+        assert_eq!(labour(Farm, Some(FarmStage::Tilled), true), Some(Cue::Pigs));
+        assert_eq!(
+            [1, 2, 3, 4].map(|era| workshop(LumberMill, era)),
+            [
+                Some(Cue::Mill),
+                Some(Cue::Mill),
+                Some(Cue::Saw),
+                Some(Cue::Saw)
+            ]
+        );
+        assert_eq!(workshop(Smelter, 2), Some(Cue::Forge));
+        assert_eq!(workshop(Smelter, 3), Some(Cue::Factory));
+        assert_eq!(workshop(Stable, 4), None);
+        assert_eq!(workshop(Library, 1), None);
+    }
+
+    #[test]
+    fn the_last_ten_seconds_of_a_countdown_are_struck() {
+        let counts: Vec<u64> = (0..=180).rev().filter(|&left| struck(left)).collect();
+        assert_eq!(counts, [60, 30, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]);
     }
 }
 
@@ -278,7 +427,8 @@ mod snapshot_tests {
                 select,
                 &news,
                 Some(&fog),
-                listener,
+                None,
+                &listener,
                 std::iter::empty(),
                 &mut requests,
             );
@@ -313,7 +463,7 @@ mod snapshot_tests {
             &shared::GameCommand::Stop {
                 entities: selection.selected.clone(),
             },
-            world.tick,
+            Some(&world),
         );
         assert!(sample(&session, &selection).contains_key(&Cue::Order));
         assert!(sample(&session, &selection).is_empty());

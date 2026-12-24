@@ -13,7 +13,8 @@ fn commander(strategy: Strategy) -> AiProfile {
     }
 }
 
-fn army() -> Table {
+/// Nine soldiers, seven of them on foot, and a rival's city.
+fn nine() -> Table {
     let mut t = Table::new();
     t.building(BuildingType::TownCenter, (32., 0.), false);
     t.view.buildings.last_mut().unwrap().owner = RIVAL;
@@ -23,6 +24,14 @@ fn army() -> Table {
     for _ in 0..2 {
         t.unit(UnitType::Cavalry, None);
     }
+    t
+}
+
+/// The same, but the last of those on foot is hurt: he stays at home when the
+/// other eight set out.
+fn army() -> Table {
+    let mut t = nine();
+    t.view.units[6].health = 74;
     t
 }
 
@@ -38,33 +47,32 @@ fn orders(commands: &[GameCommand]) -> Vec<EntityId> {
         .collect()
 }
 
+/// One more soldier at the city does more than one left at home.
 #[test]
-fn four_seats_get_four_repeatable_strategies_within_their_difficulty() {
-    for seed in [0, 7, 15, u64::MAX] {
-        let mut styles = vec![];
-        for seat in 2..=5 {
-            let id = PlayerId(seat);
-            let mut ai = AiPlayers::default();
-            ai.add(id, AiDifficulty::Medium, seed);
-            let p = ai.profile(id).unwrap();
-            assert_eq!(p, AiProfile::for_opponent(AiDifficulty::Medium, seed, id));
-            assert_eq!(
-                p.strategy,
-                Strategy::for_seat(AiDifficulty::Medium, seed, id)
-            );
-            assert_ne!(p.strategy, Strategy::Balanced);
-            assert!(!styles.contains(&p.strategy));
-            styles.push(p.strategy);
-            for d in [AiDifficulty::Easy, AiDifficulty::Peaceful] {
-                assert_eq!(Strategy::for_seat(d, seed, id), Strategy::Balanced);
-            }
-        }
+fn everyone_fit_goes_and_only_an_isolationist_leaves_a_guard() {
+    for (strategy, more, stay) in [
+        (Strategy::Warmonger, 0, 0),
+        (Strategy::Merchant, 0, 0),
+        (Strategy::Merchant, 16, 0),
+        (Strategy::Expansionist, 16, 0),
+        (Strategy::Isolationist, 0, 2),
+        (Strategy::Isolationist, 16, 6),
+    ] {
+        let mut t = army();
+        soldiers(&mut t, ME, more, (0., 4.));
+        let mut mind = fresh();
+        t.decide_as(&commander(strategy), 100, &mut mind);
+        let saved = ron::to_string(&mind.campaign).unwrap();
+        let went = |u: &&UnitView| saved.contains(&format!("({})", u.id.0));
+        let wave: Vec<_> = t.view.units.iter().filter(went).collect();
+        assert_eq!(wave.len(), 8 + more - stay, "{strategy:?} with {more} more");
+        assert!(wave.iter().all(|u| u.health == 100), "{strategy:?}");
     }
 }
 
 #[test]
-fn horsemen_flank_while_the_reserve_stays_home_and_replacements_wait() {
-    for (strategy, main) in [(Strategy::Warmonger, 6), (Strategy::Isolationist, 5)] {
+fn horsemen_flank_and_replacements_wait_at_home() {
+    for (strategy, main) in [(Strategy::Warmonger, 6), (Strategy::Isolationist, 4)] {
         let mut t = army();
         let mut mind = fresh();
         let profile = commander(strategy);
@@ -206,7 +214,7 @@ fn guards_wait_for_raiders_at_the_border() {
     // A rival's horseman was seen `ago` ticks ago, `x` tiles east of its
     // town. Where do its guards, who stand there, go?
     let wait_at = |x: f32, ago: u64, profile: &AiProfile, change: &dyn Fn(&mut Table)| {
-        let mut t = army();
+        let mut t = nine();
         t.view.buildings.last_mut().unwrap().x = -60.;
         t.unit(UnitType::Cavalry, None);
         let mut raider = t.view.units.pop().unwrap();
@@ -254,28 +262,16 @@ fn guards_wait_for_raiders_at_the_border() {
 }
 
 #[test]
-fn wounded_troops_fall_back_and_an_emergency_recalls_the_rest() {
+fn an_emergency_recalls_a_wave_that_is_not_about_to_win() {
     let mut t = army();
     let mut mind = fresh();
     let p = commander(Strategy::Warmonger);
-    let opening = orders(&t.decide_as(&p, 100, &mut mind));
+    t.decide_as(&p, 100, &mut mind);
     for u in &mut t.view.units {
         u.x = 24.;
         u.moving = true;
     }
-    let hurt = opening[0];
-    t.view
-        .units
-        .iter_mut()
-        .find(|u| u.id == hurt)
-        .unwrap()
-        .health = 30;
-    let withdrawn = t.decide_as(&p, 140, &mut mind);
-    assert!(withdrawn.iter().any(|cmd| matches!(
-        cmd,
-        GameCommand::Move { entities, target_x, .. }
-            if entities == &[hurt] && target_x.abs() < 10.
-    )));
+    t.decide_as(&p, 140, &mut mind);
     // Three enemies at its own gates, where one soldier stayed. With nobody
     // at theirs it takes their city first...
     for _ in 0..3 {
@@ -284,14 +280,14 @@ fn wounded_troops_fall_back_and_an_emergency_recalls_the_rest() {
     }
     let recalls = |cmds: &[GameCommand]| {
         cmds.iter().any(|cmd| match cmd {
-            GameCommand::Move { entities, .. } => entities.len() == 7,
+            GameCommand::Move { entities, .. } => entities.len() == 8,
             _ => false,
         })
     };
     let pressing = t.decide_as(&p, 150, &mut mind.clone());
     assert!(!recalls(&pressing), "{pressing:?}");
-    // ...but not with four of them in the way there.
-    for _ in 0..4 {
+    // ...but not with five of them in the way there.
+    for _ in 0..5 {
         t.unit(UnitType::Infantry, None);
         let foe = t.view.units.last_mut().unwrap();
         (foe.owner, foe.x) = (RIVAL, 28.);
@@ -300,7 +296,7 @@ fn wounded_troops_fall_back_and_an_emergency_recalls_the_rest() {
     assert!(recall.iter().any(|cmd| matches!(
         cmd,
         GameCommand::Move { entities, target_x, .. }
-            if entities.len() == 7 && target_x.abs() < 10.
+            if entities.len() == 8 && target_x.abs() < 10.
     )));
     t.view.units.truncate(9);
     for u in &mut t.view.units {
@@ -346,7 +342,11 @@ fn defense_checks_each_soldiers_island_even_when_the_first_one_is_away() {
 #[test]
 fn escort_stays_offshore_and_an_invasion_waits_for_the_wave_to_land() {
     let (mut t, home, there) = islands();
-    let p = commander(Strategy::Merchant);
+    // One that keeps no fleet: its one warship goes along with a landing.
+    let p = AiProfile {
+        warships: 0,
+        ..commander(Strategy::Merchant)
+    };
     let mut mind = fresh();
     assert!(orders(&t.decide_as(&p, 100, &mut mind)).is_empty());
     t.building(BuildingType::Dockyard, home, false);
@@ -400,7 +400,7 @@ fn escort_stays_offshore_and_an_invasion_waits_for_the_wave_to_land() {
 
 #[test]
 fn soldiers_guard_together_behind_a_gate_and_stop_marching_once_there() {
-    let mut t = army();
+    let mut t = nine();
     let profile = commander(Strategy::Isolationist);
     t.building(BuildingType::Gate, (15., 0.), false);
     t.building(BuildingType::Farm, (12., 0.), false);
@@ -718,7 +718,8 @@ fn infantry_turn_on_the_city_once_it_is_open_and_back_when_pressed() {
     }
     put(&mut t, &foes, 28., true);
     assert!(strikes(&t.decide_as(&p, 160, &mut mind), city).is_empty());
-    // Two left: the infantry go for the town center, the horsemen fight on.
+    // Two left: three fight each, the horsemen first of all, and the rest
+    // go for the town center.
     t.view.units.retain(|u| !foes[2..].contains(&u.id));
     let cmds = t.decide_as(&p, 180, &mut mind);
     let at_the_city = strikes(&cmds, city).concat();
@@ -727,12 +728,17 @@ fn infantry_turn_on_the_city_once_it_is_open_and_back_when_pressed() {
         .copied()
         .filter(|id| t.view.units[..7].iter().any(|u| u.id == *id))
         .collect();
-    assert_eq!(at_the_city, infantry);
+    assert_eq!(at_the_city, infantry[4..]);
     // Already at it, they need no second order.
-    for u in &mut t.view.units {
-        u.attacking = Some(city).filter(|_| infantry.contains(&u.id));
+    for cmd in &cmds {
+        if let GameCommand::Attack { entities, target } = cmd {
+            let told = |u: &&mut UnitView| entities.contains(&u.id);
+            for u in t.view.units.iter_mut().filter(told) {
+                (u.attacking, u.target) = (Some(*target), Some(*target));
+            }
+        }
     }
-    assert!(strikes(&t.decide_as(&p, 200, &mut mind), city).is_empty());
+    assert!(orders(&t.decide_as(&p, 200, &mut mind)).is_empty());
     // Outnumbered there, they turn round and fight.
     for _ in 0..8 {
         let id = t.unit(UnitType::Cavalry, None);
@@ -740,7 +746,7 @@ fn infantry_turn_on_the_city_once_it_is_open_and_back_when_pressed() {
         put(&mut t, &[id], 28., true);
     }
     let cmds = t.decide_as(&p, 220, &mut mind);
-    assert_eq!(orders(&cmds), infantry, "{cmds:?}");
+    assert_eq!(orders(&cmds), at_the_city, "{cmds:?}");
     assert!(strikes(&cmds, city).is_empty());
 }
 

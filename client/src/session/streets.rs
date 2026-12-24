@@ -26,7 +26,10 @@ pub(super) fn paved(kind: BuildingType) -> bool {
     !matches!(kind, Farm | LumberCamp | Mine | OilWell | Wall | Gate)
 }
 
+/// The roads, worked out after the ones there were `before`, and how each
+/// tile of them is finished.
 pub(super) fn layout(
+    before: &RoadNetwork,
     map: &GameMap,
     territory: &Territory,
     inputs: RoadInputs,
@@ -40,7 +43,7 @@ pub(super) fn layout(
         .copied()
         .filter(|s| s.finished && s.barrier == shared::Barrier::None)
         .collect();
-    let roads = RoadNetwork::compute_with_routes(map, territory, inputs, |id, tile| {
+    let roads = RoadNetwork::compute_after(before, map, territory, inputs, |id, tile| {
         let finish = match id {
             Some(id) if paved(kinds[&id]) => Finish::Street,
             Some(id) => {
