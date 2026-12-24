@@ -64,8 +64,8 @@ pub(super) fn hint_card<'a>(
         picture,
         kicker: "HINT".to_owned(),
         title: hint.title(),
-        lead: hint.lead(),
-        detail: hint.detail(),
+        lead: hint.lead().map(|part| settings.keys.fill(part)),
+        detail: settings.keys.fill(hint.detail()),
         note: None,
         body: 0.,
     }

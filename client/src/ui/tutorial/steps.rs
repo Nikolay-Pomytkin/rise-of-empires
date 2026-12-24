@@ -73,7 +73,8 @@ pub const MARCHED: u32 = 14;
 /// One step of the tutorial.
 pub struct Step {
     pub title: &'static str,
-    /// The middle span highlights the action or target.
+    /// The middle span highlights the action or target. Here and in `text`
+    /// a key is named by what it does, `{attack_move}` (`Keys::fill`).
     pub instruction: [&'static str; 3],
     /// Why it matters or where to look. `{rival}` is replaced by the way to
     /// the rival's town and `{site}` by the way to what the step looks for
@@ -129,7 +130,7 @@ pub const STEPS: &[Step] = &[
     },
     Step {
         title: "Attack",
-        instruction: ["Select your soldiers, press ", "A", " and click toward the rival town."],
+        instruction: ["Select your soldiers, press ", "{attack_move}", " and click toward the rival town."],
         text: "Head {rival} and bring down one enemy unit or building. Your soldiers attack as they march.",
         goal: Goal::RivalFalls,
     },
@@ -148,7 +149,7 @@ pub const STEPS: &[Step] = &[
     },
     Step {
         title: "Send out a scout",
-        instruction: ["Train a ", "Pathfinder", " at the barracks, select it and press E."],
+        instruction: ["Train a ", "Pathfinder", " at the barracks, select it and press {explore}."],
         text: "It explores on its own while your library works. Knowing the land and where your rival lives pays off later.",
         goal: Goal::Exploring,
     },
@@ -221,7 +222,7 @@ pub const STEPS: &[Step] = &[
     },
     Step {
         title: "March on your rival",
-        instruction: ["Select the whole army, press ", "A", " and click just short of the rival's border."],
+        instruction: ["Select the whole army, press ", "{attack_move}", " and click just short of the rival's border."],
         text: "Head {rival} and let them gather there. Soldiers slowly lose health on a rival's land, so they should go in together.",
         goal: Goal::March(MARCHED),
     },

@@ -3,7 +3,7 @@
 //! when it pays units), whether it is a race, and a checklist of what it
 //! asks. A requirement of several draws a bar from the real count; a
 //! yes-or-no line does not. The limits strip counts the goals reached and
-//! opens the panel; so does G.
+//! opens the panel; so does G (`Action::Goals`).
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
@@ -16,11 +16,10 @@ use shared::{GoalDef, Holdings, PlayerId, Requirement, ResourceBundle, Reward, W
 use super::theme::{self, palette};
 use super::{cost, limits};
 use crate::input::SelectionState;
+use crate::keys::Action;
 use crate::session::{MatchRoster, SimSession};
 use crate::settings::Settings;
 
-/// The key that opens and closes the panel.
-pub const GOALS_KEY: (KeyCode, &str) = (KeyCode::KeyG, "G");
 /// The panel's width, inside the frame. The pin tracker has its own.
 const WIDTH: f32 = 300.0;
 /// In from the right edge, matching the tracker so the column lines up.
@@ -147,14 +146,15 @@ pub(super) fn shelf(ctx: &egui::Context, settings: &Settings) -> Shelf {
     }
 }
 
-/// G opens and closes the panel, while nothing else has the keyboard.
+/// Its key opens and closes the panel, while nothing else has the keyboard.
 pub fn toggle_goals_panel(
     keyboard: Res<ButtonInput<KeyCode>>,
+    settings: Res<Settings>,
     mut contexts: EguiContexts,
     session: NonSend<SimSession>,
     mut panel: ResMut<GoalsPanel>,
 ) {
-    if !keyboard.just_pressed(GOALS_KEY.0) {
+    if !settings.keys.just_pressed(Action::Goals, &keyboard) {
         return;
     }
     let typing = contexts
@@ -269,7 +269,8 @@ fn show_goals(ctx: &egui::Context, goals: &[GoalView], settings: &Settings) -> G
             let panel = theme::hud_frame().show(ui, |ui| {
                 place.begin_list(ui, WIDTH);
                 ui.spacing_mut().item_spacing.y = 3.0;
-                let (closed, close) = heading(ui, "GOALS", &format!("Close ({})", GOALS_KEY.1));
+                let close = format!("Close ({})", settings.keys.name(Action::Goals));
+                let (closed, close) = heading(ui, "GOALS", &close);
                 hit.closed = closed;
                 hit.close = close;
                 scroll_list(ui, |ui| {

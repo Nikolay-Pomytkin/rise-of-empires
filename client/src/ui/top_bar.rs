@@ -11,6 +11,7 @@ use crate::game_state::{GameSetupData, GameState};
 use crate::input::SelectionState;
 use crate::render::ArtAssets;
 use crate::session::SimSession;
+use crate::settings::Settings;
 
 const HEIGHT: f32 = 62.0;
 const DROP: f32 = 18.0;
@@ -138,6 +139,7 @@ pub(super) fn ui_top_bar(
     art: Option<Res<ArtAssets>>,
     session: NonSend<SimSession>,
     selection: Res<SelectionState>,
+    settings: Res<Settings>,
     mut goals: ResMut<GoalsPanel>,
     state: Res<State<GameState>>,
     mut next: ResMut<NextState<GameState>>,
@@ -180,7 +182,8 @@ pub(super) fn ui_top_bar(
             paint_strip(ui, bar.strip);
             if let Some((snapshot, player)) = active {
                 resources::show(ui, bar.resources, &session, player);
-                limits::show(ui, bar.limits, &session, snapshot, player, &mut goals);
+                let keys = &settings.keys;
+                limits::show(ui, bar.limits, &session, snapshot, player, &mut goals, keys);
             }
             leader_medallion::show(
                 ui,
@@ -372,6 +375,7 @@ mod tests {
                                 &world,
                                 &world.players[0],
                                 &mut goals,
+                                &default(),
                             );
                             paused |= pause_clock(ui, bar.clock, 3729, false);
                         });
@@ -467,6 +471,7 @@ mod tests {
                             &world,
                             &world.players[0],
                             &mut GoalsPanel::default(),
+                            &default(),
                         );
                     });
                 let out = ctx.end_pass();

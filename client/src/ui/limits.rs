@@ -9,6 +9,7 @@ use super::{
     theme::{self, palette},
     top_bar,
 };
+use crate::keys::{Action, Keys};
 use crate::session::{MatchInfo, SimSession};
 
 pub(super) fn start_column(ctx: &egui::Context, bottom: f32) {
@@ -63,6 +64,7 @@ pub(super) fn show(
     snapshot: &WorldSnapshot,
     player: &PlayerSnapshot,
     goals: &mut GoalsPanel,
+    keys: &Keys,
 ) {
     let cities = cities(session, snapshot, player);
     let goals_info = session
@@ -190,7 +192,7 @@ pub(super) fn show(
             },
         );
         let flag = response.on_hover_ui(|ui| {
-            super::tooltip::heading(ui, "Goals", Some(super::goals_panel::GOALS_KEY.1));
+            super::tooltip::heading(ui, "Goals", keys.cap(Action::Goals).as_deref());
             line(ui, &format!("{reached} of {all} reached"));
             line(ui, "Click to toggle the list.");
         });

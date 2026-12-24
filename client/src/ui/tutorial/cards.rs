@@ -1,5 +1,7 @@
 //! The tutorial borrows the match tips' two cards. The player advances the
 //! painted cards, while the live card advances only from the match.
+use std::borrow::Cow;
+
 use bevy::prelude::{ButtonInput, KeyCode};
 use bevy_egui::egui::{self, pos2, vec2, Rect, TextureId};
 use shared::{ResourceBundle, ResourceType, UnitType};
@@ -119,8 +121,8 @@ impl Page {
             picture,
             kicker: words.kicker.clone(),
             title: words.title,
-            lead: words.lead,
-            detail: &words.detail,
+            lead: words.lead.map(Cow::Borrowed),
+            detail: Cow::Borrowed(&words.detail),
             note: None,
             body: 0.,
         }
@@ -268,8 +270,8 @@ pub(super) fn objective(
         picture,
         kicker: format!("{}  ·  {} OF {steps}", part.name.to_uppercase(), index + 1),
         title: step.title,
-        lead: step.instruction,
-        detail: &detail,
+        lead: step.instruction.map(|part| settings.keys.fill(part)),
+        detail: settings.keys.fill(&detail),
         note: (!given.is_empty()).then_some(note.as_str()),
         body: 0.,
     };

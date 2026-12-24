@@ -1085,6 +1085,7 @@ fn controls(data: &Data) -> Page {
         }
     );
     let mut body = String::new();
+    body.push_str("<p>These are the keys the game starts with, as a US keyboard prints them. Settings, under Keys, lists every action and lets you give it another key. Esc, <kbd>Shift</kbd>, <kbd>Ctrl</kbd>, the arrows and the numbers stay as they are. The game goes by where a key is, so on a French keyboard <kbd>Z</kbd><kbd>Q</kbd><kbd>S</kbd><kbd>D</kbd> pan, and it names each key as yours prints it.</p>\n");
     body.push_str("<h2 id=\"mouse\">Mouse</h2>\n");
     body.push_str(&keys(&[
         ("Left click", "Select. A rival's unit or building can be selected to look at"),

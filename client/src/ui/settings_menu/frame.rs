@@ -81,7 +81,7 @@ impl Layout {
             }
         }
         let count = Page::ALL.len() as f32;
-        let h = (rail.height() / count).min(if self.compact { 76. } else { 59. } * s);
+        let h = (rail.height() / count).min(if self.compact { 76. } else { 52. } * s);
         let top = rail.top() + ((rail.height() - count * h) / 2.).min(25. * s);
         let p = ui.painter();
         if !self.compact && rail.bottom() - top - count * h > 142. * s {
@@ -125,21 +125,21 @@ impl Layout {
             } else {
                 r.left_center() + vec2(38. * s, 0.)
             };
-            art.icon(
-                p,
-                i,
-                Rect::from_center_size(
-                    at,
-                    egui::Vec2::splat(if self.compact { 30. } else { 24. } * s),
-                ),
-                if selected {
-                    GOLD
-                } else {
-                    Color32::from_rgb(193, 161, 107)
-                },
+            let icon = Rect::from_center_size(
+                at,
+                egui::Vec2::splat(if self.compact { 30. } else { 24. } * s),
             );
+            let gold = if selected {
+                GOLD
+            } else {
+                Color32::from_rgb(193, 161, 107)
+            };
+            match item.icon() {
+                Some(index) => art.icon(p, index, icon, gold),
+                None => keys_page::paint_key(p, icon, gold),
+            }
             if self.compact {
-                if art.sheet.is_none() {
+                if art.sheet.is_none() && item.icon().is_some() {
                     p.text(
                         at,
                         Align2::CENTER_CENTER,
@@ -306,6 +306,9 @@ impl Panel {
                 if self.page != Page::Audio {
                     preview.stop();
                 }
+                if self.page != Page::Keys {
+                    self.asking = default();
+                }
                 let mut body = ui.new_child(
                     egui::UiBuilder::new()
                         .id_salt(("body", self.page))
@@ -318,7 +321,9 @@ impl Panel {
                     .auto_shrink(false)
                     .show(&mut body, |ui| {
                         let mut rows = Rows::new(ui, art, layout.scale, layout.compact, self.page);
-                        self.page.controls(&mut rows, settings, preview, desktop);
+                        let asking = &mut self.asking;
+                        self.page
+                            .controls(&mut rows, settings, preview, asking, desktop);
                     });
                 layout.footer(ui, art, settings, preview)
             })

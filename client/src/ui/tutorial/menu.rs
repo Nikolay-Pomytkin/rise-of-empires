@@ -2,6 +2,8 @@
 //! in the list of saves a click picks a part, and two or the button start it.
 //! Those finished are ticked off.
 
+use std::borrow::Cow;
+
 use bevy::prelude::{ButtonInput, KeyCode};
 use bevy_egui::egui::{self, pos2, vec2, Align2, FontId, Rect, Stroke, StrokeKind, TextureId, Ui};
 
@@ -48,8 +50,8 @@ fn card(scene: Scene, sheet: Option<TextureId>, picture: Option<TextureId>) -> C
         picture,
         kicker: format!("TUTORIAL  ·  {} PARTS", PARTS.len()),
         title: "Learn to lead an empire",
-        lead: ["Start with any part: ", "a town is ready", " for each."],
-        detail: "You can stop after every part and come back here for the next.",
+        lead: ["Start with any part: ", "a town is ready", " for each."].map(Cow::Borrowed),
+        detail: "You can stop after every part and come back here for the next.".into(),
         note: None,
         body: PARTS.len() as f32 * (ROW + GAP),
     }

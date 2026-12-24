@@ -118,11 +118,11 @@ fn a_building_has_one_tile_and_delete_does_the_same() {
         ResourceBundle::ZERO,
     )
     .expect("a card");
-    let tiles = site.tiles();
+    let tiles = site.tiles(&Keys::default());
     assert_eq!(tiles.len(), 1);
     assert_eq!(tiles[0].title, "Cancel");
     assert_eq!(tiles[0].heading.as_deref(), Some("Cancel this farm"));
-    assert_eq!(tiles[0].hotkey, Some("Del"));
+    assert_eq!(tiles[0].hotkey.as_deref(), Some("Del"));
     assert_eq!(tiles[0].refund.map(|back| back.wood), Some(60));
     assert!(matches!(
         site.order(0),
@@ -145,7 +145,10 @@ fn full_stores_say_what_they_have_no_room_for() {
             wood,
             ..ResourceBundle::ZERO
         };
-        card(farm(), &[4], stock).unwrap().tiles().remove(0)
+        card(farm(), &[4], stock)
+            .unwrap()
+            .tiles(&Keys::default())
+            .remove(0)
     };
     assert!(!with(440).tooltip.contains("no room"));
     let some = with(480);
@@ -191,15 +194,19 @@ fn a_piece_of_wall_can_go_alone_or_with_the_rest_of_its_wall() {
     };
     assert_eq!(sites(0), [4]);
     assert_eq!(sites(1), [1, 2, 4]);
-    let titles: Vec<String> = site.tiles().into_iter().map(|tile| tile.title).collect();
+    let titles: Vec<String> = site
+        .tiles(&Keys::default())
+        .into_iter()
+        .map(|tile| tile.title)
+        .collect();
     assert_eq!(titles, ["This piece", "All 3"]);
     // The key does the least of the two.
-    assert_eq!(site.tiles()[1].hotkey, None);
+    assert_eq!(site.tiles(&Keys::default())[1].hotkey, None);
     // On its own there is nothing more to offer.
     assert_eq!(
         card(wall, &[5], ResourceBundle::ZERO)
             .unwrap()
-            .tiles()
+            .tiles(&Keys::default())
             .len(),
         1
     );
@@ -211,7 +218,7 @@ fn only_foundations_have_it() {
     let all = || vec![farm(1, Some(0.1)), farm(2, Some(0.2)), farm(3, None)];
     let titles = |selected: &[u64]| {
         card(all(), selected, ResourceBundle::ZERO).map(|site| {
-            site.tiles()
+            site.tiles(&Keys::default())
                 .into_iter()
                 .map(|tile| tile.title)
                 .collect::<Vec<_>>()

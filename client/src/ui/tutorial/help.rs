@@ -163,7 +163,7 @@ impl Snag {
                 "You have no citizens left. Select your Small City and train one first.".to_owned()
             }
             Snag::FullHouse => "Your population is at its cap. Select units you can spare and \
-                                press Delete to make room."
+                                press {delete} to make room."
                 .to_owned(),
             Snag::Unattended(building) => format!(
                 "Nobody is building your {}. Select a few citizens and right-click it.",

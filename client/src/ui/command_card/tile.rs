@@ -430,10 +430,10 @@ pub(super) fn paint_state(ui: &egui::Ui, rect: Rect, picture: Rect, tile: &Tile,
             stroke,
         ));
     }
-    if let Some(key) = tile.hotkey {
+    if let Some(key) = &tile.hotkey {
         let side = (rect.width() * 0.19).clamp(12.0, 17.0);
         let font = FontId::monospace(side * 0.68);
-        let name = painter.layout_no_wrap(key.to_owned(), font, palette::GOLD_BRIGHT);
+        let name = painter.layout_no_wrap(key.clone(), font, palette::GOLD_BRIGHT);
         // Wider for a key with more than a letter to its name.
         let size = vec2(side.max(name.size().x + 5.0), side);
         let cap = Rect::from_min_size(rect.left_top() + vec2(3.0, 3.0), size);

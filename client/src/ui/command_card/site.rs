@@ -11,9 +11,6 @@ use sim::UnderConstruction;
 
 use super::*;
 
-/// What the Delete key takes back, on the first tile. `input.rs` handles it.
-const CANCEL_KEY: &str = "Del";
-
 /// Something to take back: foundations, and what comes back for them.
 struct Offer {
     title: String,
@@ -99,11 +96,15 @@ impl Site {
         Some(Self { offers, note })
     }
 
-    pub fn tiles(&self) -> Vec<Tile> {
+    /// The Delete key takes back what the first tile does (`input.rs`).
+    pub fn tiles(&self, keys: &Keys) -> Vec<Tile> {
         self.offers
             .iter()
             .enumerate()
-            .map(|(index, offer)| offer.tile(index == 0, self.offers.len() > 1))
+            .map(|(index, offer)| Tile {
+                hotkey: keys.cap(Action::Delete).filter(|_| index == 0),
+                ..offer.tile(index == 0, self.offers.len() > 1)
+            })
             .collect()
     }
 
@@ -141,7 +142,6 @@ impl Offer {
             refund: (!nothing).then_some(self.back),
             tooltip,
             enabled: true,
-            hotkey: first.then_some(CANCEL_KEY),
             mark: Some(if beside_another && !first {
                 Mark::CancelAll
             } else {

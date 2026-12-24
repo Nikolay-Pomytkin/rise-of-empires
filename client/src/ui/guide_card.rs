@@ -1,5 +1,6 @@
 //! The painted guide over a paused match and the compact card over a live map.
 //! Match tips and the tutorial supply their own copy and controls.
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use bevy_egui::egui::{
@@ -31,8 +32,8 @@ pub(super) struct Card<'a> {
     pub kicker: String,
     pub title: &'a str,
     /// The middle span receives the gold emphasis.
-    pub lead: [&'a str; 3],
-    pub detail: &'a str,
+    pub lead: [Cow<'a, str>; 3],
+    pub detail: Cow<'a, str>,
     /// A last line in gold: what the tutorial has just handed over.
     pub note: Option<&'a str>,
     /// Height kept free under the text for the card's own controls, at full
@@ -129,8 +130,8 @@ impl Card<'_> {
         let fixed = header + footer + gap + self.body;
         s = s.min((available / (fixed + lines * line)).max(0.05));
         let measure = |s| {
-            let lead = paragraph(&self.lead, TEXT, s);
-            let detail = paragraph(&[self.detail], MUTED, s);
+            let lead = paragraph(&self.lead.each_ref().map(|part| &**part), TEXT, s);
+            let detail = paragraph(&[&*self.detail], MUTED, s);
             let note = self.note.map(|note| paragraph(&[note], GOLD_BRIGHT, s));
             let mut height = fixed * s + lead.size().y + detail.size().y;
             if let Some(note) = &note {

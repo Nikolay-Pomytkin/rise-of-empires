@@ -82,6 +82,7 @@ impl Hint {
         }
     }
 
+    /// The second. A key is named by what it does (`Keys::fill`).
     pub fn detail(self) -> &'static str {
         match self {
             Hint::IdleCitizens => {
@@ -96,8 +97,8 @@ impl Hint {
                 "Each new age raises it, and so does the military research at the library."
             }
             Hint::UnderAttack => {
-                "Select your soldiers and right click the attackers, or press A and click to \
-                 fight everyone on the way."
+                "Select your soldiers and right click the attackers, or press {attack_move} and \
+                 click to fight everyone on the way."
             }
             Hint::NewAge => "Look over the build menu, and your barracks and library for upgrades.",
         }
@@ -354,13 +355,15 @@ mod tests {
             assert!(!hint.lead()[1].is_empty(), "{}", hint.title());
             let copy = format!("{}{}", hint.lead().concat(), hint.detail());
             assert!(copy.len() <= 320, "{hint:?}: {}", copy.len());
+            let shown = crate::keys::Keys::default().fill(&copy).into_owned();
+            assert!(!shown.contains('{'), "{shown}");
         }
         assert!(Hint::IdleCitizens.detail().contains("minimap"));
         assert!(Hint::IdleCitizens.detail().contains("double click"));
         assert!(Hint::StorageFull.detail().contains("granary"));
         assert!(Hint::StorageFull.lead()[1].contains("storage cap"));
         assert!(Hint::PopulationCap.detail().contains("library"));
-        assert!(Hint::UnderAttack.detail().contains("press A"));
+        assert!(Hint::UnderAttack.detail().contains("press {attack_move}"));
         assert!(Hint::NewAge.detail().contains("barracks"));
         let mut keys: Vec<_> = Hint::ALL.iter().map(|hint| hint.key()).collect();
         keys.sort_unstable();
