@@ -90,7 +90,7 @@ const DISPLAY_FONT: &str = "display";
 /// Seconds the pointer rests on something before its tooltip shows.
 const TOOLTIP_DELAY: f32 = 0.15;
 
-fn display_family() -> FontFamily {
+pub(super) fn display_family() -> FontFamily {
     FontFamily::Name(DISPLAY_FONT.into())
 }
 
