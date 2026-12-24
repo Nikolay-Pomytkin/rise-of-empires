@@ -1,0 +1,16 @@
+[
+ {
+  "name": "forgets how far the grass draws in",
+  "file": "client/src/render/terrain.rs",
+  "old": "        TerrainLayer::Sand => GRASS_SHOWS.1 + GRASS_RETREATS,",
+  "new": "        TerrainLayer::Sand => GRASS_SHOWS.1,",
+  "tests": "client render::terrain"
+ },
+ {
+  "name": "forgets how far the sand draws in",
+  "file": "client/src/render/terrain.rs",
+  "old": "        TerrainLayer::Water => SAND_SHOWS.1 + SAND_RETREATS,",
+  "new": "        TerrainLayer::Water => SAND_SHOWS.1,",
+  "tests": "client render::terrain"
+ }
+]
