@@ -331,7 +331,7 @@ pub(super) const TIPS: &[Tip] = &[
         title: "The wrong place",
         lead: [
             "Select a building that isn’t finished and press ",
-            "Delete",
+            "{delete}",
             " to take it back.",
         ],
         detail:
