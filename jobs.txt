@@ -1,0 +1,192 @@
+turn-medium-0-5-n1 SEAT1=medium TURNS=1 ./arena-jt1 map=islands seed=5011 level=medium n=1 minutes=60 victory=capital
+turn-medium-0-5-n2 SEAT1=medium TURNS=2 ./arena-jt1 map=islands seed=5011 level=medium n=1 minutes=60 victory=capital
+turn-medium-0-5-n12 SEAT1=medium ./arena-jt1 map=islands seed=5011 level=medium n=1 minutes=60 victory=capital
+base-medium-0-5-n0 SEAT1=medium TURNS=0 ./arena-jt1 map=islands seed=5011 level=medium n=1 minutes=60 victory=capital
+turn-medium-1-5-n1 SEAT1=medium TURNS=1 ./arena-jt1 map=east-west seed=5048 level=medium n=1 minutes=60 victory=capital
+turn-medium-1-5-n2 SEAT1=medium TURNS=2 ./arena-jt1 map=east-west seed=5048 level=medium n=1 minutes=60 victory=capital
+turn-medium-1-5-n12 SEAT1=medium ./arena-jt1 map=east-west seed=5048 level=medium n=1 minutes=60 victory=capital
+base-medium-1-5-n0 SEAT1=medium TURNS=0 ./arena-jt1 map=east-west seed=5048 level=medium n=1 minutes=60 victory=capital
+turn-medium-2-5-n1 SEAT1=medium TURNS=1 ./arena-jt1 map=north-south seed=5085 level=medium n=1 minutes=60 victory=capital
+turn-medium-2-5-n2 SEAT1=medium TURNS=2 ./arena-jt1 map=north-south seed=5085 level=medium n=1 minutes=60 victory=capital
+turn-medium-2-5-n12 SEAT1=medium ./arena-jt1 map=north-south seed=5085 level=medium n=1 minutes=60 victory=capital
+base-medium-2-5-n0 SEAT1=medium TURNS=0 ./arena-jt1 map=north-south seed=5085 level=medium n=1 minutes=60 victory=capital
+turn-medium-3-5-n1 SEAT1=medium TURNS=1 ./arena-jt1 map=riverlands seed=5122 level=medium n=1 minutes=60 victory=capital
+turn-medium-3-5-n2 SEAT1=medium TURNS=2 ./arena-jt1 map=riverlands seed=5122 level=medium n=1 minutes=60 victory=capital
+turn-medium-3-5-n12 SEAT1=medium ./arena-jt1 map=riverlands seed=5122 level=medium n=1 minutes=60 victory=capital
+base-medium-3-5-n0 SEAT1=medium TURNS=0 ./arena-jt1 map=riverlands seed=5122 level=medium n=1 minutes=60 victory=capital
+turn-medium-4-5-n1 SEAT1=medium TURNS=1 ./arena-jt1 map=inland-sea seed=5159 level=medium n=1 minutes=60 victory=capital
+turn-medium-4-5-n2 SEAT1=medium TURNS=2 ./arena-jt1 map=inland-sea seed=5159 level=medium n=1 minutes=60 victory=capital
+turn-medium-4-5-n12 SEAT1=medium ./arena-jt1 map=inland-sea seed=5159 level=medium n=1 minutes=60 victory=capital
+base-medium-4-5-n0 SEAT1=medium TURNS=0 ./arena-jt1 map=inland-sea seed=5159 level=medium n=1 minutes=60 victory=capital
+turn-medium-5-5-n1 SEAT1=medium TURNS=1 ./arena-jt1 map=twin-bays seed=5196 level=medium n=1 minutes=60 victory=capital
+turn-medium-5-5-n2 SEAT1=medium TURNS=2 ./arena-jt1 map=twin-bays seed=5196 level=medium n=1 minutes=60 victory=capital
+turn-medium-5-5-n12 SEAT1=medium ./arena-jt1 map=twin-bays seed=5196 level=medium n=1 minutes=60 victory=capital
+base-medium-5-5-n0 SEAT1=medium TURNS=0 ./arena-jt1 map=twin-bays seed=5196 level=medium n=1 minutes=60 victory=capital
+turn-medium-0-6-n1 SEAT1=medium TURNS=1 ./arena-jt1 map=islands seed=6011 level=medium n=1 minutes=60 victory=capital
+turn-medium-0-6-n2 SEAT1=medium TURNS=2 ./arena-jt1 map=islands seed=6011 level=medium n=1 minutes=60 victory=capital
+turn-medium-0-6-n12 SEAT1=medium ./arena-jt1 map=islands seed=6011 level=medium n=1 minutes=60 victory=capital
+base-medium-0-6-n0 SEAT1=medium TURNS=0 ./arena-jt1 map=islands seed=6011 level=medium n=1 minutes=60 victory=capital
+turn-medium-1-6-n1 SEAT1=medium TURNS=1 ./arena-jt1 map=east-west seed=6048 level=medium n=1 minutes=60 victory=capital
+turn-medium-1-6-n2 SEAT1=medium TURNS=2 ./arena-jt1 map=east-west seed=6048 level=medium n=1 minutes=60 victory=capital
+turn-medium-1-6-n12 SEAT1=medium ./arena-jt1 map=east-west seed=6048 level=medium n=1 minutes=60 victory=capital
+base-medium-1-6-n0 SEAT1=medium TURNS=0 ./arena-jt1 map=east-west seed=6048 level=medium n=1 minutes=60 victory=capital
+turn-medium-2-6-n1 SEAT1=medium TURNS=1 ./arena-jt1 map=north-south seed=6085 level=medium n=1 minutes=60 victory=capital
+turn-medium-2-6-n2 SEAT1=medium TURNS=2 ./arena-jt1 map=north-south seed=6085 level=medium n=1 minutes=60 victory=capital
+turn-medium-2-6-n12 SEAT1=medium ./arena-jt1 map=north-south seed=6085 level=medium n=1 minutes=60 victory=capital
+base-medium-2-6-n0 SEAT1=medium TURNS=0 ./arena-jt1 map=north-south seed=6085 level=medium n=1 minutes=60 victory=capital
+turn-medium-3-6-n1 SEAT1=medium TURNS=1 ./arena-jt1 map=riverlands seed=6122 level=medium n=1 minutes=60 victory=capital
+turn-medium-3-6-n2 SEAT1=medium TURNS=2 ./arena-jt1 map=riverlands seed=6122 level=medium n=1 minutes=60 victory=capital
+turn-medium-3-6-n12 SEAT1=medium ./arena-jt1 map=riverlands seed=6122 level=medium n=1 minutes=60 victory=capital
+base-medium-3-6-n0 SEAT1=medium TURNS=0 ./arena-jt1 map=riverlands seed=6122 level=medium n=1 minutes=60 victory=capital
+turn-medium-4-6-n1 SEAT1=medium TURNS=1 ./arena-jt1 map=inland-sea seed=6159 level=medium n=1 minutes=60 victory=capital
+turn-medium-4-6-n2 SEAT1=medium TURNS=2 ./arena-jt1 map=inland-sea seed=6159 level=medium n=1 minutes=60 victory=capital
+turn-medium-4-6-n12 SEAT1=medium ./arena-jt1 map=inland-sea seed=6159 level=medium n=1 minutes=60 victory=capital
+base-medium-4-6-n0 SEAT1=medium TURNS=0 ./arena-jt1 map=inland-sea seed=6159 level=medium n=1 minutes=60 victory=capital
+turn-medium-5-6-n1 SEAT1=medium TURNS=1 ./arena-jt1 map=twin-bays seed=6196 level=medium n=1 minutes=60 victory=capital
+turn-medium-5-6-n2 SEAT1=medium TURNS=2 ./arena-jt1 map=twin-bays seed=6196 level=medium n=1 minutes=60 victory=capital
+turn-medium-5-6-n12 SEAT1=medium ./arena-jt1 map=twin-bays seed=6196 level=medium n=1 minutes=60 victory=capital
+base-medium-5-6-n0 SEAT1=medium TURNS=0 ./arena-jt1 map=twin-bays seed=6196 level=medium n=1 minutes=60 victory=capital
+turn-medium-0-7-n1 SEAT1=medium TURNS=1 ./arena-jt1 map=islands seed=7011 level=medium n=1 minutes=60 victory=capital
+turn-medium-0-7-n2 SEAT1=medium TURNS=2 ./arena-jt1 map=islands seed=7011 level=medium n=1 minutes=60 victory=capital
+turn-medium-0-7-n12 SEAT1=medium ./arena-jt1 map=islands seed=7011 level=medium n=1 minutes=60 victory=capital
+base-medium-0-7-n0 SEAT1=medium TURNS=0 ./arena-jt1 map=islands seed=7011 level=medium n=1 minutes=60 victory=capital
+turn-medium-1-7-n1 SEAT1=medium TURNS=1 ./arena-jt1 map=east-west seed=7048 level=medium n=1 minutes=60 victory=capital
+turn-medium-1-7-n2 SEAT1=medium TURNS=2 ./arena-jt1 map=east-west seed=7048 level=medium n=1 minutes=60 victory=capital
+turn-medium-1-7-n12 SEAT1=medium ./arena-jt1 map=east-west seed=7048 level=medium n=1 minutes=60 victory=capital
+base-medium-1-7-n0 SEAT1=medium TURNS=0 ./arena-jt1 map=east-west seed=7048 level=medium n=1 minutes=60 victory=capital
+turn-medium-2-7-n1 SEAT1=medium TURNS=1 ./arena-jt1 map=north-south seed=7085 level=medium n=1 minutes=60 victory=capital
+turn-medium-2-7-n2 SEAT1=medium TURNS=2 ./arena-jt1 map=north-south seed=7085 level=medium n=1 minutes=60 victory=capital
+turn-medium-2-7-n12 SEAT1=medium ./arena-jt1 map=north-south seed=7085 level=medium n=1 minutes=60 victory=capital
+base-medium-2-7-n0 SEAT1=medium TURNS=0 ./arena-jt1 map=north-south seed=7085 level=medium n=1 minutes=60 victory=capital
+turn-medium-3-7-n1 SEAT1=medium TURNS=1 ./arena-jt1 map=riverlands seed=7122 level=medium n=1 minutes=60 victory=capital
+turn-medium-3-7-n2 SEAT1=medium TURNS=2 ./arena-jt1 map=riverlands seed=7122 level=medium n=1 minutes=60 victory=capital
+turn-medium-3-7-n12 SEAT1=medium ./arena-jt1 map=riverlands seed=7122 level=medium n=1 minutes=60 victory=capital
+base-medium-3-7-n0 SEAT1=medium TURNS=0 ./arena-jt1 map=riverlands seed=7122 level=medium n=1 minutes=60 victory=capital
+turn-medium-4-7-n1 SEAT1=medium TURNS=1 ./arena-jt1 map=inland-sea seed=7159 level=medium n=1 minutes=60 victory=capital
+turn-medium-4-7-n2 SEAT1=medium TURNS=2 ./arena-jt1 map=inland-sea seed=7159 level=medium n=1 minutes=60 victory=capital
+turn-medium-4-7-n12 SEAT1=medium ./arena-jt1 map=inland-sea seed=7159 level=medium n=1 minutes=60 victory=capital
+base-medium-4-7-n0 SEAT1=medium TURNS=0 ./arena-jt1 map=inland-sea seed=7159 level=medium n=1 minutes=60 victory=capital
+turn-medium-5-7-n1 SEAT1=medium TURNS=1 ./arena-jt1 map=twin-bays seed=7196 level=medium n=1 minutes=60 victory=capital
+turn-medium-5-7-n2 SEAT1=medium TURNS=2 ./arena-jt1 map=twin-bays seed=7196 level=medium n=1 minutes=60 victory=capital
+turn-medium-5-7-n12 SEAT1=medium ./arena-jt1 map=twin-bays seed=7196 level=medium n=1 minutes=60 victory=capital
+base-medium-5-7-n0 SEAT1=medium TURNS=0 ./arena-jt1 map=twin-bays seed=7196 level=medium n=1 minutes=60 victory=capital
+turn-medium-0-8-n1 SEAT1=medium TURNS=1 ./arena-jt1 map=islands seed=8011 level=medium n=1 minutes=60 victory=capital
+turn-medium-0-8-n2 SEAT1=medium TURNS=2 ./arena-jt1 map=islands seed=8011 level=medium n=1 minutes=60 victory=capital
+turn-medium-0-8-n12 SEAT1=medium ./arena-jt1 map=islands seed=8011 level=medium n=1 minutes=60 victory=capital
+base-medium-0-8-n0 SEAT1=medium TURNS=0 ./arena-jt1 map=islands seed=8011 level=medium n=1 minutes=60 victory=capital
+turn-medium-1-8-n1 SEAT1=medium TURNS=1 ./arena-jt1 map=east-west seed=8048 level=medium n=1 minutes=60 victory=capital
+turn-medium-1-8-n2 SEAT1=medium TURNS=2 ./arena-jt1 map=east-west seed=8048 level=medium n=1 minutes=60 victory=capital
+turn-medium-1-8-n12 SEAT1=medium ./arena-jt1 map=east-west seed=8048 level=medium n=1 minutes=60 victory=capital
+base-medium-1-8-n0 SEAT1=medium TURNS=0 ./arena-jt1 map=east-west seed=8048 level=medium n=1 minutes=60 victory=capital
+turn-medium-2-8-n1 SEAT1=medium TURNS=1 ./arena-jt1 map=north-south seed=8085 level=medium n=1 minutes=60 victory=capital
+turn-medium-2-8-n2 SEAT1=medium TURNS=2 ./arena-jt1 map=north-south seed=8085 level=medium n=1 minutes=60 victory=capital
+turn-medium-2-8-n12 SEAT1=medium ./arena-jt1 map=north-south seed=8085 level=medium n=1 minutes=60 victory=capital
+base-medium-2-8-n0 SEAT1=medium TURNS=0 ./arena-jt1 map=north-south seed=8085 level=medium n=1 minutes=60 victory=capital
+turn-medium-3-8-n1 SEAT1=medium TURNS=1 ./arena-jt1 map=riverlands seed=8122 level=medium n=1 minutes=60 victory=capital
+turn-medium-3-8-n2 SEAT1=medium TURNS=2 ./arena-jt1 map=riverlands seed=8122 level=medium n=1 minutes=60 victory=capital
+turn-medium-3-8-n12 SEAT1=medium ./arena-jt1 map=riverlands seed=8122 level=medium n=1 minutes=60 victory=capital
+base-medium-3-8-n0 SEAT1=medium TURNS=0 ./arena-jt1 map=riverlands seed=8122 level=medium n=1 minutes=60 victory=capital
+turn-medium-4-8-n1 SEAT1=medium TURNS=1 ./arena-jt1 map=inland-sea seed=8159 level=medium n=1 minutes=60 victory=capital
+turn-medium-4-8-n2 SEAT1=medium TURNS=2 ./arena-jt1 map=inland-sea seed=8159 level=medium n=1 minutes=60 victory=capital
+turn-medium-4-8-n12 SEAT1=medium ./arena-jt1 map=inland-sea seed=8159 level=medium n=1 minutes=60 victory=capital
+base-medium-4-8-n0 SEAT1=medium TURNS=0 ./arena-jt1 map=inland-sea seed=8159 level=medium n=1 minutes=60 victory=capital
+turn-medium-5-8-n1 SEAT1=medium TURNS=1 ./arena-jt1 map=twin-bays seed=8196 level=medium n=1 minutes=60 victory=capital
+turn-medium-5-8-n2 SEAT1=medium TURNS=2 ./arena-jt1 map=twin-bays seed=8196 level=medium n=1 minutes=60 victory=capital
+turn-medium-5-8-n12 SEAT1=medium ./arena-jt1 map=twin-bays seed=8196 level=medium n=1 minutes=60 victory=capital
+base-medium-5-8-n0 SEAT1=medium TURNS=0 ./arena-jt1 map=twin-bays seed=8196 level=medium n=1 minutes=60 victory=capital
+turn-hard-0-5-n1 SEAT1=hard TURNS=1 ./arena-jt1 map=islands seed=5011 level=hard n=1 minutes=60 victory=capital
+turn-hard-0-5-n2 SEAT1=hard TURNS=2 ./arena-jt1 map=islands seed=5011 level=hard n=1 minutes=60 victory=capital
+turn-hard-0-5-n12 SEAT1=hard ./arena-jt1 map=islands seed=5011 level=hard n=1 minutes=60 victory=capital
+base-hard-0-5-n0 SEAT1=hard TURNS=0 ./arena-jt1 map=islands seed=5011 level=hard n=1 minutes=60 victory=capital
+turn-hard-1-5-n1 SEAT1=hard TURNS=1 ./arena-jt1 map=east-west seed=5048 level=hard n=1 minutes=60 victory=capital
+turn-hard-1-5-n2 SEAT1=hard TURNS=2 ./arena-jt1 map=east-west seed=5048 level=hard n=1 minutes=60 victory=capital
+turn-hard-1-5-n12 SEAT1=hard ./arena-jt1 map=east-west seed=5048 level=hard n=1 minutes=60 victory=capital
+base-hard-1-5-n0 SEAT1=hard TURNS=0 ./arena-jt1 map=east-west seed=5048 level=hard n=1 minutes=60 victory=capital
+turn-hard-2-5-n1 SEAT1=hard TURNS=1 ./arena-jt1 map=north-south seed=5085 level=hard n=1 minutes=60 victory=capital
+turn-hard-2-5-n2 SEAT1=hard TURNS=2 ./arena-jt1 map=north-south seed=5085 level=hard n=1 minutes=60 victory=capital
+turn-hard-2-5-n12 SEAT1=hard ./arena-jt1 map=north-south seed=5085 level=hard n=1 minutes=60 victory=capital
+base-hard-2-5-n0 SEAT1=hard TURNS=0 ./arena-jt1 map=north-south seed=5085 level=hard n=1 minutes=60 victory=capital
+turn-hard-3-5-n1 SEAT1=hard TURNS=1 ./arena-jt1 map=riverlands seed=5122 level=hard n=1 minutes=60 victory=capital
+turn-hard-3-5-n2 SEAT1=hard TURNS=2 ./arena-jt1 map=riverlands seed=5122 level=hard n=1 minutes=60 victory=capital
+turn-hard-3-5-n12 SEAT1=hard ./arena-jt1 map=riverlands seed=5122 level=hard n=1 minutes=60 victory=capital
+base-hard-3-5-n0 SEAT1=hard TURNS=0 ./arena-jt1 map=riverlands seed=5122 level=hard n=1 minutes=60 victory=capital
+turn-hard-4-5-n1 SEAT1=hard TURNS=1 ./arena-jt1 map=inland-sea seed=5159 level=hard n=1 minutes=60 victory=capital
+turn-hard-4-5-n2 SEAT1=hard TURNS=2 ./arena-jt1 map=inland-sea seed=5159 level=hard n=1 minutes=60 victory=capital
+turn-hard-4-5-n12 SEAT1=hard ./arena-jt1 map=inland-sea seed=5159 level=hard n=1 minutes=60 victory=capital
+base-hard-4-5-n0 SEAT1=hard TURNS=0 ./arena-jt1 map=inland-sea seed=5159 level=hard n=1 minutes=60 victory=capital
+turn-hard-5-5-n1 SEAT1=hard TURNS=1 ./arena-jt1 map=twin-bays seed=5196 level=hard n=1 minutes=60 victory=capital
+turn-hard-5-5-n2 SEAT1=hard TURNS=2 ./arena-jt1 map=twin-bays seed=5196 level=hard n=1 minutes=60 victory=capital
+turn-hard-5-5-n12 SEAT1=hard ./arena-jt1 map=twin-bays seed=5196 level=hard n=1 minutes=60 victory=capital
+base-hard-5-5-n0 SEAT1=hard TURNS=0 ./arena-jt1 map=twin-bays seed=5196 level=hard n=1 minutes=60 victory=capital
+turn-hard-0-6-n1 SEAT1=hard TURNS=1 ./arena-jt1 map=islands seed=6011 level=hard n=1 minutes=60 victory=capital
+turn-hard-0-6-n2 SEAT1=hard TURNS=2 ./arena-jt1 map=islands seed=6011 level=hard n=1 minutes=60 victory=capital
+turn-hard-0-6-n12 SEAT1=hard ./arena-jt1 map=islands seed=6011 level=hard n=1 minutes=60 victory=capital
+base-hard-0-6-n0 SEAT1=hard TURNS=0 ./arena-jt1 map=islands seed=6011 level=hard n=1 minutes=60 victory=capital
+turn-hard-1-6-n1 SEAT1=hard TURNS=1 ./arena-jt1 map=east-west seed=6048 level=hard n=1 minutes=60 victory=capital
+turn-hard-1-6-n2 SEAT1=hard TURNS=2 ./arena-jt1 map=east-west seed=6048 level=hard n=1 minutes=60 victory=capital
+turn-hard-1-6-n12 SEAT1=hard ./arena-jt1 map=east-west seed=6048 level=hard n=1 minutes=60 victory=capital
+base-hard-1-6-n0 SEAT1=hard TURNS=0 ./arena-jt1 map=east-west seed=6048 level=hard n=1 minutes=60 victory=capital
+turn-hard-2-6-n1 SEAT1=hard TURNS=1 ./arena-jt1 map=north-south seed=6085 level=hard n=1 minutes=60 victory=capital
+turn-hard-2-6-n2 SEAT1=hard TURNS=2 ./arena-jt1 map=north-south seed=6085 level=hard n=1 minutes=60 victory=capital
+turn-hard-2-6-n12 SEAT1=hard ./arena-jt1 map=north-south seed=6085 level=hard n=1 minutes=60 victory=capital
+base-hard-2-6-n0 SEAT1=hard TURNS=0 ./arena-jt1 map=north-south seed=6085 level=hard n=1 minutes=60 victory=capital
+turn-hard-3-6-n1 SEAT1=hard TURNS=1 ./arena-jt1 map=riverlands seed=6122 level=hard n=1 minutes=60 victory=capital
+turn-hard-3-6-n2 SEAT1=hard TURNS=2 ./arena-jt1 map=riverlands seed=6122 level=hard n=1 minutes=60 victory=capital
+turn-hard-3-6-n12 SEAT1=hard ./arena-jt1 map=riverlands seed=6122 level=hard n=1 minutes=60 victory=capital
+base-hard-3-6-n0 SEAT1=hard TURNS=0 ./arena-jt1 map=riverlands seed=6122 level=hard n=1 minutes=60 victory=capital
+turn-hard-4-6-n1 SEAT1=hard TURNS=1 ./arena-jt1 map=inland-sea seed=6159 level=hard n=1 minutes=60 victory=capital
+turn-hard-4-6-n2 SEAT1=hard TURNS=2 ./arena-jt1 map=inland-sea seed=6159 level=hard n=1 minutes=60 victory=capital
+turn-hard-4-6-n12 SEAT1=hard ./arena-jt1 map=inland-sea seed=6159 level=hard n=1 minutes=60 victory=capital
+base-hard-4-6-n0 SEAT1=hard TURNS=0 ./arena-jt1 map=inland-sea seed=6159 level=hard n=1 minutes=60 victory=capital
+turn-hard-5-6-n1 SEAT1=hard TURNS=1 ./arena-jt1 map=twin-bays seed=6196 level=hard n=1 minutes=60 victory=capital
+turn-hard-5-6-n2 SEAT1=hard TURNS=2 ./arena-jt1 map=twin-bays seed=6196 level=hard n=1 minutes=60 victory=capital
+turn-hard-5-6-n12 SEAT1=hard ./arena-jt1 map=twin-bays seed=6196 level=hard n=1 minutes=60 victory=capital
+base-hard-5-6-n0 SEAT1=hard TURNS=0 ./arena-jt1 map=twin-bays seed=6196 level=hard n=1 minutes=60 victory=capital
+turn-hard-0-7-n1 SEAT1=hard TURNS=1 ./arena-jt1 map=islands seed=7011 level=hard n=1 minutes=60 victory=capital
+turn-hard-0-7-n2 SEAT1=hard TURNS=2 ./arena-jt1 map=islands seed=7011 level=hard n=1 minutes=60 victory=capital
+turn-hard-0-7-n12 SEAT1=hard ./arena-jt1 map=islands seed=7011 level=hard n=1 minutes=60 victory=capital
+base-hard-0-7-n0 SEAT1=hard TURNS=0 ./arena-jt1 map=islands seed=7011 level=hard n=1 minutes=60 victory=capital
+turn-hard-1-7-n1 SEAT1=hard TURNS=1 ./arena-jt1 map=east-west seed=7048 level=hard n=1 minutes=60 victory=capital
+turn-hard-1-7-n2 SEAT1=hard TURNS=2 ./arena-jt1 map=east-west seed=7048 level=hard n=1 minutes=60 victory=capital
+turn-hard-1-7-n12 SEAT1=hard ./arena-jt1 map=east-west seed=7048 level=hard n=1 minutes=60 victory=capital
+base-hard-1-7-n0 SEAT1=hard TURNS=0 ./arena-jt1 map=east-west seed=7048 level=hard n=1 minutes=60 victory=capital
+turn-hard-2-7-n1 SEAT1=hard TURNS=1 ./arena-jt1 map=north-south seed=7085 level=hard n=1 minutes=60 victory=capital
+turn-hard-2-7-n2 SEAT1=hard TURNS=2 ./arena-jt1 map=north-south seed=7085 level=hard n=1 minutes=60 victory=capital
+turn-hard-2-7-n12 SEAT1=hard ./arena-jt1 map=north-south seed=7085 level=hard n=1 minutes=60 victory=capital
+base-hard-2-7-n0 SEAT1=hard TURNS=0 ./arena-jt1 map=north-south seed=7085 level=hard n=1 minutes=60 victory=capital
+turn-hard-3-7-n1 SEAT1=hard TURNS=1 ./arena-jt1 map=riverlands seed=7122 level=hard n=1 minutes=60 victory=capital
+turn-hard-3-7-n2 SEAT1=hard TURNS=2 ./arena-jt1 map=riverlands seed=7122 level=hard n=1 minutes=60 victory=capital
+turn-hard-3-7-n12 SEAT1=hard ./arena-jt1 map=riverlands seed=7122 level=hard n=1 minutes=60 victory=capital
+base-hard-3-7-n0 SEAT1=hard TURNS=0 ./arena-jt1 map=riverlands seed=7122 level=hard n=1 minutes=60 victory=capital
+turn-hard-4-7-n1 SEAT1=hard TURNS=1 ./arena-jt1 map=inland-sea seed=7159 level=hard n=1 minutes=60 victory=capital
+turn-hard-4-7-n2 SEAT1=hard TURNS=2 ./arena-jt1 map=inland-sea seed=7159 level=hard n=1 minutes=60 victory=capital
+turn-hard-4-7-n12 SEAT1=hard ./arena-jt1 map=inland-sea seed=7159 level=hard n=1 minutes=60 victory=capital
+base-hard-4-7-n0 SEAT1=hard TURNS=0 ./arena-jt1 map=inland-sea seed=7159 level=hard n=1 minutes=60 victory=capital
+turn-hard-5-7-n1 SEAT1=hard TURNS=1 ./arena-jt1 map=twin-bays seed=7196 level=hard n=1 minutes=60 victory=capital
+turn-hard-5-7-n2 SEAT1=hard TURNS=2 ./arena-jt1 map=twin-bays seed=7196 level=hard n=1 minutes=60 victory=capital
+turn-hard-5-7-n12 SEAT1=hard ./arena-jt1 map=twin-bays seed=7196 level=hard n=1 minutes=60 victory=capital
+base-hard-5-7-n0 SEAT1=hard TURNS=0 ./arena-jt1 map=twin-bays seed=7196 level=hard n=1 minutes=60 victory=capital
+turn-hard-0-8-n1 SEAT1=hard TURNS=1 ./arena-jt1 map=islands seed=8011 level=hard n=1 minutes=60 victory=capital
+turn-hard-0-8-n2 SEAT1=hard TURNS=2 ./arena-jt1 map=islands seed=8011 level=hard n=1 minutes=60 victory=capital
+turn-hard-0-8-n12 SEAT1=hard ./arena-jt1 map=islands seed=8011 level=hard n=1 minutes=60 victory=capital
+base-hard-0-8-n0 SEAT1=hard TURNS=0 ./arena-jt1 map=islands seed=8011 level=hard n=1 minutes=60 victory=capital
+turn-hard-1-8-n1 SEAT1=hard TURNS=1 ./arena-jt1 map=east-west seed=8048 level=hard n=1 minutes=60 victory=capital
+turn-hard-1-8-n2 SEAT1=hard TURNS=2 ./arena-jt1 map=east-west seed=8048 level=hard n=1 minutes=60 victory=capital
+turn-hard-1-8-n12 SEAT1=hard ./arena-jt1 map=east-west seed=8048 level=hard n=1 minutes=60 victory=capital
+base-hard-1-8-n0 SEAT1=hard TURNS=0 ./arena-jt1 map=east-west seed=8048 level=hard n=1 minutes=60 victory=capital
+turn-hard-2-8-n1 SEAT1=hard TURNS=1 ./arena-jt1 map=north-south seed=8085 level=hard n=1 minutes=60 victory=capital
+turn-hard-2-8-n2 SEAT1=hard TURNS=2 ./arena-jt1 map=north-south seed=8085 level=hard n=1 minutes=60 victory=capital
+turn-hard-2-8-n12 SEAT1=hard ./arena-jt1 map=north-south seed=8085 level=hard n=1 minutes=60 victory=capital
+base-hard-2-8-n0 SEAT1=hard TURNS=0 ./arena-jt1 map=north-south seed=8085 level=hard n=1 minutes=60 victory=capital
+turn-hard-3-8-n1 SEAT1=hard TURNS=1 ./arena-jt1 map=riverlands seed=8122 level=hard n=1 minutes=60 victory=capital
+turn-hard-3-8-n2 SEAT1=hard TURNS=2 ./arena-jt1 map=riverlands seed=8122 level=hard n=1 minutes=60 victory=capital
+turn-hard-3-8-n12 SEAT1=hard ./arena-jt1 map=riverlands seed=8122 level=hard n=1 minutes=60 victory=capital
+base-hard-3-8-n0 SEAT1=hard TURNS=0 ./arena-jt1 map=riverlands seed=8122 level=hard n=1 minutes=60 victory=capital
+turn-hard-4-8-n1 SEAT1=hard TURNS=1 ./arena-jt1 map=inland-sea seed=8159 level=hard n=1 minutes=60 victory=capital
+turn-hard-4-8-n2 SEAT1=hard TURNS=2 ./arena-jt1 map=inland-sea seed=8159 level=hard n=1 minutes=60 victory=capital
+turn-hard-4-8-n12 SEAT1=hard ./arena-jt1 map=inland-sea seed=8159 level=hard n=1 minutes=60 victory=capital
+base-hard-4-8-n0 SEAT1=hard TURNS=0 ./arena-jt1 map=inland-sea seed=8159 level=hard n=1 minutes=60 victory=capital
+turn-hard-5-8-n1 SEAT1=hard TURNS=1 ./arena-jt1 map=twin-bays seed=8196 level=hard n=1 minutes=60 victory=capital
+turn-hard-5-8-n2 SEAT1=hard TURNS=2 ./arena-jt1 map=twin-bays seed=8196 level=hard n=1 minutes=60 victory=capital
+turn-hard-5-8-n12 SEAT1=hard ./arena-jt1 map=twin-bays seed=8196 level=hard n=1 minutes=60 victory=capital
+base-hard-5-8-n0 SEAT1=hard TURNS=0 ./arena-jt1 map=twin-bays seed=8196 level=hard n=1 minutes=60 victory=capital
