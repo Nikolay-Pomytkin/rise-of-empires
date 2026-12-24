@@ -49,7 +49,9 @@ pub(super) struct Scene {
     deals: u64,
     refusals: u64,
     progress: Option<(AgeId, usize)>,
-    alarm: bool,
+    /// The alarm that is up, if one is: whether it is of an air raid. Soldiers
+    /// who come right behind the aircraft are news of their own.
+    alarm: Option<bool>,
     /// Whole seconds left of a countdown to a win by land.
     countdown: Option<u64>,
 }
@@ -107,8 +109,8 @@ impl Scene {
             }
             self.selected.clone_from(&selection.selected);
         }
-        let alarm = news.alarm().is_some();
-        let mut fighting = !jump && alarm && !self.alarm;
+        let alarm = news.alarm().map(|_| news.raided());
+        let mut fighting = !jump && alarm.is_some() && alarm != self.alarm;
         self.alarm = alarm;
         // An air raid has a siren of its own (`watch_the_war`).
         if fighting && !news.raided() {
@@ -630,6 +632,10 @@ mod snapshot_tests {
             session.show(world, false);
             news.alarm_at(vec![Vec2::ZERO], raid);
             assert_eq!(heard(&session, &news), (true, !raid));
+            assert_eq!(heard(&session, &news), (false, false), "once");
+            // Soldiers come while the word of the raid is still up.
+            news.alarm_at(vec![Vec2::ZERO], false);
+            assert_eq!(heard(&session, &news), (raid, raid));
         }
     }
 }
