@@ -12,7 +12,7 @@
 <body>
     <header class="topbar">
         <a class="brand" href="../" aria-label="Rise of Empires, home">
-            <svg class="brand-rose" viewBox="0 0 120 120" aria-hidden="true"><use href="#rose"/></svg>
+            <img class="brand-crest" src="../img/crest.svg" alt="" width="56" height="22">
             <span>Rise <small>of</small> Empires</span>
         </a>
         <nav aria-label="Sections">
@@ -22,64 +22,41 @@
         </nav>
     </header>
 
-    <main class="page">
-        <h1>Terms</h1>
-        <p class="updated">Last changed <mark class="todo">[date it goes live]</mark>.</p>
+    <main>
+        <header class="banner">
+            <picture><source media="(max-width: 640px)" srcset="../img/thebes-small.webp"><img class="paint" src="../img/thebes-banner.webp" alt="" fetchpriority="high" width="1600" height="625"></picture>
+            <h1>Terms</h1>
+            <p class="updated">Last changed <mark class="todo">[date it goes live]</mark>.</p>
+        </header>
+        <div class="page">
+            <p>Rise of Empires is a free game, run by <mark class="todo">[who is responsible]</mark>. These are the terms of playing it and of using its server (multiplayer, accounts and match history). By using them you agree to these terms.</p>
 
-        <p>Rise of Empires is a free game, run by <mark class="todo">[who is responsible]</mark>. These are the terms of playing it and of using its server (multiplayer, accounts and match history). By using them you agree to these terms.</p>
+            <h2 id="licensing">The game and its licenses</h2>
+            <p>You can study the <a href="https://github.com/Nikolay-Pomytkin/rise-of-empires">source on GitHub</a>, publish noncommercial forks and run a free noncommercial community server. The game and server software use <a href="../licenses/LICENSE">PolyForm Noncommercial 1.0.0</a>. Original art and animations use <a href="../licenses/LICENSE-ASSETS.txt">CC BY-NC 4.0</a>, which requires attribution when sharing.</p>
+            <p>You can monetize gameplay streams, videos and reviews. See the <a href="../licenses/LICENSING.md">licensing guide</a> for the creator permission, other uses, earlier versions and exceptions. The <a href="../licenses/Cinzel-OFL.txt">Cinzel font</a> has its own license.</p>
+            <p>The game is in early development and is provided as it is, without any promise that it works, that it keeps working, or that it is fit for any purpose.</p>
 
-        <h2 id="licensing">The game and its licenses</h2>
-        <p>You can study the <a href="https://github.com/Nikolay-Pomytkin/rise-of-empires">source on GitHub</a>, publish noncommercial forks and run a free noncommercial community server. The game and server software use <a href="../licenses/LICENSE">PolyForm Noncommercial 1.0.0</a>. Original art and animations use <a href="../licenses/LICENSE-ASSETS.txt">CC BY-NC 4.0</a>, which requires attribution when sharing.</p>
-        <p>You can monetize gameplay streams, videos and reviews. See the <a href="../licenses/LICENSING.md">licensing guide</a> for the creator permission, other uses, earlier versions and exceptions. The <a href="../licenses/Cinzel-OFL.txt">Cinzel font</a> has its own license.</p>
-        <p>The game is in early development and is provided as it is, without any promise that it works, that it keeps working, or that it is fit for any purpose.</p>
+            <h2>The server</h2>
+            <ul>
+                <li>The server, your account, your history and your replays are offered free and as they are. They may change, be unavailable for a while, or end. A replay plays only on the version of the game it was recorded with.</li>
+                <li>Play fairly. Don't attack or overload the server, get around its limits, read other players' accounts, or use the game to harass anyone. Names you choose are seen by the players you play with: keep them decent.</li>
+                <li>We may limit or remove access for anyone who doesn't, and may remove names or matches that break these terms.</li>
+                <li>Signing in is for people <mark class="todo">[minimum age]</mark> and older.</li>
+            </ul>
 
-        <h2>The server</h2>
-        <ul>
-            <li>The server, your account, your history and your replays are offered free and as they are. They may change, be unavailable for a while, or end. A replay plays only on the version of the game it was recorded with.</li>
-            <li>Play fairly. Don't attack or overload the server, get around its limits, read other players' accounts, or use the game to harass anyone. Names you choose are seen by the players you play with: keep them decent.</li>
-            <li>We may limit or remove access for anyone who doesn't, and may remove names or matches that break these terms.</li>
-            <li>Signing in is for people <mark class="todo">[minimum age]</mark> and older.</li>
-        </ul>
+            <h2>Your data</h2>
+            <p>What is kept about you and how to see, take or delete it is on the <a href="../privacy/">privacy page</a>.</p>
 
-        <h2>Your data</h2>
-        <p>What is kept about you and how to see, take or delete it is on the <a href="../privacy/">privacy page</a>.</p>
+            <h2>Liability</h2>
+            <p>To the extent the law allows, nobody who makes or runs Rise of Empires is liable for any loss that comes from using it or from not being able to. Nothing here limits rights you have that the law where you live does not allow to be limited.</p>
 
-        <h2>Liability</h2>
-        <p>To the extent the law allows, nobody who makes or runs Rise of Empires is liable for any loss that comes from using it or from not being able to. Nothing here limits rights you have that the law where you live does not allow to be limited.</p>
-
-        <h2>Changes and contact</h2>
-        <p>These terms may change; the date at the top says when they last did, and a change that matters will be told in the game. Questions go to <mark class="todo">[contact address]</mark>.</p>
+            <h2>Changes and contact</h2>
+            <p>These terms may change; the date at the top says when they last did, and a change that matters will be told in the game. Questions go to <mark class="todo">[contact address]</mark>.</p>
+        </div>
     </main>
 
     <footer>
         <p><a href="../privacy/">Privacy</a> &middot; <a href="../terms/">Terms</a> &middot; <a href="../">Rise of Empires</a></p>
     </footer>
-
-    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-        <defs>
-            <g id="rose-minor">
-                <polygon points="60,60 54.7,54.7 60,28.6" fill="#f2d492"/>
-                <polygon points="60,60 60,28.6 65.3,54.7" fill="#84683a"/>
-            </g>
-            <g id="rose-major">
-                <polygon points="60,60 53.2,53.2 60,12.1" fill="#f2d492"/>
-                <polygon points="60,60 60,12.1 66.8,53.2" fill="#84683a"/>
-            </g>
-            <symbol id="rose" viewBox="0 0 120 120">
-                <circle cx="60" cy="60" r="57" fill="rgba(7,13,20,0.8)" stroke="#d4b068" stroke-width="1.5"/>
-                <circle cx="60" cy="60" r="49" fill="none" stroke="#84683a" stroke-width="1"/>
-                <circle cx="60" cy="60" r="53" fill="none" stroke="#84683a" stroke-width="5" stroke-dasharray="1 4.2"/>
-                <use href="#rose-minor" transform="rotate(45 60 60)"/>
-                <use href="#rose-minor" transform="rotate(135 60 60)"/>
-                <use href="#rose-minor" transform="rotate(225 60 60)"/>
-                <use href="#rose-minor" transform="rotate(315 60 60)"/>
-                <use href="#rose-major"/>
-                <use href="#rose-major" transform="rotate(90 60 60)"/>
-                <use href="#rose-major" transform="rotate(180 60 60)"/>
-                <use href="#rose-major" transform="rotate(270 60 60)"/>
-                <circle cx="60" cy="60" r="4" fill="#070d14" stroke="#d4b068"/>
-            </symbol>
-        </defs>
-    </svg>
 </body>
 </html>

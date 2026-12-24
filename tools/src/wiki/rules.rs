@@ -149,15 +149,12 @@ fn blurb(file: &str) -> &'static str {
 }
 
 fn main_page(data: &Data) -> Page {
-    let mut body = String::from(
-        "<div class=\"wiki-banner\">\n<h1>Rise of Empires wiki</h1>\n<p>Rules, units, buildings, research and empires, generated from the game's own data files.</p>\n</div>\n",
-    );
-
-    body.push_str("<div class=\"portals\">\n");
+    let mut body = String::from("<div class=\"portals\">\n");
     for (file, title) in SECTIONS {
         let _ = writeln!(
             body,
-            "<a class=\"portal\" href=\"{file}\"><span class=\"portal-title\">{}</span><span class=\"portal-sub\">{}</span></a>",
+            "<a class=\"portal\" href=\"{file}\"><img src=\"../img/tile-{}.webp\" alt=\"\" loading=\"lazy\" width=\"640\" height=\"520\"><span class=\"portal-title\">{}</span><span class=\"portal-sub\">{}</span></a>",
+            file.trim_end_matches(".html"),
             esc(title),
             blurb(file)
         );
@@ -209,10 +206,12 @@ fn main_page(data: &Data) -> Page {
         ),
         "Cities are captured, never destroyed.".to_owned(),
     ];
-    body.push_str("<h2 id=\"glance\">At a glance</h2>\n");
+    body.push_str("<div class=\"halves\">\n<section>\n<h2 id=\"glance\">At a glance</h2>\n");
     body.push_str(&list(&facts));
 
-    body.push_str("<h2 id=\"start\">First minutes</h2>\n<ol class=\"steps\">\n");
+    body.push_str(
+        "</section>\n<section>\n<h2 id=\"start\">First minutes</h2>\n<ol class=\"steps\">\n",
+    );
     let steps = [
         format!(
             "Put citizens on a {} or two and a {}. Keep the {} training more.",
@@ -242,10 +241,13 @@ fn main_page(data: &Data) -> Page {
     for step in steps {
         let _ = writeln!(body, "<li>{step}</li>");
     }
-    body.push_str("</ol>\n");
+    body.push_str("</ol>\n</section>\n</div>\n");
 
     Page {
-        heading: Some(String::new()),
+        lead: Some(
+            "Rules, units, buildings, research and empires, generated from the game's own data files."
+                .to_owned(),
+        ),
         body,
         ..Page::new(
             "Rise of Empires wiki",

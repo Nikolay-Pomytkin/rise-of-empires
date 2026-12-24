@@ -240,7 +240,6 @@ fn unit_article(data: &Data, unit: UnitType) -> Page {
         &unit_portrait(unit, Culture::European, &name, "large"),
         &rows,
     );
-    let _ = writeln!(body, "<p class=\"lead\">{}</p>", esc(role(unit)));
 
     let mut notes = Vec::new();
     if let Some(fishing) = def.fishing {
@@ -449,6 +448,7 @@ fn unit_article(data: &Data, unit: UnitType) -> Page {
 
     body.push_str(&units_navbox(data, unit_page(unit)));
     Page {
+        lead: Some(role(unit).to_owned()),
         body,
         ..Page::new(
             name.clone(),
@@ -1103,7 +1103,6 @@ fn building_article(data: &Data, building: BuildingType) -> Page {
         &building_portrait(data, building, Culture::European, &name, "large"),
         &rows,
     );
-    let _ = writeln!(body, "<p class=\"lead\">{}.</p>", esc(&def.description));
     let notes = building_notes(data, building);
     if !notes.is_empty() {
         body.push_str("<ul class=\"notes\">\n");
@@ -1151,6 +1150,7 @@ fn building_article(data: &Data, building: BuildingType) -> Page {
         building_page(building),
     ));
     Page {
+        lead: Some(format!("{}.", def.description)),
         body,
         ..Page::new(
             name.clone(),
@@ -1652,7 +1652,6 @@ fn empire_article(data: &Data, empire: &shared::EmpireDef) -> Page {
         "large",
     );
     let mut body = infobox(&picture, &rows);
-    let _ = writeln!(body, "<p class=\"lead\">{}</p>", esc(&empire.description));
 
     body.push_str("<h2 id=\"bonuses\">Bonuses</h2>\n<p>For the whole match, whichever leader you choose:</p>\n<ul>\n");
     for line in empire_bonuses(empire) {
@@ -1751,6 +1750,12 @@ fn empire_article(data: &Data, empire: &shared::EmpireDef) -> Page {
         &empire_page(empire),
     ));
     Page {
+        lead: Some(empire.description.clone()),
+        painting: Some(match empire.culture {
+            Culture::European => "harbor",
+            Culture::Mediterranean => "rome",
+            Culture::Asian => "lantern",
+        }),
         body,
         ..Page::new(
             empire.name.clone(),
