@@ -1,0 +1,37 @@
+[
+ {
+  "name": "a ship lobs shells at aircraft",
+  "file": "client/src/arrows.rs",
+  "old": "            Self::Shell { .. } if into_air => Self::Flak,\n",
+  "new": "",
+  "tests": "client arrows"
+ },
+ {
+  "name": "a fleet shows every ring",
+  "file": "client/src/render/air_range.rs",
+  "old": "            .filter(|_| selected.len() == 1)\n",
+  "new": "",
+  "tests": "client air_range"
+ },
+ {
+  "name": "every ship shows a ring",
+  "file": "client/src/render/air_range.rs",
+  "old": "EntityType::Unit(unit) => info.unit_def_of(entity.owner, unit)?.flak?.range,",
+  "new": "EntityType::Unit(unit) => info.unit_def_of(entity.owner, unit)?.attack_range,",
+  "tests": "client air_range"
+ },
+ {
+  "name": "the tooltip gives the big guns' reach",
+  "file": "client/src/ui/selection.rs",
+  "old": "                Some(guns) => Some(guns.range),",
+  "new": "                Some(_) => Some(def.attack_range),",
+  "tests": "client ui::selection"
+ },
+ {
+  "name": "Biplanes fly as far as before",
+  "file": "assets/data/units.roe",
+  "old": "                reach: 90.0,",
+  "new": "                reach: 150.0,",
+  "tests": "client input::sorties"
+ }
+]
