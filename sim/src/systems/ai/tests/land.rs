@@ -333,7 +333,10 @@ fn a_wave_elsewhere_turns_on_the_rival_who_is_winning() {
         let mut table = losing(2);
         city(&mut table, BYSTANDER, (-30.0, -30.0));
         told(&mut table, LEADER, None);
-        let army = soldiers(&mut table, 12);
+        let army = soldiers(&mut table, 13);
+        // One of them is too hurt for a wave, though not for a run.
+        let hurt = table.view.units.iter_mut().find(|u| u.id == army[0]);
+        hurt.unwrap().health = 60;
         // Sent out against someone nearer...
         let profile = AiProfile {
             foresees: false,
@@ -345,12 +348,12 @@ fn a_wave_elsewhere_turns_on_the_rival_who_is_winning() {
             sent(table, &orders)
         };
         let out = decide(&table, 5_000);
-        assert!(!out.is_empty() && out.len() < army.len(), "{out:?}");
+        assert_eq!(out.len(), army.len() - 1, "{out:?}");
         assert!(out.iter().all(|(_, at)| *at == (-30.0, -30.0)), "{out:?}");
         for unit in table.view.units.iter_mut().filter(|u| army.contains(&u.id)) {
             unit.moving = true;
         }
-        // ...they turn round when the countdown starts, reserve and all.
+        // ...they turn round when the countdown starts, and he comes, too.
         told(&mut table, LEADER, Some(5_100 + HOLD));
         let turned = decide(&table, 5_100);
         assert_eq!(turned.len(), army.len(), "{level:?}");
@@ -522,6 +525,7 @@ fn settlers_are_the_nearest_on_the_sites_side_of_the_water_if_anyone_is() {
                 reassigned: Vec::new(),
                 given_up: Vec::new(),
                 scouting: Scouting::default(),
+                fleet: Fleet::default(),
                 ..*turn
             };
             settlers = turn.take_settlers(site, count);

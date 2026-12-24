@@ -107,6 +107,9 @@ pub struct SavedView {
     /// id, and how it has gone so far.
     #[serde(default)]
     pub history: crate::history::SavedRecord,
+    /// How the borders have moved since the match began.
+    #[serde(default)]
+    pub borders: crate::chronicle::Chronicle,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -683,6 +686,11 @@ pub(crate) fn save_match(
             marches: session.feedback.marches.clone(),
             pins: pins.all().to_vec(),
             history: record.saved(),
+            borders: session
+                .info
+                .as_ref()
+                .map(|info| info.chronicle().clone())
+                .unwrap_or_default(),
         };
         let name = clean_name(&event.name);
         let written = save_of(&name, &mut session, &setup, &roster, view)
@@ -822,6 +830,12 @@ mod tests {
                 defeated_at: vec![(2, 640)],
                 done: false,
             },
+            borders: {
+                let mut borders = crate::chronicle::Chronicle::default();
+                let capital = shared::Claim::new(1, PlayerId::PLAYER_1, 12.5, -80.0);
+                borders.note(0, &[capital]);
+                borders
+            },
         };
         let body = SaveBody {
             view: view.clone(),
@@ -850,7 +864,6 @@ mod tests {
     fn a_match_being_played_is_saved_with_its_view_and_carried_on() {
         use crate::cities::CityNames;
         use crate::control_groups::ControlGroups;
-        use crate::session::computer_players;
         use shared::{BuildingType, EmpireId, EntityType, LeaderId};
 
         let empires = sim::load_empire_data();
@@ -862,14 +875,7 @@ mod tests {
         setup.map = MapKind::EastWest;
         setup.color = 4;
         let skirmish = setup.skirmish_setup();
-        let seat = |setup: &GameSetupData, skirmish: &SkirmishSetup| {
-            MatchRoster::build(
-                setup.player_setup.as_ref(),
-                &computer_players(skirmish),
-                &empires,
-            )
-        };
-        let roster = seat(&setup, &skirmish);
+        let roster = MatchRoster::build(&skirmish, setup.match_seed(), &empires);
 
         let mut session = SimSession::default();
         session.start_skirmish(20, setup.match_seed(), &skirmish);
@@ -905,6 +911,7 @@ mod tests {
             marches: Default::default(),
             pins: vec![crate::ui::Pin::Goal("three_cities".to_owned())],
             history: crate::history::SavedRecord::default(),
+            borders: session.info.as_ref().unwrap().chronicle().clone(),
         };
         let (header, body) = save_of(
             "Before the war",
@@ -941,7 +948,15 @@ mod tests {
         );
         assert_eq!((resumed.map, resumed.color, resumed.seed), chosen);
         assert_eq!(resumed.ai_opponents, 7);
-        let again = seat(&resumed, &loaded.setup);
+        let led: Vec<_> = loaded
+            .runtime
+            .get_snapshot()
+            .expect("a snapshot")
+            .players
+            .iter()
+            .map(|player| (player.id, player.ruler.clone()))
+            .collect();
+        let again = MatchRoster::resume(&loaded.setup, loaded.seed, &empires, &led);
         assert_eq!(again.seats, roster.seats);
 
         let view = loaded.view.clone();
@@ -976,6 +991,10 @@ mod tests {
             carried.advance(0.05, 5);
         }
         assert_eq!(hash(&carried), hash(&session));
+        // The one carried on still knows how the borders were at the start.
+        let borders = |session: &SimSession| session.info.as_ref().unwrap().chronicle().clone();
+        assert_eq!(borders(&carried), borders(&session));
+        assert!(borders(&carried).begins().unwrap() < carried.tick());
 
         // The tutorial, a match on a server and no match at all: nothing
         // to save.

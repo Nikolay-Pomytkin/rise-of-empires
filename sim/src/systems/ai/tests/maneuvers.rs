@@ -13,7 +13,8 @@ fn commander(strategy: Strategy) -> AiProfile {
     }
 }
 
-fn army() -> Table {
+/// Nine soldiers, seven of them on foot, and a rival's city.
+fn nine() -> Table {
     let mut t = Table::new();
     t.building(BuildingType::TownCenter, (32., 0.), false);
     t.view.buildings.last_mut().unwrap().owner = RIVAL;
@@ -23,6 +24,14 @@ fn army() -> Table {
     for _ in 0..2 {
         t.unit(UnitType::Cavalry, None);
     }
+    t
+}
+
+/// The same, but the last of those on foot is hurt: he stays at home when the
+/// other eight set out.
+fn army() -> Table {
+    let mut t = nine();
+    t.view.units[6].health = 74;
     t
 }
 
@@ -38,33 +47,32 @@ fn orders(commands: &[GameCommand]) -> Vec<EntityId> {
         .collect()
 }
 
+/// One more soldier at the city does more than one left at home.
 #[test]
-fn four_seats_get_four_repeatable_strategies_within_their_difficulty() {
-    for seed in [0, 7, 15, u64::MAX] {
-        let mut styles = vec![];
-        for seat in 2..=5 {
-            let id = PlayerId(seat);
-            let mut ai = AiPlayers::default();
-            ai.add(id, AiDifficulty::Medium, seed);
-            let p = ai.profile(id).unwrap();
-            assert_eq!(p, AiProfile::for_opponent(AiDifficulty::Medium, seed, id));
-            assert_eq!(
-                p.strategy,
-                Strategy::for_seat(AiDifficulty::Medium, seed, id)
-            );
-            assert_ne!(p.strategy, Strategy::Balanced);
-            assert!(!styles.contains(&p.strategy));
-            styles.push(p.strategy);
-            for d in [AiDifficulty::Easy, AiDifficulty::Peaceful] {
-                assert_eq!(Strategy::for_seat(d, seed, id), Strategy::Balanced);
-            }
-        }
+fn everyone_fit_goes_and_only_an_isolationist_leaves_a_guard() {
+    for (strategy, more, stay) in [
+        (Strategy::Warmonger, 0, 0),
+        (Strategy::Merchant, 0, 0),
+        (Strategy::Merchant, 16, 0),
+        (Strategy::Expansionist, 16, 0),
+        (Strategy::Isolationist, 0, 2),
+        (Strategy::Isolationist, 16, 6),
+    ] {
+        let mut t = army();
+        soldiers(&mut t, ME, more, (0., 4.));
+        let mut mind = fresh();
+        t.decide_as(&commander(strategy), 100, &mut mind);
+        let saved = ron::to_string(&mind.campaign).unwrap();
+        let went = |u: &&UnitView| saved.contains(&format!("({})", u.id.0));
+        let wave: Vec<_> = t.view.units.iter().filter(went).collect();
+        assert_eq!(wave.len(), 8 + more - stay, "{strategy:?} with {more} more");
+        assert!(wave.iter().all(|u| u.health == 100), "{strategy:?}");
     }
 }
 
 #[test]
-fn horsemen_flank_while_the_reserve_stays_home_and_replacements_wait() {
-    for (strategy, main) in [(Strategy::Warmonger, 6), (Strategy::Isolationist, 5)] {
+fn horsemen_flank_and_replacements_wait_at_home() {
+    for (strategy, main) in [(Strategy::Warmonger, 6), (Strategy::Isolationist, 4)] {
         let mut t = army();
         let mut mind = fresh();
         let profile = commander(strategy);
@@ -206,7 +214,7 @@ fn guards_wait_for_raiders_at_the_border() {
     // A rival's horseman was seen `ago` ticks ago, `x` tiles east of its
     // town. Where do its guards, who stand there, go?
     let wait_at = |x: f32, ago: u64, profile: &AiProfile, change: &dyn Fn(&mut Table)| {
-        let mut t = army();
+        let mut t = nine();
         t.view.buildings.last_mut().unwrap().x = -60.;
         t.unit(UnitType::Cavalry, None);
         let mut raider = t.view.units.pop().unwrap();
@@ -334,7 +342,11 @@ fn defense_checks_each_soldiers_island_even_when_the_first_one_is_away() {
 #[test]
 fn escort_stays_offshore_and_an_invasion_waits_for_the_wave_to_land() {
     let (mut t, home, there) = islands();
-    let p = commander(Strategy::Merchant);
+    // One that keeps no fleet: its one warship goes along with a landing.
+    let p = AiProfile {
+        warships: 0,
+        ..commander(Strategy::Merchant)
+    };
     let mut mind = fresh();
     assert!(orders(&t.decide_as(&p, 100, &mut mind)).is_empty());
     t.building(BuildingType::Dockyard, home, false);
@@ -388,7 +400,7 @@ fn escort_stays_offshore_and_an_invasion_waits_for_the_wave_to_land() {
 
 #[test]
 fn soldiers_guard_together_behind_a_gate_and_stop_marching_once_there() {
-    let mut t = army();
+    let mut t = nine();
     let profile = commander(Strategy::Isolationist);
     t.building(BuildingType::Gate, (15., 0.), false);
     t.building(BuildingType::Farm, (12., 0.), false);
