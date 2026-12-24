@@ -1082,6 +1082,7 @@ fn opponents(data: &Data) -> Page {
         ships(AiDifficulty::Hard),
         ships(AiDifficulty::Medium),
     );
+    body.push_str("<p>A wall holds an army up, on every level, until it has broken through a piece of it: everybody near goes for the same one, and a few seconds are enough for eight soldiers. Keep soldiers behind it, best of all archers, who shoot over it. Soldiers can't fight from their boats, so where your beach is walled up they land beside your borders and come from there. An island with a wall along every beach keeps them out, but not their ships.</p>\n");
     let _ = writeln!(
         body,
         "<p>In a match won by <a href=\"victory.html#wonders\">wonders</a>, an opponent that raises wonders goes for all {wonders}: one in every city of its that has room, each as soon as it can pay for one (it saves up only for its first), and one that founds cities founds up to {wonders} of them.</p>",
