@@ -2,7 +2,7 @@
 
 use super::combat::{at, entity, order, RIVAL};
 use super::economy::{snapshot, step, ME};
-use super::spawn_unit_at;
+use super::{spawn_unit_at, with_usual_rivals};
 use crate::*;
 use shared::*;
 
@@ -15,7 +15,7 @@ fn its_guard_turns_back_when_a_raider_runs() {
         map: MapKind::Open,
         ..SkirmishSetup::against_ai(1, AiDifficulty::Peaceful)
     };
-    let (mut runtime, bases) = SimRuntime::start_match(20, 7, &setup);
+    let (mut runtime, bases) = SimRuntime::start_match(20, 7, &with_usual_rivals(setup));
     let (home, town) = (bases[0].start, bases[1].start);
     let far = distance(home.0, home.1, town.0, town.1);
     assert!(far > 100.0, "the towns are {far} tiles apart");
@@ -29,7 +29,8 @@ fn its_guard_turns_back_when_a_raider_runs() {
     let guard: Vec<EntityId> = [UnitType::Infantry, UnitType::Archer]
         .map(|unit| spawn_unit_at(&mut runtime, unit, RIVAL, toward(6.0)))
         .to_vec();
-    let raider = spawn_unit_at(&mut runtime, UnitType::Infantry, ME, toward(20.0));
+    // Where the guard sees them coming.
+    let raider = spawn_unit_at(&mut runtime, UnitType::Infantry, ME, toward(13.0));
     let after = |runtime: &SimRuntime, id: EntityId| {
         entity(runtime, id).and_then(|e| e.combat).map(|c| c.target) == Some(raider)
     };

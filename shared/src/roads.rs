@@ -414,6 +414,12 @@ pub struct RoadNetwork {
     map_digest: u64,
     claims: Vec<Claim>,
     inputs: RoadInputs,
+    /// Each tile once the rings lay and before the first joining road
+    /// ([`Ground::tiles`]), and those roads in the order they were laid: what
+    /// the next network needs to tell which of them can stay
+    /// ([`Self::compute_after`]).
+    rings: Vec<u8>,
+    routes: Vec<Route>,
 }
 
 impl RoadNetwork {
@@ -431,6 +437,22 @@ impl RoadNetwork {
         map: &GameMap,
         territory: &Territory,
         inputs: RoadInputs,
+        visit: impl FnMut(Option<u64>, (i32, i32)),
+    ) -> Self {
+        Self::compute_after(&Self::default(), map, territory, inputs, visit)
+    }
+
+    /// The same roads and the same calls as [`Self::compute_with_routes`],
+    /// whatever `before` is, but sooner if it is the network from before a
+    /// building or two changed. Late in a match a new building otherwise costs
+    /// a search for every building there is. A search depends only on the
+    /// tiles it may use, so each joining road stays as it was unless one of
+    /// those is different by the time it is laid.
+    pub fn compute_after(
+        before: &Self,
+        map: &GameMap,
+        territory: &Territory,
+        inputs: RoadInputs,
         mut visit: impl FnMut(Option<u64>, (i32, i32)),
     ) -> Self {
         let grid = Grid::new(map.half());
@@ -438,8 +460,7 @@ impl RoadNetwork {
         let mut ground = Ground {
             map,
             grid,
-            taken: vec![false; grid.len()],
-            road: vec![false; grid.len()],
+            tiles: vec![0; grid.len()],
             laid: Vec::new(),
             links: vec![0; grid.len()],
         };
@@ -454,14 +475,14 @@ impl RoadNetwork {
             for z in rect.z0..=rect.z1 {
                 for x in rect.x0..=rect.x1 {
                     if let Some(i) = grid.index(x, z) {
-                        ground.taken[i] = true;
+                        ground.tiles[i] = Ground::TAKEN;
                     }
                 }
             }
         }
         for &(x, z) in &inputs.nodes {
             if let Some(i) = grid.index(x, z) {
-                ground.taken[i] = true;
+                ground.tiles[i] = Ground::TAKEN;
             }
         }
 
@@ -493,6 +514,44 @@ impl RoadNetwork {
             }
         }
 
+        let rings = ground.tiles.clone();
+        let same_map = before.map_digest == map.digest() && before.half == map.half();
+        let mut known = same_map.then(|| Known::new(before, &rings));
+        let mut routes = Vec::new();
+        let mut connect = |ground: &mut Ground, key: RouteKey, from: Rect, to: Rect| {
+            let style = match key {
+                RouteKey::Town(_) => Style::TOWN,
+                RouteKey::Trade(..) => Style::trade(from, to),
+            };
+            let kept = known
+                .as_mut()
+                .and_then(|known| known.route(ground, key, from, to, style));
+            let route = kept.unwrap_or_else(|| Route {
+                key,
+                from,
+                to,
+                tiles: search(ground, from, to, style),
+            });
+            let destination = match key {
+                RouteKey::Town(id) => Some(id),
+                RouteKey::Trade(..) => None,
+            };
+            let mut after = None;
+            for &i in &route.tiles {
+                let tile = grid.tile(i as usize);
+                ground.lay(i as usize);
+                if let Some(next) = after {
+                    ground.join(tile, next);
+                }
+                visit(destination, tile);
+                after = Some(tile);
+            }
+            if let Some(known) = &mut known {
+                known.laid(ground, &route);
+            }
+            routes.push(route);
+        };
+
         // Then join each building to its town center, in id order.
         let town_centers: Vec<(&RoadSite, &Rect)> =
             finished().filter(|(site, _)| site.town_center).collect();
@@ -513,14 +572,7 @@ impl RoadNetwork {
                 }
             }
             if let Some((_, town_rect)) = nearest {
-                join(
-                    &mut ground,
-                    *town_rect,
-                    *rect,
-                    Style::TOWN,
-                    Some(site.id),
-                    &mut visit,
-                );
+                connect(&mut ground, RouteKey::Town(site.id), *town_rect, *rect);
             }
         }
 
@@ -535,14 +587,7 @@ impl RoadNetwork {
         };
         for &(a, b) in &inputs.trade {
             if let (Some(from), Some(to)) = (finished_rect(a), finished_rect(b)) {
-                join(
-                    &mut ground,
-                    from,
-                    to,
-                    Style::trade(from, to),
-                    None,
-                    &mut visit,
-                );
+                connect(&mut ground, RouteKey::Trade(a, b), from, to);
             }
         }
 
@@ -551,6 +596,8 @@ impl RoadNetwork {
             claims: territory.claims().to_vec(),
             inputs,
             links: Some(ground.links),
+            rings,
+            routes,
             ..Self::with_tiles(grid, ground.laid)
         }
     }
@@ -689,9 +736,8 @@ impl RoadNetwork {
 struct Ground<'a> {
     map: &'a GameMap,
     grid: Grid,
-    /// Tiles a building, tree or peak stands on.
-    taken: Vec<bool>,
-    road: Vec<bool>,
+    /// What each tile has: [`Self::TAKEN`], [`Self::ROAD`] or nothing.
+    tiles: Vec<u8>,
     /// The road tiles, in the order they were laid.
     laid: Vec<usize>,
     /// Which road tiles are joined to the one east and north of them (see
@@ -700,17 +746,21 @@ struct Ground<'a> {
 }
 
 impl Ground<'_> {
+    /// A building, tree or peak stands on it.
+    const TAKEN: u8 = 1;
+    const ROAD: u8 = 2;
+
     /// The index of tile (x, z) if a road may go there: dry land on the
     /// map with nothing standing on it.
     fn open(&self, x: i32, z: i32) -> Option<usize> {
         self.grid
             .index(x, z)
-            .filter(|&i| !self.taken[i] && self.map.is_land(x as f32, z as f32))
+            .filter(|&i| self.tiles[i] != Self::TAKEN && self.map.is_land(x as f32, z as f32))
     }
 
     fn lay(&mut self, i: usize) {
-        if !self.road[i] {
-            self.road[i] = true;
+        if self.tiles[i] != Self::ROAD {
+            self.tiles[i] = Self::ROAD;
             self.laid.push(i);
         }
     }
@@ -728,7 +778,7 @@ impl Ground<'_> {
         let (Some(i), Some(n)) = (self.grid.index(x, z), self.grid.index(nx, nz)) else {
             return;
         };
-        if self.road[i] && self.road[n] {
+        if self.tiles[i] == Self::ROAD && self.tiles[n] == Self::ROAD {
             self.links[i] |= if east { 1 } else { 2 };
         }
     }
@@ -765,6 +815,11 @@ impl Style {
         }
     }
 
+    /// The tiles a road from `from` to `to` may use.
+    fn area(self, from: Rect, to: Rect, grid: Grid) -> Rect {
+        from.union(to).grow(1 + self.margin).clamp(grid.half)
+    }
+
     /// The extra cost of a new tile at (x, z): [`DEVIATION_COST`] for each
     /// whole tile it lies off the line.
     fn off_line(self, x: i32, z: i32) -> u32 {
@@ -785,26 +840,113 @@ impl Style {
     }
 }
 
-/// Lay the cheapest road from the ring round `from` to the ring round `to`,
-/// over open ground, within the style's margin of the two. Nothing is laid
-/// if there is no way.
-fn join(
-    ground: &mut Ground,
+/// What a joining road is for. Roads are laid in this order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum RouteKey {
+    /// From this building to its town center.
+    Town(u64),
+    /// Between these two trade posts.
+    Trade(u64, u64),
+}
+
+/// A joining road.
+#[derive(Debug, Clone, PartialEq)]
+struct Route {
+    key: RouteKey,
     from: Rect,
     to: Rect,
-    style: Style,
-    destination: Option<u64>,
-    visit: &mut impl FnMut(Option<u64>, (i32, i32)),
-) {
+    /// Its tiles by index, from the ring round `to` back to the one round
+    /// `from`. None if there was no way.
+    tiles: Vec<u32>,
+}
+
+/// The network before this one, laid again beside it road by road, to tell
+/// which of its roads a search would only find again.
+struct Known<'a> {
+    /// Its joining roads still to be laid.
+    routes: std::iter::Peekable<std::slice::Iter<'a, Route>>,
+    /// Its tiles so far.
+    tiles: Vec<u8>,
+    /// Every tile that differs between the two so far, and some that no
+    /// longer do.
+    changed: Vec<usize>,
+}
+
+impl<'a> Known<'a> {
+    fn new(before: &'a RoadNetwork, rings: &[u8]) -> Self {
+        let changed = before.rings.iter().zip(rings).enumerate();
+        Self {
+            routes: before.routes.iter().peekable(),
+            tiles: before.rings.clone(),
+            changed: changed
+                .filter(|(_, (was, is))| was != is)
+                .map(|(i, _)| i)
+                .collect(),
+        }
+    }
+
+    /// The road for `key` as it was, if a search on `ground` could only find
+    /// the same: it joins the same two places and nothing has changed on the
+    /// tiles it may use.
+    fn route(
+        &mut self,
+        ground: &Ground,
+        key: RouteKey,
+        from: Rect,
+        to: Rect,
+        style: Style,
+    ) -> Option<Route> {
+        // Roads that are gone lay before this one all the same.
+        while let Some(gone) = self.routes.next_if(|route| route.key < key) {
+            self.lay(ground, gone);
+        }
+        let route = self.routes.next_if(|route| route.key == key)?;
+        let area = style.area(from, to, ground.grid);
+        self.changed.retain(|&i| self.tiles[i] != ground.tiles[i]);
+        let same = route.from == from
+            && route.to == to
+            && !self.changed.iter().any(|&i| {
+                let (x, z) = ground.grid.tile(i);
+                area.contains(x, z)
+            });
+        self.lay(ground, route);
+        same.then(|| route.clone())
+    }
+
+    /// Lay one of its roads.
+    fn lay(&mut self, ground: &Ground, route: &Route) {
+        for &i in &route.tiles {
+            self.tiles[i as usize] = Ground::ROAD;
+        }
+        self.laid(ground, route);
+    }
+
+    /// After `route` was laid in either network: note where they differ.
+    fn laid(&mut self, ground: &Ground, route: &Route) {
+        for &i in &route.tiles {
+            let i = i as usize;
+            if self.tiles[i] != ground.tiles[i] {
+                self.changed.push(i);
+            }
+        }
+    }
+}
+
+/// The cheapest road from the ring round `from` to the ring round `to`, over
+/// open ground, within the style's margin of the two: the indices of its
+/// tiles from `to` back to `from`, or none if there is no way.
+fn search(ground: &Ground, from: Rect, to: Rect, style: Style) -> Vec<u32> {
+    #[cfg(test)]
+    tests::SEARCHES.with(|count| count.set(count.get() + 1));
     let grid = ground.grid;
-    let area = from.union(to).grow(1 + style.margin).clamp(grid.half);
+    let area = style.area(from, to, grid);
     let width = area.width();
     let tiles = width * area.height();
     if tiles == 0 {
-        return;
+        return Vec::new();
     }
     let local = |x: i32, z: i32| (z - area.z0) as usize * width + (x - area.x0) as usize;
-    let open_tile = |ground: &Ground, x: i32, z: i32| -> Option<usize> {
+    let open_tile = |x: i32, z: i32| -> Option<usize> {
         if !area.contains(x, z) {
             return None;
         }
@@ -814,13 +956,13 @@ fn join(
     let mut goal = vec![false; tiles];
     let mut any_goal = false;
     for (x, z) in to.ring() {
-        if open_tile(ground, x, z).is_some() {
+        if open_tile(x, z).is_some() {
             goal[local(x, z)] = true;
             any_goal = true;
         }
     }
     if !any_goal {
-        return;
+        return Vec::new();
     }
     // Never more than the real cost: every step costs at least a reused
     // tile, and a goal is no nearer than the ring's outer edge.
@@ -834,7 +976,7 @@ fn join(
     // the goal, then the lowest state.
     let mut open = BinaryHeap::new();
     for (x, z) in from.ring() {
-        if open_tile(ground, x, z).is_some() {
+        if open_tile(x, z).is_some() {
             let state = local(x, z) * HEADINGS + START;
             best[state] = 0;
             let to_go = estimate(x, z);
@@ -850,29 +992,22 @@ fn join(
         }
         let (tile, heading) = (state / HEADINGS, state % HEADINGS);
         if goal[tile] {
-            // Walk back to the start, laying road and joining each step.
+            // Walk back to the start.
+            let mut route = Vec::new();
             let mut at = state;
-            let mut after: Option<(i32, i32)> = None;
             loop {
                 let tile = at / HEADINGS;
                 let (x, z) = (
                     area.x0 + (tile % width) as i32,
                     area.z0 + (tile / width) as i32,
                 );
-                if let Some(i) = grid.index(x, z) {
-                    ground.lay(i);
-                }
-                if let Some(next) = after {
-                    ground.join((x, z), next);
-                }
-                visit(destination, (x, z));
-                after = Some((x, z));
+                route.extend(grid.index(x, z).map(|i| i as u32));
                 match came_from[at] {
                     u32::MAX => break,
                     previous => at = previous as usize,
                 }
             }
-            return;
+            return route;
         }
         let (x, z) = (
             area.x0 + (tile % width) as i32,
@@ -880,10 +1015,10 @@ fn join(
         );
         for (way, (dx, dz)) in DIRECTIONS.iter().enumerate() {
             let (nx, nz) = (x + dx, z + dz);
-            let Some(i) = open_tile(ground, nx, nz) else {
+            let Some(i) = open_tile(nx, nz) else {
                 continue;
             };
-            let mut step = if ground.road[i] {
+            let mut step = if ground.tiles[i] == Ground::ROAD {
                 ROAD_REUSE_COST
             } else {
                 NEW_ROAD_COST + style.off_line(nx, nz)
@@ -902,6 +1037,7 @@ fn join(
             open.push(Reverse((through + to_go, to_go, next as u32)));
         }
     }
+    Vec::new()
 }
 
 #[cfg(test)]
@@ -1352,6 +1488,191 @@ mod tests {
         // A building more changes them.
         let (c, _) = roads(&map, &[sites[0], sites[1]], &trees);
         assert_ne!(a.digest(), c.digest());
+    }
+
+    thread_local! {
+        /// How many roads have been searched for.
+        pub(super) static SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    fn a_network_worked_out_after_another_is_the_one_a_fresh_start_gives() {
+        // Four cities of two players among trees and water, where buildings
+        // are founded, finished, lost and captured, trade roads open and in
+        // the end all but the town centers fall.
+        let map = GameMap::generate(MapKind::Islands, 12345, 64);
+        let (sx, sz) = map.starts()[0];
+        let mut random = 7u64;
+        let mut below = |n: u64| {
+            random = mix(random);
+            random % n
+        };
+        let mut sites = vec![town_center(1, sx, sz)];
+        for (id, owner, dx, dz) in [(2, P1, 16.0, 6.0), (3, P2, -4.0, 17.0), (4, P1, 13.0, 24.0)] {
+            sites.push(RoadSite {
+                owner: Some(owner),
+                ..town_center(id, sx + dx, sz + dz)
+            });
+        }
+        let trees: Vec<(f32, f32)> = (0..60)
+            .map(|_| (sx + below(50) as f32 - 25.0, sz + below(50) as f32 - 25.0))
+            .collect();
+        let mut trees_left = trees.len();
+        let mut trade: Vec<(u64, u64)> = Vec::new();
+        let (mut next, mut before) = (5, RoadNetwork::default());
+        let (mut fresh_searches, mut searches) = (0, 0);
+        for step in 0..400u64 {
+            for _ in 0..=below(2) {
+                let at = below(sites.len() as u64) as usize;
+                match below(10) {
+                    0..=4 if sites.len() < 60 => {
+                        let near = sites[below(4) as usize];
+                        // Now and then far out in the country.
+                        let mut out = |far: u64| {
+                            let reach = if far == 0 { 48 } else { 18 };
+                            below(2 * reach) as f32 * 0.5 - reach as f32 * 0.5
+                        };
+                        let (dx, dz) = (out(step % 4), out(step % 3));
+                        sites.push(RoadSite {
+                            owner: near.owner,
+                            finished: below(3) > 0,
+                            barrier: match below(12) {
+                                0 => Barrier::Wall,
+                                1 => Barrier::Gate,
+                                _ => Barrier::None,
+                            },
+                            ..site(next, near.x + dx, near.z + dz, 1 + below(4) as u32)
+                        });
+                        next += 1;
+                    }
+                    5 => sites[at].finished ^= true,
+                    6 => sites[at].owner = Some(if below(2) == 0 { P1 } else { P2 }),
+                    7 if at >= 4 => {
+                        sites.remove(at);
+                    }
+                    8 => trees_left = trees_left.saturating_sub(1),
+                    _ => {
+                        let other = below(sites.len() as u64) as usize;
+                        trade.push((sites[at].id, sites[other].id));
+                        if trade.len() > 4 {
+                            trade.remove(0);
+                        }
+                    }
+                }
+            }
+            if step == 300 {
+                sites.truncate(4);
+            }
+            let claims: Vec<Claim> = sites
+                .iter()
+                .filter(|s| s.town_center && s.finished)
+                .map(|s| Claim::new(s.id, s.owner.unwrap(), s.x, s.z))
+                .collect();
+            let territory = Territory::compute(map.half(), &claims);
+            let inputs = RoadInputs::new(
+                sites.iter().copied(),
+                trees[..trees_left]
+                    .iter()
+                    .map(|&(x, z)| (ResourceType::Wood, x, z)),
+            )
+            .with_trade_roads(trade.iter().copied());
+
+            let mut fresh_calls = Vec::new();
+            SEARCHES.set(0);
+            let fresh =
+                RoadNetwork::compute_with_routes(&map, &territory, inputs.clone(), |id, tile| {
+                    fresh_calls.push((id, tile))
+                });
+            fresh_searches += SEARCHES.replace(0);
+            let mut calls = Vec::new();
+            let after =
+                RoadNetwork::compute_after(&before, &map, &territory, inputs, |id, tile| {
+                    calls.push((id, tile))
+                });
+            searches += SEARCHES.get();
+            assert_eq!(after, fresh, "step {step}");
+            assert_eq!(calls, fresh_calls, "step {step}");
+            before = after;
+        }
+        // And most of the roads were not searched for again.
+        assert!(
+            searches * 2 < fresh_searches,
+            "{searches} of {fresh_searches}"
+        );
+    }
+
+    #[test]
+    fn a_joining_road_changes_with_whatever_it_rests_on() {
+        let map = open_map();
+        // One claim over all of it, so that only the buildings differ.
+        let claim = Claim {
+            radius: 60.0,
+            ..Claim::new(1, P1, 0.0, 0.0)
+        };
+        let territory = Territory::compute(map.half(), &[claim]);
+        let after = |before: &RoadNetwork, sites: &[RoadSite], trees: &[(i32, i32)]| {
+            let wood = |&(x, z): &(i32, i32)| (ResourceType::Wood, x as f32, z as f32);
+            let inputs = RoadInputs::new(sites.iter().copied(), trees.iter().map(wood));
+            RoadNetwork::compute_after(before, &map, &territory, inputs, |_, _| {})
+        };
+        let changes = |was: (&[RoadSite], &[(i32, i32)]), is: (&[RoadSite], &[(i32, i32)])| {
+            let none = RoadNetwork::default();
+            let before = after(&none, was.0, was.1);
+            let network = after(&before, is.0, is.1);
+            assert_eq!(network, after(&none, is.0, is.1));
+            let last = |network: &RoadNetwork| network.routes.last().map(|r| r.tiles.clone());
+            assert_ne!(last(&network), last(&before));
+        };
+        let town = town_center(1, 0.0, 0.0);
+        // The only gap in the trees is on the last row a road may use, and
+        // then there is none.
+        let farm = site(2, 14.0, 0.0, 3);
+        let gap = 2 + 1 + SEARCH_MARGIN;
+        let trees: Vec<_> = (-40..=40).filter(|&z| z != gap).map(|z| (7, z)).collect();
+        let closed: Vec<_> = (-40..=40).map(|z| (7, z)).collect();
+        changes((&[town, farm], &trees), (&[town, farm], &closed));
+        // The town center it led to is taken, and the next one is farther.
+        let other = town_center(3, 32.0, 0.0);
+        let taken = RoadSite {
+            owner: Some(P2),
+            ..town
+        };
+        changes((&[town, farm, other], &[]), (&[taken, farm, other], &[]));
+        // The road it followed goes, with a building far beyond its reach.
+        let far = site(2, 36.0, 0.0, 3);
+        let near = site(3, 13.0, 7.0, 3);
+        changes((&[town, far, near], &[]), (&[town, near], &[]));
+    }
+
+    #[test]
+    fn a_new_building_leaves_the_roads_across_town_alone() {
+        let map = open_map();
+        let mut sites = vec![town_center(1, 0.0, 0.0)];
+        for (i, (x, z)) in [(-14.5, 0.5), (-14.5, 8.5), (-8.5, 14.5), (14.5, 0.5)]
+            .into_iter()
+            .enumerate()
+        {
+            sites.push(site(2 + i as u64, x, z, 3));
+        }
+        let (before, territory) = roads(&map, &sites, &[]);
+        let after = |sites: &[RoadSite], before: &RoadNetwork| {
+            SEARCHES.set(0);
+            let inputs = RoadInputs::new(sites.iter().copied(), []);
+            let network = RoadNetwork::compute_after(before, &map, &territory, inputs, |_, _| {});
+            (network, SEARCHES.get())
+        };
+        assert_eq!(after(&sites, &before), (before.clone(), 0));
+        // Beside the building in the east: its road and the new one's.
+        sites.push(site(9, 14.5, 6.5, 3));
+        let (network, searches) = after(&sites, &before);
+        assert_eq!(searches, 2);
+        assert_eq!(network, roads(&map, &sites, &[]).0);
+        // A network on another map is no help.
+        let elsewhere = GameMap::generate(MapKind::Open, 2, 40);
+        let (other, _) = roads(&elsewhere, &sites, &[]);
+        let (network, searches) = after(&sites, &other);
+        assert_eq!(searches, 5);
+        assert_eq!(network, roads(&map, &sites, &[]).0);
     }
 
     #[test]

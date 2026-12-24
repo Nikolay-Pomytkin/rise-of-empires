@@ -63,18 +63,24 @@ pub const UNIT_RADIUS: f32 = shared::UNIT_RADIUS;
 pub(crate) const MAX_EXPANSIONS: usize = 24_000;
 /// How many cells of searching a player's units may be behind by
 /// ([`PathWork`]): sixteen searches that go the whole way. Two hundred
-/// soldiers sent from one base to another plan about six hundred cells
-/// each, or two thousand with a long way round a river, and all of them have
-/// their paths within five ticks. In long matches between hard computer
-/// opponents no player came to a third of it.
+/// soldiers sent round a river to the other side of the map plan one or two
+/// thousand cells each and stay short of it. Only with the longest ways
+/// round, at over four thousand each, do they come to it, and the last of
+/// them waits a second for its path.
 pub(crate) const WORK_AT_ONCE: u32 = 16 * MAX_EXPANSIONS as u32;
 /// How far behind a player's units may be for one whose last search fell
 /// short of its goal ([`Unreached`]) to be planned: half of
 /// [`WORK_AT_ONCE`], so the other half is always there for the rest.
 pub(crate) const WORK_FOR_UNREACHED: u32 = WORK_AT_ONCE / 2;
 /// How many cells of searching a player's units get in one tick, however
-/// little they are behind: six searches that go the whole way.
-pub(crate) const WORK_IN_A_TICK: u32 = 6 * MAX_EXPANSIONS as u32;
+/// little they are behind: two searches that go the whole way. A large army
+/// sent a long way uses all of it, so this decides how long the longest
+/// ticks of a match take. Those two hundred soldiers have their paths in
+/// five to ten ticks, and are on their way from the first ([`PathDue`]).
+///
+/// It is twice [`WORK_PER_TICK`]: units that use all of it tick after tick
+/// come to [`WORK_AT_ONCE`] in fifteen, and get half as much from then on.
+pub(crate) const WORK_IN_A_TICK: u32 = 2 * MAX_EXPANSIONS as u32;
 /// How many cells of searching a player gets back each tick: one search that
 /// goes the whole way.
 pub(crate) const WORK_PER_TICK: u32 = MAX_EXPANSIONS as u32;
@@ -474,10 +480,12 @@ pub fn obstacle_system(
 /// only so much. What they are behind by falls by [`WORK_PER_TICK`] a tick,
 /// and while it stands at [`WORK_AT_ONCE`] or more, or they have had
 /// [`WORK_IN_A_TICK`] this tick, their units that need a path wait for one
-/// ([`PathDue`]). One that waits heads straight for where it was sent
-/// meanwhile and stands at whatever is in its way (`movement_system`), so
-/// an army sent a long way all sets off together, and each unit turns on to
-/// its own path as it gets it. Another player's units are planned as ever.
+/// ([`PathDue`]). One that waits keeps to the path it has while that still
+/// leads to about where it is sent now ([`leads_to`]), so an army ordered on
+/// over and over walks on. Otherwise it heads straight for where it was sent
+/// and stands at whatever is in its way (`movement_system`), so an army sent
+/// a long way all sets off together, and each unit turns on to its own path
+/// as it gets it. Another player's units are planned as ever.
 ///
 /// Of a player's units, the one that has waited longest goes first, so none
 /// waits for ever behind others that keep asking. And one whose last search
@@ -561,9 +569,19 @@ type PathQuery<'w, 's> = Query<
         Option<&'static PathDue>,
         Has<Unreached>,
         Option<&'static mut Velocity>,
+        Option<&'static Path>,
     ),
     Or<(Changed<MoveTarget>, With<Repath>, With<PathDue>)>,
 >;
+
+/// Whether `path` still takes a unit at `from` most of the way to `to`: it
+/// ends less than half as far from there as the unit is now.
+fn leads_to(path: &Path, from: (f32, f32), to: (f32, f32)) -> bool {
+    path.waypoints.last().is_some_and(|&(x, z)| {
+        let left = shared::distance(x, z, to.0, to.1);
+        2.0 * left < shared::distance(from.0, from.1, to.0, to.1)
+    })
+}
 
 /// Plan a path for every unit whose target changed or whose path is blocked.
 ///
@@ -578,8 +596,8 @@ type PathQuery<'w, 's> = Query<
 /// path became blocked stops.
 ///
 /// A player's units get only so much searching ([`PathWork`]). Past that, a
-/// unit waits its turn ([`PathDue`]), heading straight for where it was
-/// sent meanwhile.
+/// unit waits its turn ([`PathDue`]), on its last path or heading straight
+/// for where it was sent meanwhile.
 #[allow(clippy::too_many_arguments)]
 pub fn pathfinding_system(
     mut commands: Commands,
@@ -636,6 +654,7 @@ pub fn pathfinding_system(
             due,
             unreached,
             velocity,
+            path,
         )) = units.get_mut(entity)
         else {
             continue;
@@ -647,12 +666,15 @@ pub fn pathfinding_system(
         });
         if waits {
             if due.is_none() {
-                // Its last path was to somewhere else, or ran into
-                // something (and `Repath` stays, for when its turn comes).
-                commands
-                    .entity(entity)
-                    .remove::<Path>()
-                    .insert(PathDue { since: now });
+                commands.entity(entity).insert(PathDue { since: now });
+            }
+            // Its last path may still do. If not, it was to somewhere else,
+            // or ran into something (and `Repath` stays, for when its turn
+            // comes).
+            let (from, to) = ((pos.x, pos.z), (target.x, target.z));
+            let keeps = repath.is_none() && path.is_some_and(|path| leads_to(path, from, to));
+            if !keeps && (due.is_none() || path.is_some()) {
+                commands.entity(entity).remove::<Path>();
                 if let Some(mut velocity) = velocity {
                     *velocity = Velocity::zero();
                 }
@@ -2000,6 +2022,25 @@ mod tests {
         // Nor may they stand in it.
         assert!(!cell_free(&map, &obstacles, &theirs, cell_of(5.0, 0.0)));
         assert!(cell_free(&map, &obstacles, &mine, cell_of(5.0, 0.0)));
+    }
+
+    #[test]
+    fn a_path_still_does_for_a_place_close_to_where_it_ends() {
+        let path = Path {
+            waypoints: vec![(4.0, 3.0), (10.0, 0.0)],
+            escape: None,
+        };
+        let from = (0.0, 0.0);
+        // Close by or further on, but not half as far off as the unit is
+        // now, nor to the side, nor back the other way.
+        assert!(leads_to(&path, from, (10.0, 2.0)));
+        assert!(leads_to(&path, from, (19.0, 0.0)));
+        assert!(!leads_to(&path, from, (21.0, 0.0)));
+        assert!(!leads_to(&path, from, (10.0, 9.0)));
+        assert!(!leads_to(&path, from, (-10.0, 0.0)));
+        // Nor once the unit is there, or at the end of the path.
+        assert!(!leads_to(&path, (10.0, 1.0), (10.0, 2.0)));
+        assert!(!leads_to(&Path::default(), from, (10.0, 0.0)));
     }
 
     #[test]

@@ -7,6 +7,8 @@ use std::collections::HashMap;
 
 use shared::{Effect, EmpireDef, EmpireId, LeaderDef, LeaderId, PlayerId, Ruler, SkirmishSetup};
 
+use crate::rng::SplitMix;
+
 /// Resource containing all loaded empire data
 #[derive(Resource, Debug, Clone, Default)]
 pub struct EmpireData {
@@ -176,58 +178,62 @@ pub fn standing_effect(effect: &Effect) -> bool {
     )
 }
 
-/// Every player's empire and leader in the match `setup` describes, in
-/// player order (player 1 first): the humans' as they chose (`None` for a
-/// choice that isn't in the data), then the computer opponents', dealt
-/// from the empires no human leads, in name order starting after player
-/// 1's (every empire, if the humans lead them all). With more opponents
-/// than those empires, they come round again under their next leader.
+/// What sets the deal of the empires apart from what else is drawn from a
+/// match's seed.
+const DEAL: u64 = 0x7275_6c65_7273;
+
+/// Every player's empire and leader in the match `setup` describes, seeded
+/// with `seed`, in player order (player 1 first): the humans' as they chose
+/// (`None` for a choice that isn't in the data), then the computer
+/// opponents', drawn from the empires nobody else leads (every empire, if
+/// they are all taken), each under one of its leaders. With more opponents
+/// than those empires, they come round again under their next leader. An
+/// opponent whose ruler `setup` names ([`SkirmishSetup::rulers`]) leads
+/// that one.
+///
+/// The seed puts every empire in one order, and whoever is taken is passed
+/// over: a player who picks another empire meets the same rivals, but for
+/// that one.
 ///
 /// The sim, the server and every client deal them alike from this.
-pub fn rulers_of(setup: &SkirmishSetup, data: &EmpireData) -> Vec<Option<Ruler>> {
+pub fn rulers_of(setup: &SkirmishSetup, seed: u64, data: &EmpireData) -> Vec<Option<Ruler>> {
     let humans = usize::from(setup.human_count());
     let players = usize::from(setup.player_count());
-    let mut rulers: Vec<Option<Ruler>> = (0..humans)
-        .map(|index| {
-            setup
-                .rulers
-                .get(index)
-                .cloned()
-                .flatten()
-                .filter(|ruler| data.is_ruler(ruler))
-        })
+    let named = |index: usize| setup.rulers.get(index).cloned().flatten();
+    let mut rulers: Vec<Option<Ruler>> = (0..players)
+        .map(|index| named(index).filter(|ruler| data.is_ruler(ruler)))
         .collect();
 
-    let all = data.all_empires();
-    let first = rulers
-        .first()
-        .and_then(Option::as_ref)
-        .and_then(|mine| all.iter().position(|empire| empire.id == mine.empire))
-        .map_or(0, |index| index + 1);
-    let taken = |empire: &EmpireDef| {
-        rulers
-            .iter()
-            .flatten()
-            .any(|ruler| ruler.empire == empire.id)
-    };
-    let mut others: Vec<&EmpireDef> = (0..all.len())
-        .map(|offset| all[(first + offset) % all.len()])
-        .filter(|empire| !taken(empire))
-        .collect();
-    if others.is_empty() {
-        others = all;
+    let mut draw = SplitMix(seed ^ DEAL);
+    let led_by_someone = |empire: &&EmpireDef| !empire.leaders.is_empty();
+    let mut order: Vec<&EmpireDef> = data.empires.values().filter(led_by_someone).collect();
+    order.sort_by(|a, b| a.id.0.cmp(&b.id.0));
+    for last in (1..order.len()).rev() {
+        order.swap(last, draw.below(last + 1));
     }
-    for index in 0..players.saturating_sub(humans) {
-        let ruler = (!others.is_empty()).then(|| {
-            let empire = others[index % others.len()];
-            // First time round the first leader, second time the second.
-            let round = index / others.len();
+    // Each with the leader who comes first.
+    let order: Vec<(&EmpireDef, usize)> = order
+        .into_iter()
+        .map(|empire| (empire, draw.below(empire.leaders.len())))
+        .collect();
+    let taken = |empire: &EmpireDef| rulers.iter().flatten().any(|r| r.empire == empire.id);
+    let mut free = order.clone();
+    free.retain(|(empire, _)| !taken(empire));
+    if free.is_empty() {
+        free = order;
+    }
+
+    let opponents = rulers.iter_mut().skip(humans);
+    for (index, ruler) in opponents.filter(|ruler| ruler.is_none()).enumerate() {
+        // Without any empires in the data nobody leads one.
+        *ruler = free.get(index % free.len().max(1)).map(|(empire, first)| {
+            let round = index / free.len();
+            let leader = &empire.leaders[(first + round) % empire.leaders.len()];
             Ruler {
                 empire: empire.id.clone(),
-                leader: empire.leaders[round % empire.leaders.len()].id.clone(),
+                leader: leader.id.clone(),
             }
         });
-        rulers.push(ruler);
     }
     rulers
 }
