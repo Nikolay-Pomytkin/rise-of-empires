@@ -1,0 +1,188 @@
+# Named changes to the data, tried in the lab with DATA=<name>+<name>. A line: <file>[@<entry>]: <old> => <new>
+# <file> is units, techs, buildings, rares, goals or an empire's file; <entry> an id or a building_type, and <old> must be there once.
+[nothing]
+
+[towns-half]
+buildings@TownCenter: hp: 2400 => hp: 1200
+
+[mounted-range]
+units@mounted_archer: attack_range: 4.0 => attack_range: 5.0
+units@mounted_archer_2: attack_range: 4.5 => attack_range: 5.5
+units@mounted_archer_3: attack_range: 5.0 => attack_range: 6.0
+units@mounted_archer_4: attack_range: 5.5 => attack_range: 6.5
+
+[mounted-attack]
+units@mounted_archer: attack: 5, => attack: 7,
+units@mounted_archer_2: attack: 6, => attack: 8,
+units@mounted_archer_3: attack: 8, => attack: 11,
+units@mounted_archer_4: attack: 10, => attack: 14,
+
+[mounted-tough]
+units@mounted_archer: armor: 0 => armor: 1
+units@mounted_archer_2: armor: 0 => armor: 2
+units@mounted_archer_3: armor: 0 => armor: 3
+units@mounted_archer_4: armor: 0 => armor: 4
+
+[castle-arrows]
+buildings@Castle: arrows: 2, => arrows: 6,
+buildings@Castle: max_arrows: 10, => max_arrows: 14,
+
+[guns-ships]
+units@catapult: vs_buildings: 300, => bonus_vs: {Warship: 150, HeavyWarship: 150}, vs_buildings: 300,
+units@catapult_2: vs_buildings: 300, => bonus_vs: {Warship: 150, HeavyWarship: 150}, vs_buildings: 300,
+units@catapult_3: vs_buildings: 300, => bonus_vs: {Warship: 150, HeavyWarship: 150}, vs_buildings: 300,
+units@catapult_4: vs_buildings: 300, => bonus_vs: {Warship: 150, HeavyWarship: 150}, vs_buildings: 300,
+units@trebuchet: vs_buildings: 400, => bonus_vs: {Warship: 150, HeavyWarship: 150}, vs_buildings: 400,
+units@trebuchet_2: vs_buildings: 400, => bonus_vs: {Warship: 150, HeavyWarship: 150}, vs_buildings: 400,
+units@trebuchet_3: vs_buildings: 400, => bonus_vs: {Warship: 150, HeavyWarship: 150}, vs_buildings: 400,
+units@trebuchet_4: vs_buildings: 400, => bonus_vs: {Warship: 150, HeavyWarship: 150}, vs_buildings: 400,
+
+[infantry-walls]
+units@infantry: vs_buildings: 200 => vs_buildings: 100
+units@infantry_2: vs_buildings: 200 => vs_buildings: 100
+units@infantry_3: vs_buildings: 200 => vs_buildings: 100
+units@infantry_4: vs_buildings: 200 => vs_buildings: 100
+
+[wonders-gold]
+buildings@Colossus: Tribute(resource: Gold, per_minute: 40) => Tribute(resource: Gold, per_minute: 80)
+buildings@TajMahal: Tribute(resource: Gold, per_minute: 60) => Tribute(resource: Gold, per_minute: 120)
+
+[gold-taxes]
+british: GatherRateBonus(resource: Gold, percent: 10) => Taxation(percent: 25)
+spanish: GatherRateBonus(resource: Gold, percent: 10) => Taxation(percent: 25)
+
+[gold-taxes-50]
+british: GatherRateBonus(resource: Gold, percent: 10) => Taxation(percent: 50)
+spanish: GatherRateBonus(resource: Gold, percent: 10) => Taxation(percent: 50)
+
+[spanish-start]
+spanish: starting_resources: (gold: 50) => starting_resources: (food: 100)
+
+[food-5]
+french: GatherRateBonus(resource: Food, percent: 10) => GatherRateBonus(resource: Food, percent: 5)
+japanese: GatherRateBonus(resource: Food, percent: 10) => GatherRateBonus(resource: Food, percent: 5)
+koreans: GatherRateBonus(resource: Food, percent: 10) => GatherRateBonus(resource: Food, percent: 5)
+
+[augustus-taxes]
+romans@augustus: BuildSpeedBonus(percent: 10) => Taxation(percent: 25)
+
+[speeds-a]
+units@cavalry: speed: 4.125, => speed: 3.5,
+units@cavalry_2: speed: 4.125, => speed: 3.5,
+units@cavalry_3: speed: 4.125, => speed: 3.5,
+units@cavalry_4: speed: 4.125, => speed: 3.5,
+units@mounted_archer: speed: 4.125, => speed: 3.5,
+units@mounted_archer_2: speed: 4.125, => speed: 3.5,
+units@mounted_archer_3: speed: 4.125, => speed: 3.5,
+units@mounted_archer_4: speed: 4.125, => speed: 3.5,
+units@catapult: speed: 1.5, => speed: 2.0,
+units@catapult_2: speed: 1.5, => speed: 2.0,
+units@catapult_3: speed: 1.5, => speed: 2.0,
+units@catapult_4: speed: 1.5, => speed: 2.0,
+units@trebuchet: speed: 1.05, => speed: 1.7,
+units@trebuchet_2: speed: 1.05, => speed: 1.7,
+units@trebuchet_3: speed: 1.05, => speed: 1.7,
+units@trebuchet_4: speed: 1.05, => speed: 1.7,
+
+[speeds-b]
+units@cavalry: speed: 4.125, => speed: 3.2,
+units@cavalry_2: speed: 4.125, => speed: 3.2,
+units@cavalry_3: speed: 4.125, => speed: 3.2,
+units@cavalry_4: speed: 4.125, => speed: 3.2,
+units@mounted_archer: speed: 4.125, => speed: 3.2,
+units@mounted_archer_2: speed: 4.125, => speed: 3.2,
+units@mounted_archer_3: speed: 4.125, => speed: 3.2,
+units@mounted_archer_4: speed: 4.125, => speed: 3.2,
+units@catapult: speed: 1.5, => speed: 2.3,
+units@catapult_2: speed: 1.5, => speed: 2.3,
+units@catapult_3: speed: 1.5, => speed: 2.3,
+units@catapult_4: speed: 1.5, => speed: 2.3,
+units@trebuchet: speed: 1.05, => speed: 2.0,
+units@trebuchet_2: speed: 1.05, => speed: 2.0,
+units@trebuchet_3: speed: 1.05, => speed: 2.0,
+units@trebuchet_4: speed: 1.05, => speed: 2.0,
+
+[speeds-c]
+units@cavalry: speed: 4.125, => speed: 3.0,
+units@cavalry_2: speed: 4.125, => speed: 3.0,
+units@cavalry_3: speed: 4.125, => speed: 3.0,
+units@cavalry_4: speed: 4.125, => speed: 3.0,
+units@mounted_archer: speed: 4.125, => speed: 3.0,
+units@mounted_archer_2: speed: 4.125, => speed: 3.0,
+units@mounted_archer_3: speed: 4.125, => speed: 3.0,
+units@mounted_archer_4: speed: 4.125, => speed: 3.0,
+units@catapult: speed: 1.5, => speed: 2.4,
+units@catapult_2: speed: 1.5, => speed: 2.4,
+units@catapult_3: speed: 1.5, => speed: 2.4,
+units@catapult_4: speed: 1.5, => speed: 2.4,
+units@trebuchet: speed: 1.05, => speed: 2.2,
+units@trebuchet_2: speed: 1.05, => speed: 2.2,
+units@trebuchet_3: speed: 1.05, => speed: 2.2,
+units@trebuchet_4: speed: 1.05, => speed: 2.2,
+
+[speeds-old]
+units@cavalry: speed: 3.2, => speed: 4.125,
+units@cavalry_2: speed: 3.2, => speed: 4.125,
+units@cavalry_3: speed: 3.2, => speed: 4.125,
+units@cavalry_4: speed: 3.2, => speed: 4.125,
+units@mounted_archer: speed: 3.2, => speed: 4.125,
+units@mounted_archer_2: speed: 3.2, => speed: 4.125,
+units@mounted_archer_3: speed: 3.2, => speed: 4.125,
+units@mounted_archer_4: speed: 3.2, => speed: 4.125,
+units@catapult: speed: 2.3, => speed: 1.5,
+units@catapult_2: speed: 2.3, => speed: 1.5,
+units@catapult_3: speed: 2.3, => speed: 1.5,
+units@catapult_4: speed: 2.3, => speed: 1.5,
+units@trebuchet: speed: 2.0, => speed: 1.05,
+units@trebuchet_2: speed: 2.0, => speed: 1.05,
+units@trebuchet_3: speed: 2.0, => speed: 1.05,
+units@trebuchet_4: speed: 2.0, => speed: 1.05,
+
+[louis-25]
+french@louis_xiv: Taxation(percent: 50) => Taxation(percent: 25)
+
+[sejong-5]
+koreans@sejong: GatherRateBonus(resource: Food, percent: 10) => GatherRateBonus(resource: Food, percent: 5)
+
+[russians-1]
+russians: AttritionBonus(per_second: 2) => AttritionBonus(per_second: 1)
+
+[elizabeth-gold]
+british@elizabeth: SpeedBonus(unit: Warship, percent: 15) => Tribute(resource: Gold, per_minute: 10)
+
+[alexander-infantry]
+greeks@alexander: SpeedBonus(unit: Cavalry, percent: 10) => AttackBonus(unit: Infantry, percent: 10)
+
+[french-food-5]
+french: GatherRateBonus(resource: Food, percent: 10) => GatherRateBonus(resource: Food, percent: 5)
+
+[elizabeth-research]
+british@elizabeth: SpeedBonus(unit: Warship, percent: 15) => ResearchDiscount(percent: 5)
+
+[augustus-food]
+romans@augustus: BuildSpeedBonus(percent: 10) => GatherRateBonus(resource: Food, percent: 10)
+
+[alexander-both]
+greeks@alexander: AttackBonus(unit: Cavalry, percent: 10) => AttackBonus(unit: Infantry, percent: 10)
+greeks@alexander: SpeedBonus(unit: Cavalry, percent: 10) => AttackBonus(unit: Cavalry, percent: 10)
+
+[alexander-three]
+greeks@alexander: SpeedBonus(unit: Cavalry, percent: 10) => SpeedBonus(unit: Cavalry, percent: 10), AttackBonus(unit: Infantry, percent: 10)
+
+[greeks-research]
+greeks: TradeBonus(percent: 15) => ResearchDiscount(percent: 5)
+
+[british-archers]
+british: GatherRateBonus(resource: Wood, percent: 10) => AttackBonus(unit: Archer, percent: 10)
+
+[elizabeth-archers]
+british@elizabeth: SpeedBonus(unit: Warship, percent: 15) => AttackBonus(unit: Archer, percent: 10)
+
+[elizabeth-train]
+british@elizabeth: SpeedBonus(unit: Warship, percent: 15) => ProductionSpeedBonus(percent: 10)
+
+[louis-35]
+french@louis_xiv: Taxation(percent: 50) => Taxation(percent: 35)
+
+[elizabeth-longbows]
+british@elizabeth: SpeedBonus(unit: Warship, percent: 15) => SpeedBonus(unit: Warship, percent: 15), AttackBonus(unit: Archer, percent: 10)
