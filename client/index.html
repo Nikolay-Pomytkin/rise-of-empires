@@ -421,6 +421,9 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
         // (the game's button in the top right corner, or Esc held down)
         // stays out.
         const MODIFIERS = ['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Fn'];
+        // Whether this browser leaves Esc to a page that asks for it with the
+        // full screen.
+        let escWithFullscreen = false;
         const listen = () => {
             window.addEventListener('pointerdown', goFullscreen, true);
             window.addEventListener('keydown', goFullscreen, true);
@@ -440,27 +443,39 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
             }
             // Refused (the browser didn't take this as the player asking):
             // the next click or key press asks again.
-            page.requestFullscreen({ navigationUI: 'hide' }).catch(listen);
+            page.requestFullscreen({
+                navigationUI: 'hide',
+                // Firefox and Safari keep Esc for the page if asked so. Only
+                // a browser that knows of it reads it, which tells.
+                get keyboardLock() {
+                    escWithFullscreen = true;
+                    return 'browser';
+                },
+            }).catch(listen);
         };
         listen();
 
         // Esc is the game's key (it cancels, closes and pauses), but a
-        // browser takes it to leave full screen and never passes it on.
-        // Where the browser can lock the keyboard (Chrome, Edge), keep Esc
-        // for the game while full screen lasts. Full screen then ends when
-        // Esc is held down (the browser's own rule, a page can't change
-        // it), when Esc is pressed twice within a second (below), or by
-        // the game's button. The lock counts only in full screen the page
-        // asked for, so it is taken each time that starts. Elsewhere
-        // (Firefox, Safari) a page cannot have Esc. While the lock holds
-        // the page carries `data-esc-kept`, which the game's button reads
-        // to say how to leave (client/src/ui/fullscreen.rs).
+        // browser takes it to leave full screen and never passes it on
+        // unless it is asked to. Firefox and Safari are asked with the full
+        // screen itself (above), Chrome and Edge to lock the keyboard, each
+        // time full screen starts: the lock counts only in full screen the
+        // page asked for. Full screen then ends when Esc is held down (the
+        // browser's own rule, a page can't change it), when Esc is pressed
+        // twice within a second (below), or by the game's button. An older
+        // browser that can do neither leaves full screen with one press.
+        // While Esc is the game's the page carries `data-esc-kept`, which
+        // the game's button reads to say how to leave
+        // (client/src/ui/fullscreen.rs).
         const DOUBLE_ESC_MS = 1000;
         let lastEsc = null;
         document.addEventListener('fullscreenchange', () => {
             const page = document.documentElement;
             lastEsc = null;
             delete page.dataset.escKept;
+            if (escWithFullscreen && document.fullscreenElement) {
+                page.dataset.escKept = '';
+            }
             const keyboard = navigator.keyboard;
             if (!keyboard || !keyboard.lock) {
                 return;
