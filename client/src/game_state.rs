@@ -68,12 +68,10 @@ pub struct GameSetupData {
 }
 
 /// The tutorial's map, always the same: open land, the player in the
-/// British Empire under Elizabeth, and one peaceful rival, China under Qin
-/// Shi Huang.
+/// British Empire under Elizabeth, one peaceful rival.
 pub const TUTORIAL_SEED: u64 = 1_840_617;
 const TUTORIAL_EMPIRE: &str = "british";
 const TUTORIAL_LEADER: &str = "elizabeth";
-const TUTORIAL_RIVAL: (&str, &str) = ("chinese", "qin_shi_huang");
 
 impl Default for GameSetupData {
     fn default() -> Self {
@@ -102,14 +100,12 @@ impl GameSetupData {
     /// map, the player leading the empire and leader they chose.
     pub fn skirmish_setup(&self) -> SkirmishSetup {
         if self.tutorial {
-            let ruler = |(empire, leader)| shared::Ruler {
-                empire: EmpireId::new(empire),
-                leader: LeaderId::new(leader),
-            };
-            let me = (TUTORIAL_EMPIRE, TUTORIAL_LEADER);
             return SkirmishSetup {
                 map: MapKind::Open,
-                rulers: [me, TUTORIAL_RIVAL].map(|who| Some(ruler(who))).into(),
+                rulers: vec![Some(shared::Ruler {
+                    empire: EmpireId::new(TUTORIAL_EMPIRE),
+                    leader: LeaderId::new(TUTORIAL_LEADER),
+                })],
                 // Rewards out of nowhere would only puzzle a first match.
                 goals: false,
                 ..SkirmishSetup::against_ai(1, AiDifficulty::Peaceful)
@@ -188,8 +184,8 @@ impl GameSetupData {
     }
 
     /// A match set up elsewhere is being entered (a saved one carried on):
-    /// the player leads `ruler` in it, which the HUD and the loading note
-    /// read from here. What was last chosen for a new match (map, opponents,
+    /// the player leads `ruler` in it, which the HUD and the roster read
+    /// from here. What was last chosen for a new match (map, opponents,
     /// colour) stays as it was.
     pub fn lead(&mut self, ruler: Option<&shared::Ruler>) {
         self.tutorial = false;
@@ -379,20 +375,6 @@ mod tests {
             data.player_setup.as_ref().map(|p| &p.empire),
             Some(&ruler.empire)
         );
-        // Its rival is always China under Qin Shi Huang, whoever the seed
-        // would deal, and the panels say so.
-        let seed = data.match_seed();
-        let rival = sim::rulers_of(&setup, seed, &empires)[1].clone();
-        let rival = rival.expect("the rival leads an empire");
-        assert_eq!(rival.empire.0, "chinese");
-        assert_eq!(rival.leader.0, "qin_shi_huang");
-        let roster = crate::session::MatchRoster::build(&setup, seed, &empires);
-        assert_eq!(roster.seats[1].leader, "Qin Shi Huang");
-        let anyone = SkirmishSetup {
-            rulers: vec![setup.rulers[0].clone()],
-            ..setup
-        };
-        assert_ne!(sim::rulers_of(&anyone, seed, &empires)[1], Some(rival));
 
         // A quick battle after it is a quick battle again, with the
         // opponents the player left set.

@@ -318,8 +318,13 @@ fn roster_for(session: &SimSession, you: PlayerId, empires: &sim::EmpireData) ->
     let Some(playback) = session.watching.as_ref() else {
         return MatchRoster::default();
     };
-    let replay = &playback.replay;
-    MatchRoster::multiplayer(&playback.humans, you, &replay.setup, replay.seed, empires)
+    let setup = &playback.replay.setup;
+    MatchRoster::multiplayer(
+        &playback.humans,
+        you,
+        &crate::session::computer_players(setup),
+        empires,
+    )
 }
 
 /// The empire and leader `player` led, as the sim has it.
@@ -436,14 +441,9 @@ mod tests {
     /// A match between two people, recorded as a server would: every order
     /// with its tick and the hash every `every` ticks.
     fn recorded(ticks: u64, every: u64) -> Replay {
-        recorded_against(0, ticks, every)
-    }
-
-    /// The same with `opponents` computer opponents in it.
-    fn recorded_against(opponents: u8, ticks: u64, every: u64) -> Replay {
         let setup = SkirmishSetup {
             extra_humans: 1,
-            ..SkirmishSetup::against_ai(opponents, shared::AiDifficulty::Hard)
+            ..SkirmishSetup::default()
         };
         let (mut runtime, _) = sim::SimRuntime::start_match(20, 7, &setup);
         runtime.capture_snapshot();
@@ -527,30 +527,6 @@ mod tests {
         // It stops at its end.
         session.advance_replay(1.0);
         assert_eq!(session.tick(), 120);
-    }
-
-    #[test]
-    fn a_replay_names_whom_the_opponents_led() {
-        let empires = sim::load_empire_data();
-        let mut session = watch(recorded_against(3, 40, 20));
-        session.watching.as_mut().unwrap().humans = [1, 2]
-            .map(|id| protocol::SeatInfo {
-                player: PlayerId(id),
-                name: format!("Player {id}"),
-                choice: protocol::SeatChoice::default(),
-                connected: true,
-            })
-            .into();
-        // Whoever's eyes it is seen through.
-        for you in [1, 2].map(PlayerId) {
-            let roster = roster_for(&session, you, &empires);
-            assert_eq!(roster.seats.len(), 5);
-            for seat in &roster.seats[2..] {
-                let led = ruler_of(&session, seat.player).expect("they lead an empire");
-                let (empire, leader) = empires.get_leader(&led.leader).unwrap();
-                assert_eq!((&seat.empire, &seat.leader), (&empire.name, &leader.name));
-            }
-        }
     }
 
     #[test]
