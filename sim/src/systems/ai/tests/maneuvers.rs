@@ -970,6 +970,131 @@ fn a_few_intruders_do_not_keep_its_whole_army_at_home() {
     assert!(!marches(3));
 }
 
+/// `t` with the soldiers in it from the `from`th on out of sight, but
+/// remembered. `there`: for all it knows they still are where they were.
+fn out_of_sight(t: &mut Table, from: usize, there: bool) {
+    let last = |u: &UnitView| {
+        let mut last = Sighting::of(u, 0);
+        last.there = there;
+        last
+    };
+    t.view.remembered = t.view.units.split_off(from).iter().map(last).collect();
+}
+
+#[test]
+fn it_stays_home_while_an_army_as_large_could_be_there_first() {
+    let p = commander(Strategy::Warmonger);
+    // Eight of its nine are fit to go, 32 tiles to the city.
+    let goes = |count: usize, at: (f32, f32)| {
+        let mut t = army();
+        soldiers(&mut t, RIVAL, count, at);
+        sets_out(&t, &p)
+    };
+    // Off its own land and off theirs: nobody it would have to fight now.
+    assert!(!goes(7, (0., 31.)));
+    // Too few to be a danger, or further away than it has to go itself.
+    assert!(goes(6, (0., 31.)));
+    assert!(goes(7, (0., 33.)));
+    // After its first three ages it takes the risk.
+    let goes_in = |age: &str| {
+        let mut t = army();
+        in_age(&mut t, age);
+        soldiers(&mut t, RIVAL, 7, (0., 31.));
+        sets_out(&t, &p)
+    };
+    assert!(!goes_in("medieval_age") && goes_in("gunpowder_age"));
+    // Those of two rivals don't come together.
+    let mut t = army();
+    soldiers(&mut t, RIVAL, 4, (0., 31.));
+    soldiers(&mut t, PlayerId(3), 4, (0., -31.));
+    assert!(sets_out(&t, &p));
+    // Nor do warships come, or whoever guards their own land.
+    let mut t = army();
+    soldiers(&mut t, RIVAL, 7, (0., 31.));
+    for u in &mut t.view.units[9..] {
+        u.unit_type = UnitType::Warship;
+    }
+    assert!(sets_out(&t, &p));
+    let mut t = army();
+    soldiers(&mut t, RIVAL, 7, (0., 31.));
+    let claims =
+        [(ME, 0.), (RIVAL, 45.)].map(|(owner, z)| Claim::new(owner.0.into(), owner, 0., z));
+    t.territory = Territory::compute(t.map.half(), &claims);
+    assert_eq!(t.territory.owner(0, 31), Some(RIVAL));
+    assert!(sets_out(&t, &p));
+}
+
+#[test]
+fn an_army_that_has_left_its_city_may_be_anywhere() {
+    let p = commander(Strategy::Warmonger);
+    // An army it can replace waits for no better chance at the city that
+    // these eight hold...
+    let goes = |last_seen: Option<bool>| {
+        let mut t = army();
+        in_age(&mut t, "classical_age");
+        t.state.resources = ResourceBundle::splat(3000);
+        soldiers(&mut t, RIVAL, 8, (34., 4.));
+        if let Some(there) = last_seen {
+            out_of_sight(&mut t, 9, there);
+        }
+        sets_out(&t, &p)
+    };
+    assert!(goes(None) && goes(Some(true)));
+    // ...but it does until it knows where they went.
+    assert!(!goes(Some(false)));
+}
+
+#[test]
+fn a_wave_turns_back_when_an_army_as_large_may_be_at_its_gates_before_it() {
+    let p = commander(Strategy::Warmonger);
+    // Whether the eight who set out turn back when they are at `x` and
+    // `count` soldiers have left the place it last saw them at, with
+    // `guards` more of its own at home.
+    let turns = |x: f32, count: usize, guards: usize| {
+        let mut t = army();
+        let mut mind = fresh();
+        assert_eq!(orders(&t.decide_as(&p, 100, &mut mind)).len(), 6);
+        let wave: Vec<_> = t.view.units.iter().map(|u| u.id).collect();
+        let wave = [&wave[..6], &wave[7..]].concat();
+        put(&mut t, &wave, x, true);
+        soldiers(&mut t, ME, guards, (0., 4.));
+        let known = t.view.units.len();
+        soldiers(&mut t, RIVAL, count, (-40., 0.));
+        out_of_sight(&mut t, known, false);
+        let commands = t.decide_as(&p, 140, &mut mind);
+        commands.iter().any(|c| {
+            matches!(c, GameCommand::Move { entities, target_x, .. }
+                if entities.len() == 8 && target_x.abs() < 10.)
+        })
+    };
+    assert!(turns(12., 7, 0));
+    // Not for a few of them, nor with as many at home already, nor when it is
+    // nearer to their city than to its own.
+    assert!(!turns(12., 6, 0));
+    assert!(turns(12., 7, 5) && !turns(12., 7, 6));
+    assert!(!turns(20., 7, 0));
+}
+
+#[test]
+fn a_wave_with_the_enemy_at_its_heels_fights_its_way_home() {
+    let mut t = army();
+    t.view.buildings[1].x = 60.;
+    let p = commander(Strategy::Warmonger);
+    let mut mind = fresh();
+    t.decide_as(&p, 100, &mut mind);
+    let wave: Vec<_> = t.view.units.iter().map(|u| u.id).collect();
+    let wave = [&wave[..6], &wave[7..]].concat();
+    put(&mut t, &wave, 26., true);
+    // They pass it on the way to its city, within reach.
+    soldiers(&mut t, RIVAL, 8, (26., 6.));
+    let commands = t.decide_as(&p, 140, &mut mind);
+    let home = |c: &GameCommand| {
+        matches!(c, GameCommand::AttackMove { entities, target_x, target_z }
+            if entities.len() == 8 && (*target_x, *target_z) == (0., 0.))
+    };
+    assert!(commands.iter().any(home), "{commands:?}");
+}
+
 #[test]
 fn it_goes_for_a_capital_and_for_a_city_few_defend_before_the_nearest() {
     let mut t = army();
