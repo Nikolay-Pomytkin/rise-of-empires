@@ -1,0 +1,94 @@
+# Times matches between computer opponents. Throwaway: this branch is
+# written anew for every set of matches and never merged.
+name: Tick lab
+
+on:
+  push:
+    branches: ['lab/**']
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      shards: ${{ steps.split.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+          targets: wasm32-unknown-unknown
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ticks-${{ runner.os }}-1.100.1-${{ hashFiles('projects/*/Cargo.lock') }}
+      - name: Build
+        run: |
+          mkdir -p programs; cp run.mjs programs/
+          for project in projects/*/; do
+            name=$(basename "$project")
+            case "$name" in *-src) continue ;; esac
+            export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
+            (cd "$project" && cargo build --profile native --bin ticks)
+            cp target/native/ticks "programs/ticks-$name"
+            if grep -q "ticks-$name.wasm" jobs.txt; then
+              (cd "$project" && cargo build --release --target wasm32-unknown-unknown --lib)
+              cp target/wasm32-unknown-unknown/release/ticks.wasm "programs/ticks-$name.wasm"
+            fi
+          done
+          ls -la programs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: programs
+          path: programs
+      - id: split
+        name: Share the matches out
+        run: |
+          jobs=$(grep -c . jobs.txt || true); each=$(cat each.txt)
+          shards=$(( (jobs + each - 1) / each )); [ "$shards" -gt 14 ] && shards=14; [ "$shards" -lt 1 ] && shards=1
+          echo "shards=$(seq 0 $((shards - 1)) | jq -cs .)" >> "$GITHUB_OUTPUT"
+          echo "$jobs matches on $shards machines"
+
+  play:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      # Of the 20 machines there are for everyone; tests need some too.
+      max-parallel: 10
+      matrix:
+        shard: ${{ fromJSON(needs.build.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: programs
+          path: programs
+      - name: Play
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
+        run: |
+          chmod +x programs/*; mkdir -p out; lscpu | grep -E "Model name|^CPU\(s\)|MHz"
+          # A match a line: the name of its output, the program and its words. `atonce.txt`: how many at a time.
+          awk -v s="$SHARD" -v n="$SHARDS" 'NF && NR % n == s' jobs.txt > mine.txt
+          wc -l < mine.txt
+          xargs -P "$(cat atonce.txt)" -L 1 bash -c 'o=$1; shift; cd programs && env "$@" > "../out/$o.txt" 2>&1 || echo "FAILED $o"' _ < mine.txt
+          lscpu | grep "Model name" > out/machine-$SHARD.txt; ls out | wc -l
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: out-${{ matrix.shard }}
+          path: out

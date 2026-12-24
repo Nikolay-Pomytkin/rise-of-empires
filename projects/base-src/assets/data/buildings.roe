@@ -1,0 +1,844 @@
+// Building Definitions for Rise RTS
+//
+// The sim embeds this file and treats it as the only source of building stats.
+// There must be exactly one definition per `BuildingType` variant in
+// `shared/src/commands.rs`; loading fails otherwise.
+//
+// - build_ticks: construction time with one builder, at 20 ticks per second.
+//   Each extra builder adds the same progress per tick.
+// - footprint: side of the square the building covers, in tiles.
+// - sight: how far it reveals the fog of war, in tiles.
+// - work: citizens work here; each produces `per_minute` of `resource`.
+//   With `per_node`, each worker needs a node of their own: the building
+//   claims up to `slots` free nodes within its placement radius when it is
+//   laid, nearest first, and has one slot per node (a lumber camp's trees).
+//   It claims only nodes a worker can stand right beside, on ground they can
+//   walk to from the building (not a peak in the middle of a range).
+//   `workers_per_node: 2` lets a second worker stand beside the first at
+//   each node where there is room, a slot each (`slots` still counts nodes).
+// - placement: NearResource needs `count` such free nodes (not claimed by
+//   another workplace) within `radius` tiles; OnDeposit stands centred right
+//   on a node of `resource`, covering it (one building to a node).
+// - city_only: must stand inside one of the player's city borders (a smaller
+//   disc around each town center). Others go anywhere in the national borders.
+// - per_city: at most this many in each city.
+// - researches: technologies (and, at a library, ages) are researched here;
+//   techs.roe says which where.
+// - boost: raises the output of every workplace of `resource` in the same
+//   city by `percent`, plus what the owner has researched (techs.roe). With
+//   `lands: true`, everywhere on the city's lands (all its town center
+//   holds) instead: a refinery, since oil seeps lie beyond the city.
+// - armor: taken off every blow it suffers (see units.roe), down to 1.
+// - storage: how much of each resource the player can hold, added once the
+//   building is finished. Income past the total is lost.
+// - placement Coast: on dry land at the shore, with open water along one
+//   side (a dockyard).
+// - work.workers: who works there, citizens by default; Scholar for a
+//   university, whose scholars are trained there and stay inside.
+// - unlocked_by: a technology (techs.roe) the player must have researched
+//   before they can build one. Without it, it can be built from the start:
+//   the town center, the farm, lumber camp and mine, the barracks, the
+//   library and the dockyard.
+// - category: Civilian, Military or Wonder, the build menu's sections.
+// - Wonders (category Wonder) are one of a kind in the world: once anyone
+//   finishes one, nobody else may lay it, and every other foundation of it
+//   is lost (no refund). A finished wonder can't be attacked; it changes
+//   hands only with its city. Wonders aren't drawn per culture.
+// - required_age: the age (techs.roe id) its owner must have reached.
+// - requires: what its owner must have when they lay it, judged then and
+//   never again, unless the match is played without requirements:
+//   Buildings(building, count), CitiesWith(building, cities),
+//   Soldiers(count), Units(unit, count), TradeRoads(count), Rares(count),
+//   Population(count), Cities(count), Wonders(count). Never in a circle.
+// - max_builders: at most this many builders count; more add nothing.
+// - effects: what it does for its owner while held, finished and not
+//   assimilating, in techs.roe's terms (GatherRateBonus, BuildSpeedBonus,
+//   ProductionSpeedBonus, UnitAttackBonus, BoostBonus, CityLimitBonus,
+//   BorderBonus, StorageBonus, ResearchDiscount), plus:
+//     Tribute(resource, per_minute): paid every minute, up to storage.
+//     AttritionBonus(per_second): enemies on the holder's land lose this
+//       much more a second.
+//     FreeUnit(unit, every_seconds): a unit steps out of it this often
+//       while its owner has room under the population cap.
+//     TradeBonus(percent): the holder's caravans are paid this much more
+//       for every trip.
+//     Healing(per_second): the holder's wounded units heal this much more a
+//       second inside their borders, unless fighting.
+//     NoAttrition: the holder's units take no attrition on others' land.
+//     RevealMap: the holder sees the whole map, and keeps it explored.
+//   A wonder's extra population is `population`, as for any building.
+// - attack: once finished it shoots at the nearest enemy unit within `range`
+//   tiles of its walls, a volley every `cooldown_ticks`: `arrows` arrows,
+//   plus `per_soldier` for every soldier garrisoned inside, at most
+//   `max_arrows`. Each arrow strikes with `attack`, plus its owner's attack
+//   research, less the target's armour (at least 1), as a unit's blow.
+// - garrison: up to `capacity` of the `units` listed can go inside, out of
+//   sight and out of harm's way. When it falls or is taken they come out,
+//   still their owner's.
+// - border_push: a finished building inside a city district extends the
+//   national border by this many tiles. Only the largest bonus per city counts.
+// - trade_post: caravans trade here (a market, a town center). A caravan
+//   walks between two of its owner's finished trade posts in different
+//   cities and is paid in gold at each end, more the farther apart they
+//   are (shared/src/trade.rs).
+// - exchange: food, wood, stone and oil are bought and sold for gold here,
+//   a lot at a time, at prices every player shares and every trade moves
+//   (shared/src/market.rs).
+// - arms_city: while it stands finished, its city's town center shoots as
+//   `attack` describes (a temple's; `per_soldier` counts for nothing, as a
+//   town center holds no garrison). Religion research (CityDefenceBonus in
+//   techs.roe) adds to its range and to this building's border_push.
+
+BuildingDefs(
+    buildings: [
+        (
+            building_type: TownCenter,
+            category: Civilian,
+            name: "Small City",
+            description: "Claims land, trains citizens and researches city improvements. Complete 5 different local building types for a Large City from the Medieval Age, or 9 for a Major City from the Industrial Age",
+            cost: (wood: 300, stone: 150),
+            build_ticks: 900,
+            hp: 2400,
+            footprint: 5,
+            sight: 10.0,
+            trains: [Citizen],
+            researches: true,
+            armor: 2,
+            storage: (food: 500, wood: 500, stone: 500, gold: 300, knowledge: 300, oil: 300),
+            trade_post: true,
+        ),
+        (
+            building_type: Farm,
+            category: Civilian,
+            name: "Farm",
+            description: "A field. Citizens working it produce food",
+            cost: (wood: 60),
+            build_ticks: 160,
+            hp: 300,
+            footprint: 3,
+            sight: 4.0,
+            work: Some((resource: Food, slots: 2, per_minute: 30, on_completion: 30)),
+            city_only: true,
+            per_city: Some(6),
+        ),
+        (
+            building_type: LumberCamp,
+            category: Civilian,
+            name: "Lumber Camp",
+            description: "Build by a forest. One woodcutter per tree it claims, up to 9; each cuts 24 wood a minute",
+            cost: (food: 80),
+            build_ticks: 200,
+            hp: 500,
+            footprint: 2,
+            sight: 6.0,
+            work: Some((resource: Wood, slots: 9, per_minute: 24, per_node: true, on_completion: 30)),
+            placement: NearResource(resource: Wood, count: 1, radius: 6.0),
+        ),
+        (
+            building_type: Mine,
+            category: Civilian,
+            name: "Mine",
+            description: "Build by a mountain. One quarryman per peak it claims, up to 9; each quarries 18 stone a minute",
+            cost: (wood: 100),
+            build_ticks: 260,
+            hp: 700,
+            footprint: 2,
+            sight: 6.0,
+            // Two quarrymen to a peak.
+            work: Some((resource: Stone, slots: 9, per_minute: 18, per_node: true, workers_per_node: 2, on_completion: 30)),
+            placement: NearResource(resource: Stone, count: 1, radius: 7.0),
+        ),
+        (
+            building_type: OilWell,
+            category: Civilian,
+            name: "Oil Well",
+            description: "Build right on an oil seep, from the Industrial Age. Up to 5 workers each pump 15 oil a minute, and it stores 200",
+            cost: (wood: 200, stone: 150),
+            build_ticks: 400,
+            hp: 900,
+            footprint: 3,
+            sight: 6.0,
+            storage: (oil: 200),
+            work: Some((resource: Oil, slots: 5, per_minute: 15)),
+            placement: OnDeposit(resource: Oil),
+            required_age: Some("industrial_age"),
+        ),
+        (
+            building_type: Barracks,
+            category: Military,
+            name: "Barracks",
+            description: "Trains infantry, archers and scouts",
+            cost: (wood: 150, stone: 50),
+            build_ticks: 400,
+            hp: 1500,
+            footprint: 3,
+            sight: 7.0,
+            trains: [Infantry, Archer, Scout],
+            // Its units' upgrades (techs.roe).
+            researches: true,
+            armor: 2,
+        ),
+        (
+            building_type: Library,
+            category: Civilian,
+            name: "Library",
+            description: "Research any three of the four current-age tracks to unlock the next age",
+            cost: (wood: 120, stone: 80),
+            build_ticks: 400,
+            hp: 1200,
+            footprint: 3,
+            sight: 7.0,
+            researches: true,
+            city_only: true,
+        ),
+        (
+            building_type: Granary,
+            category: Civilian,
+            name: "Granary",
+            unlocked_by: Some("commerce_1"),
+            description: "Farms in this city produce 25% more food, and it stores 300 more. Researches farming upgrades. One per city",
+            cost: (wood: 120),
+            build_ticks: 300,
+            hp: 800,
+            footprint: 2,
+            sight: 5.0,
+            city_only: true,
+            per_city: Some(1),
+            researches: true,
+            boost: Some((resource: Food, percent: 25)),
+            storage: (food: 300),
+        ),
+        (
+            building_type: LumberMill,
+            category: Civilian,
+            name: "Lumber Mill",
+            unlocked_by: Some("commerce_1"),
+            description: "Lumber camps in this city cut 25% more wood, and it stores 300 more. Researches woodcutting upgrades. One per city",
+            cost: (wood: 100, stone: 20),
+            build_ticks: 300,
+            hp: 800,
+            footprint: 2,
+            sight: 5.0,
+            city_only: true,
+            per_city: Some(1),
+            researches: true,
+            boost: Some((resource: Wood, percent: 25)),
+            storage: (wood: 300),
+        ),
+        (
+            building_type: Smelter,
+            category: Civilian,
+            name: "Smelter",
+            unlocked_by: Some("commerce_1"),
+            description: "Mines in this city quarry 25% more stone, and it stores 300 more. Researches quarrying upgrades. One per city",
+            cost: (wood: 80, stone: 60),
+            build_ticks: 300,
+            hp: 900,
+            footprint: 2,
+            sight: 5.0,
+            city_only: true,
+            per_city: Some(1),
+            researches: true,
+            boost: Some((resource: Stone, percent: 25)),
+            storage: (stone: 300),
+        ),
+        (
+            building_type: Refinery,
+            category: Civilian,
+            name: "Refinery",
+            description: "From the Industrial Age. Oil wells anywhere on this city's lands pump 25% more oil, and it stores 300 more. Researches oil upgrades. One per city",
+            cost: (wood: 250, stone: 150, gold: 50),
+            build_ticks: 450,
+            hp: 1400,
+            footprint: 3,
+            sight: 6.0,
+            city_only: true,
+            per_city: Some(1),
+            researches: true,
+            boost: Some((resource: Oil, percent: 25, lands: true)),
+            storage: (oil: 300),
+            required_age: Some("industrial_age"),
+            requires: [Buildings(building: OilWell, count: 1)],
+        ),
+        (
+            building_type: Market,
+            category: Civilian,
+            name: "Market",
+            description: "From the Classical Age, one per city. Buys and sells food, wood, stone and oil for gold, at prices that rise as everyone buys and fall as everyone sells. Trains caravans, who carry goods between your cities for gold, more the farther apart they are, and merchants, who camp at rare resources for their bonuses. Stores 300 more gold",
+            cost: (wood: 200, stone: 100),
+            build_ticks: 450,
+            hp: 1200,
+            footprint: 3,
+            sight: 6.0,
+            trains: [Caravan, Merchant],
+            city_only: true,
+            per_city: Some(1),
+            storage: (gold: 300),
+            required_age: Some("classical_age"),
+            trade_post: true,
+            exchange: true,
+        ),
+        (
+            building_type: Temple,
+            category: Civilian,
+            name: "Temple",
+            description: "From the Classical Age, one per city. Pushes the city's border out, and while it stands the city shoots arrows at enemies in reach. Research religion here for more border, reach and city hit points, and taxation for gold from the land you hold",
+            cost: (wood: 150, stone: 150),
+            build_ticks: 500,
+            hp: 1500,
+            footprint: 3,
+            sight: 7.0,
+            armor: 2,
+            researches: true,
+            city_only: true,
+            per_city: Some(1),
+            required_age: Some("classical_age"),
+            border_push: 2,
+            arms_city: Some((
+                attack: 5,
+                range: 6.0,
+                cooldown_ticks: 40,
+                arrows: 2,
+                max_arrows: 2,
+            )),
+        ),
+        (
+            building_type: Dockyard,
+            category: Military,
+            name: "Dockyard",
+            description: "Build on the shore, replacing your walls and gates inside its footprint. Trains fishing boats, warships and heavy warships. Once finished, lets all your land units row across water. Stores 200 more gold",
+            cost: (wood: 150, stone: 50),
+            build_ticks: 500,
+            hp: 1500,
+            footprint: 3,
+            sight: 8.0,
+            trains: [FishingBoat, Warship, HeavyWarship],
+            // Its units' upgrades (techs.roe).
+            researches: true,
+            placement: Coast,
+            storage: (gold: 200),
+        ),
+        (
+            building_type: University,
+            category: Civilian,
+            name: "University",
+            unlocked_by: Some("science_1"),
+            description: "Trains scholars, who work inside it for knowledge (12 a minute each, up to 6). Stores 300 more knowledge. One per city",
+            cost: (wood: 175, stone: 125),
+            build_ticks: 600,
+            hp: 1400,
+            footprint: 3,
+            sight: 6.0,
+            trains: [Scholar],
+            city_only: true,
+            per_city: Some(1),
+            work: Some((resource: Knowledge, slots: 6, per_minute: 12, workers: Scholar)),
+            storage: (knowledge: 300),
+        ),
+        (
+            building_type: Stable,
+            category: Military,
+            name: "Stable",
+            unlocked_by: Some("military_1"),
+            requires: [Buildings(building: Barracks, count: 1)],
+            description: "Trains cavalry and mounted archers",
+            cost: (wood: 175, stone: 75),
+            build_ticks: 450,
+            hp: 1500,
+            footprint: 3,
+            sight: 7.0,
+            trains: [Cavalry, MountedArcher],
+            // Its units' upgrades (techs.roe).
+            researches: true,
+            armor: 2,
+        ),
+        (
+            building_type: SiegeFactory,
+            category: Military,
+            name: "Siege Factory",
+            unlocked_by: Some("military_2"),
+            requires: [Buildings(building: Barracks, count: 1)],
+            description: "Builds catapults and trebuchets, to knock down buildings from afar",
+            cost: (wood: 200, stone: 150),
+            build_ticks: 500,
+            hp: 1800,
+            footprint: 3,
+            sight: 7.0,
+            trains: [Catapult, Trebuchet],
+            // Its units' upgrades (techs.roe).
+            researches: true,
+            armor: 2,
+        ),
+        (
+            building_type: Castle,
+            category: Military,
+            name: "Castle",
+            description: "From the Medieval Age. Build anywhere inside your borders. Fires more arrows with a garrison. Extends city borders or claims nearby neutral ground on the frontier",
+            cost: (wood: 300, stone: 700),
+            build_ticks: 1600,
+            hp: 4000,
+            footprint: 4,
+            sight: 13.0,
+            armor: 4,
+            required_age: Some("medieval_age"),
+            requires: [Buildings(building: Barracks, count: 1)],
+            attack: Some((
+                attack: 6,
+                range: 8.0,
+                cooldown_ticks: 40,
+                arrows: 2,
+                per_soldier: 1,
+                max_arrows: 10,
+            )),
+            garrison: Some((
+                capacity: 10,
+                units: [Infantry, Archer, Cavalry, MountedArcher, Scout],
+            )),
+            border_push: 4,
+        ),
+        // Walls, laid along a border a tile at a time (GameCommand::BuildWall),
+        // with gates in them by themselves. Each tile is a building of its own.
+        (
+            building_type: Wall,
+            category: Military,
+            name: "Wall",
+            description: "From the Classical Age. Pick two points along your border or a beach in your territory. Walls follow the land, with gates at roads and along open stretches. Gates open only for your units. Hard to knock down without siege engines",
+            cost: (stone: 6),
+            build_ticks: 80,
+            hp: 500,
+            footprint: 1,
+            sight: 3.0,
+            armor: 3,
+            required_age: Some("classical_age"),
+        ),
+        (
+            building_type: Gate,
+            category: Military,
+            name: "Gate",
+            description: "Your units walk through a gate, and it stays shut to everyone else. As strong as the wall. Select any finished gate to upgrade all your gates, including those you build later",
+            cost: (stone: 6),
+            build_ticks: 80,
+            hp: 500,
+            footprint: 1,
+            sight: 3.0,
+            armor: 3,
+            required_age: Some("classical_age"),
+            // Each tier is bought once for the whole empire.
+            gate_upgrades: [
+                (
+                    kind: Arrows,
+                    cost: (wood: 15, stone: 45),
+                    attack: (
+                        attack: 6,
+                        range: 6.0,
+                        cooldown_ticks: 50,
+                        arrows: 1,
+                        per_soldier: 0,
+                        max_arrows: 1,
+                    ),
+                ),
+                (
+                    kind: Crossbows,
+                    cost: (wood: 40, stone: 90),
+                    required_age: Some("medieval_age"),
+                    requires: Some(Arrows),
+                    attack: (
+                        attack: 8,
+                        range: 6.5,
+                        cooldown_ticks: 48,
+                        arrows: 1,
+                        per_soldier: 0,
+                        max_arrows: 2,
+                    ),
+                ),
+                (
+                    kind: GunPorts,
+                    cost: (wood: 60, stone: 135, gold: 45),
+                    required_age: Some("enlightenment_age"),
+                    requires: Some(Crossbows),
+                    attack: (
+                        attack: 10,
+                        range: 7.0,
+                        cooldown_ticks: 45,
+                        arrows: 2,
+                        per_soldier: 0,
+                        max_arrows: 2,
+                    ),
+                ),
+                (
+                    kind: MachineGuns,
+                    cost: (stone: 180, gold: 90, oil: 30),
+                    required_age: Some("modern_age"),
+                    requires: Some(GunPorts),
+                    attack: (
+                        attack: 12,
+                        range: 7.5,
+                        cooldown_ticks: 42,
+                        arrows: 2,
+                        per_soldier: 0,
+                        max_arrows: 3,
+                    ),
+                ),
+            ],
+        ),
+        // Wonders. Classical ones take 2.5 minutes with a full crew of 10,
+        // Medieval ones 4; prices fit what a city can store with its
+        // storehouses (Classical) or with Commerce research or a second town
+        // center (Medieval).
+        // `requires` is what a player must have before they may lay one
+        // (judged then, and never again), in a match that plays with
+        // requirements: what can be counted, their buildings, their cities
+        // with a building, their soldiers or units of a kind, their trade
+        // roads, rare resources, population, cities and wonders.
+        (
+            building_type: HangingGardens,
+            category: Wonder,
+            name: "Hanging Gardens",
+            description: "Terraces of gardens over the city. Farms and fishing boats bring in 25% more food, and the population cap rises by 10",
+            cost: (food: 500, wood: 600, stone: 400),
+            build_ticks: 30000,
+            hp: 5000,
+            footprint: 6,
+            sight: 8.0,
+            armor: 4,
+            city_only: true,
+            required_age: Some("classical_age"),
+            max_builders: Some(10),
+            requires: [
+                Buildings(building: Granary, count: 1),
+                Buildings(building: Farm, count: 6),
+            ],
+            population: 10,
+            effects: [
+                GatherRateBonus(resource: Food, percent: 25),
+            ],
+        ),
+        (
+            building_type: GreatLibrary,
+            category: Wonder,
+            name: "Great Library",
+            description: "Every scroll in the world under one roof. Research costs 25% less and takes 25% less time, and it brings in 20 knowledge a minute",
+            cost: (wood: 400, stone: 700, knowledge: 200),
+            build_ticks: 30000,
+            hp: 5000,
+            footprint: 6,
+            sight: 8.0,
+            armor: 4,
+            city_only: true,
+            required_age: Some("classical_age"),
+            max_builders: Some(10),
+            requires: [
+                CitiesWith(building: Library, cities: 2),
+            ],
+            effects: [
+                ResearchDiscount(percent: 25),
+                Tribute(resource: Knowledge, per_minute: 20),
+            ],
+        ),
+        (
+            building_type: Colossus,
+            category: Wonder,
+            name: "Colossus",
+            description: "A bronze giant over the harbour, drawing trade from far and wide. Brings in 80 gold a minute",
+            cost: (wood: 600, stone: 700, gold: 100),
+            build_ticks: 30000,
+            hp: 5000,
+            footprint: 6,
+            sight: 8.0,
+            armor: 4,
+            city_only: true,
+            required_age: Some("classical_age"),
+            max_builders: Some(10),
+            effects: [
+                Tribute(resource: Gold, per_minute: 80),
+            ],
+        ),
+        (
+            building_type: GreatPyramid,
+            category: Wonder,
+            name: "Great Pyramid",
+            description: "A mountain raised by hand. The population cap rises by 40",
+            cost: (food: 800, wood: 600, stone: 1000, gold: 150),
+            build_ticks: 48000,
+            hp: 7000,
+            footprint: 6,
+            sight: 8.0,
+            armor: 4,
+            city_only: true,
+            required_age: Some("medieval_age"),
+            max_builders: Some(10),
+            population: 40,
+        ),
+        (
+            building_type: TerracottaArmy,
+            category: Wonder,
+            name: "Terracotta Army",
+            description: "An army of clay to guard an emperor. An infantryman steps out of it every 30 seconds while you have room under the population cap, and units train 25% faster",
+            cost: (food: 600, wood: 800, stone: 800, gold: 300),
+            build_ticks: 48000,
+            hp: 7000,
+            footprint: 6,
+            sight: 8.0,
+            armor: 4,
+            city_only: true,
+            required_age: Some("medieval_age"),
+            max_builders: Some(10),
+            requires: [
+                Soldiers(count: 20),
+            ],
+            effects: [
+                FreeUnit(unit: Infantry, every_seconds: 30),
+                ProductionSpeedBonus(percent: 25),
+            ],
+        ),
+        (
+            building_type: GreatWall,
+            category: Wonder,
+            name: "Great Wall",
+            description: "A wall across the frontier. Your borders reach 5 tiles further, and enemies on your land lose 3 hit points a second instead of 1",
+            cost: (food: 400, wood: 500, stone: 1000, gold: 200),
+            build_ticks: 48000,
+            hp: 7000,
+            footprint: 6,
+            sight: 8.0,
+            armor: 4,
+            city_only: true,
+            required_age: Some("medieval_age"),
+            max_builders: Some(10),
+            requires: [
+                Buildings(building: Wall, count: 40),
+            ],
+            effects: [
+                BorderBonus(tiles: 5),
+                AttritionBonus(per_second: 2),
+            ],
+        ),
+        (
+            building_type: HagiaSophia,
+            category: Wonder,
+            name: "Hagia Sophia",
+            description: "A dome that seems to hang from heaven. You may found 2 more cities, and buildings go up 30% faster",
+            cost: (food: 600, wood: 700, stone: 900, gold: 200),
+            build_ticks: 48000,
+            hp: 7000,
+            footprint: 6,
+            sight: 8.0,
+            armor: 4,
+            city_only: true,
+            required_age: Some("medieval_age"),
+            max_builders: Some(10),
+            requires: [
+                CitiesWith(building: Temple, cities: 2),
+            ],
+            effects: [
+                CityLimitBonus(amount: 2),
+                BuildSpeedBonus(percent: 30),
+            ],
+        ),
+        (
+            building_type: TajMahal,
+            category: Wonder,
+            name: "Taj Mahal",
+            description: "A tomb of white marble. Pays 120 gold a minute, and you can store 300 more of each resource",
+            cost: (food: 800, wood: 700, stone: 1200, gold: 600),
+            build_ticks: 60000,
+            hp: 9000,
+            footprint: 6,
+            sight: 8.0,
+            armor: 4,
+            city_only: true,
+            required_age: Some("gunpowder_age"),
+            max_builders: Some(10),
+            effects: [
+                Tribute(resource: Gold, per_minute: 120),
+                StorageBonus(amount: 300),
+            ],
+        ),
+        (
+            building_type: GrandBazaar,
+            category: Wonder,
+            name: "Grand Bazaar",
+            description: "Sixty streets of shops under one roof. Your caravans are paid half as much again for every trip",
+            cost: (food: 700, wood: 1100, stone: 900, gold: 500),
+            build_ticks: 60000,
+            hp: 9000,
+            footprint: 6,
+            sight: 8.0,
+            armor: 4,
+            city_only: true,
+            required_age: Some("gunpowder_age"),
+            max_builders: Some(10),
+            requires: [
+                TradeRoads(count: 2),
+            ],
+            effects: [
+                TradeBonus(percent: 50),
+            ],
+        ),
+        (
+            building_type: RoyalObservatory,
+            category: Wonder,
+            name: "Royal Observatory",
+            description: "The sky, measured. Pays 40 knowledge a minute, and your scholars bring in 25% more",
+            cost: (food: 900, wood: 1100, stone: 1300, gold: 600, knowledge: 700),
+            build_ticks: 72000,
+            hp: 11000,
+            footprint: 6,
+            sight: 8.0,
+            armor: 4,
+            city_only: true,
+            required_age: Some("enlightenment_age"),
+            max_builders: Some(10),
+            requires: [
+                Units(unit: Scholar, count: 8),
+            ],
+            effects: [
+                Tribute(resource: Knowledge, per_minute: 40),
+                GatherRateBonus(resource: Knowledge, percent: 25),
+            ],
+        ),
+        (
+            building_type: Versailles,
+            category: Wonder,
+            name: "Versailles",
+            description: "A palace to hold a whole court. Your wounded units inside your borders regain 2 more hit points a second, unless they are fighting",
+            cost: (food: 1200, wood: 1000, stone: 1300, gold: 900),
+            build_ticks: 72000,
+            hp: 11000,
+            footprint: 6,
+            sight: 8.0,
+            armor: 4,
+            city_only: true,
+            required_age: Some("enlightenment_age"),
+            max_builders: Some(10),
+            effects: [
+                Healing(per_second: 2),
+            ],
+        ),
+        (
+            building_type: EiffelTower,
+            category: Wonder,
+            name: "Eiffel Tower",
+            description: "Three hundred metres of iron. Oil wells bring in 30% more oil, and your borders reach 3 tiles further",
+            cost: (food: 1000, wood: 1200, stone: 1600, gold: 1200, knowledge: 600),
+            build_ticks: 84000,
+            hp: 13000,
+            footprint: 6,
+            sight: 8.0,
+            armor: 4,
+            city_only: true,
+            required_age: Some("industrial_age"),
+            max_builders: Some(10),
+            requires: [
+                Buildings(building: OilWell, count: 2),
+            ],
+            effects: [
+                GatherRateBonus(resource: Oil, percent: 30),
+                BorderBonus(tiles: 3),
+            ],
+        ),
+        (
+            building_type: StatueOfLiberty,
+            category: Wonder,
+            name: "Statue of Liberty",
+            description: "A torch held over the harbour. Your units take no attrition in enemy lands",
+            cost: (food: 1500, wood: 1000, stone: 1700, gold: 1400),
+            build_ticks: 84000,
+            hp: 13000,
+            footprint: 6,
+            sight: 8.0,
+            armor: 4,
+            city_only: true,
+            required_age: Some("industrial_age"),
+            max_builders: Some(10),
+            effects: [
+                NoAttrition,
+            ],
+        ),
+        (
+            building_type: HooverDam,
+            category: Wonder,
+            name: "Hoover Dam",
+            description: "A river held back by concrete. Your workers, scholars and fishing boats bring in 15% more",
+            cost: (food: 1500, wood: 1500, stone: 2200, gold: 1500, oil: 600),
+            build_ticks: 96000,
+            hp: 15000,
+            footprint: 6,
+            sight: 8.0,
+            armor: 4,
+            city_only: true,
+            required_age: Some("modern_age"),
+            max_builders: Some(10),
+            effects: [
+                GatherRateBonus(resource: Food, percent: 15),
+                GatherRateBonus(resource: Wood, percent: 15),
+                GatherRateBonus(resource: Stone, percent: 15),
+                GatherRateBonus(resource: Gold, percent: 15),
+                GatherRateBonus(resource: Knowledge, percent: 15),
+                GatherRateBonus(resource: Oil, percent: 15),
+            ],
+        ),
+        (
+            building_type: Kremlin,
+            category: Wonder,
+            name: "Kremlin",
+            description: "Red walls round a fortress city. Enemies in your lands lose 4 more hit points a second to attrition, and you can store 600 more of each resource",
+            cost: (food: 1800, wood: 1400, stone: 2000, gold: 1500, oil: 800),
+            build_ticks: 96000,
+            hp: 15000,
+            footprint: 6,
+            sight: 8.0,
+            armor: 4,
+            city_only: true,
+            required_age: Some("modern_age"),
+            max_builders: Some(10),
+            requires: [
+                Buildings(building: Castle, count: 3),
+            ],
+            effects: [
+                AttritionBonus(per_second: 4),
+                StorageBonus(amount: 600),
+            ],
+        ),
+        (
+            building_type: HadronCollider,
+            category: Wonder,
+            name: "Large Hadron Collider",
+            description: "A ring under the fields, to break matter open. Research costs 30% less and takes 30% less time, and it pays 80 knowledge a minute",
+            cost: (food: 1400, wood: 1400, stone: 2000, gold: 1800, knowledge: 2000, oil: 800),
+            build_ticks: 108000,
+            hp: 17000,
+            footprint: 6,
+            sight: 8.0,
+            armor: 4,
+            city_only: true,
+            required_age: Some("information_age"),
+            max_builders: Some(10),
+            requires: [
+                CitiesWith(building: University, cities: 3),
+            ],
+            effects: [
+                ResearchDiscount(percent: 30),
+                Tribute(resource: Knowledge, per_minute: 80),
+            ],
+        ),
+        (
+            building_type: Cosmodrome,
+            category: Wonder,
+            name: "Cosmodrome",
+            description: "A launch pad on the steppe. You see the whole map",
+            cost: (food: 1600, wood: 1400, stone: 2000, gold: 2000, knowledge: 1000, oil: 1200),
+            build_ticks: 108000,
+            hp: 17000,
+            footprint: 6,
+            sight: 8.0,
+            armor: 4,
+            city_only: true,
+            required_age: Some("information_age"),
+            max_builders: Some(10),
+            effects: [
+                RevealMap,
+            ],
+        ),
+    ],
+)
