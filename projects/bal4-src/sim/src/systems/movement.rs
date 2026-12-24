@@ -1,0 +1,667 @@
+//! Movement system
+//!
+//! Handles unit movement with naive steering, keeps units from standing on
+//! top of each other, and spreads groups into a formation.
+//! Paths around buildings and water come from `pathfinding`. Land units walk
+//! faster on roads (see `roads`).
+
+use std::collections::BTreeMap;
+use std::f32::consts::FRAC_1_SQRT_2;
+
+use bevy_ecs::prelude::*;
+use shared::{Domain, EntityId, PlayerId};
+
+use crate::components::*;
+use crate::data::{Modifiers, PlayerModifiers};
+use crate::systems::pathfinding::{
+    cell_centre, cell_of, nearest_free_cell, step_free, Obstacles, Walker,
+};
+use crate::systems::roads::{road_speed_factor, Roads};
+use crate::world::WorldMap;
+use crate::TickScheduler;
+
+/// Units whose centres are closer than this push apart, in tiles.
+pub const UNIT_SPACING: f32 = 0.6;
+/// Share of an overlap removed each tick, so crowds ease apart over a few
+/// ticks instead of jittering.
+// Keep the sidestep proportional to travel. At the slower march pace
+// the old push could cancel a whole step near a crowded wall or shore.
+const SEPARATION_RATE: f32 = 0.375;
+/// Distance between neighbours in a group's formation, in tiles.
+pub const FORMATION_SPACING: f32 = 0.8;
+
+/// Which way to push two units standing on exactly the same spot. Constants,
+/// so no platform's trigonometry can change a result.
+const PUSH_DIRECTIONS: [(f32, f32); 8] = [
+    (1.0, 0.0),
+    (FRAC_1_SQRT_2, FRAC_1_SQRT_2),
+    (0.0, 1.0),
+    (-FRAC_1_SQRT_2, FRAC_1_SQRT_2),
+    (-1.0, 0.0),
+    (-FRAC_1_SQRT_2, -FRAC_1_SQRT_2),
+    (0.0, -1.0),
+    (FRAC_1_SQRT_2, -FRAC_1_SQRT_2),
+];
+
+type MovementQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Unit,
+        &'static mut SimPosition,
+        &'static MoveTarget,
+        Option<&'static mut Path>,
+        Option<&'static CitizenTask>,
+        Option<&'static mut Velocity>,
+        Option<&'static Mobility>,
+        &'static Owner,
+        // One waiting for its path heads straight for its target meanwhile.
+        Has<PathDue>,
+    ),
+>;
+
+/// Walk units along their [`Path`] (if they have one) and then straight to
+/// their target.
+///
+/// Distance per tick comes from the sim tick duration, not render time,
+/// so `SimRuntime::step` advances movement by exactly one fixed tick. A land
+/// unit starting the tick on a road goes [`ROAD_SPEED_PERCENT`] as far;
+/// ships sail at their own speed.
+///
+/// A unit with a waypoint ahead is on a way that gets somewhere, so nothing
+/// it meets ends its order. Other units push it about, and from where they
+/// leave it the straight line to the waypoint can cut across water: it goes
+/// along the shore until that line is dry ([`along_the_shore`]). Where it
+/// can't, or where a building went up after the path was planned, it asks
+/// for a new path. Past its last waypoint a unit is heading for somewhere no
+/// path gets to, and the water ends its order.
+///
+/// A unit that waits for its path (`PathDue`) has none yet, so it heads
+/// straight for its target. Water or a building in its way only holds it
+/// where it is: it keeps its order, and the path it is waiting for is the
+/// way round.
+///
+/// [`ROAD_SPEED_PERCENT`]: crate::systems::ROAD_SPEED_PERCENT
+pub fn movement_system(
+    mut commands: Commands,
+    mut units: MovementQuery,
+    tick: Res<TickScheduler>,
+    map: Res<WorldMap>,
+    obstacles: Res<Obstacles>,
+    roads: Res<Roads>,
+    modifiers: Res<PlayerModifiers>,
+) {
+    let dt = tick.tick_duration;
+    const ARRIVAL_THRESHOLD: f32 = 0.1;
+    // Each player's modifiers, for how much faster their units of a type
+    // move (a leader's bonus), looked up once a tick.
+    let mut faster: BTreeMap<PlayerId, Modifiers> = BTreeMap::new();
+
+    for (entity, unit, mut pos, target, mut path, task, mut velocity, mobility, owner, waits) in
+        units.iter_mut()
+    {
+        let domain = mobility.map_or(Domain::Land, |m| m.0);
+        // The next waypoint, or the target itself.
+        let waypoint = path.as_ref().and_then(|p| p.waypoints.first().copied());
+        let (goal_x, goal_z) = waypoint.unwrap_or((target.x, target.z));
+        let dx = goal_x - pos.x;
+        let dz = goal_z - pos.z;
+        let distance = (dx * dx + dz * dz).sqrt();
+
+        if distance < ARRIVAL_THRESHOLD {
+            if let Some(path) = path.as_mut().filter(|_| waypoint.is_some()) {
+                path.waypoints.remove(0);
+                // The last waypoint of a path that gets there is the target.
+                if !path.waypoints.is_empty() || (goal_x, goal_z) != (target.x, target.z) {
+                    continue;
+                }
+            }
+            // Arrived at target
+            if target.stop_on_arrival {
+                commands.entity(entity).remove::<(MoveTarget, Path)>();
+                if let Some(vel) = velocity.as_mut() {
+                    **vel = Velocity::zero();
+                }
+            }
+            continue;
+        }
+
+        let mods = faster
+            .entry(owner.player_id)
+            .or_insert_with(|| modifiers.get(owner.player_id));
+        // A land unit rows faster while it is on the water (a leader's
+        // bonus). On land, roads still count; ships are not land units.
+        let on_water = domain == Domain::Amphibious && !map.0.is_land(pos.x, pos.z);
+        let own = if on_water {
+            mods.speed_on_water(unit.unit_type, unit.move_speed)
+        } else {
+            mods.speed(unit.unit_type, unit.move_speed)
+        };
+        let speed = match domain {
+            Domain::Sea => own,
+            Domain::Land | Domain::Amphibious if on_water => own,
+            Domain::Land | Domain::Amphibious => own * road_speed_factor(&roads, pos.x, pos.z),
+        };
+        let move_distance = speed * dt;
+        let arrives = move_distance >= distance;
+        let (next_x, next_z) = if arrives {
+            (goal_x, goal_z)
+        } else {
+            (
+                pos.x + dx / distance * move_distance,
+                pos.z + dz / distance * move_distance,
+            )
+        };
+
+        let dry = |x: f32, z: f32| domain.allows(&map.0, x, z);
+        let ahead = if dry(next_x, next_z) {
+            Some((next_x, next_z, dx / distance * speed, dz / distance * speed))
+        } else {
+            waypoint
+                .and_then(|to| along_the_shore((pos.x, pos.z), to, move_distance, dry))
+                .map(|(x, z)| (x, z, (x - pos.x) / dt, (z - pos.z) / dt))
+        };
+        let Some((next_x, next_z, vx, vz)) = ahead else {
+            // One that waits for its path keeps its order: the way round
+            // the water is still to be planned.
+            if waypoint.is_some() {
+                commands.entity(entity).insert(Repath);
+            } else if !waits {
+                commands.entity(entity).remove::<(MoveTarget, Path)>();
+            }
+            if let Some(vel) = velocity.as_mut() {
+                **vel = Velocity::zero();
+            }
+            continue;
+        };
+        let mut walker = Walker::new(&obstacles, task.and_then(|t| t.building()), pos.x, pos.z)
+            .on(domain)
+            .of(owner.player_id);
+        // On a path planned to get it out of where it was hemmed in.
+        walker.escape = path.as_ref().and_then(|p| p.escape);
+        if !step_free(&map.0, &obstacles, &walker, pos.x, pos.z, next_x, next_z) {
+            // (One that waits for its path is to be planned as it is.)
+            if !waits {
+                commands.entity(entity).insert(Repath);
+            }
+            if let Some(vel) = velocity.as_mut() {
+                **vel = Velocity::zero();
+            }
+            continue;
+        }
+
+        pos.x = next_x;
+        pos.z = next_z;
+        if arrives {
+            if waypoint.is_some() {
+                if let Some(path) = path.as_mut() {
+                    path.waypoints.remove(0);
+                }
+            }
+        } else if let Some(vel) = velocity.as_mut() {
+            // Velocity for interpolation.
+            vel.x = vx;
+            vel.z = vz;
+        }
+    }
+}
+
+/// The step a unit at `from` takes towards `to`, with `distance` to go this
+/// tick, when the straight one ends in water: along one axis, the one with
+/// further to go if that is `dry`. `None` when neither is.
+///
+/// Every such step brings it nearer on that axis and no further off on the
+/// other, so a unit can't go back and forth between two of them.
+fn along_the_shore(
+    from: (f32, f32),
+    to: (f32, f32),
+    distance: f32,
+    dry: impl Fn(f32, f32) -> bool,
+) -> Option<(f32, f32)> {
+    let (dx, dz) = (to.0 - from.0, to.1 - from.1);
+    // As far as the waypoint on that axis at most, and then exactly.
+    let towards = |from: f32, to: f32, by: f32| {
+        if by.abs() <= distance {
+            to
+        } else {
+            from + distance.copysign(by)
+        }
+    };
+    let by_x = (dx != 0.0).then(|| (towards(from.0, to.0, dx), from.1));
+    let by_z = (dz != 0.0).then(|| (from.0, towards(from.1, to.1, dz)));
+    let (first, second) = if dx.abs() >= dz.abs() {
+        (by_x, by_z)
+    } else {
+        (by_z, by_x)
+    };
+    let dry = |&(x, z): &(f32, f32)| dry(x, z);
+    first.filter(dry).or(second.filter(dry))
+}
+
+type SeparationQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static SimEntity,
+        &'static mut SimPosition,
+        Option<&'static MoveTarget>,
+        Option<&'static mut CitizenTask>,
+        Option<&'static mut Velocity>,
+        Option<&'static Mobility>,
+        Option<&'static Fisher>,
+        Option<&'static mut Path>,
+        // Gates let their owner's units through; a camped merchant holds
+        // its spot.
+        (&'static Owner, Option<&'static Merchant>),
+    ),
+    (With<Unit>, Without<Inside>),
+>;
+
+/// A unit as separation sees it.
+#[derive(Clone, Copy, Debug)]
+struct Body {
+    id: EntityId,
+    x: f32,
+    z: f32,
+    /// A citizen at work: it keeps its spot and others go around it.
+    holds: bool,
+    /// A citizen on the way to their own job. Workers at their spots let
+    /// them through, so a crew can reach trees deep in a forest.
+    commuting: bool,
+    /// Unit direction of travel, while walking.
+    heading: Option<(f32, f32)>,
+}
+
+/// Push apart units standing closer than [`UNIT_SPACING`].
+///
+/// - Citizens at work hold their spot; others go around them, except
+///   citizens on their way to their own job, who pass.
+/// - Idle units step aside, sideways, for a unit walking into them.
+/// - Otherwise both give way equally.
+///
+/// A walking unit that is pushed within [`UNIT_SPACING`] of where it is
+/// going has arrived: the spot is taken, so it stops beside it instead of
+/// shoving forever. In the same way, one held off the next waypoint of its
+/// path by a unit that holds its spot has passed that waypoint: the worker
+/// standing on it will not move, so it goes on to the one after. Pushes into
+/// water are skipped.
+///
+/// Deterministic: units are visited in sim-id order and only sums and square
+/// roots are used.
+pub fn separation_system(
+    mut commands: Commands,
+    mut units: SeparationQuery,
+    map: Res<WorldMap>,
+    obstacles: Res<Obstacles>,
+) {
+    eject_from_buildings(&mut units, &map.0, &obstacles);
+
+    let mut bodies: Vec<Body> = units
+        .iter()
+        .map(
+            |(_, sim, pos, target, task, _, _, fisher, _, (_, merchant))| {
+                // Working citizens, boats casting their nets and merchants
+                // camped at a rare hold their spot.
+                let holds = task.is_some_and(|t| t.arrived && matches!(t.task, Task::Work { .. }))
+                    || fisher.is_some_and(|f| f.casting)
+                    || merchant.is_some_and(|m| m.deployed || m.setting_up > 0);
+                let commuting = task.is_some_and(|t| !t.arrived && t.building().is_some());
+                let heading = target.and_then(|t| unit_vector(t.x - pos.x, t.z - pos.z));
+                Body {
+                    id: sim.id,
+                    x: pos.x,
+                    z: pos.z,
+                    holds,
+                    commuting,
+                    heading,
+                }
+            },
+        )
+        .collect();
+    bodies.sort_by_key(|body| body.id);
+
+    let pushes = separation_pushes(&bodies);
+    let pushed: BTreeMap<EntityId, Push> = bodies
+        .iter()
+        .zip(pushes)
+        .filter(|(_, push)| push.by != (0.0, 0.0) || push.held_off)
+        .map(|(body, push)| (body.id, push))
+        .collect();
+    if pushed.is_empty() {
+        return;
+    }
+
+    for (entity, sim, mut pos, target, task, velocity, mobility, _, path, (owner, _)) in
+        units.iter_mut()
+    {
+        let Some(&Push {
+            by: (px, pz),
+            held_off,
+        }) = pushed.get(&sim.id)
+        else {
+            continue;
+        };
+        // Held off its next waypoint by someone who won't move: as near as
+        // it will ever get, so it goes on from here.
+        if held_off && target.is_some() {
+            if let Some(mut path) = path {
+                let near = path
+                    .waypoints
+                    .first()
+                    .is_some_and(|&(wx, wz)| shared::distance(pos.x, pos.z, wx, wz) < UNIT_SPACING);
+                if near {
+                    path.waypoints.remove(0);
+                }
+            }
+        }
+        let (x, z) = (pos.x + px, pos.z + pz);
+        let walker = Walker::new(
+            &obstacles,
+            task.as_ref().and_then(|t| t.building()),
+            pos.x,
+            pos.z,
+        )
+        .on(mobility.map_or(Domain::Land, |m| m.0))
+        .of(owner.player_id);
+        if !step_free(&map.0, &obstacles, &walker, pos.x, pos.z, x, z) {
+            continue;
+        }
+        pos.x = x;
+        pos.z = z;
+
+        // Two workers rounding the same city corner can brush past
+        // each other just short of their separate work spots. Let the
+        // normal arrival check settle them there. Commuters can already
+        // pass stationary workers (see separation_pushes).
+        if task
+            .as_ref()
+            .is_some_and(|t| matches!(t.task, Task::Work { .. }))
+        {
+            continue;
+        }
+        // Crowded out of its destination: close enough.
+        let Some(target) = target.filter(|t| t.stop_on_arrival) else {
+            continue;
+        };
+        if shared::distance(x, z, target.x, target.z) >= UNIT_SPACING {
+            continue;
+        }
+        commands.entity(entity).remove::<MoveTarget>();
+        if let Some(mut velocity) = velocity {
+            *velocity = Velocity::zero();
+        }
+        if let Some(mut task) = task {
+            if task.building().is_some() && !task.arrived {
+                task.arrived = true;
+            }
+        }
+    }
+}
+
+/// Units standing still inside a building that isn't theirs (it went up
+/// around them, or they finished building it and have no work there) step
+/// out to the nearest free cell.
+fn eject_from_buildings(units: &mut SeparationQuery, map: &shared::GameMap, obstacles: &Obstacles) {
+    for (_, _, mut pos, target, task, _, mobility, _, _, (owner, _)) in units.iter_mut() {
+        if target.is_some() {
+            continue;
+        }
+        let own = task.as_ref().and_then(|t| t.building());
+        let Some(building) = obstacles.building_at(cell_of(pos.x, pos.z)) else {
+            continue;
+        };
+        // Standing in its own gate is no trouble.
+        if Some(building) == own || obstacles.opens_for(building, Some(owner.player_id)) {
+            continue;
+        }
+        let walker = Walker {
+            own,
+            domain: mobility.map_or(Domain::Land, |m| m.0),
+            player: Some(owner.player_id),
+            ..Walker::default()
+        };
+        if let Some(cell) = nearest_free_cell(map, obstacles, &walker, cell_of(pos.x, pos.z)) {
+            let (x, z) = cell_centre(cell);
+            pos.x = x;
+            pos.z = z;
+        }
+    }
+}
+
+fn unit_vector(x: f32, z: f32) -> Option<(f32, f32)> {
+    let length = (x * x + z * z).sqrt();
+    (length > 1e-4).then(|| (x / length, z / length))
+}
+
+/// The perpendicular of `heading` on the side `away` points to (the left
+/// one when `away` is straight along it).
+fn sideways(heading: (f32, f32), away: (f32, f32)) -> (f32, f32) {
+    let left = (-heading.1, heading.0);
+    if left.0 * away.0 + left.1 * away.1 >= 0.0 {
+        left
+    } else {
+        (-left.0, -left.1)
+    }
+}
+
+/// Which way a unit is pushed, given the way `away` from the other unit. A
+/// walker pushed back against its heading slides around instead.
+fn give_way(body: &Body, away: (f32, f32)) -> (f32, f32) {
+    match body.heading {
+        Some(h) if h.0 * away.0 + h.1 * away.1 < 0.0 => {
+            let side = sideways(h, (-away.0, -away.1));
+            let (side_x, side_z) = (-side.0, -side.1);
+            unit_vector(away.0 + side_x, away.1 + side_z).unwrap_or(away)
+        }
+        _ => away,
+    }
+}
+
+/// What separation does to one unit.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Push {
+    /// How far it is moved.
+    by: (f32, f32),
+    /// Whether a unit that holds its spot is among those pushing it.
+    held_off: bool,
+}
+
+/// How far to move each of `bodies` (sorted by id) so that no two stand
+/// closer than [`UNIT_SPACING`]. Neighbours are found through a grid of
+/// [`UNIT_SPACING`]-sized cells.
+fn separation_pushes(bodies: &[Body]) -> Vec<Push> {
+    let cell = |v: f32| (v / UNIT_SPACING).floor() as i32;
+    let mut grid: BTreeMap<(i32, i32), Vec<usize>> = BTreeMap::new();
+    for (i, body) in bodies.iter().enumerate() {
+        grid.entry((cell(body.x), cell(body.z)))
+            .or_default()
+            .push(i);
+    }
+
+    let mut pushes = vec![Push::default(); bodies.len()];
+    for (i, a) in bodies.iter().enumerate() {
+        let (cx, cz) = (cell(a.x), cell(a.z));
+        for nz in cz - 1..=cz + 1 {
+            for nx in cx - 1..=cx + 1 {
+                let Some(others) = grid.get(&(nx, nz)) else {
+                    continue;
+                };
+                for &j in others.iter().filter(|&&j| j > i) {
+                    let b = &bodies[j];
+                    let (dx, dz) = (b.x - a.x, b.z - a.z);
+                    let d2 = dx * dx + dz * dz;
+                    let passes = (a.holds && (b.holds || b.commuting)) || (b.holds && a.commuting);
+                    if d2 >= UNIT_SPACING * UNIT_SPACING || passes {
+                        continue;
+                    }
+                    let d = d2.sqrt();
+                    // From a towards b.
+                    let u = unit_vector(dx, dz)
+                        .unwrap_or(PUSH_DIRECTIONS[((a.id.0 ^ b.id.0) % 8) as usize]);
+                    let amount = (UNIT_SPACING - d) * SEPARATION_RATE;
+                    let toward_a = (-u.0, -u.1);
+                    // (a's push, b's push) as direction and share.
+                    let (push_a, push_b) = match (a.holds, b.holds, a.heading, b.heading) {
+                        (true, ..) => ((0.0, 0.0), give_way(b, u)),
+                        (_, true, ..) => (give_way(a, toward_a), (0.0, 0.0)),
+                        // An idle unit steps aside for a walker coming at it.
+                        (false, false, Some(h), None) if h.0 * u.0 + h.1 * u.1 > 0.0 => {
+                            ((0.0, 0.0), sideways(h, u))
+                        }
+                        (false, false, None, Some(h))
+                            if h.0 * toward_a.0 + h.1 * toward_a.1 > 0.0 =>
+                        {
+                            (sideways(h, toward_a), (0.0, 0.0))
+                        }
+                        _ => {
+                            let a_dir = give_way(a, toward_a);
+                            let b_dir = give_way(b, u);
+                            (
+                                (a_dir.0 * 0.5, a_dir.1 * 0.5),
+                                (b_dir.0 * 0.5, b_dir.1 * 0.5),
+                            )
+                        }
+                    };
+                    pushes[i].by.0 += push_a.0 * amount;
+                    pushes[i].by.1 += push_a.1 * amount;
+                    pushes[j].by.0 += push_b.0 * amount;
+                    pushes[j].by.1 += push_b.1 * amount;
+                    pushes[i].held_off |= b.holds && !a.holds;
+                    pushes[j].held_off |= a.holds && !b.holds;
+                }
+            }
+        }
+    }
+    pushes
+}
+
+/// Where each unit of a group sent to `target` stands: the target itself,
+/// then points of a square grid [`FORMATION_SPACING`] apart, nearest first,
+/// skipping terrain `domain` can't go on. `units` are positions in command
+/// order; the unit nearest the target gets the nearest spot (ties by order).
+/// Returns one spot per unit, in the same order.
+pub fn formation_spots(
+    map: &shared::GameMap,
+    domain: shared::Domain,
+    target: (f32, f32),
+    units: &[(f32, f32)],
+) -> Vec<(f32, f32)> {
+    if units.len() <= 1 {
+        return vec![target; units.len()];
+    }
+    // Enough rings for every unit, with room to skip water.
+    let reach = (units.len() as f32).sqrt().ceil() as i32 + 2;
+    let mut offsets: Vec<(i32, i32)> = (-reach..=reach)
+        .flat_map(|dz| (-reach..=reach).map(move |dx| (dx, dz)))
+        .collect();
+    offsets.sort_by_key(|&(dx, dz)| (dx * dx + dz * dz, dz, dx));
+    let mut spots: Vec<(f32, f32)> = offsets
+        .into_iter()
+        .map(|(dx, dz)| {
+            (
+                target.0 + dx as f32 * FORMATION_SPACING,
+                target.1 + dz as f32 * FORMATION_SPACING,
+            )
+        })
+        .filter(|&(x, z)| domain.allows(map, x, z))
+        .take(units.len())
+        .collect();
+    // Hemmed in by water: the rest share the target and push apart there.
+    spots.resize(units.len(), target);
+
+    let mut order: Vec<usize> = (0..units.len()).collect();
+    let far = |i: &usize| {
+        let (x, z) = units[*i];
+        let (dx, dz) = (x - target.0, z - target.1);
+        dx * dx + dz * dz
+    };
+    // Stable, so equal distances keep command order.
+    order.sort_by(|a, b| far(a).total_cmp(&far(b)));
+    let mut assigned = vec![target; units.len()];
+    for (spot, unit) in spots.into_iter().zip(order) {
+        assigned[unit] = spot;
+    }
+    assigned
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn body(id: u64, x: f32, z: f32) -> Body {
+        Body {
+            id: EntityId(id),
+            x,
+            z,
+            holds: false,
+            commuting: false,
+            heading: None,
+        }
+    }
+
+    #[test]
+    fn overlapping_units_push_apart_equally() {
+        let pushes = separation_pushes(&[body(1, 0.0, 0.0), body(2, 0.2, 0.0)]);
+        assert!(pushes[0].by.0 < 0.0 && pushes[1].by.0 > 0.0);
+        assert_eq!(pushes[0].by.0, -pushes[1].by.0);
+        assert_eq!((pushes[0].by.1, pushes[1].by.1), (0.0, 0.0));
+        // Far enough apart: nothing.
+        let apart = separation_pushes(&[body(1, 0.0, 0.0), body(2, UNIT_SPACING, 0.0)]);
+        assert_eq!(apart, vec![Push::default(); 2]);
+    }
+
+    #[test]
+    fn units_on_one_spot_still_separate() {
+        let pushes = separation_pushes(&[body(1, 3.0, 3.0), body(2, 3.0, 3.0)]);
+        assert_ne!(pushes[0].by, (0.0, 0.0));
+        assert_eq!(pushes[0].by.0, -pushes[1].by.0);
+        assert_eq!(pushes[0].by.1, -pushes[1].by.1);
+    }
+
+    #[test]
+    fn workers_hold_their_spot_and_idlers_make_way() {
+        let mut worker = body(1, 0.0, 0.0);
+        worker.holds = true;
+        let mut walker = body(2, -0.3, 0.0);
+        walker.heading = Some((1.0, 0.0));
+        let pushes = separation_pushes(&[worker, walker]);
+        assert_eq!(pushes[0], Push::default());
+        // Pushed back against its heading, the walker slides around, and
+        // knows it was a unit holding its spot that pushed it.
+        assert!(pushes[1].by.0 < 0.0 && pushes[1].by.1 != 0.0);
+        assert!(pushes[1].held_off);
+
+        // An idle unit in a walker's path steps sideways; the walker doesn't
+        // slow down.
+        let idle = body(1, 0.0, 0.0);
+        let pushes = separation_pushes(&[idle, walker]);
+        assert_eq!(pushes[1], Push::default());
+        assert!(!pushes[0].held_off);
+        assert_eq!(pushes[0].by.0, 0.0);
+        assert_ne!(pushes[0].by.1, 0.0);
+    }
+
+    #[test]
+    fn groups_spread_into_a_formation() {
+        let map = shared::GameMap::generate(shared::MapKind::Open, 1, 64);
+        let target = (2.0, 2.0);
+        // One unit goes exactly where it was sent.
+        assert_eq!(
+            formation_spots(&map, Domain::Land, target, &[(9.0, 9.0)]),
+            vec![target]
+        );
+
+        let units = [(10.0, 0.0), (2.5, 2.0), (-6.0, 4.0), (0.0, 9.0)];
+        let spots = formation_spots(&map, Domain::Land, target, &units);
+        // The nearest unit takes the centre; every spot is its own.
+        assert_eq!(spots[1], target);
+        for (i, a) in spots.iter().enumerate() {
+            for b in &spots[..i] {
+                assert!(shared::distance(a.0, a.1, b.0, b.1) >= FORMATION_SPACING - 1e-4);
+            }
+            assert!(shared::distance(a.0, a.1, target.0, target.1) <= 2.0 * FORMATION_SPACING);
+        }
+    }
+}

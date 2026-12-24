@@ -1,0 +1,288 @@
+gold10-elizabeth-medium-0-0-a SEAT1=medium RULERS=british:elizabeth,lab:plain  ./play-bal4 map=islands seed=500011 level=medium n=1 minutes=40
+gold10-elizabeth-medium-0-0-b SEAT1=medium RULERS=lab:plain,british:elizabeth  ./play-bal4 map=islands seed=500011 level=medium n=1 minutes=40
+gold10-elizabeth-medium-1-0-a SEAT1=medium RULERS=british:elizabeth,lab:plain  ./play-bal4 map=east-west seed=500048 level=medium n=1 minutes=40
+gold10-elizabeth-medium-1-0-b SEAT1=medium RULERS=lab:plain,british:elizabeth  ./play-bal4 map=east-west seed=500048 level=medium n=1 minutes=40
+gold10-elizabeth-medium-2-0-a SEAT1=medium RULERS=british:elizabeth,lab:plain  ./play-bal4 map=north-south seed=500085 level=medium n=1 minutes=40
+gold10-elizabeth-medium-2-0-b SEAT1=medium RULERS=lab:plain,british:elizabeth  ./play-bal4 map=north-south seed=500085 level=medium n=1 minutes=40
+gold10-elizabeth-medium-3-0-a SEAT1=medium RULERS=british:elizabeth,lab:plain  ./play-bal4 map=riverlands seed=500122 level=medium n=1 minutes=40
+gold10-elizabeth-medium-3-0-b SEAT1=medium RULERS=lab:plain,british:elizabeth  ./play-bal4 map=riverlands seed=500122 level=medium n=1 minutes=40
+gold10-elizabeth-medium-4-0-a SEAT1=medium RULERS=british:elizabeth,lab:plain  ./play-bal4 map=inland-sea seed=500159 level=medium n=1 minutes=40
+gold10-elizabeth-medium-4-0-b SEAT1=medium RULERS=lab:plain,british:elizabeth  ./play-bal4 map=inland-sea seed=500159 level=medium n=1 minutes=40
+gold10-elizabeth-medium-5-0-a SEAT1=medium RULERS=british:elizabeth,lab:plain  ./play-bal4 map=twin-bays seed=500196 level=medium n=1 minutes=40
+gold10-elizabeth-medium-5-0-b SEAT1=medium RULERS=lab:plain,british:elizabeth  ./play-bal4 map=twin-bays seed=500196 level=medium n=1 minutes=40
+gold10-elizabeth-medium-0-1-a SEAT1=medium RULERS=british:elizabeth,lab:plain  ./play-bal4 map=islands seed=501012 level=medium n=1 minutes=40
+gold10-elizabeth-medium-0-1-b SEAT1=medium RULERS=lab:plain,british:elizabeth  ./play-bal4 map=islands seed=501012 level=medium n=1 minutes=40
+gold10-elizabeth-medium-1-1-a SEAT1=medium RULERS=british:elizabeth,lab:plain  ./play-bal4 map=east-west seed=501049 level=medium n=1 minutes=40
+gold10-elizabeth-medium-1-1-b SEAT1=medium RULERS=lab:plain,british:elizabeth  ./play-bal4 map=east-west seed=501049 level=medium n=1 minutes=40
+gold10-elizabeth-medium-2-1-a SEAT1=medium RULERS=british:elizabeth,lab:plain  ./play-bal4 map=north-south seed=501086 level=medium n=1 minutes=40
+gold10-elizabeth-medium-2-1-b SEAT1=medium RULERS=lab:plain,british:elizabeth  ./play-bal4 map=north-south seed=501086 level=medium n=1 minutes=40
+gold10-elizabeth-medium-3-1-a SEAT1=medium RULERS=british:elizabeth,lab:plain  ./play-bal4 map=riverlands seed=501123 level=medium n=1 minutes=40
+gold10-elizabeth-medium-3-1-b SEAT1=medium RULERS=lab:plain,british:elizabeth  ./play-bal4 map=riverlands seed=501123 level=medium n=1 minutes=40
+gold10-elizabeth-medium-4-1-a SEAT1=medium RULERS=british:elizabeth,lab:plain  ./play-bal4 map=inland-sea seed=501160 level=medium n=1 minutes=40
+gold10-elizabeth-medium-4-1-b SEAT1=medium RULERS=lab:plain,british:elizabeth  ./play-bal4 map=inland-sea seed=501160 level=medium n=1 minutes=40
+gold10-elizabeth-medium-5-1-a SEAT1=medium RULERS=british:elizabeth,lab:plain  ./play-bal4 map=twin-bays seed=501197 level=medium n=1 minutes=40
+gold10-elizabeth-medium-5-1-b SEAT1=medium RULERS=lab:plain,british:elizabeth  ./play-bal4 map=twin-bays seed=501197 level=medium n=1 minutes=40
+gold10-victoria-medium-0-0-a SEAT1=medium RULERS=british:victoria,lab:plain  ./play-bal4 map=islands seed=500011 level=medium n=1 minutes=40
+gold10-victoria-medium-0-0-b SEAT1=medium RULERS=lab:plain,british:victoria  ./play-bal4 map=islands seed=500011 level=medium n=1 minutes=40
+gold10-victoria-medium-1-0-a SEAT1=medium RULERS=british:victoria,lab:plain  ./play-bal4 map=east-west seed=500048 level=medium n=1 minutes=40
+gold10-victoria-medium-1-0-b SEAT1=medium RULERS=lab:plain,british:victoria  ./play-bal4 map=east-west seed=500048 level=medium n=1 minutes=40
+gold10-victoria-medium-2-0-a SEAT1=medium RULERS=british:victoria,lab:plain  ./play-bal4 map=north-south seed=500085 level=medium n=1 minutes=40
+gold10-victoria-medium-2-0-b SEAT1=medium RULERS=lab:plain,british:victoria  ./play-bal4 map=north-south seed=500085 level=medium n=1 minutes=40
+gold10-victoria-medium-3-0-a SEAT1=medium RULERS=british:victoria,lab:plain  ./play-bal4 map=riverlands seed=500122 level=medium n=1 minutes=40
+gold10-victoria-medium-3-0-b SEAT1=medium RULERS=lab:plain,british:victoria  ./play-bal4 map=riverlands seed=500122 level=medium n=1 minutes=40
+gold10-victoria-medium-4-0-a SEAT1=medium RULERS=british:victoria,lab:plain  ./play-bal4 map=inland-sea seed=500159 level=medium n=1 minutes=40
+gold10-victoria-medium-4-0-b SEAT1=medium RULERS=lab:plain,british:victoria  ./play-bal4 map=inland-sea seed=500159 level=medium n=1 minutes=40
+gold10-victoria-medium-5-0-a SEAT1=medium RULERS=british:victoria,lab:plain  ./play-bal4 map=twin-bays seed=500196 level=medium n=1 minutes=40
+gold10-victoria-medium-5-0-b SEAT1=medium RULERS=lab:plain,british:victoria  ./play-bal4 map=twin-bays seed=500196 level=medium n=1 minutes=40
+gold10-victoria-medium-0-1-a SEAT1=medium RULERS=british:victoria,lab:plain  ./play-bal4 map=islands seed=501012 level=medium n=1 minutes=40
+gold10-victoria-medium-0-1-b SEAT1=medium RULERS=lab:plain,british:victoria  ./play-bal4 map=islands seed=501012 level=medium n=1 minutes=40
+gold10-victoria-medium-1-1-a SEAT1=medium RULERS=british:victoria,lab:plain  ./play-bal4 map=east-west seed=501049 level=medium n=1 minutes=40
+gold10-victoria-medium-1-1-b SEAT1=medium RULERS=lab:plain,british:victoria  ./play-bal4 map=east-west seed=501049 level=medium n=1 minutes=40
+gold10-victoria-medium-2-1-a SEAT1=medium RULERS=british:victoria,lab:plain  ./play-bal4 map=north-south seed=501086 level=medium n=1 minutes=40
+gold10-victoria-medium-2-1-b SEAT1=medium RULERS=lab:plain,british:victoria  ./play-bal4 map=north-south seed=501086 level=medium n=1 minutes=40
+gold10-victoria-medium-3-1-a SEAT1=medium RULERS=british:victoria,lab:plain  ./play-bal4 map=riverlands seed=501123 level=medium n=1 minutes=40
+gold10-victoria-medium-3-1-b SEAT1=medium RULERS=lab:plain,british:victoria  ./play-bal4 map=riverlands seed=501123 level=medium n=1 minutes=40
+gold10-victoria-medium-4-1-a SEAT1=medium RULERS=british:victoria,lab:plain  ./play-bal4 map=inland-sea seed=501160 level=medium n=1 minutes=40
+gold10-victoria-medium-4-1-b SEAT1=medium RULERS=lab:plain,british:victoria  ./play-bal4 map=inland-sea seed=501160 level=medium n=1 minutes=40
+gold10-victoria-medium-5-1-a SEAT1=medium RULERS=british:victoria,lab:plain  ./play-bal4 map=twin-bays seed=501197 level=medium n=1 minutes=40
+gold10-victoria-medium-5-1-b SEAT1=medium RULERS=lab:plain,british:victoria  ./play-bal4 map=twin-bays seed=501197 level=medium n=1 minutes=40
+gold10-isabella-medium-0-0-a SEAT1=medium RULERS=spanish:isabella,lab:plain  ./play-bal4 map=islands seed=500011 level=medium n=1 minutes=40
+gold10-isabella-medium-0-0-b SEAT1=medium RULERS=lab:plain,spanish:isabella  ./play-bal4 map=islands seed=500011 level=medium n=1 minutes=40
+gold10-isabella-medium-1-0-a SEAT1=medium RULERS=spanish:isabella,lab:plain  ./play-bal4 map=east-west seed=500048 level=medium n=1 minutes=40
+gold10-isabella-medium-1-0-b SEAT1=medium RULERS=lab:plain,spanish:isabella  ./play-bal4 map=east-west seed=500048 level=medium n=1 minutes=40
+gold10-isabella-medium-2-0-a SEAT1=medium RULERS=spanish:isabella,lab:plain  ./play-bal4 map=north-south seed=500085 level=medium n=1 minutes=40
+gold10-isabella-medium-2-0-b SEAT1=medium RULERS=lab:plain,spanish:isabella  ./play-bal4 map=north-south seed=500085 level=medium n=1 minutes=40
+gold10-isabella-medium-3-0-a SEAT1=medium RULERS=spanish:isabella,lab:plain  ./play-bal4 map=riverlands seed=500122 level=medium n=1 minutes=40
+gold10-isabella-medium-3-0-b SEAT1=medium RULERS=lab:plain,spanish:isabella  ./play-bal4 map=riverlands seed=500122 level=medium n=1 minutes=40
+gold10-isabella-medium-4-0-a SEAT1=medium RULERS=spanish:isabella,lab:plain  ./play-bal4 map=inland-sea seed=500159 level=medium n=1 minutes=40
+gold10-isabella-medium-4-0-b SEAT1=medium RULERS=lab:plain,spanish:isabella  ./play-bal4 map=inland-sea seed=500159 level=medium n=1 minutes=40
+gold10-isabella-medium-5-0-a SEAT1=medium RULERS=spanish:isabella,lab:plain  ./play-bal4 map=twin-bays seed=500196 level=medium n=1 minutes=40
+gold10-isabella-medium-5-0-b SEAT1=medium RULERS=lab:plain,spanish:isabella  ./play-bal4 map=twin-bays seed=500196 level=medium n=1 minutes=40
+gold10-isabella-medium-0-1-a SEAT1=medium RULERS=spanish:isabella,lab:plain  ./play-bal4 map=islands seed=501012 level=medium n=1 minutes=40
+gold10-isabella-medium-0-1-b SEAT1=medium RULERS=lab:plain,spanish:isabella  ./play-bal4 map=islands seed=501012 level=medium n=1 minutes=40
+gold10-isabella-medium-1-1-a SEAT1=medium RULERS=spanish:isabella,lab:plain  ./play-bal4 map=east-west seed=501049 level=medium n=1 minutes=40
+gold10-isabella-medium-1-1-b SEAT1=medium RULERS=lab:plain,spanish:isabella  ./play-bal4 map=east-west seed=501049 level=medium n=1 minutes=40
+gold10-isabella-medium-2-1-a SEAT1=medium RULERS=spanish:isabella,lab:plain  ./play-bal4 map=north-south seed=501086 level=medium n=1 minutes=40
+gold10-isabella-medium-2-1-b SEAT1=medium RULERS=lab:plain,spanish:isabella  ./play-bal4 map=north-south seed=501086 level=medium n=1 minutes=40
+gold10-isabella-medium-3-1-a SEAT1=medium RULERS=spanish:isabella,lab:plain  ./play-bal4 map=riverlands seed=501123 level=medium n=1 minutes=40
+gold10-isabella-medium-3-1-b SEAT1=medium RULERS=lab:plain,spanish:isabella  ./play-bal4 map=riverlands seed=501123 level=medium n=1 minutes=40
+gold10-isabella-medium-4-1-a SEAT1=medium RULERS=spanish:isabella,lab:plain  ./play-bal4 map=inland-sea seed=501160 level=medium n=1 minutes=40
+gold10-isabella-medium-4-1-b SEAT1=medium RULERS=lab:plain,spanish:isabella  ./play-bal4 map=inland-sea seed=501160 level=medium n=1 minutes=40
+gold10-isabella-medium-5-1-a SEAT1=medium RULERS=spanish:isabella,lab:plain  ./play-bal4 map=twin-bays seed=501197 level=medium n=1 minutes=40
+gold10-isabella-medium-5-1-b SEAT1=medium RULERS=lab:plain,spanish:isabella  ./play-bal4 map=twin-bays seed=501197 level=medium n=1 minutes=40
+gold10-philip_ii-medium-0-0-a SEAT1=medium RULERS=spanish:philip_ii,lab:plain  ./play-bal4 map=islands seed=500011 level=medium n=1 minutes=40
+gold10-philip_ii-medium-0-0-b SEAT1=medium RULERS=lab:plain,spanish:philip_ii  ./play-bal4 map=islands seed=500011 level=medium n=1 minutes=40
+gold10-philip_ii-medium-1-0-a SEAT1=medium RULERS=spanish:philip_ii,lab:plain  ./play-bal4 map=east-west seed=500048 level=medium n=1 minutes=40
+gold10-philip_ii-medium-1-0-b SEAT1=medium RULERS=lab:plain,spanish:philip_ii  ./play-bal4 map=east-west seed=500048 level=medium n=1 minutes=40
+gold10-philip_ii-medium-2-0-a SEAT1=medium RULERS=spanish:philip_ii,lab:plain  ./play-bal4 map=north-south seed=500085 level=medium n=1 minutes=40
+gold10-philip_ii-medium-2-0-b SEAT1=medium RULERS=lab:plain,spanish:philip_ii  ./play-bal4 map=north-south seed=500085 level=medium n=1 minutes=40
+gold10-philip_ii-medium-3-0-a SEAT1=medium RULERS=spanish:philip_ii,lab:plain  ./play-bal4 map=riverlands seed=500122 level=medium n=1 minutes=40
+gold10-philip_ii-medium-3-0-b SEAT1=medium RULERS=lab:plain,spanish:philip_ii  ./play-bal4 map=riverlands seed=500122 level=medium n=1 minutes=40
+gold10-philip_ii-medium-4-0-a SEAT1=medium RULERS=spanish:philip_ii,lab:plain  ./play-bal4 map=inland-sea seed=500159 level=medium n=1 minutes=40
+gold10-philip_ii-medium-4-0-b SEAT1=medium RULERS=lab:plain,spanish:philip_ii  ./play-bal4 map=inland-sea seed=500159 level=medium n=1 minutes=40
+gold10-philip_ii-medium-5-0-a SEAT1=medium RULERS=spanish:philip_ii,lab:plain  ./play-bal4 map=twin-bays seed=500196 level=medium n=1 minutes=40
+gold10-philip_ii-medium-5-0-b SEAT1=medium RULERS=lab:plain,spanish:philip_ii  ./play-bal4 map=twin-bays seed=500196 level=medium n=1 minutes=40
+gold10-philip_ii-medium-0-1-a SEAT1=medium RULERS=spanish:philip_ii,lab:plain  ./play-bal4 map=islands seed=501012 level=medium n=1 minutes=40
+gold10-philip_ii-medium-0-1-b SEAT1=medium RULERS=lab:plain,spanish:philip_ii  ./play-bal4 map=islands seed=501012 level=medium n=1 minutes=40
+gold10-philip_ii-medium-1-1-a SEAT1=medium RULERS=spanish:philip_ii,lab:plain  ./play-bal4 map=east-west seed=501049 level=medium n=1 minutes=40
+gold10-philip_ii-medium-1-1-b SEAT1=medium RULERS=lab:plain,spanish:philip_ii  ./play-bal4 map=east-west seed=501049 level=medium n=1 minutes=40
+gold10-philip_ii-medium-2-1-a SEAT1=medium RULERS=spanish:philip_ii,lab:plain  ./play-bal4 map=north-south seed=501086 level=medium n=1 minutes=40
+gold10-philip_ii-medium-2-1-b SEAT1=medium RULERS=lab:plain,spanish:philip_ii  ./play-bal4 map=north-south seed=501086 level=medium n=1 minutes=40
+gold10-philip_ii-medium-3-1-a SEAT1=medium RULERS=spanish:philip_ii,lab:plain  ./play-bal4 map=riverlands seed=501123 level=medium n=1 minutes=40
+gold10-philip_ii-medium-3-1-b SEAT1=medium RULERS=lab:plain,spanish:philip_ii  ./play-bal4 map=riverlands seed=501123 level=medium n=1 minutes=40
+gold10-philip_ii-medium-4-1-a SEAT1=medium RULERS=spanish:philip_ii,lab:plain  ./play-bal4 map=inland-sea seed=501160 level=medium n=1 minutes=40
+gold10-philip_ii-medium-4-1-b SEAT1=medium RULERS=lab:plain,spanish:philip_ii  ./play-bal4 map=inland-sea seed=501160 level=medium n=1 minutes=40
+gold10-philip_ii-medium-5-1-a SEAT1=medium RULERS=spanish:philip_ii,lab:plain  ./play-bal4 map=twin-bays seed=501197 level=medium n=1 minutes=40
+gold10-philip_ii-medium-5-1-b SEAT1=medium RULERS=lab:plain,spanish:philip_ii  ./play-bal4 map=twin-bays seed=501197 level=medium n=1 minutes=40
+tax25-elizabeth-medium-0-0-a SEAT1=medium RULERS=british:elizabeth,lab:plain DATA=gold-taxes ./play-bal4 map=islands seed=500011 level=medium n=1 minutes=40
+tax25-elizabeth-medium-0-0-b SEAT1=medium RULERS=lab:plain,british:elizabeth DATA=gold-taxes ./play-bal4 map=islands seed=500011 level=medium n=1 minutes=40
+tax25-elizabeth-medium-1-0-a SEAT1=medium RULERS=british:elizabeth,lab:plain DATA=gold-taxes ./play-bal4 map=east-west seed=500048 level=medium n=1 minutes=40
+tax25-elizabeth-medium-1-0-b SEAT1=medium RULERS=lab:plain,british:elizabeth DATA=gold-taxes ./play-bal4 map=east-west seed=500048 level=medium n=1 minutes=40
+tax25-elizabeth-medium-2-0-a SEAT1=medium RULERS=british:elizabeth,lab:plain DATA=gold-taxes ./play-bal4 map=north-south seed=500085 level=medium n=1 minutes=40
+tax25-elizabeth-medium-2-0-b SEAT1=medium RULERS=lab:plain,british:elizabeth DATA=gold-taxes ./play-bal4 map=north-south seed=500085 level=medium n=1 minutes=40
+tax25-elizabeth-medium-3-0-a SEAT1=medium RULERS=british:elizabeth,lab:plain DATA=gold-taxes ./play-bal4 map=riverlands seed=500122 level=medium n=1 minutes=40
+tax25-elizabeth-medium-3-0-b SEAT1=medium RULERS=lab:plain,british:elizabeth DATA=gold-taxes ./play-bal4 map=riverlands seed=500122 level=medium n=1 minutes=40
+tax25-elizabeth-medium-4-0-a SEAT1=medium RULERS=british:elizabeth,lab:plain DATA=gold-taxes ./play-bal4 map=inland-sea seed=500159 level=medium n=1 minutes=40
+tax25-elizabeth-medium-4-0-b SEAT1=medium RULERS=lab:plain,british:elizabeth DATA=gold-taxes ./play-bal4 map=inland-sea seed=500159 level=medium n=1 minutes=40
+tax25-elizabeth-medium-5-0-a SEAT1=medium RULERS=british:elizabeth,lab:plain DATA=gold-taxes ./play-bal4 map=twin-bays seed=500196 level=medium n=1 minutes=40
+tax25-elizabeth-medium-5-0-b SEAT1=medium RULERS=lab:plain,british:elizabeth DATA=gold-taxes ./play-bal4 map=twin-bays seed=500196 level=medium n=1 minutes=40
+tax25-elizabeth-medium-0-1-a SEAT1=medium RULERS=british:elizabeth,lab:plain DATA=gold-taxes ./play-bal4 map=islands seed=501012 level=medium n=1 minutes=40
+tax25-elizabeth-medium-0-1-b SEAT1=medium RULERS=lab:plain,british:elizabeth DATA=gold-taxes ./play-bal4 map=islands seed=501012 level=medium n=1 minutes=40
+tax25-elizabeth-medium-1-1-a SEAT1=medium RULERS=british:elizabeth,lab:plain DATA=gold-taxes ./play-bal4 map=east-west seed=501049 level=medium n=1 minutes=40
+tax25-elizabeth-medium-1-1-b SEAT1=medium RULERS=lab:plain,british:elizabeth DATA=gold-taxes ./play-bal4 map=east-west seed=501049 level=medium n=1 minutes=40
+tax25-elizabeth-medium-2-1-a SEAT1=medium RULERS=british:elizabeth,lab:plain DATA=gold-taxes ./play-bal4 map=north-south seed=501086 level=medium n=1 minutes=40
+tax25-elizabeth-medium-2-1-b SEAT1=medium RULERS=lab:plain,british:elizabeth DATA=gold-taxes ./play-bal4 map=north-south seed=501086 level=medium n=1 minutes=40
+tax25-elizabeth-medium-3-1-a SEAT1=medium RULERS=british:elizabeth,lab:plain DATA=gold-taxes ./play-bal4 map=riverlands seed=501123 level=medium n=1 minutes=40
+tax25-elizabeth-medium-3-1-b SEAT1=medium RULERS=lab:plain,british:elizabeth DATA=gold-taxes ./play-bal4 map=riverlands seed=501123 level=medium n=1 minutes=40
+tax25-elizabeth-medium-4-1-a SEAT1=medium RULERS=british:elizabeth,lab:plain DATA=gold-taxes ./play-bal4 map=inland-sea seed=501160 level=medium n=1 minutes=40
+tax25-elizabeth-medium-4-1-b SEAT1=medium RULERS=lab:plain,british:elizabeth DATA=gold-taxes ./play-bal4 map=inland-sea seed=501160 level=medium n=1 minutes=40
+tax25-elizabeth-medium-5-1-a SEAT1=medium RULERS=british:elizabeth,lab:plain DATA=gold-taxes ./play-bal4 map=twin-bays seed=501197 level=medium n=1 minutes=40
+tax25-elizabeth-medium-5-1-b SEAT1=medium RULERS=lab:plain,british:elizabeth DATA=gold-taxes ./play-bal4 map=twin-bays seed=501197 level=medium n=1 minutes=40
+tax25-victoria-medium-0-0-a SEAT1=medium RULERS=british:victoria,lab:plain DATA=gold-taxes ./play-bal4 map=islands seed=500011 level=medium n=1 minutes=40
+tax25-victoria-medium-0-0-b SEAT1=medium RULERS=lab:plain,british:victoria DATA=gold-taxes ./play-bal4 map=islands seed=500011 level=medium n=1 minutes=40
+tax25-victoria-medium-1-0-a SEAT1=medium RULERS=british:victoria,lab:plain DATA=gold-taxes ./play-bal4 map=east-west seed=500048 level=medium n=1 minutes=40
+tax25-victoria-medium-1-0-b SEAT1=medium RULERS=lab:plain,british:victoria DATA=gold-taxes ./play-bal4 map=east-west seed=500048 level=medium n=1 minutes=40
+tax25-victoria-medium-2-0-a SEAT1=medium RULERS=british:victoria,lab:plain DATA=gold-taxes ./play-bal4 map=north-south seed=500085 level=medium n=1 minutes=40
+tax25-victoria-medium-2-0-b SEAT1=medium RULERS=lab:plain,british:victoria DATA=gold-taxes ./play-bal4 map=north-south seed=500085 level=medium n=1 minutes=40
+tax25-victoria-medium-3-0-a SEAT1=medium RULERS=british:victoria,lab:plain DATA=gold-taxes ./play-bal4 map=riverlands seed=500122 level=medium n=1 minutes=40
+tax25-victoria-medium-3-0-b SEAT1=medium RULERS=lab:plain,british:victoria DATA=gold-taxes ./play-bal4 map=riverlands seed=500122 level=medium n=1 minutes=40
+tax25-victoria-medium-4-0-a SEAT1=medium RULERS=british:victoria,lab:plain DATA=gold-taxes ./play-bal4 map=inland-sea seed=500159 level=medium n=1 minutes=40
+tax25-victoria-medium-4-0-b SEAT1=medium RULERS=lab:plain,british:victoria DATA=gold-taxes ./play-bal4 map=inland-sea seed=500159 level=medium n=1 minutes=40
+tax25-victoria-medium-5-0-a SEAT1=medium RULERS=british:victoria,lab:plain DATA=gold-taxes ./play-bal4 map=twin-bays seed=500196 level=medium n=1 minutes=40
+tax25-victoria-medium-5-0-b SEAT1=medium RULERS=lab:plain,british:victoria DATA=gold-taxes ./play-bal4 map=twin-bays seed=500196 level=medium n=1 minutes=40
+tax25-victoria-medium-0-1-a SEAT1=medium RULERS=british:victoria,lab:plain DATA=gold-taxes ./play-bal4 map=islands seed=501012 level=medium n=1 minutes=40
+tax25-victoria-medium-0-1-b SEAT1=medium RULERS=lab:plain,british:victoria DATA=gold-taxes ./play-bal4 map=islands seed=501012 level=medium n=1 minutes=40
+tax25-victoria-medium-1-1-a SEAT1=medium RULERS=british:victoria,lab:plain DATA=gold-taxes ./play-bal4 map=east-west seed=501049 level=medium n=1 minutes=40
+tax25-victoria-medium-1-1-b SEAT1=medium RULERS=lab:plain,british:victoria DATA=gold-taxes ./play-bal4 map=east-west seed=501049 level=medium n=1 minutes=40
+tax25-victoria-medium-2-1-a SEAT1=medium RULERS=british:victoria,lab:plain DATA=gold-taxes ./play-bal4 map=north-south seed=501086 level=medium n=1 minutes=40
+tax25-victoria-medium-2-1-b SEAT1=medium RULERS=lab:plain,british:victoria DATA=gold-taxes ./play-bal4 map=north-south seed=501086 level=medium n=1 minutes=40
+tax25-victoria-medium-3-1-a SEAT1=medium RULERS=british:victoria,lab:plain DATA=gold-taxes ./play-bal4 map=riverlands seed=501123 level=medium n=1 minutes=40
+tax25-victoria-medium-3-1-b SEAT1=medium RULERS=lab:plain,british:victoria DATA=gold-taxes ./play-bal4 map=riverlands seed=501123 level=medium n=1 minutes=40
+tax25-victoria-medium-4-1-a SEAT1=medium RULERS=british:victoria,lab:plain DATA=gold-taxes ./play-bal4 map=inland-sea seed=501160 level=medium n=1 minutes=40
+tax25-victoria-medium-4-1-b SEAT1=medium RULERS=lab:plain,british:victoria DATA=gold-taxes ./play-bal4 map=inland-sea seed=501160 level=medium n=1 minutes=40
+tax25-victoria-medium-5-1-a SEAT1=medium RULERS=british:victoria,lab:plain DATA=gold-taxes ./play-bal4 map=twin-bays seed=501197 level=medium n=1 minutes=40
+tax25-victoria-medium-5-1-b SEAT1=medium RULERS=lab:plain,british:victoria DATA=gold-taxes ./play-bal4 map=twin-bays seed=501197 level=medium n=1 minutes=40
+both-isabella-medium-0-0-a SEAT1=medium RULERS=spanish:isabella,lab:plain DATA=spanish-start+gold-taxes ./play-bal4 map=islands seed=500011 level=medium n=1 minutes=40
+both-isabella-medium-0-0-b SEAT1=medium RULERS=lab:plain,spanish:isabella DATA=spanish-start+gold-taxes ./play-bal4 map=islands seed=500011 level=medium n=1 minutes=40
+both-isabella-medium-1-0-a SEAT1=medium RULERS=spanish:isabella,lab:plain DATA=spanish-start+gold-taxes ./play-bal4 map=east-west seed=500048 level=medium n=1 minutes=40
+both-isabella-medium-1-0-b SEAT1=medium RULERS=lab:plain,spanish:isabella DATA=spanish-start+gold-taxes ./play-bal4 map=east-west seed=500048 level=medium n=1 minutes=40
+both-isabella-medium-2-0-a SEAT1=medium RULERS=spanish:isabella,lab:plain DATA=spanish-start+gold-taxes ./play-bal4 map=north-south seed=500085 level=medium n=1 minutes=40
+both-isabella-medium-2-0-b SEAT1=medium RULERS=lab:plain,spanish:isabella DATA=spanish-start+gold-taxes ./play-bal4 map=north-south seed=500085 level=medium n=1 minutes=40
+both-isabella-medium-3-0-a SEAT1=medium RULERS=spanish:isabella,lab:plain DATA=spanish-start+gold-taxes ./play-bal4 map=riverlands seed=500122 level=medium n=1 minutes=40
+both-isabella-medium-3-0-b SEAT1=medium RULERS=lab:plain,spanish:isabella DATA=spanish-start+gold-taxes ./play-bal4 map=riverlands seed=500122 level=medium n=1 minutes=40
+both-isabella-medium-4-0-a SEAT1=medium RULERS=spanish:isabella,lab:plain DATA=spanish-start+gold-taxes ./play-bal4 map=inland-sea seed=500159 level=medium n=1 minutes=40
+both-isabella-medium-4-0-b SEAT1=medium RULERS=lab:plain,spanish:isabella DATA=spanish-start+gold-taxes ./play-bal4 map=inland-sea seed=500159 level=medium n=1 minutes=40
+both-isabella-medium-5-0-a SEAT1=medium RULERS=spanish:isabella,lab:plain DATA=spanish-start+gold-taxes ./play-bal4 map=twin-bays seed=500196 level=medium n=1 minutes=40
+both-isabella-medium-5-0-b SEAT1=medium RULERS=lab:plain,spanish:isabella DATA=spanish-start+gold-taxes ./play-bal4 map=twin-bays seed=500196 level=medium n=1 minutes=40
+both-isabella-medium-0-1-a SEAT1=medium RULERS=spanish:isabella,lab:plain DATA=spanish-start+gold-taxes ./play-bal4 map=islands seed=501012 level=medium n=1 minutes=40
+both-isabella-medium-0-1-b SEAT1=medium RULERS=lab:plain,spanish:isabella DATA=spanish-start+gold-taxes ./play-bal4 map=islands seed=501012 level=medium n=1 minutes=40
+both-isabella-medium-1-1-a SEAT1=medium RULERS=spanish:isabella,lab:plain DATA=spanish-start+gold-taxes ./play-bal4 map=east-west seed=501049 level=medium n=1 minutes=40
+both-isabella-medium-1-1-b SEAT1=medium RULERS=lab:plain,spanish:isabella DATA=spanish-start+gold-taxes ./play-bal4 map=east-west seed=501049 level=medium n=1 minutes=40
+both-isabella-medium-2-1-a SEAT1=medium RULERS=spanish:isabella,lab:plain DATA=spanish-start+gold-taxes ./play-bal4 map=north-south seed=501086 level=medium n=1 minutes=40
+both-isabella-medium-2-1-b SEAT1=medium RULERS=lab:plain,spanish:isabella DATA=spanish-start+gold-taxes ./play-bal4 map=north-south seed=501086 level=medium n=1 minutes=40
+both-isabella-medium-3-1-a SEAT1=medium RULERS=spanish:isabella,lab:plain DATA=spanish-start+gold-taxes ./play-bal4 map=riverlands seed=501123 level=medium n=1 minutes=40
+both-isabella-medium-3-1-b SEAT1=medium RULERS=lab:plain,spanish:isabella DATA=spanish-start+gold-taxes ./play-bal4 map=riverlands seed=501123 level=medium n=1 minutes=40
+both-isabella-medium-4-1-a SEAT1=medium RULERS=spanish:isabella,lab:plain DATA=spanish-start+gold-taxes ./play-bal4 map=inland-sea seed=501160 level=medium n=1 minutes=40
+both-isabella-medium-4-1-b SEAT1=medium RULERS=lab:plain,spanish:isabella DATA=spanish-start+gold-taxes ./play-bal4 map=inland-sea seed=501160 level=medium n=1 minutes=40
+both-isabella-medium-5-1-a SEAT1=medium RULERS=spanish:isabella,lab:plain DATA=spanish-start+gold-taxes ./play-bal4 map=twin-bays seed=501197 level=medium n=1 minutes=40
+both-isabella-medium-5-1-b SEAT1=medium RULERS=lab:plain,spanish:isabella DATA=spanish-start+gold-taxes ./play-bal4 map=twin-bays seed=501197 level=medium n=1 minutes=40
+both-philip_ii-medium-0-0-a SEAT1=medium RULERS=spanish:philip_ii,lab:plain DATA=spanish-start+gold-taxes ./play-bal4 map=islands seed=500011 level=medium n=1 minutes=40
+both-philip_ii-medium-0-0-b SEAT1=medium RULERS=lab:plain,spanish:philip_ii DATA=spanish-start+gold-taxes ./play-bal4 map=islands seed=500011 level=medium n=1 minutes=40
+both-philip_ii-medium-1-0-a SEAT1=medium RULERS=spanish:philip_ii,lab:plain DATA=spanish-start+gold-taxes ./play-bal4 map=east-west seed=500048 level=medium n=1 minutes=40
+both-philip_ii-medium-1-0-b SEAT1=medium RULERS=lab:plain,spanish:philip_ii DATA=spanish-start+gold-taxes ./play-bal4 map=east-west seed=500048 level=medium n=1 minutes=40
+both-philip_ii-medium-2-0-a SEAT1=medium RULERS=spanish:philip_ii,lab:plain DATA=spanish-start+gold-taxes ./play-bal4 map=north-south seed=500085 level=medium n=1 minutes=40
+both-philip_ii-medium-2-0-b SEAT1=medium RULERS=lab:plain,spanish:philip_ii DATA=spanish-start+gold-taxes ./play-bal4 map=north-south seed=500085 level=medium n=1 minutes=40
+both-philip_ii-medium-3-0-a SEAT1=medium RULERS=spanish:philip_ii,lab:plain DATA=spanish-start+gold-taxes ./play-bal4 map=riverlands seed=500122 level=medium n=1 minutes=40
+both-philip_ii-medium-3-0-b SEAT1=medium RULERS=lab:plain,spanish:philip_ii DATA=spanish-start+gold-taxes ./play-bal4 map=riverlands seed=500122 level=medium n=1 minutes=40
+both-philip_ii-medium-4-0-a SEAT1=medium RULERS=spanish:philip_ii,lab:plain DATA=spanish-start+gold-taxes ./play-bal4 map=inland-sea seed=500159 level=medium n=1 minutes=40
+both-philip_ii-medium-4-0-b SEAT1=medium RULERS=lab:plain,spanish:philip_ii DATA=spanish-start+gold-taxes ./play-bal4 map=inland-sea seed=500159 level=medium n=1 minutes=40
+both-philip_ii-medium-5-0-a SEAT1=medium RULERS=spanish:philip_ii,lab:plain DATA=spanish-start+gold-taxes ./play-bal4 map=twin-bays seed=500196 level=medium n=1 minutes=40
+both-philip_ii-medium-5-0-b SEAT1=medium RULERS=lab:plain,spanish:philip_ii DATA=spanish-start+gold-taxes ./play-bal4 map=twin-bays seed=500196 level=medium n=1 minutes=40
+both-philip_ii-medium-0-1-a SEAT1=medium RULERS=spanish:philip_ii,lab:plain DATA=spanish-start+gold-taxes ./play-bal4 map=islands seed=501012 level=medium n=1 minutes=40
+both-philip_ii-medium-0-1-b SEAT1=medium RULERS=lab:plain,spanish:philip_ii DATA=spanish-start+gold-taxes ./play-bal4 map=islands seed=501012 level=medium n=1 minutes=40
+both-philip_ii-medium-1-1-a SEAT1=medium RULERS=spanish:philip_ii,lab:plain DATA=spanish-start+gold-taxes ./play-bal4 map=east-west seed=501049 level=medium n=1 minutes=40
+both-philip_ii-medium-1-1-b SEAT1=medium RULERS=lab:plain,spanish:philip_ii DATA=spanish-start+gold-taxes ./play-bal4 map=east-west seed=501049 level=medium n=1 minutes=40
+both-philip_ii-medium-2-1-a SEAT1=medium RULERS=spanish:philip_ii,lab:plain DATA=spanish-start+gold-taxes ./play-bal4 map=north-south seed=501086 level=medium n=1 minutes=40
+both-philip_ii-medium-2-1-b SEAT1=medium RULERS=lab:plain,spanish:philip_ii DATA=spanish-start+gold-taxes ./play-bal4 map=north-south seed=501086 level=medium n=1 minutes=40
+both-philip_ii-medium-3-1-a SEAT1=medium RULERS=spanish:philip_ii,lab:plain DATA=spanish-start+gold-taxes ./play-bal4 map=riverlands seed=501123 level=medium n=1 minutes=40
+both-philip_ii-medium-3-1-b SEAT1=medium RULERS=lab:plain,spanish:philip_ii DATA=spanish-start+gold-taxes ./play-bal4 map=riverlands seed=501123 level=medium n=1 minutes=40
+both-philip_ii-medium-4-1-a SEAT1=medium RULERS=spanish:philip_ii,lab:plain DATA=spanish-start+gold-taxes ./play-bal4 map=inland-sea seed=501160 level=medium n=1 minutes=40
+both-philip_ii-medium-4-1-b SEAT1=medium RULERS=lab:plain,spanish:philip_ii DATA=spanish-start+gold-taxes ./play-bal4 map=inland-sea seed=501160 level=medium n=1 minutes=40
+both-philip_ii-medium-5-1-a SEAT1=medium RULERS=spanish:philip_ii,lab:plain DATA=spanish-start+gold-taxes ./play-bal4 map=twin-bays seed=501197 level=medium n=1 minutes=40
+both-philip_ii-medium-5-1-b SEAT1=medium RULERS=lab:plain,spanish:philip_ii DATA=spanish-start+gold-taxes ./play-bal4 map=twin-bays seed=501197 level=medium n=1 minutes=40
+colossus-was-hard-0-0-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus ./play-bal4 map=islands seed=700011 level=hard n=1 minutes=60
+colossus-was-hard-0-0-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus ./play-bal4 map=islands seed=700011 level=hard n=1 minutes=60
+colossus-was-hard-0-1-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus ./play-bal4 map=islands seed=700012 level=hard n=1 minutes=60
+colossus-was-hard-0-1-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus ./play-bal4 map=islands seed=700012 level=hard n=1 minutes=60
+colossus-was-hard-0-2-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus ./play-bal4 map=islands seed=700013 level=hard n=1 minutes=60
+colossus-was-hard-0-2-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus ./play-bal4 map=islands seed=700013 level=hard n=1 minutes=60
+colossus-was-hard-0-3-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus ./play-bal4 map=islands seed=700014 level=hard n=1 minutes=60
+colossus-was-hard-0-3-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus ./play-bal4 map=islands seed=700014 level=hard n=1 minutes=60
+colossus-was-hard-1-0-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus ./play-bal4 map=east-west seed=700048 level=hard n=1 minutes=60
+colossus-was-hard-1-0-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus ./play-bal4 map=east-west seed=700048 level=hard n=1 minutes=60
+colossus-was-hard-1-1-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus ./play-bal4 map=east-west seed=700049 level=hard n=1 minutes=60
+colossus-was-hard-1-1-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus ./play-bal4 map=east-west seed=700049 level=hard n=1 minutes=60
+colossus-was-hard-1-2-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus ./play-bal4 map=east-west seed=700050 level=hard n=1 minutes=60
+colossus-was-hard-1-2-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus ./play-bal4 map=east-west seed=700050 level=hard n=1 minutes=60
+colossus-was-hard-1-3-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus ./play-bal4 map=east-west seed=700051 level=hard n=1 minutes=60
+colossus-was-hard-1-3-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus ./play-bal4 map=east-west seed=700051 level=hard n=1 minutes=60
+colossus-was-hard-2-0-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus ./play-bal4 map=north-south seed=700085 level=hard n=1 minutes=60
+colossus-was-hard-2-0-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus ./play-bal4 map=north-south seed=700085 level=hard n=1 minutes=60
+colossus-was-hard-2-1-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus ./play-bal4 map=north-south seed=700086 level=hard n=1 minutes=60
+colossus-was-hard-2-1-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus ./play-bal4 map=north-south seed=700086 level=hard n=1 minutes=60
+colossus-was-hard-2-2-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus ./play-bal4 map=north-south seed=700087 level=hard n=1 minutes=60
+colossus-was-hard-2-2-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus ./play-bal4 map=north-south seed=700087 level=hard n=1 minutes=60
+colossus-was-hard-2-3-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus ./play-bal4 map=north-south seed=700088 level=hard n=1 minutes=60
+colossus-was-hard-2-3-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus ./play-bal4 map=north-south seed=700088 level=hard n=1 minutes=60
+colossus-was-hard-3-0-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus ./play-bal4 map=inland-sea seed=700122 level=hard n=1 minutes=60
+colossus-was-hard-3-0-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus ./play-bal4 map=inland-sea seed=700122 level=hard n=1 minutes=60
+colossus-was-hard-3-1-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus ./play-bal4 map=inland-sea seed=700123 level=hard n=1 minutes=60
+colossus-was-hard-3-1-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus ./play-bal4 map=inland-sea seed=700123 level=hard n=1 minutes=60
+colossus-was-hard-3-2-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus ./play-bal4 map=inland-sea seed=700124 level=hard n=1 minutes=60
+colossus-was-hard-3-2-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus ./play-bal4 map=inland-sea seed=700124 level=hard n=1 minutes=60
+colossus-was-hard-3-3-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus ./play-bal4 map=inland-sea seed=700125 level=hard n=1 minutes=60
+colossus-was-hard-3-3-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus ./play-bal4 map=inland-sea seed=700125 level=hard n=1 minutes=60
+colossus-was-hard-4-0-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus ./play-bal4 map=twin-bays seed=700159 level=hard n=1 minutes=60
+colossus-was-hard-4-0-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus ./play-bal4 map=twin-bays seed=700159 level=hard n=1 minutes=60
+colossus-was-hard-4-1-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus ./play-bal4 map=twin-bays seed=700160 level=hard n=1 minutes=60
+colossus-was-hard-4-1-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus ./play-bal4 map=twin-bays seed=700160 level=hard n=1 minutes=60
+colossus-was-hard-4-2-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus ./play-bal4 map=twin-bays seed=700161 level=hard n=1 minutes=60
+colossus-was-hard-4-2-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus ./play-bal4 map=twin-bays seed=700161 level=hard n=1 minutes=60
+colossus-was-hard-4-3-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus ./play-bal4 map=twin-bays seed=700162 level=hard n=1 minutes=60
+colossus-was-hard-4-3-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus ./play-bal4 map=twin-bays seed=700162 level=hard n=1 minutes=60
+colossus-was-hard-5-0-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus ./play-bal4 map=riverlands seed=700196 level=hard n=1 minutes=60
+colossus-was-hard-5-0-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus ./play-bal4 map=riverlands seed=700196 level=hard n=1 minutes=60
+colossus-was-hard-5-1-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus ./play-bal4 map=riverlands seed=700197 level=hard n=1 minutes=60
+colossus-was-hard-5-1-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus ./play-bal4 map=riverlands seed=700197 level=hard n=1 minutes=60
+colossus-was-hard-5-2-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus ./play-bal4 map=riverlands seed=700198 level=hard n=1 minutes=60
+colossus-was-hard-5-2-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus ./play-bal4 map=riverlands seed=700198 level=hard n=1 minutes=60
+colossus-was-hard-5-3-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus ./play-bal4 map=riverlands seed=700199 level=hard n=1 minutes=60
+colossus-was-hard-5-3-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus ./play-bal4 map=riverlands seed=700199 level=hard n=1 minutes=60
+colossus-now-hard-0-0-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus DATA=wonders-gold ./play-bal4 map=islands seed=700011 level=hard n=1 minutes=60
+colossus-now-hard-0-0-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus DATA=wonders-gold ./play-bal4 map=islands seed=700011 level=hard n=1 minutes=60
+colossus-now-hard-0-1-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus DATA=wonders-gold ./play-bal4 map=islands seed=700012 level=hard n=1 minutes=60
+colossus-now-hard-0-1-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus DATA=wonders-gold ./play-bal4 map=islands seed=700012 level=hard n=1 minutes=60
+colossus-now-hard-0-2-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus DATA=wonders-gold ./play-bal4 map=islands seed=700013 level=hard n=1 minutes=60
+colossus-now-hard-0-2-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus DATA=wonders-gold ./play-bal4 map=islands seed=700013 level=hard n=1 minutes=60
+colossus-now-hard-0-3-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus DATA=wonders-gold ./play-bal4 map=islands seed=700014 level=hard n=1 minutes=60
+colossus-now-hard-0-3-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus DATA=wonders-gold ./play-bal4 map=islands seed=700014 level=hard n=1 minutes=60
+colossus-now-hard-1-0-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus DATA=wonders-gold ./play-bal4 map=east-west seed=700048 level=hard n=1 minutes=60
+colossus-now-hard-1-0-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus DATA=wonders-gold ./play-bal4 map=east-west seed=700048 level=hard n=1 minutes=60
+colossus-now-hard-1-1-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus DATA=wonders-gold ./play-bal4 map=east-west seed=700049 level=hard n=1 minutes=60
+colossus-now-hard-1-1-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus DATA=wonders-gold ./play-bal4 map=east-west seed=700049 level=hard n=1 minutes=60
+colossus-now-hard-1-2-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus DATA=wonders-gold ./play-bal4 map=east-west seed=700050 level=hard n=1 minutes=60
+colossus-now-hard-1-2-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus DATA=wonders-gold ./play-bal4 map=east-west seed=700050 level=hard n=1 minutes=60
+colossus-now-hard-1-3-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus DATA=wonders-gold ./play-bal4 map=east-west seed=700051 level=hard n=1 minutes=60
+colossus-now-hard-1-3-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus DATA=wonders-gold ./play-bal4 map=east-west seed=700051 level=hard n=1 minutes=60
+colossus-now-hard-2-0-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus DATA=wonders-gold ./play-bal4 map=north-south seed=700085 level=hard n=1 minutes=60
+colossus-now-hard-2-0-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus DATA=wonders-gold ./play-bal4 map=north-south seed=700085 level=hard n=1 minutes=60
+colossus-now-hard-2-1-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus DATA=wonders-gold ./play-bal4 map=north-south seed=700086 level=hard n=1 minutes=60
+colossus-now-hard-2-1-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus DATA=wonders-gold ./play-bal4 map=north-south seed=700086 level=hard n=1 minutes=60
+colossus-now-hard-2-2-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus DATA=wonders-gold ./play-bal4 map=north-south seed=700087 level=hard n=1 minutes=60
+colossus-now-hard-2-2-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus DATA=wonders-gold ./play-bal4 map=north-south seed=700087 level=hard n=1 minutes=60
+colossus-now-hard-2-3-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus DATA=wonders-gold ./play-bal4 map=north-south seed=700088 level=hard n=1 minutes=60
+colossus-now-hard-2-3-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus DATA=wonders-gold ./play-bal4 map=north-south seed=700088 level=hard n=1 minutes=60
+colossus-now-hard-3-0-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus DATA=wonders-gold ./play-bal4 map=inland-sea seed=700122 level=hard n=1 minutes=60
+colossus-now-hard-3-0-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus DATA=wonders-gold ./play-bal4 map=inland-sea seed=700122 level=hard n=1 minutes=60
+colossus-now-hard-3-1-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus DATA=wonders-gold ./play-bal4 map=inland-sea seed=700123 level=hard n=1 minutes=60
+colossus-now-hard-3-1-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus DATA=wonders-gold ./play-bal4 map=inland-sea seed=700123 level=hard n=1 minutes=60
+colossus-now-hard-3-2-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus DATA=wonders-gold ./play-bal4 map=inland-sea seed=700124 level=hard n=1 minutes=60
+colossus-now-hard-3-2-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus DATA=wonders-gold ./play-bal4 map=inland-sea seed=700124 level=hard n=1 minutes=60
+colossus-now-hard-3-3-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus DATA=wonders-gold ./play-bal4 map=inland-sea seed=700125 level=hard n=1 minutes=60
+colossus-now-hard-3-3-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus DATA=wonders-gold ./play-bal4 map=inland-sea seed=700125 level=hard n=1 minutes=60
+colossus-now-hard-4-0-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus DATA=wonders-gold ./play-bal4 map=twin-bays seed=700159 level=hard n=1 minutes=60
+colossus-now-hard-4-0-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus DATA=wonders-gold ./play-bal4 map=twin-bays seed=700159 level=hard n=1 minutes=60
+colossus-now-hard-4-1-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus DATA=wonders-gold ./play-bal4 map=twin-bays seed=700160 level=hard n=1 minutes=60
+colossus-now-hard-4-1-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus DATA=wonders-gold ./play-bal4 map=twin-bays seed=700160 level=hard n=1 minutes=60
+colossus-now-hard-4-2-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus DATA=wonders-gold ./play-bal4 map=twin-bays seed=700161 level=hard n=1 minutes=60
+colossus-now-hard-4-2-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus DATA=wonders-gold ./play-bal4 map=twin-bays seed=700161 level=hard n=1 minutes=60
+colossus-now-hard-4-3-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus DATA=wonders-gold ./play-bal4 map=twin-bays seed=700162 level=hard n=1 minutes=60
+colossus-now-hard-4-3-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus DATA=wonders-gold ./play-bal4 map=twin-bays seed=700162 level=hard n=1 minutes=60
+colossus-now-hard-5-0-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus DATA=wonders-gold ./play-bal4 map=riverlands seed=700196 level=hard n=1 minutes=60
+colossus-now-hard-5-0-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus DATA=wonders-gold ./play-bal4 map=riverlands seed=700196 level=hard n=1 minutes=60
+colossus-now-hard-5-1-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus DATA=wonders-gold ./play-bal4 map=riverlands seed=700197 level=hard n=1 minutes=60
+colossus-now-hard-5-1-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus DATA=wonders-gold ./play-bal4 map=riverlands seed=700197 level=hard n=1 minutes=60
+colossus-now-hard-5-2-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus DATA=wonders-gold ./play-bal4 map=riverlands seed=700198 level=hard n=1 minutes=60
+colossus-now-hard-5-2-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus DATA=wonders-gold ./play-bal4 map=riverlands seed=700198 level=hard n=1 minutes=60
+colossus-now-hard-5-3-n1 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=1:Colossus DATA=wonders-gold ./play-bal4 map=riverlands seed=700199 level=hard n=1 minutes=60
+colossus-now-hard-5-3-n2 SEAT1=hard RULERS=lab:plain,lab:plain FIRST=2:Colossus DATA=wonders-gold ./play-bal4 map=riverlands seed=700199 level=hard n=1 minutes=60
