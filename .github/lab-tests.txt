@@ -1,0 +1,2 @@
+client net::line::picture --ignored --nocapture --test-threads 2
+client net::line::broken --ignored --nocapture --test-threads 5
