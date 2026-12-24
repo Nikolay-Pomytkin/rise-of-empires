@@ -43,6 +43,43 @@ fn a_style_pays_for_what_it_has_more_of_with_less_of_something_else() {
 }
 
 #[test]
+fn a_warmonger_who_has_not_won_after_ten_minutes_of_war_settles_down() {
+    let mut table = Table::new();
+    in_age(&mut table, "industrial_age");
+    table.state.population_cap = 200;
+    // The army it aims for, the part that comes first, and its citizens.
+    let aims = |profile: &AiProfile, now| {
+        let mut aims = [0; 3];
+        turn_orders_as(&table, profile, |turn| {
+            turn.now = now;
+            aims = [
+                turn.army_wanted(),
+                turn.army_floor(),
+                turn.citizens_wanted(),
+            ];
+        });
+        aims
+    };
+    for level in LEVELS {
+        let own = AiProfile::for_difficulty(level);
+        for style in [Expansionist, Isolationist, Merchant] {
+            assert_eq!(own.specialize(style).settled, None, "{style:?}");
+        }
+        let war = own.specialize(Warmonger);
+        let then = war.first_attack + 10 * 60 * 20;
+        let [usual, at_war, later] = [aims(&own, then), aims(&war, then - 1), aims(&war, then)];
+        // Many soldiers for few hands, and then as many hands as anybody
+        // with a few more soldiers.
+        for soldiers in [0, 1] {
+            assert!(usual[soldiers] < later[soldiers], "{level:?}");
+            assert!(later[soldiers] < at_war[soldiers], "{level:?}");
+        }
+        assert!(at_war[2] < usual[2], "{level:?}");
+        assert_eq!(later[2], usual[2], "{level:?}");
+    }
+}
+
+#[test]
 fn the_tutorials_rival_stays_at_home() {
     let rival = AiProfile::for_opponent(AiDifficulty::Peaceful, 7, PlayerId(2));
     assert_eq!(rival.specialize(Balanced).first_attack, u64::MAX);

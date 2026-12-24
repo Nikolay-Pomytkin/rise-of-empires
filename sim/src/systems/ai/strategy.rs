@@ -10,6 +10,24 @@ const MINUTE: i64 = 60 * 20;
 /// settlement to trade with.
 const CLAIMS_ANOTHER_FROM: u32 = 4;
 
+/// A warmonger's war years: they are over this long after it may first set
+/// out, in ticks. A longer match is won by whoever has the hands to pay for
+/// it.
+const WAR_YEARS: u64 = 10 * 60 * 20;
+/// The part of its level's share of the population cap that goes to its
+/// soldiers from then on, in percent. Its workforce is its level's.
+const ARMY_IN_PEACE: u32 = 115;
+
+/// The shares of the population cap for soldiers and for workers that an
+/// opponent goes over to in the course of a match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Settled {
+    /// The tick from which on.
+    pub from: u64,
+    pub army_share: u32,
+    pub work_share: u32,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Strategy {
     Balanced,
@@ -71,6 +89,7 @@ impl AiProfile {
         self.strategy = strategy;
         let bend = strategy.bend();
         let part = |n: u32, percent: u32| (n * percent + 50) / 100;
+        let of_its_level = (self.army_share, self.work_share);
         self.soldiers = part(self.soldiers, bend.soldiers).max(1);
         self.army_share = part(self.army_share, bend.army);
         self.work_share = part(self.work_share, bend.work);
@@ -102,6 +121,11 @@ impl AiProfile {
                 self.improves_first = false;
                 self.barracks_lead = 2;
                 self.work[0].1 = 10;
+                self.settled = Some(Settled {
+                    from: self.first_attack.saturating_add(WAR_YEARS),
+                    army_share: part(of_its_level.0, ARMY_IN_PEACE),
+                    work_share: of_its_level.1,
+                });
             }
         }
         self

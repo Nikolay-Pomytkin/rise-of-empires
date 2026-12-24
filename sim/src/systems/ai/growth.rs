@@ -50,6 +50,11 @@ impl Turn<'_> {
         self.state.population_cap
     }
 
+    /// What it has gone over to, if it has by now.
+    fn settled(&self) -> Option<Settled> {
+        self.profile.settled.filter(|then| self.now >= then.from)
+    }
+
     /// The army it aims for now, in places under its population cap: its
     /// opening number in the first age, and from then on a share of the cap
     /// that grows to its level's ([`AiProfile::army_share`]) by the
@@ -57,13 +62,16 @@ impl Turn<'_> {
     pub(super) fn army_wanted(&self) -> u32 {
         let opening = self.profile.soldiers;
         let age = self.age_order();
-        if age <= 1 || self.profile.army_share == 0 {
+        let grown_share = self
+            .settled()
+            .map_or(self.profile.army_share, |then| then.army_share);
+        if age <= 1 || grown_share == 0 {
             return opening;
         }
         let first_cap = self.rules.data.tech_tree.first_age().population_cap.max(1);
         let from = opening * 100 / first_cap;
         let (steps, grown) = (GROWN_BY - 1, (age - 1).min(GROWN_BY - 1));
-        let share = (from * (steps - grown) + self.profile.army_share * grown) / steps;
+        let share = (from * (steps - grown) + grown_share * grown) / steps;
         (self.room() * share / 100).max(opening)
     }
 
@@ -109,6 +117,7 @@ impl Turn<'_> {
             };
         }
         let lean = match self.profile.strategy {
+            Strategy::Warmonger if self.settled().is_some() => FLOOR + 5,
             Strategy::Warmonger => FLOOR + 15,
             Strategy::Merchant | Strategy::Isolationist => FLOOR - 10,
             Strategy::Expansionist | Strategy::Balanced => FLOOR,
@@ -146,7 +155,10 @@ impl Turn<'_> {
         if self.profile.work_share == 0 && self.age_order() > 1 {
             steady += ADVANCING_CITIZENS;
         }
-        let (room, mut share) = (self.room(), self.profile.work_share);
+        let room = self.room();
+        let mut share = self
+            .settled()
+            .map_or(self.profile.work_share, |then| then.work_share);
         let to_go = GROWN_BY.saturating_sub(self.age_order());
         share += share * FIRST_HANDS * to_go / (100 * (GROWN_BY - 1));
         let first = room.min(FULL_HOUSE);

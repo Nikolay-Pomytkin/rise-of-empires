@@ -402,7 +402,7 @@ The fog of war hides you from them, as it hides them from you. An opponent sees 
 
 On Medium and Hard, an opponent plays in the style that suits its empire and its leader:
 
-- A **Warmonger** goes to war first. It opens with half as many soldiers again, sets out three minutes sooner and waits least for a better chance. It favors early barracks and cavalry, and has fewer citizens than the others to pay for it all.
+- A **Warmonger** goes to war first. It opens with half as many soldiers again, sets out three minutes sooner and waits least for a better chance. It favors early barracks and cavalry, and has fewer citizens than the others to pay for it all. If it hasn't won after ten minutes of war, it puts as many to work as they do and keeps only a few more soldiers.
 - An **Expansionist** wants land. It claims its next city as soon as half its army is up, and on Medium founds one more than the others do. Its army is smaller than usual and sets out five minutes later.
 - An **Isolationist** stays at home for six minutes more. It improves its city before its army, puts up a temple early, and leaves a quarter of its soldiers at home when it attacks.
 - A **Merchant** grows rich first. It keeps a small guard and the most citizens, trades even when fishing is possible, and starts no war of its own for ten minutes more.

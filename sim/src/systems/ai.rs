@@ -36,7 +36,7 @@ use land::Standing;
 #[cfg(test)]
 pub(crate) use muster::{answer_to, expected};
 use scouts::Scouting;
-pub use strategy::Strategy;
+pub use strategy::{Settled, Strategy};
 use tactics::{ids, Campaign};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -78,6 +78,9 @@ pub struct AiProfile {
     /// population cap, where that is more than [`Self::citizens`] and the
     /// few each age adds (`Turn::citizens_wanted`).
     pub work_share: u32,
+    /// What those two shares are later on, if they change: a warmonger's do
+    /// ([`Settled`]).
+    pub settled: Option<Settled>,
     /// Whether it founds more cities (up to [`MAX_TOWNS`] town centers; in
     /// a match won by wonders, a city for each wonder that wins it, if it
     /// builds wonders) once two thirds of its army is up, first researching
@@ -180,6 +183,7 @@ impl AiProfile {
             soldiers: 0,
             army_share: 0,
             work_share: 0,
+            settled: None,
             expands: false,
             improves: false,
             think_jitter: 0,

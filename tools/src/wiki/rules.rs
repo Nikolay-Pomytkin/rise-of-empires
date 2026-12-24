@@ -1046,7 +1046,7 @@ fn opponents(data: &Data) -> Page {
         ),
         (
             Strategy::Warmonger,
-            "Goes to war first: it opens with half as many soldiers again and sets out three minutes sooner, with fewer citizens to pay for them. It works toward cavalry, so protect the sides of your army.",
+            "Goes to war first: it opens with half as many soldiers again and sets out three minutes sooner, with fewer citizens to pay for them. If it hasn't won after ten minutes of war, it catches up on citizens. It works toward cavalry, so protect the sides of your army.",
             "Better soldiers and siege engines, and quicker training",
         ),
     ] {
