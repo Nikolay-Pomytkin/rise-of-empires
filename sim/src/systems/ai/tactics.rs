@@ -1,6 +1,7 @@
 //! A sortie is a fixed roster. Replacements train at home instead of
 //! crossing the map one at a time. Only this module issues military orders
 //! for the strategic profiles. All orders still go through the command queue.
+use super::intel::OLD_NEWS;
 use super::*;
 use serde::{Deserialize, Serialize};
 
@@ -154,12 +155,12 @@ fn distance(a: Point, b: Point) -> f32 {
     shared::distance(a.0, a.1, b.0, b.1)
 }
 impl UnitView {
-    fn point(&self) -> Point {
+    pub(super) fn point(&self) -> Point {
         (self.x, self.z)
     }
 }
 impl BuildingView {
-    fn point(&self) -> Point {
+    pub(super) fn point(&self) -> Point {
         (self.x, self.z)
     }
 }
@@ -175,7 +176,7 @@ fn by_mount<'u>(group: &[&'u UnitView]) -> (Vec<&'u UnitView>, Vec<&'u UnitView>
 }
 
 impl<'a> Turn<'a> {
-    fn same_ground(&self, a: Point, b: Point) -> bool {
+    pub(super) fn same_ground(&self, a: Point, b: Point) -> bool {
         self.rules.map.is_land(a.0, a.1)
             && self.rules.map.is_land(b.0, b.1)
             && self
@@ -732,6 +733,24 @@ impl<'a> Turn<'a> {
         (ready - reserve.min(ready)).max(2)
     }
 
+    /// Whether its army may set out within `ticks` for a city it picks by who
+    /// holds it: nobody is out now, and most of those it goes with are up.
+    /// Easy goes for the nearest, whoever holds it.
+    pub(super) fn may_march_within(&self, campaign: &Campaign, ticks: u64) -> bool {
+        self.profile.strategy != Strategy::Balanced
+            && campaign.sortie.is_none()
+            && self.goes_to_war_within(ticks)
+            && self.now + ticks >= campaign.retry_at
+            && self.soldiers().count() * 4 >= self.least_wave() * 3
+    }
+
+    /// The enemy city its army goes for next, as far as it can tell now.
+    pub(super) fn war_aim(&self) -> Option<&'a BuildingView> {
+        let home = self.towns().next()?;
+        let sails = self.has_a_finished(BuildingType::Dockyard);
+        self.objective(home, sails).map(|(city, _)| city)
+    }
+
     /// The enemy city to go for, and what holds it, in soldiers: the
     /// nearest, but one held by few before one held by many, and a capital
     /// that puts its owner out of the match before either.
@@ -755,18 +774,23 @@ impl<'a> Turn<'a> {
             .map(|(_, t, held)| (t, held))
     }
 
-    /// What stands between an attacker and city `t`: its owner's soldiers
-    /// near it, a quarter of those further off (few of whom come back in
-    /// time), those it trains meanwhile, and what shoots there, in soldiers.
+    /// What stands between an attacker and city `t`, as far as it knows: its
+    /// owner's soldiers near it, a quarter of those further off (few of whom
+    /// come back in time), those it trains meanwhile, and what shoots there,
+    /// in soldiers. Without a look at it lately, it counts on half as many
+    /// as it has itself.
     fn held_by(&self, t: &BuildingView) -> usize {
         let near = |at: Point| distance(at, t.point()) <= HOLDS_WITHIN;
         let quarters: usize = self
-            .view
-            .units
-            .iter()
-            .filter(|u| u.owner == t.owner && u.unit_type.is_land_military())
-            .map(|u| if near(u.point()) { 4 } else { 1 })
+            .known_soldiers()
+            .filter(|s| s.owner == t.owner && s.unit_type.is_land_military())
+            .map(|s| if s.there && near(s.point()) { 4 } else { 1 })
             .sum();
+        let guess = if self.news_of(t) > OLD_NEWS {
+            self.soldiers().count() / 2
+        } else {
+            0
+        };
         // Where they are trained, there will be more by the time it comes.
         let trained = self.view.buildings.iter().any(|b| {
             b.owner == t.owner
@@ -781,7 +805,7 @@ impl<'a> Turn<'a> {
         } else {
             0
         };
-        let soldiers = quarters.div_ceil(4) + coming;
+        let soldiers = quarters.div_ceil(4).max(guess) + coming;
         let walls: usize = self
             .view
             .buildings
