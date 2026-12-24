@@ -18,6 +18,7 @@ use crate::input::SelectionState;
 use crate::iso::{grid_to_screen, TILE_W};
 use crate::overlays::TeamLayer;
 use crate::render::layers;
+use crate::render::pictures::{Cover, Covers};
 use crate::session::SimSession;
 use crate::sound::{Cue, WorldSound};
 
@@ -70,14 +71,12 @@ impl Structure {
 
 /// Search a short horizontal band for opaque shoulders on both sides of
 /// the ignition point. This skips cutout sky, spires, flags and ground shadow.
-/// The base image is already CPU-resident for picking and occlusion.
-fn ignition(image: &Image, at: Vec2) -> Option<Vec2> {
-    let data = image.data.as_deref()?;
-    let (w, h) = (image.width() as i32, image.height() as i32);
-    if w < 16 || h < 16 || data.len() != (w * h * 4) as usize {
+fn ignition(cover: &Cover, at: Vec2) -> Option<Vec2> {
+    let UVec2 { x: w, y: h } = cover.size();
+    if w < 16 || h < 16 {
         return None;
     }
-    let opaque = |x: i32, y: i32| data[((y * w + x) * 4 + 3) as usize] > 208;
+    let opaque = |x, y| cover.solid(x, y);
     let rx = (w / 29).max(2);
     let ry = (h / 30).max(2);
     let mut best = None;
@@ -126,7 +125,7 @@ pub(super) fn scorch(
     map: Res<VisualMap>,
     mut atlas: ResMut<DamageArt>,
     server: Res<AssetServer>,
-    images: Res<Assets<Image>>,
+    covers: Res<Covers>,
     mut buildings: Query<(
         Entity,
         &SimVisual,
@@ -144,6 +143,7 @@ pub(super) fn scorch(
         *elapsed = (*elapsed + time.delta_secs()) % 1.7;
     }
     let frame_no = (*elapsed * 32. / 1.7) as u32;
+    let covers = covers.read();
     for (root, visual, anchor, mut structure, mut base, on_screen) in &mut buildings {
         let Some(view) = map
             .entities
@@ -182,7 +182,7 @@ pub(super) fn scorch(
         if stages.is_empty() || !on_screen.get() {
             continue;
         }
-        let Some(image) = images.get(&base.image) else {
+        let Some(cover) = covers.get(&base.image.id()) else {
             continue;
         };
         let Some(size) = base.custom_size else {
@@ -209,7 +209,7 @@ pub(super) fn scorch(
             }
             let phase = ((visual.sim_id.0 % 32) as u32 * 7 + i as u32 * 11) % 32;
             let (u, v) = [(0.45, 0.32), (0.21, 0.55), (0.76, 0.48), (0.52, 0.71)][i];
-            let Some(uv) = ignition(image, Vec2::new(u, v)) else {
+            let Some(uv) = ignition(cover, Vec2::new(u, v)) else {
                 break;
             };
             let offset = (Vec2::new(uv.x, 1. - uv.y) - Vec2::splat(0.5) - anchor.0) * size;
@@ -591,24 +591,22 @@ mod tests {
 
     #[test]
     fn ignition_skips_sky_thin_flagpoles_and_contact_shadows() {
-        let mut image = Image::default();
-        image.texture_descriptor.size.width = 64;
-        image.texture_descriptor.size.height = 64;
-        image.data = Some(vec![88; 64 * 64 * 4]);
+        let mut pixels = vec![88; 64 * 64 * 4];
+        let cover = |pixels: &[u8]| Cover::of(pixels, UVec2::splat(64));
         let aim = Vec2::new(0.5, 0.1);
-        let paint = |im: &mut Image, x: usize, y: usize| {
-            im.data.as_mut().unwrap()[(y * 64usize + x) * 4 + 3] = 255u8
+        let paint = |pixels: &mut Vec<u8>, x: usize, y: usize| {
+            pixels[(y * 64usize + x) * 4 + 3] = 255u8;
         };
         for y in 0..64 {
-            paint(&mut image, 32, y);
+            paint(&mut pixels, 32, y);
         }
-        assert!(ignition(&image, aim).is_none());
+        assert!(ignition(&cover(&pixels), aim).is_none());
         for y in 24..40 {
             for x in 10..30 {
-                paint(&mut image, x, y);
+                paint(&mut pixels, x, y);
             }
         }
-        let hit = ignition(&image, aim).unwrap() * 64.;
+        let hit = ignition(&cover(&pixels), aim).unwrap() * 64.;
         assert!(hit.y >= 26. && hit.x < 29.);
     }
 
@@ -620,17 +618,16 @@ mod tests {
             .init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<ColorMaterial>>()
             .init_resource::<DamageArt>()
+            .init_resource::<Covers>()
             .init_resource::<VisualMap>()
             .init_resource::<SelectionState>()
             .insert_resource(State::new(GameState::InGame))
             .add_message::<WorldSound>()
             .insert_non_send(SimSession::default());
         let w = app.world_mut();
-        let mut img = Image::default();
-        img.texture_descriptor.size.width = 64;
-        img.texture_descriptor.size.height = 64;
-        img.data = Some(vec![255; 64 * 64 * 4]);
-        let image = w.resource_mut::<Assets<Image>>().add(img);
+        let image = w.resource_mut::<Assets<Image>>().add(Image::default());
+        let opaque = Cover::of(&[255; 64 * 64 * 4], UVec2::splat(64));
+        w.resource::<Covers>().put(image.id(), opaque);
         let id = EntityId(24);
         let add = |w: &mut World| {
             let root = w

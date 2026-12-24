@@ -25,6 +25,7 @@ mod land;
 mod muster;
 mod scouts;
 mod strategy;
+mod styles;
 mod tactics;
 use fleet::Fleet;
 use intel::{Intel, Sight, Sighting};
@@ -57,7 +58,8 @@ use crate::{
 /// How one difficulty level plays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AiProfile {
-    /// Its economic and military priorities, determined by the match and seat.
+    /// Its economic and military priorities: what suits the ruler it plays
+    /// ([`Strategy::of_opponents`]).
     pub strategy: Strategy,
     /// Ticks between decisions.
     pub think_interval: u64,
@@ -147,7 +149,8 @@ pub struct AiProfile {
     /// notice of anybody else's.
     pub warships: u32,
     /// Whether it trains the soldiers that beat those it has seen, and more
-    /// of those its ruler makes stronger, rather than the usual mix.
+    /// of those its ruler makes stronger, rather than the usual mix; and
+    /// more of them while raiders outnumber them at home.
     pub answers: bool,
 }
 
@@ -274,16 +277,15 @@ impl AiProfile {
     /// ages and how many wonders it builds are its level's alone. It also
     /// assigns some of its citizens on a whim and pauses for a different
     /// while after each purchase, so two opponents with the same leanings
-    /// still drift apart.
+    /// still drift apart. Its style comes on top
+    /// ([`AiPlayers::take_styles`]).
     pub fn for_opponent(difficulty: AiDifficulty, seed: u64, player: PlayerId) -> Self {
         Self::opening(difficulty, seed, player).0
     }
 
     fn opening(difficulty: AiDifficulty, seed: u64, player: PlayerId) -> (Self, Dice) {
         let mut dice = Dice::for_opponent(seed, player);
-        let profile = Self::for_difficulty(difficulty)
-            .tempered(&mut dice)
-            .specialize(Strategy::for_seat(difficulty, seed, player));
+        let profile = Self::for_difficulty(difficulty).tempered(&mut dice);
         (profile, dice)
     }
 
@@ -366,7 +368,8 @@ impl Dice {
 #[derive(Clone, Debug)]
 struct AiController {
     difficulty: AiDifficulty,
-    /// How this opponent plays: its difficulty, with its own temperament.
+    /// How this opponent plays: its difficulty, with its own temperament
+    /// and style.
     profile: AiProfile,
     /// Sequence number of this player's next command.
     next_sequence: u64,
@@ -483,7 +486,8 @@ impl AiPlayers {
             .map(|controller| &mut controller.profile)
     }
 
-    /// Hand `player` to the computer, in the match seeded with `seed`.
+    /// Hand `player` to the computer, in the match seeded with `seed`. It
+    /// is even-handed until [`Self::take_styles`].
     pub fn add(&mut self, player: PlayerId, difficulty: AiDifficulty, seed: u64) {
         let (profile, mut dice) = AiProfile::opening(difficulty, seed, player);
         // Opponents get going at different moments: some at once, some
@@ -535,7 +539,8 @@ impl AiPlayers {
     }
 
     /// Where each opponent's mind is, for a saved match: all a controller
-    /// keeps that the seed, the player and the difficulty don't give again.
+    /// keeps that the seed, the player, the difficulty and the opponents'
+    /// rulers don't give again.
     pub(crate) fn saved(&self) -> Vec<SavedOpponent> {
         self.controllers
             .iter()
@@ -588,7 +593,8 @@ impl AiPlayers {
     /// of its mind: its campaign, what it has ordered or given up on, what it
     /// is saving up, what it knows of the others and its scouts' and ships'
     /// errands). Its profile is not listed: it follows from the match seed,
-    /// the player and the difficulty.
+    /// the player, the difficulty and who the opponents lead, which every
+    /// snapshot says.
     pub(crate) fn fingerprint(&self) -> impl Iterator<Item = [u64; 7]> + '_ {
         self.controllers.iter().map(|(id, c)| {
             [
@@ -1248,6 +1254,7 @@ fn decide(
         }
     }
 
+    turn.feed_itself();
     turn.resume_abandoned_sites();
     turn.employ_idle_citizens();
     turn.move_workers();
@@ -1592,8 +1599,12 @@ impl<'a> Turn<'a> {
     /// Every site is laid with builders, so one without any means whoever
     /// was sent could not get there: a citizen can be hemmed in where it
     /// last worked. So the choice moves on to the next citizen every
-    /// [`BUILDER_TURN`] ticks, idle or at work, until one arrives.
+    /// [`BUILDER_TURN`] ticks, idle or at work, until one arrives. An
+    /// opponent that starts over has more pressing things to do.
     fn resume_abandoned_sites(&mut self) {
+        if self.starts_over() {
+            return;
+        }
         let abandoned: Vec<EntityId> = self
             .own_buildings()
             .filter(|b| b.under_construction && self.crew_of(b.id) == 0)
@@ -2421,8 +2432,19 @@ impl<'a> Turn<'a> {
     /// Returns whether anything was ordered.
     fn spend(&mut self) -> bool {
         let citizens = self.profile.citizens;
-        if self.train(UnitType::Citizen, citizens) {
+        let (starts_over, overrun) = (self.starts_over(), self.is_overrun());
+        // Raiders would have the next one as well: it waits until they have
+        // gone.
+        if !(starts_over && overrun) && self.train(UnitType::Citizen, citizens) {
             return true;
+        }
+        // They kill a dozen in half a minute, and with nobody left and too
+        // little food for another there is no way back. So what one costs
+        // stays in store as soon as they are there.
+        if let Some(price) = self.price_of(UnitType::Citizen) {
+            if starts_over || overrun {
+                self.set_aside(price);
+            }
         }
         let first_age = self.state.current_age.0 == self.rules.data.tech_tree.first_age().id;
         if !self.has_any(BuildingType::Barracks) {
@@ -2445,6 +2467,9 @@ impl<'a> Turn<'a> {
         if self.takes_its_time() {
             // Its few citizens come before anything else.
             return self.count_units(UnitType::Citizen) >= citizens && self.spend_simply(army);
+        }
+        if self.call_up_soldiers() {
+            return true;
         }
         let (guard, floor) = (self.guard(), self.army_floor());
         // In a match won by land: a rival about to win it, or itself. What
@@ -2718,6 +2743,39 @@ impl<'a> Turn<'a> {
                 && u.unit_type.is_land_military()
                 && self.rules.territory.owner_at(u.x, u.z) == Some(self.player)
         })
+    }
+
+    /// Whether more of them are there than soldiers of its own.
+    fn is_overrun(&self) -> bool {
+        let (own, raiders) = self.soldiers_on_its_land();
+        raiders > own
+    }
+
+    /// How many soldiers are on its land: its own, and enemies.
+    fn soldiers_on_its_land(&self) -> (u32, u32) {
+        let there = self.view.units.iter().filter(|u| {
+            u.inside.is_none()
+                && u.unit_type.is_land_military()
+                && !u.owner.is_neutral()
+                && self.rules.territory.owner_at(u.x, u.z) == Some(self.player)
+        });
+        let (own, enemies): (Vec<&UnitView>, Vec<_>) = there.partition(|u| u.owner == self.player);
+        (own.len() as u32, enemies.len() as u32)
+    }
+
+    /// While it is overrun, a level that answers its rivals trains soldiers
+    /// before anything else until there are half as many again as raiders,
+    /// those in training included. Returns whether one was ordered.
+    fn call_up_soldiers(&mut self) -> bool {
+        let (own, raiders) = self.soldiers_on_its_land();
+        if raiders <= own || !self.profile.answers {
+            return false;
+        }
+        let queues = self.own_buildings().flat_map(|b| &b.queue);
+        let soldier = |kind: &QueueKind| matches!(kind, QueueKind::Unit(u) if u.is_land_military());
+        let coming = queues.filter(|(kind, _)| soldier(kind)).count() as u32;
+        let short = (raiders * 3 / 2).saturating_sub(own + coming);
+        short > 0 && self.muster_toward(self.army_size() + short)
     }
 
     /// A wonder, with its realm seen to, while it has fewer than it is
@@ -4848,6 +4906,8 @@ mod tests {
     mod maneuvers;
     mod muster;
     mod scouts;
+    mod styles;
+    mod workers;
     use super::*;
     use shared::{grid_position, Claim, GateUpgrade, MapKind};
 
@@ -7404,11 +7464,17 @@ mod tests {
         for seed in [0, 1, 777, 12345, u64::MAX] {
             for difficulty in AiDifficulty::ALL {
                 let plain = AiProfile::for_difficulty(difficulty);
-                for id in 2..=8 {
+                // Whichever style it has, if its level has any.
+                let styles = match difficulty {
+                    AiDifficulty::Easy => &[Strategy::Balanced][..],
+                    _ => &Strategy::STYLES,
+                };
+                for (id, &style) in (2..=8).flat_map(|id| styles.iter().map(move |s| (id, s))) {
                     let own = AiProfile::for_opponent(difficulty, seed, PlayerId(id));
-                    let who = format!("seed {seed}, {difficulty:?}, player {id}: {own:?}");
                     // Repeatable.
                     assert_eq!(own, AiProfile::for_opponent(difficulty, seed, PlayerId(id)));
+                    let own = own.specialize(style);
+                    let who = format!("seed {seed}, {difficulty:?}, player {id}: {own:?}");
 
                     let wait = plain.think_interval;
                     assert!(

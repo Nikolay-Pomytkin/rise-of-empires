@@ -472,8 +472,8 @@ impl<'a> Turn<'a> {
         }
     }
 
-    /// Wait for a viable wave. Always leave a local defense in a large
-    /// army, with a bigger reserve for an isolationist.
+    /// Wait for a viable wave, and send everyone who is fit for it. Only an
+    /// isolationist leaves a guard at home.
     pub(super) fn command_army(&mut self, campaign: &mut Campaign) {
         let Some(home) = self.towns().next() else {
             return;
@@ -662,7 +662,8 @@ impl<'a> Turn<'a> {
                         || waited >= patience && wave * 10 >= held * 9
                         || waited >= 2 * patience
                 }) {
-                    // Send mobile troops first. Freshly trained replacements stay home.
+                    // Horsemen first, who make up the wing. Whoever is
+                    // trained from now on stays home.
                     ready.sort_by_key(|u| (!RIDDEN.contains(&u.unit_type), u.id));
                     ready.truncate(wave);
                     let train: Vec<_> = engines.iter().copied().filter(fit).collect();
@@ -777,15 +778,14 @@ impl<'a> Turn<'a> {
         self.first_wave().max(grown).max(2) as usize
     }
 
-    /// How many of `ready` soldiers go: all but a reserve at home.
+    /// How many of `ready` soldiers go: everyone, since one more there does
+    /// more than one left at home. Those it trains meanwhile guard its
+    /// cities. Only an isolationist keeps a quarter of them back.
     fn wave_size(&self, ready: usize) -> usize {
-        let reserve = match self.profile.strategy {
-            Strategy::Isolationist => ready / 4,
-            Strategy::Warmonger => ready / 12,
-            _ => ready / 8,
+        match self.profile.strategy {
+            Strategy::Isolationist => ready - ready / 4,
+            _ => ready,
         }
-        .max(usize::from(ready >= 4));
-        (ready - reserve.min(ready)).max(2)
     }
 
     /// Whether its army may set out within `ticks` for a city it picks by who

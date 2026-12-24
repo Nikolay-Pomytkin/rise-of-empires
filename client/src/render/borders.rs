@@ -10,7 +10,7 @@
 
 mod contours;
 
-use contours::{contours, Contour};
+pub(crate) use contours::{contours, Contour};
 use std::f32::consts::TAU;
 
 use bevy::ecs::system::NonSend;

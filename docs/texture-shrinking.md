@@ -1,7 +1,13 @@
 # Shrinking textures
 
-Status: parked. Nothing here is built yet. This expands part A2 of
+Status: parked. None of the steps below is built yet. This expands part A2 of
 `docs/ages-and-web-art-plan.md`.
+
+Players have since got most of what steps 2 and 4 were for: the website and the
+desktop packages ship unit sheets at 8 bits with a palette each
+(`client/src/render/sheets.rs`), 3 bytes a texel for the three layers where the
+figures below count 12. Steps 1 and 3 would still save their share of that. Only
+a build in a checkout draws the full-colour originals, as described here.
 
 Loading art only when a match needs it is done (#58). The next saving is making
 each texture smaller. Unit and citizen sheets are most of the memory, so they
@@ -9,9 +15,9 @@ come first.
 
 ## The goal: same look, less memory
 
-- **Native builds keep today's full-definition art.** A desktop has plenty of
-  graphics memory. The two steps that cost any quality (a lower-resolution set
-  and GPU compression) are for the browser only.
+- **Native builds keep every texel of today's art.** A desktop has plenty of
+  graphics memory. The two steps that would blur it (a lower-resolution set and
+  GPU compression) are for the browser only.
 - **Steps 1 and 2 lose nothing** (apart from the silhouette, which needs an art
   sign-off), so every build gets them.
 
