@@ -1136,8 +1136,15 @@ fn opponents(data: &Data) -> Page {
         scouts(AiDifficulty::Easy),
     );
     body.push_str("<p>On Medium and Hard they train the soldiers that beat the ones they have seen, so an army of one kind won't last: archers will meet cavalry, cavalry will meet infantry and infantry will meet archers. What they haven't seen they can't answer. They also have more of the soldiers that their ruler makes stronger.</p>\n");
-    body.push_str("<p>Opponents can guard gates and narrow approaches, send home the wounded of a large army and call an expedition back to defend the capital. On water maps they can send a warship to cover a landing and wait for most soldiers to get ashore before advancing.</p>\n");
+    body.push_str("<p>Opponents can guard gates and narrow approaches, send home the wounded of a large army and call an expedition back to defend the capital. On water maps they wait for most soldiers to get ashore before advancing.</p>\n");
     body.push_str("<p>Medium and Hard opponents use <a href=\"combat.html#aircraft\">aircraft</a>. Their squadrons go where they cost you most and are shot at least: siege engines, refineries, oil wells and universities. Guns by twos and threes keep them away. They bomb only what they have seen. Once they have seen your airfield, or you have raided them, they put up guns where bombs would hurt them most.</p>\n");
+    let ships = |level| sim::systems::AiProfile::for_difficulty(level).warships;
+    let _ = writeln!(
+        body,
+        "<p>With every rival over the sea, or once they have seen a rival's warship, Hard opponents keep up to {} <a href=\"combat.html#warships\">warships</a> and Medium ones up to {}. They sink fishing boats, shoot at soldiers near the shore, and shell dockyards and cities there. They meet your ships if theirs are stronger there, and otherwise make for their port. With your ships off it, no fishing boat goes out. Soldiers on the water can't fight back but row as fast as warships sail, so a few ships sink only a few of them. Easy opponents build none, but once they have seen yours their soldiers row over together instead of one by one.</p>",
+        ships(AiDifficulty::Hard),
+        ships(AiDifficulty::Medium),
+    );
     let _ = writeln!(
         body,
         "<p>In a match won by <a href=\"victory.html#wonders\">wonders</a>, an opponent that raises wonders goes for all {wonders}: one in every city of its that has room, each as soon as it can pay for one (it saves up only for its first), and one that founds cities founds up to {wonders} of them.</p>",
