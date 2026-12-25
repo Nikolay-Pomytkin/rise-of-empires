@@ -1,0 +1,16 @@
+[
+ {
+  "name": "a full corner is taken for an empty one",
+  "file": "client/src/render/sheets/arrivals.rs",
+  "old": "                if palette[usize::from(corner) * 4 + 3] == 0 {",
+  "new": "                if palette.len() > usize::from(corner) {",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "a grown album comes too late for the material",
+  "file": "client/src/render/sheets/album.rs",
+  "old": "                    .after(prepare_assets::<GpuImage>)\n                    .before(prepare_erased_assets::<MeshMaterial2d<SheetMaterial>>),",
+  "new": "                    .after(prepare_assets::<GpuImage>)\n                    .after(prepare_erased_assets::<MeshMaterial2d<SheetMaterial>>),",
+  "tests": "client render::sheets"
+ }
+]

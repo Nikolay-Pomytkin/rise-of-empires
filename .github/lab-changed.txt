@@ -1,0 +1,8 @@
+client/src/overlays.rs
+client/src/render/batches.rs
+client/src/render/mod.rs
+client/src/render/sheets.rs
+client/src/render/sheets/album.rs
+client/src/render/sheets/arrivals.rs
+client/src/render/sheets/ink.rs
+client/src/render/sunlight.rs
