@@ -832,7 +832,7 @@ pub fn sync_presentation(
                 visual.revealed = revealed;
             }
             visibility.set_if_neq(shown_if(revealed));
-            if let (Some((mut citizen, mut anchor)), Some(art)) = (citizen, art.as_deref()) {
+            if let (Some((mut citizen, anchor)), Some(art)) = (citizen, art.as_deref()) {
                 // Promoted: the new tier's look, from the frame on that
                 // there is any of it to draw.
                 let promoted = (citizen.era != era).then_some(era);
@@ -866,7 +866,7 @@ pub fn sync_presentation(
                 let works = work_anim_at(current, session.info.as_ref(), &farm_stages, entity);
                 animate_citizen(
                     &mut citizen,
-                    (&mut sprite, &mut anchor),
+                    (sprite.reborrow(), anchor),
                     art,
                     entity,
                     (shown, on_water, fish, foe),
@@ -1146,7 +1146,7 @@ fn watercraft(kind: UnitType) -> bool {
 /// it works at its workplace.
 fn animate_citizen(
     citizen: &mut CitizenVisual,
-    (sprite, anchor): (&mut Sprite, &mut Anchor),
+    (sprite, anchor): (Mut<'_, Sprite>, Mut<'_, Anchor>),
     art: &ArtAssets,
     entity: &EntitySnapshot,
     (shown, on_water, fish, foe): (Vec2, bool, Option<Vec2>, Option<Vec2>),
@@ -1374,9 +1374,11 @@ fn face_sheet(citizen: &mut CitizenVisual, directions: usize) {
 
 /// Draw one cell of `sheet`. The team layer and the silhouette copy this
 /// sprite, so the three stay on the same cell.
+/// Keep Bevy's change detection on the live unit until an assignment below.
+/// Borrowing its sprite as `&mut Sprite` would mark even a held frame changed.
 fn show_frame(
-    sprite: &mut Sprite,
-    anchor: &mut Anchor,
+    mut sprite: impl std::ops::DerefMut<Target = Sprite>,
+    mut anchor: impl std::ops::DerefMut<Target = Anchor>,
     sheet: &crate::render::SheetAnim,
     direction: usize,
     frame: usize,
@@ -2180,6 +2182,47 @@ mod tests {
         }
         university.construction = Some(0.75);
         assert_eq!(classroom_layer(&university), None);
+    }
+
+    #[test]
+    fn an_unchanged_frame_keeps_the_sprite_and_anchor_change_ticks() {
+        let mut world = World::new();
+        let id = world.spawn(Sprite::default()).id();
+        let mut parts = world.query::<(&mut Sprite, &mut Anchor)>();
+        let mut sheet = crate::render::SheetAnim {
+            layers: crate::render::Layered {
+                base: default(),
+                team: None,
+                silhouette: None,
+            },
+            layout: default(),
+            frames: 6,
+            fps: 6.,
+            size: Vec2::splat(42.),
+            anchor: Anchor(Vec2::new(0.1, -0.2)),
+            directions: 8,
+            stride: None,
+            here: true,
+        };
+        let mut draw = |sheet: &crate::render::SheetAnim, row, frame| {
+            world.clear_trackers();
+            let (mut sprite, mut anchor) = parts.get_mut(&mut world, id).unwrap();
+            show_frame(sprite.reborrow(), anchor.reborrow(), sheet, row, frame);
+            (sprite.is_changed(), anchor.is_changed())
+        };
+        assert_eq!(draw(&sheet, 1, 0), (true, true));
+        assert_eq!(draw(&sheet, 1, 0), (false, false));
+        assert_eq!(draw(&sheet, 1, 1), (true, false));
+        assert_eq!(draw(&sheet, 2, 1), (true, false));
+        sheet.anchor = Anchor::CENTER;
+        assert_eq!(draw(&sheet, 2, 1), (false, true));
+        sheet.size *= 2.;
+        assert_eq!(draw(&sheet, 2, 1), (true, false));
+        sheet.layers.base = Assets::<Image>::default().reserve_handle();
+        assert_eq!(draw(&sheet, 2, 1), (true, false));
+        sheet.layout = Assets::<TextureAtlasLayout>::default().reserve_handle();
+        assert_eq!(draw(&sheet, 2, 1), (true, false));
+        assert_eq!(draw(&sheet, 2, 1), (false, false));
     }
 
     #[test]
