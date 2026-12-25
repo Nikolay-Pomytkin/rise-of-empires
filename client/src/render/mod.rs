@@ -65,10 +65,10 @@ impl Plugin for RenderPlugin {
             RoadMaterialPlugin,
             LineMaterialPlugin,
             curved_walls::CurvedWallMaterialPlugin,
+            HealthBarPlugin,
         ))
         .init_resource::<DrawnBorders>()
         .init_resource::<gate_range::DrawnGateRange>()
-        .init_resource::<HealthBarArt>()
         .init_resource::<MoveMarkerArt>()
         .init_resource::<MoveMarkerQueue>()
         .init_resource::<DrawnCities>()

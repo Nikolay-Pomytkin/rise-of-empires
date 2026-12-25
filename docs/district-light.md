@@ -65,7 +65,7 @@ Only dockyards have a fourth row. A mirrored camera traces the pier from below. 
 
 The reader sheets are colour textures. To bake one, pass `ancient`, `asian_ancient`, `mediterranean_ancient`, `european`, `asian`, `mediterranean`, `industrial` or `modern` after the output directory. Each sheet holds six seats and 288 poses in an 18 × 16 grid of 80 × 96 texels. Each person is positioned relative to the existing university anchor. The game keeps the original occupancy sprite until the matching sheet loads. Changing the number of occupied seats leaves the other readers on their own clocks.
 
-Team masks, selection rings, occlusion silhouettes and health bars use a Bevy sprite material extension. It keeps their original RGB blend and reduces map alpha by their visible coverage. Ordinary scenery and fog painted over them restore alpha. The final grade can then retain some of the original colour on player markings without brightening similarly coloured plaster or roof tiles. Lamps share this signal. The HUD is drawn separately.
+Team masks, selection rings and occlusion silhouettes use a Bevy sprite material extension, and health bars have a material of their own. Both keep the original RGB blend and reduce map alpha by their visible coverage. Ordinary scenery and fog painted over them restore alpha. The final grade can then retain some of the original colour on player markings without brightening similarly coloured plaster or roof tiles. Lamps share this signal. The HUD is drawn separately.
 
 ## Scope and limits
 

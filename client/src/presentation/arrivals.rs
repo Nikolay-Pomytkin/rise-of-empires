@@ -67,7 +67,7 @@ mod tests {
     use crate::input::{InputState, SelectionState};
     use crate::overlays::{sync_team_layers, TeamLayer};
     use crate::presentation::{sync_presentation, VisualMap};
-    use crate::render::{curved_walls::CurvedWallNetwork, load_art_assets, HealthBarArt};
+    use crate::render::{curved_walls::CurvedWallNetwork, load_art_assets, ShownBars};
     use crate::render::{CitizenAnim, CitizenArt, Layered};
     use crate::session::{SimSession, DEFAULT_SEED, DEFAULT_TICK_RATE};
     use crate::settings::Settings;
@@ -86,7 +86,7 @@ mod tests {
                 .init_asset::<Image>()
                 .init_asset::<TextureAtlasLayout>()
                 .init_resource::<VisualMap>()
-                .init_resource::<HealthBarArt>()
+                .init_resource::<ShownBars>()
                 .init_resource::<FarmStages>()
                 .init_resource::<SelectionState>()
                 .init_resource::<PlayerCultures>()

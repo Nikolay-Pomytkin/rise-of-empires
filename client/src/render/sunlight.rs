@@ -105,13 +105,7 @@ impl MaterialExtension2d for PreserveColor {
     }
 }
 
-type Marking = Or<(
-    With<TeamLayer>,
-    With<Silhouette>,
-    With<SelectionRing>,
-    With<super::HealthBar>,
-    With<super::HealthFill>,
-)>;
+type Marking = Or<(With<TeamLayer>, With<Silhouette>, With<SelectionRing>)>;
 
 pub(super) fn protect_colors(
     mut commands: Commands,
