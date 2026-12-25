@@ -1,0 +1,109 @@
+# Builds desktop versions of work in progress and lets them take turns on one
+# machine. Throwaway: this branch is written anew for every run and never
+# merged.
+name: Desktop measuring
+
+on:
+  push:
+    branches: ['lab/measure-**']
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  # The art as the packages ship it, unless an earlier run has packed it.
+  art:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      run: ${{ steps.which.outputs.run }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github
+      - id: which
+        run: echo "run=$(cat .github/lab-art.txt 2>/dev/null)" >> "$GITHUB_OUTPUT"
+      - if: steps.which.outputs.run == ''
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          path: game
+      - if: steps.which.outputs.run == ''
+        run: |
+          pip install --quiet pillow numpy
+          cd game && scripts/stage-assets.sh "$RUNNER_TEMP/staged"
+          tar -C "$RUNNER_TEMP" -cf "$RUNNER_TEMP/staged.tar" staged
+      - if: steps.which.outputs.run == ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: staged-art
+          path: ${{ runner.temp }}/staged.tar
+          compression-level: 0
+          retention-days: 3
+
+  measure:
+    needs: art
+    runs-on: macos-14
+    timeout-minutes: 180
+    env:
+      CARGO_PROFILE_NATIVE_RELEASE_STRIP: none
+      CARGO_PROFILE_NATIVE_RELEASE_PANIC: unwind
+      CARGO_PROFILE_NATIVE_RELEASE_LTO: "off"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+      - name: One place for every build, so that they share what is compiled
+        run: |
+          first=$(head -1 .github/lab-desk.txt)
+          mkdir work && cp -Rp "v/$first/." work/
+          find work/vendor -exec touch -t 202001010000 {} +
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            work/target
+          key: desk-${{ runner.os }}-1.100.1-${{ hashFiles('work/Cargo.lock', 'work/vendor/**') }}
+      - name: Build
+        run: |
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; sw_vers
+          for what in $(cat .github/lab-desk.txt); do
+            find work -mindepth 1 -maxdepth 1 ! -name target -exec rm -rf {} +
+            cp -Rp "v/$what/." work/; find work/vendor -exec touch -t 202001010000 {} +
+            find work/client work/sim work/shared work/protocol -name '*.rs' -exec touch {} +
+            (cd work && cargo build -p client --profile native-release --message-format short 2>&1 | grep -vE '^ +(Compiling|Downloaded|Downloading)' | tail -40; exit "${PIPESTATUS[0]}") || { echo "$what failed"; continue; }
+            mkdir -p "desk/bin/$what" && cp work/target/native-release/client "desk/bin/$what/client"; echo "$what is built $(date +%T)"
+          done
+          (cd work && for p in client sim shared protocol; do cargo clean -p $p --profile native-release || true; done; rm -rf target/native-release/incremental; du -sh target)
+          ls desk/bin/*/client
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desk-programs
+          path: desk/bin
+          retention-days: 3
+      - uses: actions/download-artifact@v8
+        with:
+          name: staged-art
+          path: art
+          run-id: ${{ needs.art.outputs.run || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Measure
+        run: |
+          tar -C desk -xf art/staged.tar && rm art/staged.tar
+          for bin in desk/bin/*/; do ln -sfn "$PWD/desk/staged" "${bin}assets"; done
+          mkdir -p desk/results desk/logs desk/shots
+          chmod +x desk/hooks/*; zsh desk/measure.sh || echo "measuring ended with $?"
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: desk-results
+          path: |
+            desk/results
+            desk/logs
+            desk/shots
+          retention-days: 3
