@@ -938,6 +938,8 @@ fn with_its_capital_full_what_it_needs_goes_into_the_next_city() {
     let other = second_city(&mut table, (30.0, 0.0));
     let farm = table.building(BuildingType::Farm, (6.0, 0.0), false);
     table.worker(farm, 0);
+    // A siege factory takes one.
+    table.building(BuildingType::Barracks, (6.0, -6.0), false);
     table.state.resources = ResourceBundle::splat(1000);
     table.state.storage = ResourceBundle::splat(1000);
     for tech in ["military_1", "military_2"] {
