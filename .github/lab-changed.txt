@@ -1,0 +1,12 @@
+client/src/input/key_tests.rs
+client/src/keys.rs
+client/src/net.rs
+client/src/ui/battle.rs
+client/src/ui/event_log.rs
+client/src/ui/mod.rs
+protocol/src/lib.rs
+shared/src/map.rs
+shared/src/map/openings.rs
+sim/src/scenario.rs
+sim/src/scenario/shares.rs
+tools/src/wiki/rules.rs

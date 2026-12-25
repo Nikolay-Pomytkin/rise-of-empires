@@ -1,0 +1,93 @@
+[
+ {
+  "name": "the two lands stay lined up",
+  "file": "shared/src/map.rs",
+  "old": " || (fair && lined_up))",
+  "new": ")",
+  "tests": "shared map::tests::fair_starts map::openings"
+ },
+ {
+  "name": "nobody gets more trees",
+  "file": "sim/src/scenario.rs",
+  "old": "        shares::even_out(world, &map, ResourceType::Wood);\n",
+  "new": "",
+  "tests": "sim scenario::shares"
+ },
+ {
+  "name": "nobody gets more peaks",
+  "file": "sim/src/scenario.rs",
+  "old": "        shares::even_out(world, &map, ResourceType::Stone);\n",
+  "new": "",
+  "tests": "sim scenario::shares"
+ },
+ {
+  "name": "less is enough",
+  "file": "sim/src/scenario/shares.rs",
+  "old": "const LEAST: usize = 80;",
+  "new": "const LEAST: usize = 45;",
+  "tests": "sim scenario::shares"
+ },
+ {
+  "name": "what lies over the water counts",
+  "file": "sim/src/scenario/shares.rs",
+  "old": "(resource == ResourceType::Food || regions.at(x, z) == home)",
+  "new": "(resource == ResourceType::Food || home.is_some())",
+  "tests": "sim scenario::shares"
+ },
+ {
+  "name": "stands on a start's own ground",
+  "file": "sim/src/scenario/shares.rs",
+  "old": "        _ => START_CLEARING,\n",
+  "new": "        _ => 5.0,\n",
+  "tests": "sim scenario::shares"
+ },
+ {
+  "name": "stands on top of each other",
+  "file": "sim/src/scenario/shares.rs",
+  "old": "const APART: f32 = 10.0;",
+  "new": "const APART: f32 = 0.0;",
+  "tests": "sim scenario::shares"
+ },
+ {
+  "name": "ranges inside the borders",
+  "file": "sim/src/scenario/shares.rs",
+  "old": "ResourceType::Stone => BORDER_RADIUS + 6.0,",
+  "new": "ResourceType::Stone => BORDER_RADIUS - 6.0,",
+  "tests": "sim scenario::shares"
+ },
+ {
+  "name": "older worlds get more too",
+  "file": "sim/src/scenario.rs",
+  "old": "    if map.has_fair_starts() {\n        shares::even_out(world, &map, ResourceType::Wood);",
+  "new": "    if true {\n        shares::even_out(world, &map, ResourceType::Wood);",
+  "tests": "sim tests::save::matches_saved_before"
+ },
+ {
+  "name": "older worlds look further out",
+  "file": "sim/src/scenario.rs",
+  "old": "    let far = if map.has_fair_starts() { 3 } else { 1 };",
+  "new": "    let far = if map.half() > 0 { 3 } else { 1 };",
+  "tests": "sim tests::save::matches_saved_before"
+ },
+ {
+  "name": "nobody looks further out",
+  "file": "sim/src/scenario.rs",
+  "old": "    let far = if map.has_fair_starts() { 3 } else { 1 };",
+  "new": "    let far = if map.has_fair_starts() { 1 } else { 1 };",
+  "tests": "sim scenario::shares"
+ },
+ {
+  "name": "the open map is dealt out",
+  "file": "shared/src/map.rs",
+  "old": "            fair: fair && kind != MapKind::Open,",
+  "new": "            fair,",
+  "tests": "shared map::tests::older_matches"
+ },
+ {
+  "name": "everyone is looked at only once",
+  "file": "sim/src/scenario/shares.rs",
+  "old": "const ROUNDS: usize = 4;",
+  "new": "const ROUNDS: usize = 1;",
+  "tests": "sim scenario::shares"
+ }
+]
