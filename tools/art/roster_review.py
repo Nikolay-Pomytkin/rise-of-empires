@@ -20,8 +20,9 @@ def definitions():
         name = re.search(r'name: "(.+?)"', entry)[1]
         role = re.search(r'unit_type: (\w+)', entry)[1]
         role = re.sub(r'(?<!^)([A-Z])', r'_\1', role).lower()
-        tier = re.search(r'tier: (\d+)', entry)
-        era = ERAS[int(tier[1]) - 1] if tier else ERAS[0]
+        tier = re.search(r'\btier: (\d+)', entry)
+        first = re.search(r'first_era: (\d+)', entry)
+        era = ERAS[(int(first[1]) if first else 1) + (int(tier[1]) if tier else 1) - 2]
         speed = float(re.search(r'speed: ([\d.]+)', entry)[1])
         result[role, era] = (name, speed)
     return result
@@ -42,19 +43,23 @@ def roster(assets):
         directions = int(re.search(r'directions: (\d+)', header)[1])
         clips = {}
         rows = re.split(r'^\s*},', animations, maxsplit=1, flags=re.M)[0]
+        flies = '"fly"' in rows
         for action, row in re.findall(r'"(\w+)": \((.*)\),', rows):
             count, fps, width, height, x, y = map(float, re.findall(r'[\d.]+', row)[:6])
             extra = dict(re.findall(r'(\w+): Some\(([\d.]+)\)', row))
             custom = re.search(r'sheet: Some\("sprites/units/(\w+)_\{layer\}', row)
+            # An aircraft's columns are headings too, between those of the
+            # rows: up to four, and that again for each angle it leans at.
+            steps = min(int(count), 4) if flies else 1
             clips[action] = dict(path=custom[1] if custom else f"{key}_{action}",
-                                 frames=int(count), fps=fps, w=int(width), h=int(height), x=x, y=y,
+                                 frames=int(count) // steps, steps=steps, fps=fps, w=int(width), h=int(height), x=x, y=y,
                                  density=float(extra.get("density", default)),
                                  rows=int(extra.get("directions", directions)), stride=float(extra.get("stride", 0)))
         fall = falls.pop(f"sprites/units/{key}_{{anim}}_{{layer}}.png", None)
         if fall:
             w, h = fall["frame"]
             x, y = fall["anchor"]
-            clips["fall"] = dict(path=f"{key}_fall", frames=fall["frames"], fps=fall["fps"],
+            clips["fall"] = dict(path=f"{key}_fall", frames=fall["frames"], steps=1, fps=fall["fps"],
                                  w=w, h=h, x=x, y=y, density=fall["density"],
                                  rows=fall["directions"], stride=0)
         entries[key] = clips
@@ -66,7 +71,7 @@ def roster(assets):
     for key, clips in entries.items():
         era = next((s for s in ERAS if key.endswith("_" + s)), "medieval")
         role = key.removesuffix("_" + era).removesuffix("_asian").removesuffix("_mediterranean")
-        name, speed = defs.get((role, era), defs[role, ERAS[0]])
+        name, speed = defs.get((role, era)) or defs[role, ERAS[0]]
         variant = f"{role}_asian" + ("" if era == "medieval" else "_" + era)
         culture = "Asian" if "_asian" in key else "Mediterranean" if "_mediterranean" in key else (
             "European" if variant in entries else "")
@@ -75,7 +80,7 @@ def roster(assets):
         if role == "scholar":
             era = "portraits"
         result.append(dict(key=key, era=era, name=" ".join(filter(None, (culture, name))),
-                           icon=name.lower().replace(" ", "_"), speed=speed, clips=clips))
+                           icon=re.sub(r"\W+", "_", name.lower()), speed=speed, clips=clips))
     return sorted(result, key=lambda unit: (("early", *ERAS, "portraits").index(unit["era"]), unit["name"]))
 
 
@@ -91,13 +96,16 @@ def check(assets, units):
                 image.verify()
         clips = unit["clips"]
         if clips:
-            travel = clips.get("walk") or clips["sail"]
-            if travel["rows"] != 16 or clips["idle"]["rows"] != 8:
+            travel = clips.get("walk") or clips.get("sail") or clips["fly"]
+            headings = 32 if "fly" in clips else 16
+            if travel["rows"] * travel["steps"] != headings or clips["idle"]["rows"] != 8:
                 raise ValueError(f"Bad heading count for {key}")
         for action, clip in clips.items():
             w, h = clip["w"], clip["h"]
-            expected = w * clip["frames"], h * clip["rows"]
-            for layer in (("base", "team") if action == "fall" else ("base", "team", "silhouette")):
+            expected = w * clip["frames"] * clip["steps"], h * clip["rows"]
+            # Nothing hides who is flat on the ground or up in the air.
+            plain = action == "fall" or "fly" in clips
+            for layer in (("base", "team") if plain else ("base", "team", "silhouette")):
                 path = sprites / "units" / (clip["path"] + "_" + layer + ".png")
                 if path in files:
                     continue

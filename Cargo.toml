@@ -2,6 +2,12 @@
 members = ["shared", "sim", "protocol", "client", "tools", "server"]
 resolver = "2"
 
+# Bevy lists the types it can read and write by their fields' names, for apps
+# that ask for them all. The game doesn't, and the list would keep the code of
+# over 500 types in the program. This one stays empty (docs/packaging.md).
+[patch.crates-io]
+inventory = { path = "shared/inventory" }
+
 [workspace.package]
 version = "0.14.0"
 edition = "2021"
