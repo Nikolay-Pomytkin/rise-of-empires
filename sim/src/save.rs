@@ -158,6 +158,9 @@ saved_entity! {
     idle: IdleTicks,
     rallying: Rallying,
     orders: OrderQueue,
+    squadron: Squadron,
+    airborne: Airborne,
+    air_base: AirBase,
 }
 
 /// The components that mark what is placed on the map when the match
@@ -381,6 +384,13 @@ impl SimRuntime {
         let world = runtime.app.world_mut();
         if world_digest(world) != saved.world {
             return Err(RestoreError::OtherWorld);
+        }
+
+        // Ids are counted up from 1, and what stands where is kept by 32
+        // bits of them (`Obstacles`). No match gets anywhere near that many.
+        let no_id = saved.entities.iter().any(|entity| entity.id == 0);
+        if no_id || saved.next_id > u64::from(u32::MAX / 2) {
+            return Err(damaged("an id no match comes to"));
         }
 
         // Out with the units and buildings it began with, and in with the
