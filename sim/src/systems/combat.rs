@@ -30,7 +30,7 @@
 //! Everything here goes through units and buildings in id order, and keeps
 //! its own state on components that the state hash covers.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use bevy_ecs::prelude::*;
 use shared::{
@@ -118,32 +118,80 @@ enum MarkKind {
 /// Everyone who can be attacked, in id order, with a grid to find them by.
 struct Field {
     marks: Vec<Mark>,
-    /// Looked up, never iterated.
-    by_id: HashMap<EntityId, usize>,
-    /// Marks in each bucket, in id order.
-    grid: BTreeMap<(i32, i32), Vec<usize>>,
+    /// The buckets anyone is in, from the first to the last on either axis.
+    lo: (i32, i32),
+    hi: (i32, i32),
+    /// Who is in each, as places in `marks`: bucket after bucket, x first,
+    /// and in id order within one. `starts` says where each begins, and at
+    /// its end where the last one stops.
+    inside: Vec<u32>,
+    starts: Vec<u32>,
 }
 
 impl Field {
     fn new(mut marks: Vec<Mark>) -> Self {
-        marks.sort_by_key(|mark| mark.id);
-        let by_id = marks
-            .iter()
-            .enumerate()
-            .map(|(index, mark)| (mark.id, index))
-            .collect();
-        let mut grid: BTreeMap<(i32, i32), Vec<usize>> = BTreeMap::new();
-        for (index, mark) in marks.iter().enumerate() {
-            grid.entry(bucket(mark.x, mark.z)).or_default().push(index);
+        marks.sort_unstable_by_key(|mark| mark.id);
+        let buckets = || marks.iter().map(|mark| bucket(mark.x, mark.z));
+        let (mut lo, mut hi) = ((0, 0), (0, 0));
+        for (n, (x, z)) in buckets().enumerate() {
+            if n == 0 {
+                (lo, hi) = ((x, z), (x, z));
+            }
+            lo = (lo.0.min(x), lo.1.min(z));
+            hi = (hi.0.max(x), hi.1.max(z));
         }
-        Self { marks, by_id, grid }
+        let deep = (hi.1 - lo.1 + 1) as usize;
+        let at = |(x, z): (i32, i32)| (x - lo.0) as usize * deep + (z - lo.1) as usize;
+        // How many there are in each bucket, and from that where each begins.
+        let mut starts = vec![0; (hi.0 - lo.0 + 1) as usize * deep + 1];
+        for bucket in buckets() {
+            starts[at(bucket) + 1] += 1;
+        }
+        for bucket in 1..starts.len() {
+            starts[bucket] += starts[bucket - 1];
+        }
+        let mut next = starts.clone();
+        let mut inside = vec![0; marks.len()];
+        for (index, bucket) in buckets().enumerate() {
+            let next = &mut next[at(bucket)];
+            inside[*next as usize] = index as u32;
+            *next += 1;
+        }
+        Self {
+            marks,
+            lo,
+            hi,
+            inside,
+            starts,
+        }
+    }
+
+    /// Everyone in the buckets within `span` of (x, z), as places in
+    /// `marks`: bucket after bucket, and in id order within one.
+    fn around(&self, (x, z): (f32, f32), span: f32) -> impl Iterator<Item = usize> + '_ {
+        let (from, to) = (bucket(x - span, z - span), bucket(x + span, z + span));
+        let (z0, z1) = (from.1.max(self.lo.1), to.1.min(self.hi.1));
+        let deep = (self.hi.1 - self.lo.1 + 1) as usize;
+        (from.0.max(self.lo.0)..=to.0.min(self.hi.0))
+            .filter(move |_| z0 <= z1)
+            .flat_map(move |x| {
+                // Buckets next to each other in z lie next to each other.
+                let row = (x - self.lo.0) as usize * deep;
+                let first = self.starts[row + (z0 - self.lo.1) as usize];
+                let last = self.starts[row + (z1 - self.lo.1) as usize + 1];
+                &self.inside[first as usize..last as usize]
+            })
+            .map(|&index| index as usize)
+    }
+
+    /// Who has this id, if they can still be attacked.
+    fn find(&self, id: EntityId) -> Option<usize> {
+        self.marks.binary_search_by_key(&id, |mark| mark.id).ok()
     }
 
     /// The enemy of `player` with this id, if it is still there.
     fn enemy(&self, id: EntityId, player: PlayerId) -> Option<usize> {
-        self.by_id
-            .get(&id)
-            .copied()
+        self.find(id)
             .filter(|&index| self.marks[index].owner != player)
     }
 
@@ -156,31 +204,22 @@ impl Field {
         reach: f32,
         wanted: impl Fn(&Mark) -> bool,
     ) -> Option<usize> {
-        let span = reach + WIDEST;
-        let (lo, hi) = (bucket(x - span, z - span), bucket(x + span, z + span));
         let mut best: Option<(f32, EntityId, usize)> = None;
-        for bx in lo.0..=hi.0 {
-            for bz in lo.1..=hi.1 {
-                let Some(indices) = self.grid.get(&(bx, bz)) else {
-                    continue;
-                };
-                for &index in indices {
-                    let mark = &self.marks[index];
-                    if mark.owner == player {
-                        continue;
-                    }
-                    let edge = edge_distance((x, z), mark);
-                    if edge > reach {
-                        continue;
-                    }
-                    let better = best.is_none_or(|(d, id, _)| {
-                        edge.total_cmp(&d).then(mark.id.cmp(&id)) == std::cmp::Ordering::Less
-                    });
-                    // Asked last: it can take some looking.
-                    if better && wanted(mark) {
-                        best = Some((edge, mark.id, index));
-                    }
-                }
+        for index in self.around((x, z), reach + WIDEST) {
+            let mark = &self.marks[index];
+            if mark.owner == player {
+                continue;
+            }
+            let edge = edge_distance((x, z), mark);
+            if edge > reach {
+                continue;
+            }
+            let better = best.is_none_or(|(d, id, _)| {
+                edge.total_cmp(&d).then(mark.id.cmp(&id)) == std::cmp::Ordering::Less
+            });
+            // Asked last: it can take some looking.
+            if better && wanted(mark) {
+                best = Some((edge, mark.id, index));
             }
         }
         best.map(|(.., index)| index)
@@ -196,16 +235,9 @@ impl Field {
         reach: f32,
         wanted: impl Fn(&Mark) -> bool,
     ) -> Option<(f32, f32)> {
-        let span = reach + UNIT_RADIUS;
-        let lo = bucket(here.0 - span, here.1 - span);
-        let hi = bucket(here.0 + span, here.1 + span);
         let mut away = (0.0, 0.0);
-        for index in (lo.0..=hi.0)
-            .flat_map(|bx| (lo.1..=hi.1).map(move |bz| (bx, bz)))
-            .filter_map(|cell| self.grid.get(&cell))
-            .flatten()
-        {
-            let mark = &self.marks[*index];
+        for index in self.around(here, reach + UNIT_RADIUS) {
+            let mark = &self.marks[index];
             if mark.owner == player || edge_distance(here, mark) > reach || !wanted(mark) {
                 continue;
             }
@@ -228,30 +260,18 @@ impl Field {
         reach: f32,
         wanted: impl Fn(&Mark) -> bool,
     ) -> Option<usize> {
-        let span = reach + half + WIDEST;
-        let (lo, hi) = (
-            bucket(at.0 - span, at.1 - span),
-            bucket(at.0 + span, at.1 + span),
-        );
         let mut best: Option<(f32, EntityId, usize)> = None;
-        for bx in lo.0..=hi.0 {
-            for bz in lo.1..=hi.1 {
-                let Some(indices) = self.grid.get(&(bx, bz)) else {
-                    continue;
-                };
-                for &index in indices {
-                    let mark = &self.marks[index];
-                    if mark.owner == player || !wanted(mark) {
-                        continue;
-                    }
-                    let gap = from_walls(at, half, mark);
-                    let better = best.is_none_or(|(d, id, _)| {
-                        gap.total_cmp(&d).then(mark.id.cmp(&id)) == std::cmp::Ordering::Less
-                    });
-                    if better {
-                        best = Some((gap, mark.id, index));
-                    }
-                }
+        for index in self.around(at, reach + half + WIDEST) {
+            let mark = &self.marks[index];
+            if mark.owner == player || !wanted(mark) {
+                continue;
+            }
+            let gap = from_walls(at, half, mark);
+            let better = best.is_none_or(|(d, id, _)| {
+                gap.total_cmp(&d).then(mark.id.cmp(&id)) == std::cmp::Ordering::Less
+            });
+            if better {
+                best = Some((gap, mark.id, index));
             }
         }
         best.map(|(.., index)| index)
@@ -274,7 +294,7 @@ impl Field {
             let (x, z) = (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
             obstacles.building_at(cell_of(x, z)).is_some_and(|id| {
                 !obstacles.opens_for(id, Some(player))
-                    && self.by_id.get(&id).is_some_and(|&index| {
+                    && self.find(id).is_some_and(|index| {
                         matches!(self.marks[index].kind, MarkKind::Building(kind) if kind.is_wall())
                     })
             })
@@ -1756,5 +1776,65 @@ impl LandHeld {
         self.map = digest;
         self.borders = territory.claims().to_vec();
         self.held = territory.tally(is_land);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn everyone_near_is_found_bucket_by_bucket_and_in_id_order() {
+        let mut seed = 5u32;
+        let mut next = |bound: u32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) % bound
+        };
+        // Nobody, a few in one corner of the map, and many all over it.
+        for (many, wide) in [(0u32, 1), (1, 400), (12, 30), (400, 500)] {
+            let marks: Vec<Mark> = (0..many)
+                .map(|i| Mark {
+                    // Not in order, and with gaps between them.
+                    id: EntityId(u64::from((i * 37) % many * 3 + 1)),
+                    entity: Entity::PLACEHOLDER,
+                    owner: PlayerId(1 + next(3) as u8),
+                    x: next(wide * 10) as f32 / 10.0 - 250.0,
+                    z: next(wide * 10) as f32 / 10.0 - 250.0,
+                    radius: UNIT_RADIUS,
+                    kind: MarkKind::Unit(UnitType::Archer),
+                    armor: 0,
+                })
+                .collect();
+            let field = Field::new(marks.clone());
+            for mark in &marks {
+                let found = field.find(mark.id).map(|index| field.marks[index].entity);
+                assert_eq!(found, Some(mark.entity));
+                let index = field.find(mark.id).unwrap();
+                assert_eq!(
+                    (field.marks[index].x, field.marks[index].z),
+                    (mark.x, mark.z)
+                );
+                assert_eq!(field.enemy(mark.id, mark.owner), None);
+                assert_eq!(field.enemy(mark.id, PlayerId(9)), Some(index));
+            }
+            assert_eq!(field.find(EntityId(2)), None);
+            for _ in 0..60 {
+                let at = |n: u32| n as f32 / 7.0 - 270.0;
+                let (at, span) = ((at(next(3800)), at(next(3800))), next(300) as f32 / 10.0);
+                let (lo, hi) = (
+                    bucket(at.0 - span, at.1 - span),
+                    bucket(at.0 + span, at.1 + span),
+                );
+                let mut near: Vec<((i32, i32), EntityId)> = marks
+                    .iter()
+                    .map(|mark| (bucket(mark.x, mark.z), mark.id))
+                    .filter(|((x, z), _)| (lo.0..=hi.0).contains(x) && (lo.1..=hi.1).contains(z))
+                    .collect();
+                near.sort();
+                let near: Vec<EntityId> = near.into_iter().map(|(_, id)| id).collect();
+                let found = field.around(at, span).map(|index| field.marks[index].id);
+                assert_eq!(found.collect::<Vec<_>>(), near, "{at:?} {span}");
+            }
+        }
     }
 }
