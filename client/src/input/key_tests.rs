@@ -113,7 +113,7 @@ fn tab_does_not_take_the_keys_away_from_the_match() {
     let mut context = world.get_mut::<EguiContext>(camera).unwrap();
     let ctx = context.get_mut().clone();
     // A panel with a button on it, and a line to type in if there is `text`.
-    let mut pass = |mut text: Option<&mut String>, key: Option<egui::Key>| {
+    let pass = |mut text: Option<&mut String>, key: Option<egui::Key>| {
         let events = key.map(|key| egui::Event::Key {
             key,
             physical_key: None,
