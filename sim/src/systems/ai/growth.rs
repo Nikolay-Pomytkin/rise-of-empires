@@ -17,6 +17,9 @@ const MOST: u32 = 75;
 /// of what is past that it takes half as much, and its army the rest.
 const FULL_HOUSE: u32 = 120;
 
+/// Its first scholars: every age after the second costs knowledge.
+const FIRST_SCHOLARS: u32 = 3;
+
 /// It trains its first wave this long before it may first attack, in ticks.
 const WAVE_LEAD: u64 = 2 * 60 * 20;
 
@@ -75,11 +78,25 @@ impl Turn<'_> {
     /// army too little, and then only the next age brings more.
     pub(super) fn army_floor(&self) -> u32 {
         let floor = self.planned_floor().max(self.army_to_match());
-        if self.committed_population() < self.room() {
+        if self.committed_population() + self.places_kept() < self.room() {
             floor
         } else {
             floor.min(self.army_size())
         }
+    }
+
+    /// Places it leaves to those it lacks and can't go on without: its first
+    /// scholars, while there is an age to go up to, and the scout it should
+    /// have. Citizens and soldiers would take the last ones and hold them for
+    /// good.
+    pub(super) fn places_kept(&self) -> u32 {
+        let studies = self.age_order() > 1 && self.next_age().is_some();
+        let scholars = if studies {
+            FIRST_SCHOLARS.saturating_sub(self.count_units(UnitType::Scholar))
+        } else {
+            0
+        };
+        scholars + u32::from(self.count_units(UnitType::Scout) < self.scouts_wanted().min(1))
     }
 
     /// The soldiers it needs to keep pace with the largest army it knows a
@@ -228,5 +245,25 @@ impl Turn<'_> {
             .into_iter()
             .filter(|&r| soldier.get(r) > 0)
             .all(|r| stock.get(r) >= comfort + soldier.get(r) * LOSSES)
+    }
+
+    /// Whether its army has all it can use of its stores: as much as
+    /// [`Self::can_replace_an_army`] asks for, or stores that are all but
+    /// full (one that holds nothing never is). With fewer soldiers than it
+    /// wants first it then lacks barracks, room or time for them, and if
+    /// anything else waited for them it might wait for good.
+    pub(super) fn has_plenty(&self) -> bool {
+        let Some(soldier) = self.price_of(UnitType::Infantry) else {
+            return false;
+        };
+        let (left, storage, comfort) = (self.budget, self.state.storage, self.comfort());
+        ResourceType::ALL
+            .into_iter()
+            .filter(|&r| soldier.get(r) > 0)
+            .all(|r| {
+                let (has, holds) = (left.get(r), storage.get(r));
+                has >= comfort + soldier.get(r) * LOSSES
+                    || holds > 0 && has * 100 >= holds * SELL_WHEN_FULL
+            })
     }
 }
