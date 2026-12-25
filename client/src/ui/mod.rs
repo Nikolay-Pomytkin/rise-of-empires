@@ -128,11 +128,29 @@ pub(crate) fn blocks_shortcuts(ctx: &bevy_egui::egui::Context) -> bool {
     ctx.egui_wants_keyboard_input() || ctx.memory(|m| m.top_modal_layer().is_some())
 }
 
+/// Tab goes through whatever egui could click, and what it comes to has the
+/// keyboard from then on: every key of the match, the camera's too, would do
+/// nothing until the next click. So over the map only a line being typed keeps
+/// it, and a screen in front of the match, which is worked with the keys.
+pub(crate) fn keep_the_keys(mut contexts: bevy_egui::EguiContexts) {
+    let Ok(ctx) = contexts.ctx_mut() else { return };
+    if ctx.text_edit_focused() || ctx.memory(|m| m.top_modal_layer().is_some()) {
+        return;
+    }
+    ctx.memory_mut(|memory| {
+        if let Some(id) = memory.focused() {
+            memory.surrender_focus(id);
+        }
+    });
+}
+
 pub struct UiPlugin;
 
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
+        forget_between_matches(app);
         app.init_resource::<PauseMenuState>()
+            .add_systems(PreUpdate, keep_the_keys.run_if(in_state(GameState::InGame)))
             .add_systems(OnEnter(GameState::InGame), pause_menu::prepare)
             .add_systems(
                 OnEnter(GameState::MainMenu),
@@ -166,7 +184,6 @@ impl Plugin for UiPlugin {
                     .after(crate::session::drive_sim)
                     .run_if(in_state(GameState::InGame).or_else(in_state(GameState::Paused))),
             )
-            .add_systems(OnEnter(GameState::MainMenu), reset_battle_news)
             .add_systems(
                 EguiPrimaryContextPass,
                 ui_match_end

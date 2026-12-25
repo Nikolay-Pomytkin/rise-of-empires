@@ -867,10 +867,13 @@ impl<'a> Turn<'a> {
 
     /// The enemy city to go for, and what holds it, in soldiers: the
     /// nearest, but one held by few before one held by many, and a capital
-    /// that puts its owner out of the match before either.
+    /// that puts its owner out of the match before either. Never one on an
+    /// island walled in all round: they would turn back before it (as
+    /// [`Self::continue_sortie`] has it) and set out for it again and again.
     fn objective(&self, home: &BuildingView, sails: bool) -> Option<(&'a BuildingView, usize)> {
         self.enemy_cities()
             .filter(|t| sails || !self.across_water(home, t))
+            .filter(|t| self.shore(home.point(), t) != Shore::Closed)
             .map(|t| {
                 let held = self.held_by(t);
                 let decisive = self.rules.victory == VictoryCondition::Capital
