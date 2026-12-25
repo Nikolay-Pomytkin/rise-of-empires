@@ -206,7 +206,7 @@ fn tabs(
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text(match tab {
                 BuildingCategory::Civilian => "Found cities, gather resources and research upgrades.",
-                BuildingCategory::Military => "Train troops, launch ships and build defenses.",
+                BuildingCategory::Military => "Train troops, launch ships and build defences.",
                 BuildingCategory::Wonder => "Each wonder can be built only once. The first empire to finish it keeps it. Other foundations are lost.",
             });
         let active = category == tab;
