@@ -7,6 +7,8 @@
 use std::collections::HashMap;
 
 use bevy::prelude::*;
+#[cfg(any(target_arch = "wasm32", test))]
+use shared::BuildingType;
 use shared::UnitType;
 
 use crate::render::{art_entry, ArtEntry};
@@ -20,6 +22,24 @@ pub struct UnitIcons(pub HashMap<(UnitType, u8), ArtEntry<Handle<Image>>>);
 /// "Fighter-Bomber Squadron" `fighter_bomber_squadron`).
 pub(super) fn file_name(name: &str) -> String {
     name.to_lowercase().replace([' ', '-'], "_")
+}
+
+fn path(name: &str) -> String {
+    format!("sprites/unit_icons/{}.png", file_name(name))
+}
+
+/// The files of the icons of what `building` trains as a match begins, for
+/// whoever fetches them before it does (`shipped_assets::ahead`).
+#[cfg(any(target_arch = "wasm32", test))]
+pub fn first_files(building: BuildingType) -> Vec<String> {
+    let data = sim::GameData::embedded();
+    let def = data.building_defs.for_type(building);
+    let trains = def.map_or(&[][..], |def| &def.trains);
+    let first = tiers().into_iter();
+    first
+        .filter(|(unit, tier, _)| *tier == 1 && trains.contains(unit))
+        .map(|(_, _, name)| path(&name))
+        .collect()
 }
 
 /// Every unit tier there is, with its name.
@@ -36,7 +56,7 @@ pub fn load_unit_icons(mut commands: Commands, server: Res<AssetServer>) {
     let icons = tiers()
         .into_iter()
         .map(|(unit, tier, name)| {
-            let path = format!("sprites/unit_icons/{}.png", file_name(&name));
+            let path = path(&name);
             let server = server.clone();
             ((unit, tier), art_entry(move || server.load(path)))
         })
