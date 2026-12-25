@@ -45,7 +45,7 @@ cargo build -p tools --release
 
 `scripts/pack-world.py` makes full-resolution WebP copies of terrain, resources and buildings. The website's colours have quality 94, which can soften fine details. The desktop packages keep every texel (`--lossless`). Packing verifies exact alpha coverage on every image and exact RGBA on every lossless one. On the website those are the team masks, wave maps and winter ground data.
 
-The game holds a packed sheet at 8 bits: a byte a texel and its palette in graphics memory, a quarter of full colour, and nothing in main memory. The [sheet material](../client/src/render/sheets.rs) looks the colours up as it draws.
+The game holds a packed sheet at 8 bits: a byte a texel in graphics memory, a quarter of full colour, and only its palette in main memory. The [sheet material](../client/src/render/sheets.rs) looks the colours up as it draws.
 
 No build is told which art it has. A unit sheet says itself whether it has a palette, and [`world_image`](../client/src/shipped_assets.rs) takes the WebP copy of a building where there is one. So a package that was unpacked over an older one still draws every unit and building.
 
