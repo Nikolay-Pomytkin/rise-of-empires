@@ -70,6 +70,8 @@ The build writes the landing page at `/`, the game at `/play/`, and the wiki at 
 
 The game draws its whole interface with egui, so Bevy's own interface, text and picking are left out of the features in `Cargo.toml` and `client/Cargo.toml`. They would add 7 MB to what a browser has to compile. After adding a feature or a plugin, `cargo tree -p client --target wasm32-unknown-unknown -i bevy_ui` should still find nothing.
 
+Bevy can also read and write its types' fields by name. `bevy_reflect` lists the types it can do that with, over 500 of them, for apps that ask for all at once, and whatever is on the list stays in the program with all of its code. The game doesn't ask, and no feature leaves the list out. So `shared/inventory` stands in for the crate that keeps it, and keeps nothing (`[patch.crates-io]` in `Cargo.toml`). That is 7.6 MB less for a browser to compile and 0.7 MB less to download.
+
 Serve the directory over HTTPS or on localhost so the browser can verify the parts with Web Crypto. Opening `index.html` directly from disk will fail. Supported static hosts include the following.
 
 - Cloudflare Pages
