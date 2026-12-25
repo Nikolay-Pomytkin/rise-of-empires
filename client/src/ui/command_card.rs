@@ -1328,13 +1328,20 @@ fn choose_card(
     let EntityType::Building(building) = one.entity_type else {
         let (lines, aside) = match one.entity_type {
             EntityType::Unit(UnitType::FishingBoat) => {
-                let nets =
-                    "Right-click a fish site to cast nets there: 24 food and 12 gold a minute.";
+                let boat = session
+                    .info
+                    .as_ref()
+                    .and_then(|info| info.unit_def(UnitType::FishingBoat));
+                let mut nets = "Right-click a fish site to cast nets there".to_owned();
+                if let Some(fishing) = boat.and_then(|def| def.fishing) {
+                    nets += &format!(
+                        ": {} food and {} gold a minute",
+                        fishing.food_per_minute, fishing.gold_per_minute
+                    );
+                }
+                nets.push('.');
                 let sail = "Right-click the water to sail there.";
-                (
-                    vec![nets.to_owned(), sail.to_owned()],
-                    vec![nets.to_owned()],
-                )
+                (vec![nets.clone(), sail.to_owned()], vec![nets])
             }
             EntityType::Unit(UnitType::Squadron) => {
                 let lost = "Its base is lost. It lands at another airfield of yours with room, \
