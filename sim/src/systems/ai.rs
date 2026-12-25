@@ -2952,9 +2952,10 @@ impl<'a> Turn<'a> {
         {
             for tech in tree.offered_at(place.building_type, researched) {
                 let stronger = tech.effects.iter().find_map(|effect| match effect {
-                    // Its aircraft wait until most of its army is up.
+                    // Scouts don't fight, and see hardly further for it. Its
+                    // aircraft wait until most of its army is up.
                     TechEffect::UnitUpgrade { unit, .. } if *unit != UnitType::Squadron => {
-                        Some(self.count_units(*unit))
+                        unit.is_military().then(|| self.count_units(*unit))
                     }
                     TechEffect::CityDefenceBonus { .. } | TechEffect::Taxation { .. } => Some(1),
                     _ => None,
@@ -3090,7 +3091,9 @@ impl<'a> Turn<'a> {
         }
         let discount = self.modifiers().research_discount();
         // What it unlocks first: a university (knowledge, which later ages
-        // cost), then any building, then the rest.
+        // cost), then any building. Then what makes research cheaper: it goes
+        // on up the ages, and nothing else in a library saves it as much. Then
+        // the rest.
         let (data, after_land) = (self.rules.data, self.after_land());
         let rank = |tech: &crate::data::TechDef| {
             if after_land {
@@ -3102,10 +3105,16 @@ impl<'a> Turn<'a> {
                 .any(|def| def.building_type == BuildingType::University)
             {
                 0
-            } else if unlocks.is_empty() {
+            } else if !unlocks.is_empty() {
+                1
+            } else if tech
+                .effects
+                .iter()
+                .any(|effect| matches!(effect, TechEffect::ResearchDiscount { .. }))
+            {
                 2
             } else {
-                1
+                3
             }
         };
         // This age's research counts; a line's earlier level it skipped is
@@ -6231,6 +6240,48 @@ mod tests {
             GameCommand::ResearchTech { building, tech_id }
                 if *building == library && tech_id.0 == "medieval_age"
         )));
+    }
+
+    #[test]
+    fn it_makes_research_cheaper_before_it_makes_room_for_more() {
+        // Where nothing at the library opens a building any more, Commerce
+        // costs the least, but Science saves a share of all that follows.
+        let mut table = advancing(AiDifficulty::Hard);
+        table.building(BuildingType::Library, (-6.0, 6.0), false);
+        in_age(&mut table, "medieval_age");
+        table.state.researched_techs = ["military", "civic", "commerce", "science"]
+            .iter()
+            .flat_map(|line| [1, 2].map(|level| format!("{line}_{level}")))
+            .collect();
+        let library = |table: &Table| {
+            let orders = turn_orders(table, |turn| {
+                let next = turn.next_age().expect("an age after it");
+                turn.research_for_the_advance(next);
+            });
+            researches(&orders)
+        };
+        assert_eq!(library(&table), ["science_3"]);
+        // And then the cheapest.
+        table.state.researched_techs.push("science_3".to_owned());
+        assert_eq!(library(&table), ["commerce_3"]);
+    }
+
+    #[test]
+    fn it_pays_for_no_better_scouts() {
+        let mut table = advancing(AiDifficulty::Medium);
+        in_age(&mut table, "medieval_age");
+        table.unit(UnitType::Scout, None);
+        table.state.researched_techs.push("infantry_2".to_owned());
+        let upgrades = |table: &Table| {
+            let orders = turn_orders(table, |turn| {
+                turn.upgrade_its_soldiers();
+            });
+            researches(&orders)
+        };
+        assert!(upgrades(&table).is_empty(), "{:?}", upgrades(&table));
+        // An archer would be worth it.
+        table.unit(UnitType::Archer, None);
+        assert_eq!(upgrades(&table), ["archer_2"]);
     }
 
     #[test]
