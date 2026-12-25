@@ -54,6 +54,8 @@ fn file_name(building: BuildingType) -> Option<&'static str> {
         BuildingType::HadronCollider => "hadron_collider",
         BuildingType::Cosmodrome => "cosmodrome",
         BuildingType::Wall => "wall",
+        BuildingType::Airfield => "airfield",
+        BuildingType::AntiAirGun => "anti_air_gun",
         // Laid with the wall, never from the menu.
         BuildingType::Gate => return None,
     })
