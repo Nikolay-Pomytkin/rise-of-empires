@@ -1541,7 +1541,7 @@ pub(super) fn styles_of(
 }
 
 /// "an Expansionist", "a Merchant or a Warmonger".
-fn a_style(styles: &[Strategy]) -> String {
+pub(super) fn a_style(styles: &[Strategy]) -> String {
     let names: Vec<String> = styles
         .iter()
         .map(|style| {

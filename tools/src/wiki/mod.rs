@@ -680,12 +680,14 @@ mod tests {
             let page = &pages[&catalogue::empire_page(empire)];
             for leader in &empire.leaders {
                 let name = esc(&leader.name);
-                for style in catalogue::styles_of(&data, empire, leader) {
-                    // "Victoria as a Merchant", on the empire's page.
+                let styles = catalogue::styles_of(&data, empire, leader);
+                // "Victoria as a Merchant", on the empire's page, or "Augustus
+                // as an Expansionist or an Isolationist" if both suit as well.
+                let says = format!("{name} as {}", catalogue::a_style(&styles));
+                assert!(page.contains(&says), "{says}");
+                for style in styles {
                     let label = style.label();
-                    let says = |a| page.contains(&format!("{name} as {a} {label}"));
-                    assert!(says("a") || says("an"), "{name}: {label}");
-                    // And under the style, on the page about opponents.
+                    // And under each style, on the page about opponents.
                     let line = format!("<li><b>{label}</b>");
                     let line = opponents.lines().find(|l| l.starts_with(&line));
                     assert!(line.unwrap().contains(&format!(">{name}</a>")), "{name}");

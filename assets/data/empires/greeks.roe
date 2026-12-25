@@ -38,10 +38,11 @@
             id: LeaderId("alexander"),
             name: "Alexander",
             title: "The Great",
-            description: "Conquered the known world before age 30. His armies are versatile and strike with overwhelming force.",
+            description: "Conquered the known world before age 30. His horsemen strike hard and fast, and his quartermasters always found them grain.",
             effects: [
                 AttackBonus(unit: Cavalry, percent: 10),
                 SpeedBonus(unit: Cavalry, percent: 10),
+                GatherRateBonus(resource: Food, percent: 10),
             ],
         ),
         (
