@@ -1,0 +1,680 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <meta name="description" content="Rise of Empires (Rise RTS) - a real-time strategy game">
+    <title>Rise of Empires</title>
+    <!--
+Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytkin/rise-of-empires)
+    -->
+    <link rel="license" href="https://polyformproject.org/licenses/noncommercial/1.0.0">
+    <link rel="license" href="https://creativecommons.org/licenses/by-nc/4.0/">
+    <!-- Trunk runs wasm-opt on --release unless this is 0. Cargo already
+         compiles this profile for speed, and strip drops the target-features
+         section wasm-opt reads. Oversized modules are split at package time. -->
+    <link data-trunk rel="rust" data-wasm-opt="0">
+    <link data-trunk rel="icon" type="image/x-icon" href="assets/favicon.ico">
+    <link data-trunk rel="copy-dir" href="assets">
+    <link rel="preload" href="assets/fonts/Cinzel.ttf" as="font" type="font/ttf" crossorigin>
+    <script>
+        // The game is played with a mouse and a keyboard. Where neither a
+        // mouse nor a trackpad is in reach, as on a phone or a tablet, ask
+        // before the download begins (scripts/package-wasm.mjs waits for
+        // `gameMayLoad`).
+        if (!matchMedia('(any-pointer: fine)').matches) {
+            window.gameMayLoad = new Promise(resolve => { window.loadGameAnyway = resolve; });
+        }
+    </script>
+    <style>
+        /* Cartographer's atlas theme; keep in sync with client/src/ui/theme.rs. */
+        @font-face {
+            font-family: 'Cinzel';
+            src: url('assets/fonts/Cinzel.ttf') format('truetype');
+            font-weight: 400 900;
+            font-display: swap;
+        }
+
+        :root {
+            --ink-deep: #070d14;
+            --ink: #142432;
+            --gold: #d4b068;
+            --gold-bright: #f2d492;
+            --gold-dim: #84683a;
+            --parchment: #e8dbbc;
+            --parchment-dim: #968c76;
+            --display: 'Cinzel', 'Trajan Pro', Georgia, serif;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        html, body {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: var(--ink-deep);
+        }
+
+        /* Loading screen */
+        #loading {
+            position: fixed;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            /* Graticule over a radial ink vignette. */
+            background:
+                repeating-linear-gradient(0deg, rgba(212, 176, 104, 0.06) 0 1px, transparent 1px 120px),
+                repeating-linear-gradient(90deg, rgba(212, 176, 104, 0.06) 0 1px, transparent 1px 120px),
+                radial-gradient(ellipse at 50% 45%, var(--ink) 0%, var(--ink-deep) 75%);
+            z-index: 1000;
+            transition: opacity 0.6s ease-out;
+        }
+
+        #loading.hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        #loading .rose {
+            width: 120px;
+            height: 120px;
+            margin-bottom: 1.5rem;
+            filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.6));
+        }
+
+        #loading .rose .star {
+            transform-origin: 60px 60px;
+            animation: sway 3.5s ease-in-out infinite alternate;
+        }
+
+        @keyframes sway {
+            from { transform: rotate(-4deg); }
+            to { transform: rotate(4deg); }
+        }
+
+        #loading h1 {
+            font-family: var(--display);
+            font-weight: 400;
+            font-size: clamp(2rem, 5vw, 3.5rem);
+            letter-spacing: 0.12em;
+            color: var(--gold-bright);
+            text-shadow: 0 3px 6px rgba(0, 0, 0, 0.7);
+            white-space: nowrap;
+        }
+
+        #loading h1 small {
+            font-size: 0.55em;
+            letter-spacing: 0.08em;
+        }
+
+        .divider {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            width: min(380px, 80vw);
+            margin: 0.75rem 0 1.75rem;
+        }
+
+        .divider::before,
+        .divider::after {
+            content: '';
+            flex: 1;
+            height: 1px;
+            background: var(--gold-dim);
+        }
+
+        .divider span {
+            width: 8px;
+            height: 8px;
+            background: var(--gold);
+            transform: rotate(45deg);
+        }
+
+        .progress {
+            position: relative;
+            width: min(300px, 70vw);
+            height: 4px;
+            border: 1px solid var(--gold-dim);
+            overflow: hidden;
+        }
+
+        .progress::after {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: -40%;
+            width: 40%;
+            height: 100%;
+            background: linear-gradient(90deg, transparent, var(--gold-bright), transparent);
+            animation: chart 1.6s ease-in-out infinite;
+        }
+
+        @keyframes chart {
+            to { left: 100%; }
+        }
+
+        /* How much of the game has arrived, once the page can count it, and
+           a full bar that glows while the game starts. */
+        .progress.counting::after,
+        .progress.starting::after {
+            left: 0;
+            width: var(--arrived, 0%);
+            background: linear-gradient(90deg, var(--gold-dim), var(--gold-bright));
+            animation: none;
+            transition: width 0.3s ease-out;
+        }
+
+        .progress.starting::after {
+            width: 100%;
+            animation: glow 1.1s ease-in-out infinite alternate;
+        }
+
+        @keyframes glow {
+            from { opacity: 0.55; }
+            to { opacity: 1; }
+        }
+
+        #loading-text {
+            font-family: var(--display);
+            letter-spacing: 0.1em;
+            color: var(--parchment-dim);
+            margin-top: 1.1rem;
+            font-size: 0.9rem;
+        }
+
+        /* Asked before anything is downloaded, in the progress bar's place. */
+        #touch-only {
+            width: min(420px, 84vw);
+            text-align: center;
+        }
+
+        #touch-only p {
+            color: var(--parchment);
+            font-family: Georgia, serif;
+            line-height: 1.6;
+        }
+
+        #touch-only button {
+            margin-top: 1.5rem;
+            padding: 0.7rem 1.6rem;
+            background: rgba(6, 11, 17, 0.7);
+            color: var(--parchment);
+            border: 1px solid var(--gold-dim);
+            font-family: var(--display);
+            letter-spacing: 0.1em;
+            font-size: 0.9rem;
+            cursor: pointer;
+        }
+
+        #touch-only:not([hidden]) ~ .progress,
+        #touch-only:not([hidden]) ~ #loading-text {
+            display: none;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            #loading .rose .star,
+            .progress::after,
+            .progress.starting::after {
+                animation: none;
+            }
+        }
+
+        /* Game canvas */
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        canvas:focus {
+            outline: none;
+        }
+
+        /* Error overlay */
+        #error-overlay {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(7, 13, 20, 0.92);
+            justify-content: center;
+            align-items: center;
+            z-index: 2000;
+        }
+
+        #error-overlay.visible {
+            display: flex;
+        }
+
+        #error-content {
+            background: rgba(10, 18, 27, 0.95);
+            border: 1px solid var(--gold-dim);
+            outline: 1px solid rgba(212, 176, 104, 0.45);
+            outline-offset: -7px;
+            padding: 2rem 2.5rem;
+            max-width: 500px;
+            text-align: center;
+        }
+
+        #error-content h2 {
+            color: var(--gold-bright);
+            margin-bottom: 1rem;
+            font-family: var(--display);
+            font-weight: 400;
+            letter-spacing: 0.1em;
+        }
+
+        #error-content p {
+            color: var(--parchment);
+            font-family: Georgia, serif;
+            line-height: 1.6;
+        }
+
+        /* The game's own words for a crash, for whoever reports it. */
+        #error-content #error-detail {
+            margin-top: 1rem;
+            color: var(--parchment-dim);
+            font-family: ui-monospace, Menlo, Consolas, monospace;
+            font-size: 0.75rem;
+            overflow-wrap: anywhere;
+        }
+
+        #error-content a {
+            color: var(--gold-bright);
+        }
+
+        #error-content button {
+            margin-top: 1.5rem;
+            padding: 0.7rem 2.2rem;
+            background: rgba(6, 11, 17, 0.7);
+            color: var(--parchment);
+            border: 1px solid var(--gold-dim);
+            font-family: var(--display);
+            letter-spacing: 0.1em;
+            font-size: 1rem;
+            cursor: pointer;
+            transition: background 0.2s, border-color 0.2s, color 0.2s;
+        }
+
+        #error-content button:hover {
+            background: #1e3244;
+            border-color: var(--gold);
+            color: var(--gold-bright);
+        }
+    </style>
+</head>
+<body>
+    <!-- Loading screen -->
+    <div id="loading">
+        <svg class="rose" viewBox="0 0 120 120" aria-hidden="true">
+            <circle cx="60" cy="60" r="57" fill="rgba(7,13,20,0.8)" stroke="#d4b068" stroke-width="1.5"/>
+            <circle cx="60" cy="60" r="49" fill="none" stroke="#84683a" stroke-width="1"/>
+            <circle cx="60" cy="60" r="53" fill="none" stroke="#84683a" stroke-width="5" stroke-dasharray="1 4.2"/>
+            <defs>
+                <g id="point-minor">
+                    <polygon points="60,60 54.7,54.7 60,28.6" fill="#f2d492"/>
+                    <polygon points="60,60 60,28.6 65.3,54.7" fill="#84683a"/>
+                </g>
+                <g id="point-major">
+                    <polygon points="60,60 53.2,53.2 60,12.1" fill="#f2d492"/>
+                    <polygon points="60,60 60,12.1 66.8,53.2" fill="#84683a"/>
+                </g>
+            </defs>
+            <g class="star">
+                <use href="#point-minor" transform="rotate(45 60 60)"/>
+                <use href="#point-minor" transform="rotate(135 60 60)"/>
+                <use href="#point-minor" transform="rotate(225 60 60)"/>
+                <use href="#point-minor" transform="rotate(315 60 60)"/>
+                <use href="#point-major"/>
+                <use href="#point-major" transform="rotate(90 60 60)"/>
+                <use href="#point-major" transform="rotate(180 60 60)"/>
+                <use href="#point-major" transform="rotate(270 60 60)"/>
+                <circle cx="60" cy="60" r="4" fill="#070d14" stroke="#d4b068"/>
+            </g>
+        </svg>
+        <h1>RISE <small>of</small> EMPIRES</h1>
+        <div class="divider"><span></span></div>
+        <div id="touch-only" hidden>
+            <p>The game is played with a mouse and a keyboard. Open rise-of-empires.com on a computer to play it.</p>
+            <button>Load it here anyway</button>
+        </div>
+        <div class="progress" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100"></div>
+        <p id="loading-text">Charting the known world&hellip;</p>
+    </div>
+
+    <!-- Error overlay -->
+    <div id="error-overlay">
+        <div id="error-content">
+            <h2 id="error-title">Error</h2>
+            <p id="error-message">An unexpected error occurred.</p>
+            <p id="error-desktop" hidden>There is also a <a href="https://rise-of-empires.com/#download">desktop version</a>.</p>
+            <p id="error-detail" hidden></p>
+            <button onclick="location.reload()">Reload</button>
+        </div>
+    </div>
+
+    <script type="module">
+        window.addEventListener('pagehide', () => {
+            const snap = window.__riseTelemetryUnload;
+            if (snap && snap.url && snap.body && navigator.sendBeacon) {
+                navigator.sendBeacon(snap.url, snap.body);
+                window.__riseTelemetryUnload = null;
+            }
+        });
+
+        // The loading screen stays until the game has made its canvas,
+        // however long that takes: on a slow connection the download alone
+        // is minutes, and only a real failure ends it (`showError`). It
+        // says how much has arrived (`gameDownload`, counted by
+        // scripts/package-wasm.mjs), when nothing has come for a while, and
+        // when the rest is up to the computer.
+        const QUIET_MS = 10000;
+        const LONG_START_MS = 15000;
+        const progressBar = document.querySelector('.progress');
+        const loadingText = document.getElementById('loading-text');
+        let received = -1;
+        let changed = performance.now();
+        const touchOnly = document.getElementById('touch-only');
+        touchOnly.hidden = !window.gameMayLoad;
+        touchOnly.querySelector('button').addEventListener('click', () => {
+            touchOnly.hidden = true;
+            changed = performance.now();
+            window.loadGameAnyway();
+        });
+        const checkLoading = setInterval(() => {
+            if (document.querySelector('canvas')) {
+                clearInterval(checkLoading);
+                document.getElementById('loading').classList.add('hidden');
+                return;
+            }
+            // Only a game shipped in parts is counted.
+            const game = window.gameDownload;
+            if (!game) {
+                return;
+            }
+            const percent = Math.floor(100 * game.received / game.total);
+            if (game.received !== received) {
+                received = game.received;
+                changed = performance.now();
+                progressBar.style.setProperty('--arrived', `${percent}%`);
+                progressBar.setAttribute('aria-valuenow', String(percent));
+            }
+            const all = received === game.total;
+            progressBar.classList.toggle('counting', !all);
+            progressBar.classList.toggle('starting', all);
+            const quiet = performance.now() - changed;
+            const text = all
+                ? (quiet < LONG_START_MS ? 'Starting the game\u2026' : 'Starting the game\u2026 A slower computer can take a minute.')
+                : `${quiet < QUIET_MS ? 'Charting the known world' : 'Waiting for the connection'}\u2026 ${percent}%`;
+            if (loadingText.textContent !== text) {
+                loadingText.textContent = text;
+            }
+        }, 100);
+
+        // Full screen on the first click or key press: a browser only allows
+        // it in answer to one. Asked once, so a player who leaves full screen
+        // (the game's button in the top right corner, or Esc held down)
+        // stays out.
+        //
+        // With a click it is asked for when the button is let go. While it
+        // is down the page must not move: on Windows it did so before a
+        // player could let go, the game saw that happen somewhere else, and
+        // the first choice in the menu was lost. And everything else hears
+        // of the click or the key first: asking uses up what Safari counts
+        // as the player's doing, and the sound needs that to start
+        // (client/src/sound/web.js).
+        const MODIFIERS = ['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Fn'];
+        // Whether this browser leaves Esc to a page that asks for it with the
+        // full screen.
+        let escWithFullscreen = false;
+        const listen = () => {
+            window.addEventListener('pointerup', goFullscreen);
+            window.addEventListener('keydown', goFullscreen);
+        };
+        const goFullscreen = (event) => {
+            // Esc never counts as asking (and is how a player says no), and
+            // a modifier on its own (Cmd+Tab back into the tab) isn't one
+            // the browser takes as asking either.
+            if (event.key === 'Escape' || MODIFIERS.includes(event.key)) {
+                return;
+            }
+            window.removeEventListener('pointerup', goFullscreen);
+            window.removeEventListener('keydown', goFullscreen);
+            const page = document.documentElement;
+            if (document.fullscreenElement || !document.fullscreenEnabled) {
+                return;
+            }
+            // Refused (the browser didn't take this as the player asking):
+            // the next click or key press asks again.
+            page.requestFullscreen({
+                navigationUI: 'hide',
+                // Firefox and Safari keep Esc for the page if asked so. Only
+                // a browser that knows of it reads it, which tells.
+                get keyboardLock() {
+                    escWithFullscreen = true;
+                    return 'browser';
+                },
+            }).catch(listen);
+        };
+        listen();
+
+        // Esc is the game's key (it cancels, closes and pauses), but a
+        // browser takes it to leave full screen and never passes it on
+        // unless it is asked to. Firefox and Safari are asked with the full
+        // screen itself (above), Chrome and Edge to lock the keyboard, each
+        // time full screen starts: the lock counts only in full screen the
+        // page asked for. Full screen then ends when Esc is held down (the
+        // browser's own rule, a page can't change it), when Esc is pressed
+        // twice within a second (below), or by the game's button. An older
+        // browser that can do neither leaves full screen with one press.
+        // While Esc is the game's the page carries `data-esc-kept`, which
+        // the game's button reads to say how to leave
+        // (client/src/ui/fullscreen.rs).
+        const DOUBLE_ESC_MS = 1000;
+        let lastEsc = null;
+        document.addEventListener('fullscreenchange', () => {
+            const page = document.documentElement;
+            lastEsc = null;
+            delete page.dataset.escKept;
+            if (escWithFullscreen && document.fullscreenElement) {
+                page.dataset.escKept = '';
+            }
+            const keyboard = navigator.keyboard;
+            if (!keyboard || !keyboard.lock) {
+                return;
+            }
+            if (!document.fullscreenElement) {
+                keyboard.unlock();
+                return;
+            }
+            keyboard.lock(['Escape']).then(() => {
+                if (document.fullscreenElement) {
+                    page.dataset.escKept = '';
+                }
+            }, () => {});
+        });
+        // The game gets both presses of a double one, like any other Esc.
+        window.addEventListener('keydown', (event) => {
+            if (event.key !== 'Escape' || event.repeat || !document.fullscreenElement) {
+                return;
+            }
+            const now = performance.now();
+            if (lastEsc !== null && now - lastEsc <= DOUBLE_ESC_MS) {
+                lastEsc = null;
+                document.exitFullscreen();
+            } else {
+                lastEsc = now;
+            }
+        }, true);
+
+        // Two fingers spread on a trackpad enlarge the whole page in Safari,
+        // panels and all, and the player has to find the way back. The other
+        // browsers send a turn of the wheel with Ctrl instead, which the game
+        // takes for zooming the map: do the same here.
+        let spread = 1;
+        for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
+            window.addEventListener(type, event => {
+                event.preventDefault();
+                if (type === 'gesturechange') {
+                    document.querySelector('canvas')?.dispatchEvent(new WheelEvent('wheel', {
+                        deltaY: -100 * Math.log(event.scale / spread),
+                        clientX: event.clientX,
+                        clientY: event.clientY,
+                        ctrlKey: true,
+                        cancelable: true,
+                    }));
+                }
+                spread = type === 'gesturechange' ? event.scale : 1;
+            }, { passive: false });
+        }
+
+        // Keep a specific part failure visible even if WebAssembly reports
+        // a generic compilation error afterwards.
+        let downloadError;
+        let errorBeacons = 0;
+        window.addEventListener('game-download-error', event => {
+            downloadError = event.detail;
+            showError(downloadError);
+        });
+        // The download begins before this script runs.
+        if (window.gameDownload?.error) {
+            downloadError = window.gameDownload.error;
+            showError(downloadError);
+        }
+
+        window.addEventListener('error', (event) => {
+            console.error('Game error:', event.error);
+            // Without an error of its own it is the browser's remark (a
+            // resize it reports late, say), not something the game threw.
+            fail(event.message || 'An unexpected error occurred.', event.error, !event.error);
+        });
+
+        window.addEventListener('unhandledrejection', (event) => {
+            console.error('Unhandled promise rejection:', event.reason);
+            fail(String(event.reason || 'An unexpected error occurred.'), event.reason, true);
+        });
+
+        // The game draws with WebGL 2, and without it can only crash while
+        // it starts.
+        if (!canDraw()) {
+            explain('No 3D graphics', "The game needs WebGL 2, your browser's 3D graphics, which is switched off or missing here. Turn on hardware acceleration in the browser's settings and start the browser again, or try another browser.");
+            document.getElementById('error-desktop').hidden = false;
+            beaconClientError('load', 'No WebGL 2');
+        }
+
+        // The browser took them back while the game ran, and nothing more can
+        // be drawn. The game has saved the match first, if it was the
+        // player's own (client/src/graphics_loss.rs).
+        window.addEventListener('game-graphics-lost', event => {
+            const why = "Your browser has stopped the game's 3D graphics. That can happen when the graphics driver restarts, or when the computer runs short of memory for them.";
+            explain('The graphics have stopped', event.detail
+                ? `${why} Your match is saved: reload, choose Load Game under Play Game, and carry on with \u201cRescued match\u201d.`
+                : `${why} Reload to start the game again.`);
+        });
+
+        function canDraw() {
+            const gl = document.createElement('canvas').getContext('webgl2');
+            // A page has only so many contexts: this one is not needed again.
+            gl?.getExtension('WEBGL_lose_context')?.loseContext();
+            return Boolean(gl);
+        }
+
+        // Something went wrong on the page. While the game loads, that is
+        // the end of it. Once it runs, what stops the game is, but not a
+        // `minor` failure around it: a request the browser turns down (the
+        // clipboard, full screen) must not cost anyone their match.
+        function fail(message, error, minor) {
+            const running = document.getElementById('loading').classList.contains('hidden');
+            // The game's own words, if it had any (`telemetry::hook_panics`).
+            const panic = window.__risePanic;
+            const crash = panic || error instanceof WebAssembly.RuntimeError;
+            if (crash || (running && !minor)) {
+                explain('The game has stopped', 'It ran into an error it could not get past. Reload to start it again. If you were in a single-player match, choose Load Game under Play Game to carry on from the last autosave.', panic?.message || message);
+                if (!panic?.reported) {
+                    beaconClientError('panic', panic?.message || message);
+                }
+            } else if (running) {
+                beaconClientError('page', message);
+            } else {
+                showError(message);
+            }
+        }
+
+        function showError(message) {
+            explain('Error', downloadError || message);
+            beaconClientError('load', downloadError || message);
+        }
+
+        // The first failure stays on screen: it is the cause of what
+        // follows it.
+        function explain(title, message, detail) {
+            const overlay = document.getElementById('error-overlay');
+            if (overlay.classList.contains('visible')) {
+                return;
+            }
+            document.getElementById('loading').classList.add('hidden');
+            document.getElementById('error-title').textContent = title;
+            document.getElementById('error-message').textContent = message;
+            const words = document.getElementById('error-detail');
+            words.textContent = detail || '';
+            words.hidden = !detail;
+            overlay.classList.add('visible');
+        }
+
+        function usageInstallId() {
+            try {
+                const raw = localStorage.getItem('rise-rts.settings');
+                if (!raw || /\bshare_usage:\s*false\b/.test(raw)) {
+                    return null;
+                }
+                const match = raw.match(/install_id:\s*Some\("([0-9a-f]{32})"\)/);
+                return match ? match[1] : null;
+            } catch {
+                return null;
+            }
+        }
+
+        function beaconClientError(source, message) {
+            if (errorBeacons >= 3 || !navigator.sendBeacon) {
+                return;
+            }
+            const install = usageInstallId();
+            if (!install) {
+                return;
+            }
+            const clean = String(message || '')
+                .replace(/[\u0000-\u001f]/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .slice(0, 200);
+            if (!clean) {
+                return;
+            }
+            const src = String(source || 'web')
+                .toLowerCase()
+                .replace(/[^a-z0-9_-]/g, '_')
+                .slice(0, 32);
+            if (!src) {
+                return;
+            }
+            errorBeacons += 1;
+            const url = window.__riseTelemetryUrl || 'https://server.rise-of-empires.com/events';
+            const body = JSON.stringify({
+                install,
+                session: '0000000000000000',
+                version: '0',
+                platform: 'web',
+                kind: 'client_error',
+                source: src,
+                message: clean,
+            });
+            navigator.sendBeacon(url, body);
+        }
+    </script>
+</body>
+</html>

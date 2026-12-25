@@ -1,0 +1,9 @@
+<div style="font:16px sans-serif;padding:8px">1 drawn by hand, 2 WebGL cleared, 3 as the game does it (copied from a buffer), 4 WebGL 1, 5 without alpha</div>
+<canvas id=a width=180 height=180></canvas> <canvas id=b width=180 height=180></canvas> <canvas id=c width=180 height=180></canvas> <canvas id=d width=180 height=180></canvas> <canvas id=e width=180 height=180></canvas>
+<script>
+{ const el = i => document.getElementById(i); const x = el('a').getContext('2d'); x.fillStyle = 'red'; x.fillRect(0, 0, 180, 180); const told = window.__plain = {};
+  const b = el('b').getContext('webgl2'), c = el('c').getContext('webgl2', { antialias: false }), d = el('d').getContext('webgl'), e = el('e').getContext('webgl2', { alpha: false, antialias: false });
+  const t = c.createTexture(); c.bindTexture(c.TEXTURE_2D, t); c.texStorage2D(c.TEXTURE_2D, 1, c.RGBA8, 180, 180); const f = c.createFramebuffer(); c.bindFramebuffer(c.FRAMEBUFFER, f); c.framebufferTexture2D(c.FRAMEBUFFER, c.COLOR_ATTACHMENT0, c.TEXTURE_2D, t, 0);
+  const draw = () => { for (const g of [b, d, e]) { g.clearColor(1, 0, 0, 1); g.clear(g.COLOR_BUFFER_BIT); } c.bindFramebuffer(c.FRAMEBUFFER, f); c.clearColor(1, 0, 0, 1); c.clear(c.COLOR_BUFFER_BIT); c.bindFramebuffer(c.READ_FRAMEBUFFER, f); c.bindFramebuffer(c.DRAW_FRAMEBUFFER, null); c.blitFramebuffer(0, 180, 180, 0, 0, 0, 180, 180, c.COLOR_BUFFER_BIT, c.NEAREST);
+    for (const [n, g] of Object.entries({ b, c, d, e })) { const p = new Uint8Array(4); g.bindFramebuffer(g.FRAMEBUFFER, null); g.readPixels(90, 90, 1, 1, g.RGBA, g.UNSIGNED_BYTE, p); told[n] = [...p].join(',') + ' error ' + g.getError(); } requestAnimationFrame(draw); }; requestAnimationFrame(draw); }
+</script>

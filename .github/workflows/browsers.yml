@@ -1,0 +1,66 @@
+# The built game in the browsers GitHub's machines have. Throwaway: this branch is written anew for every run and never merged.
+name: Browsers lab
+on:
+  push:
+    branches: ['lab/browsers-**']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - { os: macos-latest, browser: safari, parts: 'blank,first,pinch,esc,hands,draws' }
+          - { os: windows-latest, browser: edge, parts: 'first,esc,storage,graphics' }
+          - { os: windows-latest, browser: firefox, parts: 'start,first,hands,esc,storage,graphics' }
+          - { os: ubuntu-latest, browser: firefox, parts: 'start,first,hands,esc' }
+
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SITE_RUN: ''
+      BUILDS: 'main:51720357858 repeats:51720360299 bars:51720362427'
+    steps:
+      - uses: actions/checkout@v7
+      - name: Take the built website
+        run: |
+          id=$SITE_RUN; [ -n "$id" ] || id=$(gh run list -R "$GITHUB_REPOSITORY" -w CI -b main -s success -L 1 --json databaseId -q '.[0].databaseId')
+          gh run view "$id" -R "$GITHUB_REPOSITORY" --json headSha,displayTitle; gh run download "$id" -R "$GITHUB_REPOSITORY" -n wasm-build -D site; ls site site/play | head -40
+          mkdir -p out; echo "website of run $id" > out/site.txt
+          for b in $BUILDS; do gh run download "${b#*:}" -R "$GITHUB_REPOSITORY" -n site -D "builds/${b%%:*}" & done; wait; ls builds builds/*/play 2>/dev/null | head -40
+      - name: Keep the game from the network
+        run: |
+          at=/etc/hosts; [ "$RUNNER_OS" = Windows ] && at=/c/Windows/System32/drivers/etc/hosts
+          lines=$(printf '127.0.0.2 rise-of-empires.com\n127.0.0.2 www.rise-of-empires.com\n127.0.0.2 server.rise-of-empires.com\n')
+          if [ "$RUNNER_OS" = Windows ]; then echo "$lines" >> "$at"; else echo "$lines" | sudo tee -a "$at" > /dev/null; fi
+      - if: runner.os == 'macOS'
+        run: |
+          swiftc -O .github/browsers/hid.swift -o .github/browsers/hid
+          system_profiler SPDisplaysDataType | head -30; csrutil status
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          foreach ($p in 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe', 'C:\Program Files\Mozilla Firefox\firefox.exe', 'C:\Program Files\Google\Chrome\Application\chrome.exe') { New-NetFirewallRule -DisplayName "lab $p" -Direction Outbound -Program $p -Action Block | Out-Null }
+          try { Set-DisplayResolution -Width 1280 -Height 720 -Force } catch { echo "resolution: $_" }
+          Get-CimInstance Win32_VideoController | Select-Object Name, CurrentHorizontalResolution, CurrentVerticalResolution | Format-List
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q > /dev/null; sudo apt-get install -y -q xdotool imagemagick openbox xvfb x11-utils > /dev/null
+          (Xvfb :99 -screen 0 1280x800x24 > /dev/null 2>&1 &); sleep 2; (DISPLAY=:99 openbox > /dev/null 2>&1 &); echo DISPLAY=:99 >> "$GITHUB_ENV"
+      - name: Look
+        run: node .github/browsers/lab.mjs ${{ matrix.browser }} site out ${{ matrix.parts }} .github/browsers/scenes
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: look-${{ matrix.os }}-${{ matrix.browser }}-${{ strategy.job-index }}
+          path: out
