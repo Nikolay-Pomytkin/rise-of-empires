@@ -130,8 +130,7 @@ fn run(params: MatchParams, inputs: Receiver<MatchInput>, recorder: &mut Option<
     let (mut runtime, _) = SimRuntime::start_match(params.tick_rate, params.seed, &params.setup);
     runtime.capture_snapshot();
     let mut world = runtime
-        .get_snapshot()
-        .cloned()
+        .take_snapshot()
         .unwrap_or_else(|| WorldSnapshot::new(0));
     let recorder = recorder.insert(Recorder::start(
         record::Setup {
@@ -216,15 +215,15 @@ fn run(params: MatchParams, inputs: Receiver<MatchInput>, recorder: &mut Option<
         }
 
         runtime.step();
-        let Some(next) = runtime.get_snapshot() else {
+        let Some(next) = runtime.take_snapshot() else {
             continue;
         };
-        recorder.tick(next);
-        let mut delta = protocol::diff(&world, next);
+        recorder.tick(&next);
+        let mut delta = protocol::diff(&world, &next);
         if next.tick % hash_every == 0 {
             delta.hash = Some(next.compute_hash());
         }
-        world = next.clone();
+        world = next;
 
         if !players.is_empty() {
             // Everyone is sent the same bytes.

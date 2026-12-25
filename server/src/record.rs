@@ -592,7 +592,7 @@ mod tests {
         let rate = 20;
         let (mut runtime, _) = SimRuntime::start_match(rate, 99, &setup);
         runtime.capture_snapshot();
-        let first = runtime.get_snapshot().cloned().unwrap();
+        let first = runtime.take_snapshot().unwrap();
         let (sink, mut records) = unbounded_channel();
         let humans = [seat(1, "Ada"), seat(2, "Ben")];
         let mut recorder = Recorder::start(
@@ -627,7 +627,7 @@ mod tests {
                 }
             }
             runtime.step();
-            world = runtime.get_snapshot().cloned().unwrap();
+            world = runtime.take_snapshot().unwrap();
             recorder.tick(&world);
             for (at, player) in leaves {
                 if *at == tick {

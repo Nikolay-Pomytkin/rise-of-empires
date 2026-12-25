@@ -42,6 +42,28 @@ mod tests {
     }
 
     #[test]
+    fn taking_a_snapshot_moves_it_and_leaves_the_sim_running() {
+        let mut runtime = SimRuntime::init(20, 12345);
+        runtime.bootstrap_skirmish();
+        assert!(runtime.take_snapshot().is_none());
+
+        runtime.capture_snapshot();
+        let entities = runtime.get_snapshot().unwrap().entities.as_ptr();
+        let first = runtime.take_snapshot().unwrap();
+        assert!(!first.entities.is_empty());
+        assert_eq!(first.entities.as_ptr(), entities);
+        assert!(runtime.get_snapshot().is_none());
+        assert!(runtime.take_snapshot().is_none());
+
+        runtime.capture_snapshot();
+        assert_eq!(runtime.take_snapshot().unwrap(), first);
+        runtime.step();
+        assert_eq!(runtime.take_snapshot().unwrap().tick, 1);
+        runtime.step();
+        assert_eq!(runtime.get_snapshot().unwrap().tick, 2);
+    }
+
+    #[test]
     fn queued_commands_are_accepted_and_step_advances() {
         let mut runtime = SimRuntime::init(20, 12345);
         runtime.add_player(PlayerId::PLAYER_1);
@@ -481,9 +503,16 @@ impl SimRuntime {
             .is_some_and(|seen| seen.has((x, z)))
     }
 
-    /// Read the latest generated snapshot.
+    /// Borrow the latest generated snapshot, if it hasn't been taken.
     pub fn get_snapshot(&self) -> Option<&WorldSnapshot> {
         self.latest_snapshot.as_ref()
+    }
+
+    /// Take the latest snapshot without copying it. Both this and
+    /// [`Self::get_snapshot`] return `None` until the next [`Self::step`]
+    /// or [`Self::capture_snapshot`] publishes another.
+    pub fn take_snapshot(&mut self) -> Option<WorldSnapshot> {
+        self.latest_snapshot.take()
     }
 
     /// Convenience helper to queue commands for current tick + input delay.
