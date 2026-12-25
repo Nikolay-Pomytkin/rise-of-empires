@@ -26,6 +26,7 @@ mod own_fights;
 mod passing;
 mod paths;
 mod peaceful;
+mod put_out;
 mod rares;
 mod roads;
 mod runtime_flow;

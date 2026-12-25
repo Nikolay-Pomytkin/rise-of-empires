@@ -1375,17 +1375,25 @@ pub fn victory_system(world: &mut World, mut land: Local<LandHeld>) {
     // A city that has settled under its captor may put out the player it
     // was taken from: for good if it was their capital (in a capital
     // match), or if they hold no city and none of theirs can still be taken
-    // back.
-    for (city, _, captor, from, town) in settled {
-        if !town || from == captor {
+    // back. The capital's first owner too, when somebody took it on from
+    // whoever took it from them.
+    for (city, entity, _, from, town) in settled {
+        if !town {
             continue;
         }
-        let Some((_, capital)) = contenders(world).into_iter().find(|(p, _)| *p == from) else {
-            continue;
-        };
-        let lost_capital = condition == VictoryCondition::Capital && capital == city;
-        if lost_capital || (!holds_a_city(world, from) && !can_take_back(world, from)) {
-            defeat(world, from, captor);
+        for (player, capital) in contenders(world) {
+            // Whose it is now: putting somebody out can have moved it on.
+            let holder = world.get::<Owner>(entity).map(|owner| owner.player_id);
+            let Some(captor) = holder.filter(|holder| *holder != player) else {
+                continue;
+            };
+            if player != from && capital != city {
+                continue;
+            }
+            let lost_capital = condition == VictoryCondition::Capital && capital == city;
+            if lost_capital || (!holds_a_city(world, player) && !can_take_back(world, player)) {
+                defeat(world, player, captor);
+            }
         }
     }
 
@@ -1394,11 +1402,33 @@ pub fn victory_system(world: &mut World, mut land: Local<LandHeld>) {
         .resource::<SimWorld>()
         .players
         .values()
-        .filter(|state| state.resigned && state.playing())
+        // (Whoever has won has nothing left to give up.)
+        .filter(|state| state.resigned && state.status == PlayerStatus::Playing)
         .map(|state| state.id)
         .collect();
     for player in resigning {
         resign(world, player);
+    }
+
+    // Nobody can put out a player who has no city and will get none back: the
+    // one who took their last left the map and it with them, or lost it to
+    // somebody else.
+    let mut towns = world.query_filtered::<
+        (&SimEntity, &Owner, Option<&Assimilating>),
+        (With<TownCenter>, Without<UnderConstruction>),
+    >();
+    let towns: Vec<(EntityId, PlayerId, Option<PlayerId>)> = towns
+        .iter(world)
+        .map(|(sim, owner, taken)| (sim.id, owner.player_id, taken.map(|a| a.from)))
+        .collect();
+    for (player, capital) in contenders(world) {
+        // As `holds_a_city` and `can_take_back` have it.
+        let hopes = |&(city, holder, from): &(EntityId, PlayerId, Option<PlayerId>)| {
+            holder == player || from.is_some_and(|from| from == player || city == capital)
+        };
+        if !towns.iter().any(hopes) {
+            vanish(world, player);
+        }
     }
 
     // Land shares, every whole second, in every match: the history's figures
@@ -1549,10 +1579,17 @@ fn wonders_held_by(world: &mut World) -> BTreeMap<PlayerId, u32> {
 }
 
 /// Whether a city taken from `player` is still assimilating, so they may
-/// yet take it back.
+/// yet take it back: under whoever took it, or, if it was their capital,
+/// under anyone who has taken it since.
 fn can_take_back(world: &mut World, player: PlayerId) -> bool {
-    let mut towns = world.query_filtered::<&Assimilating, With<TownCenter>>();
-    towns.iter(world).any(|a| a.from == player)
+    let capital = world
+        .resource::<SimWorld>()
+        .get_player(player)
+        .and_then(|state| state.capital);
+    let mut towns = world.query_filtered::<(&SimEntity, &Assimilating), With<TownCenter>>();
+    towns
+        .iter(world)
+        .any(|(sim, a)| a.from == player || Some(sim.id) == capital)
 }
 
 fn holds_a_city(world: &mut World, player: PlayerId) -> bool {
@@ -1635,20 +1672,26 @@ fn defeat(world: &mut World, player: PlayerId, conqueror: PlayerId) {
     }
 }
 
-/// `player` gives the match up (`GameCommand::Resign`): out of it as if
-/// conquered, but with no conqueror, so nobody inherits their empire.
-/// Everything of theirs is removed and their land is free again, except a
-/// finished wonder, which the game never loses: it goes to the rival whose
-/// finished town center is nearest (the lower id on a tie), and settles in
-/// under them as a captured one does. With no rival town center left it is
-/// removed with the rest.
+/// `player` gives the match up (`GameCommand::Resign`).
 pub(crate) fn resign(world: &mut World, player: PlayerId) {
+    if let Some(state) = world.resource_mut::<SimWorld>().get_player_mut(player) {
+        state.resigned |= state.playing();
+    }
+    vanish(world, player);
+}
+
+/// `player` is out of the match as if conquered, but with no conqueror, so
+/// nobody inherits their empire. Everything of theirs is removed and their
+/// land is free again, except a finished wonder, which the game never loses:
+/// it goes to the rival whose finished town center is nearest (the lower id
+/// on a tie), and settles in under them as a captured one does. With no
+/// rival town center left it is removed with the rest.
+fn vanish(world: &mut World, player: PlayerId) {
     if let Some(state) = world.resource_mut::<SimWorld>().get_player_mut(player) {
         if !state.playing() {
             return;
         }
         state.status = PlayerStatus::Defeated;
-        state.resigned = true;
     }
 
     // Every rival's finished town center, to find each wonder's heir.
