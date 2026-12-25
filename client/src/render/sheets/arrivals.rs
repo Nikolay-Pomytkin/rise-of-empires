@@ -253,6 +253,13 @@ impl Sheets {
         self.drop_settled();
     }
 
+    /// The file of the sheet at `id`, while it is on its way.
+    #[cfg(test)]
+    pub fn path(&self, id: AssetId<Image>) -> Option<&str> {
+        let sheet = self.coming.iter().find(|sheet| sheet.id == id)?;
+        Some(&sheet.path)
+    }
+
     /// How soon the sheet at `id` is wanted, while it is on its way.
     #[cfg(test)]
     pub fn wanted(&self, id: AssetId<Image>) -> Option<Wanted> {
