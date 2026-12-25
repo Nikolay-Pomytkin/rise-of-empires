@@ -70,11 +70,9 @@ fn fits(shape: &Shape, area: Rect, pixels_per_point: f32) -> bool {
             let pos = text.pos.round_to_pixels(pixels_per_point);
             (text.galley.mesh_bounds.translate(pos.to_vec2()), 0.0)
         }
-        // The corners of a line stick out, the more the wider it is.
-        Shape::Path(path) => (
-            shape.visual_bounding_rect(),
-            SMOOTHED + path.stroke.width * pixels_per_point,
-        ),
+        // The smoothed edge sticks out at a corner, the further the sharper it
+        // is.
+        Shape::Path(_) => return false,
         _ => (shape.visual_bounding_rect(), SMOOTHED),
     };
     // The area is cut to whole pixels, and a pixel is drawn if its middle is.
