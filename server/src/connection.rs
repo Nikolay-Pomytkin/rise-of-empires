@@ -54,8 +54,7 @@ pub async fn run(socket: WebSocket, state: AppState, platform: &'static str, net
         }) if protocol_version == PROTOCOL_VERSION => (name, resume, device),
         Some(ClientMessage::Hello { .. }) => {
             state.metrics.inc_protocol_mismatches();
-            let message =
-                format!("This server speaks protocol version {PROTOCOL_VERSION}. Update the game.");
+            let message = protocol::mismatch_message(PROTOCOL_VERSION);
             refuse(&mut sink, ErrorCode::ProtocolMismatch, message).await;
             return;
         }

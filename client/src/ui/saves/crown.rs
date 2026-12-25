@@ -2,7 +2,7 @@
 //! visible even with Large UI in a small window.
 
 use super::{clean_name, key_of, Action, Asking, SaveHeader, SaveReport, SavesMenu, SavesMode};
-use crate::save_load::{ago, FORMAT, NAME_CHARS, QUICK_SAVE};
+use crate::save_load::{ago, FORMAT, NAME_CHARS, QUICK_SAVE, UNREADABLE};
 use crate::ui::{
     play_menu::{
         frame::{action_button, button, notice, title},
@@ -102,12 +102,11 @@ impl SavesMenu {
                     } else {
                         self.asking = None;
                     }
-                } else if let Some(reason) = self
-                    .problem
-                    .as_deref()
-                    .or_else(|| report.load_failed.as_ref().map(|err| err.message()))
-                {
-                    message(ui, &mut body, reason, s);
+                } else if let Some(reason) = self.problem.clone().or_else(|| {
+                    let version = self.chosen().map_or("", |save| &save.header.version);
+                    Some(report.load_failed.as_ref()?.message(version))
+                }) {
+                    message(ui, &mut body, &reason, s);
                 }
                 if self.listed.is_empty() {
                     if body.height() > 90. * s {
@@ -355,8 +354,15 @@ impl Slot<'_> {
         let h = self.header;
         let when = ago(h.saved_at, self.now);
         let who = h.who();
-        let world = h.setting();
-        let progress = h.progress();
+        // Of a header it can't read, the game knows no map and no opponents.
+        let (world, progress) = if h.format != UNREADABLE {
+            (h.setting(), h.progress())
+        } else if h.version.is_empty() {
+            ("Not readable here".to_owned(), String::new())
+        } else {
+            let version = format!("Saved in version {}", h.version);
+            ("Not readable here".to_owned(), version)
+        };
         let name = if self.selected { PALE } else { TEXT };
         let first = card.left() + 85. * s;
         let end = card.right() - 16. * s;

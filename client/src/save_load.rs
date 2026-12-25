@@ -24,6 +24,9 @@ use crate::session::{MatchRoster, SimSession};
 /// The file's layout. A game that reads another number leaves the save
 /// alone and says so.
 pub const FORMAT: u32 = 1;
+/// The [`SaveHeader::format`] of a save whose header this game can't read
+/// ([`make_out`]). No layout has it.
+pub const UNREADABLE: u32 = 0;
 
 /// How long a save's name may be.
 pub const NAME_CHARS: usize = 40;
@@ -147,6 +150,39 @@ pub fn read_header(text: &str) -> Option<SaveHeader> {
     ron::from_str(line).ok()
 }
 
+/// What can be made out of a header this game can't read whole: another
+/// version wrote it, with a map or a difficulty of its own, say. The save is
+/// the player's, so it is listed all the same, and they can delete it.
+fn make_out(key: &str, line: &str) -> SaveHeader {
+    let fields = crate::by_field::fields(line).unwrap_or_default();
+    let field = |name: &str| fields.iter().find(|(other, _)| *other == name);
+    let text = |name: &str| -> String {
+        field(name)
+            .and_then(|(_, value)| ron::from_str(value).ok())
+            .unwrap_or_default()
+    };
+    let number = |name: &str| -> u64 {
+        field(name)
+            .and_then(|(_, value)| ron::from_str(value).ok())
+            .unwrap_or_default()
+    };
+    SaveHeader {
+        format: UNREADABLE,
+        name: Some(clean_name(&text("name")))
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| key.to_owned()),
+        saved_at: number("saved_at"),
+        version: text("version"),
+        empire: text("empire"),
+        leader: text("leader"),
+        age: text("age"),
+        map: MapKind::default(),
+        opponents: 0,
+        difficulty: AiDifficulty::default(),
+        played_seconds: number("played_seconds"),
+    }
+}
+
 /// Why a save can't be carried on, as the player is told.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoadError {
@@ -160,13 +196,48 @@ pub enum LoadError {
 }
 
 impl LoadError {
-    pub fn message(&self) -> &'static str {
+    /// The words for it, of a save that `version` of the game wrote (as its
+    /// header says; empty if it doesn't).
+    pub fn message(&self, version: &str) -> String {
         match self {
-            Self::Missing => "That save could not be read.",
-            Self::OtherVersion => {
-                "That save is from another version of the game and can't be carried on."
-            }
-            Self::Damaged => "That save is damaged and can't be carried on.",
+            Self::Missing => "That save could not be read.".to_owned(),
+            Self::OtherVersion => other_version(version, cfg!(target_arch = "wasm32")),
+            Self::Damaged => "That save is damaged and can't be carried on.".to_owned(),
+        }
+    }
+}
+
+/// Why a match saved in `version` can't be carried on here, and what the
+/// player can do about it. A `browser` has only the newest version; one
+/// downloaded can be had again.
+fn other_version(version: &str, browser: bool) -> String {
+    use crate::update::Version;
+    let (saved, this) = (Version::parse(version), Version::current());
+    match saved.zip(this) {
+        Some((saved, this)) if saved > this && browser => format!(
+            "This match was saved in version {saved}, which is newer than this one. Reload the \
+             page to get it, then load the match."
+        ),
+        Some((saved, this)) if saved > this => format!(
+            "This match was saved in version {saved}, which is newer than this one. It can be \
+             carried on in that version."
+        ),
+        Some((saved, this)) if saved < this => {
+            let mut words = format!(
+                "This match was saved in version {saved}, and the game has changed too much since \
+                 to carry it on."
+            );
+            words.push_str(if browser {
+                " It stays here until you delete it."
+            } else {
+                " It stays here, and that version can still open it."
+            });
+            words
+        }
+        _ => {
+            "This match was saved in another version of the game, and this one can't carry it on. \
+              It stays here until you delete it."
+                .to_owned()
         }
     }
 }
@@ -299,7 +370,7 @@ pub fn ago(then: u64, now: u64) -> String {
 
 /// Where saves are kept: files on desktop, `localStorage` in the browser.
 pub mod store {
-    use super::{read_header, SaveHeader};
+    use super::{make_out, read_header, SaveHeader};
 
     /// One save in the list.
     #[derive(Clone, Debug, PartialEq)]
@@ -363,9 +434,9 @@ pub mod store {
                     }
                     let key = path.file_stem()?.to_str()?.to_owned();
                     let mut line = String::new();
-                    BufReader::new(std::fs::File::open(&path).ok()?)
-                        .read_line(&mut line)
-                        .ok()?;
+                    let mut file = BufReader::new(std::fs::File::open(&path).ok()?);
+                    // One that isn't even text is listed too, as unreadable.
+                    let _ = file.read_line(&mut line);
                     Some((key, line))
                 })
                 .collect()
@@ -430,15 +501,14 @@ pub mod store {
         place::delete(key);
     }
 
-    /// Every save this game can read the header of, newest first.
+    /// Every save there is, newest first: one whose header this game can't
+    /// read as well, with what can be made out of it.
     pub fn list() -> Vec<Listed> {
         let mut saves: Vec<Listed> = place::first_lines()
             .into_iter()
-            .filter_map(|(key, line)| {
-                Some(Listed {
-                    key,
-                    header: read_header(&line)?,
-                })
+            .map(|(key, line)| {
+                let header = read_header(&line).unwrap_or_else(|| make_out(&key, &line));
+                Listed { key, header }
             })
             .collect();
         saves.sort_by(|a, b| {
@@ -1043,6 +1113,26 @@ mod tests {
     }
 
     #[test]
+    fn a_save_refused_says_which_version_it_wants() {
+        let this = crate::update::Version::current().unwrap().to_string();
+        let words = |version: &str| LoadError::OtherVersion.message(version);
+        // An older one, which can be had again; a newer one, which the
+        // player has to get; and one that can't be told.
+        let older = words("0.0.9");
+        assert!(older.contains("saved in version 0.0.9") && older.contains("can still open it"));
+        let newer = words("99.0.0");
+        assert!(newer.contains("version 99.0.0, which is newer"));
+        for untold in ["", "nightly", &this] {
+            let words = words(untold);
+            assert!(words.contains("another version of the game"), "{words}");
+            assert!(words.contains("It stays here"), "{words}");
+        }
+        // In the browser there is only ever the newest.
+        assert!(!other_version("0.0.9", true).contains("can still open it"));
+        assert!(other_version("99.0.0", true).contains("Reload the page"));
+    }
+
+    #[test]
     fn names_are_cleaned_and_keyed() {
         assert_eq!(clean_name("  The\tLong\u{7} War \n"), "TheLong War");
         assert_eq!(clean_name(&"x".repeat(200)).chars().count(), NAME_CHARS);
@@ -1128,16 +1218,36 @@ mod tests {
             let text = write_text(&header(name, at), &body).expect("written");
             store::write(&key_of(name), &text).expect("kept");
         }
-        // Something else in the folder, and a save from a game that wrote
-        // its header another way.
+        // Something else in the folder, and saves from games that wrote
+        // their header another way.
         std::fs::write(dir.join("notes.txt"), "nothing").expect("written");
         std::fs::write(dir.join("strange.save"), "(what: 3)\n()").expect("written");
+        std::fs::write(dir.join("garbled.save"), [0xff, 0xfe, 0x00]).expect("written");
+        let moon = write_text(&header("On the moon", 150), &body).expect("written");
+        let moon = moon.replace("map:Islands", "map:Moon");
+        assert!(read_header(&moon).is_none(), "a map this game doesn't have");
+        store::write("on-the-moon", &moon).expect("kept");
 
-        let names: Vec<String> = store::list()
-            .into_iter()
-            .map(|save| save.header.name)
-            .collect();
-        assert_eq!(names, ["Newer", "Older"]);
+        // They are listed all the same, with what can be made out of them.
+        // A save never disappears because another version can't read it.
+        let all = store::list();
+        let names: Vec<&str> = all.iter().map(|save| save.header.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Newer", "On the moon", "Older", "garbled", "strange"]
+        );
+        let formats: Vec<u32> = all.iter().map(|save| save.header.format).collect();
+        assert_eq!(
+            formats,
+            [FORMAT, UNREADABLE, FORMAT, UNREADABLE, UNREADABLE]
+        );
+        assert_eq!(all[1].header.who(), "Roman Empire under Julius Caesar");
+        assert_eq!(all[1].header.version, "0.0.0");
+        let why = load(&store::read(&all[1].key).expect("there")).err();
+        assert_eq!(why, Some(LoadError::OtherVersion));
+        for save in all.iter().filter(|save| save.header.format == UNREADABLE) {
+            store::delete(&save.key);
+        }
 
         // Saving under a name again replaces that save.
         let text = write_text(&header("older", 300), &body).expect("written");

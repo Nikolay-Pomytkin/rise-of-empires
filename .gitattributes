@@ -3,3 +3,5 @@
 /LICENSE-ASSETS.txt text eol=lf whitespace=-blank-at-eof
 /tools/art/blender/COPYING text eol=lf
 /client/assets/fonts/Cinzel-OFL.txt text eol=lf
+# Files that earlier versions of the game wrote, byte for byte.
+/client/older/** -text

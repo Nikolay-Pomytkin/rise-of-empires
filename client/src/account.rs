@@ -295,14 +295,21 @@ fn new_key() -> DeviceKey {
 }
 
 /// Where the key is kept.
-mod store {
+pub(crate) mod store {
     use super::DeviceKey;
 
     /// The file's layout on desktop.
-    #[cfg(all(not(target_arch = "wasm32"), not(test)))]
+    #[cfg(not(target_arch = "wasm32"))]
     #[derive(serde::Serialize, serde::Deserialize)]
     struct Kept {
         key: String,
+    }
+
+    /// The key in the file's text.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn parse(text: &str) -> Option<DeviceKey> {
+        let kept: Kept = ron::from_str(text).ok()?;
+        DeviceKey::from_hex(&kept.key)
     }
 
     /// Beside `settings.ron`. `RISE_ACCOUNT_FILE` puts it elsewhere: a
@@ -326,9 +333,7 @@ mod store {
 
     #[cfg(all(not(target_arch = "wasm32"), not(test)))]
     pub fn read() -> Option<DeviceKey> {
-        let text = std::fs::read_to_string(path()?).ok()?;
-        let kept: Kept = ron::from_str(&text).ok()?;
-        DeviceKey::from_hex(&kept.key)
+        parse(&std::fs::read_to_string(path()?).ok()?)
     }
 
     #[cfg(all(not(target_arch = "wasm32"), not(test)))]

@@ -13,6 +13,7 @@ use bevy_egui::EguiPlugin;
 mod account;
 mod aircraft;
 mod arrows;
+mod by_field;
 mod camera;
 mod chronicle;
 mod cities;
@@ -29,6 +30,8 @@ mod input;
 mod iso;
 mod keys;
 mod net;
+#[cfg(test)]
+mod older_files;
 mod overlays;
 mod pacing;
 mod planning;
