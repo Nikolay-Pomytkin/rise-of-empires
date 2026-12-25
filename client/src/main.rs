@@ -13,6 +13,7 @@ use bevy_egui::EguiPlugin;
 mod account;
 mod aircraft;
 mod arrows;
+mod by_field;
 mod camera;
 mod chronicle;
 mod cities;
@@ -29,6 +30,8 @@ mod input;
 mod iso;
 mod keys;
 mod net;
+#[cfg(test)]
+mod older_files;
 mod overlays;
 mod pacing;
 mod planning;
@@ -44,6 +47,8 @@ mod sound;
 mod telemetry;
 #[cfg(not(target_arch = "wasm32"))]
 mod threads;
+#[cfg(not(target_arch = "wasm32"))]
+mod trouble;
 mod ui;
 mod update;
 
@@ -116,6 +121,12 @@ fn main() {
     telemetry::hook_panics();
     #[cfg(unix)]
     raise_open_file_limit();
+    #[cfg(not(target_arch = "wasm32"))]
+    if !has_assets() {
+        eprintln!("{}", trouble::NO_ASSETS);
+        trouble::tell(trouble::NO_ASSETS);
+        std::process::exit(1);
+    }
 
     let mut app = App::new();
     let plugins = configured_plugins();
@@ -238,6 +249,17 @@ fn native_asset_path() -> String {
         .and_then(|exe| packaged_asset_dir(&exe))
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_else(|| "assets".to_owned())
+}
+
+/// Whether the game has its assets: in its package, or where Bevy looks for
+/// `assets` without one. A player who starts the game from within the zip
+/// file has the program alone, and would play with an empty screen.
+#[cfg(not(target_arch = "wasm32"))]
+fn has_assets() -> bool {
+    use bevy::asset::io::file::FileAssetReader;
+    FileAssetReader::get_base_path()
+        .join(native_asset_path())
+        .is_dir()
 }
 
 /// The packaged asset folder for an executable at `exe`, if there is one.

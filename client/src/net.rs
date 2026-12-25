@@ -14,7 +14,9 @@
 
 use bevy::ecs::system::{NonSendMut, SystemParam};
 use bevy::prelude::*;
-use ewebsock::{WsEvent, WsMessage, WsReceiver, WsSender};
+#[cfg(not(target_arch = "wasm32"))]
+use ewebsock::{connect, WsSender};
+use ewebsock::{WsEvent, WsMessage, WsReceiver};
 use protocol::{
     ClientMessage, ErrorCode, LobbyInfo, LobbySummary, MatchEndReason, SeatInfo, ServerMessage,
     SessionToken, PROTOCOL_VERSION,
@@ -25,6 +27,11 @@ use crate::game_state::{GameSetupData, GameState};
 use crate::input::SelectionState;
 use crate::session::{MatchRoster, SimSession};
 use crate::telemetry::Telemetry;
+
+#[cfg(target_arch = "wasm32")]
+mod web;
+#[cfg(target_arch = "wasm32")]
+use web::{connect, WsSender};
 
 /// The server a new player is offered: the hosted one in a release build,
 /// one on this machine in a development build. `RISE_SERVER_URL`, set when
@@ -274,11 +281,15 @@ impl NetClient {
 
     /// A line of chat has arrived from `from`.
     fn heard(&mut self, from: PlayerId, text: String, at: f64) {
-        let name = self
+        let seat = self
             .lobby
             .as_ref()
-            .and_then(|lobby| lobby.seats.iter().find(|seat| seat.player == from))
-            .map_or_else(|| format!("Player {}", from.0), |seat| seat.name.clone());
+            .and_then(|lobby| lobby.seats.iter().find(|seat| seat.player == from));
+        let name = match seat {
+            Some(seat) => seat.name.clone(),
+            None if from == protocol::SERVER => "Server".to_owned(),
+            None => format!("Player {}", from.0),
+        };
         self.chat.push(ChatLine {
             from,
             name,
@@ -308,7 +319,7 @@ impl NetClient {
         // once per process. An error only means it already was.
         #[cfg(not(target_arch = "wasm32"))]
         let _ = rustls::crypto::ring::default_provider().install_default();
-        match ewebsock::connect(&self.url, ewebsock::Options::default()) {
+        match connect(&self.url, ewebsock::Options::default()) {
             Ok(socket) => self.socket = Some(socket),
             Err(err) => self.lost(&format!("Could not connect: {err}")),
         }
@@ -447,13 +458,26 @@ impl MatchParams<'_> {
     }
 }
 
-/// What the player is told when the server speaks another version of the
-/// protocol. The multiplayer screen offers the download under it.
-pub const OUTDATED: &str = "This version of the game cannot play on that server. Update the game.";
+/// What the player is told when the server speaks a newer version of the
+/// protocol. The multiplayer screen offers the way to the new game beside it
+/// (`update::get`): its download, or in the browser the page loaded again.
+pub const OUTDATED: &str = if cfg!(target_arch = "wasm32") {
+    "The game has been updated since you opened this page. Reload it to play online."
+} else {
+    "This version of the game is too old for that server. Get the new one to play online."
+};
+
+/// The same when the server speaks an older one: nothing the player could
+/// download helps.
+pub const SERVER_BEHIND: &str =
+    "That server still runs an older version of the game. Try again once it has been updated.";
 
 fn refusal(code: ErrorCode, message: String) -> String {
     match code {
-        ErrorCode::ProtocolMismatch => OUTDATED.to_owned(),
+        ErrorCode::ProtocolMismatch => match protocol::mismatch_version(&message) {
+            Some(theirs) if theirs < PROTOCOL_VERSION => SERVER_BEHIND.to_owned(),
+            _ => OUTDATED.to_owned(),
+        },
         ErrorCode::LobbyNotFound => "No lobby has that code.".to_owned(),
         ErrorCode::LobbyFull => "That lobby is full.".to_owned(),
         ErrorCode::MatchInProgress => "That lobby's match has already started.".to_owned(),
@@ -1316,6 +1340,23 @@ mod tests {
     }
 
     #[test]
+    fn a_player_hears_whether_the_game_or_the_server_is_behind() {
+        let told = |theirs| {
+            refusal(
+                ErrorCode::ProtocolMismatch,
+                protocol::mismatch_message(theirs),
+            )
+        };
+        assert_eq!(told(PROTOCOL_VERSION + 1), OUTDATED);
+        assert_eq!(told(PROTOCOL_VERSION - 1), SERVER_BEHIND);
+        // Whatever else a server of another version might say.
+        let other = refusal(ErrorCode::ProtocolMismatch, "Update the game.".to_owned());
+        assert_eq!(other, OUTDATED);
+        // It is said as it is: only what the player can do has a button.
+        assert!(OUTDATED.contains("Get the new one"));
+    }
+
+    #[test]
     fn chat_is_named_from_the_lobby_and_kept_short() {
         let mut net = NetClient {
             lobby: Some(lobby(true)),
@@ -1325,8 +1366,10 @@ mod tests {
         net.heard(PlayerId(2), "hello".to_owned(), 3.5);
         // Someone who has left by the time it arrives.
         net.heard(PlayerId(5), "bye".to_owned(), 4.0);
+        // The server itself, which has no seat.
+        net.heard(protocol::SERVER, "one more minute".to_owned(), 4.5);
         let names: Vec<&str> = net.chat.iter().map(|line| line.name.as_str()).collect();
-        assert_eq!(names, ["Ben", "Player 5"]);
+        assert_eq!(names, ["Ben", "Player 5", "Server"]);
         assert_eq!(net.chat[0].at, 3.5);
 
         for n in 0..CHAT_LINES + 5 {

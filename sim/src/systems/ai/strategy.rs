@@ -52,7 +52,8 @@ impl Strategy {
             Self::Warmonger => (150, 135, 90, -3),
             // Land and hands first, and a smaller army that comes later.
             Self::Expansionist => (65, 80, 115, 5),
-            // As many of each as anybody, but they stay at home.
+            // As many soldiers as anybody, but they stay at home. Its hands
+            // are counted in `specialize`, since they depend on the level.
             Self::Isolationist => (100, 100, 100, 6),
             // Rich first: a small guard, and no war of its own for long.
             Self::Merchant => (60, 70, 120, 10),
@@ -88,11 +89,10 @@ impl AiProfile {
                 self.improves_first = true;
                 self.expand_lead = 0;
                 self.work[2].1 = 6;
-                // On Medium the others trade with a second city. It puts
-                // more hands to work in its first.
-                if !self.expands {
-                    self.work_share += 3;
-                }
+                // The others soon grow or trade with a second city. It puts
+                // more hands to work in its first. On Medium the others have
+                // theirs later, and it needs little to keep up.
+                self.work_share += if self.expands { 5 } else { 1 };
             }
             Strategy::Merchant => {
                 self.work[1].1 = 10;

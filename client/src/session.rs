@@ -901,6 +901,8 @@ impl SimSession {
     ) {
         let tick_rate = tick_rate.max(1);
         let mut chronicle = Chronicle::default();
+        // Held still, but there for a script that lets the match go on.
+        let mut held = None;
         let (mut snapshot, nodes, rares) = match scene {
             "streets_ai" => {
                 let (mut runtime, _) = sim::SimRuntime::start_skirmish(tick_rate, seed, setup);
@@ -929,6 +931,7 @@ impl SimSession {
                 let mut info = MatchInfo::new(seed, setup, placed);
                 crate::dev_capture::hud::play(&mut runtime, |world| info.observe(world));
                 chronicle = info.chronicle;
+                let runtime = held.insert(runtime);
                 (
                     runtime.get_snapshot().cloned().expect("skirmish snapshot"),
                     runtime.nodes().to_vec(),
@@ -956,7 +959,7 @@ impl SimSession {
             _ => place_dev_capture_on_land(info.map(), &mut snapshot),
         }
         *self = Self {
-            runtime: None,
+            runtime: held,
             info: Some(info),
             tick_rate,
             started: true,

@@ -25,6 +25,8 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use png::{BitDepth, ColorType, Transformations};
 
+use super::ink::{Ink, BLOCK};
+
 /// How many sheets are on their way or waiting to be decoded at once, not
 /// counting those wanted right away: enough to keep a fast connection busy,
 /// and few enough that one wanted right away never has long to wait. On
@@ -36,7 +38,7 @@ const AT_ONCE: usize = if cfg!(target_arch = "wasm32") {
 };
 
 /// Rows decoded between two looks at the clock.
-const ROWS: usize = 16;
+const ROWS: usize = BLOCK;
 
 /// A unit sheet as the asset server hands it over.
 #[derive(Asset, TypePath)]
@@ -47,10 +49,19 @@ pub enum SheetFile {
     Decoded(Decoded),
 }
 
-/// A sheet's picture, and its palette if it has one.
+/// A sheet's picture, and what goes with it if that has a byte a pixel.
 pub struct Decoded {
     picture: Image,
-    palette: Option<Image>,
+    key: Option<Key>,
+}
+
+/// How to read a sheet with a byte a pixel.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Key {
+    /// 256 colours, four bytes each.
+    pub palette: Vec<u8>,
+    /// Where there is anything on it.
+    pub ink: Ink,
 }
 
 impl Decoded {
@@ -63,12 +74,12 @@ impl Decoded {
 
     /// Put it among the `images`, as the sheet `id`.
     fn place(self, images: &mut Assets<Image>, id: AssetId<Image>) -> Result<Picture, String> {
-        let palette = self.palette.map(|palette| images.add(palette));
         // One let go of a moment ago has no place to go to.
         images
             .insert(id, self.picture)
             .map_err(|err| err.to_string())?;
-        Ok(palette.map_or(Picture::FullColour, Picture::Indexed))
+        let indexed = |key: Key| Picture::Indexed(Arc::new(key));
+        Ok(self.key.map_or(Picture::FullColour, indexed))
     }
 }
 
@@ -118,9 +129,8 @@ pub enum Wanted {
 #[derive(Clone, PartialEq, Debug)]
 pub enum Picture {
     Coming,
-    /// Here, a byte a pixel, which is a place in this palette (a picture of
-    /// one row).
-    Indexed(Handle<Image>),
+    /// Here, a byte a pixel, which is a place in its palette.
+    Indexed(Arc<Key>),
     /// Here, in full colour.
     FullColour,
     /// It could not be fetched or read.
@@ -247,7 +257,7 @@ impl Sheets {
     #[cfg(test)]
     pub fn arrive(&mut self, id: AssetId<Image>) {
         if let Some(known) = self.known.get_mut(&id) {
-            known.picture = Picture::Indexed(Handle::default());
+            known.picture = Picture::Indexed(default());
             self.arrivals += 1;
         }
         self.drop_settled();
@@ -326,8 +336,10 @@ impl Sheets {
         self.drop_settled();
     }
 
-    /// Take in the sheets whose files have changed since they came.
-    pub fn renew(&mut self, files: &mut Assets<SheetFile>, images: &mut Assets<Image>) {
+    /// Take in the sheets whose files have changed since they came. Returns
+    /// whether there were any.
+    pub fn renew(&mut self, files: &mut Assets<SheetFile>, images: &mut Assets<Image>) -> bool {
+        let before = self.arrivals;
         for (&id, known) in &mut self.known {
             let changed = known.file.as_ref().and_then(|file| files.remove(file));
             if let Some(SheetFile::Decoded(decoded)) = changed {
@@ -337,6 +349,7 @@ impl Sheets {
                 }
             }
         }
+        self.arrivals != before
     }
 
     /// Decode the sheets wanted soonest until time is `over`, and put each
@@ -403,7 +416,7 @@ fn settle(
 struct Decoder {
     png: png::Reader<Cursor<Vec<u8>>>,
     size: UVec2,
-    palette: Option<Vec<u8>>,
+    key: Option<Key>,
     /// Bytes in a decoded row.
     row: usize,
     pixels: Vec<u8>,
@@ -442,7 +455,10 @@ impl Decoder {
             .output_line_size(size.x)
             .ok_or_else(|| "it is too wide".to_owned())?;
         Ok(Self {
-            palette: indexed.then(|| palette(info)),
+            key: indexed.then(|| Key {
+                palette: palette(info),
+                ink: Ink::default(),
+            }),
             size,
             row,
             pixels: vec![0; row * size.y as usize],
@@ -464,6 +480,13 @@ impl Decoder {
                 }
             }
             self.done = to;
+            if let Some(Key { palette, ink }) = &mut self.key {
+                // In its corner a sheet is empty.
+                let corner = self.pixels[0];
+                if palette[usize::from(corner) * 4 + 3] == 0 {
+                    ink.note(&self.pixels[from..to], self.row, corner);
+                }
+            }
             let time_left = !over();
             if self.done == self.pixels.len() {
                 return Ok(Progress::Done { time_left });
@@ -476,34 +499,25 @@ impl Decoder {
 
     /// The sheet, once all of it is decoded.
     fn finish(&mut self) -> Decoded {
-        let picture = |size: UVec2, pixels: Vec<u8>, format: TextureFormat| {
-            Image::new(
-                Extent3d {
-                    width: size.x,
-                    height: size.y,
-                    depth_or_array_layers: 1,
-                },
-                TextureDimension::D2,
-                pixels,
-                format,
-                // Only ever drawn (units are picked by box, not by pixel):
-                // no copy stays in main memory.
-                RenderAssetUsages::RENDER_WORLD,
-            )
-        };
-        let pixels = std::mem::take(&mut self.pixels);
-        let palette = self
-            .palette
-            .take()
-            .map(|colours| picture(UVec2::new(256, 1), colours, TextureFormat::Rgba8UnormSrgb));
-        let format = match palette {
+        let key = self.key.take();
+        let format = match key {
             Some(_) => TextureFormat::R8Unorm,
             None => TextureFormat::Rgba8UnormSrgb,
         };
-        Decoded {
-            picture: picture(self.size, pixels, format),
-            palette,
-        }
+        let picture = Image::new(
+            Extent3d {
+                width: self.size.x,
+                height: self.size.y,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            std::mem::take(&mut self.pixels),
+            format,
+            // Only ever drawn (units are picked by box, not by pixel): no
+            // copy stays in main memory.
+            RenderAssetUsages::RENDER_WORLD,
+        );
+        Decoded { picture, key }
     }
 }
 
@@ -611,7 +625,7 @@ mod tests {
         assert!(page.sheets.awaits(handle.id()));
         page.fetch();
         page.sheets.decode(&mut page.images, || false);
-        let Some(Picture::Indexed(palette)) = page.sheets.picture(handle.id()).cloned() else {
+        let Some(Picture::Indexed(key)) = page.sheets.picture(handle.id()).cloned() else {
             panic!("not taken for an 8-bit sheet");
         };
         let sheet_image = page.images.get(&handle).unwrap();
@@ -620,18 +634,12 @@ mod tests {
             sheet_image.texture_descriptor.format,
             TextureFormat::R8Unorm
         );
-        let palette = page.images.get(&palette).unwrap();
-        assert_eq!(palette.size(), UVec2::new(256, 1));
-        assert_eq!(
-            palette.texture_descriptor.format,
-            TextureFormat::Rgba8UnormSrgb
-        );
-        let colours = palette.data.as_ref().unwrap();
+        assert_eq!(key.palette.len(), 256 * 4);
         let ours: Vec<u8> = sheet_image
             .data
             .iter()
             .flatten()
-            .flat_map(|&index| colours[usize::from(index) * 4..][..4].to_vec())
+            .flat_map(|&index| key.palette[usize::from(index) * 4..][..4].to_vec())
             .collect();
         let theirs = Image::from_buffer(
             &sheet(),
@@ -650,13 +658,35 @@ mod tests {
     }
 
     #[test]
+    fn a_sheet_tells_where_there_is_anything_on_it() {
+        let ink = |spots: &[(u32, u8)]| {
+            // Place 0 is see-through, and 60 is solid.
+            let mut pixels = vec![0; (SIZE.x * SIZE.y) as usize];
+            for &(at, colour) in spots {
+                pixels[at as usize] = colour;
+            }
+            let file = png_of(ColorType::Indexed, SIZE, &pixels);
+            let mut decoder = Decoder::new(file).unwrap();
+            while let Progress::OutOfTime = decoder.advance(|| true).unwrap() {}
+            decoder.finish().key.unwrap().ink
+        };
+        let (first, last) = (UVec2::ZERO, SIZE - 1);
+        let middle = ink(&[(33 * SIZE.x + 20, 60)]).within(first, last);
+        assert_eq!(middle, (UVec2::new(15, 31), UVec2::new(32, 48)));
+        // One that isn't empty in its corner can't be told from full, however
+        // much of it is like the corner.
+        let top: Vec<_> = (0..16 * SIZE.x).map(|at| (at, 60)).collect();
+        assert_eq!(ink(&top).within(first, last), (first, last));
+    }
+
+    #[test]
     fn a_sheet_in_full_colour_stays_in_full_colour() {
         let pixels: Vec<u8> = (0..SIZE.x * SIZE.y * 4).map(|i| (i % 251) as u8).collect();
         let file = png_of(ColorType::Rgba, SIZE, &pixels);
         let mut decoder = Decoder::new(file).unwrap();
         while let Progress::OutOfTime = decoder.advance(|| true).unwrap() {}
-        let Decoded { picture, palette } = decoder.finish();
-        assert!(palette.is_none());
+        let Decoded { picture, key } = decoder.finish();
+        assert!(key.is_none());
         assert_eq!(
             picture.texture_descriptor.format,
             TextureFormat::Rgba8UnormSrgb
@@ -763,7 +793,7 @@ mod tests {
         page.sheets.let_go();
         page.sheets.decode(&mut page.images, || false);
         assert!(page.come(&b) && page.sheets.all_here());
-        assert_eq!(page.images.len(), 2, "one sheet and its palette");
+        assert_eq!(page.images.len(), 1);
     }
 
     #[test]
@@ -812,12 +842,12 @@ mod tests {
 
         // A developer saves it anew, in full colour and another size.
         let before = page.sheets.arrivals();
-        page.sheets.renew(&mut page.files, &mut page.images);
+        assert!(!page.sheets.renew(&mut page.files, &mut page.images));
         assert_eq!(page.sheets.arrivals(), before);
         let size = UVec2::new(8, 4);
         let anew = png_of(ColorType::Rgba, size, &[7; 8 * 4 * 4]);
         page.files.insert(file.id(), decoded(anew)).unwrap();
-        page.sheets.renew(&mut page.files, &mut page.images);
+        assert!(page.sheets.renew(&mut page.files, &mut page.images));
         assert_eq!(page.sheets.arrivals(), before + 1);
         assert_eq!(page.sheets.picture(handle.id()), Some(&Picture::FullColour));
         assert_eq!(page.images.get(&handle).unwrap().size(), size);

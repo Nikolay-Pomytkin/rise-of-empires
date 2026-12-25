@@ -188,7 +188,7 @@ fn raid(
 ) -> Intent {
     if !under.is_some_and(|id| enemy_of(session.current.as_ref(), id, me)) {
         return Intent {
-            notice: Some("Right click an enemy to raid it, or press R or C and click a place"),
+            notice: Some("Right-click an enemy to raid it, or press R or C and click a place"),
             ..default()
         };
     }

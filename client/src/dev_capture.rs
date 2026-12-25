@@ -11,6 +11,8 @@
 //! `hud_citizen+library+army` photographs the lower panels over a real town,
 //! one picture per thing selected: see [`hud`]. `air_card+aim+raid` does the
 //! same for aircraft, in a match played on by a player's orders: see [`air`].
+//! `walk` goes through the menus, or through that town's panels, by a script:
+//! see [`walk`].
 //! ROE_ERA selects antiquity, medieval (default), industrial or modern.
 //! ROE_BIOME selects temperate (default), winter or desert. `streets_ai`
 //! instead freezes a real opponent's city at ROE_CAPTURE_TICK (default 4 min).
@@ -35,6 +37,15 @@ pub fn configure(
     {
         let capture = DevCapture::parse_args(args)
             .ok_or("Usage: --dev-capture <scene> <output.png> [WIDTHxHEIGHT]")?;
+        let steps = walk::steps();
+        if capture.scene == "walk" {
+            let steps = steps.ok_or("ROE_STEPS says where to walk")?;
+            walk::Walk::new(&steps, capture.output, false).install(app);
+            return Ok(windowless(app, plugins, capture.window_size));
+        }
+        if let Some(steps) = steps {
+            walk::Walk::new(&steps, capture.output.clone(), true).install(app);
+        }
         Ok(capture.install(app, plugins))
     }
     #[cfg(not(debug_assertions))]
@@ -50,6 +61,44 @@ pub(crate) mod air;
 mod field_review;
 #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
 pub(crate) mod hud;
+#[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+mod walk;
+
+/// The HUD and game camera still need a primary Window for layout. Keep that
+/// ECS entity, but never create an OS window or activate the application. A
+/// timer drives frames without a window event loop.
+#[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+fn windowless(
+    app: &mut bevy::prelude::App,
+    plugins: bevy::app::PluginGroupBuilder,
+    (width, height): (u32, u32),
+) -> bevy::app::PluginGroupBuilder {
+    use bevy::prelude::*;
+    let mut resolution = bevy::window::WindowResolution::new(width, height);
+    if std::env::var("ROE_CAPTURE_SCALE").as_deref() == Ok("2") {
+        resolution.set_scale_factor(2.0);
+        resolution.set(width as f32, height as f32);
+    }
+    // The text input system would look for a native window every frame.
+    app.insert_resource(bevy_egui::EguiGlobalSettings {
+        enable_ime: false,
+        ..default()
+    });
+    plugins
+        .disable::<bevy::winit::WinitPlugin>()
+        .set(WindowPlugin {
+            primary_window: Some(Window {
+                visible: false,
+                focused: false,
+                resolution,
+                ..default()
+            }),
+            ..default()
+        })
+        .add(bevy::app::ScheduleRunnerPlugin::run_loop(
+            std::time::Duration::from_secs_f64(1.0 / 60.0),
+        ))
+}
 
 #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
 pub(crate) fn people_roster(scene: &str) -> crate::session::MatchRoster {
@@ -659,13 +708,14 @@ mod imp {
     #[derive(Resource, Clone)]
     pub struct DevCapture {
         pub scene: String,
+        pub output: std::path::PathBuf,
         pub shots: Vec<(f32, std::path::PathBuf)>,
         /// Show the in-game HUD (command card) during capture.
         pub show_hud: bool,
         /// Also save the last two seconds of staged movement at 20 fps.
         pub sequence: bool,
         /// Logical layout size, independent of the desktop and monitor.
-        window_size: (u32, u32),
+        pub window_size: (u32, u32),
         shot_index: usize,
         awaiting_save: bool,
         /// Off-screen target shared by the camera and screenshot reader.
@@ -687,9 +737,6 @@ mod imp {
     }
 
     impl DevCapture {
-        /// The HUD and game camera still need a primary Window for layout.
-        /// Keep that ECS entity, but never create an OS window or activate
-        /// the application. A timer drives frames without a window event loop.
         pub(super) fn install(
             self,
             app: &mut App,
@@ -712,18 +759,8 @@ mod imp {
                         .before(crate::input::handle_pointer),
                 );
             }
-            let (width, height) = self.window_size;
-            let mut resolution = bevy::window::WindowResolution::new(width, height);
-            if std::env::var("ROE_CAPTURE_SCALE").as_deref() == Ok("2") {
-                resolution.set_scale_factor(2.0);
-                resolution.set(width as f32, height as f32);
-            }
+            let plugins = super::windowless(app, plugins, self.window_size);
             app.insert_resource(self)
-                // The text input system would look for a native window every frame.
-                .insert_resource(bevy_egui::EguiGlobalSettings {
-                    enable_ime: false,
-                    ..default()
-                })
                 .add_systems(Startup, boot_dev_capture)
                 .add_systems(Update, prep_capture.before(crate::session::drive_sim))
                 .add_systems(
@@ -749,22 +786,12 @@ mod imp {
                         .run_if(in_state(GameState::InGame))
                         .run_if(resource_exists::<DevCapture>),
                 )
-                .add_systems(Update, point_camera_at_capture_target);
-
+                .add_systems(
+                    Update,
+                    point_camera_at_capture_target
+                        .run_if(not(resource_exists::<super::walk::Walk>)),
+                );
             plugins
-                .disable::<bevy::winit::WinitPlugin>()
-                .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        visible: false,
-                        focused: false,
-                        resolution,
-                        ..default()
-                    }),
-                    ..default()
-                })
-                .add(bevy::app::ScheduleRunnerPlugin::run_loop(
-                    std::time::Duration::from_secs_f64(1.0 / 60.0),
-                ))
         }
     }
 
@@ -1047,6 +1074,7 @@ mod imp {
             }
             Some(Self {
                 scene: scene.clone(),
+                output: output.clone(),
                 shots: capture_shots(&scene, &output),
                 sequence: (matches!(scene.as_str(), "losses" | "march" | "fleet" | "armour")
                     || super::air::is_air(&scene))
@@ -2371,6 +2399,7 @@ mod imp {
         mut session: NonSendMut<SimSession>,
         mut selection: ResMut<crate::input::SelectionState>,
         mut groups: ResMut<crate::control_groups::ControlGroups>,
+        walk: Option<ResMut<super::walk::Walk>>,
         art: Option<Res<ArtAssets>>,
         loading: Res<MatchArtLoading>,
         terrain: Query<(), With<crate::render::TerrainChunk>>,
@@ -2429,6 +2458,11 @@ mod imp {
                 transform.translation = Vec3::new(screen.x, screen.y, transform.translation.z);
             }
             capture.phase = Phase::Settled;
+            if let Some(mut walk) = walk {
+                // The match is ready: the script takes over from here.
+                walk.held = false;
+                return;
+            }
             // Unit sheets load after the terrain. The army needs them.
             capture.settle_frames = if air.is_some() {
                 super::air::frames(capture.sequence)
@@ -2448,6 +2482,9 @@ mod imp {
             } else {
                 CAPTURE_WAIT_FRAMES
             };
+            return;
+        }
+        if walk.is_some() {
             return;
         }
         if capture.scene.starts_with("wall_transitions_") {

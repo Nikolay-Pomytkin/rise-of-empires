@@ -153,7 +153,7 @@ fn watch(replay: Replay, detail: &MatchDetail) -> crate::replay::Watch {
 }
 
 /// Why a replay fetched can't be watched, or the replay.
-fn read_replay(bytes: &[u8]) -> Result<Replay, String> {
+pub(crate) fn read_replay(bytes: &[u8]) -> Result<Replay, String> {
     match Replay::from_bytes(bytes) {
         Ok(replay) if replay.is_sound() => Ok(replay),
         Err(ReplayError::OtherVersion(_)) => Err("This replay was recorded by another version \
