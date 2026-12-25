@@ -1,0 +1,9 @@
+[
+ {
+  "name": "out of reach round the water it goes by the straight line",
+  "file": "sim/src/systems/pathfinding.rs",
+  "old": "            straight.max(left)\n        } else {\n            straight\n",
+  "new": "            straight\n        } else {\n            straight\n",
+  "tests": "sim"
+ }
+]
