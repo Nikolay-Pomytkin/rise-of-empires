@@ -2663,6 +2663,37 @@ async fn stats_cookie_login_logout_and_auth_rate_limiting() {
     scratch.remove().await;
 }
 
+/// The stats pages read every match number a report can hold.
+#[tokio::test]
+#[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
+async fn stats_read_the_largest_match_number() {
+    let scratch = Scratch::new("number").await;
+    let server = start_keeping(&scratch).await;
+    let store = rise_server::events::Store::new(&scratch.url()).unwrap();
+    store.prepare().await.unwrap();
+    let begun = match_start(
+        u32::MAX,
+        "skirmish",
+        "islands",
+        1,
+        1,
+        "hard",
+        "capital",
+        "koreans",
+        "sejong",
+    );
+    let at = rise_server::unix_now() - 60;
+    keep_event(&store, at, &hex32('a'), &session_hex('a'), begun).await;
+    let right = basic(STATS_TOKEN);
+    for page in ["overview", "gameplay", "performance", "retention"] {
+        let path = format!("/stats/api/{page}?days=7");
+        let headers = [("Authorization", right.as_str())];
+        let (status, _, body) = stats_json(server.addr, "GET", &path, &headers, "").await;
+        assert_eq!(status, 200, "{page}: {body}");
+    }
+    scratch.remove().await;
+}
+
 #[tokio::test]
 #[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
 async fn stats_sql_accuracy_and_exclusions() {
