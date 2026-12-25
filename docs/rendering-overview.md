@@ -35,7 +35,7 @@ See [native captures, settings and bake instructions](district-light.md) for exa
 
 ## Where performance can change
 
-The native and browser clients share Bevy rendering code. The [build configuration](../client/Cargo.toml) enables multithreading on desktop and uses WebGL2 with a single-threaded Wasm build in the browser. Native graphics APIs depend on the platform and device. A smooth Metal capture on a Mac tells us little about a crowded WebGL2 match.
+The native and browser clients share Bevy rendering code. The [build configuration](../client/Cargo.toml) uses WebGL2 with a single-threaded Wasm build in the browser. On desktop [one thread works out a frame while another draws the last one](../client/src/threads.rs). Native graphics APIs depend on the platform and device. A smooth Metal capture on a Mac tells us little about a crowded WebGL2 match.
 
 Units are the largest part of the texture memory. The website and the desktop packages hold their sheets [at 8 bits with a palette each](../client/src/render/sheets.rs) and copy the parts that the units in view are drawn from into [one texture](../client/src/render/sheets/album.rs), so all units share one material. A build in a checkout holds the originals in full colour. A page has a single thread for the match, its picture and the decoding of unit sheets, so [each frame decodes only for as long as it can spare](../client/src/render/decoding.rs). [Workers unpack every other picture](../client/src/render/pictures.rs) beside it.
 
