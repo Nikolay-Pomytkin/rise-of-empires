@@ -1,0 +1,6 @@
+[
+{"name": "a full house only from one over", "file": "sim/src/systems/ai/growth.rs", "old": "if self.committed_population() < self.room() {", "new": "if self.committed_population() <= self.room() {", "tests": "sim systems::ai::tests::growth"},
+{"name": "full with one place left", "file": "sim/src/systems/ai/growth.rs", "old": "if self.committed_population() < self.room() {", "new": "if self.committed_population() + 1 < self.room() {", "tests": "sim systems::ai::tests::growth"},
+{"name": "a full house holds it up", "file": "sim/src/systems/ai/growth.rs", "old": "            floor.min(self.army_size())", "new": "            floor", "tests": "sim systems::ai::tests::growth"},
+{"name": "a full house asks for all", "file": "sim/src/systems/ai/growth.rs", "old": "            floor.min(self.army_size())", "new": "            self.army_size()", "tests": "sim systems::ai::tests"}
+]

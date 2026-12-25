@@ -1,0 +1,7 @@
+sim/src/systems/ai.rs
+sim/src/systems/ai/growth.rs
+sim/src/systems/ai/tactics.rs
+sim/src/systems/ai/tests/growth.rs
+sim/src/systems/ai/tests/maneuvers.rs
+sim/src/tests/combat.rs
+tools/src/wiki/rules.rs
