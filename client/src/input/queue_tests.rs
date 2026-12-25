@@ -310,3 +310,71 @@ fn a_unit_with_a_full_queue_is_not_asked_and_the_player_hears_why() {
     let sent = field.click(MouseButton::Left, site.x as f32, site.y as f32);
     assert!(matches!(sent[..], [GameCommand::Build { .. }]));
 }
+
+/// An airfield with two squadrons ready, selected, and a rival's oil well.
+fn airfield_in(field: &mut Field) {
+    use super::sorties::tests::{airfield, squadron};
+    let mut session = field.app.world_mut().non_send_mut::<SimSession>();
+    let world = session.current.as_mut().unwrap();
+    let well = EntityType::Building(BuildingType::OilWell);
+    world.entities = vec![
+        airfield(1, 0.),
+        squadron(2, 1, shared::AirPhase::Ready),
+        squadron(3, 1, shared::AirPhase::Ready),
+        scene_piece(FOE, PlayerId::PLAYER_2, well, 8., 0.),
+    ];
+    let mut selection = field.app.world_mut().resource_mut::<SelectionState>();
+    selection.selected = vec![EntityId(1)];
+}
+
+#[test]
+fn a_raid_stays_in_hand_only_until_shift_is_let_go() {
+    use MouseButton::Left;
+    let mut field = Field::new(SOLDIER);
+    airfield_in(&mut field);
+    *field.armed() = Some(Armed::Raid);
+    field.shift(true);
+    for _ in 0..2 {
+        assert!(matches!(
+            field.click(Left, 8., 0.)[..],
+            [GameCommand::Raid {
+                squadrons: Some(1),
+                ..
+            }]
+        ));
+        assert_eq!(*field.armed(), Some(Armed::Raid));
+    }
+    // The next click is to select something, and sends nobody.
+    field.shift(false);
+    assert_eq!(*field.armed(), None);
+    assert!(field.click(Left, 8., 0.).is_empty());
+    // One that wasn't given yet waits for its place, Shift or not.
+    airfield_in(&mut field);
+    *field.armed() = Some(Armed::Raid);
+    field.shift(true);
+    field.shift(false);
+    assert_eq!(*field.armed(), Some(Armed::Raid));
+    assert!(matches!(
+        field.click(Left, 8., 0.)[..],
+        [GameCommand::Raid {
+            squadrons: None,
+            ..
+        }]
+    ));
+    assert_eq!(*field.armed(), None);
+}
+
+#[test]
+fn shift_sends_one_squadron_with_either_button() {
+    use MouseButton::Right;
+    let mut field = Field::new(SOLDIER);
+    airfield_in(&mut field);
+    for shift in [false, true] {
+        field.shift(shift);
+        let sent = field.click(Right, 8., 0.);
+        let [GameCommand::Raid { squadrons, .. }] = sent[..] else {
+            panic!("no raid: {sent:?}");
+        };
+        assert_eq!(squadrons, shift.then_some(1));
+    }
+}

@@ -16,6 +16,7 @@
 use std::collections::HashMap;
 use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_4, TAU};
 
+use bevy::camera::visibility::RenderLayers;
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
@@ -339,6 +340,9 @@ pub(crate) fn spawn_root(
                 ..default()
             },
             Transform::from_translation(position),
+            // Its sprite is only there because every root has one: on no
+            // layer, it isn't drawn. What hangs on it is.
+            RenderLayers::none(),
             Unmade,
         ))
         .id();
@@ -563,7 +567,12 @@ pub(crate) fn fly(
             owner: squadron.owner,
             look: squadron.look,
         };
-        if visual.revealed {
+        // What it lost in a jump in time fell then, unseen.
+        let followed = seen
+            .get(&entity.id)
+            .and_then(|last| snapshot.tick.checked_sub(last.tick))
+            .is_some_and(|ticks| ticks <= JUMP);
+        if visual.revealed && followed {
             for plane in left..squadron.left {
                 fall(&mut commands, &server, art, from, plane, true);
             }
@@ -646,6 +655,32 @@ impl Apron {
     }
 }
 
+/// Who lives at each base, in the order they were trained: whose each is, and
+/// whether it is out. And the match and the tick that was looked up for.
+#[derive(Default)]
+pub(crate) struct Homes {
+    of: Option<(u64, u64)>,
+    living: HashMap<EntityId, Vec<(Option<PlayerId>, bool)>>,
+}
+
+impl Homes {
+    /// Look again if time has gone on. It takes a look at everything there
+    /// is, so not on every frame.
+    fn look(&mut self, seed: u64, snapshot: &WorldSnapshot) {
+        let now = Some((seed, snapshot.tick));
+        if std::mem::replace(&mut self.of, now) == now {
+            return;
+        }
+        self.living.clear();
+        for squadron in &snapshot.entities {
+            if let Some(base) = squadron.air.and_then(|air| air.base) {
+                let lives = self.living.entry(base).or_default();
+                lives.push((squadron.owner, squadron.airborne()));
+            }
+        }
+    }
+}
+
 /// Stand the squadrons that are at home on their airfields' aprons. Each has
 /// a stand of its own, so an empty one says which are out.
 pub(crate) fn park(
@@ -654,6 +689,7 @@ pub(crate) fn park(
     cultures: Res<PlayerCultures>,
     mut aprons: Query<(&SimVisual, &mut Apron)>,
     mut sprites: Sprites,
+    mut homes: Local<Homes>,
 ) {
     if aprons.is_empty() {
         return;
@@ -662,23 +698,15 @@ pub(crate) fn park(
         return;
     };
     let art = art.as_deref();
-    // By their base, in the order they were trained.
-    let mut living: HashMap<EntityId, Vec<&EntitySnapshot>> = HashMap::new();
-    for squadron in &snapshot.entities {
-        if let Some(base) = squadron.air.and_then(|air| air.base) {
-            living.entry(base).or_default().push(squadron);
-        }
-    }
+    homes.look(session.seed, snapshot);
     for (visual, mut apron) in &mut aprons {
-        let lives = living.get(&visual.sim_id).map_or(&[][..], |lives| lives);
+        let lives = homes.living.get(&visual.sim_id);
+        let lives = lives.map_or(&[][..], |lives| lives);
         for (i, (_, degrees)) in STANDS.into_iter().enumerate() {
             let home = lives.get(i).filter(|_| visual.revealed);
             let look = home
-                .filter(|squadron| !squadron.airborne())
-                .map(|squadron| {
-                    let owner = squadron.owner;
-                    (cultures.of(owner), info.look_era(owner, UnitType::Squadron))
-                });
+                .filter(|(_, out)| !out)
+                .map(|&(owner, _)| (cultures.of(owner), info.look_era(owner, UnitType::Squadron)));
             let stand = |look| cell(art, look, CitizenAnim::Idle, f32::to_radians(degrees));
             let new = look.and_then(stand);
             // Its old look, until there is something of the new one.
@@ -1306,6 +1334,41 @@ mod tests {
     }
 
     #[test]
+    fn what_holds_a_squadron_together_is_not_drawn_itself() {
+        let mut sky = Sky::new();
+        let planes = flight(2, AirPhase::Covering, Vec2::new(30., 0.), 150);
+        sky.root(&planes);
+        sky.show([planes]);
+        let world = sky.app.world_mut();
+        let mut roots = world.query::<(&Squadron, &RenderLayers)>();
+        let (squadron, layers) = roots.single(world).unwrap();
+        assert!(!layers.intersects(&RenderLayers::default()));
+        let planes = squadron.planes.map(|plane| [plane.body, plane.team]);
+        for part in planes.into_iter().flatten().chain(squadron.shadows) {
+            assert!(world.get::<RenderLayers>(part).is_none());
+        }
+    }
+
+    #[test]
+    fn no_plane_falls_for_what_a_replay_jumped_over() {
+        let mut sky = Sky::new();
+        let at = Vec2::new(30., 0.);
+        let shown = |hp| [flight(2, AirPhase::Covering, at, hp)];
+        sky.root(&shown(150)[0]);
+        sky.show(shown(150));
+        // Ahead to where it has one plane left, and back to where it had two.
+        sky.tick += 5000;
+        sky.show(shown(40));
+        sky.show(shown(150));
+        sky.tick -= 3000;
+        sky.show(shown(90));
+        assert_eq!((sky.count::<Shot>(), sky.heard.len()), (0, 0));
+        // From there on it is watched again.
+        sky.show(shown(40));
+        assert_eq!(sky.count::<Shot>(), 1);
+    }
+
+    #[test]
     fn no_wreck_lies_in_a_building() {
         let mut sky = Sky::new();
         sky.show([airfield(1, 30.)]);
@@ -1387,6 +1450,10 @@ mod tests {
             at_home(&mut sky, &[Ready, Raiding, Rearming]),
             [true, false, true]
         );
+        // Another match that is loaded at the very same tick has its own.
+        sky.tick -= 1;
+        sky.app.world_mut().non_send_mut::<SimSession>().seed = 7;
+        assert_eq!(at_home(&mut sky, &[Raiding, Ready]), [false, true, false]);
         // Out of sight, an airfield doesn't say who is at home.
         let world = sky.app.world_mut();
         world.get_mut::<SimVisual>(root).unwrap().revealed = false;

@@ -84,6 +84,9 @@ pub struct InputState {
     /// How long the key that armed an order has been held, in seconds: one
     /// that also pans the camera (A) is held for that, and arms nothing.
     pub armed_held: f32,
+    /// The same of the key that calls aircraft home (S), while it may still
+    /// turn out to be a tap.
+    home_held: Option<f32>,
     /// A right-button press on open ground with units selected, waiting
     /// for its release: a click there is a move, a drag a formation.
     pub right_press: Option<RightPress>,
@@ -380,10 +383,15 @@ pub fn handle_pointer(
     } else if keyboard.just_pressed(KeyCode::Escape) && placement.catalog_focus.is_some() {
         placement.catalog_focus = None;
     } else if tapped(Action::Stop) && !selection.is_empty() {
-        input_state.armed = None;
-        session.enqueue(GameCommand::Stop {
-            entities: sorties::and_bases(&selection.selected, &bases),
-        });
+        let grounded = own_units_selected(&session, &selection).is_empty();
+        if !bases.is_empty() && grounded && keys.pans(Action::Stop) {
+            input_state.home_held = Some(0.0);
+        } else {
+            input_state.armed = None;
+            session.enqueue(GameCommand::Stop {
+                entities: sorties::and_bases(&selection.selected, &bases),
+            });
+        }
     } else if tapped(Action::Delete) {
         if let Some(order) = delete_order(&session, &selection) {
             session.enqueue(order);
@@ -416,6 +424,20 @@ pub fn handle_pointer(
         }
     } else {
         input_state.armed_held = 0.0;
+    }
+    // S is the pan-down key. A raid is aimed and watched far from its base,
+    // so for air bases alone a tap of it is the order too, and holding it
+    // neither calls anyone home nor puts an armed raid away.
+    if let Some(held) = input_state.home_held.take().filter(|_| !keyboard_blocked) {
+        if keys.pressed(Action::Stop, &keyboard) {
+            let held = held + time.delta_secs();
+            input_state.home_held = (held <= PAN_HOLD).then_some(held);
+        } else if !bases.is_empty() {
+            input_state.armed = None;
+            session.enqueue(GameCommand::Stop {
+                entities: sorties::and_bases(&selection.selected, &bases),
+            });
+        }
     }
 
     if let Some(armed) = input_state.armed.filter(|armed| armed.flies()) {
@@ -485,15 +507,18 @@ pub fn handle_pointer(
     let shift = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
     if mouse.just_pressed(MouseButton::Left) {
         if let Some(armed) = input_state.armed.filter(|armed| armed.flies()) {
-            // One nothing would come of leaves it armed, to try elsewhere,
-            // and so does one squadron sent with Shift, for the next.
+            // One nothing would come of leaves it armed, to try elsewhere.
+            // One squadron sent with Shift leaves it in hand for the next,
+            // until Shift is let go like any other order.
             input_state.order_press = true;
             if let Some(aim) = input_state.aim.clone().filter(|aim| aim.over_map) {
                 session.feedback.explain(aim.problem);
                 if aim.problem.is_none() {
                     session.enqueue(sorties::order(armed, bases, aim.at, shift));
                     move_markers.0.push(aim.at);
-                    if !(shift && armed == Armed::Raid) {
+                    if shift && armed == Armed::Raid {
+                        input_state.again = Some(InHand::Order(armed));
+                    } else {
                         input_state.armed = None;
                     }
                 }
@@ -711,6 +736,11 @@ pub fn handle_pointer(
         move_markers.0.push(grid);
     }
     for command in intent.commands {
+        let command = if shift {
+            sorties::by_one(command)
+        } else {
+            command
+        };
         give(&mut session, command, shift);
     }
 }
