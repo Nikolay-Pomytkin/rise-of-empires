@@ -321,7 +321,7 @@ impl Walk {
             Spot::At(point) => return Some(*point),
             Spot::Words(words, which) => (words, *which),
         };
-        let place = |fits: &dyn Fn(&str) -> bool| {
+        let places = |fits: &dyn Fn(&str) -> bool| {
             let mut places: Vec<egui::Pos2> = Vec::new();
             for one in self.drawn.iter().rev().filter(|one| one.what == "words") {
                 let at = one.seen();
@@ -333,10 +333,14 @@ impl Walk {
                     places.push(at.center());
                 }
             }
-            places.get(which).copied()
+            places
         };
-        place(&|text: &str| text == words)
-            .or_else(|| place(&|text: &str| text.contains(words.as_str())))
+        // Words that are only part of others count where none stand alone.
+        let mut found = places(&|text: &str| text == words);
+        if found.is_empty() {
+            found = places(&|text: &str| text.contains(words.as_str()));
+        }
+        found.get(which).copied()
     }
 }
 
