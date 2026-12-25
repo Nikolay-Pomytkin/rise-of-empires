@@ -1349,6 +1349,44 @@ async fn one_address_has_a_share_of_the_connections_and_of_the_seats_held() {
     .await;
 }
 
+/// One address opens only so many lobbies, those in a match among them.
+#[tokio::test]
+async fn one_address_has_a_share_of_the_lobbies() {
+    let server = start(Config {
+        max_lobbies_per_address: 2,
+        ..quick()
+    })
+    .await;
+    let (here, elsewhere) = ("203.0.113.7", "203.0.113.8");
+    let mut ada = Client::connect_from(server.addr, "Ada", here).await;
+    let mut ben = Client::connect_from(server.addr, "Ben", here).await;
+    let mut cyd = Client::connect_from(server.addr, "Cyd", here).await;
+    let mut dee = Client::connect_from(server.addr, "Dee", elsewhere).await;
+    let another = || ClientMessage::CreateLobby {
+        name: String::new(),
+        public: true,
+        settings: settings(0),
+    };
+
+    let lobby = ada.create(true, 0).await;
+    ben.create(true, 0).await;
+    cyd.send(another()).await;
+    assert_eq!(cyd.error().await, ErrorCode::ServerFull);
+    // Joining one that is open is as ever, and so is opening one elsewhere.
+    dee.create(true, 0).await;
+    cyd.join(&lobby).await;
+    // One in a match counts like one that waits.
+    ada.send(ClientMessage::StartMatch).await;
+    ada.match_started().await;
+    let mut eve = Client::connect_from(server.addr, "Eve", here).await;
+    eve.send(another()).await;
+    assert_eq!(eve.error().await, ErrorCode::ServerFull);
+    // One closed makes room for another.
+    ben.send(ClientMessage::LeaveLobby).await;
+    health_until(server.addr, |health| health["lobbies"] == 2).await;
+    eve.create(true, 0).await;
+}
+
 /// A seat is counted where its player now is. One who comes back from
 /// another network takes a seat of that network's share, and no longer one
 /// of the share they left.
