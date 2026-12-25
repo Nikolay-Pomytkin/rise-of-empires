@@ -116,7 +116,7 @@ impl Bank {
         let pending = self
             .clips
             .entry(key)
-            .or_insert_with(|| Some(server.load(format!("audio/{key}.mp3"))));
+            .or_insert_with(|| Some(server.load(clip_path(key))));
         if let Some(data) = pending.as_ref().and_then(|handle| assets.get(handle)) {
             out.prepare(key, &data.0);
             *pending = None;
@@ -128,6 +128,31 @@ impl Bank {
     fn may_ask(&self, key: &'static str) -> bool {
         self.clips.contains_key(key) || self.clips.values().flatten().count() < ASKED_AT_ONCE
     }
+}
+
+/// The clips a match begins with, for whoever fetches them before it does
+/// (`shipped_assets::ahead`): the answers to the player's own hand and the
+/// music first, then everything else the first era sounds like.
+#[cfg(any(target_arch = "wasm32", test))]
+pub fn first_files(settings: &Settings) -> Vec<String> {
+    if settings.muted || settings.master_volume == 0.0 {
+        return Vec::new();
+    }
+    let effects = || Cue::all().filter(|cue| cue.era() <= 1 && cue.volume(settings) > 0.0);
+    let hand = effects().filter(|cue| cue.part() == Part::Hand);
+    let music = (settings.music_volume > 0.0).then(|| music::theme(1));
+    let rest = effects().filter(|cue| cue.part() != Part::Hand);
+    let land = nature::BEDS.iter().map(|bed| bed.file);
+    hand.flat_map(|cue| cue.files().iter().copied())
+        .chain(music)
+        .chain(rest.flat_map(|cue| cue.files().iter().copied()))
+        .chain(land.filter(|_| settings.ambience_volume > 0.0))
+        .map(clip_path)
+        .collect()
+}
+
+fn clip_path(key: &str) -> String {
+    format!("audio/{key}.mp3")
 }
 
 /// The most clips being fetched and decoded at a time.

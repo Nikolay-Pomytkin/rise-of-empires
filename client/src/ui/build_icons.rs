@@ -61,16 +61,30 @@ fn file_name(building: BuildingType) -> Option<&'static str> {
     })
 }
 
+fn path(name: &str) -> String {
+    format!("sprites/build_icons/{name}.png")
+}
+
+/// The files of the icons a player in the first age finds in the build menu,
+/// for whoever fetches them before a match begins (`shipped_assets::ahead`).
+#[cfg(any(target_arch = "wasm32", test))]
+pub fn first_files() -> Vec<String> {
+    let data = sim::GameData::embedded();
+    let first_age = |building: &BuildingType| {
+        let def = data.building_defs.for_type(*building);
+        def.is_some_and(|def| def.required_age.is_none())
+    };
+    let buildings = BuildingType::ALL.into_iter().filter(first_age);
+    buildings.filter_map(file_name).map(path).collect()
+}
+
 pub fn load_build_icons(mut commands: Commands, server: Res<AssetServer>) {
     let icons = BuildingType::ALL
         .iter()
         .filter_map(|&building| {
             let name = file_name(building)?;
             let server = server.clone();
-            Some((
-                building,
-                art_entry(move || server.load(format!("sprites/build_icons/{name}.png"))),
-            ))
+            Some((building, art_entry(move || server.load(path(name)))))
         })
         .collect();
     commands.insert_resource(BuildIcons(icons));

@@ -65,6 +65,33 @@ pub struct GameSetupData {
     pub tutorial_part: usize,
     /// The next match was started from Quick Battle, not a custom setup.
     pub quick_battle: bool,
+    /// The quick battle that comes next, once it is rolled.
+    pub rolled: Option<Rolled>,
+}
+
+/// A quick battle that hasn't begun: on which map, in which colour, and who
+/// the player leads. Rolled before anyone asks for it, so that the browser
+/// can fetch what it begins with (`shipped_assets::ahead`).
+#[derive(Debug, Clone)]
+pub struct Rolled {
+    seed: u64,
+    color: u8,
+    ruler: Option<PlayerSetup>,
+}
+
+impl Rolled {
+    fn new(empires: &sim::EmpireData) -> Self {
+        Self {
+            seed: random_u64(),
+            color: (random_u64() % crate::render::TEAM_RGB.len() as u64) as u8,
+            ruler: random_setup(empires, random_u64()),
+        }
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub fn seed(&self) -> u64 {
+        self.seed
+    }
 }
 
 /// The tutorial's map, always the same: open land, the player in the
@@ -93,6 +120,7 @@ impl Default for GameSetupData {
             tutorial: false,
             tutorial_part: 0,
             quick_battle: false,
+            rolled: None,
         }
     }
 }
@@ -178,13 +206,22 @@ impl GameSetupData {
     pub fn choose_random_empire(&mut self, empires: &sim::EmpireData) {
         self.tutorial = false;
         self.quick_battle = true;
-        self.roll_seed();
-        self.color = (random_u64() % crate::render::TEAM_RGB.len() as u64) as u8;
-        if let Some(setup) = random_setup(empires, random_u64()) {
+        let rolled = self.rolled.take().unwrap_or_else(|| Rolled::new(empires));
+        (self.seed, self.color) = (rolled.seed, rolled.color);
+        if let Some(setup) = rolled.ruler {
             self.selected_empire = Some(setup.empire.clone());
             self.selected_leader = Some(setup.leader.clone());
             self.player_setup = Some(setup);
         }
+    }
+
+    /// The match Quick Battle will start.
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub fn next_quick_battle(&mut self, empires: &sim::EmpireData) -> Self {
+        self.rolled.get_or_insert_with(|| Rolled::new(empires));
+        let mut next = self.clone();
+        next.choose_random_empire(empires);
+        next
     }
 
     /// A match set up elsewhere is being entered (a saved one carried on):
@@ -310,6 +347,29 @@ mod tests {
         let mut data = GameSetupData::default();
         data.choose_random_empire(&empires);
         assert!(data.is_ready());
+    }
+
+    #[test]
+    fn the_quick_battle_known_before_it_is_asked_for_is_the_one_that_comes() {
+        let empires = sim::load_empire_data();
+        let what = |data: &GameSetupData| {
+            let ruler = data.player_setup.as_ref();
+            let ruler = ruler.map(|setup| (setup.empire.clone(), setup.leader.clone()));
+            (data.match_seed(), data.color, ruler)
+        };
+        let mut data = GameSetupData::default();
+        let before = what(&data);
+        let next = what(&data.next_quick_battle(&empires));
+        assert_eq!(what(&data.next_quick_battle(&empires)), next);
+        assert_eq!(what(&data), before, "nothing has begun yet");
+        // Whatever else the player looks at meanwhile.
+        data.start_tutorial(0);
+        data.reset();
+        data.ai_opponents = 3;
+        data.choose_random_empire(&empires);
+        assert_eq!(what(&data), next);
+        // The one after it is another.
+        assert_ne!(what(&data.next_quick_battle(&empires)).0, next.0);
     }
 
     #[test]

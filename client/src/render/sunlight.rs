@@ -251,6 +251,18 @@ fn lot(sprite: &Sprite) -> Option<(&str, [f32; 4])> {
     frames().get(key).map(|rect| (key, *rect))
 }
 
+fn map_path(key: &str) -> String {
+    format!("sunlight/{key}.png")
+}
+
+/// The file of the light on the sprite at a manifest `path`, if it has one.
+#[cfg(any(target_arch = "wasm32", test))]
+pub fn map_file(path: &str) -> Option<String> {
+    let stem = path.rsplit('/').next()?.strip_suffix(".png")?;
+    let key = stem.strip_suffix("_{layer}").unwrap_or(stem);
+    frames().contains_key(key).then(|| map_path(key))
+}
+
 #[derive(Component, Clone, Copy, Debug, Hash, Eq, PartialEq)]
 enum Contact {
     Foot,
@@ -488,7 +500,7 @@ fn attach(
                     settings.sampler = bevy::image::ImageSampler::linear();
                     settings.asset_usage = RenderAssetUsages::RENDER_WORLD;
                 })
-                .load(format!("sunlight/{key}.png"));
+                .load(map_path(key));
             let electric = key.ends_with("_modern")
                 || matches!(key, "cosmodrome" | "hadron_collider" | "hoover_dam");
             let layers: Vec<_> = passes(key)
