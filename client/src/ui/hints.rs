@@ -87,7 +87,7 @@ impl Hint {
         match self {
             Hint::IdleCitizens => {
                 "The button under the left of the minimap selects one (double click for all): \
-                 right click a building to send them to work, or build something new."
+                 right-click a building to send them to work, or build something new."
             }
             Hint::StorageFull => {
                 "A granary, lumber mill, smelter or market holds more of its resource, and a \
@@ -97,7 +97,7 @@ impl Hint {
                 "Each new age raises it, and so does the military research at the library."
             }
             Hint::UnderAttack => {
-                "Select your soldiers and right click the attackers, or press {attack_move} and \
+                "Select your soldiers and right-click the attackers, or press {attack_move} and \
                  click to fight everyone on the way."
             }
             Hint::NewAge => "Look over the build menu, and your barracks and library for upgrades.",

@@ -71,6 +71,7 @@ pub fn ui_selection_panel(
     cultures: Res<crate::game_state::PlayerCultures>,
     settings: Res<crate::settings::Settings>,
     cities: Res<crate::cities::CityNames>,
+    roster: Res<crate::session::MatchRoster>,
     state: Res<State<crate::game_state::GameState>>,
     art_loading: Res<crate::render::MatchArtLoading>,
     tips: Res<super::Tips>,
@@ -205,11 +206,11 @@ pub fn ui_selection_panel(
         ),
         _ => (None, None),
     };
+    // By the name the standings and the notices give them.
     let rival = |entity: &EntitySnapshot| {
-        entity
-            .owner
-            .filter(|owner| *owner != me && !owner.is_neutral())
-            .map(|owner| format!("Player {}", owner.0))
+        let owner = entity.owner.filter(|o| *o != me && !o.is_neutral())?;
+        let seat = roster.seats.iter().find(|seat| seat.player == owner);
+        Some(seat.map_or_else(|| roster.empire_name(owner), |seat| seat.empire.clone()))
     };
 
     // Research ids to display names, from the tech tree.
@@ -540,7 +541,7 @@ fn empty_state(text: &Type, width: f32, watching: bool) -> Vec<Row> {
         &[
             "Click a unit or building to select it.",
             "Drag to select several, Shift to add.",
-            "Right click to move, build or attack.",
+            "Right-click to move, build or attack.",
         ]
     };
     let width = width.min(WIDEST);
@@ -611,7 +612,7 @@ fn back_inside_note(session: &SimSession, entity: &EntitySnapshot) -> Option<Str
         .filter_map(|kind| info.building_def(kind))
         .find(|def| def.work_inside().is_some_and(|work| work.workers == was))?;
     Some(format!(
-        "Right click a {} to send it back in.",
+        "Right-click a {} to send it back in.",
         home.name.to_lowercase()
     ))
 }
@@ -2025,7 +2026,7 @@ mod tests {
                 trade: None,
                 standing: None,
                 note: Some("Reach the Medieval Age for a Large City"),
-                aside: &["Right click it with citizens to help build.".to_owned()],
+                aside: &["Right-click it with citizens to help build.".to_owned()],
                 queues: true,
                 deletable: false,
             };
