@@ -360,6 +360,137 @@ fn caravans(runtime: &SimRuntime) -> Vec<EntityId> {
         .collect()
 }
 
+fn queue_caravan(building: EntityId) -> GameCommand {
+    GameCommand::QueueUnit {
+        building,
+        unit_type: UnitType::Caravan,
+    }
+}
+
+fn orders_at(runtime: &SimRuntime, market: EntityId) -> &[QueueItem] {
+    &entity(runtime, market)
+        .unwrap()
+        .production_queue
+        .as_ref()
+        .unwrap()
+        .items
+}
+
+fn second_market(runtime: &mut SimRuntime, near: EntityId) -> EntityId {
+    let def = runtime.building_def(BuildingType::Market).unwrap().clone();
+    let [x, _, z] = entity(runtime, near).unwrap().position;
+    let spot = clear_spot(runtime, (x, z + 6.0), def.footprint);
+    spawn_finished(runtime, &def, ME, spot)
+}
+
+#[test]
+fn markets_share_the_last_place_even_in_one_tick_and_cancelling_returns_it() {
+    use super::economy::command;
+    let (mut runtime, layout, market) = trading_runtime();
+    let town = city(&mut runtime, &layout, 35.0);
+    let other = second_market(&mut runtime, town);
+    caravan_by(&mut runtime, market);
+    let before = me(&runtime).resources;
+    let cost = runtime.unit_def(UnitType::Caravan).unwrap().cost;
+    let tick = runtime.current_tick() + 1;
+    runtime.enqueue_commands(vec![
+        command(tick, 0, queue_caravan(other)),
+        command(tick, 1, queue_caravan(market)),
+        command(tick, 2, queue_caravan(other)),
+    ]);
+    step(&mut runtime, 1);
+    assert_eq!(orders_at(&runtime, other).len(), 1);
+    assert!(orders_at(&runtime, market).is_empty());
+    assert_eq!(me(&runtime).resources.food, before.food - cost.food);
+    assert_eq!(me(&runtime).resources.wood, before.wood - cost.wood);
+    assert_eq!(me(&runtime).ordered(UnitType::Caravan), 1);
+    runtime.enqueue_commands(vec![
+        command(
+            tick + 1,
+            3,
+            GameCommand::CancelProduction {
+                building: other,
+                queue_index: 0,
+            },
+        ),
+        command(tick + 1, 4, queue_caravan(market)),
+        command(
+            tick + 1,
+            5,
+            GameCommand::QueueUnit {
+                building: other,
+                unit_type: UnitType::Merchant,
+            },
+        ),
+    ]);
+    step(&mut runtime, 1);
+    assert_eq!(
+        orders_at(&runtime, market)[0].kind,
+        QueueKind::Unit(UnitType::Caravan)
+    );
+    assert_eq!(
+        orders_at(&runtime, other)[0].kind,
+        QueueKind::Unit(UnitType::Merchant)
+    );
+}
+
+#[test]
+fn city_loss_leaves_one_of_two_simultaneous_completions_waiting_until_expansion() {
+    use super::economy::command;
+    let (mut runtime, layout, market) = trading_runtime();
+    let town = city(&mut runtime, &layout, 35.0);
+    let other = second_market(&mut runtime, town);
+    let tick = runtime.current_tick() + 1;
+    runtime.enqueue_commands(vec![
+        command(tick, 0, queue_caravan(other)),
+        command(tick, 1, queue_caravan(market)),
+    ]);
+    step(&mut runtime, 1);
+    assert_eq!(orders_at(&runtime, market).len(), 1);
+    assert_eq!(orders_at(&runtime, other).len(), 1);
+    give_away(&mut runtime, town);
+    step(&mut runtime, 20 * 10);
+    assert_eq!(caravans(&runtime).len(), 1);
+    assert!(orders_at(&runtime, market).is_empty());
+    assert_eq!(orders_at(&runtime, other)[0].ticks_remaining, 0);
+    city(&mut runtime, &layout, -35.0);
+    step(&mut runtime, 2);
+    assert_eq!(caravans(&runtime).len(), 2);
+    assert!(orders_at(&runtime, other).is_empty());
+}
+
+#[test]
+fn a_foundation_adds_no_room_and_only_a_live_caravan_holds_its_place() {
+    let (mut runtime, layout, market) = trading_runtime();
+    let def = runtime
+        .building_def(BuildingType::TownCenter)
+        .unwrap()
+        .clone();
+    let spot = clear_spot(
+        &runtime,
+        (layout.start.0 + 35.0, layout.start.1),
+        def.footprint,
+    );
+    spawn_site(&mut runtime, &def, ME, spot);
+    let idle = caravan_by(&mut runtime, market);
+    order(&mut runtime, ME, queue_caravan(market));
+    assert!(orders_at(&runtime, market).is_empty());
+    let tick = runtime.current_tick() + 1;
+    runtime.enqueue_commands(vec![
+        super::economy::command(
+            tick,
+            0,
+            GameCommand::Delete {
+                entities: vec![idle],
+            },
+        ),
+        super::economy::command(tick, 1, queue_caravan(market)),
+    ]);
+    step(&mut runtime, 1);
+    assert!(caravans(&runtime).is_empty());
+    assert_eq!(orders_at(&runtime, market).len(), 1);
+}
+
 #[test]
 fn a_new_caravan_sets_out_for_the_farthest_city() {
     let (mut runtime, layout, market) = trading_runtime();
@@ -401,6 +532,8 @@ fn a_captured_city_trades_once_it_has_assimilated() {
     let caravan = train_caravan(&mut runtime, market);
     step(&mut runtime, 20);
     assert_eq!(route(&runtime, caravan), None, "no route to it yet");
+    order(&mut runtime, ME, queue_caravan(market));
+    assert!(orders_at(&runtime, market).is_empty());
     order(&mut runtime, ME, trade(&[caravan], taken));
     assert_eq!(route(&runtime, caravan), None, "nor sent there");
     // Settled: the waiting caravan sets out for it.
@@ -408,6 +541,8 @@ fn a_captured_city_trades_once_it_has_assimilated() {
     world.entity_mut(entity).remove::<Assimilating>();
     until(&mut runtime, 5, |r| route(r, caravan).is_some());
     assert_eq!(route(&runtime, caravan).unwrap().away, taken);
+    order(&mut runtime, ME, queue_caravan(market));
+    assert_eq!(orders_at(&runtime, market).len(), 1);
 }
 
 #[test]

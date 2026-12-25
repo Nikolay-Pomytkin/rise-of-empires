@@ -57,7 +57,7 @@ fn role(unit: UnitType) -> &'static str {
         UnitType::MountedArcher => "An archer on horseback. It keeps its distance by itself: when infantry come near it rides off, turns and shoots again. Told to hold its ground, it loses to them.",
         UnitType::Catapult => "A siege engine. Heavy against buildings, light against people; keep it behind an army.",
         UnitType::Trebuchet => "The longest reach in the game. Brings down walls from out of their sight; helpless up close.",
-        UnitType::Caravan => "Carries goods between two of your cities, and is paid in gold at each end. Never fights.",
+        UnitType::Caravan => "Carries goods between two of your cities for gold. Each settled city supports one caravan. Never fights.",
         UnitType::Merchant => "Sets up camp at a rare resource. While one is camped there you hold the rare, with its bonus, and each merchant there brings in a little of its resource. Never fights; see <a href=\"rares.html\">Rare resources</a>.",
         UnitType::Squadron => "Aircraft, three to a squadron. They live at an airfield and fly by its orders: bomb a place, or cover one. Made for buildings, ships and siege engines, and little use against soldiers.",
     }

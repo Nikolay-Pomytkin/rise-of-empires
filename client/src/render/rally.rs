@@ -1,14 +1,17 @@
 //! Rally points: where a selected building sends the units it trains, drawn
 //! as a dashed line from the building to a small team-coloured flag. A
 //! selected soldier's patrol is drawn the same way, from the end it set out
-//! from to the one it was sent to.
+//! from to the one it was sent to. Active trade links are solid red, with
+//! no flag, and stay in place as caravans make the return trip.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::ecs::system::NonSend;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::sprite_render::AlphaMode2d;
-use shared::{PlayerId, RallyPoint, WorldSnapshot};
+use shared::{
+    BuildingType, EntityId, EntityType, PlayerId, RallyPoint, Territory, UnitType, WorldSnapshot,
+};
 
 use super::borders::border_color;
 use super::layers;
@@ -33,8 +36,84 @@ pub struct RallyLine {
 }
 
 /// The lines the current markers were built from.
-#[derive(Resource, Default)]
-pub struct DrawnRally(Vec<RallyLine>);
+#[derive(Resource, Default, PartialEq)]
+pub struct DrawnRally {
+    orders: Vec<RallyLine>,
+    trade: TradeLines,
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct TradeLines {
+    selected: Vec<[Vec2; 2]>,
+    other: Vec<[Vec2; 2]>,
+}
+
+/// A caravan reveals the network. A market narrows it to that post, a
+/// town to its whole city. Roads can outlive a route, so use live orders.
+fn trade_lines(
+    snapshot: &WorldSnapshot,
+    territory: &Territory,
+    selected: &[EntityId],
+    player: PlayerId,
+) -> TradeLines {
+    let own = |id| {
+        let index = snapshot.entities.binary_search_by_key(&id, |e| e.id).ok()?;
+        let e = &snapshot.entities[index];
+        (e.owner == Some(player)).then_some(e)
+    };
+    let mut network = false;
+    let mut posts = false;
+    for &id in selected {
+        match own(id).map(|e| e.entity_type) {
+            Some(EntityType::Unit(UnitType::Caravan)) => {
+                network = true;
+                break;
+            }
+            Some(EntityType::Building(BuildingType::Market | BuildingType::TownCenter)) => {
+                posts = true
+            }
+            _ => {}
+        }
+    }
+    let mut lines = TradeLines::default();
+    if !network && !posts {
+        return lines;
+    }
+    // Collapse shared routes, including caravans assigned in reverse.
+    let mut links = std::collections::BTreeMap::new();
+    for unit in &snapshot.entities {
+        let Some(route) = unit.trade else { continue };
+        if unit.owner != Some(player) {
+            continue;
+        }
+        let pair = (route.home.min(route.away), route.home.max(route.away));
+        *links.entry(pair).or_insert(false) |= selected.contains(&unit.id);
+    }
+    let post = |id| {
+        let e = own(id)?;
+        if e.construction.is_some() || e.assimilating.is_some() {
+            return None;
+        }
+        let p = Vec2::new(e.position[0], e.position[2]);
+        let connected = posts
+            && (selected.contains(&id)
+                || territory
+                    .city_at(player, p.x, p.y)
+                    .is_some_and(|city| selected.contains(&EntityId(city.id))));
+        Some((p, connected))
+    };
+    for ((a, b), direct) in links {
+        let (Some((start, from)), Some((end, to))) = (post(a), post(b)) else {
+            continue;
+        };
+        if direct || from || to {
+            lines.selected.push([start, end]);
+        } else if network {
+            lines.other.push([start, end]);
+        }
+    }
+    lines
+}
 
 /// The patrols of `player`'s own selected soldiers that are on one: each
 /// from where it set out to where it was sent. Nobody is shown a rival's.
@@ -146,7 +225,7 @@ pub fn update_rally_markers(
     mut materials: ResMut<Assets<ColorMaterial>>,
     mut line_materials: ResMut<Assets<LineMaterial>>,
 ) {
-    let lines: Vec<RallyLine> = session
+    let lines = session
         .current
         .as_ref()
         .map(|snapshot| {
@@ -156,32 +235,80 @@ pub fn update_rally_markers(
                 &selection.selected,
                 selection.active_player,
             ));
-            lines
+            let trade = session
+                .info
+                .as_ref()
+                .map(|info| {
+                    trade_lines(
+                        snapshot,
+                        info.territory(),
+                        &selection.selected,
+                        selection.active_player,
+                    )
+                })
+                .unwrap_or_default();
+            DrawnRally {
+                orders: lines,
+                trade,
+            }
         })
         .unwrap_or_default();
-    if lines == drawn.0 {
+    if lines == *drawn {
         return;
     }
     for marker in &markers {
         commands.entity(marker).despawn();
     }
-    drawn.0 = lines;
-    if drawn.0.is_empty() {
+    *drawn = lines;
+    if drawn.orders.is_empty() && drawn.trade == TradeLines::default() {
+        return;
+    }
+    let stroke = line_materials.add(LineMaterial::default());
+    // A darker keyline keeps red readable against pale paving and snow.
+    for (segments, width, color, depth) in [
+        (
+            &drawn.trade.other,
+            2.4,
+            Color::srgba(0.90, 0.16, 0.12, 0.80),
+            0.01,
+        ),
+        (
+            &drawn.trade.selected,
+            3.8,
+            Color::srgb(1.0, 0.27, 0.19),
+            0.03,
+        ),
+    ] {
+        if segments.is_empty() {
+            continue;
+        }
+        for (w, tint, z) in [
+            (width + 2.2, Color::srgba(0.20, 0.025, 0.02, 0.65), depth),
+            (width, color, depth + 0.01),
+        ] {
+            commands.spawn((
+                RallyMarker,
+                Mesh2d(meshes.add(ribbon(segments, w, tint))),
+                MeshMaterial2d(stroke.clone()),
+                Transform::from_xyz(0.0, 0.0, layers::GROUND_DECAL + z),
+            ));
+        }
+    }
+    if drawn.orders.is_empty() {
         return;
     }
     let material = materials.add(ColorMaterial {
         alpha_mode: AlphaMode2d::Blend,
         ..default()
     });
-    let dashed = line_materials.add(LineMaterial::default());
-    for line in &drawn.0 {
+    for line in &drawn.orders {
         let color = border_color(line.owner).mix(&Color::WHITE, 0.3);
         let dashes = dashes(line.from, line.to);
         if !dashes.is_empty() {
             commands.spawn((
                 RallyMarker,
                 Mesh2d(meshes.add(ribbon(&dashes, 2.5, color.with_alpha(0.85)))),
-                MeshMaterial2d(dashed.clone()),
+                MeshMaterial2d(stroke.clone()),
                 Transform::from_xyz(0.0, 0.0, layers::GROUND_DECAL + 0.05),
             ));
         }
@@ -204,7 +331,7 @@ pub fn teardown_rally_markers(
     for marker in &markers {
         commands.entity(marker).despawn();
     }
-    drawn.0.clear();
+    *drawn = DrawnRally::default();
 }
 
 #[cfg(test)]
@@ -241,6 +368,73 @@ mod tests {
             air: None,
             air_base: None,
         }
+    }
+
+    #[test]
+    fn selecting_a_caravan_highlights_its_route_and_shows_other_active_links_once() {
+        use shared::{Claim, TradeState};
+        let me = PlayerId::PLAYER_1;
+        let territory = Territory::compute(
+            48,
+            &[
+                Claim::new(1, me, -30., 0.),
+                Claim::new(2, me, 0., 0.),
+                Claim::new(3, me, 30., 0.),
+            ],
+        );
+        let trader = |id, a, b| EntitySnapshot {
+            trade: Some(TradeState {
+                home: EntityId(a),
+                away: EntityId(b),
+                heading_away: true,
+            }),
+            production_queue: None,
+            entity_type: EntityType::Unit(UnitType::Caravan),
+            ..building(id, 0., None)
+        };
+        let mut snapshot = WorldSnapshot::new(1);
+        snapshot.entities = vec![
+            building(1, -30., None),
+            building(2, 0., None),
+            building(3, 30., None),
+            EntitySnapshot {
+                entity_type: EntityType::Building(BuildingType::Market),
+                ..building(4, -25., None)
+            },
+            trader(5, 4, 2),
+            trader(6, 2, 4),
+            trader(7, 2, 3),
+            EntitySnapshot {
+                owner: Some(PlayerId::PLAYER_2),
+                ..trader(8, 1, 3)
+            },
+            trader(9, 1, 99),
+            EntitySnapshot {
+                trade: None,
+                ..trader(10, 1, 3)
+            },
+            EntitySnapshot {
+                owner: Some(PlayerId::PLAYER_2),
+                ..building(11, -12., None)
+            },
+            trader(12, 1, 11),
+        ];
+        let lines = |id| trade_lines(&snapshot, &territory, &[EntityId(id)], me);
+        let first = [Vec2::ZERO, Vec2::new(-25., 0.)];
+        let second = [Vec2::ZERO, Vec2::new(30., 0.)];
+        assert_eq!(lines(5).selected, vec![first]);
+        assert_eq!(lines(5).other, vec![second]);
+        assert_eq!(lines(6), lines(5));
+        assert_eq!(lines(10).other, vec![second, first]);
+        assert_eq!(lines(1), lines(4)); // town includes its market
+        assert_eq!(lines(1).selected, vec![first]);
+        assert!(lines(1).other.is_empty());
+        assert_eq!(lines(2).selected, vec![second, first]);
+        assert_eq!(lines(8), TradeLines::default());
+        assert_eq!(
+            trade_lines(&snapshot, &territory, &[], me),
+            TradeLines::default()
+        );
     }
 
     #[test]

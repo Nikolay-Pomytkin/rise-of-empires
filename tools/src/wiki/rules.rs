@@ -554,7 +554,8 @@ fn economy(data: &Data) -> Page {
             })
         ),
         "The first time a caravan arrives at the far end of its route, a trade road is laid between the two, close to the straight line between them, and caravans walk it from then on, faster than over open ground. It lasts as long as both ends stand. Roads stay on land, so cities across water get none.".to_owned(),
-        "A new caravan sets out by itself for your farthest city. Select caravans and right click another city or its market to send them there; any other order ends their trading.".to_owned(),
+        "Each settled city supports one caravan, including the capital. All markets share these places. Idle caravans and orders in the queue count too. Losing a city leaves your caravans in play. Extra orders wait for a free place.".to_owned(),
+        "A new caravan sets out for your farthest city. Select a caravan to see all active routes in red, with its own route brighter. Select a market to see just its routes or a town center for the whole city. Right click another city or market with a caravan selected to change its route. Any other order ends trading.".to_owned(),
         "If one end of its route is lost, a caravan trades with your nearest other city instead, or stops if there is none. Caravans never fight.".to_owned(),
         "With a dockyard, caravans row across water by themselves, so cities on other islands trade too. Without one, a caravan trades only with cities on its own land.".to_owned(),
         "What trade brings in counts in your income, like work, and storage limits it.".to_owned(),
@@ -1247,7 +1248,7 @@ fn opponents(data: &Data) -> Page {
         "<p>In a match won by <a href=\"victory.html#wonders\">wonders</a>, an opponent that raises wonders goes for all {wonders}: one in every city of its that has room, each as soon as it can pay for one (it saves up only for its first), and one that founds cities goes on until it has {wonders}, its first one included.</p>",
         wonders = shared::WONDERS_TO_WIN
     );
-    body.push_str("<p>What a <a href=\"wonders.html\">wonder requires</a> binds them too. An opponent lays a wonder it has everything for before a cheaper one it must work for, and works its way to the rest: farms, a library, a temple or a university in more of its cities, castles, the soldiers or scholars asked for, trade roads (a market in each trading city with room for one, then a caravan more), oil wells, and a wall along its capital's border, a stretch at a time.</p>\n");
+    body.push_str("<p>What a <a href=\"wonders.html\">wonder requires</a> binds them too. An opponent lays a wonder it has everything for before a cheaper one it must work for, and works its way to the rest: farms, a library, a temple or a university in more of its cities, castles, the soldiers or scholars asked for, trade roads (a market in each trading city with room for one, then another caravan or a new route for one sharing a road), oil wells, and a wall along its capital's border, a stretch at a time.</p>\n");
 
     body.push_str("<h2 id=\"multiplayer\">Multiplayer</h2>\n<p>Choose Multiplayer on the main menu, host a lobby and share its code, or join one. Computer opponents can fill the other seats. Everyone in the lobby can chat there, and in the match with <kbd>Enter</kbd>. The server runs the match; the developer console is off.</p>\n");
     Page {

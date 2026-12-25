@@ -141,7 +141,7 @@ pub fn process_commands(
         // The orders units have waiting, and those whose turn has come.
         (Query<&OrderQueue>, ResMut<DueOrders>),
     ),
-    mut air: crate::systems::AirOrders,
+    (mut air, caravan_room): (crate::systems::AirOrders, crate::systems::CaravanRoom),
 ) {
     // Advance tick
     tick_scheduler.advance();
@@ -1131,6 +1131,20 @@ pub fn process_commands(
                 building,
                 unit_type,
             } => {
+                if unit_type == UnitType::Caravan {
+                    // Earlier orders this tick already occupy places, even at
+                    // other markets. A cancelled order frees its place at once.
+                    let queued = buildings
+                        .iter()
+                        .filter(|(_, owner, ..)| owner.player_id == player)
+                        .filter_map(|(_, _, _, _, queue, ..)| queue)
+                        .flat_map(|queue| &queue.items)
+                        .filter(|item| item.kind == QueueKind::Unit(UnitType::Caravan))
+                        .count();
+                    if queued >= caravan_room.available(&sim_world, player) {
+                        continue;
+                    }
+                }
                 let inside_now = inside
                     .iter()
                     .filter(|(_, _, _, i, ..)| i.0 == building)

@@ -146,8 +146,10 @@ pub fn ui_selection_panel(
         _ => None,
     };
     let trade = match selected.as_slice() {
-        [one] => air_line(&session, one, selection.active_player)
-            .or_else(|| trade_line(&session, one, &cities)),
+        [one] if one.owner == Some(selection.active_player) || session.watching() => {
+            air_line(&session, one, selection.active_player)
+                .or_else(|| trade_line(&session, one, &cities))
+        }
         _ => None,
     };
     let me = selection.active_player;
@@ -944,8 +946,7 @@ fn air_line(session: &SimSession, entity: &EntitySnapshot, me: PlayerId) -> Opti
     super::command_card::squadrons_in_a_line(snapshot, entity.id)
 }
 
-/// A caravan's route: "Trading with Lyon · 3 gold a trip", or that it has
-/// none.
+/// Show both ends in travel order, even when a market is the actual post.
 fn trade_line(
     session: &SimSession,
     entity: &EntitySnapshot,
@@ -979,17 +980,21 @@ fn trade_line(
         .and_then(|owner| snapshot.players.iter().find(|p| p.id == owner))
         .map_or(0, |player| info.modifiers(player, snapshot).trade_bonus);
     let pay = shared::paid_per_trip(shared::route_tiles(home, away), bonus);
-    // The far end's city: its own town center, or the one whose city a
-    // market stands in.
-    let city = entity
-        .owner
-        .and_then(|owner| info.territory().city_at(owner, away.0, away.1))
-        .and_then(|claim| cities.of(EntityId(claim.id)))
-        .unwrap_or("another city");
+    let city = |(x, z)| {
+        entity
+            .owner
+            .and_then(|owner| info.territory().city_at(owner, x, z))
+            .and_then(|claim| cities.of(EntityId(claim.id)))
+            .unwrap_or("City")
+    };
+    let (from, to) = if trade.heading_away {
+        (city(home), city(away))
+    } else {
+        (city(away), city(home))
+    };
     Some(match pay {
-        0 => format!("Trading with {city} · too near to pay"),
-        1 => format!("Trading with {city} · 1 gold a trip"),
-        _ => format!("Trading with {city} · {pay} gold a trip"),
+        0 => format!("{from} to {to} · too near to pay"),
+        _ => format!("{from} to {to} · {pay} gold a trip"),
     })
 }
 

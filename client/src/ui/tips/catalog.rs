@@ -94,7 +94,7 @@ pub(super) const TIPS: &[Tip] = &[
             "caravan",
             " at a market to earn gold on each trip between two of your cities.",
         ],
-        detail: "Longer routes usually pay more per trip. Fishing boats earn gold at fish sites.",
+        detail: "Each settled city supports one caravan. Select a caravan to see your trade routes in red.",
         scene: Scene::Lantern,
         icon: Icon::Unit(UnitType::Caravan, 1),
     },
