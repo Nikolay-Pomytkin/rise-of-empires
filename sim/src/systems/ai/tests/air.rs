@@ -864,8 +864,12 @@ fn it_trains_as_many_squadrons_as_its_level_keeps_besides_its_army() {
         }
         assert!(!ordered(&table), "{level:?} has all it wants");
         assert_eq!(army(&table), before, "none of them stands in for soldiers");
-        // They count toward its people like anyone, though.
+        // They count toward its people like anyone, though (none of its
+        // places are kept for scholars or a scout here).
         table.view.sky.squadrons.pop();
+        for unit in [UnitType::Scholar; 3].into_iter().chain([UnitType::Scout]) {
+            table.unit(unit, None);
+        }
         table.state.population = table.state.population_cap - 2;
         assert!(!ordered(&table), "there is no room for its crews");
         table.state.population -= 1;

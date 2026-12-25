@@ -371,6 +371,22 @@ fn a_wave_turns_back_from_a_shore_that_is_walled_up_all_round() {
     );
 }
 
+/// They set out for it, turned back at once and half a minute later set out
+/// for it again, whoever else there was to go for.
+#[test]
+fn no_wave_sets_out_for_an_island_that_is_walled_in_all_round() {
+    let (mut w, _) = over_the_channel(ISLANDS, 60.);
+    let leaves = |w: &Wave| {
+        let mut mind = fresh();
+        w.t.decide_as(&raider(), 100, &mut mind);
+        let out = ron::to_string(&mind.campaign).unwrap();
+        w.who.iter().any(|id| out.contains(&format!("({})", id.0)))
+    };
+    assert!(leaves(&w));
+    walled_in(&mut w);
+    assert!(!leaves(&w));
+}
+
 #[test]
 fn nobody_strikes_at_a_wall_from_a_boat() {
     // A city that holds its whole island, and all but one are inside.
