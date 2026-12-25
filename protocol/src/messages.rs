@@ -142,6 +142,21 @@ pub enum ErrorCode {
     RateLimited,
 }
 
+/// What a server speaking `version` of the protocol says as it turns away a
+/// client that speaks another ([`ErrorCode::ProtocolMismatch`]). Games of
+/// every version read it, so it goes on naming the number.
+pub fn mismatch_message(version: u16) -> String {
+    format!("This server speaks protocol version {version}. Update the game.")
+}
+
+/// The version the server named in its [`mismatch_message`], which tells
+/// whether it is the game or the server that is behind.
+pub fn mismatch_version(message: &str) -> Option<u16> {
+    message
+        .split(|c: char| !c.is_ascii_digit())
+        .find_map(|number| number.parse().ok())
+}
+
 /// Why a match stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MatchEndReason {
