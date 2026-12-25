@@ -20,7 +20,7 @@ use std::any::TypeId;
 use bevy::camera::primitives::Aabb;
 use bevy::camera::visibility::VisibleEntities;
 use bevy::core_pipeline::core_2d::Transparent2d;
-use bevy::math::FloatOrd;
+use bevy::math::{FloatOrd, Vec3A};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::render::material_bind_groups::MaterialBindGroupIndex;
@@ -29,6 +29,8 @@ use bevy::render::render_resource::CachedRenderPipelineId;
 use bevy::render::view::ExtractedView;
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderSystems};
 use bevy::sprite_render::RenderMesh2dInstances;
+
+use super::sheets::Dealt;
 
 pub(super) struct BatchesPlugin;
 
@@ -53,6 +55,8 @@ impl Plugin for BatchesPlugin {
 /// and flags lean out of theirs in the wind (`wind.wesl`), and what lies on
 /// its edge may touch the pixel beyond.
 const MARGIN: f32 = 5.0;
+/// The same for units, which don't lean.
+const UNIT_MARGIN: f32 = 1.0;
 
 /// The side of a [`Grid`]'s cells, in world px: about as wide as a soldier.
 const CELL: f32 = 32.0;
@@ -81,25 +85,35 @@ impl Places {
     }
 }
 
-/// The rectangle a thing of these `bounds` is drawn in.
-fn place(bounds: &Aabb, transform: &GlobalTransform) -> Rect {
+/// The rectangle a thing of these `bounds` is drawn in. A unit is only in the
+/// part `shown` of its own.
+fn place(bounds: &Aabb, shown: Option<Rect>, transform: &GlobalTransform) -> Rect {
+    let (center, half, margin) = match shown {
+        Some(shown) => (shown.center(), shown.half_size(), UNIT_MARGIN),
+        None => (
+            bounds.center.truncate(),
+            bounds.half_extents.truncate(),
+            MARGIN,
+        ),
+    };
     let affine = transform.affine();
-    let center = affine.transform_point3a(bounds.center).truncate();
-    let half = affine.matrix3.abs() * bounds.half_extents;
-    Rect::from_center_half_size(center, half.truncate()).inflate(MARGIN)
+    let center = affine.transform_point3(center.extend(0.0)).truncate();
+    let half = affine.matrix3.abs() * Vec3A::from(half.extend(0.0));
+    Rect::from_center_half_size(center, half.truncate()).inflate(margin)
 }
 
 /// Note where everything in view is.
 fn note_places(
     mut places: ResMut<Places>,
     cameras: Extract<Query<&VisibleEntities, With<Camera2d>>>,
-    things: Extract<Query<(&Aabb, &GlobalTransform)>>,
+    things: Extract<Query<(&Aabb, Option<&Dealt>, &GlobalTransform)>>,
 ) {
     places.frame = places.frame.wrapping_add(1);
     for visible in &cameras {
         for &entity in visible.get(TypeId::of::<Mesh2d>()) {
-            if let Ok((bounds, transform)) = things.get(entity) {
-                places.note(entity, place(bounds, transform));
+            if let Ok((bounds, unit, transform)) = things.get(entity) {
+                let shown = unit.and_then(Dealt::shown);
+                places.note(entity, place(bounds, shown, transform));
             }
         }
     }
@@ -443,7 +457,7 @@ mod tests {
                 center: Vec3::ZERO.into(),
                 half_extents: Vec3::new(20.0, 20.0, 0.0).into(),
             };
-            places.note(entity, place(&bounds, &transform));
+            places.note(entity, place(&bounds, None, &transform));
             let mut material_bindings_index =
                 bevy::render::material_bind_groups::MaterialBindingId::default();
             material_bindings_index.group = material.into();
@@ -519,8 +533,13 @@ mod tests {
             half_extents: Vec3::new(4.0, 10.0, 0.0).into(),
         };
         let transform = Transform::from_xyz(100.0, 50.0, 5.0).with_scale(Vec3::new(2.0, 1.0, 1.0));
-        places.note(entity, place(&bounds, &transform.into()));
+        places.note(entity, place(&bounds, None, &transform.into()));
         let rect = Rect::new(92.0, 50.0, 108.0, 70.0).inflate(MARGIN);
+        assert_eq!(places.of(entity), Some(rect));
+        // A unit is where anything of it shows.
+        let shown = Some(Rect::new(-1.0, 4.0, 3.0, 8.0));
+        places.note(entity, place(&bounds, shown, &transform.into()));
+        let rect = Rect::new(98.0, 54.0, 106.0, 58.0).inflate(UNIT_MARGIN);
         assert_eq!(places.of(entity), Some(rect));
         places.frame = 5;
         assert_eq!(places.of(entity), None);

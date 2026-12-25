@@ -19,10 +19,12 @@
 
 mod album;
 mod arrivals;
+mod ink;
 
 use std::any::TypeId;
 
 use bevy::app::MainScheduleOrder;
+use bevy::asset::AssetMut;
 use bevy::camera::visibility::{VisibilitySystems, VisibleEntities};
 use bevy::ecs::change_detection::Tick;
 use bevy::ecs::schedule::ScheduleLabel;
@@ -39,7 +41,7 @@ use bevy::sprite_render::{
     SpriteMeshMaterial,
 };
 
-use album::{Album, Look, Sheet};
+use album::{Album, Given, Look, Sheet};
 pub(super) use arrivals::{Picture, Sheets, Wanted};
 use arrivals::{SheetFile, SheetFileLoader};
 
@@ -214,7 +216,7 @@ impl FootShadow {
     pub(super) const SIZE: Vec2 = Vec2::new(84.0, 40.0);
 
     /// What one is made of.
-    pub(super) fn new(dress: &Dress) -> impl Bundle {
+    pub(super) fn bundle(dress: &Dress) -> impl Bundle {
         (
             Self,
             Sprite::from_color(Color::WHITE, Self::SIZE),
@@ -229,10 +231,19 @@ impl FootShadow {
 /// which look the place was given to. Only as long as nothing of it has
 /// changed is it still drawn there.
 #[derive(Component, Default)]
-struct Dealt {
+pub(super) struct Dealt {
     sprite: Tick,
     anchor: Tick,
     edition: u32,
+    shown: Rect,
+}
+
+impl Dealt {
+    /// Where from the ground point it is drawn, in world px: the part of its
+    /// sprite that isn't empty.
+    pub(super) fn shown(&self) -> Option<Rect> {
+        (self.edition != 0).then_some(self.shown)
+    }
 }
 
 /// Give each sprite whose picture is an 8-bit sheet its [`SheetMaterial`],
@@ -264,7 +275,7 @@ fn dress(
     // A larger album is another texture, to be bound anew.
     if album.grow(&mut images) {
         for material in [&dress.body, &dress.marking] {
-            materials.get_mut(material);
+            materials.get_mut(material).map(AssetMut::into_inner);
         }
     }
     let Some(sheets) = art.as_ref().map(|art| art.sheets()) else {
@@ -359,32 +370,35 @@ fn deal(
         let size = images.get(&sprite.image).map_or(UVec2::ONE, Image::size);
         let look = Look::of(&sprite, &anchor, cells, size);
         (dealt.sprite, dealt.anchor) = ticks;
-        let (place, edition) = album.find(&look).unwrap_or_else(|| {
+        let given = album.find(&look);
+        if given.is_none() {
             new.push((*entity, look));
-            default()
-        });
-        dealt.edition = edition;
-        let place = album::tag(place, sprite.color.alpha());
-        if tag.value != place {
-            tag.value = place;
         }
+        give(given, &sprite, &mut tag, &mut dealt);
     }
     for (entity, look) in new.drain(..) {
         let Ok((sprite, _, mut tag, mut dealt)) = worn.get_mut(entity) else {
             continue;
         };
-        let place = album.find(&look).or_else(|| {
-            let Some(Picture::Indexed(palette)) = sheets.picture(sprite.image.id()) else {
+        let given = album.find(&look).or_else(|| {
+            let Some(Picture::Indexed(key)) = sheets.picture(sprite.image.id()) else {
                 return None;
             };
             let size = images.get(&sprite.image)?.size();
-            album.add(&look, &Sheet { size, palette })
+            album.add(&look, &Sheet { size, key })
         });
-        if let Some((place, edition)) = place {
-            tag.value = album::tag(place, sprite.color.alpha());
-            dealt.edition = edition;
-        }
+        give(given, &sprite, &mut tag, &mut dealt);
     }
+}
+
+/// Have a sprite drawn at the place it is `given`, or not at all.
+fn give(given: Option<Given>, sprite: &Sprite, tag: &mut MeshTag, dealt: &mut Dealt) {
+    let (place, edition, shown) = given.map_or((0, 0, Rect::EMPTY), |given| {
+        (given.place, given.edition, given.shown)
+    });
+    tag.value = album::tag(place, sprite.color.alpha());
+    dealt.edition = edition;
+    dealt.shown = shown;
 }
 
 #[cfg(test)]
@@ -616,10 +630,31 @@ mod tests {
     }
 
     #[test]
+    fn a_larger_album_is_bound_anew() {
+        let mut page = Page::new();
+        let unit = page.unit(3);
+        page.arrive();
+        page.app.update();
+        let bound = |page: &mut Page| {
+            page.app.update();
+            let world = page.app.world_mut();
+            let mut events = world.resource_mut::<Messages<AssetEvent<SheetMaterial>>>();
+            let changed = |event: &AssetEvent<_>| matches!(event, AssetEvent::Modified { .. });
+            events.drain().filter(changed).count()
+        };
+        bound(&mut page);
+        assert_eq!(bound(&mut page), 0);
+        page.app.world_mut().resource_mut::<Album>().crowd();
+        assert_eq!(bound(&mut page), 2);
+        assert_eq!(bound(&mut page), 0);
+        assert_eq!(page.drawn(unit), Some((3, SOLID)));
+    }
+
+    #[test]
     fn a_shadow_at_a_units_feet_is_drawn_with_the_bodies() {
         let mut page = Page::new();
         let unit = page.unit(0);
-        let shadow = FootShadow::new(page.app.world().resource::<Dress>());
+        let shadow = FootShadow::bundle(page.app.world().resource::<Dress>());
         let shadow = page.app.world_mut().spawn(shadow).id();
         page.show(shadow, true);
         page.arrive();
@@ -631,7 +666,7 @@ mod tests {
         assert!(!entity.contains::<MeshMaterial2d<SpriteMeshMaterial>>());
         assert_eq!(entity.get::<MeshTag>().unwrap().value, album::shadow_tag());
         // The engine gives both the same mesh.
-        let mesh = |entity| &page.app.world().get::<Mesh2d>(entity).unwrap().0;
+        let mesh = |entity: Entity| page.app.world().get::<Mesh2d>(entity).unwrap().0.id();
         assert_eq!(mesh(shadow), mesh(unit));
     }
 

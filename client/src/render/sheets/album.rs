@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use bevy::asset::RenderAssetUsages;
-use bevy::core_pipeline::core_2d::{Core2d, Core2dSystems};
+use bevy::core_pipeline::{Core2d, Core2dSystems};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssets;
@@ -29,6 +29,8 @@ use bevy::render::renderer::{RenderContext, RenderQueue};
 use bevy::render::texture::GpuImage;
 use bevy::render::{ExtractSchedule, MainWorld, Render, RenderApp, RenderSystems};
 use bevy::sprite::Anchor;
+
+use super::arrivals::Key;
 
 /// The side of a layer in texels. No sheet is larger.
 const SIDE: u32 = 2048;
@@ -114,14 +116,32 @@ impl Look {
     }
 
     /// The texels it may be drawn from, the last ones included. Smoothing
-    /// reaches a texel beyond the cell.
-    fn texels(&self, sheet: UVec2) -> (UVec2, UVec2) {
+    /// reaches a texel beyond the cell. Of what is empty only the innermost
+    /// texels count.
+    fn texels(&self, sheet: &Sheet) -> (UVec2, UVec2) {
         let [x, y, width, height] = self.cell.map(f32::from_bits);
         let first = Vec2::new(x, y).floor() - 1.0;
         let last = Vec2::new(x + width, y + height).ceil();
-        let edge = sheet.saturating_sub(UVec2::ONE);
+        let edge = sheet.size.saturating_sub(UVec2::ONE);
         let first = first.max(Vec2::ZERO).as_uvec2().min(edge);
-        (first, last.max(Vec2::ZERO).as_uvec2().min(edge).max(first))
+        let last = last.max(Vec2::ZERO).as_uvec2().min(edge).max(first);
+        sheet.key.ink.within(first, last)
+    }
+
+    /// Where from the ground point anything of it is drawn, in world px, if
+    /// that is from the texels from `first` to `last`.
+    fn shown(&self, first: UVec2, last: UVec2) -> Rect {
+        let [x, y, width, height] = self.cell.map(f32::from_bits);
+        let [across, down, right, up] = self.quad.map(f32::from_bits);
+        // How far along the cell, from its left and top.
+        let along = |texel: UVec2| {
+            let along = (texel.as_vec2() - Vec2::new(x, y)) / Vec2::new(width, height);
+            along.clamp(Vec2::ZERO, Vec2::ONE) - 0.5
+        };
+        let (from, to) = (along(first), along(last + 1));
+        let size = Vec2::new(across, -down);
+        let middle = Vec2::new(right, up);
+        Rect::from_corners(middle + from * size, middle + to * size)
     }
 }
 
@@ -189,7 +209,7 @@ fn squares(left: u32, across: u32) -> u64 {
 }
 
 /// One place of the album.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Place {
     /// Whose it is. A number is never given out twice, so one who was away
     /// can tell whether the place is still theirs. Nought: nobody's.
@@ -197,15 +217,36 @@ struct Place {
     look: Option<Look>,
     at: UVec3,
     size: UVec2,
+    /// Where from the ground point anything is drawn, in world px.
+    shown: Rect,
     /// The frame in which it was last drawn from.
     needed: u32,
+}
+
+impl Place {
+    const FREE: Self = Self {
+        edition: 0,
+        look: None,
+        at: UVec3::ZERO,
+        size: UVec2::ZERO,
+        shown: Rect::EMPTY,
+        needed: 0,
+    };
 }
 
 /// What a sheet is, for a cell to be copied from it.
 pub(super) struct Sheet<'a> {
     pub size: UVec2,
-    /// 256 colours, four bytes each.
-    pub palette: &'a Arc<[u8]>,
+    pub key: &'a Arc<Key>,
+}
+
+/// What somebody is given: a place, which edition of it, and where from the
+/// ground point anything is drawn there.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) struct Given {
+    pub place: u16,
+    pub edition: u32,
+    pub shown: Rect,
 }
 
 /// Which looks have a place in the album, and what of it the graphics chip
@@ -235,15 +276,15 @@ pub(super) struct Album {
 /// What is new in the album.
 #[derive(Default)]
 struct News {
-    copies: Vec<Copy>,
-    palettes: Vec<(u16, Arc<[u8]>)>,
+    cuttings: Vec<Cutting>,
+    palettes: Vec<(u16, Arc<Key>)>,
     /// The rows of the table with a new look in them, a bit each.
     looks: u64,
 }
 
 /// A part of a sheet, and where in the album it goes.
 #[derive(Clone, Copy, PartialEq, Debug)]
-struct Copy {
+struct Cutting {
     sheet: AssetId<Image>,
     from: UVec2,
     size: UVec2,
@@ -275,7 +316,7 @@ impl FromWorld for Album {
                 layers: vec![[0; SQUARES]; LAYERS as usize],
                 last: 0,
             },
-            places: vec![Place::default(); LOOKS],
+            places: vec![Place::FREE; LOOKS],
             free: (SHADOW + 1..LOOKS as u16).collect(),
             held: HashMap::default(),
             rows: HashMap::default(),
@@ -332,19 +373,22 @@ impl Album {
         kept
     }
 
-    /// The place of `look` and its edition, if it has one. It keeps it for
-    /// this frame.
-    pub(super) fn find(&mut self, look: &Look) -> Option<(u16, u32)> {
+    /// The place of `look`, if it has one. It keeps it for this frame.
+    pub(super) fn find(&mut self, look: &Look) -> Option<Given> {
         let number = *self.held.get(look)?;
         let place = &mut self.places[usize::from(number)];
         place.needed = self.frame;
-        Some((number, place.edition))
+        Some(Given {
+            place: number,
+            edition: place.edition,
+            shown: place.shown,
+        })
     }
 
     /// Give `look` a place, to be copied there from its `sheet`. `None` if
     /// there is no room: the next frame may have some.
-    pub(super) fn add(&mut self, look: &Look, sheet: &Sheet) -> Option<(u16, u32)> {
-        let (first, last) = look.texels(sheet.size);
+    pub(super) fn add(&mut self, look: &Look, sheet: &Sheet) -> Option<Given> {
+        let (first, last) = look.texels(sheet);
         let texels = last - first + 1;
         let size = (texels + SQUARE - 1) / SQUARE;
         let row = self.palette(look.sheet, sheet)?;
@@ -366,12 +410,13 @@ impl Album {
             look: Some(*look),
             at,
             size,
+            shown: look.shown(first, last),
             needed: self.frame,
         };
         self.held.insert(*look, number);
 
         let to = at * UVec3::new(SQUARE, SQUARE, 1);
-        self.news.copies.push(Copy {
+        self.news.cuttings.push(Cutting {
             sheet: look.sheet,
             from: first,
             size: texels,
@@ -390,7 +435,7 @@ impl Album {
         ];
         self.table[usize::from(number)] = described;
         self.news.looks |= 1 << (usize::from(number) / LOOKS_IN_ROW);
-        Some((number, self.editions))
+        self.find(look)
     }
 
     /// The row of the `sheet`'s palette. It is brought in if it isn't there.
@@ -408,7 +453,7 @@ impl Album {
             (0..PALETTES as u16).find(|row| !taken.contains(row))?
         };
         self.rows.insert(id, row);
-        self.news.palettes.push((row, sheet.palette.clone()));
+        self.news.palettes.push((row, sheet.key.clone()));
         Some(row)
     }
 
@@ -419,9 +464,9 @@ impl Album {
         self.rows.retain(|sheet, _| used.contains(sheet));
     }
 
-    /// Let go of the quarter of the looks that were needed least of late, or
-    /// have layers added if that would be a pity. False if every look is
-    /// needed in this very frame.
+    /// Let go of the quarter of the looks that were needed least of late, and
+    /// have layers added if that is a pity. False if every look is needed in
+    /// this very frame.
     fn make_room(&mut self) -> bool {
         let frame = self.frame;
         let mut idle: Vec<(u32, u16)> = self
@@ -432,9 +477,11 @@ impl Album {
             .collect();
         idle.sort_unstable();
         idle.truncate(self.held.len().div_ceil(4));
-        self.crowded |= idle
-            .last()
-            .is_none_or(|&(needed, _)| frame - needed < RECENT);
+        // If it is places that are missing, layers wouldn't help.
+        self.crowded |= !self.free.is_empty()
+            && idle
+                .last()
+                .is_none_or(|&(needed, _)| frame - needed < RECENT);
         for &(_, number) in &idle {
             self.let_go(number);
         }
@@ -442,7 +489,7 @@ impl Album {
     }
 
     fn let_go(&mut self, number: u16) {
-        let place = std::mem::take(&mut self.places[usize::from(number)]);
+        let place = std::mem::replace(&mut self.places[usize::from(number)], Place::FREE);
         if let Some(look) = place.look {
             self.held.remove(&look);
             self.room.give_back(place.at, place.size);
@@ -485,8 +532,8 @@ impl Album {
         chip.cells = self.cells.id();
         chip.palettes = self.palettes.id();
         chip.looks = self.looks.id();
-        chip.copies
-            .extend(news.copies.into_iter().map(|copy| (copy, true)));
+        chip.cuttings
+            .extend(news.cuttings.into_iter().map(|cutting| (cutting, true)));
         chip.colours.extend(news.palettes);
         for row in 0..LOOKS / LOOKS_IN_ROW {
             if news.looks & (1 << row) != 0 {
@@ -506,8 +553,8 @@ struct Pending {
     palettes: AssetId<Image>,
     looks: AssetId<Image>,
     /// With whether it is their first frame.
-    copies: Vec<(Copy, bool)>,
-    colours: Vec<(u16, Arc<[u8]>)>,
+    cuttings: Vec<(Cutting, bool)>,
+    colours: Vec<(u16, Arc<Key>)>,
     rows: Vec<(u32, Vec<u8>)>,
 }
 
@@ -561,8 +608,8 @@ fn write(
         );
     };
     if let Some(texture) = images.get(*palettes) {
-        for (row, bytes) in colours.drain(..) {
-            row_of(texture, u32::from(row), &bytes);
+        for (row, key) in colours.drain(..) {
+            row_of(texture, u32::from(row), &key.palette);
         }
     }
     if let Some(texture) = images.get(*looks) {
@@ -578,12 +625,14 @@ fn copy_cells(
     mut pending: ResMut<Pending>,
     images: Res<RenderAssets<GpuImage>>,
 ) {
-    let Pending { cells, copies, .. } = &mut *pending;
-    let Some(album) = images.get(*cells).filter(|_| !copies.is_empty()) else {
+    let Pending {
+        cells, cuttings, ..
+    } = &mut *pending;
+    let Some(album) = images.get(*cells).filter(|_| !cuttings.is_empty()) else {
         return;
     };
     let encoder = context.command_encoder();
-    copies.retain_mut(|(copy, first)| {
+    cuttings.retain_mut(|(copy, first)| {
         let Some(sheet) = images.get(copy.sheet) else {
             // It may be there in the next frame. If not, it was let go of.
             return std::mem::take(first);
@@ -610,6 +659,11 @@ fn copy_cells(
 
 #[cfg(test)]
 impl Album {
+    /// Have it want more layers.
+    pub(super) fn crowd(&mut self) {
+        self.crowded = true;
+    }
+
     /// What a thing with this `tag` is drawn from: which sheet, and the part
     /// of it in texels. `None` if from nothing.
     pub(super) fn drawn_from(&self, tag: u32) -> Option<(AssetId<Image>, Rect)> {
@@ -667,10 +721,9 @@ mod tests {
         (Look { sheet, ..look }, size)
     }
 
-    fn add(album: &mut Album, (look, size): (Look, UVec2)) -> Option<(u16, u32)> {
-        let palette: Arc<[u8]> = vec![0; 256 * 4].into();
-        let palette = &palette;
-        album.add(&look, &Sheet { size, palette })
+    fn add(album: &mut Album, (look, size): (Look, UVec2)) -> Option<Given> {
+        let key = &Arc::<Key>::default();
+        album.add(&look, &Sheet { size, key })
     }
 
     #[test]
@@ -722,10 +775,39 @@ mod tests {
         };
         let look = Look::of(&sinking, &Anchor::CENTER, Some(&grid), SHEET);
         assert_eq!(look.cell.map(f32::from_bits), shown);
+        let key = &Arc::<Key>::default();
+        let texels = look.texels(&Sheet { size: SHEET, key });
+        assert_eq!(texels, (UVec2::new(79, 49), UVec2::new(120, 63)));
+    }
+
+    #[test]
+    fn only_what_shows_of_a_cell_is_kept_and_counts() {
+        let (mut album, _) = album();
+        // Of the cell from 40 to 80 across and 50 to 100 down, only the block
+        // from 48 to 64 each way has anything on it.
+        let mut texels = vec![0; (SHEET.x * SHEET.y) as usize];
+        texels[(55 * SHEET.x + 60) as usize] = 1;
+        let mut key = Key::default();
+        for rows in texels.chunks(super::super::ink::BLOCK * SHEET.x as usize) {
+            key.ink.note(rows, SHEET.x as usize, 0);
+        }
+        let key = &Arc::new(key);
+        let anchor = Anchor(Vec2::new(0.1, -0.3));
+        let look = Look::of(&cell(5), &anchor, Some(&grid()), SHEET);
+        let sheet = Sheet { size: SHEET, key };
+        let given = album.add(&look, &sheet).unwrap();
+        let cutting = *album.news.cuttings.last().unwrap();
         assert_eq!(
-            look.texels(SHEET),
-            (UVec2::new(79, 49), UVec2::new(120, 63))
+            (cutting.from, cutting.size),
+            (UVec2::new(47, 49), UVec2::new(18, 16))
         );
+        // Half the cell's size on the map, with its middle at (-2, 7.5).
+        let left = -2.0 - 10.0 + 3.5;
+        let top = 7.5 + 12.5;
+        let shown = Rect::new(left, top - 7.5, left + 9.0, top);
+        assert!(given.shown.min.abs_diff_eq(shown.min, 1e-4), "{given:?}");
+        assert!(given.shown.max.abs_diff_eq(shown.max, 1e-4), "{given:?}");
+        assert_eq!(album.find(&look), Some(given));
     }
 
     /// What `shaders/sheet.wesl` finds where the sheet has `texel`: which
@@ -744,8 +826,8 @@ mod tests {
         let mut there = std::collections::HashMap::new();
         for index in [0, 5, 15] {
             let look = look(index);
-            let (place, _) = add(&mut album, (look, SHEET)).unwrap();
-            let copy = *album.news.copies.last().unwrap();
+            let place = add(&mut album, (look, SHEET)).unwrap().place;
+            let copy = *album.news.cuttings.last().unwrap();
             let row = album.table[usize::from(place)];
             assert_eq!(row[4..8], look.quad);
             assert_eq!(row[8..12], look.cell);
@@ -830,14 +912,14 @@ mod tests {
     fn everyone_of_a_look_shares_its_place_and_it_is_copied_once() {
         let (mut album, _) = album();
         assert_eq!(album.find(&look(3)), None);
-        let (place, edition) = add(&mut album, (look(3), SHEET)).unwrap();
-        assert!(place > SHADOW);
+        let given = add(&mut album, (look(3), SHEET)).unwrap();
+        assert!(given.place > SHADOW);
         album.turn();
-        assert_eq!(album.find(&look(3)), Some((place, edition)));
-        assert!(album.keep(place, edition));
-        let (other, _) = add(&mut album, (look(4), SHEET)).unwrap();
-        assert!(other != place);
-        assert_eq!(album.news.copies.len(), 2);
+        assert_eq!(album.find(&look(3)), Some(given));
+        assert!(album.keep(given.place, given.edition));
+        let other = add(&mut album, (look(4), SHEET)).unwrap();
+        assert!(other.place != given.place && other.edition != given.edition);
+        assert_eq!(album.news.cuttings.len(), 2);
         // They are of one sheet, and so of one palette.
         assert_eq!(album.news.palettes.len(), 1);
         // Nobody ever has the first place, where there is nothing.
@@ -874,8 +956,8 @@ mod tests {
         };
         assert_eq!(layers(&images, &album), 2 * LAYERS);
         assert!(add(&mut album, next).is_some());
-        for (place, edition) in &given {
-            assert!(album.keep(*place, *edition));
+        for given in &given {
+            assert!(album.keep(given.place, given.edition));
         }
         for look in looks.by_ref().take(fit - 1) {
             assert!(add(&mut album, look).is_some());
@@ -884,14 +966,14 @@ mod tests {
         // A while later only the first few are still in view. The ones not
         // seen for longest go, a quarter of them all.
         album.frame += RECENT;
-        for (place, edition) in &given[..3] {
-            assert!(album.keep(*place, *edition));
+        for given in &given[..3] {
+            assert!(album.keep(given.place, given.edition));
         }
         assert!(add(&mut album, looks.next().unwrap()).is_some());
         assert!(!album.grow(&mut images), "nobody misses them");
         let there = given
             .iter()
-            .map(|&(place, edition)| album.keep(place, edition));
+            .map(|given| album.keep(given.place, given.edition));
         let there: Vec<bool> = there.collect();
         assert_eq!(there[..3], [true; 3]);
         let gone = 2 * fit / 4;
@@ -901,7 +983,7 @@ mod tests {
             .by_ref()
             .take(gone - 1)
             .all(|look| add(&mut album, look).is_some()));
-        assert!(!album.keep(given[4].0, given[4].1));
+        assert!(!album.keep(given[4].place, given[4].edition));
 
         // What was in view just now goes too if it must, but then more layers
         // are due, up to a point.
@@ -924,7 +1006,7 @@ mod tests {
         for look in looks(8).skip(1).take(2 * PALETTES as usize) {
             album.turn();
             assert!(album.find(&first.0).is_some());
-            let (place, _) = add(&mut album, look).unwrap();
+            let place = add(&mut album, look).unwrap().place;
             let row = album.table[usize::from(place)][15] >> 8;
             assert!(row < PALETTES);
             assert_eq!(album.news.palettes.last().unwrap().0, row as u16);
@@ -974,7 +1056,7 @@ mod tests {
         }
         let mut pending = Pending::default();
         album.tell(&mut pending);
-        assert_eq!((pending.copies.len(), pending.colours.len()), (64, 64));
+        assert_eq!((pending.cuttings.len(), pending.colours.len()), (64, 64));
         let rows: Vec<u32> = pending.rows.iter().map(|row| row.0).collect();
         assert_eq!(rows, [0, 1]);
         let number = |place: usize, at: usize| {
@@ -995,7 +1077,7 @@ mod tests {
         let mut pending = Pending::default();
         album.light(9.25, true);
         album.tell(&mut pending);
-        assert!(pending.copies.is_empty() && pending.colours.is_empty());
+        assert!(pending.cuttings.is_empty() && pending.colours.is_empty());
         assert!(pending.rows.is_empty());
         album.light(9.26, true);
         album.tell(&mut pending);
@@ -1004,6 +1086,9 @@ mod tests {
         album.empty();
         assert_eq!(album.find(&whole(0, 8).0), None);
         assert!(add(&mut album, whole(0, 8)).is_some());
-        assert_eq!((album.news.copies.len(), album.news.palettes.len()), (1, 1));
+        assert_eq!(
+            (album.news.cuttings.len(), album.news.palettes.len()),
+            (1, 1)
+        );
     }
 }

@@ -326,7 +326,7 @@ fn unit_contacts(
         let at = Transform::from_xyz(0., 0., z);
         let (width, height, mode) = match mark {
             Contact::Foot => {
-                let shadow = (ChildOf(root), FootShadow::new(&dress), at);
+                let shadow = (ChildOf(root), FootShadow::bundle(&dress), at);
                 let child = commands.spawn(shadow).id();
                 commands.entity(root).insert(ContactMark(mark, child));
                 continue;

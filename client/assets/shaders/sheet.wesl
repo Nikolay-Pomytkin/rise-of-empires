@@ -28,7 +28,8 @@ struct Cell {
     // Linear RGB, and how solid. For a shadow: the hour, and whether the sun
     // is on.
     @location(1) @interpolate(flat) tint: vec4<f32>,
-    // The texels of the sheet that the album has, first and last.
+    // The texels of the sheet that the album has, first and last. Beyond them
+    // the cell is empty.
     @location(2) @interpolate(flat) kept: vec4<i32>,
     // From there to their place in the album, its layer, and the palette's
     // row. That is -1 for a shadow.
@@ -98,12 +99,15 @@ fn covering(in: Cell, index: i32) -> vec4<f32> {
 fn smooth_at(in: Cell) -> vec4<f32> {
     let corner = in.at - 0.5;
     let texel = vec2<i32>(floor(corner));
+    if any(texel + 1 < in.kept.xy) || any(texel > in.kept.zw) {
+        return vec4<f32>(0.0);
+    }
     let part = fract(corner);
     let a = index_at(in, texel);
     let b = index_at(in, texel + vec2<i32>(1, 0));
     let c = index_at(in, texel + vec2<i32>(0, 1));
     let d = index_at(in, texel + vec2<i32>(1, 1));
-    // Most of a cell is empty.
+    // Most of what is left is of one colour, or empty.
     if a == b && a == c && a == d {
         return colour_of(in, a);
     }
