@@ -723,6 +723,7 @@ mod tests {
         let mut app = headless();
         app.init_resource::<crate::presentation::VisualMap>()
             .init_resource::<crate::presentation::NodeVisuals>()
+            .init_resource::<crate::render::ShownBars>()
             .init_resource::<crate::input::BuildingPlacementState>()
             .add_systems(
                 OnEnter(GameState::Multiplayer),
