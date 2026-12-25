@@ -272,6 +272,18 @@ fn gather(
         }));
         // Two at one depth always lie the same way.
         order.sort_unstable();
+        if crate::measure::off("order") {
+            for &(depth, _, number) in order.iter() {
+                items[number as usize].sort_key = depth;
+            }
+            continue;
+        }
+        if crate::measure::off("gather") {
+            for (place, &(_, _, number)) in order.iter().enumerate() {
+                items[number as usize].sort_key = FloatOrd(place as f32);
+            }
+            continue;
+        }
 
         gathering.clear(seen(view));
         batch.clear();
