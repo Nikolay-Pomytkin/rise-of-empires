@@ -2,8 +2,8 @@
 //! click or key press (`client/index.html`: a browser allows it only in
 //! answer to one), and this draws a faint button in the top right corner
 //! that leaves it, whatever screen is up. Esc is the game's key, so the
-//! page keeps it from leaving full screen where the browser lets it (all but
-//! older versions of Firefox and Safari): there this button is the way out,
+//! page keeps it from leaving full screen where the browser lets it (Chrome,
+//! Edge, newer versions of Firefox): there this button is the way out,
 //! with Esc held down or pressed twice, which its tooltip says
 //! ([`esc_kept`]); a sign-in (on the Profile page or in the account panel)
 //! also leaves by one press of Esc while it waits for an emailed code, which

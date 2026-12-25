@@ -453,8 +453,8 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
             // the next click or key press asks again.
             page.requestFullscreen({
                 navigationUI: 'hide',
-                // Firefox and Safari keep Esc for the page if asked so. Only
-                // a browser that knows of it reads it, which tells.
+                // Firefox keeps Esc for the page if asked so, and Safari
+                // may. Only a browser that does reads it, which tells.
                 get keyboardLock() {
                     escWithFullscreen = true;
                     return 'browser';
@@ -465,13 +465,13 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
 
         // Esc is the game's key (it cancels, closes and pauses), but a
         // browser takes it to leave full screen and never passes it on
-        // unless it is asked to. Firefox and Safari are asked with the full
-        // screen itself (above), Chrome and Edge to lock the keyboard, each
-        // time full screen starts: the lock counts only in full screen the
-        // page asked for. Full screen then ends when Esc is held down (the
+        // unless it is asked to. Firefox is asked with the full screen
+        // itself (above), Chrome and Edge to lock the keyboard, each time
+        // full screen starts: the lock counts only in full screen the page
+        // asked for. Full screen then ends when Esc is held down (the
         // browser's own rule, a page can't change it), when Esc is pressed
-        // twice within a second (below), or by the game's button. An older
-        // browser that can do neither leaves full screen with one press.
+        // twice within a second (below), or by the game's button. A browser
+        // that can do neither leaves full screen with one press.
         // While Esc is the game's the page carries `data-esc-kept`, which
         // the game's button reads to say how to leave
         // (client/src/ui/fullscreen.rs).

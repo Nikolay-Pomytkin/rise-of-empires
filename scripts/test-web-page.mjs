@@ -25,7 +25,7 @@ class Window {
   }
 }
 
-// A browser that `knows` of Esc kept with the full screen (Firefox, Safari),
+// A browser that `knows` of Esc kept with the full screen (Firefox),
 // that has a keyboard `lock` for it (Chrome, Edge), or neither.
 function open({ knows = false, lock = false } = {}) {
   const clock = { now: 0 };
@@ -128,7 +128,7 @@ test("a pinch in Safari turns the wheel over the map instead of enlarging the pa
   assert.ok(browser.wheel.every(event => event.type === "wheel" && event.ctrlKey && event.clientX === 5 && event.clientY === 6));
 });
 
-test("Firefox and Safari are asked for Esc with the full screen, and the page says that it has it", async () => {
+test("Firefox is asked for Esc with the full screen, and the page says that it has it", async () => {
   const browser = open({ knows: true });
   await browser.press("pointerup");
   assert.equal(browser.asked, 1);
