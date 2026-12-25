@@ -116,8 +116,8 @@ pub(super) const TIPS: &[Tip] = &[
             "merchant",
             " at a market, then right-click a rare resource site.",
         ],
-        detail: "You get the bonus while the merchant camps there. Some resources only appear in \
-                 later ages.",
+        detail: "Each empire can send one merchant per site. You get the bonus while your merchant \
+                 camps there. Some resources appear in later ages.",
         scene: Scene::Thebes,
         icon: Icon::Unit(UnitType::Merchant, 1),
     },

@@ -372,12 +372,10 @@ pub enum GameCommand {
         target_z: f32,
     },
 
-    /// Send merchants to camp at a rare resource site: each walks to a free
-    /// spot beside it (there are [`crate::rares::MERCHANT_SPOTS`], whoever's
-    /// merchants take them) and sets up camp. While one is camped there,
-    /// its owner has the site's rare. Refused before the player's age
-    /// reveals the rare; merchants with no spot left, and units that aren't
-    /// merchants, ignore it.
+    /// Send the first eligible merchant to a revealed rare resource site.
+    /// Up to [`crate::rares::MERCHANT_SPOTS`] empires can share the site,
+    /// one merchant each. The trip reserves a place. The camp earns the
+    /// rare once set up. Other merchants keep their orders.
     Exploit {
         merchants: Vec<EntityId>,
         site: EntityId,

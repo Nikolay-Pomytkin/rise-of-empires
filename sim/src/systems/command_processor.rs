@@ -132,7 +132,7 @@ pub fn process_commands(
         Query<&mut Trader>,
         // Derived from the map alone, so not part of the state.
         Local<Option<LandRegions>>,
-        Query<&mut Merchant>,
+        Query<(&SimEntity, &Owner, &mut Merchant)>,
         Res<MapRares>,
         Res<Roads>,
         Res<Requirements>,
@@ -184,7 +184,6 @@ pub fn process_commands(
             }
             GameCommand::Fish { boats, .. } => Some(boats.as_slice()),
             GameCommand::Explore { scouts } => Some(scouts.as_slice()),
-            GameCommand::Exploit { merchants, .. } => Some(merchants.as_slice()),
             _ => None,
         };
         if let Some(ids) = fight_ends {
@@ -228,19 +227,17 @@ pub fn process_commands(
             });
         }
         // And any order to a merchant but to camp packs its camp up.
-        let camp_ends = match &stamped.command {
-            GameCommand::Exploit { .. } => None,
-            _ => ordered,
-        };
-        if let Some(ids) = camp_ends {
+        if let Some(ids) = ordered {
             for_each_unit(&sim_world, &mut units, ids, player, |entity, _, _| {
-                if let Ok(mut merchant) = campers.get_mut(entity) {
+                if let Ok((_, _, mut merchant)) = campers.get_mut(entity) {
                     merchant.stop();
                 }
             });
         }
         // And an order that doesn't wait replaces those that do.
-        if let Some(ids) = stamped.command.redirects().filter(|_| !in_turn) {
+        // Only the one merchant given a spot below drops its queue.
+        let camp = matches!(stamped.command, GameCommand::Exploit { .. });
+        if let Some(ids) = stamped.command.redirects().filter(|_| !in_turn && !camp) {
             for_each_unit(&sim_world, &mut units, ids, player, |entity, _, _| {
                 book.clear(entity, &queues);
             });
@@ -722,27 +719,39 @@ pub fn process_commands(
                 if !seen {
                     continue;
                 }
-                let mut taken = spots_taken(campers.iter())
-                    .remove(&site)
-                    .unwrap_or_default();
-                for_each_unit(&sim_world, &mut units, &sent, player, |entity, at, _| {
-                    let Ok(mut merchant) = campers.get_mut(entity) else {
-                        return; // only merchants camp
+                let Some(taken) = spots_taken(&sim_world, campers.iter(), site, player) else {
+                    continue;
+                };
+                for id in sent {
+                    let Some(entity) = sim_world.get_bevy_entity(id) else {
+                        continue;
                     };
-                    if merchant.site == Some(site) {
-                        return; // already there
+                    let Ok((_, _, owner, at, _)) = units.get(entity) else {
+                        continue;
+                    };
+                    if owner.player_id != player {
+                        continue;
                     }
-                    // No room there: it stays as it is, camp and all.
-                    let Some(spot) = free_spot(rare.at(), &taken, at) else {
-                        return;
+                    let Ok((_, _, mut merchant)) = campers.get_mut(entity) else {
+                        continue;
                     };
+                    // No room there: it stays as it is, camp and all.
+                    let Some(spot) = free_spot(rare.at(), &taken, (at.x, at.z)) else {
+                        break;
+                    };
+                    if !in_turn {
+                        book.clear(entity, &queues);
+                    }
                     merchant.stop();
-                    taken.push(spot);
                     merchant.site = Some(site);
                     merchant.spot = spot;
                     let (x, z) = shared::spot(rare.at(), usize::from(spot));
-                    commands.entity(entity).insert(MoveTarget::new(x, z));
-                });
+                    commands
+                        .entity(entity)
+                        .remove::<(Garrisoning, Facing)>()
+                        .insert(MoveTarget::new(x, z));
+                    break;
+                }
             }
 
             GameCommand::BuildWall { builders, from, to } => {
@@ -932,7 +941,7 @@ pub fn process_commands(
                         }),
                         UnitOrder::Fish(_) => fishers.contains(entity),
                         UnitOrder::Trade(_) => traders.contains(entity),
-                        UnitOrder::Exploit(_) => campers.contains(entity),
+                        UnitOrder::Exploit(_) => group.is_empty() && campers.contains(entity),
                         UnitOrder::Explore => explorers.contains(entity),
                         // Laid above.
                         UnitOrder::Build { .. } | UnitOrder::BuildWall { .. } => false,

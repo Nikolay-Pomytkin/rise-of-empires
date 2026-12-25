@@ -258,10 +258,27 @@ fn gather(
             },
         )
     } else {
+        let me = selection.active_player;
+        if crate::rare_sites::assigned(snapshot, me, target)
+            .next()
+            .is_some()
+        {
+            return Intent::blocked("You already have a merchant assigned to this site");
+        }
+        // Leave the rest of the selection's merchants at their posts.
+        // Prefer one without a site and keep selection order on ties.
+        let Some(merchant) = group
+            .iter()
+            .filter_map(|&id| lookup(snapshot, id))
+            .filter(|e| e.owner == Some(me) && e.inside.is_none())
+            .min_by_key(|e| e.merchant.is_some())
+        else {
+            return default();
+        };
         Intent::one(
             OrderCursor::Trade,
             GameCommand::Exploit {
-                merchants: group,
+                merchants: vec![merchant.id],
                 site: target,
             },
         )
@@ -737,6 +754,40 @@ mod tests {
         };
         let ground = resolve(&s, &selection, Hits::default(), Vec2::ZERO, None);
         assert!(ground.commands.is_empty() && !ground.move_ground);
+    }
+
+    #[test]
+    fn only_one_merchant_goes_and_an_own_assignment_blocks_a_second() {
+        let mut s = fixture(Merchant, Market);
+        let snap = s.current.as_mut().unwrap();
+        let site = EntityId(100);
+        let camp = |site, deployed| Some(shared::MerchantState { site, deployed });
+        snap.entities[0].merchant = camp(EntityId(99), true);
+        snap.entities.push(scene_piece(
+            EntityId(3),
+            PlayerId(1),
+            Unit(Merchant),
+            0.,
+            0.,
+        ));
+        let mut rival = scene_piece(EntityId(4), PlayerId(2), Unit(Merchant), 0., 0.);
+        rival.merchant = camp(site, true);
+        snap.entities.push(rival);
+        let selection = SelectionState {
+            selected: vec![EntityId(1), EntityId(3)],
+            ..default()
+        };
+        let click =
+            |snapshot: &WorldSnapshot| gather(snapshot, &selection, Merchant, site, Vec2::ZERO);
+        assert!(matches!(click(snap).commands.as_slice(),
+            [GameCommand::Exploit { merchants, site: target }]
+            if merchants == &[EntityId(3)] && *target == site));
+        for deployed in [false, true] {
+            snap.entities[2].merchant = camp(site, deployed);
+            let intent = click(snap);
+            assert_eq!(intent.cursor, OrderCursor::Blocked);
+            assert!(intent.commands.is_empty() && intent.notice.is_some());
+        }
     }
 
     #[test]

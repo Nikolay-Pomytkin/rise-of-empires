@@ -58,7 +58,7 @@ fn role(unit: UnitType) -> &'static str {
         UnitType::Catapult => "A siege engine. Heavy against buildings, light against people; keep it behind an army.",
         UnitType::Trebuchet => "The longest reach in the game. Brings down walls from out of their sight; helpless up close.",
         UnitType::Caravan => "Carries goods between two of your cities for gold. Each settled city supports one caravan. Never fights.",
-        UnitType::Merchant => "Sets up camp at a rare resource. While one is camped there you hold the rare, with its bonus, and each merchant there brings in a little of its resource. Never fights; see <a href=\"rares.html\">Rare resources</a>.",
+        UnitType::Merchant => "Camps at a rare resource site to earn income and an empire-wide bonus. You can send one merchant per site. Never fights. See <a href=\"rares.html\">Rare resources</a>.",
         UnitType::Squadron => "Aircraft, three to a squadron. They live at an airfield and fly by its orders: bomb a place, or cover one. Made for buildings, ships and siege engines, and little use against soldiers.",
     }
 }
@@ -878,14 +878,14 @@ fn rares_page(data: &Data) -> Page {
     let mut body = String::from("<p>Rare resources lie in sites over the map: a herd of horses, a salt pan, a vein of copper, a grove of silk trees. While one of your merchants is camped at a site, you hold its rare, and its bonus counts for your whole empire.</p>\n<ul>\n");
     for line in [
         format!(
-            "Train <a href=\"{page}\">merchants</a> at a {market} ({cost}), select them and right click a site. Each takes one of the {spots} places round it, whoever's merchants hold the others, and sets up camp in {deploy} seconds.",
+            "Train a <a href=\"{page}\">merchant</a> at a {market} ({cost}), select it and right-click a site. Up to {spots} empires can share a site, one merchant each. Your merchant reserves a place when it sets out and takes {deploy} seconds to set up camp on arrival.",
             page = unit_page(UnitType::Merchant),
             market = esc(market),
             cost = cost(&merchant.cost),
             spots = shared::MERCHANT_SPOTS,
             deploy = shared::DEPLOY_SECONDS,
         ),
-        "A rare counts once, however many of its sites you hold.".to_owned(),
+        "You can work several sites of the same rare. Each pays income, but the bonus counts once.".to_owned(),
         format!(
             "Each merchant camped brings in a little of its rare's resource every minute. Inside your own borders it brings {}% more, and a {} of your taxation's percent on top.",
             shared::OWN_LAND_PERCENT,

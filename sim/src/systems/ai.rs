@@ -3453,7 +3453,7 @@ impl<'a> Turn<'a> {
     }
 
     /// The rare resource sites its merchants may camp at: found and revealed
-    /// to it, with a spot free (counting those its own merchants are headed for),
+    /// to it, with a spot free and no merchant of its own there or on the way,
     /// on its own land or no one's (attrition wears merchants down on
     /// others'), and within [`RARE_REACH`] of one of its town centers that
     /// a merchant could get to it from (`rows_to`: not over water without
@@ -3485,12 +3485,13 @@ impl<'a> Turn<'a> {
                     .is_none_or(|owner| owner == self.player)
             })
             .filter(|site| {
-                let campers = self
-                    .view
-                    .units
-                    .iter()
-                    .filter(|u| u.camp == Some(site.id))
-                    .count();
+                let mut campers = 0;
+                for unit in self.view.units.iter().filter(|u| u.camp == Some(site.id)) {
+                    if unit.owner == self.player {
+                        return false;
+                    }
+                    campers += 1;
+                }
                 campers < shared::MERCHANT_SPOTS
             })
             .filter_map(|site| {
@@ -3531,8 +3532,15 @@ impl<'a> Turn<'a> {
             .iter()
             .filter(|site| markets.iter().any(|&market| self.rows_to(market, site.at)))
             .count() as u32;
-        let have = self.count_units(UnitType::Merchant);
-        let target = MERCHANTS.min(have + open);
+        // Idle and queued merchants can fill open sites, including one
+        // given an order this turn. Only those already assigned need adding.
+        let assigned = self
+            .view
+            .units
+            .iter()
+            .filter(|u| u.owner == self.player && u.camp.is_some())
+            .count() as u32;
+        let target = MERCHANTS.min(assigned + open);
         self.train(UnitType::Merchant, target)
     }
 
@@ -7117,6 +7125,32 @@ mod tests {
     }
 
     #[test]
+    fn a_merchant_on_its_way_rules_out_its_site_but_a_rivals_does_not() {
+        let mut table = Table::new();
+        table.building(BuildingType::Market, (6., 0.), false);
+        table.state.resources = ResourceBundle::splat(3000);
+        let (rare, _) = two_rares(&table);
+        let site = rare_site(&mut table, rare, (10., 4.));
+        merchant(&mut table, (0., 3.));
+        let sent = table.view.units.last_mut().unwrap();
+        sent.camp = Some(site);
+        sent.moving = true;
+        let idle = merchant(&mut table, (0., 4.));
+        assert_eq!(merchants_turn(&table, None), (false, vec![]));
+
+        let rival = table
+            .view
+            .units
+            .iter_mut()
+            .find(|u| u.camp == Some(site))
+            .unwrap();
+        rival.owner = PlayerId::PLAYER_1;
+        assert_eq!(merchants_turn(&table, None), (false, vec![(idle, site)]));
+        rare_site(&mut table, rare, (15., 4.));
+        assert_eq!(merchants_turn(&table, None), (true, vec![(idle, site)]));
+    }
+
+    #[test]
     fn merchants_arent_hired_or_sent_for_a_site_over_the_water_without_a_dockyard() {
         // Two islands: its town on one, the only rare site on the other,
         // within reach as the crow flies.
@@ -7152,18 +7186,17 @@ mod tests {
         let idle = merchant(&mut table, beside);
         assert_eq!(merchants_turn(&table, Some(&regions)), (false, vec![]));
 
-        // With a dockyard its merchants row: it sends that one and hires
-        // another.
+        // With a dockyard its merchant rows. One site needs only one merchant.
         let dockyard = table.building(BuildingType::Dockyard, beside, true);
         assert_eq!(merchants_turn(&table, Some(&regions)), (false, vec![]));
         let built = table.view.buildings.iter_mut().find(|b| b.id == dockyard);
         built.unwrap().under_construction = false;
         assert_eq!(
             merchants_turn(&table, Some(&regions)),
-            (true, vec![(idle, site)])
+            (false, vec![(idle, site)])
         );
 
-        // A site on its own island needs none.
+        // A site on its own island needs no dockyard.
         let mut table = Table::new();
         table.building(BuildingType::Market, (6.0, 0.0), false);
         table.state.resources = ResourceBundle::splat(3000);
@@ -7172,7 +7205,7 @@ mod tests {
         let regions = table.map.land_regions();
         assert_eq!(
             merchants_turn(&table, Some(&regions)),
-            (true, vec![(idle, site)])
+            (false, vec![(idle, site)])
         );
     }
 
