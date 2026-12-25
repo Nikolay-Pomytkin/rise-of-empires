@@ -271,7 +271,7 @@ BuildingDefs(
             building_type: Market,
             category: Civilian,
             name: "Market",
-            description: "From the Classical Age, one per city. Buys and sells food, wood, stone and oil for gold, at prices that rise as everyone buys and fall as everyone sells. Trains caravans, who carry goods between your cities for gold, more the farther apart they are, and merchants, who camp at rare resources for their bonuses. Stores 300 more gold",
+            description: "From the Classical Age, one per city. Buys and sells food, wood, stone and oil for gold, at prices that rise as everyone buys and fall as everyone sells. Trains caravans and merchants. Each settled city supports one caravan. Caravans earn more gold on longer routes between cities. Merchants camp at rare resources for their bonuses. Stores 300 more gold",
             cost: (wood: 200, stone: 100),
             build_ticks: 450,
             hp: 1200,

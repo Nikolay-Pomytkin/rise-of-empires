@@ -117,67 +117,132 @@ fn a_merchant_camps_at_a_rare_and_its_owner_holds_it_until_it_leaves() {
 }
 
 #[test]
-fn a_site_takes_four_merchants() {
+fn a_site_accepts_one_merchant_per_empire_even_while_the_first_is_walking() {
     let (mut runtime, _) = rich_runtime(12345);
     let site = first_age_sites(&runtime)[0];
     let (x, z) = site.at();
-    let merchants: Vec<EntityId> = (0..5)
-        .map(|i| {
-            spawn_unit_at(
-                &mut runtime,
-                UnitType::Merchant,
-                ME,
-                (x + 4.0, z + i as f32),
-            )
-        })
-        .collect();
+    let a = spawn_unit_at(&mut runtime, UnitType::Merchant, ME, (x + 4., z));
+    let b = spawn_unit_at(&mut runtime, UnitType::Merchant, ME, (x + 4., z + 1.));
+    let send = |merchants| GameCommand::Exploit {
+        merchants,
+        site: site.id,
+    };
+    runtime.enqueue_commands(vec![
+        StampedCommand::new(1, ME, 1, send(vec![a, b])),
+        StampedCommand::new(1, ME, 2, send(vec![b])),
+    ]);
     step(&mut runtime, 1);
-    exploit(&mut runtime, &merchants, site.id);
-    let sent = merchants
-        .iter()
-        .filter(|&&m| camp(&runtime, m).is_some())
-        .count();
-    assert_eq!(sent, shared::MERCHANT_SPOTS);
+    let first = camp(&runtime, a).unwrap();
+    assert_eq!(first.site, site.id);
+    assert!(!first.deployed);
+    assert_eq!(camp(&runtime, b), None);
+
+    order(&mut runtime, ME, send(vec![b]).queued());
+    step(&mut runtime, 2);
+    assert_eq!(camp(&runtime, b), None);
+
+    let tick = runtime.current_tick() + 1;
+    runtime.enqueue_commands(vec![
+        StampedCommand::new(tick, ME, 1, GameCommand::Delete { entities: vec![a] }),
+        StampedCommand::new(tick, ME, 2, send(vec![b])),
+    ]);
+    step(&mut runtime, 1);
+    assert_eq!(camp(&runtime, b).unwrap().site, site.id);
 }
 
 #[test]
-fn a_camped_merchant_sent_to_a_full_site_keeps_its_camp() {
+fn a_group_order_redirects_only_one_merchant_and_leaves_the_others_queue_alone() {
     let (mut runtime, _) = rich_runtime(12345);
     let sites = first_age_sites(&runtime);
-    let (full, other) = (sites[0], sites[1]);
-    let (x, z) = full.at();
-    let four: Vec<EntityId> = (0..shared::MERCHANT_SPOTS)
-        .map(|i| {
-            spawn_unit_at(
-                &mut runtime,
-                UnitType::Merchant,
-                ME,
-                (x + 4.0, z + i as f32),
-            )
-        })
-        .collect();
-    let fifth = spawn_unit_at(
+    let (one, two) = (sites[0], sites[1]);
+    let a = spawn_unit_at(
+        &mut runtime,
+        UnitType::Merchant,
+        ME,
+        shared::spot(one.at(), 0),
+    );
+    let b = spawn_unit_at(
+        &mut runtime,
+        UnitType::Merchant,
+        ME,
+        shared::spot(two.at(), 0),
+    );
+    let send = |merchants, site| GameCommand::Exploit { merchants, site };
+    runtime.enqueue_commands(vec![
+        StampedCommand::new(1, ME, 1, send(vec![b, a], two.id).queued()),
+        StampedCommand::new(1, ME, 2, send(vec![a, b], one.id)),
+    ]);
+    step(&mut runtime, 1);
+    let snapshot = runtime.get_snapshot().unwrap();
+    assert_eq!(snapshot.waiting_for(b), &[UnitOrder::Exploit(two.id)]);
+    assert!(snapshot.waiting_for(a).is_empty());
+    step(&mut runtime, 1);
+    assert_eq!(camp(&runtime, a).unwrap().site, one.id);
+    assert_eq!(camp(&runtime, b).unwrap().site, two.id);
+}
+
+#[test]
+fn four_different_empires_can_share_a_site_but_the_fifth_must_wait() {
+    let setup = SkirmishSetup {
+        extra_humans: 4,
+        map: MapKind::Open,
+        ..Default::default()
+    };
+    let (mut runtime, _) = SimRuntime::start_match(20, 4242, &setup);
+    let site = first_age_sites(&runtime)[0];
+    let mut campers = Vec::new();
+    for i in 0..=shared::MERCHANT_SPOTS {
+        let player = PlayerId(i as u8 + 1);
+        let at = shared::spot(site.at(), i % shared::MERCHANT_SPOTS);
+        let unit = spawn_unit_at(&mut runtime, UnitType::Merchant, player, at);
+        order(
+            &mut runtime,
+            player,
+            GameCommand::Exploit {
+                merchants: vec![unit],
+                site: site.id,
+            },
+        );
+        if i < shared::MERCHANT_SPOTS {
+            campers.push(unit);
+        } else {
+            assert_eq!(camp(&runtime, unit), None);
+        }
+    }
+    assert!(campers
+        .iter()
+        .all(|&id| camp(&runtime, id).is_some_and(|m| m.site == site.id)));
+}
+
+#[test]
+fn a_camped_merchant_sent_to_a_site_we_already_work_keeps_its_camp() {
+    let (mut runtime, _) = rich_runtime(12345);
+    let sites = first_age_sites(&runtime);
+    let (here, other) = (sites[0], sites[1]);
+    let first = spawn_unit_at(
+        &mut runtime,
+        UnitType::Merchant,
+        ME,
+        shared::spot(here.at(), 0),
+    );
+    let second = spawn_unit_at(
         &mut runtime,
         UnitType::Merchant,
         ME,
         shared::spot(other.at(), 0),
     );
     step(&mut runtime, 1);
-    exploit(&mut runtime, &four, full.id);
-    exploit(&mut runtime, &[fifth], other.id);
+    exploit(&mut runtime, &[first], here.id);
+    exploit(&mut runtime, &[second], other.id);
     let ticks = (shared::DEPLOY_SECONDS + 10) * 20;
     until(&mut runtime, ticks, |runtime| {
-        camp(runtime, fifth).is_some_and(|c| c.deployed)
+        camp(runtime, second).is_some_and(|c| c.deployed)
     });
+    exploit(&mut runtime, &[second, first], here.id);
     step(&mut runtime, 2);
-    assert_eq!(me(&runtime).rares, vec![other.rare]);
-
-    // Sent to the site with no place left, it stays camped where it is.
-    exploit(&mut runtime, &[fifth], full.id);
-    step(&mut runtime, 2);
-    let still = camp(&runtime, fifth).expect("still camped");
+    let still = camp(&runtime, second).expect("still camped");
     assert_eq!((still.site, still.deployed), (other.id, true));
-    assert_eq!(me(&runtime).rares, vec![other.rare]);
+    assert!(camp(&runtime, first).unwrap().deployed);
 }
 
 #[test]

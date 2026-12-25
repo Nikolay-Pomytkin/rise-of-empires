@@ -202,8 +202,8 @@ pub(super) fn show(
     }
 }
 
-/// Deployed merchants by site. Multiple merchants may share a site,
-/// and several different sites can supply the same rare.
+/// Several sites can supply the same rare. Older saves can have several
+/// of the player's merchants camped at a single site too.
 fn worked_sites(snapshot: &WorldSnapshot, player: &PlayerSnapshot) -> BTreeMap<EntityId, usize> {
     let mut sites = BTreeMap::new();
     if player.rares.is_empty() {

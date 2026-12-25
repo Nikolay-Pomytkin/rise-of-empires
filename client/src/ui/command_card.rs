@@ -423,6 +423,31 @@ fn in_brief(blocker: &str) -> String {
     start.strip_suffix(" reached").unwrap_or(start).to_owned()
 }
 
+/// Live and ordered caravans share the places provided by settled cities.
+/// Trade routes alone would miss idle caravans in the first city.
+fn caravan_places(snapshot: &WorldSnapshot, player: PlayerId) -> (usize, usize) {
+    let (mut used, mut limit) = (0, 0);
+    for entity in snapshot.entities.iter().filter(|e| e.owner == Some(player)) {
+        match entity.entity_type {
+            EntityType::Building(BuildingType::TownCenter)
+                if entity.construction.is_none() && entity.assimilating.is_none() =>
+            {
+                limit += 1
+            }
+            EntityType::Unit(UnitType::Caravan) => used += 1,
+            _ => {}
+        }
+        if let Some(queue) = &entity.production_queue {
+            used += queue
+                .items
+                .iter()
+                .filter(|item| item.kind == QueueKind::Unit(UnitType::Caravan))
+                .count();
+        }
+    }
+    (used, limit)
+}
+
 /// Why a unit can't be trained right now, if it can't. `places` is for a
 /// unit that works inside the building: (places taken, counting those in
 /// training; places in all).
@@ -734,6 +759,7 @@ pub fn ui_command_card(
                     Some((work.workers, place.workers, place.slots))
                 });
                 let queued_population = queued_population(snapshot, &session, me);
+                let mut caravan_note = None;
                 let tiles: Vec<(UnitType, Tile)> = units
                     .iter()
                     .filter_map(|&unit| {
@@ -753,9 +779,25 @@ pub fn ui_command_card(
                         let places = inside
                             .filter(|(workers, ..)| *workers == unit)
                             .map(|(_, now, slots)| (now + here as u32, slots));
-                        let blocker = train_blocker(queue.items.len(), places, room);
+                        let mut blocker = train_blocker(queue.items.len(), places, room);
                         let short = cost::shortfall(&cost, &player.resources);
                         let tooltip = match unit {
+                            UnitType::Caravan => {
+                                let (used, limit) = caravan_places(snapshot, me);
+                                caravan_note = Some(format!("Caravans {used}/{limit} · {note}"));
+                                if used >= limit {
+                                    blocker = Some(format!("Caravan limit reached ({used}/{limit})"));
+                                }
+                                let mut text = format!(
+                                    "One caravan per settled city. {used} of {limit} places used, including orders."
+                                );
+                                if used > limit && here > 0 {
+                                    text.push_str(" Extra caravans wait in the queue until a place opens.");
+                                } else if limit < 2 {
+                                    text.push_str(" A second city opens a trade route.");
+                                }
+                                text
+                            }
                             UnitType::Warship => "Fast ship for fleet battles.".to_owned(),
                             UnitType::HeavyWarship => format!(
                                 "Slow ship for coastal sieges.\n{}% damage to buildings · \
@@ -887,7 +929,13 @@ pub fn ui_command_card(
                     });
                 }
                 let at = places.note(shown.len(), true);
-                floating::words(ui, at, note, 12.0, palette::PARCHMENT_DIM);
+                floating::words(
+                    ui,
+                    at,
+                    caravan_note.as_deref().unwrap_or(note),
+                    12.0,
+                    palette::PARCHMENT_DIM,
+                );
                 if let Some(here) = upgrades {
                     let title = if *here == BuildingType::TownCenter {
                         "City improvements"
@@ -1298,7 +1346,7 @@ fn choose_card(
             title: "Trade".to_owned(),
             lines: vec![
                 "Right-click another city or its market to trade with it.".to_owned(),
-                "Each trip pays gold, more the farther apart the cities are.".to_owned(),
+                "Red lines show active routes. Longer trips pay more gold.".to_owned(),
                 "Any other order ends their trading.".to_owned(),
             ],
             aside: vec![
@@ -2594,6 +2642,59 @@ mod tests {
             .for_type(BuildingType::GreatPyramid)
             .unwrap();
         assert_eq!(crew_time(pyramid, 20), "4 minutes with 10 builders");
+    }
+
+    #[test]
+    fn caravan_places_include_idle_and_queued_but_only_settled_own_cities() {
+        use shared::{
+            BuildingType::*, EntityType::*, PlayerId, ProductionQueueState, QueueItem, QueueKind,
+            UnitType::*, WorldSnapshot,
+        };
+        let me = PlayerId::PLAYER_1;
+        let mut snapshot = WorldSnapshot::new(1);
+        for (i, kind) in [
+            Building(TownCenter),
+            Building(TownCenter),
+            Building(TownCenter),
+            Building(TownCenter),
+            Unit(Caravan),
+            Unit(Caravan),
+            Building(Market),
+            Building(Market),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut e = shared::MapNode {
+                id: shared::EntityId(i as u64 + 1),
+                resource: shared::ResourceType::Wood,
+                position: [0.; 3],
+            }
+            .entity();
+            e.owner = Some(me);
+            e.entity_type = kind;
+            snapshot.entities.push(e);
+        }
+        snapshot.entities[1].construction = Some(0.8);
+        snapshot.entities[2].assimilating = Some(40);
+        for index in [3, 5, 7] {
+            snapshot.entities[index].owner = Some(PlayerId::PLAYER_2);
+        }
+        for market in &mut snapshot.entities[6..] {
+            market.production_queue = Some(ProductionQueueState {
+                rally: None,
+                items: [Merchant, Caravan]
+                    .map(|kind| QueueItem {
+                        kind: QueueKind::Unit(kind),
+                        ticks_remaining: 0,
+                        total_ticks: 70,
+                    })
+                    .to_vec(),
+            });
+        }
+        assert_eq!(super::caravan_places(&snapshot, me), (2, 1));
+        snapshot.entities[2].assimilating = None;
+        assert_eq!(super::caravan_places(&snapshot, me), (2, 2));
     }
 
     #[test]

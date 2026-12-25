@@ -296,7 +296,13 @@ pub(super) fn queue(
                 .on_hover_ui(|ui| {
                     tooltip::heading(ui, &name(&item.kind), None);
                     if index == 0 {
-                        let line = format!("In progress  ·  {:.0}%", done * 100.0);
+                        let line = if item.ticks_remaining == 0
+                            && item.kind == shared::QueueKind::Unit(shared::UnitType::Caravan)
+                        {
+                            "Waiting for a free caravan place".to_owned()
+                        } else {
+                            format!("In progress  ·  {:.0}%", done * 100.0)
+                        };
                         tooltip::line(ui, &line, palette::PARCHMENT);
                     }
                     let undo = "Right-click to cancel it for a full refund.";

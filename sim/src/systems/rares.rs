@@ -43,17 +43,26 @@ pub fn free_spot(site: (f32, f32), taken: &[u8], from: (f32, f32)) -> Option<u8>
         .map(|(_, spot)| spot)
 }
 
-/// The spots each site's merchants hold, whoever's, by site.
+/// A merchant reserves its spot when it sets out. Return None if this
+/// empire already has a merchant assigned to the site.
 pub fn spots_taken<'a>(
-    merchants: impl Iterator<Item = &'a Merchant>,
-) -> BTreeMap<EntityId, Vec<u8>> {
-    let mut taken: BTreeMap<EntityId, Vec<u8>> = BTreeMap::new();
-    for merchant in merchants {
-        if let Some(site) = merchant.site {
-            taken.entry(site).or_default().push(merchant.spot);
+    world: &SimWorld,
+    merchants: impl Iterator<Item = (&'a SimEntity, &'a Owner, &'a Merchant)>,
+    site: EntityId,
+    player: PlayerId,
+) -> Option<Vec<u8>> {
+    let mut taken = Vec::new();
+    for (unit, owner, merchant) in merchants {
+        // Delete unregisters a unit before its deferred despawn.
+        if merchant.site != Some(site) || world.get_bevy_entity(unit.id).is_none() {
+            continue;
         }
+        if owner.player_id == player {
+            return None;
+        }
+        taken.push(merchant.spot);
     }
-    taken
+    Some(taken)
 }
 
 /// Merchants with a site walk to their spot beside it and set up camp

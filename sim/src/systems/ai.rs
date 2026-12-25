@@ -763,6 +763,14 @@ const MUSTER_SLACK: f32 = 1.0;
 /// many ticks, in case the last one could not get there.
 const BUILDER_TURN: u64 = 100;
 
+/// Route endpoints are in id order, independent of travel direction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Trading {
+    Idle,
+    Waiting,
+    Route(EntityId, EntityId),
+}
+
 /// A unit as the AI sees it.
 #[derive(Clone, Copy, Debug)]
 struct UnitView {
@@ -789,7 +797,7 @@ struct UnitView {
     /// A fishing boat sent to a fish site.
     fishing: bool,
     /// A caravan with a trade route, or waiting at its market for one.
-    trading: bool,
+    trading: Trading,
     /// The building it is inside.
     inside: Option<EntityId>,
     /// The rare resource site a merchant is sent to or camped at.
@@ -1088,7 +1096,11 @@ fn collect_view(
             hit_points: health.current,
             tier: unit.tier,
             fishing: fisher.is_some_and(|f| f.node.is_some()),
-            trading: trader.is_some_and(|t| t.home.is_some() || t.away.is_some()),
+            trading: match trader.map(|t| (t.home, t.away)) {
+                Some((Some(a), Some(b))) => Trading::Route(a.min(b), a.max(b)),
+                Some((Some(_), None)) => Trading::Waiting,
+                _ => Trading::Idle,
+            },
             inside: inside.map(|inside| inside.0),
             camp: merchant.and_then(|merchant| merchant.site),
         });
@@ -2162,7 +2174,11 @@ impl<'a> Turn<'a> {
     /// trains it is free, and there is food and room for it. One at a time
     /// per building, so resources are not tied up in a queue.
     fn train(&mut self, unit_type: UnitType, target: u32) -> bool {
-        if self.count_units(unit_type) >= target {
+        let committed = self.count_units(unit_type);
+        if committed >= target
+            || (unit_type == UnitType::Caravan
+                && committed as usize >= self.towns().filter(|town| !town.assimilating).count())
+        {
             return false;
         }
         let tier = self.modifiers().tier(unit_type);
@@ -3394,7 +3410,7 @@ impl<'a> Turn<'a> {
             .units
             .iter()
             .filter(|u| u.owner == self.player && u.unit_type == UnitType::Caravan)
-            .filter(|u| !u.trading && !u.moving && !u.engaged)
+            .filter(|u| u.trading == Trading::Idle && !u.moving && !u.engaged)
             .map(|u| (u.id, (u.x, u.z)))
             .collect();
         if idle.is_empty() {
@@ -3437,7 +3453,7 @@ impl<'a> Turn<'a> {
     }
 
     /// The rare resource sites its merchants may camp at: found and revealed
-    /// to it, with a spot free (counting those its own merchants are headed for),
+    /// to it, with a spot free and no merchant of its own there or on the way,
     /// on its own land or no one's (attrition wears merchants down on
     /// others'), and within [`RARE_REACH`] of one of its town centers that
     /// a merchant could get to it from (`rows_to`: not over water without
@@ -3469,12 +3485,13 @@ impl<'a> Turn<'a> {
                     .is_none_or(|owner| owner == self.player)
             })
             .filter(|site| {
-                let campers = self
-                    .view
-                    .units
-                    .iter()
-                    .filter(|u| u.camp == Some(site.id))
-                    .count();
+                let mut campers = 0;
+                for unit in self.view.units.iter().filter(|u| u.camp == Some(site.id)) {
+                    if unit.owner == self.player {
+                        return false;
+                    }
+                    campers += 1;
+                }
                 campers < shared::MERCHANT_SPOTS
             })
             .filter_map(|site| {
@@ -3515,8 +3532,15 @@ impl<'a> Turn<'a> {
             .iter()
             .filter(|site| markets.iter().any(|&market| self.rows_to(market, site.at)))
             .count() as u32;
-        let have = self.count_units(UnitType::Merchant);
-        let target = MERCHANTS.min(have + open);
+        // Idle and queued merchants can fill open sites, including one
+        // given an order this turn. Only those already assigned need adding.
+        let assigned = self
+            .view
+            .units
+            .iter()
+            .filter(|u| u.owner == self.player && u.camp.is_some())
+            .count() as u32;
+        let target = MERCHANTS.min(assigned + open);
         self.train(UnitType::Merchant, target)
     }
 
@@ -4092,6 +4116,59 @@ impl<'a> Turn<'a> {
         }
     }
 
+    /// At the city limit the Bazaar may need a second road while both
+    /// caravans are on the first. Leave one there. From the nearest post,
+    /// send a duplicate to a different city by land, once per decision.
+    fn split_trade_route(&mut self) -> bool {
+        let posts = self.trade_posts();
+        let mut seen = BTreeSet::new();
+        for unit in self.view.units.iter().filter(|u| u.owner == self.player) {
+            let Trading::Route(a, b) = unit.trading else {
+                continue;
+            };
+            if seen.insert((a, b)) || !self.state.trade_roads.contains(&(a, b)) {
+                continue;
+            }
+            let at = (unit.x, unit.z);
+            let Some(&(start, city)) = posts
+                .iter()
+                .filter(|(p, _)| self.caravan_reaches(at, p))
+                .min_by_key(|(p, _)| (route_tiles(at, (p.x, p.z)), p.id))
+            else {
+                continue;
+            };
+            let Some((to, _)) = posts
+                .iter()
+                .filter(|(_, c)| *c != city)
+                .filter(|(p, _)| {
+                    self.rules
+                        .regions
+                        .is_none_or(|r| r.at(start.x, start.z) == r.at(p.x, p.z))
+                })
+                .filter(|(p, _)| {
+                    !self
+                        .state
+                        .trade_roads
+                        .contains(&(start.id.min(p.id), start.id.max(p.id)))
+                })
+                .max_by_key(|(p, _)| {
+                    (
+                        route_tiles((start.x, start.z), (p.x, p.z)),
+                        std::cmp::Reverse(p.id),
+                    )
+                })
+            else {
+                continue;
+            };
+            self.commands.push(GameCommand::Trade {
+                caravans: vec![unit.id],
+                to: to.id,
+            });
+            return true;
+        }
+        false
+    }
+
     /// Toward `count` trade roads: what it trades for gold with (a city to
     /// trade with, a market, caravans), a market too in each of its trading
     /// cities with room for one, so there are pairs of posts to open, and a
@@ -4139,7 +4216,10 @@ impl<'a> Turn<'a> {
             }
         }
         let caravans = self.count_units(UnitType::Caravan);
-        if self.train(UnitType::Caravan, caravans.max(CARAVANS) + 1) {
+        if self.train(UnitType::Caravan, caravans.max(CARAVANS) + 1)
+            || (caravans as usize >= self.towns().filter(|t| !t.assimilating).count()
+                && self.split_trade_route())
+        {
             Progress::Ordered
         } else {
             Progress::Underway
@@ -5122,7 +5202,7 @@ mod tests {
                 hit_points: 100,
                 tier: 1,
                 fishing: false,
-                trading: false,
+                trading: Trading::Idle,
                 inside: None,
                 camp: None,
             });
@@ -6793,7 +6873,7 @@ mod tests {
     /// Working toward trade roads, a market is saved for only where one can
     /// be laid: a trading city too full for one holds nothing back (as
     /// `Saving` would: the age, the research and every other wonder wait on
-    /// it), and a caravan more goes between the posts there are.
+    /// it). It cannot order a third caravan with just two cities.
     #[test]
     fn a_trading_city_with_no_room_for_a_market_holds_nothing_back() {
         let mut table = Table::new();
@@ -6803,9 +6883,9 @@ mod tests {
         let far = (20.0, 0.0);
         second_city(&mut table, far);
         // Its usual caravans, all trading: nothing more to train for gold.
-        for _ in 0..CARAVANS {
+        for _ in 0..2 {
             table.unit(UnitType::Caravan, None);
-            table.view.units.last_mut().unwrap().trading = true;
+            table.view.units.last_mut().unwrap().trading = Trading::Waiting;
         }
         table.state.population_cap = table.state.population + 10;
         let citizen = table.citizen(Task::Idle);
@@ -6827,8 +6907,8 @@ mod tests {
         assert_eq!(progress, Progress::Ordered);
         assert_eq!(laid(&table, &commands), vec![BuildingType::Market]);
 
-        // The far city built up from end to end: no market, so a caravan
-        // more, and nothing saved for when that can't be paid either.
+        // The far city built up from end to end: no market, no room
+        // for another caravan and nothing saved for either.
         for dx in (-15..=15).step_by(3) {
             for dz in (-15..=15).step_by(3) {
                 let at = (far.0 + dx as f32, far.1 + dz as f32);
@@ -6836,13 +6916,37 @@ mod tests {
             }
         }
         let (progress, commands) = roads(&table);
-        assert_eq!(progress, Progress::Ordered);
-        assert!(laid(&table, &commands).is_empty());
-        assert!(trains(&commands, UnitType::Caravan), "{commands:?}");
+        assert_eq!(progress, Progress::Underway);
+        assert!(commands.is_empty(), "{commands:?}");
         table.state.resources = ResourceBundle::default();
         let (progress, commands) = roads(&table);
         assert_eq!(progress, Progress::Underway);
         assert!(commands.is_empty(), "{commands:?}");
+    }
+
+    #[test]
+    fn at_the_limit_a_duplicate_caravan_opens_the_second_road_for_the_bazaar() {
+        let mut table = Table::new();
+        in_age(&mut table, "gunpowder_age");
+        let market = table.building(BuildingType::Market, (-6., -6.), false);
+        let town = second_city(&mut table, (24., 0.));
+        let other = table.building(BuildingType::Market, (26., 5.), false);
+        table.state.trade_roads.insert((market, town));
+        for _ in 0..2 {
+            table.unit(UnitType::Caravan, None);
+            let unit = table.view.units.last_mut().unwrap();
+            unit.trading = Trading::Route(market, town);
+            (unit.x, unit.z) = (-6., -4.);
+        }
+        let second = table.view.units.last().unwrap().id;
+        let orders = |table: &Table| {
+            turn_orders(table, |turn| {
+                turn.open_trade_roads(2);
+            })
+        };
+        assert_eq!(trade_orders(&orders(&table)), vec![(vec![second], other)]);
+        table.view.units.last_mut().unwrap().trading = Trading::Route(market, other);
+        assert!(orders(&table).is_empty(), "let the new route finish");
     }
 
     #[test]
@@ -7021,6 +7125,32 @@ mod tests {
     }
 
     #[test]
+    fn a_merchant_on_its_way_rules_out_its_site_but_a_rivals_does_not() {
+        let mut table = Table::new();
+        table.building(BuildingType::Market, (6., 0.), false);
+        table.state.resources = ResourceBundle::splat(3000);
+        let (rare, _) = two_rares(&table);
+        let site = rare_site(&mut table, rare, (10., 4.));
+        merchant(&mut table, (0., 3.));
+        let sent = table.view.units.last_mut().unwrap();
+        sent.camp = Some(site);
+        sent.moving = true;
+        let idle = merchant(&mut table, (0., 4.));
+        assert_eq!(merchants_turn(&table, None), (false, vec![]));
+
+        let rival = table
+            .view
+            .units
+            .iter_mut()
+            .find(|u| u.camp == Some(site))
+            .unwrap();
+        rival.owner = PlayerId::PLAYER_1;
+        assert_eq!(merchants_turn(&table, None), (false, vec![(idle, site)]));
+        rare_site(&mut table, rare, (15., 4.));
+        assert_eq!(merchants_turn(&table, None), (true, vec![(idle, site)]));
+    }
+
+    #[test]
     fn merchants_arent_hired_or_sent_for_a_site_over_the_water_without_a_dockyard() {
         // Two islands: its town on one, the only rare site on the other,
         // within reach as the crow flies.
@@ -7056,18 +7186,17 @@ mod tests {
         let idle = merchant(&mut table, beside);
         assert_eq!(merchants_turn(&table, Some(&regions)), (false, vec![]));
 
-        // With a dockyard its merchants row: it sends that one and hires
-        // another.
+        // With a dockyard its merchant rows. One site needs only one merchant.
         let dockyard = table.building(BuildingType::Dockyard, beside, true);
         assert_eq!(merchants_turn(&table, Some(&regions)), (false, vec![]));
         let built = table.view.buildings.iter_mut().find(|b| b.id == dockyard);
         built.unwrap().under_construction = false;
         assert_eq!(
             merchants_turn(&table, Some(&regions)),
-            (true, vec![(idle, site)])
+            (false, vec![(idle, site)])
         );
 
-        // A site on its own island needs none.
+        // A site on its own island needs no dockyard.
         let mut table = Table::new();
         table.building(BuildingType::Market, (6.0, 0.0), false);
         table.state.resources = ResourceBundle::splat(3000);
@@ -7076,7 +7205,7 @@ mod tests {
         let regions = table.map.land_regions();
         assert_eq!(
             merchants_turn(&table, Some(&regions)),
-            (true, vec![(idle, site)])
+            (false, vec![(idle, site)])
         );
     }
 
@@ -7156,7 +7285,7 @@ mod tests {
         assert!(!trains(&commands, UnitType::Caravan));
         assert!(laid(&table, &commands).is_empty());
 
-        // Finished: caravans, up to four (with room for them, and no more
+        // Finished: caravans, one per city (with room for them, and no more
         // citizens wanted first: it has the ones the age adds working).
         table.view.buildings.last_mut().unwrap().under_construction = false;
         let mine = table
@@ -7182,7 +7311,7 @@ mod tests {
             )),
             "{commands:?}"
         );
-        for _ in 0..CARAVANS {
+        for _ in 0..2 {
             let caravan = table.unit(UnitType::Caravan, None);
             table
                 .view
@@ -7190,7 +7319,7 @@ mod tests {
                 .iter_mut()
                 .find(|u| u.id == caravan)
                 .unwrap()
-                .trading = true;
+                .trading = Trading::Waiting;
         }
         let commands = table.decide_as(&profile, 0, &mut fresh());
         assert!(!trains(&commands, UnitType::Caravan));
@@ -7210,7 +7339,7 @@ mod tests {
             .iter_mut()
             .find(|u| u.id == busy)
             .unwrap()
-            .trading = true;
+            .trading = Trading::Waiting;
         let commands = table.decide_as(&profile, 0, &mut fresh());
         assert_eq!(trade_orders(&commands), vec![(vec![idle], far)]);
     }
@@ -7233,7 +7362,7 @@ mod tests {
             .iter_mut()
             .find(|u| u.id == caravan)
             .unwrap()
-            .trading = true;
+            .trading = Trading::Waiting;
         let commands = toward_a_wonder(&table);
         assert!(laid(&table, &commands).is_empty());
     }
