@@ -1,0 +1,7 @@
+sim 1/4
+sim 2/4
+sim 3/4
+sim 4/4
+client
+fmt
+lint
