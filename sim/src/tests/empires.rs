@@ -496,7 +496,8 @@ fn the_french_koreans_and_spanish_bring_what_their_files_say() {
         Some(&10)
     );
     assert_eq!(sejong.attrition_bonus, plain.attrition_bonus + 1);
-    assert_eq!(sejong.research_discount, plain.research_discount + 5);
+    assert_eq!(sejong.research_discount, plain.research_discount + 3);
+    assert_eq!(sejong.gather_rate_bonus.get(&ResourceType::Food), Some(&5));
     let (_, yi) = leading("koreans", "yi_sun_sin");
     for ship in [UnitType::Warship, UnitType::HeavyWarship] {
         assert_eq!(yi.attack_percent.get(&ship), Some(&15));
