@@ -892,7 +892,7 @@ pub fn pathfinding_system(
             .filter(|_| domain == Domain::Land)
             .and_then(|regions| last_of_own_land(&map.0, &obstacles, &walker, regions, start, goal))
             .unwrap_or(goal);
-        let (mut found, mut cells) =
+        let (mut found, mut cells, shut_in) =
             find_path_counting(&map.0, &obstacles, &roads, &walker, start, aim);
         // Nowhere to go, or not all the way: if that is because the unit is
         // shut in where it stands, let it push past what is around it. The
@@ -903,7 +903,8 @@ pub fn pathfinding_system(
                 .as_ref()
                 .is_some_and(|cells| cells.last() == Some(&aim))
         };
-        if !reaches(&found) && hemmed_in(&map.0, &obstacles, &walker, start) {
+        let shut_in = || shut_in.unwrap_or_else(|| hemmed_in(&map.0, &obstacles, &walker, start));
+        if !reaches(&found) && shut_in() {
             walker.escape = Some(start);
             let again = find_path_counting(&map.0, &obstacles, &roads, &walker, start, aim);
             found = again.0;
@@ -1480,6 +1481,9 @@ struct Scratch {
     /// Cells to expand, by what the whole walk is estimated to cost, then
     /// what is left of it, then the cell, all in one number ([`queued`]).
     open: BinaryHeap<Reverse<u64>>,
+    /// How many cells it had found a way to when it gave up on its goal, the
+    /// start among them, or 0.
+    reached: usize,
     /// The ways round the water worked out this tick. (These do outlive a
     /// search, but not a tick: see [`coasts`].)
     coasts: coasts::Coasts,
@@ -1563,6 +1567,18 @@ impl Scratch {
             self.search = 1;
         }
         self.open.clear();
+        self.reached = 0;
+    }
+
+    /// Whether the walker is shut in where the search that has just ended
+    /// began, as [`hemmed_in`] has it, if that is known: it goes by the same
+    /// steps. A search that has come to many cells says no, and one that has
+    /// run out of cells before says yes.
+    fn hemmed_in(&self) -> Option<bool> {
+        if self.reached >= CLOSED_SPACE_CELLS {
+            return Some(false);
+        }
+        (self.reached > 0 && self.open.is_empty()).then_some(true)
     }
 
     /// Where `cell` is in the array, if it covers it.
@@ -1754,7 +1770,8 @@ pub fn find_path(
 
 /// [`find_path`] for one of the units planned in a tick, and what the search
 /// cost, in cells expanded: it shares what the tick's searches before it
-/// learned of the ways round the water.
+/// learned of the ways round the water. And whether the walker is
+/// [`hemmed_in`] at `start`, if the search has found that out.
 fn find_path_counting(
     map: &GameMap,
     obstacles: &Obstacles,
@@ -1762,11 +1779,12 @@ fn find_path_counting(
     walker: &Walker,
     start: Cell,
     goal: Cell,
-) -> (Option<Vec<Cell>>, usize) {
+) -> (Option<Vec<Cell>>, usize, Option<bool>) {
     SCRATCH.with_borrow_mut(|scratch| {
         let (path, expanded) = search(scratch, map, obstacles, roads, walker, start, goal);
         let tiles = scratch.coasts.looked_at();
-        (path, expanded + tiles.div_ceil(LOOKS_TO_A_CELL))
+        let cells = expanded + tiles.div_ceil(LOOKS_TO_A_CELL);
+        (path, cells, scratch.hemmed_in())
     })
 }
 
@@ -1891,6 +1909,8 @@ fn expand(
     if known.standing == BLOCKED {
         known.standing = FREE;
     }
+    // How many cells there is a way to.
+    let mut reached = 1;
     // Ties go to the cell nearer the goal, then the lowest cell.
     let place = |cell: Cell| (cell.0 + edge_of(world.0), cell.1 + edge_of(world.0));
     s.open
@@ -1977,6 +1997,7 @@ fn expand(
             // The estimate stays the same, however it is come to.
             if known.cost == u32::MAX {
                 known.left = estimate(next);
+                reached += 1;
             }
             known.cost = through;
             known.step = which as u8;
@@ -2000,6 +2021,7 @@ fn expand(
             s.open.push(Reverse(key));
         }
     }
+    s.reached = reached;
     // Out of reach (across water, or walled in): as near as it gets.
     let path = (closest.1 != start).then(|| s.walk_back(start, closest.1));
     (path, expanded + stale / STALE_TO_A_CELL)
@@ -3211,14 +3233,14 @@ mod tests {
                 );
                 SCRATCH.with_borrow_mut(|scratch| scratch.coasts.forget());
                 let plan = |to| find_path_counting(&map, &obstacles, &roads, &walker, start, to);
-                let (path, first) = plan(goal);
+                let (path, first, _) = plan(goal);
                 let path = path.expect("a way");
                 assert_eq!(path.last(), Some(&goal), "{kind:?} from {start:?}");
                 let cost = path_cost(&roads, start, &path);
                 assert!(cost * 100 <= least * LONG_WALK_WEIGHT, "{cost} {least}");
 
                 let least = cheapest(&map, &obstacles, &roads, start, beside);
-                let (path, second) = plan(beside);
+                let (path, second, _) = plan(beside);
                 if least == u32::MAX {
                     continue;
                 }
@@ -3626,6 +3648,32 @@ mod tests {
                 .collect(),
         );
         obstacles
+    }
+
+    #[test]
+    fn a_search_that_falls_short_knows_whether_the_unit_is_shut_in() {
+        let (map, roads, walker) = (open_map(), Roads::default(), Walker::default());
+        let goal = cell_of(30.0, 0.0);
+        let mut said = Vec::new();
+        // In the middle of ever larger yards, with trees all round.
+        for out in 1..=20 {
+            let obstacles = solid(ring(0, 0, out, None));
+            let start = cell_of(0.0, 0.0);
+            let (path, _, shut_in) =
+                find_path_counting(&map, &obstacles, &roads, &walker, start, goal);
+            assert_ne!(path.and_then(|cells| cells.last().copied()), Some(goal));
+            let looked = hemmed_in(&map, &obstacles, &walker, start);
+            assert_eq!(shut_in, Some(looked), "{out}");
+            said.push(looked);
+        }
+        // The small ones count as shut in, the large ones don't.
+        assert!(said.is_sorted_by(|a, b| a >= b));
+        assert!(said[0] && !said[19]);
+        // From off the map there is no search, and nothing to be known by it.
+        let off = (500, 0);
+        let nothing = Obstacles::default();
+        let (.., shut_in) = find_path_counting(&map, &nothing, &roads, &walker, off, goal);
+        assert_eq!(shut_in, None);
     }
 
     #[test]
