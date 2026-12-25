@@ -208,6 +208,18 @@ test("only the program goes through the function", () => {
   assert.deepEqual(routes, { version: 1, include: ["/play/*.wasm"], exclude: [] });
 });
 
+// Pages answers a file it doesn't have with the nearest 404.html above it,
+// or else with the landing page, as if that were the file. site/_headers
+// would have the browser keep that for a year.
+test("a file of the game that is gone is not found, rather than the landing page", () => {
+  const page = readFileSync(new URL("../site/play/404.html", import.meta.url), "utf8");
+  assert.match(page, /href="\/play\/"/);
+  assert.doesNotMatch(page, /<script/);
+  if (process.env.TEST_SITE) {
+    assert.equal(readFileSync(join(process.env.TEST_SITE, "play/404.html"), "utf8"), page);
+  }
+});
+
 // Two parts of an empty module, and a `fetch` that answers from `answers`:
 // for each part a list with one answer per time it is asked for (the last
 // one again after that). An answer is bytes, a status or a function.

@@ -361,8 +361,10 @@ impl Settings {
 
     /// Read a saved file, keeping defaults for anything missing and pulling
     /// out-of-range numbers back into range.
-    fn parse(text: &str) -> Option<Self> {
-        let mut settings: Settings = ron::from_str(text).ok()?;
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let mut settings: Settings = ron::from_str(text)
+            .ok()
+            .or_else(|| Self::piece_by_piece(text))?;
         settings.pan_speed = clamp_to(settings.pan_speed, Self::PAN_SPEED_RANGE, 1.0);
         settings.ui_scale = clamp_to(settings.ui_scale, Self::UI_SCALE_RANGE, 1.0);
         for size in [
@@ -401,6 +403,26 @@ impl Settings {
         Some(settings)
     }
 
+    /// A file this version can't read whole, because another version wrote
+    /// it, with choices this one doesn't have, or it was cut short. One such
+    /// value must not cost the player all their others: each that can be
+    /// read is kept, and only the rest go back to the defaults.
+    fn piece_by_piece(text: &str) -> Option<Self> {
+        let mut kept = std::collections::BTreeMap::new();
+        for (name, value) in crate::by_field::fields(text)? {
+            if ron::from_str::<Settings>(&format!("({name}:{value})")).is_ok() {
+                kept.insert(name, value);
+            } else {
+                warn!("The settings' {name} is not one this version knows");
+            }
+        }
+        let kept: Vec<String> = kept
+            .iter()
+            .map(|(name, value)| format!("{name}:{value}"))
+            .collect();
+        ron::from_str(&format!("({})", kept.join(","))).ok()
+    }
+
     /// The defaults, but still knowing which tip comes next, which hints
     /// were shown, whether the tutorial was offered and what of it is done,
     /// what the machine was found to draw in time and what is printed on its
@@ -426,7 +448,7 @@ impl Settings {
         }
     }
 
-    fn encode(&self) -> Option<String> {
+    pub(crate) fn encode(&self) -> Option<String> {
         ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default()).ok()
     }
 }

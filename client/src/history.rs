@@ -340,8 +340,17 @@ impl Unsent {
 
 /// Where unsent reports are kept: beside the account's key on desktop, in
 /// the browser's storage on the web.
-mod store {
+pub(crate) mod store {
     use protocol::history::SingleReport;
+
+    /// The reports in a kept text. One this version can't read, as another
+    /// may have written it, doesn't take the others with it.
+    pub fn parse(text: &str) -> Vec<SingleReport> {
+        let kept: Vec<serde_json::Value> = serde_json::from_str(text).unwrap_or_default();
+        kept.into_iter()
+            .filter_map(|report| serde_json::from_value(report).ok())
+            .collect()
+    }
 
     #[cfg(target_arch = "wasm32")]
     const STORAGE: &str = "rise-rts.unsent-history";
@@ -364,8 +373,8 @@ mod store {
     #[cfg(all(not(target_arch = "wasm32"), not(test)))]
     pub fn read() -> Vec<SingleReport> {
         path()
-            .and_then(|path| std::fs::read(path).ok())
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .map(|text| parse(&text))
             .unwrap_or_default()
     }
 
@@ -397,7 +406,7 @@ mod store {
     pub fn read() -> Vec<SingleReport> {
         storage()
             .and_then(|storage| storage.get_item(STORAGE).ok().flatten())
-            .and_then(|text| serde_json::from_str(&text).ok())
+            .map(|text| parse(&text))
             .unwrap_or_default()
     }
 
