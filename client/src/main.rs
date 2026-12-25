@@ -270,6 +270,24 @@ mod tests {
 
         std::fs::remove_dir_all(root).unwrap();
     }
+
+    /// Bevy's list of the types it can reflect on is `shared/inventory`,
+    /// which stays empty. Cargo no more than warns when a patch has stopped
+    /// fitting, and the browser's program would be a fifth larger again.
+    #[test]
+    fn the_engine_keeps_no_list_of_its_types() {
+        let locked = include_str!("../../Cargo.lock");
+        let lists: Vec<&str> = locked
+            .split("\n[[")
+            .filter(|package| package.contains("\nname = \"inventory\""))
+            .collect();
+        assert_eq!(lists.len(), 1, "one crate of that name: {lists:?}");
+        assert!(
+            lists[0].starts_with("package]]") && !lists[0].contains("\nsource = "),
+            "not the one in shared/inventory: {}",
+            lists[0]
+        );
+    }
 }
 
 fn load_game_data(mut commands: Commands) {
