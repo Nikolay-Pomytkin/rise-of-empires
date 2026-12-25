@@ -14,7 +14,9 @@
 
 use bevy::ecs::system::{NonSendMut, SystemParam};
 use bevy::prelude::*;
-use ewebsock::{WsEvent, WsMessage, WsReceiver, WsSender};
+#[cfg(not(target_arch = "wasm32"))]
+use ewebsock::{connect, WsSender};
+use ewebsock::{WsEvent, WsMessage, WsReceiver};
 use protocol::{
     ClientMessage, ErrorCode, LobbyInfo, LobbySummary, MatchEndReason, SeatInfo, ServerMessage,
     SessionToken, PROTOCOL_VERSION,
@@ -25,6 +27,11 @@ use crate::game_state::{GameSetupData, GameState};
 use crate::input::SelectionState;
 use crate::session::{MatchRoster, SimSession};
 use crate::telemetry::Telemetry;
+
+#[cfg(target_arch = "wasm32")]
+mod web;
+#[cfg(target_arch = "wasm32")]
+use web::{connect, WsSender};
 
 /// The server a new player is offered: the hosted one in a release build,
 /// one on this machine in a development build. `RISE_SERVER_URL`, set when
@@ -312,7 +319,7 @@ impl NetClient {
         // once per process. An error only means it already was.
         #[cfg(not(target_arch = "wasm32"))]
         let _ = rustls::crypto::ring::default_provider().install_default();
-        match ewebsock::connect(&self.url, ewebsock::Options::default()) {
+        match connect(&self.url, ewebsock::Options::default()) {
             Ok(socket) => self.socket = Some(socket),
             Err(err) => self.lost(&format!("Could not connect: {err}")),
         }
