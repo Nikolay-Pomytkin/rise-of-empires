@@ -1349,6 +1349,44 @@ async fn one_address_has_a_share_of_the_connections_and_of_the_seats_held() {
     .await;
 }
 
+/// One address opens only so many lobbies, those in a match among them.
+#[tokio::test]
+async fn one_address_has_a_share_of_the_lobbies() {
+    let server = start(Config {
+        max_lobbies_per_address: 2,
+        ..quick()
+    })
+    .await;
+    let (here, elsewhere) = ("203.0.113.7", "203.0.113.8");
+    let mut ada = Client::connect_from(server.addr, "Ada", here).await;
+    let mut ben = Client::connect_from(server.addr, "Ben", here).await;
+    let mut cyd = Client::connect_from(server.addr, "Cyd", here).await;
+    let mut dee = Client::connect_from(server.addr, "Dee", elsewhere).await;
+    let another = || ClientMessage::CreateLobby {
+        name: String::new(),
+        public: true,
+        settings: settings(0),
+    };
+
+    let lobby = ada.create(true, 0).await;
+    ben.create(true, 0).await;
+    cyd.send(another()).await;
+    assert_eq!(cyd.error().await, ErrorCode::ServerFull);
+    // Joining one that is open is as ever, and so is opening one elsewhere.
+    dee.create(true, 0).await;
+    cyd.join(&lobby).await;
+    // One in a match counts like one that waits.
+    ada.send(ClientMessage::StartMatch).await;
+    ada.match_started().await;
+    let mut eve = Client::connect_from(server.addr, "Eve", here).await;
+    eve.send(another()).await;
+    assert_eq!(eve.error().await, ErrorCode::ServerFull);
+    // One closed makes room for another.
+    ben.send(ClientMessage::LeaveLobby).await;
+    health_until(server.addr, |health| health["lobbies"] == 2).await;
+    eve.create(true, 0).await;
+}
+
 /// A seat is counted where its player now is. One who comes back from
 /// another network takes a seat of that network's share, and no longer one
 /// of the share they left.
@@ -1658,6 +1696,68 @@ impl Scratch {
     async fn remove(self) {
         self.run(format!("DROP SCHEMA {} CASCADE", self.schema))
             .await;
+    }
+
+    /// Single-player matches of the account `key` belongs to, long ago and a
+    /// minute apart, each with its timeline.
+    async fn played(&self, key: &DeviceKey, matches: std::ops::Range<i64>) {
+        let copy = protocol::history::hex(&rise_server::accounts::key_hash(key));
+        let (first, last) = (matches.start, matches.end - 1);
+        // In one statement: a match no player holds is one to clean up.
+        self.run(format!(
+            "WITH played AS (
+                 SELECT md5('{copy}' || n)::uuid AS id, to_timestamp(60 * n) AS at, account_id
+                 FROM generate_series({first}, {last}) n, devices WHERE key_hash = '\\x{copy}'
+             ), made AS (
+                 INSERT INTO matches (id, kind, started_at, touched_at, game_version,
+                                      protocol_version, map, victory, difficulty, requirements,
+                                      goals, humans, computers, ending)
+                 SELECT id, 'single', at, at, '0.7.0', 46, 'islands', 'conquest', 'hard', TRUE,
+                        TRUE, 1, 1, 'decided' FROM played
+             ), joined AS (
+                 INSERT INTO match_players (match_id, player, account_id, human, name, empire,
+                                            leader, colour)
+                 SELECT id, 1, account_id, TRUE, 'Ada', 'british', 'elizabeth', 0 FROM played
+             )
+             INSERT INTO match_timelines (match_id, data, expires_at)
+             SELECT id, '{TIMELINE}', now() + interval '1 day' FROM played"
+        ))
+        .await;
+    }
+
+    /// The test's own way into the schema, for more than one statement.
+    async fn pool(&self) -> sqlx::PgPool {
+        sqlx::postgres::PgPoolOptions::new()
+            .max_connections(2)
+            .connect(&self.url())
+            .await
+            .expect("TEST_DATABASE_URL should name a Postgres that answers")
+    }
+
+    /// Wait until `statements` of this schema's wait for a lock.
+    async fn waiting(&self, statements: i64) {
+        let pool = self.pool().await;
+        let deadline = tokio::time::Instant::now() + PATIENCE;
+        loop {
+            // A lock on a row is waited for as one on whoever holds it, so
+            // it names no table: go by the tables the waiting one has open.
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT COUNT(DISTINCT w.pid) FROM pg_locks w
+                 JOIN pg_locks t ON t.pid = w.pid AND t.locktype = 'relation'
+                 JOIN pg_class c ON c.oid = t.relation
+                 WHERE NOT w.granted AND c.relnamespace = $1::regnamespace",
+            )
+            .bind(&self.schema)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            if waiting >= statements {
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "nothing waits");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        pool.close().await;
     }
 
     /// The one number a statement comes to, read as the test itself.
@@ -2522,6 +2622,75 @@ async fn stats_cookie_login_logout_and_auth_rate_limiting() {
         saw_429 >= 1,
         "429 after the burst: {saw_401} then {saw_429}"
     );
+
+    // That address waits, whatever it brings now. Every other goes on.
+    let right = bearer_stats();
+    for (from, wanted) in [(burst_ip, 429), ("203.0.113.98", 200)] {
+        let headers = [("Content-Type", "application/json"), ("X-Real-IP", from)];
+        let (status, _, body) =
+            stats_json(addr, "POST", "/stats/api/auth/login", &headers, &login).await;
+        assert_eq!(status, wanted, "{body}");
+        for brought in [("Authorization", right.as_str()), ("Cookie", cookie)] {
+            for path in ["/stats/api/overview", "/stats/api/auth/me"] {
+                let headers = [brought, ("X-Real-IP", from)];
+                let (status, _, body) = stats_json(addr, "GET", path, &headers, "").await;
+                assert_eq!(status, wanted, "{path}: {body}");
+            }
+        }
+    }
+
+    // Asking who one is takes a try as well, with a wrong password or a
+    // wrong cookie. Fetching the page takes none.
+    let stale = rise_server::stats_api::sign_session("another-password", rise_server::unix_now());
+    let stale = format!("rise_stats_session={stale}");
+    for (from, brought) in [
+        ("203.0.113.97", ("Authorization", "Bearer another-password")),
+        ("203.0.113.96", ("Cookie", stale.as_str())),
+    ] {
+        let headers = [brought, ("X-Real-IP", from)];
+        if brought.0 == "Cookie" {
+            for _ in 0..12 {
+                assert_eq!(stats_json(addr, "GET", "/stats", &headers, "").await.0, 200);
+            }
+        }
+        for _ in 0..10 {
+            let (status, _, me) = stats_json(addr, "GET", "/stats/api/auth/me", &headers, "").await;
+            assert_eq!((status, &me["authenticated"]), (200, &false.into()), "{me}");
+        }
+        let (status, _, body) = stats_json(addr, "GET", "/stats/api/auth/me", &headers, "").await;
+        assert_eq!(status, 429, "{body}");
+    }
+    scratch.remove().await;
+}
+
+/// The stats pages read every match number a report can hold.
+#[tokio::test]
+#[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
+async fn stats_read_the_largest_match_number() {
+    let scratch = Scratch::new("number").await;
+    let server = start_keeping(&scratch).await;
+    let store = rise_server::events::Store::new(&scratch.url()).unwrap();
+    store.prepare().await.unwrap();
+    let begun = match_start(
+        u32::MAX,
+        "skirmish",
+        "islands",
+        1,
+        1,
+        "hard",
+        "capital",
+        "koreans",
+        "sejong",
+    );
+    let at = rise_server::unix_now() - 60;
+    keep_event(&store, at, &hex32('a'), &session_hex('a'), begun).await;
+    let right = basic(STATS_TOKEN);
+    for page in ["overview", "gameplay", "performance", "retention"] {
+        let path = format!("/stats/api/{page}?days=7");
+        let headers = [("Authorization", right.as_str())];
+        let (status, _, body) = stats_json(server.addr, "GET", &path, &headers, "").await;
+        assert_eq!(status, 200, "{page}: {body}");
+    }
     scratch.remove().await;
 }
 
@@ -3448,7 +3617,14 @@ async fn api(
         .nth(1)
         .and_then(|code| code.parse().ok())
         .unwrap_or(0);
-    (status, head, response[split + 4..].to_vec())
+    let body = &response[split + 4..];
+    // What is sent as it is read comes in pieces.
+    let body = if header_has(&head, "transfer-encoding") {
+        decode_chunked(body)
+    } else {
+        body.to_vec()
+    };
+    (status, head, body)
 }
 
 /// The same, with JSON both ways.
@@ -3793,6 +3969,257 @@ fn single_report(id: MatchId, decided: bool, console: bool) -> String {
         "timeline": null
     })
     .to_string()
+}
+
+/// What a player's copy asks for at the same moment takes the same rows in
+/// the same order: the account's before the copy's and the matches'. So the
+/// second waits for the first, and neither is given up.
+#[tokio::test]
+#[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
+async fn two_requests_of_one_player_wait_in_turn() {
+    let scratch = Scratch::new("turns").await;
+    let server = start_recording(&scratch).await;
+    let addr = server.addr;
+    let ada = key(31);
+    let report = |id| single_report(MatchId::from_random(id), true, false);
+    let (status, _) = api_json(addr, "POST", "/history/single", Some(&ada), &report(3100)).await;
+    assert_eq!(status, 204);
+
+    let pool = scratch.pool().await;
+    for (method, path, body, next) in [
+        (
+            "POST",
+            "/history/single",
+            report(3101),
+            "UPDATE devices SET last_seen_at = now()",
+        ),
+        (
+            "DELETE",
+            "/account",
+            "{}".to_owned(),
+            "UPDATE match_players SET human = human",
+        ),
+    ] {
+        // The first has the account's row, and not yet the next.
+        let mut first = pool.begin().await.unwrap();
+        sqlx::query("UPDATE accounts SET last_seen_at = now()")
+            .execute(&mut *first)
+            .await
+            .unwrap();
+        let second =
+            tokio::spawn(async move { api_json(addr, method, path, Some(&ada), &body).await });
+        scratch.waiting(1).await;
+        sqlx::query(next).execute(&mut *first).await.expect(path);
+        first.commit().await.unwrap();
+        let (status, answer) = second.await.unwrap();
+        assert_eq!(status, 204, "{path}: {answer}");
+    }
+    pool.close().await;
+    scratch.remove().await;
+}
+
+/// Of two that wait for each other the database gives one up. That one is
+/// told to come again, and everybody else goes on being answered.
+#[tokio::test]
+#[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
+async fn one_request_given_up_leaves_the_rest_alone() {
+    let scratch = Scratch::new("givenup").await;
+    let server = start(Config {
+        database_url: Some(scratch.url()),
+        // Long enough to be seen, had the server taken it for gone.
+        database_retry: Duration::from_secs(600),
+        ..quick()
+    })
+    .await;
+    let addr = server.addr;
+    health_until(addr, |health| health["accounts"] == "kept").await;
+    let (ada, ben) = (key(32), key(33));
+    for (id, who) in [(3200, &ada), (3201, &ben)] {
+        let report = single_report(MatchId::from_random(id), true, false);
+        let (status, _) = api_json(addr, "POST", "/history/single", Some(who), &report).await;
+        assert_eq!(status, 204);
+    }
+
+    // Someone holds the copy's row and then wants the account's, which the
+    // server takes first. They have more patience than the server, so it is
+    // the server's that the database gives up.
+    let pool = scratch.pool().await;
+    let mut holding = pool.begin().await.unwrap();
+    for statement in [
+        "SET LOCAL deadlock_timeout = '60s'",
+        "UPDATE devices SET last_seen_at = now()",
+    ] {
+        sqlx::query(statement).execute(&mut *holding).await.unwrap();
+    }
+    let asking =
+        tokio::spawn(async move { api_json(addr, "GET", "/account", Some(&ada), "").await });
+    scratch.waiting(1).await;
+    sqlx::query("UPDATE accounts SET last_seen_at = now()")
+        .execute(&mut *holding)
+        .await
+        .unwrap();
+    holding.commit().await.unwrap();
+    let (status, answer) = asking.await.unwrap();
+    assert_eq!(
+        (status, answer["code"].as_str()),
+        (503, Some("unavailable"))
+    );
+
+    health_until(addr, |health| health["accounts"] == "kept").await;
+    let (status, page) = api_json(addr, "GET", "/history", Some(&ben), "").await;
+    assert_eq!(status, 200, "{page}");
+    pool.close().await;
+    scratch.remove().await;
+}
+
+/// Deleting an account takes the matches that only it held, and looks at no
+/// others: what nobody holds for another reason is for the cleaning.
+#[tokio::test]
+#[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
+async fn deleting_an_account_takes_its_own_matches() {
+    use rise_server::accounts::{key_hash, SingleKept, Store};
+
+    // No server, whose cleaning would come in between.
+    let scratch = Scratch::new("own").await;
+    let store = Store::new(&scratch.url()).unwrap();
+    store.prepare().await.unwrap();
+    let (ada, ben) = (key(38), key(39));
+    for (who, id) in [(&ada, 3800), (&ben, 3900)] {
+        let report = single_report(MatchId::from_random(id), true, false);
+        let report = serde_json::from_str(&report).unwrap();
+        let now = rise_server::unix_now();
+        let kept = store.keep_single(&key_hash(who), "web", &report, now).await;
+        assert_eq!(kept, Ok(SingleKept::Kept));
+    }
+    // Three more of Ada's, the first of which nobody holds any longer.
+    scratch.played(&ada, 1..4).await;
+    let let_go = "UPDATE match_players SET account_id = NULL
+                  WHERE match_id IN (SELECT id FROM matches WHERE started_at = to_timestamp(60))";
+    scratch.run(let_go.to_owned()).await;
+
+    let deleted = store.delete_account(&key_hash(&ada), None).await;
+    assert_eq!(deleted, Ok(Ok(())));
+    let (all, bens) = (
+        "SELECT COUNT(*) FROM matches",
+        "SELECT COUNT(*) FROM match_players WHERE account_id IS NOT NULL",
+    );
+    assert_eq!(scratch.number(all).await, 2);
+    assert_eq!(scratch.number(bens).await, 1);
+    scratch.remove().await;
+}
+
+/// The timeline of a match over before the first sample.
+const TIMELINE: &str = r#"{"every":10,"players":[1,2],"samples":[],"ages":[]}"#;
+
+/// A history of a few hundred matches is downloaded whole, each with its
+/// timeline, oldest first. An account's downloads go one at a time, and one
+/// network asks for a few an hour.
+#[tokio::test]
+#[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
+async fn a_long_history_is_downloaded_whole_and_in_turn() {
+    let scratch = Scratch::new("export").await;
+    let server = start_recording(&scratch).await;
+    let addr = server.addr;
+    let ada = key(34);
+    let export = move |from: &'static str| async move {
+        let headers = [("X-Real-IP", from)];
+        let (status, _, body) =
+            api(addr, "GET", "/account/export", Some(&ada), &headers, b"").await;
+        let held: serde_json::Value = serde_json::from_slice(&body).expect("whole JSON");
+        (status, held)
+    };
+    let (here, elsewhere) = ("203.0.113.41", "203.0.113.42");
+
+    // Nothing is held for a stranger.
+    let nothing = serde_json::json!({ "account": null, "matches": [] });
+    assert_eq!(export(here).await, (200, nothing));
+
+    let report = single_report(MatchId::from_random(3400), true, false);
+    let (status, _) = api_json(addr, "POST", "/history/single", Some(&ada), &report).await;
+    assert_eq!(status, 204);
+    scratch.played(&ada, 1..301).await;
+    let (status, held) = export(here).await;
+    assert_eq!(status, 200);
+    assert_eq!(held["devices"].as_array().map(Vec::len), Some(1));
+    let matches = held["matches"].as_array().expect("matches");
+    assert_eq!(matches.len(), 301);
+    let with_timeline = matches.iter().filter(|m| m["timeline"].is_object());
+    assert_eq!(with_timeline.count(), 300);
+    assert!(matches.is_sorted_by_key(|m| m["entry"]["started_at"].as_i64().unwrap()));
+
+    // While one is on its way, there is no other for the same account.
+    let pool = scratch.pool().await;
+    let mut holding = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE match_timelines")
+        .execute(&mut *holding)
+        .await
+        .unwrap();
+    let first = tokio::spawn(export(here));
+    scratch.waiting(1).await;
+    let (status, refusal) = export(elsewhere).await;
+    assert_eq!((status, refusal["code"].as_str()), (429, Some("slow_down")));
+    holding.commit().await.unwrap();
+    assert_eq!(first.await.unwrap().0, 200);
+
+    // Those were two of the five a network has.
+    for _ in 0..3 {
+        assert_eq!(export(here).await.0, 200);
+    }
+    assert_eq!(export(here).await.0, 429);
+    assert_eq!(export(elsewhere).await.0, 200);
+    pool.close().await;
+    scratch.remove().await;
+}
+
+/// An account holds its newest single-player matches and the timelines of
+/// the newest of them, and so does one that a guest's were brought into. A
+/// match played with others stays: it is theirs too.
+#[tokio::test]
+#[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
+async fn an_account_holds_its_newest_matches() {
+    use rise_server::accounts::{key_hash, SingleKept, Store, MOST_SINGLE, MOST_TIMELINES};
+    use rise_server::mail::Purpose;
+
+    const SINGLE: &str = "SELECT COUNT(*) FROM matches WHERE kind = 'single'";
+    const TIMELINES: &str = "SELECT COUNT(*) FROM match_timelines";
+    let scratch = Scratch::new("newest").await;
+    let store = Store::new(&scratch.url()).unwrap();
+    store.prepare().await.unwrap();
+    let keep = async |key: &DeviceKey, id: u128| {
+        let report = single_report(MatchId::from_random(id), true, false);
+        let mut report: protocol::history::SingleReport = serde_json::from_str(&report).unwrap();
+        report.timeline = serde_json::from_str(TIMELINE).unwrap();
+        let kept = store
+            .keep_single(&key_hash(key), "web", &report, 2_000_000_000)
+            .await;
+        assert_eq!(kept, Ok(SingleKept::Kept));
+    };
+    let (ada, ben) = (key(36), key(37));
+    keep(&ada, 3600).await;
+    scratch.played(&ada, 1..MOST_SINGLE + 6).await;
+    scratch
+        .run("UPDATE matches SET kind = 'multiplayer' WHERE started_at = to_timestamp(60)".into())
+        .await;
+    keep(&ada, 3601).await;
+    assert_eq!(scratch.number(SINGLE).await, MOST_SINGLE);
+    assert_eq!(scratch.number(TIMELINES).await, MOST_TIMELINES + 1);
+
+    keep(&ben, 3700).await;
+    scratch.played(&ben, 20_000..20_500).await;
+    for copy in [&ada, &ben] {
+        let (copy, email) = (key_hash(copy), "ada@example.com");
+        let codes = store.ask_codes(&copy, Some(email), Purpose::SignIn).await;
+        let codes = codes.unwrap().unwrap();
+        let account = store.sign_in(&copy, "web", email, &codes[0].code).await;
+        assert!(matches!(account, Ok(Ok(_))), "{account:?}");
+    }
+    assert_eq!(scratch.number(SINGLE).await, MOST_SINGLE);
+    assert_eq!(scratch.number(TIMELINES).await, MOST_TIMELINES + 1);
+    // The newest of both, and the one with others.
+    let kept = "SELECT COUNT(*) FROM matches WHERE kind = 'multiplayer'
+                OR started_at > to_timestamp(60 * 20000 - 1)";
+    assert_eq!(scratch.number(kept).await, 1 + 500 + 3);
+    scratch.remove().await;
 }
 
 /// Anyone can report a single-player match, under a key made up on the
