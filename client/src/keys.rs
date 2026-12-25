@@ -597,8 +597,9 @@ pub fn learn(
         let Some(print) = print_of(&press.logical_key) else {
             continue;
         };
-        // Settings that change are saved: only when this is news.
-        if settings.keys.print(press.key_code) != print {
+        // Settings that change are saved: only when this is news, and never
+        // for a key no action can have (the numbers, pressed all the time).
+        if id_of(press.key_code).is_some() && settings.keys.print(press.key_code) != print {
             settings.keys.learn(press.key_code, &print);
         }
     }
@@ -769,6 +770,53 @@ mod tests {
         assert_eq!(print_of(&Key::Dead(Some('^'))).as_deref(), Some("^"));
         assert_eq!(print_of(&Key::Dead(None)), None);
         assert_eq!(print_of(&Key::Enter), None);
+    }
+
+    #[test]
+    fn a_number_key_leaves_the_settings_alone() {
+        #[derive(Resource, Default)]
+        struct Written(u32);
+        let mut app = App::new();
+        app.add_message::<KeyboardInput>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<Settings>()
+            .init_resource::<Written>()
+            .add_systems(
+                Update,
+                // Settings that change are written to the disk.
+                (
+                    learn,
+                    |settings: Res<Settings>, mut written: ResMut<Written>| {
+                        written.0 += u32::from(settings.is_changed());
+                    },
+                )
+                    .chain(),
+            );
+        app.update();
+        let mut press = |key_code, print: &str| {
+            let before = app.world().resource::<Written>().0;
+            app.world_mut().write_message(KeyboardInput {
+                key_code,
+                logical_key: Key::Character(print.into()),
+                state: bevy::input::ButtonState::Pressed,
+                text: None,
+                repeat: false,
+                window: Entity::PLACEHOLDER,
+            });
+            app.update();
+            app.world().resource::<Written>().0 - before
+        };
+        // The control groups, on a US and a French keyboard.
+        for (key, print) in [
+            (KeyCode::Digit1, "1"),
+            (KeyCode::Digit1, "&"),
+            (KeyCode::Numpad1, "1"),
+        ] {
+            assert_eq!(press(key, print), 0, "{key:?} {print}");
+        }
+        assert_eq!(press(KeyCode::KeyA, "a"), 0);
+        assert_eq!(press(KeyCode::KeyA, "q"), 1);
+        assert_eq!(press(KeyCode::KeyA, "q"), 0);
     }
 
     #[test]

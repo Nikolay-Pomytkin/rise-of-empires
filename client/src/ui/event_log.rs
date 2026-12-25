@@ -363,8 +363,11 @@ pub fn reset_event_log(mut log: ResMut<EventLog>) {
 }
 
 /// Add a line for whatever happened since the last snapshot looked at.
+///
+/// By the game's clock, which a stall moves by a moment at most: a match in a
+/// background tab stands still, and its lines are there on coming back.
 pub fn track_events(
-    time: Res<Time<Real>>,
+    time: Res<Time>,
     state: Res<State<crate::game_state::GameState>>,
     session: NonSend<SimSession>,
     cities: Res<CityNames>,
@@ -637,6 +640,37 @@ mod tests {
             rare: &|rare| format!("{rare:?}"),
             taken_back: &NONE,
         }
+    }
+
+    #[test]
+    fn lines_wait_while_the_game_sleeps_in_a_background_tab() {
+        use bevy::time::TimeUpdateStrategy;
+        use std::time::Duration;
+        let mut session = SimSession::default();
+        session.start_skirmish(20, 31, &shared::SkirmishSetup::default());
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(State::new(crate::game_state::GameState::InGame))
+            .insert_non_send(session)
+            .init_resource::<CityNames>()
+            .init_resource::<EventLog>()
+            .add_message::<Told>()
+            .add_systems(Update, track_events);
+        let mut frame = |seconds: f32| {
+            let passes = TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(seconds));
+            app.insert_resource(passes);
+            app.update();
+            let mut log = app.world_mut().resource_mut::<EventLog>();
+            if log.lines.is_empty() {
+                log.note("Match autosaved", false);
+            }
+            (log.clock - log.lines[0].2) as f32
+        };
+        frame(0.02);
+        assert!((frame(0.1) - 0.1).abs() < 1e-3);
+        // No frame is drawn for ten minutes, and the match stands still.
+        let age = frame(600.0);
+        assert!(age < SHOWN - FADE, "gone after {age} seconds");
     }
 
     #[test]
