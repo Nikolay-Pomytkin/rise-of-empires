@@ -8,38 +8,40 @@
 //! body, its team colours, its silhouette, its fall) goes on being an
 //! ordinary [`Sprite`] and needs to know nothing of this.
 //!
-//! Everyone on a sheet in the same tint shares one material, and the
-//! instance's tag says which cell to draw and how solid. The engine makes a
+//! All units share two such materials, so that they are drawn together
+//! however many kinds there are: one for bodies, and one for what keeps its
+//! colour after dark. What each unit in view is drawn from is copied into the
+//! [`album`], and its tag says where that is ([`deal`]). The engine makes a
 //! material for every frame of every animation instead.
 //!
 //! A build in a checkout has the original sheets, in full colour. They come
 //! the same way, and the engine draws them as it does any other picture.
 
+mod album;
 mod arrivals;
+mod ink;
 
-use std::collections::HashMap;
-use std::sync::{Arc, Weak};
+use std::any::TypeId;
 
 use bevy::app::MainScheduleOrder;
-use bevy::asset::StrongHandle;
-use bevy::core_pipeline::core_2d::Transparent2d;
+use bevy::asset::AssetMut;
+use bevy::camera::visibility::{VisibilitySystems, VisibleEntities};
+use bevy::ecs::change_detection::Tick;
 use bevy::ecs::schedule::ScheduleLabel;
-use bevy::math::FloatOrd;
 use bevy::mesh::{MeshTag, MeshVertexBufferLayoutRef};
 use bevy::platform::time::Instant;
 use bevy::prelude::*;
-use bevy::render::render_phase::ViewSortedRenderPhases;
 use bevy::render::render_resource::{
     AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError,
 };
-use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::shader::ShaderRef;
 use bevy::sprite::Anchor;
 use bevy::sprite_render::{
     AlphaMode2d, Material2d, Material2dKey, Material2dPipeline, Material2dPlugin,
-    RenderMesh2dInstances, SpriteMeshMaterial,
+    SpriteMeshMaterial,
 };
 
+use album::{Album, Given, Look, Sheet};
 pub(super) use arrivals::{Picture, Sheets, Wanted};
 use arrivals::{SheetFile, SheetFileLoader};
 
@@ -62,21 +64,15 @@ impl Plugin for SheetPlugin {
         app.init_asset::<SheetFile>()
             .init_asset_loader::<SheetFileLoader>()
             .init_asset::<Dressed>()
-            .add_plugins(Material2dPlugin::<SheetMaterial>::default())
+            .add_plugins((Material2dPlugin::<SheetMaterial>::default(), album::plugin))
+            .init_resource::<Dress>()
             .add_systems(PreUpdate, bring_in)
             .init_schedule(DressSprites)
-            .add_systems(DressSprites, dress);
+            .add_systems(DressSprites, dress)
+            .add_systems(PostUpdate, deal.after(VisibilitySystems::CheckVisibility));
         app.world_mut()
             .resource_mut::<MainScheduleOrder>()
             .insert_after(Update, DressSprites);
-        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
-            render_app.add_systems(
-                Render,
-                keep_depth
-                    .after(RenderSystems::Queue)
-                    .before(RenderSystems::PhaseSort),
-            );
-        }
     }
 }
 
@@ -87,6 +83,7 @@ fn bring_in(
     server: Res<AssetServer>,
     mut files: ResMut<Assets<SheetFile>>,
     mut images: ResMut<Assets<Image>>,
+    mut album: ResMut<Album>,
     (state, loading): (Res<State<GameState>>, Res<MatchArtLoading>),
 ) {
     let Some(mut art) = art else { return };
@@ -94,8 +91,9 @@ fn bring_in(
     let art = art.bypass_change_detection();
     let sheets = art.sheets_mut();
     sheets.let_go();
-    if !files.is_empty() {
-        sheets.renew(&mut files, &mut images);
+    if !files.is_empty() && sheets.renew(&mut files, &mut images) {
+        // What was copied from them is of the old ones.
+        album.empty();
     }
     if sheets.all_here() {
         return;
@@ -140,27 +138,19 @@ impl From<&SheetMaterial> for Marking {
     }
 }
 
-/// An 8-bit sheet in one tint. The mesh tag of whatever wears it says which
-/// cell it is drawn from and how solid it is ([`Look::tag`]).
+/// The [`album`]. The mesh tag of whatever wears it says at which place of it
+/// that is, and how solid ([`album::tag`]).
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 #[bind_group_data(Marking)]
 struct SheetMaterial {
     /// Team colours and silhouettes keep their colour after dark.
     marking: bool,
-    /// Linear RGB, and how many cells there are to a row.
-    #[uniform(0)]
-    tint: Vec4,
-    /// The first cell in texels: left, top, width and height.
-    #[uniform(0)]
-    cell: Vec4,
-    /// The sprite in world px: its size, and where its middle is from the
-    /// ground point.
-    #[uniform(0)]
-    quad: Vec4,
+    #[texture(0, dimension = "2d_array")]
+    cells: Handle<Image>,
     #[texture(1)]
-    sheet: Handle<Image>,
-    #[texture(2)]
-    palette: Handle<Image>,
+    palettes: Handle<Image>,
+    #[texture(2, sample_type = "u_int")]
+    looks: Handle<Image>,
 }
 
 impl Material2d for SheetMaterial {
@@ -189,96 +179,71 @@ impl Material2d for SheetMaterial {
     }
 }
 
-/// How a sprite is drawn from its sheet: what its material holds, which it
-/// shares with everyone on the sheet in the same tint, and its own tag.
-#[derive(Clone, Copy, PartialEq, Debug)]
-struct Look {
-    tint: Vec4,
-    cell: Vec4,
-    quad: Vec4,
-    /// Which cell, counted along the rows (the low 16 bits), and how solid
-    /// (the high 16).
-    tag: u32,
+/// What everything drawn from the album wears.
+#[derive(Resource)]
+pub(super) struct Dress {
+    engine: Handle<Dressed>,
+    body: Handle<SheetMaterial>,
+    marking: Handle<SheetMaterial>,
 }
 
-impl Look {
-    /// What the engine works out for a sprite's own material
-    /// (`SpriteMeshMaterial`), with the cell and the opacity apart. `cells`
-    /// is its atlas, and `sheet` the size of its picture.
-    fn of(
-        sprite: &Sprite,
-        anchor: &Anchor,
-        cells: Option<&TextureAtlasLayout>,
-        sheet: UVec2,
-    ) -> Self {
-        let index = sprite.texture_atlas.as_ref().map_or(0, |atlas| atlas.index);
-        let cells = cells.map_or(&[][..], |layout| &layout.textures);
-        let index = index.min(cells.len().saturating_sub(1));
-        let (cell, columns, index) = match (cells, sprite.rect) {
-            // All alike, in rows as wide as the sheet.
-            ([first, ..], None) => {
-                let first = first.as_rect();
-                let columns = (sheet.x as f32 / first.width()).floor().max(1.0);
-                (first, columns, index as u32)
-            }
-            // A part of a cell, or of the whole picture: a cell of its own
-            // (a ship going under shows less and less of itself).
-            (_, part) => {
-                let whole = cells.get(index).map_or(
-                    Rect::from_corners(Vec2::ZERO, sheet.as_vec2()),
-                    URect::as_rect,
-                );
-                let cell = part.map_or(whole, |part| {
-                    Rect::from_corners(whole.min + part.min, whole.min + part.max)
-                });
-                (cell, 1.0, 0)
-            }
-        };
-        let size = sprite.custom_size.unwrap_or(cell.size());
-        let middle = -size * anchor.0;
-        let tint = sprite.color.to_linear();
-        let solid = (tint.alpha.clamp(0.0, 1.0) * 65535.0).round() as u32;
-        Self {
-            tint: Vec4::new(tint.red, tint.green, tint.blue, columns),
-            cell: Vec4::new(cell.min.x, cell.min.y, cell.width(), cell.height()),
-            quad: Vec4::new(size.x, size.y, middle.x, middle.y),
-            tag: (index & 0xffff) | (solid << 16),
-        }
-    }
-}
-
-/// What tells one [`SheetMaterial`] from another.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct Cut {
-    sheet: AssetId<Image>,
-    marking: bool,
-    numbers: [u32; 12],
-}
-
-impl Cut {
-    fn of(sheet: AssetId<Image>, marking: bool, look: &Look) -> Self {
-        let mut numbers = [0; 12];
-        let all = [look.tint, look.cell, look.quad].map(|numbers| numbers.to_array());
-        for (number, value) in numbers.iter_mut().zip(all.as_flattened()) {
-            *number = value.to_bits();
-        }
-        Self {
-            sheet,
+impl FromWorld for Dress {
+    fn from_world(world: &mut World) -> Self {
+        let engine = world.resource_mut::<Assets<Dressed>>().add(Dressed {});
+        let album = world.resource::<Album>();
+        let [body, marking] = [false, true].map(|marking| SheetMaterial {
             marking,
-            numbers,
+            cells: album.cells.clone(),
+            palettes: album.palettes.clone(),
+            looks: album.looks.clone(),
+        });
+        let mut materials = world.resource_mut::<Assets<SheetMaterial>>();
+        Self {
+            engine,
+            body: materials.add(body),
+            marking: materials.add(marking),
         }
     }
 }
 
-/// What [`dress`] knows from one frame to the next.
-#[derive(Default)]
-struct Wardrobe {
-    /// The materials worn by anyone.
-    materials: HashMap<Cut, Weak<StrongHandle>>,
-    dressed: Option<Handle<Dressed>>,
-    /// The sheets that had come, and whether the sun was on, when every
-    /// sprite was last looked at.
-    seen: Option<(u64, bool)>,
+/// The shadow where a unit on foot touches the ground: a [`Sprite`], as its
+/// body is, and drawn in one go with it.
+#[derive(Component)]
+pub(super) struct FootShadow;
+
+impl FootShadow {
+    /// In world px.
+    pub(super) const SIZE: Vec2 = Vec2::new(84.0, 40.0);
+
+    /// What one is made of.
+    pub(super) fn bundle(dress: &Dress) -> impl Bundle {
+        (
+            Self,
+            Sprite::from_color(Color::WHITE, Self::SIZE),
+            SpriteMaterial(dress.engine.clone()),
+            MeshMaterial2d(dress.body.clone()),
+            MeshTag::new(album::shadow_tag()),
+        )
+    }
+}
+
+/// What a sprite looked like when it was given its place in the album, and
+/// which look the place was given to. Only as long as nothing of it has
+/// changed is it still drawn there.
+#[derive(Component, Default)]
+pub(super) struct Dealt {
+    sprite: Tick,
+    anchor: Tick,
+    edition: u32,
+    shown: Rect,
+}
+
+impl Dealt {
+    /// Where from the ground point it is drawn, in world px: the part of its
+    /// sprite that isn't empty.
+    pub(super) fn shown(&self) -> Option<Rect> {
+        (self.edition != 0).then_some(self.shown)
+    }
 }
 
 /// Give each sprite whose picture is an 8-bit sheet its [`SheetMaterial`],
@@ -288,39 +253,41 @@ fn dress(
     mut commands: Commands,
     art: Option<Res<ArtAssets>>,
     sun: Res<Sunlight>,
-    images: Res<Assets<Image>>,
-    layouts: Res<Assets<TextureAtlasLayout>>,
-    mut markers: ResMut<Assets<Dressed>>,
+    dress: Res<Dress>,
+    mut album: ResMut<Album>,
+    mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<SheetMaterial>>,
-    mut wardrobe: Local<Wardrobe>,
-    mut sprites: Query<(
-        Entity,
-        Ref<Sprite>,
-        Ref<Anchor>,
-        Has<TeamLayer>,
-        Has<Silhouette>,
-        Has<SpriteMaterial<Dressed>>,
-        Option<(&mut MeshMaterial2d<SheetMaterial>, &mut MeshTag)>,
-    )>,
+    // The sheets that had come, and whether the sun was on, when every
+    // sprite was last looked at.
+    mut seen: Local<Option<(u64, bool)>>,
+    mut sprites: Query<
+        (
+            Entity,
+            Ref<Sprite>,
+            Has<TeamLayer>,
+            Has<Silhouette>,
+            Has<SpriteMaterial<Dressed>>,
+            Option<&mut MeshMaterial2d<SheetMaterial>>,
+        ),
+        Without<FootShadow>,
+    >,
 ) {
+    // A larger album is another texture, to be bound anew.
+    if album.grow(&mut images) {
+        for material in [&dress.body, &dress.marking] {
+            materials.get_mut(material).map(AssetMut::into_inner);
+        }
+    }
     let Some(sheets) = art.as_ref().map(|art| art.sheets()) else {
         return;
     };
-    let Wardrobe {
-        materials: worn_materials,
-        dressed,
-        seen,
-    } = &mut *wardrobe;
     let now = Some((sheets.arrivals(), sun.enabled));
-    let all = std::mem::replace(seen, now) != now;
-    worn_materials.retain(|_, material| material.strong_count() > 0);
-    let dressed = dressed.get_or_insert_with(|| markers.add(Dressed {}));
-
-    for (entity, sprite, anchor, team, silhouette, was_dressed, worn) in &mut sprites {
-        if !(all || sprite.is_changed() || anchor.is_changed()) {
+    let all = std::mem::replace(&mut *seen, now) != now;
+    for (entity, sprite, team, silhouette, was_dressed, worn) in &mut sprites {
+        if !(all || sprite.is_changed()) {
             continue;
         }
-        let palette = match sheets.picture(sprite.image.id()) {
+        let here = match sheets.picture(sprite.image.id()) {
             // An ordinary picture: the engine sees to it.
             None | Some(Picture::FullColour) => {
                 if was_dressed {
@@ -328,12 +295,13 @@ fn dress(
                         SpriteMaterial<Dressed>,
                         MeshMaterial2d<SheetMaterial>,
                         MeshTag,
+                        Dealt,
                     )>();
                 }
                 continue;
             }
-            Some(Picture::Coming | Picture::Missing) => None,
-            Some(Picture::Indexed(palette)) => Some(palette),
+            Some(Picture::Coming | Picture::Missing) => false,
+            Some(Picture::Indexed(_)) => true,
         };
         if !was_dressed {
             commands
@@ -342,71 +310,95 @@ fn dress(
                     SpriteMaterial<PreserveColor>,
                     MeshMaterial2d<SpriteMeshMaterial>,
                 )>()
-                .try_insert(SpriteMaterial(dressed.clone()));
+                .try_insert(SpriteMaterial(dress.engine.clone()));
         }
-        let picture = images.get(sprite.image.id());
-        let Some((palette, picture)) = palette.zip(picture) else {
-            if worn.is_some() {
-                commands
-                    .entity(entity)
-                    .try_remove::<(MeshMaterial2d<SheetMaterial>, MeshTag)>();
-            }
-            continue;
+        let material = if sun.enabled && (team || silhouette) {
+            &dress.marking
+        } else {
+            &dress.body
         };
-        let cells = sprite.texture_atlas.as_ref();
-        let cells = cells.and_then(|atlas| layouts.get(&atlas.layout));
-        let look = Look::of(&sprite, &anchor, cells, picture.size());
-        let marking = sun.enabled && (team || silhouette);
-        let cut = Cut::of(sprite.image.id(), marking, &look);
-        let shared = worn_materials.get(&cut).and_then(Weak::upgrade);
-        let material = shared.map(Handle::Strong).unwrap_or_else(|| {
-            let material = materials.add(SheetMaterial {
-                marking,
-                tint: look.tint,
-                cell: look.cell,
-                quad: look.quad,
-                sheet: sprite.image.clone(),
-                palette: palette.clone(),
-            });
-            if let Handle::Strong(strong) = &material {
-                worn_materials.insert(cut, Arc::downgrade(strong));
-            }
-            material
-        });
         match worn {
-            Some((mut wears, mut tag)) => {
-                if wears.0 != material {
-                    wears.0 = material;
-                }
-                if tag.value != look.tag {
-                    tag.value = look.tag;
-                }
-            }
-            None => {
+            Some(_) if !here => {
                 commands
                     .entity(entity)
-                    .try_insert((MeshMaterial2d(material), MeshTag::new(look.tag)));
+                    .try_remove::<(MeshMaterial2d<SheetMaterial>, MeshTag, Dealt)>();
             }
+            None if here => {
+                commands.entity(entity).try_insert((
+                    MeshMaterial2d(material.clone()),
+                    MeshTag::default(),
+                    Dealt::default(),
+                ));
+            }
+            Some(mut wears) if wears.0 != *material => wears.0 = material.clone(),
+            _ => {}
         }
     }
 }
 
-/// Draw everything transparent at the depth it is at now. The engine notes
-/// it when a sprite is given a material and not again: enough while every
-/// new frame of an animation is a new material, but a unit walking on in
-/// the same one would stay behind what it has passed.
-fn keep_depth(
-    mut phases: ResMut<ViewSortedRenderPhases<Transparent2d>>,
-    instances: Res<RenderMesh2dInstances>,
+/// Give everyone in view who is drawn from a sheet their place in the album.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn deal(
+    art: Option<Res<ArtAssets>>,
+    sun: Res<Sunlight>,
+    images: Res<Assets<Image>>,
+    layouts: Res<Assets<TextureAtlasLayout>>,
+    mut album: ResMut<Album>,
+    cameras: Query<&VisibleEntities, With<Camera2d>>,
+    mut worn: Query<(Ref<Sprite>, Ref<Anchor>, &mut MeshTag, &mut Dealt)>,
+    mut new: Local<Vec<(Entity, Look)>>,
 ) {
-    for phase in phases.values_mut() {
-        for item in phase.items.values_mut() {
-            if let Some(instance) = instances.get(&item.entity.1) {
-                let depth = instance.transforms.world_from_local.translation.z;
-                item.sort_key = FloatOrd(depth);
-            }
+    let Some(sheets) = art.as_ref().map(|art| art.sheets()) else {
+        return;
+    };
+    album.turn();
+    let (hour, on) = sun.drawn();
+    album.light(hour, on);
+    // First whoever has a place, or whose look has. What nobody has asked for
+    // by then may go to make room.
+    let place_of = |tag: &MeshTag| (tag.value & 0xffff) as u16;
+    for entity in cameras.iter().flat_map(|it| it.get(TypeId::of::<Mesh2d>())) {
+        let Ok((sprite, anchor, mut tag, mut dealt)) = worn.get_mut(*entity) else {
+            continue;
+        };
+        let ticks = (sprite.last_changed(), anchor.last_changed());
+        if ticks == (dealt.sprite, dealt.anchor) && album.keep(place_of(&tag), dealt.edition) {
+            continue;
         }
+        let cells = sprite.texture_atlas.as_ref();
+        let cells = cells.and_then(|atlas| layouts.get(&atlas.layout));
+        let size = images.get(&sprite.image).map_or(UVec2::ONE, Image::size);
+        let look = Look::of(&sprite, &anchor, cells, size);
+        (dealt.sprite, dealt.anchor) = ticks;
+        let given = album.find(&look);
+        if given.is_none() {
+            new.push((*entity, look));
+        }
+        give(given, &sprite, &mut tag, &mut dealt);
     }
+    for (entity, look) in new.drain(..) {
+        let Ok((sprite, _, mut tag, mut dealt)) = worn.get_mut(entity) else {
+            continue;
+        };
+        let given = album.find(&look).or_else(|| {
+            let Some(Picture::Indexed(key)) = sheets.picture(sprite.image.id()) else {
+                return None;
+            };
+            let size = images.get(&sprite.image)?.size();
+            album.add(&look, &Sheet { size, key })
+        });
+        give(given, &sprite, &mut tag, &mut dealt);
+    }
+}
+
+/// Have a sprite drawn at the place it is `given`, or not at all.
+fn give(given: Option<Given>, sprite: &Sprite, tag: &mut MeshTag, dealt: &mut Dealt) {
+    let (place, edition, shown) = given.map_or((0, 0, Rect::EMPTY), |given| {
+        (given.place, given.edition, given.shown)
+    });
+    tag.value = album::tag(place, sprite.color.alpha());
+    dealt.edition = edition;
+    dealt.shown = shown;
 }
 
 #[cfg(test)]
@@ -419,92 +411,6 @@ mod tests {
     }
 
     const SHEET: UVec2 = UVec2::new(160, 200);
-
-    fn cell(index: usize) -> Sprite {
-        Sprite {
-            texture_atlas: Some(TextureAtlas {
-                layout: Handle::default(),
-                index,
-            }),
-            custom_size: Some(Vec2::new(20.0, 25.0)),
-            ..default()
-        }
-    }
-
-    /// Where the shader finds the corners of a sprite in its sheet, and in
-    /// the world: `shaders/sheet.wesl`.
-    fn corners(look: &Look) -> (Rect, Rect) {
-        let index = look.tag & 0xffff;
-        let columns = look.tint.w as u32;
-        let place = UVec2::new(index % columns, index / columns).as_vec2();
-        let size = look.cell.zw();
-        let from = look.cell.xy() + place * size;
-        let world = Rect::from_center_size(look.quad.zw(), look.quad.xy());
-        (Rect::from_corners(from, from + size), world)
-    }
-
-    #[test]
-    fn every_frame_of_a_clip_shares_a_material() {
-        let grid = grid();
-        let anchor = Anchor(Vec2::new(0.1, -0.3));
-        let looks: Vec<Look> = (0..16)
-            .map(|index| Look::of(&cell(index), &anchor, Some(&grid), SHEET))
-            .collect();
-        let sheet = AssetId::default();
-        for (index, look) in looks.iter().enumerate() {
-            assert!(Cut::of(sheet, false, look) == Cut::of(sheet, false, &looks[0]));
-            let (from, to) = corners(look);
-            assert_eq!(from, grid.textures[index].as_rect());
-            // Held by a point right of its middle and near its foot.
-            assert_eq!(to.size(), Vec2::new(20.0, 25.0));
-            assert_eq!(to.center(), Vec2::new(-2.0, 7.5));
-            assert_eq!(look.tag >> 16, 65535);
-        }
-        // Team colours by night are drawn another way.
-        assert!(Cut::of(sheet, false, &looks[0]) != Cut::of(sheet, true, &looks[0]));
-    }
-
-    #[test]
-    fn fading_leaves_the_material_alone_and_another_tint_does_not() {
-        let grid = grid();
-        let look = |color: Color| {
-            let sprite = Sprite { color, ..cell(3) };
-            Look::of(&sprite, &Anchor::CENTER, Some(&grid), SHEET)
-        };
-        let cut = |look: &Look| Cut::of(AssetId::default(), false, look);
-        let solid = look(Color::WHITE);
-        let half = look(Color::WHITE.with_alpha(0.5));
-        assert!(cut(&solid) == cut(&half));
-        assert_eq!((solid.tag >> 16, half.tag >> 16), (65535, 32768));
-        assert_eq!(solid.tag & 0xffff, half.tag & 0xffff);
-        // Brighter than white, as a player's colour may be.
-        let bright = look(Color::LinearRgba(LinearRgba::new(1.3, 0.2, 0.0, 1.0)));
-        assert!(cut(&solid) != cut(&bright));
-        assert_eq!(bright.tint.xyz(), Vec3::new(1.3, 0.2, 0.0));
-    }
-
-    #[test]
-    fn a_ship_going_under_shows_the_top_of_its_cell() {
-        let grid = grid();
-        // `casualties` cuts the cell out of the whole sheet.
-        let whole = grid.textures[6].as_rect();
-        let part = Rect::from_corners(whole.min, whole.min + Vec2::new(40.0, 12.5));
-        let sinking = Sprite {
-            rect: Some(part),
-            custom_size: Some(Vec2::new(20.0, 6.25)),
-            texture_atlas: None,
-            ..default()
-        };
-        let look = Look::of(&sinking, &Anchor::CENTER, None, SHEET);
-        assert_eq!(corners(&look).0, part);
-        // A part of an atlas cell is measured from that cell.
-        let sinking = Sprite {
-            rect: Some(Rect::new(0.0, 0.0, 40.0, 12.5)),
-            ..cell(6)
-        };
-        let look = Look::of(&sinking, &Anchor::CENTER, Some(&grid), SHEET);
-        assert_eq!(corners(&look).0, part);
-    }
 
     /// The game with the engine's own sprites, and ours.
     struct Page {
@@ -533,6 +439,7 @@ mod tests {
             .init_resource::<Sunlight>()
             .add_systems(Startup, super::super::load_art_assets)
             .add_systems(Update, sunlight::protect_colors);
+            app.world_mut().spawn(Camera2d);
             app.update();
             let mut art = app.world_mut().resource_mut::<ArtAssets>();
             let sheet = art.sheets_mut().ask("sheet.png");
@@ -558,25 +465,59 @@ mod tests {
             art.sheets_mut().arrive(self.sheet.id());
         }
 
+        /// In view.
         fn unit(&mut self, index: usize) -> Entity {
             let layout = self.app.world().resource::<AssetServer>().add(grid());
-            let mut sprite = cell(index);
-            sprite.image = self.sheet.clone();
-            sprite.texture_atlas.as_mut().unwrap().layout = layout;
-            self.app.world_mut().spawn(sprite).id()
+            let sprite = Sprite {
+                image: self.sheet.clone(),
+                texture_atlas: Some(TextureAtlas { layout, index }),
+                custom_size: Some(Vec2::new(20.0, 25.0)),
+                ..default()
+            };
+            let unit = self.app.world_mut().spawn(sprite).id();
+            self.show(unit, true);
+            unit
         }
 
-        /// Its sheet material and tag, and whether the engine made it one.
-        fn wears(&self, entity: Entity) -> (Option<(AssetId<SheetMaterial>, u32)>, bool) {
+        /// Have the camera see `entity`, or lose sight of it.
+        fn show(&mut self, entity: Entity, seen: bool) {
+            let world = self.app.world_mut();
+            let mut cameras = world.query_filtered::<&mut VisibleEntities, With<Camera2d>>();
+            let mut visible = cameras.single_mut(world).unwrap();
+            let visible = visible.get_mut(TypeId::of::<Mesh2d>());
+            visible.retain(|it| *it != entity);
+            if seen {
+                visible.push(entity);
+            }
+        }
+
+        /// Turn a unit to another frame.
+        fn turn(&mut self, unit: Entity, index: usize) {
+            let mut sprite = self.app.world_mut().get_mut::<Sprite>(unit).unwrap();
+            sprite.texture_atlas.as_mut().unwrap().index = index;
+        }
+
+        /// Its sheet material, and whether the engine made it one.
+        fn wears(&self, entity: Entity) -> (Option<AssetId<SheetMaterial>>, bool) {
             let entity = self.app.world().entity(entity);
             let ours = entity.get::<MeshMaterial2d<SheetMaterial>>();
-            let tag = entity.get::<MeshTag>();
-            assert_eq!(ours.is_some(), tag.is_some());
+            assert_eq!(ours.is_some(), entity.contains::<MeshTag>());
+            assert_eq!(ours.is_some(), entity.contains::<Dealt>());
             (
-                ours.zip(tag)
-                    .map(|(material, tag)| (material.0.id(), tag.value)),
+                ours.map(|material| material.0.id()),
                 entity.contains::<MeshMaterial2d<SpriteMeshMaterial>>(),
             )
+        }
+
+        /// The cell of the sheet it is drawn from, and how solid it is.
+        fn drawn(&self, entity: Entity) -> Option<(usize, u32)> {
+            let tag = self.app.world().entity(entity).get::<MeshTag>()?.value;
+            let album = self.app.world().resource::<Album>();
+            let (sheet, cell) = album.drawn_from(tag)?;
+            assert_eq!(sheet, self.sheet.id());
+            let cells = grid().textures;
+            let cell = cells.iter().position(|it| it.as_rect() == cell);
+            Some((cell.unwrap(), tag >> 16))
         }
 
         fn picture(&self, sheet: &Handle<Image>) -> Picture {
@@ -590,6 +531,8 @@ mod tests {
         }
     }
 
+    const SOLID: u32 = 65535;
+
     #[test]
     fn a_unit_is_drawn_from_its_sheet_and_from_nothing_before_it_comes() {
         let mut page = Page::new();
@@ -602,24 +545,55 @@ mod tests {
         page.arrive();
         page.app.update();
         assert_eq!(page.wears(house), (None, true));
-        let ((first, tag), (second, other)) =
-            (page.wears(one).0.unwrap(), page.wears(two).0.unwrap());
-        assert!(first == second && !page.wears(one).1);
-        assert_eq!((tag, other), (3 | 65535 << 16, 9 | 65535 << 16));
+        let worn = page.wears(one);
+        assert!(worn.0.is_some() && !worn.1);
+        assert_eq!(page.wears(two), worn);
+        assert_eq!(page.drawn(one), Some((3, SOLID)));
+        assert_eq!(page.drawn(two), Some((9, SOLID)));
 
-        // The next frame of its walk is the same material.
+        // The next frame of its walk, and it fades.
+        page.turn(one, 4);
+        page.app.update();
+        assert_eq!(page.drawn(one), Some((4, SOLID)));
         let mut sprite = page.app.world_mut().get_mut::<Sprite>(one).unwrap();
-        sprite.texture_atlas.as_mut().unwrap().index = 4;
+        sprite.color.set_alpha(0.5);
         page.app.update();
-        assert_eq!(page.wears(one).0, Some((first, 4 | 65535 << 16)));
-        // Once nobody wears it, it goes.
-        for unit in [one, two] {
-            page.app.world_mut().entity_mut(unit).despawn();
-        }
+        assert_eq!(page.drawn(one), Some((4, 32768)));
+        assert_eq!(page.wears(one), worn);
+    }
+
+    #[test]
+    fn only_what_is_in_view_has_a_place_and_it_is_right_when_it_comes_back() {
+        let mut page = Page::new();
+        let (one, two) = (page.unit(3), page.unit(9));
+        page.show(two, false);
+        page.arrive();
         page.app.update();
+        assert_eq!(page.drawn(one), Some((3, SOLID)));
+        assert_eq!(page.drawn(two), None);
+        // It turns while nobody sees it, and on the way in.
+        page.show(one, false);
+        page.turn(one, 5);
         page.app.update();
-        let materials = page.app.world().resource::<Assets<SheetMaterial>>();
-        assert!(materials.is_empty());
+        page.show(one, true);
+        page.show(two, true);
+        page.turn(two, 10);
+        page.app.update();
+        assert_eq!(page.drawn(one), Some((5, SOLID)));
+        assert_eq!(page.drawn(two), Some((10, SOLID)));
+        // It is where its anchor says.
+        let shown = |page: &Page| page.app.world().get::<Dealt>(one).unwrap().shown();
+        assert_eq!(shown(&page), Some(Rect::new(-10.0, -12.5, 10.0, 12.5)));
+        *page.app.world_mut().get_mut::<Anchor>(one).unwrap() = Anchor::BOTTOM_LEFT;
+        page.app.update();
+        assert_eq!(shown(&page), Some(Rect::new(0.0, 0.0, 20.0, 25.0)));
+        // Its place may have gone to somebody else meanwhile.
+        page.show(one, false);
+        page.app.world_mut().resource_mut::<Album>().empty();
+        page.app.update();
+        page.show(one, true);
+        page.app.update();
+        assert_eq!(page.drawn(one), Some((5, SOLID)));
     }
 
     #[test]
@@ -636,8 +610,9 @@ mod tests {
             page.app.world_mut().resource_mut::<Sunlight>().enabled = enabled;
             page.app.update();
             let (worn, engines) = page.wears(team);
-            assert!(!engines && page.marking(worn.unwrap().0) == enabled);
-            assert!(!page.marking(page.wears(body).0.unwrap().0));
+            assert!(!engines && page.marking(worn.unwrap()) == enabled);
+            assert!(!page.marking(page.wears(body).0.unwrap()));
+            assert_eq!(page.drawn(team), Some((0, SOLID)));
             let entity = page.app.world().entity(team);
             assert!(!entity.contains::<SpriteMaterial<PreserveColor>>());
         }
@@ -657,6 +632,48 @@ mod tests {
         page.app.world_mut().get_mut::<Sprite>(unit).unwrap().image = sheet;
         page.app.update();
         assert!(page.wears(unit).0.is_some() && !page.wears(unit).1);
+        assert_eq!(page.drawn(unit), Some((0, SOLID)));
+    }
+
+    #[test]
+    fn a_larger_album_is_bound_anew() {
+        let mut page = Page::new();
+        let unit = page.unit(3);
+        page.arrive();
+        page.app.update();
+        let bound = |page: &mut Page| {
+            page.app.update();
+            let world = page.app.world_mut();
+            let mut events = world.resource_mut::<Messages<AssetEvent<SheetMaterial>>>();
+            let changed = |event: &AssetEvent<_>| matches!(event, AssetEvent::Modified { .. });
+            events.drain().filter(changed).count()
+        };
+        bound(&mut page);
+        assert_eq!(bound(&mut page), 0);
+        page.app.world_mut().resource_mut::<Album>().crowd();
+        assert_eq!(bound(&mut page), 2);
+        assert_eq!(bound(&mut page), 0);
+        assert_eq!(page.drawn(unit), Some((3, SOLID)));
+    }
+
+    #[test]
+    fn a_shadow_at_a_units_feet_is_drawn_with_the_bodies() {
+        let mut page = Page::new();
+        let unit = page.unit(0);
+        let shadow = FootShadow::bundle(page.app.world().resource::<Dress>());
+        let shadow = page.app.world_mut().spawn(shadow).id();
+        page.show(shadow, true);
+        page.arrive();
+        page.app.update();
+        page.app.update();
+        let entity = page.app.world().entity(shadow);
+        let material = entity.get::<MeshMaterial2d<SheetMaterial>>().unwrap();
+        assert_eq!(Some(material.0.id()), page.wears(unit).0);
+        assert!(!entity.contains::<MeshMaterial2d<SpriteMeshMaterial>>());
+        assert_eq!(entity.get::<MeshTag>().unwrap().value, album::shadow_tag());
+        // The engine gives both the same mesh.
+        let mesh = |entity: Entity| page.app.world().get::<Mesh2d>(entity).unwrap().0.id();
+        assert_eq!(mesh(shadow), mesh(unit));
     }
 
     #[test]
