@@ -84,7 +84,7 @@ impl Casualty {
         match &self.pose {
             Pose::Fall(sheet, row) => {
                 let frame = ((t * sheet.fps) as usize).min(sheet.frames - 1);
-                show_frame(sprite, anchor, sheet, *row, frame);
+                show_frame(&mut *sprite, anchor, sheet, *row, frame);
                 if frame + 1 == sheet.frames {
                     transform.translation.z = layers::GROUND_DECAL + 0.1;
                 }
