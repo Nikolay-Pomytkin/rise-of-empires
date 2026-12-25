@@ -48,6 +48,10 @@ pub struct Config {
     pub max_matches: usize,
     /// How long a dropped player's seat is held for them.
     pub reconnect_grace: Duration,
+    /// How long matches may go on once the server is asked to stop
+    /// (`drain`): none, unless `DRAIN_SECONDS` says so or the host does
+    /// ([`STOPPING_TAKES`]). It stops sooner once nobody plays.
+    pub drain: Duration,
     /// Simulation ticks per second.
     pub tick_rate: u32,
     /// How long a connection may have nothing to carry before the server
@@ -119,6 +123,13 @@ pub const CLOUDFLARE_API_URL: &str = "https://api.cloudflare.com/client/v4";
 /// Resend's API for sending one email.
 pub const RESEND_URL: &str = "https://api.resend.com/emails";
 
+/// What stopping itself takes, at most: ending the matches, writing their
+/// records (`shutdown_wait`), closing the connections. Where the host says
+/// how long it leaves between asking a server to stop and killing it
+/// (Railway's `RAILWAY_DEPLOYMENT_DRAINING_SECONDS`), matches may go on for
+/// all of that but this.
+pub const STOPPING_TAKES: Duration = Duration::from_secs(10);
+
 /// The shortest stats password taken: the page is on the open internet.
 pub const MIN_STATS_TOKEN: usize = 16;
 /// The shortest `EDGE_SECRET` the server starts with.
@@ -137,6 +148,7 @@ impl Default for Config {
             max_lobbies_per_address: 16,
             max_matches: 50,
             reconnect_grace: Duration::from_secs(300),
+            drain: Duration::ZERO,
             tick_rate: 20,
             keep_alive: Duration::from_secs(30),
             database_url: None,
@@ -235,6 +247,14 @@ impl Config {
         }
         if let Some(seconds) = number(&get, "RECONNECT_GRACE_SECS")? {
             config.reconnect_grace = Duration::from_secs(seconds);
+        }
+        if let Some(seconds) = number(&get, "DRAIN_SECONDS")? {
+            config.drain = Duration::from_secs(seconds);
+        } else if let Some(seconds) = get("RAILWAY_DEPLOYMENT_DRAINING_SECONDS")
+            // The host's setting, not one of ours: it stops no server.
+            .and_then(|text| text.trim().parse().ok())
+        {
+            config.drain = Duration::from_secs(seconds).saturating_sub(STOPPING_TAKES);
         }
         if let Some(rate) = number::<u32>(&get, "TICK_RATE")? {
             if !(1..=60).contains(&rate) {
@@ -514,6 +534,21 @@ mod tests {
         assert_eq!(set.edge_secret.as_deref(), Some(secret));
         assert!(from(&[("EDGE_SECRET", "too-short")]).is_err());
         assert!(from(&[("EDGE_SECRET", "long enough but with spaces in it")]).is_err());
+    }
+
+    #[test]
+    fn matches_go_on_for_as_long_as_the_host_waits() {
+        let drain = |vars: &[(&str, &str)]| from(vars).unwrap().drain.as_secs();
+        assert_eq!(drain(&[]), 0);
+        assert_eq!(drain(&[("DRAIN_SECONDS", "90")]), 90);
+        // What the host leaves, less what stopping takes.
+        let host = "RAILWAY_DEPLOYMENT_DRAINING_SECONDS";
+        assert_eq!(drain(&[(host, "600")]), 590);
+        assert_eq!(drain(&[(host, "4")]), 0);
+        // Ours says it where both are set, and the host's stops nothing.
+        assert_eq!(drain(&[(host, "600"), ("DRAIN_SECONDS", "0")]), 0);
+        assert_eq!(drain(&[(host, "ten minutes")]), 0);
+        assert!(from(&[("DRAIN_SECONDS", "ten minutes")]).is_err());
     }
 
     #[test]
