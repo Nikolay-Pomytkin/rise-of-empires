@@ -734,6 +734,8 @@ fn it_keeps_pace_with_the_largest_army_it_has_seen() {
             let id = table.unit(unit, None);
             let u = table.view.units.iter_mut().find(|u| u.id == id).unwrap();
             (u.owner, u.x) = (owner, if owner == ME { 4.0 } else { 60.0 });
+            // Theirs take none of its room.
+            table.state.population -= u32::from(owner != ME);
         }
     };
     // As many as it wants anyway: its workforce comes next.
@@ -792,7 +794,11 @@ fn with_no_room_for_more_soldiers_it_goes_on_to_its_next_age() {
         let u = table.view.units.iter_mut().find(|u| u.id == id).unwrap();
         (u.owner, u.x) = (PlayerId(3), 60.0);
     }
-    let hard = AiProfile::for_difficulty(AiDifficulty::Hard);
+    // It stays in its city, or another would come first.
+    let hard = AiProfile {
+        expands: false,
+        ..AiProfile::for_difficulty(AiDifficulty::Hard)
+    };
     let next = |table: &Table| {
         let mut short = false;
         let commands = turn_orders_as(table, &hard, |turn| {
@@ -802,10 +808,10 @@ fn with_no_room_for_more_soldiers_it_goes_on_to_its_next_age() {
         assert!(short, "it has fewer than they");
         (trains_army(&commands), researches(&commands))
     };
-    // With four places for them, soldiers come first.
-    table.state.population_cap = table.state.population + 4;
+    // With room for one more, a soldier comes first.
+    table.state.population_cap = table.state.population + 1;
     assert_eq!(next(&table), (true, vec![]));
-    // With three it is as good as full: only the next age brings more room.
+    // With none, only the next age brings any.
     table.state.population_cap -= 1;
     assert_eq!(next(&table), (false, vec!["medieval_age".to_string()]));
 }
