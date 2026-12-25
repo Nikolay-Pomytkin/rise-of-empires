@@ -563,6 +563,9 @@ impl Plugin for NetPlugin {
 }
 
 #[cfg(test)]
+mod line;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::render::TEAM_RGB;
