@@ -1660,6 +1660,33 @@ impl Scratch {
             .await;
     }
 
+    /// Single-player matches of the account `key` belongs to, long ago and a
+    /// minute apart, each with its timeline.
+    async fn played(&self, key: &DeviceKey, matches: std::ops::Range<i64>) {
+        let copy = protocol::history::hex(&rise_server::accounts::key_hash(key));
+        let (first, last) = (matches.start, matches.end - 1);
+        // In one statement: a match no player holds is one to clean up.
+        self.run(format!(
+            "WITH played AS (
+                 SELECT md5('{copy}' || n)::uuid AS id, to_timestamp(60 * n) AS at, account_id
+                 FROM generate_series({first}, {last}) n, devices WHERE key_hash = '\\x{copy}'
+             ), made AS (
+                 INSERT INTO matches (id, kind, started_at, touched_at, game_version,
+                                      protocol_version, map, victory, difficulty, requirements,
+                                      goals, humans, computers, ending)
+                 SELECT id, 'single', at, at, '0.7.0', 46, 'islands', 'conquest', 'hard', TRUE,
+                        TRUE, 1, 1, 'decided' FROM played
+             ), joined AS (
+                 INSERT INTO match_players (match_id, player, account_id, human, name, empire,
+                                            leader, colour)
+                 SELECT id, 1, account_id, TRUE, 'Ada', 'british', 'elizabeth', 0 FROM played
+             )
+             INSERT INTO match_timelines (match_id, data, expires_at)
+             SELECT id, '{TIMELINE}', now() + interval '1 day' FROM played"
+        ))
+        .await;
+    }
+
     /// The test's own way into the schema, for more than one statement.
     async fn pool(&self) -> sqlx::PgPool {
         sqlx::postgres::PgPoolOptions::new()
@@ -3483,7 +3510,14 @@ async fn api(
         .nth(1)
         .and_then(|code| code.parse().ok())
         .unwrap_or(0);
-    (status, head, response[split + 4..].to_vec())
+    let body = &response[split + 4..];
+    // What is sent as it is read comes in pieces.
+    let body = if header_has(&head, "transfer-encoding") {
+        decode_chunked(body)
+    } else {
+        body.to_vec()
+    };
+    (status, head, body)
 }
 
 /// The same, with JSON both ways.
@@ -3928,6 +3962,120 @@ async fn one_request_given_up_leaves_the_rest_alone() {
     let (status, page) = api_json(addr, "GET", "/history", Some(&ben), "").await;
     assert_eq!(status, 200, "{page}");
     pool.close().await;
+    scratch.remove().await;
+}
+
+/// The timeline of a match over before the first sample.
+const TIMELINE: &str = r#"{"every":10,"players":[1,2],"samples":[],"ages":[]}"#;
+
+/// A history of a few hundred matches is downloaded whole, each with its
+/// timeline, oldest first. An account's downloads go one at a time, and one
+/// network asks for a few an hour.
+#[tokio::test]
+#[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
+async fn a_long_history_is_downloaded_whole_and_in_turn() {
+    let scratch = Scratch::new("export").await;
+    let server = start_recording(&scratch).await;
+    let addr = server.addr;
+    let ada = key(34);
+    let export = move |from: &'static str| async move {
+        let headers = [("X-Real-IP", from)];
+        let (status, _, body) =
+            api(addr, "GET", "/account/export", Some(&ada), &headers, b"").await;
+        let held: serde_json::Value = serde_json::from_slice(&body).expect("whole JSON");
+        (status, held)
+    };
+    let (here, elsewhere) = ("203.0.113.41", "203.0.113.42");
+
+    // Nothing is held for a stranger.
+    let nothing = serde_json::json!({ "account": null, "matches": [] });
+    assert_eq!(export(here).await, (200, nothing));
+
+    let report = single_report(MatchId::from_random(3400), true, false);
+    let (status, _) = api_json(addr, "POST", "/history/single", Some(&ada), &report).await;
+    assert_eq!(status, 204);
+    scratch.played(&ada, 1..301).await;
+    let (status, held) = export(here).await;
+    assert_eq!(status, 200);
+    assert_eq!(held["devices"].as_array().map(Vec::len), Some(1));
+    let matches = held["matches"].as_array().expect("matches");
+    assert_eq!(matches.len(), 301);
+    let with_timeline = matches.iter().filter(|m| m["timeline"].is_object());
+    assert_eq!(with_timeline.count(), 300);
+    assert!(matches.is_sorted_by_key(|m| m["entry"]["started_at"].as_i64().unwrap()));
+
+    // While one is on its way, there is no other for the same account.
+    let pool = scratch.pool().await;
+    let mut holding = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE match_timelines")
+        .execute(&mut *holding)
+        .await
+        .unwrap();
+    let first = tokio::spawn(export(here));
+    scratch.waiting(1).await;
+    let (status, refusal) = export(elsewhere).await;
+    assert_eq!((status, refusal["code"].as_str()), (429, Some("slow_down")));
+    holding.commit().await.unwrap();
+    assert_eq!(first.await.unwrap().0, 200);
+
+    // Those were two of the five a network has.
+    for _ in 0..3 {
+        assert_eq!(export(here).await.0, 200);
+    }
+    assert_eq!(export(here).await.0, 429);
+    assert_eq!(export(elsewhere).await.0, 200);
+    pool.close().await;
+    scratch.remove().await;
+}
+
+/// An account holds its newest single-player matches and the timelines of
+/// the newest of them, and so does one that a guest's were brought into. A
+/// match played with others stays: it is theirs too.
+#[tokio::test]
+#[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
+async fn an_account_holds_its_newest_matches() {
+    use rise_server::accounts::{key_hash, SingleKept, Store, MOST_SINGLE, MOST_TIMELINES};
+    use rise_server::mail::Purpose;
+
+    const SINGLE: &str = "SELECT COUNT(*) FROM matches WHERE kind = 'single'";
+    const TIMELINES: &str = "SELECT COUNT(*) FROM match_timelines";
+    let scratch = Scratch::new("newest").await;
+    let store = Store::new(&scratch.url()).unwrap();
+    store.prepare().await.unwrap();
+    let keep = async |key: &DeviceKey, id: u128| {
+        let report = single_report(MatchId::from_random(id), true, false);
+        let mut report: protocol::history::SingleReport = serde_json::from_str(&report).unwrap();
+        report.timeline = serde_json::from_str(TIMELINE).unwrap();
+        let kept = store
+            .keep_single(&key_hash(key), "web", &report, 2_000_000_000)
+            .await;
+        assert_eq!(kept, Ok(SingleKept::Kept));
+    };
+    let (ada, ben) = (key(36), key(37));
+    keep(&ada, 3600).await;
+    scratch.played(&ada, 1..MOST_SINGLE + 6).await;
+    scratch
+        .run("UPDATE matches SET kind = 'multiplayer' WHERE started_at = to_timestamp(60)".into())
+        .await;
+    keep(&ada, 3601).await;
+    assert_eq!(scratch.number(SINGLE).await, MOST_SINGLE);
+    assert_eq!(scratch.number(TIMELINES).await, MOST_TIMELINES + 1);
+
+    keep(&ben, 3700).await;
+    scratch.played(&ben, 20_000..20_500).await;
+    for copy in [&ada, &ben] {
+        let (copy, email) = (key_hash(copy), "ada@example.com");
+        let codes = store.ask_codes(&copy, Some(email), Purpose::SignIn).await;
+        let codes = codes.unwrap().unwrap();
+        let account = store.sign_in(&copy, "web", email, &codes[0].code).await;
+        assert!(matches!(account, Ok(Ok(_))), "{account:?}");
+    }
+    assert_eq!(scratch.number(SINGLE).await, MOST_SINGLE);
+    assert_eq!(scratch.number(TIMELINES).await, MOST_TIMELINES + 1);
+    // The newest of both, and the one with others.
+    let kept = "SELECT COUNT(*) FROM matches WHERE kind = 'multiplayer'
+                OR started_at > to_timestamp(60 * 20000 - 1)";
+    assert_eq!(scratch.number(kept).await, 1 + 500 + 3);
     scratch.remove().await;
 }
 

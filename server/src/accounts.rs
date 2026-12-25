@@ -37,6 +37,11 @@ pub const KEEP_DAYS: i32 = 90;
 pub const GUEST_DAYS: i32 = 365;
 /// Single-player matches one account may report in an hour.
 pub const SINGLE_PER_HOUR: i64 = 30;
+/// The most single-player matches one account holds, many more than anyone
+/// plays: past it the oldest go.
+pub const MOST_SINGLE: i64 = 10_000;
+/// How many of them have their timeline, the newest.
+pub const MOST_TIMELINES: i64 = 1000;
 /// How long before it arrives a single-player match is taken to have been
 /// played, at most: the game keeps reports it could not send, and sends
 /// them when it next starts.
@@ -869,10 +874,11 @@ impl Store {
                     row.try_get("started")?
                 }
             };
-            let recent: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM matches m JOIN match_players p ON p.match_id = m.id
-                 WHERE p.account_id = $1::uuid AND m.kind = 'single'
-                   AND m.touched_at > now() - interval '1 hour'",
+            let (held, recent): (i64, i64) = sqlx::query_as(
+                "SELECT COUNT(*),
+                        COUNT(*) FILTER (WHERE m.touched_at > now() - interval '1 hour')
+                 FROM matches m JOIN match_players p ON p.match_id = m.id
+                 WHERE p.account_id = $1::uuid AND m.kind = 'single'",
             )
             .bind(&account)
             .fetch_one(&mut *tx)
@@ -945,6 +951,9 @@ impl Store {
             }
             if let Some(timeline) = &report.timeline {
                 keep_timeline(&mut tx, &id, timeline).await?;
+            }
+            if held >= MOST_TIMELINES {
+                let_oldest_go(&mut tx, &account).await?;
             }
             tx.commit().await?;
             Ok(SingleKept::Kept)
@@ -1020,6 +1029,32 @@ pub async fn forget_unheld(conn: &mut PgConnection) -> Result<u64, sqlx::Error> 
     .execute(conn)
     .await?
     .rows_affected())
+}
+
+/// Let go of an account's oldest single-player matches past [`MOST_SINGLE`],
+/// and of the timelines of those past [`MOST_TIMELINES`].
+pub async fn let_oldest_go(conn: &mut PgConnection, account: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "DELETE FROM matches WHERE id IN (
+             SELECT m.id FROM matches m JOIN match_players p ON p.match_id = m.id
+             WHERE p.account_id = $1::uuid AND m.kind = 'single'
+             ORDER BY m.started_at DESC, m.id OFFSET $2)",
+    )
+    .bind(account)
+    .bind(MOST_SINGLE)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "DELETE FROM match_timelines WHERE match_id IN (
+             SELECT m.id FROM matches m JOIN match_players p ON p.match_id = m.id
+             WHERE p.account_id = $1::uuid AND m.kind = 'single'
+             ORDER BY m.started_at DESC, m.id OFFSET $2)",
+    )
+    .bind(account)
+    .bind(MOST_TIMELINES)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 /// The account a copy's key belongs to, made if it has none, and noted
