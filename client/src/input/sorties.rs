@@ -583,7 +583,13 @@ pub(crate) mod tests {
         let mut click = |armed: Option<Armed>, shift: bool| {
             let mut left = armed;
             let at = (Vec2::new(80., 0.), shift);
-            assert!(raid_from_afar(&mut session, &selection, &mut left, at, None));
+            assert!(raid_from_afar(
+                &mut session,
+                &selection,
+                &mut left,
+                at,
+                None
+            ));
             (left, std::mem::take(&mut session.outgoing))
         };
         for shift in [false, true] {
