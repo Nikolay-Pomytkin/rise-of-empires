@@ -1,0 +1,23 @@
+[
+ {
+  "name": "leaves the engine's copy in, too",
+  "file": "client/src/render/passes.rs",
+  "old": "remove_systems_in_set(Core2d, upscaling, only_it)",
+  "new": "remove_systems_in_set(Core2d, main_opaque_pass_2d, only_it)",
+  "tests": "client render::passes"
+ },
+ {
+  "name": "forgets to tell the engine of the map's camera",
+  "file": "client/src/render/passes.rs",
+  "old": "            render.add_systems(ExtractSchedule, tell_which_camera_draws_the_map);\n",
+  "new": "            let _ = (render, ExtractSchedule, tell_which_camera_draws_the_map);\n",
+  "tests": "client render::passes"
+ },
+ {
+  "name": "copies before the effects",
+  "file": "client/src/render/passes.rs",
+  "old": "                    .after(Core2dSystems::PostProcess)\n",
+  "new": "                    .before(Core2dSystems::PostProcess)\n",
+  "tests": "client render::passes"
+ }
+]

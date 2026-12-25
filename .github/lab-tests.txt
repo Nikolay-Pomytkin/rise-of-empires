@@ -1,0 +1,3 @@
+client render
+lint
+mutants 1/1 client

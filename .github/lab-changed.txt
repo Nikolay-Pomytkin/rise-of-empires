@@ -1,0 +1,8 @@
+client/src/main.rs
+client/src/pacing.rs
+client/src/render/auto_scale.rs
+client/src/render/mod.rs
+client/src/render/passes.rs
+client/src/settings.rs
+client/src/telemetry.rs
+shared/inventory/src/lib.rs
