@@ -830,28 +830,34 @@ mod tests {
     #[test]
     fn the_material_is_bound_to_an_album_that_has_grown() {
         type Material = MeshMaterial2d<SheetMaterial>;
-        let mut app = App::new();
-        app.init_resource::<Assets<Image>>();
-        let mut render_app = SubApp::new();
-        // As the engine may have them: the other way round.
-        render_app
-            .init_schedule(Render)
-            .add_systems(Render, prepare_erased_assets::<Material>)
-            .add_systems(Render, prepare_assets::<GpuImage>);
-        app.insert_sub_app(RenderApp, render_app);
-        plugin(&mut app);
-        let world = app.sub_app_mut(RenderApp).world_mut();
-        world.schedule_scope(Render, |world, schedule| {
-            schedule.initialize(world).unwrap();
-            let turn = |wanted: std::any::TypeId| {
-                let mut systems = schedule.systems().unwrap();
-                systems.position(|(_, system)| system.system_type() == wanted)
-            };
-            let texture = IntoSystem::into_system(prepare_assets::<GpuImage>);
-            let material = IntoSystem::into_system(prepare_erased_assets::<Material>);
-            let texture = turn(texture.system_type()).unwrap();
-            assert!(texture < turn(material.system_type()).unwrap());
-        });
+        // The engine may have the two either way round.
+        for texture_first in [false, true] {
+            let mut app = App::new();
+            app.init_resource::<Assets<Image>>();
+            let mut render_app = SubApp::new();
+            render_app.init_schedule(Render);
+            if texture_first {
+                render_app.add_systems(Render, prepare_assets::<GpuImage>);
+            }
+            render_app.add_systems(Render, prepare_erased_assets::<Material>);
+            if !texture_first {
+                render_app.add_systems(Render, prepare_assets::<GpuImage>);
+            }
+            app.insert_sub_app(RenderApp, render_app);
+            plugin(&mut app);
+            let world = app.sub_app_mut(RenderApp).world_mut();
+            world.schedule_scope(Render, |world, schedule| {
+                schedule.initialize(world).unwrap();
+                let turn = |wanted: std::any::TypeId| {
+                    let mut systems = schedule.systems().unwrap();
+                    systems.position(|(_, system)| system.system_type() == wanted)
+                };
+                let texture = IntoSystem::into_system(prepare_assets::<GpuImage>);
+                let material = IntoSystem::into_system(prepare_erased_assets::<Material>);
+                let texture = turn(texture.system_type()).unwrap();
+                assert!(texture < turn(material.system_type()).unwrap());
+            });
+        }
     }
 
     /// What `shaders/sheet.wesl` finds where the sheet has `texel`: which

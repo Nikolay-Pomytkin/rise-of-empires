@@ -666,9 +666,10 @@ mod tests {
         let (first, last) = (UVec2::ZERO, SIZE - 1);
         let middle = ink(&[(33 * SIZE.x + 20, 60)]).within(first, last);
         assert_eq!(middle, (UVec2::new(15, 31), UVec2::new(32, 48)));
-        // One that isn't empty in its corner can't be told from full.
-        let corner = ink(&[(0, 60)]).within(first, last);
-        assert_eq!(corner, (first, last));
+        // One that isn't empty in its corner can't be told from full, however
+        // much of it is like the corner.
+        let top: Vec<_> = (0..16 * SIZE.x).map(|at| (at, 60)).collect();
+        assert_eq!(ink(&top).within(first, last), (first, last));
     }
 
     #[test]
