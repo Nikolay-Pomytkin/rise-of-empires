@@ -22,6 +22,11 @@ const APART_COUNTS: f32 = 1.5;
 const FAR_APART: f32 = 256.;
 /// It looks at each city again after this long, in ticks.
 const LOOK_AGAIN: u64 = 3 * 60 * 20;
+/// A level that keeps watch ([`AiProfile::watches`]) looks in again after
+/// this long, up to this age (its order): an army that comes that early is
+/// raised, and on its way, within two or three minutes.
+const WATCHES_EVERY: u64 = 60 * 20;
+const WATCHES_UNTIL: u32 = 2;
 /// And at one its army is about to set out for after this long.
 const LOOK_BEFORE_WAR: u64 = 60 * 20;
 /// A city it has just found, this near to the scout, it looks at right away.
@@ -353,12 +358,22 @@ impl<'a> Turn<'a> {
         })
     }
 
+    /// How long it leaves a rival's city before somebody looks in again.
+    fn looks_again_after(&self) -> u64 {
+        if self.profile.watches && self.age_order() <= WATCHES_UNTIL {
+            WATCHES_EVERY
+        } else {
+            LOOK_AGAIN
+        }
+    }
+
     /// The rival city nearest home of those it hasn't looked at for a while.
     fn city_to_look_at(&self, scout: &UnitView) -> Option<&'a BuildingView> {
         let home = self.towns().next()?;
+        let long = self.looks_again_after();
         self.nearest_city(home.point(), |city| {
-            self.news_of(city) >= LOOK_AGAIN
-                && self.unvisited(city, LOOK_AGAIN)
+            self.news_of(city) >= long
+                && self.unvisited(city, long)
                 && self.can_ride_to(scout, city.point())
         })
     }

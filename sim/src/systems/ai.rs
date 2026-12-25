@@ -160,6 +160,10 @@ pub struct AiProfile {
     /// to have (`Turn::army_to_match`). They come before more citizens and
     /// before whatever it saves up for. 0 minds nobody's.
     pub keeps_pace: u32,
+    /// Whether its scouts look in on its rivals' cities every minute in its
+    /// first ages, rather than every three (`ai/scouts.rs`): it can only
+    /// keep pace with an army it has seen.
+    pub watches: bool,
     /// Citizens it sends to mend a town center while enemies strike it, in
     /// its first ages (`Turn::mend_under_fire`). At 0 they wait until the
     /// enemy has gone.
@@ -211,6 +215,7 @@ impl AiProfile {
             warships: 0,
             answers: false,
             keeps_pace: 0,
+            watches: false,
             menders_under_fire: 0,
             rallies_at: 0,
         };
@@ -248,6 +253,7 @@ impl AiProfile {
                 warships: 6,
                 answers: true,
                 keeps_pace: 80,
+                watches: true,
                 menders_under_fire: 2,
                 rallies_at: 70,
                 ..plain

@@ -52,12 +52,22 @@ fn hard() -> AiProfile {
 
 /// Where its scouts are sent at tick `now`, those who are.
 fn rides(t: &Table, mind: &mut Mind, now: u64) -> Vec<(EntityId, (f32, f32))> {
+    rides_as(t, &hard(), mind, now)
+}
+
+/// The same for an opponent of `profile`.
+fn rides_as(
+    t: &Table,
+    profile: &AiProfile,
+    mind: &mut Mind,
+    now: u64,
+) -> Vec<(EntityId, (f32, f32))> {
     let scouts = t.view.units.iter();
     let scouts: Vec<EntityId> = scouts
         .filter(|u| u.unit_type == UnitType::Scout)
         .map(|u| u.id)
         .collect();
-    t.decide_as(&hard(), now, mind)
+    t.decide_as(profile, now, mind)
         .iter()
         .filter_map(|command| match command {
             GameCommand::Move {
@@ -475,6 +485,44 @@ fn it_looks_in_on_the_cities_it_knows_every_few_minutes() {
     t.view.buildings.retain(|b| b.id != far);
     let (_, to) = ride(&t, &mut mind, 300);
     assert!(apart(to, (0., 150.)) > 20., "{to:?}");
+}
+
+#[test]
+fn medium_looks_in_every_minute_in_its_first_two_ages() {
+    let medium = AiProfile {
+        strategy: Strategy::Warmonger,
+        ..AiProfile::for_difficulty(AiDifficulty::Medium)
+    };
+    let there = |rides: &[(EntityId, (f32, f32))]| {
+        let mut to = rides.iter().map(|(_, to)| *to);
+        to.any(|to| apart(to, (100., 0.)) < 11.)
+    };
+    let table = |age: &str, news: u64| {
+        let mut t = alone();
+        let near = city(&mut t, (100., 0.), news);
+        t.view.capitals.insert(RIVAL, near);
+        in_age(&mut t, age);
+        scout(&mut t, (0., 4.));
+        t
+    };
+    let looks = |profile: &AiProfile, age: &str, news: u64| {
+        there(&rides_as(&table(age, news), profile, &mut fresh(), 100))
+    };
+    for (profile, age, every) in [
+        (medium, "ancient_age", MINUTE),
+        (medium, "classical_age", MINUTE),
+        (medium, "medieval_age", 3 * MINUTE),
+        (hard(), "ancient_age", 3 * MINUTE),
+    ] {
+        assert!(looks(&profile, age, every), "{age}");
+        assert!(!looks(&profile, age, every - 1), "{age}");
+    }
+    // A scout chased off before it saw the city isn't sent back at once.
+    let t = table("ancient_age", 9 * MINUTE);
+    let mut mind = fresh();
+    assert!(there(&rides_as(&t, &medium, &mut mind, 100)));
+    assert!(!there(&rides_as(&t, &medium, &mut mind, 99 + MINUTE)));
+    assert!(there(&rides_as(&t, &medium, &mut mind, 100 + MINUTE)));
 }
 
 #[test]
