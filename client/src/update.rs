@@ -31,8 +31,7 @@ use crate::settings::Settings;
 /// The latest release's page, with the downloads: what the notice opens, and
 /// what the check asks for.
 #[cfg(not(target_arch = "wasm32"))]
-const DOWNLOAD_URL: &str =
-    "https://github.com/Nikolay-Pomytkin/rise-of-empires/releases/latest";
+const DOWNLOAD_URL: &str = "https://github.com/Nikolay-Pomytkin/rise-of-empires/releases/latest";
 
 /// What the button beside a server's refusal says ([`get`]).
 pub const GET: &str = if cfg!(target_arch = "wasm32") {
