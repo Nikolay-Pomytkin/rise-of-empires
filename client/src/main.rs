@@ -28,6 +28,7 @@ mod http;
 mod input;
 mod iso;
 mod keys;
+mod measure;
 mod net;
 mod overlays;
 mod pacing;
@@ -155,6 +156,7 @@ fn main() {
             history::HistoryPlugin,
             replay::ReplayPlugin,
         ))
+        .add_plugins(measure::MeasurePlugin)
         .run();
 }
 
