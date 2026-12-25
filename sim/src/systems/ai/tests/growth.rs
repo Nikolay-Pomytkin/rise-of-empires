@@ -710,6 +710,113 @@ fn with_an_enemy_on_its_land_it_trains_soldiers_before_citizens() {
 }
 
 #[test]
+fn it_keeps_pace_with_the_largest_army_it_has_seen() {
+    let mut table = aged(3, 85);
+    table.building(BuildingType::Barracks, (6.0, -6.0), false);
+    table.state.resources = ResourceBundle::splat(1000);
+    // One for one, to count by.
+    let one_for_one = AiProfile {
+        keeps_pace: 100,
+        ..AiProfile::for_difficulty(AiDifficulty::Hard)
+    };
+    for _ in 0..one_for_one.citizens {
+        table.citizen(Task::Idle);
+    }
+    let floor = |table: &Table, profile: &AiProfile| {
+        let mut floor = 0;
+        turn_orders_as(table, profile, |turn| floor = turn.army_floor());
+        floor
+    };
+    let easy = AiProfile::for_difficulty(AiDifficulty::Easy);
+    let [least, usual] = [&easy, &one_for_one].map(|profile| floor(&table, profile));
+    let army = |table: &mut Table, owner, count, unit| {
+        for _ in 0..count {
+            let id = table.unit(unit, None);
+            let u = table.view.units.iter_mut().find(|u| u.id == id).unwrap();
+            (u.owner, u.x) = (owner, if owner == ME { 4.0 } else { 60.0 });
+            // Theirs take none of its room.
+            table.state.population -= u32::from(owner != ME);
+        }
+    };
+    // As many as it wants anyway: its workforce comes next.
+    army(&mut table, ME, usual, UnitType::Infantry);
+    army(&mut table, PlayerId(3), usual, UnitType::Infantry);
+    let next = |table: &Table| {
+        let commands = turn_orders_as(table, &one_for_one, |turn| {
+            turn.spend();
+        });
+        (trains(&commands, UnitType::Citizen), trains_army(&commands))
+    };
+    assert_eq!(floor(&table, &one_for_one), usual);
+    assert_eq!(next(&table), (true, false));
+    // Those of another rival are another army, and ships are none at all.
+    army(&mut table, PlayerId(4), usual, UnitType::Archer);
+    army(&mut table, PlayerId(3), 5, UnitType::Warship);
+    assert_eq!(floor(&table, &one_for_one), usual);
+    // One more, somewhere on the map: soldiers first, until it has as many.
+    army(&mut table, PlayerId(3), 1, UnitType::Cavalry);
+    assert_eq!(floor(&table, &one_for_one), usual + 1);
+    assert_eq!(next(&table), (false, true));
+    army(&mut table, ME, 1, UnitType::Infantry);
+    assert_eq!(next(&table), (true, false));
+    // A catapult counts for the three places it takes, like its own.
+    army(&mut table, PlayerId(3), 1, UnitType::Catapult);
+    assert_eq!(floor(&table, &one_for_one), usual + 4);
+
+    // Of forty, Medium keeps 32 and Hard 38. Easy takes no notice.
+    army(
+        &mut table,
+        PlayerId(3),
+        40 - (usual + 4),
+        UnitType::Infantry,
+    );
+    for (level, keeps) in [
+        (AiDifficulty::Medium, 32),
+        (AiDifficulty::Hard, 38),
+        (AiDifficulty::Easy, least),
+    ] {
+        let profile = AiProfile::for_difficulty(level);
+        assert_eq!(floor(&table, &profile), keeps, "{level:?}");
+    }
+}
+
+#[test]
+fn with_no_room_for_more_soldiers_it_goes_on_to_its_next_age() {
+    // It has all that the Medieval Age takes, and a rival twenty soldiers.
+    let mut table = advancing(AiDifficulty::Hard);
+    table.building(BuildingType::Library, (-6.0, 6.0), false);
+    table.building(BuildingType::University, (6.0, 6.0), true);
+    in_age_with_research_done(&mut table, "classical_age");
+    table.state.resources = ResourceBundle::splat(1000);
+    table.state.storage = ResourceBundle::splat(1000);
+    for _ in 0..20 {
+        let id = table.unit(UnitType::Infantry, None);
+        let u = table.view.units.iter_mut().find(|u| u.id == id).unwrap();
+        (u.owner, u.x) = (PlayerId(3), 60.0);
+    }
+    // It stays in its city, or another would come first.
+    let hard = AiProfile {
+        expands: false,
+        ..AiProfile::for_difficulty(AiDifficulty::Hard)
+    };
+    let next = |table: &Table| {
+        let mut short = false;
+        let commands = turn_orders_as(table, &hard, |turn| {
+            short = turn.army_size() < turn.army_to_match();
+            turn.spend();
+        });
+        assert!(short, "it has fewer than they");
+        (trains_army(&commands), researches(&commands))
+    };
+    // With room for one more, a soldier comes first.
+    table.state.population_cap = table.state.population + 1;
+    assert_eq!(next(&table), (true, vec![]));
+    // With none, only the next age brings any.
+    table.state.population_cap -= 1;
+    assert_eq!(next(&table), (false, vec!["medieval_age".to_string()]));
+}
+
+#[test]
 fn most_of_its_army_comes_before_the_rest_of_its_realm_and_the_last_of_it_after() {
     let mut table = ready_to_expand(AiDifficulty::Medium, 1, &[]);
     in_age(&mut table, "medieval_age");
