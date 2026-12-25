@@ -25,6 +25,9 @@ const STEP: usize = 3;
 /// A new stand or range keeps this far from every other node, in tiles, as
 /// the starting ranges do: five for the stand and five to walk between.
 const APART: f32 = 10.0;
+/// How often everyone is looked at again: what one is given raises what is
+/// usual for all.
+const ROUNDS: usize = 4;
 
 /// How many nodes of `resource` lie within [`REACH`] of each start. Those on
 /// other land don't count, but fish do wherever they are.
@@ -53,28 +56,34 @@ pub(super) fn within_reach(
 pub(super) fn even_out(world: &mut World, map: &GameMap, resource: ResourceType) {
     let regions = map.land_regions();
     let mut have = within_reach(world, map, &regions, resource);
-    let enough = have.iter().sum::<usize>() * LEAST / (100 * have.len().max(1));
     let mut rng = SplitMix(map.terrain_digest() ^ 0x5a4e_0000 ^ resource as u64);
-    for (seat, &start) in map.starts().iter().enumerate() {
-        let home = regions.at(start.0, start.1);
-        for spot in spots(start, &mut rng) {
-            let lacks = enough.saturating_sub(have[seat]);
-            if lacks == 0 {
-                break;
-            }
-            let there = regions.at(spot.0, spot.1);
-            let more = match resource {
-                ResourceType::Food => school(world, map, spot, lacks),
-                _ if there != home || !has_room(world, map, resource, spot) => continue,
-                ResourceType::Stone => {
-                    spawn_mountain(world, map, spot, lacks.clamp(3, 6), &mut rng).len()
+    for _ in 0..ROUNDS {
+        let before = have.clone();
+        for (seat, &start) in map.starts().iter().enumerate() {
+            let home = regions.at(start.0, start.1);
+            for spot in spots(start, &mut rng) {
+                let enough = have.iter().sum::<usize>() * LEAST / (100 * have.len());
+                let lacks = enough.saturating_sub(have[seat]);
+                if lacks == 0 {
+                    break;
                 }
-                _ => spawn_forest(world, map, spot, lacks.clamp(4, 14), &mut rng).len(),
-            };
-            // It may lie within a neighbour's reach as well.
-            if more > 0 {
-                have = within_reach(world, map, &regions, resource);
+                let there = regions.at(spot.0, spot.1);
+                let more = match resource {
+                    ResourceType::Food => school(world, map, spot, lacks),
+                    _ if there != home || !has_room(world, map, resource, spot) => continue,
+                    ResourceType::Stone => {
+                        spawn_mountain(world, map, spot, lacks.clamp(3, 6), &mut rng).len()
+                    }
+                    _ => spawn_forest(world, map, spot, lacks.clamp(4, 14), &mut rng).len(),
+                };
+                // It may lie within a neighbour's reach as well.
+                if more > 0 {
+                    have = within_reach(world, map, &regions, resource);
+                }
             }
+        }
+        if have == before {
+            break;
         }
     }
 }
@@ -189,39 +198,61 @@ mod tests {
         }
     }
 
+    fn overlap(a: &shared::MapNode, b: &shared::MapNode) -> bool {
+        let ([ax, _, az], [bx, _, bz]) = (a.position, b.position);
+        let sizes = (a.resource.footprint(), b.resource.footprint());
+        a.resource.solid_half() > 0.0
+            && b.resource.solid_half() > 0.0
+            && shared::squares_overlap(ax, az, sizes.0, bx, bz, sizes.1)
+    }
+
     #[test]
     fn what_is_added_lies_as_the_wild_stands_do() {
+        let mut added = 0;
+        for (kind, seed) in MapKind::CHOICES.into_iter().zip(31..) {
+            // A match in which nobody was given anything, to see what is new.
+            let setup = SkirmishSetup {
+                map: kind,
+                fair_starts: false,
+                ..SkirmishSetup::against_ai(7, AiDifficulty::Hard)
+            };
+            let (mut runtime, _) = SimRuntime::start_match(20, seed, &setup);
+            let map = runtime.map().clone();
+            let world = runtime.world_mut();
+            let before = world.resource::<MapNodes>().all().len();
+            even_out(world, &map, ResourceType::Wood);
+            even_out(world, &map, ResourceType::Stone);
+            let nodes = world.resource::<MapNodes>().all();
+            for (i, new) in nodes.iter().enumerate().skip(before) {
+                let [x, _, z] = new.position;
+                assert!(map.is_land(x, z), "{kind:?}: {new:?}");
+                let on_it = nodes[..i].iter().find(|old| overlap(old, new));
+                assert_eq!(on_it, None, "{kind:?}: {new:?}");
+                let home = |&(sx, sz): &Point| distance(x, z, sx, sz) <= START_CLEARING - 6.0;
+                assert!(!map.starts().iter().any(home), "{kind:?}: {new:?}");
+            }
+            added += nodes.len() - before;
+        }
+        assert!(added > 100, "{added}");
+    }
+
+    #[test]
+    fn a_start_keeps_its_own_ground_to_itself() {
         for (kind, seed) in MapKind::CHOICES.into_iter().zip(31..) {
             let setup = SkirmishSetup {
                 map: kind,
                 ..SkirmishSetup::against_ai(7, AiDifficulty::Hard)
             };
             let (runtime, _) = SimRuntime::start_match(20, seed, &setup);
-            let solid: Vec<(ResourceType, f32, f32)> = runtime
-                .nodes()
-                .iter()
-                .filter(|node| node.resource.solid_half() > 0.0)
-                .map(|node| (node.resource, node.position[0], node.position[2]))
-                .collect();
-            for (i, &(resource, x, z)) in solid.iter().enumerate() {
-                assert!(
-                    runtime.map().is_land(x, z),
-                    "{kind:?}: {resource:?} {x} {z}"
-                );
-                let size = resource.footprint();
-                let on_it = solid[..i].iter().find(|&&(other, a, b)| {
-                    shared::squares_overlap(x, z, size, a, b, other.footprint())
-                });
-                assert_eq!(on_it, None, "{kind:?}: {resource:?} {x} {z}");
-            }
             // By every start its own grove and the first of its peaks, and
             // nothing else.
             for &(sx, sz) in runtime.map().starts() {
                 let near = |what: ResourceType, reach: f32| {
-                    let near = |&&(resource, x, z): &&(ResourceType, f32, f32)| {
-                        resource == what && distance(sx, sz, x, z) <= reach
+                    let near = |node: &&shared::MapNode| {
+                        node.resource == what
+                            && distance(sx, sz, node.position[0], node.position[2]) <= reach
                     };
-                    solid.iter().filter(near).count()
+                    runtime.nodes().iter().filter(near).count()
                 };
                 let grove = near(ResourceType::Wood, START_CLEARING - 6.0);
                 assert_eq!(grove, super::super::START_FOREST, "{kind:?}");

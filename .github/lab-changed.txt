@@ -1,0 +1,6 @@
+protocol/src/lib.rs
+shared/src/map.rs
+shared/src/map/openings.rs
+sim/src/scenario.rs
+sim/src/scenario/shares.rs
+tools/src/wiki/rules.rs

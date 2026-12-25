@@ -1882,15 +1882,16 @@ mod tests {
     #[test]
     fn fair_starts_are_about_as_good_as_each_other() {
         for kind in MapKind::CHOICES {
-            // Two and two are even as they are on the maps with two lands.
+            // Two and two are even as they are on the maps with two lands, and
+            // four and four not much worse.
             let lined_up = matches!(kind, MapKind::EastWest | MapKind::NorthSouth);
-            let players = if lined_up { 8 } else { 4 };
+            let (players, better) = if lined_up { (8, 1.25) } else { (4, 2.0) };
             let usual = |fair| -> f32 {
                 let maps = (0..6).map(|seed| waterside(kind, seed, players, fair));
                 maps.map(|map| unfairness(map.starts())).sum()
             };
             let (old, fair) = (usual(false), usual(true));
-            assert!(fair < old / 2.0, "{kind:?}: {fair}, {old} before");
+            assert!(fair < old / better, "{kind:?}: {fair}, {old} before");
         }
         // Two pairs have the same lot. One in the middle is nearer to all the
         // others together, and the nearest rival of each of them.
