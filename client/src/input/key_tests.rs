@@ -100,3 +100,56 @@ fn an_order_has_the_key_the_player_gave_it_and_no_other() {
         "{sent:?}"
     );
 }
+
+#[test]
+fn tab_does_not_take_the_keys_away_from_the_match() {
+    use bevy_egui::{EguiContext, PrimaryEguiContext};
+    let mut field = Field::new(&[]);
+    field.0.add_systems(PreUpdate, crate::ui::keep_the_keys);
+    let world = field.0.world_mut();
+    let mut cameras = world.query_filtered::<Entity, With<crate::camera::MainCamera>>();
+    let camera = cameras.single(world).unwrap();
+    world.entity_mut(camera).insert(PrimaryEguiContext);
+    let mut context = world.get_mut::<EguiContext>(camera).unwrap();
+    let ctx = context.get_mut().clone();
+    // A panel with a button on it, and a line to type in if there is `text`.
+    let mut pass = |mut text: Option<&mut String>, key: Option<egui::Key>| {
+        let events = key.map(|key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000., 800.),
+            )),
+            events: events.into_iter().collect(),
+            ..default()
+        };
+        ctx.run_ui(input, |ui| {
+            egui::Area::new(egui::Id::new("panel")).show(ui.ctx(), |ui| {
+                let _ = ui.button("Train");
+                if let Some(text) = &mut text {
+                    ui.text_edit_singleline(*text).request_focus();
+                }
+            });
+        })
+        .drop_without_applying_deltas();
+    };
+    pass(None, None);
+    pass(None, None);
+    assert_eq!(field.hold(KeyCode::KeyP, 0.1), Some(Armed::Patrol));
+    // Tab brings egui to the button, which has the keyboard then.
+    pass(None, Some(egui::Key::Tab));
+    assert!(ctx.egui_wants_keyboard_input());
+    assert_eq!(field.hold(KeyCode::KeyA, 0.1), Some(Armed::AttackMove));
+    // A line being typed keeps it.
+    let mut text = String::new();
+    pass(Some(&mut text), None);
+    pass(Some(&mut text), None);
+    assert_eq!(field.hold(KeyCode::KeyP, 0.1), Some(Armed::AttackMove));
+    assert!(ctx.egui_wants_keyboard_input());
+}

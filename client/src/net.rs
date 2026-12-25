@@ -104,6 +104,10 @@ pub struct NetClient {
     /// The hello carried this copy's key: the server records our matches
     /// to its account (the game's own server only).
     keyed: bool,
+    /// What arrived behind the start of a match while another was still on
+    /// screen, from that start on: it is taken in a frame later, once the
+    /// other has been put away ([`MatchParams::must_wait`]).
+    held: Vec<WsEvent>,
 }
 
 impl Default for NetClient {
@@ -123,6 +127,7 @@ impl Default for NetClient {
             refused: false,
             list_timer: 0.0,
             keyed: false,
+            held: Vec::new(),
         }
     }
 }
@@ -275,13 +280,34 @@ impl MatchParams<'_> {
         self.session.remote && self.session.started
     }
 
+    /// Whether this is the match on screen.
+    fn shows(&self, seed: u64, you: PlayerId) -> bool {
+        self.in_match() && self.session.seed == seed && self.session.player == you
+    }
+
+    /// Whether `message` begins a match while another is still on screen: the
+    /// lobby went on to the next one while this game slept in a background
+    /// tab, or while its connection was down. Entered at once it would stand
+    /// on the other's map, which only the multiplayer screen puts away.
+    fn must_wait(&self, message: &ServerMessage) -> bool {
+        let ServerMessage::MatchStarted { seed, you, .. } = message else {
+            return false;
+        };
+        matches!(self.state.get(), GameState::InGame | GameState::Paused)
+            && !self.shows(*seed, *you)
+    }
+
     /// Back to the multiplayer screen, which tears the match down.
     fn leave_match(&mut self) {
         if self.in_match() {
-            self.session.started = false;
-            self.session.outgoing.clear();
-            self.next_state.set(GameState::Multiplayer);
+            self.put_away();
         }
+    }
+
+    fn put_away(&mut self) {
+        self.session.started = false;
+        self.session.outgoing.clear();
+        self.next_state.set(GameState::Multiplayer);
     }
 
     fn start(
@@ -294,11 +320,14 @@ impl MatchParams<'_> {
     ) {
         // Back in the match we were already showing: the keyframe that
         // follows is all that is needed.
-        if self.in_match() && self.session.seed == seed && self.session.player == you {
+        if self.shows(seed, you) {
             return;
         }
         self.session.start_remote(tick_rate, seed, setup, you);
         self.selection.active_player = you;
+        // Ids start over with every match: whatever was selected in the last
+        // one is nothing here (`session::begin_match` does the same).
+        self.selection.clear();
         crate::render::set_player_colors(protocol::match_colours(humans));
 
         let no_empires = sim::EmpireData::default();
@@ -358,7 +387,7 @@ fn pump(
 ) {
     let net = &mut *net;
 
-    if net.socket.is_none() {
+    if net.socket.is_none() && net.held.is_empty() {
         if let Some((attempts, wait)) = net.retry {
             let wait = wait - time.delta_secs();
             net.retry = Some((attempts, wait));
@@ -366,16 +395,21 @@ fn pump(
                 net.open();
             }
         }
+        // The last attempt may fail at once, with no word from a socket.
+        if net.status == Status::Offline {
+            game.leave_match();
+        }
         return;
     }
 
-    let mut events = Vec::new();
+    let mut events = std::mem::take(&mut net.held);
     if let Some((_, receiver)) = net.socket.as_ref() {
         while let Some(event) = receiver.try_recv() {
             events.push(event);
         }
     }
-    for event in events {
+    let mut events = events.into_iter();
+    while let Some(event) = events.next() {
         match event {
             WsEvent::Opened => {
                 // The key goes to the game's own server only: matches on
@@ -392,6 +426,13 @@ fn pump(
                 }
             }
             WsEvent::Message(WsMessage::Binary(frame)) => match protocol::decode(&frame) {
+                Ok(message) if game.must_wait(&message) => {
+                    game.put_away();
+                    net.held = std::iter::once(WsEvent::Message(WsMessage::Binary(frame)))
+                        .chain(events)
+                        .collect();
+                    break;
+                }
                 Ok(message) => receive(
                     net,
                     &mut game,
@@ -422,7 +463,7 @@ fn pump(
                 );
             }
         }
-        if net.socket.is_none() {
+        if net.status != Status::Online && net.socket.is_none() {
             break;
         }
     }
@@ -623,6 +664,131 @@ mod tests {
         world.non_send::<SimSession>()
     }
 
+    fn lobby(in_match: bool) -> LobbyInfo {
+        LobbyInfo {
+            code: protocol::LobbyCode("ABC23".to_owned()),
+            name: "Friday game".to_owned(),
+            public: false,
+            host: PlayerId(2),
+            seats: vec![seat(1, 0), seat(2, 1)],
+            settings: protocol::LobbySettings::default(),
+            in_match,
+        }
+    }
+
+    /// What the server says of the lobby.
+    fn lobby_is(in_match: bool) -> ServerMessage {
+        ServerMessage::LobbyState {
+            lobby: lobby(in_match),
+            you: PlayerId::PLAYER_1,
+        }
+    }
+
+    /// What it says as a match begins, and the first world of it.
+    fn match_begins(seed: u64, tick: u64) -> [ServerMessage; 2] {
+        [
+            ServerMessage::MatchStarted {
+                seed,
+                tick_rate: 20,
+                setup: SkirmishSetup {
+                    extra_humans: 1,
+                    ..SkirmishSetup::default()
+                },
+                you: PlayerId::PLAYER_1,
+                roster: lobby(true).seats,
+                match_id: protocol::history::MatchId::from_random(seed.into()),
+            },
+            ServerMessage::Keyframe(shared::WorldSnapshot::new(tick)),
+        ]
+    }
+
+    /// Take in all of `messages` in one frame, as after a while in a
+    /// background tab, and run the next few.
+    fn hear(app: &mut App, messages: impl IntoIterator<Item = ServerMessage>) {
+        let mut net = app.world_mut().non_send_mut::<NetClient>();
+        net.status = Status::Online;
+        net.held.extend(
+            messages
+                .into_iter()
+                .map(|message| WsEvent::Message(WsMessage::Binary(protocol::encode(&message)))),
+        );
+        for _ in 0..4 {
+            app.update();
+        }
+    }
+
+    #[test]
+    fn a_match_never_begins_on_the_map_of_the_one_before() {
+        use crate::render::TerrainChunk;
+        let mut app = headless();
+        app.init_resource::<crate::presentation::VisualMap>()
+            .init_resource::<crate::presentation::NodeVisuals>()
+            .init_resource::<crate::input::BuildingPlacementState>()
+            .add_systems(
+                OnEnter(GameState::Multiplayer),
+                crate::presentation::teardown_match,
+            );
+        app.world_mut()
+            .resource_mut::<NextState<GameState>>()
+            .set(GameState::Multiplayer);
+        app.update();
+        // The match on screen, and how many pieces of ground there are.
+        let shown = |app: &mut App| {
+            let ground = app
+                .world_mut()
+                .query::<&TerrainChunk>()
+                .iter(app.world())
+                .count();
+            let world = app.world();
+            let state = world.resource::<State<GameState>>().get().clone();
+            let session = session(world);
+            (state, session.seed, session.tick(), ground)
+        };
+        // Its ground, laid as it begins, and something selected.
+        let play = |app: &mut App| {
+            app.world_mut().spawn(TerrainChunk);
+            let mut selection = app.world_mut().resource_mut::<SelectionState>();
+            selection.select(vec![shared::EntityId(4)]);
+        };
+        let selected = |app: &App| app.world().resource::<SelectionState>().selected.len();
+
+        hear(
+            &mut app,
+            [lobby_is(true)].into_iter().chain(match_begins(1, 10)),
+        );
+        assert_eq!(shown(&mut app), (GameState::InGame, 1, 10, 0));
+        play(&mut app);
+
+        // It ended while nobody looked, and the host has begun the next.
+        let next = [lobby_is(false), lobby_is(true)];
+        hear(&mut app, next.into_iter().chain(match_begins(2, 5)));
+        assert_eq!(shown(&mut app), (GameState::InGame, 2, 5, 0));
+        assert_eq!(selected(&app), 0, "ids start over with every match");
+        play(&mut app);
+
+        // The same with the connection down meanwhile: no word of the end.
+        let back = || {
+            let welcome = ServerMessage::Welcome {
+                session: SessionToken(7),
+                resumed: true,
+            };
+            [welcome, lobby_is(true)].into_iter()
+        };
+        hear(&mut app, back().chain(match_begins(3, 8)));
+        assert_eq!(shown(&mut app), (GameState::InGame, 3, 8, 0));
+        play(&mut app);
+
+        // Back in the same match nothing is put away.
+        hear(&mut app, back().chain(match_begins(3, 9)));
+        assert_eq!(shown(&mut app), (GameState::InGame, 3, 9, 1));
+        assert_eq!(selected(&app), 1);
+
+        // Nor is a match entered whose lobby has been left since.
+        let gone = [ServerMessage::LeftLobby];
+        hear(&mut app, match_begins(4, 1).into_iter().chain(gone));
+        assert_eq!(shown(&mut app).0, GameState::Multiplayer);
+    }
+
     /// Hosts and plays a match on a real server. Needs one running, so it
     /// is not part of the usual run:
     ///
@@ -769,15 +935,7 @@ mod tests {
     #[test]
     fn chat_is_named_from_the_lobby_and_kept_short() {
         let mut net = NetClient {
-            lobby: Some(LobbyInfo {
-                code: protocol::LobbyCode("ABC23".to_owned()),
-                name: "Friday game".to_owned(),
-                public: false,
-                host: PlayerId::PLAYER_1,
-                seats: vec![seat(1, 0), seat(2, 1)],
-                settings: protocol::LobbySettings::default(),
-                in_match: true,
-            }),
+            lobby: Some(lobby(true)),
             ..NetClient::default()
         };
         net.lobby.as_mut().unwrap().seats[1].name = "Ben".to_owned();
