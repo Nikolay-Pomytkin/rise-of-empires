@@ -190,7 +190,8 @@ const TABLE: [Spec; Cue::Owl as usize + 1] = {
         spec(Cue::Lost, News, &["lost"], 0.70, 9.0, 1),
         spec(Cue::Fallen, News, &["fallen"], 0.70, 3.0, 1),
         spec(Cue::Alarm, News, &["alarm"], 0.65, 12.0, 1),
-        spec(Cue::Siren, News, &["siren"], 0.80, 15.0, 3),
+        // RaidWatch groups targets and spaces its own warnings.
+        spec(Cue::Siren, News, &["siren"], 0.80, 0.0, 3),
         spec(Cue::RaceRival, News, &["race_rival"], 0.66, 3.0, 1),
         spec(Cue::Race, News, &["race"], 0.58, 3.0, 1),
         spec(Cue::Taken, News, &["taken"], 0.60, 3.0, 1),

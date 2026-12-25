@@ -6,6 +6,7 @@ export class Sink {
   constructor() {
     this.clips = new Map();
     this.voices = new Set();
+    this.interrupted = false;
     this.unlock = () => {
       if (document.hidden) return;
       try {
@@ -22,6 +23,7 @@ export class Sink {
         return;
       }
       // Don't replay footsteps or old alerts when the player comes back.
+      this.interrupted = true;
       for (const voice of this.voices) {
         if (voice.transient) voice.cancel();
       }
@@ -41,6 +43,14 @@ export class Sink {
 
   ready() {
     return !document.hidden && this.ctx?.state === "running";
+  }
+
+  // The tab can hide and return between two frames. Let the mixer discard
+  // its waiting news even if the context has already resumed.
+  readyForFrame() {
+    const interrupted = this.interrupted;
+    this.interrupted = false;
+    return !interrupted && this.ready();
   }
 
   prepare(key, bytes) {
