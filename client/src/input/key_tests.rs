@@ -153,3 +153,58 @@ fn tab_does_not_take_the_keys_away_from_the_match() {
     assert_eq!(field.hold(KeyCode::KeyP, 0.1), Some(Armed::AttackMove));
     assert!(ctx.egui_wants_keyboard_input());
 }
+
+#[test]
+fn panning_down_calls_no_aircraft_home_and_puts_no_raid_away() {
+    use super::sorties::tests::{airfield, squadron};
+    let mut field = Field::new(&[]);
+    // The frame in which a key let go of is seen to be up.
+    let let_go = |field: &mut Field| {
+        field.0.update();
+        let mut input = field.0.world_mut().resource_mut::<InputState>();
+        (input.armed.take(), field.sent())
+    };
+    let arm = |field: &mut Field| {
+        field.0.world_mut().resource_mut::<InputState>().armed = Some(Armed::Raid);
+    };
+    // Soldiers stop as the key goes down, however long it is held.
+    field.hold(KeyCode::KeyS, 0.5);
+    assert!(matches!(field.sent()[..], [GameCommand::Stop { .. }]));
+
+    let world = field.0.world_mut();
+    let mut session = world.non_send_mut::<SimSession>();
+    let base = airfield(10, 0.);
+    let away = squadron(11, 10, shared::AirPhase::Raiding);
+    let snapshot = session.current.as_mut().unwrap();
+    snapshot.entities.extend([base, away]);
+    world.resource_mut::<SelectionState>().selected = vec![EntityId(10)];
+    // The camera is on its way to where the raid is to go.
+    arm(&mut field);
+    field.hold(KeyCode::KeyS, 0.5);
+    let (armed, sent) = let_go(&mut field);
+    assert_eq!(armed, Some(Armed::Raid));
+    assert!(sent.is_empty(), "{sent:?}");
+    // A tap is the order.
+    arm(&mut field);
+    field.hold(KeyCode::KeyS, 0.1);
+    let (armed, sent) = let_go(&mut field);
+    assert_eq!(armed, None);
+    assert!(
+        matches!(&sent[..], [GameCommand::Stop { entities }] if entities == &[EntityId(10)]),
+        "{sent:?}"
+    );
+    // Once, and not again.
+    assert!(let_go(&mut field).1.is_empty());
+    // With soldiers among them it is theirs, and given at once.
+    let world = field.0.world_mut();
+    world.resource_mut::<SelectionState>().selected = vec![EntityId(10), SOLDIER];
+    field.hold(KeyCode::KeyS, 0.5);
+    assert_eq!(field.sent().len(), 1);
+    // A key that doesn't pan has nothing else to mean.
+    let mut settings = field.0.world_mut().resource_mut::<Settings>();
+    settings.keys.choose(Action::Stop, KeyCode::Space).unwrap();
+    let world = field.0.world_mut();
+    world.resource_mut::<SelectionState>().selected = vec![EntityId(10)];
+    field.hold(KeyCode::Space, 0.5);
+    assert_eq!(field.sent().len(), 1);
+}

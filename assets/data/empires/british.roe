@@ -8,7 +8,7 @@
         GatherRateBonus(resource: Wood, percent: 10),
         Taxation(percent: 25),
     ],
-    starting_resources: (wood: 100),
+    starting_resources: (food: 100),
     culture: European,
     // Its first city takes one of the capitals; later ones, other cities.
     capitals: [
@@ -38,10 +38,11 @@
             id: LeaderId("elizabeth"),
             name: "Elizabeth I",
             title: "Gloriana",
-            description: "Presided over a golden age of exploration, theatre and trade. Her captains made England a power at sea.",
+            description: "Presided over a golden age of exploration, theatre and trade. Her captains made England a power at sea, and her archers still draw the longbow.",
             effects: [
                 ArmorBonus(unit: Warship, amount: 1),
                 SpeedBonus(unit: Warship, percent: 15),
+                AttackBonus(unit: Archer, percent: 10),
             ],
         ),
         (

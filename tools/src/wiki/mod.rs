@@ -379,6 +379,7 @@ pub(crate) fn unit_page(unit: UnitType) -> &'static str {
         UnitType::Trebuchet => "trebuchet.html",
         UnitType::Caravan => "caravan.html",
         UnitType::Merchant => "merchant.html",
+        UnitType::Squadron => "squadron.html",
     }
 }
 
@@ -422,6 +423,8 @@ pub(crate) fn building_page(building: BuildingType) -> &'static str {
         BuildingType::Refinery => "refinery.html",
         BuildingType::Wall => "wall.html",
         BuildingType::Gate => "gate.html",
+        BuildingType::Airfield => "airfield.html",
+        BuildingType::AntiAirGun => "anti-air-gun.html",
     }
 }
 
@@ -444,6 +447,7 @@ pub(crate) fn unit_art(unit: UnitType) -> (&'static str, bool) {
         UnitType::Trebuchet => ("trebuchet", false),
         UnitType::Caravan => ("caravan", false),
         UnitType::Merchant => ("merchant", false),
+        UnitType::Squadron => ("squadron_industrial", false),
     }
 }
 
@@ -488,6 +492,8 @@ pub(crate) fn building_art(building: BuildingType) -> &'static str {
         BuildingType::Refinery => "refinery",
         BuildingType::Wall => "wall",
         BuildingType::Gate => "gate",
+        BuildingType::Airfield => "airfield",
+        BuildingType::AntiAirGun => "anti_air_gun",
     }
 }
 
@@ -680,12 +686,14 @@ mod tests {
             let page = &pages[&catalogue::empire_page(empire)];
             for leader in &empire.leaders {
                 let name = esc(&leader.name);
-                for style in catalogue::styles_of(&data, empire, leader) {
-                    // "Victoria as a Merchant", on the empire's page.
+                let styles = catalogue::styles_of(&data, empire, leader);
+                // "Victoria as a Merchant", on the empire's page, or "Augustus
+                // as an Expansionist or an Isolationist" if both suit as well.
+                let says = format!("{name} as {}", catalogue::a_style(&styles));
+                assert!(page.contains(&says), "{says}");
+                for style in styles {
                     let label = style.label();
-                    let says = |a| page.contains(&format!("{name} as {a} {label}"));
-                    assert!(says("a") || says("an"), "{name}: {label}");
-                    // And under the style, on the page about opponents.
+                    // And under each style, on the page about opponents.
                     let line = format!("<li><b>{label}</b>");
                     let line = opponents.lines().find(|l| l.starts_with(&line));
                     assert!(line.unwrap().contains(&format!(">{name}</a>")), "{name}");
@@ -694,6 +702,21 @@ mod tests {
         }
         assert!(pages["french.html"].contains("Napoleon as a Warmonger"));
         assert!(pages["chinese.html"].contains("Qin Shi Huang as an Isolationist"));
+    }
+
+    #[test]
+    fn what_looks_the_same_in_every_culture_shows_its_ages_instead() {
+        let pages = &wiki().pages;
+        for building in [BuildingType::Airfield, BuildingType::AntiAirGun] {
+            let art = building_art(building);
+            let used = portraits_used(&pages[building_page(building)]);
+            for look in ["", "_modern"] {
+                assert!(used.contains(&format!("{art}{look}_base.png")), "{art}");
+            }
+            // An empire's own looks are on its page, and this is none of them.
+            let empire = portraits_used(&pages["chinese.html"]);
+            assert!(!empire.iter().any(|file| file.starts_with(art)), "{art}");
+        }
     }
 
     #[test]
@@ -714,11 +737,65 @@ mod tests {
             .lines()
             .find(|line| line.contains("can row across water"))
             .expect("the dockyard's note");
-        // Every land unit is named; a ship is not, it only sails.
+        // Every land unit is named; a ship is not, it only sails, nor are
+        // aircraft, which fly.
         for unit in UnitType::ALL {
-            let rows = data.unit(unit).domain != shared::Domain::Sea;
+            let rows = data.unit(unit).domain == shared::Domain::Land;
             assert_eq!(line.contains(unit.line()), rows, "{unit:?}: {line}");
         }
+    }
+
+    #[test]
+    fn aircraft_are_told_apart_from_what_walks_and_sails() {
+        let pages = &wiki().pages;
+        let squadron = &pages[unit_page(UnitType::Squadron)];
+        for wanted in [
+            "3 bombs of 100",
+            "90 tiles from its base",
+            "10 oil a flight",
+            "Takes off from its base",
+            "Fighter-Bomber Squadron",
+        ] {
+            assert!(squadron.contains(wanted), "{wanted}");
+        }
+        assert!(!squadron.contains("rows across water"));
+        // No bonus of nothing, and nobody who can't hit it is said to.
+        assert!(!squadron.contains("+0%"));
+        assert!(!pages["combat.html"].contains("+0%"));
+        let hits_it = |name: &str| squadron.contains(&format!("{name}</a> ("));
+        for name in ["Rifleman", "Machine Gunner", "Dragoon", "Armoured Car"] {
+            assert!(hits_it(name), "{name} shoots at aircraft");
+        }
+        assert!(!hits_it("Pikeman"));
+        // One ship of all has guns for it, and nobody says so of another.
+        let ship = format!(
+            "the <a href=\"{}\">Destroyer</a>, and other",
+            unit_page(UnitType::Warship)
+        );
+        assert!(squadron.contains(&ship));
+        let destroyer = "Once it is a Destroyer it has guns for";
+        for unit in UnitType::ALL {
+            let says = pages[unit_page(unit)].contains(destroyer);
+            assert_eq!(says, unit == UnitType::Warship, "{unit:?}");
+        }
+        // Their own pages say so too, tier by tier, and nobody else's.
+        let says =
+            "once it is a Rifleman (75% of its attack) or Machine Gunner (150% of its attack)";
+        assert!(pages[unit_page(UnitType::Archer)].contains(says));
+        assert!(!pages[unit_page(UnitType::Infantry)].contains("#aircraft"));
+        // The gun says what it does in each age, and the rules what stops a
+        // raid and what bombs can't do.
+        let gun = &pages[building_page(BuildingType::AntiAirGun)];
+        assert!(gun.contains("40 attack") && gun.contains("70 attack from the Modern Age"));
+        let rules = &pages["combat.html"];
+        assert!(rules.contains("id=\"aircraft\""));
+        assert!(rules.contains("never bring a city below 25% of its hit points"));
+        // Its upgrade is in the Modern Age, one era on from its first.
+        let row = squadron
+            .lines()
+            .find(|line| line.contains("<tr><td class=\"name\">Fighter-Bomber Squadron"))
+            .expect("a row for its second tier");
+        assert!(row.contains("<td>Modern</td>"), "{row}");
     }
 
     #[test]

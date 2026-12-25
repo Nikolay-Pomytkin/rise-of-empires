@@ -2,14 +2,15 @@
 //! the screen (under attack, a city lost or taken, a rival knocked out, a
 //! wonder begun, finished, or lost in the race for it), a
 //! countdown over every city still settling in after capture, and the end
-//! of the match. An "under attack" notice also says where: the minimap
-//! draws a red ring at each place while the notice is up
-//! ([`BattleNews::alarm`]).
+//! of the match. An "under attack" notice also says where, and so does word
+//! of an air raid ([`raids`]): the minimap draws a red ring at each place
+//! while the notice is up ([`BattleNews::alarm`]).
 //!
 //! Everything here is read from snapshots; nothing is sent to the sim.
 
 mod borders;
 mod finale;
+mod raids;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -364,18 +365,20 @@ fn ending(
 /// Where rivals are fighting something of `me`'s, in grid (x, z): one place
 /// for each group of the units and buildings being struck at, a group being
 /// those within [`SITE_APART`] tiles of its first (in id order), and its
-/// place their middle. Empty while nobody is.
+/// place their middle. Empty while nobody is. Aircraft count on neither
+/// side: raiders shot at over a rival's land are where they were sent, and a
+/// raid has its own warning.
 fn attack_sites(snapshot: &shared::WorldSnapshot, me: PlayerId) -> Vec<Vec2> {
     let mine: BTreeMap<EntityId, Vec2> = snapshot
         .entities
         .iter()
-        .filter(|e| e.owner == Some(me))
+        .filter(|e| e.owner == Some(me) && !e.airborne())
         .map(|e| (e.id, Vec2::new(e.position[0], e.position[2])))
         .collect();
     let struck: BTreeSet<EntityId> = snapshot
         .entities
         .iter()
-        .filter(|e| e.owner != Some(me))
+        .filter(|e| e.owner != Some(me) && e.air.is_none())
         .filter_map(|e| e.combat)
         .filter(|fight| fight.in_range && mine.contains_key(&fight.target))
         .map(|fight| fight.target)
@@ -406,6 +409,8 @@ fn attack_sites(snapshot: &shared::WorldSnapshot, me: PlayerId) -> Vec<Vec2> {
 struct Alarm {
     sites: Vec<Vec2>,
     age: f32,
+    /// Whether it is aircraft on their way.
+    raid: bool,
 }
 
 /// What the player has been told, and what the last snapshot looked like.
@@ -434,6 +439,8 @@ pub struct BattleNews {
     alarm_in: f32,
     /// The attack the player is being told of, while its notice is up.
     alarm: Option<Alarm>,
+    /// The air raids they have been told of.
+    raids: raids::RaidWatch,
     /// The end of the match for the local player: won, lost, or (after
     /// losing and watching on) won by someone else.
     ending: Option<finale::Report>,
@@ -524,6 +531,18 @@ impl BattleNews {
         Some((&alarm.sites, alarm.age, fade))
     }
 
+    /// Whether that is of aircraft on their way.
+    pub(crate) fn raided(&self) -> bool {
+        self.alarm.as_ref().is_some_and(|alarm| alarm.raid)
+    }
+
+    /// Raise it, for a test.
+    #[cfg(test)]
+    pub(crate) fn alarm_at(&mut self, sites: Vec<Vec2>, raid: bool) {
+        let age = 0.0;
+        self.alarm = Some(Alarm { sites, age, raid });
+    }
+
     pub(crate) fn tell(&mut self, text: impl Into<String>, colour: egui::Color32) {
         self.notices.push(Notice {
             text: text.into(),
@@ -563,6 +582,7 @@ pub fn watch_the_war(
         time.delta_secs()
     };
     news.alarm_in = (news.alarm_in - dt).max(0.0);
+    news.raids.tick(dt);
     for notice in &mut news.notices {
         notice.left -= dt;
     }
@@ -795,8 +815,24 @@ pub fn watch_the_war(
         if !sites.is_empty() {
             news.tell("You are under attack!", palette::DANGER);
             news.alarm_in = ALARM_EVERY;
-            news.alarm = Some(Alarm { sites, age: 0.0 });
+            news.alarm = Some(Alarm {
+                sites,
+                age: 0.0,
+                raid: false,
+            });
         }
+    }
+
+    // And aircraft on their way, which is the more pressing.
+    let named = |kind| session.info.as_ref()?.name_of(kind, Some(me));
+    if let Some((text, sites)) = news.raids.look(snapshot, me, named) {
+        news.tell(text, palette::DANGER);
+        told.write(Told(Cue::Siren));
+        news.alarm = Some(Alarm {
+            sites,
+            age: 0.0,
+            raid: true,
+        });
     }
 }
 
@@ -1626,6 +1662,45 @@ pub(super) mod tests {
         );
     }
 
+    #[test]
+    fn a_raid_on_its_way_is_told_of_by_a_siren() {
+        use crate::input::sorties::tests::squadron;
+        use PlayerStatus::Playing;
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+            .init_state::<GameState>()
+            .init_resource::<crate::session::MatchRoster>()
+            .init_resource::<SelectionState>()
+            .init_resource::<BattleNews>()
+            .insert_non_send(SimSession::default())
+            .add_message::<Told>()
+            .add_systems(Update, watch_the_war);
+        let mut tick = 0;
+        // What is heard as these are seen, and whether the alarm on the
+        // minimap is of a raid.
+        let mut see = |entities: Vec<shared::EntitySnapshot>| {
+            tick += 1;
+            let mut snapshot = world(tick, &[(ME, Playing), (RIVAL, Playing)]);
+            snapshot.entities = entities;
+            app.world_mut().non_send_mut::<SimSession>().current = Some(snapshot);
+            app.update();
+            let mut told = app.world_mut().resource_mut::<Messages<Told>>();
+            let heard: Vec<Cue> = told.drain().map(|Told(cue)| cue).collect();
+            (heard, app.world().resource::<BattleNews>().raided())
+        };
+        let mine = || soldier(1, ME, (0.0, 0.0), None);
+        let mut raider = squadron(2, 9, shared::AirPhase::Raiding);
+        raider.owner = Some(RIVAL);
+        raider.position = [40.0, 0.0, 0.0];
+        raider.air.as_mut().unwrap().target = Some(EntityId(1));
+        assert_eq!(see(vec![mine()]), (vec![], false));
+        assert_eq!(see(vec![mine(), raider.clone()]), (vec![Cue::Siren], true));
+        // Once.
+        raider.position = [20.0, 0.0, 0.0];
+        assert_eq!(see(vec![mine(), raider]), (vec![], true));
+    }
+
     /// A soldier of `owner`'s at grid `at`, fighting `fight` if any: its
     /// target, and whether that is within its reach.
     fn soldier(
@@ -1660,6 +1735,8 @@ pub(super) mod tests {
             standing: None,
             merchant: None,
             gate_upgrades: Vec::new(),
+            air: None,
+            air_base: None,
         }
     }
 
@@ -1698,6 +1775,27 @@ pub(super) mod tests {
             soldier(3, THIRD, (12.0, 20.0), Some((2, true))),
         ])
         .is_empty());
+    }
+
+    #[test]
+    fn aircraft_are_no_attack_of_this_kind() {
+        use crate::input::sorties::tests::squadron;
+        // The player's raiders, shot at over a rival's land.
+        let mut raiders = squadron(1, 9, shared::AirPhase::Raiding);
+        raiders.position = [40.0, 0.0, 20.0];
+        assert!(sites(vec![
+            raiders.clone(),
+            soldier(2, RIVAL, (41.0, 20.0), Some((1, true))),
+        ])
+        .is_empty());
+        // A rival's, letting go at the player's: that has its own warning.
+        raiders.owner = Some(RIVAL);
+        raiders.combat = Some(shared::CombatState {
+            target: EntityId(2),
+            strikes: 1,
+            in_range: true,
+        });
+        assert!(sites(vec![raiders, soldier(2, ME, (40.0, 20.0), None)]).is_empty());
     }
 
     #[test]
