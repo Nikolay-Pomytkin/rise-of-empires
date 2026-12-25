@@ -21,6 +21,7 @@ mod grid;
 mod health_bar;
 mod lines;
 mod move_marker;
+mod passes;
 pub(crate) mod pictures;
 mod rally;
 #[cfg(target_arch = "wasm32")]
@@ -68,6 +69,7 @@ impl Plugin for RenderPlugin {
         app.add_plugins((
             batches::BatchesPlugin,
             bindings::BindingsPlugin,
+            passes::PassesPlugin,
             WaterPlugin,
             RoadMaterialPlugin,
             LineMaterialPlugin,
