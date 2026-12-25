@@ -11,6 +11,8 @@
 !assets/data/**/*.roe
 !shared/Cargo.toml
 !shared/src/**/*.rs
+!shared/inventory/Cargo.toml
+!shared/inventory/src/**/*.rs
 !sim/Cargo.toml
 !sim/src/**/*.rs
 !protocol/Cargo.toml

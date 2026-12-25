@@ -941,9 +941,41 @@ def _register_cities():
                 register(f"town_center{stage}{suffix}_{era}", model, level)
 
 
+# Aircraft: a squadron's planes, the airfield they fly from and the gun that
+# shoots at them, one look for every culture. They come with the Industrial
+# Age, so that look goes by the plain name, and the Modern Age has its own
+# (industrial_air.py, modern_air.py). The planes (aircraft.py) are named for
+# the age of their tier. Their clips show them parked, in flight, falling and
+# down; only the first and the last stand on the ground and cast a shadow.
+# The game stands parked ones on the airfield's apron, which is why its own
+# sprite has none there and only its portrait does. It also turns the gun
+# toward what it shoots at (`aims` in activity.py), over a picture of its
+# emplacement without it (`anti_air_gun_pit`).
+SKY_PORTRAITS = set()
+
+
+def _register_air():
+    import aircraft
+    import industrial_air
+    import modern_air
+
+    for suffix, place in (("", industrial_air), ("_modern", modern_air)):
+        STATIC["airfield" + suffix] = (place.airfield, *place.BOUNDS, True)
+        STATIC["anti_air_gun" + suffix] = (place.anti_air_gun, *place.GUN_BOUNDS, True)
+        STATIC["anti_air_gun_pit" + suffix] = (partial(place.anti_air_gun, gun=False), *place.GUN_BOUNDS, True)
+        PORTRAITS["airfield" + suffix] = (place.airfield_busy, (0, 0, 0.62), 6.6, 24, True)
+        PORTRAITS["anti_air_gun" + suffix] = (place.anti_air_gun, (0, 0, 0.42), 2.75, 21, True)
+    for era, sheet in (("industrial", aircraft.BiplaneSheet), ("modern", aircraft.JetSheet)):
+        name = f"squadron_{era}"
+        UNITS[name] = (sheet, sheet.CLIPS, aircraft.BOUNDS, 1.0)
+        PORTRAITS[name] = (sheet.portrait, (0, 0, 0), 1.62, -9, True)
+        SKY_PORTRAITS.add(name)
+
+
 _register_quarters()
 _register_regional_yards()
 _register_cities()
+_register_air()
 
 
 def _building_pass(scene, name):
@@ -1031,9 +1063,11 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
             extra["sail"] = {"fps": 12.0}
     scene.render.image_settings.compression = 32
     copies = heading_grid.setup(scene, ground)
+    # Aircraft cast a shadow only where they stand on the ground.
+    grounded = getattr(rig, "GROUNDED", tuple(anims))
     for anim, count in anims.items():
         dirs = anim_directions.get(anim, 8)
-        heading_grid.bake(scene, rig, copies, anim, count, dirs, frames_dir, ground, motion)
+        heading_grid.bake(scene, rig, copies, anim, count, dirs, frames_dir, ground if anim in grounded else None, motion)
     entry = {
         "anchor": anchor,
         "size": size,
@@ -1047,6 +1081,10 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
     entry["grid"] = [heading_grid.COLUMNS, heading_grid.ROWS]
     entry["animation_directions"] = anim_directions
     entry["animation_extra"] = extra
+    if hasattr(rig, "GROUNDED"):
+        entry["grounded"] = list(grounded)
+    if hasattr(rig, "planform"):
+        rig.planform(str(frames_dir / "planform.png"))
     meta[key] = entry
 
 
@@ -1101,7 +1139,7 @@ def render_portraits(out, meta, names=None):
         if name in WATER_PORTRAITS:
             _no_cut()
             models.portrait_water()
-        else:
+        elif name not in SKY_PORTRAITS:
             models.portrait_ground()
         kit.frame_portrait(scene, target, size, PORTRAIT_AZIMUTH, elevation, PORTRAIT_PX * SUPERSAMPLE)
         stem = os.path.join(folder, name)
@@ -1110,6 +1148,8 @@ def render_portraits(out, meta, names=None):
         if team:
             kit.render_mask_to(stem + "_mask.png")
         info[name] = {"team": team}
+        if name in SKY_PORTRAITS:
+            info[name]["aloft"] = True
     meta["portraits"] = {"size": PORTRAIT_PX, "subjects": info}
 
 

@@ -161,8 +161,9 @@ pub fn away(trouble: &Trouble) -> Response {
             tracing::warn!("an account request was refused by the database: {why}")
         }
         // The database is away, which the store says once when it finds
-        // out; every request it then fails would only say it again.
-        Trouble::Away(why) => {
+        // out; every request it then fails would only say it again. One
+        // given up is only to be sent again.
+        Trouble::Away(why) | Trouble::Again(why) => {
             tracing::debug!("an account request could not be answered: {why}")
         }
     }
