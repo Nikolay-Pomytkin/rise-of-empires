@@ -2,6 +2,9 @@ use super::frame::Canvas;
 use super::*;
 use crate::ui::leader_medallion::{bonus_lines, empire_bonus_lines};
 
+/// How much of an empire's banner is dark enough for words, from the left.
+pub(super) const WORDS: f32 = 0.7;
+
 pub(super) fn choose(draft: &mut GameSetupData, empire: &EmpireDef) {
     if draft.selected_empire.as_ref() != Some(&empire.id) {
         draft.select_empire(empire.id.clone());
@@ -183,7 +186,21 @@ impl Art {
             .as_ref()
             .and_then(|id| empires.get_empire(id))
         {
-            self.paint_banner(ui, body.at(0., 0., w, 148.));
+            // The painting shows on the right: the words keep to the dark
+            // left, on as many rows as that takes. The banner grows only
+            // where they need more than its usual height, in a narrow window.
+            let bonuses: Vec<_> = empire_bonus_lines(e)
+                .iter()
+                .map(|bonus| {
+                    let font = FontId::proportional(17. * s);
+                    let width = (w * WORDS - 38.) * s;
+                    theme::wrapped_galley(ui, bonus, font, TEXT, width, usize::MAX)
+                })
+                .collect();
+            let rows = bonuses.iter().map(|g| g.rows.len()).sum::<usize>() as f32;
+            let pitch = (84. / rows.max(1.)).clamp(21., 24.);
+            let banner = (64. + rows * pitch).max(148.);
+            self.paint_banner(ui, body.at(0., 0., w, banner));
             title(
                 ui,
                 body.at(23., 13., w - 40., 40.),
@@ -192,19 +209,26 @@ impl Art {
                 PALE,
                 false,
             );
-            for (i, bonus) in empire_bonus_lines(e).iter().enumerate() {
-                let r = body.at(38., 58. + i as f32 * 24., w - 45., 23.);
-                theme::paint_diamond(p, r.left_center() - vec2(13. * s, 0.), 4. * s, GOLD);
-                p.text(
-                    r.left_center(),
-                    Align2::LEFT_CENTER,
+            let mut top = 58.;
+            for bonus in bonuses {
+                let r = body.at(38., top, w - 45., bonus.rows.len() as f32 * pitch);
+                let first = r.left_top() + vec2(-13., pitch / 2.) * s;
+                theme::paint_diamond(p, first, 4. * s, GOLD);
+                p.galley(
+                    pos2(r.left(), r.center().y - bonus.size().y / 2.),
                     bonus,
-                    FontId::proportional(17. * s),
                     TEXT,
                 );
+                top += r.height() / s;
             }
-            heading(ui, body.at(0., 148., w, 48.), "Choose your leader", s, true);
-            height += 196.;
+            heading(
+                ui,
+                body.at(0., banner, w, 48.),
+                "Choose your leader",
+                s,
+                true,
+            );
+            height += banner + 48.;
             for row in e.leaders.chunks(2) {
                 let width = (w - 16.) / 2.;
                 let mut row_h = 260_f32;

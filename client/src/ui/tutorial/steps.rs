@@ -89,7 +89,7 @@ pub const STEPS: &[Step] = &[
     Step {
         title: "Select your citizens",
         instruction: ["Hold the left mouse button and ", "drag a box", " around your citizens."],
-        text: "Find them beside your Small City, dressed in your team color.",
+        text: "Find them beside your Small City, dressed in your team colour.",
         goal: Goal::SelectCitizens,
     },
     Step {

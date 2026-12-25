@@ -59,7 +59,7 @@ impl Site {
         };
         let def = info.building_def(kind)?;
         let mut offers = Vec::new();
-        let mut note = "Right click it with citizens to help build.".to_owned();
+        let mut note = "Right-click it with citizens to help build.".to_owned();
         if mine.len() > 1 {
             let many = mine.len();
             offers.push(offer(
@@ -67,7 +67,7 @@ impl Site {
                 format!("Cancel these {many} foundations"),
                 ids,
             ));
-            note = "Right click one with citizens to help build.".to_owned();
+            note = "Right-click one with citizens to help build.".to_owned();
         } else if kind.is_wall() {
             offers.push(offer(
                 "This piece".to_owned(),

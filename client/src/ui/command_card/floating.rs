@@ -233,7 +233,7 @@ pub(super) fn army(
         Some(TileClick::Primary(index)) => Some(index),
         _ => None,
     };
-    let note = "Right click an enemy to attack it. On a plain move, soldiers walk past enemies.";
+    let note = "Right-click an enemy to attack it. On a plain move, soldiers walk past enemies.";
     words(
         ui,
         places.note(PLACES, false),

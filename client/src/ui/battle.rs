@@ -788,10 +788,8 @@ pub fn watch_the_war(
                 && news.statuses.get(player) != Some(status)
                 && *player != me;
             if fell {
-                news.tell(
-                    format!("Player {} has been defeated.", player.0),
-                    palette::GOLD_BRIGHT,
-                );
+                let name = capitalised(&roster.empire_name(*player));
+                news.tell(format!("{name} has been defeated."), palette::GOLD_BRIGHT);
                 told.write(Told(Cue::News));
             }
         }

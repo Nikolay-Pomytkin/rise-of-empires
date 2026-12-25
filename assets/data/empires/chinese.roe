@@ -3,7 +3,7 @@
     id: EmpireId("chinese"),
     name: "Chinese Empire",
     description: "Ancient civilization with unmatched technological advancement. Chinese inventions and fortifications have shaped history.",
-    theme: "Tech, Defense",
+    theme: "Tech, Defence",
     effects: [
         ResearchDiscount(percent: 10),
         BorderBonus(tiles: 1),

@@ -70,7 +70,7 @@
             ),
             cost: (food: 50, wood: 0, stone: 0),
             train_time: 30,
-            description: "Elite heavy infantry with superior armor and discipline. Forms the backbone of Roman military might.",
+            description: "Elite heavy infantry with superior armour and discipline. Forms the backbone of Roman military might.",
         ),
     ],
     unique_buildings: [

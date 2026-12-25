@@ -123,7 +123,7 @@ impl Look<'_> {
                 _ => self.tally(bases, &wings, def),
             },
             rules: format!(
-                "Right click an enemy to raid it. At home, squadrons go up by themselves \
+                "Right-click an enemy to raid it. At home, squadrons go up by themselves \
                  against a raid within {GUARD_RADIUS:.0} tiles."
             ),
             fuel: match flights {
