@@ -250,7 +250,10 @@ pub(super) fn count(
     style: CountStyle,
     colour: Color32,
 ) {
-    let painter = ui.painter().with_clip_rect(bounds);
+    // A slash begins a pixel before its place.
+    let painter = ui
+        .painter()
+        .with_clip_rect(bounds.with_min_x(bounds.left() - 2.0));
     let amount = value.to_string();
     let cap = limit.map(|n| format!("/{n}")).unwrap_or_default();
     let stack = matches!(style, CountStyle::Stacked);

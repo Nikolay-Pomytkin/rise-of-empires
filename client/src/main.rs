@@ -132,6 +132,8 @@ fn main() {
         .insert_resource(ClearColor(Color::srgb(0.07, 0.1, 0.12)))
         .add_plugins(EguiPlugin::default())
         .add_systems(Startup, load_game_data);
+    #[cfg(target_arch = "wasm32")]
+    app.add_plugins(shipped_assets::AheadPlugin);
     app.add_plugins(GameStatePlugin)
         .add_plugins((
             CameraPlugin,

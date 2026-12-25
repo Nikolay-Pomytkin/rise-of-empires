@@ -118,3 +118,22 @@ fn taxes_pay_gold_for_the_land_held() {
     step(&mut runtime, 20 * 60);
     assert_eq!(player(&runtime).resources.gold - gold, rate);
 }
+
+#[test]
+fn commerce_raises_taxes_without_a_temple_from_its_second_level_on() {
+    let (mut runtime, _) = rich_runtime(31);
+    let income = |r: &SimRuntime| {
+        let players = &snapshot(r).players;
+        players.iter().find(|p| p.id == ME).unwrap().income.gold
+    };
+    researched(&mut runtime, &["commerce_1"]);
+    step(&mut runtime, 2);
+    assert_eq!(income(&runtime), 0);
+    researched(&mut runtime, &["commerce_2", "commerce_3"]);
+    step(&mut runtime, 2);
+    let land = runtime
+        .territory()
+        .tiles_held(|x, z| runtime.map().is_land(x as f32, z as f32))[&ME];
+    assert_eq!(income(&runtime), tax_per_minute(land, 30));
+    assert!(income(&runtime) > 5, "from {land} tiles");
+}
