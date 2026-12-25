@@ -1019,7 +1019,7 @@ impl Forgotten {
 }
 
 /// Remove the matches over that no account's history holds.
-pub async fn forget_unheld(conn: &mut PgConnection) -> Result<u64, sqlx::Error> {
+async fn forget_unheld(conn: &mut PgConnection) -> Result<u64, sqlx::Error> {
     Ok(sqlx::query(
         "DELETE FROM matches m
          WHERE m.ending <> 'running'
