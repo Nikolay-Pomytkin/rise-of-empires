@@ -1,0 +1,275 @@
+[
+ {
+  "name": "a sprite hangs from the wrong side of its anchor",
+  "file": "client/src/render/sheets/album.rs",
+  "old": "let middle = -drawn * anchor.0;",
+  "new": "let middle = drawn * anchor.0;",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "the texel before a cell isn't kept",
+  "file": "client/src/render/sheets/album.rs",
+  "old": "let first = Vec2::new(x, y).floor() - 1.0;",
+  "new": "let first = Vec2::new(x, y).floor();",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "the texel after a cell isn't kept",
+  "file": "client/src/render/sheets/album.rs",
+  "old": "let last = Vec2::new(x + width, y + height).ceil();",
+  "new": "let last = Vec2::new(x + width, y + height).ceil() - 1.0;",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "what shows ends a texel early",
+  "file": "client/src/render/sheets/album.rs",
+  "old": "let (from, to) = (along(first), along(last + 1));",
+  "new": "let (from, to) = (along(first), along(last));",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "room is found a square too narrow",
+  "file": "client/src/render/sheets/album.rs",
+  "old": "            for _ in 1..across {",
+  "new": "            for _ in 2..across {",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "room isn't given back",
+  "file": "client/src/render/sheets/album.rs",
+  "old": "            *taken &= !squares(at.x, size.x);",
+  "new": "            *taken &= !squares(at.x, 1);",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "whoever keeps a place isn't noted",
+  "file": "client/src/render/sheets/album.rs",
+  "old": "        if kept {\n            place.needed = self.frame;\n        }\n",
+  "new": "",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "whoever shares a place isn't noted",
+  "file": "client/src/render/sheets/album.rs",
+  "old": "        place.needed = self.frame;\n        Some(Given {",
+  "new": "        Some(Given {",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "a place is taken for the old one",
+  "file": "client/src/render/sheets/album.rs",
+  "old": "            edition: self.editions,",
+  "new": "            edition: 1,",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "what is in view makes room too",
+  "file": "client/src/render/sheets/album.rs",
+  "old": "            .filter(|&(needed, _)| needed != frame)\n",
+  "new": "",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "it never wants more layers",
+  "file": "client/src/render/sheets/album.rs",
+  "old": "                .is_none_or(|&(needed, _)| frame - needed < RECENT);",
+  "new": "                .is_some_and(|&(needed, _)| frame < needed);",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "it always wants more layers",
+  "file": "client/src/render/sheets/album.rs",
+  "old": "                .is_none_or(|&(needed, _)| frame - needed < RECENT);",
+  "new": "                .is_none_or(|&(needed, _)| frame >= needed);",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "a look that has gone is still found",
+  "file": "client/src/render/sheets/album.rs",
+  "old": "            self.held.remove(&look);\n",
+  "new": "",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "every row is told every frame",
+  "file": "client/src/render/sheets/album.rs",
+  "old": "            if news.looks & (1 << row) != 0 {",
+  "new": "            if news.looks <= u64::MAX {",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "palettes aren't told",
+  "file": "client/src/render/sheets/album.rs",
+  "old": "        self.news.palettes.push((row, sheet.key.clone()));\n",
+  "new": "",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "palettes in use are forgotten",
+  "file": "client/src/render/sheets/album.rs",
+  "old": "        self.rows.retain(|sheet, _| used.contains(sheet));",
+  "new": "        self.rows.retain(|sheet, _| !used.contains(sheet));",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "the shadow is taken for a cell",
+  "file": "client/src/render/sheets/album.rs",
+  "old": "        row[TEXELS * 4 - 1] = u32::MAX;\n",
+  "new": "",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "the shadow is told every frame",
+  "file": "client/src/render/sheets/album.rs",
+  "old": "        if light == self.light {\n            return;\n        }\n",
+  "new": "",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "a changed sheet keeps its old palette",
+  "file": "client/src/render/sheets/album.rs",
+  "old": "        self.rows.clear();\n",
+  "new": "",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "new layers aren't used",
+  "file": "client/src/render/sheets/album.rs",
+  "old": "        self.room.layers.resize(layers as usize, [0; SQUARES]);\n",
+  "new": "",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "nothing is kept around what shows",
+  "file": "client/src/render/sheets/ink.rs",
+  "old": "(least.saturating_sub(UVec2::ONE).max(first), most.min(last))",
+  "new": "(least.max(first), most.min(last))",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "the last row of blocks is left out",
+  "file": "client/src/render/sheets/ink.rs",
+  "old": "UVec2::new(128 - blocks.leading_zeros(), bottom + 1) * side;",
+  "new": "UVec2::new(128 - blocks.leading_zeros(), bottom) * side;",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "a sheet nobody looked at counts as empty",
+  "file": "client/src/render/sheets/ink.rs",
+  "old": "        if self.rows.is_empty() {\n            return (first, last);",
+  "new": "        if self.rows.is_empty() {\n            return (first, first);",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "a full corner is taken for an empty one",
+  "file": "client/src/render/sheets/arrivals.rs",
+  "old": "                if palette[usize::from(corner) * 4 + 3] == 0 {",
+  "new": "                if palette.len() > usize::from(corner) {",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "the rows are looked at from the top each time",
+  "file": "client/src/render/sheets/arrivals.rs",
+  "old": "                    ink.note(&self.pixels[from..to], self.row, corner);",
+  "new": "                    ink.note(&self.pixels[..to - from], self.row, corner);",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "nobody hears of a changed sheet",
+  "file": "client/src/render/sheets/arrivals.rs",
+  "old": "        self.arrivals != before\n",
+  "new": "        self.arrivals < before\n",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "a place somebody else has is kept",
+  "file": "client/src/render/sheets.rs",
+  "old": "        if ticks == (dealt.sprite, dealt.anchor) && album.keep(place_of(&tag), dealt.edition) {",
+  "new": "        if album.keep(place_of(&tag), dealt.edition) | (ticks == (dealt.sprite, dealt.anchor)) {",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "another frame of the walk isn't seen",
+  "file": "client/src/render/sheets.rs",
+  "old": "        if ticks == (dealt.sprite, dealt.anchor) && album.keep(place_of(&tag), dealt.edition) {",
+  "new": "        if album.keep(place_of(&tag), dealt.edition) {",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "another anchor isn't seen",
+  "file": "client/src/render/sheets.rs",
+  "old": "        let ticks = (sprite.last_changed(), anchor.last_changed());",
+  "new": "        let ticks = (sprite.last_changed(), dealt.anchor);",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "a larger album isn't bound",
+  "file": "client/src/render/sheets.rs",
+  "old": "            materials.get_mut(material).map(AssetMut::into_inner);",
+  "new": "            materials.get_mut(material);",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "where a unit shows isn't told",
+  "file": "client/src/render/sheets.rs",
+  "old": "    dealt.shown = shown;\n",
+  "new": "",
+  "tests": "client render::sheets"
+ },
+ {
+  "name": "things may pass what they overlap",
+  "file": "client/src/render/batches.rs",
+  "old": "next.filter(|batch| batch + 1 >= below)",
+  "new": "next.filter(|batch| batch + 2 >= below)",
+  "tests": "client render::batches"
+ },
+ {
+  "name": "things are taken in the engine's order",
+  "file": "client/src/render/batches.rs",
+  "old": "        order.sort_unstable();\n",
+  "new": "",
+  "tests": "client render::batches"
+ },
+ {
+  "name": "depth is as it was when the material was given",
+  "file": "client/src/render/batches.rs",
+  "old": "                FloatOrd(it.transforms.world_from_local.translation.z)",
+  "new": "                FloatOrd(it.transforms.world_from_local.translation.z * 0.0 + item.sort_key.0)",
+  "tests": "client render::batches"
+ },
+ {
+  "name": "the material doesn't count",
+  "file": "client/src/render/batches.rs",
+  "old": "                    .map_or_else(Default::default, |it| it.material_bindings_index.group),",
+  "new": "                    .map_or_else(Default::default, |_| Default::default()),",
+  "tests": "client render::batches"
+ },
+ {
+  "name": "the places of an earlier frame count",
+  "file": "client/src/render/batches.rs",
+  "old": "        (frame == self.frame).then_some(rect)",
+  "new": "        (frame <= self.frame).then_some(rect)",
+  "tests": "client render::batches"
+ },
+ {
+  "name": "what may be anywhere is in the corner",
+  "file": "client/src/render/batches.rs",
+  "old": "rect.map_or((UVec2::ZERO, last), |rect|",
+  "new": "rect.map_or((UVec2::ZERO, UVec2::ZERO), |rect|",
+  "tests": "client render::batches"
+ },
+ {
+  "name": "a unit counts as large as its cell",
+  "file": "client/src/render/batches.rs",
+  "old": "        Some(shown) => (shown.center(), shown.half_size(), UNIT_MARGIN),",
+  "new": "        Some(shown) if shown.is_empty() => (shown.center(), shown.half_size(), UNIT_MARGIN),\n        Some(_) => (bounds.center.truncate(), bounds.half_extents.truncate(), UNIT_MARGIN),",
+  "tests": "client render::batches"
+ },
+ {
+  "name": "a grown album comes too late for the material",
+  "file": "client/src/render/sheets/album.rs",
+  "old": "                    .after(prepare_assets::<GpuImage>)\n                    .before(prepare_erased_assets::<MeshMaterial2d<SheetMaterial>>),",
+  "new": "                    .after(prepare_assets::<GpuImage>)\n                    .after(prepare_erased_assets::<MeshMaterial2d<SheetMaterial>>),",
+  "tests": "client render::sheets"
+ }
+]
