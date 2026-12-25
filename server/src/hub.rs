@@ -1135,10 +1135,11 @@ fn random_code() -> LobbyCode {
     LobbyCode(code)
 }
 
-/// A name as it will be shown: no control characters, no surrounding
-/// space, no longer than the protocol allows. `None` if nothing is left.
+/// A name as it will be shown: only what shows (`protocol::is_shown`), no
+/// surrounding space, no longer than the protocol allows. `None` if nothing
+/// is left.
 fn clean_name(text: &str) -> Option<String> {
-    let visible: String = text.chars().filter(|c| !c.is_control()).collect();
+    let visible: String = text.chars().filter(|c| protocol::is_shown(*c)).collect();
     let name = clip(visible.trim());
     (!name.is_empty()).then_some(name)
 }
@@ -1159,6 +1160,8 @@ mod tests {
     fn names_are_cleaned() {
         assert_eq!(clean_name("  Ada\n"), Some("Ada".to_string()));
         assert_eq!(clean_name(" \t\u{7} "), None);
+        assert_eq!(clean_name("A\u{200b}d\u{202e}a"), Some("Ada".to_string()));
+        assert_eq!(clean_name("\u{3164}"), None);
         let long = "x".repeat(200);
         assert_eq!(clean_name(&long).unwrap().chars().count(), MAX_NAME_CHARS);
     }

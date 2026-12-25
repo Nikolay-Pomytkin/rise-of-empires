@@ -113,7 +113,7 @@ WITH match_src AS (
         e.kind,
         e.data,
         e.at,
-        COALESCE(NULLIF(e.data->>'number', '')::int, 0) AS num
+        COALESCE(NULLIF(e.data->>'number', '')::bigint, 0) AS num
     FROM events e
     WHERE e.kind IN ('match_start', 'match_progress', 'match_end')
       AND (
