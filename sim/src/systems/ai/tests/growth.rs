@@ -817,6 +817,52 @@ fn with_no_room_for_more_soldiers_it_goes_on_to_its_next_age() {
 }
 
 #[test]
+fn in_its_last_age_it_turns_what_lies_idle_into_soldiers() {
+    let medium = AiDifficulty::Medium;
+    let mut table = aged(8, 200);
+    let price = asked(&table, medium, |turn| {
+        turn.price_of(UnitType::Infantry).unwrap_or_default()
+    });
+    let comfort = asked(&table, medium, |turn| turn.comfort());
+    // Enough of everything for so many soldiers, past what it likes to keep.
+    let store = |table: &mut Table, soldiers: u32| {
+        for r in ResourceType::ALL {
+            let pays = comfort + price.get(r) * soldiers;
+            table.state.resources.set(r, pays);
+        }
+    };
+    let army =
+        |table: &Table, level: AiDifficulty| asked(table, level, |turn| turn.army_it_pays_for());
+    let citizens = asked(&table, medium, |turn| turn.citizens_wanted());
+    for _ in 0..10 {
+        table.unit(UnitType::Infantry, None);
+    }
+    // What a lost army costs stays in store: the price of twelve.
+    store(&mut table, 12);
+    assert_eq!(army(&table, medium), 10);
+    store(&mut table, 32);
+    assert_eq!(army(&table, medium), 30);
+    // One resource it is short of is enough to hold it back.
+    table.state.resources.food -= 5 * price.food;
+    assert_eq!(army(&table, medium), 25);
+    // The citizens it wants keep their places, trained or not.
+    store(&mut table, 1000);
+    assert_eq!(army(&table, medium), 200 - citizens);
+    for _ in 0..citizens + 3 {
+        table.citizen(Task::Idle);
+    }
+    assert_eq!(army(&table, medium), 200 - citizens - 3);
+    // Easy, which stays in the third age, does nothing of the kind.
+    let mut easy = aged(3, 200);
+    store(&mut easy, 1000);
+    assert_eq!(army(&easy, AiDifficulty::Easy), 0);
+    // Nor does anybody who has an age to save up for.
+    let mut before = aged(7, 200);
+    store(&mut before, 1000);
+    assert_eq!(army(&before, medium), 0);
+}
+
+#[test]
 fn most_of_its_army_comes_before_the_rest_of_its_realm_and_the_last_of_it_after() {
     let mut table = ready_to_expand(AiDifficulty::Medium, 1, &[]);
     in_age(&mut table, "medieval_age");

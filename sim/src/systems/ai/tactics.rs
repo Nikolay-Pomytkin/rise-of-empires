@@ -663,9 +663,9 @@ impl<'a> Turn<'a> {
                 // better chance, and for a stronger one after twice as long.
                 // With most of its army up and plenty in store to replace
                 // it, it needn't wait: whoever can't keep up breaks first.
-                let relentless = self.can_replace_an_army()
-                    && self.army_size() >= self.most_of_the_army()
-                    && !self.climbs_early();
+                let up = self.most_of(self.army_wanted().max(self.army_it_pays_for()));
+                let relentless =
+                    self.can_replace_an_army() && self.army_size() >= up && !self.climbs_early();
                 let since = campaign.retry_at.max(self.profile.first_attack);
                 let waited = self.now.saturating_sub(since);
                 let patience = self.patience();
