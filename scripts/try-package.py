@@ -3,11 +3,12 @@
 
     python3 scripts/try-package.py <package> <folder for pictures>
 
-release.yml does this with the Windows zip and the Linux tarballs before it
-publishes them. The package is unpacked into a folder with a space and an
-umlaut in its name and started from another one. The menu has to come up, a
-Quick Battle has to begin and be drawn, and closing the window has to end the
-game. A picture of each goes into the folder.
+For the Windows zip and the Linux tarballs that release.yml builds. It doesn't
+run this yet: do it by hand on a throwaway machine before a release. The
+package is unpacked into a folder with a space and an umlaut in its name and
+started from another one. The menu has to come up, a Quick Battle has to begin
+and be drawn, and closing the window has to end the game. A picture of each
+goes into the folder.
 
 It needs Pillow, on Linux also a screen to draw on (Xvfb does), xdotool and a
 Vulkan driver (mesa-vulkan-drivers draws without a graphics card). The game
