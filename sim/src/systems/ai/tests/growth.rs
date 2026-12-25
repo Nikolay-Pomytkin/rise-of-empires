@@ -874,7 +874,7 @@ fn the_last_places_in_a_full_house_are_for_its_first_scholars_and_a_scout() {
     table.building(BuildingType::University, (6.0, 9.0), false);
     table.state.resources = ResourceBundle::splat(1000);
     while table.state.population < 57 {
-        table.unit(UnitType::Infantry, None);
+        table.citizen(Task::Idle);
     }
     let trains_one = |table: &Table, unit: UnitType, kept: u32| {
         let level = AiDifficulty::Hard;
@@ -886,14 +886,13 @@ fn the_last_places_in_a_full_house_are_for_its_first_scholars_and_a_scout() {
         assert!(!trains_one(&table, unit, 3), "{unit:?}");
     }
     assert!(trains_one(&table, UnitType::Scholar, 3));
-    // Its army has all it has room for then: the next age brings more.
+    // Nor does it wait for soldiers who have no room but those places.
     let floor = |table: &Table| {
         asked(table, AiDifficulty::Hard, |turn| {
             (turn.army_floor(), turn.army_size())
         })
     };
-    let (least, army) = floor(&table);
-    assert!(least <= army);
+    assert_eq!(floor(&table), (0, 0));
     // Once it has them, the places are anybody's.
     for _ in 0..3 {
         table.unit(UnitType::Scholar, None);
