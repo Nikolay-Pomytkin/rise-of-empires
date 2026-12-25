@@ -917,45 +917,56 @@ fn the_last_places_in_a_full_house_are_for_its_first_scholars_and_a_scout() {
     }
 }
 
-/// A library, a market or a temple only ever went into its capital: with that
-/// full there was none, and no next age, no gold and no taxes.
+/// These only ever went into its capital: with that full there was no next
+/// age, no gold, no taxes and no siege.
 #[test]
-fn with_its_capital_full_a_library_goes_into_the_next_city() {
-    let mut table = advancing(AiDifficulty::Hard);
+fn with_its_capital_full_what_it_needs_goes_into_the_next_city() {
+    type Act = fn(&mut Turn) -> Progress;
+    let needs: [(BuildingType, Act); 5] = [
+        (BuildingType::Library, |turn| turn.climb()),
+        (BuildingType::Market, |turn| turn.earn_gold()),
+        (BuildingType::Market, |turn| turn.trade_for_gold()),
+        (BuildingType::Temple, |turn| turn.build_a_temple()),
+        (BuildingType::SiegeFactory, |turn| turn.prepare_a_siege()),
+    ];
+    let mut table = aged(3, 85);
+    let capital = table.view.buildings[0].id;
     let other = second_city(&mut table, (30.0, 0.0));
+    let farm = table.building(BuildingType::Farm, (6.0, 0.0), false);
+    table.worker(farm, 0);
     table.state.resources = ResourceBundle::splat(1000);
     table.state.storage = ResourceBundle::splat(1000);
-    let capital = table.view.buildings[0].id;
-    let lays = |full: Vec<EntityId>| {
-        let commands = turn_orders_as(
-            &table,
-            &AiProfile::for_difficulty(AiDifficulty::Hard),
-            |turn| {
+    for tech in ["military_1", "military_2"] {
+        table.state.researched_techs.push(tech.into());
+    }
+    for (kind, act) in needs {
+        // The city it lays one in, with no room in those that are `full`.
+        let lays = |full: &[EntityId]| {
+            let hard = AiProfile::for_difficulty(AiDifficulty::Hard);
+            let commands = turn_orders_as(&table, &hard, |turn| {
                 for town in full {
-                    turn.give_up_on(BuildingType::Library, Some(town), 100);
+                    turn.give_up_on(kind, Some(*town), 100);
                 }
-                turn.climb();
-            },
-        );
-        commands.iter().find_map(|command| match command {
-            GameCommand::Build {
-                building_type: BuildingType::Library,
-                grid_x,
-                grid_z,
-                ..
-            } => {
-                let (x, z) = grid_position(*grid_x, *grid_z);
-                table.territory.city_at(ME, x, z).map(|city| city.id)
-            }
-            _ => None,
-        })
-    };
-    assert_eq!(
-        lays(vec![]),
-        Some(table.territory.city_at(ME, 0.0, 0.0).unwrap().id)
-    );
-    assert_eq!(lays(vec![capital]), Some(other.0));
-    assert_eq!(lays(vec![capital, other]), None);
+                act(turn);
+            });
+            commands.iter().find_map(|command| match command {
+                GameCommand::Build {
+                    building_type,
+                    grid_x,
+                    grid_z,
+                    ..
+                } if *building_type == kind => {
+                    let (x, z) = grid_position(*grid_x, *grid_z);
+                    table.territory.city_at(ME, x, z).map(|city| city.id)
+                }
+                _ => None,
+            })
+        };
+        let home = table.territory.city_at(ME, 0.0, 0.0).map(|city| city.id);
+        assert_eq!(lays(&[]), home, "{kind:?}");
+        assert_eq!(lays(&[capital]), Some(other.0), "{kind:?}");
+        assert_eq!(lays(&[capital, other]), None, "{kind:?}");
+    }
 }
 
 #[test]

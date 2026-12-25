@@ -733,7 +733,6 @@ impl<'a> Turn<'a> {
         let (_, t, far, held) = self
             .enemy_cities()
             .filter(|t| t.owner == leader && (sails || !self.across_water(home, t)))
-            .filter(|t| self.shore(home.point(), t) != Shore::Closed)
             .map(|t| {
                 let (far, held) = (far(t), self.held_by(t));
                 (far + held as f32 * DEFENDER_COST, t, far, held)
