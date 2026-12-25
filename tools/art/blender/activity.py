@@ -238,25 +238,101 @@ def drill(scene, name):
     return animate
 
 
+def aims(scene, name):
+    """The gun turned to each heading in turn, from +X round to the left. The
+    game picks the frame by where it aims, not by the clock."""
+    mount = scene.objects["mount"]
+
+    def animate(t):
+        mount.rotation_euler.z = tau * t
+
+    return animate
+
+
+def aerial(scene, name):
+    """The control tower's aerial, going round."""
+    dish = scene.objects["aerial"]
+    start = dish.rotation_euler.z
+
+    def animate(t):
+        dish.rotation_euler.z = start - tau * t
+
+    return animate
+
+
+def windsock(scene, name):
+    """The windsock on a wind that comes and goes, its mouth held open."""
+    mesh = scene.objects["sock"].data
+    cloth = [(v, v.co.copy()) for v in mesh.vertices]
+    mouth, end = (f(co.y for _, co in cloth) for f in (min, max))
+    x = sum(co.x for _, co in cloth) / len(cloth)
+
+    def animate(t):
+        swing = 0.13 * sin(tau * t) + 0.05 * sin(2 * tau * t + 1)
+        for v, rest in cloth:
+            u = (rest.y - mouth) / (end - mouth)
+            along = rest.y - mouth
+            v.co = (
+                rest.x + along * sin(swing) + 0.03 * u * sin(3 * tau * t - 5 * u),
+                mouth + along * cos(swing),
+                rest.z + 0.045 * u * sin(2 * tau * t - 4 * u) - 0.02 * u * cos(tau * t),
+            )
+        mesh.update()
+
+    return animate
+
+
+def middle(scene, name):
+    """Where the middle of an object is on the picture, in world px from the
+    lot's ground point."""
+    obj = scene.objects[name]
+    bpy.context.view_layer.update()
+    at = obj.matrix_world.translation
+    if obj.type == "MESH":
+        at = obj.matrix_world @ (sum((Vector(c) for c in obj.bound_box), Vector()) / 8)
+    return [round(at.dot(axis) * kit.PX_PER_UNIT) for axis in (kit.CAM_RIGHT, kit.CAM_UP)]
+
+
 def bake(root, name, center, size, count, ticks, motion):
+    model, look = SHARED.get(name, (name, name))
     path = root / name
     path.mkdir(parents=True, exist_ok=True)
     print("Baking", name, flush=True)
     w, h = size
     scene = kit.reset_scene((w * 4, h * 4))
-    render_all.STATIC[name][0]()
-    render_all._building_pass(scene, name)
+    render_all.STATIC[model][0]()
+    render_all._building_pass(scene, model)
+    if isinstance(center, str):
+        center, _, up = center.partition("+")
+        center = middle(scene, center)
+        center[1] += int(up or 0)
     scene.eevee.taa_render_samples = 12
     camera = scene.camera
     camera.location = (kit.CAM_RIGHT * center[0] + kit.CAM_UP * center[1]) / kit.PX_PER_UNIT - kit.CAM_FWD * 60
     camera.data.ortho_scale = max(size) / kit.PX_PER_UNIT
     kit.render_to(str(path / "rest.png"))
     animate = motion(scene, name)
+    # Only what aims wears its owner's colours on the part that moves.
+    painted = motion is aims
+    if painted:
+        kit.render_mask_to(str(path / "rest_mask.png"))
     for i in range(count):
         animate(i / count)
         kit.render_to(str(path / f"{i:03}.png"))
-    meta = dict(center=center, size=size, frames=count, ticks=ticks)
+        if painted:
+            kit.render_mask_to(str(path / f"{i:03}_mask.png"))
+    meta = dict(center=center, size=size, frames=count, ticks=ticks, look=look, painted=painted)
     (path / "clip.json").write_text(json.dumps(meta))
+
+
+# Clips that aren't named for the sprite they are of, or for the model they
+# are taken of: that model, then that sprite. An airfield has two of them, and
+# a gun is drawn over its emplacement alone.
+SHARED = {
+    "airfield_modern_aerial": ("airfield_modern", "airfield_modern"),
+    "anti_air_gun_pit": ("anti_air_gun", "anti_air_gun_pit"),
+    "anti_air_gun_pit_modern": ("anti_air_gun_modern", "anti_air_gun_pit_modern"),
+}
 
 
 def clips():
@@ -273,6 +349,12 @@ def clips():
         yield name, (round((x - y) * 32), round((x + y) * 16 + 15)), (98, 86), 56, 112, market
     for era in ("industrial", "modern"):
         yield "barracks_" + era, (47, 8), (104, 82), 48, 48, drill
+    for suffix in ("", "_modern"):
+        yield "airfield" + suffix, "sock", (60, 52), 40, 80, windsock
+    yield "airfield_modern_aerial", "aerial", (64, 48), 48, 96, aerial
+    # A picture for each heading. Nothing plays it: see `aims`.
+    yield "anti_air_gun_pit", "mount+32", (88, 88), 32, 32, aims
+    yield "anti_air_gun_pit_modern", "mount+38", (112, 100), 32, 32, aims
 
 
 if __name__ == "__main__":
