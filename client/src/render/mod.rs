@@ -21,6 +21,8 @@ mod lines;
 mod move_marker;
 pub(crate) mod pictures;
 mod rally;
+#[cfg(target_arch = "wasm32")]
+mod repeats;
 mod resolution;
 mod roads;
 mod scenery;
@@ -42,6 +44,8 @@ pub use health_bar::*;
 pub use lines::*;
 pub use move_marker::*;
 pub use rally::*;
+#[cfg(target_arch = "wasm32")]
+pub use repeats::*;
 pub use resolution::*;
 pub use roads::*;
 pub use scenery::*;

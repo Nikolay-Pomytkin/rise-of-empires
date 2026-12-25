@@ -108,6 +108,8 @@ fn main() {
     run_constructors();
     #[cfg(target_arch = "wasm32")]
     console_error_panic_hook::set_once();
+    #[cfg(target_arch = "wasm32")]
+    render::leave_out_repeats();
     telemetry::hook_panics();
     #[cfg(unix)]
     raise_open_file_limit();
