@@ -386,6 +386,13 @@ impl SimRuntime {
             return Err(RestoreError::OtherWorld);
         }
 
+        // Ids are counted up from 1, and what stands where is kept by 32
+        // bits of them (`Obstacles`). No match gets anywhere near that many.
+        let no_id = saved.entities.iter().any(|entity| entity.id == 0);
+        if no_id || saved.next_id > u64::from(u32::MAX / 2) {
+            return Err(damaged("an id no match comes to"));
+        }
+
         // Out with the units and buildings it began with, and in with the
         // saved ones.
         let mut began = world.query_filtered::<(Entity, &SimEntity), Dynamic>();
