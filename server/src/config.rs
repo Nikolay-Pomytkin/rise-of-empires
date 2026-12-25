@@ -40,6 +40,9 @@ pub struct Config {
     pub max_connections_per_address: usize,
     /// Most lobbies, in a match or not.
     pub max_lobbies: usize,
+    /// Most of them opened from one network address, those in a match among
+    /// them: one address's share, set for a classroom and more.
+    pub max_lobbies_per_address: usize,
     /// Most matches running at once. Each runs the simulation on a thread
     /// of its own.
     pub max_matches: usize,
@@ -131,6 +134,7 @@ impl Default for Config {
             max_connections: 1000,
             max_connections_per_address: 64,
             max_lobbies: 200,
+            max_lobbies_per_address: 16,
             max_matches: 50,
             reconnect_grace: Duration::from_secs(300),
             tick_rate: 20,
@@ -219,6 +223,12 @@ impl Config {
         }
         if let Some(count) = number(&get, "MAX_LOBBIES")? {
             config.max_lobbies = count;
+        }
+        if let Some(count) = number::<usize>(&get, "MAX_LOBBIES_PER_ADDRESS")? {
+            if count == 0 {
+                return Err("MAX_LOBBIES_PER_ADDRESS must be at least 1".to_string());
+            }
+            config.max_lobbies_per_address = count;
         }
         if let Some(count) = number(&get, "MAX_MATCHES")? {
             config.max_matches = count;
@@ -380,6 +390,10 @@ mod tests {
         assert_eq!(config.max_connections_per_address, 64);
         let few = from(&[("MAX_CONNECTIONS_PER_ADDRESS", "4")]).unwrap();
         assert_eq!(few.max_connections_per_address, 4);
+        assert_eq!(config.max_lobbies_per_address, 16);
+        assert!(config.max_lobbies_per_address < config.max_matches);
+        let few = from(&[("MAX_LOBBIES_PER_ADDRESS", "2")]).unwrap();
+        assert_eq!(few.max_lobbies_per_address, 2);
         assert_eq!(config.reconnect_grace, Duration::from_secs(300));
     }
 
@@ -508,6 +522,7 @@ mod tests {
         assert!(from(&[("TICK_RATE", "0")]).is_err());
         assert!(from(&[("BIND", "localhost")]).is_err());
         assert!(from(&[("MAX_CONNECTIONS_PER_ADDRESS", "0")]).is_err());
+        assert!(from(&[("MAX_LOBBIES_PER_ADDRESS", "0")]).is_err());
     }
 
     #[test]
