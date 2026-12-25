@@ -2784,6 +2784,222 @@ async fn stats_read_the_largest_match_number() {
 
 #[tokio::test]
 #[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
+async fn audience_counts_reporting_installs_and_matching_starts() {
+    use protocol::telemetry::Event;
+    use rise_server::events::{EventMeta, Store};
+    use serde_json::json;
+
+    let scratch = Scratch::new("audience").await;
+    let server = start_keeping(&scratch).await;
+    let store = Store::new(&scratch.url()).unwrap();
+    store.prepare().await.unwrap();
+    let day = 86_400;
+    let from = rise_server::unix_now() - 4 * day;
+    let to = from + 3 * day;
+    let start = |n, mode| {
+        match_start(
+            n, mode, "open", 1, 1, "easy", "capital", "koreans", "sejong",
+        )
+    };
+    let solo = |n| start(n, "skirmish");
+    let launch = Event::launch_plain;
+    // A changes countries and languages. The first known values tie on
+    // timestamp, so insertion order decides. The next play is exactly 24h later.
+    // B starts too late. C was already here, starts twice just under 24h apart,
+    // then repeats the second report and comes back only to the menu.
+    for (offset, install, session, country, lang, event) in [
+        (0, 'a', '1', "", "", launch()),
+        (10, 'a', '1', "US", "en-us", solo(1)),
+        (10, 'a', '1', "CA", "fr-ca", start(2, "multiplayer")),
+        (day + 10, 'a', '2', "CA", "en-ca", solo(1)),
+        (0, 'b', '1', "US", "en-us", launch()),
+        (3 * day + 1, 'b', '1', "US", "en-us", solo(1)),
+        (-1, 'c', '1', "GB", "en-gb", launch()),
+        (1, 'c', '1', "FR", "fr-fr", solo(1)),
+        (day, 'c', '1', "FR", "fr-fr", solo(2)),
+        (2 * day, 'c', '1', "FR", "fr-fr", solo(2)),
+        (2 * day, 'c', '2', "FR", "fr-fr", launch()),
+        (3 * day, 'd', '1', "", "", solo(1)),
+        (1, 'e', '1', "US", "en-us", match_progress(1, 30)),
+        (2, 'f', '1', "US", "en-us", solo(1)),
+        (2, '7', '1', "DE", "de", solo(1)),
+        (2, '8', '1', "DE", "de", solo(1)),
+        (2, '9', '1', "DE", "de", solo(1)),
+    ] {
+        let mut report = telemetry_report(&hex32(install), &session_hex(session), event, None);
+        if install == 'e' {
+            report.platform = "linux".to_owned();
+        }
+        if install == 'f' {
+            report.version = "0.7.0".to_owned();
+        }
+        if install == '9' {
+            report.device_hash = Some("9".repeat(64));
+        }
+        let meta = EventMeta {
+            country: country.to_owned(),
+            lang: lang.to_owned(),
+            ip_hash: if install == '8' {
+                "8".repeat(64)
+            } else {
+                String::new()
+            },
+            ..EventMeta::default()
+        };
+        store.keep(from + offset, &meta, &report).await.unwrap();
+    }
+    health_until(server.addr, |health| health["accounts"] == "kept").await;
+    scratch
+        .run(
+            "WITH account AS (
+                 INSERT INTO accounts(id, created_at, last_seen_at, email)
+                 VALUES (gen_random_uuid(), now(), now(), 'dev@example.org') RETURNING id
+             ), device AS (
+                 INSERT INTO devices(key_hash, account_id, created_at, last_seen_at, platform)
+                 SELECT decode(repeat('9',64), 'hex'), id, now(), now(), 'web' FROM account
+             )
+             INSERT INTO stats_exclusions(kind, value) VALUES
+                 ('install', repeat('7',32)), ('ip_hash', repeat('8',64)), ('email', 'dev@example.org')"
+                .to_owned(),
+        )
+        .await;
+
+    let path = format!("/stats/api/performance?from={from}&to={to}");
+    assert_eq!(stats_json(server.addr, "GET", &path, &[], "").await.0, 401);
+    let right = basic(STATS_TOKEN);
+    let get = async |filters: &str| {
+        let (status, _, body) = stats_json(
+            server.addr,
+            "GET",
+            &format!("{path}{filters}"),
+            &[("Authorization", &right)],
+            "",
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        body
+    };
+    let all = get("").await;
+    assert_eq!(
+        all["audience"],
+        json!({
+            "players": 6, "sessions": 8, "matches": 7, "starters": 4,
+            "new_installs": 5, "activated": 3, "activation_pct": 60.0,
+            "return_eligible": 3, "returned": 1, "return_pct": 33.3
+        })
+    );
+    assert_eq!(
+        all["countries"],
+        json!([
+            {
+                "country": "US", "players": 4, "sessions": 5, "matches": 4, "starters": 2,
+                "new_installs": 4, "activated": 2, "activation_pct": 50.0,
+                "return_eligible": 2, "returned": 1, "return_pct": 50.0
+            },
+            {
+                "country": "", "players": 1, "sessions": 1, "matches": 1, "starters": 1,
+                "new_installs": 1, "activated": 1, "activation_pct": 100.0,
+                "return_eligible": 0, "returned": 0, "return_pct": null
+            },
+            {
+                "country": "FR", "players": 1, "sessions": 2, "matches": 2, "starters": 1,
+                "new_installs": 0, "activated": 0, "activation_pct": null,
+                "return_eligible": 1, "returned": 0, "return_pct": 0.0
+            }
+        ])
+    );
+    assert_eq!(
+        all["languages"],
+        json!([
+            {"lang": "en-us", "players": 4}, {"lang": "", "players": 1}, {"lang": "fr-fr", "players": 1}
+        ])
+    );
+
+    // Filtering precedes attribution. A's later reports qualify for Canada,
+    // but the US slice only has one start and no return.
+    let canada = get("&country=ca").await;
+    assert_eq!(canada["countries"][0]["country"], "CA");
+    assert_eq!(canada["audience"]["returned"], 1);
+    assert_eq!(
+        canada["languages"],
+        json!([{"lang": "(other)", "players": 1}])
+    );
+    let us = get("&country=US&platform=web&version=0.6.0").await;
+    assert_eq!(
+        us["audience"],
+        json!({
+            "players": 2, "sessions": 2, "matches": 1, "starters": 1,
+            "new_installs": 2, "activated": 1, "activation_pct": 50.0,
+            "return_eligible": 1, "returned": 0, "return_pct": 0.0
+        })
+    );
+    // A single mixed session qualifies. Its skirmish doesn't count as a second start.
+    let multiplayer = get("&mode=multiplayer").await;
+    assert_eq!(multiplayer["audience"]["players"], 1);
+    assert_eq!(multiplayer["audience"]["sessions"], 1);
+    assert_eq!(multiplayer["audience"]["matches"], 1);
+    let included = get("&exclude_dev=0").await;
+    assert_eq!(included["audience"]["players"], 9);
+    assert_eq!(included["audience"]["activated"], 6);
+    assert_eq!(included["audience"]["return_eligible"], 6);
+    let empty = get("&country=JP").await;
+    assert_eq!(empty["audience"]["players"], 0);
+    assert_eq!(empty["audience"]["activation_pct"], json!(null));
+    assert_eq!(empty["audience"]["return_pct"], json!(null));
+    assert_eq!(empty["countries"], json!([]));
+    assert_eq!(empty["languages"], json!([]));
+    scratch.remove().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
+async fn audience_keeps_the_long_tail_in_its_denominators() {
+    use rise_server::stats_db::{performance, QueryFilter, ResolvedExclusions};
+
+    let scratch = Scratch::new("audience_tail").await;
+    let store = rise_server::events::Store::new(&scratch.url()).unwrap();
+    store.prepare().await.unwrap();
+    // More than the former 100-country cap. One unknown language, one
+    // five-install tag and 104 singletons, each on a different install.
+    scratch.run(
+        "WITH added AS (
+             INSERT INTO events (at, install, session, version, platform, agent, country, lang, kind, data)
+             SELECT now() - interval '1 hour', md5(n::text), '1', 'test', 'web', '',
+                    chr(65 + n/26) || chr(65 + n%26),
+                    CASE WHEN n = 0 THEN '' WHEN n <= 5 THEN 'en' ELSE 'fr-' || n END,
+                    'launch', '{}'
+             FROM generate_series(0,109) n RETURNING install, at
+         ) INSERT INTO install_first_seen SELECT install, at FROM added".to_owned()
+    ).await;
+    let mut filter = QueryFilter::from_params(&Default::default(), rise_server::unix_now());
+    let excluded = ResolvedExclusions::empty();
+    let ages = Default::default();
+    for (platform, named, other) in [(None, 50, 55), (Some("web".to_owned()), 1, 104)] {
+        filter.platform = platform;
+        let report = performance(store.pool(), &filter, &excluded, &ages)
+            .await
+            .unwrap();
+        assert_eq!(report.audience.players, 110);
+        assert_eq!(report.countries.len(), 110);
+        assert_eq!(report.languages.len(), named + 2);
+        let count = |lang: &str| {
+            report
+                .languages
+                .iter()
+                .find(|r| r.lang == lang)
+                .unwrap()
+                .players
+        };
+        assert_eq!(count(""), 1);
+        assert_eq!(count("en"), 5);
+        assert_eq!(count("(other)"), other);
+        assert_eq!(report.languages.iter().map(|r| r.players).sum::<i64>(), 110);
+    }
+    scratch.remove().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
 async fn stats_sql_accuracy_and_exclusions() {
     use protocol::telemetry::Event;
     use rise_server::events::Store;

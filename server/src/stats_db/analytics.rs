@@ -14,12 +14,12 @@ use sqlx::{AssertSqlSafe, PgPool, Postgres, Row};
 
 use super::{
     is_missing_table, kpi_count, kpi_metric, pct, round1, within_db, AgeRow, AlertItem,
-    AttributionRow, AuthBalanceRow, AuthEndingRow, ClientErrorRecentRow, ClientErrorSummaryRow,
-    CohortRow, CountryRow, DateRange, EmpireLeaderRow, FpsGroup, FunnelStep, GameplayResponse,
-    HeatmapCell, LanguageRow, LiveSummary, LobbyFunnelRow, OverviewDay, OverviewKpis,
-    OverviewResponse, PerformanceResponse, QueryFilter, ResolvedExclusions, RetentionHeadline,
-    RetentionRate, RetentionResponse, RulesBreakdown, Stickiness, SurvivalBucket, TallyRow,
-    TutorialFunnel, TutorialStepRow, VersionMarker,
+    AttributionRow, AudienceMetrics, AuthBalanceRow, AuthEndingRow, ClientErrorRecentRow,
+    ClientErrorSummaryRow, CohortRow, CountryRow, DateRange, EmpireLeaderRow, FpsGroup, FunnelStep,
+    GameplayResponse, HeatmapCell, LanguageRow, LiveSummary, LobbyFunnelRow, OverviewDay,
+    OverviewKpis, OverviewResponse, PerformanceResponse, QueryFilter, ResolvedExclusions,
+    RetentionHeadline, RetentionRate, RetentionResponse, RulesBreakdown, Stickiness,
+    SurvivalBucket, TallyRow, TutorialFunnel, TutorialStepRow, VersionMarker,
 };
 use crate::stats::DAY;
 
@@ -1715,15 +1715,19 @@ pub async fn performance(
     excl: &ResolvedExclusions,
     age_names: &HashMap<u8, String>,
 ) -> Result<PerformanceResponse, String> {
-    let (fps_rows, countries, languages, attribution, client_errors_summary, client_errors_recent) =
-        tokio::try_join!(
-            fps_groups(pool, filter, excl),
-            countries(pool, filter, excl),
-            languages(pool, filter, excl),
-            attribution(pool, filter, excl),
-            client_errors_summary(pool, filter, excl),
-            client_errors_recent(pool, filter, excl),
-        )?;
+    let (
+        fps_rows,
+        (audience, countries, languages),
+        attribution,
+        client_errors_summary,
+        client_errors_recent,
+    ) = tokio::try_join!(
+        fps_groups(pool, filter, excl),
+        audience(pool, filter, excl),
+        attribution(pool, filter, excl),
+        client_errors_summary(pool, filter, excl),
+        client_errors_recent(pool, filter, excl),
+    )?;
 
     let mut by_platform = Vec::new();
     let mut by_agent = Vec::new();
@@ -1789,6 +1793,7 @@ pub async fn performance(
         by_age,
         by_gpu,
         by_render_scale,
+        audience,
         countries,
         languages,
         attribution,
@@ -1907,76 +1912,120 @@ async fn fps_groups(
         .await
 }
 
-async fn countries(
+/// Attribute each install once per dimension, after applying the dashboard
+/// filters. An empty value is an explicit unknown bucket. SQL NULL marks a
+/// dimension outside the current grouping set (both NULL for the grand total).
+async fn audience(
     pool: &PgPool,
     filter: &QueryFilter,
     excl: &ResolvedExclusions,
-) -> Result<Vec<CountryRow>, String> {
+) -> Result<(AudienceMetrics, Vec<CountryRow>, Vec<LanguageRow>), String> {
     let sql = format!(
         r#"
-        SELECT
-            country,
-            COUNT(DISTINCT install)::bigint AS players,
-            COUNT(DISTINCT (install, session))::bigint AS sessions,
-            COUNT(*) FILTER (WHERE kind = 'match_start')::bigint AS matches
-        FROM events e
-        WHERE e.at >= to_timestamp($1::bigint)
-          AND e.at <= to_timestamp($2::bigint)
-          AND country <> ''
-          {FILTER_CORE}
-          {FILTER_MODE}
-        GROUP BY country
-        ORDER BY 2 DESC, country
-        LIMIT 100
+        WITH reports AS (
+            SELECT e.install, e.session, e.at, e.id, e.country, e.lang,
+                CASE WHEN e.kind = 'match_start'
+                          AND ($6::text IS NULL OR e.data->>'mode' = $6)
+                     THEN e.data->>'number' END AS match_num
+            FROM events e
+            WHERE e.at >= to_timestamp($1::bigint)
+              AND e.at <= LEAST(to_timestamp($2::bigint), now())
+              {FILTER_CORE}
+              {FILTER_MODE}
+        ),
+        installs AS (
+            SELECT install, COUNT(DISTINCT session) AS sessions,
+                COALESCE((array_agg(country ORDER BY at, id)
+                    FILTER (WHERE country <> ''))[1], '') AS country,
+                COALESCE((array_agg(lang ORDER BY at, id)
+                    FILTER (WHERE lang <> ''))[1], '') AS lang
+            FROM reports
+            GROUP BY install
+        ),
+        starts AS (
+            SELECT install, session, match_num, MIN(at) AS started
+            FROM reports
+            WHERE match_num IS NOT NULL
+            GROUP BY install, session, match_num
+        ),
+        play AS (
+            SELECT install, COUNT(*) AS matches,
+                MIN(started) AS first_start, MAX(started) AS last_start
+            FROM starts
+            GROUP BY install
+        ),
+        totals AS (
+            SELECT country, lang, COUNT(*) AS players,
+                COALESCE(SUM(sessions), 0)::bigint AS sessions,
+                COALESCE(SUM(matches), 0)::bigint AS matches,
+                COUNT(fs.first_at) AS new_installs,
+                COUNT(fs.first_at) FILTER (WHERE first_start IS NOT NULL) AS activated,
+                COUNT(first_start) AS starters,
+                COUNT(*) FILTER (WHERE first_start + interval '24 hours'
+                    <= LEAST(to_timestamp($2::bigint), now())) AS return_eligible,
+                COUNT(*) FILTER (WHERE last_start >= first_start + interval '24 hours') AS returned
+            FROM installs
+            LEFT JOIN play USING (install)
+            LEFT JOIN install_first_seen fs
+              ON fs.install = installs.install
+             AND fs.first_at BETWEEN to_timestamp($1::bigint) AND to_timestamp($2::bigint)
+            GROUP BY GROUPING SETS ((), (country), (lang))
+        )
+        SELECT * FROM totals WHERE lang IS NULL OR lang = ''
+        UNION ALL
+        (SELECT * FROM totals
+         WHERE lang <> ''
+           AND (players >= 5 OR ($3 IS NULL AND $4 IS NULL AND $5 IS NULL AND $6 IS NULL))
+         ORDER BY players DESC, lang LIMIT 50)
+        ORDER BY players DESC, country, lang
         "#
     );
     let rows = within_db(
         bind_filters(query_sql(sql), filter.from, filter.to, filter, excl).fetch_all(pool),
     )
     .await?;
-    Ok(rows
-        .iter()
-        .map(|row| CountryRow {
-            country: str_col(row, "country"),
-            players: i64_col(row, "players"),
-            sessions: i64_col(row, "sessions"),
-            matches: i64_col(row, "matches"),
-        })
-        .collect())
-}
-
-async fn languages(
-    pool: &PgPool,
-    filter: &QueryFilter,
-    excl: &ResolvedExclusions,
-) -> Result<Vec<LanguageRow>, String> {
-    let sql = format!(
-        r#"
-        SELECT
-            lang,
-            COUNT(DISTINCT install)::bigint AS players
-        FROM events e
-        WHERE e.at >= to_timestamp($1::bigint)
-          AND e.at <= to_timestamp($2::bigint)
-          AND lang <> ''
-          {FILTER_CORE}
-          {FILTER_MODE}
-        GROUP BY lang
-        ORDER BY 2 DESC, lang
-        LIMIT 50
-        "#
-    );
-    let rows = within_db(
-        bind_filters(query_sql(sql), filter.from, filter.to, filter, excl).fetch_all(pool),
-    )
-    .await?;
-    Ok(rows
-        .iter()
-        .map(|row| LanguageRow {
-            lang: str_col(row, "lang"),
-            players: i64_col(row, "players"),
-        })
-        .collect())
+    let mut summary = None;
+    let mut countries = Vec::new();
+    let mut languages = Vec::new();
+    for row in rows {
+        let players = i64_col(&row, "players");
+        if let Some(lang) = row.get::<Option<String>, _>("lang") {
+            // Language is a separate distribution, never crossed with country
+            // or play outcomes. Suppress rare tags in filtered breakdowns.
+            languages.push(LanguageRow { lang, players });
+            continue;
+        }
+        let new_installs = i64_col(&row, "new_installs");
+        let activated = i64_col(&row, "activated");
+        let return_eligible = i64_col(&row, "return_eligible");
+        let returned = i64_col(&row, "returned");
+        let metrics = AudienceMetrics {
+            players,
+            sessions: i64_col(&row, "sessions"),
+            matches: i64_col(&row, "matches"),
+            new_installs,
+            activated,
+            activation_pct: pct(activated, new_installs),
+            starters: i64_col(&row, "starters"),
+            return_eligible,
+            returned,
+            return_pct: pct(returned, return_eligible),
+        };
+        match row.get::<Option<String>, _>("country") {
+            Some(country) => countries.push(CountryRow { country, metrics }),
+            None => summary = Some(metrics),
+        }
+    }
+    let summary = summary.ok_or("missing audience total")?;
+    // Keep both the top-50 cut and the small filtered groups in the denominator.
+    let other = summary.players - languages.iter().map(|row| row.players).sum::<i64>();
+    if other > 0 {
+        languages.push(LanguageRow {
+            lang: "(other)".to_owned(),
+            players: other,
+        });
+    }
+    Ok((summary, countries, languages))
 }
 
 async fn attribution(

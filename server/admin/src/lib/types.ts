@@ -347,6 +347,19 @@ export interface FpsGroup {
   slow_pct: number | null
 }
 
+export interface AudienceMetrics {
+  players: number
+  sessions: number
+  matches: number
+  new_installs: number
+  activated: number
+  activation_pct: number | null
+  starters: number
+  return_eligible: number
+  returned: number
+  return_pct: number | null
+}
+
 export interface PerformanceResponse {
   generated_at: number
   cached: boolean
@@ -356,7 +369,8 @@ export interface PerformanceResponse {
   by_age: FpsGroup[]
   by_gpu: FpsGroup[]
   by_render_scale: FpsGroup[]
-  countries: { country: string; players: number; sessions: number; matches: number }[]
+  audience: AudienceMetrics
+  countries: (AudienceMetrics & { country: string })[]
   languages: { lang: string; players: number }[]
   attribution: {
     referrer: string
