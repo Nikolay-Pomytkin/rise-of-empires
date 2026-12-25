@@ -4041,6 +4041,42 @@ async fn one_request_given_up_leaves_the_rest_alone() {
     scratch.remove().await;
 }
 
+/// Deleting an account takes the matches that only it held, and looks at no
+/// others: what nobody holds for another reason is for the cleaning.
+#[tokio::test]
+#[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
+async fn deleting_an_account_takes_its_own_matches() {
+    use rise_server::accounts::{key_hash, SingleKept, Store};
+
+    // No server, whose cleaning would come in between.
+    let scratch = Scratch::new("own").await;
+    let store = Store::new(&scratch.url()).unwrap();
+    store.prepare().await.unwrap();
+    let (ada, ben) = (key(38), key(39));
+    for (who, id) in [(&ada, 3800), (&ben, 3900)] {
+        let report = single_report(MatchId::from_random(id), true, false);
+        let report = serde_json::from_str(&report).unwrap();
+        let now = rise_server::unix_now();
+        let kept = store.keep_single(&key_hash(who), "web", &report, now).await;
+        assert_eq!(kept, Ok(SingleKept::Kept));
+    }
+    // Three more of Ada's, the first of which nobody holds any longer.
+    scratch.played(&ada, 1..4).await;
+    let let_go = "UPDATE match_players SET account_id = NULL
+                  WHERE match_id IN (SELECT id FROM matches WHERE started_at = to_timestamp(60))";
+    scratch.run(let_go.to_owned()).await;
+
+    let deleted = store.delete_account(&key_hash(&ada), None).await;
+    assert_eq!(deleted, Ok(Ok(())));
+    let (all, bens) = (
+        "SELECT COUNT(*) FROM matches",
+        "SELECT COUNT(*) FROM match_players WHERE account_id IS NOT NULL",
+    );
+    assert_eq!(scratch.number(all).await, 2);
+    assert_eq!(scratch.number(bens).await, 1);
+    scratch.remove().await;
+}
+
 /// The timeline of a match over before the first sample.
 const TIMELINE: &str = r#"{"every":10,"players":[1,2],"samples":[],"ages":[]}"#;
 
