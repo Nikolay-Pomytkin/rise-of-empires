@@ -1,0 +1,150 @@
+ss2-duel-easy-0-1 SEAT1=easy ./standstill-ss2 map=islands seed=1011 level=easy n=1 minutes=60 victory=capital
+ss2-duel-easy-1-1 SEAT1=easy ./standstill-ss2 map=east-west seed=1048 level=easy n=1 minutes=60 victory=capital
+ss2-duel-easy-2-1 SEAT1=easy ./standstill-ss2 map=north-south seed=1085 level=easy n=1 minutes=60 victory=capital
+ss2-duel-easy-3-1 SEAT1=easy ./standstill-ss2 map=riverlands seed=1122 level=easy n=1 minutes=60 victory=capital
+ss2-duel-easy-4-1 SEAT1=easy ./standstill-ss2 map=inland-sea seed=1159 level=easy n=1 minutes=60 victory=capital
+ss2-duel-easy-5-1 SEAT1=easy ./standstill-ss2 map=twin-bays seed=1196 level=easy n=1 minutes=60 victory=capital
+ss2-duel-medium-0-1 SEAT1=medium STYLES=1:Merchant,2:Expansionist ./standstill-ss2 map=islands seed=1011 level=medium n=1 minutes=60 victory=capital
+ss2-duel-medium-1-1 SEAT1=medium STYLES=1:Warmonger,2:Isolationist ./standstill-ss2 map=east-west seed=1048 level=medium n=1 minutes=60 victory=capital
+ss2-duel-medium-2-1 SEAT1=medium STYLES=1:Expansionist,2:Warmonger ./standstill-ss2 map=north-south seed=1085 level=medium n=1 minutes=60 victory=capital
+ss2-duel-medium-3-1 SEAT1=medium STYLES=1:Isolationist,2:Expansionist ./standstill-ss2 map=riverlands seed=1122 level=medium n=1 minutes=60 victory=capital
+ss2-duel-medium-4-1 SEAT1=medium STYLES=1:Merchant,2:Isolationist ./standstill-ss2 map=inland-sea seed=1159 level=medium n=1 minutes=60 victory=capital
+ss2-duel-medium-5-1 SEAT1=medium STYLES=1:Warmonger,2:Merchant ./standstill-ss2 map=twin-bays seed=1196 level=medium n=1 minutes=60 victory=capital
+ss2-duel-hard-0-1 SEAT1=hard STYLES=1:Expansionist,2:Expansionist ./standstill-ss2 map=islands seed=1011 level=hard n=1 minutes=60 victory=capital
+ss2-duel-hard-1-1 SEAT1=hard STYLES=1:Isolationist,2:Isolationist ./standstill-ss2 map=east-west seed=1048 level=hard n=1 minutes=60 victory=capital
+ss2-duel-hard-2-1 SEAT1=hard STYLES=1:Merchant,2:Merchant ./standstill-ss2 map=north-south seed=1085 level=hard n=1 minutes=60 victory=capital
+ss2-duel-hard-3-1 SEAT1=hard STYLES=1:Warmonger,2:Warmonger ./standstill-ss2 map=riverlands seed=1122 level=hard n=1 minutes=60 victory=capital
+ss2-duel-hard-4-1 SEAT1=hard STYLES=1:Expansionist,2:Isolationist ./standstill-ss2 map=inland-sea seed=1159 level=hard n=1 minutes=60 victory=capital
+ss2-duel-hard-5-1 SEAT1=hard STYLES=1:Isolationist,2:Merchant ./standstill-ss2 map=twin-bays seed=1196 level=hard n=1 minutes=60 victory=capital
+ss2-four-easy-0-2 SEAT1=easy ./standstill-ss2 map=islands seed=2011 level=easy n=3 minutes=60 victory=capital
+ss2-four-easy-0-3 SEAT1=easy ./standstill-ss2 map=islands seed=3011 level=easy n=3 minutes=60 victory=capital
+ss2-four-easy-1-2 SEAT1=easy ./standstill-ss2 map=east-west seed=2048 level=easy n=3 minutes=60 victory=capital
+ss2-four-easy-1-3 SEAT1=easy ./standstill-ss2 map=east-west seed=3048 level=easy n=3 minutes=60 victory=capital
+ss2-four-easy-2-2 SEAT1=easy ./standstill-ss2 map=north-south seed=2085 level=easy n=3 minutes=60 victory=capital
+ss2-four-easy-2-3 SEAT1=easy ./standstill-ss2 map=north-south seed=3085 level=easy n=3 minutes=60 victory=capital
+ss2-four-easy-3-2 SEAT1=easy ./standstill-ss2 map=riverlands seed=2122 level=easy n=3 minutes=60 victory=capital
+ss2-four-easy-3-3 SEAT1=easy ./standstill-ss2 map=riverlands seed=3122 level=easy n=3 minutes=60 victory=capital
+ss2-four-easy-4-2 SEAT1=easy ./standstill-ss2 map=inland-sea seed=2159 level=easy n=3 minutes=60 victory=capital
+ss2-four-easy-4-3 SEAT1=easy ./standstill-ss2 map=inland-sea seed=3159 level=easy n=3 minutes=60 victory=capital
+ss2-four-easy-5-2 SEAT1=easy ./standstill-ss2 map=twin-bays seed=2196 level=easy n=3 minutes=60 victory=capital
+ss2-four-easy-5-3 SEAT1=easy ./standstill-ss2 map=twin-bays seed=3196 level=easy n=3 minutes=60 victory=capital
+ss2-four-medium-0-2 SEAT1=medium ./standstill-ss2 map=islands seed=2011 level=medium n=3 minutes=60 victory=capital
+ss2-four-medium-0-3 SEAT1=medium ./standstill-ss2 map=islands seed=3011 level=medium n=3 minutes=60 victory=capital
+ss2-four-medium-1-2 SEAT1=medium ./standstill-ss2 map=east-west seed=2048 level=medium n=3 minutes=60 victory=capital
+ss2-four-medium-1-3 SEAT1=medium ./standstill-ss2 map=east-west seed=3048 level=medium n=3 minutes=60 victory=capital
+ss2-four-medium-2-2 SEAT1=medium ./standstill-ss2 map=north-south seed=2085 level=medium n=3 minutes=60 victory=capital
+ss2-four-medium-2-3 SEAT1=medium ./standstill-ss2 map=north-south seed=3085 level=medium n=3 minutes=60 victory=capital
+ss2-four-medium-3-2 SEAT1=medium ./standstill-ss2 map=riverlands seed=2122 level=medium n=3 minutes=60 victory=capital
+ss2-four-medium-3-3 SEAT1=medium ./standstill-ss2 map=riverlands seed=3122 level=medium n=3 minutes=60 victory=capital
+ss2-four-medium-4-2 SEAT1=medium ./standstill-ss2 map=inland-sea seed=2159 level=medium n=3 minutes=60 victory=capital
+ss2-four-medium-4-3 SEAT1=medium ./standstill-ss2 map=inland-sea seed=3159 level=medium n=3 minutes=60 victory=capital
+ss2-four-medium-5-2 SEAT1=medium ./standstill-ss2 map=twin-bays seed=2196 level=medium n=3 minutes=60 victory=capital
+ss2-four-medium-5-3 SEAT1=medium ./standstill-ss2 map=twin-bays seed=3196 level=medium n=3 minutes=60 victory=capital
+ss2-four-hard-0-2 SEAT1=hard ./standstill-ss2 map=islands seed=2011 level=hard n=3 minutes=60 victory=capital
+ss2-four-hard-1-2 SEAT1=hard ./standstill-ss2 map=east-west seed=2048 level=hard n=3 minutes=60 victory=capital
+ss2-four-hard-2-2 SEAT1=hard ./standstill-ss2 map=north-south seed=2085 level=hard n=3 minutes=60 victory=capital
+ss2-four-hard-3-2 SEAT1=hard ./standstill-ss2 map=riverlands seed=2122 level=hard n=3 minutes=60 victory=capital
+ss2-four-hard-4-2 SEAT1=hard ./standstill-ss2 map=inland-sea seed=2159 level=hard n=3 minutes=60 victory=capital
+ss2-four-hard-5-2 SEAT1=hard ./standstill-ss2 map=twin-bays seed=2196 level=hard n=3 minutes=60 victory=capital
+ss2-eight-easy-0-4 SEAT1=easy ./standstill-ss2 map=islands seed=4011 level=easy n=7 minutes=60 victory=capital
+ss2-eight-easy-3-4 SEAT1=easy ./standstill-ss2 map=riverlands seed=4122 level=easy n=7 minutes=60 victory=capital
+ss2-eight-easy-4-4 SEAT1=easy ./standstill-ss2 map=inland-sea seed=4159 level=easy n=7 minutes=60 victory=capital
+ss2-eight-medium-0-4 SEAT1=medium ./standstill-ss2 map=islands seed=4011 level=medium n=7 minutes=60 victory=capital
+ss2-eight-medium-3-4 SEAT1=medium ./standstill-ss2 map=riverlands seed=4122 level=medium n=7 minutes=60 victory=capital
+ss2-eight-medium-4-4 SEAT1=medium ./standstill-ss2 map=inland-sea seed=4159 level=medium n=7 minutes=60 victory=capital
+ss2-eight-hard-0-4 SEAT1=hard ./standstill-ss2 map=islands seed=4011 level=hard n=7 minutes=60 victory=capital
+ss2-eight-hard-3-4 SEAT1=hard ./standstill-ss2 map=riverlands seed=4122 level=hard n=7 minutes=60 victory=capital
+ss2-eight-hard-4-4 SEAT1=hard ./standstill-ss2 map=inland-sea seed=4159 level=hard n=7 minutes=60 victory=capital
+ss2-territory-easy-0-5 SEAT1=easy ./standstill-ss2 map=islands seed=5011 level=easy n=3 minutes=60 victory=territory
+ss2-territory-easy-3-5 SEAT1=easy ./standstill-ss2 map=riverlands seed=5122 level=easy n=3 minutes=60 victory=territory
+ss2-territory-medium-2-5 SEAT1=medium ./standstill-ss2 map=north-south seed=5085 level=medium n=3 minutes=60 victory=territory
+ss2-territory-medium-5-5 SEAT1=medium ./standstill-ss2 map=twin-bays seed=5196 level=medium n=3 minutes=60 victory=territory
+ss2-territory-hard-4-5 SEAT1=hard ./standstill-ss2 map=inland-sea seed=5159 level=hard n=3 minutes=60 victory=territory
+ss2-territory-hard-1-5 SEAT1=hard ./standstill-ss2 map=east-west seed=5048 level=hard n=3 minutes=60 victory=territory
+ss2-wonders-easy-1-5 SEAT1=easy ./standstill-ss2 map=east-west seed=5048 level=easy n=3 minutes=60 victory=wonders
+ss2-wonders-easy-4-5 SEAT1=easy ./standstill-ss2 map=inland-sea seed=5159 level=easy n=3 minutes=60 victory=wonders
+ss2-wonders-medium-3-5 SEAT1=medium ./standstill-ss2 map=riverlands seed=5122 level=medium n=3 minutes=60 victory=wonders
+ss2-wonders-medium-0-5 SEAT1=medium ./standstill-ss2 map=islands seed=5011 level=medium n=3 minutes=60 victory=wonders
+ss2-wonders-hard-5-5 SEAT1=hard ./standstill-ss2 map=twin-bays seed=5196 level=hard n=3 minutes=60 victory=wonders
+ss2-wonders-hard-2-5 SEAT1=hard ./standstill-ss2 map=north-south seed=5085 level=hard n=3 minutes=60 victory=wonders
+ss2-conquest-easy-2-5 SEAT1=easy ./standstill-ss2 map=north-south seed=5085 level=easy n=3 minutes=60 victory=conquest
+ss2-conquest-easy-5-5 SEAT1=easy ./standstill-ss2 map=twin-bays seed=5196 level=easy n=3 minutes=60 victory=conquest
+ss2-conquest-medium-4-5 SEAT1=medium ./standstill-ss2 map=inland-sea seed=5159 level=medium n=3 minutes=60 victory=conquest
+ss2-conquest-medium-1-5 SEAT1=medium ./standstill-ss2 map=east-west seed=5048 level=medium n=3 minutes=60 victory=conquest
+ss2-conquest-hard-0-5 SEAT1=hard ./standstill-ss2 map=islands seed=5011 level=hard n=3 minutes=60 victory=conquest
+ss2-conquest-hard-3-5 SEAT1=hard ./standstill-ss2 map=riverlands seed=5122 level=hard n=3 minutes=60 victory=conquest
+ss3-duel-easy-0-1 SEAT1=easy ./standstill-ss3 map=islands seed=1011 level=easy n=1 minutes=60 victory=capital
+ss3-duel-easy-1-1 SEAT1=easy ./standstill-ss3 map=east-west seed=1048 level=easy n=1 minutes=60 victory=capital
+ss3-duel-easy-2-1 SEAT1=easy ./standstill-ss3 map=north-south seed=1085 level=easy n=1 minutes=60 victory=capital
+ss3-duel-easy-3-1 SEAT1=easy ./standstill-ss3 map=riverlands seed=1122 level=easy n=1 minutes=60 victory=capital
+ss3-duel-easy-4-1 SEAT1=easy ./standstill-ss3 map=inland-sea seed=1159 level=easy n=1 minutes=60 victory=capital
+ss3-duel-easy-5-1 SEAT1=easy ./standstill-ss3 map=twin-bays seed=1196 level=easy n=1 minutes=60 victory=capital
+ss3-duel-medium-0-1 SEAT1=medium STYLES=1:Merchant,2:Expansionist ./standstill-ss3 map=islands seed=1011 level=medium n=1 minutes=60 victory=capital
+ss3-duel-medium-1-1 SEAT1=medium STYLES=1:Warmonger,2:Isolationist ./standstill-ss3 map=east-west seed=1048 level=medium n=1 minutes=60 victory=capital
+ss3-duel-medium-2-1 SEAT1=medium STYLES=1:Expansionist,2:Warmonger ./standstill-ss3 map=north-south seed=1085 level=medium n=1 minutes=60 victory=capital
+ss3-duel-medium-3-1 SEAT1=medium STYLES=1:Isolationist,2:Expansionist ./standstill-ss3 map=riverlands seed=1122 level=medium n=1 minutes=60 victory=capital
+ss3-duel-medium-4-1 SEAT1=medium STYLES=1:Merchant,2:Isolationist ./standstill-ss3 map=inland-sea seed=1159 level=medium n=1 minutes=60 victory=capital
+ss3-duel-medium-5-1 SEAT1=medium STYLES=1:Warmonger,2:Merchant ./standstill-ss3 map=twin-bays seed=1196 level=medium n=1 minutes=60 victory=capital
+ss3-duel-hard-0-1 SEAT1=hard STYLES=1:Expansionist,2:Expansionist ./standstill-ss3 map=islands seed=1011 level=hard n=1 minutes=60 victory=capital
+ss3-duel-hard-1-1 SEAT1=hard STYLES=1:Isolationist,2:Isolationist ./standstill-ss3 map=east-west seed=1048 level=hard n=1 minutes=60 victory=capital
+ss3-duel-hard-2-1 SEAT1=hard STYLES=1:Merchant,2:Merchant ./standstill-ss3 map=north-south seed=1085 level=hard n=1 minutes=60 victory=capital
+ss3-duel-hard-3-1 SEAT1=hard STYLES=1:Warmonger,2:Warmonger ./standstill-ss3 map=riverlands seed=1122 level=hard n=1 minutes=60 victory=capital
+ss3-duel-hard-4-1 SEAT1=hard STYLES=1:Expansionist,2:Isolationist ./standstill-ss3 map=inland-sea seed=1159 level=hard n=1 minutes=60 victory=capital
+ss3-duel-hard-5-1 SEAT1=hard STYLES=1:Isolationist,2:Merchant ./standstill-ss3 map=twin-bays seed=1196 level=hard n=1 minutes=60 victory=capital
+ss3-four-easy-0-2 SEAT1=easy ./standstill-ss3 map=islands seed=2011 level=easy n=3 minutes=60 victory=capital
+ss3-four-easy-0-3 SEAT1=easy ./standstill-ss3 map=islands seed=3011 level=easy n=3 minutes=60 victory=capital
+ss3-four-easy-1-2 SEAT1=easy ./standstill-ss3 map=east-west seed=2048 level=easy n=3 minutes=60 victory=capital
+ss3-four-easy-1-3 SEAT1=easy ./standstill-ss3 map=east-west seed=3048 level=easy n=3 minutes=60 victory=capital
+ss3-four-easy-2-2 SEAT1=easy ./standstill-ss3 map=north-south seed=2085 level=easy n=3 minutes=60 victory=capital
+ss3-four-easy-2-3 SEAT1=easy ./standstill-ss3 map=north-south seed=3085 level=easy n=3 minutes=60 victory=capital
+ss3-four-easy-3-2 SEAT1=easy ./standstill-ss3 map=riverlands seed=2122 level=easy n=3 minutes=60 victory=capital
+ss3-four-easy-3-3 SEAT1=easy ./standstill-ss3 map=riverlands seed=3122 level=easy n=3 minutes=60 victory=capital
+ss3-four-easy-4-2 SEAT1=easy ./standstill-ss3 map=inland-sea seed=2159 level=easy n=3 minutes=60 victory=capital
+ss3-four-easy-4-3 SEAT1=easy ./standstill-ss3 map=inland-sea seed=3159 level=easy n=3 minutes=60 victory=capital
+ss3-four-easy-5-2 SEAT1=easy ./standstill-ss3 map=twin-bays seed=2196 level=easy n=3 minutes=60 victory=capital
+ss3-four-easy-5-3 SEAT1=easy ./standstill-ss3 map=twin-bays seed=3196 level=easy n=3 minutes=60 victory=capital
+ss3-four-medium-0-2 SEAT1=medium ./standstill-ss3 map=islands seed=2011 level=medium n=3 minutes=60 victory=capital
+ss3-four-medium-0-3 SEAT1=medium ./standstill-ss3 map=islands seed=3011 level=medium n=3 minutes=60 victory=capital
+ss3-four-medium-1-2 SEAT1=medium ./standstill-ss3 map=east-west seed=2048 level=medium n=3 minutes=60 victory=capital
+ss3-four-medium-1-3 SEAT1=medium ./standstill-ss3 map=east-west seed=3048 level=medium n=3 minutes=60 victory=capital
+ss3-four-medium-2-2 SEAT1=medium ./standstill-ss3 map=north-south seed=2085 level=medium n=3 minutes=60 victory=capital
+ss3-four-medium-2-3 SEAT1=medium ./standstill-ss3 map=north-south seed=3085 level=medium n=3 minutes=60 victory=capital
+ss3-four-medium-3-2 SEAT1=medium ./standstill-ss3 map=riverlands seed=2122 level=medium n=3 minutes=60 victory=capital
+ss3-four-medium-3-3 SEAT1=medium ./standstill-ss3 map=riverlands seed=3122 level=medium n=3 minutes=60 victory=capital
+ss3-four-medium-4-2 SEAT1=medium ./standstill-ss3 map=inland-sea seed=2159 level=medium n=3 minutes=60 victory=capital
+ss3-four-medium-4-3 SEAT1=medium ./standstill-ss3 map=inland-sea seed=3159 level=medium n=3 minutes=60 victory=capital
+ss3-four-medium-5-2 SEAT1=medium ./standstill-ss3 map=twin-bays seed=2196 level=medium n=3 minutes=60 victory=capital
+ss3-four-medium-5-3 SEAT1=medium ./standstill-ss3 map=twin-bays seed=3196 level=medium n=3 minutes=60 victory=capital
+ss3-four-hard-0-2 SEAT1=hard ./standstill-ss3 map=islands seed=2011 level=hard n=3 minutes=60 victory=capital
+ss3-four-hard-1-2 SEAT1=hard ./standstill-ss3 map=east-west seed=2048 level=hard n=3 minutes=60 victory=capital
+ss3-four-hard-2-2 SEAT1=hard ./standstill-ss3 map=north-south seed=2085 level=hard n=3 minutes=60 victory=capital
+ss3-four-hard-3-2 SEAT1=hard ./standstill-ss3 map=riverlands seed=2122 level=hard n=3 minutes=60 victory=capital
+ss3-four-hard-4-2 SEAT1=hard ./standstill-ss3 map=inland-sea seed=2159 level=hard n=3 minutes=60 victory=capital
+ss3-four-hard-5-2 SEAT1=hard ./standstill-ss3 map=twin-bays seed=2196 level=hard n=3 minutes=60 victory=capital
+ss3-eight-easy-0-4 SEAT1=easy ./standstill-ss3 map=islands seed=4011 level=easy n=7 minutes=60 victory=capital
+ss3-eight-easy-3-4 SEAT1=easy ./standstill-ss3 map=riverlands seed=4122 level=easy n=7 minutes=60 victory=capital
+ss3-eight-easy-4-4 SEAT1=easy ./standstill-ss3 map=inland-sea seed=4159 level=easy n=7 minutes=60 victory=capital
+ss3-eight-medium-0-4 SEAT1=medium ./standstill-ss3 map=islands seed=4011 level=medium n=7 minutes=60 victory=capital
+ss3-eight-medium-3-4 SEAT1=medium ./standstill-ss3 map=riverlands seed=4122 level=medium n=7 minutes=60 victory=capital
+ss3-eight-medium-4-4 SEAT1=medium ./standstill-ss3 map=inland-sea seed=4159 level=medium n=7 minutes=60 victory=capital
+ss3-eight-hard-0-4 SEAT1=hard ./standstill-ss3 map=islands seed=4011 level=hard n=7 minutes=60 victory=capital
+ss3-eight-hard-3-4 SEAT1=hard ./standstill-ss3 map=riverlands seed=4122 level=hard n=7 minutes=60 victory=capital
+ss3-eight-hard-4-4 SEAT1=hard ./standstill-ss3 map=inland-sea seed=4159 level=hard n=7 minutes=60 victory=capital
+ss3-territory-easy-0-5 SEAT1=easy ./standstill-ss3 map=islands seed=5011 level=easy n=3 minutes=60 victory=territory
+ss3-territory-easy-3-5 SEAT1=easy ./standstill-ss3 map=riverlands seed=5122 level=easy n=3 minutes=60 victory=territory
+ss3-territory-medium-2-5 SEAT1=medium ./standstill-ss3 map=north-south seed=5085 level=medium n=3 minutes=60 victory=territory
+ss3-territory-medium-5-5 SEAT1=medium ./standstill-ss3 map=twin-bays seed=5196 level=medium n=3 minutes=60 victory=territory
+ss3-territory-hard-4-5 SEAT1=hard ./standstill-ss3 map=inland-sea seed=5159 level=hard n=3 minutes=60 victory=territory
+ss3-territory-hard-1-5 SEAT1=hard ./standstill-ss3 map=east-west seed=5048 level=hard n=3 minutes=60 victory=territory
+ss3-wonders-easy-1-5 SEAT1=easy ./standstill-ss3 map=east-west seed=5048 level=easy n=3 minutes=60 victory=wonders
+ss3-wonders-easy-4-5 SEAT1=easy ./standstill-ss3 map=inland-sea seed=5159 level=easy n=3 minutes=60 victory=wonders
+ss3-wonders-medium-3-5 SEAT1=medium ./standstill-ss3 map=riverlands seed=5122 level=medium n=3 minutes=60 victory=wonders
+ss3-wonders-medium-0-5 SEAT1=medium ./standstill-ss3 map=islands seed=5011 level=medium n=3 minutes=60 victory=wonders
+ss3-wonders-hard-5-5 SEAT1=hard ./standstill-ss3 map=twin-bays seed=5196 level=hard n=3 minutes=60 victory=wonders
+ss3-wonders-hard-2-5 SEAT1=hard ./standstill-ss3 map=north-south seed=5085 level=hard n=3 minutes=60 victory=wonders
+ss3-conquest-easy-2-5 SEAT1=easy ./standstill-ss3 map=north-south seed=5085 level=easy n=3 minutes=60 victory=conquest
+ss3-conquest-easy-5-5 SEAT1=easy ./standstill-ss3 map=twin-bays seed=5196 level=easy n=3 minutes=60 victory=conquest
+ss3-conquest-medium-4-5 SEAT1=medium ./standstill-ss3 map=inland-sea seed=5159 level=medium n=3 minutes=60 victory=conquest
+ss3-conquest-medium-1-5 SEAT1=medium ./standstill-ss3 map=east-west seed=5048 level=medium n=3 minutes=60 victory=conquest
+ss3-conquest-hard-0-5 SEAT1=hard ./standstill-ss3 map=islands seed=5011 level=hard n=3 minutes=60 victory=conquest
+ss3-conquest-hard-3-5 SEAT1=hard ./standstill-ss3 map=riverlands seed=5122 level=hard n=3 minutes=60 victory=conquest

@@ -1,0 +1,14 @@
+[workspace]
+[package]
+name = "arena"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+sim = { path = "../ss3-src/sim" }
+shared = { path = "../ss3-src/shared" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 8
+panic = "abort"
