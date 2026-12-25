@@ -164,6 +164,11 @@ struct Source {
     pan: f32,
 }
 
+const CENTER: Source = Source {
+    volume: 1.0,
+    pan: 0.0,
+};
+
 #[derive(Default)]
 struct Requests {
     best: HashMap<Cue, Source>,
@@ -178,13 +183,7 @@ impl Requests {
     }
 
     fn notify(&mut self, cue: Cue) {
-        self.offer(
-            cue,
-            Source {
-                volume: 1.0,
-                pan: 0.0,
-            },
-        );
+        self.offer(cue, CENTER);
     }
 }
 
@@ -198,6 +197,8 @@ struct Playing {
 /// longest one waits for its turn.
 const NEWS_TAKES: f32 = 1.3;
 const NEWS_KEEPS: f32 = 5.0;
+/// Aircraft may already be over their target by the time other news expires.
+const SIREN_KEEPS: f32 = 0.5;
 /// Seconds between one workshop, axe or herd and the next. A town of any
 /// size speaks with one voice at a time.
 const TURN: (f32, f32) = (2.2, 4.4);
@@ -215,10 +216,11 @@ struct Mixer {
     variation: u32,
     reduction: f32,
     nature: Nature,
-    /// News waiting for its turn, and how long it has been.
-    news: Vec<(Cue, f32)>,
-    /// Seconds until more news may be told, or another workshop heard.
-    telling: f32,
+    /// Seconds left to announce each piece of news.
+    news: HashMap<Cue, f32>,
+    /// The last announcement and the seconds it still has to itself.
+    telling: Option<(Cue, f32)>,
+    /// Seconds until another workshop may be heard.
     turn: f32,
     /// Seconds since each kind of work was last heard, so all get a turn.
     unheard: HashMap<Cue, f32>,
@@ -304,38 +306,46 @@ impl Mixer {
         (self.variation >> 8) as f32 / (1 << 24) as f32
     }
 
-    /// One piece of news at a time. What matters waits a little for its
-    /// turn; the rest is dropped while anything is being said.
-    fn tell(&mut self, dt: f32) {
-        self.telling = (self.telling - dt).max(0.0);
-        for (_, waited) in &mut self.news {
-            *waited += dt;
-        }
+    /// Try news in priority order. A siren may cut in on a less urgent
+    /// announcement. Start the wait only if playback succeeds.
+    fn tell(&mut self, elapsed: f32, settings: &Settings) {
+        self.telling = self.telling.and_then(|(cue, left)| {
+            let left = left - elapsed;
+            (left > 0.0 && cue.volume(settings) > FAINT).then_some((cue, left))
+        });
+        self.news.retain(|_, left| {
+            *left -= elapsed;
+            *left >= 0.0
+        });
+        let mut told = false;
         for cue in Cue::all().filter(|cue| cue.part() == Part::News) {
-            if self.requests.best.remove(&cue).is_some()
-                && (cue.keeps() || self.telling == 0.0)
-                && !self.news.iter().any(|(waiting, _)| *waiting == cue)
-            {
-                self.news.push((cue, 0.0));
+            let fresh = self.requests.best.remove(&cue).is_some();
+            if !fresh && !self.news.contains_key(&cue) {
+                continue;
+            }
+            let volume = cue.volume(settings);
+            if volume <= FAINT {
+                self.news.remove(&cue);
+                continue;
+            }
+            let ready = self
+                .telling
+                .is_none_or(|(last, _)| cue == Cue::Siren && (cue as u8) < last as u8);
+            if !told && ready && self.start(cue, CENTER, volume) {
+                self.news.remove(&cue);
+                told = true;
+                if cue.keeps() {
+                    self.telling = Some((cue, NEWS_TAKES));
+                }
+            } else if fresh && cue.keeps() {
+                let lifetime = if cue == Cue::Siren {
+                    SIREN_KEEPS
+                } else {
+                    NEWS_KEEPS
+                };
+                self.news.entry(cue).or_insert(lifetime);
             }
         }
-        self.news.retain(|(_, waited)| *waited <= NEWS_KEEPS);
-        if self.telling > 0.0 {
-            return;
-        }
-        self.news.sort_by_key(|(cue, _)| *cue as u8);
-        let ready = self
-            .news
-            .iter()
-            .position(|(cue, _)| !self.cooldowns.contains_key(cue));
-        if let Some(at) = ready {
-            let (cue, _) = self.news.remove(at);
-            self.requests.notify(cue);
-            if cue.keeps() {
-                self.telling = NEWS_TAKES;
-            }
-        }
-        self.news.retain(|(cue, _)| cue.keeps());
     }
 
     /// Of all the work in view, leave the one whose turn it is: near, loud,
@@ -365,18 +375,86 @@ impl Mixer {
         }
     }
 
-    fn play(&mut self, dt: f32, settings: &Settings) {
+    fn start(&mut self, cue: Cue, source: Source, volume: f32) -> bool {
+        // Reserve capacity for local feedback even at a crowded siege,
+        // and for a siege in the middle of a busy town.
+        let part = cue.part();
+        let (all, own) = part.room();
+        let sounding = self.voices.iter().map(|p| p.cue.part());
+        let mine = sounding.clone().filter(|&other| other == part).count();
+        let air = |part: Part| part == Part::Air;
+        let others = sounding.filter(|&other| air(other) == air(part)).count();
+        let level = source.volume * volume;
+        if others >= all
+            || mine >= own - cue.leaves()
+            || level <= FAINT
+            || self.cooldowns.contains_key(&cue.kin())
+        {
+            return false;
+        }
+        let roll = self.roll();
+        let speed = if cue.alert() { 1.0 } else { 0.91 + 0.18 * roll };
+        let files = cue.files();
+        let mut take = 0;
+        if files.len() > 1 {
+            take = (self.roll() * files.len() as f32) as usize % files.len();
+            if self.takes.get(&cue) == Some(&take) {
+                take = (take + 1) % files.len();
+            }
+        }
+        let initial = level * (1.0 - self.reduction);
+        let Some(output) = self.output.as_mut() else {
+            return false;
+        };
+        // Any take will do while the one picked is still on its way.
+        let voice = (0..files.len()).find_map(|i| {
+            let take = (take + i) % files.len();
+            let voice = output.play(files[take], initial, source.pan, speed)?;
+            Some((take, voice))
+        });
+        let Some((take, voice)) = voice else {
+            return false;
+        };
+        #[cfg(test)]
+        self.log.push(cue);
+        self.takes.insert(cue, take);
+        self.voices.push(Playing {
+            cue,
+            gain: source.volume,
+            voice,
+        });
+        // Offset repeated workshop and footstep sounds from one another.
+        let jitter = if cue.alert() {
+            1.0
+        } else {
+            1.0 + (speed - 0.91) * 1.4
+        };
+        if cue.wait() > 0.0 {
+            self.cooldowns.insert(cue.kin(), cue.wait() * jitter);
+        }
+        true
+    }
+
+    fn play(&mut self, elapsed: f32, settings: &Settings) {
         if self.output.is_none() {
             return;
         }
+        // Cap the step for fades and effects. News must age by the full
+        // time between frames, even if a frame took longer than usual.
+        let dt = elapsed.min(0.25);
         self.cooldowns.retain(|_, wait| {
             *wait -= dt;
             *wait > 0.0
         });
-        self.tell(dt);
+        self.voices
+            .retain(|p| !p.voice.finished() && p.cue.volume(settings) > 0.0);
         self.take_turns(dt, settings);
+        self.tell(elapsed, settings);
         // Step back quickly for news and come forward again gently.
-        let telling = self.telling > 0.0 || self.voices.iter().any(|p| p.cue.keeps());
+        let telling = self
+            .voices
+            .iter()
+            .any(|p| p.cue.keeps() && p.cue.volume(settings) > FAINT);
         self.hush = approach(self.hush, telling, dt, 0.07, 0.6);
         self.lull = approach(self.lull, self.score.in_battle(), dt, 0.8, 3.0);
         let (hush, lull) = (self.hush, self.lull);
@@ -390,64 +468,11 @@ impl Mixer {
         };
         let gain =
             |playing: &Playing| playing.gain * playing.cue.volume(settings) * held(playing.cue);
-        self.voices.retain(|p| !p.voice.finished() && gain(p) > 0.0);
         for cue in Cue::all() {
             let Some(source) = self.requests.best.get(&cue).copied() else {
                 continue;
             };
-            // Reserve capacity for local feedback even at a crowded siege,
-            // and for a siege in the middle of a busy town.
-            let part = cue.part();
-            let (all, own) = part.room();
-            let sounding = self.voices.iter().map(|p| p.cue.part());
-            let mine = sounding.clone().filter(|&other| other == part).count();
-            let air = |part: Part| part == Part::Air;
-            let others = sounding.filter(|&other| air(other) == air(part)).count();
-            let level = source.volume * cue.volume(settings) * held(cue);
-            if others >= all
-                || mine >= own - cue.leaves()
-                || level <= FAINT
-                || self.cooldowns.contains_key(&cue.kin())
-            {
-                continue;
-            }
-            let roll = self.roll();
-            let speed = if cue.alert() { 1.0 } else { 0.91 + 0.18 * roll };
-            let files = cue.files();
-            let mut take = 0;
-            if files.len() > 1 {
-                take = (self.roll() * files.len() as f32) as usize % files.len();
-                if self.takes.get(&cue) == Some(&take) {
-                    take = (take + 1) % files.len();
-                }
-            }
-            let initial = level * (1.0 - self.reduction);
-            let Some(output) = self.output.as_mut() else {
-                return;
-            };
-            // Any take will do while the one picked is still on its way.
-            let voice = (0..files.len()).find_map(|i| {
-                let take = (take + i) % files.len();
-                let voice = output.play(files[take], initial, source.pan, speed)?;
-                Some((take, voice))
-            });
-            if let Some((take, voice)) = voice {
-                #[cfg(test)]
-                self.log.push(cue);
-                self.takes.insert(cue, take);
-                self.voices.push(Playing {
-                    cue,
-                    gain: source.volume,
-                    voice,
-                });
-                // Offset repeated workshop and footstep sounds from one another.
-                let jitter = if cue.alert() {
-                    1.0
-                } else {
-                    1.0 + (speed - 0.91) * 1.4
-                };
-                self.cooldowns.insert(cue.kin(), cue.wait() * jitter);
-            }
+            self.start(cue, source, cue.volume(settings) * held(cue));
         }
         self.requests.best.clear();
 
@@ -583,8 +608,14 @@ fn mix(
         } else if outcome.is_none() {
             mixer.quiet();
         }
-        mixer.play(dt, &settings);
+        mixer.play(time.delta_secs(), &settings);
     } else if let Ok((transform, Projection::Orthographic(projection))) = camera.single() {
+        // A replay seek may finish within one frame. Discard both queued
+        // news and notices recreated from the destination snapshot.
+        if session.watching() && !mixer.scene.same_view(&session, selection.active_player) {
+            mixer.quiet();
+            told.clear();
+        }
         let listener = Listener {
             center: transform.translation.truncate(),
             half: projection.area.size() * 0.5,
@@ -620,7 +651,9 @@ fn mix(
                 &mut mixer.requests,
             );
         }
-        mixer.play(dt, &settings);
+        mixer.play(time.delta_secs(), &settings);
+    } else {
+        mixer.quiet();
     }
     // Discard unread events on a seek, first frame or missing camera.
     events.clear();
@@ -960,6 +993,258 @@ mod tests {
         mixer.requests.notify(Cue::Built);
         mixer.play(0.1, &settings);
         assert_eq!(heard(&mixer, Part::News), [Cue::Built]);
+    }
+
+    fn field() -> (App, rodio::mixer::MixerSource) {
+        use bevy::time::TimeUpdateStrategy;
+        use std::time::Duration;
+
+        let (mut app, samples) = menu();
+        app.insert_resource(State::new(GameState::InGame))
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+                250,
+            )))
+            .insert_resource(Settings {
+                music_volume: 0.0,
+                ambience_volume: 0.0,
+                ..default()
+            });
+        app.world_mut().spawn((
+            MainCamera,
+            Transform::default(),
+            Projection::Orthographic(OrthographicProjection::default_2d()),
+        ));
+        // Leave decoding under the test's control, independent of asset I/O.
+        app.world_mut()
+            .non_send_mut::<Mixer>()
+            .bank
+            .clips
+            .extend(everything().into_iter().map(|key| (key, None)));
+        (app, samples)
+    }
+
+    #[test]
+    fn each_raid_notice_five_seconds_apart_gets_one_centered_siren() {
+        use crate::input::sorties::tests::{airfield, squadron};
+        use shared::{AirPhase, EntityId, PlayerId, WorldSnapshot};
+
+        let (mut app, mut samples) = field();
+        app.init_resource::<crate::session::MatchRoster>()
+            .add_systems(Update, crate::ui::watch_the_war);
+        app.world_mut()
+            .non_send_mut::<Mixer>()
+            .output
+            .as_mut()
+            .unwrap()
+            .prepare_fixture("siren");
+        let mut world = WorldSnapshot::new(1);
+        world.entities = vec![airfield(1, 0.), airfield(2, 10.), airfield(3, 20.)];
+        let raid = |target| {
+            let mut plane = squadron(10 + target, 9, AirPhase::Raiding);
+            plane.owner = Some(PlayerId(2));
+            plane.position[0] = 40.;
+            plane.air.as_mut().unwrap().target = Some(EntityId(target));
+            plane
+        };
+        // Two simultaneous targets share a warning. A third becomes a new
+        // notice five seconds later, while the first two are still in view.
+        world.entities.extend([raid(1), raid(2)]);
+        for frame in 0..=20 {
+            if frame == 1 {
+                world.entities.push(raid(3));
+            }
+            world.tick += 1;
+            app.world_mut().non_send_mut::<SimSession>().current = Some(world.clone());
+            app.update();
+            let log = &app.world().non_send::<Mixer>().log;
+            if frame < 20 {
+                assert_eq!(log, &[Cue::Siren]);
+            } else {
+                assert_eq!(log, &[Cue::Siren, Cue::Siren]);
+            }
+            // Rodio can return None in the gap between sirens. Keep the
+            // stereo clock running through the silence, like a device.
+            let mut peak = 0.0_f32;
+            for _ in 0..8000 {
+                let left = samples.next().unwrap_or_default();
+                let right = samples.next().unwrap_or_default();
+                assert_eq!(left, right);
+                peak = peak.max(left.abs());
+            }
+            if frame == 0 || frame == 20 {
+                assert!(peak > 0.001, "silent siren on frame {frame}");
+            }
+        }
+    }
+
+    #[test]
+    fn inaudible_news_does_not_duck_or_block_the_next_announcement() {
+        for effects_volume in [0.0, 0.001, 1.0] {
+            let (mut mixer, _samples) = fixture(&["age"]);
+            let mut settings = Settings {
+                effects_volume,
+                ..Settings::default()
+            };
+            // Age is loaded but too quiet, or the siren hasn't decoded yet.
+            let cue = if effects_volume < 1.0 {
+                Cue::Age
+            } else {
+                Cue::Siren
+            };
+            mixer.requests.notify(cue);
+            mixer.play(0.1, &settings);
+            assert!(mixer.log.is_empty());
+            assert_eq!(mixer.hush, 0.0);
+            assert_eq!(mixer.telling, None);
+            assert!(mixer.cooldowns.is_empty());
+            settings.effects_volume = 1.0;
+            mixer.play(0.1, &settings);
+            assert!(mixer.log.is_empty(), "no catch-up on unmute");
+            mixer.requests.notify(Cue::Age);
+            mixer.play(0.1, &settings);
+            assert_eq!(mixer.log, [Cue::Age]);
+            assert!(mixer.hush > 0.0);
+            assert_eq!(mixer.telling, Some((Cue::Age, NEWS_TAKES)));
+        }
+    }
+
+    #[test]
+    fn a_siren_comes_before_routine_news_but_respects_more_urgent_news() {
+        let settings = Settings::default();
+        let (mut mixer, _samples) = fixture(&["siren", "age", "research", "fallen"]);
+        for cue in [Cue::Research, Cue::Age, Cue::Siren, Cue::Siren] {
+            mixer.requests.notify(cue);
+        }
+        mixer.play(0.1, &settings);
+        assert_eq!(mixer.log, [Cue::Siren]);
+        for _ in 0..12 {
+            mixer.play(0.25, &settings);
+        }
+        assert_eq!(mixer.log, [Cue::Siren, Cue::Age, Cue::Research]);
+
+        mixer.quiet();
+        mixer.log.clear();
+        mixer.requests.notify(Cue::Age);
+        mixer.play(0.1, &settings);
+        mixer.requests.notify(Cue::Siren);
+        mixer.play(0.1, &settings);
+        assert_eq!(mixer.log, [Cue::Age, Cue::Siren]);
+
+        mixer.quiet();
+        mixer.log.clear();
+        mixer.requests.notify(Cue::Siren);
+        mixer.requests.notify(Cue::Fallen);
+        mixer.play(0.1, &settings);
+        for _ in 0..8 {
+            mixer.play(0.25, &settings);
+        }
+        assert_eq!(mixer.log, [Cue::Fallen]);
+        assert!(mixer.news.is_empty());
+    }
+
+    #[test]
+    fn a_siren_can_wait_briefly_for_decoding_but_never_survives_a_long_frame() {
+        let settings = Settings::default();
+        for elapsed in [0.4, 0.6, 4.0] {
+            let (mut mixer, _samples) = fixture(&[]);
+            mixer.requests.notify(Cue::Siren);
+            mixer.play(0.1, &settings);
+            assert_eq!(mixer.hush, 0.);
+            assert_eq!(mixer.telling, None);
+            mixer.output.as_mut().unwrap().prepare_fixture("siren");
+            mixer.play(elapsed, &settings);
+            if elapsed < 0.5 {
+                assert_eq!(mixer.log, [Cue::Siren]);
+                assert!(mixer.hush > 0.);
+            } else {
+                assert!(mixer.log.is_empty());
+                assert_eq!(mixer.hush, 0.);
+            }
+            assert!(mixer.news.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_full_news_channel_does_not_reserve_time_for_an_unheard_siren() {
+        let settings = Settings::default();
+        let (mut mixer, _samples) = fixture(&["siren", "tick"]);
+        for _ in 0..Part::News.room().1 {
+            mixer.requests.notify(Cue::Tick);
+            mixer.play(0.25, &settings);
+            mixer.play(0.25, &settings);
+        }
+        assert_eq!(mixer.voices.len(), Part::News.room().1);
+        mixer.requests.notify(Cue::Siren);
+        mixer.play(0.1, &settings);
+        assert_eq!(mixer.hush, 0.);
+        assert_eq!(mixer.telling, None);
+        assert!(!mixer.log.contains(&Cue::Siren));
+        mixer.voices.pop();
+        mixer.play(0.1, &settings);
+        assert_eq!(mixer.log.last(), Some(&Cue::Siren));
+        assert_eq!(mixer.telling, Some((Cue::Siren, NEWS_TAKES)));
+    }
+
+    #[test]
+    fn pausing_and_seeking_discard_pending_and_recreated_warnings() {
+        let (mut app, _samples) = field();
+        app.world_mut()
+            .non_send_mut::<SimSession>()
+            .start_replay(crate::replay::Watch {
+                replay: protocol::replay::Replay {
+                    game_version: env!("CARGO_PKG_VERSION").into(),
+                    seed: 7,
+                    tick_rate: 20,
+                    setup: default(),
+                    orders: vec![],
+                    hashes: vec![],
+                    end_tick: 10,
+                },
+                humans: vec![],
+                viewer: shared::PlayerId(1),
+                entry: protocol::history::MatchId::from_random(1),
+            });
+        app.update();
+        for pause in [true, false] {
+            app.world_mut().write_message(Told(Cue::Siren));
+            app.update();
+            assert!(app
+                .world()
+                .non_send::<Mixer>()
+                .news
+                .contains_key(&Cue::Siren));
+            let mut session = app.world_mut().non_send_mut::<SimSession>();
+            if pause {
+                session.watching.as_mut().unwrap().paused = true;
+            } else {
+                session.seek_replay(1);
+                // A seek can take several slices. Finish it between mixes.
+                while session.jump_reached().is_some() {
+                    session.advance_replay(0.);
+                }
+                assert_eq!(session.tick(), 1);
+            }
+            app.world_mut()
+                .non_send_mut::<Mixer>()
+                .output
+                .as_mut()
+                .unwrap()
+                .prepare_fixture("siren");
+            app.world_mut().write_message(Told(Cue::Siren));
+            app.update();
+            app.world_mut()
+                .non_send_mut::<SimSession>()
+                .watching
+                .as_mut()
+                .unwrap()
+                .paused = false;
+            app.update();
+            let mut mixer = app.world_mut().non_send_mut::<Mixer>();
+            assert!(mixer.news.is_empty());
+            assert!(mixer.log.is_empty());
+            assert_eq!(mixer.hush, 0.);
+            mixer.output.as_mut().unwrap().forget("siren");
+        }
     }
 
     #[test]

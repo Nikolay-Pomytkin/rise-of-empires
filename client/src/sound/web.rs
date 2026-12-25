@@ -12,7 +12,7 @@ extern "C" {
     #[wasm_bindgen(constructor, catch)]
     fn new() -> Result<Sink, JsValue>;
 
-    #[wasm_bindgen(method, catch)]
+    #[wasm_bindgen(method, catch, js_name = readyForFrame)]
     fn ready(this: &Sink) -> Result<bool, JsValue>;
 
     #[wasm_bindgen(method, catch)]
