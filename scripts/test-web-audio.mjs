@@ -91,6 +91,9 @@ test("a tab switch drops old effects, preserves music and recovers from a late s
   document.dispatchEvent(new Event("visibilitychange"));
   await new Promise(resolve => setImmediate(resolve));
   assert.ok(sink.ready());
+  // No frame ran while hidden. The mixer must still clear pending alerts.
+  assert.equal(sink.readyForFrame(), false);
+  assert.equal(sink.readyForFrame(), true);
   assert.equal(track.finished(), false);
   sink.dispose();
   assert.ok(track.finished());
@@ -109,9 +112,11 @@ test("two stretches of a stereo bed overlap, outlast a tab switch and end one by
   assert.notEqual(first.source, second.source);
   document.hidden = true;
   document.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(sink.readyForFrame(), false);
   document.hidden = false;
   document.dispatchEvent(new Event("visibilitychange"));
   await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sink.readyForFrame(), true);
   assert.equal(sink.voices.size, 2);
   first.source.onended();
   assert.ok(first.finished());

@@ -57,6 +57,13 @@ pub(super) struct Scene {
 }
 
 impl Scene {
+    pub(super) fn same_view(&self, session: &SimSession, me: PlayerId) -> bool {
+        let jumps = session.watching.as_ref().map_or(0, |play| play.jumps);
+        self.last.is_some_and(|(seed, player, seek, _)| {
+            (seed, player, seek) == (session.seed, me, jumps)
+        })
+    }
+
     /// A load, seek, point-of-view change or server correction is a new
     /// baseline. A repeated tick can still contain an order or a landing.
     #[allow(clippy::too_many_arguments)]
@@ -75,14 +82,13 @@ impl Scene {
             return false;
         };
         let me = selection.active_player;
+        let continuing = self.same_view(session, me)
+            && self.last.is_some_and(|(_, _, _, tick)| {
+                now.tick >= tick && now.tick - tick <= u64::from(session.tick_rate)
+            });
+        let new_tick = self.last.is_none_or(|p| p.3 != now.tick);
         let jumps = session.watching.as_ref().map_or(0, |play| play.jumps);
-        let previous = self.last.replace((session.seed, me, jumps, now.tick));
-        let continuing = previous.is_some_and(|(seed, player, seek, tick)| {
-            (seed, player, seek) == (session.seed, me, jumps)
-                && now.tick >= tick
-                && now.tick - tick <= u64::from(session.tick_rate)
-        });
-        let new_tick = previous.is_none_or(|p| p.3 != now.tick);
+        self.last = Some((session.seed, me, jumps, now.tick));
         let jump = !continuing
             || new_tick
                 && session
