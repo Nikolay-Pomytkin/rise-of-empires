@@ -73,6 +73,14 @@ pub(super) fn set_hour(
     let next = Sunlight::for_match(&settings, session.tick(), session.tick_rate);
     #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
     let next = preview.apply(next, &keys, time.delta_secs(), capture.is_some());
+    let next = match crate::measure::hour() {
+        Some(hour) => Sunlight {
+            hour,
+            enabled: true,
+            ..next
+        },
+        None => next,
+    };
     sun.set_if_neq(next);
 }
 
