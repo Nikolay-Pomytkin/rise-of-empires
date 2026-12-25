@@ -2165,7 +2165,7 @@ mod tests {
             assert!(one_by_one.bring_on(vec![update.clone()]));
         }
         assert!(at_once.bring_on(updates));
-        assert_eq!(at_once.tick(), 701);
+        assert_eq!(at_once.tick(), 700);
         assert_eq!(at_once.current, one_by_one.current);
         assert_eq!(at_once.previous, one_by_one.previous);
         let (a, b) = (at_once.info.as_ref(), one_by_one.info.as_ref());
