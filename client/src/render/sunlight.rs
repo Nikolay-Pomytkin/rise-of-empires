@@ -109,8 +109,6 @@ type Marking = Or<(
     With<TeamLayer>,
     With<Silhouette>,
     With<SelectionRing>,
-    With<super::HealthBar>,
-    With<super::HealthFill>,
     With<super::activity::Colours>,
 )>;
 
