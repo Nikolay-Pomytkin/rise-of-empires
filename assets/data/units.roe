@@ -248,9 +248,10 @@ UnitDefs(
         // Siege engines, built at a siege factory: a little slower than
         // infantry, far-reaching and slow to load. They fight like any other
         // unit, but their stones are made for walls: heavy against buildings,
-        // light against soldiers. They also hole a ship that comes within
-        // reach: nothing else on land can answer a heavy warship. They shrug
-        // off arrows, and fall to a charge.
+        // light against soldiers. For their price they bring a building down as
+        // fast as infantry do, and from afar. They also hole a ship that comes
+        // within reach: nothing else on land can answer a heavy warship. They
+        // shrug off arrows, and fall to a charge.
         (
             id: "catapult",
             name: "Catapult",
@@ -267,7 +268,7 @@ UnitDefs(
             armor: 3,
             population: 3,
             bonus_vs: {Warship: 150, HeavyWarship: 150},
-            vs_buildings: 300,
+            vs_buildings: 600,
             vs_units: 60,
         ),
         (
@@ -286,7 +287,7 @@ UnitDefs(
             armor: 4,
             population: 4,
             bonus_vs: {Warship: 150, HeavyWarship: 150},
-            vs_buildings: 400,
+            vs_buildings: 800,
             vs_units: 25,
         ),
         (
@@ -634,7 +635,7 @@ UnitDefs(
             armor: 4,
             population: 3,
             bonus_vs: {Warship: 150, HeavyWarship: 150},
-            vs_buildings: 300,
+            vs_buildings: 600,
             vs_units: 60,
             tier: 2,
         ),
@@ -654,7 +655,7 @@ UnitDefs(
             armor: 5,
             population: 3,
             bonus_vs: {Warship: 150, HeavyWarship: 150},
-            vs_buildings: 300,
+            vs_buildings: 600,
             vs_units: 60,
             tier: 3,
         ),
@@ -674,7 +675,7 @@ UnitDefs(
             armor: 6,
             population: 3,
             bonus_vs: {Warship: 150, HeavyWarship: 150},
-            vs_buildings: 300,
+            vs_buildings: 600,
             vs_units: 60,
             tier: 4,
         ),
@@ -694,7 +695,7 @@ UnitDefs(
             armor: 5,
             population: 4,
             bonus_vs: {Warship: 150, HeavyWarship: 150},
-            vs_buildings: 400,
+            vs_buildings: 800,
             vs_units: 25,
             tier: 2,
         ),
@@ -714,7 +715,7 @@ UnitDefs(
             armor: 6,
             population: 4,
             bonus_vs: {Warship: 150, HeavyWarship: 150},
-            vs_buildings: 400,
+            vs_buildings: 800,
             vs_units: 25,
             tier: 3,
         ),
@@ -734,7 +735,7 @@ UnitDefs(
             armor: 7,
             population: 4,
             bonus_vs: {Warship: 150, HeavyWarship: 150},
-            vs_buildings: 400,
+            vs_buildings: 800,
             vs_units: 25,
             tier: 4,
         ),

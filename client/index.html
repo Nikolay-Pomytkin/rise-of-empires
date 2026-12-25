@@ -420,10 +420,21 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
         // it in answer to one. Asked once, so a player who leaves full screen
         // (the game's button in the top right corner, or Esc held down)
         // stays out.
+        //
+        // With a click it is asked for when the button is let go. While it
+        // is down the page must not move: on Windows it did so before a
+        // player could let go, the game saw that happen somewhere else, and
+        // the first choice in the menu was lost. And everything else hears
+        // of the click or the key first: asking uses up what Safari counts
+        // as the player's doing, and the sound needs that to start
+        // (client/src/sound/web.js).
         const MODIFIERS = ['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Fn'];
+        // Whether this browser leaves Esc to a page that asks for it with the
+        // full screen.
+        let escWithFullscreen = false;
         const listen = () => {
-            window.addEventListener('pointerdown', goFullscreen, true);
-            window.addEventListener('keydown', goFullscreen, true);
+            window.addEventListener('pointerup', goFullscreen);
+            window.addEventListener('keydown', goFullscreen);
         };
         const goFullscreen = (event) => {
             // Esc never counts as asking (and is how a player says no), and
@@ -432,35 +443,47 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
             if (event.key === 'Escape' || MODIFIERS.includes(event.key)) {
                 return;
             }
-            window.removeEventListener('pointerdown', goFullscreen, true);
-            window.removeEventListener('keydown', goFullscreen, true);
+            window.removeEventListener('pointerup', goFullscreen);
+            window.removeEventListener('keydown', goFullscreen);
             const page = document.documentElement;
             if (document.fullscreenElement || !document.fullscreenEnabled) {
                 return;
             }
             // Refused (the browser didn't take this as the player asking):
             // the next click or key press asks again.
-            page.requestFullscreen({ navigationUI: 'hide' }).catch(listen);
+            page.requestFullscreen({
+                navigationUI: 'hide',
+                // Firefox keeps Esc for the page if asked so, and Safari
+                // may. Only a browser that does reads it, which tells.
+                get keyboardLock() {
+                    escWithFullscreen = true;
+                    return 'browser';
+                },
+            }).catch(listen);
         };
         listen();
 
         // Esc is the game's key (it cancels, closes and pauses), but a
-        // browser takes it to leave full screen and never passes it on.
-        // Where the browser can lock the keyboard (Chrome, Edge), keep Esc
-        // for the game while full screen lasts. Full screen then ends when
-        // Esc is held down (the browser's own rule, a page can't change
-        // it), when Esc is pressed twice within a second (below), or by
-        // the game's button. The lock counts only in full screen the page
-        // asked for, so it is taken each time that starts. Elsewhere
-        // (Firefox, Safari) a page cannot have Esc. While the lock holds
-        // the page carries `data-esc-kept`, which the game's button reads
-        // to say how to leave (client/src/ui/fullscreen.rs).
+        // browser takes it to leave full screen and never passes it on
+        // unless it is asked to. Firefox is asked with the full screen
+        // itself (above), Chrome and Edge to lock the keyboard, each time
+        // full screen starts: the lock counts only in full screen the page
+        // asked for. Full screen then ends when Esc is held down (the
+        // browser's own rule, a page can't change it), when Esc is pressed
+        // twice within a second (below), or by the game's button. A browser
+        // that can do neither leaves full screen with one press.
+        // While Esc is the game's the page carries `data-esc-kept`, which
+        // the game's button reads to say how to leave
+        // (client/src/ui/fullscreen.rs).
         const DOUBLE_ESC_MS = 1000;
         let lastEsc = null;
         document.addEventListener('fullscreenchange', () => {
             const page = document.documentElement;
             lastEsc = null;
             delete page.dataset.escKept;
+            if (escWithFullscreen && document.fullscreenElement) {
+                page.dataset.escKept = '';
+            }
             const keyboard = navigator.keyboard;
             if (!keyboard || !keyboard.lock) {
                 return;
@@ -488,6 +511,27 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
                 lastEsc = now;
             }
         }, true);
+
+        // Two fingers spread on a trackpad enlarge the whole page in Safari,
+        // panels and all, and the player has to find the way back. The other
+        // browsers send a turn of the wheel with Ctrl instead, which the game
+        // takes for zooming the map: do the same here.
+        let spread = 1;
+        for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
+            window.addEventListener(type, event => {
+                event.preventDefault();
+                if (type === 'gesturechange') {
+                    document.querySelector('canvas')?.dispatchEvent(new WheelEvent('wheel', {
+                        deltaY: -100 * Math.log(event.scale / spread),
+                        clientX: event.clientX,
+                        clientY: event.clientY,
+                        ctrlKey: true,
+                        cancelable: true,
+                    }));
+                }
+                spread = type === 'gesturechange' ? event.scale : 1;
+            }, { passive: false });
+        }
 
         // Keep a specific part failure visible even if WebAssembly reports
         // a generic compilation error afterwards.

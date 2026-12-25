@@ -5,6 +5,7 @@ mod battle;
 mod build_icons;
 mod chat;
 mod city_labels;
+mod clips;
 mod command_card;
 mod console;
 mod cost;
@@ -51,6 +52,8 @@ mod workplace_label;
 
 pub use account_panel::AccountPanel;
 pub use battle::*;
+#[cfg(any(target_arch = "wasm32", test))]
+pub use build_icons::first_files as first_build_icons;
 pub use build_icons::BuildIcons;
 pub use chat::{close_chat, ChatBox};
 pub use command_card::*;
@@ -73,6 +76,8 @@ use settings_menu::ui_settings_menu;
 pub use tech_icons::TechIcons;
 pub use tips::Tips;
 pub(crate) use top_bar::top_bar_depth;
+#[cfg(any(target_arch = "wasm32", test))]
+pub use unit_icons::first_files as first_unit_icons;
 
 #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
 pub(crate) use tips::suppress_for_capture as suppress_tips_for_capture;
@@ -130,11 +135,29 @@ pub(crate) fn blocks_shortcuts(ctx: &bevy_egui::egui::Context) -> bool {
     ctx.egui_wants_keyboard_input() || ctx.memory(|m| m.top_modal_layer().is_some())
 }
 
+/// Tab goes through whatever egui could click, and what it comes to has the
+/// keyboard from then on: every key of the match, the camera's too, would do
+/// nothing until the next click. So over the map only a line being typed keeps
+/// it, and a screen in front of the match, which is worked with the keys.
+pub(crate) fn keep_the_keys(mut contexts: bevy_egui::EguiContexts) {
+    let Ok(ctx) = contexts.ctx_mut() else { return };
+    if ctx.text_edit_focused() || ctx.memory(|m| m.top_modal_layer().is_some()) {
+        return;
+    }
+    ctx.memory_mut(|memory| {
+        if let Some(id) = memory.focused() {
+            memory.surrender_focus(id);
+        }
+    });
+}
+
 pub struct UiPlugin;
 
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
+        forget_between_matches(app);
         app.init_resource::<PauseMenuState>()
+            .add_systems(PreUpdate, keep_the_keys.run_if(in_state(GameState::InGame)))
             .add_systems(OnEnter(GameState::InGame), pause_menu::prepare)
             .add_systems(
                 OnEnter(GameState::MainMenu),
@@ -168,7 +191,6 @@ impl Plugin for UiPlugin {
                     .after(crate::session::drive_sim)
                     .run_if(in_state(GameState::InGame).or_else(in_state(GameState::Paused))),
             )
-            .add_systems(OnEnter(GameState::MainMenu), reset_battle_news)
             .add_systems(
                 EguiPrimaryContextPass,
                 ui_match_end
@@ -340,7 +362,10 @@ impl Plugin for UiPlugin {
                     .run_if(in_state(GameState::Multiplayer).or_else(in_state(GameState::Profile))),
             )
             // Menu fonts (installed once; active from the next egui pass)
-            .add_systems(EguiPrimaryContextPass, theme::install_menu_fonts)
+            .add_systems(
+                EguiPrimaryContextPass,
+                (theme::install_menu_fonts, clips::install),
+            )
             .init_resource::<main_menu::Gallery>()
             // Hand the menu painting to the opening wait. The HUD never
             // needs to download its own copy or keep one during play.

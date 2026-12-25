@@ -554,9 +554,15 @@ impl BattleNews {
     }
 }
 
-/// Forget the last match's news.
-pub fn reset_battle_news(mut news: ResMut<BattleNews>) {
-    *news = BattleNews::default();
+/// Forget the last match's news once it is left, for the main menu or for
+/// its lobby: how that match ended must not stand over the next one while
+/// its first world is on its way.
+pub(super) fn forget_between_matches(app: &mut App) {
+    for state in [GameState::MainMenu, GameState::Multiplayer] {
+        app.add_systems(OnEnter(state), |mut news: ResMut<BattleNews>| {
+            *news = BattleNews::default();
+        });
+    }
 }
 
 /// Compare the newest snapshot with the last and post notices.
@@ -1376,6 +1382,25 @@ pub(super) mod tests {
         news.ending = outcome(Ending::Defeat);
         news.conclude("Well done.");
         assert_ne!(news.ending.as_ref().unwrap().reason, "Well done.");
+    }
+
+    #[test]
+    fn how_a_match_ended_is_forgotten_wherever_it_is_left_for() {
+        for left_for in [GameState::MainMenu, GameState::Multiplayer] {
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+                .insert_state(GameState::InGame)
+                .insert_resource(BattleNews::at_the_end());
+            forget_between_matches(&mut app);
+            app.update();
+            assert!(app.world().resource::<BattleNews>().ending_shown());
+            app.world_mut()
+                .resource_mut::<NextState<GameState>>()
+                .set(left_for.clone());
+            app.update();
+            let news = app.world().resource::<BattleNews>();
+            assert!(!news.ending_shown(), "{left_for:?}");
+        }
     }
 
     #[test]

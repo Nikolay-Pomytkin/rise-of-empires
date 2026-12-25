@@ -4,6 +4,9 @@
 //! The manifest (`assets/data/art.roe`) is embedded at compile time; images
 //! load through Bevy's asset server so the browser fetches them over HTTP.
 
+#[cfg(any(target_arch = "wasm32", test))]
+mod ahead;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::LazyLock;
@@ -20,6 +23,10 @@ use shared::{
 
 use super::pictures::COVER;
 use super::sheets::{Picture, Sheets, Wanted};
+
+mod wardrobe;
+
+use wardrobe::Wardrobe;
 
 const MANIFEST: &str = include_str!("../../assets/data/art.roe");
 
@@ -492,12 +499,9 @@ pub struct ArtAssets {
     sprites: HashMap<String, ArtEntry<ArtSprite>>,
     /// Building looks to prefetch after the starting city and map arrive.
     after_opening: Vec<String>,
-    /// Citizen sheets loaded, by manifest name (`citizen_asian`,
-    /// `citizen_industrial`): what the loaded cultures wear in the eras in
-    /// play.
-    citizens: HashMap<String, CitizenArt>,
-    /// Other animated units, by manifest name, as they are needed.
-    units: HashMap<String, CitizenArt>,
+    /// The sheets loaded for citizens (what the loaded cultures wear in the
+    /// eras in play) and for other animated units (as they are needed).
+    wardrobe: Wardrobe,
     pub terrain: TerrainArt,
     portraits: HashMap<String, ArtEntry<Layered>>,
     /// Everything in the manifest, by when it loads.
@@ -1090,13 +1094,14 @@ impl ArtAssets {
                 }
             }
         }
-        self.citizens.retain(|name, art| {
-            let keep = citizens.contains_key(name);
-            if !keep {
+        for name in catalog.citizens.keys() {
+            if citizens.contains_key(name) {
+                continue;
+            }
+            if let Some(art) = self.wardrobe.let_go(name) {
                 dropped.extend(art.sheets().flat_map(|sheet| sheet.layers.ids()));
             }
-            keep
-        });
+        }
         self.portraits.retain(|name, _| {
             !catalog.era_portraits.contains_key(name) || portraits.contains(name)
         });
@@ -1126,10 +1131,13 @@ impl ArtAssets {
             }
         }
         for (name, drawn_by) in citizens {
-            let art = self.citizens.entry(name.clone()).or_insert_with(|| {
+            let load = || {
                 let def = &catalog.citizens[&name];
                 citizen_art(&mut self.sheets, layouts, def, self.density)
-            });
+            };
+            let Some(art) = self.wardrobe.load(&name, load) else {
+                continue;
+            };
             let images: Vec<UntypedAssetId> =
                 art.sheets().flat_map(|sheet| sheet.layers.ids()).collect();
             for culture in drawn_by {
@@ -1278,33 +1286,53 @@ impl ArtAssets {
         }
     }
 
-    /// Load what `needs` asks for that isn't loaded, and let go of units and
-    /// wonders nothing has needed for [`LINGER_SECONDS`]. `now` is in
-    /// seconds of real time. Returns whether anything was loaded or let go.
-    pub fn load_needs(
+    /// The manifest names of the art that `needs` asks for, where there is any.
+    fn needed(&self, needs: &std::collections::HashSet<Need>) -> Vec<String> {
+        let names = needs
+            .iter()
+            .filter_map(|&need| self.catalog.need_name(need, &self.era_keys));
+        names.collect()
+    }
+
+    /// Load what `needs` asks for, for a test that shows it.
+    #[cfg(test)]
+    pub(crate) fn load_now(
         &mut self,
         needs: &std::collections::HashSet<Need>,
+        asset_server: &AssetServer,
+        layouts: &mut Assets<TextureAtlasLayout>,
+    ) {
+        let needed = self.needed(needs);
+        self.load_needs(&needed, 0.0, asset_server, layouts);
+    }
+
+    /// Load what of `needed` ([`Self::needed`]) isn't loaded, and let go of
+    /// units and wonders nothing has needed for [`LINGER_SECONDS`]. `now` is
+    /// in seconds of real time. Returns whether anything was loaded or let go.
+    fn load_needs(
+        &mut self,
+        needed: &[String],
         now: f64,
         asset_server: &AssetServer,
         layouts: &mut Assets<TextureAtlasLayout>,
     ) -> bool {
         let mut changed = false;
-        for &need in needs {
-            let Some(name) = self.catalog.need_name(need, &self.era_keys) else {
+        for name in needed {
+            if let Some(last) = self.on_demand.get_mut(name) {
+                *last = now;
                 continue;
-            };
-            if !self.on_demand.contains_key(&name) {
-                if let Some(def) = self.catalog.units.get(&name) {
-                    let art = citizen_art(&mut self.sheets, layouts, def, self.density);
-                    self.units.insert(name.clone(), art);
-                } else if let Some(def) = self.catalog.wonders.get(&name) {
-                    let sprite = sprite_entry(asset_server, def, self.density);
-                    LazyLock::force(&sprite);
-                    self.sprites.insert(name.clone(), sprite);
-                }
-                changed = true;
             }
-            self.on_demand.insert(name, now);
+            if let Some(def) = self.catalog.units.get(name) {
+                self.wardrobe.load(name, || {
+                    citizen_art(&mut self.sheets, layouts, def, self.density)
+                });
+            } else if let Some(def) = self.catalog.wonders.get(name) {
+                let sprite = sprite_entry(asset_server, def, self.density);
+                LazyLock::force(&sprite);
+                self.sprites.insert(name.clone(), sprite);
+            }
+            self.on_demand.insert(name.clone(), now);
+            changed = true;
         }
         let stale: Vec<String> = self
             .on_demand
@@ -1314,7 +1342,7 @@ impl ArtAssets {
             .collect();
         for name in stale {
             self.on_demand.remove(&name);
-            self.units.remove(&name);
+            self.wardrobe.let_go(&name);
             self.sprites.remove(&name);
             changed = true;
         }
@@ -1324,7 +1352,7 @@ impl ArtAssets {
     /// Let go of every unit and wonder loaded on demand.
     fn let_go_of_needs(&mut self) {
         for (name, _) in self.on_demand.drain() {
-            self.units.remove(&name);
+            self.wardrobe.let_go(&name);
             self.sprites.remove(&name);
         }
     }
@@ -1368,7 +1396,7 @@ impl ArtAssets {
 
     /// Take note of the sheets that have come ([`SheetAnim::here`]).
     pub(super) fn note_sheets_here(&mut self) {
-        for look in self.citizens.values_mut().chain(self.units.values_mut()) {
+        for look in self.wardrobe.loaded_mut() {
             for sheet in look.anims.values_mut().chain(&mut look.fall) {
                 sheet.here = can_draw(&sheet.layers, &self.sheets);
             }
@@ -1486,8 +1514,12 @@ impl ArtAssets {
                 )
             })
         };
-        let (citizen_images, citizen_bytes) = sheets(&mut self.citizens.values());
-        let (unit_images, unit_bytes) = sheets(&mut self.units.values());
+        let (citizens, units): (Vec<_>, Vec<_>) = self
+            .wardrobe
+            .loaded()
+            .partition(|(name, _)| self.catalog.citizens.contains_key(*name));
+        let (citizen_images, citizen_bytes) = sheets(&mut citizens.iter().map(|(_, art)| *art));
+        let (unit_images, unit_bytes) = sheets(&mut units.iter().map(|(_, art)| *art));
         let mut rows = vec![
             ArtMemory {
                 label: "Citizens",
@@ -1529,39 +1561,15 @@ impl ArtAssets {
         self.sprites.get(name).map(LazyLock::force)
     }
 
-    /// Citizens in a culture's dress in an era (from 1), if it is loaded:
-    /// the era's own dress where it has one, every culture's in that era
-    /// where they share it, else the culture's own ([`looks`]).
-    pub fn citizen_for(&self, culture: Culture, era: u8) -> Option<&CitizenArt> {
-        looks(
-            "citizen",
-            culture,
-            self.era_key(era),
-            &self.catalog.own_era_looks,
-        )
-        .iter()
-        .find_map(|name| self.citizens.get(name))
-    }
-
     /// The animated sheets for a unit type in a culture's look, if it has
     /// any (scholars are never drawn). A unit with one look for every
-    /// culture (the scout and the soldiers) has it under its plain name.
+    /// culture (the scout and the soldiers) has it under its plain name, and
+    /// citizens wear their culture's dress.
     ///
     /// `era` is the era to draw it in (`MatchInfo::look_era`): its look
-    /// then, where the art has one, else its plain look.
+    /// then, where the art has one, else its plain look ([`looks`]).
     pub fn unit(&self, unit: UnitType, culture: Culture, era: u8) -> Option<&CitizenArt> {
-        if unit == UnitType::Citizen {
-            return self.citizen_for(culture, era);
-        }
-        let name = unit_art(unit)?;
-        looks(
-            name,
-            culture,
-            self.era_key(era),
-            &self.catalog.own_era_looks,
-        )
-        .iter()
-        .find_map(|name| self.units.get(name))
+        self.wardrobe.worn(unit, culture, era)
     }
 
     /// A dockyard's sprite, turned so its jetty points at the water on
@@ -2127,6 +2135,11 @@ pub fn load_art_assets(
         .map(|(name, path)| (name.clone(), portrait_entry(&asset_server, path)))
         .collect();
     let mut catalog = Catalog::new(manifest, &wonder_names(), &era_keys);
+    let wardrobe = Wardrobe::new(
+        catalog.citizens.keys().chain(catalog.units.keys()),
+        &era_keys,
+        &catalog.own_era_looks,
+    );
     let mut sprites: HashMap<_, _> = catalog
         .always
         .iter()
@@ -2144,8 +2157,7 @@ pub fn load_art_assets(
     let mut art = ArtAssets {
         sprites,
         after_opening: Vec::new(),
-        citizens: HashMap::new(),
-        units: HashMap::new(),
+        wardrobe,
         terrain: TerrainArt {
             images: HashMap::new(),
             tiles,
@@ -2552,7 +2564,7 @@ pub fn load_needed_art(
     asset_server: Res<AssetServer>,
     mut layouts: ResMut<Assets<TextureAtlasLayout>>,
     art: Option<ResMut<ArtAssets>>,
-    mut known: Local<KnownThings>,
+    mut known: Local<KnownNeeds>,
 ) {
     let (Some(mut art), Some(snapshot), Some(info)) =
         (art, session.current.as_ref(), session.info.as_ref())
@@ -2563,14 +2575,14 @@ pub fn load_needed_art(
     // have explored ([`MEET_MARGIN`], so it arrives before it comes into
     // view). A rival's barracks deep in the fog fetches nothing, so neither
     // the network nor the texture memory gives it away. Worked out once a
-    // tick (and again when the map is revealed), since it looks around
-    // every rival's entity.
+    // tick (and again when the map is revealed or something else is being
+    // placed), since it looks around every rival's entity.
     let viewer = selection.active_player;
     let revealed = fog.as_deref().is_none_or(|fog| fog.revealed());
-    let key = (snapshot.tick, viewer, revealed);
+    let key = (snapshot.tick, viewer, revealed, placement.placing);
     if known.key != Some(key) {
         known.key = Some(key);
-        known.things = snapshot
+        let things = snapshot
             .entities
             .iter()
             .filter(|entity| !matches!(entity.entity_type, EntityType::ResourceNode(_)))
@@ -2580,39 +2592,40 @@ pub fn load_needed_art(
                         fog.explored_near(entity.position[0], entity.position[2], MEET_MARGIN)
                     })
             })
-            .map(|entity| (entity.entity_type, entity.owner, cultures.of(entity.owner)))
-            .collect();
+            .map(|entity| (entity.entity_type, entity.owner, cultures.of(entity.owner)));
+        let needs = art_needs(
+            things,
+            placement.placing,
+            |owner, unit| info.look_era(owner, unit),
+            |building| {
+                info.building_def(building)
+                    .map_or(&[], |def| &def.trains[..])
+            },
+            |building| {
+                info.building_def(building)
+                    .is_some_and(|def| def.is_wonder())
+            },
+        );
+        known.needed = art.needed(&needs);
     }
-    let needs = art_needs(
-        known.things.iter().copied(),
-        placement.placing,
-        |owner, unit| info.look_era(owner, unit),
-        |building| {
-            info.building_def(building)
-                .map_or(&[], |def| &def.trains[..])
-        },
-        |building| {
-            info.building_def(building)
-                .is_some_and(|def| def.is_wonder())
-        },
-    );
     // Mostly the same as last frame: mark the art changed only when
     // something was loaded or let go.
     let now = time.elapsed_secs_f64();
     if art
         .bypass_change_detection()
-        .load_needs(&needs, now, &asset_server, &mut layouts)
+        .load_needs(&known.needed, now, &asset_server, &mut layouts)
     {
         art.set_changed();
     }
 }
 
-/// The things [`load_needed_art`] last found the player knows of, and the
-/// (tick, viewer, map revealed) it found them for.
+/// The art that [`load_needed_art`] last found the match needs, by manifest
+/// name, and the (tick, viewer, map revealed, building being placed) it found
+/// it for.
 #[derive(Default)]
-pub struct KnownThings {
-    key: Option<(u64, PlayerId, bool)>,
-    things: Vec<(EntityType, Option<PlayerId>, Culture)>,
+pub struct KnownNeeds {
+    key: Option<(u64, PlayerId, bool, Option<BuildingType>)>,
+    needed: Vec<String>,
 }
 
 /// What stays in main memory of an image's layers once they are on the GPU.
@@ -2681,6 +2694,12 @@ fn casualty_clips() -> &'static HashMap<String, AnimDef> {
     })
 }
 
+/// The manifest path of the clip `name` of the unit `c`.
+fn clip_path(c: &CitizenDef, def: &AnimDef, name: &str) -> String {
+    let own = def.sheet.clone();
+    own.unwrap_or_else(|| c.sheet.replace("{anim}", name))
+}
+
 /// A unit's sheets, on their way from now on.
 fn citizen_art(
     sheets: &mut Sheets,
@@ -2693,10 +2712,7 @@ fn citizen_art(
         let rows = resolved_directions(def, c.directions);
         let frame = Vec2::new(def.frame.0 as f32, def.frame.1 as f32);
         let layout = TextureAtlasLayout::from_grid(frame.as_uvec2(), def.frames, rows, None, None);
-        let path = def
-            .sheet
-            .clone()
-            .unwrap_or_else(|| c.sheet.replace("{anim}", name));
+        let path = clip_path(c, def, name);
         let (base, team, outline) = layer_paths(&path, silhouette);
         let layers = Layered {
             base: sheets.ask(&base),
@@ -2804,8 +2820,8 @@ mod tests {
                 .layers
                 .ids()
                 .all(|id| pending.contains(&id)));
-            assert!(!art.citizens.is_empty());
-            for citizen in art.citizens.values() {
+            assert!(art.wardrobe.loaded().count() > 0);
+            for (_, citizen) in art.wardrobe.loaded() {
                 for sheet in citizen.sheets() {
                     assert!(sheet.layers.ids().all(|id| pending.contains(&id)));
                 }
@@ -2853,7 +2869,8 @@ mod tests {
             art.load_looks(&pairs, &[2], false, &server, &mut layouts);
             let needs = [UnitType::Infantry, UnitType::Archer, UnitType::Warship]
                 .map(|unit| Need::Unit(unit, Culture::European, 2));
-            art.load_needs(&needs.into(), 0.0, &server, &mut layouts);
+            let needed = art.needed(&needs.into());
+            art.load_needs(&needed, 0.0, &server, &mut layouts);
             Self { art, server }
         }
 
@@ -3829,6 +3846,70 @@ mod tests {
         let needs = art_needs([], Some(GreatWall), tier, trains, is_wonder);
         assert_eq!(needs, [Need::Wonder(GreatWall)].into_iter().collect());
         assert!(art_needs([], Some(Barracks), tier, trains, is_wonder).is_empty());
+    }
+
+    /// What a match needs changes with its units, but also between two ticks,
+    /// and stays loaded for as long as it is needed.
+    #[test]
+    fn needed_art_loads_the_moment_it_is_needed_and_stays() {
+        use crate::session::SimSession;
+        let mut app = art_app();
+        app.init_asset::<TextureAtlasLayout>()
+            .init_resource::<crate::game_state::PlayerCultures>()
+            .init_resource::<crate::input::BuildingPlacementState>()
+            .init_resource::<crate::input::SelectionState>()
+            .add_systems(Update, load_needed_art);
+        let mut session = SimSession::default();
+        let setup = shared::SkirmishSetup::default();
+        session.start_skirmish(
+            crate::session::DEFAULT_TICK_RATE,
+            crate::session::DEFAULT_SEED,
+            &setup,
+        );
+        app.insert_non_send(session);
+        app.update();
+        let has = |app: &App, unit| {
+            let art = app.world().resource::<ArtAssets>();
+            art.unit(unit, Culture::European, 1).is_some()
+        };
+        let pyramid = |app: &App| {
+            let art = app.world().resource::<ArtAssets>();
+            art.sprites.contains_key("great_pyramid")
+        };
+        assert!(!has(&app, UnitType::Trebuchet) && !pyramid(&app));
+
+        // A wonder is being placed, and the tick is still the same.
+        let mut placement = app
+            .world_mut()
+            .resource_mut::<crate::input::BuildingPlacementState>();
+        placement.placing = Some(BuildingType::GreatPyramid);
+        app.update();
+        assert!(pyramid(&app) && !has(&app, UnitType::Trebuchet));
+
+        // The next tick brings an engine.
+        let mut session = app.world_mut().non_send_mut::<SimSession>();
+        let snapshot = session.current.as_mut().unwrap();
+        snapshot.tick += 1;
+        let mut units = snapshot
+            .entities
+            .iter_mut()
+            .filter(|e| matches!(e.entity_type, EntityType::Unit(_)));
+        units.next().unwrap().entity_type = EntityType::Unit(UnitType::Trebuchet);
+        app.update();
+        assert!(has(&app, UnitType::Trebuchet));
+
+        // Both are needed for as long as this tick lasts, and a while longer.
+        let world = app.world_mut();
+        let server = world.resource::<AssetServer>().clone();
+        let mut layouts = Assets::<TextureAtlasLayout>::default();
+        let mut art = world.resource_mut::<ArtAssets>();
+        let needed: Vec<String> = art.on_demand.keys().cloned().collect();
+        let later = LINGER_SECONDS * 2.0;
+        assert!(!art.load_needs(&needed, later, &server, &mut layouts));
+        assert!(!art.load_needs(&needed, later * 2.0, &server, &mut layouts));
+        assert!(!art.load_needs(&[], later * 2.0 + LINGER_SECONDS, &server, &mut layouts));
+        assert!(art.load_needs(&[], later * 3.0, &server, &mut layouts));
+        assert!(!has(&app, UnitType::Trebuchet) && !pyramid(&app));
     }
 
     #[test]

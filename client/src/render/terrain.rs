@@ -65,6 +65,12 @@ const GRASS_WANDER: f32 = 0.06;
 const GRASS_WANDER_TILES: f32 = 5.0;
 const GRASS_RAGGED: f32 = 0.012;
 
+/// The most `land.wesl` moves the edge of a land layer inland: grass by its
+/// two wanders and along a riverbank, sand by its own noise and the wash of
+/// the waves.
+const GRASS_RETREATS: f32 = GRASS_WANDER + GRASS_RAGGED + 0.45 * 0.085 + 0.5 * 0.13;
+const SAND_RETREATS: f32 = 0.5 * 0.037 + 0.5 * 0.032 + 0.023;
+
 /// Draw-order step from one biome's copy of a layer to the next.
 const BIOME_Z: f32 = 0.002;
 
@@ -234,6 +240,15 @@ impl CoastField {
         self.land[row as usize * self.side + col as usize]
     }
 
+    /// Whether the whole of tile (x, z) reads more than `level` from the
+    /// field's texture. Linear filtering reads the tiles round it too, each
+    /// rounded to a byte.
+    fn over(&self, x: i32, z: i32, level: f32) -> bool {
+        let level = level + 1.0 / 255.0;
+        self.tile(x, z) > level
+            && (-1..=1).all(|dz| (-1..=1).all(|dx| self.tile(x + dx, z + dz) > level))
+    }
+
     /// The field at corner (x, z), between tiles x-1..=x and z-1..=z: what
     /// linear filtering gives there.
     pub fn corner(&self, x: i32, z: i32) -> f32 {
@@ -321,6 +336,19 @@ fn blur(values: &mut [f32], side: usize, step: usize, stride: usize) {
 fn shows(land: f32, shows: (f32, f32)) -> f32 {
     let t = ((land - shows.0) / (shows.1 - shows.0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+/// Whether nothing of `layer` shows on tile (x, z), because the layer over it
+/// is solid there: its edge is further out than the shader can draw it in, and
+/// one biome's copy covers the whole tile (`opacity`, of the tile's corners).
+/// Most of the land is grass over sand like that.
+fn buried(layer: TerrainLayer, coast: &CoastField, x: i32, z: i32, opacity: [[f32; 3]; 4]) -> bool {
+    let solid_from = match layer {
+        TerrainLayer::Water => SAND_SHOWS.1 + SAND_RETREATS,
+        TerrainLayer::Sand => GRASS_SHOWS.1 + GRASS_RETREATS,
+        TerrainLayer::Grass => return false,
+    };
+    coast.over(x, z, solid_from) && (0..3).any(|b| opacity.iter().all(|at| at[b] >= 1.0))
 }
 
 /// Distance from each tile to the nearest land, in tiles (octile),
@@ -602,6 +630,7 @@ pub struct TerrainAssets<'a> {
 /// the land layers: sand covers land and gives way to the water, grass
 /// covers land away from the water and gives way to the sand. Each layer
 /// has a copy per biome present in the chunk, faded by that biome's weight.
+/// A layer is left out where the one over it hides it ([`buried`]).
 pub fn spawn_terrain_chunks(
     commands: &mut Commands,
     assets: TerrainAssets,
@@ -785,7 +814,10 @@ pub fn spawn_terrain_chunks(
                             Some((from, _)) => quad_land(x, z) > from - reach,
                             None => (-1..=1).any(|dz| (-1..=1).any(|dx| wet(x + dx, z + dz))),
                         };
-                        if needed && quad.iter().any(|&i| coverage[i] > 0.0) {
+                        // Plain colours are cut at the corners instead.
+                        let hidden =
+                            art.is_some() && buried(layer, &coast, x, z, quad.map(|i| opacity[i]));
+                        if needed && !hidden && quad.iter().any(|&i| coverage[i] > 0.0) {
                             quads.push(quad);
                         }
                     }
@@ -1297,5 +1329,165 @@ mod tests {
         // And the strip stays narrow: grass is fully shown within a tile of
         // a straight shore (where the field is about 0.75).
         assert!(GRASS_SHOWS.1 + GRASS_WANDER + GRASS_RAGGED < 0.78);
+    }
+
+    /// The coast field as the graphics chip reads it: a byte a tile, linear
+    /// between the tiles' centres.
+    fn read(coast: &CoastField, x: f32, z: f32) -> f32 {
+        let (x0, z0) = (x.floor(), z.floor());
+        let (tx, tz) = (x - x0, z - z0);
+        let texel = |dx, dz| {
+            // Clamped to the edge, as the sampler does.
+            let at = |v: f32| (v as i32).clamp(-coast.half, coast.half);
+            (coast.tile(at(x0 + dx), at(z0 + dz)) * 255.0).round() / 255.0
+        };
+        let top = texel(0.0, 0.0) * (1.0 - tx) + texel(1.0, 0.0) * tx;
+        let bottom = texel(0.0, 1.0) * (1.0 - tx) + texel(1.0, 1.0) * tx;
+        top * (1.0 - tz) + bottom * tz
+    }
+
+    #[test]
+    fn ground_is_left_out_only_where_the_layer_over_it_is_solid() {
+        let maps = [
+            GameMap::generate(MapKind::Islands, 7, 64),
+            GameMap::generate(MapKind::Riverlands, 7, 128),
+            GameMap::generate(MapKind::Open, 3, 64),
+            mixed_map(),
+        ];
+        for map in &maps {
+            let coast = CoastField::new(map);
+            let biomes = BiomeField::new(map);
+            let h = map.half();
+            let (mut inland, mut left_out, mut under_sand) = (0, 0, 0);
+            for z in -h..=h {
+                for x in -h..=h {
+                    let corners = [(x, z), (x + 1, z), (x + 1, z + 1), (x, z + 1)];
+                    let opacity = corners.map(|(cx, cz)| biome_opacity(biomes.corner(cx, cz)));
+                    assert!(!buried(TerrainLayer::Grass, &coast, x, z, opacity));
+                    inland += u32::from(coast.tile(x, z) > 0.99);
+                    for (layer, over, retreats) in [
+                        (TerrainLayer::Water, SAND_SHOWS, SAND_RETREATS),
+                        (TerrainLayer::Sand, GRASS_SHOWS, GRASS_RETREATS),
+                    ] {
+                        if !buried(layer, &coast, x, z, opacity) {
+                            continue;
+                        }
+                        match layer {
+                            TerrainLayer::Sand => left_out += 1,
+                            _ => under_sand += 1,
+                        }
+                        // One copy covers all of the tile.
+                        assert!((0..3).any(|b| opacity.iter().all(|at| at[b] == 1.0)));
+                        // And nowhere on it does the edge come through, at
+                        // the furthest the shader moves it.
+                        let edge = (over.0 + retreats, over.1 + retreats);
+                        for i in 0..=4 {
+                            for j in 0..=4 {
+                                let at = |v: i32, k: i32| v as f32 - 0.5 + k as f32 / 4.0;
+                                let land = read(&coast, at(x, i), at(z, j));
+                                assert_eq!(shows(land, edge), 1.0, "{layer:?} ({x}, {z}): {land}");
+                            }
+                        }
+                    }
+                }
+            }
+            // It is worth it: hardly any sand is left under the grass, but
+            // where climates meet.
+            assert!(
+                left_out * 10 > inland * 8,
+                "{:?}: {left_out} of {inland}",
+                map.kind()
+            );
+            assert!(under_sand > 0);
+        }
+    }
+
+    #[test]
+    fn where_climates_meet_the_sand_stays_under_the_grass() {
+        let coast = CoastField {
+            half: 4,
+            side: 9,
+            land: vec![1.0; 81],
+        };
+        let buried = |weights: [[f32; 3]; 4]| {
+            buried(
+                TerrainLayer::Sand,
+                &coast,
+                0,
+                0,
+                weights.map(|weights| biome_opacity(weights)),
+            )
+        };
+        let (grass, snow) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        assert!(buried([grass; 4]));
+        assert!(buried([snow; 4]));
+        // Snow drawn half over grass that is solid all over the tile.
+        assert!(buried([[0.5, 0.5, 0.0]; 4]));
+        // Grass fades out towards one corner and snow isn't solid at the
+        // others yet, so in between both let the sand through.
+        assert!(!buried([snow, [0.2, 0.8, 0.0], grass, [0.2, 0.8, 0.0]]));
+        // The edge of the map is coast.
+        assert!(!super::buried(TerrainLayer::Sand, &coast, 4, 0, [grass; 4]));
+    }
+
+    #[test]
+    fn a_layer_goes_once_the_one_over_it_is_solid_at_its_furthest() {
+        for (layer, solid_from) in [
+            (TerrainLayer::Water, SAND_SHOWS.1 + SAND_RETREATS),
+            (TerrainLayer::Sand, GRASS_SHOWS.1 + GRASS_RETREATS),
+        ] {
+            let on = |land: f32| {
+                let coast = CoastField {
+                    half: 2,
+                    side: 5,
+                    land: vec![land; 25],
+                };
+                buried(layer, &coast, 0, 0, [[1.0, 0.0, 0.0]; 4])
+            };
+            // The texture keeps the field in steps of a 255th.
+            assert!(!on(solid_from), "{layer:?}");
+            assert!(on(solid_from + 0.01), "{layer:?}");
+        }
+    }
+
+    #[test]
+    fn the_furthest_an_edge_moves_is_what_the_shader_does() {
+        // `buried` counts on these lines of the shader. If one changes, so
+        // do `GRASS_RETREATS` and `SAND_RETREATS`: `broad`, `fine` and the
+        // field's alpha go from 0 to 1, the sine from -1 to 1.
+        let shader = include_str!("../../assets/shaders/land.wesl");
+        for line in [
+            "wash = 0.023*sin(6.2831853*phase)*(1.-river);",
+            "let wash_edge = (fine-0.5)*0.037 + (broad-0.5)*0.032 + wash;",
+            "let shift = (broad - 0.5) * 2.0 * wander.x + (fine - 0.5) * 2.0 * wander.z\n              \
+             + look.x*look.y*wash_edge + river*(1.-look.y)*((fine-0.55)*0.085+(field.a-0.5)*0.13);",
+            "color.a = color.a * smoothstep(params.z + shift, params.w + shift, land);",
+        ] {
+            assert!(shader.contains(line), "land.wesl no longer has: {line}");
+        }
+        // And on ground that has no holes.
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/sprites/terrain/");
+        for name in [
+            "sand",
+            "sand_winter",
+            "sand_desert",
+            "grass",
+            "grass_winter",
+            "grass_desert",
+        ] {
+            let file = std::fs::File::open(format!("{dir}{name}.png")).unwrap();
+            let mut picture = png::Decoder::new(std::io::BufReader::new(file))
+                .read_info()
+                .unwrap();
+            let channels = picture.info().color_type.samples();
+            if channels == 4 {
+                while let Some(row) = picture.next_row().unwrap() {
+                    let solid = row.data().chunks_exact(4).all(|texel| texel[3] == 255);
+                    assert!(solid, "{name} is not solid");
+                }
+            } else {
+                assert_eq!(channels, 3, "{name}");
+            }
+        }
     }
 }

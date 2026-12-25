@@ -171,7 +171,7 @@ pub(super) fn starts(
                 Site::Dry(room)
             };
             // On tiny fixtures, favour the most room that actually fits.
-            if site >= Site::Inland || map.half < 96 || naval {
+            if site >= Site::Inland || map.half < 96 || (naval && inland) {
                 candidates.push((region, x, z, site));
             }
         }
@@ -341,8 +341,9 @@ mod tests {
                 );
             }
             if naval || opening == Opening::Waterside {
+                let expand = opening == Opening::Inland;
                 assert!(
-                    has_port(&map, x, z, naval, &water, sea),
+                    has_port(&map, x, z, expand, &water, sea),
                     "{message} has no port"
                 );
             }
@@ -350,34 +351,37 @@ mod tests {
         ranges
     }
 
-    // The existing naval Waterside layouts bypass this module entirely.
-    fn cases() -> impl Iterator<Item = (MapKind, Opening)> {
-        MapKind::CHOICES.into_iter().flat_map(|kind| {
-            let coast = (!requires_ships(kind)).then_some((kind, Opening::Waterside));
-            std::iter::once((kind, Opening::Inland)).chain(coast)
+    // The existing naval Waterside layouts bypass this module entirely, but
+    // for the fair starts of the maps with two lands.
+    fn cases() -> impl Iterator<Item = (MapKind, Opening, bool)> {
+        let all = MapKind::CHOICES.into_iter().flat_map(|kind| {
+            [Opening::Inland, Opening::Waterside]
+                .into_iter()
+                .flat_map(move |opening| [false, true].map(|fair| (kind, opening, fair)))
+        });
+        all.filter(|&(kind, opening, fair)| {
+            opening == Opening::Inland
+                || !requires_ships(kind)
+                || (fair && kind != MapKind::Islands)
         })
     }
 
     #[test]
     fn starts_leave_building_room_and_access_to_navigable_water() {
-        for (kind, opening) in cases() {
-            for fair in [false, true] {
-                sample(kind, 23, 8, opening, fair);
-            }
+        for (kind, opening, fair) in cases() {
+            sample(kind, 23, 8, opening, fair);
         }
     }
 
     #[test]
     fn tiny_maps_degrade_gracefully() {
         for half in [1, 10, 32, 64] {
-            for (kind, opening) in cases() {
-                for fair in [false, true] {
-                    let map = GameMap::lay_out(kind, 9, half, 8, opening, fair);
-                    assert_eq!(map.starts.len(), 8);
-                    if map.tiles.contains(&Terrain::Land) {
-                        for &(x, z) in &map.starts {
-                            assert!(map.is_land(x, z), "{kind:?} {half} {opening:?} ({x},{z})");
-                        }
+            for (kind, opening, fair) in cases() {
+                let map = GameMap::lay_out(kind, 9, half, 8, opening, fair);
+                assert_eq!(map.starts.len(), 8);
+                if map.tiles.contains(&Terrain::Land) {
+                    for &(x, z) in &map.starts {
+                        assert!(map.is_land(x, z), "{kind:?} {half} {opening:?} ({x},{z})");
                     }
                 }
             }
@@ -387,17 +391,13 @@ mod tests {
     #[test]
     #[ignore = "exercise every player count across 105 full-size seeds"]
     fn opening_sweep() {
-        for (kind, opening) in cases() {
+        for (kind, opening, fair) in cases() {
             let mut ranges: Vec<_> = (0..105)
-                .flat_map(|seed| {
-                    let players = 2 + seed as usize % 7;
-                    [false, true].map(|fair| sample(kind, seed, players, opening, fair))
-                })
-                .flatten()
+                .flat_map(|seed| sample(kind, seed, 2 + seed as usize % 7, opening, fair))
                 .collect();
             ranges.sort_unstable();
             eprintln!(
-                "{kind:?} {opening:?}  {} starts min {} median {} max {}",
+                "{kind:?} {opening:?} fair {fair}  {} starts min {} median {} max {}",
                 ranges.len(),
                 ranges[0],
                 ranges[ranges.len() / 2],
