@@ -2584,6 +2584,44 @@ async fn stats_cookie_login_logout_and_auth_rate_limiting() {
         saw_429 >= 1,
         "429 after the burst: {saw_401} then {saw_429}"
     );
+
+    // That address waits, whatever it brings now. Every other goes on.
+    let right = bearer_stats();
+    for (from, wanted) in [(burst_ip, 429), ("203.0.113.98", 200)] {
+        let headers = [("Content-Type", "application/json"), ("X-Real-IP", from)];
+        let (status, _, body) =
+            stats_json(addr, "POST", "/stats/api/auth/login", &headers, &login).await;
+        assert_eq!(status, wanted, "{body}");
+        for brought in [("Authorization", right.as_str()), ("Cookie", cookie)] {
+            for path in ["/stats/api/overview", "/stats/api/auth/me"] {
+                let headers = [brought, ("X-Real-IP", from)];
+                let (status, _, body) = stats_json(addr, "GET", path, &headers, "").await;
+                assert_eq!(status, wanted, "{path}: {body}");
+            }
+        }
+    }
+
+    // Asking who one is takes a try as well, with a wrong password or a
+    // wrong cookie. Fetching the page takes none.
+    let stale = rise_server::stats_api::sign_session("another-password", rise_server::unix_now());
+    let stale = format!("rise_stats_session={stale}");
+    for (from, brought) in [
+        ("203.0.113.97", ("Authorization", "Bearer another-password")),
+        ("203.0.113.96", ("Cookie", stale.as_str())),
+    ] {
+        let headers = [brought, ("X-Real-IP", from)];
+        if brought.0 == "Cookie" {
+            for _ in 0..12 {
+                assert_eq!(stats_json(addr, "GET", "/stats", &headers, "").await.0, 200);
+            }
+        }
+        for _ in 0..10 {
+            let (status, _, me) = stats_json(addr, "GET", "/stats/api/auth/me", &headers, "").await;
+            assert_eq!((status, &me["authenticated"]), (200, &false.into()), "{me}");
+        }
+        let (status, _, body) = stats_json(addr, "GET", "/stats/api/auth/me", &headers, "").await;
+        assert_eq!(status, 429, "{body}");
+    }
     scratch.remove().await;
 }
 
