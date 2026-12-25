@@ -1,0 +1,55 @@
+# Starts the desktop game where it can't run and takes pictures of what it says. Throwaway: never merged.
+name: Boxes lab
+on:
+  push:
+    branches: ['lab/boxes-**']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  RUSTFLAGS: -D warnings
+  CARGO_PROFILE_NATIVE_RELEASE_LTO: "off"
+  CARGO_PROFILE_NATIVE_RELEASE_CODEGEN_UNITS: "16"
+  CARGO_PROFILE_NATIVE_RELEASE_OPT_LEVEL: "1"
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libx11-dev pkg-config xvfb zenity x11-utils imagemagick xdotool openbox libxkbcommon-x11-0 dbus-x11
+      - run: cargo build -p client --profile native-release
+      - name: Look at the boxes
+        run: |
+          set +e
+          mkdir -p "try/ohne Bilder" "try/ohne Karte" shots "$HOME/.config/rise-rts"
+          echo "(share_usage: false, tutorial_offered: true)" > "$HOME/.config/rise-rts/settings.ron"
+          for d in "ohne Bilder" "ohne Karte"; do cp target/native-release/client "try/$d/Rise of Empires"; done
+          ln -s "$PWD/client/assets" "try/ohne Karte/assets"
+          # Nothing the game says may leave this machine: a network with nobody in it.
+          sudo ip netns add quiet
+          if sudo ip netns exec quiet curl -s -m 5 https://example.com -o /dev/null; then echo "the network isn't blocked: not started"; exit 1; fi
+          export DISPLAY=:99; Xvfb :99 -screen 0 1280x800x24 > /dev/null 2>&1 & sleep 3; export DISPLAY=:99; openbox > /dev/null 2>&1 & sleep 1; export DISPLAY=:99
+          look() {
+            name=$1 folder=$2 wait=$3; shift 3
+            (cd "$folder" && exec sudo ip netns exec quiet sudo -u "$USER" env DISPLAY=:99 HOME="$HOME" "$@" "./Rise of Empires") > "shots/$name.txt" 2>&1 & p=$!
+            sleep "$wait"; import -window root "shots/$name.png"
+            kill -0 $p 2>/dev/null && echo "$name after $wait s: still there" || echo "$name after $wait s: ended"
+            xdotool search --name "Rise of Empires" getwindowname %@ || echo "$name: no window of that name"
+            xdotool key Return; sleep 4; kill -0 $p 2>/dev/null && echo "$name after Enter: still there" || { wait $p; echo "$name after Enter: ended, code $?"; }
+            import -window root "shots/$name-after.png"; sudo pkill -f "Rise of Empires" || true; pkill zenity || true; sleep 1; tail -4 "shots/$name.txt"
+          }
+          look linux-no-assets "try/ohne Bilder" 8
+          look linux-no-graphics "try/ohne Karte" 25 WGPU_BACKEND=vulkan VK_DRIVER_FILES=/nowhere VK_ICD_FILENAMES=/nowhere
+          look linux-as-it-comes "try/ohne Karte" 25
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: boxes-linux
+          path: shots
+          retention-days: 3
