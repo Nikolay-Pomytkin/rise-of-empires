@@ -1,0 +1,5 @@
+(version 1)
+(allow default)
+(deny network*)
+(deny mach-lookup (global-name-regex #"^com\.apple\.audio"))
+(deny mach-lookup (global-name-regex #"^com\.apple\.coreaudio"))
