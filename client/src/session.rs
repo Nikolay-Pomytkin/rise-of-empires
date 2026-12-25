@@ -119,6 +119,36 @@ struct Looks {
     era: u8,
     largest_city: CitySize,
     tiers: BTreeMap<UnitType, u8>,
+    /// The era each unit type is drawn in ([`MatchInfo::look_era`]), which
+    /// is asked for several times a frame.
+    drawn_in: [u8; UnitType::ALL.len()],
+}
+
+impl Looks {
+    fn new(data: &sim::GameData, age: &str, tiers: BTreeMap<UnitType, u8>) -> Self {
+        let era = data.tech_tree.era_of(age);
+        let mut looks = [1; UnitType::ALL.len()];
+        for unit in UnitType::ALL {
+            let tier = tiers.get(&unit).copied().unwrap_or(1);
+            looks[unit as usize] = drawn_in(data, unit, tier, era.max(1));
+        }
+        Self {
+            era,
+            largest_city: CitySize::unlocked(&data.tech_tree, age),
+            tiers,
+            drawn_in: looks,
+        }
+    }
+}
+
+/// The era a unit at `tier` is drawn in, whose owner is in `era`.
+fn drawn_in(data: &sim::GameData, unit: UnitType, tier: u8, era: u8) -> u8 {
+    if data.unit_defs.tiers(unit) > 1 {
+        let def = data.unit_defs.for_tier(unit, tier);
+        def.map_or(1, sim::UnitDef::era)
+    } else {
+        era
+    }
 }
 
 impl MatchInfo {
@@ -259,11 +289,11 @@ impl MatchInfo {
     /// with tiers (one per era), else its owner's era, so a citizen, a
     /// fishing boat or a caravan dresses for the times.
     pub fn look_era(&self, owner: Option<PlayerId>, unit: UnitType) -> u8 {
-        if self.data.unit_defs.tiers(unit) > 1 {
-            self.unit_def_of(owner, unit).map_or(1, sim::UnitDef::era)
-        } else {
-            self.era_of(owner)
-        }
+        let looks = owner.and_then(|owner| self.looks.get(&owner));
+        looks.map_or_else(
+            || drawn_in(&self.data, unit, 1, 1),
+            |looks| looks.drawn_in[unit as usize],
+        )
     }
 
     /// Every era a player's units are drawn in ([`Self::look_era`]): their
@@ -510,14 +540,11 @@ impl MatchInfo {
             .players
             .iter()
             .map(|player| {
-                let looks = Looks {
-                    largest_city: CitySize::unlocked(&self.data.tech_tree, &player.current_age.0),
-                    era: self.data.tech_tree.era_of(&player.current_age.0),
-                    tiers: mods
-                        .get(&player.id)
-                        .map(|mods| mods.unit_tiers.clone())
-                        .unwrap_or_default(),
-                };
+                let tiers = mods
+                    .get(&player.id)
+                    .map(|mods| mods.unit_tiers.clone())
+                    .unwrap_or_default();
+                let looks = Looks::new(&self.data, &player.current_age.0, tiers);
                 (player.id, looks)
             })
             .collect();
@@ -1703,28 +1730,26 @@ mod tests {
     fn units_with_tiers_look_their_tier_and_the_rest_their_owners_era() {
         let mut info = MatchInfo::new(DEFAULT_SEED, &SkirmishSetup::default(), Default::default());
         let me = PlayerId::PLAYER_1;
-        info.looks.insert(
-            me,
-            Looks {
-                largest_city: CitySize::Major,
-                era: 4,
-                tiers: BTreeMap::from([(UnitType::Infantry, 3)]),
-            },
-        );
+        let tiers = BTreeMap::from([(UnitType::Infantry, 3)]);
+        let looks = Looks::new(&info.data, "modern_age", tiers);
+        info.looks.insert(me, looks);
+        assert_eq!(info.era_of(Some(me)), 4);
         // An infantryman by his tier, however far his owner has come.
         assert_eq!(info.look_era(Some(me), UnitType::Infantry), 3);
         // One-tier units dress for their owner's era.
         for unit in [UnitType::Citizen, UnitType::FishingBoat, UnitType::Caravan] {
             assert_eq!(info.look_era(Some(me), unit), 4, "{unit:?}");
         }
+        // An archer nothing was researched for is still at the first tier.
+        assert_eq!(info.look_era(Some(me), UnitType::Archer), 1);
         assert_eq!(info.look_era(None, UnitType::Citizen), 1);
         // Both eras' units are on show, so both keep their portraits.
         assert!(info.unit_eras().is_superset(&BTreeSet::from([3, 4])));
         // Squadrons come with the third era, whose look their first tier has;
         // nobody who can't train them yet needs it.
         assert_eq!(info.look_era(Some(me), UnitType::Squadron), 3);
-        let looks = info.looks.get_mut(&me).unwrap();
-        (looks.era, looks.tiers) = (2, BTreeMap::new());
+        let earlier = Looks::new(&info.data, "medieval_age", BTreeMap::new());
+        info.looks.insert(me, earlier);
         assert_eq!(info.unit_eras(), BTreeSet::from([1, 2]));
     }
 
