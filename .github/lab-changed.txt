@@ -1,0 +1,9 @@
+client/src/input/key_tests.rs
+client/src/keys.rs
+client/src/net.rs
+client/src/net/line.rs
+client/src/session.rs
+client/src/session/playout.rs
+client/src/ui/battle.rs
+client/src/ui/event_log.rs
+client/src/ui/mod.rs
