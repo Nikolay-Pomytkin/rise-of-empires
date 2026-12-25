@@ -6,12 +6,12 @@
 //! anything: a building laid over one moves the road.
 
 use bevy_ecs::prelude::*;
-use shared::{BuildingType, RoadFingerprint, RoadInputs, RoadNetwork, RoadSite};
+use shared::{BuildingType, RoadFingerprint, RoadInputs, RoadNetwork, RoadNodes, RoadSite};
 
 use crate::components::*;
 use crate::systems::pathfinding::RoadReach;
 use crate::systems::TerritoryMap;
-use crate::world::{SimWorld, WorldMap};
+use crate::world::{MapNodes, SimWorld, WorldMap};
 
 /// How fast a land unit walks on a road, in percent of its usual speed.
 pub const ROAD_SPEED_PERCENT: u32 = 150;
@@ -25,6 +25,9 @@ pub struct Roads {
     reach: RoadReach,
     /// What they were worked out from.
     print: RoadFingerprint,
+    /// The trees and peaks, and their part of any fingerprint: they never
+    /// change in a match, so it is worked out once.
+    nodes: (RoadNodes, RoadFingerprint),
 }
 
 impl Roads {
@@ -32,7 +35,7 @@ impl Roads {
         Self {
             reach: RoadReach::new(&network),
             network,
-            print: RoadFingerprint::default(),
+            ..Self::default()
         }
     }
 
@@ -106,14 +109,23 @@ pub fn road_system(
     territory: Res<TerritoryMap>,
     sim_world: Res<SimWorld>,
     buildings: SiteQuery,
-    nodes: Query<(&SimPosition, &ResourceNode)>,
+    nodes: Res<MapNodes>,
 ) {
+    if nodes.is_changed() {
+        let nodes = nodes.all().iter().map(|node| {
+            let [x, _, z] = node.position;
+            (node.resource, x, z)
+        });
+        let mut print = RoadFingerprint::default();
+        for (resource, x, z) in nodes.clone() {
+            print.node(resource, x, z);
+        }
+        roads.nodes = (RoadNodes::new(nodes), print);
+    }
     let mut print = RoadFingerprint::new(&map.0, &territory.0);
+    print.add_all(&roads.nodes.1);
     for site in sites(&buildings) {
         print.site(&site);
-    }
-    for (pos, node) in &nodes {
-        print.node(node.resource_type, pos.x, pos.z);
     }
     for (a, b) in trade_roads(&sim_world) {
         print.trade_road(a, b);
@@ -121,15 +133,11 @@ pub fn road_system(
     if print == roads.print {
         return;
     }
-    let inputs = RoadInputs::new(
-        sites(&buildings),
-        nodes
-            .iter()
-            .map(|(pos, node)| (node.resource_type, pos.x, pos.z)),
-    )
-    .with_trade_roads(trade_roads(&sim_world));
+    let inputs = RoadInputs::among(roads.nodes.0.clone(), sites(&buildings))
+        .with_trade_roads(trade_roads(&sim_world));
     let network =
         RoadNetwork::compute_after(&roads.network, &map.0, &territory.0, inputs, |_, _| {});
-    *roads = Roads::new(network);
+    roads.reach = RoadReach::new(&network);
+    roads.network = network;
     roads.print = print;
 }

@@ -750,6 +750,57 @@ fn a_fitted_gate_is_saved_and_carried_on() {
     assert_eq!(fittings(&rebuilt, replacement), [GateUpgrade::Arrows]);
 }
 
+/// What is in the way is kept up to date, not worked out again each tick: a
+/// building laid, lost or taken over has to tell at once.
+#[test]
+fn the_way_is_shut_and_open_again_in_the_tick_a_building_comes_goes_or_is_taken() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (sx, sz) = layout.start;
+    let map = runtime.map().clone();
+    let open = |runtime: &mut SimRuntime, (x, z): (f32, f32), who: PlayerId| {
+        let obstacles = runtime.world_mut().resource::<Obstacles>();
+        cell_free(&map, obstacles, &Walker::default().of(who), cell_of(x, z))
+    };
+    let lose = |runtime: &mut SimRuntime, id: EntityId| {
+        let world = runtime.world_mut();
+        let gone = world.resource::<SimWorld>().get_bevy_entity(id).unwrap();
+        world.resource_mut::<SimWorld>().unregister_entity(id);
+        world.despawn(gone);
+    };
+    step(&mut runtime, 1);
+    // Trees and peaks are in the way from the first tick, fish are not.
+    let nodes = runtime.nodes().to_vec();
+    for node in &nodes {
+        let [x, _, z] = node.position;
+        let solid = node.resource != ResourceType::Food;
+        let obstacles = runtime.world_mut().resource::<Obstacles>();
+        let blocks = obstacles.building_at(cell_of(x, z)).is_some();
+        assert_eq!(blocks, solid, "{node:?}");
+    }
+    let mut free = (8..40)
+        .flat_map(|d| [(sx + d as f32, sz), (sx, sz + d as f32)])
+        .filter(|&at| open(&mut runtime, at, ME));
+    let (here, there) = (free.next().unwrap(), free.next_back().unwrap());
+    let gate = finished_gate(&mut runtime, here);
+    step(&mut runtime, 1);
+    assert!(open(&mut runtime, here, ME) && !open(&mut runtime, here, RIVAL));
+    let entity = runtime.sim_world_mut().get_bevy_entity(gate).unwrap();
+    let mut taken = runtime.world_mut().entity_mut(entity);
+    taken.get_mut::<Owner>().unwrap().player_id = RIVAL;
+    step(&mut runtime, 1);
+    assert!(!open(&mut runtime, here, ME) && open(&mut runtime, here, RIVAL));
+    // One goes as another comes, so there are as many as before.
+    lose(&mut runtime, gate);
+    let wall = runtime.building_def(BuildingType::Wall).unwrap().clone();
+    let wall = super::spawn_finished(&mut runtime, &wall, ME, there);
+    step(&mut runtime, 1);
+    assert!(open(&mut runtime, here, ME) && open(&mut runtime, here, RIVAL));
+    assert!(!open(&mut runtime, there, ME) && !open(&mut runtime, there, RIVAL));
+    lose(&mut runtime, wall);
+    step(&mut runtime, 1);
+    assert!(open(&mut runtime, there, ME) && open(&mut runtime, there, RIVAL));
+}
+
 #[test]
 fn legacy_per_gate_upgrades_become_the_owners_best_tier() {
     let setup = SkirmishSetup {
