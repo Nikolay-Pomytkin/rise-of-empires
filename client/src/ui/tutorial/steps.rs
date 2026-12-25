@@ -101,13 +101,13 @@ pub const STEPS: &[Step] = &[
     Step {
         title: "Cut wood",
         instruction: ["Select a citizen and build a ", "lumber camp", " beside a forest."],
-        text: "The more trees along its edge, the more woodcutters can work there.",
+        text: "The more trees close by, up to nine, the more woodcutters can work there.",
         goal: Goal::Placed(BuildingType::LumberCamp),
     },
     Step {
         title: "Quarry stone",
         instruction: ["Build a ", "mine", " against the foot of a mountain."],
-        text: "Your citizens quarry stone from the peaks that touch the mine.",
+        text: "It claims the peaks near it, and up to two citizens can work each.",
         goal: Goal::Placed(BuildingType::Mine),
     },
     Step {

@@ -241,7 +241,7 @@ pub(super) const TIPS: &[Tip] = &[
         lead: [
             "Select soldiers and ",
             "right-click a friendly castle",
-            " to garrison them. Each soldier adds an arrow to its volley.",
+            " to garrison them. Each soldier adds an arrow to its volley, up to ten in all.",
         ],
         detail: "If the castle falls, the soldiers get out alive.",
         scene: Scene::Lantern,
