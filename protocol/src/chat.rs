@@ -1,5 +1,11 @@
 //! Chat between the players in a lobby and its match.
 
+use shared::PlayerId;
+
+/// Who a line of chat is from when the server itself says it, such as that
+/// it is about to stop. No seat has this number.
+pub const SERVER: PlayerId = PlayerId(0);
+
 /// Most characters in a line of chat. A server cuts longer ones short.
 pub const MAX_CHAT_CHARS: usize = 200;
 

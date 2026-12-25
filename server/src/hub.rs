@@ -73,6 +73,8 @@ pub struct Hub {
     guesses: HashMap<IpAddr, Allowance>,
     next_connection: u64,
     next_game: u64,
+    /// The server is to stop: no lobby is opened and no match begins.
+    retiring: bool,
 }
 
 struct Session {
@@ -237,6 +239,7 @@ impl Hub {
                 guesses: HashMap::new(),
                 next_connection: 0,
                 next_game: 0,
+                retiring: false,
             })
         })
     }
@@ -347,6 +350,17 @@ impl Hub {
         if !self.is_current(token, connection) {
             return;
         }
+        let leaves = matches!(message, ClientMessage::LeaveLobby);
+        let begins = matches!(
+            message,
+            ClientMessage::CreateLobby { .. }
+                | ClientMessage::JoinLobby { .. }
+                | ClientMessage::StartMatch
+        );
+        if self.retiring && begins {
+            self.let_go(token);
+            return;
+        }
         let result = match message {
             ClientMessage::Hello { .. } => Err((ErrorCode::BadMessage, "Already said hello.")),
             ClientMessage::ListLobbies => {
@@ -379,6 +393,9 @@ impl Hub {
                     message: message.to_string(),
                 },
             );
+        } else if self.retiring && leaves {
+            // Out of the last match they can play here.
+            self.let_go(token);
         }
     }
 
@@ -529,6 +546,75 @@ impl Hub {
                 .then_with(|| a.code.cmp(&b.code))
         });
         list
+    }
+
+    /// The server is to stop, and another may already have taken its place:
+    /// nothing begins here from now on. Whoever is in no running match is
+    /// told to connect again and let go, their lobby with them. The matches
+    /// go on, until [`Self::shutdown`].
+    pub fn retire(&mut self) {
+        self.retiring = true;
+        let playing = |session: &Session| {
+            let lobby = session.lobby.as_ref();
+            lobby
+                .and_then(|code| self.lobbies.get(code))
+                .is_some_and(|lobby| lobby.game.is_some())
+        };
+        let others: Vec<SessionToken> = self
+            .sessions
+            .iter()
+            .filter(|(_, session)| !playing(session))
+            .map(|(token, _)| *token)
+            .collect();
+        for token in others {
+            self.let_go(token);
+        }
+    }
+
+    /// Close a player's connection to a server that is to stop, and tell
+    /// them why: they can connect again, to the one that takes its place.
+    /// Their seat, if they still have one, is given up.
+    fn let_go(&mut self, token: SessionToken) {
+        // The code after which the game keeps to what it was told once the
+        // connection closes.
+        let why = ServerMessage::Error {
+            code: ErrorCode::BadMessage,
+            message: "The server was updated. Connect again to play.".to_string(),
+        };
+        let _ = self.leave(token);
+        if let Some(connection) = self.sessions.remove(&token).and_then(|s| s.connection) {
+            connection.outbox.send(&why);
+            connection.outbox.finish();
+        }
+    }
+
+    /// Matches running with someone there to play them.
+    pub fn playing(&self) -> usize {
+        let there = |seat: &Seat| {
+            !seat.gone
+                && self
+                    .sessions
+                    .get(&seat.token)
+                    .is_some_and(|session| session.connection.is_some())
+        };
+        self.lobbies
+            .values()
+            .filter(|lobby| lobby.game.is_some() && lobby.seats.iter().any(there))
+            .count()
+    }
+
+    /// Tell everyone in a match something, as a line of chat from the
+    /// server.
+    pub fn announce(&self, text: &str) {
+        let line = ServerMessage::Chat {
+            from: protocol::SERVER,
+            text: text.to_owned(),
+        };
+        for lobby in self.lobbies.values().filter(|lobby| lobby.game.is_some()) {
+            for seat in lobby.seats.iter().filter(|seat| !seat.gone) {
+                self.send(seat.token, &line);
+            }
+        }
     }
 
     /// The server is stopping: end every match and close every connection.

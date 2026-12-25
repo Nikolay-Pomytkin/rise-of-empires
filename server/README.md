@@ -26,7 +26,9 @@ curl -fsS http://127.0.0.1:8080/healthz
 wire version as `protocol_version`. The server and desktop builds inherit the
 workspace version. Clients can connect across releases that share a protocol.
 
-Matches and lobbies live in memory. Stopping the process ends them.
+Matches and lobbies live in memory. A server asked to stop (`SIGTERM` or
+Ctrl-C) opens no new ones, lets running matches go on for `DRAIN_SECONDS`,
+tells their players how long that is, and stops as soon as nobody plays.
 PostgreSQL is optional. Without it, accounts, match history and persistent
 usage reports are off. With it, the server creates its tables at startup.
 Use a dedicated database and supply settings through the environment.
@@ -40,6 +42,7 @@ Never commit a database URL, service credential or player record.
 | `ALLOWED_ORIGINS` | Comma-separated browser origins. Set these explicitly on public hosts. Native clients can omit Origin. |
 | `MAX_CONNECTIONS`, `MAX_CONNECTIONS_PER_ADDRESS` | Default limits of 1000 total and 64 per address. |
 | `MAX_LOBBIES`, `MAX_LOBBIES_PER_ADDRESS`, `MAX_MATCHES` | Defaults of 200 lobbies, 16 of them opened from one address, and 50 simultaneous matches. |
+| `DRAIN_SECONDS` | How long running matches may go on once the server is asked to stop. Defaults to none. On Railway it follows the service's draining time. |
 | `RECONNECT_GRACE_SECS`, `TICK_RATE` | Defaults of 300 seconds to reconnect and 20 simulation ticks per second. |
 | `DATABASE_URL` | PostgreSQL connection string for accounts, histories, usage reports and manual feedback. |
 | `STATS_TOKEN`, `EVENTS_KEEP_DAYS` | Password for optional stats access and usage report retention in days. Stats access defaults to off. Retention defaults to 400 days. |
@@ -104,8 +107,15 @@ Deploy the server separately from the website. Point the build at
 `server/Dockerfile`, use `/healthz` for readiness and preserve the service's
 runtime settings. Include changes to the workspace manifests, `server/`,
 `protocol/`, `shared/`, `sim/`, `assets/data/` and software notices when
-filtering releases. Check for active matches before replacing a running
-server. A protocol bump requires coordinated client and server releases.
+filtering releases. A protocol bump requires coordinated client and server
+releases.
+
+Replacing a server ends its matches unless the host leaves it time between
+`SIGTERM` and `SIGKILL`. Railway leaves none by default. Set the service's
+draining time (`RAILWAY_DEPLOYMENT_DRAINING_SECONDS`) and the server lets
+matches go on for all of it but the last ten seconds, while the new server
+takes new players. A player who loses the connection in that time comes back
+to the new server and has lost the match.
 
 ## License
 
