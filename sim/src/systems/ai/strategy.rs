@@ -90,8 +90,9 @@ impl AiProfile {
                 self.expand_lead = 0;
                 self.work[2].1 = 6;
                 // The others soon grow or trade with a second city. It puts
-                // more hands to work in its first.
-                self.work_share += if self.expands { 5 } else { 3 };
+                // more hands to work in its first. On Medium the others have
+                // theirs later, and it needs little to keep up.
+                self.work_share += if self.expands { 5 } else { 1 };
             }
             Strategy::Merchant => {
                 self.work[1].1 = 10;
