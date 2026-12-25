@@ -29,6 +29,8 @@ mod input;
 mod iso;
 mod keys;
 mod net;
+#[cfg(test)]
+mod older_files;
 mod overlays;
 mod pacing;
 mod planning;

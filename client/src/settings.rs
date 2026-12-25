@@ -361,7 +361,7 @@ impl Settings {
 
     /// Read a saved file, keeping defaults for anything missing and pulling
     /// out-of-range numbers back into range.
-    fn parse(text: &str) -> Option<Self> {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
         let mut settings: Settings = ron::from_str(text)
             .ok()
             .or_else(|| Self::piece_by_piece(text))?;
@@ -448,7 +448,7 @@ impl Settings {
         }
     }
 
-    fn encode(&self) -> Option<String> {
+    pub(crate) fn encode(&self) -> Option<String> {
         ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default()).ok()
     }
 }

@@ -64,6 +64,8 @@ pub use hud_bar::*;
 pub use minimap::*;
 pub use multiplayer::*;
 pub use pause_menu::*;
+#[cfg(test)]
+pub(crate) use profile_screen::read_replay;
 pub use profile_screen::ProfileScreen;
 pub use saves::{saves_closed, SavesMenu};
 pub use selection::*;
