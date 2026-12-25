@@ -1,0 +1,4 @@
+ground
+passes
+straight
+all

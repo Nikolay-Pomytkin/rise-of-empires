@@ -1,0 +1,69 @@
+# Desktop builds for measuring work in progress. Throwaway: this branch is
+# written anew for every run and never merged.
+name: Desktop lab
+
+on:
+  push:
+    branches: ['lab/desk-**']
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      what: ${{ steps.what.outputs.what }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github
+      - id: what
+        run: echo "what=$(jq -Rcs 'split("\n") | map(select(. != ""))' .github/lab-desk.txt)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    runs-on: macos-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        what: ${{ fromJSON(needs.plan.outputs.what) }}
+    env:
+      CARGO_PROFILE_NATIVE_RELEASE_STRIP: none
+      CARGO_PROFILE_NATIVE_RELEASE_PANIC: unwind
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+      - name: One place for every build, so that they share what is compiled
+        run: |
+          mv "v/${{ matrix.what }}" work
+          find work/vendor -exec touch -t 202001010000 {} +
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            work/target
+          key: desk-${{ runner.os }}-1.100.1-${{ hashFiles('work/Cargo.lock', 'work/vendor/**') }}
+      - name: Build
+        working-directory: work
+        env:
+          WHAT: ${{ matrix.what }}
+        run: |
+          # "-lto" at the end of the name: linked as players get it.
+          case "$WHAT" in *-lto) ;; *) export CARGO_PROFILE_NATIVE_RELEASE_LTO=off;; esac
+          for p in client sim shared protocol; do cargo clean -p $p --profile native-release || true; done
+          cargo build -p client --profile native-release
+          mkdir -p ../out && cp target/native-release/client ../out/client
+          for p in client sim shared protocol; do cargo clean -p $p --profile native-release || true; done
+          rm -rf target/native-release/incremental target/native-release/examples; du -sh target
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desk-${{ matrix.what }}
+          path: out
