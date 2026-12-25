@@ -2170,8 +2170,12 @@ impl<'a> Turn<'a> {
             return false;
         };
         let cost = def.cost_for(self.state.ordered(unit_type));
+        let kept = match unit_type {
+            UnitType::Scholar | UnitType::Scout => 0,
+            _ => self.places_kept(),
+        };
         if !self.budget.can_afford(&cost)
-            || self.committed_population() + def.population > self.state.population_cap
+            || self.committed_population() + def.population + kept > self.state.population_cap
         {
             return false;
         }
@@ -2259,6 +2263,19 @@ impl<'a> Turn<'a> {
         }
     }
 
+    /// [`Self::raise`], in its capital, or with no room there in the next of
+    /// its cities that has some.
+    fn raise_in_a_city(&mut self, kind: BuildingType) -> Progress {
+        let towns: Vec<&BuildingView> = self.towns().collect();
+        for town in towns {
+            let progress = self.raise(kind, Some(town));
+            if progress != Progress::OutOfReach {
+                return progress;
+            }
+        }
+        Progress::OutOfReach
+    }
+
     /// [`Self::raise`], after the research that unlocks it.
     fn unlock_and_raise(&mut self, kind: BuildingType, town: Option<&BuildingView>) -> Progress {
         match self.unlock(kind) {
@@ -2337,8 +2354,7 @@ impl<'a> Turn<'a> {
         if self.has_any(BuildingType::Temple) {
             return Progress::OutOfReach;
         }
-        let capital = self.towns().next();
-        self.raise(BuildingType::Temple, capital)
+        self.raise_in_a_city(BuildingType::Temple)
     }
 
     /// A second barracks (and a third, for an opponent that founds cities)
@@ -2351,15 +2367,18 @@ impl<'a> Turn<'a> {
         self.raise(BuildingType::Barracks, None)
     }
 
-    /// A siege factory in its capital once its age and research allow one,
-    /// then the engines that go with its army.
+    /// A siege factory once its age and research allow one, then the engines
+    /// that go with its army.
     fn prepare_a_siege(&mut self) -> Progress {
         if !self.profile.besieges {
             return Progress::OutOfReach;
         }
-        if !self.has_any(BuildingType::SiegeFactory) {
-            let capital = self.towns().next();
-            return self.unlock_and_raise(BuildingType::SiegeFactory, capital);
+        let kind = BuildingType::SiegeFactory;
+        if !self.has_any(kind) {
+            return match self.unlock(kind) {
+                Progress::OutOfReach => self.raise_in_a_city(kind),
+                progress => progress,
+            };
         }
         if self.train_engines() {
             Progress::Ordered
@@ -2507,6 +2526,9 @@ impl<'a> Turn<'a> {
             return true;
         }
         let (guard, floor) = (self.guard(), self.army_floor());
+        // With a guard up, but short of the soldiers that come first, and
+        // with more in store than they can use: then nothing waits for them.
+        let plenty = army >= guard && self.has_plenty();
         // In a match won by land: a rival about to win it, or itself. What
         // stops them, or keeps what it has, comes before everything else.
         if self.settle_against_the_clock() {
@@ -2530,7 +2552,7 @@ impl<'a> Turn<'a> {
         // on its land, or a larger army known to it, soldiers first.
         if army * 2 >= guard
             && !(army < floor && self.invaded())
-            && army >= self.army_to_match()
+            && (plenty || army >= self.army_to_match())
             && (self.train(UnitType::Citizen, self.citizens_wanted()) || self.train_scholars())
         {
             return true;
@@ -2556,7 +2578,7 @@ impl<'a> Turn<'a> {
             }
         }
         let mut scrambled = Progress::OutOfReach;
-        if army >= floor {
+        if plenty || army >= floor {
             // In a match won by wonders, those come before its next age
             // (though it saves up only for its first).
             if self.races_for_wonders()
@@ -2610,7 +2632,7 @@ impl<'a> Turn<'a> {
         }
         // A better soldier before one more: an upgrade makes a whole line of
         // them stronger for the price of a few.
-        if army >= floor {
+        if plenty || army >= floor {
             let progress = self.upgrade_its_soldiers();
             if self.settle(progress) {
                 return true;
@@ -2930,9 +2952,10 @@ impl<'a> Turn<'a> {
         {
             for tech in tree.offered_at(place.building_type, researched) {
                 let stronger = tech.effects.iter().find_map(|effect| match effect {
-                    // Its aircraft wait until most of its army is up.
+                    // Scouts don't fight, and see hardly further for it. Its
+                    // aircraft wait until most of its army is up.
                     TechEffect::UnitUpgrade { unit, .. } if *unit != UnitType::Squadron => {
-                        Some(self.count_units(*unit))
+                        unit.is_military().then(|| self.count_units(*unit))
                     }
                     TechEffect::CityDefenceBonus { .. } | TechEffect::Taxation { .. } => Some(1),
                     _ => None,
@@ -3068,7 +3091,9 @@ impl<'a> Turn<'a> {
         }
         let discount = self.modifiers().research_discount();
         // What it unlocks first: a university (knowledge, which later ages
-        // cost), then any building, then the rest.
+        // cost), then any building. Then what makes research cheaper: it goes
+        // on up the ages, and nothing else in a library saves it as much. Then
+        // the rest.
         let (data, after_land) = (self.rules.data, self.after_land());
         let rank = |tech: &crate::data::TechDef| {
             if after_land {
@@ -3080,10 +3105,16 @@ impl<'a> Turn<'a> {
                 .any(|def| def.building_type == BuildingType::University)
             {
                 0
-            } else if unlocks.is_empty() {
+            } else if !unlocks.is_empty() {
+                1
+            } else if tech
+                .effects
+                .iter()
+                .any(|effect| matches!(effect, TechEffect::ResearchDiscount { .. }))
+            {
                 2
             } else {
-                1
+                3
             }
         };
         // This age's research counts; a line's earlier level it skipped is
@@ -3154,8 +3185,7 @@ impl<'a> Turn<'a> {
             return Progress::OutOfReach;
         }
         if !self.has_any(BuildingType::Library) {
-            let capital = self.towns().next();
-            return self.raise(BuildingType::Library, capital);
+            return self.raise_in_a_city(BuildingType::Library);
         }
         if !self.has_a_finished(BuildingType::Library) {
             return Progress::Underway;
@@ -3532,8 +3562,8 @@ impl<'a> Turn<'a> {
 
     /// Work toward gold by trade, once its age allows a market: a city far
     /// enough from the capital for trips to pay, if it has none (first the
-    /// research that allows another, at its city limit); a market in the
-    /// capital; then caravans, which set out by themselves.
+    /// research that allows another, at its city limit); a market, in the
+    /// capital if it can; then caravans, which set out by themselves.
     fn trade_for_gold(&mut self) -> Progress {
         let Some(market) = self.def(BuildingType::Market) else {
             return Progress::OutOfReach;
@@ -3544,15 +3574,12 @@ impl<'a> Turn<'a> {
         if self.trading_cities().is_empty() {
             return self.found_a_trading_city();
         }
-        let Some(capital) = self.towns().next() else {
-            return Progress::OutOfReach;
-        };
         let markets: Vec<&BuildingView> = self
             .own_buildings()
             .filter(|b| b.building_type == BuildingType::Market)
             .collect();
         if markets.is_empty() {
-            return self.raise(BuildingType::Market, Some(capital));
+            return self.raise_in_a_city(BuildingType::Market);
         }
         if markets.iter().all(|m| m.under_construction) {
             return Progress::Underway;
@@ -6213,6 +6240,48 @@ mod tests {
             GameCommand::ResearchTech { building, tech_id }
                 if *building == library && tech_id.0 == "medieval_age"
         )));
+    }
+
+    #[test]
+    fn it_makes_research_cheaper_before_it_makes_room_for_more() {
+        // Where nothing at the library opens a building any more, Commerce
+        // costs the least, but Science saves a share of all that follows.
+        let mut table = advancing(AiDifficulty::Hard);
+        table.building(BuildingType::Library, (-6.0, 6.0), false);
+        in_age(&mut table, "medieval_age");
+        table.state.researched_techs = ["military", "civic", "commerce", "science"]
+            .iter()
+            .flat_map(|line| [1, 2].map(|level| format!("{line}_{level}")))
+            .collect();
+        let library = |table: &Table| {
+            let orders = turn_orders(table, |turn| {
+                let next = turn.next_age().expect("an age after it");
+                turn.research_for_the_advance(next);
+            });
+            researches(&orders)
+        };
+        assert_eq!(library(&table), ["science_3"]);
+        // And then the cheapest.
+        table.state.researched_techs.push("science_3".to_owned());
+        assert_eq!(library(&table), ["commerce_3"]);
+    }
+
+    #[test]
+    fn it_pays_for_no_better_scouts() {
+        let mut table = advancing(AiDifficulty::Medium);
+        in_age(&mut table, "medieval_age");
+        table.unit(UnitType::Scout, None);
+        table.state.researched_techs.push("infantry_2".to_owned());
+        let upgrades = |table: &Table| {
+            let orders = turn_orders(table, |turn| {
+                turn.upgrade_its_soldiers();
+            });
+            researches(&orders)
+        };
+        assert!(upgrades(&table).is_empty(), "{:?}", upgrades(&table));
+        // An archer would be worth it.
+        table.unit(UnitType::Archer, None);
+        assert_eq!(upgrades(&table), ["archer_2"]);
     }
 
     #[test]
