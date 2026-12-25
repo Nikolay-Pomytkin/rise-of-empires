@@ -2,7 +2,7 @@
 //! starts, like the resource nodes, each as its rare once the local player's
 //! age reveals it and as an unmarked outcrop before. A tooltip tells what
 //! the one under the pointer is and gives, and a right click on one with
-//! merchants selected sends them to camp there (`input.rs`).
+//! merchants selected sends one to camp there (`input.rs`).
 //!
 //! Sites never move or change and no snapshot carries them
 //! (`MatchInfo::rares`), so they are looked at again only when the fog has
@@ -11,7 +11,7 @@
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
-use shared::{EntityId, MapRare, PlayerId};
+use shared::{EntityId, MapRare, MerchantState, PlayerId, WorldSnapshot};
 
 use crate::fog::FogOfWar;
 use crate::input::{BuildingPlacementState, InputState, SelectionState};
@@ -214,6 +214,21 @@ pub fn teardown_rare_sites(
     *drawn = RareVisuals::default();
 }
 
+/// Only our own assignments are known through fog. An incoming merchant
+/// already reserves our place, even before it earns anything.
+pub(crate) fn assigned(
+    snapshot: &WorldSnapshot,
+    me: PlayerId,
+    site: EntityId,
+) -> impl Iterator<Item = MerchantState> + '_ {
+    snapshot
+        .entities
+        .iter()
+        .filter(move |e| e.owner == Some(me))
+        .filter_map(|e| e.merchant)
+        .filter(move |m| m.site == site)
+}
+
 /// What the site under the pointer is, gives and needs, beside the pointer.
 pub fn ui_rare_site_tooltip(
     mut contexts: EguiContexts,
@@ -258,15 +273,9 @@ pub fn ui_rare_site_tooltip(
         return;
     }
     let revealed = info.rare_revealed(&player.current_age.0, site.rare);
-    let camped = |owner: Option<PlayerId>| {
-        current
-            .entities
-            .iter()
-            .filter(|e| e.owner == owner)
-            .filter(|e| e.merchant.is_some_and(|m| m.site == site.id && m.deployed))
-            .count()
-    };
-    let mine = camped(Some(me));
+    let mut merchants = assigned(current, me, site.id).peekable();
+    let reserved = merchants.peek().is_some();
+    let mine = merchants.filter(|m| m.deployed).count();
     let at = egui::pos2(screen.x, screen.y) / settings.ui_scale.max(0.1) + egui::vec2(18.0, 18.0);
     let portrait = portrait
         .filter(|_| revealed)
@@ -299,7 +308,7 @@ pub fn ui_rare_site_tooltip(
                 line(
                     ui,
                     &format!(
-                        "Each merchant camped here: +{} {} a minute, more inside your borders",
+                        "Your camp earns {} {} a minute, more inside your borders",
                         def.per_minute,
                         def.resource.word()
                     ),
@@ -312,15 +321,17 @@ pub fn ui_rare_site_tooltip(
                 if let Some(text) = hold_line(player.rares.contains(&site.rare), mine) {
                     good(ui, &text);
                 }
-                // How to camp here, while nobody of theirs has.
-                if mine == 0 {
-                    dim(
-                        ui,
-                        &format!(
-                            "Right-click it with merchants to camp ({} places)",
-                            shared::MERCHANT_SPOTS
-                        ),
-                    );
+                dim(
+                    ui,
+                    &format!(
+                        "One merchant per empire · {} places total",
+                        shared::MERCHANT_SPOTS
+                    ),
+                );
+                if !reserved {
+                    dim(ui, "Right-click with a merchant to set up camp.");
+                } else if mine == 0 {
+                    dim(ui, "Your merchant is on the way or setting up camp.");
                 }
             });
         });

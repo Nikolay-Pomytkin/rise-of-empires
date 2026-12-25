@@ -2,9 +2,9 @@
 //! of copper) that a player's merchants set up camp at. While one of their
 //! merchants is camped at a site, the player has its rare: its bonus
 //! (`Effect`s, counted in their modifiers like a wonder's) and a little of
-//! its resource every minute from each merchant there. A rare counts once
-//! however many sites of it a player works. Several players may work the
-//! same site, a merchant to each of its [`MERCHANT_SPOTS`].
+//! its resource every minute. A rare counts once however many sites of
+//! it a player works. Up to [`MERCHANT_SPOTS`] players may share a site,
+//! one merchant each.
 //!
 //! A site's rare is hidden until its age (`revealed_in` in
 //! `assets/data/rares.roe`): a player sees an unmarked outcrop until they
@@ -90,7 +90,7 @@ pub const HIDDEN_ART: &str = "rare_hidden";
 /// A site is a square this many tiles across: nothing may be built on it.
 pub const SITE_SIZE: u32 = 2;
 
-/// Merchants that can camp at one site, whoever's they are.
+/// Different empires that can each send a merchant to one site.
 pub const MERCHANT_SPOTS: usize = 4;
 
 /// How far from a site's middle its merchants camp, in tiles.

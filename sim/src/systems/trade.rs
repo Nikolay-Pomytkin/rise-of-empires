@@ -42,6 +42,38 @@ use crate::systems::{build_spot, TerritoryMap};
 use crate::world::SimWorld;
 use crate::WorldMap;
 
+/// Each settled city supports one caravan anywhere in its owner's empire.
+/// Count idle caravans too, even when they have no route yet.
+#[derive(bevy_ecs::system::SystemParam)]
+pub struct CaravanRoom<'w, 's> {
+    cities: Query<
+        'w,
+        's,
+        &'static Owner,
+        (
+            With<TownCenter>,
+            Without<UnderConstruction>,
+            Without<Assimilating>,
+        ),
+    >,
+    caravans: Query<'w, 's, (&'static SimEntity, &'static Owner), With<Trader>>,
+}
+
+impl CaravanRoom<'_, '_> {
+    /// Places left before accounting for orders in the markets' queues.
+    pub(super) fn available(&self, world: &SimWorld, player: PlayerId) -> usize {
+        let cities = self.cities.iter().filter(|o| o.player_id == player).count();
+        // A Delete earlier this tick unregisters immediately. The deferred
+        // despawn won't remove the unit from the query until commands flush.
+        let live = self
+            .caravans
+            .iter()
+            .filter(|(unit, o)| o.player_id == player && world.get_bevy_entity(unit.id).is_some())
+            .count();
+        cities.saturating_sub(live)
+    }
+}
+
 /// A finished trade post in a city of its owner's, as trade sees it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Post {

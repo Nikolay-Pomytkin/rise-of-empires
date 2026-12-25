@@ -94,7 +94,7 @@ pub(super) const TIPS: &[Tip] = &[
             "caravan",
             " at a market to earn gold on each trip between two of your cities.",
         ],
-        detail: "Longer routes usually pay more per trip. Fishing boats earn gold at fish sites.",
+        detail: "Each settled city supports one caravan. Select a caravan to see your trade routes in red.",
         scene: Scene::Lantern,
         icon: Icon::Unit(UnitType::Caravan, 1),
     },
@@ -116,8 +116,8 @@ pub(super) const TIPS: &[Tip] = &[
             "merchant",
             " at a market, then right-click a rare resource site.",
         ],
-        detail: "You get the bonus while the merchant camps there. Some resources only appear in \
-                 later ages.",
+        detail: "Each empire can send one merchant per site. You get the bonus while your merchant \
+                 camps there. Some resources appear in later ages.",
         scene: Scene::Thebes,
         icon: Icon::Unit(UnitType::Merchant, 1),
     },

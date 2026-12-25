@@ -125,6 +125,7 @@ pub fn production_system(
     >,
     inside: Query<&Inside>,
     squadrons: Query<&Squadron>,
+    caravan_room: super::CaravanRoom,
     mut levies: Query<
         (&SimEntity, &Owner, &SimPosition, &Building, &mut Levy),
         (Without<UnderConstruction>, Without<Assimilating>),
@@ -141,6 +142,7 @@ pub fn production_system(
         Option<EntityId>,
     );
     let mut spawns: Vec<Spawn> = Vec::new();
+    let mut caravans = Vec::new();
     let mut research: Vec<(EntityId, PlayerId, String)> = Vec::new();
 
     for (sim_entity, owner, pos, building, mut queue, spawn_point) in buildings.iter_mut() {
@@ -243,8 +245,31 @@ pub fn production_system(
                     );
                     continue;
                 };
-                spawns.push((sim_entity.id, player, unit_type, x, z, queue.rally, None));
+                let spawn = (sim_entity.id, player, unit_type, x, z, queue.rally, None);
+                if unit_type == UnitType::Caravan {
+                    caravans.push((spawn, queue, item));
+                } else {
+                    spawns.push(spawn);
+                }
             }
+        }
+    }
+
+    // A city may have fallen since the order, or an older save may have
+    // more orders than places. Give the last place to the lowest market
+    // id, regardless of query order. The rest wait, still cancellable.
+    caravans.sort_unstable_by_key(|((market, ..), ..)| *market);
+    let mut room = BTreeMap::new();
+    for (spawn, mut queue, item) in caravans {
+        let player = spawn.1;
+        let left = room
+            .entry(player)
+            .or_insert_with(|| caravan_room.available(&sim_world, player));
+        if *left == 0 {
+            queue.items.insert(0, item);
+        } else {
+            *left -= 1;
+            spawns.push(spawn);
         }
     }
 
