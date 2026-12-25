@@ -327,7 +327,8 @@ mod tests {
         assert_eq!(shared(some), [area, nowhere, area]);
         // Another picture is a draw of its own: nobody is held to that area.
         let mut picture = Mesh::with_texture(egui::TextureId::User(3));
-        picture.add_colored_rect(around(70.0, 40.0).shrink(3.0), Color32::WHITE);
+        let whole = Rect::from_min_size(egui::Pos2::ZERO, vec2(1.0, 1.0));
+        picture.add_rect_with_uv(around(70.0, 40.0).shrink(3.0), whole, Color32::WHITE);
         let picture = ClippedShape {
             clip_rect: around(70.0, 40.0),
             shape: Shape::mesh(picture),
