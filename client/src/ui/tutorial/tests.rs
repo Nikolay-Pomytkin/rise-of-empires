@@ -529,6 +529,7 @@ fn a_town_left_half_built_is_in_no_later_match() {
         .init_resource::<crate::replay::PendingReplay>()
         .init_resource::<presentation::VisualMap>()
         .init_resource::<presentation::NodeVisuals>()
+        .init_resource::<crate::render::ShownBars>()
         .init_resource::<crate::input::BuildingPlacementState>()
         .add_systems(OnEnter(GameState::InGame), session::begin_match)
         .add_systems(OnEnter(GameState::MainMenu), presentation::teardown_match);
@@ -582,7 +583,11 @@ fn a_town_left_half_built_is_in_no_later_match() {
     // The basics begin with nothing built.
     start(&mut app, 0, GameState::InGame);
     assert_eq!(shown(&app), (true, false, 0));
+    let mut bars = app.world_mut().resource_mut::<crate::render::ShownBars>();
+    bars.show(Vec2::ZERO, 28.0, 1.0);
     go(&mut app, GameState::MainMenu);
+    let mut bars = app.world_mut().resource_mut::<crate::render::ShownBars>();
+    assert!(bars.seen().is_empty(), "a health bar left in the menu");
 
     // And the same part again with the whole town, built from the start.
     start(&mut app, part, GameState::Preparing);

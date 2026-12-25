@@ -5,6 +5,7 @@
 //! placement ghost.
 
 pub(crate) mod activity;
+mod air_range;
 mod art;
 mod auto_scale;
 mod batches;
@@ -22,6 +23,8 @@ mod lines;
 mod move_marker;
 pub(crate) mod pictures;
 mod rally;
+#[cfg(target_arch = "wasm32")]
+mod repeats;
 mod resolution;
 mod roads;
 mod scenery;
@@ -43,6 +46,8 @@ pub use health_bar::*;
 pub use lines::*;
 pub use move_marker::*;
 pub use rally::*;
+#[cfg(target_arch = "wasm32")]
+pub use repeats::*;
 pub use resolution::*;
 pub use roads::*;
 pub use scenery::*;
@@ -67,10 +72,10 @@ impl Plugin for RenderPlugin {
             RoadMaterialPlugin,
             LineMaterialPlugin,
             curved_walls::CurvedWallMaterialPlugin,
+            HealthBarPlugin,
         ))
         .init_resource::<DrawnBorders>()
         .init_resource::<gate_range::DrawnGateRange>()
-        .init_resource::<HealthBarArt>()
         .init_resource::<MoveMarkerArt>()
         .init_resource::<MoveMarkerQueue>()
         .init_resource::<DrawnCities>()
@@ -164,10 +169,17 @@ impl Plugin for RenderPlugin {
                 .run_if(in_state(GameState::InGame).or_else(in_state(GameState::Paused))),
         )
         .add_systems(
+            Update,
+            air_range::update_air_rings
+                .after(crate::input::handle_pointer)
+                .run_if(in_state(GameState::InGame).or_else(in_state(GameState::Paused))),
+        )
+        .add_systems(
             OnEnter(GameState::MainMenu),
             (
                 teardown_borders,
                 gate_range::teardown_gate_range,
+                air_range::teardown_air_rings,
                 teardown_roads,
                 teardown_rally_markers,
                 teardown_move_markers,
@@ -181,6 +193,7 @@ impl Plugin for RenderPlugin {
             (
                 teardown_borders,
                 gate_range::teardown_gate_range,
+                air_range::teardown_air_rings,
                 teardown_roads,
                 teardown_rally_markers,
                 teardown_move_markers,
@@ -194,6 +207,7 @@ impl Plugin for RenderPlugin {
             (
                 teardown_borders,
                 gate_range::teardown_gate_range,
+                air_range::teardown_air_rings,
                 teardown_roads,
                 teardown_rally_markers,
                 teardown_move_markers,

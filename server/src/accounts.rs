@@ -37,6 +37,11 @@ pub const KEEP_DAYS: i32 = 90;
 pub const GUEST_DAYS: i32 = 365;
 /// Single-player matches one account may report in an hour.
 pub const SINGLE_PER_HOUR: i64 = 30;
+/// The most single-player matches one account holds, many more than anyone
+/// plays: past it the oldest go.
+pub const MOST_SINGLE: i64 = 10_000;
+/// How many of them have their timeline, the newest.
+pub const MOST_TIMELINES: i64 = 1000;
 /// How long before it arrives a single-player match is taken to have been
 /// played, at most: the game keeps reports it could not send, and sends
 /// them when it next starts.
@@ -140,6 +145,9 @@ const SCHEMA: [&str; 16] = [
 const CONNECTIONS: u32 = 8;
 /// How long one piece of work may take before it is given up.
 const WITHIN: Duration = Duration::from_secs(10);
+/// How long of that it may wait for a connection: one that can't be had says
+/// that the database has gone, one that is slow says nothing about the rest.
+const CONNECT_WITHIN: Duration = Duration::from_secs(5);
 /// How often old things are let go.
 const FORGET_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 /// How often matches nobody runs any more are looked for.
@@ -164,8 +172,13 @@ pub fn new_id() -> String {
 /// Why something could not be written or read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Trouble {
-    /// The database is away, or too slow: worth trying again.
+    /// The database can't be reached: worth trying again. Nothing else asks
+    /// it until it answers ([`Store::noted`]).
     Away(String),
+    /// The database is there, and this one piece of work was given up: it
+    /// took too long, or was in another's way. Worth trying again, and
+    /// nobody else's trouble.
+    Again(String),
     /// The database refused it: trying again would be refused again.
     Refused(String),
 }
@@ -173,7 +186,7 @@ pub enum Trouble {
 impl std::fmt::Display for Trouble {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Trouble::Away(why) | Trouble::Refused(why) => f.write_str(why),
+            Trouble::Away(why) | Trouble::Again(why) | Trouble::Refused(why) => f.write_str(why),
         }
     }
 }
@@ -182,16 +195,27 @@ impl From<sqlx::Error> for Trouble {
     fn from(err: sqlx::Error) -> Self {
         match &err {
             // The database said no. Connection trouble, a server going down
-            // and a lack of room are worth another try; the rest are not.
+            // and a lack of room are worth another try, and so is one
+            // statement stopped (57014) or given up for another's sake (40);
+            // the rest are not.
             sqlx::Error::Database(db) => {
-                let class = db
-                    .code()
-                    .map(|code| code.chars().take(2).collect::<String>());
-                match class.as_deref() {
-                    Some("08" | "53" | "57" | "40") => Trouble::Away(err.to_string()),
+                let code = db.code().unwrap_or_default();
+                match code.get(..2) {
+                    Some("40") => Trouble::Again(err.to_string()),
+                    Some("57") if code == "57014" => Trouble::Again(err.to_string()),
+                    Some("08" | "53" | "57") => Trouble::Away(err.to_string()),
                     _ => Trouble::Refused(err.to_string()),
                 }
             }
+            // It answered, with something else than was asked for: a row that
+            // has gone meanwhile, or a column that can't be read.
+            sqlx::Error::RowNotFound
+            | sqlx::Error::TypeNotFound { .. }
+            | sqlx::Error::ColumnIndexOutOfBounds { .. }
+            | sqlx::Error::ColumnNotFound(_)
+            | sqlx::Error::ColumnDecode { .. }
+            | sqlx::Error::Encode(_)
+            | sqlx::Error::Decode(_) => Trouble::Refused(err.to_string()),
             _ => Trouble::Away(err.to_string()),
         }
     }
@@ -203,11 +227,14 @@ impl From<serde_json::Error> for Trouble {
     }
 }
 
-/// `work`, given up after [`WITHIN`].
-async fn within<T>(work: impl Future<Output = Result<T, Trouble>>) -> Result<T, Trouble> {
-    match tokio::time::timeout(WITHIN, work).await {
+/// `work`, given up after `limit`.
+async fn within<T>(
+    limit: Duration,
+    work: impl Future<Output = Result<T, Trouble>>,
+) -> Result<T, Trouble> {
+    match tokio::time::timeout(limit, work).await {
         Ok(done) => done,
-        Err(_) => Err(Trouble::Away(
+        Err(_) => Err(Trouble::Again(
             "the database took too long to answer".to_owned(),
         )),
     }
@@ -253,7 +280,7 @@ impl Store {
         let options = PgConnectOptions::from_str(url).map_err(|err| err.to_string())?;
         let pool = PgPoolOptions::new()
             .max_connections(CONNECTIONS)
-            .acquire_timeout(WITHIN)
+            .acquire_timeout(CONNECT_WITHIN)
             .idle_timeout(Duration::from_secs(10 * 60))
             .connect_lazy_with(options);
         Ok(Self {
@@ -272,7 +299,7 @@ impl Store {
 
     /// Make the tables if they are not there.
     pub async fn prepare(&self) -> Result<(), String> {
-        let made = within(async {
+        let made = within(WITHIN, async {
             for statement in SCHEMA {
                 sqlx::query(statement).execute(&self.pool).await?;
             }
@@ -309,7 +336,7 @@ impl Store {
         work: impl Future<Output = Result<T, Trouble>>,
     ) -> Result<T, Trouble> {
         self.ready()?;
-        let done = within(work).await;
+        let done = within(WITHIN, work).await;
         self.noted(done)
     }
 
@@ -847,10 +874,11 @@ impl Store {
                     row.try_get("started")?
                 }
             };
-            let recent: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM matches m JOIN match_players p ON p.match_id = m.id
-                 WHERE p.account_id = $1::uuid AND m.kind = 'single'
-                   AND m.touched_at > now() - interval '1 hour'",
+            let (held, recent): (i64, i64) = sqlx::query_as(
+                "SELECT COUNT(*),
+                        COUNT(*) FILTER (WHERE m.touched_at > now() - interval '1 hour')
+                 FROM matches m JOIN match_players p ON p.match_id = m.id
+                 WHERE p.account_id = $1::uuid AND m.kind = 'single'",
             )
             .bind(&account)
             .fetch_one(&mut *tx)
@@ -924,6 +952,9 @@ impl Store {
             if let Some(timeline) = &report.timeline {
                 keep_timeline(&mut tx, &id, timeline).await?;
             }
+            if held >= MOST_TIMELINES {
+                let_oldest_go(&mut tx, &account).await?;
+            }
             tx.commit().await?;
             Ok(SingleKept::Kept)
         })
@@ -988,7 +1019,7 @@ impl Forgotten {
 }
 
 /// Remove the matches over that no account's history holds.
-pub async fn forget_unheld(conn: &mut PgConnection) -> Result<u64, sqlx::Error> {
+async fn forget_unheld(conn: &mut PgConnection) -> Result<u64, sqlx::Error> {
     Ok(sqlx::query(
         "DELETE FROM matches m
          WHERE m.ending <> 'running'
@@ -1000,6 +1031,32 @@ pub async fn forget_unheld(conn: &mut PgConnection) -> Result<u64, sqlx::Error> 
     .rows_affected())
 }
 
+/// Let go of an account's oldest single-player matches past [`MOST_SINGLE`],
+/// and of the timelines of those past [`MOST_TIMELINES`].
+pub async fn let_oldest_go(conn: &mut PgConnection, account: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "DELETE FROM matches WHERE id IN (
+             SELECT m.id FROM matches m JOIN match_players p ON p.match_id = m.id
+             WHERE p.account_id = $1::uuid AND m.kind = 'single'
+             ORDER BY m.started_at DESC, m.id OFFSET $2)",
+    )
+    .bind(account)
+    .bind(MOST_SINGLE)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "DELETE FROM match_timelines WHERE match_id IN (
+             SELECT m.id FROM matches m JOIN match_players p ON p.match_id = m.id
+             WHERE p.account_id = $1::uuid AND m.kind = 'single'
+             ORDER BY m.started_at DESC, m.id OFFSET $2)",
+    )
+    .bind(account)
+    .bind(MOST_TIMELINES)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
 /// The account a copy's key belongs to, made if it has none, and noted
 /// as seen.
 pub async fn account_for(
@@ -1007,15 +1064,18 @@ pub async fn account_for(
     device: &KeyHash,
     platform: &str,
 ) -> Result<String, sqlx::Error> {
+    // The account before the copy, as every request takes them
+    // ([`Store::account`]): two of one player's wait for each other.
     let found: Option<String> = sqlx::query_scalar(
-        "UPDATE devices SET last_seen_at = now() WHERE key_hash = $1 RETURNING account_id::text",
+        "UPDATE accounts a SET last_seen_at = now() FROM devices d
+         WHERE d.key_hash = $1 AND a.id = d.account_id RETURNING a.id::text",
     )
     .bind(device.as_slice())
     .fetch_optional(&mut *conn)
     .await?;
     if let Some(account) = found {
-        sqlx::query("UPDATE accounts SET last_seen_at = now() WHERE id = $1::uuid")
-            .bind(&account)
+        sqlx::query("UPDATE devices SET last_seen_at = now() WHERE key_hash = $1")
+            .bind(device.as_slice())
             .execute(&mut *conn)
             .await?;
         return Ok(account);
@@ -1205,7 +1265,7 @@ pub async fn write(
                         what(record)
                     );
                 }
-                Err(Trouble::Away(why)) => {
+                Err(Trouble::Away(why) | Trouble::Again(why)) => {
                     if !std::mem::replace(&mut told, true) {
                         tracing::warn!(
                             held = held.len(),
@@ -1339,6 +1399,34 @@ pub async fn tend(store: Arc<Store>, ask_again: Duration) {
                 Ok(_) => {}
                 Err(err) => tracing::warn!("could not let old histories go: {err}"),
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only a database that can't be reached is left alone for a while; what
+    /// went wrong with one request is that request's own.
+    #[tokio::test]
+    async fn a_failed_query_is_told_from_a_database_that_is_away() {
+        for own in [
+            sqlx::Error::RowNotFound,
+            sqlx::Error::ColumnNotFound("email".to_owned()),
+            sqlx::Error::Decode("not a number".into()),
+        ] {
+            let trouble = Trouble::from(own);
+            assert!(matches!(trouble, Trouble::Refused(_)), "{trouble:?}");
+        }
+        let slow = within(Duration::ZERO, std::future::pending::<Result<(), _>>()).await;
+        assert!(matches!(slow, Err(Trouble::Again(_))), "{slow:?}");
+        for away in [
+            sqlx::Error::PoolTimedOut,
+            sqlx::Error::Io(std::io::ErrorKind::ConnectionReset.into()),
+        ] {
+            let trouble = Trouble::from(away);
+            assert!(matches!(trouble, Trouble::Away(_)), "{trouble:?}");
         }
     }
 }
