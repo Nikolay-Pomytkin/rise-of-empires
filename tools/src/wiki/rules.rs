@@ -1080,6 +1080,7 @@ fn opponents(data: &Data) -> Page {
         scouts(AiDifficulty::Easy),
     );
     body.push_str("<p>On Medium and Hard they train the soldiers that beat the ones they have seen, so an army of one kind won't last: archers will meet cavalry, cavalry will meet infantry and infantry will meet archers. What they haven't seen they can't answer. They also have more of the soldiers that their ruler makes stronger. And they keep pace with the largest army they have seen: Medium with four soldiers for every five of theirs, Hard with nearly as many.</p>\n");
+    body.push_str("<p>If you come early for a Medium opponent, in its first two ages, with many more foot soldiers than it has, its guards don't run at you one by one. They wait for one another out of your sight, and come together once they are seven to every ten of yours, or when their city is about to fall.</p>\n");
     body.push_str("<p>On Medium and Hard, those who have become rich put up a castle. Their archers go into it when you come near with three soldiers or more, and nobody can hurt them there while it stands, so bring siege engines. Opponents can also guard gates and narrow approaches, send home the wounded of a large army and call an expedition back to defend the capital. On water maps they wait for most soldiers to get ashore before advancing.</p>\n");
     let ships = |level| sim::systems::AiProfile::for_difficulty(level).warships;
     let _ = writeln!(

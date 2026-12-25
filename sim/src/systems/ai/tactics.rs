@@ -324,8 +324,15 @@ impl<'a> Turn<'a> {
         let mut posts = BTreeMap::new();
         let mut groups: BTreeMap<EntityId, (Point, Vec<EntityId>)> = BTreeMap::new();
         let mut intercepts: BTreeMap<EntityId, (Point, Vec<EntityId>)> = BTreeMap::new();
+        let rally = self.waits_for_more(guard, threats);
         for (index, u) in guard.iter().enumerate() {
             if u.engaged {
+                continue;
+            }
+            if let Some(post) = rally.filter(|&p| self.same_ground(p, u.point())) {
+                if distance(post, u.point()) > 3. && (!u.moving || self.turn_comes(u)) {
+                    self.march(vec![u.id], post);
+                }
                 continue;
             }
             let threat = threats

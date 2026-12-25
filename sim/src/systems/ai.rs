@@ -25,6 +25,7 @@ mod growth;
 mod intel;
 mod land;
 mod muster;
+mod rushed;
 mod scouts;
 mod strategy;
 mod styles;
@@ -159,6 +160,10 @@ pub struct AiProfile {
     /// to have (`Turn::army_to_match`). They come before more citizens and
     /// before whatever it saves up for. 0 minds nobody's.
     pub keeps_pace: u32,
+    /// Outnumbered at home in its first ages, its soldiers wait for one
+    /// another until they are this many to a hundred intruders
+    /// (`Turn::waits_for_more`). At 0 each goes at them as he comes.
+    pub rallies_at: u32,
 }
 
 /// The even-handed workforce: food pays for every unit, wood for every
@@ -202,6 +207,7 @@ impl AiProfile {
             warships: 0,
             answers: false,
             keeps_pace: 0,
+            rallies_at: 0,
         };
         match difficulty {
             // Minutes, at 20 ticks a second.
@@ -237,6 +243,7 @@ impl AiProfile {
                 warships: 6,
                 answers: true,
                 keeps_pace: 80,
+                rallies_at: 70,
                 ..plain
             },
             AiDifficulty::Hard => Self {
@@ -4929,6 +4936,7 @@ mod tests {
     mod land;
     mod maneuvers;
     mod muster;
+    mod rushed;
     mod scouts;
     mod strategy;
     mod styles;
