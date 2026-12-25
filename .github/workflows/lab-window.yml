@@ -1,0 +1,44 @@
+# Opens a desktop version that an earlier run built in a real window. Throwaway: this branch is written anew for every run and never merged.
+name: Desktop window
+
+on:
+  push:
+    branches: ['lab/measure-**']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  look:
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: desk-programs
+          path: desk/bin
+          run-id: 51771882111
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: staged-art
+          path: art
+          run-id: 51667220539
+          github-token: ${{ github.token }}
+      - name: Look
+        run: |
+          tar -C desk -xf art/staged.tar && rm art/staged.tar
+          for bin in desk/bin/*/; do ln -sfn "$PWD/desk/staged" "${bin}assets"; chmod +x "${bin}client"; done
+          mkdir -p desk/results desk/logs desk/shots
+          chmod +x desk/hooks/*; zsh desk/measure.sh || echo "looking ended with $?"
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: desk-results
+          path: |
+            desk/results
+            desk/logs
+            desk/shots
+          retention-days: 3
