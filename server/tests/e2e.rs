@@ -1479,6 +1479,94 @@ async fn players_are_told_when_the_server_stops() {
     }
 }
 
+/// Whether the server at `addr` still takes connections.
+async fn listens(addr: SocketAddr) -> bool {
+    TcpStream::connect(addr).await.is_ok()
+}
+
+/// Read until the server closes the connection: the last refusal it sent.
+async fn let_go(client: &mut Client) -> Option<(ErrorCode, String)> {
+    let mut why = None;
+    while let Some(message) = client.recv().await {
+        if let ServerMessage::Error { code, message } = message {
+            why = Some((code, message));
+        }
+    }
+    why
+}
+
+#[tokio::test]
+async fn matches_go_on_for_a_while_on_a_server_asked_to_stop() {
+    let server = start(Config {
+        drain: Duration::from_secs(3),
+        ..quick()
+    })
+    .await;
+    let mut ada = Client::connect(server.addr, "Ada").await;
+    ada.create(false, 0).await;
+    ada.send(ClientMessage::StartMatch).await;
+    ada.match_started().await;
+    // Ben waits in a lobby of his own, Cyd looks at the list.
+    let mut ben = Client::connect(server.addr, "Ben").await;
+    ben.create(true, 0).await;
+    let mut cyd = Client::connect(server.addr, "Cyd").await;
+
+    let asked = std::time::Instant::now();
+    server.stop.send(()).unwrap();
+    // Those two are told to connect again, and let go at once.
+    for waiting in [&mut ben, &mut cyd] {
+        let (code, why) = let_go(waiting).await.expect("told why");
+        assert_eq!(code, ErrorCode::BadMessage);
+        assert!(why.contains("Connect again"), "{why}");
+    }
+    assert!(asked.elapsed() < Duration::from_secs(2));
+
+    // Ada is told how long she has, and plays on.
+    let (from, text) = ada.chat().await;
+    assert_eq!(from, protocol::SERVER);
+    assert!(text.contains("less than a minute"), "{text}");
+    let tick = ada.world().tick + 60;
+    ada.play_to(tick).await;
+    assert!(ada.hashes_checked > 0);
+    let reason = ada
+        .until(|message| match message {
+            ServerMessage::MatchEnded { reason } => Some(reason),
+            _ => None,
+        })
+        .await;
+    assert_eq!(reason, MatchEndReason::ServerShutdown);
+    let took = asked.elapsed();
+    assert!(took >= Duration::from_secs(3), "it ended after {took:?}");
+    assert!(let_go(&mut ada).await.is_none());
+}
+
+#[tokio::test]
+async fn a_server_asked_to_stop_is_gone_once_nobody_plays() {
+    let server = start(Config {
+        drain: Duration::from_secs(600),
+        ..quick()
+    })
+    .await;
+    let mut ada = Client::connect(server.addr, "Ada").await;
+    ada.create(false, 0).await;
+    ada.send(ClientMessage::StartMatch).await;
+    ada.match_started().await;
+    server.stop.send(()).unwrap();
+    let (_, text) = ada.chat().await;
+    assert!(text.contains("10 more minutes"), "{text}");
+    // Nothing keeps her here once she leaves, nor the server up.
+    ada.send(ClientMessage::LeaveLobby).await;
+    let (_, why) = let_go(&mut ada).await.expect("told why");
+    assert!(why.contains("Connect again"), "{why}");
+    for _ in 0..100 {
+        if !listens(server.addr).await {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the server is still there");
+}
+
 #[tokio::test]
 async fn a_connection_with_nothing_to_carry_is_kept_alive() {
     let server = start(Config {

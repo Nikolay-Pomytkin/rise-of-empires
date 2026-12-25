@@ -40,8 +40,8 @@
             title: "The Great Unifier",
             description: "Broke the old order with bold tactics and massed firearms, and began the unification of Japan.",
             effects: [
-                AttackBonus(unit: Infantry, percent: 10),
-                AttackBonus(unit: Archer, percent: 10),
+                AttackBonus(unit: Infantry, percent: 5),
+                AttackBonus(unit: Archer, percent: 5),
             ],
         ),
         (

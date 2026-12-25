@@ -155,8 +155,60 @@ pub fn unix_now() -> i64 {
 /// How often a concurrency and operational sample is written to `server_samples`.
 const SAMPLE_EVERY: Duration = Duration::from_secs(300);
 
-/// Serve on `listener` until `shutdown` completes, then end every match
-/// and close every connection.
+/// How much time is left when the players of a match on a stopping server
+/// are told again that it is.
+const TOLD_AGAIN: [Duration; 3] = [
+    Duration::from_secs(600),
+    Duration::from_secs(300),
+    Duration::from_secs(60),
+];
+
+/// What they are told with `left` to go.
+fn stopping_notice(left: Duration) -> String {
+    let more = match (left.as_secs() + 30) / 60 {
+        0 => "less than a minute".to_owned(),
+        1 => "one more minute".to_owned(),
+        minutes => format!("{minutes} more minutes"),
+    };
+    format!("The server is being updated. This match can go on for {more}, then it ends.")
+}
+
+/// Once the server is asked to stop: let the matches it runs go on for
+/// `most`, tell their players how long that is, and be done sooner if
+/// nobody plays any more. Nothing new begins meanwhile.
+async fn drain(hub: &Mutex<hub::Hub>, most: Duration) {
+    let ends = Instant::now() + most;
+    let playing = {
+        let mut hub = hub::lock(hub);
+        hub.retire();
+        hub.playing()
+    };
+    tracing::info!(
+        matches = playing,
+        seconds = most.as_secs(),
+        "asked to stop: matches running may go on this long"
+    );
+    let mut told: Option<Duration> = None;
+    loop {
+        let left = ends.saturating_duration_since(Instant::now());
+        {
+            let hub = hub::lock(hub);
+            if left.is_zero() || hub.playing() == 0 {
+                return;
+            }
+            let again = |before: Duration| TOLD_AGAIN.iter().any(|at| left <= *at && before > *at);
+            if told.is_none_or(again) {
+                hub.announce(&stopping_notice(left));
+                told = Some(left);
+            }
+        }
+        tokio::time::sleep(left.min(Duration::from_millis(500))).await;
+    }
+}
+
+/// Serve on `listener` until `shutdown` completes, then let the matches go
+/// on for as long as [`Config::drain`] says, end them and close every
+/// connection.
 ///
 /// The listener is passed in bound, so a caller can pick the port, or let
 /// the system pick one and read it back.
@@ -299,11 +351,13 @@ pub async fn serve(
     };
 
     let hub = state.hub.clone();
+    let most = config.drain;
     // With each request's address: usage reports are limited by it.
     let app = http::router(state).into_make_service_with_connect_info::<SocketAddr>();
     let result = axum::serve(listener, app)
         .with_graceful_shutdown(async move {
             shutdown.await;
+            drain(&hub, most).await;
             hub::lock(&hub).shutdown();
         })
         .await;
@@ -338,4 +392,20 @@ pub async fn serve(
         writer.abort();
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn players_are_told_how_long_their_match_can_go_on() {
+        let told = |seconds| stopping_notice(Duration::from_secs(seconds));
+        assert!(told(590).contains("for 10 more minutes,"));
+        assert!(told(299).contains("for 5 more minutes,"));
+        assert!(told(59).contains("for one more minute,"));
+        assert!(told(20).contains("for less than a minute,"));
+        // It fits a line of chat.
+        assert_eq!(protocol::clean_chat(&told(6000)), Some(told(6000)));
+    }
 }

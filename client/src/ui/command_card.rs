@@ -989,7 +989,7 @@ pub fn ui_command_card(
                 if clicked || pressed {
                     order = Some(explore_toggle(scouts, *exploring));
                 }
-                let note = "Right click to move. Scouts take no attrition inside other borders.";
+                let note = "Right-click to move. Scouts take no attrition inside other borders.";
                 let at = places.note(1, false);
                 floating::words(ui, at, note, 12.5, palette::PARCHMENT_DIM);
             }
@@ -1007,7 +1007,7 @@ pub fn ui_command_card(
                     tooltip: if *inside > 0 {
                         "Let every soldier inside out, to stand round its walls.".to_owned()
                     } else {
-                        "Nobody is inside. Select soldiers and right click it to send them in."
+                        "Nobody is inside. Select soldiers and right-click it to send them in."
                             .to_owned()
                     },
                     enabled: *inside > 0,
@@ -1244,9 +1244,9 @@ fn choose_card(
             title: "A Rival's".to_owned(),
             lines: vec![
                 "It takes no orders from you.".to_owned(),
-                "Select your soldiers and right click it to attack.".to_owned(),
+                "Select your soldiers and right-click it to attack.".to_owned(),
             ],
-            aside: vec!["Right click it with soldiers to attack.".to_owned()],
+            aside: vec!["Right-click it with soldiers to attack.".to_owned()],
         };
     }
     if mine
@@ -1297,12 +1297,12 @@ fn choose_card(
         return Card::Note {
             title: "Trade".to_owned(),
             lines: vec![
-                "Right click another city or its market to trade with it.".to_owned(),
+                "Right-click another city or its market to trade with it.".to_owned(),
                 "Each trip pays gold, more the farther apart the cities are.".to_owned(),
                 "Any other order ends their trading.".to_owned(),
             ],
             aside: vec![
-                "Right click another city or its market to trade with it. The farther it is, \
+                "Right-click another city or its market to trade with it. The farther it is, \
                  the more each trip pays."
                     .to_owned(),
             ],
@@ -1332,7 +1332,7 @@ fn choose_card(
                     .info
                     .as_ref()
                     .and_then(|info| info.unit_def(UnitType::FishingBoat));
-                let mut nets = "Right click a fish site to cast nets there".to_owned();
+                let mut nets = "Right-click a fish site to cast nets there".to_owned();
                 if let Some(fishing) = boat.and_then(|def| def.fishing) {
                     nets += &format!(
                         ": {} food and {} gold a minute",
@@ -1340,7 +1340,7 @@ fn choose_card(
                     );
                 }
                 nets.push('.');
-                let sail = "Right click the water to sail there.";
+                let sail = "Right-click the water to sail there.";
                 (vec![nets.clone(), sail.to_owned()], vec![nets])
             }
             EntityType::Unit(UnitType::Squadron) => {
@@ -1348,7 +1348,7 @@ fn choose_card(
                             or comes down.";
                 (vec![lost.to_owned()], vec![lost.to_owned()])
             }
-            _ => (vec!["Right click to move.".to_owned()], Vec::new()),
+            _ => (vec!["Right-click to move.".to_owned()], Vec::new()),
         };
         return Card::Note {
             title: "Commands".to_owned(),
@@ -1406,21 +1406,21 @@ fn choose_card(
                 resource_word(work.resource)
             ),
             _ if building == BuildingType::Dockyard => {
-                "Your land units can row across water now. Right click the water to set a \
+                "Your land units can row across water now. Right-click the water to set a \
                  rally point."
                     .to_owned()
             }
             _ if def.exchange => "Prices are shared.".to_owned(),
             _ if def.trains.iter().any(|&unit| trades(session, unit)) => {
-                "A caravan sets out at once for your farthest city. Select caravans and right \
-                 click another city or its market to trade with it: they are \
+                "A caravan sets out at once for your farthest city. Select caravans and \
+                 right-click another city or its market to trade with it: they are \
                  paid gold at each end, more the farther apart the cities are."
                     .to_owned()
             }
             _ if def.trains.contains(&UnitType::Citizen) => {
-                "Right click a spot or a workplace to rally there.".to_owned()
+                "Right-click a spot or a workplace to rally there.".to_owned()
             }
-            _ => "Right click to set a rally point.".to_owned(),
+            _ => "Right-click to set a rally point.".to_owned(),
         };
         return Card::Train {
             building: one.id,
@@ -1485,7 +1485,7 @@ fn choose_card(
     if let (Some(work), Some(place)) = (def.work, one.workplace.as_ref()) {
         let each = work.per_minute * (100 + place.city_boost) / 100;
         let what = resource_word(work.resource);
-        let help = "Right click it with citizens to put them to work.";
+        let help = "Right-click it with citizens to put them to work.";
         return Card::Note {
             title: def.name.clone(),
             lines: vec![
@@ -1587,13 +1587,13 @@ fn call_back_tile(who: &str, out: usize, free: usize) -> Tile {
             (_, 0) => "No place inside is free.".to_owned(),
             _ if coming < out => format!(
                 "Call {coming} of the {out} {who}s you let out back in, the nearest first: \
-                 there is no room for more. Or select some and right click this building."
+                 there is no room for more. Or select some and right-click this building."
             ),
             (1, _) => format!(
-                "Call the {who} you let out back in. Or select it and right click this building."
+                "Call the {who} you let out back in. Or select it and right-click this building."
             ),
             _ => format!(
-                "Call the {out} {who}s you let out back in. Or select some and right click \
+                "Call the {out} {who}s you let out back in. Or select some and right-click \
                  this building."
             ),
         },
@@ -1618,7 +1618,7 @@ fn garrison_card(
         .filter(|e| e.inside == Some(one.id))
         .count() as u32;
     let mut notes = vec![format!(
-        "{inside} of {} soldiers inside. Select soldiers and right click it to garrison them.",
+        "{inside} of {} soldiers inside. Select soldiers and right-click it to garrison them.",
         garrison.capacity
     )];
     if let Some(attack) = def.attack {
