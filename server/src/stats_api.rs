@@ -246,12 +246,11 @@ fn look_auth(headers: &HeaderMap, token: &str, now: i64) -> AuthLook {
         }
     }
     if let Some(value) = extract_cookie(headers) {
-        if verify_session(value, token, now) {
-            return AuthLook {
-                method: Some("cookie"),
-                bad_authorization: false,
-            };
-        }
+        let good = verify_session(value, token, now);
+        return AuthLook {
+            method: good.then_some("cookie"),
+            bad_authorization: !good,
+        };
     }
     AuthLook {
         method: None,
@@ -321,23 +320,34 @@ fn unauthorized(challenge: Challenge) -> Response {
     }
 }
 
-fn rate_limit_failed_auth(
+/// Refuses a network that has no tries left, whatever it brings.
+fn has_tries(state: &AppState, from: IpAddr) -> Result<(), Response> {
+    if !state.auth_limiter.is_spent(from, Instant::now()) {
+        return Ok(());
+    }
+    state.metrics.inc_rate_limited_auth();
+    Err(json_error(
+        StatusCode::TOO_MANY_REQUESTS,
+        "Too many failed attempts. Please wait and try again.",
+    ))
+}
+
+/// Who asks ([`look_auth`]). A wrong password or cookie takes one of its
+/// network's tries; bringing neither takes none.
+fn look_limited(
     state: &AppState,
     headers: &HeaderMap,
     peer: SocketAddr,
-) -> Option<Response> {
-    if state
-        .auth_limiter
-        .allow(http::sender(headers, peer), Instant::now())
-    {
-        None
-    } else {
-        state.metrics.inc_rate_limited_auth();
-        Some(json_error(
-            StatusCode::TOO_MANY_REQUESTS,
-            "Too many failed attempts. Please wait and try again.",
-        ))
+) -> Result<AuthLook, Response> {
+    let look = look_auth(headers, stats_token(state)?, unix_now());
+    if look.method.is_some() || look.bad_authorization {
+        let from = http::sender(headers, peer);
+        has_tries(state, from)?;
+        if look.bad_authorization {
+            state.auth_limiter.allow(from, Instant::now());
+        }
     }
+    Ok(look)
 }
 
 fn require_auth(
@@ -346,14 +356,7 @@ fn require_auth(
     peer: SocketAddr,
     challenge: Challenge,
 ) -> Result<&'static str, Response> {
-    let token = stats_token(state)?;
-    let look = look_auth(headers, token, unix_now());
-    if look.bad_authorization {
-        if let Some(response) = rate_limit_failed_auth(state, headers, peer) {
-            return Err(response);
-        }
-        return Err(unauthorized(challenge));
-    }
+    let look = look_limited(state, headers, peer)?;
     look.method.ok_or_else(|| unauthorized(challenge))
 }
 
@@ -788,12 +791,15 @@ fn canonical_meta() -> (
     (ages, empires, maps, openings, difficulties, victories)
 }
 
-async fn auth_me(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let token = match stats_token(&state) {
-        Ok(token) => token,
+async fn auth_me(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let look = match look_limited(&state, &headers, peer) {
+        Ok(look) => look,
         Err(response) => return response,
     };
-    let look = look_auth(&headers, token, unix_now());
     json_ok(AuthMeResponse {
         authenticated: look.method.is_some(),
         db_ready: db_ready(&state),
@@ -811,10 +817,12 @@ async fn auth_login(
         Ok(token) => token,
         Err(response) => return response,
     };
+    let from = http::sender(&headers, peer);
+    if let Err(response) = has_tries(&state, from) {
+        return response;
+    }
     if !http::same(body.token.trim(), wanted) {
-        if let Some(response) = rate_limit_failed_auth(&state, &headers, peer) {
-            return response;
-        }
+        state.auth_limiter.allow(from, Instant::now());
         return json_error(StatusCode::UNAUTHORIZED, "Invalid token");
     }
     let issued_at = unix_now();
@@ -1514,16 +1522,15 @@ async fn serve_admin(
     peer: SocketAddr,
     path: &str,
 ) -> Response {
-    let token = match stats_token(&state) {
-        Ok(token) => token,
-        Err(response) => return response,
-    };
-    let look = look_auth(&headers, token, unix_now());
-    if look.bad_authorization {
-        if let Some(response) = rate_limit_failed_auth(&state, &headers, peer) {
+    if let Err(response) = stats_token(&state) {
+        return response;
+    }
+    // The page is anyone's, and asks for the password itself; one brought
+    // along has to be right.
+    if headers.contains_key(AUTHORIZATION) {
+        if let Err(response) = require_auth(&state, &headers, peer, Challenge::Basic) {
             return response;
         }
-        return unauthorized(Challenge::Basic);
     }
 
     let rel = path.trim_start_matches('/');

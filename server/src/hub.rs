@@ -153,6 +153,9 @@ struct Connection {
 struct Lobby {
     name: String,
     public: bool,
+    /// The network it was opened from, whose share of the lobbies it counts
+    /// towards for as long as it is there. In memory only, and never logged.
+    network: IpAddr,
     settings: LobbySettings,
     /// The human players. A seat's place is its player id, less one. Before
     /// the match a leaver's seat is removed and those behind move up; once
@@ -572,6 +575,14 @@ impl Hub {
                 "The server has no room for another lobby.",
             ));
         }
+        let network = session.network;
+        let theirs = self.lobbies.values().filter(|l| l.network == network);
+        if theirs.count() >= self.config.max_lobbies_per_address {
+            return Err((
+                ErrorCode::ServerFull,
+                "Your network has as many lobbies open as it may. Join one of them, or wait.",
+            ));
+        }
         let player = session.name.clone();
         let code = loop {
             let code = random_code();
@@ -584,6 +595,7 @@ impl Hub {
             Lobby {
                 name: clean_name(name).unwrap_or_else(|| clip(&format!("{player}'s game"))),
                 public,
+                network,
                 settings: clamp(settings),
                 seats: vec![Seat {
                     token,

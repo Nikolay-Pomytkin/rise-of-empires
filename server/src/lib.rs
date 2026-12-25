@@ -68,6 +68,8 @@ pub struct AppState {
     pub mailer: Option<Arc<mail::Mailer>>,
     /// How many sign-in codes each network address has asked for.
     pub senders: Arc<signin::Senders>,
+    /// The downloads of everything held about an account.
+    pub exports: Arc<signin::Exports>,
     /// Runtime operational counters and boot timestamp.
     pub metrics: Arc<metrics::Metrics>,
     /// Rate limiter for failed `/stats` authentication attempts.
@@ -219,6 +221,7 @@ pub async fn serve(
         single_limiter: Arc::new(events::Limiter::new(events::Rates::SINGLE_KILOBYTES)),
         mailer: mail::Mailer::new(&config).map(Arc::new),
         senders: Arc::new(signin::Senders::default()),
+        exports: Arc::new(signin::Exports::default()),
         metrics,
         auth_limiter: Arc::new(events::Limiter::new(events::Rates::STATS_AUTH)),
         stats_cache: Arc::new(stats_api::StatsCache::default()),

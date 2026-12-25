@@ -39,7 +39,7 @@ Never commit a database URL, service credential or player record.
 | `BIND`, `PORT` | Listen address and port. Defaults to `0.0.0.0` and `8080`. |
 | `ALLOWED_ORIGINS` | Comma-separated browser origins. Set these explicitly on public hosts. Native clients can omit Origin. |
 | `MAX_CONNECTIONS`, `MAX_CONNECTIONS_PER_ADDRESS` | Default limits of 1000 total and 64 per address. |
-| `MAX_LOBBIES`, `MAX_MATCHES` | Defaults of 200 lobbies and 50 simultaneous matches. |
+| `MAX_LOBBIES`, `MAX_LOBBIES_PER_ADDRESS`, `MAX_MATCHES` | Defaults of 200 lobbies, 16 of them opened from one address, and 50 simultaneous matches. |
 | `RECONNECT_GRACE_SECS`, `TICK_RATE` | Defaults of 300 seconds to reconnect and 20 simulation ticks per second. |
 | `DATABASE_URL` | PostgreSQL connection string for accounts, histories, usage reports and manual feedback. |
 | `STATS_TOKEN`, `EVENTS_KEEP_DAYS` | Password for optional stats access and usage report retention in days. Stats access defaults to off. Retention defaults to 400 days. |
