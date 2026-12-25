@@ -136,16 +136,21 @@ impl<'a> Turn<'a> {
             .collect()
     }
 
-    /// Hire a scout if it should have more: all its level keeps while there
-    /// is someone to find, and one after. One it has lost it does without for
-    /// a while. Returns whether one was ordered.
-    pub(super) fn hire_a_scout(&mut self) -> bool {
+    /// Scouts it should have: all its level keeps while there is someone to
+    /// find, and one after.
+    pub(super) fn scouts_wanted(&self) -> u32 {
         let keeps = self.profile.scouts;
-        let wanted = if self.has_someone_to_find() {
+        if self.has_someone_to_find() {
             keeps
         } else {
             keeps.min(u32::from(self.enemy_cities().next().is_some()))
-        };
+        }
+    }
+
+    /// Hire a scout if it should have more. One it has lost it does without
+    /// for a while. Returns whether one was ordered.
+    pub(super) fn hire_a_scout(&mut self) -> bool {
+        let (keeps, wanted) = (self.profile.scouts, self.scouts_wanted());
         if self.scouting.hired >= keeps && self.now < self.scouting.hires_again
             || !self.train(UnitType::Scout, wanted)
         {
