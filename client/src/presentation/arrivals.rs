@@ -218,7 +218,7 @@ mod tests {
         world.resource_scope(|world, mut layouts: Mut<Assets<TextureAtlasLayout>>| {
             let need = Need::Unit(UnitType::Squadron, Culture::European, 3);
             let mut art = world.resource_mut::<ArtAssets>();
-            art.load_needs(&[need].into(), 0.0, &server, &mut layouts);
+            art.load_now(&[need].into(), &server, &mut layouts);
         });
         let mut first = |flights: Vec<shared::EntitySnapshot>| {
             let mut session = page.app.world_mut().non_send_mut::<SimSession>();

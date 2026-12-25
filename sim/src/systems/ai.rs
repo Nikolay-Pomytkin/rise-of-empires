@@ -2170,8 +2170,12 @@ impl<'a> Turn<'a> {
             return false;
         };
         let cost = def.cost_for(self.state.ordered(unit_type));
+        let kept = match unit_type {
+            UnitType::Scholar | UnitType::Scout => 0,
+            _ => self.places_kept(),
+        };
         if !self.budget.can_afford(&cost)
-            || self.committed_population() + def.population > self.state.population_cap
+            || self.committed_population() + def.population + kept > self.state.population_cap
         {
             return false;
         }
@@ -2259,6 +2263,19 @@ impl<'a> Turn<'a> {
         }
     }
 
+    /// [`Self::raise`], in its capital, or with no room there in the next of
+    /// its cities that has some.
+    fn raise_in_a_city(&mut self, kind: BuildingType) -> Progress {
+        let towns: Vec<&BuildingView> = self.towns().collect();
+        for town in towns {
+            let progress = self.raise(kind, Some(town));
+            if progress != Progress::OutOfReach {
+                return progress;
+            }
+        }
+        Progress::OutOfReach
+    }
+
     /// [`Self::raise`], after the research that unlocks it.
     fn unlock_and_raise(&mut self, kind: BuildingType, town: Option<&BuildingView>) -> Progress {
         match self.unlock(kind) {
@@ -2337,8 +2354,7 @@ impl<'a> Turn<'a> {
         if self.has_any(BuildingType::Temple) {
             return Progress::OutOfReach;
         }
-        let capital = self.towns().next();
-        self.raise(BuildingType::Temple, capital)
+        self.raise_in_a_city(BuildingType::Temple)
     }
 
     /// A second barracks (and a third, for an opponent that founds cities)
@@ -2351,15 +2367,18 @@ impl<'a> Turn<'a> {
         self.raise(BuildingType::Barracks, None)
     }
 
-    /// A siege factory in its capital once its age and research allow one,
-    /// then the engines that go with its army.
+    /// A siege factory once its age and research allow one, then the engines
+    /// that go with its army.
     fn prepare_a_siege(&mut self) -> Progress {
         if !self.profile.besieges {
             return Progress::OutOfReach;
         }
-        if !self.has_any(BuildingType::SiegeFactory) {
-            let capital = self.towns().next();
-            return self.unlock_and_raise(BuildingType::SiegeFactory, capital);
+        let kind = BuildingType::SiegeFactory;
+        if !self.has_any(kind) {
+            return match self.unlock(kind) {
+                Progress::OutOfReach => self.raise_in_a_city(kind),
+                progress => progress,
+            };
         }
         if self.train_engines() {
             Progress::Ordered
@@ -2507,6 +2526,9 @@ impl<'a> Turn<'a> {
             return true;
         }
         let (guard, floor) = (self.guard(), self.army_floor());
+        // With a guard up, but short of the soldiers that come first, and
+        // with more in store than they can use: then nothing waits for them.
+        let plenty = army >= guard && self.has_plenty();
         // In a match won by land: a rival about to win it, or itself. What
         // stops them, or keeps what it has, comes before everything else.
         if self.settle_against_the_clock() {
@@ -2530,7 +2552,7 @@ impl<'a> Turn<'a> {
         // on its land, or a larger army known to it, soldiers first.
         if army * 2 >= guard
             && !(army < floor && self.invaded())
-            && army >= self.army_to_match()
+            && (plenty || army >= self.army_to_match())
             && (self.train(UnitType::Citizen, self.citizens_wanted()) || self.train_scholars())
         {
             return true;
@@ -2556,7 +2578,7 @@ impl<'a> Turn<'a> {
             }
         }
         let mut scrambled = Progress::OutOfReach;
-        if army >= floor {
+        if plenty || army >= floor {
             // In a match won by wonders, those come before its next age
             // (though it saves up only for its first).
             if self.races_for_wonders()
@@ -2610,7 +2632,7 @@ impl<'a> Turn<'a> {
         }
         // A better soldier before one more: an upgrade makes a whole line of
         // them stronger for the price of a few.
-        if army >= floor {
+        if plenty || army >= floor {
             let progress = self.upgrade_its_soldiers();
             if self.settle(progress) {
                 return true;
@@ -2922,8 +2944,6 @@ impl<'a> Turn<'a> {
         for place in self
             .own_buildings()
             .filter(|b| !b.under_construction && !b.assimilating && !b.queue_full)
-            // What a library offers it takes on its way up the ages.
-            .filter(|b| b.building_type != BuildingType::Library)
             .filter(|b| {
                 !b.queue
                     .iter()
@@ -3165,8 +3185,7 @@ impl<'a> Turn<'a> {
             return Progress::OutOfReach;
         }
         if !self.has_any(BuildingType::Library) {
-            let capital = self.towns().next();
-            return self.raise(BuildingType::Library, capital);
+            return self.raise_in_a_city(BuildingType::Library);
         }
         if !self.has_a_finished(BuildingType::Library) {
             return Progress::Underway;
@@ -3543,8 +3562,8 @@ impl<'a> Turn<'a> {
 
     /// Work toward gold by trade, once its age allows a market: a city far
     /// enough from the capital for trips to pay, if it has none (first the
-    /// research that allows another, at its city limit); a market in the
-    /// capital; then caravans, which set out by themselves.
+    /// research that allows another, at its city limit); a market, in the
+    /// capital if it can; then caravans, which set out by themselves.
     fn trade_for_gold(&mut self) -> Progress {
         let Some(market) = self.def(BuildingType::Market) else {
             return Progress::OutOfReach;
@@ -3555,15 +3574,12 @@ impl<'a> Turn<'a> {
         if self.trading_cities().is_empty() {
             return self.found_a_trading_city();
         }
-        let Some(capital) = self.towns().next() else {
-            return Progress::OutOfReach;
-        };
         let markets: Vec<&BuildingView> = self
             .own_buildings()
             .filter(|b| b.building_type == BuildingType::Market)
             .collect();
         if markets.is_empty() {
-            return self.raise(BuildingType::Market, Some(capital));
+            return self.raise_in_a_city(BuildingType::Market);
         }
         if markets.iter().all(|m| m.under_construction) {
             return Progress::Underway;
@@ -6253,8 +6269,6 @@ mod tests {
     #[test]
     fn it_pays_for_no_better_scouts() {
         let mut table = advancing(AiDifficulty::Medium);
-        // What its library offers, it takes on its way up the ages alone.
-        table.building(BuildingType::Library, (-6.0, 6.0), false);
         in_age(&mut table, "medieval_age");
         table.unit(UnitType::Scout, None);
         table.state.researched_techs.push("infantry_2".to_owned());
