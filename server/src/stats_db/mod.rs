@@ -526,11 +526,25 @@ pub struct FpsGroup {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct CountryRow {
-    pub country: String,
+pub struct AudienceMetrics {
+    /// Distinct reporting installs, called players elsewhere on the dashboard.
     pub players: i64,
     pub sessions: i64,
     pub matches: i64,
+    pub new_installs: i64,
+    pub activated: i64,
+    pub activation_pct: Option<f64>,
+    pub starters: i64,
+    pub return_eligible: i64,
+    pub returned: i64,
+    pub return_pct: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CountryRow {
+    pub country: String,
+    #[serde(flatten)]
+    pub metrics: AudienceMetrics,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -582,6 +596,7 @@ pub struct PerformanceResponse {
     pub by_age: Vec<FpsGroup>,
     pub by_gpu: Vec<FpsGroup>,
     pub by_render_scale: Vec<FpsGroup>,
+    pub audience: AudienceMetrics,
     pub countries: Vec<CountryRow>,
     pub languages: Vec<LanguageRow>,
     pub attribution: Vec<AttributionRow>,
