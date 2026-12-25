@@ -1,0 +1,198 @@
+[
+ {
+  "name": "a building taken over is not noticed",
+  "file": "sim/src/systems/pathfinding.rs",
+  "old": "Or<(Changed<Building>, Changed<SimPosition>, Changed<Owner>)>",
+  "new": "Or<(Changed<Building>, Changed<SimPosition>)>",
+  "tests": "sim tests::walls::the_way_is_shut"
+ },
+ {
+  "name": "a building lost is not noticed",
+  "file": "sim/src/systems/pathfinding.rs",
+  "old": "if std::mem::replace(&mut *were, are) == are && changed.is_empty() {",
+  "new": "*were = are;\n    if changed.is_empty() {",
+  "tests": "sim tests::walls::the_way_is_shut"
+ },
+ {
+  "name": "trees are not in the way",
+  "file": "sim/src/systems/pathfinding.rs",
+  "old": "    if nodes.is_changed() {",
+  "new": "    if false && nodes.is_changed() {",
+  "tests": "sim tests::walls::the_way_is_shut"
+ },
+ {
+  "name": "a cell shared with one that went stays free",
+  "file": "sim/src/systems/pathfinding.rs",
+  "old": "        if !gone.is_empty() {",
+  "new": "        if false {",
+  "tests": "sim systems::pathfinding::tests::what_blocks_a_cell"
+ },
+ {
+  "name": "the younger one has a shared cell",
+  "file": "sim/src/systems/pathfinding.rs",
+  "old": "is_none_or(|other| id < other)",
+  "new": "is_none_or(|other| id > other)",
+  "tests": "sim systems::pathfinding::tests::what_blocks_a_cell"
+ },
+ {
+  "name": "many gone at once leave holes",
+  "file": "sim/src/systems/pathfinding.rs",
+  "old": "many || gone.iter()",
+  "new": "!many && gone.iter()",
+  "tests": "sim systems::pathfinding::tests::what_blocks_a_cell"
+ },
+ {
+  "name": "a wider array forgets what was there",
+  "file": "sim/src/systems/pathfinding.rs",
+  "old": ".copy_from_slice(row);",
+  "new": ".fill(None);",
+  "tests": "sim systems::pathfinding::tests::what_blocks_a_cell"
+ },
+ {
+  "name": "the estimate asks one box only",
+  "file": "sim/src/systems/pathfinding.rs",
+  "old": "            near &= near - 1;",
+  "new": "            near = 0;",
+  "tests": "sim systems::pathfinding::tests::the_estimate_never_falls"
+ },
+ {
+  "name": "a square knows too few boxes",
+  "file": "sim/src/systems/pathfinding.rs",
+  "old": "Some(steps(CellBox::gap, b)) <= most",
+  "new": "Some(steps(CellBox::furthest, b)) <= most",
+  "tests": "sim systems::pathfinding::tests::the_estimate_never_falls"
+ },
+ {
+  "name": "off the map no road is near",
+  "file": "sim/src/systems/pathfinding.rs",
+  "old": "u32::MAX >> (u32::BITS as usize - self.to_goal.len())",
+  "new": "0",
+  "tests": "sim systems::pathfinding::tests::the_estimate_never_falls"
+ },
+ {
+  "name": "cells off the map are looked up",
+  "file": "sim/src/systems/pathfinding.rs",
+  "old": "if square.0 < self.squares && square.1 < self.squares {",
+  "new": "if true {",
+  "tests": "sim systems::pathfinding::tests::a_goal_shut_in_at_the_edge systems::pathfinding::tests::a_search_finds_what_the_plain_one"
+ },
+ {
+  "name": "a cell queued again is not counted",
+  "file": "sim/src/systems/pathfinding.rs",
+  "old": "            s.open.pop();\n            stale += 1;\n",
+  "new": "            s.open.pop();\n",
+  "tests": "sim systems::pathfinding::tests::a_search_finds_what_the_plain_one"
+ },
+ {
+  "name": "it squeezes between two blocked cells",
+  "file": "sim/src/systems/pathfinding.rs",
+  "old": "free[usize::from(dx < 0)] && free[2",
+  "new": "free[usize::from(dx < 0)] || free[2",
+  "tests": "sim systems::pathfinding::tests::a_search_finds_what_the_plain_one"
+ },
+ {
+  "name": "the water's edge costs nothing",
+  "file": "sim/src/systems/pathfinding.rs",
+  "old": "                AT_THE_EDGE\n            } else {\n                0",
+  "new": "                0\n            } else {\n                0",
+  "tests": "sim systems::pathfinding::tests::a_search_finds_what_the_plain_one"
+ },
+ {
+  "name": "round the water a cell keeps the estimate of its neighbour",
+  "file": "sim/src/systems/pathfinding.rs",
+  "old": "                known.left = estimate(next);",
+  "new": "                known.left = estimate(cell);",
+  "tests": "sim systems::pathfinding::tests::a_search_round_the_water"
+ },
+ {
+  "name": "out of reach round the water it goes by the straight line",
+  "file": "sim/src/systems/pathfinding.rs",
+  "old": "            straight.max(left)\n        } else {\n            straight\n",
+  "new": "            straight\n        } else {\n            straight\n",
+  "tests": "sim systems::pathfinding::tests::a_search_round_the_water"
+ },
+ {
+  "name": "a goal far off the map does not fit",
+  "file": "sim/src/systems/pathfinding.rs",
+  "old": "let goal = (far(goal.0), far(goal.1));",
+  "new": "let _ = far;",
+  "tests": "sim systems::pathfinding::tests::a_goal_far_off_the_map"
+ },
+ {
+  "name": "a goal just off the map is taken to be at its edge",
+  "file": "sim/src/systems/pathfinding.rs",
+  "old": "const FURTHEST_GOAL: i32 = 20_000;",
+  "new": "const FURTHEST_GOAL: i32 = 132;",
+  "tests": "sim systems::pathfinding::tests::a_search_finds_what_the_plain_one"
+ },
+ {
+  "name": "a thing with no id is let in from a save",
+  "file": "sim/src/save.rs",
+  "old": "if no_id || saved.next_id >",
+  "new": "let _ = no_id;\n        if saved.next_id >",
+  "tests": "sim tests::save::a_save_of_another_world"
+ },
+ {
+  "name": "more ids than fit are let in from a save",
+  "file": "sim/src/save.rs",
+  "old": "if no_id || saved.next_id > u64::from(u32::MAX / 2) {",
+  "new": "if no_id {",
+  "tests": "sim tests::save::a_save_of_another_world"
+ },
+ {
+  "name": "ways onto a tile are taken in the wrong order",
+  "file": "shared/src/roads.rs",
+  "old": "way < usize::from(known.way)",
+  "new": "way > usize::from(known.way)",
+  "tests": "shared roads::tests::a_search_finds_the_road"
+ },
+ {
+  "name": "a new way counts after the search has gone on",
+  "file": "shared/src/roads.rs",
+  "old": "through == known.cost && !known.done &&",
+  "new": "through == known.cost &&",
+  "tests": "shared roads::tests::a_search_finds_the_road"
+ },
+ {
+  "name": "a tile short off the line",
+  "file": "shared/src/roads.rs",
+  "old": "        while square(tiles + 1)",
+  "new": "        while false && square(tiles + 1)",
+  "tests": "shared roads::tests::a_search_finds_the_road"
+ },
+ {
+  "name": "a road is kept though better ground opened",
+  "file": "shared/src/roads.rs",
+  "old": "let worse = ground.tiles[i] == Ground::TAKEN || self.tiles[i] == Ground::ROAD;",
+  "new": "let worse = true;",
+  "tests": "shared roads::tests::a_network_worked_out_after"
+ },
+ {
+  "name": "a road is kept with a foundation on it",
+  "file": "shared/src/roads.rs",
+  "old": "!(worse && !route.tiles.contains(&(i as u32)))",
+  "new": "!worse",
+  "tests": "shared roads::tests::a_foundation_moves"
+ },
+ {
+  "name": "a road is searched for again after any change",
+  "file": "shared/src/roads.rs",
+  "old": "area.contains(x, z) && !(worse && !route.tiles.contains(&(i as u32)))",
+  "new": "area.contains(x, z) && (worse || !worse)",
+  "tests": "shared roads::tests::a_foundation_moves"
+ },
+ {
+  "name": "changes are looked for in the wrong place",
+  "file": "shared/src/roads.rs",
+  "old": "changed.map(move |i| at * PIECE + i)",
+  "new": "changed.map(move |i| at + i)",
+  "tests": "shared roads::tests::a_network_worked_out_after"
+ },
+ {
+  "name": "roads do not know the trees",
+  "file": "sim/src/systems/roads.rs",
+  "old": "    if nodes.is_changed() {",
+  "new": "    if false && nodes.is_changed() {",
+  "tests": "sim tests::roads"
+ }
+]

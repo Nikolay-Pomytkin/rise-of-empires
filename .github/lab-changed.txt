@@ -1,0 +1,13 @@
+client/src/main.rs
+client/src/pacing.rs
+client/src/render/auto_scale.rs
+client/src/settings.rs
+client/src/telemetry.rs
+shared/inventory/src/lib.rs
+shared/src/roads.rs
+sim/src/save.rs
+sim/src/systems/pathfinding.rs
+sim/src/systems/pathfinding/coasts.rs
+sim/src/systems/roads.rs
+sim/src/tests/save.rs
+sim/src/tests/walls.rs
