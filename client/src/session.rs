@@ -127,20 +127,27 @@ struct Looks {
 impl Looks {
     fn new(data: &sim::GameData, age: &str, tiers: BTreeMap<UnitType, u8>) -> Self {
         let era = data.tech_tree.era_of(age);
-        let mut drawn_in = [1; UnitType::ALL.len()];
+        let mut looks = [1; UnitType::ALL.len()];
         for unit in UnitType::ALL {
-            drawn_in[unit as usize] = if data.unit_defs.tiers(unit) > 1 {
-                tiers.get(&unit).copied().unwrap_or(1)
-            } else {
-                era.max(1)
-            };
+            let tier = tiers.get(&unit).copied().unwrap_or(1);
+            looks[unit as usize] = drawn_in(data, unit, tier, era.max(1));
         }
         Self {
             era,
             largest_city: CitySize::unlocked(&data.tech_tree, age),
             tiers,
-            drawn_in,
+            drawn_in: looks,
         }
+    }
+}
+
+/// The era a unit at `tier` is drawn in, whose owner is in `era`.
+fn drawn_in(data: &sim::GameData, unit: UnitType, tier: u8, era: u8) -> u8 {
+    if data.unit_defs.tiers(unit) > 1 {
+        let def = data.unit_defs.for_tier(unit, tier);
+        def.map_or(1, sim::UnitDef::era)
+    } else {
+        era
     }
 }
 
@@ -282,18 +289,27 @@ impl MatchInfo {
     /// with tiers (one per era), else its owner's era, so a citizen, a
     /// fishing boat or a caravan dresses for the times.
     pub fn look_era(&self, owner: Option<PlayerId>, unit: UnitType) -> u8 {
-        owner
-            .and_then(|owner| self.looks.get(&owner))
-            .map_or(1, |looks| looks.drawn_in[unit as usize])
+        let looks = owner.and_then(|owner| self.looks.get(&owner));
+        looks.map_or_else(
+            || drawn_in(&self.data, unit, 1, 1),
+            |looks| looks.drawn_in[unit as usize],
+        )
     }
 
     /// Every era a player's units are drawn in ([`Self::look_era`]): their
     /// tiers, which can lag their owners' era (Fusiliers in the Modern era,
-    /// until their upgrade).
+    /// until their upgrade). Not a unit's whose first tier is still to come
+    /// (squadrons).
     pub fn unit_eras(&self) -> BTreeSet<u8> {
         self.looks
             .keys()
-            .flat_map(|&player| UnitType::ALL.map(|unit| self.look_era(Some(player), unit)))
+            .flat_map(|&player| {
+                let now = self.era_of(Some(player));
+                UnitType::ALL
+                    .into_iter()
+                    .filter(move |&unit| self.unit_def(unit).is_none_or(|d| d.first_era <= now))
+                    .map(move |unit| self.look_era(Some(player), unit))
+            })
             .collect()
     }
 
@@ -908,6 +924,12 @@ impl SimSession {
                     runtime.rares().to_vec(),
                 )
             }
+            _ if crate::dev_capture::air::is_air(scene) => {
+                let (runtime, _) = sim::SimRuntime::start_skirmish(tick_rate, seed, setup);
+                let (nodes, rares) = (runtime.nodes().to_vec(), runtime.rares().to_vec());
+                let info = MatchInfo::new(seed, setup, (nodes.clone(), rares.clone()));
+                (crate::dev_capture::air::open(runtime, info), nodes, rares)
+            }
             _ => (
                 crate::dev_capture::snapshot_for_scene(scene),
                 Vec::new(),
@@ -919,7 +941,7 @@ impl SimSession {
         match scene {
             "army_afloat" => place_army_on_water(info.map(), &mut snapshot),
             "waterfront" | "streets" | "streets_ai" | "fleet" | "groves" => {} // Already placed on the actual map.
-            _ if scene.starts_with("hud_") => {}
+            _ if crate::dev_capture::hud::in_a_match(scene) => {}
             _ => place_dev_capture_on_land(info.map(), &mut snapshot),
         }
         *self = Self {
@@ -928,7 +950,7 @@ impl SimSession {
             tick_rate,
             started: true,
             seed,
-            player: if scene.starts_with("hud_") {
+            player: if crate::dev_capture::hud::in_a_match(scene) {
                 crate::dev_capture::hud::VIEWER
             } else {
                 PlayerId::PLAYER_1
@@ -1424,11 +1446,15 @@ pub fn begin_match(
         autosave.begin(0);
         pins.clear();
         // The scenes stand on the land as it was before fair starts.
-        let skirmish = SkirmishSetup {
+        let mut skirmish = SkirmishSetup {
             fair_starts: false,
             ..setup.skirmish_setup()
         };
-        let seed = crate::dev_capture::DEV_CAPTURE_SEED;
+        let seed = if crate::dev_capture::air::is_air(&capture.scene) {
+            crate::dev_capture::air::set_up(&mut skirmish)
+        } else {
+            crate::dev_capture::DEV_CAPTURE_SEED
+        };
         let colors = crate::render::match_colors(setup.color);
         crate::render::set_player_colors(colors);
         if crate::dev_capture::is_real_empire_scene(&capture.scene) {
@@ -1441,7 +1467,7 @@ pub fn begin_match(
         } else {
             session.start_dev_capture(DEFAULT_TICK_RATE, seed, &skirmish, &capture.scene);
         }
-        let hud = capture.scene.starts_with("hud_");
+        let hud = crate::dev_capture::hud::in_a_match(&capture.scene);
         if capture.show_hud && !hud {
             selection.select(if capture.scene == "army_afloat" {
                 vec![crate::dev_capture::AFLOAT_DOCK]
@@ -1719,6 +1745,12 @@ mod tests {
         assert_eq!(info.look_era(None, UnitType::Citizen), 1);
         // Both eras' units are on show, so both keep their portraits.
         assert!(info.unit_eras().is_superset(&BTreeSet::from([3, 4])));
+        // Squadrons come with the third era, whose look their first tier has;
+        // nobody who can't train them yet needs it.
+        assert_eq!(info.look_era(Some(me), UnitType::Squadron), 3);
+        let earlier = Looks::new(&info.data, "medieval_age", BTreeMap::new());
+        info.looks.insert(me, earlier);
+        assert_eq!(info.unit_eras(), BTreeSet::from([1, 2]));
     }
 
     #[test]
