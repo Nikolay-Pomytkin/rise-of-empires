@@ -12,17 +12,29 @@ Object.defineProperty(globalThis, "navigator", {
 });
 const { Helpers } = await import(script);
 
-/** A worker that answers when a test tells it to. */
+/** A worker that answers when a test tells it to. It listens at once, or, if
+ *  it is `slow`, when a test lets it, and hears nothing that is said before. */
 class FakeWorker {
   static all = [];
+  static slow = false;
   orders = [];
   running = true;
+  listening = false;
   constructor(url, options) {
     assert.equal(url, script);
     assert.equal(options.type, "module");
     FakeWorker.all.push(this);
   }
+  set onmessage(hears) {
+    this.hears = hears;
+    if (!FakeWorker.slow) this.listen();
+  }
+  listen() {
+    this.listening = true;
+    this.answer({ ready: true });
+  }
   postMessage({ start, order }, transferred) {
+    if (!this.listening) return;
     if (start) this.start = start;
     if (order) {
       assert.deepEqual(transferred, [order.file.buffer]);
@@ -30,15 +42,16 @@ class FakeWorker {
     }
   }
   terminate() { this.running = false; }
-  answer(data) { this.onmessage({ data }); }
+  answer(data) { this.hears({ data }); }
   unpack() {
     const { file } = this.orders.shift();
     this.answer({ picture: [file[0], 1, file] });
   }
 }
 
-function setup(Worker = FakeWorker) {
+function setup(Worker = FakeWorker, slow = false) {
   FakeWorker.all = [];
+  FakeWorker.slow = slow;
   globalThis.Worker = Worker;
   const helpers = new Helpers("game.js", "module");
   // What came of each picture, by its number.
@@ -72,6 +85,26 @@ test("each picture comes back to the one who asked for it", async t => {
   ask(8);
   assert.deepEqual([a, b, c].map(w => w.orders.length), [2, 2, 1]);
   assert.equal(a.orders.at(-1).file[0], 8);
+});
+
+// Safari hands a worker what the page has said so far before its script has
+// run, and there is nobody yet to hear it.
+test("a helper that takes its time to listen misses nothing", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { came, ask } = setup(FakeWorker, true);
+  for (let n = 1; n <= 5; n++) ask(n);
+  const [a, b, c] = FakeWorker.all;
+  assert.deepEqual([a, b, c].map(w => w.orders.length), [0, 0, 0]);
+  for (const worker of [a, b, c]) worker.listen();
+  assert.deepEqual(a.start, { game: "game.js", module: "module" });
+  assert.deepEqual([a, b, c].map(w => w.orders.map(o => o.file[0])), [[1, 4], [2, 5], [3]]);
+  a.unpack();
+  a.unpack();
+  ask(6);
+  a.unpack();
+  await settle();
+  assert.deepEqual(came, { 1: 1, 4: 4, 6: 6 });
+  assert.deepEqual(warnings, []);
 });
 
 test("no more are unpacked than the game takes in", async t => {
@@ -201,9 +234,15 @@ test("a helper runs the game's module, and hands over what it unpacked", async (
     }`;
   const answers = [];
   globalThis.WorkerGlobalScope = class {};
-  globalThis.self = { postMessage: (data, transferred) => answers.push([data, transferred]) };
+  globalThis.self = {
+    postMessage(data, transferred) {
+      assert.ok(self.onmessage, "it listens before it says so");
+      answers.push([data, transferred]);
+    },
+  };
   // Another address, so that it isn't the module from above.
   await import(script + "#worker");
+  assert.deepEqual(answers.shift(), [{ ready: true }, undefined]);
   const order = (first, covered) => ({ file: Uint8Array.of(first), kind: "png", srgb: true, covered });
   self.onmessage({ data: { start: { game: "data:text/javascript," + encodeURIComponent(game), module: "module" } } });
   // They may come before the game's module is there.

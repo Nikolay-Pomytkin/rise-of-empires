@@ -805,7 +805,7 @@ fn combat(data: &Data) -> Page {
         "<a href=\"technologies.html#religion\">Religion</a>, researched at a temple, pushes every temple's border further, lets the cities they arm shoot further, and gives every city more hit points.".to_owned(),
     );
     temple_lines.push(format!(
-        "<a href=\"technologies.html#taxation\">Taxation</a>, also at a temple, pays gold every minute for the land inside your borders: at 100%, a gold for every {} land tiles, so a wider border pays more.",
+        "<a href=\"technologies.html#taxation\">Taxation</a>, also at a temple, pays gold every minute for the land inside your borders: at 100%, a gold for every {} land tiles, so a wider border pays more. <a href=\"technologies.html#commerce\">Commerce</a> raises taxes too, without a temple.",
         shared::TAX_TILES
     ));
     body.push_str(&list(&temple_lines));
@@ -1014,7 +1014,7 @@ fn maps(data: &Data) -> Page {
             "Every start has a forest of {} trees and a mountain of {} peaks nearby.",
             data.start.forest, data.start.peaks
         ),
-        "Starts are placed at random, at least 50 tiles apart and about equally far from their rivals. The match seed decides who gets which.".to_owned(),
+        "Starts are placed at random, at least 50 tiles apart and about equally far from their rivals. One with much less wood, stone or fish near it than the others gets more. The match seed decides who gets which.".to_owned(),
         "Elsewhere, forests have 4 to 16 trees and mountains 3 to 9 peaks.".to_owned(),
         "Fish are most plentiful along the coasts.".to_owned(),
     ]));
@@ -1108,7 +1108,7 @@ fn opponents(data: &Data) -> Page {
         ),
         (
             Strategy::Isolationist,
-            "Stays at home for six minutes more, improves its city before its army, and leaves a quarter of its soldiers at home when it attacks. Expect guards even while its army is away.",
+            "Stays at home for six minutes more, improves its city before its army and puts more citizens to work in it, and leaves a quarter of its soldiers at home when it attacks. Expect guards even while its army is away.",
             "Stronger cities, attrition, healing, and quicker building and research",
         ),
         (
