@@ -44,9 +44,10 @@ pub struct Playout {
     waiting: VecDeque<SnapshotDelta>,
     /// Seconds, as the frames count them.
     clock: f64,
-    /// How late the line has been: of each of the last frames that brought
-    /// something, when it came less when its tick was due, by a clock that
-    /// began with tick 0. Only differences between them mean anything.
+    /// How late the line has been: for each of the last frames that brought
+    /// something, the moment of the frame before, which still had to do
+    /// without, less when its tick was due, by a clock that began with tick
+    /// 0. Only differences between them mean anything.
     late: VecDeque<f64>,
     /// How late the oldest update of this frame is, and the newest.
     arrived: Option<(f64, f64)>,
@@ -84,7 +85,7 @@ impl Playout {
     pub fn advance(&mut self, seconds: f64, step: f64, shown: u64) -> Due {
         self.clock += seconds;
         if let Some((first, newest)) = self.arrived.take() {
-            self.late.push_back(first + seconds);
+            self.late.push_back(first);
             if self.late.len() > REMEMBERED {
                 self.late.pop_front();
             }
@@ -92,7 +93,7 @@ impl Playout {
             let ahead = self.waiting.back().map_or(0.0, |update| update.tick as f64)
                 - self.moment(step).unwrap_or(f64::NEG_INFINITY);
             if ahead * step > LEAP {
-                self.late = VecDeque::from([newest + seconds]);
+                self.late = VecDeque::from([newest]);
                 self.behind = None;
             }
         }
