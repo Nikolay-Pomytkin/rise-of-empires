@@ -1,0 +1,4 @@
+sim systems::ai::tests
+sim tests::ai tests::peaceful tests::territory tests::wonders tests::naval
+fmt
+lint
