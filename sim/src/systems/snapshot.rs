@@ -1,6 +1,6 @@
 //! Snapshot generation system
 
-use bevy_ecs::prelude::*;
+use bevy_ecs::{prelude::*, query::QueryData};
 use std::collections::BTreeMap;
 
 use shared::{
@@ -19,51 +19,62 @@ use crate::{
     SnapshotEvent, TickScheduler,
 };
 
-/// Sim components that never reach the renderer but still decide the future.
-type HiddenState<'a> = (
-    &'a SimEntity,
-    Option<&'a MoveTarget>,
-    Option<&'a Velocity>,
-    Option<&'a Unit>,
-    Option<&'a CitizenTask>,
-    Option<&'a CombatStats>,
-    Option<&'a UnderConstruction>,
-    Option<&'a Workplace>,
-    Option<&'a ProductionQueue>,
-    Option<&'a Path>,
-    Option<&'a Repath>,
-    Option<&'a Mobility>,
-    Option<&'a Fisher>,
-    Option<&'a IdleTicks>,
-    // (Nested: a query holds fifteen at most.)
-    (
-        Option<&'a Explorer>,
-        Option<&'a Trader>,
-        Option<&'a Merchant>,
-        Option<&'a PathDue>,
-        Has<Unreached>,
-        Option<&'a OrderQueue>,
-    ),
-);
+/// What the snapshot and both parts of its hidden state need from an
+/// entity. They all go in id order, even when only some of them apply.
+#[derive(QueryData)]
+pub struct SnapshotRow {
+    sim_entity: &'static SimEntity,
+    pos: Option<&'static SimPosition>,
+    owner: Option<&'static Owner>,
+    health: Option<&'static Health>,
+    selected: Option<&'static Selected>,
+    unit: Option<&'static Unit>,
+    building: Option<&'static Building>,
+    task: Option<&'static CitizenTask>,
+    queue: Option<&'static ProductionQueue>,
+    site: Option<&'static UnderConstruction>,
+    workplace: Option<&'static Workplace>,
+    fisher: Option<&'static Fisher>,
+    inside: Option<&'static Inside>,
+    explorer: Option<&'static Explorer>,
+    combatant: Option<&'static Combatant>,
+    assimilating: Option<&'static Assimilating>,
+    tower: Option<&'static Tower>,
+    trader: Option<&'static Trader>,
+    facing: Option<&'static Facing>,
+    vocation: Option<&'static Vocation>,
+    merchant: Option<&'static Merchant>,
+    waiting: Option<&'static OrderQueue>,
+    squadron: Option<&'static Squadron>,
+    base: Option<&'static AirBase>,
+    airborne: Has<Airborne>,
+    move_target: Option<&'static MoveTarget>,
+    velocity: Option<&'static Velocity>,
+    combat: Option<&'static CombatStats>,
+    path: Option<&'static Path>,
+    repath: Has<Repath>,
+    mobility: Option<&'static Mobility>,
+    idle: Option<&'static IdleTicks>,
+    path_due: Option<&'static PathDue>,
+    unreached: Has<Unreached>,
+    last_hit: Option<&'static LastHit>,
+    levy: Option<&'static Levy>,
+    garrisoning: Option<&'static Garrisoning>,
+}
 
-/// Fighting state that the snapshot carries only in part, the countdowns
-/// of wonders that send out soldiers, towers' aim and cooldown, soldiers on
-/// their way into a garrison, and squadrons and their bases.
-type FightState<'a> = (
-    &'a SimEntity,
-    Option<&'a Combatant>,
-    Option<&'a LastHit>,
-    Option<&'a Assimilating>,
-    Option<&'a Levy>,
-    (
-        Option<&'a Tower>,
-        Option<&'a Garrisoning>,
-        Option<&'a Facing>,
-        Option<&'a Squadron>,
-        Option<&'a AirBase>,
-        Has<Airborne>,
-    ),
-);
+impl SnapshotRowItem<'_, '_> {
+    fn has_fight_state(&self) -> bool {
+        self.combatant.is_some()
+            || self.last_hit.is_some()
+            || self.assimilating.is_some()
+            || self.levy.is_some()
+            || self.tower.is_some()
+            || self.garrisoning.is_some()
+            || self.facing.is_some()
+            || self.squadron.is_some()
+            || self.base.is_some()
+    }
+}
 
 /// Hash the authoritative state that [`WorldSnapshot`] does not carry.
 ///
@@ -71,8 +82,7 @@ type FightState<'a> = (
 /// here (or to the snapshot) so a divergence is caught by checkpoint hashes.
 #[allow(clippy::too_many_arguments)]
 fn hidden_state_digest(
-    hidden: &Query<HiddenState, Without<ResourceNode>>,
-    fights: &Query<FightState, Without<ResourceNode>>,
+    rows: &[(EntityId, &SnapshotRowItem)],
     nodes: &MapNodes,
     rares: &MapRares,
     sim_world: &SimWorld,
@@ -94,30 +104,31 @@ fn hidden_state_digest(
     // Roads speed units up and steer their paths.
     h.u64(roads.network().digest());
 
-    // Rows are wide. With the ids sorted by themselves each one is moved
-    // only once, to its place.
-    let mut rows: Vec<_> = hidden.iter().collect();
-    rows.sort_by_cached_key(|row| row.0.id);
-
     h.len(rows.len());
-    for (
-        sim_entity,
-        move_target,
-        velocity,
-        unit,
-        task,
-        combat,
-        site,
-        workplace,
-        queue,
-        path,
-        repath,
-        mobility,
-        fisher,
-        idle,
-        (explorer, trader, merchant, path_due, unreached, waiting),
-    ) in rows
-    {
+    for &(_, row) in rows {
+        let SnapshotRowItem {
+            sim_entity,
+            move_target,
+            velocity,
+            unit,
+            task,
+            combat,
+            site,
+            workplace,
+            queue,
+            path,
+            repath,
+            mobility,
+            fisher,
+            idle,
+            explorer,
+            trader,
+            merchant,
+            path_due,
+            unreached,
+            waiting,
+            ..
+        } = *row;
         h.option(merchant, |h, merchant| {
             h.option(merchant.site, |h, id| h.u64(id.0));
             h.u8(merchant.spot);
@@ -228,7 +239,7 @@ fn hidden_state_digest(
                 h.i32(z);
             });
         });
-        h.bool(repath.is_some());
+        h.bool(repath);
         h.option(path_due, |h, due| h.u64(due.since));
         h.bool(unreached);
         // The orders waiting are in the snapshot; the unit's own place in
@@ -259,33 +270,23 @@ fn hidden_state_digest(
     // wonder that raises soldiers sends out the next, whom each castle is
     // shooting at and when it next shoots, and which castle each soldier on
     // its way to a garrison is making for.
-    let mut fighting: Vec<_> = fights
-        .iter()
-        .filter(
-            |(_, c, hit, a, levy, (tower, garrisoning, facing, squadron, base, _))| {
-                c.is_some()
-                    || hit.is_some()
-                    || a.is_some()
-                    || levy.is_some()
-                    || tower.is_some()
-                    || garrisoning.is_some()
-                    || facing.is_some()
-                    || squadron.is_some()
-                    || base.is_some()
-            },
-        )
-        .collect();
-    fighting.sort_by_cached_key(|row| row.0.id);
-    h.len(fighting.len());
-    for (
-        sim_entity,
-        combatant,
-        last_hit,
-        assimilating,
-        levy,
-        (tower, garrisoning, facing, squadron, base, airborne),
-    ) in fighting
-    {
+    let fighting = rows.iter().filter(|(_, row)| row.has_fight_state());
+    h.len(fighting.clone().count());
+    for &(_, row) in fighting {
+        let SnapshotRowItem {
+            sim_entity,
+            combatant,
+            last_hit,
+            assimilating,
+            levy,
+            tower,
+            garrisoning,
+            facing,
+            squadron,
+            base,
+            airborne,
+            ..
+        } = *row;
         h.u64(sim_entity.id.0);
         h.option(combatant, |h, c| {
             match c.order {
@@ -504,39 +505,8 @@ pub fn generate_snapshot(
     tick: Res<TickScheduler>,
     sim_world: Res<SimWorld>,
     // Resource nodes are part of the map (`MapNodes`), not of the snapshot:
-    // none of these queries visits one.
-    entities: Query<
-        (
-            &SimEntity,
-            &SimPosition,
-            Option<&Owner>,
-            Option<&Health>,
-            Option<&Selected>,
-            Option<&Unit>,
-            Option<&Building>,
-            Option<&CitizenTask>,
-            Option<&ProductionQueue>,
-            Option<&UnderConstruction>,
-            Option<&Workplace>,
-            Option<&Fisher>,
-            Option<&Inside>,
-            (
-                Option<&Explorer>,
-                Option<&Combatant>,
-                Option<&Assimilating>,
-                Option<&Tower>,
-                Option<&Trader>,
-                Option<&Facing>,
-                Option<&Vocation>,
-                Option<&Merchant>,
-                Option<&OrderQueue>,
-                (Option<&Squadron>, Option<&AirBase>, Has<Airborne>),
-            ),
-        ),
-        Without<ResourceNode>,
-    >,
-    hidden: Query<HiddenState, Without<ResourceNode>>,
-    fights: Query<FightState, Without<ResourceNode>>,
+    // the query skips them.
+    entities: Query<SnapshotRow, Without<ResourceNode>>,
     nodes: Res<MapNodes>,
     rares: Res<MapRares>,
     rng: Res<SimRng>,
@@ -550,40 +520,48 @@ pub fn generate_snapshot(
 ) {
     let mut snapshot = WorldSnapshot::new(tick.tick());
     snapshot.market = sim_world.market;
-    snapshot.entities.reserve(entities.iter().len());
+    // Read the components once. Sort just the ids and references, so no
+    // wide row or finished entity snapshot has to move.
+    let rows: Vec<_> = entities.iter().collect();
+    let mut ordered: Vec<_> = rows.iter().map(|row| (row.sim_entity.id, row)).collect();
+    ordered.sort_unstable_by_key(|&(id, _)| id);
+    snapshot.entities.reserve(rows.len());
 
     // Citizens assigned to each workplace, working or on their way.
     let mut workers: BTreeMap<EntityId, u32> = BTreeMap::new();
-    for (.., task, _, _, _, _, inside, _) in entities.iter() {
+    for row in &rows {
+        if row.pos.is_none() {
+            continue;
+        }
         if let Some(CitizenTask {
             task: Task::Work { building, .. },
             ..
-        }) = task
+        }) = row.task
         {
             *workers.entry(*building).or_default() += 1;
         }
         // Scholars inside their university work there.
-        if let Some(inside) = inside {
+        if let Some(inside) = row.inside {
             *workers.entry(inside.0).or_default() += 1;
         }
     }
 
-    // Collect entity snapshots
-    for (
-        sim_entity,
-        pos,
-        owner,
-        health,
-        selected,
-        unit,
-        building,
-        task,
-        queue,
-        site,
-        workplace,
-        fisher,
-        inside,
-        (
+    // Collect entity snapshots and waiting orders in id order.
+    for &(_, row) in &ordered {
+        let SnapshotRowItem {
+            sim_entity,
+            pos: Some(pos),
+            owner,
+            health,
+            selected,
+            unit,
+            building,
+            task,
+            queue,
+            site,
+            workplace,
+            fisher,
+            inside,
             explorer,
             combatant,
             assimilating,
@@ -593,10 +571,15 @@ pub fn generate_snapshot(
             vocation,
             merchant,
             waiting,
-            air,
-        ),
-    ) in entities.iter()
-    {
+            squadron,
+            base,
+            airborne,
+            ..
+        } = *row
+        else {
+            // A position is needed to draw an entity, but not to hash it.
+            continue;
+        };
         if let Some(waiting) = waiting.filter(|waiting| !waiting.0.is_empty()) {
             snapshot.waiting.push(WaitingOrders {
                 unit: sim_entity.id,
@@ -689,8 +672,7 @@ pub fn generate_snapshot(
                 })
                 // What a squadron last let go at.
                 .or_else(|| {
-                    let (squadron, ..) = air;
-                    let squadron = squadron.filter(|_| air.2)?;
+                    let squadron = squadron.filter(|_| airborne)?;
                     squadron.struck.map(|target| CombatState {
                         target,
                         strikes: squadron.strikes,
@@ -736,8 +718,8 @@ pub fn generate_snapshot(
             } else {
                 Vec::new()
             },
-            air: air.0.map(|squadron| air_state(squadron, air.2)),
-            air_base: air.1.filter(|_| site.is_none()).map(|base| AirBaseState {
+            air: squadron.map(|squadron| air_state(squadron, airborne)),
+            air_base: base.filter(|_| site.is_none()).map(|base| AirBaseState {
                 squadrons: crate::systems::berths(&game_data, building),
                 cover: base.cover.map(|(x, z)| [x, z]),
             }),
@@ -777,15 +759,10 @@ pub fn generate_snapshot(
         snapshot.players.push(player_snapshot);
     }
 
-    // Sort for determinism. Ids are unique, so any sort gives one order. An
-    // entity takes hundreds of bytes: this moves each one only once.
-    snapshot.entities.sort_by_cached_key(|e| e.id.0);
-    snapshot.waiting.sort_unstable_by_key(|unit| unit.unit);
     snapshot.players.sort_by_key(|p| p.id.0);
 
     snapshot.sim_digest = hidden_state_digest(
-        &hidden,
-        &fights,
+        &ordered,
         &nodes,
         &rares,
         &sim_world,

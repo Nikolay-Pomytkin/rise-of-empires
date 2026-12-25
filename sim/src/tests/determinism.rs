@@ -147,6 +147,43 @@ fn test_command_buffer_ordering() {
     assert_eq!(tick10_commands[1].player_id, PlayerId::PLAYER_2);
 }
 
+#[test]
+fn snapshots_and_hidden_state_follow_id_order_across_archetypes() {
+    let snapshot = |ids: [u64; 3], cooldown| {
+        let mut runtime = SimRuntime::init(20, 42);
+        for id in ids {
+            let mut entity = runtime.world_mut().spawn((
+                SimEntity::new(EntityId(id)),
+                Unit {
+                    unit_type: UnitType::Infantry,
+                    tier: 1,
+                    move_speed: 2.0,
+                },
+                Combatant::default(),
+                OrderQueue(vec![Waiting {
+                    order: UnitOrder::Attack(EntityId(100)),
+                    spot: None,
+                }]),
+            ));
+            if id == 4 {
+                // Without a position it still contributes to the digest,
+                // but neither it nor its orders appear in the snapshot.
+                entity.get_mut::<Combatant>().unwrap().flak_cooldown = cooldown;
+            } else {
+                entity.insert(SimPosition::new(id as f32, 0.0));
+            }
+        }
+        runtime.capture_snapshot();
+        runtime.get_snapshot().unwrap().clone()
+    };
+    let first = snapshot([9, 4, 1], 7);
+    assert_eq!(first, snapshot([1, 4, 9], 7));
+    let ids = [EntityId(1), EntityId(9)];
+    assert!(first.entities.iter().map(|e| e.id).eq(ids));
+    assert!(first.waiting.iter().map(|w| w.unit).eq(ids));
+    assert_ne!(first.sim_digest, snapshot([9, 4, 1], 8).sim_digest);
+}
+
 /// Test snapshot hash consistency
 #[test]
 fn test_snapshot_hash_consistency() {
