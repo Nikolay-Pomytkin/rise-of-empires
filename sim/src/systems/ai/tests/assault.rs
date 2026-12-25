@@ -273,6 +273,56 @@ fn archers_fight_the_guards_and_those_on_foot_help_until_it_is_enough() {
 }
 
 #[test]
+fn those_who_can_take_the_city_in_seconds_leave_its_guards_to_the_archers() {
+    let mut w = Wave::at_the_city(&[(Infantry, 9), (Cavalry, 2), (Archer, 2)]);
+    let (afoot, riders, archers) = (w.all(Infantry), w.all(Cavalry), w.all(Archer));
+    let mut storm: Vec<_> = afoot.iter().chain(&riders).copied().collect();
+    storm.sort_unstable();
+    w.put((33., 0.), true);
+    let guard = w.meet(Infantry, (36., 0.));
+    let holds = |w: &mut Wave, health: u32| {
+        let city = w.t.view.buildings.iter_mut().find(|b| b.id == w.city);
+        city.unwrap().health = health;
+    };
+    // The town center stands for half a minute: they see to the guard first.
+    let orders = w.orders(420);
+    assert_eq!(sent_at(&orders, guard).len(), 4, "{orders:?}");
+    // It is about to fall: only those who shoot stay with the guard.
+    holds(&mut w, 25);
+    let orders = w.orders(420);
+    assert_eq!(sent_at(&orders, w.city), storm);
+    assert_eq!(sent_at(&orders, guard), archers);
+    // Whoever is at blows with him goes as well, and nobody is told twice.
+    w.all_at(guard);
+    assert_eq!(sent_at(&w.orders(420), w.city), storm);
+    for u in w.t.view.units.iter_mut().filter(|u| storm.contains(&u.id)) {
+        (u.target, u.attacking) = (Some(w.city), Some(w.city));
+    }
+    assert!(w.orders(420).is_empty());
+    // Those who are still far off don't count: the horsemen see to the guard,
+    // as they do before any other city.
+    w.put_those(&afoot[3..], (10., 0.), true);
+    w.put_those(&afoot[..3], (33., 0.), true);
+    w.put_those(&riders, (33., 0.), true);
+    assert_eq!(sent_at(&w.orders(420), guard), riders);
+}
+
+#[test]
+fn nobody_storms_a_city_with_a_wall_before_them() {
+    let mut w = Wave::at_the_city(&[(Infantry, 9)]);
+    let city = w.t.view.buildings.iter_mut().find(|b| b.id == w.city);
+    city.unwrap().health = 25;
+    // A wall right across the way.
+    for z in -30..=30 {
+        let wall = w.t.building(BuildingType::Wall, (24., z as f32), false);
+        let piece = w.t.view.buildings.iter_mut().find(|b| b.id == wall);
+        piece.unwrap().owner = RIVAL;
+    }
+    w.put((22., 0.), false);
+    assert!(sent_at(&w.orders(420), w.city).is_empty());
+}
+
+#[test]
 fn nobody_leaves_the_city_for_somebody_behind_them_who_cannot_reach_them() {
     let mut w = Wave::at_the_city(&[(Infantry, 9)]);
     let city = w.city;
@@ -346,6 +396,20 @@ fn horsemen_go_round_the_side_unless_those_on_foot_need_them() {
     assert!(riders
         .iter()
         .all(|id| !sent_at(&orders, w.city).contains(id)));
+}
+
+#[test]
+fn the_horsemen_come_at_once_to_a_city_that_is_about_to_fall() {
+    let mut w = Wave::of(&[(Infantry, 6), (Cavalry, 3)], 200.);
+    let afoot = w.all(Infantry);
+    w.put((168., 0.), false);
+    w.decide(2000);
+    // Those on foot are nearly there, and the horsemen still wait.
+    w.put_those(&afoot, (184., 0.), true);
+    assert!(w.orders(2020).is_empty());
+    let city = w.t.view.buildings.iter_mut().find(|b| b.id == w.city);
+    city.unwrap().health = 20;
+    assert_eq!(sent_at(&w.orders(2020), w.city), w.who);
 }
 
 #[test]

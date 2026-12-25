@@ -19,6 +19,12 @@ const IN_SIGHT: f32 = 9.;
 /// So many take on each defender of a city, if there are any to spare for
 /// it: those on foot who aren't needed for that take the town center.
 const ENOUGH: usize = 3;
+/// A wave that could bring the town center down within this many seconds
+/// storms it: those who are good at that leave the defenders to the others.
+/// With it falls all that sends them more.
+const STORMS_WITHIN: f32 = 10.;
+/// It counts on those who are this near to it, in tiles.
+const STORMS_FROM: f32 = 18.;
 
 /// Whether `foe` is in the way of `u` to `goal`: at blows with it, or in
 /// sight and no further from there than it is itself. Nobody it could only
@@ -27,6 +33,12 @@ fn bars(foe: &UnitView, u: &UnitView, goal: Point) -> bool {
     let to = |a: Point, b: Point| shared::distance(a.0, a.1, b.0, b.1);
     let far = to(u.point(), foe.point());
     far <= AT_BLOWS || far <= IN_SIGHT && to(foe.point(), goal) <= to(u.point(), goal)
+}
+
+/// Whether `u` does a building any harm: those on foot do most, and horsemen
+/// with a lance half as much. Those who shoot do next to nothing.
+fn storms(u: &UnitView) -> bool {
+    matches!(u.unit_type, UnitType::Infantry | UnitType::Cavalry)
 }
 
 /// Those it sends against each enemy.
@@ -66,6 +78,30 @@ impl<'a> Turn<'a> {
         foes.iter().filter(in_the_way).count() * ENOUGH > group.len()
     }
 
+    /// Whether those of `group` who are near city `t` could bring its town
+    /// center down within [`STORMS_WITHIN`] seconds. How strong the religion
+    /// of its owner makes it nobody sees: it reckons with its own.
+    pub(super) fn can_storm(&self, group: &[&UnitView], t: &BuildingView) -> bool {
+        let Some(town) = self.def(t.building_type) else {
+            return false;
+        };
+        let modifiers = self.modifiers();
+        let within = STORMS_WITHIN;
+        let blows: f32 = group
+            .iter()
+            .filter(|u| storms(u) || ENGINES.contains(&u.unit_type) && u.in_range)
+            .filter(|u| shared::distance(u.x, u.z, t.x, t.z) <= STORMS_FROM)
+            .filter_map(|u| {
+                let def = self.rules.data.unit_defs.for_tier(u.unit_type, u.tier)?;
+                let bonus = modifiers.attack_bonus(u.unit_type, def.attack);
+                let blow = def.damage_to_building(town.armor, bonus);
+                Some(blow as f32 / def.attack_cooldown_ticks.max(1) as f32)
+            })
+            .sum();
+        let stands = town.hp * (100 + modifiers.city_hp_bonus) / 100 * t.health / 100;
+        blows * 20. * within >= stands as f32
+    }
+
     fn fight(&mut self, fights: Fights) {
         for (foe, group) in fights {
             self.strike(group, foe);
@@ -96,15 +132,22 @@ impl<'a> Turn<'a> {
     /// The assault on city `t`. Archers and horsemen fight whichever
     /// defender is in their way, and those on foot help until it is
     /// [`ENOUGH`]. The others take the town center, whose fall brings them
-    /// the whole city, or bring down the wall that keeps them out of it.
+    /// the whole city, or bring down the wall that keeps them out of it. If
+    /// that takes them no more than [`STORMS_WITHIN`], all who are good at it
+    /// do nothing else.
     pub(super) fn press_the_assault(&mut self, field: &[&UnitView], t: &BuildingView) {
         let field = self.go_round(field.to_vec(), t);
         let held = self.held_up(&field, t);
         let (goal, foes) = (t.point(), self.enemy_soldiers());
+        let storm = self.can_storm(&field, t);
         // How many are after each defender.
         let mut met: BTreeMap<EntityId, usize> = BTreeMap::new();
         let mut free = Vec::new();
         for u in field {
+            if storm && storms(u) && !held.at.contains_key(&u.id) {
+                free.push(u);
+                continue;
+            }
             let at_it = |foe: &&&UnitView| {
                 u.target == Some(foe.id) && bars(foe, u, goal) && held.reaches(u, foe)
             };
@@ -117,6 +160,12 @@ impl<'a> Turn<'a> {
         free.sort_by_key(|u| afoot(u));
         let (mut fights, mut takes) = (Fights::new(), Vec::new());
         for u in free {
+            if storm && storms(u) && !held.at.contains_key(&u.id) {
+                if u.attacking != Some(t.id) {
+                    takes.push(u.id);
+                }
+                continue;
+            }
             let wanted = |foe: &&UnitView| {
                 held.reaches(u, foe)
                     && (!afoot(u) || met.get(&foe.id).copied().unwrap_or(0) < ENOUGH)
