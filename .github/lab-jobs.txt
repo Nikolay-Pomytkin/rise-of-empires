@@ -1,0 +1,1 @@
+window|export DISPLAY=:99; (Xvfb :99 -screen 0 1600x1000x24 >/dev/null 2>&1 &); sleep 2; (openbox >/dev/null 2>&1 &); sleep 1; export GITHUB_ACTIONS=true; hooks/resize.sh results/window-linux.txt main straight; cat results/window-linux.txt
