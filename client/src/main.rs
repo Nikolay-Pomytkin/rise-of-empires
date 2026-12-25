@@ -46,6 +46,7 @@ mod shipped_assets;
 mod sound;
 mod telemetry;
 #[cfg(not(target_arch = "wasm32"))]
+mod threads;
 mod trouble;
 mod ui;
 mod update;
@@ -167,8 +168,11 @@ fn main() {
             account::AccountPlugin,
             history::HistoryPlugin,
             replay::ReplayPlugin,
-        ))
-        .run();
+        ));
+    // Last, once every schedule is there.
+    #[cfg(not(target_arch = "wasm32"))]
+    app.add_plugins(threads::ThreadsPlugin);
+    app.run();
 }
 
 fn configured_plugins() -> bevy::app::PluginGroupBuilder {
@@ -207,6 +211,7 @@ fn configured_plugins() -> bevy::app::PluginGroupBuilder {
     {
         DefaultPlugins
             .set(log)
+            .set(threads::pools())
             .set(WindowPlugin {
                 primary_window: Some(Window {
                     title: "Rise of Empires".to_string(),
