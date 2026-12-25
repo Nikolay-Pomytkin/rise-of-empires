@@ -23,8 +23,8 @@
 use shared::{RoadNetwork, Terrain};
 
 use super::{
-    octile, Cell, Domain, GameMap, Roads, DIAGONAL, GRID_STEPS, ROAD_DIAGONAL, ROAD_STRAIGHT,
-    STRAIGHT,
+    octile, tile_of, Cell, Domain, GameMap, Roads, DIAGONAL, GRID_STEPS, ROAD_DIAGONAL,
+    ROAD_STRAIGHT, STRAIGHT,
 };
 
 /// Distances are kept in quarters of what A* counts in, so that the longest
@@ -56,6 +56,9 @@ const FAR_FROM_BOTH: u32 = 12;
 const MOST_KEPT: usize = 8;
 /// A tile nothing has reached yet.
 const UNREACHED: u16 = u16::MAX;
+/// More than a [`Guide`] ever says is left of a walk: from the last tile a
+/// flood reaches, by way of another goal's, with a step across at both ends.
+pub(super) const FURTHEST: u32 = (UNREACHED as u32 + NEARBY as u32) * SCALE + 2 * DIAGONAL;
 
 /// A tile's place in arrays over the whole map (see [`Ground::index`]).
 type Tile = usize;
@@ -118,13 +121,6 @@ impl Ground {
             self.is(terrain, next) && self.is(terrain, before) && self.is(terrain, beside)
         })
     }
-}
-
-/// The tile a cell belongs to: the one under its centre.
-fn tile_of(cell: Cell) -> (i32, i32) {
-    // A centre on the line between two tiles is on the higher one.
-    let tile = |at: i32| (at + 1).div_euclid(GRID_STEPS);
-    (tile(cell.0), tile(cell.1))
 }
 
 /// What the walk to one tile, the origin, costs from every other, over bare
@@ -286,7 +282,7 @@ impl Coasts {
             Domain::Land => Terrain::Land,
             Domain::Sea => Terrain::Water,
             // Goes straight across.
-            Domain::Amphibious => return None,
+            Domain::Amphibious | Domain::Air => return None,
         };
         if self.ground.digest != Some(map.terrain_digest()) {
             self.ground = Ground::new(map);

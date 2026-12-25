@@ -30,12 +30,30 @@
 //   `attack_range` is in tiles from the target's edge; up to 1 is melee,
 //   anything longer is a missile that always hits. A unit with attack 0
 //   never fights. `vs_units` (100 by default) scales its attack against
-//   units it has no `bonus_vs` for.
+//   units it has no `bonus_vs` for. `vs_air` does against aircraft in
+//   flight, which a unit without it (0, the default) can't hit at all; one
+//   with it shoots at those in its reach, as it stands or walks, whenever
+//   it isn't busy with somebody on the ground.
+// - flak: guns it has only for aircraft in flight, and fires whatever else
+//   it is about: a burst of `attack` every `cooldown_ticks` within `range`
+//   tiles, as an anti-air gun's (`anti_air` in buildings.roe).
 // - rank: where it stands in a formation (a right-button drag), front to
 //   back: Front (the default: foot soldiers who fight hand to hand), Ranged
 //   (foot soldiers who shoot), Mounted (riders and vehicles), Rear (siege
 //   engines and those who don't fight). The same for every tier of a type.
 //   Ships form up by themselves.
+// - first_era: the era its first tier belongs to (1 when left out; its
+//   second tier to the next, and so on).
+// - flight: aircraft (domain: Air). A squadron lives at a base with room for
+//   it (`squadrons` in buildings.roe) and flies by the base's orders. Its
+//   `attack` is each of its `bombs`; its guns, for other aircraft, do
+//   `vs_air` percent of that every `attack_cooldown_ticks` within
+//   `attack_range`. It may be sent `reach` tiles from its base, burns `oil`
+//   each time it takes off, circles a place it covers for `cover_seconds`
+//   and is `rearm_seconds` on the ground between flights. `speed` is with
+//   its bombs aboard; without them it flies at `light_percent` of that.
+//   `turn` is the radius of its turning circle, in tiles, bombs aboard, and
+//   `light_turn` without.
 // - trades: it walks between two of its owner's trade posts (markets and
 //   town centers, `trade_post` in buildings.roe) in different cities, and
 //   is paid in gold at each end (shared/src/trade.rs). It can't fight.
@@ -402,6 +420,7 @@ UnitDefs(
             bonus_vs: {Infantry: 260},
             vs_buildings: 25,
             tier: 3,
+            vs_air: 75,
         ),
         (
             id: "archer_4",
@@ -421,6 +440,7 @@ UnitDefs(
             bonus_vs: {Infantry: 260},
             vs_buildings: 25,
             tier: 4,
+            vs_air: 150,
         ),
         (
             id: "scout_2",
@@ -575,6 +595,7 @@ UnitDefs(
             vs_buildings: 25,
             skirmishes: true,
             tier: 3,
+            vs_air: 75,
         ),
         (
             id: "mounted_archer_4",
@@ -595,6 +616,7 @@ UnitDefs(
             vs_buildings: 25,
             skirmishes: true,
             tier: 4,
+            vs_air: 150,
         ),
         (
             id: "catapult_2",
@@ -768,6 +790,9 @@ UnitDefs(
             population: 2,
             domain: Sea,
             vs_buildings: 60,
+            // A Fighter-Bomber Squadron takes two bursts, and so does a
+            // Biplane Squadron. The only ship with any.
+            flak: Some((attack: 125, range: 6.5, cooldown_ticks: 10)),
             tier: 4,
         ),
         (
@@ -826,6 +851,73 @@ UnitDefs(
             vs_buildings: 200,
             vs_units: 60,
             tier: 4,
+        ),
+        // Aircraft, trained at an airfield and at home there. One unit, drawn as
+        // three planes. Bombs are made for buildings, ships and siege engines.
+        (
+            id: "squadron",
+            name: "Biplane Squadron",
+            unit_type: Squadron,
+            rank: Rear,
+            cost: (food: 60, gold: 140, oil: 60),
+            train_time_ticks: 240,
+            hp: 150,
+            speed: 9.0,
+            sight: 9.0,
+            attack: 100,
+            attack_range: 3.0,
+            attack_cooldown_ticks: 10,
+            armor: 0,
+            population: 3,
+            domain: Air,
+            bonus_vs: {Catapult: 100, Trebuchet: 100, Warship: 100, HeavyWarship: 100, FishingBoat: 100},
+            vs_buildings: 100,
+            vs_units: 15,
+            vs_air: 12,
+            first_era: 3,
+            flight: Some((
+                reach: 90.0,
+                bombs: 3,
+                oil: 10,
+                rearm_seconds: 30,
+                cover_seconds: 45,
+                light_percent: 125,
+                turn: 4.0,
+                light_turn: 1.5,
+            )),
+        ),
+        (
+            id: "squadron_2",
+            name: "Fighter-Bomber Squadron",
+            unit_type: Squadron,
+            rank: Rear,
+            cost: (food: 80, gold: 185, oil: 80),
+            train_time_ticks: 240,
+            hp: 240,
+            speed: 13.0,
+            sight: 11.0,
+            attack: 160,
+            attack_range: 3.5,
+            attack_cooldown_ticks: 10,
+            armor: 1,
+            population: 3,
+            domain: Air,
+            bonus_vs: {Catapult: 100, Trebuchet: 100, Warship: 100, HeavyWarship: 100, FishingBoat: 100},
+            vs_buildings: 100,
+            vs_units: 15,
+            vs_air: 18,
+            first_era: 3,
+            tier: 2,
+            flight: Some((
+                reach: 230.0,
+                bombs: 3,
+                oil: 10,
+                rearm_seconds: 30,
+                cover_seconds: 45,
+                light_percent: 125,
+                turn: 5.0,
+                light_turn: 2.0,
+            )),
         ),
     ],
 )

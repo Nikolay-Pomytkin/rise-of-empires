@@ -66,6 +66,9 @@
 /play/assets/sprites/units/*
   Cache-Control: public, max-age=31536000, immutable
 
+/play/assets/sprites/aircraft/*
+  Cache-Control: public, max-age=31536000, immutable
+
 /play/assets/sprites/doodads/*
   Cache-Control: public, max-age=31536000, immutable
 

@@ -119,7 +119,7 @@ fn plural(name: &str) -> String {
 pub(super) fn rowers(data: &Data) -> String {
     let names: Vec<&str> = UnitType::ALL
         .into_iter()
-        .filter(|&unit| data.unit(unit).domain != Domain::Sea)
+        .filter(|&unit| data.unit(unit).domain == Domain::Land)
         .map(UnitType::line)
         .collect();
     and_list(&names)
@@ -135,7 +135,7 @@ fn blurb(file: &str) -> &'static str {
         "economy.html" => "Citizens, workplaces, borders, cities, storage and roads",
         "rares.html" => "Sites over the map, the merchants who hold them and what each gives",
         "goals.html" => "What to work toward in a match, and what reaching it pays",
-        "combat.html" => "Damage, counters, siege and capturing cities",
+        "combat.html" => "Damage, counters, siege, aircraft and capturing cities",
         "victory.html" => "Capital, Conquest, Territory and Wonders, and the score",
         "maps.html" => "Six layouts, river navigation, starting cities and climates",
         "units.html" => "Every unit's cost and stats, and who beats whom",
@@ -376,7 +376,7 @@ fn economy(data: &Data) -> Page {
             shared::FRONTIER_PUSH
         ),
         format!(
-            "Enemy units inside your borders lose {} HP a second to attrition, except scouts, soldiers garrisoned in a castle, those fighting, and the units of whoever holds the {}.",
+            "Enemy units inside your borders lose {} HP a second to attrition, except scouts, aircraft in flight, soldiers garrisoned in a castle, those fighting, and the units of whoever holds the {}.",
             sim::systems::ATTRITION_PER_SECOND,
             name_of(data, BuildingType::StatueOfLiberty)
         ),
@@ -597,12 +597,14 @@ fn combat(data: &Data) -> Page {
     let mut counters = Vec::new();
     for unit in UnitType::ALL {
         let def = data.unit(unit);
-        if def.bonus_vs.is_empty() {
+        // (Aircraft have no bonuses: see their own section.)
+        if def.bonus_vs.values().all(|percent| *percent <= 100) {
             continue;
         }
         let targets: Vec<String> = def
             .bonus_vs
             .iter()
+            .filter(|(_, percent)| **percent > 100)
             .map(|(target, percent)| {
                 format!(
                     "{} (+{}%)",
@@ -688,6 +690,9 @@ fn combat(data: &Data) -> Page {
         heavy.vs_buildings,
         heavy.vs_units
     );
+
+    body.push_str("<h2 id=\"aircraft\">Aircraft</h2>\n");
+    body.push_str(&aircraft(data));
 
     body.push_str("<h2 id=\"buildings\">Buildings</h2>\n");
     body.push_str(&list(&[
@@ -809,7 +814,7 @@ fn combat(data: &Data) -> Page {
     let assimilation = sim::ASSIMILATION_SECONDS;
     body.push_str(&list(&[
         "A finished city brought to nothing passes to whoever struck the last blow, at a third of its health.".to_owned(),
-        "The buildings in its city go with it, and the units inside them. What they were training is refunded to the old owner. The borders follow.".to_owned(),
+        "The buildings in its city go with it, and the units inside them, but no aircraft: squadrons on the ground at an airfield are lost. What the buildings were training is refunded to the old owner. The borders follow.".to_owned(),
         format!(
             "It then assimilates for {}: it trains and researches nothing and can't be repaired, and the old owner can still take it back.",
             seconds(assimilation * TICKS_PER_SECOND)
@@ -823,6 +828,66 @@ fn combat(data: &Data) -> Page {
             "How fighting works in Rise of Empires: counters, damage, attrition and capturing cities.",
         )
     }
+}
+
+/// How squadrons fly, what they do and what stops them.
+fn aircraft(data: &Data) -> String {
+    let squadron = data.unit(UnitType::Squadron);
+    let field = data.building(BuildingType::Airfield);
+    let Some(flight) = squadron.flight else {
+        return String::new();
+    };
+    let opens = field
+        .required_age
+        .as_deref()
+        .and_then(|age| data.game.tech_tree.get_age(age))
+        .map_or("", |age| age.name.as_str());
+    list(&[
+        format!(
+            "From the {opens}, an {} trains squadrons and is home to {} of them. You order them from there, never one by one: select it (or several), then choose.",
+            name_of(data, BuildingType::Airfield),
+            field.squadrons
+        ),
+        format!(
+            "<strong>Raid</strong> (<kbd>R</kbd>, then click): every squadron that is ready flies to the place, drops its bombs and comes home. They bomb the enemy building, ship or siege engine nearest where you clicked, within {} tiles; with none there, the nearest enemy of any other kind. Hold <kbd>Shift</kbd> as you click to send one squadron at a time. You can't raid a place you have never seen.",
+            tiles(shared::RAID_SPREAD)
+        ),
+        format!(
+            "<strong>Cover</strong> (<kbd>C</kbd>, then click): they circle over the place for {} seconds, fight enemy aircraft that come within {} tiles of it, go home to rearm and come back, until you move them or call them home (<kbd>S</kbd>).",
+            flight.cover_seconds,
+            tiles(shared::COVER_RADIUS)
+        ),
+        format!(
+            "Each flight burns {} oil a squadron, and takes {} seconds to rearm from. With no oil they stay on the ground.",
+            flight.oil, flight.rearm_seconds
+        ),
+        format!(
+            "Squadrons at home go up by themselves to meet a raid on anything of yours within {} tiles of them. A siren warns you, and they take off, once the raiders are within {} tiles of what they are after.",
+            tiles(shared::GUARD_RADIUS),
+            tiles(shared::RAID_WARNING)
+        ),
+        "A plane stands on the airfield for each squadron at home, so you see at a glance who is out. A squadron flies with three planes, two or one, as its hit points go.".to_owned(),
+        format!(
+            "Bombs do {}% of their attack to soldiers, and never bring a city below {}% of its hit points: taking one is for soldiers.",
+            squadron.vs_units,
+            shared::CITY_FLOOR_PERCENT
+        ),
+        format!(
+            "What brings them down: the {gun}, the {ship}, other squadrons, and soldiers with the weapons for it, who shoot at those overhead as they stand or walk while nobody on the ground keeps them busy: {soldiers}. One gun or one {ship} lets most of a raid through; two or three together shoot most of it down.",
+            gun = name_of(data, BuildingType::AntiAirGun),
+            ship = super::catalogue::ships_against_aircraft(data),
+            soldiers = super::catalogue::against_aircraft(data)
+        ),
+        format!(
+            "At sea only the {} can do anything about them, and it does whatever else it is shooting at. Every other ship, the biggest included, needs one or two beside it.",
+            super::catalogue::ships_against_aircraft(data)
+        ),
+        format!(
+            "A squadron on the ground is lost with its base, whether that is destroyed or captured. One in the air whose base is gone makes for your nearest other with room; with none, it circles for {} seconds in case a place comes free, and is lost.",
+            shared::DITCH_SECONDS
+        ),
+        "Medium and Hard computer opponents fly too. They raid you where it costs you most, and put up guns of their own once they know that your squadrons can reach them.".to_owned(),
+    ])
 }
 
 // ---------------------------------------------------------------------------
@@ -1011,6 +1076,13 @@ fn opponents(data: &Data) -> Page {
         if !wonders.is_empty() {
             extras.push(&wonders);
         }
+        let flies = match profile.squadrons * profile.airfields {
+            0 => String::new(),
+            n => format!("flies up to {n} squadrons"),
+        };
+        if !flies.is_empty() {
+            extras.push(&flies);
+        }
         let extras = if extras.is_empty() {
             String::new()
         } else {
@@ -1089,6 +1161,7 @@ fn opponents(data: &Data) -> Page {
         ships(AiDifficulty::Medium),
     );
     body.push_str("<p>A wall holds an army up, on every level, until it has broken through a piece of it: everybody near goes for the same one, and a few seconds are enough for eight soldiers. Keep soldiers behind it, best of all archers, who shoot over it. Soldiers can't fight from their boats, so where your beach is walled up they land beside your borders and come from there. An island with a wall along every beach keeps them out, but not their ships.</p>\n");
+    body.push_str("<p>Medium and Hard opponents use <a href=\"combat.html#aircraft\">aircraft</a>. Their squadrons go where they cost you most and are shot at least: siege engines and warships, oil wells, universities and refineries. Guns by twos and threes keep them away, and so does a Destroyer beside your ships. They bomb only what they have seen. Once they have seen your airfield, or you have raided them, they put up guns where bombs would hurt them most.</p>\n");
     let _ = writeln!(
         body,
         "<p>In a match won by <a href=\"victory.html#wonders\">wonders</a>, an opponent that raises wonders goes for all {wonders}: one in every city of its that has room, each as soon as it can pay for one (it saves up only for its first), and one that founds cities founds up to {wonders} of them.</p>",
@@ -1148,9 +1221,10 @@ fn controls(data: &Data) -> Page {
         ("Hold <kbd>Alt</kbd> or <kbd>Option</kbd>", "Inspect orders for the selected units. Gold shows a shared destination. Red shows a visible enemy they are fighting. The lines point to goals and units can take detours. Where orders wait, the lines go on through all of them"),
         ("Right drag", "Line the selection up in a formation where you pressed, facing the way you drag: hand-to-hand foot soldiers in front, then archers, then riders and vehicles, then siege engines and civilians. Rings on the ground show where each will stand"),
         ("Right click, building selected", rally.as_str()),
+        ("Right click an enemy, airfield selected", "Raid it, on the map or the minimap"),
         ("Wheel", "Zoom"),
         ("Screen edge", "Pan. To pan down, rest the pointer on the strip of map just above a lower panel, or at the bottom edge where there is none: it starts after a moment, so the pointer can cross that strip on its way to a button. The panels themselves pan nothing down"),
-        ("Minimap", "Click or drag to move the camera; right click to move the selection. A red ring pulses on it where you are under attack"),
+        ("Minimap", "Click or drag to move the camera; right click to move the selection. A red ring pulses on it where you are under attack, and where a raid is heading"),
     ]));
 
     body.push_str("<h2 id=\"orders\">Orders</h2>\n");
@@ -1169,8 +1243,16 @@ fn controls(data: &Data) -> Page {
             "<kbd>P</kbd>, then click",
             "Patrol: walk back and forth between where they stand and there",
         ),
-        ("<kbd>S</kbd>", "Stop"),
+        ("<kbd>S</kbd>", "Stop. With an airfield selected: call its squadrons home"),
         ("<kbd>E</kbd>", "Explore (scouts)"),
+        (
+            "<kbd>R</kbd>, then click",
+            "Raid, with an airfield selected: bomb what is there. <kbd>Shift</kbd> + click sends one squadron and keeps aiming",
+        ),
+        (
+            "<kbd>C</kbd>, then click",
+            "Cover, with an airfield selected: keep enemy aircraft away from there",
+        ),
         (
             "<kbd>Delete</kbd>",
             "Delete the selected units, to make room under the population cap (also the cross in the corner of the selection). Nothing is refunded",
@@ -1191,6 +1273,7 @@ fn controls(data: &Data) -> Page {
             "Cavalry, mounted archer (stable)",
         ),
         ("<kbd>T</kbd> <kbd>N</kbd>", "Caravan, merchant (market)"),
+        ("<kbd>Q</kbd>", "Squadron (airfield)"),
         (
             "Right click a unit's button",
             "Cancel one; its cost comes back",
