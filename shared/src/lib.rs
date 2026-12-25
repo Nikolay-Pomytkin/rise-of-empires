@@ -31,6 +31,7 @@ pub mod rares;
 pub mod requirements;
 pub mod resources;
 pub mod roads;
+pub mod score;
 pub mod skirmish;
 pub mod snapshot;
 pub mod territory;

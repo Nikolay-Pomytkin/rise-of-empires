@@ -218,7 +218,7 @@ const EDGE_OCEAN: f32 = 14.0;
 const START_CLEARANCE: f32 = 14.0;
 /// Starts are kept at least this far apart, in tiles, so two bases never
 /// share their cleared land. (Every layout guarantees it; tests check.)
-const START_SPACING: f32 = 50.0;
+pub const START_SPACING: f32 = 50.0;
 /// A start has natural dry land (before any clearing) at least this far
 /// around it, so it is never by the coast, a lake or the map's edge.
 const START_ROOM: f32 = 14.0;

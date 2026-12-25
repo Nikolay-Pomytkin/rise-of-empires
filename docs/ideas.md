@@ -1,17 +1,20 @@
-# Rise of Empires ideas after 0.12.0
+# Rise of Empires ideas
 
-These are candidates for 0.13.0 and beyond. Release scope is still open. The suggested order is audio, city planning, then smarter opponents, with web performance measurements running alongside them.
+What could come next. Nothing here is promised, and the scope of each release is still open.
+
+Three ideas of the first list, made after 0.12.0, are in the game:
+
+- **Sound and music.** Workshops, markets, troops, weapons and nature are heard from where they are, news has sounds of its own, and the music follows the era and the fighting. See [Sound and music](audio.md).
+- **City planning.** The placement preview shows the streets, the workplaces that gain and the way to the next city size, and every city has an overview. See [City planning](city-planning/README.md).
+- **Smarter opponents.** They scout, raid workplaces, go round the side, turn back, land from the sea, guard narrow approaches and castles, and play in one of four styles. See [Computer opponents](../README.md#computer-opponents).
 
 ## Shortlist
 
 | Priority | Idea | Estimated effort | What players would notice |
 | --- | --- | --- | --- |
-| 1 | Sound and music | Large | Hear nearby workshops, markets, construction and harbors. Distinguish footsteps, cavalry, arrows, artillery and collapsing buildings. Add subtle selection and order cues, distinct alerts for attacks, completed research and age advances, and music that changes with the era and combat. Scale the mix with camera position and zoom and limit overlapping sounds. |
-| 2 | City planning | Medium | Before placing a building, see its road connection, affected workplaces, expected income, worker slots and whether it would grow the city. A city overview could summarize local production, employment and opportunities for growth. |
-| 3 | Smarter opponents | Large | Face raids on exposed workplaces, flanking maneuvers, retreats, coordinated naval invasions and defenses at chokepoints. Give expansionists, isolationists, merchants and warmongers distinct strategies. |
-| 4 | Research planning | Small | A building now shows its research in pictures, with the whole tree a click away. The tree could also plan ahead: pick a step far along a line, and everything on the way to it is ordered as soon as it can be. |
-| 5 | Web performance and loading | Medium | Measure time to the first playable frame with a cold and warm cache, download size across a match and frame times in busy late-game scenes. Use the [WebGL2 checks](visual-roadmap.md#webgl2-checks-alongside-the-art-work) to identify bottlenecks. |
-| 6 | Minimap | Small | The menu now has most of the lower HUD's room, with names and prices on its buttons, and the selection is a small box beside it. The minimap kept its frame and size. See whether it should change to match. |
+| 1 | Research planning | Small | A building shows its research in pictures, with the whole tree a click away. The tree could also plan ahead: pick a step far along a line, and everything on the way to it is ordered as soon as it can be. |
+| 2 | Web performance and loading | Medium | The browser game downloads less and opens a match sooner than it did. Go on measuring time to the first playable frame with a cold and warm cache, download size across a match and frame times in busy late-game scenes. Use the [WebGL2 checks](visual-roadmap.md#webgl2-checks-alongside-the-art-work) to identify bottlenecks. |
+| 3 | Minimap | Small | The menu has most of the lower HUD's room, with names and prices on its buttons, and the selection is a small box beside it. The minimap kept its frame and size. See whether it should change to match. |
 
 ## Longer-term ideas
 

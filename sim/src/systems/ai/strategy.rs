@@ -29,6 +29,17 @@ impl Strategy {
             Self::Warmonger => "Warmonger",
         }
     }
+
+    /// Minutes its first attack comes later than its level's, or sooner. For
+    /// the wiki, like the next.
+    pub fn waits(self) -> i64 {
+        self.bend().waits
+    }
+
+    /// The soldiers it opens with, in percent of its level's.
+    pub fn opens_with(self) -> u32 {
+        self.bend().soldiers
+    }
 }
 
 /// How a style bends the numbers of the opponent's level. Each pays for what

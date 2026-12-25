@@ -145,7 +145,7 @@ BuildingDefs(
             building_type: Mine,
             category: Civilian,
             name: "Mine",
-            description: "Build by a mountain. One quarryman per peak it claims, up to 9; each quarries 18 stone a minute",
+            description: "Build by a mountain. Up to two quarrymen per peak it claims, and up to 9 peaks; each quarries 18 stone a minute",
             cost: (wood: 100),
             build_ticks: 260,
             hp: 700,
