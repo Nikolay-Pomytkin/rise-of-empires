@@ -54,7 +54,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: '/live', label: 'Live Ops', icon: Radio },
   { to: '/retention', label: 'Retention', icon: TrendingUp },
   { to: '/gameplay', label: 'Gameplay', icon: Swords },
-  { to: '/performance', label: 'Performance', icon: Gauge },
+  { to: '/performance', label: 'Audience & Performance', icon: Gauge },
   { to: '/matches', label: 'Matches', icon: Activity },
   { to: '/accounts', label: 'Players & Accounts', icon: Users },
 ]

@@ -11,7 +11,8 @@ import { ChartCard } from '@/components/chart-card'
 import { DataTable } from '@/components/data-table'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Audience } from '@/pages/audience'
 import { getPerformance } from '@/lib/api'
 import { useFilters } from '@/lib/filters'
 import {
@@ -27,7 +28,6 @@ import type {
 
 const CHART = {
   1: 'var(--chart-1)',
-  2: 'var(--chart-2)',
   muted: 'var(--muted-foreground)',
   destructive: 'var(--destructive)',
   card: 'var(--card)',
@@ -165,45 +165,6 @@ function buildFpsRangeChart(rows: FpsRangeRow[]) {
   })
 }
 
-function buildCountryBars(
-  rows: { country: string; players: number }[],
-) {
-  const domain = rows.map((row) => row.country)
-  const maxPlayers = Math.max(1, ...rows.map((row) => row.players))
-  return defineChart({
-    marks: [
-      barX(rows, {
-        x: 'players',
-        y: 'country',
-        fill: CHART[2],
-        inset: 2,
-        radius: 4,
-      }),
-    ],
-    scales: {
-      x: {
-        scale: () => scaleLinear().domain([0, maxPlayers]),
-        nice: true,
-        grid: true,
-        axis: {
-          ticks: {
-            format: (value: string | number | Date) =>
-              formatNumber(typeof value === 'number' ? value : Number(value), {
-                compact: true,
-              }),
-          },
-        },
-      },
-      y: {
-        scale: () =>
-          scaleBand<string>().domain(domain).paddingInner(0.16).paddingOuter(0.08),
-      },
-    },
-    margin: { top: 8, right: 12, bottom: 28, left: 44 },
-    tooltip,
-  })
-}
-
 const fpsColumns: ColumnDef<FpsGroup, unknown>[] = [
   {
     accessorKey: 'label',
@@ -214,7 +175,7 @@ const fpsColumns: ColumnDef<FpsGroup, unknown>[] = [
   },
   {
     accessorKey: 'players',
-    header: 'Players',
+    header: 'Installs',
     cell: ({ getValue }) => (
       <span className="tabular-nums">{formatNumber(getValue<number>())}</span>
     ),
@@ -276,69 +237,6 @@ const fpsColumns: ColumnDef<FpsGroup, unknown>[] = [
   },
 ]
 
-type CountryRow = PerformanceResponse['countries'][number]
-
-const countryColumns: ColumnDef<CountryRow, unknown>[] = [
-  {
-    accessorKey: 'country',
-    header: 'Country',
-    cell: ({ getValue }) => (
-      <span className="font-mono font-medium">{getValue<string>() || '—'}</span>
-    ),
-  },
-  {
-    accessorKey: 'players',
-    header: 'Players',
-    cell: ({ getValue }) => (
-      <span className="tabular-nums">{formatNumber(getValue<number>())}</span>
-    ),
-  },
-  {
-    accessorKey: 'sessions',
-    header: 'Sessions',
-    cell: ({ getValue }) => (
-      <span className="tabular-nums">{formatNumber(getValue<number>())}</span>
-    ),
-  },
-  {
-    accessorKey: 'matches',
-    header: 'Matches',
-    cell: ({ getValue }) => (
-      <span className="tabular-nums">{formatNumber(getValue<number>())}</span>
-    ),
-  },
-]
-
-interface LanguageRow {
-  lang: string
-  players: number
-  share: number
-}
-
-const languageColumns: ColumnDef<LanguageRow, unknown>[] = [
-  {
-    accessorKey: 'lang',
-    header: 'Language',
-    cell: ({ getValue }) => (
-      <span className="font-mono font-medium">{getValue<string>() || '—'}</span>
-    ),
-  },
-  {
-    accessorKey: 'players',
-    header: 'Players',
-    cell: ({ getValue }) => (
-      <span className="tabular-nums">{formatNumber(getValue<number>())}</span>
-    ),
-  },
-  {
-    accessorKey: 'share',
-    header: '% share',
-    cell: ({ getValue }) => (
-      <span className="tabular-nums">{formatPct(getValue<number>())}</span>
-    ),
-  },
-]
-
 interface AttributionRow {
   referrer: string
   utm_source: string
@@ -368,21 +266,21 @@ const attributionColumns: ColumnDef<AttributionRow, unknown>[] = [
   },
   {
     accessorKey: 'players',
-    header: 'Players',
+    header: 'Installs',
     cell: ({ getValue }) => (
       <span className="tabular-nums">{formatNumber(getValue<number>())}</span>
     ),
   },
   {
     accessorKey: 'played_match_pct',
-    header: 'Played Match %',
+    header: 'Ever started a match',
     cell: ({ getValue }) => (
       <span className="tabular-nums">{formatPct(getValue<number | null>())}</span>
     ),
   },
   {
     accessorKey: 'd7_returned_pct',
-    header: 'D7 Returned %',
+    header: 'Any report after 7d',
     cell: ({ getValue }) => (
       <span className="tabular-nums">{formatPct(getValue<number | null>())}</span>
     ),
@@ -506,9 +404,6 @@ const errorRecentColumns: ColumnDef<ErrorRecent, unknown>[] = [
 
 export function PerformancePage() {
   const { filters, refreshNonce } = useFilters()
-  const [fpsTab, setFpsTab] = React.useState<FpsSlice>('platform')
-  const [errorTab, setErrorTab] = React.useState<'summary' | 'recent'>('summary')
-
   const query = useQuery({
     queryKey: ['performance', filters, refreshNonce],
     queryFn: () => getPerformance(filters),
@@ -520,8 +415,72 @@ export function PerformancePage() {
     query.error instanceof Error
       ? query.error.message
       : query.isError
-        ? 'Failed to load performance.'
+        ? 'Failed to load audience and performance.'
         : null
+
+  const attributionRows: AttributionRow[] = (data?.attribution ?? []).map(
+    (row) => ({
+      referrer: row.referrer,
+      utm_source: row.utm_source,
+      utm_campaign: row.utm_campaign,
+      players: row.players,
+      played_match_pct:
+        row.players > 0 ? (row.played_match / row.players) * 100 : null,
+      d7_returned_pct:
+        row.players > 0 ? (row.d7_returned / row.players) * 100 : null,
+    }),
+  )
+
+  return (
+    <Tabs defaultValue="audience" className="gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-lg font-semibold tracking-tight">Audience &amp; performance</h1>
+        <TabsList aria-label="Report">
+          <TabsTrigger value="audience">Audience</TabsTrigger>
+          <TabsTrigger value="performance">FPS &amp; errors</TabsTrigger>
+        </TabsList>
+      </div>
+
+      {errorMessage && !data ? (
+        <Alert variant="destructive">
+          <AlertCircle />
+          <AlertTitle>Couldn&apos;t load report</AlertTitle>
+          <AlertDescription>{errorMessage}</AlertDescription>
+        </Alert>
+      ) : (
+        <>
+          <TabsContent value="audience" className="space-y-5">
+            <Audience data={data} loading={loading} />
+            <ChartCard
+              title="Acquisition by first reported launch"
+              description="Active installs with a launch on record. Match play uses all history. A return is any report at least 7 days after launch, including activity outside the selected dates. Recent installs remain in the denominator."
+              loading={loading}
+              empty={!loading && attributionRows.length === 0}
+              emptyMessage="No attribution rows."
+            >
+              <DataTable
+                columns={attributionColumns}
+                data={attributionRows}
+                initialSorting={[{ id: 'players', desc: true }]}
+                searchable={attributionRows.length > 10}
+                searchPlaceholder="Filter referrers..."
+                pageSize={12}
+                emptyMessage="No attribution recorded."
+              />
+            </ChartCard>
+          </TabsContent>
+          <TabsContent value="performance">
+            <Diagnostics data={data} loading={loading} />
+          </TabsContent>
+        </>
+      )}
+    </Tabs>
+  )
+}
+
+function Diagnostics({ data, loading }: { data?: PerformanceResponse; loading: boolean }) {
+  const [fpsTab, setFpsTab] = React.useState<FpsSlice>('platform')
+  const [errorTab, setErrorTab] = React.useState<'summary' | 'recent'>('summary')
 
   const fpsGroups = groupsFor(data, fpsTab)
   const rangeRows: FpsRangeRow[] = fpsGroups
@@ -554,61 +513,10 @@ export function PerformancePage() {
     return buildFpsRangeChart(rangeRows)
   }, [rangeRows])
 
-  const topCountries = [...(data?.countries ?? [])]
-    .sort((a, b) => b.players - a.players)
-    .slice(0, 12)
-  const countryChartDef = React.useMemo(() => {
-    if (topCountries.length === 0) return null
-    return buildCountryBars(
-      topCountries.map((row) => ({
-        country: row.country || '—',
-        players: row.players,
-      })),
-    )
-  }, [topCountries])
-
-  const languageTotal =
-    data?.languages.reduce((sum, row) => sum + row.players, 0) ?? 0
-  const languageRows: LanguageRow[] = (data?.languages ?? []).map((row) => ({
-    lang: row.lang,
-    players: row.players,
-    share: languageTotal > 0 ? (row.players / languageTotal) * 100 : 0,
-  }))
-
-  const attributionRows: AttributionRow[] = (data?.attribution ?? []).map(
-    (row) => ({
-      referrer: row.referrer,
-      utm_source: row.utm_source,
-      utm_campaign: row.utm_campaign,
-      players: row.players,
-      played_match_pct:
-        row.players > 0 ? (row.played_match / row.players) * 100 : null,
-      d7_returned_pct:
-        row.players > 0 ? (row.d7_returned / row.players) * 100 : null,
-    }),
-  )
-
   const fpsHeight = Math.max(220, rangeRows.length * 36 + 48)
-  const countryHeight = Math.max(220, topCountries.length * 28 + 40)
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-lg font-semibold tracking-tight">Performance</h1>
-        <p className="text-muted-foreground text-xs">
-          FPS percentiles by platform, GPU, version, and age, plus attribution
-          and client errors.
-        </p>
-      </div>
-
-      {errorMessage && !data && (
-        <Alert variant="destructive">
-          <AlertCircle />
-          <AlertTitle>Couldn&apos;t load performance</AlertTitle>
-          <AlertDescription>{errorMessage}</AlertDescription>
-        </Alert>
-      )}
-
       <ChartCard
         title="FPS distribution"
         description="Range is p10–p90, band is p25–p75, dot is median p50. Dashed line is the 30 FPS target."
@@ -633,7 +541,6 @@ export function PerformancePage() {
         loading={loading}
         empty={!loading && rangeRows.length === 0 && fpsGroups.length === 0}
         emptyMessage="No FPS samples for this slice."
-        error={data ? null : errorMessage}
         skeletonHeight={fpsHeight}
       >
         <div className="space-y-5">
@@ -661,74 +568,6 @@ export function PerformancePage() {
             emptyMessage="No FPS groups in this slice."
           />
         </div>
-      </ChartCard>
-
-      <div className="grid gap-3 lg:grid-cols-2">
-        <ChartCard
-          title="Top countries"
-          description="Highest-player countries in this window, plus the full sortable list."
-          loading={loading}
-          empty={!loading && (data?.countries.length ?? 0) === 0}
-          emptyMessage="No country telemetry."
-          skeletonHeight={countryHeight}
-        >
-          <div className="space-y-4">
-            {countryChartDef && (
-              <div className="min-w-0">
-                <Chart
-                  definition={countryChartDef}
-                  height={countryHeight}
-                  ariaLabel="Players by country"
-                />
-              </div>
-            )}
-            <DataTable
-              columns={countryColumns}
-              data={data?.countries ?? []}
-              initialSorting={[{ id: 'players', desc: true }]}
-              searchable={(data?.countries.length ?? 0) > 12}
-              searchPlaceholder="Filter countries..."
-              pageSize={10}
-              emptyMessage="No countries recorded."
-            />
-          </div>
-        </ChartCard>
-
-        <ChartCard
-          title="Languages"
-          description="Client language tags and share of players."
-          loading={loading}
-          empty={!loading && languageRows.length === 0}
-          emptyMessage="No language telemetry."
-        >
-          <DataTable
-            columns={languageColumns}
-            data={languageRows}
-            initialSorting={[{ id: 'players', desc: true }]}
-            searchable={languageRows.length > 12}
-            searchPlaceholder="Filter languages..."
-            pageSize={12}
-            emptyMessage="No languages recorded."
-          />
-        </ChartCard>
-      </div>
-
-      <ChartCard
-        title="Acquisition / attribution"
-        description="Referrer host and UTM breakdown with match play-through and D7 return."
-        loading={loading}
-        empty={!loading && attributionRows.length === 0}
-        emptyMessage="No attribution rows."
-      >
-        <DataTable
-          columns={attributionColumns}
-          data={attributionRows}
-          initialSorting={[{ id: 'players', desc: true }]}
-          searchable={attributionRows.length > 10}
-          searchPlaceholder="Filter referrers..."
-          pageSize={12}
-          emptyMessage="No attribution recorded."
-        />
       </ChartCard>
 
       <ChartCard
