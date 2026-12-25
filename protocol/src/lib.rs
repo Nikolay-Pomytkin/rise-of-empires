@@ -31,6 +31,8 @@
 //! each end draws the computer opponents' from the seed and the list it has
 //! compiled in, so an empire or a leader added, removed or renamed is a
 //! change of version. Version 46 draws them from the seed.
+//! Version 47 adds aircraft: two orders, two buildings, a unit, and what a
+//! snapshot says of them.
 //!
 //! [`telemetry`] is apart from all of that: the usage reports a game sends
 //! the server as JSON, which the version does not cover. So is [`history`]:
@@ -57,7 +59,7 @@ use serde::{de::DeserializeOwned, Serialize};
 
 /// Version of the wire format. A server refuses a client whose version
 /// differs from its own.
-pub const PROTOCOL_VERSION: u16 = 46;
+pub const PROTOCOL_VERSION: u16 = 47;
 
 /// The game's version this crate was built from: the server's record of a
 /// match says which build played it.
