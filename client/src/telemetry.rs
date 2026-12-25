@@ -991,17 +991,24 @@ fn clear_panic_context() {
 /// Report the first panic before the hook that was there writes it down. In
 /// the browser the page is left its words as well: all it hears of a crash
 /// otherwise is "unreachable". There the program can be called again after
-/// it, and what panics then does so because of the first.
+/// it, and what panics then does so because of the first. On the desktop a
+/// message box tells the player ([`crate::trouble`]), and the program ends
+/// when they have closed it.
 pub fn hook_panics() {
     static PANICKED: AtomicBool = AtomicBool::new(false);
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        if !PANICKED.swap(true, Ordering::Relaxed) {
+        let first = !PANICKED.swap(true, Ordering::Relaxed);
+        if first {
             let message = clean_text(&info.to_string(), MAX_ERROR_MESSAGE);
             let reported = send_panic_report(&message);
             tell_page_of_panic(&message, reported);
         }
         previous(info);
+        #[cfg(not(target_arch = "wasm32"))]
+        if first {
+            crate::trouble::tell_of_panic(&info.to_string());
+        }
     }));
 }
 
