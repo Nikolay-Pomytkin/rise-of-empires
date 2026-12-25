@@ -25,6 +25,9 @@ pub enum Domain {
     Amphibious,
     /// Water only: ships and fishing boats.
     Sea,
+    /// Over anything: aircraft. They fly by their own rules
+    /// ([`crate::air`]), with no paths to plan.
+    Air,
 }
 
 impl Domain {
@@ -32,7 +35,7 @@ impl Domain {
     pub fn allows(self, map: &GameMap, x: f32, z: f32) -> bool {
         match self {
             Domain::Land => map.is_land(x, z),
-            Domain::Amphibious => map.on_map(x, z),
+            Domain::Amphibious | Domain::Air => map.on_map(x, z),
             Domain::Sea => map.on_map(x, z) && !map.is_land(x, z),
         }
     }
