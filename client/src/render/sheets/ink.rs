@@ -121,16 +121,18 @@ mod tests {
                     assert_eq!(at(kept), at(UVec2::new(x, y)), "{x} {y} of {size}");
                 }
             }
-            let inside: Vec<UVec2> = spots
+            // It goes by blocks: a spot just outside may be in one of them.
+            let side = BLOCK as u32;
+            let (from, to) = (first / side, last / side);
+            let near: Vec<UVec2> = spots
                 .iter()
                 .map(|&(x, y)| UVec2::new(x, y))
-                .filter(|spot| spot.cmpge(first).all() && spot.cmple(last).all())
+                .filter(|&spot| (spot / side).cmpge(from).all() && (spot / side).cmple(to).all())
                 .collect();
-            let side = BLOCK as u32;
-            match inside.iter().copied().reduce(UVec2::min) {
+            match near.iter().copied().reduce(UVec2::min) {
                 None => assert_eq!((least, most), (first, first)),
                 Some(corner) => {
-                    let other = inside.iter().copied().reduce(UVec2::max).unwrap();
+                    let other = near.iter().copied().reduce(UVec2::max).unwrap();
                     assert!((least + side + 1).cmpge(corner).all());
                     assert!(most.cmple(other + side + 1).all());
                 }

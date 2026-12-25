@@ -729,14 +729,14 @@ mod tests {
     #[test]
     fn a_look_is_the_cell_in_its_place_and_size() {
         let grid = grid();
-        let anchor = Anchor(Vec2::new(0.1, -0.3));
+        let anchor = Anchor(Vec2::new(0.125, -0.25));
         for index in 0..16 {
             let look = Look::of(&cell(index), &anchor, Some(&grid), SHEET);
             let [x, y, width, height] = look.cell.map(f32::from_bits);
             let from = Rect::new(x, y, x + width, y + height);
             assert_eq!(from, grid.textures[index].as_rect());
             // Held by a point right of its middle and near its foot.
-            assert_eq!(look.quad.map(f32::from_bits), [20.0, 25.0, -2.0, 7.5]);
+            assert_eq!(look.quad.map(f32::from_bits), [20.0, 25.0, -2.5, 6.25]);
         }
         // Brighter than white, as a player's colour may be.
         let color = Color::LinearRgba(LinearRgba::new(1.3, 0.2, 0.0, 1.0));
