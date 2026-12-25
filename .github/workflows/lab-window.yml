@@ -1,0 +1,136 @@
+# Opens a desktop version that an earlier run built in a real window, in short steps. Throwaway: this branch is written anew for every run and never merged.
+name: Desktop window
+
+on:
+  push:
+    branches: ['lab/measure-**']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  look:
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: desk-programs
+          path: desk/bin
+          run-id: 51771882111
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: staged-art
+          path: art
+          run-id: 51667220539
+          github-token: ${{ github.token }}
+      - run: |
+          tar -C desk -xf art/staged.tar && rm art/staged.tar
+          for bin in desk/bin/*/; do ln -sfn "$PWD/desk/staged" "${bin}assets"; chmod +x "${bin}client"; done
+          mkdir -p desk/results desk/logs desk/shots; chmod +x desk/hooks/*
+      - name: Machine
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: zsh {0}
+        run: |
+          sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu; system_profiler SPDisplaysDataType | head -30
+          printf 'import Metal\nprint("Metal:", MTLCreateSystemDefaultDevice()?.name ?? "none")\n' > metal.swift; swiftc metal.swift -o metal && ./metal
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: desk-results-0
+          path: |
+            desk/results
+            desk/logs
+            desk/shots
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Without a window
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 4
+        shell: zsh {0}
+        run: |
+          cd desk; LIMIT=150 hooks/run.sh threads battle DESK_SIZE=1200x700 DESK_FRAMES=40 | tee results/no-window.txt; tail -15 logs/*.log
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: desk-results-1
+          path: |
+            desk/results
+            desk/logs
+            desk/shots
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: In a window
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 4
+        shell: zsh {0}
+        run: |
+          cd desk; (sleep 40; /usr/bin/perl -e 'alarm shift; exec @ARGV' 10 screencapture -x shots/open.png; echo "picture $?") & LIMIT=150 hooks/run.sh threads battle DESK_SIZE=1200x700 DESK_WINDOW=15 | tee results/window.txt; wait; tail -15 logs/*.log | tail -20
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: desk-results-2
+          path: |
+            desk/results
+            desk/logs
+            desk/shots
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Another size
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: zsh {0}
+        run: |
+          cd desk; hooks/resize.sh results/window3.txt threads; cat results/window3.txt
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: desk-results-3
+          path: |
+            desk/results
+            desk/logs
+            desk/shots
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Covered and hidden
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: zsh {0}
+        run: |
+          cd desk; hooks/window.sh results/window3.txt threads; tail -30 results/window3.txt
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: desk-results-4
+          path: |
+            desk/results
+            desk/logs
+            desk/shots
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Full screen and the Dock
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: zsh {0}
+        run: |
+          cd desk; hooks/states.sh results/window3.txt threads; tail -30 results/window3.txt
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: desk-results-5
+          path: |
+            desk/results
+            desk/logs
+            desk/shots
+          retention-days: 3
+          if-no-files-found: ignore
