@@ -309,7 +309,8 @@ impl<'a> Turn<'a> {
             .sky
             .squadrons
             .iter()
-            .filter(|s| s.base == Some(base.id))
+            // Not those it remembers flying from an airfield it has taken since.
+            .filter(|s| s.owner == self.player && s.base == Some(base.id))
             .count();
         (housed as u32) < berths
     }
@@ -761,8 +762,11 @@ impl<'a> Turn<'a> {
         if !waits {
             return Progress::Underway;
         }
+        let def = self.rules.data.unit_defs.for_type(kind);
+        let crews = def.map_or(0, |def| def.population);
+        let room = self.committed_population() + crews <= self.state.population_cap;
         match self.price_of(kind) {
-            Some(price) if !self.budget.can_afford(&price) => self.save_for(price),
+            Some(price) if room && !self.budget.can_afford(&price) => self.save_for(price),
             _ => Progress::OutOfReach,
         }
     }

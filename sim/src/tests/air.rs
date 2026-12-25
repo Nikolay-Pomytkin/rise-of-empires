@@ -926,6 +926,43 @@ fn cover_meets_raiders_and_shields_what_is_under_it() {
 }
 
 #[test]
+fn nobody_goes_up_against_a_raid_of_their_own_on_what_they_have_just_taken() {
+    // An army and a raid go for the same city, and the army has it while the
+    // raiders are still on their way. Squadrons of the same side live near it
+    // and circle over it.
+    let (mut runtime, bases) = air_match("industrial_age");
+    let place = afield(&mut runtime, &bases, 60.0);
+    let city = building(&mut runtime, BuildingType::TownCenter, RIVAL, place);
+    step(&mut runtime, 1);
+    let mark = (place.0 + 8.0, place.1);
+    let castle = building(&mut runtime, BuildingType::Castle, RIVAL, mark);
+    let (base, raiders) = airfield(&mut runtime, ME, bases[0].start, 1);
+    let (_, guard) = airfield(&mut runtime, ME, (place.0, place.1 - 30.0), 1);
+    let (watch, patrol) = airfield(&mut runtime, ME, (place.0, place.1 + 45.0), 1);
+    order(&mut runtime, ME, cover(&[watch], mark));
+    step(&mut runtime, 20 * 8);
+    order(&mut runtime, ME, raid(&[base], mark));
+    until(&mut runtime, 20 * 10, |r| {
+        let (x, z) = at(r, raiders[0]);
+        shared::distance(x, z, mark.0, mark.1) < 40.0
+    });
+    assert_eq!(air(&runtime, raiders[0]).unwrap().target, Some(castle));
+    fell(&mut runtime, city, ME);
+    step(&mut runtime, 1);
+    assert_eq!(entity(&runtime, castle).unwrap().owner, Some(ME));
+    for tick in 1..=20 * 5 {
+        step(&mut runtime, 1);
+        assert_eq!(
+            phase(&runtime, guard[0]),
+            Some(AirPhase::Ready),
+            "tick {tick}"
+        );
+        let after = air(&runtime, patrol[0]).unwrap().target;
+        assert_eq!(after, None, "tick {tick}");
+    }
+}
+
+#[test]
 fn bombs_never_take_a_city_and_the_soldier_who_does_gets_it() {
     let (mut runtime, bases) = air_match("industrial_age");
     let place = afield(&mut runtime, &bases, 60.0);
