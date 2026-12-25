@@ -1,0 +1,223 @@
+//! Which unit sheets on their way are wanted first, by what the player can
+//! see (`render::sheets`).
+use std::collections::HashSet;
+
+use bevy::prelude::*;
+
+use super::{CitizenVisual, SimVisual};
+use crate::camera::MainCamera;
+use crate::overlays::{camera_view, Silhouette};
+use crate::render::{ArtAssets, Drawn, MatchArtLoading};
+
+/// About how far a unit reaches from its ground point, in world px.
+const REACH: f32 = 96.0;
+
+/// Put the sheets on their way in order ([`ArtAssets::rank_sheets`]), and
+/// have a match that is opening wait for the ones in view.
+pub(super) fn rank_sheets(
+    art: Option<ResMut<ArtAssets>>,
+    loading: Res<MatchArtLoading>,
+    camera: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
+    units: Query<(Entity, &SimVisual, &Transform, &CitizenVisual)>,
+    silhouettes: Query<(&Silhouette, &Visibility)>,
+) {
+    let opening = loading.opening();
+    let Some(mut art) = art.filter(|art| art.ranks_sheets(opening)) else {
+        return;
+    };
+    let view = camera_view(&camera, REACH);
+    let behind: HashSet<Entity> = silhouettes
+        .iter()
+        .filter(|(_, visibility)| **visibility != Visibility::Hidden)
+        .map(|(silhouette, _)| silhouette.unit)
+        .collect();
+    let mut drawn = HashSet::new();
+    for (root, visual, transform, unit) in &units {
+        if !visual.revealed {
+            continue;
+        }
+        let at = transform.translation.truncate();
+        let now = Drawn {
+            kind: unit.kind,
+            culture: unit.culture,
+            era: unit.era,
+            anim: unit.anim,
+            in_view: view.is_none_or(|view| view.contains(at)),
+            behind: behind.contains(&root),
+            stands_in: false,
+        };
+        drawn.insert(now);
+        if let Some(era) = unit.next_era {
+            drawn.insert(Drawn {
+                era,
+                stands_in: true,
+                ..now
+            });
+        }
+    }
+    // Which sheets come first changes nothing for whoever watches the art.
+    art.bypass_change_detection().rank_sheets(&drawn, opening);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::crops::FarmStages;
+    use crate::game_state::{GameState, PlayerCultures};
+    use crate::input::{InputState, SelectionState};
+    use crate::overlays::{sync_team_layers, TeamLayer};
+    use crate::presentation::{sync_presentation, VisualMap};
+    use crate::render::{curved_walls::CurvedWallNetwork, load_art_assets, HealthBarArt};
+    use crate::render::{CitizenAnim, CitizenArt, Layered};
+    use crate::session::{SimSession, DEFAULT_SEED, DEFAULT_TICK_RATE};
+    use crate::settings::Settings;
+    use shared::{AgeId, Culture, EntityId, EntityType, PlayerId, UnitType};
+
+    /// A citizen of Antiquity, whose sheets come when the test says so.
+    struct Page {
+        app: App,
+        citizen: EntityId,
+    }
+
+    impl Page {
+        fn new() -> Self {
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+                .init_asset::<Image>()
+                .init_asset::<TextureAtlasLayout>()
+                .init_resource::<VisualMap>()
+                .init_resource::<HealthBarArt>()
+                .init_resource::<FarmStages>()
+                .init_resource::<SelectionState>()
+                .init_resource::<PlayerCultures>()
+                .init_resource::<InputState>()
+                .init_resource::<Settings>()
+                .init_resource::<CurvedWallNetwork>()
+                .init_resource::<MatchArtLoading>()
+                .insert_resource(State::new(GameState::InGame))
+                .add_systems(Startup, load_art_assets);
+            app.update();
+            let mut session = SimSession::default();
+            let setup = shared::SkirmishSetup::default();
+            session.start_skirmish(DEFAULT_TICK_RATE, DEFAULT_SEED, &setup);
+            let snapshot = session.current.as_mut().unwrap();
+            let is_citizen = EntityType::Unit(UnitType::Citizen);
+            snapshot
+                .entities
+                .retain(|e| e.entity_type == is_citizen && e.owner == Some(PlayerId(1)));
+            snapshot.entities.truncate(1);
+            let citizen = snapshot.entities[0].id;
+            let world = app.world_mut();
+            world.insert_non_send(session);
+            app.add_systems(
+                Update,
+                (sync_presentation, sync_team_layers, rank_sheets).chain(),
+            );
+            let mut page = Self { app, citizen };
+            page.load(&[1]);
+            page
+        }
+
+        /// The looks of these eras and no others.
+        fn load(&mut self, eras: &[u8]) {
+            let world = self.app.world_mut();
+            let server = world.resource::<AssetServer>().clone();
+            world.resource_scope(|world, mut layouts: Mut<Assets<TextureAtlasLayout>>| {
+                let pairs: Vec<_> = eras.iter().map(|&era| (Culture::European, era)).collect();
+                let mut art = world.resource_mut::<ArtAssets>();
+                art.load_looks(&pairs, eras, false, &server, &mut layouts);
+            });
+        }
+
+        fn look(&self, era: u8) -> &CitizenArt {
+            let art = self.app.world().resource::<ArtAssets>();
+            art.unit(UnitType::Citizen, Culture::European, era).unwrap()
+        }
+
+        fn clip(&self, era: u8, anim: CitizenAnim) -> Layered {
+            self.look(era).anim(anim).layers.clone()
+        }
+
+        fn arrive(&mut self, layers: &Layered) {
+            self.app
+                .world_mut()
+                .resource_mut::<ArtAssets>()
+                .arrive(layers);
+        }
+
+        fn reach_the_middle_ages(&mut self) {
+            let mut session = self.app.world_mut().non_send_mut::<SimSession>();
+            let session = &mut *session;
+            let snapshot = session.current.as_mut().unwrap();
+            for player in &mut snapshot.players {
+                player.current_age = AgeId::new("medieval_age");
+            }
+            session.info.as_mut().unwrap().observe(snapshot);
+        }
+
+        /// The images of its body and its team colours, a frame later.
+        fn drawn(&mut self) -> (AssetId<Image>, AssetId<Image>) {
+            self.app.update();
+            let world = self.app.world_mut();
+            let root = world.resource::<VisualMap>().root(self.citizen).unwrap();
+            let body = world.get::<Sprite>(root).unwrap().image.id();
+            let mut layers = world.query_filtered::<(&ChildOf, &Sprite), With<TeamLayer>>();
+            let mut team = layers.iter(world).filter(|(of, _)| of.parent() == root);
+            (body, team.next().unwrap().1.image.id())
+        }
+    }
+
+    fn images(layers: &Layered) -> (AssetId<Image>, AssetId<Image>) {
+        (layers.base.id(), layers.team.as_ref().unwrap().id())
+    }
+
+    #[test]
+    fn a_unit_keeps_its_old_look_until_there_is_any_of_the_new_one() {
+        let mut page = Page::new();
+        let old = page.clip(1, CitizenAnim::Idle);
+        page.arrive(&old);
+        assert_eq!(page.drawn(), images(&old));
+        // The new look is asked for while the empire advances.
+        page.load(&[1, 2]);
+        assert_eq!(page.drawn(), images(&old));
+        page.reach_the_middle_ages();
+        assert_eq!(page.drawn(), images(&old));
+        assert_eq!(page.drawn(), images(&old));
+        // Any of it will do to change into, and then its own.
+        let walk = page.clip(2, CitizenAnim::Walk);
+        page.arrive(&walk);
+        assert_eq!(page.drawn(), images(&walk));
+        let idle = page.clip(2, CitizenAnim::Idle);
+        page.arrive(&idle);
+        assert_eq!(page.drawn(), images(&idle));
+    }
+
+    #[test]
+    fn a_unit_whose_old_look_is_gone_stays_as_it_was_last_drawn() {
+        let mut page = Page::new();
+        let old = page.clip(1, CitizenAnim::Idle);
+        page.arrive(&old);
+        assert_eq!(page.drawn(), images(&old));
+        page.reach_the_middle_ages();
+        page.load(&[2]);
+        for _ in 0..3 {
+            assert_eq!(page.drawn(), images(&old));
+        }
+        let idle = page.clip(2, CitizenAnim::Idle);
+        page.arrive(&idle);
+        assert_eq!(page.drawn(), images(&idle));
+    }
+
+    #[test]
+    fn a_unit_nobody_has_seen_yet_is_drawn_as_soon_as_its_body_comes() {
+        let mut page = Page::new();
+        let own = page.clip(1, CitizenAnim::Idle);
+        // With nothing to stand in for it, its own sheet is on the sprite, to
+        // show in the frame that it comes.
+        assert_eq!(page.drawn(), images(&own));
+        page.arrive(&page.clip(1, CitizenAnim::Chop));
+        assert_eq!(page.drawn(), images(&page.clip(1, CitizenAnim::Chop)));
+        page.arrive(&own);
+        assert_eq!(page.drawn(), images(&own));
+    }
+}

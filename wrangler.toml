@@ -1,4 +1,0 @@
-# GitHub Actions publishes the checked site from main. Pages Git builds are disabled.
-name = "rise-of-empires"
-pages_build_output_dir = "client/dist"
-compatibility_date = "2026-11-30"
