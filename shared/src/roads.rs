@@ -42,10 +42,11 @@
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
+use std::sync::Arc;
 
 use crate::hash::StateHasher;
 use crate::ids::PlayerId;
-use crate::map::GameMap;
+use crate::map::{GameMap, Terrain};
 use crate::placement::footprint_tiles;
 use crate::resources::ResourceType;
 use crate::territory::{Claim, Territory};
@@ -113,13 +114,35 @@ impl Barrier {
     }
 }
 
+/// The tiles trees and mountain peaks stand on, sorted. There are thousands
+/// and they never change in a match, so whoever lays roads again and again
+/// sorts them once ([`RoadInputs::among`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RoadNodes(Arc<Vec<(i32, i32)>>);
+
+impl RoadNodes {
+    /// The tiles of these resource nodes (type and centre), in any order.
+    /// Only solid ones count: fish sites are out on the water.
+    pub fn new(nodes: impl IntoIterator<Item = (ResourceType, f32, f32)>) -> Self {
+        let mut tiles: Vec<(i32, i32)> = nodes
+            .into_iter()
+            .filter(|&(resource, x, z)| {
+                resource.solid_half() > 0.0 && x.is_finite() && z.is_finite()
+            })
+            .flat_map(|(resource, x, z)| footprint_tiles(resource.footprint(), x, z))
+            .collect();
+        tiles.sort_unstable();
+        tiles.dedup();
+        Self(Arc::new(tiles))
+    }
+}
+
 /// Everything besides the map and the borders that roads depend on.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RoadInputs {
     /// Sorted by id.
     sites: Vec<RoadSite>,
-    /// Tiles a tree or a mountain peak stands on, sorted.
-    nodes: Vec<(i32, i32)>,
+    nodes: RoadNodes,
     /// Trade roads: pairs of building ids, the lower first, sorted.
     trade: Vec<(u64, u64)>,
 }
@@ -131,20 +154,16 @@ impl RoadInputs {
         sites: impl IntoIterator<Item = RoadSite>,
         nodes: impl IntoIterator<Item = (ResourceType, f32, f32)>,
     ) -> Self {
+        Self::among(RoadNodes::new(nodes), sites)
+    }
+
+    /// The same for resource nodes whose tiles are known.
+    pub fn among(nodes: RoadNodes, sites: impl IntoIterator<Item = RoadSite>) -> Self {
         let mut sites: Vec<RoadSite> = sites
             .into_iter()
             .filter(|site| site.x.is_finite() && site.z.is_finite())
             .collect();
         sites.sort_by_key(|site| site.id);
-        let mut nodes: Vec<(i32, i32)> = nodes
-            .into_iter()
-            .filter(|&(resource, x, z)| {
-                resource.solid_half() > 0.0 && x.is_finite() && z.is_finite()
-            })
-            .flat_map(|(resource, x, z)| footprint_tiles(resource.footprint(), x, z))
-            .collect();
-        nodes.sort_unstable();
-        nodes.dedup();
         Self {
             sites,
             nodes,
@@ -176,7 +195,7 @@ impl RoadInputs {
 
     /// The tiles solid resource nodes stand on (trees, peaks), sorted.
     pub fn nodes(&self) -> &[(i32, i32)] {
-        &self.nodes
+        &self.nodes.0
     }
 }
 
@@ -243,6 +262,13 @@ impl RoadFingerprint {
                 u64::from(z.to_bits()),
             ]);
         }
+    }
+
+    /// Add everything that `other` is of.
+    pub fn add_all(&mut self, other: &Self) {
+        self.count += other.count;
+        self.sum = self.sum.wrapping_add(other.sum);
+        self.xor ^= other.xor;
     }
 
     fn add(&mut self, parts: &[u64]) {
@@ -447,7 +473,8 @@ impl RoadNetwork {
     /// building or two changed. Late in a match a new building otherwise costs
     /// a search for every building there is. A search depends only on the
     /// tiles it may use, so each joining road stays as it was unless one of
-    /// those is different by the time it is laid.
+    /// those is different by the time it is laid, and better for a road than
+    /// before or part of this one ([`Known::route`]).
     pub fn compute_after(
         before: &Self,
         map: &GameMap,
@@ -480,7 +507,7 @@ impl RoadNetwork {
                 }
             }
         }
-        for &(x, z) in &inputs.nodes {
+        for &(x, z) in inputs.nodes() {
             if let Some(i) = grid.index(x, z) {
                 ground.tiles[i] = Ground::TAKEN;
             }
@@ -517,6 +544,7 @@ impl RoadNetwork {
         let rings = ground.tiles.clone();
         let same_map = before.map_digest == map.digest() && before.half == map.half();
         let mut known = same_map.then(|| Known::new(before, &rings));
+        let mut space = Space::default();
         let mut routes = Vec::new();
         let mut connect = |ground: &mut Ground, key: RouteKey, from: Rect, to: Rect| {
             let style = match key {
@@ -530,7 +558,7 @@ impl RoadNetwork {
                 key,
                 from,
                 to,
-                tiles: search(ground, from, to, style),
+                tiles: search(ground, &mut space, from, to, style),
             });
             let destination = match key {
                 RouteKey::Town(id) => Some(id),
@@ -615,25 +643,25 @@ impl RoadNetwork {
     }
 
     /// Road on the tiles at these indices, in any order.
-    fn with_tiles(grid: Grid, mut laid: Vec<usize>) -> Self {
-        laid.sort_unstable();
-        laid.dedup();
-        let mut bits = vec![0u64; grid.len().div_ceil(64)];
-        let mut h = StateHasher::new();
-        h.i32(grid.half);
-        h.len(laid.len());
-        for &i in &laid {
-            bits[i / 64] |= 1 << (i % 64);
-            h.u32(i as u32);
-        }
-        Self {
+    fn with_tiles(grid: Grid, laid: Vec<usize>) -> Self {
+        let mut network = Self {
             half: grid.half,
             side: grid.side,
-            bits,
-            count: laid.len(),
-            digest: h.finish(),
+            bits: vec![0; grid.len().div_ceil(64)],
             ..Self::default()
+        };
+        for i in laid {
+            network.bits[i / 64] |= 1 << (i % 64);
         }
+        network.count = network.bits.iter().map(|b| b.count_ones() as usize).sum();
+        let mut h = StateHasher::new();
+        h.i32(grid.half);
+        h.len(network.count);
+        for i in network.indices() {
+            h.u32(i as u32);
+        }
+        network.digest = h.finish();
+        network
     }
 
     /// Whether these are the roads for `map`, `territory` and `inputs`, so
@@ -725,9 +753,10 @@ impl RoadNetwork {
 
     fn indices(&self) -> impl Iterator<Item = usize> + '_ {
         self.bits.iter().enumerate().flat_map(|(word, &bits)| {
-            (0..64)
-                .filter(move |bit| bits >> bit & 1 == 1)
-                .map(move |bit| word * 64 + bit)
+            // Each time without the lowest one left.
+            std::iter::successors(Some(bits), |&left| left.checked_sub(1).map(|b| b & left))
+                .take_while(|&left| left != 0)
+                .map(move |left| word * 64 + left.trailing_zeros() as usize)
         })
     }
 }
@@ -755,7 +784,7 @@ impl Ground<'_> {
     fn open(&self, x: i32, z: i32) -> Option<usize> {
         self.grid
             .index(x, z)
-            .filter(|&i| self.tiles[i] != Self::TAKEN && self.map.is_land(x as f32, z as f32))
+            .filter(|&i| self.tiles[i] != Self::TAKEN && self.map.terrain(x, z) == Terrain::Land)
     }
 
     fn lay(&mut self, i: usize) {
@@ -791,10 +820,54 @@ struct Style {
     margin: i32,
     /// What a turn costs.
     turn: u32,
-    /// The line it keeps to, if any: its two ends, in doubled tiles (the
-    /// sums of a footprint's first and last tiles), so a footprint's centre
-    /// is whole.
-    line: Option<((i64, i64), (i64, i64))>,
+    /// The line it keeps to, if any.
+    line: Option<Line>,
+}
+
+/// The straight line between two footprints.
+#[derive(Clone, Copy)]
+struct Line {
+    /// Where it starts and how far it goes, in doubled tiles (the sums of a
+    /// footprint's first and last tiles), so a footprint's centre is whole.
+    from: (i64, i64),
+    by: (i64, i64),
+    /// The square of twice its length, and the first whole number above twice
+    /// its length: what [`Self::tiles_off`] divides by.
+    twice2: u64,
+    above_twice: u64,
+}
+
+impl Line {
+    fn between(from: Rect, to: Rect) -> Option<Self> {
+        let centre = |r: Rect| (i64::from(r.x0 + r.x1), i64::from(r.z0 + r.z1));
+        let (from, to) = (centre(from), centre(to));
+        let by = (to.0 - from.0, to.1 - from.1);
+        let twice2 = 4 * (by.0 * by.0 + by.1 * by.1) as u64;
+        (twice2 != 0).then_some(Self {
+            from,
+            by,
+            twice2,
+            above_twice: twice2.isqrt() + 1,
+        })
+    }
+
+    /// How many whole tiles (x, z) lies off it.
+    fn tiles_off(self, x: i32, z: i32) -> u64 {
+        // In doubled tiles: the cross product is twice the distance in tiles
+        // times the length.
+        let (px, pz) = (
+            2 * i64::from(x) - self.from.0,
+            2 * i64::from(z) - self.from.1,
+        );
+        let cross = (self.by.0 * pz - self.by.1 * px).unsigned_abs();
+        // Divided by a little too much, it can come out one tile short.
+        let mut tiles = cross / self.above_twice;
+        let square = |n: u64| u128::from(n) * u128::from(n);
+        while square(tiles + 1) * u128::from(self.twice2) <= square(cross) {
+            tiles += 1;
+        }
+        tiles
+    }
 }
 
 impl Style {
@@ -807,11 +880,10 @@ impl Style {
 
     /// A trade road between the trade posts covering `from` and `to`.
     fn trade(from: Rect, to: Rect) -> Self {
-        let centre = |r: Rect| (i64::from(r.x0 + r.x1), i64::from(r.z0 + r.z1));
         Style {
             margin: TRADE_SEARCH_MARGIN,
             turn: 0,
-            line: Some((centre(from), centre(to))),
+            line: Line::between(from, to),
         }
     }
 
@@ -823,19 +895,8 @@ impl Style {
     /// The extra cost of a new tile at (x, z): [`DEVIATION_COST`] for each
     /// whole tile it lies off the line.
     fn off_line(self, x: i32, z: i32) -> u32 {
-        let Some(((ax, az), (bx, bz))) = self.line else {
-            return 0;
-        };
-        let (dx, dz) = (bx - ax, bz - az);
-        let length2 = (dx * dx + dz * dz) as u64;
-        if length2 == 0 {
-            return 0;
-        }
-        // In doubled tiles: twice the distance, by the cross product.
-        let (px, pz) = (2 * i64::from(x) - ax, 2 * i64::from(z) - az);
-        let cross = (dx * pz - dz * px).unsigned_abs();
-        let doubled = (u128::from(cross) * u128::from(cross) / u128::from(length2)).isqrt();
-        let tiles = u32::try_from(doubled / 2).unwrap_or(u32::MAX);
+        let tiles = self.line.map_or(0, |line| line.tiles_off(x, z));
+        let tiles = u32::try_from(tiles).unwrap_or(u32::MAX);
         tiles.saturating_mul(DEVIATION_COST)
     }
 }
@@ -874,20 +935,34 @@ struct Known<'a> {
 
 impl<'a> Known<'a> {
     fn new(before: &'a RoadNetwork, rings: &[u8]) -> Self {
-        let changed = before.rings.iter().zip(rings).enumerate();
+        // Most of the map is the same, and quickly passed over in one piece.
+        const PIECE: usize = 64;
+        let pieces = before.rings.chunks(PIECE).zip(rings.chunks(PIECE));
+        let changed = pieces
+            .enumerate()
+            .filter(|(_, (was, is))| was != is)
+            .flat_map(|(at, (was, is))| {
+                let changed = (0..was.len()).filter(move |&i| was[i] != is[i]);
+                changed.map(move |i| at * PIECE + i)
+            })
+            .collect();
         Self {
             routes: before.routes.iter().peekable(),
             tiles: before.rings.clone(),
-            changed: changed
-                .filter(|(_, (was, is))| was != is)
-                .map(|(i, _)| i)
-                .collect(),
+            changed,
         }
     }
 
     /// The road for `key` as it was, if a search on `ground` could only find
-    /// the same: it joins the same two places and nothing has changed on the
-    /// tiles it may use.
+    /// the same: it joins the same two places, and nothing has changed on the
+    /// tiles it may use, or only for the worse on some it doesn't.
+    ///
+    /// Of two ways that cost the same, a search takes the one it comes to
+    /// first. A tile that is now taken, or road no more, makes the ways over
+    /// it dearer and has the search come to them later, if at all. So the
+    /// way it took before is still the cheapest, and it still comes to that
+    /// first. A foundation laid in the country between two cities leaves the
+    /// trade road past it alone.
     fn route(
         &mut self,
         ground: &Ground,
@@ -907,7 +982,8 @@ impl<'a> Known<'a> {
             && route.to == to
             && !self.changed.iter().any(|&i| {
                 let (x, z) = ground.grid.tile(i);
-                area.contains(x, z)
+                let worse = ground.tiles[i] == Ground::TAKEN || self.tiles[i] == Ground::ROAD;
+                area.contains(x, z) && !(worse && !route.tiles.contains(&(i as u32)))
             });
         self.lay(ground, route);
         same.then(|| route.clone())
@@ -932,109 +1008,163 @@ impl<'a> Known<'a> {
     }
 }
 
+/// What a search for a road knows of one place it can be at: a tile, and
+/// where turns cost something, the way it came onto it.
+#[derive(Clone, Copy)]
+struct Reached {
+    /// The least it costs to get there.
+    cost: u32,
+    /// The place before it, or [`NOWHERE`].
+    from: u32,
+    /// The way it comes onto the tile, in [`DIRECTIONS`], or [`START`].
+    way: u8,
+    /// Whether the search has gone on from there.
+    done: bool,
+}
+
+/// No place: a road starts here.
+const NOWHERE: u32 = u32::MAX;
+/// A step onto a tile where no road may go.
+const CLOSED: u32 = u32::MAX;
+/// How many bits of a number in the queue tell the place, and how many the
+/// estimate of what is left. The rest are for the total.
+const PLACE_BITS: u32 = 22;
+const LEFT_BITS: u32 = 14;
+
+/// The working space of a search, kept for the next.
+#[derive(Default)]
+struct Space {
+    reached: Vec<Reached>,
+    /// What a step onto each tile costs, without the turn: 0 while nobody
+    /// has asked, [`CLOSED`] where no road may go.
+    steps: Vec<u32>,
+    /// By estimated total, then what is left of that, then the place, all in
+    /// one number.
+    open: BinaryHeap<Reverse<u64>>,
+}
+
+impl Space {
+    fn begin(&mut self, places: usize, tiles: usize) {
+        assert!(places <= 1 << PLACE_BITS, "a road over too much ground");
+        let nothing = Reached {
+            cost: u32::MAX,
+            from: NOWHERE,
+            way: START as u8,
+            done: false,
+        };
+        self.reached.clear();
+        self.reached.resize(places, nothing);
+        self.steps.clear();
+        self.steps.resize(tiles, 0);
+        self.open.clear();
+    }
+
+    fn queue(&mut self, cost: u32, left: u32, place: usize) {
+        let total = u64::from(cost + left);
+        debug_assert!(total >> (u64::BITS - LEFT_BITS - PLACE_BITS) == 0 && left >> LEFT_BITS == 0);
+        let key = total << (LEFT_BITS + PLACE_BITS) | u64::from(left) << PLACE_BITS;
+        self.open.push(Reverse(key | place as u64));
+    }
+}
+
 /// The cheapest road from the ring round `from` to the ring round `to`, over
 /// open ground, within the style's margin of the two: the indices of its
 /// tiles from `to` back to `from`, or none if there is no way.
-fn search(ground: &Ground, from: Rect, to: Rect, style: Style) -> Vec<u32> {
+///
+/// Where turns cost something, a tile is as many places as there are ways
+/// onto it. Where they don't, it is one, and that finds the same road: the
+/// ways onto a tile that cost the same are gone on from in their order, and
+/// all but the first for nothing.
+fn search(ground: &Ground, space: &mut Space, from: Rect, to: Rect, style: Style) -> Vec<u32> {
     #[cfg(test)]
     tests::SEARCHES.with(|count| count.set(count.get() + 1));
     let grid = ground.grid;
     let area = style.area(from, to, grid);
     let width = area.width();
     let tiles = width * area.height();
-    if tiles == 0 {
-        return Vec::new();
-    }
-    let local = |x: i32, z: i32| (z - area.z0) as usize * width + (x - area.x0) as usize;
-    let open_tile = |x: i32, z: i32| -> Option<usize> {
-        if !area.contains(x, z) {
-            return None;
-        }
-        ground.open(x, z)
-    };
-
-    let mut goal = vec![false; tiles];
-    let mut any_goal = false;
-    for (x, z) in to.ring() {
-        if open_tile(x, z).is_some() {
-            goal[local(x, z)] = true;
-            any_goal = true;
-        }
-    }
-    if !any_goal {
+    let open = |(x, z): (i32, i32)| area.contains(x, z) && ground.open(x, z).is_some();
+    if tiles == 0 || !to.ring().any(open) {
         return Vec::new();
     }
     // Never more than the real cost: every step costs at least a reused
     // tile, and a goal is no nearer than the ring's outer edge.
     let target = to.grow(1);
     let estimate = |x: i32, z: i32| target.steps_to(x, z) * ROAD_REUSE_COST;
+    let headings = if style.turn == 0 { 1 } else { HEADINGS };
+    let local = |x: i32, z: i32| (z - area.z0) as usize * width + (x - area.x0) as usize;
+    let tile_of = |place: usize| {
+        let tile = (place / headings) as u32;
+        let (x, z) = (tile % width as u32, tile / width as u32);
+        (area.x0 + x as i32, area.z0 + z as i32)
+    };
 
-    // States are (tile, heading): the turn cost depends on the way in.
-    let mut best = vec![u32::MAX; tiles * HEADINGS];
-    let mut came_from = vec![u32::MAX; tiles * HEADINGS];
-    // (estimated total, estimate to go, state): ties go to the state nearer
-    // the goal, then the lowest state.
-    let mut open = BinaryHeap::new();
-    for (x, z) in from.ring() {
-        if open_tile(x, z).is_some() {
-            let state = local(x, z) * HEADINGS + START;
-            best[state] = 0;
-            let to_go = estimate(x, z);
-            open.push(Reverse((to_go, to_go, state as u32)));
-        }
+    space.begin(tiles * headings, tiles);
+    // Ties go to the place nearer the goal, then the lowest.
+    for (x, z) in from.ring().filter(|&tile| open(tile)) {
+        let place = local(x, z) * headings + if headings == 1 { 0 } else { START };
+        space.reached[place].cost = 0;
+        space.queue(0, estimate(x, z), place);
     }
 
-    while let Some(Reverse((total, to_go, state))) = open.pop() {
-        let state = state as usize;
-        let cost = total - to_go;
-        if cost > best[state] {
+    while let Some(Reverse(key)) = space.open.pop() {
+        let place = (key & ((1 << PLACE_BITS) - 1)) as usize;
+        // Queued again since, at a lower cost: gone on from already.
+        if std::mem::replace(&mut space.reached[place].done, true) {
             continue;
         }
-        let (tile, heading) = (state / HEADINGS, state % HEADINGS);
-        if goal[tile] {
+        let here = space.reached[place];
+        let (x, z) = tile_of(place);
+        if target.contains(x, z) && !to.contains(x, z) {
             // Walk back to the start.
             let mut route = Vec::new();
-            let mut at = state;
+            let mut at = place;
             loop {
-                let tile = at / HEADINGS;
-                let (x, z) = (
-                    area.x0 + (tile % width) as i32,
-                    area.z0 + (tile / width) as i32,
-                );
+                let (x, z) = tile_of(at);
                 route.extend(grid.index(x, z).map(|i| i as u32));
-                match came_from[at] {
-                    u32::MAX => break,
+                match space.reached[at].from {
+                    NOWHERE => return route,
                     previous => at = previous as usize,
                 }
             }
-            return route;
         }
-        let (x, z) = (
-            area.x0 + (tile % width) as i32,
-            area.z0 + (tile / width) as i32,
-        );
-        for (way, (dx, dz)) in DIRECTIONS.iter().enumerate() {
+        for (way, (dx, dz)) in DIRECTIONS.into_iter().enumerate() {
             let (nx, nz) = (x + dx, z + dz);
-            let Some(i) = open_tile(nx, nz) else {
+            if !area.contains(nx, nz) {
                 continue;
-            };
-            let mut step = if ground.tiles[i] == Ground::ROAD {
-                ROAD_REUSE_COST
-            } else {
-                NEW_ROAD_COST + style.off_line(nx, nz)
-            };
+            }
+            let tile = local(nx, nz);
+            if space.steps[tile] == 0 {
+                space.steps[tile] = match ground.open(nx, nz) {
+                    None => CLOSED,
+                    Some(i) if ground.tiles[i] == Ground::ROAD => ROAD_REUSE_COST,
+                    Some(_) => NEW_ROAD_COST + style.off_line(nx, nz),
+                };
+            }
+            let mut step = space.steps[tile];
+            if step == CLOSED {
+                continue;
+            }
+            let heading = usize::from(here.way);
             if heading != START && heading != way {
                 step += style.turn;
             }
-            let next = local(nx, nz) * HEADINGS + way;
-            let through = cost + step;
-            if through >= best[next] {
-                continue;
+            let next = tile * headings + if headings == 1 { 0 } else { way };
+            let through = here.cost + step;
+            let known = &mut space.reached[next];
+            let better = through < known.cost;
+            // As good, and it would be first in the queue.
+            let first = through == known.cost && !known.done && way < usize::from(known.way);
+            if better || first {
+                *known = Reached {
+                    cost: through,
+                    from: place as u32,
+                    way: way as u8,
+                    done: false,
+                };
             }
-            best[next] = through;
-            came_from[next] = state as u32;
-            let to_go = estimate(nx, nz);
-            open.push(Reverse((through + to_go, to_go, next as u32)));
+            if better {
+                space.queue(through, estimate(nx, nz), next);
+            }
         }
     }
     Vec::new()
@@ -1042,6 +1172,8 @@ fn search(ground: &Ground, from: Rect, to: Rect, style: Style) -> Vec<u32> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
     use super::*;
     use crate::map::MapKind;
 
@@ -1599,6 +1731,171 @@ mod tests {
             searches * 2 < fresh_searches,
             "{searches} of {fresh_searches}"
         );
+    }
+
+    #[test]
+    fn a_foundation_moves_only_the_roads_it_is_laid_on() {
+        // A trade road between two markets far apart. A site in the country
+        // between them takes ground a search looks at, but not the road's.
+        let (map, mut sites, before) = trade_town(&[(3, 4)], true);
+        let territory = Territory::compute(map.half(), &before.claims);
+        let mut lay = |x: i32, z: i32, finished: bool| {
+            sites.truncate(4);
+            sites.push(RoadSite {
+                finished,
+                ..site(9, x as f32, z as f32, 1)
+            });
+            let inputs = RoadInputs::new(sites.iter().copied(), [])
+                .with_trade_roads(before.inputs.trade.clone());
+            SEARCHES.set(0);
+            let after =
+                RoadNetwork::compute_after(&before, &map, &territory, inputs.clone(), |_, _| {});
+            let searches = SEARCHES.get();
+            assert_eq!(after, RoadNetwork::compute(&map, &territory, inputs));
+            searches
+        };
+        let trade = before.routes.last().unwrap();
+        assert_eq!(trade.key, RouteKey::Trade(3, 4));
+        let grid = Grid::new(map.half());
+        let way: Vec<(i32, i32)> = trade.tiles.iter().map(|&i| grid.tile(i as usize)).collect();
+        let (x, z) = way[way.len() / 2];
+        let beside = [(0, 1), (1, 0), (0, -1), (-1, 0)]
+            .into_iter()
+            .map(|(dx, dz)| (x + dx, z + dz))
+            .find(|tile| !way.contains(tile))
+            .unwrap();
+        assert_eq!(lay(beside.0, beside.1, false), 0);
+        assert_eq!(lay(x, z, false), 1);
+        // Finished, it has a road round it that might be a way for others.
+        assert!(lay(beside.0, beside.1, true) >= 1);
+    }
+
+    /// The search written down plainly: a place for every way onto a tile,
+    /// whatever turns cost, and every question asked again each time.
+    fn search_plainly(ground: &Ground, from: Rect, to: Rect, style: Style) -> Vec<u32> {
+        let area = style.area(from, to, ground.grid);
+        let open = |x: i32, z: i32| ground.open(x, z).filter(|_| area.contains(x, z));
+        let estimate = |x: i32, z: i32| to.grow(1).steps_to(x, z) * ROAD_REUSE_COST;
+        // The whole tiles off the line between the middles of the two.
+        let middle = |r: Rect| (i64::from(r.x0 + r.x1), i64::from(r.z0 + r.z1));
+        let ((ax, az), (bx, bz)) = (middle(from), middle(to));
+        let (dx, dz) = (bx - ax, bz - az);
+        let off_line = |x: i32, z: i32| {
+            let length2 = (dx * dx + dz * dz) as u64;
+            if style.line.is_none() || length2 == 0 {
+                return 0;
+            }
+            let (px, pz) = (2 * i64::from(x) - ax, 2 * i64::from(z) - az);
+            let cross = (dx * pz - dz * px).unsigned_abs();
+            ((cross * cross / length2).isqrt() / 2) as u32 * DEVIATION_COST
+        };
+        // By place, as (z, x, way onto it): the cost, and the place before.
+        type Place = (i32, i32, usize);
+        let mut known: BTreeMap<Place, (u32, Option<Place>)> = BTreeMap::new();
+        let mut queue: BTreeSet<(u32, u32, Place, u32)> = BTreeSet::new();
+        for (x, z) in from.ring().filter(|&(x, z)| open(x, z).is_some()) {
+            known.insert((z, x, START), (0, None));
+            queue.insert((estimate(x, z), estimate(x, z), (z, x, START), 0));
+        }
+        while let Some((_, _, place, cost)) = queue.pop_first() {
+            if cost > known[&place].0 {
+                continue;
+            }
+            let (z, x, heading) = place;
+            if to.ring().any(|tile| tile == (x, z)) {
+                let before = |place: &Place| known[place].1;
+                return std::iter::successors(Some(place), before)
+                    .map(|(z, x, _)| ground.grid.index(x, z).unwrap() as u32)
+                    .collect();
+            }
+            for (way, (dx, dz)) in DIRECTIONS.into_iter().enumerate() {
+                let (nx, nz) = (x + dx, z + dz);
+                let Some(i) = open(nx, nz) else {
+                    continue;
+                };
+                let turns = heading != START && heading != way;
+                let step = if ground.tiles[i] == Ground::ROAD {
+                    ROAD_REUSE_COST
+                } else {
+                    NEW_ROAD_COST + off_line(nx, nz)
+                };
+                let through = cost + step + if turns { style.turn } else { 0 };
+                let next = (nz, nx, way);
+                if known.get(&next).is_none_or(|&(cost, _)| through < cost) {
+                    known.insert(next, (through, Some(place)));
+                    let left = estimate(nx, nz);
+                    queue.insert((through + left, left, next, through));
+                }
+            }
+        }
+        Vec::new()
+    }
+
+    #[test]
+    fn a_search_finds_the_road_the_plain_one_does() {
+        let mut random = 11u64;
+        let mut below = |n: u64| {
+            random = mix(random);
+            (random % n) as i32
+        };
+        let map = GameMap::generate(MapKind::Islands, 12345, 64);
+        let (sx, sz) = map.starts()[0];
+        let grid = Grid::new(map.half());
+        // One working space for all, as in a match.
+        let mut space = Space::default();
+        let (mut found, mut cut_off) = (0, 0);
+        for turn in 0..240 {
+            let mut ground = Ground {
+                map: &map,
+                grid,
+                tiles: vec![0; grid.len()],
+                laid: Vec::new(),
+                links: Vec::new(),
+            };
+            let mut spot = |reach: u64| {
+                let at = |middle: f32, by: i32| middle as i32 + by - reach as i32;
+                (at(sx, below(2 * reach)), at(sz, below(2 * reach)))
+            };
+            // Trees in the way, few or many, and roads in all directions.
+            for _ in 0..[20, 200, 700][turn % 3] {
+                let (x, z) = spot(26);
+                ground.tiles[grid.index(x, z).unwrap()] = Ground::TAKEN;
+            }
+            for run in 0..turn % 8 {
+                let (x, z) = spot(24);
+                for along in 0..12 {
+                    let tile = if run % 2 == 0 {
+                        (x + along, z)
+                    } else {
+                        (x, z + along)
+                    };
+                    if let Some(i) = ground.open(tile.0, tile.1) {
+                        ground.tiles[i] = Ground::ROAD;
+                    }
+                }
+            }
+            let mut lot = |size: i32| {
+                let (x, z) = spot(20);
+                Rect {
+                    x0: x,
+                    z0: z,
+                    x1: x + size - 1,
+                    z1: z + size - 1,
+                }
+            };
+            let (from, to) = (lot(5), lot(1 + turn as i32 % 4));
+            for style in [Style::TOWN, Style::trade(from, to)] {
+                let road = search(&ground, &mut space, from, to, style);
+                assert_eq!(
+                    road,
+                    search_plainly(&ground, from, to, style),
+                    "turn {turn}"
+                );
+                found += usize::from(road.len() > 8);
+                cut_off += usize::from(road.is_empty());
+            }
+        }
+        assert!(found >= 150 && cut_off >= 20, "{found} {cut_off}");
     }
 
     #[test]

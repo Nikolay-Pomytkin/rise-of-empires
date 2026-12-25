@@ -124,6 +124,10 @@ ASSETS_CFG = {
         for stage in ("foundation", "frame")
         for n in range(2, 7)
     },
+    # Aircraft (blender/industrial_air.py, modern_air.py).
+    "airfield": ("buildings", 6, 0.0, 2.5),
+    "anti_air_gun": ("buildings", 5, 0.0, 1.0),
+    "anti_air_gun_pit": ("buildings", 5, 0.0, 1.0),
     "scaffold_2": ("buildings", 3, 0.0, 1.0),
     "scaffold_3": ("buildings", 3, 0.0, 1.5),
     "scaffold_4": ("buildings", 3, 0.0, 2.0),
@@ -229,6 +233,14 @@ def at_density(images, anchor, scale):
 
 # Culture variants share their European counterpart's settings.
 CULTURES = ("mediterranean", "asian")
+# Buildings with one look for every culture that are listed for each of them
+# all the same, from one file: a building with a look per culture comes with a
+# match, where one without comes with the game (`group_of` in
+# client/src/render/art.rs).
+ONE_LOOK = ("airfield", "anti_air_gun", "anti_air_gun_pit")
+# Portraits that also stand for a thing where no era's own does: a squadron,
+# seen in an era before there are any.
+PLAIN_PORTRAIT = {"squadron_industrial": "squadron"}
 MAJOR_CITIES = {"town_center_major", *(f"town_center_major_{c}" for c in CULTURES)}
 for _culture in CULTURES:
     for _building in (
@@ -364,6 +376,12 @@ UNIT_CFG = {
 for _role in ("infantry", "cavalry", "archer", "mounted_archer"):
     for _culture in CULTURES:
         UNIT_CFG[f"{_role}_{_culture}"] = UNIT_CFG[_role]
+# Aircraft (blender/aircraft.py): nothing on the map stands before one in the
+# air, so they have no silhouettes, and the frames of their clips are not
+# steps in time. Each also gets the shape of its shadow (`planform`).
+AIRCRAFT = ("squadron_industrial", "squadron_modern")
+for _name in AIRCRAFT:
+    UNIT_CFG[_name] = (3, 0.0, 0.85, None)
 
 
 OUTLINE = np.array([0.16, 0.11, 0.08])
@@ -712,9 +730,11 @@ def crop(images, anchor, margin=2):
 
 def frame_group(name):
     """Sprites that must share one frame: a farm's stages (in a culture and
-    an era), which the game swaps in place as its crops grow. Returns the
-    group's key."""
+    an era), which the game swaps in place as its crops grow, and a gun and
+    its emplacement alone. Returns the group's key."""
     plain, era = strip_era(name)
+    if plain == "anti_air_gun_pit":
+        return name.replace("_pit", "")
     if plain == "farm" or plain.startswith("farm_"):
         culture = next((c for c in CULTURES if plain.endswith(f"_{c}")), None)
         key = "farm" if culture is None else f"farm_{culture}"
@@ -787,6 +807,8 @@ def main():
             pick = (sx0, size[1] - sy1, sx1, size[1] - sy0)
             manifest_sprites.append((name, path, size, anchor, ring_width(ground, own), pick, own if own != density else None))
             print(f"[post] {name}: {size[0]}x{size[1]}")
+
+    manifest_sprites += [(f"{name}_{culture}", *rest) for name, *rest in manifest_sprites if name in ONE_LOOK for culture in CULTURES]
 
     animated = list(dict.fromkeys([*UNIT_CFG, *era_names(meta, animated=True)]))
     citizen_looks = [n for n in animated if n.startswith("citizen")]
@@ -867,7 +889,8 @@ def animation_frames(raw, key, info, anim, count, directions, ss):
     for start in range(0, directions, batch):
         for f in range(count):
             stem = os.path.join(key, f"{anim}_grid{start}_{f}")
-            suffixes = ("", "_mask", "_shadow") if info.get("shadow", True) else ("", "_mask")
+            shadow = info.get("shadow", True) and anim in info.get("grounded", (anim,))
+            suffixes = ("", "_mask", "_shadow") if shadow else ("", "_mask")
             with ExitStack() as stack:
                 images = [stack.enter_context(Image.open(os.path.join(raw, stem + suffix + ".png")))
                           for suffix in suffixes]
@@ -892,6 +915,7 @@ def citizen_sheets(raw, key, info, ss, density, kuwahara=CITIZEN_KUWAHARA, shado
     # How much render_all.py shrank the model; the shadow and ring follow.
     ss = info.get("supersample", ss)
     scale = info.get("scale", 1.0)
+    outlined = key not in AIRCRAFT
     counts = info["animations"]
     dirs_of = {anim: direction_count(info, anim) for anim in counts}
     crops = {}
@@ -902,7 +926,7 @@ def citizen_sheets(raw, key, info, ss, density, kuwahara=CITIZEN_KUWAHARA, shado
         union = None
         for d, f, stem, cell in animation_frames(raw, key, info, anim, count, dirs_of[anim], ss):
             per = process(raw, stem, ss, density, kuwahara, shadow_r * scale, info["anchor"], True,
-                          outline_cut=True, cell=cell)
+                          outline_cut=outlined, cell=cell)
             if union is None:
                 union = np.zeros(next(iter(per.values())).shape[:2])
             alpha = np.maximum.reduce([img[..., 3] for img in per.values()])
@@ -941,7 +965,7 @@ def citizen_sheets(raw, key, info, ss, density, kuwahara=CITIZEN_KUWAHARA, shado
         # Wheeled rigs keep the duration of the original eight-frame loop.
         if anim == "walk" and info.get("grid") and "fps" not in extra:
             rate *= count / 8
-        for layer in (("base", "team") if anim == "fall" else ("base", "team", "silhouette")):
+        for layer in ("base", "team", "silhouette") if outlined and anim != "fall" else ("base", "team"):
             sheet = np.zeros((fh * dirs, fw * count, 4))
             for d in range(dirs):
                 for f in range(count):
@@ -985,6 +1009,9 @@ def citizen_sheets(raw, key, info, ss, density, kuwahara=CITIZEN_KUWAHARA, shado
     }
     if fit < 1.0:
         unit["density"] = density * fit
+    if not outlined:
+        unit["silhouette"] = False
+        planform(raw, key)
     # Siege engines have no boat of their own. On the water the client plays
     # `row`, which is the one ship sheet kept for that (`afloat_row`).
     base, _era = strip_era(key)
@@ -998,6 +1025,16 @@ def citizen_sheets(raw, key, info, ss, density, kuwahara=CITIZEN_KUWAHARA, shado
             "density": 2.0,
         }
     return unit
+
+
+def planform(raw, key, px=160):
+    """The shape of an aircraft's shadow, soft at its edge, nose to the right:
+    `sprites/aircraft/<key>_shadow.png`."""
+    alpha = load(os.path.join(raw, key, "planform.png"))[..., 3]
+    soft = blur(np.repeat(alpha[..., None], 4, axis=2), 5)
+    img = resize(soft, (px, px))
+    img[..., :3] = 0.0
+    save(img, os.path.join(ASSETS, "sprites", "aircraft", f"{key}_shadow.png"))
 
 
 def ring_width(ground_tiles, density):
@@ -1665,6 +1702,8 @@ def portrait_images(raw, info, ss):
         h, w = color.shape[:2]
         sky = np.ones((h, w, 4))
         t = (np.arange(h) / (h - 1))[:, None, None] ** 0.8
+        if subject.get("aloft"):
+            t *= 0.4  # nothing but sky behind it, and the haze far below
         sky[..., :3] = PORTRAIT_SKY_TOP * (1 - t[..., 0:1]) + PORTRAIT_SKY_HORIZON * t[..., 0:1]
 
         if subject["team"]:
@@ -1689,7 +1728,9 @@ def portrait_images(raw, info, ss):
             img[..., :3] *= downsample(np.repeat(vignette, 4, axis=2), ss)[..., :3]
             suffix = f"_{layer}" if layer else ""
             save(img, os.path.join(ASSETS, "sprites", "portraits", f"{name}{suffix}.png"))
-        paths[name] = f"sprites/portraits/{name}" + ("_{layer}" if subject["team"] else "") + ".png"
+        looks = [name, *(f"{name}_{culture}" for culture in CULTURES if name in ONE_LOOK)]
+        for look in [*looks, PLAIN_PORTRAIT.get(name, name)]:
+            paths[look] = f"sprites/portraits/{name}" + ("_{layer}" if subject["team"] else "") + ".png"
         print(f"[post] portrait {name}")
     return paths
 
@@ -1698,7 +1739,7 @@ def citizen_block(citizen, indent):
     pad = " " * indent
     lines = [
         f"{pad}sheet: {ron_str(citizen['sheet'])},",
-        f"{pad}silhouette: true,",
+        f"{pad}silhouette: {str(citizen.get('silhouette', True)).lower()},",
         *([f"{pad}density: Some({citizen['density']:.4f}),"] if "density" in citizen else []),
         f"{pad}footprint: {citizen['footprint']:.1f},",
         f"{pad}directions: {citizen['directions']},",

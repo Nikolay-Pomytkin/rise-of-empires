@@ -1,6 +1,8 @@
 """Register cloth on the same camera as the game, without rendering new textures.
 
 blender -b --factory-startup -t 3 --python-exit-code 1 -P tools/art/blender/wind.py -- client/assets/data/wind.json
+
+Name some buildings after the file to look at only those and keep the rest.
 """
 import json
 import math
@@ -121,9 +123,17 @@ def write_catalog(out, catalog):
     out.write_text("{\n" + ",\n".join(f'    "{k}": {json.dumps(v)}' for k, v in records.items()) + "\n}\n")
 
 
-def main(out):
+def main(out, names):
     catalog = {}
+    if names:
+        catalog = {
+            name: [(flag["frame"], flag["rows"]) for flag in flags]
+            for name, flags in json.loads(out.read_text()).items()
+            if name not in names
+        }
     for name, (build, _, _, team) in sorted(render_all.STATIC.items()):
+        if names and name not in names:
+            continue
         if not team or name in render_all.WONDERS or name.startswith((
                 "gate", "wall", "scaffold_", "farm", "university_class_", "rare_")):
             continue
@@ -138,4 +148,5 @@ def main(out):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[-1]))
+    path, *only = sys.argv[sys.argv.index("--") + 1:]
+    main(Path(path), only)

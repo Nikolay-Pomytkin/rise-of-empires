@@ -1,7 +1,7 @@
 //! The same snapshot always places the same masonry and timber, including
 //! when seeking through a replay. Each image owns its own crop and anchor.
 
-use super::{HealthBar, HealthFill, Scaffold, SelectionRing, SimVisual};
+use super::{Scaffold, SelectionRing, SimVisual};
 use crate::render::ArtAssets;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -19,13 +19,7 @@ pub(crate) struct Worksites<'w, 's> {
         'w,
         's,
         (&'static mut Sprite, &'static mut Transform),
-        (
-            With<Scaffold>,
-            Without<SimVisual>,
-            Without<SelectionRing>,
-            Without<HealthBar>,
-            Without<HealthFill>,
-        ),
+        (With<Scaffold>, Without<SimVisual>, Without<SelectionRing>),
     >,
 }
 
@@ -171,7 +165,7 @@ mod tests {
         input::{InputState, SelectionState},
         overlays::{sync_team_layers, TeamLayer},
         presentation::{fade_the_dead, sync_presentation, VisualMap},
-        render::{curved_walls::CurvedWallNetwork, load_art_assets, HealthBarArt},
+        render::{curved_walls::CurvedWallNetwork, load_art_assets, ShownBars},
         session::{SimSession, DEFAULT_SEED, DEFAULT_TICK_RATE},
         settings::Settings,
     };
@@ -226,7 +220,7 @@ mod tests {
         snapshot.entities = vec![city];
         world.insert_non_send(session);
         world.init_resource::<VisualMap>();
-        world.init_resource::<HealthBarArt>();
+        world.init_resource::<ShownBars>();
         world.init_resource::<FarmStages>();
         world.init_resource::<SelectionState>();
         world.init_resource::<PlayerCultures>();
