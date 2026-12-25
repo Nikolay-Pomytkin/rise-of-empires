@@ -217,14 +217,11 @@ fn program() -> &'static std::path::Path {
             .status()
             .expect("cargo runs");
         assert!(built.success(), "the server builds");
-        let mut path = std::env::current_exe().unwrap();
-        path.pop();
-        path.pop();
-        path.join(if cfg!(windows) {
-            "rise-server.exe"
-        } else {
-            "rise-server"
-        })
+        // Cargo leaves it in a folder that this test lies somewhere in.
+        let name = format!("rise-server{}", std::env::consts::EXE_SUFFIX);
+        let test = std::env::current_exe().unwrap();
+        let mut places = test.ancestors().map(|folder| folder.join(&name));
+        places.find(|place| place.is_file()).expect("its program")
     })
 }
 
