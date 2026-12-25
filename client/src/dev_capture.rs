@@ -9,7 +9,8 @@
 //! for a two-second sequence on `losses`, `march`, `fleet` or `armour`.
 //! `streets` compares the same lots and farm approach on real terrain.
 //! `hud_citizen+library+army` photographs the lower panels over a real town,
-//! one picture per thing selected: see [`hud`].
+//! one picture per thing selected: see [`hud`]. `air_card+aim+raid` does the
+//! same for aircraft, in a match played on by a player's orders: see [`air`].
 //! ROE_ERA selects antiquity, medieval (default), industrial or modern.
 //! ROE_BIOME selects temperate (default), winter or desert. `streets_ai`
 //! instead freezes a real opponent's city at ROE_CAPTURE_TICK (default 4 min).
@@ -43,6 +44,8 @@ pub fn configure(
     }
 }
 
+#[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+pub(crate) mod air;
 #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
 mod field_review;
 #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
@@ -135,6 +138,8 @@ pub(crate) fn scene_piece(
         standing: None,
         merchant: None,
         gate_upgrades: Vec::new(),
+        air: None,
+        air_base: None,
     }
 }
 
@@ -690,10 +695,22 @@ mod imp {
             app: &mut App,
             plugins: bevy::app::PluginGroupBuilder,
         ) -> bevy::app::PluginGroupBuilder {
-            if self.sequence {
+            let air = super::air::is_air(&self.scene);
+            if self.sequence || air {
+                // A sequence saves a frame a tick; what flies between ticks
+                // is otherwise shown as smoothly as in play.
+                let millis = if self.sequence { 50.0 } else { 50.0 / 3.0 };
                 app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
-                    std::time::Duration::from_millis(50),
+                    std::time::Duration::from_secs_f32(millis / 1000.0),
                 ));
+            }
+            if air {
+                app.add_systems(
+                    Update,
+                    super::air::hold_the_order
+                        .after(prep_capture)
+                        .before(crate::input::handle_pointer),
+                );
             }
             let (width, height) = self.window_size;
             let mut resolution = bevy::window::WindowResolution::new(width, height);
@@ -808,9 +825,18 @@ mod imp {
         if capture.phase == Phase::WaitingArt {
             return;
         }
-        let frame = CAPTURE_WAIT_FRAMES.saturating_sub(capture.settle_frames);
+        let all = if super::air::is_air(&capture.scene) {
+            super::air::frames(capture.sequence)
+        } else {
+            CAPTURE_WAIT_FRAMES
+        };
+        let frame = all.saturating_sub(capture.settle_frames);
+        let subject = super::hud::subjects(&capture.scene)
+            .and_then(|subjects| subjects.get(capture.shot_index).copied())
+            .unwrap_or_default();
         for mut input in &mut inputs {
-            input.events.extend(super::hud::pointer(frame as usize));
+            let events = super::hud::pointer(subject, frame as usize);
+            input.events.extend(events);
         }
     }
 
@@ -882,7 +908,10 @@ mod imp {
         if let Some(subjects) = super::hud::subjects(scene) {
             return subjects
                 .into_iter()
-                .map(|subject| (1.0, parent.join(format!("{stem}_{subject}.{ext}"))))
+                .map(|subject| {
+                    let subject = subject.replace(['@', ',', ';'], "-");
+                    (1.0, parent.join(format!("{stem}_{subject}.{ext}")))
+                })
                 .collect();
         }
         if super::field_review::origin(scene).is_some() || scene.starts_with("gates_row_diag") {
@@ -1019,7 +1048,8 @@ mod imp {
             Some(Self {
                 scene: scene.clone(),
                 shots: capture_shots(&scene, &output),
-                sequence: matches!(scene.as_str(), "losses" | "march" | "fleet" | "armour")
+                sequence: (matches!(scene.as_str(), "losses" | "march" | "fleet" | "armour")
+                    || super::air::is_air(&scene))
                     && std::env::var_os("ROE_CAPTURE_SEQUENCE").is_some(),
                 show_hud: scene.starts_with("gate_panel_")
                     || scene == "army_afloat"
@@ -1554,6 +1584,9 @@ mod imp {
 
     /// What the next shot has selected.
     fn shot_selection(capture: &DevCapture, session: &SimSession) -> Vec<EntityId> {
+        if super::air::is_air(&capture.scene) {
+            return super::air::selected();
+        }
         match (super::hud::subjects(&capture.scene), &session.current) {
             (Some(subjects), Some(world)) => {
                 super::hud::select(subjects[capture.shot_index], world)
@@ -2357,6 +2390,9 @@ mod imp {
             if loading.waiting() || art.is_none() || terrain.is_empty() {
                 return;
             }
+            let air = super::hud::subjects(&capture.scene)
+                .filter(|_| super::air::is_air(&capture.scene))
+                .map(|subjects| super::air::stage(subjects[capture.shot_index], capture.sequence));
             if capture.show_hud {
                 selection.active_player = session.player;
                 selection.select(shot_selection(&capture, &session));
@@ -2366,7 +2402,7 @@ mod imp {
                     groups.set(i + 1, members);
                 }
             }
-            let (zoom, _) = capture.shots[capture.shot_index];
+            let zoom = air.map_or(capture.shots[capture.shot_index].0, |(_, zoom)| zoom);
             if let Ok((mut transform, mut projection, mut state)) = camera.single_mut() {
                 state.zoom = zoom;
                 if let Projection::Orthographic(ref mut ortho) = *projection {
@@ -2383,6 +2419,7 @@ mod imp {
                     .map(|snapshot| snapshot.entities.as_slice())
                     .unwrap_or(&[]);
                 let (fx, fz) = match &session.current {
+                    _ if air.is_some() => air.map_or((0., 0.), |(focus, _)| focus.into()),
                     Some(world) if super::hud::subjects(&capture.scene).is_some() => {
                         super::hud::focus(&selection.selected, world)
                     }
@@ -2393,7 +2430,9 @@ mod imp {
             }
             capture.phase = Phase::Settled;
             // Unit sheets load after the terrain. The army needs them.
-            capture.settle_frames = if matches!(
+            capture.settle_frames = if air.is_some() {
+                super::air::frames(capture.sequence)
+            } else if matches!(
                 capture.scene.as_str(),
                 "army_afloat"
                     | "medieval_people"
@@ -2439,6 +2478,8 @@ mod imp {
                 return;
             }
         }
+        // How many of the last frames a sequence saves.
+        let mut filmed = 40;
         if capture.settle_frames > 0 {
             super::field_review::advance(
                 &capture.scene,
@@ -2446,12 +2487,17 @@ mod imp {
                 capture.sequence,
                 &mut session,
             );
+            if super::air::is_air(&capture.scene) {
+                filmed = super::air::frames(true);
+                let all = super::air::frames(capture.sequence);
+                super::air::advance(all - capture.settle_frames, capture.sequence, &mut session);
+            }
             if capture.show_hud {
                 selection.active_player = session.player;
                 selection.select(shot_selection(&capture, &session));
             }
             capture.settle_frames -= 1;
-            if capture.settle_frames > 0 && !(capture.sequence && capture.settle_frames < 40) {
+            if capture.settle_frames > 0 && !(capture.sequence && capture.settle_frames < filmed) {
                 return;
             }
             if scene_uses_late_promotion(&capture.scene) && !capture.late_promoted {
@@ -2468,7 +2514,8 @@ mod imp {
         let mut path = capture.shots[capture.shot_index].1.clone();
         if capture.sequence {
             let stem = path.file_stem().unwrap().to_string_lossy();
-            path = path.with_file_name(format!("{stem}-{:02}.png", 39 - capture.settle_frames));
+            let frame = filmed - 1 - capture.settle_frames;
+            path = path.with_file_name(format!("{stem}-{frame:02}.png"));
         }
         let Some(target) = capture.capture_target.clone() else {
             return;

@@ -139,8 +139,8 @@ It also means the server and the game must be built from the same sim: after a g
 
 ### Keeping and deleting
 
-- History entries and figures: kept for good.
-- Replays and timelines: 90 days.
+- History entries and figures: kept for good; of single-player matches, an account's newest 10,000.
+- Replays and timelines: 90 days; of single-player matches, the timelines of the newest 1,000.
 - Sign-in codes: a day from being asked for (each works for ten minutes). Until then they count toward the limits, even once their account is deleted.
 - A guest account not used for a year: removed with its history.
 - **Delete account**, in the game: at once for a guest; a signed-in player confirms with a fresh emailed code. The account, its devices and its address go. Its rows in other players' matches stay with the name blanked ("Former player") and no link to anyone. Matches left with no account at all (every single-player match, for one) go entirely, replays and timelines with them.
@@ -236,7 +236,7 @@ All JSON, all with the device key as `Authorization: Bearer`, all behind the all
 | `POST /account/email/start`, `/finish` | Change the address. |
 | `POST /account/signout` | This device, or everywhere. |
 | `POST /account/delete/start`, `DELETE /account` | Delete, with a code when signed in. |
-| `GET /account/export` | Everything held about the account. |
+| `GET /account/export` | Everything held about the account: one at a time, and five an hour for a network. |
 | `GET /history` | The summary and a page of entries. |
 | `GET /history/{match}` | One entry: players, figures, timeline if kept, whether a replay is. |
 | `GET /history/{match}/replay` | The replay, for an account that was in the match. |

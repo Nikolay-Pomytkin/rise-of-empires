@@ -64,7 +64,7 @@ function choose(){
  get("icon").src=root+"/unit_icons/"+current.icon+".png";
  const actions=Object.keys(current.clips);
  get("action").replaceChildren(...actions.map(k=>new Option(k==="walk"?"Move":label(k),k)));
- if(actions.length)get("action").value=current.clips.walk?"walk":"sail";
+ if(actions.length)get("action").value=["walk","sail","fly"].find(k=>current.clips[k]);
  get("motion").hidden=!actions.length;
  get("cut").disabled=get("scale").disabled=!actions.length;
  get("info").textContent=actions.length?current.speed+" tiles/s  ·  "+actions.length+" actions":"Portrait only";
@@ -79,9 +79,9 @@ async function refresh(){
  stage.clearRect(0,0,1600,640);portrait.clearRect(0,0,192,192);
  try{
   const paths=["base","team"].map(k=>"portraits/"+current.key+"_"+k);
-  const fall=get("action").value==="fall";
-  get("cut").disabled=fall;
-  if(clip)paths.push(...(fall?["base","team"]:["base","team","silhouette"]).map(k=>"units/"+clip.path+"_"+k));
+  const plain=get("action").value==="fall"||!!current.clips.fly;
+  get("cut").disabled=plain;
+  if(clip)paths.push(...(plain?["base","team"]:["base","team","silhouette"]).map(k=>"units/"+clip.path+"_"+k));
   const art=await Promise.all(paths.map(load));
   if(id!==loading)return;
   photo=art.slice(0,2);layers=art.slice(2);
@@ -106,14 +106,14 @@ function paint(){
  bg.addColorStop(0,sea?"#56898a":"#868e5a");bg.addColorStop(1,sea?"#315960":"#a0a672");
  stage.fillStyle=bg;stage.fillRect(0,0,1600,640);
  if(!clip){draw(stage,photo,[0,0,192,192],552,72,496,496);return}
- const {rows,w,h,x,y,density,frames}=clip;
- const heading=Math.round(+get("angle").value*rows/16)%rows;
+ const {rows,steps,w,h,x,y,density,frames}=clip, turns=rows*steps;
+ const heading=Math.round(+get("angle").value*turns/16)%turns;
  const zoom=get("scale").checked?2/density:Math.min(248/Math.max(x,w-x),412/(h-y),190/Math.max(1,y));
  for(let i=-1;i<=1;i++){
-  const d=(heading+rows+i*rows/4)%rows;
-  draw(stage,layers,[frame*w,d*h,w,h],800+i*520-x*zoom,426-(h-y)*zoom,w*zoom,h*zoom,get("cut").checked && layers.length===3);
+  const d=(heading+turns+i*turns/4)%turns;
+  draw(stage,layers,[(frame*steps+d%steps)*w,Math.floor(d/steps)*h,w,h],800+i*520-x*zoom,426-(h-y)*zoom,w*zoom,h*zoom,get("cut").checked && layers.length===3);
  }
- get("status").textContent="Frame "+(frame+1)+" / "+frames+"   ·   Heading "+(heading+1)+" / "+rows+"   ·   "+w+" × "+h+" px"+(clip.stride?"   ·   "+clip.stride+" tiles per cycle":"");
+ get("status").textContent="Frame "+(frame+1)+" / "+frames+"   ·   Heading "+(heading+1)+" / "+turns+"   ·   "+w+" × "+h+" px"+(clip.stride?"   ·   "+clip.stride+" tiles per cycle":"");
 }
 function tick(now){
  if(clip && layers && running){
