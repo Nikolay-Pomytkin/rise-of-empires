@@ -526,10 +526,12 @@ pub fn watch_frames(
     state: Res<State<GameState>>,
     time: Res<Time<Real>>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    seen: Res<crate::pacing::Seen>,
     art_loading: Res<MatchArtLoading>,
     tips: Res<crate::ui::Tips>,
 ) {
-    let window = windows.single().ok().filter(|window| window.focused);
+    let window = windows.single().ok();
+    let window = window.filter(|window| window.focused && seen.0);
     // A match being played, in front, with its art in and its tips away:
     // anything else draws at another pace, or for another reason.
     let playing = settings.render_scale == RenderScale::Auto
