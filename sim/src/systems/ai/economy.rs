@@ -391,7 +391,12 @@ impl<'a> Turn<'a> {
                 .own_buildings()
                 .any(|b| b.building_type == BuildingType::Dockyard);
             if !docked {
-                return self.raise(BuildingType::Dockyard, None);
+                // With a rival's ships off every site for one, a market will
+                // have to do.
+                let progress = self.raise(BuildingType::Dockyard, None);
+                if progress != Progress::OutOfReach {
+                    return progress;
+                }
             }
             if self.train(UnitType::FishingBoat, self.boats_wanted()) {
                 return Progress::Ordered;
@@ -403,7 +408,6 @@ impl<'a> Turn<'a> {
         if has_market {
             return Progress::OutOfReach;
         }
-        let capital = self.towns().next();
-        self.raise(BuildingType::Market, capital)
+        self.raise_in_a_city(BuildingType::Market)
     }
 }
