@@ -1,0 +1,44 @@
+[
+ {
+  "name": "its own side goes up against its raid",
+  "file": "sim/src/systems/air/flight.rs",
+  "old": "owner.player_id != flyer.owner && apart(flyer.at, at) <= RAID_WARNING",
+  "new": "apart(flyer.at, at) <= RAID_WARNING",
+  "tests": "sim tests::air::nobody_goes_up"
+ },
+ {
+  "name": "saves up with no room for the crews",
+  "file": "sim/src/systems/ai/air.rs",
+  "old": "let room = self.committed_population() + crews <= self.state.population_cap;",
+  "new": "let room = crews < 99;",
+  "tests": "sim systems::ai::tests::air::it_saves_up"
+ },
+ {
+  "name": "others' squadrons take berths on a taken airfield",
+  "file": "sim/src/systems/ai/air.rs",
+  "old": "s.owner == self.player && s.base == Some(base.id)",
+  "new": "s.base == Some(base.id)",
+  "tests": "sim systems::ai::tests::air::squadrons_that_flew"
+ },
+ {
+  "name": "storm: rearming is not saved",
+  "file": "sim/src/components/air.rs",
+  "old": "    pub rearm: u32,",
+  "new": "    #[serde(skip)]\n    pub rearm: u32,",
+  "tests": "sim tests::air_storm"
+ },
+ {
+  "name": "storm: goes to live where there is no room",
+  "file": "sim/src/systems/air/flight.rs",
+  "old": "base.open_to(me) && base.housed < base.berths)",
+  "new": "base.open_to(me))",
+  "tests": "sim tests::air_storm"
+ },
+ {
+  "name": "storm: counts on its base being there",
+  "file": "sim/src/systems/air/flight.rs",
+  "old": "let Some(base) = squadron.base.and_then(|base| fields.get_mut(&base)) else {\n                continue;\n            };",
+  "new": "let base = squadron.base.and_then(|base| fields.get_mut(&base)).unwrap();",
+  "tests": "sim tests::air_storm"
+ }
+]

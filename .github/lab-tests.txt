@@ -1,0 +1,9 @@
+sim 1/4
+sim 2/4
+sim 3/4
+sim 4/4
+fmt
+lint
+mutants 1/3
+mutants 2/3
+mutants 3/3
