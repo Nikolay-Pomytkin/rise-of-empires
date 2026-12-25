@@ -1282,7 +1282,9 @@ def has_pads():
 
 def render_mask_to(path):
     """Second pass: team materials white, pads green (see `fading_pad`),
-    everything else black, no lighting."""
+    everything else black, no lighting. What is marked `veil` can be seen
+    through (a turning airscrew), so it hides no team colour and is left
+    out."""
     white = solid_emission("mask_white", (1.0, 1.0, 1.0))
     black = solid_emission("mask_black", (0.0, 0.0, 0.0))
     green = solid_emission("mask_pad", (0.0, 1.0, 0.0))
@@ -1292,6 +1294,9 @@ def render_mask_to(path):
     scene = bpy.context.scene
     transform = (scene.view_settings.view_transform, scene.view_settings.look)
     scene.view_settings.view_transform, scene.view_settings.look = "Standard", "None"
+    veils = [o for o in scene.objects if o.get("veil") and not o.hide_render]
+    for veil in veils:
+        veil.hide_render = True
     saved = []
     for obj in bpy.context.scene.objects:
         if obj.type != "MESH":
@@ -1304,3 +1309,5 @@ def render_mask_to(path):
     scene.view_settings.view_transform, scene.view_settings.look = transform
     for slot, mat in saved:
         slot.material = mat
+    for veil in veils:
+        veil.hide_render = False
