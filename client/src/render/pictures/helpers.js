@@ -59,7 +59,7 @@ export class Helpers {
         const { order, done } = this.waiting.shift();
         helper.jobs.push(done);
         this.out += 1;
-        helper.worker.postMessage({ order }, [order.file.buffer]);
+        helper.tell({ order }, [order.file.buffer]);
         this.watch(helper);
       }
     } catch (error) {
@@ -77,18 +77,36 @@ export class Helpers {
     const helper = {
       worker: new Worker(import.meta.url, { type: "module", name: "pictures" }),
       jobs: [],
+      // What it is told before it listens is lost in Safari, so that waits
+      // until it says that it does.
+      early: [],
+      tell(...message) {
+        if (this.early) this.early.push(message);
+        else this.worker.postMessage(...message);
+      },
     };
     this.helpers.push(helper);
-    helper.worker.onmessage = ({ data: { picture, broken } }) => {
+    helper.worker.onmessage = ({ data: { ready, picture, broken } }) => {
       if (broken) return this.giveUp(broken);
+      if (ready) return this.listens(helper);
       if (!picture) this.out -= 1;
       helper.jobs.shift()(picture);
       this.watch(helper);
       this.handOut();
     };
     helper.worker.onerror = ({ message }) => this.giveUp(message ?? "no helper starts");
-    helper.worker.postMessage({ start: this.start });
+    helper.tell({ start: this.start });
     return helper;
+  }
+
+  listens(helper) {
+    const early = helper.early;
+    helper.early = null;
+    try {
+      for (const message of early) helper.tell(...message);
+    } catch (error) {
+      this.giveUp(error);
+    }
   }
 
   watch(helper) {
@@ -146,4 +164,5 @@ if (typeof WorkerGlobalScope !== "undefined") {
       self.postMessage({ broken: String(error) });
     }
   };
+  self.postMessage({ ready: true });
 }
