@@ -123,6 +123,8 @@ pub enum Wanted {
     Soon,
     #[default]
     Later,
+    /// Only a trainer, with no unit or local order, asks for this pose.
+    Prewarm,
 }
 
 /// What is known of a sheet that was asked for.
