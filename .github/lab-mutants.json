@@ -1,0 +1,9 @@
+[
+ {
+  "name": "roads do not know the trees",
+  "file": "sim/src/systems/roads.rs",
+  "old": "    if nodes.is_changed() {",
+  "new": "    if false && nodes.is_changed() {",
+  "tests": "client session::tests"
+ }
+]
