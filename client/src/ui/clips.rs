@@ -14,11 +14,15 @@
 use bevy::prelude::Local;
 use bevy_egui::{egui, EguiContexts};
 use egui::emath::GuiRounding;
-use egui::epaint::ClippedShape;
-use egui::{Rect, Shape};
+use egui::epaint::{ClippedShape, PathShape, RectShape};
+use egui::{CornerRadius, Rect, Shape, Vec2};
 
-/// Lines and filled shapes have their edges smoothed, so they reach this far
-/// beyond their bounds at most, in pixels.
+/// A straight edge is smoothed by half a pixel on either side of it, and at
+/// the very end of that nothing shows any more.
+const EDGE: f32 = 0.49;
+
+/// No line, circle or framed box reaches further beyond its bounds than this,
+/// in pixels.
 const SMOOTHED: f32 = 2.0;
 
 /// A mesh with more corners than this takes longer to measure than a draw:
@@ -133,12 +137,62 @@ fn bounds(shape: &Shape, pixels_per_point: f32) -> Option<Rect> {
             let pos = text.pos.round_to_pixels(pixels_per_point);
             (text.galley.mesh_bounds.translate(pos.to_vec2()), 0.0)
         }
-        // The smoothed edge sticks out at a corner, the further the sharper it
-        // is.
-        Shape::Path(_) => return None,
+        Shape::Path(path) => return Some(outline(path, pixels_per_point)),
+        Shape::Rect(rect) if is_plain(rect, pixels_per_point) => {
+            (rect.rect.round_to_pixels(pixels_per_point), EDGE)
+        }
         _ => (shape.visual_bounding_rect(), SMOOTHED),
     };
     Some((drawn * pixels_per_point).expand(beyond))
+}
+
+/// Whether a box is nothing but filled, and has straight edges: those lie
+/// between two pixels.
+fn is_plain(rect: &RectShape, pixels_per_point: f32) -> bool {
+    let CornerRadius { nw, ne, sw, se } = rect.corner_radius;
+    // egui draws corners a little rounder than it is asked to.
+    let round = 2.0 * (f32::from(nw.max(ne).max(sw).max(se)) + 0.4);
+    rect.stroke.is_empty()
+        && rect.angle == 0.0
+        && rect.blur_width == 0.0
+        && rect.round_to_pixels != Some(false)
+        // It may lose a pixel to the rounding. A thin one is drawn as a line.
+        && rect.rect.size().min_elem() * pixels_per_point
+            > (round * pixels_per_point + 1.0).max(2.0)
+}
+
+/// The pixels that an outline is drawn on, filled or not. The edges on both
+/// sides of a corner are carried on until they meet, which is the further out
+/// the sharper it is.
+fn outline(path: &PathShape, pixels_per_point: f32) -> Rect {
+    let (points, stroke) = (&path.points, &path.stroke);
+    let reach = if stroke.is_empty() {
+        0.5
+    } else {
+        // At the open ends of a line one more pixel is smoothed.
+        stroke.width * pixels_per_point + 1.5
+    };
+    let last = points.len().saturating_sub(1);
+    let mut drawn = Rect::NOTHING;
+    for (number, &corner) in points.iter().enumerate() {
+        let before = match number {
+            0 if path.closed => points[last],
+            0 => corner,
+            _ => points[number - 1],
+        };
+        let after = match number {
+            _ if number < last => points[number + 1],
+            _ if path.closed => points[0],
+            _ => corner,
+        };
+        let onward = (corner - before).normalized() + (after - corner).normalized();
+        let reach = reach / (onward.length() / 2.0);
+        drawn = drawn.union(Rect::from_center_size(
+            corner * pixels_per_point,
+            Vec2::splat(2.0 * reach),
+        ));
+    }
+    drawn
 }
 
 /// Whether clipping to `area` cuts nothing off what is `drawn` on these
@@ -161,12 +215,14 @@ fn pixels(area: Rect, pixels_per_point: f32) -> Rect {
 
 #[cfg(test)]
 mod tests {
+    use super::super::theme;
     use super::super::top_bar::{count, CountStyle};
     use super::*;
     use bevy::prelude::{App, Update};
     use bevy_egui::{EguiContext, EguiUserTextures, PrimaryEguiContext};
     use egui::epaint::{Primitive, TextShape};
     use egui::{pos2, vec2, Color32, FontId, Mesh, Stroke};
+    use std::f32::consts::TAU;
 
     const WINDOW: Rect = Rect {
         min: pos2(0.0, 0.0),
@@ -180,6 +236,7 @@ mod tests {
         mut paint: impl FnMut(&egui::Ui),
     ) -> (egui::Context, Vec<ClippedShape>) {
         let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
         if shared {
             ctx.add_plugin(ShareAreas);
         }
@@ -237,7 +294,10 @@ mod tests {
             for n in 0..20 {
                 let cell = Rect::from_min_size(pos2(8.0 + 44.0 * n as f32, 6.0), vec2(42.0, 30.0));
                 ui.painter().rect_filled(cell, 2.0, Color32::DARK_BLUE);
-                let style = CountStyle::Inline(15.0);
+                let style = match n % 2 {
+                    0 => CountStyle::Inline(15.0),
+                    _ => CountStyle::Stacked,
+                };
                 count(ui, cell, n, Some(20), style, Color32::WHITE);
             }
         };
@@ -263,7 +323,7 @@ mod tests {
         };
         let (ctx, after) = output(true, 1.0, long);
         assert_eq!(draws(&ctx, &after).0, 3);
-        assert!(after.iter().any(|shape| shape.clip_rect.width() == 20.0));
+        assert!(after.iter().any(|shape| shape.clip_rect.right() == 28.0));
     }
 
     #[test]
@@ -294,6 +354,38 @@ mod tests {
         let (ctx, after) = output(true, 1.0, panel);
         assert_eq!(draws(&ctx, &after), (1, triangles));
         assert!(after.iter().all(|shape| shape.clip_rect == area));
+    }
+
+    #[test]
+    fn rows_that_fill_their_areas_are_drawn_with_their_panel() {
+        let area = Rect::from_min_size(pos2(0.0, 80.0), vec2(300.0, 200.0));
+        let log = |ui: &egui::Ui| {
+            let panel = ui.painter().with_clip_rect(area);
+            panel.rect_filled(area.expand(3.0), 4.0, Color32::DARK_BLUE);
+            for n in 0..6 {
+                let corner = pos2(12.3, 90.4 + 21.7 * n as f32);
+                let row = Rect::from_min_size(corner, vec2(270.0, 19.0));
+                let painter = ui.painter().with_clip_rect(row);
+                painter.rect_filled(row, 2.0, Color32::DARK_RED);
+                let mark = row.left_center() + vec2(7.0, 0.0);
+                theme::paint_diamond(&painter, mark, 3.5, Color32::RED);
+                painter.text(
+                    row.left_center() + vec2(16.0, 0.0),
+                    egui::Align2::LEFT_CENTER,
+                    "A farm was lost",
+                    FontId::proportional(13.0),
+                    Color32::WHITE,
+                );
+            }
+        };
+        for pixels_per_point in [1.0, 1.25, 1.5, 2.0] {
+            let (ctx, before) = output(false, pixels_per_point, log);
+            let (each, triangles) = draws(&ctx, &before);
+            assert_eq!(each, 7);
+            let (ctx, after) = output(true, pixels_per_point, log);
+            assert_eq!(draws(&ctx, &after), (1, triangles));
+            assert!(after.iter().all(|shape| shape.clip_rect == area));
+        }
     }
 
     #[test]
@@ -339,16 +431,17 @@ mod tests {
 
     #[test]
     fn nobody_shares_an_area_that_cuts_something_else_off() {
+        const KINDS: usize = 18;
         let mut seed = 5_u32;
         let mut random = |most: f32| {
             seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
             (seed >> 16) as f32 / 65536.0 * most
         };
-        let (mut shared, mut kept) = (0, 0);
-        for pixels_per_point in [1.0, 1.25, 1.5, 2.0] {
+        let (mut shared, mut kept) = ([0; KINDS], 0);
+        for pixels_per_point in [1.0, 1.25, 1.5, 2.0, 3.0] {
             let mut things = Vec::new();
             let mut panel = WINDOW;
-            for (number, kind) in (0..10).cycle().take(2000).enumerate() {
+            for (number, kind) in (0..KINDS).cycle().take(200 * KINDS).enumerate() {
                 if number % 8 == 0 {
                     let corner = pos2(random(700.0), random(450.0));
                     panel = Rect::from_min_size(corner, vec2(150.0, 100.0));
@@ -360,7 +453,11 @@ mod tests {
                     at - vec2(random(6.0) - 1.0, random(6.0) - 1.0),
                     at + size + vec2(random(6.0) - 1.0, random(6.0) - 1.0),
                 );
-                let area = if number % 3 == 0 { panel } else { own };
+                let area = match number % 7 {
+                    0..=1 => panel,
+                    2 => Rect::from_min_size(at, size),
+                    _ => own,
+                };
                 things.push((kind, at, size, area, random(4.0)));
             }
             let paint = |ui: &egui::Ui| {
@@ -406,6 +503,35 @@ mod tests {
                         8 => {
                             painter.line_segment([corners[0], corners[1]], stroke);
                         }
+                        9 => {
+                            let filled = corners[..3].to_vec();
+                            painter.add(Shape::convex_polygon(filled, red, Stroke::NONE));
+                        }
+                        10 => {
+                            painter.add(Shape::line(corners.to_vec(), stroke));
+                        }
+                        11 => {
+                            painter.rect(rect, 0.0, red, stroke, egui::StrokeKind::Outside);
+                        }
+                        // Twelve corners, none of them sharp.
+                        12 => {
+                            let corner =
+                                |n| rect.center() + 8.0 * Vec2::angled(n as f32 * TAU / 12.0);
+                            painter.add(Shape::closed_line((0..12).map(corner).collect(), stroke));
+                        }
+                        // Boxes: turned, blurred, beside the pixels and thin.
+                        13..=16 => {
+                            let filled = RectShape::filled(rect, 0.0, red);
+                            painter.add(match kind {
+                                13 => filled.with_angle(wide),
+                                14 => filled.with_blur_width(wide),
+                                15 => filled.with_round_to_pixels(false),
+                                _ => {
+                                    let thin = Rect::from_min_size(at, vec2(size.x, wide / 2.0));
+                                    RectShape::filled(thin, 0.0, red)
+                                }
+                            });
+                        }
                         _ => {
                             let mut mesh = Mesh::default();
                             mesh.add_colored_rect(rect, red);
@@ -417,14 +543,14 @@ mod tests {
             let (_, before) = output(false, pixels_per_point, paint);
             let (ctx, after) = output(true, pixels_per_point, paint);
             assert!(draws(&ctx, &after).0 < draws(&ctx, &before).0);
-            assert_eq!(before.len(), after.len());
-            for (before, after) in before.iter().zip(&after) {
+            assert_eq!((before.len(), after.len()), (things.len(), things.len()));
+            for ((before, after), thing) in before.iter().zip(&after).zip(&things) {
                 assert_eq!(before.shape, after.shape);
                 if before.clip_rect == after.clip_rect {
                     kept += 1;
                     continue;
                 }
-                shared += 1;
+                shared[thing.0] += 1;
                 // Where its triangles really are.
                 let free = ClippedShape {
                     clip_rect: Rect::EVERYTHING,
@@ -436,7 +562,8 @@ mod tests {
                     };
                     let drawn = mesh.calc_bounds() * pixels_per_point;
                     for area in [before.clip_rect, after.clip_rect] {
-                        let area = pixels(area, pixels_per_point).expand(0.5);
+                        // To the middle of the next pixel, or as good as.
+                        let area = pixels(area, pixels_per_point).expand(0.501);
                         assert!(
                             area.contains_rect(drawn),
                             "{drawn:?} in {area:?} at {pixels_per_point}: {:?}",
@@ -446,7 +573,11 @@ mod tests {
                 }
             }
         }
-        assert!(shared > 1000 && kept > 1000, "{shared} and {kept}");
+        // Nobody knows where turned and underlined letters are.
+        for (kind, shared) in shared.into_iter().enumerate() {
+            assert_eq!(shared > 10, ![4, 5].contains(&kind), "{kind}: {shared}");
+        }
+        assert!(kept > 1000, "{kept}");
     }
 
     /// Whether clipping `shape` to `area` cuts nothing off it.
@@ -465,7 +596,9 @@ mod tests {
             rect: Rect::from_center_size(pos2(45.0, 70.0), vec2(4.0, 4.0)),
             callback: std::sync::Arc::new(()),
         };
-        assert!(!fits(&Shape::Callback(callback), WINDOW, 1.0));
+        let callback = Shape::Callback(callback);
+        assert!(!fits(&callback, WINDOW, 1.0));
+        assert!(!fits(&Shape::Vec(vec![dot.clone(), callback]), WINDOW, 1.0));
         // Nothing at all fits anywhere, and doesn't keep others apart.
         assert!(fits(&Shape::Noop, WINDOW, 1.0));
         assert!(fits(
