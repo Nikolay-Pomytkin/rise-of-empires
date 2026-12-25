@@ -252,7 +252,7 @@ You lead one of nine empires under one of its two leaders. The empire sets the l
 | French Empire | +10% food, cavalry +1 armour; 100 more food | Louis XIV: taxes up 50% (a gold a minute for every 60 land tiles inside your borders, before any Taxation research), 100 more storage of each resource. Napoleon: units train 10% faster, catapults +15% attack |
 | Greek City-States | +15% knowledge, caravans paid 15% more; 100 more food | Alexander: cavalry +10% attack, 10% faster, +10% food. Pericles: infantry +1 armour, research 5% cheaper and faster |
 | Japanese Shogunate | +10% food, units train 10% faster; 100 more food | Oda Nobunaga: infantry and archers +10% attack. Tokugawa Ieyasu: infantry +1 armour, wounded units heal 1 more HP a second at home |
-| Korean Kingdom | +10% knowledge, enemies on your land lose 1 more HP a second; 100 more stone | Sejong: research 5% cheaper and faster, +10% food. Yi Sun-sin: warships +15% attack, +1 armour |
+| Korean Kingdom | +10% knowledge, enemies on your land lose 1 more HP a second; 100 more stone | Sejong: research 3% cheaper and faster, +5% food. Yi Sun-sin: warships +15% attack, +1 armour |
 | Roman Empire | +10% stone, buildings go up 10% faster; 100 more stone | Julius Caesar: infantry +10% attack, 10% faster. Augustus: +10% food, borders 1 tile further |
 | Russian Empire | +10% wood, enemies on your land lose 2 more HP a second; 100 more wood | Ivan IV: infantry, catapults and trebuchets +10% attack. Peter I: warships +10% attack, buildings go up 10% faster |
 | Spanish Empire | taxes up 25%, 1 more city allowed; 100 more food | Isabella I: a level of Religion without the research (temples push borders 1 tile further, the cities they arm shoot 1 tile further, cities have 25% more hit points), scouts 20% faster, and land units 20% faster on water. Philip II: +10 gold a minute, infantry +1 armour |
@@ -426,10 +426,10 @@ On Medium and Hard, an opponent plays in the style that suits its empire and its
 
 - A **Warmonger** goes to war first. It opens with half as many soldiers again, sets out three minutes sooner and waits least for a better chance. It favors early barracks and cavalry, and has fewer citizens than the others to pay for it all.
 - An **Expansionist** wants land. It claims its next city as soon as half its army is up, and on Medium founds one more than the others do. Its army is smaller than usual and sets out five minutes later.
-- An **Isolationist** stays at home for six minutes more. It improves its city before its army, puts up a temple early, and leaves a quarter of its soldiers at home when it attacks.
+- An **Isolationist** stays at home for six minutes more. It improves its city before its army and puts more citizens to work in it, builds a temple early, and leaves a quarter of its soldiers at home when it attacks.
 - A **Merchant** grows rich first. It keeps a small guard and the most citizens, trades even when fishing is possible, and starts no war of its own for ten minutes more.
 
-Each pays for what it has more of with less of something else, so at Hard none is stronger than the others. On Medium, where everyone keeps few soldiers for a long time, a Warmonger has an edge over the rest. Hover over an opponent in the empire standings to see its style.
+Each pays for what it has more of with less of something else, so none is far stronger than the others. Hover over an opponent in the empire standings to see its style.
 
 What an empire and its leader give says which style suits them, by points (`sim/src/systems/ai/styles.rs`). Better soldiers and siege engines and quicker training speak for the Warmonger; trade, tribute, taxation, gold and storage for the Merchant; more cities, wider borders and better ships for the Expansionist; stronger cities, attrition, healing, and quicker building and research for the Isolationist. So Napoleon attacks, Qin Shi Huang digs in, Victoria trades and Isabella I spreads. Several opponents share the styles out: the first four have four different ones, and any after them share them out again. Of all ways to do that they get the one that suits them best together, and the seed decides between ways that are as good.
 

@@ -1187,7 +1187,7 @@ fn opponents(data: &Data) -> Page {
         ),
         (
             Strategy::Isolationist,
-            "Stays at home for {minutes} minutes more, improves its city before its army, and leaves a quarter of its soldiers at home when it attacks. Expect guards even while its army is away.",
+            "Stays at home for {minutes} minutes more, improves its city before its army and puts more citizens to work in it, and leaves a quarter of its soldiers at home when it attacks. Expect guards even while its army is away.",
             "Stronger cities, attrition, healing, and quicker building and research",
         ),
         (
