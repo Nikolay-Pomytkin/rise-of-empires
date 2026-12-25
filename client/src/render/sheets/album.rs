@@ -966,9 +966,11 @@ mod tests {
         // A while later only the first few are still in view. The ones not
         // seen for longest go, a quarter of them all.
         album.frame += RECENT;
-        for given in &given[..3] {
+        for given in &given[..2] {
             assert!(album.keep(given.place, given.edition));
         }
+        // Somebody new comes into view who looks like the third.
+        assert_eq!(album.find(&first[2].0), Some(given[2]));
         assert!(add(&mut album, looks.next().unwrap()).is_some());
         assert!(!album.grow(&mut images), "nobody misses them");
         let there = given

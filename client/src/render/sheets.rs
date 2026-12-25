@@ -581,6 +581,12 @@ mod tests {
         page.app.update();
         assert_eq!(page.drawn(one), Some((5, SOLID)));
         assert_eq!(page.drawn(two), Some((10, SOLID)));
+        // It is where its anchor says.
+        let shown = |page: &Page| page.app.world().get::<Dealt>(one).unwrap().shown();
+        assert_eq!(shown(&page), Some(Rect::new(-10.0, -12.5, 10.0, 12.5)));
+        *page.app.world_mut().get_mut::<Anchor>(one).unwrap() = Anchor::BOTTOM_LEFT;
+        page.app.update();
+        assert_eq!(shown(&page), Some(Rect::new(0.0, 0.0, 20.0, 25.0)));
         // Its place may have gone to somebody else meanwhile.
         page.show(one, false);
         page.app.world_mut().resource_mut::<Album>().empty();
