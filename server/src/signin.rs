@@ -572,6 +572,18 @@ impl Store {
                     }
                 }
             }
+            // The matches nobody else holds go. Only its own are looked at,
+            // so this takes as long however many are kept in all.
+            sqlx::query(
+                "DELETE FROM matches m USING match_players mine
+                 WHERE mine.account_id = $1::uuid AND m.id = mine.match_id
+                   AND m.ending <> 'running'
+                   AND NOT EXISTS (SELECT 1 FROM match_players p
+                                   WHERE p.match_id = m.id AND p.account_id <> $1::uuid)",
+            )
+            .bind(&mine)
+            .execute(&mut *tx)
+            .await?;
             sqlx::query(
                 "UPDATE match_players SET name = '', account_id = NULL
                  WHERE account_id = $1::uuid",
@@ -583,7 +595,6 @@ impl Store {
                 .bind(&mine)
                 .execute(&mut *tx)
                 .await?;
-            accounts::forget_unheld(&mut tx).await?;
             tx.commit().await?;
             Ok(Ok(()))
         })
