@@ -19,7 +19,14 @@
 //! copy is never asked for, and an image that has not changed keeps its
 //! URL and stays cached.
 //!
-//! `build.rs` writes the table of hashes.
+//! `build.rs` writes the table of hashes. In what order files are fetched is
+//! up to [`line`].
+
+/// Only a browser fetches its files.
+#[cfg(any(target_arch = "wasm32", test))]
+mod ahead;
+#[cfg(any(target_arch = "wasm32", test))]
+pub mod line;
 
 /// Every file under `assets/` and the hash of its contents, sorted by name.
 /// Empty in native builds.
@@ -91,11 +98,23 @@ mod reader {
     use bevy::asset::AssetApp;
     use bevy::prelude::*;
 
-    use super::{versioned, ASSET_VERSIONS};
+    use super::{line, versioned, ASSET_VERSIONS};
+    use crate::game_state::GameState;
 
-    /// Bevy's HTTP reader, asked for the versioned URL of each asset.
+    /// Bevy's HTTP reader, asked for the versioned URL of each asset, and only
+    /// when its turn has come.
     struct VersionedReader {
         http: HttpWasmAssetReader,
+    }
+
+    impl VersionedReader {
+        async fn fetch(&self, asset: &str) -> Result<Vec<u8>, AssetReaderError> {
+            let url = PathBuf::from(versioned(ASSET_VERSIONS, asset));
+            let mut bytes = Vec::new();
+            let mut fetched = self.http.read(&url).await?;
+            fetched.read_to_end(&mut bytes).await?;
+            Ok(bytes)
+        }
     }
 
     impl AssetReader for VersionedReader {
@@ -103,11 +122,10 @@ mod reader {
             let Some(asset) = path.to_str() else {
                 return Err(AssetReaderError::NotFound(path.to_owned()));
             };
-            let url = PathBuf::from(versioned(ASSET_VERSIONS, asset));
-            let mut bytes = Vec::new();
-            let mut fetched = self.http.read(&url).await?;
-            fetched.read_to_end(&mut bytes).await?;
-            Ok(VecReader::new(bytes))
+            line::turn(asset).await;
+            let fetched = self.fetch(asset).await;
+            line::settled(asset);
+            Ok(VecReader::new(fetched?))
         }
 
         // The game ships no `.meta` files (`AssetMetaCheck::Never`).
@@ -142,9 +160,12 @@ mod reader {
                 })
             }),
         );
+        app.add_systems(OnExit(GameState::MainMenu), line::open);
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+pub use ahead::AheadPlugin;
 #[cfg(target_arch = "wasm32")]
 pub use reader::register;
 
