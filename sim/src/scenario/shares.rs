@@ -239,6 +239,56 @@ mod tests {
     }
 
     #[test]
+    fn a_tree_across_the_water_is_nobodys_share() {
+        let mut planted = 0;
+        for seed in 0..12 {
+            let setup = SkirmishSetup {
+                map: MapKind::Islands,
+                ..SkirmishSetup::against_ai(7, AiDifficulty::Hard)
+            };
+            let (mut runtime, _) = SimRuntime::start_match(20, seed, &setup);
+            let map = runtime.map().clone();
+            let regions = map.land_regions();
+            let world = runtime.world_mut();
+            for (seat, &(sx, sz)) in map.starts().iter().enumerate() {
+                let most = REACH as i32;
+                let around = (-most..=most).flat_map(|dz| (-most..=most).map(move |dx| (dx, dz)));
+                // A tile of another island within reach, if there is one.
+                let other = around
+                    .map(|(dx, dz)| (sx + dx as f32, sz + dz as f32))
+                    .filter(|&(x, z)| map.is_land(x, z) && distance(sx, sz, x, z) <= REACH)
+                    .find(|&(x, z)| regions.at(x, z) != regions.at(sx, sz));
+                let Some((x, z)) = other else { continue };
+                let wood = |world: &World| within_reach(world, &map, &regions, ResourceType::Wood);
+                let before = wood(world)[seat];
+                spawn_resource(world, ResourceType::Wood, x, z);
+                assert_eq!(wood(world)[seat], before, "seed {seed}: {x}, {z}");
+                planted += 1;
+            }
+        }
+        assert!(planted > 0);
+    }
+
+    #[test]
+    fn oil_is_looked_for_further_out_only_where_starts_are_fair() {
+        use super::super::{round_a_start, START_OIL_REACH};
+        for (fair_starts, reaches) in [(true, 3), (false, 1)] {
+            let setup = SkirmishSetup {
+                fair_starts,
+                ..SkirmishSetup::against_ai(3, AiDifficulty::Hard)
+            };
+            let (runtime, _) = SimRuntime::start_match(20, 5, &setup);
+            let looked: Vec<_> = round_a_start(runtime.map(), 2, START_OIL_REACH).collect();
+            // All eight directions at the usual distance before any other.
+            assert_eq!(looked.len(), 8 * reaches);
+            let usual = START_OIL_REACH[0] as f32;
+            assert!(looked[..8]
+                .iter()
+                .all(|&(_, r)| r <= usual && r > 0.7 * usual));
+        }
+    }
+
+    #[test]
     fn a_start_keeps_its_own_ground_to_itself() {
         for (kind, seed) in MapKind::CHOICES.into_iter().zip(31..) {
             let setup = SkirmishSetup {
