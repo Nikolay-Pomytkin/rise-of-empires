@@ -106,6 +106,30 @@ pub struct BuildingDef {
     /// Empire upgrades bought at any finished gate (`GameCommand::UpgradeGate`).
     #[serde(default)]
     pub gate_upgrades: Vec<GateUpgradeDef>,
+    /// Squadrons it is home to at once: an air base (an airfield). They live
+    /// inside it and fly by its orders (see [`crate::air`]).
+    #[serde(default)]
+    pub squadrons: u32,
+    /// Its guns against aircraft, which hit nothing else: one entry for each
+    /// age that betters them, in order, each replacing the one before.
+    #[serde(default)]
+    pub anti_air: Vec<AntiAirDef>,
+}
+
+/// A building's guns against aircraft in flight, as they are from one age
+/// on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AntiAirDef {
+    /// The age (`techs.roe` id) its owner must have reached; `None` for how
+    /// it starts out.
+    #[serde(default)]
+    pub from_age: Option<String>,
+    /// Each burst's attack, before the squadron's armour.
+    pub attack: u32,
+    /// Reach, in tiles from the edge of its footprint.
+    pub range: f32,
+    /// Ticks between bursts.
+    pub cooldown_ticks: u32,
 }
 
 /// A building that shoots: volleys of arrows at the nearest enemy unit in
@@ -336,6 +360,14 @@ impl BuildingDef {
         self.gate_upgrades.iter().find(|def| def.kind == kind)
     }
 
+    /// Its guns against aircraft for an owner who has reached the ages
+    /// `reached` says: the last entry they have come to.
+    pub fn anti_air_for(&self, reached: impl Fn(&str) -> bool) -> Option<&AntiAirDef> {
+        self.anti_air
+            .iter()
+            .rfind(|guns| guns.from_age.as_deref().is_none_or(&reached))
+    }
+
     /// The attack of the highest tier the owner has bought.
     pub fn highest_gate_attack(&self, fitted: &[GateUpgrade]) -> Option<BuildingAttack> {
         self.gate_upgrades
@@ -346,11 +378,14 @@ impl BuildingDef {
     }
 
     /// Whether some unit it trains comes out onto the map, so a rally point
-    /// means something. A university's scholars stay inside it.
+    /// means something. A university's scholars and an airfield's squadrons
+    /// stay inside it.
     pub fn sends_units_out(&self) -> bool {
-        self.trains
-            .iter()
-            .any(|&unit| self.work.is_none_or(|work| work.workers != unit))
+        self.squadrons == 0
+            && self
+                .trains
+                .iter()
+                .any(|&unit| self.work.is_none_or(|work| work.workers != unit))
     }
 }
 

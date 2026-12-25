@@ -8,10 +8,12 @@
 //!   and all there is to research behind a button ([`research`]).
 //! - A temple, a granary, a gate and so on: their upgrades, the same way.
 //! - Scouts: the Explore order.
+//! - An airfield: orders for its squadrons, and the squadrons ([`airfield`]).
 //!
 //! - A foundation: taking it back ([`site`]).
 //! - A workplace: what's going on there.
 
+mod airfield;
 mod build;
 mod floating;
 mod research;
@@ -30,6 +32,7 @@ use shared::{
     UnitType, WorldSnapshot, PRODUCTION_QUEUE_SIZE, RESEARCH_QUEUE_SIZE,
 };
 
+pub(super) use self::airfield::{doing as squadron_doing, in_a_line as squadrons_in_a_line};
 use self::floating::Places;
 use self::tile::Mark;
 use super::cost;
@@ -62,7 +65,7 @@ fn queued_population(snapshot: &WorldSnapshot, session: &SimSession, player: Pla
 
 /// The build menu, in the order it is shown: each building tab
 /// shows its own, in this order (see [`BuildingCategory`]).
-const BUILD_MENU: [BuildingType; 36] = [
+const BUILD_MENU: [BuildingType; 38] = [
     BuildingType::Farm,
     BuildingType::LumberCamp,
     BuildingType::Mine,
@@ -82,6 +85,8 @@ const BUILD_MENU: [BuildingType; 36] = [
     BuildingType::Dockyard,
     BuildingType::Castle,
     BuildingType::Wall,
+    BuildingType::Airfield,
+    BuildingType::AntiAirGun,
     BuildingType::HangingGardens,
     BuildingType::GreatLibrary,
     BuildingType::Colossus,
@@ -139,6 +144,10 @@ enum Card {
         inside: u32,
         capacity: u32,
         notes: Vec<String>,
+    },
+    /// Air bases: orders for their squadrons, and the squadrons.
+    Air {
+        bases: Vec<EntityId>,
     },
     /// A gate: a button for each empire upgrade.
     Gate {
@@ -469,6 +478,7 @@ pub fn ui_command_card(
             units, upgrades, ..
         } => (units.as_slice(), *upgrades),
         Card::Research { building_type, .. } => (&[][..], Some(*building_type)),
+        Card::Air { .. } => (&[UnitType::Squadron][..], Some(BuildingType::Airfield)),
         _ => (&[][..], None),
     };
     let mut tier_pictures = HashMap::new();
@@ -1022,6 +1032,31 @@ pub fn ui_command_card(
                     side.min.y += height + 6.0;
                 }
             }
+            Card::Air { bases } => {
+                let look = airfield::Look {
+                    session: &session,
+                    snapshot,
+                    player,
+                    modifiers: &modifiers,
+                    pictures: &tier_pictures,
+                    research: &research_pictures,
+                    keys: &settings.keys,
+                };
+                let squadron = Action::Train(UnitType::Squadron);
+                let train = !crate::ui::blocks_shortcuts(ctx)
+                    && settings.keys.just_pressed(squadron, &keyboard);
+                let board = look.board(bases, input.armed);
+                match board.and_then(|board| airfield::show(ui, menu, &board, train)) {
+                    Some(airfield::Press::Arm(armed)) => {
+                        input.armed = (input.armed != Some(armed)).then_some(armed);
+                    }
+                    Some(airfield::Press::Order(command)) => {
+                        input.armed = None;
+                        order = Some(command);
+                    }
+                    None => {}
+                }
+            }
             Card::Gate { building } => {
                 // A tile for each fitting the gate's definition offers,
                 // from the gate's own snapshot entry: fitted ones shown
@@ -1247,6 +1282,11 @@ fn choose_card(
             armed,
         };
     }
+    // Squadrons take their orders through their base.
+    let bases = crate::input::sorties::bases_selected(session, selection);
+    if !bases.is_empty() {
+        return Card::Air { bases };
+    }
     // Caravans (and only caravans: `all` of nothing would be true).
     let caravans = !mine.is_empty()
         && mine.iter().all(|e| match e.entity_type {
@@ -1302,6 +1342,11 @@ fn choose_card(
                 nets.push('.');
                 let sail = "Right click the water to sail there.";
                 (vec![nets.clone(), sail.to_owned()], vec![nets])
+            }
+            EntityType::Unit(UnitType::Squadron) => {
+                let lost = "Its base is lost. It lands at another airfield of yours with room, \
+                            or comes down.";
+                (vec![lost.to_owned()], vec![lost.to_owned()])
             }
             _ => (vec!["Right click to move.".to_owned()], Vec::new()),
         };
