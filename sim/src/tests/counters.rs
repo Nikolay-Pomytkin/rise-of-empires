@@ -4,7 +4,8 @@
 //! mounted archers, and mounted archers, who keep their distance, beat
 //! infantry: soldier for soldier, and coin for coin. Their numbers in
 //! `units.roe` have to keep it so at every tier. The first and the last are
-//! tried here.
+//! tried here. Siege engines beat nobody, but are worth their price at a
+//! building.
 
 use super::combat::{hp, no_mans_land, order, two_player_match, RIVAL};
 use super::economy::{step, ME};
@@ -233,6 +234,32 @@ fn each_soldier_beats_the_ones_it_should_at_the_last_tier() {
 fn no_army_of_one_soldier_beats_every_mixed_army() {
     a_mixed_army_answers_each(1);
     a_mixed_army_answers_each(LAST_TIER);
+}
+
+#[test]
+fn siege_engines_are_worth_their_price_at_a_building() {
+    // The same money in engines and in infantry brings a city down in about
+    // the same time: infantry can fight besides, and engines strike from
+    // afar.
+    let data = GameData::embedded();
+    let city = data
+        .building_defs
+        .for_type(BuildingType::TownCenter)
+        .expect("a city");
+    for tier in 1..=LAST_TIER {
+        let harm = |unit: UnitType| {
+            let def = data.unit_defs.for_tier(unit, tier).expect("a tier");
+            let blow = def.damage_to_building(city.armor, 0) as f32;
+            blow / def.attack_cooldown_ticks as f32 / def.cost.total() as f32
+        };
+        for engine in [UnitType::Catapult, UnitType::Trebuchet] {
+            let share = harm(engine) / harm(Infantry);
+            assert!(
+                (0.75..=1.25).contains(&share),
+                "tier {tier}: {engine:?} do {share:.2} of what infantry do"
+            );
+        }
+    }
 }
 
 #[test]

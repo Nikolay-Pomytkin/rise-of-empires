@@ -2944,6 +2944,8 @@ impl<'a> Turn<'a> {
         for place in self
             .own_buildings()
             .filter(|b| !b.under_construction && !b.assimilating && !b.queue_full)
+            // What a library offers it takes on its way up the ages.
+            .filter(|b| b.building_type != BuildingType::Library)
             .filter(|b| {
                 !b.queue
                     .iter()
@@ -6269,6 +6271,8 @@ mod tests {
     #[test]
     fn it_pays_for_no_better_scouts() {
         let mut table = advancing(AiDifficulty::Medium);
+        // What its library offers, it takes on its way up the ages alone.
+        table.building(BuildingType::Library, (-6.0, 6.0), false);
         in_age(&mut table, "medieval_age");
         table.unit(UnitType::Scout, None);
         table.state.researched_techs.push("infantry_2".to_owned());

@@ -805,7 +805,7 @@ fn combat(data: &Data) -> Page {
         "<a href=\"technologies.html#religion\">Religion</a>, researched at a temple, pushes every temple's border further, lets the cities they arm shoot further, and gives every city more hit points.".to_owned(),
     );
     temple_lines.push(format!(
-        "<a href=\"technologies.html#taxation\">Taxation</a>, also at a temple, pays gold every minute for the land inside your borders: at 100%, a gold for every {} land tiles, so a wider border pays more.",
+        "<a href=\"technologies.html#taxation\">Taxation</a>, also at a temple, pays gold every minute for the land inside your borders: at 100%, a gold for every {} land tiles, so a wider border pays more. <a href=\"technologies.html#commerce\">Commerce</a> raises taxes too, without a temple.",
         shared::TAX_TILES
     ));
     body.push_str(&list(&temple_lines));
