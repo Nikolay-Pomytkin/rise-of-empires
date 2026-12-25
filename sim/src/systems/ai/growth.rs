@@ -134,7 +134,11 @@ impl Turn<'_> {
 
     /// The part of its army that comes before the rest of its plans.
     pub(super) fn most_of_the_army(&self) -> u32 {
-        (self.army_wanted() * MOST).div_ceil(100)
+        self.most_of(self.army_wanted())
+    }
+
+    pub(super) fn most_of(&self, army: u32) -> u32 {
+        (army * MOST).div_ceil(100)
     }
 
     /// Citizens it keeps: its opening's, more with each age, or its level's
@@ -215,6 +219,33 @@ impl Turn<'_> {
         let camps = self.count_buildings(BuildingType::Barracks)
             + self.count_buildings(BuildingType::Stable);
         self.age_order().div_ceil(2).max(camps / 2).min(MOST_ORDERS)
+    }
+
+    /// The army it has and, once there is no age left to save up for, as many
+    /// more soldiers as the goods pay for that lie idle: past what it likes
+    /// to keep and what a lost army costs ([`LOSSES`]), and as far as the
+    /// citizens it wants leave room. So whoever is ahead turns that into
+    /// soldiers, and doesn't sit on it.
+    pub(super) fn army_it_pays_for(&self) -> u32 {
+        if self.next_age().is_some() || self.age_order() < GROWN_BY {
+            return 0;
+        }
+        let Some(soldier) = self.price_of(UnitType::Infantry) else {
+            return 0;
+        };
+        let (stock, comfort) = (self.state.resources, self.comfort());
+        let more = ResourceType::ALL
+            .into_iter()
+            .filter(|&r| soldier.get(r) > 0)
+            .map(|r| stock.get(r).saturating_sub(comfort) / soldier.get(r))
+            .min()
+            .unwrap_or(0)
+            .saturating_sub(LOSSES);
+        let army = self.army_size();
+        let hands = self.count_units(UnitType::Citizen);
+        let others = self.committed_population().saturating_sub(army)
+            + self.citizens_wanted().saturating_sub(hands);
+        (army + more).min(self.room().saturating_sub(others))
     }
 
     /// Whether it has so much in store that a lost army is soon made good:

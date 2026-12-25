@@ -2433,7 +2433,8 @@ impl<'a> Turn<'a> {
     /// next age ([`Self::climb`]). Then its army up to that half, what
     /// raises its cities' output, ways to earn gold, its soldiers' upgrades,
     /// most of its army, and what makes a realm: stable, siege factory and
-    /// engines, temple, castle, a wonder. Last the rest of its army.
+    /// engines, temple, castle, a wonder. Last the rest of its army, and in
+    /// its last age whatever more it can afford.
     ///
     /// Returns whether anything was ordered.
     fn spend(&mut self) -> bool {
@@ -2585,7 +2586,7 @@ impl<'a> Turn<'a> {
         if self.round_out_the_realm() || self.a_wonder_in_reach() {
             return true;
         }
-        if self.muster_toward(self.army_wanted()) {
+        if self.muster_toward(self.army_wanted().max(self.army_it_pays_for())) {
             return true;
         }
         if self.profile.last_age > 1 && self.idle.is_empty() && self.train_spare_hands() {
