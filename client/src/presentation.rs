@@ -717,7 +717,7 @@ pub fn sync_presentation(
                 link.building_view = Some(view);
             }
         }
-        let z = object_depth(entity.entity_type, shown);
+        let z = object_depth(entity.entity_type, shown) - crate::measure::nudge(entity.id);
         let mut body_alpha = 1.;
         let mut site = Site::default();
         if let EntityType::Building(kind) = entity.entity_type {
@@ -1562,7 +1562,8 @@ fn spawn_visual(
         }
     };
     let mut silhouette = None;
-    let position = screen.extend(object_depth(entity.entity_type, grid));
+    let position = screen
+        .extend(object_depth(entity.entity_type, grid) - crate::measure::nudge(entity.id));
 
     let camped = camped(entity);
     let unit_art = match entity.entity_type {
