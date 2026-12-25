@@ -11,17 +11,19 @@
 //! matches into it. Nothing here logs an address, a code or a key.
 
 use std::collections::HashMap;
+use std::future::ready;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use axum::body::Bytes;
+use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
+use futures_util::{stream, StreamExt};
 use protocol::history::{
-    clean_code, clean_email, hex, ChangeRequest, CodeRequest, DeleteRequest, EmailRequest,
+    clean_code, clean_email, hex, ChangeRequest, CodeRequest, DeleteRequest, EmailRequest, MatchId,
     SignOutRequest,
 };
 use serde::de::DeserializeOwned;
@@ -30,6 +32,7 @@ use sqlx::{PgConnection, Row};
 
 use crate::accounts::{self, Account, Store, Trouble};
 use crate::api::{answer, away, gate, platform_of, refuse};
+use crate::events::{Limiter, Rates};
 use crate::mail::{Mailer, Purpose};
 use crate::record::KeyHash;
 use crate::{http, AppState};
@@ -431,6 +434,7 @@ impl Store {
                         .bind(&mine)
                         .execute(&mut *tx)
                         .await?;
+                    accounts::let_oldest_go(&mut tx, &theirs).await?;
                     theirs
                 }
                 // Signed in to another address that has an account too.
@@ -550,6 +554,12 @@ impl Store {
                 // Nothing is kept for it.
                 return Ok(Ok(()));
             };
+            // The account before its matches, as a report being kept takes
+            // them (`Store::keep_single`).
+            sqlx::query("SELECT 1 FROM accounts WHERE id = $1::uuid FOR UPDATE")
+                .bind(&mine)
+                .execute(&mut *tx)
+                .await?;
             if let Some(email) = &email {
                 let Some(code) = code else {
                     return Ok(Err(Refusal::CodeNeeded));
@@ -562,6 +572,18 @@ impl Store {
                     }
                 }
             }
+            // The matches nobody else holds go. Only its own are looked at,
+            // so this takes as long however many are kept in all.
+            sqlx::query(
+                "DELETE FROM matches m USING match_players mine
+                 WHERE mine.account_id = $1::uuid AND m.id = mine.match_id
+                   AND m.ending <> 'running'
+                   AND NOT EXISTS (SELECT 1 FROM match_players p
+                                   WHERE p.match_id = m.id AND p.account_id <> $1::uuid)",
+            )
+            .bind(&mine)
+            .execute(&mut *tx)
+            .await?;
             sqlx::query(
                 "UPDATE match_players SET name = '', account_id = NULL
                  WHERE account_id = $1::uuid",
@@ -573,19 +595,20 @@ impl Store {
                 .bind(&mine)
                 .execute(&mut *tx)
                 .await?;
-            accounts::forget_unheld(&mut tx).await?;
             tx.commit().await?;
             Ok(Ok(()))
         })
         .await
     }
 
-    /// Everything held about the account a copy belongs to, as JSON.
-    pub async fn export(&self, device: &KeyHash) -> Result<serde_json::Value, Trouble> {
-        let Some(account) = self.account(device).await? else {
-            return Ok(serde_json::json!({ "account": null, "matches": [] }));
-        };
-        let held = self
+    /// Everything held about `account` as JSON, but its matches, which are
+    /// only named, oldest first: there may be many, and each is read as it
+    /// is sent ([`sent`]).
+    async fn export(
+        &self,
+        account: &Account,
+    ) -> Result<(serde_json::Value, Vec<MatchId>), Trouble> {
+        let (about, devices, codes, ids) = self
             .run(async {
                 let mut conn = self.pool.acquire().await?;
                 let row = sqlx::query(
@@ -649,8 +672,9 @@ impl Store {
                 })
                 .collect::<Result<Vec<_>, Trouble>>()?;
                 let matches: Vec<String> = sqlx::query_scalar(
-                    "SELECT DISTINCT match_id::text FROM match_players
-                     WHERE account_id = $1::uuid",
+                    "SELECT id::text FROM matches
+                     WHERE id IN (SELECT match_id FROM match_players WHERE account_id = $1::uuid)
+                     ORDER BY started_at, id",
                 )
                 .bind(&account.id)
                 .fetch_all(&mut *conn)
@@ -658,23 +682,15 @@ impl Store {
                 Ok((about, devices, codes, matches))
             })
             .await?;
-        let (about, devices, codes, ids) = held;
-        let mut matches = Vec::with_capacity(ids.len());
-        for id in ids
-            .iter()
-            .filter_map(|id| protocol::history::MatchId::parse(id))
-        {
-            if let Some(detail) = self.detail(&account.id, id).await? {
-                matches.push(detail);
-            }
-        }
-        matches.sort_by_key(|detail| (detail.entry.started_at, detail.entry.id));
-        Ok(serde_json::json!({
+        let held = serde_json::json!({
             "account": about,
             "devices": devices,
             "signin_codes": codes,
-            "matches": matches,
-        }))
+        });
+        Ok((
+            held,
+            ids.iter().filter_map(|id| MatchId::parse(id)).collect(),
+        ))
     }
 
     /// Counts for the stats page: never a name or an address.
@@ -1183,37 +1199,183 @@ pub async fn delete(
     }
 }
 
+/// How often exports are asked for: a long history is some megabytes, and a
+/// player wants it once.
+const EXPORT_RATES: Rates = Rates {
+    address_burst: 5.0,
+    address_per_second: 5.0 / 3600.0,
+    overall_burst: 100.0,
+    overall_per_second: 100.0 / 3600.0,
+};
+/// How many are on their way at once, everyone's together.
+const MOST_EXPORTS: usize = 4;
+/// How long one has its turn at most, so that a slow line holds nobody up.
+const EXPORT_TURN: Duration = Duration::from_secs(120);
+
+/// The exports on their way, by account: they take turns.
+pub struct Exports {
+    limiter: Limiter,
+    going: Mutex<HashMap<String, Instant>>,
+}
+
+impl Default for Exports {
+    fn default() -> Self {
+        Self {
+            limiter: Limiter::new(EXPORT_RATES),
+            going: Mutex::default(),
+        }
+    }
+}
+
+impl Exports {
+    fn going(&self) -> std::sync::MutexGuard<'_, HashMap<String, Instant>> {
+        self.going
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// A turn for `account`'s, asked for from `from`: one at a time for an
+    /// account, and few in all.
+    fn turn(self: &Arc<Self>, account: &str, from: IpAddr, now: Instant) -> Option<Turn> {
+        let mut going = self.going();
+        going.retain(|_, since| now.saturating_duration_since(*since) < EXPORT_TURN);
+        // The network's share comes last, since asking for it counts.
+        if going.len() >= MOST_EXPORTS
+            || going.contains_key(account)
+            || !self.limiter.allow(from, now)
+        {
+            return None;
+        }
+        going.insert(account.to_owned(), now);
+        Some(Turn {
+            exports: self.clone(),
+            account: account.to_owned(),
+            since: now,
+        })
+    }
+}
+
+/// One export's turn, over when this is dropped.
+struct Turn {
+    exports: Arc<Exports>,
+    account: String,
+    since: Instant,
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let mut going = self.exports.going();
+        if going.get(&self.account) == Some(&self.since) {
+            going.remove(&self.account);
+        }
+    }
+}
+
+/// Everything held about an account, for the player to keep.
 pub async fn export(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
 ) -> Response {
     let (store, device) = gated!(state, headers, peer);
-    match store.export(&device).await {
-        Ok(held) => (
-            [
-                (
-                    CONTENT_TYPE,
-                    HeaderValue::from_static("application/json; charset=utf-8"),
-                ),
-                (CACHE_CONTROL, HeaderValue::from_static("no-store")),
-                (
-                    CONTENT_DISPOSITION,
-                    HeaderValue::from_static(
-                        "attachment; filename=\"rise-of-empires-account.json\"",
-                    ),
-                ),
-            ],
-            serde_json::to_string_pretty(&held).unwrap_or_default(),
-        )
-            .into_response(),
-        Err(trouble) => away(&trouble),
-    }
+    let body = match store.account(&device).await {
+        Ok(None) => Body::from("{\"account\":null,\"matches\":[]}"),
+        Ok(Some(account)) => {
+            let from = http::sender(&headers, peer);
+            let Some(turn) = state.exports.turn(&account.id, from, Instant::now()) else {
+                state.metrics.inc_rate_limited_api();
+                return refuse(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "slow_down",
+                    "Your data is being sent already, or was a few times just now. Try again later.",
+                );
+            };
+            match store.export(&account).await {
+                Ok((held, matches)) => sent(store, account.id, held, matches, turn),
+                Err(trouble) => return away(&trouble),
+            }
+        }
+        Err(trouble) => return away(&trouble),
+    };
+    (
+        [
+            (
+                CONTENT_TYPE,
+                HeaderValue::from_static("application/json; charset=utf-8"),
+            ),
+            (CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            (
+                CONTENT_DISPOSITION,
+                HeaderValue::from_static("attachment; filename=\"rise-of-empires-account.json\""),
+            ),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+/// `held` with `matches` in it, a line each. One is read when the one before
+/// has gone out, so a long history takes no more memory than a short one. If
+/// the database goes away in the middle, the answer breaks off there and the
+/// download fails.
+fn sent(
+    store: Arc<Store>,
+    account: String,
+    held: serde_json::Value,
+    matches: Vec<MatchId>,
+    turn: Turn,
+) -> Body {
+    let mut head = held.to_string();
+    // The object stays open for the matches.
+    head.pop();
+    head.push_str(",\"matches\":[\n");
+    let mut before = "";
+    let matches = stream::iter(matches)
+        .then(move |id| {
+            let (store, account) = (store.clone(), account.clone());
+            async move { store.detail(&account, id).await }
+        })
+        // One deleted meanwhile is left out.
+        .filter_map(|detail| ready(detail.transpose()))
+        .map(move |detail| -> std::io::Result<Bytes> {
+            // Its turn is over when the last has gone out.
+            let _turn = &turn;
+            let detail = detail.map_err(|trouble| std::io::Error::other(trouble.to_string()))?;
+            let detail = serde_json::to_string(&detail)?;
+            let before = std::mem::replace(&mut before, ",\n");
+            Ok(Bytes::from(format!("{before}{detail}")))
+        });
+    let piece = |text: String| stream::once(ready(Ok(Bytes::from(text))));
+    Body::from_stream(piece(head).chain(matches).chain(piece("\n]}".to_owned())))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exports_take_turns() {
+        let exports = Arc::new(Exports::default());
+        let from = |n: u8| IpAddr::from([203, 0, 113, n]);
+        let now = Instant::now();
+        let first = exports.turn("ada", from(1), now);
+        assert!(first.is_some());
+        assert!(exports.turn("ada", from(2), now).is_none());
+        let others: Vec<Turn> = (3..)
+            .map_while(|n| exports.turn(&n.to_string(), from(n), now))
+            .collect();
+        assert_eq!(others.len(), MOST_EXPORTS - 1);
+        drop(first);
+        let slow = exports.turn("ada", from(2), now);
+        assert!(slow.is_some());
+        // One on a slow line has had its turn after a while, and takes no
+        // other's away when it is through.
+        let later = now + EXPORT_TURN;
+        let next = exports.turn("ada", from(2), later);
+        assert!(next.is_some());
+        drop(slow);
+        assert!(exports.turn("ada", from(2), later).is_none());
+    }
 
     #[test]
     fn a_code_is_six_digits() {

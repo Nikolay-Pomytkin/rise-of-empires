@@ -676,13 +676,14 @@ impl Rates {
         overall_burst: 20.0 * 1024.0,
         overall_per_second: 50.0 * 1024.0 / 86_400.0,
     };
-    /// Failed `/stats` authentication attempts: 10 per 15 minutes per network,
-    /// capped overall.
+    /// Failed `/stats` authentication attempts: 10 per 15 minutes per network.
+    /// Everyone together has no limit, so that nobody's tries but their own
+    /// keep the owner out.
     pub const STATS_AUTH: Rates = Rates {
         address_burst: 10.0,
         address_per_second: 10.0 / 900.0,
-        overall_burst: 100.0,
-        overall_per_second: 1.0,
+        overall_burst: f64::INFINITY,
+        overall_per_second: 0.0,
     };
 }
 
@@ -746,6 +747,20 @@ impl Limiter {
     /// Whether a report from `from` may be taken now; counts it if so.
     pub fn allow(&self, from: IpAddr, now: Instant) -> bool {
         self.spend(from, now, 1.0)
+    }
+
+    /// Whether `from` has nothing left at `now`. Counts nothing.
+    pub fn is_spent(&self, from: IpAddr, now: Instant) -> bool {
+        let rates = self.rates;
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.each.get(&network_of(from)).is_some_and(|bucket| {
+            let mut bucket = *bucket;
+            bucket.refill(now, rates.address_burst, rates.address_per_second);
+            bucket.tokens < 1.0
+        })
     }
 
     /// Whether something that costs `cost` may be taken from `from` now;
@@ -914,6 +929,20 @@ mod tests {
             .count();
         assert_eq!(taken, ADDRESS_BURST as usize);
         assert!(limiter.allow("2001:db8:1:3::1".parse().unwrap(), now));
+    }
+
+    #[test]
+    fn password_tries_are_counted_by_network() {
+        let limiter = Limiter::new(Rates::STATS_AUTH);
+        let now = Instant::now();
+        let network = |n: u8| IpAddr::from([203, 0, 113, n]);
+        for from in (0..50).map(network) {
+            assert!(!limiter.is_spent(from, now));
+            assert!((0..10).all(|_| limiter.allow(from, now)));
+            assert!(limiter.is_spent(from, now));
+        }
+        let later = now + Duration::from_secs(91);
+        assert!(!limiter.is_spent(network(0), later), "a try comes back");
     }
 
     #[test]

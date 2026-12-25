@@ -522,6 +522,31 @@ fn the_french_koreans_and_spanish_bring_what_their_files_say() {
 }
 
 #[test]
+fn archers_and_grain_back_the_leaders_of_ships_horses_and_frontiers() {
+    let (_, plain) = leading("russians", "peter_the_great");
+    let food = |who: &Modifiers| who.gather_rate_bonus.get(&ResourceType::Food).copied();
+    assert_eq!(food(&plain), None);
+    // Elizabeth's captains need not win alone, and her first citizens eat.
+    let (_, elizabeth) = leading("british", "elizabeth");
+    let archers = |who: &Modifiers| who.attack_percent.get(&UnitType::Archer).copied();
+    assert_eq!((archers(&elizabeth), archers(&plain)), (Some(10), None));
+    let british = load_empire_data();
+    let british = british.get_empire(&EmpireId::new("british")).unwrap();
+    assert_eq!(british.starting_resources.food, 100);
+    // Alexander's horsemen are stronger, faster and well fed.
+    let (_, alexander) = leading("greeks", "alexander");
+    let horse = UnitType::Cavalry;
+    assert_eq!(alexander.attack_percent.get(&horse), Some(&10));
+    assert_eq!(alexander.speed_percent.get(&horse), Some(&10));
+    assert_eq!(food(&alexander), Some(10));
+    // Rome builds as fast under Augustus as under Caesar, and eats better.
+    let (_, caesar) = leading("romans", "julius_caesar");
+    let (_, augustus) = leading("romans", "augustus");
+    assert_eq!(augustus.build_speed_bonus, caesar.build_speed_bonus);
+    assert_eq!((food(&augustus), food(&caesar)), (Some(10), None));
+}
+
+#[test]
 fn philips_treasure_comes_in_every_minute() {
     // Two Spanish matches a minute in, alike but for the leader: both tax the
     // same land, and nothing else brings either any gold yet.
