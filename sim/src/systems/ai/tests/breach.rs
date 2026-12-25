@@ -376,13 +376,12 @@ fn a_wave_turns_back_from_a_shore_that_is_walled_up_all_round() {
 #[test]
 fn no_wave_sets_out_for_an_island_that_is_walled_in_all_round() {
     let (mut w, _) = over_the_channel(ISLANDS, 60.);
-    let home = w.t.view.buildings[0].point();
     let leaves = |w: &Wave| {
-        let orders = w.t.decide_as(&raider(), 100, &mut fresh());
-        let far = |at: &(f32, f32)| shared::distance(at.0, at.1, home.0, home.1) > 16.;
-        walks(&orders).iter().any(|(at, _)| far(at))
+        let mut mind = fresh();
+        w.t.decide_as(&raider(), 100, &mut mind);
+        let out = ron::to_string(&mind.campaign).unwrap();
+        w.who.iter().any(|id| out.contains(&format!("({})", id.0)))
     };
-    w.put(home, false);
     assert!(leaves(&w));
     walled_in(&mut w);
     assert!(!leaves(&w));

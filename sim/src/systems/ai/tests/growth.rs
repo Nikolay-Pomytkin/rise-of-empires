@@ -390,6 +390,10 @@ fn the_order_of_two_units_at_once_counts_the_first() {
         table.building(BuildingType::Barracks, (x, 10.0), false);
     }
     table.state.resources = ResourceBundle::splat(1000);
+    // Its first scholars are there, so no places are kept for them.
+    for _ in 0..3 {
+        table.unit(UnitType::Scholar, None);
+    }
     table.state.population_cap = table.state.population + 2;
     let trained = |table: &Table| -> Vec<(EntityId, UnitType)> {
         turn_orders_as(
@@ -713,7 +717,8 @@ fn with_an_enemy_on_its_land_it_trains_soldiers_before_citizens() {
 fn it_keeps_pace_with_the_largest_army_it_has_seen() {
     let mut table = aged(3, 85);
     table.building(BuildingType::Barracks, (6.0, -6.0), false);
-    table.state.resources = ResourceBundle::splat(1000);
+    // Not so much that nothing need wait for soldiers.
+    table.state.resources = ResourceBundle::splat(900);
     // One for one, to count by.
     let one_for_one = AiProfile {
         keeps_pace: 100,

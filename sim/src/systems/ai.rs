@@ -2497,9 +2497,9 @@ impl<'a> Turn<'a> {
             return true;
         }
         let (guard, floor) = (self.guard(), self.army_floor());
-        // Short of the soldiers that come first, but with more in store than
-        // they can use: then nothing waits for them.
-        let plenty = self.has_plenty();
+        // With a guard up, but short of the soldiers that come first, and
+        // with more in store than they can use: then nothing waits for them.
+        let plenty = army >= guard && self.has_plenty();
         // In a match won by land: a rival about to win it, or itself. What
         // stops them, or keeps what it has, comes before everything else.
         if self.settle_against_the_clock() {
