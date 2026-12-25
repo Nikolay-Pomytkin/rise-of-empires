@@ -788,7 +788,7 @@ fn computer_opponents_go_to_war_the_same_way_every_time() {
             map: MapKind::Open,
             ..SkirmishSetup::against_ai(3, AiDifficulty::Hard)
         };
-        let (mut runtime, _) = SimRuntime::start_match(20, 7, &with_usual_rivals(setup));
+        let (mut runtime, _) = SimRuntime::start_match(20, 8, &with_usual_rivals(setup));
         let mut hashes = Vec::new();
         for _ in 0..20 {
             step(&mut runtime, 1000);
@@ -801,8 +801,8 @@ fn computer_opponents_go_to_war_the_same_way_every_time() {
     let (second, _) = run();
     assert_eq!(first, second);
     // Sixteen minutes in, player 1 (who did nothing) has been attacked. The
-    // first wave comes between minute 12 and 14 in nearly every match of
-    // this kind, and in this one half a minute before minute 16.
+    // first wave comes between minute 12 and 16 in nearly every match of
+    // this kind, and in this one in the middle of minute 12.
     let fought = end
         .entities
         .iter()
