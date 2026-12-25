@@ -1,0 +1,156 @@
+[
+ {
+  "name": "it may reach out below",
+  "file": "client/src/ui/clips.rs",
+  "old": "        && drawn.max.y <= area.max.y\n",
+  "new": "",
+  "tests": "client ui::clips"
+ },
+ {
+  "name": "it may reach out on the left",
+  "file": "client/src/ui/clips.rs",
+  "old": "    drawn.min.x > area.min.x\n        && drawn.min.y",
+  "new": "    drawn.min.y",
+  "tests": "client ui::clips"
+ },
+ {
+  "name": "smoothed edges aren't counted",
+  "file": "client/src/ui/clips.rs",
+  "old": "const SMOOTHED: f32 = 2.0;",
+  "new": "const SMOOTHED: f32 = 0.0;",
+  "tests": "client ui::clips"
+ },
+ {
+  "name": "letters are measured beside where they are",
+  "file": "client/src/ui/clips.rs",
+  "old": "let pos = text.pos.round_to_pixels(pixels_per_point);",
+  "new": "let pos = text.pos;",
+  "tests": "client ui::clips"
+ },
+ {
+  "name": "the area isn't cut to whole pixels",
+  "file": "client/src/ui/clips.rs",
+  "old": "    Rect::from_min_max(area.min.round(), area.max.round())",
+  "new": "    area",
+  "tests": "client ui::clips"
+ },
+ {
+  "name": "what is turned counts as straight",
+  "file": "client/src/ui/clips.rs",
+  "old": "if text.angle != 0.0 || !text.underline.is_empty()",
+  "new": "if !text.underline.is_empty()",
+  "tests": "client ui::clips"
+ },
+ {
+  "name": "the line under a word isn't seen",
+  "file": "client/src/ui/clips.rs",
+  "old": "if text.angle != 0.0 || !text.underline.is_empty()",
+  "new": "if text.angle != 0.0",
+  "tests": "client ui::clips"
+ },
+ {
+  "name": "the marks on the minimap are measured",
+  "file": "client/src/ui/clips.rs",
+  "old": "if mesh.vertices.len() > LARGE",
+  "new": "if mesh.vertices.len() > LARGE * 9",
+  "tests": "client ui::clips"
+ },
+ {
+  "name": "the plug-in isn't handed over",
+  "file": "client/src/ui/clips.rs",
+  "old": "        ctx.add_plugin(ShareAreas);\n        *done = true;",
+  "new": "        let _ = ctx;\n        *done = true;",
+  "tests": "client ui::clips"
+ },
+ {
+  "name": "what is cut counts as whole",
+  "file": "client/src/ui/clips.rs",
+  "old": ".filter(|drawn| within(*drawn, own));",
+  "new": ".filter(|_| own.is_positive());",
+  "tests": "client ui::clips"
+ },
+ {
+  "name": "nothing is shared",
+  "file": "client/src/ui/clips.rs",
+  "old": "            shape.clip_rect = area;",
+  "new": "            let _ = (&shape, area);",
+  "tests": "client ui::clips"
+ },
+ {
+  "name": "one that draws itself is clipped to another's area",
+  "file": "client/src/ui/clips.rs",
+  "old": "        Shape::Callback(_) => return None,",
+  "new": "        Shape::Callback(_) => return Some(Rect::NOTHING),",
+  "tests": "client ui::clips"
+ },
+ {
+  "name": "one of several that can't be told is passed over",
+  "file": "client/src/ui/clips.rs",
+  "old": "                Some(all.union(bounds(shape, pixels_per_point)?))",
+  "new": "                Some(bounds(shape, pixels_per_point).map_or(all, |drawn| all.union(drawn)))",
+  "tests": "client ui::clips"
+ },
+ {
+  "name": "sharp corners aren't minded",
+  "file": "client/src/ui/clips.rs",
+  "old": "        Shape::Path(_) => return None,\n",
+  "new": "",
+  "tests": "client ui::clips"
+ },
+ {
+  "name": "those before aren't asked",
+  "file": "client/src/ui/clips.rs",
+  "old": "within(run.drawn, area) && within(next.1, area)",
+  "new": "within(next.1, area)",
+  "tests": "client ui::clips"
+ },
+ {
+  "name": "the next one isn't asked",
+  "file": "client/src/ui/clips.rs",
+  "old": "within(run.drawn, area) && within(next.1, area)",
+  "new": "within(run.drawn, area)",
+  "tests": "client ui::clips"
+ },
+ {
+  "name": "only the last one is remembered",
+  "file": "client/src/ui/clips.rs",
+  "old": "(area, run.drawn.union(next.1));",
+  "new": "(area, next.1);",
+  "tests": "client ui::clips"
+ },
+ {
+  "name": "another picture is taken along",
+  "file": "client/src/ui/clips.rs",
+  "old": "let together = run.texture == texture\n                && next.0",
+  "new": "let together = next.0",
+  "tests": "client ui::clips"
+ },
+ {
+  "name": "two areas that cut are taken for one",
+  "file": "client/src/ui/clips.rs",
+  "old": "                && next.0.is_none_or(|own| area == Some(own))\n",
+  "new": "",
+  "tests": "client ui::clips"
+ },
+ {
+  "name": "what is clipped to nothing comes back",
+  "file": "client/src/ui/clips.rs",
+  "old": "        if shape.clip_rect.is_positive() {",
+  "new": "        if area.is_positive() {",
+  "tests": "client ui::clips"
+ },
+ {
+  "name": "the last ones are forgotten",
+  "file": "client/src/ui/clips.rs",
+  "old": "        clip(&mut shapes[last.from..], last.area.unwrap_or(window));",
+  "new": "        let _ = last;",
+  "tests": "client ui::clips"
+ },
+ {
+  "name": "the area of who is cut is forgotten",
+  "file": "client/src/ui/clips.rs",
+  "old": "            area: next.0,",
+  "new": "            area: None,",
+  "tests": "client ui::clips"
+ }
+]

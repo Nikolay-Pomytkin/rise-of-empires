@@ -1,0 +1,3 @@
+client/src/ui/clips.rs
+client/src/ui/fullscreen.rs
+client/src/ui/mod.rs
