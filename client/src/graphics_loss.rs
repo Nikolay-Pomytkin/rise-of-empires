@@ -8,8 +8,9 @@
 //! ([`RESCUED`]), and the page says what happened and how to carry on
 //! (`client/index.html`).
 //!
-//! On the desktop Bevy closes the game when the renderer reports an error.
-//! The match is saved first there too.
+//! On the desktop the game closes when the renderer reports an error. The
+//! match is saved first there too, and a message box says so
+//! (`trouble.rs`).
 
 use bevy::prelude::*;
 use bevy::render::error_handler::{RenderError, RenderErrorHandler, RenderErrorPolicy};
@@ -87,8 +88,9 @@ fn rescue(
     }
 }
 
-/// Tell the player: on the page in a browser. On the desktop there is no
-/// window left to tell them in, and the game closes.
+/// Tell the player: on the page in a browser. On the desktop the game's own
+/// window shows nothing any more, so a message box tells them, and the game
+/// closes.
 fn say_so(
     mut graphics: ResMut<Graphics>,
     report: Res<SaveReport>,
@@ -111,6 +113,8 @@ fn say_so(
     }
     #[cfg(not(all(target_arch = "wasm32", not(test))))]
     exit.write(AppExit::error());
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::trouble::tell(&crate::trouble::graphics_failed(saved.then_some(RESCUED)));
 }
 
 #[cfg(all(target_arch = "wasm32", not(test)))]
