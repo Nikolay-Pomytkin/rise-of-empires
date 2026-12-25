@@ -20,7 +20,8 @@ use bevy::asset::RenderAssetUsages;
 use bevy::core_pipeline::{Core2d, Core2dSystems};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use bevy::render::render_asset::RenderAssets;
+use bevy::render::erased_render_asset::prepare_erased_assets;
+use bevy::render::render_asset::{prepare_assets, RenderAssets};
 use bevy::render::render_resource::{
     Extent3d, Origin3d, TexelCopyBufferLayout, TexelCopyTextureInfo, TextureDimension,
     TextureFormat,
@@ -31,6 +32,7 @@ use bevy::render::{ExtractSchedule, MainWorld, Render, RenderApp, RenderSystems}
 use bevy::sprite::Anchor;
 
 use super::arrivals::Key;
+use super::SheetMaterial;
 
 /// The side of a layer in texels. No sheet is larger.
 const SIDE: u32 = 2048;
@@ -565,9 +567,25 @@ pub(super) fn plugin(app: &mut App) {
     render_app
         .init_resource::<Pending>()
         .add_systems(ExtractSchedule, take_news)
-        .add_systems(Render, write.in_set(RenderSystems::PrepareResources))
+        .add_systems(
+            Render,
+            (
+                album_is_there
+                    .in_set(RenderSystems::PrepareAssets)
+                    .after(prepare_assets::<GpuImage>)
+                    .before(prepare_erased_assets::<MeshMaterial2d<SheetMaterial>>),
+                write.in_set(RenderSystems::PrepareResources),
+            ),
+        )
         .add_systems(Core2d, copy_cells.in_set(Core2dSystems::Prepass));
 }
+
+/// Keeps an order that the engine leaves open. An album that has grown is
+/// another texture, and the material is bound to it in the same frame. If
+/// that came before the texture is made, units would go on being drawn from
+/// the old one, and those with a place in the new layers from whatever the
+/// old one has in its last.
+fn album_is_there() {}
 
 fn take_news(mut main: ResMut<MainWorld>, mut pending: ResMut<Pending>) {
     main.resource_mut::<Album>().tell(&mut pending);
@@ -807,6 +825,33 @@ mod tests {
         assert!(given.shown.min.abs_diff_eq(shown.min, 1e-4), "{given:?}");
         assert!(given.shown.max.abs_diff_eq(shown.max, 1e-4), "{given:?}");
         assert_eq!(album.find(&look), Some(given));
+    }
+
+    #[test]
+    fn the_material_is_bound_to_an_album_that_has_grown() {
+        type Material = MeshMaterial2d<SheetMaterial>;
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>();
+        let mut render_app = SubApp::new();
+        // As the engine may have them: the other way round.
+        render_app
+            .init_schedule(Render)
+            .add_systems(Render, prepare_erased_assets::<Material>)
+            .add_systems(Render, prepare_assets::<GpuImage>);
+        app.insert_sub_app(RenderApp, render_app);
+        plugin(&mut app);
+        let world = app.sub_app_mut(RenderApp).world_mut();
+        world.schedule_scope(Render, |world, schedule| {
+            schedule.initialize(world).unwrap();
+            let turn = |wanted: std::any::TypeId| {
+                let mut systems = schedule.systems().unwrap();
+                systems.position(|(_, system)| system.system_type() == wanted)
+            };
+            let texture = IntoSystem::into_system(prepare_assets::<GpuImage>);
+            let material = IntoSystem::into_system(prepare_erased_assets::<Material>);
+            let texture = turn(texture.system_type()).unwrap();
+            assert!(texture < turn(material.system_type()).unwrap());
+        });
     }
 
     /// What `shaders/sheet.wesl` finds where the sheet has `texel`: which
