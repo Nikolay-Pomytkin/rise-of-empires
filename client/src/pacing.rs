@@ -7,13 +7,16 @@
 //! pressed, the window changes) and otherwise a few times a second, and
 //! fewer still while its window is in the background: a laptop left on the
 //! main menu need not run its fans.
+//!
+//! While nobody can see the window at all ([`Seen`]), nothing is drawn: a
+//! match only takes its steps, with their sounds and news.
 
 use std::time::Duration;
 
 use bevy::ecs::message::MessageWriter;
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
-use bevy::window::{PrimaryWindow, RequestRedraw};
+use bevy::window::{PrimaryWindow, RequestRedraw, WindowFocused, WindowOccluded};
 use bevy::winit::{UpdateMode, WinitSettings};
 
 use crate::game_state::GameState;
@@ -28,6 +31,10 @@ const MENU_FPS: f64 = 30.0;
 const BACKGROUND_MENU_FPS: f64 = 4.0;
 /// Frames a second a match draws in the background, as Bevy has a game do.
 const BACKGROUND_MATCH_FPS: f64 = 60.0;
+/// Updates a second of a match nobody can see: a few more than the steps it
+/// takes ([`crate::session::DEFAULT_TICK_RATE`]), so that each is taken in an
+/// update of its own and what it brings is heard at once.
+const HIDDEN_MATCH_FPS: f64 = 25.0;
 /// How long the display is watched before [`Watched`] judges it, in seconds.
 const WATCHED_SECONDS: f64 = 1.0;
 /// How far past the limit a display must draw to be held to it: a tenth, so
@@ -54,17 +61,35 @@ pub(crate) fn match_runs(state: &GameState, remote: bool) -> bool {
     }
 }
 
+/// How the player has the game's window before them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum View {
+    /// They are at it.
+    Front,
+    /// They are at another one, and may still see this one.
+    Behind,
+    /// Nobody can see it.
+    Hidden,
+}
+
+/// Whether anybody can see the window. Nobody can while it is minimized,
+/// covered all over or on another desktop, or while the display sleeps.
+#[derive(Resource, Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Seen(pub bool);
+
+impl Default for Seen {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
 /// How the app should update in `state` (`remote`: a server runs the
-/// match), with its window `focused` or not, under the player's `limit`.
-pub fn update_mode(
-    state: &GameState,
-    remote: bool,
-    focused: bool,
-    limit: FrameLimit,
-) -> UpdateMode {
-    let steady = match_runs(state, remote) || *state == GameState::Preparing;
-    match (steady, focused) {
-        (true, true) => match limit.fps() {
+/// match), with its window in `view`, under the player's `limit`.
+pub fn update_mode(state: &GameState, remote: bool, view: View, limit: FrameLimit) -> UpdateMode {
+    let runs = match_runs(state, remote);
+    let steady = runs || *state == GameState::Preparing;
+    match (steady, view) {
+        (true, View::Front) => match limit.fps() {
             None => UpdateMode::Continuous,
             // A limit, not a floor: nothing but the clock brings on the
             // next frame.
@@ -75,15 +100,19 @@ pub fn update_mode(
                 react_to_window_events: false,
             },
         },
-        // As before, but never more often than the limit.
-        (true, false) => {
+        (true, View::Hidden) if runs => UpdateMode::reactive_low_power(every(HIDDEN_MATCH_FPS)),
+        // As before, but never more often than the limit. (A town is built
+        // at the same pace whoever looks.)
+        (true, View::Behind | View::Hidden) => {
             let fps = limit.fps().map_or(BACKGROUND_MATCH_FPS, |fps| {
                 f64::from(fps).min(BACKGROUND_MATCH_FPS)
             });
             UpdateMode::reactive_low_power(every(fps))
         }
-        (false, true) => UpdateMode::reactive(every(MENU_FPS)),
-        (false, false) => UpdateMode::reactive_low_power(every(BACKGROUND_MENU_FPS)),
+        (false, View::Front) => UpdateMode::reactive(every(MENU_FPS)),
+        (false, View::Behind | View::Hidden) => {
+            UpdateMode::reactive_low_power(every(BACKGROUND_MENU_FPS))
+        }
     }
 }
 
@@ -152,6 +181,42 @@ impl Watched {
     }
 }
 
+/// Keep [`Seen`] to what the system says of the window: whether others cover
+/// it, where the system tells (macOS does), and that it has no size, which is
+/// how Windows minimizes one. (A page nobody can see gets no frames from its
+/// browser, so there is nothing to watch for there.)
+pub fn watch_window(
+    mut seen: ResMut<Seen>,
+    mut covers: MessageReader<WindowOccluded>,
+    mut focus: MessageReader<WindowFocused>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut covered: Local<bool>,
+) {
+    if cfg!(target_arch = "wasm32") {
+        return;
+    }
+    if let Some(news) = covers.read().last() {
+        *covered = news.occluded;
+    }
+    // A player who comes to it has it before them, whatever was said of it.
+    if focus.read().any(|focus| focus.focused) {
+        *covered = false;
+    }
+    let sized = windows
+        .iter()
+        .any(|window| window.physical_width() > 0 && window.physical_height() > 0);
+    seen.set_if_neq(Seen(sized && !*covered));
+}
+
+/// Draw nothing nobody can see.
+pub fn rest_cameras(seen: Res<Seen>, mut cameras: Query<&mut Camera>) {
+    for mut camera in &mut cameras {
+        if camera.is_active != seen.0 {
+            camera.is_active = seen.0;
+        }
+    }
+}
+
 /// Keep Bevy's update modes to [`update_mode`], changing them only when what
 /// it is worked out from changes.
 #[allow(clippy::too_many_arguments)]
@@ -160,6 +225,7 @@ pub fn apply_pacing(
     session: NonSend<SimSession>,
     settings: Res<Settings>,
     time: Res<Time<Real>>,
+    seen: Res<Seen>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut winit: ResMut<WinitSettings>,
     mut redraw: MessageWriter<RequestRedraw>,
@@ -172,9 +238,14 @@ pub fn apply_pacing(
         (in_front && winit.focused_mode == UpdateMode::Continuous).then(|| time.delta_secs_f64());
     let limit = settings.frame_limit;
     let held = watched.frame(limit, unheld);
-    let mode = |focused, limit| update_mode(state.get(), session.remote, focused, limit);
-    let focused = mode(true, if held { limit } else { FrameLimit::Display });
-    let unfocused = mode(false, limit);
+    let mode = |view, limit| {
+        // A window can be the one the player is at and out of sight, as when
+        // the display sleeps.
+        let view = if seen.0 { view } else { View::Hidden };
+        update_mode(state.get(), session.remote, view, limit)
+    };
+    let focused = mode(View::Front, if held { limit } else { FrameLimit::Display });
+    let unfocused = mode(View::Behind, limit);
     if winit.focused_mode != focused || winit.unfocused_mode != unfocused {
         winit.focused_mode = focused;
         winit.unfocused_mode = unfocused;
@@ -221,13 +292,13 @@ mod tests {
         for state in [GameState::InGame, GameState::Preparing] {
             for remote in [false, true] {
                 assert_eq!(
-                    update_mode(&state, remote, true, FrameLimit::Display),
+                    update_mode(&state, remote, View::Front, FrameLimit::Display),
                     UpdateMode::Continuous
                 );
             }
         }
         for (limit, fps) in [(FrameLimit::Sixty, 60.0), (FrameLimit::Thirty, 30.0)] {
-            let mode = update_mode(&GameState::InGame, false, true, limit);
+            let mode = update_mode(&GameState::InGame, false, View::Front, limit);
             assert_eq!(wait_of(mode), every(fps));
             // Moving the pointer must not bring a frame on sooner.
             assert!(clock_only(mode));
@@ -249,24 +320,26 @@ mod tests {
             for limit in FrameLimit::ALL {
                 for remote in [false, true] {
                     assert_eq!(
-                        update_mode(state, remote, true, limit),
+                        update_mode(state, remote, View::Front, limit),
                         UpdateMode::reactive(every(MENU_FPS)),
                         "{state:?}"
                     );
                     // In the background, seldom, and not for a pointer
                     // moving somewhere else on the screen.
-                    assert_eq!(
-                        update_mode(state, remote, false, limit),
-                        UpdateMode::reactive_low_power(every(BACKGROUND_MENU_FPS)),
-                        "{state:?}"
-                    );
+                    for view in [View::Behind, View::Hidden] {
+                        assert_eq!(
+                            update_mode(state, remote, view, limit),
+                            UpdateMode::reactive_low_power(every(BACKGROUND_MENU_FPS)),
+                            "{state:?}"
+                        );
+                    }
                 }
             }
         }
         assert!(!clock_only(update_mode(
             &GameState::MainMenu,
             false,
-            true,
+            View::Front,
             FrameLimit::Thirty
         )));
     }
@@ -274,21 +347,21 @@ mod tests {
     #[test]
     fn a_pause_is_a_menu_unless_a_server_runs_the_match() {
         assert_eq!(
-            update_mode(&GameState::Paused, false, true, FrameLimit::Display),
+            update_mode(&GameState::Paused, false, View::Front, FrameLimit::Display),
             UpdateMode::reactive(every(MENU_FPS))
         );
         assert_eq!(
-            update_mode(&GameState::Paused, false, false, FrameLimit::Display),
+            update_mode(&GameState::Paused, false, View::Behind, FrameLimit::Display),
             UpdateMode::reactive_low_power(every(BACKGROUND_MENU_FPS))
         );
         // A server's match goes on under the pause menu.
         assert_eq!(
-            update_mode(&GameState::Paused, true, true, FrameLimit::Display),
+            update_mode(&GameState::Paused, true, View::Front, FrameLimit::Display),
             UpdateMode::Continuous
         );
         assert_eq!(
-            update_mode(&GameState::Paused, true, true, FrameLimit::Thirty),
-            update_mode(&GameState::InGame, true, true, FrameLimit::Thirty)
+            update_mode(&GameState::Paused, true, View::Front, FrameLimit::Thirty),
+            update_mode(&GameState::InGame, true, View::Front, FrameLimit::Thirty)
         );
     }
 
@@ -296,17 +369,132 @@ mod tests {
     fn a_match_in_the_background_is_as_before_but_within_the_limit() {
         // What Bevy does for a game by default.
         assert_eq!(
-            update_mode(&GameState::InGame, false, false, FrameLimit::Display),
+            update_mode(&GameState::InGame, false, View::Behind, FrameLimit::Display),
             WinitSettings::game().unfocused_mode
         );
         assert_eq!(
-            update_mode(&GameState::InGame, false, false, FrameLimit::Sixty),
+            update_mode(&GameState::InGame, false, View::Behind, FrameLimit::Sixty),
             WinitSettings::game().unfocused_mode
         );
         assert_eq!(
-            update_mode(&GameState::InGame, false, false, FrameLimit::Thirty),
+            update_mode(&GameState::InGame, false, View::Behind, FrameLimit::Thirty),
             UpdateMode::reactive_low_power(every(30.0))
         );
+    }
+
+    #[test]
+    fn a_match_nobody_sees_takes_each_step_as_it_comes_and_no_more() {
+        for limit in FrameLimit::ALL {
+            for (state, remote) in [
+                (GameState::InGame, false),
+                (GameState::InGame, true),
+                // A server's match goes on under the pause menu.
+                (GameState::Paused, true),
+            ] {
+                let mode = update_mode(&state, remote, View::Hidden, limit);
+                assert_eq!(
+                    mode,
+                    UpdateMode::reactive_low_power(every(HIDDEN_MATCH_FPS))
+                );
+            }
+            // Whoever waits for a town to be built may well look elsewhere.
+            assert_eq!(
+                update_mode(&GameState::Preparing, false, View::Hidden, limit),
+                update_mode(&GameState::Preparing, false, View::Behind, limit)
+            );
+        }
+        // No two steps in one update, even when that comes a little late.
+        let step = 1.0 / f64::from(crate::session::DEFAULT_TICK_RATE);
+        assert!(1.0 / HIDDEN_MATCH_FPS <= 0.8 * step);
+        assert!(HIDDEN_MATCH_FPS < BACKGROUND_MATCH_FPS / 2.0);
+    }
+
+    /// The game's window and its cameras, and the systems that watch them.
+    fn window() -> (App, Entity, Entity) {
+        let mut app = App::new();
+        app.add_message::<WindowOccluded>()
+            .add_message::<WindowFocused>()
+            .add_message::<RequestRedraw>()
+            .init_resource::<Seen>()
+            .init_resource::<Settings>()
+            .init_resource::<Time<Real>>()
+            .init_resource::<WinitSettings>()
+            .insert_resource(State::new(GameState::InGame))
+            .insert_non_send(SimSession::default())
+            .add_systems(Update, (watch_window, rest_cameras, apply_pacing).chain());
+        let window = app
+            .world_mut()
+            .spawn((Window::default(), PrimaryWindow))
+            .id();
+        let camera = app.world_mut().spawn(Camera::default()).id();
+        app.update();
+        (app, window, camera)
+    }
+
+    /// Whether the cameras draw, and how often the app updates with the
+    /// player at the window and at another.
+    fn drawn(app: &mut App) -> (bool, [UpdateMode; 2]) {
+        app.update();
+        let mut cameras = app.world_mut().query::<&Camera>();
+        let all: Vec<bool> = cameras.iter(app.world()).map(|c| c.is_active).collect();
+        assert!(all.iter().all(|&on| on == all[0]), "{all:?}");
+        let winit = app.world().resource::<WinitSettings>();
+        (all[0], [winit.focused_mode, winit.unfocused_mode])
+    }
+
+    #[test]
+    fn nothing_is_drawn_while_the_window_is_covered_or_minimized() {
+        let (mut app, window, _) = window();
+        let seen = drawn(&mut app);
+        let match_modes = [UpdateMode::Continuous, WinitSettings::game().unfocused_mode];
+        assert_eq!(seen, (true, match_modes));
+        let hidden = (
+            false,
+            [UpdateMode::reactive_low_power(every(HIDDEN_MATCH_FPS)); 2],
+        );
+
+        // Covered by another window, and uncovered again.
+        let cover = |app: &mut App, occluded| {
+            app.world_mut()
+                .write_message(WindowOccluded { window, occluded });
+        };
+        cover(&mut app, true);
+        assert_eq!(drawn(&mut app), hidden);
+        // It stays so, for a camera that comes later, too.
+        app.world_mut().spawn(Camera::default());
+        assert_eq!(drawn(&mut app), hidden);
+        cover(&mut app, false);
+        assert_eq!(drawn(&mut app), seen);
+        // Off and on again within one update.
+        cover(&mut app, true);
+        cover(&mut app, false);
+        assert_eq!(drawn(&mut app), seen);
+
+        // Whoever comes to the window sees it, whatever was said of it.
+        cover(&mut app, true);
+        assert_eq!(drawn(&mut app), hidden);
+        app.world_mut().write_message(WindowFocused {
+            window,
+            focused: true,
+        });
+        assert_eq!(drawn(&mut app), seen);
+        // Leaving it says nothing of whether it is seen.
+        app.world_mut().write_message(WindowFocused {
+            window,
+            focused: false,
+        });
+        assert_eq!(drawn(&mut app), seen);
+
+        // Minimized on Windows, it has no size.
+        let resize = |app: &mut App, width, height| {
+            let mut windows = app.world_mut().query::<&mut Window>();
+            let mut window = windows.single_mut(app.world_mut()).unwrap();
+            window.resolution.set_physical_resolution(width, height);
+        };
+        resize(&mut app, 0, 0);
+        assert_eq!(drawn(&mut app), hidden);
+        resize(&mut app, 1280, 720);
+        assert_eq!(drawn(&mut app), seen);
     }
 
     #[test]

@@ -48,9 +48,9 @@
             id: LeaderId("augustus"),
             name: "Augustus",
             title: "The Builder",
-            description: "First emperor of Rome, who found it a city of brick and left it one of marble. His builders work fast and his frontiers reach far.",
+            description: "First emperor of Rome, who found it a city of brick and left it one of marble. Egypt's grain feeds his people, and his frontiers reach far.",
             effects: [
-                BuildSpeedBonus(percent: 10),
+                GatherRateBonus(resource: Food, percent: 10),
                 BorderBonus(tiles: 1),
             ],
         ),
