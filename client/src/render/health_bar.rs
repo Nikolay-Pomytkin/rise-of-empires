@@ -425,12 +425,17 @@ mod tests {
         assert_eq!(parts.len(), 2);
         assert_eq!((parts[0].0.x, parts[1].2), (3.0, 2));
         // One that stays as it is costs nothing further on.
-        app.world_mut().clear_trackers();
+        let written = |app: &mut App| {
+            let world = app.world_mut();
+            let mut parts = world.query_filtered::<(Ref<Transform>, Ref<MeshTag>), With<BarPart>>();
+            let ticks = parts.iter(world);
+            ticks
+                .map(|(at, tag)| (at.last_changed(), tag.last_changed()))
+                .collect::<Vec<_>>()
+        };
+        let before = written(&mut app);
         show(&mut app, &[(3.0, 28.0, 0.3)]);
-        let world = app.world_mut();
-        type Moved = Or<(Changed<Transform>, Changed<MeshTag>)>;
-        let mut moved = world.query_filtered::<Entity, (With<BarPart>, Moved)>();
-        assert_eq!(moved.iter(world).count(), 0);
+        assert_eq!(written(&mut app), before);
 
         // By night they keep their colour.
         let day = parts[0].3;
