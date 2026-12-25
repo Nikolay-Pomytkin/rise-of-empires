@@ -37,6 +37,12 @@ const CLOSE_QUARTERS: f32 = 14.;
 const HEAD_START: f32 = 0.14;
 /// Soldiers this near a city are there to defend it.
 const HOLDS_WITHIN: f32 = 26.;
+/// A rival's soldiers who are out are as good as its wave from this part of
+/// it on, in percent: then it stays home, or turns back.
+const WARY: usize = 80;
+/// That is up to this age (its order). Later on its cities hold out for a
+/// while, and if everyone stayed home for everyone no match would end.
+const WARY_UNTIL: u32 = 3;
 /// Those who hold a city they have just taken stay this near its town
 /// center.
 const STAYS_WITHIN: f32 = 7.;
@@ -582,6 +588,8 @@ impl<'a> Turn<'a> {
             let outnumbered = target.is_some_and(|t| field.len() * 10 < self.held_by(t) * 9);
             let over = s.rush && !against_the_clock;
             let stays_home = at_the_city < 3 && (winning || over && outnumbered);
+            let overtaken = !against_the_clock
+                && target.is_some_and(|t| self.is_overtaken(home, t, &field, army.len()));
             s.rush |= against_the_clock;
             s.rush &= !over;
             if let Some(t) = taken {
@@ -590,7 +598,7 @@ impl<'a> Turn<'a> {
                 besieging.clone_from(&s.engines);
                 campaign.sortie = Some(s);
             } else if let Some(t) = target.filter(|t| {
-                !(emergency || timed_out || stalled || stays_home)
+                !(emergency || timed_out || stalled || stays_home || overtaken)
                     && (sails || !self.across_water(home, t))
             }) {
                 let mut wounded = vec![];
@@ -620,7 +628,13 @@ impl<'a> Turn<'a> {
                 // Recall a threatened capital's field army; leave successful
                 // attackers near their newly captured town.
                 if !self.towns().any(|t| t.id == s.city) {
-                    self.rally(&field);
+                    if overtaken && self.enemy_near(&field) > 0 {
+                        // Whoever turns his back on them is shot at all the
+                        // way home.
+                        self.advance_on(ids(&field), home.point());
+                    } else {
+                        self.rally(&field);
+                    }
                     self.rally(&with(&s));
                 }
                 campaign.retry_at = self.now + RECOVER;
@@ -656,7 +670,12 @@ impl<'a> Turn<'a> {
                 let waited = self.now.saturating_sub(since);
                 let patience = self.patience();
                 let close = self.rival_close();
-                if let Some((t, _)) = self.objective(home, sails).filter(|(t, held)| {
+                // Never with an army about as large on its way here instead.
+                let goal = self.objective(home, sails).filter(|(t, _)| {
+                    let way = distance(home.point(), t.point());
+                    self.army_about(home, way) * 100 < ready.len() * WARY
+                });
+                if let Some((t, _)) = goal.filter(|(t, held)| {
                     wave * 3 >= held * 4
                         || relentless
                         || close == Some(t.owner) && wave * 10 >= held * 9
@@ -727,6 +746,44 @@ impl<'a> Turn<'a> {
         let mut s = self.launch(home, t, &ready, &train);
         s.rush = true;
         Some(s)
+    }
+
+    /// The most soldiers of one rival who are out and could be at `home` before
+    /// an army with so long a `way` to go is where it is going. Those who
+    /// have left the place it last saw them at may be anywhere. Those on their
+    /// own land guard that. After [`WARY_UNTIL`] it minds none of them.
+    fn army_about(&self, home: &BuildingView, way: f32) -> usize {
+        if self.age_order() > WARY_UNTIL {
+            return 0;
+        }
+        let mut about: BTreeMap<PlayerId, usize> = BTreeMap::new();
+        for s in self.known_soldiers() {
+            let (x, z) = s.point();
+            let is_out = self.rules.territory.owner_at(x, z) != Some(s.owner);
+            let comes = !s.there || is_out && distance((x, z), home.point()) < way;
+            if s.unit_type.is_land_military() && comes {
+                *about.entry(s.owner).or_default() += 1;
+            }
+        }
+        about.into_values().max().unwrap_or(0)
+    }
+
+    /// Whether `field`, on its way to `t`, had better turn back: it is nearer
+    /// to `home`, and a rival's army about as large could be there before it
+    /// is at `t`, with a `guard` of fewer at home.
+    fn is_overtaken(
+        &self,
+        home: &BuildingView,
+        t: &BuildingView,
+        field: &[&UnitView],
+        guard: usize,
+    ) -> bool {
+        let far = |to: Point| {
+            field.iter().map(|u| distance(u.point(), to)).sum::<f32>() / field.len().max(1) as f32
+        };
+        let left = far(t.point());
+        let about = self.army_about(home, left);
+        far(home.point()) < left && about > guard && about * 100 >= field.len() * WARY
     }
 
     /// How long it waits for a city it outnumbers ([`PATIENCE`], as its

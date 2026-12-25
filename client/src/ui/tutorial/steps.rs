@@ -265,7 +265,7 @@ pub const PARTS: [Part; 3] = [
         key: "basics",
         name: "The basics",
         about: "Gather resources, build a town and win a first fight.",
-        minutes: 7,
+        minutes: 5,
         steps: 0..8,
     },
     Part {

@@ -16,7 +16,7 @@ use crate::territory::Territory;
 pub const MAX_FOOTPRINT: u32 = 6;
 
 impl BuildingType {
-    pub const ALL: [BuildingType; 37] = [
+    pub const ALL: [BuildingType; 39] = [
         BuildingType::TownCenter,
         BuildingType::Farm,
         BuildingType::LumberCamp,
@@ -54,6 +54,8 @@ impl BuildingType {
         BuildingType::Cosmodrome,
         BuildingType::Wall,
         BuildingType::Gate,
+        BuildingType::Airfield,
+        BuildingType::AntiAirGun,
     ];
 
     /// The wonders (`category: Wonder` in buildings.roe, which the sim checks
@@ -124,6 +126,8 @@ impl BuildingType {
             BuildingType::Cosmodrome => "the Cosmodrome",
             BuildingType::Wall => "walls",
             BuildingType::Gate => "gates",
+            BuildingType::Airfield => "airfields",
+            BuildingType::AntiAirGun => "anti-air guns",
         }
     }
 
@@ -167,6 +171,8 @@ impl BuildingType {
             BuildingType::Cosmodrome => "the Cosmodrome",
             BuildingType::Wall => "wall",
             BuildingType::Gate => "gate",
+            BuildingType::Airfield => "airfield",
+            BuildingType::AntiAirGun => "anti-air gun",
         }
     }
 
@@ -475,7 +481,9 @@ impl SiteProblem {
             SiteProblem::AlreadyBuilding => "You are already building it",
             SiteProblem::CityHasWonder => "This city already has a wonder: one to a city",
             SiteProblem::CityLimit { building, limit: 1 } => {
-                return format!("This city already has a {}", building.noun());
+                let noun = building.noun();
+                let article = crate::requirements::article(noun).to_lowercase();
+                return format!("This city already has {article} {noun}");
             }
             SiteProblem::CityLimit { building, limit } => {
                 return format!("This city already has {limit} {}", building.plural());
@@ -848,6 +856,8 @@ mod tests {
             arms_city: None,
             requires: Vec::new(),
             gate_upgrades: Vec::new(),
+            squadrons: 0,
+            anti_air: Vec::new(),
         }
     }
 
