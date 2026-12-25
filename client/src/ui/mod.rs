@@ -5,6 +5,7 @@ mod battle;
 mod build_icons;
 mod chat;
 mod city_labels;
+mod clips;
 mod command_card;
 mod console;
 mod cost;
@@ -338,7 +339,10 @@ impl Plugin for UiPlugin {
                     .run_if(in_state(GameState::Multiplayer).or_else(in_state(GameState::Profile))),
             )
             // Menu fonts (installed once; active from the next egui pass)
-            .add_systems(EguiPrimaryContextPass, theme::install_menu_fonts)
+            .add_systems(
+                EguiPrimaryContextPass,
+                (theme::install_menu_fonts, clips::install),
+            )
             .init_resource::<main_menu::Gallery>()
             // Hand the menu painting to the opening wait. The HUD never
             // needs to download its own copy or keep one during play.
