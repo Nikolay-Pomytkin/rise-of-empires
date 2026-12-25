@@ -396,6 +396,20 @@ fn a_save_of_another_world_is_refused() {
         SimRuntime::restore(&fewer),
         Err(RestoreError::Damaged(_))
     ));
+
+    // And one with an id no match has given out.
+    let mut nobody = saved.clone();
+    nobody.entities[0].id = 0;
+    let too_many = SavedMatch {
+        next_id: 1 << 40,
+        ..saved.clone()
+    };
+    for wrong in [nobody, too_many] {
+        assert!(matches!(
+            SimRuntime::restore(&wrong),
+            Err(RestoreError::Damaged(_))
+        ));
+    }
     assert!(SimRuntime::restore(&saved).is_ok());
 }
 
@@ -511,6 +525,8 @@ fn every_kind_of_value_survives_the_file() {
                 strikes: 12,
                 in_range: true,
                 provoked_by: Some(EntityId::new(2)),
+                flak: Some(EntityId::new(6)),
+                flak_cooldown: 7,
             }),
             task: Some(CitizenTask {
                 task: tasks[index % tasks.len()],

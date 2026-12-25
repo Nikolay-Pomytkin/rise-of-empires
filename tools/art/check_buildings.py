@@ -39,6 +39,8 @@ def check(assets):
         if name.startswith(("scaffold_", "merchant_camp", "university_class_")):
             continue
         portrait = re.sub(r"^dockyard_[np][xz]", "dockyard", name)
+        # An emplacement is drawn without its gun, and is told by the whole.
+        portrait = portrait.replace("anti_air_gun_pit", "anti_air_gun")
         if name.startswith("farm"):
             portrait = re.sub(r"^farm_(growing|tilled|sprouting|harvested|pigs)", "farm", name)
             anchor = re.search(r"anchor: \(([^)]+)\)", line).group(1)

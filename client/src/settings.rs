@@ -483,6 +483,7 @@ impl Plugin for SettingsPlugin {
         app.insert_resource(crate::render::AutoScale::new(settings.auto_scale))
             .insert_resource(settings)
             .init_resource::<SettingsMenu>()
+            .init_resource::<crate::pacing::Seen>()
             .add_systems(
                 Update,
                 (
@@ -491,8 +492,10 @@ impl Plugin for SettingsPlugin {
                     apply_camera,
                     apply_window.run_if(crate::dev_capture::not_capturing),
                     apply_ui_scale,
+                    crate::pacing::watch_window.run_if(crate::dev_capture::not_capturing),
                     crate::render::watch_frames,
                     crate::render::apply_render_scale,
+                    crate::pacing::rest_cameras,
                     crate::pacing::apply_pacing.run_if(crate::dev_capture::not_capturing),
                     save.run_if(crate::dev_capture::not_capturing),
                 )
