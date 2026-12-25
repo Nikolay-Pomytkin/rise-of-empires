@@ -681,7 +681,7 @@ pub struct SimSession {
     /// Orders waiting to go to the server (multiplayer only).
     pub outgoing: Vec<GameCommand>,
     /// What the server has sent and is not shown yet (multiplayer only).
-    playout: playout::Playout,
+    pub(crate) playout: playout::Playout,
     /// The world here is no longer the one the server has: an update was
     /// missed or misapplied, and only a new keyframe puts it right
     /// (multiplayer only).

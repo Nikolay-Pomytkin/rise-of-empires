@@ -280,8 +280,6 @@ struct Frame {
     at: f64,
     /// Which moment of the match, in ticks.
     picture: f64,
-    /// The newest tick there is.
-    tick: u64,
     /// Seconds it took to work out.
     cost: f64,
     /// The warning about the connection was up.
@@ -373,7 +371,6 @@ impl Player {
         self.frames.push(Frame {
             at: began.duration_since(self.began).as_secs_f64(),
             picture,
-            tick,
             cost,
             warned: self.net().reconnecting(),
         });
