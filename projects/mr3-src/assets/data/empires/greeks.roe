@@ -1,0 +1,90 @@
+// Greek Empire - Infantry and Philosophy focus
+(
+    id: EmpireId("greeks"),
+    name: "Greek City-States",
+    description: "Birthplace of democracy and philosophy. Greek hoplites form impenetrable phalanxes, while their scholars advance technology faster than any other civilization.",
+    theme: "Infantry, Philosophy",
+    effects: [
+        GatherRateBonus(resource: Knowledge, percent: 15),
+        TradeBonus(percent: 15),
+    ],
+    starting_resources: (food: 100),
+    culture: Mediterranean,
+    // Its first city takes one of the capitals; later ones, other cities.
+    capitals: [
+        "Athens",
+        "Sparta",
+        "Thebes",
+        "Corinth",
+    ],
+    cities: [
+        "Argos",
+        "Delphi",
+        "Olympia",
+        "Megara",
+        "Eretria",
+        "Chalcis",
+        "Miletus",
+        "Ephesus",
+        "Rhodes",
+        "Syracuse",
+        "Massalia",
+        "Byzantion",
+        "Knossos",
+        "Pella",
+    ],
+    leaders: [
+        (
+            id: LeaderId("alexander"),
+            name: "Alexander",
+            title: "The Great",
+            description: "Conquered the known world before age 30. His horsemen strike hard and fast, and his quartermasters always found them grain.",
+            effects: [
+                AttackBonus(unit: Cavalry, percent: 10),
+                SpeedBonus(unit: Cavalry, percent: 10),
+                GatherRateBonus(resource: Food, percent: 10),
+            ],
+        ),
+        (
+            id: LeaderId("pericles"),
+            name: "Pericles",
+            title: "The Statesman",
+            description: "Led Athens through its golden age. Its thinkers flourished, and its hoplites held the line.",
+            effects: [
+                ArmorBonus(unit: Infantry, amount: 1),
+                ResearchDiscount(percent: 5),
+            ],
+        ),
+    ],
+    unique_units: [
+        (
+            id: "hoplite",
+            name: "Hoplite",
+            replaces: Some(Infantry),
+            stats: (
+                health: 70,
+                attack: 8,
+                defense: 12,
+                speed: 4.4,
+                range: 1.0,
+                category: Infantry,
+            ),
+            cost: (food: 40, wood: 0, stone: 0),
+            train_time: 28,
+            description: "Heavy infantry armed with spear and large shield. Excels in defensive formations.",
+        ),
+    ],
+    unique_buildings: [
+        (
+            id: "academy",
+            name: "Academy",
+            replaces: None,
+            cost: (food: 0, wood: 150, stone: 50),
+            build_time: 60,
+            description: "A center of learning that accelerates all research.",
+            effects: [
+                ResearchSpeedBonus(0.25),
+            ],
+        ),
+    ],
+)
