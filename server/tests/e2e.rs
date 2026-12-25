@@ -1660,6 +1660,41 @@ impl Scratch {
             .await;
     }
 
+    /// The test's own way into the schema, for more than one statement.
+    async fn pool(&self) -> sqlx::PgPool {
+        sqlx::postgres::PgPoolOptions::new()
+            .max_connections(2)
+            .connect(&self.url())
+            .await
+            .expect("TEST_DATABASE_URL should name a Postgres that answers")
+    }
+
+    /// Wait until `statements` of this schema's wait for a lock.
+    async fn waiting(&self, statements: i64) {
+        let pool = self.pool().await;
+        let deadline = tokio::time::Instant::now() + PATIENCE;
+        loop {
+            // A lock on a row is waited for as one on whoever holds it, so
+            // it names no table: go by the tables the waiting one has open.
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT COUNT(DISTINCT w.pid) FROM pg_locks w
+                 JOIN pg_locks t ON t.pid = w.pid AND t.locktype = 'relation'
+                 JOIN pg_class c ON c.oid = t.relation
+                 WHERE NOT w.granted AND c.relnamespace = $1::regnamespace",
+            )
+            .bind(&self.schema)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            if waiting >= statements {
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "nothing waits");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        pool.close().await;
+    }
+
     /// The one number a statement comes to, read as the test itself.
     async fn number(&self, statement: &'static str) -> i64 {
         let pool = sqlx::postgres::PgPoolOptions::new()
@@ -3793,6 +3828,107 @@ fn single_report(id: MatchId, decided: bool, console: bool) -> String {
         "timeline": null
     })
     .to_string()
+}
+
+/// What a player's copy asks for at the same moment takes the same rows in
+/// the same order: the account's before the copy's and the matches'. So the
+/// second waits for the first, and neither is given up.
+#[tokio::test]
+#[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
+async fn two_requests_of_one_player_wait_in_turn() {
+    let scratch = Scratch::new("turns").await;
+    let server = start_recording(&scratch).await;
+    let addr = server.addr;
+    let ada = key(31);
+    let report = |id| single_report(MatchId::from_random(id), true, false);
+    let (status, _) = api_json(addr, "POST", "/history/single", Some(&ada), &report(3100)).await;
+    assert_eq!(status, 204);
+
+    let pool = scratch.pool().await;
+    for (method, path, body, next) in [
+        (
+            "POST",
+            "/history/single",
+            report(3101),
+            "UPDATE devices SET last_seen_at = now()",
+        ),
+        (
+            "DELETE",
+            "/account",
+            "{}".to_owned(),
+            "UPDATE match_players SET human = human",
+        ),
+    ] {
+        // The first has the account's row, and not yet the next.
+        let mut first = pool.begin().await.unwrap();
+        sqlx::query("UPDATE accounts SET last_seen_at = now()")
+            .execute(&mut *first)
+            .await
+            .unwrap();
+        let second =
+            tokio::spawn(async move { api_json(addr, method, path, Some(&ada), &body).await });
+        scratch.waiting(1).await;
+        sqlx::query(next).execute(&mut *first).await.expect(path);
+        first.commit().await.unwrap();
+        let (status, answer) = second.await.unwrap();
+        assert_eq!(status, 204, "{path}: {answer}");
+    }
+    pool.close().await;
+    scratch.remove().await;
+}
+
+/// Of two that wait for each other the database gives one up. That one is
+/// told to come again, and everybody else goes on being answered.
+#[tokio::test]
+#[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
+async fn one_request_given_up_leaves_the_rest_alone() {
+    let scratch = Scratch::new("givenup").await;
+    let server = start(Config {
+        database_url: Some(scratch.url()),
+        // Long enough to be seen, had the server taken it for gone.
+        database_retry: Duration::from_secs(600),
+        ..quick()
+    })
+    .await;
+    let addr = server.addr;
+    health_until(addr, |health| health["accounts"] == "kept").await;
+    let (ada, ben) = (key(32), key(33));
+    for (id, who) in [(3200, &ada), (3201, &ben)] {
+        let report = single_report(MatchId::from_random(id), true, false);
+        let (status, _) = api_json(addr, "POST", "/history/single", Some(who), &report).await;
+        assert_eq!(status, 204);
+    }
+
+    // Someone holds the copy's row and then wants the account's, which the
+    // server takes first. They have more patience than the server, so it is
+    // the server's that the database gives up.
+    let pool = scratch.pool().await;
+    let mut holding = pool.begin().await.unwrap();
+    for statement in [
+        "SET LOCAL deadlock_timeout = '60s'",
+        "UPDATE devices SET last_seen_at = now()",
+    ] {
+        sqlx::query(statement).execute(&mut *holding).await.unwrap();
+    }
+    let asking =
+        tokio::spawn(async move { api_json(addr, "GET", "/account", Some(&ada), "").await });
+    scratch.waiting(1).await;
+    sqlx::query("UPDATE accounts SET last_seen_at = now()")
+        .execute(&mut *holding)
+        .await
+        .unwrap();
+    holding.commit().await.unwrap();
+    let (status, answer) = asking.await.unwrap();
+    assert_eq!(
+        (status, answer["code"].as_str()),
+        (503, Some("unavailable"))
+    );
+
+    health_until(addr, |health| health["accounts"] == "kept").await;
+    let (status, page) = api_json(addr, "GET", "/history", Some(&ben), "").await;
+    assert_eq!(status, 200, "{page}");
+    pool.close().await;
+    scratch.remove().await;
 }
 
 /// Anyone can report a single-player match, under a key made up on the

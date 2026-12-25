@@ -550,6 +550,12 @@ impl Store {
                 // Nothing is kept for it.
                 return Ok(Ok(()));
             };
+            // The account before its matches, as a report being kept takes
+            // them (`Store::keep_single`).
+            sqlx::query("SELECT 1 FROM accounts WHERE id = $1::uuid FOR UPDATE")
+                .bind(&mine)
+                .execute(&mut *tx)
+                .await?;
             if let Some(email) = &email {
                 let Some(code) = code else {
                     return Ok(Err(Refusal::CodeNeeded));

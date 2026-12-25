@@ -140,6 +140,9 @@ const SCHEMA: [&str; 16] = [
 const CONNECTIONS: u32 = 8;
 /// How long one piece of work may take before it is given up.
 const WITHIN: Duration = Duration::from_secs(10);
+/// How long of that it may wait for a connection: one that can't be had says
+/// that the database has gone, one that is slow says nothing about the rest.
+const CONNECT_WITHIN: Duration = Duration::from_secs(5);
 /// How often old things are let go.
 const FORGET_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 /// How often matches nobody runs any more are looked for.
@@ -164,8 +167,13 @@ pub fn new_id() -> String {
 /// Why something could not be written or read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Trouble {
-    /// The database is away, or too slow: worth trying again.
+    /// The database can't be reached: worth trying again. Nothing else asks
+    /// it until it answers ([`Store::noted`]).
     Away(String),
+    /// The database is there, and this one piece of work was given up: it
+    /// took too long, or was in another's way. Worth trying again, and
+    /// nobody else's trouble.
+    Again(String),
     /// The database refused it: trying again would be refused again.
     Refused(String),
 }
@@ -173,7 +181,7 @@ pub enum Trouble {
 impl std::fmt::Display for Trouble {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Trouble::Away(why) | Trouble::Refused(why) => f.write_str(why),
+            Trouble::Away(why) | Trouble::Again(why) | Trouble::Refused(why) => f.write_str(why),
         }
     }
 }
@@ -182,16 +190,27 @@ impl From<sqlx::Error> for Trouble {
     fn from(err: sqlx::Error) -> Self {
         match &err {
             // The database said no. Connection trouble, a server going down
-            // and a lack of room are worth another try; the rest are not.
+            // and a lack of room are worth another try, and so is one
+            // statement stopped (57014) or given up for another's sake (40);
+            // the rest are not.
             sqlx::Error::Database(db) => {
-                let class = db
-                    .code()
-                    .map(|code| code.chars().take(2).collect::<String>());
-                match class.as_deref() {
-                    Some("08" | "53" | "57" | "40") => Trouble::Away(err.to_string()),
+                let code = db.code().unwrap_or_default();
+                match code.get(..2) {
+                    Some("40") => Trouble::Again(err.to_string()),
+                    Some("57") if code == "57014" => Trouble::Again(err.to_string()),
+                    Some("08" | "53" | "57") => Trouble::Away(err.to_string()),
                     _ => Trouble::Refused(err.to_string()),
                 }
             }
+            // It answered, with something else than was asked for: a row that
+            // has gone meanwhile, or a column that can't be read.
+            sqlx::Error::RowNotFound
+            | sqlx::Error::TypeNotFound { .. }
+            | sqlx::Error::ColumnIndexOutOfBounds { .. }
+            | sqlx::Error::ColumnNotFound(_)
+            | sqlx::Error::ColumnDecode { .. }
+            | sqlx::Error::Encode(_)
+            | sqlx::Error::Decode(_) => Trouble::Refused(err.to_string()),
             _ => Trouble::Away(err.to_string()),
         }
     }
@@ -203,11 +222,14 @@ impl From<serde_json::Error> for Trouble {
     }
 }
 
-/// `work`, given up after [`WITHIN`].
-async fn within<T>(work: impl Future<Output = Result<T, Trouble>>) -> Result<T, Trouble> {
-    match tokio::time::timeout(WITHIN, work).await {
+/// `work`, given up after `limit`.
+async fn within<T>(
+    limit: Duration,
+    work: impl Future<Output = Result<T, Trouble>>,
+) -> Result<T, Trouble> {
+    match tokio::time::timeout(limit, work).await {
         Ok(done) => done,
-        Err(_) => Err(Trouble::Away(
+        Err(_) => Err(Trouble::Again(
             "the database took too long to answer".to_owned(),
         )),
     }
@@ -253,7 +275,7 @@ impl Store {
         let options = PgConnectOptions::from_str(url).map_err(|err| err.to_string())?;
         let pool = PgPoolOptions::new()
             .max_connections(CONNECTIONS)
-            .acquire_timeout(WITHIN)
+            .acquire_timeout(CONNECT_WITHIN)
             .idle_timeout(Duration::from_secs(10 * 60))
             .connect_lazy_with(options);
         Ok(Self {
@@ -272,7 +294,7 @@ impl Store {
 
     /// Make the tables if they are not there.
     pub async fn prepare(&self) -> Result<(), String> {
-        let made = within(async {
+        let made = within(WITHIN, async {
             for statement in SCHEMA {
                 sqlx::query(statement).execute(&self.pool).await?;
             }
@@ -309,7 +331,7 @@ impl Store {
         work: impl Future<Output = Result<T, Trouble>>,
     ) -> Result<T, Trouble> {
         self.ready()?;
-        let done = within(work).await;
+        let done = within(WITHIN, work).await;
         self.noted(done)
     }
 
@@ -1007,15 +1029,18 @@ pub async fn account_for(
     device: &KeyHash,
     platform: &str,
 ) -> Result<String, sqlx::Error> {
+    // The account before the copy, as every request takes them
+    // ([`Store::account`]): two of one player's wait for each other.
     let found: Option<String> = sqlx::query_scalar(
-        "UPDATE devices SET last_seen_at = now() WHERE key_hash = $1 RETURNING account_id::text",
+        "UPDATE accounts a SET last_seen_at = now() FROM devices d
+         WHERE d.key_hash = $1 AND a.id = d.account_id RETURNING a.id::text",
     )
     .bind(device.as_slice())
     .fetch_optional(&mut *conn)
     .await?;
     if let Some(account) = found {
-        sqlx::query("UPDATE accounts SET last_seen_at = now() WHERE id = $1::uuid")
-            .bind(&account)
+        sqlx::query("UPDATE devices SET last_seen_at = now() WHERE key_hash = $1")
+            .bind(device.as_slice())
             .execute(&mut *conn)
             .await?;
         return Ok(account);
@@ -1205,7 +1230,7 @@ pub async fn write(
                         what(record)
                     );
                 }
-                Err(Trouble::Away(why)) => {
+                Err(Trouble::Away(why) | Trouble::Again(why)) => {
                     if !std::mem::replace(&mut told, true) {
                         tracing::warn!(
                             held = held.len(),
@@ -1339,6 +1364,34 @@ pub async fn tend(store: Arc<Store>, ask_again: Duration) {
                 Ok(_) => {}
                 Err(err) => tracing::warn!("could not let old histories go: {err}"),
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only a database that can't be reached is left alone for a while; what
+    /// went wrong with one request is that request's own.
+    #[tokio::test]
+    async fn a_failed_query_is_told_from_a_database_that_is_away() {
+        for own in [
+            sqlx::Error::RowNotFound,
+            sqlx::Error::ColumnNotFound("email".to_owned()),
+            sqlx::Error::Decode("not a number".into()),
+        ] {
+            let trouble = Trouble::from(own);
+            assert!(matches!(trouble, Trouble::Refused(_)), "{trouble:?}");
+        }
+        let slow = within(Duration::ZERO, std::future::pending::<Result<(), _>>()).await;
+        assert!(matches!(slow, Err(Trouble::Again(_))), "{slow:?}");
+        for away in [
+            sqlx::Error::PoolTimedOut,
+            sqlx::Error::Io(std::io::ErrorKind::ConnectionReset.into()),
+        ] {
+            let trouble = Trouble::from(away);
+            assert!(matches!(trouble, Trouble::Away(_)), "{trouble:?}");
         }
     }
 }
