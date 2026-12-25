@@ -32,9 +32,7 @@ use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{RenderTarget, ScalingMode};
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
-use bevy::render::extract_component::ExtractComponent;
 use bevy::render::render_resource::TextureFormat;
-use bevy::render::RenderApp;
 use bevy::window::PrimaryWindow;
 
 use super::scenery::{scenery_flag, GradeMaterial};
@@ -48,8 +46,7 @@ use crate::settings::Settings;
 const SCREEN_LAYER: usize = 1;
 
 /// The camera that draws the map into the smaller picture.
-#[derive(Component, Clone, Copy, ExtractComponent)]
-#[extract_app(RenderApp)]
+#[derive(Component)]
 pub struct MapCamera;
 
 /// The picture of the map, stretched over the window.

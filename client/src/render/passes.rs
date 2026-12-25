@@ -21,12 +21,12 @@ use bevy::core_pipeline::{Core2d, Core2dSystems};
 use bevy::ecs::schedule::ScheduleCleanupPolicy;
 use bevy::prelude::*;
 use bevy::render::camera::ExtractedCamera;
-use bevy::render::extract_component::ExtractComponentPlugin;
 use bevy::render::render_phase::{ViewBinnedRenderPhases, ViewSortedRenderPhases};
 use bevy::render::render_resource::{RenderPassDescriptor, StoreOp};
 use bevy::render::renderer::{RenderContext, ViewQuery};
+use bevy::render::sync_world::RenderEntity;
 use bevy::render::view::{ExtractedView, ViewDepthStencilTexture, ViewTarget};
-use bevy::render::RenderApp;
+use bevy::render::{Extract, ExtractSchedule, RenderApp};
 
 use super::MapCamera;
 
@@ -34,7 +34,9 @@ pub struct PassesPlugin;
 
 impl Plugin for PassesPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(ExtractComponentPlugin::<MapCamera>::default());
+        if let Some(render) = app.get_sub_app_mut(RenderApp) {
+            render.add_systems(ExtractSchedule, tell_which_camera_draws_the_map);
+        }
     }
 
     /// Puts the one pass in the place of the engine's two, once it has added
@@ -59,6 +61,15 @@ impl Plugin for PassesPlugin {
                     .run_if(not(is_drawn_straight)),
             ),
         );
+    }
+}
+
+fn tell_which_camera_draws_the_map(
+    mut commands: Commands,
+    cameras: Extract<Query<RenderEntity, With<MapCamera>>>,
+) {
+    for camera in &cameras {
+        commands.entity(camera).insert(MapCamera);
     }
 }
 
@@ -144,7 +155,7 @@ mod tests {
     use bevy::app::SubApp;
     use bevy::ecs::schedule::ScheduleLabel;
     use bevy::render::extract_plugin::ExtractPlugin;
-    use bevy::render::sync_world::{RenderEntity, SyncToRenderWorld};
+    use bevy::render::sync_world::SyncToRenderWorld;
     use bevy::render::{Render, RenderSystems};
 
     use super::*;
@@ -207,8 +218,9 @@ mod tests {
         ));
         app.sub_app_mut(RenderApp).update_schedule = Some(Render.intern());
         app.add_plugins(PassesPlugin);
-        let map = app.world_mut().spawn(MapCamera).id();
-        let main = app.world_mut().spawn(SyncToRenderWorld).id();
+        let camera = SyncToRenderWorld::default;
+        let map = app.world_mut().spawn((MapCamera, camera())).id();
+        let main = app.world_mut().spawn(camera()).id();
         app.update();
         let is_map = |camera| {
             let twin = app.world().get::<RenderEntity>(camera).unwrap().id();
