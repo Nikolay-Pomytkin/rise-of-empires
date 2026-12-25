@@ -7,10 +7,12 @@ use crate::session::MatchInfo;
 use shared::{Domain, EntitySnapshot, QueueKind, UnitType, WorldSnapshot};
 
 /// Keep the nearest of each class in the same traversal as ordinary hover.
-/// Fish and friendly buildings can be picked underneath a unit.
+/// Fish and friendly buildings can be picked underneath a unit, and anything
+/// underneath aircraft, which nobody on the ground can be sent after.
 #[derive(Default)]
 pub(super) struct Hits {
     pub(super) object: Option<EntityId>,
+    pub(super) flight: Option<EntityId>,
     building: Option<EntityId>,
     fish: Option<EntityId>,
 }
@@ -18,6 +20,7 @@ pub(super) struct Hits {
 pub(super) fn pick(visuals: &Query<(&SimVisual, &Transform)>, world: Vec2) -> Hits {
     let mut hits = Hits::default();
     let (mut object, mut building, mut fish) = (f32::MAX, f32::MAX, f32::MAX);
+    let mut flight = f32::MAX;
     for (visual, transform) in visuals {
         if !visual.revealed {
             continue;
@@ -36,6 +39,12 @@ pub(super) fn pick(visuals: &Query<(&SimVisual, &Transform)>, world: Vec2) -> Hi
                 fish = d;
             }
             EntityType::ResourceNode(_) => {}
+            _ if visual.flies() => {
+                if d < flight {
+                    hits.flight = Some(visual.sim_id);
+                    flight = d;
+                }
+            }
             _ => {
                 if d < object {
                     hits.object = Some(visual.sim_id);
@@ -106,12 +115,17 @@ pub(super) fn resolve(
             .filter(|e| {
                 e.owner == Some(me)
                     && e.inside.is_none()
+                    && e.air.is_none()
                     && matches!(e.entity_type, EntityType::Unit(_))
             })
     };
     let has = |kind| units().any(|e| e.entity_type == EntityType::Unit(kind));
     let building = hits.building.and_then(find).filter(|e| e.owner == Some(me));
     if units().next().is_none() {
+        let bases = sorties::bases_of(snapshot, &selection.selected, me);
+        if !bases.is_empty() {
+            return raid(session, me, bases, (hits.object, grid), fog);
+        }
         return rally(session, selection, building, grid);
     }
     // A resource order moves the other selected units to the same point.
@@ -161,6 +175,33 @@ pub(super) fn resolve(
     match building {
         Some(b) => at_building(info, snapshot, selection, b),
         None => Intent::ground(),
+    }
+}
+
+/// Air bases: a right click on an enemy sends a raid at it.
+fn raid(
+    session: &SimSession,
+    me: PlayerId,
+    bases: Vec<EntityId>,
+    (under, grid): (Option<EntityId>, Vec2),
+    fog: Option<&FogOfWar>,
+) -> Intent {
+    if !under.is_some_and(|id| enemy_of(session.current.as_ref(), id, me)) {
+        return Intent {
+            notice: Some("Right click an enemy to raid it, or press R or C and click a place"),
+            ..default()
+        };
+    }
+    let pointer = Some((under, grid));
+    let Some(aim) = sorties::aimed(Armed::Raid, session, me, &bases, pointer, fog) else {
+        return default();
+    };
+    match aim.problem {
+        Some(problem) => Intent::blocked(problem),
+        None => Intent::one(
+            OrderCursor::Attack,
+            sorties::order(Armed::Raid, bases, aim.at, false),
+        ),
     }
 }
 
@@ -458,7 +499,7 @@ mod tests {
             Hits {
                 object: Some(id),
                 building: Some(id),
-                fish: None,
+                ..default()
             },
             Vec2::ZERO,
             None,
@@ -629,6 +670,73 @@ mod tests {
         ));
         s.current.as_mut().unwrap().entities[0].entity_type = Unit(Scout);
         assert_eq!(order(&s, &[1]).cursor, OrderCursor::Blocked);
+    }
+
+    #[test]
+    fn aircraft_give_way_to_whatever_is_under_them() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        let mut put = |id, kind, away: f32| {
+            world.spawn((
+                SimVisual {
+                    sim_id: EntityId(id),
+                    kind,
+                    revealed: true,
+                    pick: Rect::from_center_size(Vec2::ZERO, Vec2::splat(60.0)),
+                    occludes: false,
+                },
+                Transform::from_xyz(away, 0., 0.),
+            ));
+        };
+        put(1, Unit(Squadron), 0.);
+        put(2, Building(Castle), 20.);
+        let at = |x: f32| {
+            move |visuals: Query<(&SimVisual, &Transform)>| pick(&visuals, Vec2::new(x, 0.))
+        };
+        let both = world.run_system_once(at(2.)).unwrap();
+        assert_eq!(both.object, Some(EntityId(2)));
+        assert_eq!(both.flight, Some(EntityId(1)));
+        let alone = world.run_system_once(at(-20.)).unwrap();
+        assert_eq!((alone.object, alone.flight), (None, Some(EntityId(1))));
+    }
+
+    #[test]
+    fn a_right_click_on_an_enemy_with_an_airfield_selected_raids_it() {
+        use sorties::tests::{airfield, squadron};
+        let mut s = fixture(Citizen, OilWell);
+        let snap = s.current.as_mut().unwrap();
+        let mut well = snap.entities.pop().unwrap();
+        well.owner = Some(PlayerId(2));
+        well.position = [30., 0., 10.];
+        let mut me = crate::dev_capture::scene_player(PlayerId(1), "industrial_age");
+        me.resources.oil = 100;
+        snap.players = vec![me];
+        snap.entities = vec![
+            airfield(1, 0.),
+            well,
+            squadron(3, 1, shared::AirPhase::Ready),
+        ];
+        let raid = order(&s, &[1]);
+        assert_eq!(raid.cursor, OrderCursor::Attack);
+        assert!(!raid.move_ground);
+        assert!(matches!(
+            raid.commands.as_slice(),
+            [GameCommand::Raid { bases, target_x, target_z, squadrons: None }]
+                if bases == &[EntityId(1)] && (*target_x, *target_z) == (30., 10.)
+        ));
+        // One that would come to nothing says why, and is not sent.
+        let snap = s.current.as_mut().unwrap();
+        snap.entities[2].air.as_mut().unwrap().phase = shared::AirPhase::Rearming;
+        let none = order(&s, &[1]);
+        assert_eq!(none.cursor, OrderCursor::Blocked);
+        assert!(none.commands.is_empty());
+        // Open ground is nothing to raid.
+        let selection = SelectionState {
+            selected: vec![EntityId(1)],
+            ..default()
+        };
+        let ground = resolve(&s, &selection, Hits::default(), Vec2::ZERO, None);
+        assert!(ground.commands.is_empty() && !ground.move_ground);
     }
 
     #[test]
