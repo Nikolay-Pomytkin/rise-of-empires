@@ -1014,7 +1014,7 @@ fn maps(data: &Data) -> Page {
             "Every start has a forest of {} trees and a mountain of {} peaks nearby.",
             data.start.forest, data.start.peaks
         ),
-        "Starts are placed at random, at least 50 tiles apart and about equally far from their rivals. The match seed decides who gets which.".to_owned(),
+        "Starts are placed at random, at least 50 tiles apart and about equally far from their rivals. One with much less wood, stone or fish near it than the others gets more. The match seed decides who gets which.".to_owned(),
         "Elsewhere, forests have 4 to 16 trees and mountains 3 to 9 peaks.".to_owned(),
         "Fish are most plentiful along the coasts.".to_owned(),
     ]));

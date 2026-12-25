@@ -13,6 +13,7 @@ use crate::world::{EntityIdGenerator, SimWorld, WorldMap};
 use crate::TickConfig;
 
 mod groves;
+mod shares;
 mod starts;
 use groves::forest_offsets;
 
@@ -111,7 +112,14 @@ pub fn spawn_bases(world: &mut World, players: &[PlayerId]) -> Vec<SkirmishLayou
         })
         .collect();
     scatter_wilds(world, &map);
+    if map.has_fair_starts() {
+        shares::even_out(world, &map, ResourceType::Wood);
+        shares::even_out(world, &map, ResourceType::Stone);
+    }
     scatter_fish(world, &map);
+    if map.has_fair_starts() {
+        shares::even_out(world, &map, ResourceType::Food);
+    }
     // Last of all, so everything before keeps its ids.
     scatter_oil(world, &map);
     scatter_rares(world, &map);
@@ -457,12 +465,32 @@ fn spawn_citizen(world: &mut World, player_id: PlayerId, x: f32, z: f32) -> Enti
 /// Oil seeps within each start's borders but outside its city, a tile or
 /// two apart.
 const START_OIL: usize = 2;
-/// How far from a start its seeps lie, in tiles.
-const START_OIL_REACH: i32 = 17;
+/// How far from a start its seeps lie, in tiles, and with fair starts how far
+/// else, where there is no room that far in any direction.
+const START_OIL_REACH: [i32; 3] = [17, 19, 15];
 /// Spacing of the grid oil is scattered on, in tiles.
 const OIL_STEP: i32 = 30;
 /// A seep keeps this far from any other resource node, in tiles.
 const OIL_CLEARANCE: f32 = 4.0;
+
+/// The directions from a start and how far out to look along each for what
+/// lies beside it: all eight from the `first` on at the first of `reaches`,
+/// then, so that nobody goes without where starts are fair, at the others.
+fn round_a_start(
+    map: &GameMap,
+    first: usize,
+    reaches: [i32; 3],
+) -> impl Iterator<Item = ((i32, i32), f32)> {
+    let far = if map.has_fair_starts() { 3 } else { 1 };
+    let reaches = reaches.into_iter().take(far);
+    reaches.flat_map(move |reach| {
+        (0..8).map(move |turn| {
+            let (dx, dz) = STEPS[(first + turn) % 8];
+            let scale = if dx != 0 && dz != 0 { 0.71 } else { 1.0 };
+            ((dx, dz), reach as f32 * scale)
+        })
+    })
+}
 
 /// Oil seeps: a pair a little way out from every start (beyond its city,
 /// inside its borders), and more scattered over open land, away from the
@@ -497,10 +525,7 @@ fn scatter_oil(world: &mut World, map: &GameMap) {
     // start) with room for both.
     for &(sx, sz) in map.starts() {
         let first = (rng.next() % 8) as usize;
-        'directions: for turn in 0..8 {
-            let (dx, dz) = STEPS[(first + turn) % 8];
-            let scale = if dx != 0 && dz != 0 { 0.71 } else { 1.0 };
-            let r = START_OIL_REACH as f32 * scale;
+        for ((dx, dz), r) in round_a_start(map, first, START_OIL_REACH) {
             let (cx, cz) = (sx + dx as f32 * r, sz + dz as f32 * r);
             // Two seeps side by side, across the direction.
             let (px, pz) = (-dz as f32 * 2.0, dx as f32 * 2.0);
@@ -512,7 +537,7 @@ fn scatter_oil(world: &mut World, map: &GameMap) {
                 for (x, z) in spots.into_iter().take(START_OIL) {
                     place(world, &mut taken, x, z);
                 }
-                break 'directions;
+                break;
             }
         }
     }
@@ -541,8 +566,9 @@ fn scatter_oil(world: &mut World, map: &GameMap) {
 }
 
 /// Rare resource sites by each start: one the first age shows, and one the
-/// second does, beyond its city and inside its borders.
-const START_RARE_REACH: i32 = 16;
+/// second does, beyond its city and inside its borders. The other distances
+/// are as for oil.
+const START_RARE_REACH: [i32; 3] = [16, 18, 14];
 /// Spacing of the grid rare resource sites are scattered on, in tiles.
 const RARE_STEP: i32 = 26;
 /// Out of a hundred, the chance a point of that grid has a site.
@@ -607,10 +633,7 @@ fn scatter_rares(world: &mut World, map: &GameMap) {
             }
             let rare = pool[(rng.next() % pool.len() as u64) as usize];
             let start = (rng.next() % 8) as usize;
-            for turn in 0..8 {
-                let (dx, dz) = STEPS[(start + turn) % 8];
-                let scale = if dx != 0 && dz != 0 { 0.71 } else { 1.0 };
-                let r = START_RARE_REACH as f32 * scale;
+            for ((dx, dz), r) in round_a_start(map, start, START_RARE_REACH) {
                 let (x, z) = ((sx + dx as f32 * r).round(), (sz + dz as f32 * r).round());
                 if open(&taken, x, z) {
                     taken.push((x, z));
