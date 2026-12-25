@@ -1,0 +1,42 @@
+airfuzz-00 X=1 ./fuzz-air-ra1 seed=1 count=1000 seconds=75
+airfuzz-01 X=1 ./fuzz-air-ra1 seed=1001 count=1000 seconds=75
+airfuzz-02 X=1 ./fuzz-air-ra1 seed=2001 count=1000 seconds=75
+airfuzz-03 X=1 ./fuzz-air-ra1 seed=3001 count=1000 seconds=75
+airfuzz-04 X=1 ./fuzz-air-ra1 seed=4001 count=1000 seconds=75
+airfuzz-05 X=1 ./fuzz-air-ra1 seed=5001 count=1000 seconds=75
+airfuzz-06 X=1 ./fuzz-air-ra1 seed=6001 count=1000 seconds=75
+airfuzz-07 X=1 ./fuzz-air-ra1 seed=7001 count=1000 seconds=75
+airfuzz-08 X=1 ./fuzz-air-ra1 seed=8001 count=1000 seconds=75
+airfuzz-09 X=1 ./fuzz-air-ra1 seed=9001 count=1000 seconds=75
+airfuzz-10 X=1 ./fuzz-air-ra1 seed=10001 count=1000 seconds=75
+airfuzz-11 X=1 ./fuzz-air-ra1 seed=11001 count=1000 seconds=75
+airfuzz-12 X=1 ./fuzz-air-ra1 seed=12001 count=1000 seconds=75
+airfuzz-13 X=1 ./fuzz-air-ra1 seed=13001 count=1000 seconds=75
+airfuzz-14 X=1 ./fuzz-air-ra1 seed=14001 count=1000 seconds=75
+airfuzz-15 X=1 ./fuzz-air-ra1 seed=15001 count=1000 seconds=75
+airfuzz-16 X=1 ./fuzz-air-ra1 seed=16001 count=1000 seconds=75
+airfuzz-17 X=1 ./fuzz-air-ra1 seed=17001 count=1000 seconds=75
+airfuzz-18 X=1 ./fuzz-air-ra1 seed=18001 count=1000 seconds=75
+airfuzz-19 X=1 ./fuzz-air-ra1 seed=19001 count=1000 seconds=75
+airfuzz-20 X=1 ./fuzz-air-ra1 seed=20001 count=1000 seconds=75
+airfuzz-21 X=1 ./fuzz-air-ra1 seed=21001 count=1000 seconds=75
+airfuzz-22 X=1 ./fuzz-air-ra1 seed=22001 count=1000 seconds=75
+airfuzz-23 X=1 ./fuzz-air-ra1 seed=23001 count=1000 seconds=75
+airfuzz-24 X=1 ./fuzz-air-ra1 seed=24001 count=1000 seconds=75
+airfuzz-25 X=1 ./fuzz-air-ra1 seed=25001 count=1000 seconds=75
+airfuzz-26 X=1 ./fuzz-air-ra1 seed=26001 count=1000 seconds=75
+airfuzz-27 X=1 ./fuzz-air-ra1 seed=27001 count=1000 seconds=75
+airfuzz-28 X=1 ./fuzz-air-ra1 seed=28001 count=1000 seconds=75
+airfuzz-29 X=1 ./fuzz-air-ra1 seed=29001 count=1000 seconds=75
+eight-hard-0-1 SEAT1=hard ./arena-ra1 map=islands seed=1011 level=hard n=7 minutes=55 victory=capital
+eight-hard-0-2 SEAT1=hard ./arena-ra1 map=islands seed=2011 level=hard n=7 minutes=55 victory=conquest
+eight-hard-1-1 SEAT1=hard ./arena-ra1 map=east-west seed=1048 level=hard n=7 minutes=55 victory=capital
+eight-hard-1-2 SEAT1=hard ./arena-ra1 map=east-west seed=2048 level=hard n=7 minutes=55 victory=conquest
+eight-hard-2-1 SEAT1=hard ./arena-ra1 map=north-south seed=1085 level=hard n=7 minutes=55 victory=capital
+eight-hard-2-2 SEAT1=hard ./arena-ra1 map=north-south seed=2085 level=hard n=7 minutes=55 victory=conquest
+eight-hard-3-1 SEAT1=hard ./arena-ra1 map=riverlands seed=1122 level=hard n=7 minutes=55 victory=capital
+eight-hard-3-2 SEAT1=hard ./arena-ra1 map=riverlands seed=2122 level=hard n=7 minutes=55 victory=conquest
+eight-hard-4-1 SEAT1=hard ./arena-ra1 map=inland-sea seed=1159 level=hard n=7 minutes=55 victory=capital
+eight-hard-4-2 SEAT1=hard ./arena-ra1 map=inland-sea seed=2159 level=hard n=7 minutes=55 victory=conquest
+eight-hard-5-1 SEAT1=hard ./arena-ra1 map=twin-bays seed=1196 level=hard n=7 minutes=55 victory=capital
+eight-hard-5-2 SEAT1=hard ./arena-ra1 map=twin-bays seed=2196 level=hard n=7 minutes=55 victory=conquest
