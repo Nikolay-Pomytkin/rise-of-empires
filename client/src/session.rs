@@ -5,6 +5,7 @@
 //! server runs the sim: the session only holds the snapshots it is sent
 //! (see `crate::net`) and the orders waiting to go back.
 
+mod playout;
 pub(crate) mod streets;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,6 +24,9 @@ use crate::cities::CitySize;
 use crate::game_state::{GameSetupData, GameState};
 
 pub const DEFAULT_TICK_RATE: u32 = 20;
+/// How often the borders are noted while many ticks of a server's match are
+/// made up at once: every ten seconds of it.
+const CHRONICLE_TICKS: u64 = 200;
 /// A fixed seed, for tests that need the same match every time. A match the
 /// player starts gets a seed of its own (see `GameSetupData::seed`).
 #[cfg(test)]
@@ -710,9 +714,14 @@ pub struct SimSession {
     pub remote: bool,
     /// Orders waiting to go to the server (multiplayer only).
     pub outgoing: Vec<GameCommand>,
+    /// What the server has sent and is not shown yet (multiplayer only).
+    pub(crate) playout: playout::Playout,
+    /// The world here is no longer the one the server has: an update was
+    /// missed or misapplied, and only a new keyframe puts it right
+    /// (multiplayer only).
+    pub out_of_step: bool,
     pub tick_rate: u32,
-    /// Single-player: frame time not yet spent on ticks. Multiplayer: time
-    /// since the last snapshot arrived.
+    /// Frame time not yet spent on ticks (single-player only).
     pub accumulator: f32,
     /// 0 at the previous snapshot, 1 at the current snapshot.
     pub alpha: f32,
@@ -746,6 +755,8 @@ impl Default for SimSession {
             info: None,
             remote: false,
             outgoing: Vec::new(),
+            playout: default(),
+            out_of_step: false,
             tick_rate: DEFAULT_TICK_RATE,
             accumulator: 0.0,
             alpha: 1.0,
@@ -1072,26 +1083,77 @@ impl SimSession {
     /// interpolate from.
     pub fn keyframe(&mut self, snapshot: WorldSnapshot) {
         if self.remote {
+            self.playout.restart();
+            self.out_of_step = false;
             self.show(snapshot, true);
         }
     }
 
-    /// One tick's changes, from the server. Returns false if the result is
-    /// not the world the server has: an update was missed or misapplied, and
-    /// only a new keyframe puts it right.
-    pub fn apply_update(&mut self, delta: protocol::SnapshotDelta) -> bool {
-        let Some(mut next) = self.current.clone().filter(|_| self.remote) else {
-            // Updates sent before the keyframe, or after leaving the match.
+    /// One tick's changes, from the server. They are shown when it is their
+    /// turn ([`Self::follow`]).
+    pub fn receive(&mut self, update: protocol::SnapshotDelta) {
+        // Not those sent before the keyframe, or after leaving the match.
+        if self.remote && self.started && self.current.is_some() {
+            self.playout
+                .arrived(update, 1.0 / f64::from(self.tick_rate));
+        }
+    }
+
+    /// Let `seconds` of a match a server runs pass, and bring the world to
+    /// where the picture is to be then (`session/playout.rs`).
+    fn follow(&mut self, seconds: f32) {
+        let step = 1.0 / f64::from(self.tick_rate);
+        let due = self.playout.advance(f64::from(seconds), step, self.tick());
+        if !self.bring_on(due.updates) {
+            self.out_of_step = true;
+        }
+        let now = self.tick();
+        let before = self.previous.as_ref().map_or(now, |world| world.tick);
+        self.alpha = if before < now {
+            ((due.moment - before as f64) / (now - before) as f64).clamp(0.0, 1.0) as f32
+        } else {
+            1.0
+        };
+    }
+
+    /// Bring the world on by `updates`, and show the last. Returns false if
+    /// the result is not the world the server has.
+    ///
+    /// Usually there is one or none. After a break in the line, or a while
+    /// in a browser's background tab, there are hundreds. All that follows
+    /// from a world (the borders, the roads, the towns) takes far longer to
+    /// work out than the world itself, so it is done for the last one only,
+    /// as [`Self::advance`] does with several ticks in a frame.
+    fn bring_on(&mut self, updates: Vec<protocol::SnapshotDelta>) -> bool {
+        let Some(mut world) = self.current.clone().filter(|_| !updates.is_empty()) else {
             return true;
         };
-        if delta.tick <= next.tick {
-            return true;
+        let mut matches = true;
+        let mut updates = updates.into_iter().peekable();
+        while let Some(update) = updates.next() {
+            if update.tick <= world.tick {
+                continue;
+            }
+            matches &= update.tick == world.tick + 1;
+            let hash = update.hash;
+            let passed = self.tick() != world.tick;
+            if passed && updates.peek().is_none() {
+                // What the picture moves on from.
+                self.feedback
+                    .observe(&world, self.current.as_ref(), self.player, self.tick_rate);
+                self.current = Some(world.clone());
+            } else if passed && world.tick % CHRONICLE_TICKS == 0 {
+                // For the map of how the borders moved, at the match's end.
+                if let Some(info) = self.info.as_mut() {
+                    info.observe(&world);
+                }
+            }
+            protocol::apply(&mut world, update);
+            matches &= hash.is_none_or(|hash| hash == world.compute_hash());
         }
-        let in_order = delta.tick == next.tick + 1;
-        let hash = delta.hash;
-        protocol::apply(&mut next, delta);
-        let matches = in_order && hash.is_none_or(|hash| hash == next.compute_hash());
-        self.show(next, false);
+        if world.tick > self.tick() {
+            self.show(world, false);
+        }
         matches
     }
 
@@ -1113,10 +1175,8 @@ impl SimSession {
             self.current.take()
         };
         self.current = Some(snapshot);
-        if self.remote || jump {
-            self.accumulator = 0.0;
-        }
         if jump {
+            self.accumulator = 0.0;
             self.alpha = 1.0;
         }
     }
@@ -1582,8 +1642,8 @@ pub fn begin_match(
 }
 
 /// Spend accumulated frame time on whole sim ticks. Rendering never calls
-/// `step`. In a multiplayer match there is no sim to step: the picture just
-/// moves towards the last snapshot the server sent.
+/// `step`. In a multiplayer match there is no sim to step: the picture
+/// follows what the server sends ([`SimSession::follow`]).
 pub fn drive_sim(
     time: Res<Time>,
     state: Res<State<GameState>>,
@@ -1616,10 +1676,8 @@ pub fn drive_sim(
     if *state.get() == GameState::Paused && !session.remote {
         return;
     }
-    let step = 1.0 / session.tick_rate as f32;
     if session.remote {
-        session.accumulator += time.delta_secs();
-        session.alpha = (session.accumulator / step).clamp(0.0, 1.0);
+        session.follow(time.delta_secs());
         return;
     }
     // A replay, at its own speed.
@@ -2103,14 +2161,14 @@ mod tests {
         assert_eq!(session.player, PlayerId(2));
         // Nothing to show, and nothing to apply updates to, before the
         // keyframe.
-        assert!(session.apply_update(served_tick(&mut server)));
+        assert!(session.bring_on(vec![served_tick(&mut server)]));
         assert!(session.current.is_none());
 
         session.keyframe(server.get_snapshot().unwrap().clone());
         assert_eq!(session.tick(), 1);
         assert_eq!(session.alpha, 1.0);
         for _ in 0..200 {
-            assert!(session.apply_update(served_tick(&mut server)));
+            assert!(session.bring_on(vec![served_tick(&mut server)]));
         }
         let (theirs, ours) = (server.get_snapshot().unwrap(), session.current.as_ref());
         assert_eq!(session.tick(), 201);
@@ -2132,9 +2190,9 @@ mod tests {
         let mut stale = served_tick(&mut server);
         let fresh = stale.clone();
         stale.tick = 5;
-        assert!(session.apply_update(stale));
+        assert!(session.bring_on(vec![stale]));
         assert_eq!(session.tick(), 201);
-        assert!(session.apply_update(fresh));
+        assert!(session.bring_on(vec![fresh]));
 
         // The roads too, which the server lays out from this world on its
         // next tick.
@@ -2144,21 +2202,78 @@ mod tests {
     }
 
     #[test]
+    fn many_updates_at_once_come_to_the_same_as_one_by_one() {
+        let (mut server, mut one_by_one) = served_match();
+        let (_, mut at_once) = served_match();
+        let keyframe = server.get_snapshot().unwrap().clone();
+        one_by_one.keyframe(keyframe.clone());
+        at_once.keyframe(keyframe);
+        let updates: Vec<_> = (0..700).map(|_| served_tick(&mut server)).collect();
+        for update in &updates {
+            assert!(one_by_one.bring_on(vec![update.clone()]));
+        }
+        assert!(at_once.bring_on(updates));
+        assert_eq!(at_once.tick(), 700);
+        assert_eq!(at_once.current, one_by_one.current);
+        assert_eq!(at_once.previous, one_by_one.previous);
+        let (a, b) = (at_once.info.as_ref(), one_by_one.info.as_ref());
+        let (a, b) = (a.unwrap(), b.unwrap());
+        assert_eq!(a.territory(), b.territory());
+        assert_eq!(a.roads().digest(), b.roads().digest());
+        assert_eq!(a.buildings_digest(), b.buildings_digest());
+    }
+
+    #[test]
+    fn what_a_server_sends_is_shown_when_it_is_its_turn() {
+        let (mut server, mut session) = served_match();
+        // Nothing waits for a match whose world hasn't come yet.
+        session.receive(served_tick(&mut server));
+        session.keyframe(server.get_snapshot().unwrap().clone());
+        let start = session.tick();
+        // Three at once, as after a hiccup: shown one after the other.
+        for _ in 0..3 {
+            session.receive(served_tick(&mut server));
+        }
+        let mut seen = Vec::new();
+        for _ in 0..12 {
+            session.follow(1.0 / 60.0);
+            let before = session.previous.as_ref().unwrap().tick;
+            seen.push(before as f32 + session.alpha * (session.tick() - before) as f32);
+        }
+        assert!(seen.windows(2).all(|two| two[0] <= two[1]), "{seen:?}");
+        let leaps = seen.windows(2).map(|two| two[1] - two[0]);
+        assert!(leaps.fold(0.0, f32::max) < 0.7, "{seen:?}");
+        assert_eq!(session.tick(), start + 3);
+        assert!(!session.out_of_step);
+
+        // One that doesn't fit is told, until the whole world comes again.
+        let mut wrong = served_tick(&mut server);
+        wrong.hash = Some(0);
+        session.receive(wrong);
+        for _ in 0..6 {
+            session.follow(1.0 / 60.0);
+        }
+        assert!(session.out_of_step);
+        session.keyframe(server.get_snapshot().unwrap().clone());
+        assert!(!session.out_of_step);
+    }
+
+    #[test]
     fn a_missed_update_is_noticed() {
         let (mut server, mut session) = served_match();
         session.keyframe(server.get_snapshot().unwrap().clone());
-        assert!(session.apply_update(served_tick(&mut server)));
+        assert!(session.bring_on(vec![served_tick(&mut server)]));
         let _missed = served_tick(&mut server);
-        assert!(!session.apply_update(served_tick(&mut server)));
+        assert!(!session.bring_on(vec![served_tick(&mut server)]));
 
         // So is a world that no longer hashes like the server's.
         session.keyframe(server.get_snapshot().unwrap().clone());
         let mut wrong = served_tick(&mut server);
         wrong.hash = wrong.hash.map(|hash| hash ^ 1);
-        assert!(!session.apply_update(wrong));
+        assert!(!session.bring_on(vec![wrong]));
         // A keyframe puts it right.
         session.keyframe(server.get_snapshot().unwrap().clone());
-        assert!(session.apply_update(served_tick(&mut server)));
+        assert!(session.bring_on(vec![served_tick(&mut server)]));
     }
 
     #[test]
