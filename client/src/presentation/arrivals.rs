@@ -223,6 +223,9 @@ mod tests {
         let mut first = |flights: Vec<shared::EntitySnapshot>| {
             let mut session = page.app.world_mut().non_send_mut::<SimSession>();
             let snapshot = session.current.as_mut().unwrap();
+            // Another world is a later one: who is at home is looked up once
+            // a tick.
+            snapshot.tick += 1;
             snapshot.entities = [airfield(1, 0.)].into_iter().chain(flights).collect();
             for _ in 0..2 {
                 page.app.update();
