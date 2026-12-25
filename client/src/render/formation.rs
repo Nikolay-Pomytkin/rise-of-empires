@@ -34,7 +34,8 @@ pub struct FormationPreview;
 pub struct DrawnFormation(Vec<(Vec2, f32)>, Option<[Vec2; 2]>);
 
 /// The selected units a formation places (the player's own, on land:
-/// ships spread out as usual), as layout members. With none, a right-button
+/// ships spread out as usual, and aircraft take no such orders), as layout
+/// members. With none, a right-button
 /// drag is a plain move.
 pub fn formation_members(session: &SimSession, selected: &[shared::EntityId]) -> Vec<Member> {
     let (Some(snapshot), Some(info)) = (session.current.as_ref(), session.info.as_ref()) else {
@@ -51,7 +52,7 @@ pub fn formation_members(session: &SimSession, selected: &[shared::EntityId]) ->
                 return None;
             }
             let def = info.unit_def(unit)?;
-            (def.domain != Domain::Sea).then_some(Member {
+            (!matches!(def.domain, Domain::Sea | Domain::Air)).then_some(Member {
                 position: (entity.position[0], entity.position[2]),
                 rank: def.rank,
             })

@@ -29,9 +29,9 @@ The generated `client/assets/data/falls.json` uses the same sheet keys as `art.r
 
 ## Ranged combat
 
-Run `python3 tools/art/combat/bake.py` from the repository root to rebuild `client/assets/sprites/combat.png`. The sheet packs 24-frame siege, shell and water impacts, smaller strike and discharge clips and four projectile stills. Keep the layout in sync with `client/src/arrows/effects.rs`. Each frame has a three-pixel transparent margin for linear sampling.
+Run `python3 tools/art/combat/bake.py` from the repository root to rebuild `client/assets/sprites/combat.png`. The sheet packs 24-frame siege, shell and water impacts, smaller strike and discharge clips, a shell's burst among aircraft, what a burning aircraft trails, and five projectile stills. Keep the layout in sync with `client/src/arrows/effects.rs`. Each frame has a three-pixel transparent margin for linear sampling.
 
-The ground or contact point is halfway across and 70% down each cell. The muzzle flash points right from a quarter of the way across and halfway down. Land guns already fire in their attack sheets. If the models change, check their first-frame barrel positions in `client/src/arrows.rs` against the baked art.
+The ground or contact point is halfway across and 70% down each cell. The burst in the air and the burning have no ground, and their middle is the cell's. The muzzle flash points right from a quarter of the way across and halfway down. Land guns already fire in their attack sheets. If the models change, check their first-frame barrel positions in `client/src/arrows.rs` against the baked art.
 
 ## Building activity
 
@@ -47,9 +47,11 @@ cargo test --locked -p client render::activity
 
 For a retake, append individual look names such as `market_asian_modern` to the Blender command. Pass the same names after `--only` to the packer to preserve the other entries in `client/assets/activity/clips.json`. The client reads the manifest at compile time. It advances clips on the match clock, requests sheets on first sight and uses the original art when scenery is off.
 
+An anti-air gun is an inset too, but its 32 cells are headings, and the client shows the one toward what the gun shoots at, scenery or not. It lies over a picture of the emplacement alone (`anti_air_gun_pit`, in the same frame as `anti_air_gun`, which is the whole of it for a site being placed). Its moving part wears team colours, so it has a second sheet for them, `<name>_team.png`. It is packed at three pixels to the world's, as sharp as the emplacement, where the others have two.
+
 ## Rebuild the building sets
 
-Rebuild a set with Bash from the repository root. Choose `ancient`, `medieval`, `late`, `cities`, `sites`, `walls` or `wonders`. The cities set covers all 27 combinations of architecture and size. The `sites` group includes the foundation, timber frame and full scaffold for each footprint from 2×2 through 6×6.
+Rebuild a set with Bash from the repository root. Choose `ancient`, `medieval`, `late`, `cities`, `sites`, `walls`, `aircraft` (the airfield and the anti-air gun) or `wonders`. The cities set covers all 27 combinations of architecture and size. The `sites` group includes the foundation, timber frame and full scaffold for each footprint from 2×2 through 6×6.
 
 ```bash
 set -e
@@ -227,6 +229,28 @@ Unit sheets are one PNG per animation and layer (`citizen_walk_base.png`), a row
 Animated units other than citizens (boats, the scout, the soldiers) go in `UNITS` in `render_all.py` (rig, animations, bounds, scale) and `UNIT_CFG` in `post.py`; they get the citizen's sheet layout and are listed under `units` in `art.roe`. The scout is the citizen's rig in other clothes (`models.Scout`), with one look for every culture and the citizen's bounds, scale, shadow and ring. The soldiers (`army.py`) work the same way, with an `attack` animation (one loop is one strike) besides `idle`, `walk` and `row` (the siege engines in `siege.py` have no `row`, and the caravan in `caravan.py` neither `row` nor `attack`); the mounted ones get wider bounds and a larger shadow and ring. A spear's, a bow's or a horse's long cast shadow can make a soldier's sheet too big, and then all of that unit's animations are shrunk together and carry their own `density`. A rig needs a `root` empty, `face(direction)` and `pose(anim, t)`. Re-render only them with `-- target/art/raw units`. Scholars have only portraits: they stay inside their university, so nothing draws them on the map.
 
 The dockyard stands with water along one side, so it is built with the water toward +X and rendered turned four ways (`DOCK_TURNS`), named by where the water is: `dockyard_px`, `_pz` (Blender +Y), `_nx`, `_nz`, each with the culture suffix after it. Every side of it can face the camera, so it carries detail all round. Ground and water are left to the game: only the land part gets a dirt patch, and piles stop at the water line.
+
+### Aircraft
+
+`blender/aircraft.py` has the Biplane and the Fighter-Bomber, one plane each. Their sheets hold poses, not steps in time, because the game picks the frame itself (`client/src/aircraft.rs`). Every sheet has eight rows of headings, and along a row the plane turns on toward the next row's:
+
+| Clip | Along a row |
+|---|---|
+| `fly` | level, 4 headings |
+| `left`, `right` | leaning into a turn, 4 headings at 16 degrees and then 4 at 32 |
+| `spin` | coming down out of control, 2 headings |
+| `idle` | parked, with its shadow, 2 headings |
+| `wreck` | what is left on the ground, 1 heading |
+
+`STEPS` and `BANKS` there are the same as in the game's code, and a test compares them with `art.roe`. In the air the anchor is the plane's middle, on the ground it is the ground point. The shadow of a plane in the air is a picture of its own (`sprites/aircraft/<name>_shadow.png`): its shape from above, nose to the right, which the game lays on the ground under it. Nothing in the air has a silhouette or a shadow in its sheet.
+
+```sh
+blender -b --factory-startup --python-exit-code 1 -P tools/art/blender/render_all.py \
+  -- target/aircraft squadron_industrial squadron_modern portrait:squadron_industrial portrait:squadron_modern
+python3 tools/art/post.py target/aircraft --only squadron_industrial squadron_modern portrait:squadron_industrial portrait:squadron_modern
+```
+
+The airfield and the anti-air gun are in `blender/industrial_air.py` and `blender/modern_air.py`, built on the late quarters' lot (`quarter_late.Lot`) from the same materials. They look alike in every culture. The windsocks, the Modern tower's aerial and the gun on its mount move: see "Building activity". The airfield is rendered with empty stands; the game puts a parked plane on one for each squadron at home. So keep `STANDS` in `industrial_air.py` and in `client/src/aircraft.rs` the same, and nothing tall in front of them. The portraits show the airfield with its stands full.
 
 New leaders need an entry in `LEADERS` in `blender/leaders.py`. `cargo test -p client` fails if any leader in the empire data has no portrait. Re-render just the leaders with `-- target/art/raw leaders`.
 
