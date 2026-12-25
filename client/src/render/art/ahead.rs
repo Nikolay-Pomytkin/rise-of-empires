@@ -24,11 +24,19 @@ impl ArtAssets {
         files
     }
 
-    /// Their citizens at any work, which the match is held for as well.
+    /// Their citizens at any work, and falling: the match is held for these as
+    /// well.
     pub fn work_files(&self, culture: Culture) -> Vec<String> {
-        self.citizen_files(culture, |anim| {
+        let mut files = self.citizen_files(culture, |anim| {
             !matches!(anim, CitizenAnim::Idle | CitizenAnim::Walk)
-        })
+        });
+        let citizen = self.first_citizen(culture);
+        let fall = citizen.and_then(|def| Some((def, casualty_clips().get(&def.sheet)?)));
+        files.extend(fall.into_iter().flat_map(|(def, clip)| {
+            let (base, team, _) = layer_paths(&clip_path(def, clip, "fall"), false);
+            std::iter::once(base).chain(team)
+        }));
+        files
     }
 
     /// The ground, the trees and the peaks of the climates `on_map`. (The
@@ -107,17 +115,21 @@ impl ArtAssets {
         (looks(town), looks(buildings))
     }
 
-    fn citizen_files(&self, culture: Culture, wanted: impl Fn(CitizenAnim) -> bool) -> Vec<String> {
+    /// How a citizen of the first era is dressed.
+    fn first_citizen(&self, culture: Culture) -> Option<&CitizenDef> {
         let dress = looks(
             "citizen",
             culture,
             era_key(&self.era_keys, 1),
             &self.catalog.own_era_looks,
         );
-        let Some(def) = dress
+        dress
             .iter()
             .find_map(|name| self.catalog.citizens.get(name))
-        else {
+    }
+
+    fn citizen_files(&self, culture: Culture, wanted: impl Fn(CitizenAnim) -> bool) -> Vec<String> {
+        let Some(def) = self.first_citizen(culture) else {
             return Vec::new();
         };
         let clips = CitizenAnim::ALL.into_iter().filter(|&anim| wanted(anim));
@@ -180,8 +192,7 @@ mod tests {
                 assert!(listed.contains(&file), "{culture:?}: {file} isn't listed");
                 waits += 1;
             }
-            // Nor is any listed that it doesn't wait for, but for the fall,
-            // which the list leaves out.
+            // Nor is any listed that it doesn't wait for.
             assert!(waits >= listed.len(), "{waits} of {}", listed.len());
             assert!(town.iter().any(|file| file.contains("town_center")));
             assert!(town.iter().any(|file| file.contains("walk_base")));

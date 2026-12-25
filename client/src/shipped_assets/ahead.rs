@@ -260,6 +260,10 @@ mod tests {
         .insert_resource(sim::load_empire_data())
         .add_systems(Startup, load_art_assets)
         .add_plugins(AheadPlugin);
+        // The line is one thread's own, and a page has only one.
+        app.edit_schedule(Update, |schedule| {
+            schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+        });
         app
     }
 
