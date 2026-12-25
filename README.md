@@ -423,10 +423,10 @@ On Medium and Hard, an opponent plays in the style that suits its empire and its
 
 - A **Warmonger** goes to war first. It opens with half as many soldiers again, sets out three minutes sooner and waits least for a better chance. It favors early barracks and cavalry, and has fewer citizens than the others to pay for it all.
 - An **Expansionist** wants land. It claims its next city as soon as half its army is up, and on Medium founds one more than the others do. Its army is smaller than usual and sets out five minutes later.
-- An **Isolationist** stays at home for six minutes more. It improves its city before its army, puts up a temple early, and leaves a quarter of its soldiers at home when it attacks.
+- An **Isolationist** stays at home for six minutes more. It improves its city before its army and puts more citizens to work in it, builds a temple early, and leaves a quarter of its soldiers at home when it attacks.
 - A **Merchant** grows rich first. It keeps a small guard and the most citizens, trades even when fishing is possible, and starts no war of its own for ten minutes more.
 
-Each pays for what it has more of with less of something else, so at Hard none is stronger than the others. On Medium, where everyone keeps few soldiers for a long time, a Warmonger has an edge over the rest. Hover over an opponent in the empire standings to see its style.
+Each pays for what it has more of with less of something else, so at Hard none is far stronger than the others. On Medium, where everyone keeps few soldiers for a long time, an Isolationist has an edge over the rest. Hover over an opponent in the empire standings to see its style.
 
 What an empire and its leader give says which style suits them, by points (`sim/src/systems/ai/styles.rs`). Better soldiers and siege engines and quicker training speak for the Warmonger; trade, tribute, taxation, gold and storage for the Merchant; more cities, wider borders and better ships for the Expansionist; stronger cities, attrition, healing, and quicker building and research for the Isolationist. So Napoleon attacks, Qin Shi Huang digs in, Victoria trades and Isabella I spreads. Several opponents share the styles out: the first four have four different ones, and any after them share them out again. Of all ways to do that they get the one that suits them best together, and the seed decides between ways that are as good.
 
