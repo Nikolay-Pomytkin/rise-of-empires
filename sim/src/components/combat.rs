@@ -56,6 +56,14 @@ pub struct Combatant {
     /// The last unit that hit it, until it has had the chance to strike
     /// back.
     pub provoked_by: Option<EntityId>,
+    /// The squadron overhead it is shooting at (`air_combat_system`), beside
+    /// whatever else it is about.
+    #[serde(default)]
+    pub flak: Option<EntityId>,
+    /// Ticks until its guns against aircraft fire again, if it has any
+    /// (`UnitDef::flak`).
+    #[serde(default)]
+    pub flak_cooldown: u32,
 }
 
 impl Combatant {
@@ -65,6 +73,7 @@ impl Combatant {
         *self = Self {
             strikes: self.strikes,
             stance: self.stance,
+            flak_cooldown: self.flak_cooldown,
             ..Self::default()
         };
     }

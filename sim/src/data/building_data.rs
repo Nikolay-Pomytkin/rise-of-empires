@@ -153,6 +153,28 @@ impl BuildingDefs {
                     return Err(format!("building '{name}' has an unusable attack"));
                 }
             }
+            for guns in &b.anti_air {
+                if guns.attack == 0
+                    || guns.cooldown_ticks == 0
+                    || !guns.range.is_finite()
+                    || guns.range <= 0.0
+                    || guns.range > MAX_BUILDING_RANGE
+                {
+                    return Err(format!(
+                        "building '{name}' has unusable guns against aircraft"
+                    ));
+                }
+            }
+            // The first are there from the start, and no others.
+            if b.anti_air
+                .iter()
+                .enumerate()
+                .any(|(index, guns)| guns.from_age.is_none() != (index == 0))
+            {
+                return Err(format!(
+                    "building '{name}': each entry of anti_air but the first needs its from_age"
+                ));
+            }
             // A gate's fittings: gates only, each once, priced, and what
             // they do usable.
             let mut fitted: Vec<shared::GateUpgrade> = Vec::new();

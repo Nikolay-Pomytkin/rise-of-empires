@@ -4,11 +4,13 @@
 //! A player sees whoever is near their own people and buildings, everyone's
 //! borders on the land they have explored, and what everybody is told: who is
 //! still playing, the finished wonders, how the race for the land stands. What
-//! goes out of sight they remember for a while. An opponent does the same
+//! goes out of sight they remember for a while. They are told of an air raid
+//! on something of theirs once it is near. An opponent does the same
 //! ([`Intel`]). It looks around at every decision, and once a second between
 //! them, and what a decision is given is the world as it knows it
 //! ([`Intel::view`]). So nothing in `ai/` can go by more than that, unless it
 //! is given more.
+use super::air::{Sky, SquadronView};
 use super::*;
 use crate::data::Modifiers;
 use crate::systems::Seen;
@@ -64,6 +66,12 @@ impl Sight {
         for unit in world.units.iter().filter(|u| u.owner == player) {
             let far = sees.iter().find(|(kind, _)| *kind == unit.unit_type);
             sight.look((unit.x, unit.z), far.map_or(0., |(_, far)| *far));
+        }
+        let aloft = |s: &&SquadronView| s.owner == player && s.flying;
+        for squadron in world.sky.squadrons.iter().filter(aloft) {
+            let units = &rules.data.unit_defs;
+            let def = units.for_tier(UnitType::Squadron, squadron.tier);
+            sight.look(squadron.at, def.map_or(0., |def| def.sight));
         }
         for building in &world.buildings {
             let Some(def) = rules.data.building_defs.for_type(building.building_type) else {
@@ -151,7 +159,7 @@ impl Sighting {
             owner: unit.owner,
             unit_type: unit.unit_type,
             tier: unit.tier,
-            tile: (unit.x.round() as i16, unit.z.round() as i16),
+            tile: tile((unit.x, unit.z)),
             seen: now,
             there: true,
         }
@@ -167,6 +175,48 @@ impl Sighting {
     }
 }
 
+/// A rival's squadron, as it was when last seen in the air, or heard of on
+/// its way to bomb something of the opponent's. On the ground nobody sees
+/// it: those that never went up can't be counted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Aloft {
+    owner: PlayerId,
+    tier: u8,
+    base: Option<EntityId>,
+    /// The tile it was over, or that of what it was coming for.
+    tile: (i16, i16),
+    seen: u64,
+}
+
+impl Aloft {
+    /// It as `player` knows of it by tick `now`, given what they knew
+    /// before. `None` if they don't, or no longer.
+    fn after(
+        last: Option<Self>,
+        squadron: &SquadronView,
+        player: PlayerId,
+        sight: &Sight,
+        now: u64,
+    ) -> Option<Self> {
+        let coming = squadron.comes_for.filter(|(owner, _)| *owner == player);
+        let seen = (squadron.flying && sight.has(squadron.at)).then_some(squadron.at);
+        match seen.or(coming.map(|(_, at)| at)) {
+            Some(at) => Some(Self {
+                owner: squadron.owner,
+                tier: squadron.tier,
+                base: squadron.base,
+                tile: tile(at),
+                seen: now,
+            }),
+            None => last.filter(|last| now < last.seen + REMEMBERS),
+        }
+    }
+}
+
+fn tile((x, z): Point) -> (i16, i16) {
+    (x.round() as i16, z.round() as i16)
+}
+
 /// What an opponent has seen of the others, and when.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Intel {
@@ -179,6 +229,9 @@ pub(super) struct Intel {
     soldiers: BTreeMap<EntityId, Sighting>,
     /// The tick it last had each rival city's town center in sight.
     cities: BTreeMap<EntityId, u64>,
+    /// Its rivals' squadrons that it has seen fly lately, or heard come.
+    #[serde(default)]
+    squadrons: BTreeMap<EntityId, Aloft>,
     /// Stands for all of the above in the state hash, which is worked out
     /// on every tick ([`Self::fingerprint`]).
     #[serde(skip)]
@@ -239,6 +292,16 @@ impl Intel {
                 (now < last.seen + REMEMBERS).then_some((u.id, last))
             })
             .collect();
+        self.squadrons = world
+            .sky
+            .squadrons
+            .iter()
+            .filter(|s| s.owner != player && !s.owner.is_neutral())
+            .filter_map(|s| {
+                let last = self.squadrons.get(&s.id).copied();
+                Some((s.id, Aloft::after(last, s, player, sight, now)?))
+            })
+            .collect();
         self.looked = now.max(1);
         self.seal();
     }
@@ -257,6 +320,7 @@ impl Intel {
             let age = self.cities.get(&city.id).map(|seen| self.looked - seen);
             news.insert(city.id, age.unwrap_or(u64::MAX));
         }
+        let buildings: Vec<BuildingView> = world.buildings.iter().filter(known).cloned().collect();
         WorldView {
             units: world
                 .units
@@ -264,7 +328,8 @@ impl Intel {
                 .filter(|u| u.owner == player || sight.shows(u))
                 .copied()
                 .collect(),
-            buildings: world.buildings.iter().filter(known).cloned().collect(),
+            sky: self.sky(player, &world.sky, &buildings),
+            buildings,
             nodes: Vec::new(),
             rares: Vec::new(),
             capitals: world.capitals.clone(),
@@ -276,6 +341,42 @@ impl Intel {
                 .copied()
                 .collect(),
             news,
+        }
+    }
+
+    /// The sky as `player` knows it, who knows of `buildings`: their own
+    /// squadrons, their rivals' that are in sight or coming for them, those
+    /// they saw not long ago, at home by now for all they can tell, and the
+    /// guns they have found.
+    fn sky(&self, player: PlayerId, whole: &Sky, buildings: &[BuildingView]) -> Sky {
+        let find = |id: EntityId| {
+            let found = buildings.binary_search_by_key(&id, |b| b.id);
+            found.ok().map(|index| &buildings[index])
+        };
+        let squadrons = whole.squadrons.iter().filter_map(|s| {
+            if s.owner == player {
+                return Some(*s);
+            }
+            let last = self.squadrons.get(&s.id)?;
+            let (x, z) = last.tile;
+            let over = (f32::from(x), f32::from(z));
+            let up = last.seen == self.looked;
+            let home = last.base.filter(|_| !up).and_then(find);
+            Some(SquadronView {
+                id: s.id,
+                owner: last.owner,
+                at: home.map_or(over, |base| (base.x, base.z)),
+                tier: last.tier,
+                base: last.base,
+                flying: up,
+                ready: !up,
+                comes_for: s.comes_for.filter(|(owner, _)| *owner == player),
+            })
+        });
+        let found = |gun: &&air::GunView| find(gun.building).is_some();
+        Sky {
+            squadrons: squadrons.collect(),
+            guns: whole.guns.iter().filter(found).copied().collect(),
         }
     }
 
@@ -307,6 +408,16 @@ impl Intel {
             h.i32(i32::from(last.tile.1));
             h.u64(last.seen);
             h.bool(last.there);
+        }
+        h.len(self.squadrons.len());
+        for (squadron, last) in &self.squadrons {
+            h.u64(squadron.0);
+            h.u8(last.owner.0);
+            h.u8(last.tier);
+            h.u64(last.base.map_or(0, |base| base.0));
+            h.i32(i32::from(last.tile.0));
+            h.i32(i32::from(last.tile.1));
+            h.u64(last.seen);
         }
         self.digest = h.finish();
     }

@@ -2,6 +2,7 @@
 //!
 //! These components define the data attached to game entities.
 
+mod air;
 mod building;
 mod citizen;
 mod combat;
@@ -11,6 +12,7 @@ mod owner;
 mod resource_node;
 mod unit;
 
+pub use air::*;
 pub use building::*;
 pub use citizen::*;
 pub use combat::*;

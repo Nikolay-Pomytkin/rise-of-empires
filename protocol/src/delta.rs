@@ -21,10 +21,10 @@ mod sparse;
 
 use serde::{Deserialize, Serialize};
 use shared::{
-    AgeId, CitizenState, CombatState, EntityId, EntitySnapshot, EntityType, FishingState,
-    GateUpgrade, MarketPrices, PlayerId, PlayerSnapshot, PlayerStatus, ProductionQueueState,
-    RallyPoint, ResourceBundle, ResourceType, Stance, StandingOrders, TradeState, UnitType,
-    WaitingOrders, WorkplaceState, WorldSnapshot,
+    AgeId, AirBaseState, AirState, CitizenState, CombatState, EntityId, EntitySnapshot, EntityType,
+    FishingState, GateUpgrade, MarketPrices, PlayerId, PlayerSnapshot, PlayerStatus,
+    ProductionQueueState, RallyPoint, ResourceBundle, ResourceType, Stance, StandingOrders,
+    TradeState, UnitType, WaitingOrders, WorkplaceState, WorldSnapshot,
 };
 
 use sparse::sparse;
@@ -90,6 +90,11 @@ sparse! {
         workplace: Option<WorkplaceState>,
         fishing: Option<FishingState>,
         assimilating: Option<u32>,
+        /// Which way a squadron flies, if nothing changed about its flight
+        /// but this and the next.
+        heading: [f32; 2],
+        /// Ticks left of what a squadron is about.
+        ticks_left: u32,
         trade: Option<TradeState>,
         standing: Option<StandingOrders>,
         merchant: Option<shared::rares::MerchantState>,
@@ -97,6 +102,8 @@ sparse! {
         exploring: bool,
         vocation: Option<UnitType>,
         gate_upgrades: Vec<GateUpgrade>,
+        air: Option<AirState>,
+        air_base: Option<AirBaseState>,
         owner: Option<PlayerId>,
         entity_type: EntityType,
         selected_by: Vec<PlayerId>,
@@ -323,10 +330,15 @@ impl EntityChange {
             standing,
             merchant,
             gate_upgrades,
+            air,
+            air_base,
         } = a;
         let [x, y, z] = [0, 1, 2].map(|i| step(position[i], b.position[i]));
         let (old, new) = (production_queue.as_ref(), b.production_queue.as_ref());
         let making = still_making(old, new);
+        let same_flight = same_flight(air.as_ref(), b.air.as_ref());
+        // Both are there, or neither has a heading to tell of.
+        let flights = air.zip(b.air).filter(|_| same_flight);
         Self {
             moved: (x != 0 || z != 0).then_some([x, z]),
             height: (y != 0).then_some(b.position[1]),
@@ -366,6 +378,17 @@ impl EntityChange {
             vocation: unless(*vocation == b.vocation, &b.vocation),
             merchant: unless(*merchant == b.merchant, &b.merchant),
             gate_upgrades: unless(*gate_upgrades == b.gate_upgrades, &b.gate_upgrades),
+            air: unless(same_flight, &b.air),
+            heading: flights.and_then(|(old, new)| {
+                let same = old.heading.map(f32::to_bits) == new.heading.map(f32::to_bits);
+                unless(same, &new.heading)
+            }),
+            ticks_left: flights
+                .and_then(|(old, new)| unless(old.ticks_left == new.ticks_left, &new.ticks_left)),
+            air_base: unless(
+                air_base.map(air_base_bits) == b.air_base.map(air_base_bits),
+                &b.air_base,
+            ),
         }
     }
 
@@ -382,6 +405,8 @@ impl EntityChange {
             workplace,
             fishing,
             assimilating,
+            heading,
+            ticks_left,
             trade,
             standing,
             merchant,
@@ -389,6 +414,8 @@ impl EntityChange {
             exploring,
             vocation,
             gate_upgrades,
+            air,
+            air_base,
             owner,
             entity_type,
             selected_by,
@@ -420,6 +447,12 @@ impl EntityChange {
         set(&mut entity.exploring, exploring);
         set(&mut entity.vocation, vocation);
         set(&mut entity.gate_upgrades, gate_upgrades);
+        set(&mut entity.air, air);
+        if let Some(air) = &mut entity.air {
+            set(&mut air.heading, heading);
+            set(&mut air.ticks_left, ticks_left);
+        }
+        set(&mut entity.air_base, air_base);
         set(&mut entity.owner, owner);
         set(&mut entity.entity_type, entity_type);
         set(&mut entity.selected_by, selected_by);
@@ -565,6 +598,36 @@ fn same_queue(a: Option<&ProductionQueueState>, b: Option<&ProductionQueueState>
         }
         _ => false,
     }
+}
+
+/// Whether nothing changed about a squadron's flight but which way it heads
+/// and the ticks left of what it is about.
+fn same_flight(a: Option<&AirState>, b: Option<&AirState>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            let AirState {
+                base,
+                phase,
+                target,
+                place,
+                heading: _,
+                ticks_left: _,
+                laden,
+            } = a;
+            *base == b.base
+                && *phase == b.phase
+                && *target == b.target
+                && place.map(|at| at.map(f32::to_bits)) == b.place.map(|at| at.map(f32::to_bits))
+                && *laden == b.laden
+        }
+        _ => false,
+    }
+}
+
+/// An air base with its floats as bit patterns.
+fn air_base_bits(base: AirBaseState) -> (u32, Option<[u32; 2]>) {
+    (base.squadrons, base.cover.map(|at| at.map(f32::to_bits)))
 }
 
 /// The ticks left of what a building is making, if the time that went by on
@@ -756,6 +819,54 @@ mod tests {
             .entities
             .windows(2)
             .all(|pair| pair[0].id < pair[1].id));
+    }
+
+    #[test]
+    fn whatever_changes_of_a_flight_is_carried() {
+        let (mut runtime, _) = SimRuntime::start_match(20, 5, &two_humans_and_a_computer());
+        runtime.capture_snapshot();
+        let mut before = runtime.get_snapshot().expect("tick 0").clone();
+        let flight = AirState {
+            base: Some(EntityId(1)),
+            phase: shared::AirPhase::Raiding,
+            target: Some(EntityId(9)),
+            place: Some([4.0, 5.0]),
+            heading: [1.0, 0.0],
+            ticks_left: 0,
+            laden: true,
+        };
+        let base = AirBaseState {
+            squadrons: 3,
+            cover: None,
+        };
+        before.entities[0].air_base = Some(base);
+        before.entities[1].air = Some(flight);
+        type Edit = fn(&mut WorldSnapshot);
+        fn air(s: &mut WorldSnapshot) -> &mut AirState {
+            s.entities[1].air.as_mut().unwrap()
+        }
+        let edits: [Edit; 10] = [
+            |s| air(s).base = None,
+            |s| air(s).phase = shared::AirPhase::Returning,
+            |s| air(s).target = None,
+            |s| air(s).place = Some([4.0, 5.5]),
+            |s| air(s).heading = [0.0, 1.0],
+            |s| air(s).ticks_left = 7,
+            |s| air(s).laden = false,
+            |s| s.entities[1].air = None,
+            |s| s.entities[0].air_base.as_mut().unwrap().squadrons = 2,
+            |s| s.entities[0].air_base.as_mut().unwrap().cover = Some([1.0, 2.0]),
+        ];
+        assert!(diff(&before, &before).changed.is_empty());
+        for (i, edit) in edits.into_iter().enumerate() {
+            let mut after = before.clone();
+            edit(&mut after);
+            let sent = crate::encode(&diff(&before, &after));
+            let mut client = before.clone();
+            apply(&mut client, crate::decode(&sent).unwrap());
+            assert_eq!(client.compute_hash(), after.compute_hash(), "edit {i}");
+            assert_ne!(client.compute_hash(), before.compute_hash(), "edit {i}");
+        }
     }
 
     #[test]
@@ -999,6 +1110,43 @@ mod tests {
             after.entities[1].production_queue = queue(items);
             same(&sent(&before, &after).0, &after);
             same(&sent(&after, &before).0, &before);
+        }
+    }
+
+    #[test]
+    fn a_flight_sends_only_where_it_is_and_which_way_it_heads() {
+        let mut before = a_world();
+        before.entities[2].air = Some(AirState {
+            base: Some(EntityId(300)),
+            phase: shared::AirPhase::Covering,
+            target: Some(EntityId(4321)),
+            place: Some([40.5, -51.25]),
+            heading: [0.6, 0.8],
+            ticks_left: 700,
+            laden: true,
+        });
+        let (_, nothing) = sent(&before, &before);
+        let flies_on = |e: &mut EntitySnapshot| {
+            e.position[0] += 0.39;
+            e.position[2] += 0.52;
+        };
+        // Straight on, on a turn, and round and round over a place.
+        let changes: Vec<Change<EntitySnapshot>> = vec![
+            (8, |_| {}),
+            (17, |e| e.air.as_mut().unwrap().heading = [0.8, 0.6]),
+            (19, |e| {
+                let air = e.air.as_mut().unwrap();
+                (air.heading, air.ticks_left) = ([0.8, 0.6], 699);
+            }),
+        ];
+        for (i, (most, change)) in changes.iter().enumerate() {
+            let mut after = before.clone();
+            flies_on(&mut after.entities[2]);
+            change(&mut after.entities[2]);
+            let (client, bytes) = sent(&before, &after);
+            same(&client, &after);
+            let bytes = bytes - nothing;
+            assert!(bytes <= *most, "change {i}: {bytes} bytes");
         }
     }
 

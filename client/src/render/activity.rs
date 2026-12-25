@@ -1,14 +1,22 @@
 //! Animation insets on completed buildings. The root owns the static fallback,
 //! selection bounds, fog and lifetime. Only these small children change cells.
+//!
+//! An anti-air gun is one too, on the building's picture without it. Its
+//! cells are headings, and it shows the one toward what the gun shoots at.
 use std::collections::HashMap;
+use std::f32::consts::{PI, TAU};
 use std::sync::OnceLock;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageLoaderSettings;
 use bevy::prelude::*;
-use shared::{BuildingType, EntityType, PlayerId, ProductionQueueState, QueueKind};
+use shared::{
+    BuildingType, EntityId, EntityType, PlayerId, ProductionQueueState, QueueKind, WorldSnapshot,
+};
 
+use crate::game_state::GameState;
 use crate::input::SelectionState;
+use crate::overlays::team_tint;
 use crate::presentation::SimVisual;
 use crate::session::{SimSession, DEFAULT_TICK_RATE};
 use crate::settings::Settings;
@@ -22,7 +30,16 @@ struct Clip {
     columns: u32,
     frames: u32,
     ticks: u32,
+    /// The colours of its owner on it, frame for frame. Only a gun that aims
+    /// has any: its frames are headings, from +x round to the left.
+    #[serde(default)]
+    team: Option<Box<Clip>>,
 }
+
+/// The way an anti-air gun points until there is something to shoot at, and
+/// how fast it turns, in radians and in radians a second.
+pub(crate) const AT_REST: f32 = 303.0 * PI / 180.0;
+const TURNS: f32 = 5.0;
 
 fn catalog() -> &'static HashMap<String, Vec<Clip>> {
     static CLIPS: OnceLock<HashMap<String, Vec<Clip>>> = OnceLock::new();
@@ -38,7 +55,17 @@ impl Clip {
         // rarely be on the same beat, even if built at the same time.
         let period = u64::from(self.ticks);
         let phase = (tick % period + seed % period) % period;
-        let frame = (phase * u64::from(self.frames) / period) as u32;
+        self.cell_rect((phase * u64::from(self.frames) / period) as u32)
+    }
+
+    /// The cell nearest to this heading.
+    fn toward(&self, heading: f32) -> Rect {
+        let step = TAU / self.frames as f32;
+        let nearest = (heading / step).round() as i64;
+        self.cell_rect(nearest.rem_euclid(self.frames.into()) as u32)
+    }
+
+    fn cell_rect(&self, frame: u32) -> Rect {
         let size = UVec2::from(self.cell).as_vec2();
         let index = UVec2::new(frame % self.columns, frame / self.columns);
         // Two transparent texels on all four sides keep linear filtering
@@ -52,6 +79,8 @@ impl Clip {
 pub(crate) struct Activity {
     clips: &'static [Clip],
     layers: Vec<Entity>,
+    /// The way a gun points.
+    heading: f32,
 }
 
 impl Activity {
@@ -63,8 +92,43 @@ impl Activity {
         Some(Self {
             clips,
             layers: Vec::new(),
+            heading: AT_REST,
         })
     }
+
+    /// The way the gun on it points.
+    pub(crate) fn heading(&self) -> f32 {
+        self.heading
+    }
+
+    /// Whether it is a gun. Then it isn't scenery.
+    fn aims(&self) -> bool {
+        self.clips.iter().any(|clip| clip.team.is_some())
+    }
+}
+
+/// The owner's colours on a part that moves. Not a `TeamLayer`, which is kept
+/// the size of its building's whole picture.
+#[derive(Component)]
+pub(crate) struct Colours;
+
+/// `from` turned toward `to`, by `most` at the most and the shorter way
+/// round.
+fn turned(from: f32, to: f32, most: f32) -> f32 {
+    let off = (to - from + PI).rem_euclid(TAU) - PI;
+    (from + off.clamp(-most, most)).rem_euclid(TAU)
+}
+
+/// The way to what `building` shoots at, if it does.
+fn aim(world: &WorldSnapshot, building: EntityId) -> Option<f32> {
+    let find = |id: EntityId| {
+        let index = world.entities.binary_search_by_key(&id, |e| e.id).ok()?;
+        Some(&world.entities[index])
+    };
+    let gun = find(building)?;
+    let target = find(gun.combat?.target)?;
+    let off = |axis: usize| target.position[axis] - gun.position[axis];
+    Some(off(2).atan2(off(0)))
 }
 
 fn training(
@@ -85,6 +149,7 @@ pub(super) fn animate(
     server: Res<AssetServer>,
     session: NonSend<SimSession>,
     selection: Res<SelectionState>,
+    (time, state): (Res<Time>, Res<State<GameState>>),
     mut roots: Query<(
         Entity,
         &SimVisual,
@@ -100,15 +165,18 @@ pub(super) fn animate(
     };
     let tick = world.tick * u64::from(DEFAULT_TICK_RATE) / u64::from(session.tick_rate.max(1));
     for (root, visual, base, visibility, view, mut activity) in &mut roots {
-        if !settings.scenery {
+        if !settings.scenery && !activity.aims() {
             for child in activity.layers.drain(..) {
                 commands.entity(child).despawn();
             }
             continue;
         }
         // Inherit the parent's fog. Offscreen lots neither fetch new sheets
-        // nor pay for frame updates.
-        if !view.get() && activity.layers.is_empty() {
+        // nor pay for frame updates. But a gun's are sent for at once: an
+        // emplacement without its gun would be noticed.
+        let first = activity.layers.is_empty();
+        let mount = first && activity.aims();
+        if !view.get() && first && !mount {
             continue;
         }
         let active = visual.revealed
@@ -126,7 +194,7 @@ pub(super) fn animate(
                             lot.production_queue.as_ref(),
                         )
                     }));
-        if !active {
+        if !active && !mount {
             for &child in &activity.layers {
                 if let Ok((_, mut shown)) = layers.get_mut(child) {
                     shown.set_if_neq(Visibility::Hidden);
@@ -134,17 +202,37 @@ pub(super) fn animate(
             }
             continue;
         }
-        if !view.get() {
+        if !view.get() && !mount {
             continue;
         }
         let clips = activity.clips;
-        for (index, clip) in clips.iter().enumerate() {
+        if activity.aims() && *state.get() == GameState::InGame {
+            if let Some(way) = aim(world, visual.sim_id) {
+                activity.heading = turned(activity.heading, way, TURNS * time.delta_secs());
+            }
+        }
+        let owner = || {
+            let index = world
+                .entities
+                .binary_search_by_key(&visual.sim_id, |e| e.id);
+            index.ok().and_then(|index| world.entities[index].owner)
+        };
+        let insets = clips.iter().flat_map(|clip| {
+            let aims = clip.team.is_some();
+            let colours = clip.team.as_deref().map(|team| (team, aims, true));
+            std::iter::once((clip, aims, false)).chain(colours)
+        });
+        for (index, (clip, aims, colours)) in insets.enumerate() {
             let seed = visual
                 .sim_id
                 .0
                 .wrapping_mul(37)
                 .wrapping_add(index as u64 * 19);
-            let rect = Some(clip.rect(tick, seed));
+            let rect = Some(if aims {
+                clip.toward(activity.heading)
+            } else {
+                clip.rect(tick, seed)
+            });
             if let Some(&child) = activity.layers.get(index) {
                 if let Ok((mut sprite, mut shown)) = layers.get_mut(child) {
                     shown.set_if_neq(Visibility::Inherited);
@@ -161,19 +249,38 @@ pub(super) fn animate(
                 })
                 .load(format!("activity/{}.png", clip.image));
             let [x, y] = clip.center;
-            let child = commands
-                .spawn((
-                    Sprite {
-                        image,
-                        rect,
-                        custom_size: Some(Vec2::from(clip.size)),
-                        ..default()
-                    },
-                    // Between the base and team trim, below the lighting pass.
-                    Transform::from_xyz(x, y, 0.000005),
-                    ChildOf(root),
-                ))
-                .id();
+            // Between the base and team trim, below the lighting pass. A
+            // gun, with trim of its own, is over the building's.
+            let z = match (aims, colours) {
+                (false, _) => 0.000005,
+                (true, false) => 0.000012,
+                (true, true) => 0.000014,
+            };
+            let tint = if colours {
+                team_tint(owner())
+            } else {
+                Color::WHITE
+            };
+            let mut child = commands.spawn((
+                Sprite {
+                    image,
+                    rect,
+                    color: tint,
+                    custom_size: Some(Vec2::from(clip.size)),
+                    ..default()
+                },
+                Transform::from_xyz(x, y, z),
+                if active {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                },
+                ChildOf(root),
+            ));
+            if colours {
+                child.insert(Colours);
+            }
+            let child = child.id();
             activity.layers.push(child);
         }
     }
@@ -182,7 +289,7 @@ pub(super) fn animate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shared::{QueueItem, UnitType};
+    use shared::{EntitySnapshot, QueueItem, UnitType};
 
     #[test]
     fn insets_follow_the_parent_fog_clock_and_scenery_setting() {
@@ -192,6 +299,7 @@ mod tests {
             .init_asset::<Image>()
             .init_resource::<Settings>()
             .init_resource::<SelectionState>()
+            .insert_resource(State::new(GameState::InGame))
             .insert_non_send(SimSession::default())
             .add_systems(Update, animate);
         let world = app.world_mut();
@@ -259,6 +367,95 @@ mod tests {
     }
 
     #[test]
+    fn a_gun_is_mounted_when_its_emplacement_is_done_and_turns_to_its_target() {
+        use crate::input::sorties::tests::{airfield, squadron};
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_resource::<Settings>()
+            .init_resource::<SelectionState>()
+            .insert_resource(State::new(GameState::InGame))
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(50),
+            ))
+            .insert_non_send(SimSession::default())
+            .add_systems(Update, animate);
+        let mut gun = airfield(1, 0.);
+        gun.entity_type = EntityType::Building(BuildingType::AntiAirGun);
+        let mut plane = squadron(2, 2, shared::AirPhase::Raiding);
+        // Behind it as it rests, by its left.
+        plane.position = [-10., 0., 6.];
+        let world = app.world_mut();
+        // It isn't scenery.
+        world.resource_mut::<Settings>().scenery = false;
+        let image = world
+            .resource::<AssetServer>()
+            .load("sprites/buildings/anti_air_gun_pit_base.png");
+        let mut sprite = Sprite::from_image(image);
+        sprite.color.set_alpha(0.5);
+        let activity = Activity::for_sprite(&sprite).unwrap();
+        let root = world
+            .spawn((
+                sprite,
+                activity,
+                ViewVisibility::VISIBLE,
+                SimVisual {
+                    sim_id: gun.id,
+                    kind: gun.entity_type,
+                    revealed: true,
+                    pick: Rect::default(),
+                    occludes: true,
+                },
+            ))
+            .id();
+        let show = |app: &mut App, gun: &EntitySnapshot| {
+            let mut now = WorldSnapshot::new(1);
+            now.entities = vec![gun.clone(), plane.clone()];
+            app.world_mut().non_send_mut::<SimSession>().current = Some(now);
+            app.update();
+            let activity = app.world().get::<Activity>(root).unwrap();
+            assert_eq!(activity.layers.len(), 2, "itself and its owner's colours");
+            let look = |layer: Entity| {
+                let shown = app.world().get::<Visibility>(layer).unwrap();
+                let sprite = app.world().get::<Sprite>(layer).unwrap();
+                (*shown != Visibility::Hidden, sprite.rect.unwrap())
+            };
+            let [body, colours] = [0, 1].map(|layer| look(activity.layers[layer]));
+            let clip = &catalog()["anti_air_gun_pit"][0];
+            let team = clip.team.as_ref().unwrap();
+            assert_eq!(body.1, clip.toward(activity.heading()));
+            assert_eq!(colours, (body.0, team.toward(activity.heading())));
+            (body.0, body.1, activity.heading())
+        };
+        // Not while it is being built.
+        let (shown, at_rest, _) = show(&mut app, &gun);
+        assert!(!shown);
+        app.world_mut()
+            .get_mut::<Sprite>(root)
+            .unwrap()
+            .color
+            .set_alpha(1.0);
+        assert_eq!(show(&mut app, &gun), (true, at_rest, AT_REST));
+        gun.combat = Some(shared::CombatState {
+            target: EntityId(2),
+            in_range: true,
+            strikes: 0,
+        });
+        // It takes a moment, and then stays on it.
+        let (_, _, first) = show(&mut app, &gun);
+        assert!(first != AT_REST && (first - AT_REST).abs() < TURNS * 0.06);
+        for _ in 0..30 {
+            show(&mut app, &gun);
+        }
+        let (_, on_it, heading) = show(&mut app, &gun);
+        assert!((heading - 6_f32.atan2(-10.)).abs() < 1e-3, "{heading}");
+        assert_ne!(on_it, at_rest);
+        // It is left pointing there.
+        gun.combat = None;
+        assert_eq!(show(&mut app, &gun), (true, on_it, heading));
+    }
+
+    #[test]
     fn only_local_training_at_the_head_of_the_queue_is_visible() {
         let owner = PlayerId(1);
         let mut queue = ProductionQueueState {
@@ -280,6 +477,43 @@ mod tests {
             .items
             .insert(0, item(QueueKind::Research("drill".into())));
         assert!(!training(Some(owner), owner, Some(&queue)));
+    }
+
+    #[test]
+    fn a_gun_turns_the_shorter_way_to_what_it_shoots_at() {
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        assert!(near(turned(0.1, 0.3, 1.0), 0.3));
+        assert!(near(turned(0.1, 3.0, 0.5), 0.6));
+        assert!(near(turned(0.1, -0.3, 1.0), TAU - 0.3));
+        assert!(near(turned(6.2, 0.2, 0.1), 6.3 - TAU));
+        // The target is a snapshot's, by its place on the ground.
+        let mut gun = crate::input::sorties::tests::airfield(1, 10.);
+        let mut plane = crate::input::sorties::tests::squadron(2, 1, shared::AirPhase::Raiding);
+        plane.position = [10., 0., 7.];
+        gun.combat = Some(shared::CombatState {
+            target: plane.id,
+            in_range: true,
+            strikes: 1,
+        });
+        let mut world = WorldSnapshot::new(1);
+        world.entities = vec![gun.clone(), plane];
+        assert!(near(aim(&world, gun.id).unwrap(), PI / 2.0));
+        world.entities[0].combat = None;
+        assert_eq!(aim(&world, gun.id), None);
+    }
+
+    #[test]
+    fn a_guns_cells_are_headings_from_the_right_round_to_the_left() {
+        for name in ["anti_air_gun_pit", "anti_air_gun_pit_modern"] {
+            let clip = &catalog()[name][0];
+            let team = clip.team.as_ref().expect("its owner's colours");
+            assert_eq!(team.image, format!("{name}_team"));
+            assert_eq!(team.frames, clip.frames);
+            assert_eq!(clip.toward(0.0), clip.cell_rect(0));
+            assert_eq!(clip.toward(TAU - 0.01), clip.cell_rect(0));
+            let step = TAU / clip.frames as f32;
+            assert_eq!(clip.toward(step * 5.4), clip.cell_rect(5));
+        }
     }
 
     #[test]
@@ -317,20 +551,22 @@ mod tests {
                 "{name}"
             );
             for clip in clips {
-                let mut header = [0; 24];
-                std::fs::File::open(assets.join(format!("activity/{}.png", clip.image)))
-                    .unwrap()
-                    .read_exact(&mut header)
-                    .unwrap();
-                let width = u32::from_be_bytes(header[16..20].try_into().unwrap());
-                let height = u32::from_be_bytes(header[20..24].try_into().unwrap());
-                assert_eq!(width, (clip.cell[0] + 4) * clip.columns, "{name}");
-                assert_eq!(
-                    height,
-                    (clip.cell[1] + 4) * clip.frames.div_ceil(clip.columns),
-                    "{name}"
-                );
-                assert!(width.max(height) <= 2048);
+                for clip in std::iter::once(clip).chain(clip.team.as_deref()) {
+                    let mut header = [0; 24];
+                    std::fs::File::open(assets.join(format!("activity/{}.png", clip.image)))
+                        .unwrap()
+                        .read_exact(&mut header)
+                        .unwrap();
+                    let width = u32::from_be_bytes(header[16..20].try_into().unwrap());
+                    let height = u32::from_be_bytes(header[20..24].try_into().unwrap());
+                    assert_eq!(width, (clip.cell[0] + 4) * clip.columns, "{name}");
+                    assert_eq!(
+                        height,
+                        (clip.cell[1] + 4) * clip.frames.div_ceil(clip.columns),
+                        "{name}"
+                    );
+                    assert!(width.max(height) <= 2048);
+                }
             }
         }
         for era in ["", "_ancient"] {
@@ -350,5 +586,14 @@ mod tests {
             }
         }
         assert!(catalog().contains_key("stable_industrial"));
+        // The windsocks, the Modern tower's aerial, and the guns.
+        for (name, clips) in [
+            ("airfield", 1),
+            ("airfield_modern", 2),
+            ("anti_air_gun_pit", 1),
+            ("anti_air_gun_pit_modern", 1),
+        ] {
+            assert_eq!(catalog()[name].len(), clips, "{name}");
+        }
     }
 }

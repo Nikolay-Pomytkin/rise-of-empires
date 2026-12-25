@@ -34,6 +34,9 @@ pub enum Action {
     Patrol,
     Stop,
     Explore,
+    /// Orders for an airfield's squadrons.
+    Raid,
+    Cover,
     Delete,
     /// Held: the lines from the selected units to where they are going.
     ShowOrders,
@@ -45,7 +48,7 @@ pub enum Action {
 }
 
 /// The actions besides training, in the order the settings list them.
-const PLAIN: [Action; 14] = [
+const PLAIN: [Action; 16] = [
     Action::PanUp,
     Action::PanDown,
     Action::PanLeft,
@@ -54,6 +57,8 @@ const PLAIN: [Action; 14] = [
     Action::Patrol,
     Action::Stop,
     Action::Explore,
+    Action::Raid,
+    Action::Cover,
     Action::Delete,
     Action::ShowOrders,
     Action::Goals,
@@ -92,6 +97,8 @@ impl Action {
             | Action::Patrol
             | Action::Stop
             | Action::Explore
+            | Action::Raid
+            | Action::Cover
             | Action::Delete
             | Action::ShowOrders => Part::Units,
             Action::Train(_) => Part::Training,
@@ -111,6 +118,8 @@ impl Action {
             Action::Patrol => "patrol",
             Action::Stop => "stop",
             Action::Explore => "explore",
+            Action::Raid => "raid",
+            Action::Cover => "cover",
             Action::Delete => "delete",
             Action::ShowOrders => "show_orders",
             Action::Goals => "goals",
@@ -133,6 +142,8 @@ impl Action {
             Action::Patrol => one(KeyCode::KeyP),
             Action::Stop => one(KeyCode::KeyS),
             Action::Explore => one(KeyCode::KeyE),
+            Action::Raid => one(KeyCode::KeyR),
+            Action::Cover => one(KeyCode::KeyC),
             // Backspace is what a Mac keyboard's delete key sends.
             Action::Delete => [Some(KeyCode::Delete), Some(KeyCode::Backspace)],
             Action::ShowOrders => [Some(KeyCode::AltLeft), Some(KeyCode::AltRight)],
@@ -150,6 +161,7 @@ impl Action {
                 UnitType::MountedArcher => one(KeyCode::KeyM),
                 UnitType::Caravan => one(KeyCode::KeyT),
                 UnitType::Merchant => one(KeyCode::KeyN),
+                UnitType::Squadron => one(KeyCode::KeyQ),
                 UnitType::Warship
                 | UnitType::HeavyWarship
                 | UnitType::Scout
@@ -166,6 +178,11 @@ impl Action {
         match (self, other) {
             (Action::Chat, Action::Console) | (Action::Console, Action::Chat) => false,
             (Action::Train(a), Action::Train(b)) => trained_together(a, b),
+            // An airfield trains squadrons and gives them their orders.
+            (Action::Raid | Action::Cover | Action::Stop, Action::Train(UnitType::Squadron))
+            | (Action::Train(UnitType::Squadron), Action::Raid | Action::Cover | Action::Stop) => {
+                true
+            }
             _ => !matches!(
                 (self.part(), other.part()),
                 (Part::Units, Part::Training) | (Part::Training, Part::Units)

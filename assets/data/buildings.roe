@@ -88,6 +88,13 @@
 //   `attack` describes (a temple's; `per_soldier` counts for nothing, as a
 //   town center holds no garrison). Religion research (CityDefenceBonus in
 //   techs.roe) adds to its range and to this building's border_push.
+// - squadrons: an air base, home to this many squadrons of aircraft at once,
+//   at home or in the air. They are trained there, stay inside it and fly by
+//   its orders (`flight` in units.roe).
+// - anti_air: it shoots at aircraft in flight within `range` tiles of its
+//   walls, and at nothing else, a burst of `attack` every `cooldown_ticks`.
+//   One entry for each age that betters it, in order (`from_age`, left out
+//   for the first), each in place of the one before.
 
 BuildingDefs(
     buildings: [
@@ -479,6 +486,43 @@ BuildingDefs(
                         max_arrows: 3,
                     ),
                 ),
+            ],
+        ),
+        // Aircraft, and what shoots them down.
+        (
+            building_type: Airfield,
+            category: Military,
+            name: "Airfield",
+            description: "From the Industrial Age, one per city. Trains squadrons of aircraft and is home to 3 of them. Order them from here: raid a place, or cover one. Each flight burns oil",
+            cost: (wood: 300, stone: 200, gold: 100),
+            build_ticks: 600,
+            hp: 1800,
+            footprint: 5,
+            sight: 10.0,
+            armor: 2,
+            trains: [Squadron],
+            // Its squadrons' upgrade (techs.roe).
+            researches: true,
+            per_city: Some(1),
+            required_age: Some("industrial_age"),
+            requires: [Buildings(building: OilWell, count: 1)],
+            squadrons: 3,
+        ),
+        (
+            building_type: AntiAirGun,
+            category: Military,
+            name: "Anti-Air Gun",
+            description: "From the Industrial Age. Shoots down aircraft that come near, and nothing else. Hits harder and reaches further from the Modern Age. One lets most of a raid through; two or three together shoot most of it down",
+            cost: (wood: 80, stone: 120),
+            build_ticks: 240,
+            hp: 500,
+            footprint: 2,
+            sight: 9.0,
+            armor: 2,
+            required_age: Some("industrial_age"),
+            anti_air: [
+                (attack: 40, range: 9.0, cooldown_ticks: 10),
+                (from_age: Some("modern_age"), attack: 70, range: 11.0, cooldown_ticks: 10),
             ],
         ),
         // Wonders. Classical ones take 2.5 minutes with a full crew of 10,

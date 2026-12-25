@@ -63,6 +63,7 @@ impl GameData {
             BuildingDefs::from_ron(buildings_ron).map_err(|err| format!("buildings: {err}"))?;
         validate_ages(&tech_tree)?;
         validate_upgrades(&tech_tree, &unit_defs, &building_defs)?;
+        validate_aircraft(&tech_tree, &unit_defs, &building_defs)?;
         building_defs.validate_gate_upgrade_ladder(|age| tech_tree.get_age(age).is_some())?;
         for def in &building_defs.buildings {
             if let Some(age) = &def.required_age {
@@ -268,6 +269,52 @@ fn validate_ages(tree: &TechTree) -> Result<(), String> {
     Ok(())
 }
 
+/// A unit type that begins in a later era is trained only where that era has
+/// come, aircraft only where they can live, and guns against aircraft better
+/// with ages there are, one after another.
+fn validate_aircraft(
+    tree: &TechTree,
+    units: &crate::data::UnitDefs,
+    buildings: &crate::data::BuildingDefs,
+) -> Result<(), String> {
+    for building in &buildings.buildings {
+        let opens = building
+            .required_age
+            .as_deref()
+            .map_or(1, |age| tree.era_of(age));
+        for unit in building.trains.iter().filter_map(|&u| units.for_type(u)) {
+            if unit.first_era > opens {
+                return Err(format!(
+                    "buildings: '{}' trains '{}' before its era",
+                    building.name, unit.id
+                ));
+            }
+            if unit.flight.is_some() && building.squadrons == 0 {
+                return Err(format!(
+                    "buildings: '{}' trains '{}' but has no room for squadrons",
+                    building.name, unit.id
+                ));
+            }
+        }
+        let mut before = 0;
+        for age in building
+            .anti_air
+            .iter()
+            .filter_map(|guns| guns.from_age.as_deref())
+        {
+            let order = tree.get_age(age).map_or(0, |age| age.order);
+            if order <= before {
+                return Err(format!(
+                    "buildings: '{}' betters its guns in '{age}', which is no later age",
+                    building.name
+                ));
+            }
+            before = order;
+        }
+    }
+    Ok(())
+}
+
 /// Every tier of a unit type past the first is reached by exactly one
 /// technology, researched at a building that trains it, once its era has
 /// come; each needs the one before. No more tiers than eras, and no upgrade
@@ -295,7 +342,10 @@ fn validate_upgrades(
     }
     for unit in UnitType::ALL {
         let tiers = units.tiers(unit);
-        if usize::from(tiers) > tree.eras.len().max(1) {
+        // Its last tier's era is one there is.
+        let first_era = units.for_type(unit).map_or(1, |def| def.first_era);
+        let last_era = usize::from(first_era) + usize::from(tiers) - 1;
+        if last_era > tree.eras.len().max(1) {
             return Err(format!(
                 "units: {unit:?} has more tiers than there are eras"
             ));
@@ -320,9 +370,10 @@ fn validate_upgrades(
                     tech.id
                 ));
             }
-            if tree.age_of_tech(tech).era != tier {
+            let era = first_era + tier - 1;
+            if tree.age_of_tech(tech).era != era {
                 return Err(format!(
-                    "techs: '{}' must need an age of era {tier}",
+                    "techs: '{}' must need an age of era {era}",
                     tech.id
                 ));
             }
@@ -820,7 +871,7 @@ mod tests {
         use shared::{BuildingType::*, Requirement};
         let data = GameData::embedded();
         let requires = |building| &data.building_defs.for_type(building).unwrap().requires;
-        // Ten wonders have requirements, and four other buildings.
+        // Ten wonders have requirements, and five other buildings.
         assert_eq!(
             requires(GreatLibrary).as_slice(),
             [Requirement::CitiesWith {
@@ -843,6 +894,7 @@ mod tests {
                 Stable,
                 SiegeFactory,
                 Castle,
+                Airfield,
                 HangingGardens,
                 GreatLibrary,
                 TerracottaArmy,
@@ -1191,8 +1243,15 @@ mod tests {
     #[test]
     fn every_tier_past_the_first_has_one_upgrade_where_the_unit_is_trained() {
         let data = GameData::embedded();
+        // One for each era from the one it begins in: aircraft in the third.
         for unit in UnitType::MILITARY.iter().chain(&[UnitType::Scout]) {
-            assert_eq!(data.unit_defs.tiers(*unit), 4, "{unit:?}");
+            let first = data.unit_defs.for_type(*unit).unwrap().first_era;
+            assert_eq!(
+                first,
+                if *unit == UnitType::Squadron { 3 } else { 1 },
+                "{unit:?}"
+            );
+            assert_eq!(data.unit_defs.tiers(*unit), 5 - first, "{unit:?}");
         }
         for unit in [UnitType::Citizen, UnitType::Scholar, UnitType::FishingBoat] {
             assert_eq!(data.unit_defs.tiers(unit), 1, "{unit:?}");
@@ -1218,6 +1277,37 @@ mod tests {
         );
         assert_ne!(elsewhere, TECHS_ROE);
         assert!(GameData::load(&elsewhere, UNITS_ROE, BUILDINGS_ROE).is_err());
+    }
+
+    #[test]
+    fn aircraft_wait_for_their_era_and_for_somewhere_to_live() {
+        let refused = |from: &str, to: &str| {
+            let changed = BUILDINGS_ROE.replacen(from, to, 1);
+            assert_ne!(changed, BUILDINGS_ROE, "{from}");
+            GameData::load(TECHS_ROE, UNITS_ROE, &changed).err()
+        };
+        // Trained in the Ancient Age, or with nowhere to come home to.
+        let early = refused("trains: [Infantry,", "trains: [Squadron, Infantry,").unwrap();
+        assert!(early.contains("before its era"), "{early}");
+        let homeless = refused("squadrons: 3,", "").unwrap();
+        assert!(homeless.contains("no room"), "{homeless}");
+        // Guns that better with no age, or one there isn't.
+        let guns = "from_age: Some(\"modern_age\"), ";
+        assert!(refused(guns, "").is_some());
+        assert!(refused(guns, "from_age: Some(\"jet_age\"), ").is_some());
+
+        // The Anti-Air Gun's, from age to age.
+        let data = GameData::embedded();
+        let def = data
+            .building_defs
+            .for_type(shared::BuildingType::AntiAirGun)
+            .unwrap();
+        let in_age = |age: &str| {
+            def.anti_air_for(|needed| data.tech_tree.age_reached(age, needed))
+                .unwrap()
+        };
+        assert_eq!(in_age("industrial_age"), &def.anti_air[0]);
+        assert_eq!(in_age("information_age"), &def.anti_air[1]);
     }
 
     #[test]

@@ -121,11 +121,15 @@ impl Requirement {
 
 /// "A library", "An oil well".
 fn a(noun: &str) -> String {
-    let article = match noun.chars().next() {
+    format!("{} {noun}", article(noun))
+}
+
+/// "An" before a vowel, else "A".
+pub(crate) fn article(noun: &str) -> &'static str {
+    match noun.chars().next() {
         Some('a' | 'e' | 'i' | 'o') => "An",
         _ => "A",
-    };
-    format!("{article} {noun}")
+    }
 }
 
 /// A unit type in a checklist, one and many: by its first tier's name, as
@@ -146,6 +150,7 @@ pub(crate) fn unit_nouns(unit: UnitType) -> (&'static str, &'static str) {
         UnitType::Trebuchet => ("trebuchet", "trebuchets"),
         UnitType::Caravan => ("caravan", "caravans"),
         UnitType::Merchant => ("merchant", "merchants"),
+        UnitType::Squadron => ("squadron", "squadrons"),
     }
 }
 

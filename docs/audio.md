@@ -21,13 +21,14 @@ Launches and impacts check visibility separately. You can hear a projectile land
 
 ## What is heard
 
-The mix has six parts, each with a level of its own in [cues.rs](../client/src/sound/cues.rs) (`Part::level`).
+The mix has seven parts, each with a level of its own in [cues.rs](../client/src/sound/cues.rs) (`Part::level`).
 
-- **News** is heard wherever the camera is: a match won or lost, a city founded, taken or fallen, a wonder begun or finished, a goal, a building or a unit ready, the countdown to a win by land and its last ten seconds. A sound never says more than the notice it comes with. One piece of news is told at a time. The important ones wait up to five seconds for their turn, and everything else steps back for them. The rest are dropped while something else is being told.
+- **News** is heard wherever the camera is: a match won or lost, a city founded, taken or fallen, a wonder begun or finished, a goal, a building or a unit ready, a siren for aircraft on their way to something of the player's, the countdown to a win by land and its last ten seconds. A sound never says more than the notice it comes with. One piece of news is told at a time. The important ones wait up to five seconds for their turn, and everything else steps back for them. The rest are dropped while something else is being told.
 - **The player's hand**: selecting, ordering, a deal at the market, and an order the game refuses.
 - **Battle**: each of the four eras has its own arms. Spears and slings, then steel and bows, then bayonets and muskets, then machine guns, tanks and big guns. Related arms share their waits, so an army with all sorts is heard no more often than one with a single sort. Shells and stones that miss a ship fall in the water.
+- **Aircraft**: Biplanes or jets going over, bombs falling and landing, anti-air guns and their shells, and the end of a squadron. A squadron is heard coming and is loudest as it passes; one that circles is quieter. All this has eight voices of its own, so a raid takes none from the battle, the troops or the work below it.
 - **On the move**: feet, hooves, wheels, engines, oars and steamers.
-- **Work**: axes, picks, scythes, pigs, hammers, mills, markets, forges, factories, oil pumps, nets and caravans being paid. Whatever the size of the town, one is heard at a time, a few seconds apart, and the one not heard for longest goes first.
+- **Work**: axes, picks, scythes, pigs, hammers, mills, markets, forges, factories, oil pumps, nets, engines ticking over on an airfield with squadrons at home, and caravans being paid. Whatever the size of the town, one is heard at a time, a few seconds apart, and the one not heard for longest goes first.
 - **Nature**: leaves, wind, rivers, the sea and crickets at night, as much of each as there is in view, and now and then a bird, a dove, a gull or an owl. Land the player has not explored is silent.
 
 The effects heard most have two to four takes, and none plays twice in a row.
@@ -70,7 +71,7 @@ The first command renders nothing. It checks every tune against its chords for r
 
 ## Assets and verification
 
-Besides the music there are 96 mono sounds and five stereo stretches of nature, 1.0 MiB of each. Bevy loads the current theme, requests effects a few at a time once the match art is ready, and leaves the arms and engines of a later era until someone reaches it. Battle music and stretches of nature are fetched when they are first needed. None of these requests blocks play. Desktop streams the score and the nature through Rodio. The browser decodes the same MP3s using Web Audio and releases old themes after a transition. Switching tabs suspends playback and drops transient sounds.
+Besides the music there are 110 mono sounds, 1.25 MiB, and five stereo stretches of nature, 1.0 MiB. Bevy loads the current theme, requests effects a few at a time once the match art is ready, and leaves the arms and engines of a later era until someone reaches it. Battle music and stretches of nature are fetched when they are first needed. None of these requests blocks play. Desktop streams the score and the nature through Rodio. The browser decodes the same MP3s using Web Audio and releases old themes after a transition. Switching tabs suspends playback and drops transient sounds.
 
 The scores, instruments and effects in [tools/audio](../tools/audio) are scripts: seeded synthesis, with no recordings and no samples. The game ships the rendered MP3s. Regeneration is optional and overwrites files in `client/assets/audio`. From the repository root, with Python 3.9 and the versions used for this render, run
 
@@ -79,16 +80,17 @@ python3 -m venv target/audio-env
 target/audio-env/bin/pip install numpy==2.0.2 scipy==1.13.1 soundfile==0.13.1
 target/audio-env/bin/python tools/audio/score.py
 target/audio-env/bin/python tools/audio/effects.py
-for part in weapons work nature moments; do target/audio-env/bin/python tools/audio/$part.py; done
+for part in weapons work nature moments aircraft; do target/audio-env/bin/python tools/audio/$part.py; done
 ```
 
-Every sound in the last four files is seeded by its own name. Name one to render only that: `tools/audio/work.py chop_2`. [acoustics.py](../tools/audio/acoustics.py) holds what they are made of, from a blow on wood to a bubble. `tools/audio/measure.py <file or folder>` reports loudness, clipping, clicks at the start and end, and a hum or whine in what should be noise. With `--pictures <folder>` it also draws the spectrograms (it needs matplotlib).
+Every sound in the last five files is seeded by its own name. Name one to render only that: `tools/audio/work.py chop_2`. [acoustics.py](../tools/audio/acoustics.py) holds what they are made of, from a blow on wood to a bubble. `tools/audio/measure.py <file or folder>` reports loudness, clipping, clicks at the start and end, and a hum or whine in what should be noise. With `--pictures <folder>` it also draws the spectrograms (it needs matplotlib).
 
 Run the desktop tests with `cargo test --locked -p client`. They include offline stereo playback, loading, mute, news and its order, camera position, fog, and score transitions. Run `node --test scripts/test-web-audio.mjs` for the browser adapter with a simulated audio context. For a listening check on the web, start a skirmish, switch tabs during a volley and return. Music should resume without a burst of old effects.
 
-Two more tests play a match of the computers through the real mixer, and only run when asked. The first counts every sound, and with `LOUD=1` plays everything as loud as the sliders go to see how high the mix peaks. The second writes scenes of the match to `target/match`, those of the preview unless `SEED` and `SCENES` name others:
+Three more tests play a match of the computers through the real mixer, and only run when asked. The first counts every sound, and with `LOUD=1` plays everything as loud as the sliders go to see how high the mix peaks. The second writes scenes of the match to `target/match`, those of the preview unless `SEED` and `SCENES` name others. The third plays a battle, and the same battle with nine squadrons coming over it between four guns, and says how often each sound is heard and how loud it all is (`FROM`, a second of the match, and `LENGTH` choose another battle):
 
 ```sh
 cargo test -p client count_a_match -- --ignored --nocapture
 cargo test -p client record_a_match -- --ignored --nocapture
+cargo test -p client raid_over_a_battle -- --ignored --nocapture
 ```

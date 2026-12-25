@@ -158,6 +158,9 @@ saved_entity! {
     idle: IdleTicks,
     rallying: Rallying,
     orders: OrderQueue,
+    squadron: Squadron,
+    airborne: Airborne,
+    air_base: AirBase,
 }
 
 /// The components that mark what is placed on the map when the match

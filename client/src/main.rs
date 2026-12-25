@@ -11,6 +11,7 @@ use bevy::prelude::*;
 use bevy_egui::EguiPlugin;
 
 mod account;
+mod aircraft;
 mod arrows;
 mod camera;
 mod chronicle;

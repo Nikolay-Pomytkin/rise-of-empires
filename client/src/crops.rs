@@ -379,6 +379,8 @@ mod tests {
             standing: None,
             merchant: None,
             gate_upgrades: Vec::new(),
+            air: None,
+            air_base: None,
         };
         let working = at_work(&[
             citizen(1, CitizenActivity::Working, Some(9)),

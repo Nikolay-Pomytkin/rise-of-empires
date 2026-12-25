@@ -29,6 +29,8 @@ def batch(name):
         return "sites"
     if name in WONDERS:
         return "wonders"
+    if name.startswith(("airfield", "anti_air_gun")):
+        return "aircraft"
     if name.endswith("_ancient"):
         return "ancient"
     if name.endswith(("_industrial", "_modern")):
@@ -40,7 +42,8 @@ def groups():
     src = MANIFEST.read_text()
     portraits = set(re.findall(r'"(\w+)": "sprites/portraits/', src))
     result = {}
-    for name in re.findall(r'"(\w+)": \(path: "sprites/buildings/', src):
+    # A look that cultures share is listed for each, from one file.
+    for name in re.findall(r'"(\w+)": \(path: "sprites/buildings/\1(?:_\{layer\})?\.png', src):
         group = result.setdefault(batch(name), [])
         group.append(name)
         if name in portraits:

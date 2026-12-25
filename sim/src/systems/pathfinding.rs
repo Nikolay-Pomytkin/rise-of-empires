@@ -488,7 +488,7 @@ fn goes_on(terrain: u8, domain: Domain) -> (bool, bool) {
     match domain {
         Domain::Land => (is(ON_LAND), is(BY_WATER)),
         Domain::Sea => (is(ON_MAP) && !is(ON_LAND), is(BY_LAND)),
-        Domain::Amphibious => (is(ON_MAP), false),
+        Domain::Amphibious | Domain::Air => (is(ON_MAP), false),
     }
 }
 

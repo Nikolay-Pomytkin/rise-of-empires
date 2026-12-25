@@ -525,6 +525,8 @@ fn every_kind_of_value_survives_the_file() {
                 strikes: 12,
                 in_range: true,
                 provoked_by: Some(EntityId::new(2)),
+                flak: Some(EntityId::new(6)),
+                flak_cooldown: 7,
             }),
             task: Some(CitizenTask {
                 task: tasks[index % tasks.len()],

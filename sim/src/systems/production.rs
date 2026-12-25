@@ -124,6 +124,7 @@ pub fn production_system(
         Without<UnderConstruction>,
     >,
     inside: Query<&Inside>,
+    squadrons: Query<&Squadron>,
     mut levies: Query<
         (&SimEntity, &Owner, &SimPosition, &Building, &mut Levy),
         (Without<UnderConstruction>, Without<Assimilating>),
@@ -191,6 +192,29 @@ pub fn production_system(
                         None,
                         Some(sim_entity.id),
                     ));
+                    continue;
+                }
+                // A squadron lives in the base that trains it. It waits
+                // there, trained, while every berth is somebody's, at home
+                // or in the air.
+                if def.is_some_and(|def| def.flight.is_some()) {
+                    let housed = squadrons
+                        .iter()
+                        .filter(|s| s.base == Some(sim_entity.id))
+                        .count()
+                        + spawns.iter().filter(|s| s.6 == Some(sim_entity.id)).count();
+                    if housed as u32 >= super::berths(&game_data, Some(building)) {
+                        queue.items.insert(
+                            0,
+                            ProductionItem {
+                                kind: QueueKind::Unit(unit_type),
+                                ..item
+                            },
+                        );
+                        continue;
+                    }
+                    let home = Some(sim_entity.id);
+                    spawns.push((sim_entity.id, player, unit_type, pos.x, pos.z, None, home));
                     continue;
                 }
                 let (offset_x, offset_z) = spawn_point
@@ -307,6 +331,9 @@ pub fn production_system(
         );
         if let (Some(building), Some(entity)) = (into, sim_world.get_bevy_entity(unit)) {
             commands.entity(entity).insert(Inside(building));
+            if def.flight.is_some() {
+                commands.entity(entity).insert(Squadron::at_home(building));
+            }
         }
         // A caravan waits at its market for a city to trade with
         // (`trade_system` sends it off to the farthest).
@@ -443,6 +470,12 @@ pub(crate) fn spawn_building(
     {
         entity_commands.insert(Tower::default());
     }
+    if !def.anti_air.is_empty() {
+        entity_commands.insert(Tower::default());
+    }
+    if def.squadrons > 0 {
+        entity_commands.insert(AirBase::default());
+    }
     if def.arms_city.is_some() {
         entity_commands.insert(ArmsCity);
     }
@@ -464,7 +497,7 @@ pub(crate) fn spawn_building(
 }
 
 /// The components for what a unit of `def` does: fish, explore, trade,
-/// fight, work as a citizen.
+/// fly, fight, work as a citizen.
 fn insert_role(entity_commands: &mut EntityCommands, def: &UnitDef) {
     if def.fishing.is_some() {
         entity_commands.insert(Fisher::default());
@@ -481,7 +514,10 @@ fn insert_role(entity_commands: &mut EntityCommands, def: &UnitDef) {
     if def.exploits {
         entity_commands.insert(Merchant::default());
     }
-    if def.fights() {
+    // Aircraft fight by their own rules (`air`), not a soldier's.
+    if def.flight.is_some() {
+        entity_commands.insert(Squadron::default());
+    } else if def.fights() {
         entity_commands.insert(Combatant::default());
     }
     if def.unit_type == UnitType::Citizen {

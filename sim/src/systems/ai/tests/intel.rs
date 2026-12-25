@@ -1,8 +1,10 @@
 //! What an opponent knows of the others, from what it has had in sight.
+use super::super::air::{GunView, SquadronView};
 use super::super::intel::OLD_NEWS;
 use super::*;
 
 const RIVAL: PlayerId = PlayerId(1);
+const OTHER: PlayerId = PlayerId(3);
 const SECOND: u64 = 20;
 const MINUTE: u64 = 60 * SECOND;
 
@@ -59,6 +61,33 @@ impl Watch {
         (view.x, view.z) = at;
     }
 
+    /// A squadron of `owner`'s on the ground at `base`, an airfield at `at`.
+    fn squadron(&mut self, owner: PlayerId, base: EntityId, at: (f32, f32)) -> EntityId {
+        let id = self.world.unit(UnitType::Squadron, None);
+        let view = self.world.view.units.last_mut().unwrap();
+        (view.owner, view.x, view.z, view.inside) = (owner, at.0, at.1, Some(base));
+        self.world.view.sky.squadrons.push(SquadronView {
+            id,
+            owner,
+            at,
+            tier: 1,
+            base: Some(base),
+            flying: false,
+            ready: true,
+            comes_for: None,
+        });
+        id
+    }
+
+    /// Take `squadron` up to `at`. In flight it is no longer among the units.
+    fn flies(&mut self, squadron: EntityId, at: (f32, f32)) -> &mut SquadronView {
+        self.world.view.units.retain(|u| u.id != squadron);
+        let mut squadrons = self.world.view.sky.squadrons.iter_mut();
+        let squadron = squadrons.find(|s| s.id == squadron).unwrap();
+        (squadron.at, squadron.flying, squadron.ready) = (at, true, false);
+        squadron
+    }
+
     /// What it knows at tick `now`, having looked around, after the sim has
     /// marked all it sees explored.
     fn looks(&mut self, now: u64) -> WorldView {
@@ -105,18 +134,23 @@ fn what_it_has_in_sight_is_what_the_sim_marks_explored() {
     let mut dice = Dice(5);
     let mut roll = |span: u64| dice.below(span * 8) as f32 / 8. - span as f32 / 2.;
     for _ in 0..40 {
-        let mut table = Table::new();
-        table.view.buildings.clear();
+        let mut w = Watch::new();
+        w.world.view.buildings.clear();
         for kind in [UnitType::Scout, UnitType::Infantry, UnitType::Citizen] {
-            table.unit(kind, None);
-            let unit = table.view.units.last_mut().unwrap();
-            (unit.x, unit.z) = (roll(128), roll(128));
+            w.mine(kind, (roll(128), roll(128)));
         }
-        let mut explored = Exploration::new(table.map.half());
-        for u in &table.view.units {
-            let sight = table.data.unit_defs.for_type(u.unit_type).unwrap().sight;
+        let mut explored = Exploration::new(w.world.map.half());
+        for u in &w.world.view.units {
+            let units = &w.world.data.unit_defs;
+            let sight = units.for_type(u.unit_type).unwrap().sight;
             explored.see(ME, u.x, u.z, sight);
         }
+        // A squadron up there shows what it flies over by the same rule.
+        let squadron = w.squadron(ME, EntityId(1), (0., 0.));
+        let at = (roll(128), roll(128));
+        w.flies(squadron, at);
+        explored.see(ME, at.0, at.1, 9.);
+        let table = w.world;
         let regions = table.map.land_regions();
         let rules = table.rules(Some(&regions));
         let sight = Sight::of(ME, &table.view, &rules, &Modifiers::default());
@@ -265,6 +299,135 @@ fn everyone_knows_a_finished_wonder() {
 }
 
 #[test]
+fn it_knows_the_squadrons_it_has_seen_fly_and_the_guns_it_has_found() {
+    let mut w = Watch::new();
+    let (field, battery) = ((45., 8.), (45., -8.));
+    let base = w.builds(BuildingType::Airfield, field, RIVAL);
+    let building = w.builds(BuildingType::AntiAirGun, battery, RIVAL);
+    w.world.view.sky.guns.push(GunView {
+        building,
+        owner: RIVAL,
+        at: battery,
+        range: 10.,
+        attack: 40,
+        every: 10,
+    });
+    let [one, other] = [0, 1].map(|_| w.squadron(RIVAL, base, field));
+    let sky = w.looks(20).sky;
+    assert!(sky.squadrons.is_empty() && sky.guns.is_empty());
+    // Its scout finds both. Nobody can tell from outside who is in there.
+    let scout = w.mine(UnitType::Scout, (38., 0.));
+    let sky = w.looks(40).sky;
+    assert!(sky.squadrons.is_empty() && sky.guns.len() == 1);
+
+    // One of them flies by its town, and off again.
+    w.put(scout, (0., 4.));
+    w.flies(one, (6., 0.));
+    let seen = w.looks(60).sky.squadrons;
+    let [seen] = seen[..] else { panic!("{seen:?}") };
+    assert_eq!((seen.id, seen.owner, seen.at), (one, RIVAL, (6., 0.)));
+    assert!(seen.flying && !seen.ready);
+    // Out of sight it is back home, as far as anyone can tell, and as it was
+    // when it was seen.
+    let up = w.flies(one, (30., 0.));
+    up.tier = 2;
+    let view = w.looks(80);
+    assert_eq!(view.sky.guns.len(), 1, "it knows where that one stands");
+    let [seen] = view.sky.squadrons[..] else {
+        panic!("{:?}", view.sky.squadrons)
+    };
+    assert_eq!((seen.at, seen.tier, seen.base), (field, 1, Some(base)));
+    assert!(seen.ready && !seen.flying);
+    // Five minutes later it is forgotten.
+    assert_eq!(w.looks(60 + 5 * MINUTE - 1).sky.squadrons.len(), 1);
+    assert!(w.looks(60 + 5 * MINUTE).sky.squadrons.is_empty());
+
+    // With an airfield it has never seen it lives about where it was seen.
+    let unknown = w.builds(BuildingType::Airfield, (60., 40.), RIVAL);
+    w.flies(other, (0., 9.)).base = Some(unknown);
+    w.looks(80 + 5 * MINUTE);
+    w.flies(other, (30., 30.));
+    let seen = w.looks(100 + 5 * MINUTE).sky.squadrons;
+    assert_eq!((seen[0].id, seen[0].at), (other, (0., 9.)));
+    // One that is shot down is gone.
+    let sky = &mut w.world.view.sky;
+    sky.squadrons.retain(|s| s.id != other);
+    assert!(w.looks(120 + 5 * MINUTE).sky.squadrons.is_empty());
+}
+
+#[test]
+fn it_is_told_of_a_raid_on_what_is_its_own() {
+    let mut w = Watch::new();
+    let base = w.builds(BuildingType::Airfield, (60., 40.), RIVAL);
+    let raider = w.squadron(RIVAL, base, (60., 40.));
+    let (own, other) = ((2., 6.), (40., 50.));
+    // On its way to somebody else, or not near yet, out of its sight.
+    for comes_for in [None, Some((OTHER, other))] {
+        w.flies(raider, (40., 30.)).comes_for = comes_for;
+        assert!(w.looks(20).sky.squadrons.is_empty());
+    }
+    // It comes for something of its own: nobody has seen it yet, only heard
+    // what it is after.
+    let raid = |w: &mut Watch, now: u64| {
+        w.flies(raider, (38., 28.)).comes_for = Some((ME, own));
+        let told = w.looks(now).sky.squadrons;
+        let [told] = told[..] else { panic!("{told:?}") };
+        assert_eq!((told.id, told.at), (raider, own));
+        assert_eq!(told.comes_for, Some((ME, own)));
+        assert!(told.flying && !told.ready);
+    };
+    raid(&mut w, 40);
+    // Its bombs are gone, and it is on its way home.
+    w.flies(raider, (30., 20.)).comes_for = None;
+    let back = w.looks(60).sky.squadrons[0];
+    assert_eq!((back.at, back.comes_for), (own, None));
+    assert!(back.ready, "at home for all it knows");
+    // And again.
+    raid(&mut w, 80);
+    // What it does to others in sight isn't its business.
+    w.flies(raider, (8., 0.)).comes_for = Some((OTHER, other));
+    let passing = w.looks(100).sky.squadrons[0];
+    assert_eq!((passing.at, passing.comes_for), ((8., 0.), None));
+    // Of its own squadrons it knows all there is.
+    let field = w.builds(BuildingType::Airfield, (10., 10.), ME);
+    let own = w.squadron(ME, field, (10., 10.));
+    let sky = w.looks(120).sky;
+    let mine = sky.squadrons.iter().find(|s| s.id == own).unwrap();
+    assert!(mine.ready && mine.at == (10., 10.));
+}
+
+#[test]
+fn its_squadrons_show_it_what_they_fly_over() {
+    let mut w = Watch::new();
+    let city = w.world.view.buildings[1].id;
+    let base = w.builds(BuildingType::Airfield, (8., 8.), ME);
+    let own = w.squadron(ME, base, (8., 8.));
+    let well = w.builds(BuildingType::OilWell, (45., 10.), RIVAL);
+    let engine = w.theirs(UnitType::Catapult, (43., -5.));
+    let view = w.looks(20);
+    assert!(!buildings(&view).contains(&well) && !units(&view).contains(&engine));
+    // Nine tiles about it, and a Fighter-Bomber eleven.
+    w.flies(own, (45., 0.));
+    let view = w.looks(40);
+    assert!(buildings(&view).contains(&city) && !buildings(&view).contains(&well));
+    assert_eq!(
+        (units(&view).contains(&engine), view.news[&city]),
+        (true, 0)
+    );
+    w.flies(own, (45., 0.)).tier = 2;
+    let view = w.looks(60);
+    assert!(buildings(&view).contains(&well));
+    // Once it is gone, what stood there is remembered.
+    w.flies(own, (20., 4.));
+    let view = w.looks(80);
+    assert!(buildings(&view).contains(&well) && !units(&view).contains(&engine));
+    let [last] = view.remembered[..] else {
+        panic!("{:?}", view.remembered)
+    };
+    assert!(last.there && last.unit_type == UnitType::Catapult);
+}
+
+#[test]
 fn a_match_saved_before_it_kept_track_knows_what_it_had_explored() {
     let mut w = Watch::new();
     let castle = w.builds(BuildingType::Castle, (45., 6.), RIVAL);
@@ -327,6 +490,14 @@ fn all_it_knows_counts_in_the_state_hash_and_is_saved() {
     w.put(scout, (34., 0.));
     w.looks(20);
     differs(&w.intel);
+    // A squadron that comes for its town, and then for something else there.
+    let base = w.builds(BuildingType::Airfield, (60., 40.), RIVAL);
+    let raider = w.squadron(RIVAL, base, (60., 40.));
+    for own in [(2., 6.), (8., 6.)] {
+        w.flies(raider, (30., 20.)).comes_for = Some((ME, own));
+        w.looks(20);
+        differs(&w.intel);
+    }
     // The same soldier somewhere else, then gone from there.
     w.put(soldier, (41., 0.));
     w.looks(20);

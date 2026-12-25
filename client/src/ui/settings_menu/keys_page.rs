@@ -67,6 +67,8 @@ fn words(action: Action) -> (&'static str, &'static str) {
         Action::Patrol => ("Patrol", ""),
         Action::Stop => ("Stop", ""),
         Action::Explore => ("Explore", "Scouts."),
+        Action::Raid => ("Raid", "Airfields."),
+        Action::Cover => ("Cover", "Airfields."),
         Action::Delete => ("Delete units", ""),
         Action::ShowOrders => ("Show where they are going", "While you hold it."),
         Action::Train(unit) => (crate::ui::kind_label(EntityType::Unit(unit)), ""),

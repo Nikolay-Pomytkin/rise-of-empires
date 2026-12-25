@@ -3,14 +3,18 @@
 use std::collections::HashSet;
 
 use bevy::prelude::*;
+use shared::UnitType;
 
 use super::{CitizenVisual, SimVisual};
+use crate::aircraft::{Apron, Squadron};
 use crate::camera::MainCamera;
 use crate::overlays::{camera_view, Silhouette};
-use crate::render::{ArtAssets, Drawn, MatchArtLoading};
+use crate::render::{ArtAssets, CitizenAnim, Drawn, MatchArtLoading};
 
 /// About how far a unit reaches from its ground point, in world px.
 const REACH: f32 = 96.0;
+/// The same of a squadron in the air, and of an airfield's apron.
+const WIDE: f32 = 220.0;
 
 /// Put the sheets on their way in order ([`ArtAssets::rank_sheets`]), and
 /// have a match that is opening wait for the ones in view.
@@ -19,6 +23,10 @@ pub(super) fn rank_sheets(
     loading: Res<MatchArtLoading>,
     camera: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
     units: Query<(Entity, &SimVisual, &Transform, &CitizenVisual)>,
+    (squadrons, aprons): (
+        Query<(&SimVisual, &Transform, &Squadron)>,
+        Query<(&SimVisual, &Transform, &Apron)>,
+    ),
     silhouettes: Query<(&Silhouette, &Visibility)>,
 ) {
     let opening = loading.opening();
@@ -53,6 +61,30 @@ pub(super) fn rank_sheets(
                 stands_in: true,
                 ..now
             });
+        }
+    }
+    // Aircraft over the land, and those that stand at home.
+    let sky = camera_view(&camera, WIDE);
+    let mut plane = |visual: &SimVisual, transform: &Transform, (culture, era), anim| {
+        if visual.revealed {
+            let at = transform.translation.truncate();
+            drawn.insert(Drawn {
+                kind: UnitType::Squadron,
+                culture,
+                era,
+                anim,
+                in_view: sky.is_none_or(|view| view.contains(at)),
+                behind: false,
+                stands_in: false,
+            });
+        }
+    };
+    for (visual, transform, squadron) in &squadrons {
+        plane(visual, transform, squadron.look, squadron.anim());
+    }
+    for (visual, transform, apron) in &aprons {
+        for look in apron.looks.into_iter().flatten() {
+            plane(visual, transform, look, CitizenAnim::Idle);
         }
     }
     // Which sheets come first changes nothing for whoever watches the art.
@@ -165,6 +197,49 @@ mod tests {
             let mut team = layers.iter(world).filter(|(of, _)| of.parent() == root);
             (body, team.next().unwrap().1.image.id())
         }
+    }
+
+    #[test]
+    fn planes_overhead_and_at_home_are_drawn_from_the_sheets_that_come_first() {
+        use crate::aircraft::{make_planes, park};
+        use crate::input::sorties::tests::{airfield, squadron};
+        use crate::render::Need;
+        use shared::AirPhase::{Covering, Ready};
+        let mut page = Page::new();
+        page.app.add_systems(
+            Update,
+            (make_planes, park)
+                .chain()
+                .after(sync_presentation)
+                .before(rank_sheets),
+        );
+        let world = page.app.world_mut();
+        let server = world.resource::<AssetServer>().clone();
+        world.resource_scope(|world, mut layouts: Mut<Assets<TextureAtlasLayout>>| {
+            let need = Need::Unit(UnitType::Squadron, Culture::European, 3);
+            let mut art = world.resource_mut::<ArtAssets>();
+            art.load_needs(&[need].into(), 0.0, &server, &mut layouts);
+        });
+        let mut first = |flights: Vec<shared::EntitySnapshot>| {
+            let mut session = page.app.world_mut().non_send_mut::<SimSession>();
+            let snapshot = session.current.as_mut().unwrap();
+            // Another world is a later one: who is at home is looked up once
+            // a tick.
+            snapshot.tick += 1;
+            snapshot.entities = [airfield(1, 0.)].into_iter().chain(flights).collect();
+            for _ in 0..2 {
+                page.app.update();
+            }
+            let art = page.app.world().resource::<ArtAssets>();
+            let planes = art.unit(UnitType::Squadron, Culture::European, 3).unwrap();
+            [CitizenAnim::Fly, CitizenAnim::Idle, CitizenAnim::Spin]
+                .map(|anim| art.wanted_now(&planes.anim(anim).layers))
+        };
+        assert_eq!(first(vec![]), [false; 3]);
+        assert_eq!(first(vec![squadron(2, 1, Ready)]), [false, true, false]);
+        let mut away = squadron(3, 1, Covering);
+        away.position = [30., 0., 0.];
+        assert_eq!(first(vec![away]), [true, false, false]);
     }
 
     fn images(layers: &Layered) -> (AssetId<Image>, AssetId<Image>) {

@@ -137,7 +137,8 @@ impl bevy_app::Plugin for SimPlugin {
                     (systems::sailing_system, systems::obstacle_system),
                     systems::pathfinding_system,
                     systems::movement_system,
-                    systems::separation_system,
+                    // Then the air, where nobody is in anyone's way.
+                    (systems::separation_system, systems::flight_system).chain(),
                     // Citizens, boats and soldiers that got where they
                     // were going start work, cast their nets or garrison.
                     (
@@ -180,6 +181,7 @@ impl bevy_app::Plugin for SimPlugin {
                     (
                         systems::attrition_system,
                         systems::combat_system,
+                        systems::air_combat_system,
                         systems::capture_system,
                         systems::wonder_system,
                         systems::death_system,

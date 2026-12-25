@@ -239,8 +239,9 @@ impl ArtSprite {
 /// Animations a unit sheet may have. Citizens idle, walk (a jog), work
 /// (`Chop` wood, `Mine` stone, `Sow` a growing field and `Reap` a ripe one),
 /// build (kneeling to `Saw` or standing to `Hammer`) and `Row` in a boat on
-/// the water; boats `Sail` and fishing boats `Fish`. A sheet without one
-/// plays `Idle` instead.
+/// the water; boats `Sail` and fishing boats `Fish`; an aircraft's are poses
+/// more than steps in time, and `crate::aircraft` picks the frame. A sheet
+/// without one plays `Idle` instead.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum CitizenAnim {
     Idle,
@@ -256,10 +257,18 @@ pub enum CitizenAnim {
     Fish,
     /// A soldier striking: one loop is one blow.
     Attack,
+    /// An aircraft flying level, and leaning into a turn to its left or its
+    /// right.
+    Fly,
+    Left,
+    Right,
+    /// One coming down out of control, and what is left of it.
+    Spin,
+    Wreck,
 }
 
 impl CitizenAnim {
-    const ALL: [CitizenAnim; 12] = [
+    const ALL: [CitizenAnim; 17] = [
         CitizenAnim::Idle,
         CitizenAnim::Walk,
         CitizenAnim::Chop,
@@ -272,6 +281,11 @@ impl CitizenAnim {
         CitizenAnim::Sail,
         CitizenAnim::Fish,
         CitizenAnim::Attack,
+        CitizenAnim::Fly,
+        CitizenAnim::Left,
+        CitizenAnim::Right,
+        CitizenAnim::Spin,
+        CitizenAnim::Wreck,
     ];
     /// What every citizen sheet must have.
     const CITIZEN: [CitizenAnim; 8] = [
@@ -299,6 +313,11 @@ impl CitizenAnim {
             CitizenAnim::Sail => "sail",
             CitizenAnim::Fish => "fish",
             CitizenAnim::Attack => "attack",
+            CitizenAnim::Fly => "fly",
+            CitizenAnim::Left => "left",
+            CitizenAnim::Right => "right",
+            CitizenAnim::Spin => "spin",
+            CitizenAnim::Wreck => "wreck",
         }
     }
 }
@@ -1327,6 +1346,13 @@ impl ArtAssets {
         self.note_sheets_here();
     }
 
+    /// Whether a clip is among those to come first.
+    #[cfg(test)]
+    pub(crate) fn wanted_now(&self, layers: &Layered) -> bool {
+        let mut images = std::iter::once(&layers.base).chain(&layers.team);
+        images.all(|image| self.sheets.wanted(image.id()) == Some(super::sheets::Wanted::Now))
+    }
+
     /// Whether it matters what the player can see: unit sheets are on their
     /// way, or a match that is `opening` has yet to be told
     /// ([`Self::rank_sheets`]).
@@ -1631,6 +1657,7 @@ impl ArtAssets {
             EntityType::Unit(UnitType::Trebuchet) => "trebuchet",
             EntityType::Unit(UnitType::Caravan) => "caravan",
             EntityType::Unit(UnitType::Merchant) => "merchant",
+            EntityType::Unit(UnitType::Squadron) => "squadron",
             // Portraits are named for the building itself, not its turns.
             EntityType::Building(BuildingType::Dockyard) => "dockyard",
             EntityType::Building(BuildingType::Wall) => "wall",
@@ -1721,6 +1748,8 @@ pub const FARM_PIGS_ART: &str = "farm_pigs";
 fn unit_art(unit: UnitType) -> Option<&'static str> {
     Some(match unit {
         UnitType::Citizen | UnitType::Scholar => return None,
+        // Only by its tier's era: `squadron_industrial`, `squadron_modern`.
+        UnitType::Squadron => "squadron",
         UnitType::FishingBoat => "fishing_boat",
         UnitType::Warship => "warship",
         UnitType::HeavyWarship => "heavy_warship",
@@ -1782,6 +1811,8 @@ pub fn building_art(building: BuildingType) -> &'static str {
         // a gate is a one-tile tower aligned with the curve ([`gate_tower_art`]).
         BuildingType::Wall => "wall_post",
         BuildingType::Gate => "gate_small_x",
+        BuildingType::Airfield => "airfield",
+        BuildingType::AntiAirGun => "anti_air_gun",
     }
 }
 
@@ -3029,10 +3060,18 @@ mod tests {
                     || name.starts_with("tree_")
                     || name.starts_with("mountain_")
             })
-            .map(|(name, _)| name)
+            .map(|(name, sprite)| {
+                // One picture under several names has one map.
+                let file = sprite.path.trim_start_matches("sprites/buildings/");
+                let own = file.trim_end_matches(".png").trim_end_matches("_{layer}");
+                match manifest.sprites.contains_key(own) {
+                    true => own,
+                    false => name.as_str(),
+                }
+            })
             .collect();
         let maps = super::super::sunlight::frames();
-        assert_eq!(names, maps.keys().collect());
+        assert_eq!(names, maps.keys().map(String::as_str).collect());
     }
 
     #[test]
@@ -3362,6 +3401,26 @@ mod tests {
     }
 
     #[test]
+    fn aircraft_sheets_hold_the_headings_and_banks_that_are_drawn() {
+        use crate::aircraft::{BANKS, STEPS};
+        let manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
+        for name in ["squadron_industrial", "squadron_modern"] {
+            let unit = &manifest.units[name];
+            let clip = |anim: CitizenAnim| {
+                let clip = &unit.animations[anim.key()];
+                assert_eq!(resolved_directions(clip, unit.directions), 8, "{name}");
+                clip.frames as usize
+            };
+            assert_eq!(clip(CitizenAnim::Fly), STEPS, "{name}");
+            assert_eq!(clip(CitizenAnim::Left), STEPS * BANKS.len(), "{name}");
+            assert_eq!(clip(CitizenAnim::Right), STEPS * BANKS.len(), "{name}");
+            for anim in [CitizenAnim::Idle, CitizenAnim::Spin, CitizenAnim::Wreck] {
+                assert!(clip(anim) > 0, "{name}");
+            }
+        }
+    }
+
+    #[test]
     fn every_unit_sheet_fits_a_webgl2_texture() {
         let manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
         let sheets = std::iter::once(&manifest.citizen)
@@ -3448,12 +3507,10 @@ mod tests {
             .chain(manifest.units.values());
         for look in looks {
             let clips = &look.animations;
-            assert_ne!(
-                clips.contains_key("walk"),
-                clips.contains_key("sail"),
-                "{}",
-                look.sheet
-            );
+            // An aircraft does neither, and turns further along its rows.
+            let ways = ["walk", "sail", "fly"];
+            let ways = ways.iter().filter(|&&way| clips.contains_key(way));
+            assert_eq!(ways.count(), 1, "{}", look.sheet);
             for (name, clip) in clips {
                 let travel = matches!(name.as_str(), "walk" | "sail");
                 assert_eq!(

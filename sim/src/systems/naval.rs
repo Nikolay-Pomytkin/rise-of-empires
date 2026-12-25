@@ -18,7 +18,8 @@ use crate::world::SimWorld;
 pub const CASTING_REACH: f32 = 1.0;
 
 /// Every land unit may cross water while its owner has a finished
-/// dockyard. Without one it stays on land. Ships are always at sea.
+/// dockyard. Without one it stays on land. Ships are always at sea, and
+/// aircraft in the air.
 /// Losing the last dockyard puts a unit already on the water back on land
 /// domain: it stops where it is and cannot row on.
 pub fn sailing_system(
@@ -32,7 +33,7 @@ pub fn sailing_system(
         .collect();
     for (owner, mut mobility) in units.iter_mut() {
         let want = match mobility.0 {
-            Domain::Sea => continue,
+            Domain::Sea | Domain::Air => continue,
             _ if seafarers.contains(&owner.player_id.0) => Domain::Amphibious,
             _ => Domain::Land,
         };

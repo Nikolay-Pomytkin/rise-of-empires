@@ -22,6 +22,8 @@ pub mod layers {
     /// Silhouettes of units behind buildings, trees and peaks: above every
     /// object, under the fog.
     pub const SILHOUETTE: f32 = 7.0;
+    /// Aircraft fly over all of it (`crate::aircraft`).
+    pub const AIRCRAFT: f32 = 7.5;
     /// Fog of war covers the ground and everything standing on it.
     pub const FOG: f32 = 8.0;
     /// A finished wonder's top, where the land behind it is fogged: every
