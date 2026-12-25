@@ -3569,10 +3569,11 @@ mod tests {
         let mut next = sequence(3);
         let mut queue = Queue::default();
         let mut sorted: BTreeSet<u64> = BTreeSet::new();
+        let mut emptied = 0;
         for turn in 0..20_000 {
-            // It grows and shrinks, and is empty now and then.
+            // It grows for a while, then shrinks until nothing is left.
             let key = next(1 << 30) as u64;
-            match next(5) + (turn / 500 % 2) {
+            match next(5) + 2 * (turn / 500 % 2) {
                 0..3 if sorted.insert(key) => queue.push(key),
                 3 if !sorted.is_empty() && !sorted.contains(&key) => {
                     sorted.pop_first();
@@ -3587,7 +3588,9 @@ mod tests {
             }
             assert_eq!(queue.first(), sorted.first().copied());
             assert_eq!(queue.0.len(), sorted.len());
+            emptied += usize::from(turn > 0 && sorted.is_empty());
         }
+        assert!(emptied >= 10, "{emptied}");
     }
 
     #[test]
