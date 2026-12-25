@@ -382,10 +382,11 @@ TechTree(
         (
             id: "commerce_2",
             name: "Merchant Guilds",
-            description: "Commerce II: store 300 more of each resource",
+            description: "Commerce II: taxes rise by 15%, and you can store 300 more of each resource",
             cost: (food: 140, wood: 70, knowledge: 25),
             research_time_ticks: 450,
             effects: [
+                Taxation(percent: 15),
                 StorageBonus(amount: 300),
             ],
             requires: ["commerce_1"],
@@ -395,10 +396,11 @@ TechTree(
         (
             id: "commerce_3",
             name: "Trade Fairs",
-            description: "Commerce III: store 400 more of each resource",
+            description: "Commerce III: taxes rise by 15%, and you can store 400 more of each resource",
             cost: (food: 190, wood: 95, knowledge: 50),
             research_time_ticks: 500,
             effects: [
+                Taxation(percent: 15),
                 StorageBonus(amount: 400),
             ],
             requires: ["commerce_2"],
@@ -408,10 +410,11 @@ TechTree(
         (
             id: "commerce_4",
             name: "Banking Houses",
-            description: "Commerce IV: store 500 more of each resource",
+            description: "Commerce IV: taxes rise by 15%, and you can store 500 more of each resource",
             cost: (food: 250, wood: 125, gold: 40, knowledge: 75),
             research_time_ticks: 550,
             effects: [
+                Taxation(percent: 15),
                 StorageBonus(amount: 500),
             ],
             requires: ["commerce_3"],
@@ -421,10 +424,11 @@ TechTree(
         (
             id: "commerce_5",
             name: "Joint-Stock Companies",
-            description: "Commerce V: store 600 more of each resource",
+            description: "Commerce V: taxes rise by 15%, and you can store 600 more of each resource",
             cost: (food: 320, wood: 160, gold: 75, knowledge: 110),
             research_time_ticks: 600,
             effects: [
+                Taxation(percent: 15),
                 StorageBonus(amount: 600),
             ],
             requires: ["commerce_4"],
@@ -434,10 +438,11 @@ TechTree(
         (
             id: "commerce_6",
             name: "Stock Exchanges",
-            description: "Commerce VI: store 700 more of each resource",
+            description: "Commerce VI: taxes rise by 15%, and you can store 700 more of each resource",
             cost: (food: 400, wood: 200, gold: 110, knowledge: 150),
             research_time_ticks: 650,
             effects: [
+                Taxation(percent: 15),
                 StorageBonus(amount: 700),
             ],
             requires: ["commerce_5"],
@@ -447,10 +452,11 @@ TechTree(
         (
             id: "commerce_7",
             name: "Corporations",
-            description: "Commerce VII: store 800 more of each resource",
+            description: "Commerce VII: taxes rise by 15%, and you can store 800 more of each resource",
             cost: (food: 490, wood: 245, gold: 150, knowledge: 190, oil: 75),
             research_time_ticks: 700,
             effects: [
+                Taxation(percent: 15),
                 StorageBonus(amount: 800),
             ],
             requires: ["commerce_6"],
@@ -460,10 +466,11 @@ TechTree(
         (
             id: "commerce_8",
             name: "Global Markets",
-            description: "Commerce VIII: store 900 more of each resource",
+            description: "Commerce VIII: taxes rise by 15%, and you can store 900 more of each resource",
             cost: (food: 590, wood: 295, gold: 200, knowledge: 240, oil: 120),
             research_time_ticks: 750,
             effects: [
+                Taxation(percent: 15),
                 StorageBonus(amount: 900),
             ],
             requires: ["commerce_7"],
@@ -892,7 +899,7 @@ TechTree(
             id: "scout_2",
             name: "Scouts",
             description: "Pathfinders become Scouts: every one you have, and every one you train",
-            cost: (food: 200, wood: 150, knowledge: 75),
+            cost: (food: 50, wood: 40, knowledge: 20),
             research_time_ticks: 600,
             effects: [
                 UnitUpgrade(unit: Scout, tier: 2),
@@ -906,7 +913,7 @@ TechTree(
             id: "scout_3",
             name: "Explorers",
             description: "Scouts become Explorers: every one you have, and every one you train",
-            cost: (food: 400, wood: 300, gold: 150, knowledge: 200),
+            cost: (food: 100, wood: 75, gold: 40, knowledge: 50),
             research_time_ticks: 800,
             effects: [
                 UnitUpgrade(unit: Scout, tier: 3),
@@ -920,7 +927,7 @@ TechTree(
             id: "scout_4",
             name: "Commandos",
             description: "Explorers become Commandos: every one you have, and every one you train",
-            cost: (food: 600, wood: 450, gold: 300, knowledge: 300, oil: 150),
+            cost: (food: 150, wood: 110, gold: 75, knowledge: 75, oil: 40),
             research_time_ticks: 1000,
             effects: [
                 UnitUpgrade(unit: Scout, tier: 4),
