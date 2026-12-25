@@ -72,10 +72,6 @@ impl RaidWatch {
         self.quiet = WARN_EVERY;
         self.told = sought.keys().copied().collect();
         let what = match new[..] {
-            // A wonder has a name of its own: "your Eiffel Tower".
-            [one @ EntityType::Building(kind)] if kind.is_wonder() => {
-                name(one).map(|name| format!("your {name}"))
-            }
             [one] => name(one).map(|name| format!("your {}", name.to_lowercase())),
             _ => None,
         }

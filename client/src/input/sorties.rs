@@ -327,7 +327,7 @@ pub(crate) fn by_one(command: GameCommand) -> GameCommand {
             bases,
             target_x,
             target_z,
-            squadrons: Some(1),
+            squadrons: None,
         },
         other => other,
     }
@@ -357,7 +357,8 @@ pub(crate) fn raid_from_afar(
     if let Some(aim) = aimed(Armed::Raid, session, me, &bases, Some((None, at)), fog) {
         session.feedback.explain(aim.problem);
         if aim.problem.is_none() {
-            session.enqueue(order(Armed::Raid, bases, aim.at, one));
+            let _ = one;
+            session.enqueue(order(Armed::Raid, bases, aim.at, false));
         }
     }
     true
