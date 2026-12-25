@@ -1,0 +1,2 @@
+cores-battle|S="DESK_SIZE=1440x900 DESK_SCALE=0.1 DESK_FRAMES=300"; nproc; lscpu | grep "Model name"; hooks/turns.sh results/cores-battle.txt 3 battle "main|main|$S DESK_FPS=0" "threads|threads|$S DESK_FPS=0" "main-paced|main|$S" "threads-paced|threads|$S"; cat results/cores-battle.txt
+cores-city|S="DESK_SIZE=1440x900 DESK_SCALE=0.1 DESK_FRAMES=300"; nproc; lscpu | grep "Model name"; hooks/turns.sh results/cores-city.txt 3 city "main|main|$S DESK_FPS=0" "threads|threads|$S DESK_FPS=0" "main-paced|main|$S" "threads-paced|threads|$S"; cat results/cores-city.txt
