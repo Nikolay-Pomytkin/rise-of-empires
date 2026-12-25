@@ -24,6 +24,7 @@ use shared::{EntityType, UnitType};
 use clock::set_hour;
 pub use clock::Sunlight;
 
+use super::sheets::{Dress, FootShadow};
 use super::{GradeMaterial, LandMaterial, RoadMaterial};
 use crate::overlays::{Silhouette, TeamLayer};
 use crate::presentation::{CitizenVisual, Scaffold, SelectionRing, SimVisual};
@@ -117,13 +118,8 @@ pub(super) fn protect_colors(
     sun: Res<Sunlight>,
     mut materials: ResMut<Assets<PreserveColor>>,
     mut handle: Local<Option<Handle<PreserveColor>>>,
-    mut markings: Query<
-        (
-            Entity,
-            Ref<Sprite>,
-            Has<SpriteMaterial<PreserveColor>>,
-            Option<&mut Mesh2d>,
-        ),
+    markings: Query<
+        (Entity, Has<SpriteMaterial<PreserveColor>>),
         (
             Marking,
             Without<SpriteMaterial<super::wind::Breeze>>,
@@ -136,7 +132,7 @@ pub(super) fn protect_colors(
         return;
     }
     if !sun.enabled {
-        for (entity, _, protected, _) in &markings {
+        for (entity, protected) in &markings {
             if protected {
                 commands
                     .entity(entity)
@@ -147,17 +143,11 @@ pub(super) fn protect_colors(
         return;
     }
     let handle = handle.get_or_insert_with(|| materials.add(PreserveColor {}));
-    for (entity, sprite, protected, mesh) in &mut markings {
+    for (entity, protected) in &markings {
         if !protected {
             commands
                 .entity(entity)
                 .insert(SpriteMaterial(handle.clone()));
-        } else if sprite.is_changed() {
-            // SpriteMaterial reuses an unchanged atlas cell. Requeue its
-            // depth on the in-between frames marked by sync_team_layers.
-            if let Some(mut mesh) = mesh {
-                mesh.set_changed();
-            }
         }
     }
 }
@@ -298,6 +288,7 @@ struct ContactMark(Contact, Entity);
 fn unit_contacts(
     mut commands: Commands,
     sun: Res<Sunlight>,
+    dress: Res<Dress>,
     mut atlas: ResMut<LotAtlas>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<Relief>>,
@@ -343,14 +334,20 @@ fn unit_contacts(
             commands.entity(root).remove::<ContactMark>();
         }
         let Some(mark) = next else { continue };
+        let at = Transform::from_xyz(0., 0., z);
+        let (width, height, mode) = match mark {
+            Contact::Foot => {
+                let shadow = (ChildOf(root), FootShadow::bundle(&dress), at);
+                let child = commands.spawn(shadow).id();
+                commands.entity(root).insert(ContactMark(mark, child));
+                continue;
+            }
+            // Keep the plane's 2:1 projection. A little space aft of the
+            // original baked curl lets a second, softer crest disperse.
+            Contact::Hull => (160., 80., HULL),
+            Contact::Ship => (282., 141., SHIP),
+        };
         let (quad, material) = atlas.contacts.entry(mark).or_insert_with(|| {
-            let (width, height, mode) = match mark {
-                Contact::Foot => (84., 40., -2.),
-                // Keep the plane's 2:1 projection. A little space aft of the
-                // original baked curl lets a second, softer crest disperse.
-                Contact::Hull => (160., 80., HULL),
-                Contact::Ship => (282., 141., SHIP),
-            };
             (
                 meshes.add(Rectangle::new(width, height)),
                 materials.add(Relief {
@@ -366,14 +363,11 @@ fn unit_contacts(
                 ChildOf(root),
                 Mesh2d(quad.clone()),
                 MeshMaterial2d(material.clone()),
-                Transform::from_xyz(0., 0., z),
+                at,
+                wake::Wake::default(),
+                MeshTag::new(0),
             ))
             .id();
-        if mark != Contact::Foot {
-            commands
-                .entity(child)
-                .insert((wake::Wake::default(), MeshTag::new(0)));
-        }
         commands.entity(root).insert(ContactMark(mark, child));
     }
 }
@@ -564,6 +558,14 @@ fn step(hour: f32) -> f32 {
     (hour * 100.).round() / 100.
 }
 
+impl Sunlight {
+    /// The hour everything is lit for, and whether it is lit at all.
+    pub(super) fn drawn(&self) -> (f32, bool) {
+        let hour = if self.enabled { step(self.hour) } else { 0. };
+        (hour, self.enabled)
+    }
+}
+
 // Update existing uniforms only on a clock change, including materials
 // created late when a new terrain chunk or district comes into view.
 fn illuminate(
@@ -579,8 +581,8 @@ fn illuminate(
         return;
     }
     *was_on = sun.enabled;
-    let on = f32::from(sun.enabled);
-    let hour = if sun.enabled { step(sun.hour) } else { 0. };
+    let (hour, on) = sun.drawn();
+    let on = f32::from(on);
     let lamps = f32::from(sun.lamps);
     macro_rules! update {
         ($assets:ident, $field:ident, $m:ident, $value:expr) => {{
@@ -632,7 +634,7 @@ fn illuminate(
 fn show_lots(
     sun: Res<Sunlight>,
     mut drawn: Local<bool>,
-    mut layers: Query<&mut Visibility, With<MeshMaterial2d<Relief>>>,
+    mut layers: Query<&mut Visibility, Or<(With<MeshMaterial2d<Relief>>, With<FootShadow>)>>,
 ) {
     if *drawn != sun.enabled {
         for mut visibility in &mut layers {
