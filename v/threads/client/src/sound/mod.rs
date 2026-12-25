@@ -1,0 +1,1006 @@
+//! Client-only audio. Collect a frame's cues after input and presentation,
+//! then resolve distance and concurrency before touching the output device.
+mod cues;
+mod music;
+#[cfg(not(target_arch = "wasm32"))]
+mod native;
+mod nature;
+mod preview;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod rehearsal;
+mod scene;
+#[cfg(target_arch = "wasm32")]
+mod web;
+
+use std::collections::HashMap;
+
+use bevy::asset::{io::Reader, AssetLoader, LoadContext};
+use bevy::ecs::system::{NonSend, NonSendMut};
+use bevy::prelude::*;
+#[cfg(not(target_arch = "wasm32"))]
+use native::{Output, Voice};
+#[cfg(target_arch = "wasm32")]
+use web::{Output, Voice};
+
+use crate::camera::MainCamera;
+use crate::crops::FarmStages;
+use crate::fog::FogOfWar;
+use crate::game_state::GameState;
+use crate::input::SelectionState;
+use crate::net::NetClient;
+use crate::render::sunlight::Sunlight;
+use crate::render::MatchArtLoading;
+use crate::session::SimSession;
+use crate::settings::{Settings, SettingsMenu};
+use crate::ui::{BattleNews, Tips};
+pub(crate) use cues::Cue;
+use cues::Part;
+use nature::Nature;
+pub(crate) use preview::{AudioPreview, Sample};
+use scene::{Listener, Scene};
+
+pub struct SoundPlugin;
+
+impl Plugin for SoundPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_message::<WorldSound>()
+            .add_message::<Told>()
+            .init_resource::<AudioPreview>()
+            .init_asset::<Clip>()
+            .init_asset_loader::<ClipLoader>()
+            .insert_non_send(Mixer::default())
+            .add_systems(Last, mix.run_if(crate::dev_capture::not_capturing));
+    }
+}
+
+/// Positions are on the isometric camera plane in world pixels.
+#[derive(Message, Clone, Copy)]
+pub(crate) struct WorldSound {
+    pub cue: Cue,
+    pub position: Vec2,
+}
+
+/// What the player has just been told, whatever the camera is looking at.
+/// Whoever shows the notice writes it, so the two always agree.
+#[derive(Message, Clone, Copy)]
+pub(crate) struct Told(pub Cue);
+
+// Bevy's asset server supplies the same versioned, compressed bytes on both
+// platforms. Decoding is platform-specific and never gates match startup.
+#[derive(Asset, TypePath)]
+struct Clip(
+    #[cfg(not(target_arch = "wasm32"))] native::Sound,
+    #[cfg(target_arch = "wasm32")] Vec<u8>,
+);
+
+#[derive(Default, TypePath)]
+struct ClipLoader;
+
+impl AssetLoader for ClipLoader {
+    type Asset = Clip;
+    type Settings = ();
+    type Error = std::io::Error;
+
+    async fn load(
+        &self,
+        reader: &mut dyn Reader,
+        _: &(),
+        _: &mut LoadContext<'_>,
+    ) -> Result<Clip, Self::Error> {
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).await?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let bytes = native::Sound::load(bytes)?;
+        Ok(Clip(bytes))
+    }
+
+    fn extensions(&self) -> &[&str] {
+        &["mp3"]
+    }
+}
+
+#[derive(Default)]
+struct Bank {
+    // None after handoff, so Bevy can release its copy.
+    clips: HashMap<&'static str, Option<Handle<Clip>>>,
+}
+
+impl Bank {
+    fn load(
+        &mut self,
+        server: &AssetServer,
+        assets: &Assets<Clip>,
+        out: &mut Output,
+        key: &'static str,
+    ) {
+        let pending = self
+            .clips
+            .entry(key)
+            .or_insert_with(|| Some(server.load(format!("audio/{key}.mp3"))));
+        if let Some(data) = pending.as_ref().and_then(|handle| assets.get(handle)) {
+            out.prepare(key, &data.0);
+            *pending = None;
+        }
+    }
+
+    /// Whether another may be asked for. An effect missing for a moment is
+    /// no loss, and a match just begun has better things to fetch.
+    fn may_ask(&self, key: &'static str) -> bool {
+        self.clips.contains_key(key) || self.clips.values().flatten().count() < ASKED_AT_ONCE
+    }
+}
+
+/// The most clips being fetched and decoded at a time.
+const ASKED_AT_ONCE: usize = 6;
+
+#[derive(Clone, Copy)]
+struct Source {
+    volume: f32,
+    pan: f32,
+}
+
+#[derive(Default)]
+struct Requests {
+    best: HashMap<Cue, Source>,
+}
+
+impl Requests {
+    fn offer(&mut self, cue: Cue, source: Source) {
+        let old = self.best.entry(cue).or_insert(source);
+        if source.volume > old.volume {
+            *old = source;
+        }
+    }
+
+    fn notify(&mut self, cue: Cue) {
+        self.offer(
+            cue,
+            Source {
+                volume: 1.0,
+                pan: 0.0,
+            },
+        );
+    }
+}
+
+struct Playing {
+    cue: Cue,
+    gain: f32,
+    voice: Voice,
+}
+
+/// Seconds one piece of news has to itself before the next is told, and the
+/// longest one waits for its turn.
+const NEWS_TAKES: f32 = 1.3;
+const NEWS_KEEPS: f32 = 5.0;
+/// Seconds between one workshop, axe or herd and the next. A town of any
+/// size speaks with one voice at a time.
+const TURN: (f32, f32) = (2.2, 4.4);
+
+#[derive(Default)]
+struct Mixer {
+    output: Option<Output>,
+    bank: Bank,
+    score: music::Score,
+    audition: Option<preview::Audition>,
+    scene: Scene,
+    requests: Requests,
+    voices: Vec<Playing>,
+    cooldowns: HashMap<Cue, f32>,
+    variation: u32,
+    reduction: f32,
+    nature: Nature,
+    /// News waiting for its turn, and how long it has been.
+    news: Vec<(Cue, f32)>,
+    /// Seconds until more news may be told, or another workshop heard.
+    telling: f32,
+    turn: f32,
+    /// Seconds since each kind of work was last heard, so all get a turn.
+    unheard: HashMap<Cue, f32>,
+    /// The take each cue played last.
+    takes: HashMap<Cue, usize>,
+    /// How far everything else steps back for news, and work for a battle.
+    hush: f32,
+    lull: f32,
+    /// How the match has ended, once told.
+    outcome: Option<bool>,
+    /// Lines of chat already heard.
+    chat: usize,
+    /// Everything that has begun to sound, for tests to count.
+    #[cfg(test)]
+    log: Vec<Cue>,
+}
+
+impl Mixer {
+    fn sync_clips(
+        &mut self,
+        server: &AssetServer,
+        assets: &Assets<Clip>,
+        theme: &'static str,
+        settings: &Settings,
+        in_game: bool,
+        era: u8,
+    ) {
+        let Some(out) = self.output.as_mut() else {
+            return;
+        };
+        // Never retain decoded music from every era. A fading voice owns
+        // what it still needs. Only fetch the battle score when fighting.
+        self.bank.clips.retain(|&key, _| {
+            let keep = !music::TRACKS.contains(&key)
+                || key == theme
+                || (key == self.score.fight() && in_game);
+            if !keep {
+                out.forget(key);
+            }
+            keep
+        });
+        if settings.music_volume > 0.0 {
+            self.bank.load(server, assets, out, theme);
+            if in_game && self.score.in_battle() {
+                self.bank.load(server, assets, out, self.score.fight());
+            }
+        }
+        if in_game {
+            let effects = Cue::all()
+                .filter(|cue| cue.era() <= era && cue.volume(settings) > 0.0)
+                .flat_map(|cue| cue.files().iter().copied());
+            let beds = self
+                .nature
+                .wants()
+                .filter(|_| settings.ambience_volume > 0.0);
+            for key in effects.chain(beds) {
+                if self.bank.may_ask(key) {
+                    self.bank.load(server, assets, out, key);
+                }
+            }
+        }
+    }
+
+    fn quiet(&mut self) {
+        self.voices.clear();
+        self.requests.best.clear();
+        self.cooldowns.clear();
+        self.reduction = 0.0;
+        self.scene = Scene::default();
+        self.score.calm();
+        self.nature.quiet();
+        self.news.clear();
+        (self.telling, self.turn, self.hush, self.lull) = default();
+    }
+
+    /// A number from 0 to 1, for variety only.
+    fn roll(&mut self) -> f32 {
+        self.variation = self
+            .variation
+            .wrapping_mul(1664525)
+            .wrapping_add(1013904223);
+        // The low bits of such a generator repeat soonest.
+        (self.variation >> 8) as f32 / (1 << 24) as f32
+    }
+
+    /// One piece of news at a time. What matters waits a little for its
+    /// turn; the rest is dropped while anything is being said.
+    fn tell(&mut self, dt: f32) {
+        self.telling = (self.telling - dt).max(0.0);
+        for (_, waited) in &mut self.news {
+            *waited += dt;
+        }
+        for cue in Cue::all().filter(|cue| cue.part() == Part::News) {
+            if self.requests.best.remove(&cue).is_some()
+                && (cue.keeps() || self.telling == 0.0)
+                && !self.news.iter().any(|(waiting, _)| *waiting == cue)
+            {
+                self.news.push((cue, 0.0));
+            }
+        }
+        self.news.retain(|(_, waited)| *waited <= NEWS_KEEPS);
+        if self.telling > 0.0 {
+            return;
+        }
+        self.news.sort_by_key(|(cue, _)| *cue as u8);
+        let ready = self
+            .news
+            .iter()
+            .position(|(cue, _)| !self.cooldowns.contains_key(cue));
+        if let Some(at) = ready {
+            let (cue, _) = self.news.remove(at);
+            self.requests.notify(cue);
+            if cue.keeps() {
+                self.telling = NEWS_TAKES;
+            }
+        }
+        self.news.retain(|(cue, _)| cue.keeps());
+    }
+
+    /// Of all the work in view, leave the one whose turn it is: near, loud,
+    /// and not heard for a while.
+    fn take_turns(&mut self, dt: f32, settings: &Settings) {
+        self.turn = (self.turn - dt).max(0.0);
+        for since in self.unheard.values_mut() {
+            *since += dt;
+        }
+        let open = self.turn == 0.0;
+        let next = Cue::all()
+            .filter(|cue| cue.part() == Part::Work && !self.cooldowns.contains_key(cue))
+            .filter_map(|cue| {
+                let source = self.requests.best.get(&cue).filter(|_| open)?;
+                let level = source.volume * cue.volume(settings);
+                let since = self.unheard.get(&cue).copied().unwrap_or(60.0);
+                (level > FAINT).then_some((cue, level * since.min(60.0)))
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(cue, _)| cue);
+        self.requests
+            .best
+            .retain(|cue, _| cue.part() != Part::Work || Some(*cue) == next);
+        if let Some(cue) = next {
+            self.unheard.insert(cue, 0.0);
+            self.turn = TURN.0 + (TURN.1 - TURN.0) * self.roll();
+        }
+    }
+
+    fn play(&mut self, dt: f32, settings: &Settings) {
+        if self.output.is_none() {
+            return;
+        }
+        self.cooldowns.retain(|_, wait| {
+            *wait -= dt;
+            *wait > 0.0
+        });
+        self.tell(dt);
+        self.take_turns(dt, settings);
+        // Step back quickly for news and come forward again gently.
+        let telling = self.telling > 0.0 || self.voices.iter().any(|p| p.cue.keeps());
+        self.hush = approach(self.hush, telling, dt, 0.07, 0.6);
+        self.lull = approach(self.lull, self.score.in_battle(), dt, 0.8, 3.0);
+        let (hush, lull) = (self.hush, self.lull);
+        let held = |cue: Cue| {
+            let part = cue.part();
+            let battle = match part {
+                Part::Work | Part::Nature => 0.5 * lull,
+                _ => 0.0,
+            };
+            (1.0 - part.yields() * hush) * (1.0 - battle)
+        };
+        let gain =
+            |playing: &Playing| playing.gain * playing.cue.volume(settings) * held(playing.cue);
+        self.voices.retain(|p| !p.voice.finished() && gain(p) > 0.0);
+        for cue in Cue::all() {
+            let Some(source) = self.requests.best.get(&cue).copied() else {
+                continue;
+            };
+            // Reserve capacity for local feedback even at a crowded siege,
+            // and for a siege in the middle of a busy town.
+            let (all, own) = cue.part().room();
+            let mine = self
+                .voices
+                .iter()
+                .filter(|p| p.cue.part() == cue.part())
+                .count();
+            let level = source.volume * cue.volume(settings) * held(cue);
+            if self.voices.len() >= all
+                || mine >= own
+                || level <= FAINT
+                || self.cooldowns.contains_key(&cue.kin())
+            {
+                continue;
+            }
+            let roll = self.roll();
+            let speed = if cue.alert() { 1.0 } else { 0.91 + 0.18 * roll };
+            let files = cue.files();
+            let mut take = 0;
+            if files.len() > 1 {
+                take = (self.roll() * files.len() as f32) as usize % files.len();
+                if self.takes.get(&cue) == Some(&take) {
+                    take = (take + 1) % files.len();
+                }
+            }
+            let initial = level * (1.0 - self.reduction);
+            let Some(output) = self.output.as_mut() else {
+                return;
+            };
+            // Any take will do while the one picked is still on its way.
+            let voice = (0..files.len()).find_map(|i| {
+                let take = (take + i) % files.len();
+                let voice = output.play(files[take], initial, source.pan, speed)?;
+                Some((take, voice))
+            });
+            if let Some((take, voice)) = voice {
+                #[cfg(test)]
+                self.log.push(cue);
+                self.takes.insert(cue, take);
+                self.voices.push(Playing {
+                    cue,
+                    gain: source.volume,
+                    voice,
+                });
+                // Offset repeated workshop and footstep sounds from one another.
+                let jitter = if cue.alert() {
+                    1.0
+                } else {
+                    1.0 + (speed - 0.91) * 1.4
+                };
+                self.cooldowns.insert(cue.kin(), cue.wait() * jitter);
+            }
+        }
+        self.requests.best.clear();
+
+        // A volley followed by several alerts can overload a full-volume
+        // mix. Sum the squared gains of independent sources. Lower them as
+        // a group on this frame and ease back over the following half second.
+        let power: f32 = self.voices.iter().map(|p| gain(p).powi(2)).sum();
+        let needed = 1.0 - power.max(1.0).sqrt().recip();
+        self.reduction = needed.max(self.reduction - dt * 2.0);
+        for playing in &self.voices {
+            playing
+                .voice
+                .set_volume(gain(playing) * (1.0 - self.reduction));
+        }
+        if let Some(output) = self.output.as_mut() {
+            let scale =
+                (1.0 - Part::Nature.yields() * hush) * (1.0 - 0.5 * lull) * (1.0 - self.reduction);
+            self.nature.play(output, dt, settings, scale);
+        }
+    }
+}
+
+/// Quieter than this, a sound is not worth a voice.
+const FAINT: f32 = 0.004;
+
+/// `value` on its way to 1 while `on`, else to 0, most of the way there in
+/// `up` or `down` seconds.
+fn approach(value: f32, on: bool, dt: f32, up: f32, down: f32) -> f32 {
+    let (target, seconds) = if on { (1.0, up) } else { (0.0, down) };
+    let next = target + (value - target) * (-dt / seconds).exp();
+    if (next - target).abs() < 0.001 {
+        target
+    } else {
+        next
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn mix(
+    mixer: NonSendMut<Mixer>,
+    session: NonSend<SimSession>,
+    time: Res<Time<Real>>,
+    settings: Res<Settings>,
+    menu: Res<SettingsMenu>,
+    mut preview: ResMut<AudioPreview>,
+    state: Res<State<GameState>>,
+    server: Res<AssetServer>,
+    clips: Res<Assets<Clip>>,
+    loading: Res<MatchArtLoading>,
+    selection: Res<SelectionState>,
+    news: Res<BattleNews>,
+    tips: Res<Tips>,
+    (fog, farms, sun, net): (
+        Option<Res<FogOfWar>>,
+        Option<Res<FarmStages>>,
+        Option<Res<Sunlight>>,
+        Option<NonSend<NetClient>>,
+    ),
+    camera: Query<(&Transform, &Projection), With<MainCamera>>,
+    (mut events, mut told): (MessageReader<WorldSound>, MessageReader<Told>),
+) {
+    let mixer = mixer.into_inner();
+    let dt = time.delta_secs().min(0.25);
+    // Install the gesture listener even for a saved mute, so clicking
+    // Unmute can unlock Web Audio during that very gesture.
+    #[cfg(target_arch = "wasm32")]
+    mixer.output.get_or_insert_with(Output::open);
+    let muted = settings.muted || settings.master_volume == 0.0;
+    if let Some(sample) = preview.active() {
+        if menu.open
+            && !muted
+            && mixer.audition(sample, &settings, time.delta_secs(), &server, &clips)
+        {
+            mixer.quiet();
+            mixer.score.silence();
+            events.clear();
+            told.clear();
+            return;
+        }
+        preview.stop();
+    }
+    mixer.audition = None;
+    if muted {
+        mixer.quiet();
+        mixer.score = music::Score::default();
+        events.clear();
+        told.clear();
+        return;
+    }
+    let output = mixer.output.get_or_insert_with(Output::open);
+    if !output.ready() {
+        mixer.quiet();
+        events.clear();
+        told.clear();
+        return;
+    }
+
+    let in_game = matches!(state.get(), GameState::InGame | GameState::Paused);
+    let paused = in_game && (*state.get() == GameState::Paused || tips.holds()) && !session.remote
+        || session
+            .watching
+            .as_ref()
+            .is_some_and(|p| p.paused || p.jump_to.is_some() || p.broken.is_some());
+    // A replay's end is no news, and a match may be played on after its own.
+    let ended = news.outcome().filter(|_| in_game && !session.watching());
+    mixer.score.end(ended);
+    let era = if in_game {
+        session
+            .info
+            .as_ref()
+            .map_or(1, |info| info.era_of(Some(selection.active_player)))
+    } else {
+        1
+    };
+    let outcome = news.outcome().filter(|_| in_game && !session.watching());
+    let ended = outcome.is_some() && mixer.outcome.is_none();
+    mixer.outcome = outcome;
+    let lines = net.as_ref().map_or(&[][..], |net| net.chat.as_slice());
+    let spoken =
+        lines.len() > mixer.chat && lines.last().is_some_and(|line| line.from != session.player);
+    mixer.chat = lines.len();
+    if !in_game || paused || loading.waiting() {
+        mixer.quiet();
+    } else if news.ending_shown() {
+        // The field falls silent, and how it ended is the last thing heard.
+        if ended {
+            mixer.quiet();
+            mixer.requests.notify(if outcome == Some(true) {
+                Cue::Won
+            } else {
+                Cue::Lost
+            });
+        } else if outcome.is_none() {
+            mixer.quiet();
+        }
+        mixer.play(dt, &settings);
+    } else if let Ok((transform, Projection::Orthographic(projection))) = camera.single() {
+        let listener = Listener {
+            center: transform.translation.truncate(),
+            half: projection.area.size() * 0.5,
+            zoom: projection.scale,
+        };
+        if mixer.scene.collect(
+            &session,
+            &selection,
+            &news,
+            fog.as_deref(),
+            farms.as_deref(),
+            &listener,
+            events.read(),
+            &mut mixer.requests,
+        ) {
+            mixer.score.battle();
+        }
+        for Told(cue) in told.read() {
+            mixer.requests.notify(*cue);
+        }
+        if spoken {
+            mixer.requests.notify(Cue::Chat);
+        }
+        if let Some(info) = session.info.as_ref() {
+            mixer.nature.listen(
+                dt,
+                session.seed,
+                info.map(),
+                info.nodes(),
+                fog.as_deref(),
+                &listener,
+                sun.map_or(12.0, |sun| sun.hour()),
+                &mut mixer.requests,
+            );
+        }
+        mixer.play(dt, &settings);
+    }
+    // Discard unread events on a seek, first frame or missing camera.
+    events.clear();
+    told.clear();
+    // Arms and engines are fetched once anyone in the match may have them.
+    let latest = session
+        .info
+        .as_ref()
+        .and_then(|info| info.eras().map(|(_, era)| era).max())
+        .unwrap_or(1);
+    mixer.sync_clips(
+        &server,
+        &clips,
+        mixer.score.piece(era),
+        &settings,
+        in_game && !loading.waiting(),
+        latest,
+    );
+    // The score, too, leaves room for what the player must hear.
+    let level = music::volume(&settings, paused) * (1.0 - 0.3 * mixer.hush);
+    if let Some(output) = mixer.output.as_mut() {
+        mixer.score.update(output, dt, era, level);
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    fn fixture(keys: &[&str]) -> (Mixer, rodio::mixer::MixerSource) {
+        let (mut out, samples) = Output::offline();
+        for key in keys {
+            out.prepare_fixture(key);
+        }
+        (
+            Mixer {
+                output: Some(out),
+                ..Mixer::default()
+            },
+            samples,
+        )
+    }
+
+    fn menu() -> (App, rodio::mixer::MixerSource) {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::asset::AssetPlugin::default(),
+            SoundPlugin,
+        ))
+        .insert_non_send(SimSession::default())
+        .insert_resource(State::new(GameState::MainMenu))
+        .init_resource::<Settings>()
+        .init_resource::<SettingsMenu>()
+        .init_resource::<MatchArtLoading>()
+        .init_resource::<SelectionState>()
+        .init_resource::<BattleNews>()
+        .init_resource::<Tips>();
+        let (output, samples) = Output::offline();
+        app.world_mut().non_send_mut::<Mixer>().output = Some(output);
+        (app, samples)
+    }
+
+    fn wait_for_clips(app: &mut App, keys: &[&str]) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            app.update();
+            let mixer = app.world().non_send::<Mixer>();
+            assert_eq!(mixer.bank.clips.len(), keys.len());
+            if keys.iter().all(|&key| mixer.bank.clips[key].is_none()) {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "clips did not load: {keys:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn the_menu_loads_only_its_theme_and_mute_stops_it() {
+        let (mut app, mut samples) = menu();
+        wait_for_clips(&mut app, &[music::theme(1)]);
+        assert!(samples.by_ref().take(64000).any(|s| s != 0.0));
+        app.world_mut().resource_mut::<Settings>().muted = true;
+        app.update();
+        assert!(samples.skip(4096).take(64000).all(|s| s == 0.0));
+    }
+
+    #[test]
+    fn switching_from_master_to_effects_plays_one_chime_then_restores_the_score() {
+        let (mut app, mut samples) = menu();
+        app.world_mut().resource_mut::<SettingsMenu>().open = true;
+        wait_for_clips(&mut app, &["hearth"]);
+        app.world_mut()
+            .resource_mut::<AudioPreview>()
+            .toggle(Sample::Master);
+        wait_for_clips(&mut app, &["hearth", "market", "research"]);
+        app.world_mut()
+            .resource_mut::<AudioPreview>()
+            .toggle(Sample::Effects);
+        app.update();
+        assert!(samples.by_ref().skip(4096).take(64000).any(|s| s != 0.0));
+        // Neither music nor the longer Market cue should be audible after
+        // the chime, until the next mix detects its end and restores music.
+        assert!(samples.by_ref().skip(128000).take(4096).all(|s| s == 0.0));
+        app.update();
+        assert_eq!(app.world().resource::<AudioPreview>().active(), None);
+        assert!(samples.by_ref().take(64000).any(|s| s != 0.0));
+    }
+
+    #[test]
+    fn previews_stop_on_toggle_timeout_close_mute_and_zero_gain() {
+        use bevy::time::TimeUpdateStrategy;
+        use std::time::Duration;
+
+        let (mut app, _samples) = menu();
+        app.world_mut().resource_mut::<SettingsMenu>().open = true;
+        app.world_mut().resource_mut::<Settings>().music_volume = 0.0;
+        let toggle = |app: &mut App| {
+            app.world_mut()
+                .resource_mut::<AudioPreview>()
+                .toggle(Sample::Ambience);
+            app.update();
+        };
+        let active = |app: &App| app.world().resource::<AudioPreview>().active();
+        toggle(&mut app);
+        wait_for_clips(&mut app, &["market"]);
+        assert_eq!(active(&app), Some(Sample::Ambience));
+        toggle(&mut app);
+        assert_eq!(active(&app), None);
+
+        toggle(&mut app);
+        app.world_mut().resource_mut::<SettingsMenu>().open = false;
+        app.update();
+        assert_eq!(active(&app), None);
+        app.world_mut().resource_mut::<SettingsMenu>().open = true;
+
+        toggle(&mut app);
+        app.world_mut().resource_mut::<Settings>().muted = true;
+        app.update();
+        assert_eq!(active(&app), None);
+        app.world_mut().resource_mut::<Settings>().muted = false;
+
+        toggle(&mut app);
+        app.world_mut().resource_mut::<Settings>().ambience_volume = 0.0;
+        app.update();
+        assert_eq!(active(&app), None);
+
+        app.world_mut().resource_mut::<Settings>().ambience_volume = 1.0;
+        toggle(&mut app);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(9)));
+        app.update();
+        assert_eq!(active(&app), None);
+    }
+
+    #[test]
+    fn strongest_in_a_volley_plays_once_on_its_own_side() {
+        let (mut mixer, mut samples) = fixture(&["bow"]);
+        let settings = Settings::default();
+        for i in 1..=200 {
+            mixer.requests.offer(
+                Cue::Bow,
+                Source {
+                    volume: i as f32 / 200.,
+                    pan: if i == 200 { 1.0 } else { -1.0 },
+                },
+            );
+        }
+        mixer.play(0.01, &settings);
+        mixer.requests.notify(Cue::Bow);
+        mixer.play(0.05, &settings);
+        assert_eq!(mixer.voices.len(), 1);
+        assert_eq!(mixer.reduction, 0.0);
+        let stereo: Vec<_> = samples.by_ref().take(10000).collect();
+        assert!(stereo.iter().step_by(2).all(|s| s.abs() < 0.0001));
+        assert!(stereo.iter().skip(1).step_by(2).any(|s| s.abs() > 0.04));
+        mixer.play(
+            0.01,
+            &Settings {
+                effects_volume: 0.,
+                ..settings
+            },
+        );
+        assert!(mixer.voices.is_empty());
+    }
+
+    /// Every take of every effect, ready to play.
+    fn everything() -> Vec<&'static str> {
+        Cue::all().flat_map(|c| c.files().iter().copied()).collect()
+    }
+
+    fn full_volume() -> Settings {
+        Settings {
+            master_volume: 1.0,
+            music_volume: 1.0,
+            effects_volume: 1.0,
+            ambience_volume: 1.0,
+            ..Settings::default()
+        }
+    }
+
+    fn heard(mixer: &Mixer, part: Part) -> Vec<Cue> {
+        let cues = mixer.voices.iter().map(|p| p.cue);
+        cues.filter(|cue| cue.part() == part).collect()
+    }
+
+    #[test]
+    fn a_full_volume_volley_leaves_headroom_for_overlapping_alerts() {
+        let mut keys = everything();
+        keys.push(music::BATTLE);
+        let (mut mixer, mut samples) = fixture(&keys);
+        let settings = full_volume();
+        let _music = mixer
+            .output
+            .as_mut()
+            .unwrap()
+            .play(music::BATTLE, 0.58, 0., 1.)
+            .unwrap();
+        for cue in Cue::all().filter(|cue| !cue.alert()) {
+            mixer.requests.notify(cue);
+        }
+        mixer.play(1. / 60., &settings);
+        assert!(samples.by_ref().take(1066).all(|s| s.abs() < 1.0));
+        for cue in [Cue::Alarm, Cue::Age, Cue::Order, Cue::Research] {
+            mixer.requests.notify(cue);
+        }
+        mixer.play(1. / 60., &settings);
+        assert!(mixer.voices.len() >= 11);
+        assert!(mixer.reduction > 0.25);
+        assert!(samples.by_ref().take(32000 * 8).all(|s| s.abs() < 1.0));
+        mixer.play(0.5, &settings);
+        assert_eq!(mixer.reduction, 0.);
+    }
+
+    #[test]
+    fn a_battle_leaves_room_for_the_alarm_and_does_not_queue_missed_sounds() {
+        let (mut mixer, _samples) = fixture(&everything());
+        for cue in Cue::all().filter(|cue| !cue.alert()) {
+            mixer.requests.notify(cue);
+        }
+        mixer.play(0.02, &Settings::default());
+        // One of each kind of arms.
+        assert_eq!(heard(&mixer, Part::Battle).len(), 8);
+        assert!(mixer.requests.best.is_empty());
+        mixer.requests.notify(Cue::Alarm);
+        mixer.play(0.02, &Settings::default());
+        assert_eq!(heard(&mixer, Part::News), [Cue::Alarm]);
+        mixer.quiet();
+        assert!(mixer.voices.is_empty() && mixer.cooldowns.is_empty());
+    }
+
+    #[test]
+    fn an_army_with_all_sorts_of_arms_is_heard_no_more_often_than_one_with_one() {
+        let half_a_minute = |arms: &[Cue]| {
+            let (mut mixer, mut samples) = fixture(&everything());
+            for i in 0..30 * 20 {
+                mixer.requests.notify(arms[i % arms.len()]);
+                mixer.play(0.05, &Settings::default());
+                samples.by_ref().take(3200).for_each(drop);
+            }
+            mixer.log
+        };
+        let swords = half_a_minute(&[Cue::Clash]);
+        let all = half_a_minute(&[Cue::Clash, Cue::Spear, Cue::Bayonet]);
+        assert!(all.len() <= swords.len(), "{} {}", all.len(), swords.len());
+        for cue in [Cue::Clash, Cue::Spear, Cue::Bayonet] {
+            assert!(all.contains(&cue), "{cue:?}");
+        }
+    }
+
+    #[test]
+    fn news_is_told_one_piece_at_a_time_and_only_what_matters_waits() {
+        let (mut mixer, _samples) = fixture(&everything());
+        let settings = Settings::default();
+        // All at once: a city lost under attack, an age reached, a
+        // technology in, a farm finished and a soldier trained.
+        for cue in [
+            Cue::Trained,
+            Cue::Built,
+            Cue::Research,
+            Cue::Age,
+            Cue::Alarm,
+            Cue::Fallen,
+        ] {
+            mixer.requests.notify(cue);
+        }
+        let mut told = Vec::new();
+        for _ in 0..80 {
+            mixer.play(0.1, &settings);
+            for cue in heard(&mixer, Part::News) {
+                if !told.contains(&cue) {
+                    told.push(cue);
+                }
+            }
+        }
+        assert_eq!(told, [Cue::Fallen, Cue::Alarm, Cue::Age, Cue::Research]);
+        assert!(mixer.news.is_empty());
+        // With nothing else to say, the small things are said.
+        mixer.voices.clear();
+        mixer.requests.notify(Cue::Built);
+        mixer.play(0.1, &settings);
+        assert_eq!(heard(&mixer, Part::News), [Cue::Built]);
+    }
+
+    #[test]
+    fn the_rest_of_the_mix_steps_back_for_news_and_returns() {
+        let (mut mixer, _samples) = fixture(&everything());
+        let settings = Settings::default();
+        mixer.play(0.1, &settings);
+        assert_eq!(mixer.hush, 0.0);
+        mixer.requests.notify(Cue::Alarm);
+        for _ in 0..4 {
+            mixer.play(0.1, &settings);
+        }
+        assert!(mixer.hush > 0.9);
+        mixer.voices.clear();
+        for _ in 0..60 {
+            mixer.play(0.1, &settings);
+        }
+        assert_eq!(mixer.hush, 0.0);
+    }
+
+    #[test]
+    fn a_big_town_is_no_louder_than_a_small_one_and_all_its_trades_are_heard() {
+        let settings = Settings::default();
+        let trades = [
+            Cue::Chop,
+            Cue::Pick,
+            Cue::Build,
+            Cue::Mill,
+            Cue::Market,
+            Cue::Forge,
+            Cue::Pigs,
+        ];
+        let minute = |trades: &[Cue]| {
+            let (mut mixer, mut samples) = fixture(&everything());
+            for _ in 0..60 * 20 {
+                for &cue in trades {
+                    mixer.requests.notify(cue);
+                }
+                mixer.play(0.05, &settings);
+                assert!(heard(&mixer, Part::Work).len() <= 3);
+                samples.by_ref().take(3200).for_each(drop);
+            }
+            let mut counted = HashMap::<Cue, u32>::new();
+            for &cue in &mixer.log {
+                *counted.entry(cue).or_default() += 1;
+            }
+            counted
+        };
+        let town = minute(&trades);
+        assert_eq!(town.len(), trades.len(), "{town:?}");
+        assert!(town.values().all(|&n| n >= 1), "{town:?}");
+        let all: u32 = town.values().sum();
+        assert!((13..=22).contains(&all), "{all} a minute: {town:?}");
+        // One camp by itself keeps its own slower time.
+        let camp = minute(&[Cue::Chop]);
+        assert!((7..=12).contains(&camp[&Cue::Chop]), "{camp:?}");
+    }
+
+    #[test]
+    fn a_cue_never_repeats_a_take_and_plays_another_while_one_is_missing() {
+        let (mut mixer, _samples) = fixture(&["chop", "chop_3"]);
+        let settings = Settings::default();
+        let mut takes = Vec::new();
+        for _ in 0..24 {
+            mixer.voices.clear();
+            mixer.cooldowns.clear();
+            mixer.turn = 0.0;
+            mixer.requests.notify(Cue::Chop);
+            mixer.play(0.1, &settings);
+            takes.push(mixer.takes[&Cue::Chop]);
+        }
+        // The second never arrived.
+        assert!(takes.iter().all(|&take| take != 1));
+        assert!(takes.contains(&0) && takes.contains(&2));
+        let (mut mixer, _samples) = fixture(&everything());
+        let mut last = None;
+        for _ in 0..24 {
+            mixer.voices.clear();
+            mixer.cooldowns.clear();
+            mixer.requests.notify(Cue::Bow);
+            mixer.play(0.1, &settings);
+            assert_ne!(last, mixer.takes.get(&Cue::Bow).copied());
+            last = mixer.takes.get(&Cue::Bow).copied();
+        }
+    }
+
+    #[test]
+    fn everything_shipped_is_used_and_stays_small() {
+        let used: std::collections::HashSet<_> = everything()
+            .into_iter()
+            .chain(music::TRACKS)
+            .chain(nature::BEDS.iter().map(|bed| bed.file))
+            .collect();
+        let mut bytes = 0;
+        for file in std::fs::read_dir("assets/audio").unwrap() {
+            let file = file.unwrap();
+            let name = file.file_name().into_string().unwrap();
+            let key = name.strip_suffix(".mp3").expect("only MP3s");
+            assert!(used.contains(key), "{name} is never played");
+            bytes += file.metadata().unwrap().len();
+        }
+        assert!(bytes < 20 << 20, "{bytes} bytes of audio");
+    }
+}
