@@ -1,0 +1,6 @@
+again|cp -a bin/main bin/again; STILL=20 MORE="DESK_SETTLE=6 DESK_POOL=2,2,1 DESK_SINGLE=main,extract,render,graph" SCALE=1 hooks/pairs.sh main again
+ground|STILL=20 MORE="DESK_SETTLE=6 DESK_POOL=2,2,1 DESK_SINGLE=main,extract,render,graph" SCALE=1 hooks/pairs.sh main ground
+straight|STILL=20 MORE="DESK_SETTLE=6 DESK_POOL=2,2,1 DESK_SINGLE=main,extract,render,graph" SCALE=1 hooks/pairs.sh main straight
+all|STILL=20 MORE="DESK_SETTLE=6 DESK_POOL=2,2,1 DESK_SINGLE=main,extract,render,graph" SCALE=1 hooks/pairs.sh main all
+shaders|cp -a bin/main bin/leaner; cp variants/leaner/*.wesl bin/leaner/assets/shaders/; STILL=20 MORE="DESK_SETTLE=6 DESK_POOL=2,2,1 DESK_SINGLE=main,extract,render,graph" SCALE=1 hooks/pairs.sh main leaner
+window|export DISPLAY=:99; (Xvfb :99 -screen 0 1600x1000x24 >/dev/null 2>&1 &); sleep 2; (openbox >/dev/null 2>&1 &); sleep 1; export GITHUB_ACTIONS=true; hooks/resize.sh results/window-linux.txt main all straight; cat results/window-linux.txt
