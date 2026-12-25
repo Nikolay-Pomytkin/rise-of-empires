@@ -54,9 +54,8 @@ const TEXELS: usize = 4;
 /// loads some hundreds of sheets.
 const PALETTES: u32 = 1024;
 
-/// The first two places are taken. Nothing is drawn at the first.
-const NOTHING: u16 = 0;
-/// The shadow where a unit touches the ground: no picture at all.
+/// The first two places are taken. Nothing is drawn at the first, and at this
+/// one the shadow where a unit touches the ground: no picture at all.
 const SHADOW: u16 = 1;
 
 /// The album gets more layers rather than let go of what somebody was drawn
@@ -923,7 +922,7 @@ mod tests {
         // They are of one sheet, and so of one palette.
         assert_eq!(album.news.palettes.len(), 1);
         // Nobody ever has the first place, where there is nothing.
-        assert!(!album.keep(NOTHING, 0));
+        assert!(!album.keep(0, 0));
     }
 
     /// Looks of `side` texels a side, new ones each time.
