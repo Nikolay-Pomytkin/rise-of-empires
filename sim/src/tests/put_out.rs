@@ -4,6 +4,7 @@
 
 use super::combat::{entity, order, status};
 use super::economy::{snapshot, step, ME};
+use super::spawn_finished;
 use crate::components::LastHit;
 use crate::*;
 use shared::*;
@@ -111,4 +112,50 @@ fn whoever_has_won_can_no_longer_give_up() {
     assert_eq!(status(&runtime, THIRD), PlayerStatus::Won);
     let world = snapshot(&runtime);
     assert!(world.entities.iter().any(|e| e.owner == Some(THIRD)));
+}
+
+/// Another city for player 1, far from the first.
+fn another_city(runtime: &mut SimRuntime, bases: &[SkirmishLayout]) -> EntityId {
+    let town = runtime.building_def(BuildingType::TownCenter).unwrap();
+    let town = town.clone();
+    let (sx, sz) = bases[0].start;
+    let map = runtime.map();
+    let away = map.nearest_land(sx - 2.0 * BORDER_RADIUS, sz, 10);
+    let city = spawn_finished(runtime, &town, ME, away.expect("land for another city"));
+    step(runtime, 1);
+    city
+}
+
+#[test]
+fn a_capital_taken_twice_puts_its_first_owner_out_with_other_cities_left() {
+    let (mut runtime, bases) = match_of(3, VictoryCondition::Capital);
+    let other = another_city(&mut runtime, &bases);
+    let capital = bases[0].town_center;
+    take(&mut runtime, &[(capital, SECOND)]);
+    step(&mut runtime, 200);
+    take(&mut runtime, &[(capital, THIRD)]);
+    step(&mut runtime, 20 * 62);
+    // Whoever holds their capital in the end gets the rest.
+    assert_eq!(status(&runtime, ME), PlayerStatus::Defeated);
+    assert_eq!(owner(&runtime, other), Some(THIRD));
+    nobody_out_owns_anything(&runtime);
+}
+
+#[test]
+fn a_capital_that_was_passed_on_can_still_be_taken_back_when_another_city_settles() {
+    let (mut runtime, bases) = match_of(3, VictoryCondition::Conquest);
+    let other = another_city(&mut runtime, &bases);
+    let capital = bases[0].town_center;
+    take(&mut runtime, &[(other, SECOND)]);
+    step(&mut runtime, 200);
+    take(&mut runtime, &[(capital, SECOND)]);
+    step(&mut runtime, 200);
+    take(&mut runtime, &[(capital, THIRD)]);
+    // The other has settled, the capital hasn't.
+    step(&mut runtime, 20 * 45);
+    let settling = |runtime: &SimRuntime, id| entity(runtime, id).unwrap().assimilating.is_some();
+    assert!(!settling(&runtime, other) && settling(&runtime, capital));
+    assert_eq!(status(&runtime, ME), PlayerStatus::Playing);
+    step(&mut runtime, 20 * 17);
+    assert_eq!(status(&runtime, ME), PlayerStatus::Defeated);
 }
