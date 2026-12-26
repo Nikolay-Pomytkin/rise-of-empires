@@ -74,7 +74,15 @@ impl SimRuntime {
     /// Initialize the runtime on a specific kind of map.
     pub fn init_with_map(tick_rate: u32, rng_seed: u64, map: MapKind) -> Self {
         let opening = shared::Opening::Waterside;
-        Self::init_for_players(tick_rate, rng_seed, map, 2, opening, false)
+        Self::init_for_players(
+            tick_rate,
+            rng_seed,
+            map,
+            2,
+            opening,
+            false,
+            shared::Geography::Varied,
+        )
     }
 
     /// Initialize the runtime on a map with a start position for each of
@@ -86,6 +94,7 @@ impl SimRuntime {
         players: u8,
         opening: shared::Opening,
         fair_starts: bool,
+        geography: shared::Geography,
     ) -> Self {
         let mut app = App::new();
         app.add_plugins(SimPlugin {
@@ -95,6 +104,7 @@ impl SimRuntime {
             players,
             opening,
             fair_starts,
+            geography,
         });
 
         Self {
@@ -196,6 +206,7 @@ impl SimRuntime {
             players,
             setup.opening,
             setup.fair_starts,
+            setup.geography,
         );
 
         // A match always seats two players, even when the second has no

@@ -1,0 +1,4 @@
+shared
+shared --ignored opening_sweep
+fmt
+lint
