@@ -119,6 +119,13 @@ fn classic_custom_rules_survive_setup_and_returning() {
     let mut view = Screen::new();
     view.click("Continue");
     view.click("Classic");
+    view.click("0");
+    assert!(view
+        .frame(vec![])
+        .1
+        .iter()
+        .any(|(s, _)| s.contains("Solo practice")));
+    view.click("1");
     view.click("Match rules");
     view.click("Stocked");
     view.click("10 min");

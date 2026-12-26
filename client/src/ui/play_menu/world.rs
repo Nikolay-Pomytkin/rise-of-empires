@@ -141,7 +141,11 @@ impl Setup {
         p.text(
             rules.at(0., 360., 524., 24.).left_center(),
             Align2::LEFT_CENTER,
-            draft.victory.describe(),
+            if draft.victory == VictoryCondition::Classic && draft.ai_opponents == 0 {
+                "Solo practice · Add an opponent to play for a Classic victory."
+            } else {
+                draft.victory.describe()
+            },
             FontId::proportional(16. * s),
             MUTED,
         );
