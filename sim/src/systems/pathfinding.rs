@@ -2350,18 +2350,27 @@ mod tests {
         let ship = Walker::default().on(Domain::Sea);
         for seed in [1, 7, 23, 99] {
             let map = GameMap::generate(MapKind::Riverlands, seed, 256);
-            // Centre of a single, undivided reach below the confluence.
-            let z = 50;
+            // Cut across the lower reach, whichever way the outlet faces.
+            let [dx, dz] = map.downstream();
+            let row = |u| (dx * 64 + dz * u, dz * 64 - dx * u);
             let channel: Vec<_> = (-256..=256)
-                .filter(|&x| map.river(x, z).flow != [0, 0])
+                .filter(|&u| {
+                    let (x, z) = row(u);
+                    map.river(x, z).flow != [0, 0]
+                })
                 .collect();
-            let x = channel[channel.len() / 2];
-            let goal = cell_of(x as f32, z as f32);
-            let route =
-                find_path(&map, &obstacles, &roads, &ship, cell_of(0., 240.), goal).unwrap();
+            let point = |u| {
+                let (x, z) = row(u);
+                (x as f32, z as f32)
+            };
+            let (x, z) = point(channel[channel.len() / 2]);
+            let goal = cell_of(x, z);
+            let sea = cell_of((dx * 248) as f32, (dz * 248) as f32);
+            let route = find_path(&map, &obstacles, &roads, &ship, sea, goal).unwrap();
             assert_eq!(route.last(), Some(&goal), "ship stopped short, seed {seed}");
-            let left = ((channel[0] - 1) as f32, z as f32);
-            let right = ((channel.last().unwrap() + 1) as f32, z as f32);
+            let left = point(channel[0] - 1);
+            let right = point(channel.last().unwrap() + 1);
+            assert!(map.is_land(left.0, left.1) && map.is_land(right.0, right.1));
             let across =
                 |domain| clear_line(&map, &obstacles, &Walker::default().on(domain), left, right);
             assert!(!across(Domain::Land));
@@ -2385,7 +2394,8 @@ mod tests {
                 .iter()
                 .all(|&cell| cell_free(&map, &obstacles, &Walker::default(), cell)));
             assert!(
-                walk.iter().any(|&(_, z)| z < -250),
+                walk.iter()
+                    .any(|&(x, z)| x * dx + z * dz < -90 * GRID_STEPS),
                 "walk must pass the sources"
             );
         }
@@ -3257,7 +3267,14 @@ mod tests {
             (MapKind::InlandSea, 4),
             (MapKind::TwinBays, 5),
         ] {
-            let map = GameMap::generate(kind, seed, 72);
+            // Keep the same twelve detours for the path cache cost comparison.
+            let setup = shared::SkirmishSetup {
+                map: kind,
+                fair_starts: false,
+                geography: shared::Geography::Original,
+                ..Default::default()
+            };
+            let map = GameMap::for_match(&setup, seed, 72);
             let (obstacles, roads) = scattered(&map, &mut next);
             let land = map.land_regions();
             let on = |cell: Cell| {

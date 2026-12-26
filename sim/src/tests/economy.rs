@@ -9,7 +9,7 @@ use shared::*;
 pub(super) const ME: PlayerId = PlayerId::PLAYER_1;
 
 pub(super) fn rich_runtime(seed: u64) -> (SimRuntime, SkirmishLayout) {
-    let mut runtime = SimRuntime::init(20, seed);
+    let mut runtime = SimRuntime::original_islands(20, seed);
     let layout = runtime.bootstrap_skirmish();
     runtime
         .sim_world_mut()

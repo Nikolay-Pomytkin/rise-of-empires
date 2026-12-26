@@ -77,6 +77,7 @@ fn an_army_and_another_island() -> (SimRuntime, Vec<EntityId>, (f32, f32)) {
         extra_humans: 1,
         // The tests know the land this seed gives without.
         fair_starts: false,
+        geography: shared::Geography::Original,
         ..SkirmishSetup::default()
     };
     let (mut runtime, bases) = SimRuntime::start_match(TICK_RATE, 31, &setup);
@@ -486,7 +487,7 @@ fn an_army_ordered_to_another_island_sets_off_at_once_and_stops_at_the_water() {
 fn a_scout_rounds_a_shore_corner_without_stepping_into_water() {
     // The path runs along x = -130.5. From just left of that line the
     // first diagonal step used to hit water and cancel the entire order.
-    let mut runtime = SimRuntime::init_with_map(TICK_RATE, 12345, MapKind::Islands);
+    let mut runtime = SimRuntime::original_islands(TICK_RATE, 12345);
     runtime.bootstrap_skirmish();
     let from = (-130.52422, -106.53658);
     let to = (-141., -95.);
@@ -928,8 +929,10 @@ fn an_army_and_the_far_side(
     kind: UnitType,
     count: usize,
 ) -> (SimRuntime, Vec<EntityId>, (f32, f32)) {
+    // These recorded routes put water between two armies at specific seeds.
     let setup = SkirmishSetup {
         map,
+        geography: shared::Geography::Original,
         ..SkirmishSetup::against_ai(1, AiDifficulty::Peaceful)
     };
     let (mut runtime, bases) = SimRuntime::start_match(TICK_RATE, seed, &setup);
