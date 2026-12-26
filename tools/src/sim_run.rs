@@ -57,6 +57,7 @@ pub fn simulate_skirmish(
     final_tick: u64,
     checkpoint_ticks: &[u64],
 ) -> Result<SimulationRecord, String> {
+    setup.rules.validate(setup.victory)?;
     let (mut runtime, _) = SimRuntime::start_skirmish(tick_rate, seed, setup);
     runtime.enqueue_commands(commands);
 

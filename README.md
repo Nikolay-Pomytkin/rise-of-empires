@@ -197,7 +197,7 @@ Citizens build everything and work in what they build:
 
 ### Ages and eras
 
-Eight ages, as in Rise of Nations: Ancient (where everyone starts), Classical, Medieval, Gunpowder, Enlightenment, Industrial, Modern and Information. Every two ages make an era (Antiquity, the Middle Ages, the Industrial era and the Modern era), which is the look of your buildings, soldiers, citizens and roads. Antiquity and the Middle Ages have a look per culture. The Industrial and Modern eras keep one for soldiers and for a city's main buildings (town center, library, university, market and temple). The rest looks the same everywhere: brick, slate and cast iron, then concrete, steel and glass, with ironclads, then tanks and destroyers, and citizens who work with the tools of their day (bow saws and sledges, then chainsaws and jackhammers). From the Industrial era riflemen, dragoons and castles fire bullets, and guns and warships shells.
+Eight ages, as in Rise of Nations: Ancient (the default start), Classical, Medieval, Gunpowder, Enlightenment, Industrial, Modern and Information. Every two ages make an era (Antiquity, the Middle Ages, the Industrial era and the Modern era), which is the look of your buildings, soldiers, citizens and roads. Antiquity and the Middle Ages have a look per culture. The Industrial and Modern eras keep one for soldiers and for a city's main buildings (town center, library, university, market and temple). The rest looks the same everywhere: brick, slate and cast iron, then concrete, steel and glass, with ironclads, then tanks and destroyers, and citizens who work with the tools of their day (bow saws and sledges, then chainsaws and jackhammers). From the Industrial era riflemen, dragoons and castles fire bullets, and guns and warships shells.
 
 - **Advancing:** at a library, one age after another. Finish the current level of any three of the four Library tracks to unlock the next age. You can return to the fourth track later, completing its earlier levels in order. Only current-age levels count. Pay the advance cost at the Library when you're ready. Each age raises the population cap and storage, and opens the next level of every Library line; the tooltip lists what an age opens.
 - **News:** everyone is told when any empire reaches an age, and louder when it enters a new era.
@@ -280,6 +280,7 @@ The warship bonuses of Elizabeth I, Yi Sun-sin and Peter I apply to both regular
   - **Conquest**: you are out once a city you lost has finished assimilating and you hold no other.
   - **Territory**: hold 60% of the settled land, with at least 4 cities, for 3 minutes. Settled land is all the land inside anyone's borders. Everyone is told when an empire holds enough of it and sees the time run down. Rivals stop the countdown by taking a city or by settling more land themselves, and the next one starts from 3 minutes. Nobody wins this way before minute 20: a countdown that starts early runs until then. A match with no opponents isn't won by land at all. A city you capture counts towards the 4 once it has assimilated. Losing every city still puts you out. Medium and Hard opponents settle for land in such a match and move to stop your countdown; Easy ones do neither.
   - **Wonders**: the first empire to hold 6 wonders wins, at the moment its sixth is finished; losing every city still puts you out. A city holds one wonder, so six wonders take six cities: your own (Civic research at a library allows five more than the one you start with, and the Hagia Sophia two more) or ones you capture, whose wonders count once the city has assimilated. The empires panel shows how many each empire holds, and everyone is told when an empire is one wonder short.
+  - **Classic** combines Capital’s one-minute recapture window with two public countdowns per empire. Hold 60% of settled land with at least four settled cities, or hold at least three more finished, settled wonders than the next empire. Each lead needs three minutes in total. Losing it pauses that clock. Regaining it resumes the time left. Land is checked each second and must still qualify at or after minute 20. Wonders are checked every tick. A tie goes to the last empire standing, then land, then wonders. Solo play has no winner. Hover an empire to see its clocks. Leaving a multiplayer seat permanently counts as resigning. Reconnecting within the grace period keeps your seat.
 
   A player who is out loses the rest of their cities to whoever took the last one, and everything else of theirs is removed. The last empire standing wins. If you lose or resign while at least two rivals are still playing, choose **Keep Watching** to spectate. Once an empire wins, the match ends for everyone. Spectators see the winner on the **Game Finished** screen.
 
@@ -315,6 +316,13 @@ Fog of war covers the map. Your units and buildings see around them (`sight` in 
 **Quick Battle** (main menu) starts straight away, leading a random empire under one of its leaders in a random colour, against the opponents last chosen in match settings.
 
 **Play Game** opens **Empire & Leader** the first time. Compare leaders, choose a colour and continue to **Match Setup**. Click the map to compare six layouts with the same opening and player count. Set the opponents, difficulty, victory condition, building requirements and goals, then choose **Start Game**.
+
+**Match rules** opens the same choices in Match Setup and in a lobby. The host sets them for everyone, including computer opponents. Guests can inspect them. Reset rules restores the defaults.
+
+- Start in Ancient and finish in Information by default. A later start grants all discoveries from earlier ages. Set both ages alike for a single-age game. Territory and Classic require a final age of Medieval or later, and Wonders requires Enlightenment or later, so Civic research can unlock enough cities. Selecting a victory condition or starting age raises the final age if necessary.
+- Standard starts with 200 food and 300 wood plus the empire’s bonus. Stocked adds 250 of every resource and Rich adds 500.
+- Initial peace is off by default. Choose 5 or 10 minutes to move and build without attacks, attrition or captures. The time left appears over the map.
+- Normal economy uses the usual rates. Fast doubles regular income from work, fishing, merchants, trade, taxes and tribute. It halves research and advance times, rounding up to a tick. Movement, training, construction, rewards and victory clocks keep their usual pace.
 
 Next time, Play Game goes straight to Match Setup with your last custom choices and a new map seed. **Change** lets you switch rulers. **Load Game** is available on either screen. Loading a save, playing a quick battle or leaving without starting keeps the previous custom choices.
 
@@ -369,7 +377,7 @@ There is no password. Each copy of the game makes a random key the first time it
 ### Headless simulation
 
 ```bash
-cargo run -p tools --bin headless_sim -- <ticks> <seed> [commands.ron] [--ai <0-7>] [--difficulty <easy|medium|hard>] [--victory <capital|conquest|territory|wonders>] [--no-requirements] [--no-goals]
+cargo run -p tools --bin headless_sim -- <ticks> <seed> [commands.ron] [--ai <0-7>] [--difficulty <easy|medium|hard>] [--victory <capital|conquest|territory|wonders|classic>] [--start-age <1-8>] [--final-age <1-8>] [--stock <standard|stocked|rich>] [--peace <0|5|10>] [--fast-economy] [--no-requirements] [--no-goals]
 ```
 
 The runner boots `SimRuntime`, spawns the skirmish, steps the requested ticks, and prints each player's totals and the snapshot hash. `--ai` adds computer opponents, which play as the run goes.

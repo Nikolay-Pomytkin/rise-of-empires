@@ -1504,7 +1504,7 @@ fn technologies(data: &Data) -> Page {
     let mut storage = 0;
     for age in ages {
         let (price, time) = if age.order == 1 {
-            ("Where everyone starts".to_owned(), "—".to_owned())
+            ("Default starting age".to_owned(), "—".to_owned())
         } else {
             (cost(&age.cost), seconds(age.advance_time_ticks))
         };
