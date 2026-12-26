@@ -9,6 +9,30 @@ use serde::{Deserialize, Serialize};
 use crate::commands::UnitType;
 use crate::resources::ResourceType;
 
+/// The four independent projects at the end of Library research.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum LibraryProject {
+    StrategicShield,
+    WorldFederation,
+    GlobalProsperity,
+    Automation,
+}
+
+impl LibraryProject {
+    pub const ALL: [Self; 4] = [
+        Self::StrategicShield, Self::WorldFederation, Self::GlobalProsperity, Self::Automation,
+    ];
+
+    pub fn track(self) -> &'static str {
+        match self {
+            Self::StrategicShield => "military",
+            Self::WorldFederation => "civic",
+            Self::GlobalProsperity => "commerce",
+            Self::Automation => "science",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Effect {
     /// Bonus to gather rate for a resource type (percentage)
@@ -96,6 +120,8 @@ pub enum Effect {
     /// The holder's land units move `percent` faster while they are on
     /// water (rowing, once they have a dockyard). Ships are not land units.
     WaterSpeed { percent: u32 },
+    /// Library only. Requires every level of all four tracks.
+    Project(LibraryProject),
 }
 
 impl Effect {
@@ -171,6 +197,12 @@ impl Effect {
             Effect::WaterSpeed { percent } => {
                 format!("Land units move {percent}% faster on water")
             }
+            Effect::Project(project) => match project {
+                LibraryProject::StrategicShield => "Buildings take 75% less bomb damage",
+                LibraryProject::WorldFederation => "Instant settlement of ordinary buildings",
+                LibraryProject::GlobalProsperity => "Workers produce 25% more",
+                LibraryProject::Automation => "Units train in half the time",
+            }.to_owned(),
             Effect::FreeUnit { .. }
             | Effect::UnitUpgrade { .. }
             | Effect::UnlockUnit { .. }

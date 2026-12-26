@@ -1151,6 +1151,30 @@ mod tests {
     }
 
     #[test]
+    fn project_orders_and_completed_research_reach_the_other_end() {
+        let data = sim::GameData::embedded();
+        let tree = &data.tech_tree;
+        let mut before = a_world();
+        before.players[0].current_age = AgeId::new("information_age");
+        before.players[0].researched_techs = tree.techs.iter().filter(|t| t.library_level()).map(|t| t.id.clone()).collect();
+        for tech in tree.techs.iter().filter(|t| t.project().is_some()) {
+            let message = crate::ClientMessage::Command(GameCommand::ResearchTech {
+                building: EntityId(42),
+                tech_id: shared::TechId::new(&tech.id),
+            });
+            let order: crate::ClientMessage = crate::decode(&crate::encode(&message)).unwrap();
+            let crate::ClientMessage::Command(GameCommand::ResearchTech { tech_id, .. }) = order else { panic!("missing project") };
+            let mut after = before.clone();
+            after.players[0].researched_techs.push(tech_id.0);
+            let (client, _) = sent(&before, &after);
+            same(&client, &after);
+            let mods = sim::Modifiers::of_snapshot(&client.players[0], &client.entities, &data);
+            assert!(mods.has_project(tech.project().unwrap()));
+            before = after;
+        }
+    }
+
+    #[test]
     fn every_change_to_a_player_is_carried_and_small() {
         let changes: Vec<Change<PlayerSnapshot>> = vec![
             // Someone brought food home and gold was spent.
