@@ -5,7 +5,7 @@ use bevy_ecs::prelude::*;
 use shared::{PlayerStatus, SiloState, BLAST_DAMAGE, BLAST_RADIUS};
 
 use crate::components::*;
-use crate::{SimWorld, TickScheduler};
+use crate::{PlayerModifiers, SimWorld, TickScheduler};
 
 /// Hit friends and foes alike. As in a raid, those inside are sheltered
 /// and a finished town cannot be taken by a strike. Death handles the
@@ -13,11 +13,13 @@ use crate::{SimWorld, TickScheduler};
 pub fn missile_system(
     mut commands: Commands,
     sim: Res<SimWorld>,
+    modifiers: Res<PlayerModifiers>,
     clock: Res<TickScheduler>,
     mut exposed: Query<
         (
             Entity,
             &SimPosition,
+            Option<&Owner>,
             &mut Health,
             Has<Building>,
             Has<TownCenter>,
@@ -34,17 +36,23 @@ pub fn missile_system(
         .filter(|s| s.impact == clock.tick())
     {
         let (x, z) = shot.target;
-        for (entity, at, mut hp, building, town, wonder, site) in &mut exposed {
+        for (entity, at, owner, mut hp, building, town, wonder, site) in &mut exposed {
             let (dx, dz) = (at.x - x as f32, at.z - z as f32);
             if dx * dx + dz * dz > BLAST_RADIUS * BLAST_RADIUS || (wonder && !site) || hp.is_dead()
             {
                 continue;
             }
-            let damage = if town && !site {
-                BLAST_DAMAGE.min(hp.current.saturating_sub(shared::city_floor(hp.max)))
-            } else {
-                BLAST_DAMAGE
-            };
+            let mut damage = BLAST_DAMAGE;
+            // The same defence as for bombs. It belongs to the building's
+            // owner at impact, even when the ground has changed hands.
+            if let Some(owner) = owner.filter(|_| building) {
+                damage = modifiers
+                    .get(owner.player_id)
+                    .incoming_strike(damage, owner.player_id != shot.owner);
+            }
+            if town && !site {
+                damage = damage.min(hp.current.saturating_sub(shared::city_floor(hp.max)));
+            }
             if damage > 0 {
                 hp.damage(damage);
                 if building {

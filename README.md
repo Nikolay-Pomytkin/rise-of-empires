@@ -203,7 +203,7 @@ Eight ages, as in Rise of Nations: Ancient (where everyone starts), Classical, M
 - **Advancing:** at a library, one age after another. Finish the current level of any three of the four Library tracks to unlock the next age. You can return to the fourth track later, completing its earlier levels in order. Only current-age levels count. Pay the advance cost at the Library when you're ready. Each age raises the population cap and storage, and opens the next level of every Library line; the tooltip lists what an age opens.
 - **News:** everyone is told when any empire reaches an age, and louder when it enters a new era.
 - **Library projects** unlock in the Information Age when all 32 levels of Military, Civic, Commerce and Science are complete. Finish any skipped levels. Other buildings’ upgrades are optional. The four projects replace the tracks on the card and have their own row in the Tree. Research each once in any order, with the usual Science discounts.
-  - **Strategic Shield** cuts enemy air strike damage to your cities and buildings by 75%.
+  - **Strategic Shield** cuts damage to your cities and buildings from enemy bombs and nuclear strikes by 75%. It leaves troops in the open exposed. Missiles still count against the shared launch limit.
   - **World Federation** settles captured buildings immediately, including those already assimilating. Town centers and wonders keep their usual countdowns.
   - **Global Prosperity** raises output from workplaces, fishing boats and camped merchants by 25% after other bonuses. Storage limits still apply.
   - **Automation** halves unit training time after other bonuses, including the time left on orders already underway.
