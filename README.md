@@ -187,6 +187,7 @@ Citizens build everything and work in what they build:
 - **Refinery** (one per city, from the Industrial Age, once you have an oil well): the oil wells anywhere on its city's lands, out to the borders, pump 25% more. It stores 300 more oil, and its two upgrades raise the bonus to 50% and 100%, in every city with a refinery.
 - **Airfield** (one per city, from the Industrial Age, once you have an oil well; 300 wood, 200 stone, 100 gold): trains squadrons and is home to 3 of them. See [Aircraft](#aircraft).
 - **Anti-Air Gun** (from the Industrial Age; 80 wood, 120 stone): shoots at the nearest aircraft within 9 tiles, and at nothing else. From the Modern Age it hits harder and reaches 11. Selected, it shows how far.
+- **Missile Silo** (Modern Age, General Staff, one per city) costs 600 stone, 400 gold and 200 oil. See [Nuclear strikes](#nuclear-strikes).
 - **Gold, knowledge and oil** pay for later research and units: knowledge from the Classical Age's Library research and the Medieval Age's advance on, gold from the Gunpowder Age's (and for warships, merchants and most wonders), oil from the Modern Age's and for the Modern era's soldiers.
 - **Storage:** each city stores 500 each of food, wood and stone and 300 each of gold, knowledge and oil, plus what every age reached and Commerce research add. Whatever workers produce past the limit is lost. What you get back for a cancelled unit or research is paid in full, past the limit too; for a foundation you take back, only as far as your stores have room.
 - **Resource bar** (top left): each resource's stock, its limit, and what comes in per minute (from your workers, and from a wonder that pays one). It turns red when full. Hover an icon for its name and details.
@@ -365,6 +366,16 @@ An airfield trains **Biplane Squadrons** (60 food, 140 gold and 60 oil for three
 - **Losing an airfield:** the squadrons on the ground are lost with it, whether it is destroyed or captured. Those in the air make for your nearest other airfield with room, or circle for 20 seconds in case one comes free, and are lost.
 
 Medium and Hard opponents fly as well (see below), and put up guns once they know that your squadrons can reach them.
+
+### Nuclear strikes
+
+Research **General Staff** at the Library in the Modern Age. Select citizens, open **Military** and build a **Missile Silo**. Choose **Prepare** to spend 500 gold, 300 knowledge and 250 oil. After 90 seconds, one missile is ready. It waits for your orders. Computer opponents never launch.
+
+Choose **Target** and click explored ground. The ring shows the area at risk. Click again to move it, or right-click or press **Esc** to cancel. Confirm on the silo with **Launch**. Everyone sees the target and has 12 seconds to move. You cannot recall the missile. Losing a silo destroys its load but leaves a missile in flight. After launch, the silo takes 120 seconds before it can prepare another.
+
+The strike deals 2,400 damage to exposed units and buildings centred within 9 tiles, including your own. Finished wonders are safe. A strike cannot take a city or reduce it below a quarter of its health.
+
+**All empires share a launch limit.** Start with two more launches than starting empires, with at least five. The final button reads **End match**. Once confirmed, the last strike lands and everyone draws. No victory can pre-empt it.
 
 ### Usage reports
 
