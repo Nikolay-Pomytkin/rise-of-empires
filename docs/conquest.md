@@ -1,6 +1,8 @@
 # Conquest campaign
 
-**Draft.** Conquest is a single-player campaign across a world map. The first change covers the board, opening positions, world clock, expedition previews and capture rules. There is no playable menu entry yet. The existing Conquest victory condition still means taking every city in a single skirmish.
+**Playable draft.** Choose **Conquest** on the main menu. Pick a ruler and a starting position, then choose **Begin campaign**. You can also load a named save or continue the last campaign. The existing Conquest victory condition still means taking every city in a single skirmish.
+
+![Historical starting positions with Rome selected](menu/conquest-world.webp)
 
 ## Decisions
 
@@ -25,15 +27,21 @@ Historical starts are deliberately close. In Europe the player can start a war i
 
 Shuffled starts reject a draw that blocks off neutral ground behind another capital. For instance, capitals in both the East Indies and the Central Andes would isolate Australasia. If repeated draws cannot find a valid layout, use the checked homeland sites with the empires randomly reassigned.
 
-Each territory has a challenge for when it starts neutral. The proposed short missions are Settle (establish a second city) and Hold (defend an outpost through a raid). A stronghold needs a longer assault. An empire occupying a province always takes precedence over its neutral challenge. Capital sites stay on the map throughout the campaign. If Rome takes Gaul and Spain later captures Gaul, Rome still holds Italy and its other territories. Spain would have to take Italy to annex Rome.
+Each territory has a challenge for when it starts neutral. Settle supplies the charter and materials to build a second city. Hold gives you four minutes to weather two raids and retain control of your capital. A stronghold needs a longer assault. An empire occupying a province always takes precedence over its neutral challenge. Capital sites stay on the map throughout the campaign. If Rome takes Gaul and Spain later captures Gaul, Rome still holds Italy and its other territories. Spain would have to take Italy to annex Rome.
 
 ### A first campaign as Rome
 
 1. Look west. Gaul is a rival capital and a direct land invasion. Cross the Mediterranean instead and the Maghreb offers a route to West Africa and the Nile. Or turn north into the Rhine to threaten Gaul from two sides.
-2. Pick the Rhine. The short mission there is to hold a position. The battle preview should explain the terrain, stakes, defending strength and neighboring armies before the player commits. The Maghreb instead has a stronghold.
-3. End the offensive. Resolve rival moves and let the player deal with incoming attacks. Display the changes to ownership, armies and income before asking for another decision.
+2. Pick the Rhine. The short mission there is to hold a position. Compare the forecast with Gaul. Select **Commit attack** to spend the turn’s attack, then **Fight battle** to deploy. The Maghreb instead has a stronghold.
+3. Select **End turn**. Choose **Log** in the top bar to see rival moves. A rival invasion waits for your decision. Fight it yourself or choose **Auto defend** with the displayed chance of holding.
 4. On turn three a battle can reach Classical. Even after an advance in that battle, another defense that turn still begins in Ancient. Turn four starts the whole world in Classical and allows Medieval. From turn 22 onward all battles stay in Information.
 5. Keep the option to strike directly at enemy capitals. Neutral ground has to earn a detour by changing the next battle, opening a route or protecting a flank.
+
+![Comparing routes from Italy and previewing the attack on Gaul](menu/conquest-expedition.webp)
+
+In this example, France invades Italy from the Rhine on turn eight. Its army in Gaul supports the attack. Rome can fight for its capital or take a 56% chance of holding it automatically.
+
+![The decision to defend Italy or resolve the invasion automatically](menu/conquest-defense.webp)
 
 ## What the reference teaches
 
@@ -53,31 +61,38 @@ The [campaign retrospective](https://www.gamedeveloper.com/design/ruling-the-wor
 | Defending becomes a chore | Stage two incoming attacks after a hard offensive. | Show the likely loss and explain which forces can help before offering automatic defense. Keep a link to each result on the world map. |
 | One campaign corrupts another | Save before invading. Win and save again, then load the first file and lose. | The two files must resume with their own territories, clock and armies, and neither can overwrite a skirmish save. |
 
-## How to build it
+## Playing a turn
 
-### 1. A world that can be tested without the client
+On the chart, select a banner to lead its army. Gold routes mark its neighbors. A dashed route crosses the sea. Scroll to zoom, drag to pan, or choose a neighbor from the list. Selecting another empire’s province shows the stakes before you commit. Select a friendly province without an army to redeploy or recruit there.
 
-Keep province IDs stable through display name changes. Verify land and sea routes in both directions, connectedness, legal homelands, historical access to neutral territory, seeded starts and the age clock. The campaign map and clock live outside the simulation of any one battle. The [position](../sim/src/conquest/position.rs) can preview an attack and apply a victory. It has no authority to decide whether a player has a move left or whether a battle was won. The campaign turn logic must check both before changing the position.
+Each turn gives you one attack and one move through connected friendly provinces. A free claim and a three-to-one overrun each spend the attack. An unsuccessful expedition disbands the attacking army. An empire that loses its last army regroups at its capital. Capturing an original capital still held by its founder annexes the whole empire. Holding all nine capitals wins immediately, even with other land still independent.
 
-### 2. One complete expedition
+### First balance pass
 
-Play from the full board, with the first test focused on Rome and the two routes into Gaul. Put a campaign entry beside the solo options. Offer a new game or a saved campaign. Reuse the existing rulers, match settings and local simulation for a real encounter. Preserve the player's last skirmish configuration. Keep a single pending battle with a stable campaign ID, battle ID, attempt, seed, rulers, age limits, terrain and stakes. Save it before leaving the strategic map.
+| Decision | Current rule |
+| --- | --- |
+| Treasury | Begin with 8 tribute. Each round pays 4 plus 1 per province and 2 per Trade province. |
+| Recruit | Spend 12 tribute for an army. Each province holds one. Your limit starts at two and increases by one per Supply province. |
+| Fortify | Spend 8 tribute to add two defense here. Bastion provinces add one defense. |
+| Strength | An army contributes two, as does each adjacent reinforcing army. A held province has one base defense and a capital adds two. |
+| Enter battle | The strength forecast changes the soldiers deployed at the start. Towns, units, resources and ongoing research are local to the battle. |
+| Auto defend | The displayed percentage applies to automatic resolution only. The seeded outcome survives a reload. |
+| Rival pressure | Rivals wait two full turns before attacking empires and six before attacking capitals. You face at most one invasion in a round, followed by a round without an invasion. |
 
-Exercise attack, defense, surrender and a normal quit. Use the local player's actual result. Apply the outcome once and return through the existing session cleanup. A replay, tutorial, ordinary skirmish or stale checkpoint can never take land. Save before advancing a turn. The first end-to-end review must include exiting and restarting the game during a battle and again after a win.
+The [strategic rules](../sim/src/conquest/strategy.rs) use empire IDs. The [battle](../sim/src/conquest/encounter.rs) always gives seat one to the human, including during a defense. A campaign battle owns its age ceiling, opening deployment and objective. The match server and ordinary skirmishes never receive a campaign.
 
-### 3. A complete round
+## Checkpoints
 
-Each active empire gets an opportunity to move and attack. A promised defensive battle suspends the round until addressed. Its preview must survive a reload unchanged. Use the same strength calculation for the forecast and automatic result. Save the outcome before presentation to prevent reopening a decision from silently changing the odds. Record changes in a short turn history. Test capital capture, a lost army, a blocked advance and the final victory while neutral land remains.
+- **Save** on the map or **Save Game** during a paused battle creates a named checkpoint. Reusing a name creates another slot. The list shows the empire, turn and whether it contains a battle. A saved map returns to the province, army and zoom you were inspecting. A pending battle takes priority.
+- **Continue** follows strategic orders, quick saves, enabled autosaves and **Save & Leave**. Beginning another campaign replaces Continue, so name a checkpoint before switching campaigns. Skirmish saves remain separate.
+- A tactical checkpoint includes the board, pending expedition, single-player simulation and camera. A battle result must match the expedition, ruler, forces and age limits. Changing the battlefield generator can prevent a battle from resuming. In that case a valid board can still open at the pending expedition, ready to fight it again.
+- Campaigns live on the device. On desktop, the game replaces the file after writing it beside the previous one. In a browser each slot occupies one local storage entry. If the browser refuses a write, the previous entry remains available.
 
-### 4. Reasons to choose a route
+## Verification before release
 
-Introduce a few territory rewards with visible effects. A port might supply an escort, a pass might support a second army and a rich province might finance a frontier fort. Test whether an expedition is worth delaying a capital assault. Vary battle objectives so an unguarded shore, a defended valley and a last stand at a capital feel different. Revisit diplomacy and one-use powers after this works.
+Run `cargo test --locked -p sim --lib conquest` for the board, turns, AI decisions, battle rules and deterministic save tests. Run `cargo test --locked -p client conquest::` for the chart, checkpoints and session integration. Check both native and WebAssembly builds.
 
-### 5. Save and ship
-
-Use versioned, named campaign saves separate from both named skirmish saves and Quick Save. Each should contain compact strategic state plus at most its current full battle checkpoint. Store the board revision, initial capital IDs, owners, active armies, bonuses, treasury, completed rounds, pending actions and encounter identity. Loading an earlier manual save restores the world and any battle together. A result from a later timeline cannot overwrite this one. On native, replace the file atomically. In the browser, report quota failure and preserve the last good save. If a changed map generator makes a battle checkpoint unreadable, preserve the strategic position and offer a restart from its recorded setup.
-
-Before release, test the loop on desktop and WebAssembly, every empire in both opening modes, resume between turns, resume mid-battle, interrupted writes, all age boundaries, automatic defenses and a whole campaign. Keep campaign state out of the multiplayer protocol. Use the same tactical age controls as custom matches once those land.
+Play the Rome sequence above at desktop and compact sizes. Reopen a named save from the initial screen, then save during a defensive battle and restart the game. Check that a loaded battle grants no extra starting troops and that committing its result once resumes the interrupted turn. Also try a full browser storage quota, a skirmish after a campaign and a complete human campaign before promoting the draft.
 
 ## Decisions for playtests
 

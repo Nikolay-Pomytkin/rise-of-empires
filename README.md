@@ -102,6 +102,14 @@ A downloaded game doesn't update itself. Once at startup it asks GitHub which re
 
 The apps aren't code-signed by a paid certificate yet: Windows SmartScreen and macOS Gatekeeper ask players to allow them on first launch, as the download page explains.
 
+### Single-player Conquest
+
+Choose **Conquest** on the main menu for a campaign across 38 provinces. Select any empire from its capital or cycle through the rulers. Historical starts put the empires in their homelands. Shuffled starts spread them around the world.
+
+Select an army and an adjacent province to preview a battle. You can make one attack each turn and move one army through friendly land. Your armies, tribute and territory carry over. Each real-time battle starts fresh in the current world age and allows one advance. Take every rival capital to win.
+
+Use **Save** on the map or **Save Game** during a paused battle to keep a checkpoint. Return through **Conquest** to load it. The [campaign guide](docs/conquest.md) covers routes, rewards and a first expedition as Rome.
+
 ### Tutorial
 
 **Tutorial** on the main menu lists three parts, played on one map against a rival who never attacks:
