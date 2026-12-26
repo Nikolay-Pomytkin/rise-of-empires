@@ -841,7 +841,7 @@ fn building_notes(data: &Data, building: BuildingType) -> Vec<String> {
             notes
         }
         BuildingType::Library => {
-            vec!["Advances you to the next age. Research here counts for your whole empire.".to_owned()]
+            vec!["Advances you to the next age. Research here counts for your whole empire. Finish every level of all four tracks in the Information Age to unlock four independent projects.".to_owned()]
         }
         BuildingType::Granary | BuildingType::LumberMill | BuildingType::Smelter => vec![
             "Its upgrades count for every one of its kind you have, but each city needs its own for the boost."
@@ -1439,6 +1439,9 @@ fn tech_table(data: &Data, techs: &[&sim::TechDef]) -> String {
         if let Some(age) = &tech.required_age {
             needs.push(esc(&age_name(data, age)));
         }
+        if tech.project().is_some() {
+            needs.push("all four Library tracks complete".to_owned());
+        }
         for required in &tech.requires {
             if let Some(other) = data.game.tech_tree.get_tech(required) {
                 needs.push(format!(
@@ -1591,6 +1594,13 @@ fn technologies(data: &Data) -> Page {
         body.push_str("</tr>\n");
     }
     body.push_str("</tbody></table></div>\n");
+
+    let projects: Vec<_> = tree.techs.iter().filter(|tech| tech.project().is_some()).collect();
+    body.push_str("<h2 id=\"projects\">Library projects</h2>\n<p>In the Information Age, finish every level of Military, Civic, Commerce and Science, including any you skipped. A queued level counts only when it finishes. Upgrades at other buildings are optional. The four projects then replace the tracks on the Library card. Research each once in any order. Science discounts apply to both cost and time.</p>\n");
+    for tech in &projects {
+        let _ = write!(body, "<span id=\"{}\"></span>", tech.id);
+    }
+    body.push_str(&tech_table(data, &projects));
 
     let improvements: Vec<_> = tree
         .techs

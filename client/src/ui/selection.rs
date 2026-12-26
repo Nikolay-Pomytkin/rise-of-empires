@@ -938,7 +938,9 @@ fn merchant_line(session: &SimSession, entity: &EntitySnapshot) -> Option<String
         .copied()
         .unwrap_or(0);
     let percent = shared::merchant_percent(at_home, mods.tax_percent, bonus);
-    let per_minute = def.per_minute * percent / 100;
+    let ticks = u64::from(session.tick_rate.max(1)) * 60;
+    let milli = u64::from(def.per_minute) * 1000 * u64::from(percent) / 100 / ticks;
+    let per_minute = mods.worker_income(milli, ticks);
     Some(format!(
         "Camped at the {} · {per_minute} {} a minute",
         def.name.to_lowercase(),
