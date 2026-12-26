@@ -127,19 +127,6 @@ fn let_go(covers: Res<Covers>, mut events: MessageReader<AssetEvent<Image>>) {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-fn tell_helpers(
-    state: Res<State<crate::game_state::GameState>>,
-    loading: Res<super::MatchArtLoading>,
-    mut told: Local<bool>,
-) {
-    use super::decoding::Pressure;
-    let playing = Pressure::of(&state, &loading) == Pressure::Play;
-    if std::mem::replace(&mut *told, playing) != playing {
-        helpers::play(playing);
-    }
-}
-
 /// Reads PNG and WebP pictures.
 #[derive(TypePath)]
 struct PictureLoader {
@@ -228,8 +215,6 @@ pub(super) struct PicturePlugin;
 impl Plugin for PicturePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Covers>().add_systems(Last, let_go);
-        #[cfg(target_arch = "wasm32")]
-        app.add_systems(Update, tell_helpers);
     }
 
     /// The engine registers its own loader when it finishes, and the last one
