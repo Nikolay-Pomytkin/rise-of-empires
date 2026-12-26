@@ -78,11 +78,21 @@ impl Wardrobe {
 
     /// The best look of `unit` that is loaded.
     pub(super) fn worn(&self, unit: UnitType, culture: Culture, era: u8) -> Option<&CitizenArt> {
+        self.worn_look(unit, culture, era).map(|(_, look)| look)
+    }
+
+    /// Also give the actual manifest name, even for a fallback look.
+    pub(super) fn worn_look(
+        &self,
+        unit: UnitType,
+        culture: Culture,
+        era: u8,
+    ) -> Option<(&str, &CitizenArt)> {
         let tries = self.tries.get(self.row(unit, culture, era))?;
-        tries
-            .iter()
-            .flatten()
-            .find_map(|&place| self.looks[usize::from(place)].1.as_ref())
+        tries.iter().flatten().find_map(|&place| {
+            let (name, look) = &self.looks[usize::from(place)];
+            Some((name.as_str(), look.as_ref()?))
+        })
     }
 
     fn find(&mut self, name: &str) -> Option<&mut Option<CitizenArt>> {
