@@ -6,7 +6,7 @@ use crate::fog::FogOfWar;
 use crate::input::{missile_tile, InputState, MissileAim};
 use crate::iso::grid_to_screen;
 use crate::session::SimSession;
-use bevy::prelude::{Camera, GlobalTransform, Vec2};
+use bevy::prelude::{Camera, GlobalTransform};
 use bevy_egui::egui::{self, pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Shape, Stroke};
 use shared::{BLAST_RADIUS, WARNING_SECONDS};
 
