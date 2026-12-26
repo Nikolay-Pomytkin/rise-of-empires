@@ -672,4 +672,24 @@ fn upgrade_previews_follow_the_signature_in_both_directions() {
     assert!(!guns.signature);
     assert_eq!(guns.about, "English Longbowman to Rifleman");
     assert_eq!(step("infantry_2").about, "Hoplites become Pikemen");
+
+    let stable = lines_at(&session, player, BuildingType::Stable);
+    let tanks = &stable
+        .iter()
+        .flat_map(|line| &line.steps)
+        .find(|s| s.id == "cavalry_4")
+        .unwrap()
+        .tile;
+    assert!(tanks.signature);
+    assert_eq!(tanks.about, "Cuirassier to Churchill Tank");
+    assert!(tanks.tooltip.contains("Modern Age"));
+    assert!(tanks.tooltip.contains("+1 armour"));
+    assert_eq!(
+        session
+            .info
+            .as_ref()
+            .unwrap()
+            .signature_art(Some(player.id), shared::UnitType::Cavalry, 4),
+        Some(shared::SignatureArt::Churchill)
+    );
 }

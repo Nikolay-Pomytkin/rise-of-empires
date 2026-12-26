@@ -7,7 +7,8 @@
 //! Stage regional soldiers with `regiments`, forest and deposit layouts with `groves`,
 //! or five gate levels with `gates_row_diag_medieval`. Set ROE_CAPTURE_SEQUENCE=1
 //! for a two-second sequence on `losses`, `march`, `fleet`, `armour`,
-//! `signature_blades`, `signature_ranks` or `signature_fleet`.
+//! `signature_blades`, `signature_ranks`, `signature_fleet`, `signature_modern`,
+//! `signature_armour` or `signature_navy`.
 //! `silo_ready`, `silo_warning`, `silo_impact` and `silo_last` stage the missile HUD.
 //! `streets` compares the same lots and farm approach on real terrain.
 //! `hud_citizen+library+army` photographs the lower panels over a real town,
@@ -952,7 +953,8 @@ mod imp {
                 "march" => 0.66,
                 "fleet" => 0.56,
                 "armour" => 0.50,
-                "signature_blades" | "signature_ranks" => 0.40,
+                "signature_blades" | "signature_ranks" | "signature_modern" => 0.40,
+                "signature_armour" | "signature_navy" => 0.50,
                 "signature_fleet" => 0.48,
                 _ => 0.78,
             };
@@ -1153,7 +1155,7 @@ mod imp {
             || capture.as_ref().is_some_and(|cfg| {
                 matches!(
                     cfg.scene.as_str(),
-                    "army_afloat" | "waterfront" | "fleet" | "signature_fleet"
+                    "army_afloat" | "waterfront" | "fleet" | "signature_fleet" | "signature_navy"
                 )
             }) {
             // Islands: a real shore. Open land has no water at all.

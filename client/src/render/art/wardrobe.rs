@@ -213,17 +213,19 @@ mod tests {
                 }
             }
             for empire in empires.all_empires() {
-                let model = empire.id.signature_art().unwrap();
-                let kind = empire.unique_units[0].replaces;
-                let expected = names
-                    .iter()
-                    .position(|name| name.as_str() == model.key())
-                    .unwrap();
-                let found = wardrobe
-                    .worn(kind, empire.culture, UnitLook::Signature(model))
-                    .map(|art| art.directions);
-                assert_eq!(found, is_loaded(expected).then_some(expected));
-                worn.extend(found);
+                for spec in &empire.unique_units {
+                    let model = spec.art;
+                    let kind = spec.replaces;
+                    let expected = names
+                        .iter()
+                        .position(|name| name.as_str() == model.key())
+                        .unwrap();
+                    let found = wardrobe
+                        .worn(kind, empire.culture, UnitLook::Signature(model))
+                        .map(|art| art.directions);
+                    assert_eq!(found, is_loaded(expected).then_some(expected));
+                    worn.extend(found);
+                }
             }
             for unit in UnitType::ALL {
                 for culture in Culture::ALL {
