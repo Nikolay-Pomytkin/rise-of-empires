@@ -26,6 +26,7 @@ mod own_fights;
 mod passing;
 mod paths;
 mod peaceful;
+mod projects;
 mod put_out;
 mod rares;
 mod roads;

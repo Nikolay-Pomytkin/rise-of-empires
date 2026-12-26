@@ -426,6 +426,11 @@ fn hidden_state_digest(
             h.u32(mods.speed_percent.get(&unit).copied().unwrap_or(0));
         }
         h.u32(mods.water_speed_percent);
+        // Preserve earlier replay checkpoints until a project is finished.
+        if mods.library_projects != 0 {
+            h.u8(0xB3);
+            h.u8(mods.library_projects);
+        }
         // Persists even when there is no gate in the snapshot.
         if !player.gate_upgrades.is_empty() {
             h.u8(0xB2);
