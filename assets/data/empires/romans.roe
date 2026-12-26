@@ -57,20 +57,11 @@
     ],
     unique_units: [
         (
-            id: "legionary",
             name: "Legionary",
-            replaces: Some(Infantry),
-            stats: (
-                health: 80,
-                attack: 12,
-                defense: 8,
-                speed: 3.0,
-                range: 1.0,
-                category: Infantry,
-            ),
-            cost: (food: 50, wood: 0, stone: 0),
-            train_time: 30,
-            description: "Elite heavy infantry with superior armour and discipline. Forms the backbone of Roman military might.",
+            replaces: Infantry,
+            tier: 1,
+            stats: (hp: 6, food: 5),
+            description: "A legion needs more provisions. Its heavy foot can stay in the breach longer.",
         ),
     ],
     unique_buildings: [

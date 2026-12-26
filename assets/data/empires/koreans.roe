@@ -57,4 +57,13 @@
             ],
         ),
     ],
+    unique_units: [
+        (
+            name: "Turtle Ship",
+            replaces: Warship,
+            tier: 2,
+            stats: (armor: 1, range: -0.5),
+            description: "A covered deck protects the crew. Sail close to bring the guns to bear.",
+        ),
+    ],
 )

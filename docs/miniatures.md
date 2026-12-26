@@ -1,6 +1,6 @@
 # Unit review
 
-The roster covers 79 animated looks across four eras. The scholar appears in three cultural portraits. A look is one set of map sheets, so the same unit type can have several looks. The 41 training emblems identify unit tiers across cultures.
+The roster covers 90 animated looks across four eras. The scholar appears in three cultural portraits. A look is one set of map sheets, so the same unit type can have several looks. The 43 training emblems identify unit tiers across cultures. Each of the nine signature units uses its own team-coloured portrait for training.
 
 ## Inspect every look
 
@@ -22,7 +22,9 @@ For the original five studies and the motion source see [Medieval people](mediev
 
 ## Regional uniforms and casualties
 
-Infantry and the archer line have regional uniforms in all four eras. Horsemen, knights, cuirassiers, horse archers and dragoons use regional kit too. The chariot, vehicles, siege engines and ships use shared designs. The [capture gallery](reviews/graphics-200/) shows the three cultures together.
+Infantry and the archer line have regional uniforms in all four eras. Horsemen, knights, cuirassiers, horse archers and dragoons use regional kit too. The chariot, vehicles, siege engines and most ships use shared designs. The [capture gallery](reviews/graphics-200/) shows the three cultures together.
+
+Each empire has a [signature model and attack](reviews/signature-units/) for one tier, including the Korean Turtle Ship. Compare the same line on two teams, advance the age, then research the next upgrade. Only the upgrade should replace the model. Its training card, selection portrait, team colour and falling pose should agree with the unit on the field.
 
 A fall is an eight-frame, eight-heading clip with separate base and team layers. Select `fall` in the roster viewer to inspect it. The client plays it once, then holds the last pose on the ground. Falling units lose picking, bars and occlusion overlays immediately. Ships and embarked units sink using their last displayed atlas cell. Vehicles leave a smoking wreck.
 

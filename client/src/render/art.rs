@@ -26,6 +26,7 @@ use super::sheets::{Picture, Sheets, Wanted};
 
 mod wardrobe;
 
+use crate::session::UnitLook;
 use wardrobe::Wardrobe;
 
 const MANIFEST: &str = include_str!("../../assets/data/art.roe");
@@ -713,7 +714,13 @@ impl Catalog {
     /// it: a unit's look in its culture, or its one look for every culture.
     fn need_name(&self, need: Need, eras: &[Option<String>]) -> Option<String> {
         match need {
-            Need::Unit(unit, culture, era) | Need::Trainable(unit, culture, era) => {
+            Need::Unit(_, _, UnitLook::Signature(key))
+            | Need::Trainable(_, _, UnitLook::Signature(key)) => self
+                .units
+                .get_key_value(key.key())
+                .map(|(name, _)| name.clone()),
+            Need::Unit(unit, culture, UnitLook::Era(era))
+            | Need::Trainable(unit, culture, UnitLook::Era(era)) => {
                 let name = unit_art(unit)?;
                 looks(name, culture, era_key(eras, era), &self.own_era_looks)
                     .into_iter()
@@ -986,9 +993,9 @@ fn forget_pending(
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Need {
     /// A unit on the map or in a local queue, in the culture and era it wears.
-    Unit(UnitType, Culture, u8),
+    Unit(UnitType, Culture, UnitLook),
     /// A building can train this unit. Its idle pose is enough for now.
-    Trainable(UnitType, Culture, u8),
+    Trainable(UnitType, Culture, UnitLook),
     /// A wonder (one look for every culture).
     Wonder(BuildingType),
 }
@@ -1018,7 +1025,7 @@ struct LastUse {
 pub struct Drawn {
     pub kind: UnitType,
     pub culture: Culture,
-    pub era: u8,
+    pub look: UnitLook,
     pub anim: CitizenAnim,
     pub in_view: bool,
     /// Its silhouette shows, as something hides it.
@@ -1508,7 +1515,7 @@ impl ArtAssets {
             want(id, Wanted::First);
         }
         for unit in drawn {
-            let Some((name, look)) = self.wardrobe.worn_look(unit.kind, unit.culture, unit.era)
+            let Some((name, look)) = self.wardrobe.worn_look(unit.kind, unit.culture, unit.look)
             else {
                 continue;
             };
@@ -1657,10 +1664,14 @@ impl ArtAssets {
     /// culture (the scout and the soldiers) has it under its plain name, and
     /// citizens wear their culture's dress.
     ///
-    /// `era` is the era to draw it in (`MatchInfo::look_era`): its look
-    /// then, where the art has one, else its plain look ([`looks`]).
-    pub fn unit(&self, unit: UnitType, culture: Culture, era: u8) -> Option<&CitizenArt> {
-        self.wardrobe.worn(unit, culture, era)
+    /// Signature units use the exact sheet selected by the owner and tier.
+    pub fn unit(
+        &self,
+        unit: UnitType,
+        culture: Culture,
+        look: impl Into<UnitLook>,
+    ) -> Option<&CitizenArt> {
+        self.wardrobe.worn(unit, culture, look)
     }
 
     /// A dockyard's sprite, turned so its jetty points at the water on
@@ -1769,6 +1780,11 @@ impl ArtAssets {
             EntityType::ResourceNode(ResourceType::Gold | ResourceType::Knowledge) => return None,
         };
         self.cultured_portrait(name, culture, era)
+    }
+
+    /// Includes the separately tinted team layer for a signature unit.
+    pub fn signature_portrait(&self, key: shared::SignatureArt) -> Option<&Layered> {
+        self.portraits.get(key.key()).map(LazyLock::force)
     }
 
     pub fn cultured_portrait(&self, name: &str, culture: Culture, era: u8) -> Option<Layered> {
@@ -2612,7 +2628,7 @@ fn art_needs<'a, 'b>(
         ),
     >,
     placing: Option<BuildingType>,
-    tier: impl Fn(Option<PlayerId>, UnitType) -> u8,
+    look: impl Fn(Option<PlayerId>, UnitType) -> UnitLook,
     trains: impl Fn(BuildingType) -> &'a [UnitType],
     is_wonder: impl Fn(BuildingType) -> bool,
 ) -> std::collections::HashSet<Need> {
@@ -2620,17 +2636,17 @@ fn art_needs<'a, 'b>(
     for (kind, owner, culture, queue) in things {
         match kind {
             EntityType::Unit(unit) => {
-                needs.insert(Need::Unit(unit, culture, tier(owner, unit)));
+                needs.insert(Need::Unit(unit, culture, look(owner, unit)));
             }
             EntityType::Building(building) => {
                 needs.extend(
                     trains(building)
                         .iter()
-                        .map(|&unit| Need::Trainable(unit, culture, tier(owner, unit))),
+                        .map(|&unit| Need::Trainable(unit, culture, look(owner, unit))),
                 );
                 for item in queue {
                     if let shared::QueueKind::Unit(unit) = item.kind {
-                        needs.insert(Need::Unit(unit, culture, tier(owner, unit)));
+                        needs.insert(Need::Unit(unit, culture, look(owner, unit)));
                     }
                 }
                 if is_wonder(building) {
@@ -2709,7 +2725,7 @@ pub fn load_needed_art(
         let needs = art_needs(
             things,
             placement.placing,
-            |owner, unit| info.look_era(owner, unit),
+            |owner, unit| info.unit_look(owner, unit),
             |building| {
                 info.building_def(building)
                     .map_or(&[], |def| &def.trains[..])
@@ -2990,7 +3006,7 @@ mod tests {
             let pairs = [(Culture::European, 2)];
             art.load_looks(&pairs, &[2], false, &server, &mut layouts);
             let needs = [UnitType::Infantry, UnitType::Archer, UnitType::Warship]
-                .map(|unit| Need::Unit(unit, Culture::European, 2));
+                .map(|unit| Need::Unit(unit, Culture::European, UnitLook::Era(2)));
             let needed = art.needed(&needs.into());
             art.load_needs(&needed, 0.0, &server, &mut layouts);
             Self { art, server }
@@ -3020,9 +3036,9 @@ mod tests {
         let mut page = Page::empty();
         let art = &mut page.art;
         let mut layouts = Assets::default();
-        let trainer = Need::Trainable(Infantry, European, 1);
+        let trainer = Need::Trainable(Infantry, European, UnitLook::Era(1));
         let idle = art.needed(&[trainer].into());
-        let full = art.needed(&[trainer, Need::Unit(Infantry, European, 1)].into());
+        let full = art.needed(&[trainer, Need::Unit(Infantry, European, UnitLook::Era(1))].into());
         assert!(art.load_needs(&idle, 0., &page.server, &mut layouts));
         let look = art.unit(Infantry, European, 1).unwrap();
         assert_eq!(look.sheets().count(), 1);
@@ -3077,13 +3093,13 @@ mod tests {
         let mut page = Page::empty();
         let art = &mut page.art;
         let mut layouts = Assets::default();
-        let trainer = Need::Trainable(Squadron, European, 4);
+        let trainer = Need::Trainable(Squadron, European, UnitLook::Era(4));
         art.load_now(&[trainer].into(), &page.server, &mut layouts);
         let parked = art.unit(Squadron, European, 4).unwrap();
         assert_eq!(parked.sheets().count(), 1);
         art.arrive(&parked.anim(Idle).layers.clone());
         art.load_now(
-            &[Need::Unit(Squadron, European, 4)].into(),
+            &[Need::Unit(Squadron, European, UnitLook::Era(4))].into(),
             &page.server,
             &mut layouts,
         );
@@ -3105,12 +3121,12 @@ mod tests {
         let mut page = Page::empty();
         let art = &mut page.art;
         let mut layouts = Assets::default();
-        let trainer = Need::Trainable(Catapult, European, 2);
+        let trainer = Need::Trainable(Catapult, European, UnitLook::Era(2));
         let engines = art.needed(
             &[
                 trainer,
-                Need::Unit(Catapult, Asian, 2),
-                Need::Unit(Trebuchet, European, 2),
+                Need::Unit(Catapult, Asian, UnitLook::Era(2)),
+                Need::Unit(Trebuchet, European, UnitLook::Era(2)),
             ]
             .into(),
         );
@@ -3125,7 +3141,7 @@ mod tests {
         art.arrive(&row);
         let id = row.base.id();
         drop(row);
-        let one = art.needed(&[trainer, Need::Unit(Trebuchet, European, 2)].into());
+        let one = art.needed(&[trainer, Need::Unit(Trebuchet, European, UnitLook::Era(2))].into());
         art.load_needs(&one, LINGER_SECONDS + 1., &page.server, &mut layouts);
         art.sheets.let_go();
         assert!(!art.unit(Catapult, European, 2).unwrap().has(Row));
@@ -3136,8 +3152,8 @@ mod tests {
         // the boat again. Neither has to wait for a second arrival.
         let other = art.needed(
             &[
-                Need::Unit(Catapult, European, 2),
-                Need::Trainable(Trebuchet, European, 2),
+                Need::Unit(Catapult, European, UnitLook::Era(2)),
+                Need::Trainable(Trebuchet, European, UnitLook::Era(2)),
             ]
             .into(),
         );
@@ -3156,7 +3172,7 @@ mod tests {
         Drawn {
             kind,
             culture: Culture::European,
-            era: 2,
+            look: UnitLook::Era(2),
             anim,
             in_view: true,
             behind: false,
@@ -3172,21 +3188,28 @@ mod tests {
         let mut page = Page::empty();
         let art = &mut page.art;
         let mut layouts = Assets::default();
-        let trainer = Need::Trainable(Infantry, European, 2);
-        let ship = Need::Unit(Warship, European, 2);
-        let first = art.needed(&[Need::Unit(Infantry, European, 2), ship].into());
+        let trainer = Need::Trainable(Infantry, European, UnitLook::Era(2));
+        let ship = Need::Unit(Warship, European, UnitLook::Era(2));
+        let first = art.needed(&[Need::Unit(Infantry, European, UnitLook::Era(2)), ship].into());
         art.load_needs(&first, 0., &page.server, &mut layouts);
         let old = drawn(Infantry, Walk);
         let new = Drawn {
-            era: 3,
+            look: UnitLook::Era(3),
             stands_in: true,
             ..old
         };
         let fleet = drawn(Warship, Sail);
-        let next = art.needed(&[trainer, Need::Unit(Infantry, European, 3), ship].into());
+        let next = art.needed(
+            &[
+                trainer,
+                Need::Unit(Infantry, European, UnitLook::Era(3)),
+                ship,
+            ]
+            .into(),
+        );
         art.load_needs(&next, 1., &page.server, &mut layouts);
         let rank = |art: &ArtAssets, d: Drawn| {
-            let look = art.unit(d.kind, d.culture, d.era).unwrap();
+            let look = art.unit(d.kind, d.culture, d.look).unwrap();
             assert!(look.has(d.anim));
             art.sheets
                 .wanted(look.anim(d.anim).layers.base.id())
@@ -3355,7 +3378,7 @@ mod tests {
         page.art.pending.clear();
         let trainer = page
             .art
-            .needed(&[Need::Trainable(Infantry, European, 2)].into());
+            .needed(&[Need::Trainable(Infantry, European, UnitLook::Era(2))].into());
         page.art.rank_sheets(&[drawn(Infantry, Walk)].into(), true);
         page.art
             .load_needs(&trainer, 1., &page.server, &mut layouts);
@@ -3746,6 +3769,73 @@ mod tests {
     }
 
     #[test]
+    fn signatures_have_distinct_clips_and_portraits_only_at_their_own_tier() {
+        use crate::session::{MatchInfo, DEFAULT_SEED};
+        use shared::{Ruler, SkirmishSetup, WorldSnapshot};
+        let mut info = MatchInfo::new(DEFAULT_SEED, &SkirmishSetup::default(), Default::default());
+        let Page { mut art, server } = Page::empty();
+        let mut layouts = Assets::default();
+        let mut distinct = HashSet::new();
+        let owner = PlayerId::PLAYER_1;
+        for empire in sim::load_empire_data().all_empires() {
+            let spec = &empire.unique_units[0];
+            let unit = spec.replaces;
+            let model = empire.id.signature_art().unwrap();
+            let key = model.key();
+            let line = match unit {
+                UnitType::Warship => "galley",
+                _ => unit_art(unit).unwrap(),
+            };
+            let mut world = WorldSnapshot::new(1);
+            let mut player = crate::dev_capture::scene_player(owner, "modern_age");
+            player.ruler = Some(Ruler {
+                empire: empire.id.clone(),
+                leader: empire.leaders[0].id.clone(),
+            });
+            world.players.push(player);
+            for tier in 1..=spec.tier + 1 {
+                if tier > 1 {
+                    world.players[0]
+                        .researched_techs
+                        .push(format!("{line}_{tier}"));
+                }
+                info.observe(&world);
+                let look = info.unit_look(Some(owner), unit);
+                assert_eq!(
+                    info.signature_art(Some(owner), unit, spec.tier),
+                    Some(model)
+                );
+                if tier != spec.tier {
+                    assert_eq!(look, UnitLook::Era(tier), "{key}");
+                    continue;
+                }
+                assert_eq!(look, UnitLook::Signature(model));
+                let trainer = Need::Trainable(unit, empire.culture, look);
+                let deployed = Need::Unit(unit, empire.culture, look);
+                assert_eq!(art.needed(&[trainer].into())[key], Clips::Idle);
+                let need = art.needed(&[trainer, deployed].into());
+                assert_eq!(need, HashMap::from([(key.to_owned(), Clips::All)]));
+                art.load_needs(&need, 0., &server, &mut layouts);
+                let portrait = art.signature_portrait(model).unwrap();
+                assert!(portrait.team.is_some() && distinct.insert(portrait.base.id()));
+                let rig = art.unit(unit, empire.culture, look).unwrap();
+                let ship = unit == UnitType::Warship;
+                let travel = if ship {
+                    CitizenAnim::Sail
+                } else {
+                    CitizenAnim::Walk
+                };
+                assert!(rig.has(travel) && rig.has(CitizenAnim::Attack), "{key}");
+                assert_eq!(rig.anim(travel).directions, 16);
+                assert_eq!(rig.anim(CitizenAnim::Attack).frames, 8);
+                assert_eq!(rig.has(CitizenAnim::Row), !ship);
+                assert_eq!(rig.fall.is_some(), !ship);
+                assert!(distinct.insert(rig.anim(CitizenAnim::Attack).layers.base.id()));
+            }
+        }
+    }
+
+    #[test]
     fn regional_regiments_resolve_in_the_correct_era_with_a_matching_fall() {
         let manifest: Manifest = ron::from_str(MANIFEST).unwrap();
         let keys = era_keys();
@@ -3759,7 +3849,7 @@ mod tests {
             ] {
                 for tier in tiers {
                     let name = catalog
-                        .need_name(Need::Unit(kind, culture, tier), &keys)
+                        .need_name(Need::Unit(kind, culture, UnitLook::Era(tier)), &keys)
                         .unwrap();
                     let base = cultured(unit_art(kind).unwrap(), culture);
                     let expected = era_key(&keys, tier)
@@ -4043,7 +4133,8 @@ mod tests {
         // in every culture; citizens come with their culture.
         for unit in UnitType::ALL {
             for culture in Culture::ALL {
-                let name = catalog.need_name(Need::Unit(unit, culture, 3), &era_keys());
+                let name =
+                    catalog.need_name(Need::Unit(unit, culture, UnitLook::Era(3)), &era_keys());
                 let drawn = !matches!(unit, UnitType::Citizen | UnitType::Scholar);
                 assert_eq!(name.is_some(), drawn, "{unit:?} in {culture:?}");
             }
@@ -4166,8 +4257,8 @@ mod tests {
         let is_wonder = |building: BuildingType| building == GreatWall;
         // Player 2 has the infantry at their second tier.
         let tier = |owner: Option<PlayerId>, unit| match (owner, unit) {
-            (Some(PlayerId(2)), UnitType::Infantry) => 2,
-            _ => 1,
+            (Some(PlayerId(2)), UnitType::Infantry) => UnitLook::Era(2),
+            _ => UnitLook::Era(1),
         };
         let (one, two) = (Some(PlayerId(1)), Some(PlayerId(2)));
         let needs = art_needs(
@@ -4183,10 +4274,10 @@ mod tests {
             is_wonder,
         );
         let expected: std::collections::HashSet<Need> = [
-            Need::Unit(UnitType::Scout, European, 1),
-            Need::Trainable(UnitType::Infantry, Asian, 2),
-            Need::Trainable(UnitType::Archer, Asian, 1),
-            Need::Trainable(UnitType::Citizen, Asian, 1),
+            Need::Unit(UnitType::Scout, European, UnitLook::Era(1)),
+            Need::Trainable(UnitType::Infantry, Asian, UnitLook::Era(2)),
+            Need::Trainable(UnitType::Archer, Asian, UnitLook::Era(1)),
+            Need::Trainable(UnitType::Citizen, Asian, UnitLook::Era(1)),
         ]
         .into_iter()
         .collect();
@@ -4655,8 +4746,12 @@ mod tests {
         let keys = era_keys();
         let catalog = Catalog::new(manifest, &wonder_names(), &keys);
         for culture in Culture::ALL {
-            let caravan =
-                |era| catalog.need_name(Need::Unit(UnitType::Caravan, culture, era), &keys);
+            let caravan = |era| {
+                catalog.need_name(
+                    Need::Unit(UnitType::Caravan, culture, UnitLook::Era(era)),
+                    &keys,
+                )
+            };
             // The mule cart until the Industrial era.
             for era in [1, 2] {
                 assert_eq!(
@@ -4722,7 +4817,10 @@ mod tests {
                 }
             }
             // Each culture fields its own regiment from the same building.
-            let fusilier = catalog.need_name(Need::Unit(UnitType::Infantry, culture, 3), &keys);
+            let fusilier = catalog.need_name(
+                Need::Unit(UnitType::Infantry, culture, UnitLook::Era(3)),
+                &keys,
+            );
             assert_eq!(
                 fusilier,
                 Some(format!("{}_{industrial}", cultured("infantry", culture))),
@@ -4777,7 +4875,8 @@ mod tests {
             assert!(dress.contains(&own), "{own}");
             // The hoplite is Antiquity's infantry; the bombard keeps the
             // catapult's plain name, Antiquity's catapult its era's.
-            let unit = |unit, era| catalog.need_name(Need::Unit(unit, culture, era), &keys);
+            let unit =
+                |unit, era| catalog.need_name(Need::Unit(unit, culture, UnitLook::Era(era)), &keys);
             assert_eq!(
                 unit(UnitType::Infantry, 1),
                 Some(format!("{}_{ancient}", cultured("infantry", culture)))
@@ -4821,7 +4920,7 @@ mod tests {
         let catalog = Catalog::new(manifest, &wonder_names(), &keys);
         for (tier, name) in tiers {
             for culture in Culture::ALL {
-                let need = Need::Unit(UnitType::HeavyWarship, culture, tier);
+                let need = Need::Unit(UnitType::HeavyWarship, culture, UnitLook::Era(tier));
                 assert_eq!(catalog.need_name(need, &keys).as_deref(), Some(name));
             }
         }

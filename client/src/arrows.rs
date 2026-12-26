@@ -306,9 +306,26 @@ fn barrel(unit: UnitType, tier: u8, heading: f32) -> Vec2 {
         (Trebuchet, 4..) => (55., 60., 0.),
         _ => return Vec2::Y * LOOSE_HEIGHT,
     };
+    attachment(heading, height, reach, side)
+}
+
+fn attachment(heading: f32, height: f32, reach: f32, side: f32) -> Vec2 {
     let axis = Vec2::from_angle(heading + std::f32::consts::FRAC_PI_4);
     let tip = axis * reach + axis.perp() * side;
     Vec2::new(tip.x, height + tip.y * 0.5)
+}
+
+// Weapon tips measured on the first (release) pose of the signature rigs.
+// The ship and musket already have a flash in that frame.
+fn signature_tip(key: shared::SignatureArt, heading: f32) -> Option<Vec2> {
+    let (height, reach, side) = match key {
+        shared::SignatureArt::Longbowman => (40., 23., -6.),
+        shared::SignatureArt::ChuKoNu => (33., 28., -3.5),
+        shared::SignatureArt::Streltsy => (36., 54., -8.5),
+        shared::SignatureArt::TurtleShip => (27., 60., 0.),
+        _ => return None,
+    };
+    Some(attachment(heading, height, reach, side))
 }
 
 /// Project attachment points on the hull, using the row that is actually
@@ -431,7 +448,19 @@ pub fn loose_arrows(
         else {
             continue;
         };
-        let missile = missile.between(shooter.airborne(), target.airborne());
+        let signature = match shooter.entity_type {
+            EntityType::Unit(unit) => info.signature_art(shooter.owner, unit, tier),
+            _ => None,
+        };
+        let missile = if signature == Some(shared::SignatureArt::TurtleShip) {
+            Missile::Shell {
+                radius: 2.5,
+                lobbed: false,
+            }
+        } else {
+            missile
+        }
+        .between(shooter.airborne(), target.airborne());
         let source = Endpoint::of(shooter);
         let target_site = Endpoint::of(&target);
         if !source.shown(fog.as_deref(), me) && !target_site.shown(fog.as_deref(), me) {
@@ -484,12 +513,16 @@ pub fn loose_arrows(
             (gun_muzzle(heading, tier), true)
         } else if let EntityType::Unit(unit) = shooter.entity_type {
             let (heading, water, delta) = pose(shooter, source, to - from);
-            let offset = if water {
-                hull(unit, heading, to - from).0
+            if let Some(tip) = signature.and_then(|key| signature_tip(key, heading)) {
+                (tip + delta, false)
+            } else if water {
+                (hull(unit, heading, to - from).0 + delta, true)
             } else {
-                barrel(unit, info.tier_of(shooter.owner, unit), heading)
-            };
-            (offset + delta, water)
+                (
+                    barrel(unit, info.tier_of(shooter.owner, unit), heading) + delta,
+                    false,
+                )
+            }
         } else {
             (Vec2::Y * WALL_HEIGHT, true)
         };
@@ -753,6 +786,22 @@ pub fn fly_arrows(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signature_fire_starts_at_the_shown_weapon() {
+        use shared::SignatureArt::*;
+        let right = -std::f32::consts::FRAC_PI_4;
+        for (look, tip) in [
+            (Longbowman, Vec2::new(23., 37.)),
+            (ChuKoNu, Vec2::new(28., 31.25)),
+            (Streltsy, Vec2::new(54., 31.75)),
+            (TurtleShip, Vec2::new(60., 27.)),
+        ] {
+            assert!(signature_tip(look, right).unwrap().distance(tip) < 0.1);
+            let opposite = signature_tip(look, right + std::f32::consts::PI).unwrap();
+            assert!((opposite.x + tip.x).abs() < 0.1);
+        }
+    }
 
     #[test]
     fn the_bore_and_waterline_follow_the_displayed_heading() {

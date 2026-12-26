@@ -6,7 +6,8 @@
 //!
 //! Stage regional soldiers with `regiments`, forest and deposit layouts with `groves`,
 //! or five gate levels with `gates_row_diag_medieval`. Set ROE_CAPTURE_SEQUENCE=1
-//! for a two-second sequence on `losses`, `march`, `fleet` or `armour`.
+//! for a two-second sequence on `losses`, `march`, `fleet`, `armour`,
+//! `signature_blades`, `signature_ranks` or `signature_fleet`.
 //! `streets` compares the same lots and farm approach on real terrain.
 //! `hud_citizen+library+army` photographs the lower panels over a real town,
 //! one picture per thing selected: see [`hud`]. `air_card+aim+raid` does the
@@ -778,8 +779,10 @@ mod imp {
                 .add_systems(
                     Update,
                     (
+                        // Stage the next snapshot only after both the
+                        // weapon pose and its projectile used this one.
                         dev_capture_tick
-                            .after(crate::presentation::sync_presentation)
+                            .after(crate::arrows::fly_arrows)
                             .after(crate::render::curved_walls::sync_curved_walls),
                         quit_after_screenshot,
                     )
@@ -948,6 +951,8 @@ mod imp {
                 "march" => 0.66,
                 "fleet" => 0.56,
                 "armour" => 0.50,
+                "signature_blades" | "signature_ranks" => 0.40,
+                "signature_fleet" => 0.48,
                 _ => 0.78,
             };
             return vec![(scale, output.to_path_buf())];
@@ -1077,6 +1082,7 @@ mod imp {
                 output: output.clone(),
                 shots: capture_shots(&scene, &output),
                 sequence: (matches!(scene.as_str(), "losses" | "march" | "fleet" | "armour")
+                    || super::field_review::signatures(&scene).is_some()
                     || super::air::is_air(&scene))
                     && std::env::var_os("ROE_CAPTURE_SEQUENCE").is_some(),
                 show_hud: scene.starts_with("gate_panel_")
@@ -1138,7 +1144,10 @@ mod imp {
             .is_some_and(|cfg| cfg.scene.starts_with("empire_wall_"));
         setup.map = if islands_empire
             || capture.as_ref().is_some_and(|cfg| {
-                matches!(cfg.scene.as_str(), "army_afloat" | "waterfront" | "fleet")
+                matches!(
+                    cfg.scene.as_str(),
+                    "army_afloat" | "waterfront" | "fleet" | "signature_fleet"
+                )
             }) {
             // Islands: a real shore. Open land has no water at all.
             MapKind::Islands
