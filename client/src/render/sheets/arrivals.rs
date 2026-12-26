@@ -294,7 +294,7 @@ impl Sheets {
     /// units that join the game later use the ordinary limit.
     pub fn stagger_opening(&mut self, citizen: impl Fn(AssetId<Image>) -> bool) {
         for sheet in &mut self.coming {
-            sheet.stagger = citizen(sheet.id);
+            sheet.stagger |= citizen(sheet.id);
         }
     }
 

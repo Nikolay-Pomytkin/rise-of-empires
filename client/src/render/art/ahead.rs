@@ -112,6 +112,7 @@ impl ArtAssets {
             .map(building_art)
             .collect();
         let mut names: Vec<String> = wanted_looks(
+            &[],
             &self.catalog.bases,
             &[(culture, 1)],
             &self.era_keys,

@@ -928,10 +928,11 @@ pub(crate) const CLASSROOMS: [&str; 6] = [
     "university_class_6_asian",
 ];
 
-/// For each manifest name in `has` drawn in one of `pairs` (a culture and an
-/// era, from 1; `keys` say what each era adds to a name), the cultures that
-/// draw it: for each of `bases`, the best look of each pair ([`looks`]).
+/// The best look of each pair ([`looks`]) for each of `bases`. Keep every
+/// name in use, but list only the cultures that need to start waiting for
+/// it. A pair in `previous` already has its pictures or its own wait.
 fn wanted_looks(
+    previous: &[(Culture, u8)],
     bases: &[String],
     pairs: &[(Culture, u8)],
     keys: &[Option<String>],
@@ -940,6 +941,7 @@ fn wanted_looks(
 ) -> BTreeMap<String, Vec<Culture>> {
     let mut wanted: BTreeMap<String, Vec<Culture>> = BTreeMap::new();
     for &(culture, era) in pairs {
+        let added = !previous.contains(&(culture, era));
         for base in bases {
             // Do not load a future medieval city as an ancient fallback.
             if base == crate::cities::CitySize::Large.art() && era_key(keys, era) == Some("ancient")
@@ -952,7 +954,7 @@ fn wanted_looks(
             if let Some(name) = best {
                 let mut include = |name: String| {
                     let drawn_by = wanted.entry(name).or_default();
-                    if !drawn_by.contains(&culture) {
+                    if added && !drawn_by.contains(&culture) {
                         drawn_by.push(culture);
                     }
                 };
@@ -1117,15 +1119,11 @@ impl ArtAssets {
         // A new rival or a change of unit tiers mustn't hold up play on
         // jobs or buildings we deliberately put off for the local player.
         // A new match always begins with an empty list, even on a restore.
-        let added: Vec<_> = pairs
-            .iter()
-            .filter(|pair| !self.pairs.contains(pair))
-            .map(|&(culture, _)| culture)
-            .collect();
-        self.pairs = pairs;
+        let previous = std::mem::replace(&mut self.pairs, pairs);
         self.unit_eras = unit_eras;
         let catalog = &self.catalog;
         let sprites = wanted_looks(
+            &previous,
             &catalog.bases,
             &self.pairs,
             &self.era_keys,
@@ -1133,6 +1131,7 @@ impl ArtAssets {
             |name| catalog.looks.contains_key(name),
         );
         let citizens = wanted_looks(
+            &previous,
             &["citizen".to_owned()],
             &self.pairs,
             &self.era_keys,
@@ -1176,12 +1175,12 @@ impl ArtAssets {
         self.pending
             .retain(|group, _| !matches!(group, Group::Culture(c) if !loaded.contains(c)));
         forget_pending(&mut self.pending, &dropped);
+        self.in_view.retain(|id| !dropped.contains(id));
 
         // Load what is missing. A match waits for what its cultures draw,
         // looks every culture shares included.
         self.after_opening.retain(|name| sprites.contains_key(name));
-        for (name, mut drawn_by) in sprites {
-            drawn_by.retain(|culture| added.contains(culture));
+        for (name, drawn_by) in sprites {
             if drawn_by.is_empty() {
                 continue;
             }
@@ -1206,8 +1205,7 @@ impl ArtAssets {
             }
         }
         let mut stagger = HashSet::new();
-        for (name, mut drawn_by) in citizens {
-            drawn_by.retain(|culture| added.contains(culture));
+        for (name, drawn_by) in citizens {
             if drawn_by.is_empty() {
                 continue;
             }
@@ -3112,6 +3110,40 @@ mod tests {
     }
 
     #[test]
+    fn adding_and_retiring_an_era_preserves_the_other_eras_wait() {
+        use Culture::{Asian, European};
+        let Page { mut art, server } = Page::empty();
+        let mut layouts = Assets::default();
+        let both = [(European, 1), (Asian, 1)];
+        art.load_looks(&both, &[1], StartArt::FirstOrders, &server, &mut layouts);
+        let mine = art
+            .unit(UnitType::Citizen, European, 1)
+            .unwrap()
+            .anim(CitizenAnim::Mine)
+            .layers
+            .base
+            .id();
+        let keep = art
+            .unit(UnitType::Citizen, Asian, 1)
+            .unwrap()
+            .anim(CitizenAnim::Mine)
+            .layers
+            .base
+            .id();
+        art.in_view.push(keep.untyped());
+        // Another empire can share the player's culture and lead by an age.
+        let advancing = [(European, 1), (European, 2), (Asian, 1)];
+        art.load_looks(&advancing, &[1, 2], StartArt::All, &server, &mut layouts);
+        assert!(!art.pending[&Group::Culture(European)].contains(&mine.untyped()));
+        // A city whose art is gone cannot keep the opening waiting for it.
+        art.in_view.push(mine.untyped());
+        let advanced = [(European, 2), (Asian, 1)];
+        art.load_looks(&advanced, &[2], StartArt::All, &server, &mut layouts);
+        assert!(!art.in_view.contains(&mine.untyped()));
+        assert_eq!(art.in_view, [keep.untyped()]);
+    }
+
+    #[test]
     fn builders_are_ready_before_play_and_other_jobs_can_take_priority() {
         use CitizenAnim::{Chop, Hammer, Idle, Mine, Row, Saw, Walk};
         for culture in Culture::ALL {
@@ -4395,6 +4427,7 @@ mod tests {
                 .expect("an era with this key");
             let pairs: Vec<(Culture, u8)> = Culture::ALL.map(|culture| (culture, era)).to_vec();
             let wanted = wanted_looks(
+                &[],
                 &catalog.bases,
                 &pairs,
                 &keys,
@@ -4754,7 +4787,7 @@ mod tests {
         let own = own_era_looks(&names, &keys);
         use Culture::*;
         let pairs = |pairs: &[(Culture, u8)]| {
-            wanted_looks(&bases, pairs, &keys, &own, |name| names.contains(name))
+            wanted_looks(&[], &bases, pairs, &keys, &own, |name| names.contains(name))
         };
         let wanted = |eras: &[u8]| {
             let all: Vec<(Culture, u8)> = [European, Asian]
@@ -4796,6 +4829,7 @@ mod tests {
         for culture in Culture::ALL {
             for era in 1..=4 {
                 let wanted = wanted_looks(
+                    &[],
                     &catalog.bases,
                     &[(culture, era)],
                     &keys,
@@ -4841,6 +4875,7 @@ mod tests {
         for culture in Culture::ALL {
             for era in 1..=4 {
                 let wanted = wanted_looks(
+                    &[],
                     &catalog.bases,
                     &[(culture, era)],
                     &keys,
@@ -4890,11 +4925,17 @@ mod tests {
             university.work_inside().unwrap().slots as usize,
             CLASSROOMS.len()
         );
-        let empty = wanted_looks(&catalog.bases, &[], &keys, &catalog.own_era_looks, |name| {
-            catalog.looks.contains_key(name)
-        });
+        let empty = wanted_looks(
+            &[],
+            &catalog.bases,
+            &[],
+            &keys,
+            &catalog.own_era_looks,
+            |name| catalog.looks.contains_key(name),
+        );
         assert!(empty.is_empty());
         let mixed = wanted_looks(
+            &[],
             &catalog.bases,
             &[
                 (Culture::Asian, 2),
@@ -4911,6 +4952,7 @@ mod tests {
         for culture in Culture::ALL {
             for era in 1..=4 {
                 let wanted = wanted_looks(
+                    &[],
                     &catalog.bases,
                     &[(culture, era)],
                     &keys,
@@ -5004,6 +5046,7 @@ mod tests {
             // Every era's buildings load for the culture, and resolve.
             let every_era = [1, 2, 3, 4].map(|era| (culture, era));
             let wanted = wanted_looks(
+                &[],
                 &catalog.bases,
                 &every_era,
                 &keys,
