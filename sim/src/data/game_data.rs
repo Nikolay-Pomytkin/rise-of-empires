@@ -834,8 +834,13 @@ impl Modifiers {
         self.library_projects & (1 << project as u8) != 0
     }
 
-    pub fn has_strategic_shield(&self) -> bool {
-        self.has_project(LibraryProject::StrategicShield)
+    /// Damage to a building from a bomb or missile, before the city floor.
+    pub fn incoming_strike(&self, damage: u32, hostile: bool) -> u32 {
+        if hostile && self.has_project(LibraryProject::StrategicShield) {
+            damage.div_ceil(4)
+        } else {
+            damage
+        }
     }
 
     /// Training progress per tick, in hundredths. Automation doubles

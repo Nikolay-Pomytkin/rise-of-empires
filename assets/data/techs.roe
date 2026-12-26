@@ -585,7 +585,7 @@ TechTree(
         (
             id: "strategic_shield",
             name: "Strategic Shield",
-            description: "Enemy air strikes deal 75% less damage to your cities and buildings",
+            description: "Your buildings and cities take 75% less damage from enemy bombs and nuclear strikes. Units in the open still take full damage",
             cost: (stone: 1000, gold: 800, knowledge: 1200, oil: 600),
             research_time_ticks: 2400,
             effects: [Project(StrategicShield)],

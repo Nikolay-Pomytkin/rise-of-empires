@@ -291,3 +291,41 @@ fn automation_doubles_combined_training_speed_and_keeps_the_original_order_and_r
     assert_eq!(me(&runtime).population, population + 1);
     assert!(queue(&runtime, city).is_empty());
 }
+
+#[test]
+fn a_shield_protects_buildings_at_impact_and_still_spends_the_launch() {
+    let (mut game, bases) = air_match("information_age");
+    let (x, z) = bases[1].start;
+    let town = bases[1].town_center;
+    let own = building(&mut game, BuildingType::Castle, ME, (x + 5., z));
+    let rival = building(&mut game, BuildingType::Castle, RIVAL, (x - 5., z));
+    let guard = spawn_unit_at(&mut game, UnitType::Infantry, RIVAL, (x, z + 6.));
+    let silo = building(&mut game, BuildingType::MissileSilo, ME, bases[0].start);
+    let impact = game.current_tick() + 4;
+    {
+        let mut world = game.sim_world_mut();
+        world.missiles.fired = 1;
+        world.missiles.strikes.push(Strike {
+            silo,
+            owner: ME,
+            target: (x as i32, z as i32),
+            impact,
+        });
+    }
+    game.step();
+    // Both sides finish the project while the missile is still in flight.
+    // Only enemy fire is reduced. The attacker's own castle is exposed.
+    for player in [ME, RIVAL] {
+        learned(&mut game, player, &["strategic_shield"]);
+    }
+    game.step();
+    let before = [own, rival, town].map(|id| hp(&game, id).unwrap());
+    assert!(hp(&game, guard).is_some());
+    let mut game = SimRuntime::restore(&game.save().unwrap()).unwrap();
+    step(&mut game, 2);
+    assert_eq!(hp(&game, rival), Some(before[1] - BLAST_DAMAGE / 4));
+    assert_eq!(hp(&game, town), Some(before[2] - BLAST_DAMAGE / 4));
+    assert_eq!(hp(&game, own), Some(before[0] - BLAST_DAMAGE));
+    assert!(hp(&game, guard).is_none());
+    assert_eq!(snapshot(&game).launches_left(), launch_limit(2) - 1);
+}
