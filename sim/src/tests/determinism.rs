@@ -201,6 +201,7 @@ fn test_snapshot_hash_consistency() {
         }],
         sim_digest: 0,
         market: MarketPrices::default(),
+        missiles: Default::default(),
         waiting: vec![],
     };
 
@@ -245,6 +246,7 @@ fn test_snapshot_hash_different() {
         }],
         sim_digest: 0,
         market: MarketPrices::default(),
+        missiles: Default::default(),
         waiting: vec![],
     };
 
@@ -398,6 +400,7 @@ fn full_snapshot() -> WorldSnapshot {
         }],
         sim_digest: 0,
         market: MarketPrices::default(),
+        missiles: Default::default(),
         waiting: vec![WaitingOrders {
             unit: EntityId::new(1),
             orders: vec![UnitOrder::AttackMove { x: 4.0, z: 8.0 }],

@@ -199,6 +199,8 @@ pub struct SavedMatch {
     pub next_id: u64,
     pub players: Vec<PlayerState>,
     pub market: MarketPrices,
+    #[serde(default)]
+    pub missiles: shared::Missiles,
     /// Commands waiting for their tick, the next sequence number, and how
     /// many came too late.
     pub commands: Vec<StampedCommand>,
@@ -352,6 +354,7 @@ impl SimRuntime {
             next_id: world.resource::<EntityIdGenerator>().current_id(),
             players: sim_world.players.values().cloned().collect(),
             market: sim_world.market,
+            missiles: sim_world.missiles.clone(),
             commands,
             command_sequence,
             dropped_late,
@@ -511,6 +514,7 @@ impl SimRuntime {
                 }
             }
             sim_world.market = saved.market;
+            sim_world.missiles = saved.missiles.clone();
         }
         world.resource_mut::<CommandBuffer>().restore(
             saved.commands.clone(),

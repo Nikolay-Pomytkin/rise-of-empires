@@ -129,7 +129,7 @@ pub enum Event {
     /// A match was won, lost, or left before either.
     MatchEnd {
         number: u32,
-        /// `won`, `lost` or `left`.
+        /// `won`, `lost`, `draw` or `left`.
         result: String,
         played: u32,
         clock: u32,

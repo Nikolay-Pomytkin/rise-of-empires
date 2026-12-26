@@ -322,19 +322,23 @@ pub enum Outcome {
     /// Still playing when the match stopped under them; or a single-player
     /// match not decided yet, which may still be carried on.
     Unfinished,
+    /// The final missile landed. Everybody drew.
+    Draw,
 }
 
 impl Outcome {
-    pub const ALL: [Outcome; 4] = [
+    pub const ALL: [Outcome; 5] = [
         Outcome::Won,
         Outcome::Defeated,
         Outcome::Left,
         Outcome::Unfinished,
+        Outcome::Draw,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
             Outcome::Won => "won",
+            Outcome::Draw => "draw",
             Outcome::Defeated => "defeated",
             Outcome::Left => "left",
             Outcome::Unfinished => "unfinished",
@@ -650,8 +654,16 @@ impl SingleReport {
             .iter()
             .filter(|p| p.outcome == Outcome::Won)
             .count();
-        if self.decided != (winners == 1) {
-            return Err("a decided match has one winner".to_owned());
+        let draws = self
+            .players
+            .iter()
+            .filter(|p| p.outcome == Outcome::Draw)
+            .count();
+        if winners > 1
+            || (draws > 0 && draws != players)
+            || self.decided != (winners == 1 || draws == players)
+        {
+            return Err("a decided match has one winner or everyone draws".to_owned());
         }
         if self
             .timeline
@@ -804,6 +816,17 @@ mod tests {
             timeline: None,
             ended_at: Some(1_765_000_000),
         }
+    }
+
+    #[test]
+    fn a_final_missile_draws_for_everyone_or_nobody() {
+        let mut report = report();
+        report.players[1].outcome = Outcome::Draw;
+        assert!(report.validate().is_err());
+        report.players[0].outcome = Outcome::Draw;
+        assert!(report.validate().is_ok());
+        report.decided = false;
+        assert!(report.validate().is_err());
     }
 
     #[test]
