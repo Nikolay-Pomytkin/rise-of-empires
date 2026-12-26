@@ -141,7 +141,11 @@ pub fn process_commands(
         // The orders units have waiting, and those whose turn has come.
         (Query<&OrderQueue>, ResMut<DueOrders>),
     ),
-    (mut air, caravan_room): (crate::systems::AirOrders, crate::systems::CaravanRoom),
+    (mut air, caravan_room, rules): (
+        crate::systems::AirOrders,
+        crate::systems::CaravanRoom,
+        Res<crate::CustomRules>,
+    ),
 ) {
     // Advance tick
     tick_scheduler.advance();
@@ -170,6 +174,23 @@ pub fn process_commands(
         if sim_world
             .get_player(player)
             .is_some_and(|state| !state.playing())
+        {
+            continue;
+        }
+        // Check both when an order is given and when it comes due. Ignore
+        // it before it can clear an existing task, pay oil or reserve a slot.
+        if current_tick <= rules.0.peace.ticks(tick_scheduler.tick_rate)
+            && matches!(
+                stamped.command,
+                GameCommand::Attack { .. }
+                    | GameCommand::AttackMove { .. }
+                    | GameCommand::Raid { .. }
+                    | GameCommand::Cover { .. }
+                    | GameCommand::Queue {
+                        order: UnitOrder::Attack(_) | UnitOrder::AttackMove { .. },
+                        ..
+                    }
+            )
         {
             continue;
         }
@@ -1178,6 +1199,7 @@ pub fn process_commands(
                 player,
                 &tech_id.0,
                 modifiers.get(player).research_discount(),
+                rules.0,
             ),
 
             GameCommand::SetRally { building, rally } => {
@@ -1556,6 +1578,13 @@ pub fn process_commands(
             }
 
             GameCommand::ReachAge { age } => {
+                if game_data
+                    .tech_tree
+                    .get_age(&age.0)
+                    .is_some_and(|age| age.order > u32::from(rules.0.final_age))
+                {
+                    continue;
+                }
                 if !cheats.0 {
                     bevy_log::warn!(
                         "ignored an age cheat from player {}: cheats are off in this match",
@@ -1923,6 +1952,7 @@ fn research(
     player: PlayerId,
     id: &str,
     discount: u32,
+    rules: shared::MatchRules,
 ) {
     let Some(state) = sim_world.get_player(player) else {
         return;
@@ -1942,7 +1972,7 @@ fn research(
         let current = tree.get_age(&state.current_age.0).map_or(0, |a| a.order);
         // One age at a time, once enough of this age's Library research is done.
         let short = tree.advance_needs(&state.current_age.0, age, &state.researched_techs);
-        if age.order != current + 1 || short.is_some() {
+        if age.order > u32::from(rules.final_age) || age.order != current + 1 || short.is_some() {
             return;
         }
     } else if !tree.can_research(id, &state.current_age.0, &state.researched_techs) {
@@ -1953,7 +1983,7 @@ fn research(
     else {
         return;
     };
-    let item = ProductionItem::research(id, cost, ticks);
+    let item = ProductionItem::research(id, cost, rules.research_ticks(ticks));
 
     // The player's finished, settled buildings that research it, each with
     // how much waits there and whether it has room for more.

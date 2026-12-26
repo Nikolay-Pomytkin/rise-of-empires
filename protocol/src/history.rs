@@ -419,6 +419,7 @@ pub fn victory_label(victory: VictoryCondition) -> &'static str {
         VictoryCondition::Conquest => "conquest",
         VictoryCondition::Territory => "territory",
         VictoryCondition::Wonders => "wonders",
+        VictoryCondition::Classic => "classic",
     }
 }
 

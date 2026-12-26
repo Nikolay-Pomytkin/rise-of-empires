@@ -9,6 +9,7 @@ mod castle;
 mod combat;
 mod command_ordering;
 mod counters;
+mod custom_rules;
 mod determinism;
 mod diagonal_walls;
 mod dockyard_shore;

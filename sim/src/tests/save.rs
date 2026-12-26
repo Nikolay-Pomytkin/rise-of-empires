@@ -36,7 +36,7 @@ fn through_a_file(saved: &SavedMatch) -> SavedMatch {
 /// Run `runtime` to each of `at`, and there save it, restore the save and
 /// check the restored match runs on for `after` ticks exactly as the one
 /// saved does. The original goes on from where the comparison left it.
-fn carried_on_from(mut runtime: SimRuntime, at: &[u64], after: u64) -> SimRuntime {
+pub(super) fn carried_on_from(mut runtime: SimRuntime, at: &[u64], after: u64) -> SimRuntime {
     for &tick in at {
         assert!(runtime.current_tick() <= tick, "tick {tick} has passed");
         while runtime.current_tick() < tick {
@@ -107,6 +107,10 @@ fn a_match_saved_before_there_was_a_countdown_is_carried_on() {
     let ends = player.wins_at.expect("a countdown");
     let mut older = saved.replace(&format!("wins_at:Some({ends}),"), "");
     older = older.replace("wins_at:None,", "");
+    older = older.replace("classic:(land:Idle,wonders:Idle),", "");
+    let rules = ron::to_string(&shared::MatchRules::default()).unwrap();
+    older = older.replace(&format!("rules:{rules},"), "");
+    assert!(!older.contains("classic:") && !older.contains("rules:"));
     for player in &runtime.get_snapshot().unwrap().players {
         older = older.replace(&format!("settled_share:{},", player.settled_share), "");
     }

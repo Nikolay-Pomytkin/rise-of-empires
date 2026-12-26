@@ -204,6 +204,13 @@ mod tests {
                 ai_opponents: 3,
                 difficulty: AiDifficulty::Hard,
                 victory: VictoryCondition::Territory,
+                rules: shared::MatchRules {
+                    start_age: 3,
+                    final_age: 5,
+                    stock: shared::StartingStock::Rich,
+                    peace: shared::Peace::FiveMinutes,
+                    fast_economy: true,
+                },
                 requirements: false,
                 goals: false,
             },

@@ -542,6 +542,12 @@ impl AiPlayers {
         );
     }
 
+    pub(crate) fn limit_ages(&mut self, last: u8) {
+        for controller in self.controllers.values_mut() {
+            controller.profile.last_age = controller.profile.last_age.min(u32::from(last));
+        }
+    }
+
     /// How `player` plays, if the computer controls it.
     pub fn profile(&self, player: PlayerId) -> Option<AiProfile> {
         self.controllers.get(&player.0).map(|c| c.profile)
@@ -993,7 +999,10 @@ pub fn ai_system(
         .filter(|state| state.playing())
         .filter_map(|state| Some((state.id, state.capital?)))
         .collect();
-    if victory.0 == VictoryCondition::Territory {
+    if matches!(
+        victory.0,
+        VictoryCondition::Territory | VictoryCondition::Classic
+    ) {
         world.race = land::race(sim_world.players.values(), &world.buildings);
     }
     world.sky = air::look_up(&squadrons, &world, &sim_world.players, &game_data);
@@ -3710,6 +3719,8 @@ impl<'a> Turn<'a> {
     fn wonders_wanted(&self) -> u32 {
         if self.races_for_wonders() {
             WONDERS_TO_WIN
+        } else if self.rules.victory == VictoryCondition::Classic && self.profile.wonders > 0 {
+            self.profile.wonders.max(shared::CLASSIC_WONDER_LEAD)
         } else {
             self.profile.wonders
         }

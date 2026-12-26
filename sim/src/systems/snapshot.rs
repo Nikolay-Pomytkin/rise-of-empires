@@ -502,6 +502,7 @@ fn air_state(squadron: &Squadron, airborne: bool) -> AirState {
 #[allow(deprecated)]
 pub fn generate_snapshot(
     tick: Res<TickScheduler>,
+    setup: Option<Res<crate::world::Setup>>,
     sim_world: Res<SimWorld>,
     // Resource nodes are part of the map (`MapNodes`), not of the snapshot:
     // none of these queries visits one.
@@ -767,6 +768,7 @@ pub fn generate_snapshot(
             land_share: player.land_share,
             settled_share: player.settled_share,
             wins_at: player.wins_at,
+            classic: player.classic,
             trade_roads: player.trade_roads.iter().copied().collect(),
             ruler: player.ruler.clone(),
             rares: player.rares.clone(),
@@ -799,5 +801,22 @@ pub fn generate_snapshot(
         &path_work,
     );
 
+    // Preserve the checkpoint hashes of every pre-rules match. Even at
+    // tick zero, different clocks, ceilings and rates must be detectable.
+    if let Some(setup) = setup {
+        let rules = setup.0.rules;
+        let classic = setup.0.victory == shared::VictoryCondition::Classic;
+        if classic || rules != shared::MatchRules::default() {
+            let mut h = StateHasher::new();
+            h.u64(snapshot.sim_digest);
+            h.u8(setup.0.victory as u8);
+            h.u8(rules.start_age);
+            h.u8(rules.final_age);
+            h.u8(rules.stock as u8);
+            h.u8(rules.peace as u8);
+            h.bool(rules.fast_economy);
+            snapshot.sim_digest = h.finish();
+        }
+    }
     snapshot_events.write(SnapshotEvent { snapshot });
 }
