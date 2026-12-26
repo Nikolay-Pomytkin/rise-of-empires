@@ -1248,8 +1248,8 @@ impl SimSession {
     /// Order `command` for the local player: stamped for the next tick of
     /// the local sim, or queued for the server, which stamps it itself.
     pub fn enqueue(&mut self, command: GameCommand) {
-        // A replay plays the orders it recorded, and no others.
-        if self.watching() {
+        // A replay plays only recorded orders. A draw is final.
+        if self.watching() || self.current.as_ref().is_some_and(WorldSnapshot::drawn) {
             return;
         }
         if self.remote && self.started || !self.remote && self.runtime.is_some() {
@@ -1288,6 +1288,10 @@ impl SimSession {
     /// frame is one of those, and jumping to the newest tick on each made
     /// everything move in jerks.
     pub(crate) fn advance(&mut self, seconds: f32, most: u32) {
+        if self.current.as_ref().is_some_and(WorldSnapshot::drawn) {
+            self.alpha = 1.;
+            return;
+        }
         let step = 1.0 / self.tick_rate as f32;
         // A long stall is not made up: the match runs at most five ticks
         // behind the clock.

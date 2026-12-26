@@ -107,11 +107,11 @@ pub(super) struct Places {
     pub head: Rect,
     tile: egui::Vec2,
     /// Under the tiles and as wide as all three.
-    under: Rect,
+    pub(super) under: Rect,
     /// Beside them, or below when the menu is too narrow for that.
     pub side_head: Rect,
     pub side: Rect,
-    stacked: bool,
+    pub(super) stacked: bool,
 }
 
 impl Places {

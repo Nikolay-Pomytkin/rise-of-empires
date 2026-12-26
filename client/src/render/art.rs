@@ -780,6 +780,10 @@ fn group_of(
     eras: &[Option<String>],
     own: &HashSet<String>,
 ) -> Group {
+    // A single shared look, including when captured by an earlier empire.
+    if name == building_art(BuildingType::MissileSilo) {
+        return Group::Shared;
+    }
     if name.starts_with("scaffold_") {
         return Group::Worksite;
     }
@@ -3679,18 +3683,18 @@ mod tests {
                 );
             }
         }
-        // Every culture has its own buildings, citizens and portraits; a
-        // wonder, and a wall, has one look for all of them.
+        // Walls, wonders and missile silos have one look for everyone.
         let data = sim::GameData::embedded();
-        let wonder = |building: BuildingType| {
+        let shared = |building: BuildingType| {
             building.is_wall()
+                || building == BuildingType::MissileSilo
                 || data
                     .building_defs
                     .for_type(building)
                     .is_some_and(|def| def.is_wonder())
         };
         for culture in Culture::ALL {
-            for building in BuildingType::ALL.into_iter().filter(|&b| !wonder(b)) {
+            for building in BuildingType::ALL.into_iter().filter(|&b| !shared(b)) {
                 let name = cultured(building_art(building), culture);
                 assert!(
                     manifest.sprites.contains_key(&name),
@@ -4066,11 +4070,11 @@ mod tests {
         let manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
         let has = |name: &str| manifest.sprites.contains_key(name);
         // Every building, and every stage of a farm, belongs to its culture,
-        // but a wonder, and a wall, looks the same to every culture.
+        // except wonders, walls and the missile silo.
         let data = sim::GameData::embedded();
         for building in BuildingType::ALL {
             let def = data.building_defs.for_type(building).expect("defined");
-            if def.is_wonder() || building.is_wall() {
+            if def.is_wonder() || building.is_wall() || building == BuildingType::MissileSilo {
                 let name = building_art(building);
                 assert!(has(name), "{name} missing from the manifest");
                 assert_eq!(culture_of(name, has, &era_keys()), None, "{name}");
@@ -4079,6 +4083,7 @@ mod tests {
         for culture in Culture::ALL {
             let cultured_buildings = BuildingType::ALL.into_iter().filter(|&b| {
                 !b.is_wall()
+                    && b != BuildingType::MissileSilo
                     && !data
                         .building_defs
                         .for_type(b)
