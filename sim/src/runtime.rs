@@ -258,6 +258,14 @@ impl SimRuntime {
         let data = world.resource::<crate::data::GameData>();
         let rulers = crate::data::rulers_of(setup, seed, &data.empires);
         let rulers = led.unwrap_or(rulers);
+        let data = &mut *world.resource_mut::<GameData>();
+        data.unit_defs.set_rulers(
+            &data.empires,
+            rulers
+                .iter()
+                .enumerate()
+                .filter_map(|(i, ruler)| Some((PlayerId((i + 1) as u8), ruler.as_ref()?))),
+        );
         let extras: Vec<(Option<shared::Ruler>, ResourceBundle)> = rulers
             .into_iter()
             .map(|ruler| {

@@ -303,9 +303,30 @@ pub(super) fn lines(
         let done = player.researched_techs.contains(&tech.id);
         let locked = tree.locked_because(&tech.id, &player.current_age.0, &player.researched_techs);
         let opens = info.unlocked_by(&tech.id);
-        let tells = with_unlocks(&tech.description, &opens);
-        let about = in_short(tech, &opens);
+        let mut tells = with_unlocks(&tech.description, &opens);
+        let mut about = in_short(tech, &opens);
+        // Keep the research name (also used by the queue and prerequisites)
+        // and show what this empire actually fields, both into and out of
+        // the signature tier.
+        let mut signature = false;
+        if let Some((unit, tier)) = upgraded(tech) {
+            let at = |tier| info.unit_at(Some(player.id), unit, tier);
+            if let (Some(from), Some(to)) = (at(tier - 1), at(tier)) {
+                if from.signature.is_some() || to.signature.is_some() {
+                    about = format!("{} to {}", from.name, to.name);
+                    tells = format!(
+                        "{about}\nUpgrades every unit of this line and all future recruits."
+                    );
+                    if let Some(detail) = &to.signature {
+                        signature = true;
+                        tells.push('\n');
+                        tells.push_str(detail);
+                    }
+                }
+            }
+        }
         let mut tile = tile(&tech.id, &tech.name, &tells, about, done, locked);
+        tile.signature = signature;
         // An upgrade's tooltip shows the unit it makes.
         tile.picture = tile.icon.filter(|_| upgraded(tech).is_some());
         Step {
@@ -323,7 +344,7 @@ pub(super) fn lines(
         // A unit's line goes by its first tier's name ("Hoplite").
         let unit = steps
             .iter()
-            .find_map(|tech| info.unit_def(upgraded(tech)?.0));
+            .find_map(|tech| info.unit_at(Some(player.id), upgraded(tech)?.0, 1));
         let name = unit.map_or_else(|| line_label(line), |def| def.name.clone());
         found.push(Line {
             kind: if unit.is_some() {
@@ -628,6 +649,9 @@ fn paint_step(ui: &Ui, rect: Rect, tile: &Tile, hovered: bool, badge: bool) {
             painter.hline(picture.x_range(), top, Stroke::new(1.0, palette::DANGER));
         }
         _ => {}
+    }
+    if tile.signature {
+        theme::paint_signature(painter, picture);
     }
     let edge = match stand {
         Stand::Ready if hovered => Stroke::new(2.0, palette::GOLD_BRIGHT),

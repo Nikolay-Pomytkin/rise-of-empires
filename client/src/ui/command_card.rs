@@ -355,6 +355,8 @@ struct Tile {
     badge: Option<usize>,
     /// The unit this building can train, at its owner's current tier.
     recruit: Option<UnitStats>,
+    /// A signature unit, or the research that brings it into service.
+    signature: bool,
     /// Keyboard shortcut, drawn in the other corner (`Keys::cap`).
     hotkey: Option<String>,
     /// The picture of a building or a unit.
@@ -798,13 +800,13 @@ pub fn ui_command_card(
                                 }
                                 text
                             }
-                            UnitType::Warship => "Fast ship for fleet battles.".to_owned(),
+                            UnitType::Warship if def.signature.is_none() => "Fast ship for fleet battles.".to_owned(),
                             UnitType::HeavyWarship => format!(
                                 "Slow ship for coastal sieges.\n{}% damage to buildings · \
                                  {}% to units",
                                 def.vs_buildings, def.vs_units
                             ),
-                            _ => String::new(),
+                            _ => def.signature.clone().unwrap_or_default(),
                         };
                         let step = def.cost_step;
                         // The one being trained now.
@@ -822,6 +824,7 @@ pub fn ui_command_card(
                                 subtitle: blocker.as_deref().map(in_brief).unwrap_or_default(),
                                 tooltip,
                                 recruit: Some(UnitStats::new(def, &modifiers)),
+                                signature: def.signature.is_some(),
                                 time: training_time(def, &modifiers, session.tick_rate),
                                 price: Some(cost),
                                 price_step: (step != ResourceBundle::ZERO).then_some(step),

@@ -28,28 +28,42 @@ pub fn promotion_system(
         if unit.tier == want {
             continue;
         }
-        let Some(def) = game_data.unit_defs.for_tier(unit.unit_type, want) else {
+        let Some(def) = game_data
+            .unit_defs
+            .for_player(owner.player_id, unit.unit_type, want)
+        else {
             continue;
         };
         if def.tier == unit.tier {
             // Its type has no tier that high: it is at its last already.
             continue;
         }
-        unit.tier = def.tier;
-        unit.move_speed = def.speed;
-        if health.current > 0 && health.max > 0 {
-            let share = u64::from(health.current) * u64::from(def.hp) / u64::from(health.max);
-            health.current = (share as u32).clamp(1, def.hp);
-        }
-        health.max = def.hp;
-        if let Some(mut stats) = stats {
-            let fresh = CombatStats::from_def(def);
-            let waiting = stats.cooldown_remaining.min(fresh.attack_cooldown);
-            *stats = CombatStats {
-                cooldown_remaining: waiting,
-                ..fresh
-            };
-        }
+        apply_tier(&mut unit, &mut health, stats.map(Mut::into_inner), def);
+    }
+}
+
+/// Promotions and saves made before a tier got its signature unit keep
+/// the same share of health and the time still to wait for the next blow.
+pub(crate) fn apply_tier(
+    unit: &mut Unit,
+    health: &mut Health,
+    stats: Option<&mut CombatStats>,
+    def: &crate::UnitDef,
+) {
+    unit.tier = def.tier;
+    unit.move_speed = def.speed;
+    if health.current > 0 && health.max > 0 {
+        let share = u64::from(health.current) * u64::from(def.hp) / u64::from(health.max);
+        health.current = (share as u32).clamp(1, def.hp);
+    }
+    health.max = def.hp;
+    if let Some(stats) = stats {
+        let fresh = CombatStats::from_def(def);
+        let waiting = stats.cooldown_remaining.min(fresh.attack_cooldown);
+        *stats = CombatStats {
+            cooldown_remaining: waiting,
+            ..fresh
+        };
     }
 }
 

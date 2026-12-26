@@ -3,13 +3,16 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use shared::{Domain, ResourceBundle, UnitType};
+use shared::{Domain, EmpireId, PlayerId, ResourceBundle, UnitType};
 
 /// Unit definition loaded from data files
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UnitDef {
     pub id: String,
     pub name: String,
+    /// Replacement, unlock and tradeoffs for a signature unit only.
+    #[serde(skip)]
+    pub signature: Option<String>,
     pub unit_type: UnitType,
     pub cost: ResourceBundle,
     pub train_time_ticks: u32,
@@ -223,6 +226,10 @@ pub(crate) fn blow(attack: u32, bonus: i32, percent: u32, armor: u32) -> u32 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UnitDefs {
     pub units: Vec<UnitDef>,
+    #[serde(skip)]
+    signatures: Vec<(EmpireId, UnitDef)>,
+    #[serde(skip)]
+    by_player: [Option<usize>; shared::MAX_PLAYERS as usize + 1],
 }
 
 impl UnitDefs {
@@ -250,6 +257,136 @@ impl UnitDefs {
             .iter()
             .filter(|u| u.unit_type == unit_type && u.tier <= tier)
             .max_by_key(|u| u.tier)
+    }
+
+    /// The signature for an empire, whether its player has reached it yet
+    /// or not. The regular tier keeps its id, art, counters and research.
+    pub fn signature(&self, empire: &EmpireId) -> Option<&UnitDef> {
+        self.signatures
+            .iter()
+            .find(|(id, _)| id == empire)
+            .map(|(_, def)| def)
+    }
+
+    /// For orders and combat, use the owner's version of exactly this tier.
+    /// A player without a ruler always has the ordinary line.
+    pub fn for_player(&self, player: PlayerId, unit: UnitType, tier: u8) -> Option<&UnitDef> {
+        if let Some(&Some(index)) = self.by_player.get(usize::from(player.0)) {
+            let def = &self.signatures[index].1;
+            if (unit, tier) == (def.unit_type, def.tier) {
+                return Some(def);
+            }
+        }
+        self.for_tier(unit, tier)
+    }
+
+    /// Derived solely from the roster (including a save's original rulers).
+    /// Keep the lookup off the hot path of every unit in every tick.
+    pub fn set_rulers<'a>(
+        &mut self,
+        empires: &super::EmpireData,
+        rulers: impl Iterator<Item = (PlayerId, &'a shared::Ruler)>,
+    ) {
+        self.by_player.fill(None);
+        for (player, ruler) in rulers.filter(|(_, ruler)| empires.is_ruler(ruler)) {
+            if let Some(slot) = self.by_player.get_mut(usize::from(player.0)) {
+                *slot = self
+                    .signatures
+                    .iter()
+                    .position(|(id, _)| id == &ruler.empire);
+            }
+        }
+    }
+
+    /// Compile the sparse changes once, separately from the shared tiers.
+    pub(super) fn load_signatures(
+        &mut self,
+        empires: &super::EmpireData,
+        tree: &super::TechTree,
+    ) -> Result<(), String> {
+        self.signatures.clear();
+        for empire in empires.all_empires() {
+            let [spec] = empire.unique_units.as_slice() else {
+                return Err(format!("{} needs one signature unit", empire.name));
+            };
+            let name = &spec.name;
+            let mut taken = self
+                .units
+                .iter()
+                .chain(self.signatures.iter().map(|(_, d)| d));
+            if name.trim().is_empty()
+                || spec.description.trim().is_empty()
+                || taken.any(|def| def.name.eq_ignore_ascii_case(name))
+            {
+                return Err(format!(
+                    "{} has an empty or duplicate signature '{name}'",
+                    empire.name
+                ));
+            }
+            let base = self
+                .for_tier(spec.replaces, spec.tier)
+                .filter(|d| d.tier == spec.tier && d.unit_type.is_military() && d.flight.is_none())
+                .ok_or_else(|| format!("{name} needs an existing land or sea military tier"))?;
+            let mut def = base.clone();
+            def.name.clone_from(name);
+            let s = &spec.stats;
+            let change = |value: u32, delta: i32| {
+                value
+                    .checked_add_signed(delta)
+                    .ok_or_else(|| format!("{name} has an invalid stat change"))
+            };
+            def.hp = change(def.hp, s.hp)?;
+            def.attack = change(def.attack, s.attack)?;
+            def.attack_cooldown_ticks = change(def.attack_cooldown_ticks, s.cooldown)?;
+            def.armor = change(def.armor, s.armor)?;
+            def.cost.food = change(def.cost.food, s.food)?;
+            def.attack_range += s.range;
+            if !same_shape(base, &def)
+                || def.hp == 0
+                || def.attack_cooldown_ticks == 0
+                || !def.attack_range.is_finite()
+                || def.attack_range < 0.0
+            {
+                return Err(format!("{name} changes its role or has invalid stats"));
+            }
+            let mut changes = Vec::new();
+            for (amount, what) in [
+                (s.hp, "health"),
+                (s.attack, "attack"),
+                (s.armor, "armour"),
+                (s.cooldown, "ticks between attacks"),
+                (s.food, "food cost"),
+            ] {
+                if amount != 0 {
+                    changes.push(format!("{amount:+} {what}"));
+                }
+            }
+            if s.range != 0.0 {
+                changes.push(format!("{:+} range", s.range));
+            }
+            let when = tree.techs.iter().find(|tech| {
+                tech.effects.iter().any(|effect| {
+                    matches!(
+                        effect, shared::Effect::UnitUpgrade { unit, tier }
+                            if (*unit, *tier) == (def.unit_type, def.tier)
+                    )
+                })
+            });
+            let age = when.map_or_else(|| tree.first_age(), |tech| tree.age_of_tech(tech));
+            let unlock = when.map_or_else(
+                || age.name.clone(),
+                |tech| format!("{} · {}", age.name, tech.name),
+            );
+            def.signature = Some(format!(
+                "Replaces {} · Tier {} · {unlock}\n{}\n{}",
+                base.name,
+                def.tier,
+                changes.join(" · "),
+                spec.description
+            ));
+            self.signatures.push((empire.id.clone(), def));
+        }
+        Ok(())
     }
 
     /// How many tiers a unit type has.

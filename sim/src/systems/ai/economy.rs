@@ -300,7 +300,11 @@ impl<'a> Turn<'a> {
             .rules
             .data
             .unit_defs
-            .for_tier(UnitType::Infantry, mods.tier(UnitType::Infantry))
+            .for_player(
+                self.player,
+                UnitType::Infantry,
+                mods.tier(UnitType::Infantry),
+            )
             .map_or(0, |def| def.cost.gold);
         age + research + soldier * PAID_AHEAD + self.gold_for_ships()
     }
@@ -362,7 +366,11 @@ impl<'a> Turn<'a> {
                 .rules
                 .data
                 .unit_defs
-                .for_tier(UnitType::Infantry, mods.tier(UnitType::Infantry))
+                .for_player(
+                    self.player,
+                    UnitType::Infantry,
+                    mods.tier(UnitType::Infantry),
+                )
                 .is_some_and(|def| def.cost.oil > 0)
     }
 

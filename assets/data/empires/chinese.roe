@@ -59,20 +59,11 @@
     ],
     unique_units: [
         (
-            id: "chu_ko_nu",
             name: "Chu Ko Nu",
-            replaces: None,
-            stats: (
-                health: 40,
-                attack: 6,
-                defense: 2,
-                speed: 2.8,
-                range: 5.0,
-                category: Ranged,
-            ),
-            cost: (food: 40, wood: 40, stone: 0),
-            train_time: 20,
-            description: "Repeating crossbowman with rapid fire capability. Lower damage per shot but high sustained damage.",
+            replaces: Archer,
+            tier: 2,
+            stats: (attack: -1, cooldown: -5),
+            description: "A repeating crossbow fires faster. Armour takes a larger share of each bolt.",
         ),
     ],
     unique_buildings: [

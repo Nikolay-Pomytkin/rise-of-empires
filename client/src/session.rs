@@ -276,9 +276,20 @@ impl MatchInfo {
     /// A unit type as `owner` has it: at the tier their research has
     /// brought it to, as of the last snapshot.
     pub fn unit_def_of(&self, owner: Option<PlayerId>, unit: UnitType) -> Option<&sim::UnitDef> {
-        self.data
-            .unit_defs
-            .for_tier(unit, self.tier_of(owner, unit))
+        self.unit_at(owner, unit, self.tier_of(owner, unit))
+    }
+
+    /// Also used to preview the tiers on either side of an upgrade.
+    pub fn unit_at(
+        &self,
+        owner: Option<PlayerId>,
+        unit: UnitType,
+        tier: u8,
+    ) -> Option<&sim::UnitDef> {
+        match owner {
+            Some(owner) => self.data.unit_defs.for_player(owner, unit, tier),
+            None => self.data.unit_defs.for_tier(unit, tier),
+        }
     }
 
     /// The tier `owner` has `unit` at (1 for nobody's).
@@ -529,6 +540,13 @@ impl MatchInfo {
     /// center claims land, as far as its owner's research reaches and its
     /// city's castle pushes it, as in the sim's `territory_system`.
     pub(crate) fn observe(&mut self, snapshot: &WorldSnapshot) {
+        self.data.unit_defs.set_rulers(
+            &self.data.empires,
+            snapshot
+                .players
+                .iter()
+                .filter_map(|p| Some((p.id, p.ruler.as_ref()?))),
+        );
         // Every player's modifiers, once: their borders, era and tiers.
         let mods: BTreeMap<PlayerId, sim::Modifiers> = snapshot
             .players

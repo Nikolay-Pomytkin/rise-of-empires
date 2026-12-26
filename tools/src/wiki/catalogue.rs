@@ -452,6 +452,28 @@ fn unit_article(data: &Data, unit: UnitType) -> Page {
         body.push_str("</tbody></table></div>\n");
     }
 
+    let mut signatures = data
+        .empires
+        .iter()
+        .filter_map(|empire| {
+            let def = data.game.unit_defs.signature(&empire.id)?;
+            (def.unit_type == unit).then_some((empire, def))
+        })
+        .peekable();
+    if signatures.peek().is_some() {
+        body.push_str("<h2 id=\"signatures\">Signature units</h2>\n<p>Only the named tier changes. The next upgrade returns the line to its usual form.</p>\n");
+        for (empire, def) in signatures {
+            let _ = writeln!(
+                body,
+                r#"<p><a href="{}#signature">{}</a> · <strong>{}</strong><br>{}</p>"#,
+                empire_page(empire),
+                esc(&empire.name),
+                esc(&def.name),
+                signature_details(def)
+            );
+        }
+    }
+
     // Who it beats, and who beats it.
     let strong: Vec<String> = def
         .bonus_vs
@@ -1751,6 +1773,11 @@ pub(super) fn a_style(styles: &[Strategy]) -> String {
     names.join(" or ")
 }
 
+/// The same tier, research, numbers and tradeoff the player sees in game.
+fn signature_details(def: &sim::UnitDef) -> String {
+    esc(def.signature.as_deref().expect("a signature unit")).replace('\n', "<br>")
+}
+
 fn empires_index(data: &Data) -> Page {
     let mut body = String::from(
         "<p>An empire sets the look of your buildings and citizens and your cities' names, and gives you bonuses for the whole match; the leader you choose gives two more, or three. Computer opponents have their empire's and leader's bonuses too.</p>\n<div class=\"empire-cards\">\n",
@@ -1772,6 +1799,29 @@ fn empires_index(data: &Data) -> Page {
         );
     }
     body.push_str("</div>\n");
+
+    body.push_str(r#"<h2 id="signatures">Signature units</h2>
+<p>Each empire fields one signature unit. A gold diamond marks it on the usual portrait. Train it at the same building, using the same command. Tier 1 is available from the start. For later tiers, research the listed upgrade once its age opens. Advancing the age alone leaves your troops as they are.</p>
+<p>Research changes the whole line, including troops already in the field. The next upgrade ends the specialisation. Counters and leader bonuses still apply. A player without an empire keeps the ordinary line. There are 20 ticks in a second.</p>
+<div class="table-wrap"><table class="stats"><thead><tr><th>Empire</th><th>Unit</th><th>What changes</th></tr></thead><tbody>
+"#);
+    for empire in &data.empires {
+        let def = data
+            .game
+            .unit_defs
+            .signature(&empire.id)
+            .expect("one per empire");
+        let _ = writeln!(
+            body,
+            r#"<tr><td class="name"><a href="{}#signature">{}</a></td><td><a href="{}#signatures">{}</a></td><td class="does">{}</td></tr>"#,
+            empire_page(empire),
+            esc(&empire.name),
+            unit_page(def.unit_type),
+            esc(&def.name),
+            signature_details(def)
+        );
+    }
+    body.push_str("</tbody></table></div>\n");
 
     body.push_str("<h2 id=\"bonuses\">Bonuses</h2>\n<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Empire</th><th>Bonuses</th><th>Leaders</th></tr></thead>\n<tbody>\n");
     for empire in &data.empires {
@@ -1853,6 +1903,32 @@ fn empire_article(data: &Data, empire: &shared::EmpireDef) -> Page {
         let _ = writeln!(body, "<li>{line}</li>");
     }
     body.push_str("</ul>\n");
+
+    let unit = data
+        .game
+        .unit_defs
+        .signature(&empire.id)
+        .expect("one per empire");
+    let trainers = trained_at(data, unit.unit_type)
+        .into_iter()
+        .map(|b| building_link(data, b))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let _ = writeln!(
+        body,
+        r#"<h2 id="signature">Signature unit</h2>
+<p><a href="{}#signatures">{}</a> · {}<br>{}</p>
+<p>Costs {}. Before bonuses it has {} hit points, {} armour and attack {} every {} ticks. The next upgrade returns it to the usual line. <a href="empires.html#signatures">Compare all signature units</a>.</p>"#,
+        unit_page(unit.unit_type),
+        esc(&unit.name),
+        trainers,
+        signature_details(unit),
+        cost(&unit.cost),
+        unit.hp,
+        unit.armor,
+        attack_line(unit),
+        unit.attack_cooldown_ticks
+    );
 
     body.push_str("<h2 id=\"leaders\">Leaders</h2>\n<p>Each adds bonuses of their own.</p>\n<div class=\"leaders-row\">\n");
     for leader in &empire.leaders {

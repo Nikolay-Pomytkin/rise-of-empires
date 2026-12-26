@@ -761,7 +761,7 @@ impl Card {
             below.push(Row::Progress(done));
         }
         let report = match &lines.stats {
-            Some(Stats::Unit(stats)) if stats.attack > 0 => {
+            Some(Stats::Unit(stats, _)) if stats.attack > 0 => {
                 below.push(Row::Traits(*stats));
                 None
             }
@@ -863,6 +863,12 @@ impl Card {
                     side / 2.0 - 8.5,
                     portrait.map(|p| p.base),
                     false,
+                );
+            }
+            if matches!(self.stats, Some(Stats::Unit(_, Some(_)))) {
+                theme::paint_signature(
+                    ui.painter(),
+                    Rect::from_center_size(center, vec2(side, side)),
                 );
             }
             left += side + 10.0;
@@ -1213,7 +1219,7 @@ fn unit_traits(ui: &mut egui::Ui, def: &UnitStats) {
 }
 
 enum Stats {
-    Unit(UnitStats),
+    Unit(UnitStats, Option<String>),
     Building(String),
 }
 
@@ -1231,7 +1237,10 @@ fn stats_line(session: &SimSession, entity: &EntitySnapshot) -> Option<Stats> {
                     Some(info.modifiers(player, snapshot))
                 })
                 .unwrap_or_default();
-            Some(Stats::Unit(UnitStats::new(def, &mods)))
+            Some(Stats::Unit(
+                UnitStats::new(def, &mods),
+                def.signature.clone(),
+            ))
         }
         EntityType::Building(_) => building_report(session, entity).map(Stats::Building),
         EntityType::ResourceNode(_) => None,
@@ -1240,8 +1249,11 @@ fn stats_line(session: &SimSession, entity: &EntitySnapshot) -> Option<Stats> {
 
 fn entity_tooltip(ui: &mut egui::Ui, entity: &EntitySnapshot, name: &str, stats: Option<&Stats>) {
     tooltip::heading(ui, &format!("{name} #{}", entity.id.0), None);
-    if let Some(Stats::Unit(unit)) = stats {
+    if let Some(Stats::Unit(unit, signature)) = stats {
         unit.show(ui, entity.health);
+        if let Some(detail) = signature {
+            tooltip::line(ui, detail, palette::GOLD_BRIGHT);
+        }
     } else {
         if let Some((current, max)) = entity.health {
             tooltip::line(ui, &format!("Health {current} / {max}"), palette::PARCHMENT);
@@ -1550,6 +1562,12 @@ impl Group {
                 }
                 let first = &entities[tile[0]];
                 let kind = (names.thing)(shown_as(first), first);
+                let signature = match (session.info.as_ref(), first.entity_type) {
+                    (Some(info), EntityType::Unit(unit)) => info
+                        .unit_def_of(first.owner, unit)
+                        .and_then(|d| d.signature.as_deref()),
+                    _ => None,
+                };
                 let response = ui
                     .interact(
                         rect,
@@ -1563,6 +1581,9 @@ impl Group {
                             tooltip::line(ui, "Click to select only this one.", palette::GOLD);
                         } else {
                             tooltip::heading(ui, &format!("{kind}  ×{}", tile.len()), None);
+                            if let Some(detail) = signature {
+                                tooltip::line(ui, detail, palette::GOLD_BRIGHT);
+                            }
                             tooltip::line(ui, "Click to select only these.", palette::GOLD);
                         }
                     })
@@ -1575,6 +1596,9 @@ impl Group {
                     response.hovered(),
                     &kind,
                 );
+                if signature.is_some() {
+                    theme::paint_signature(ui.painter(), rect);
+                }
                 if tile.len() > 1 {
                     paint_count(ui.painter(), rect, tile.len());
                 }
@@ -1878,6 +1902,46 @@ mod tests {
         tech: &tech,
         thing: &thing,
     };
+
+    #[test]
+    fn signature_names_art_and_tooltips_follow_the_owner_of_a_remote_unit() {
+        let setup = shared::SkirmishSetup {
+            extra_humans: 1,
+            ..Default::default()
+        };
+        let mut host = SimSession::default();
+        host.start_skirmish(20, 3, &setup);
+        let mut snapshot = host.current.take().unwrap();
+        let mut client = SimSession::default();
+        client.start_remote(20, 3, &setup, PlayerId::PLAYER_2);
+        let player = &mut snapshot.players[0];
+        player.ruler = Some(shared::Ruler {
+            empire: "british".into(),
+            leader: "elizabeth".into(),
+        });
+        player.researched_techs.push("archer_2".into());
+        snapshot.players[1].researched_techs.push("archer_2".into());
+        client.keyframe(snapshot);
+        let info = client.info.as_ref().unwrap();
+        let troop = entity(EntityType::Unit(UnitType::Archer));
+        assert_eq!(
+            info.name_of(troop.entity_type, troop.owner).unwrap(),
+            "English Longbowman"
+        );
+        assert_eq!(
+            info.name_of(troop.entity_type, Some(client.player))
+                .unwrap(),
+            "Archer"
+        );
+        assert_eq!(info.look_era(troop.owner, UnitType::Archer), 2);
+        let Some(Stats::Unit(stats, Some(details))) = stats_line(&client, &troop) else {
+            panic!("missing signature")
+        };
+        assert_eq!(stats.range, Some(6.));
+        assert_eq!(stats.health, 40);
+        assert_eq!(stats.attack, 7, "Elizabeth's bonus applies");
+        assert!(details.contains("Replaces Archer"));
+    }
 
     #[test]
     fn tooltip_stats_use_the_given_tier_and_do_not_arm_noncombatants() {

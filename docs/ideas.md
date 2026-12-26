@@ -2,11 +2,12 @@
 
 What could come next. Nothing here is promised, and the scope of each release is still open.
 
-Three ideas of the first list, made after 0.12.0, are in the game:
+Four ideas from the list made after 0.12.0 are in the game.
 
 - **Sound and music.** Workshops, markets, troops, weapons and nature are heard from where they are, news has sounds of its own, and the music follows the era and the fighting. See [Sound and music](audio.md).
 - **City planning.** The placement preview shows the streets, the workplaces that gain and the way to the next city size, and every city has an overview. See [City planning](city-planning/README.md).
 - **Smarter opponents.** They scout, raid workplaces, go round the side, turn back, land from the sea, guard narrow approaches and castles, and play in one of four styles. See [Computer opponents](../README.md#computer-opponents).
+- **Signature units.** Each empire fields its own version of one military tier. See [Signature units](../README.md#signature-units).
 
 ## Shortlist
 
@@ -19,7 +20,6 @@ Three ideas of the first list, made after 0.12.0, are in the game:
 ## Longer-term ideas
 
 - **Diplomacy** could let empires form alliances, negotiate peace, pay tribute, sign trade agreements and declare war.
-- **Unique national units** could include samurai, Roman legionaries, English longbowmen and Ottoman Janissaries.
 - **Supply lines** could give defenders a way to disrupt armies operating deep in enemy territory.
 - **Map editor** tools would let players create and share maps and scenarios.
 - **Historical scenarios** could combine handcrafted starting positions, asymmetric matchups and specific objectives.

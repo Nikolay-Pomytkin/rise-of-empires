@@ -480,7 +480,7 @@ pub fn combat_system(
                         UNIT_RADIUS,
                         game_data
                             .unit_defs
-                            .for_tier(unit.unit_type, unit.tier)
+                            .for_player(owner.player_id, unit.unit_type, unit.tier)
                             .map_or(0, |d| d.armor)
                             + *armor_bonus
                                 .entry((owner.player_id, unit.unit_type))
@@ -542,7 +542,10 @@ pub fn combat_system(
             continue;
         };
         stats.tick_cooldown();
-        let Some(def) = game_data.unit_defs.for_tier(unit.unit_type, unit.tier) else {
+        let Some(def) = game_data
+            .unit_defs
+            .for_player(owner.player_id, unit.unit_type, unit.tier)
+        else {
             continue;
         };
         if !def.fights() {
