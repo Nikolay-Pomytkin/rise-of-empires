@@ -18,6 +18,8 @@ Rise RTS is a real-time strategy game. Gameplay lives in a deterministic Rust si
 
 ## Dependency direction
 
+The draft single-player Conquest campaign uses `sim/src/conquest.rs` and `assets/data/conquest.roe` for its strategic board. Its turns are separate from match ticks and its empire IDs are independent of seats in a battle. See [the campaign plan](docs/conquest.md). Keep the existing skirmish victory condition `VictoryCondition::Conquest` separate.
+
 `shared ← sim ← client`, and `shared ← protocol`. The sim crate must not depend on the client, and `protocol` uses `sim` only in its tests. Render entities are not authoritative. Do not advance the sim from the render frame rate. Do not replace `SimRuntime::{init, enqueue_commands, step, get_snapshot}`.
 
 ## Build and run
