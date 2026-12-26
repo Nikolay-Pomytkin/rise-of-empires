@@ -27,6 +27,14 @@ impl TechIcons {
 /// The picture's file in `sprites/tech_icons/`, without `.png`: the name in
 /// snake case ("Joint-Stock Companies" is `joint_stock_companies`).
 fn file_name(name: &str) -> String {
+    // Each final project carries its track's Information Age portrait.
+    let name = match name {
+        "Strategic Shield" => "Combined Arms",
+        "World Federation" => "Digital Government",
+        "Global Prosperity" => "Global Markets",
+        "Automation" => "Computers",
+        other => other,
+    };
     name.to_lowercase().replace([' ', '-'], "_")
 }
 

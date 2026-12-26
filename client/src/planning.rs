@@ -197,7 +197,7 @@ impl<'a> Economy<'a> {
     }
 
     fn minute(&self, milli: u64) -> u32 {
-        (milli * u64::from(self.ticks) * 60 / 1000) as u32
+        self.mods.worker_income(milli, u64::from(self.ticks) * 60)
     }
 
     fn production(&self, work: WorkDef, x: f32, z: f32, claims: &[NodeClaim]) -> Output {

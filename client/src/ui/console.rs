@@ -330,7 +330,7 @@ fn submit(
             for text in [
                 format!("{GIVE_USAGE}: add to your stock"),
                 resource_list(),
-                format!("{AGE_USAGE}: go to that age, with all Library research up to it"),
+                format!("{AGE_USAGE}: complete Library tracks through that age, leaving projects to research"),
                 age_list(&ages),
                 format!("{FOG_USAGE}: show the whole map, or bring the fog of war back"),
                 format!("{FEEDBACK_USAGE} sends text and match details privately. Use retry-feedback after an error."),
