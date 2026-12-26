@@ -10,6 +10,68 @@ from acoustics import (
 )
 
 
+@sound("attack_order", -11.0, squash=3.0)
+def latch():
+    """A thumb releases a latch. The tongue scrapes back and seats hard."""
+    x = blank(0.245)
+    # A quick response to the hand before the catch.
+    place(x, 0, wood(665, 0.55, 0.064), 0.32)
+    place(x, 0, click(1400, 5200, 0.014), 0.22)
+    # Tension rises on the slide. Three shallow teeth go by.
+    slide = rub(0.061, np.linspace(76, 144, len(time(0.061))),
+                [(762, 230, 0.55), (1640, 415, 1), (2940, 690, 0.63)])
+    place(x, 0.001, slide * hump(0.061, 0.03, 0.021), 0.48)
+    for at, level in ((0.009, 0.11), (0.020, 0.14), (0.028, 0.19)):
+        place(x, at, click(1300, 4600, 0.015), level)
+    # One brisk clack, body first and a small steel tongue ringing above it.
+    place(x, 0.038, wood(357, 0.65, 0.102), 0.74)
+    place(x, 0.038, thump(207, 0.091, 0.17), 0.63)
+    place(x, 0.039, click(1450, 6200, 0.028), 0.37)
+    place(x, 0.041, metal(1225, 0.152, 0.61, (1, 1.68, 2.73, 4.32)), 0.56)
+    place(x, 0.047, metal(1825, 0.071, 0.53), 0.18)
+    return x
+
+
+def stone_strike(low, face, split, chips):
+    """The block hits at an angle, breaks up and scatters across the ground."""
+    x = blank(0.94)
+    place(x, 0, stone(face, 0.85), 0.82)
+    place(x, 0.001, click(510, 5100, 0.050), 0.48)
+    place(x, 0.002, thump(low, 0.49, 0.78), 1.25)
+    place(x, 0.003, noise(0.38, 78, 400) * pulse(0.38, 0.006, 0.37), 0.84)
+    # The crack runs through the block and one large piece strikes again.
+    for at, pitch, size in ((0.009, 1.41, 0.54), (0.017, 2.34, 0.46),
+                            (split, 0.84, 0.73), (split + .012, 2.66, 0.38)):
+        place(x, at, stone(face * pitch, 0.64), size)
+    place(x, split, thump(1.67 * low, 0.28, 0.5), 0.71)
+    place(x, split, noise(0.3, 165, 1140) * pulse(0.30, 0.004, 0.23), 0.39)
+    # Dust falls away quickly. Loose grit follows a few larger bouncing chips.
+    place(x, 0.032, noise(0.44, 290, 3150) * hump(0.44, 0.076, 0.099), 0.076)
+    place(x, 0.049, grit(0.49, chips, 525, 2950, early=1.94), 0.27)
+    for at, pitch, size, gap in (
+        (split + 0.059, face * 1.1, 0.47, 0.104),
+        (split + 0.115, face * 1.9, 0.31, 0.084),
+        (split + 0.238, face * 2.75, 0.21, 0.117),
+    ):
+        fragment = stone(pitch, between(0.41, 0.74))
+        for _ in range(4):
+            place(x, at, fragment, size)
+            at += gap
+            gap *= 0.61
+            size *= 0.48
+    return outdoors(x, echoes=0.17, spread=0.165, tail=0.40, dark=2300)
+
+
+@sound("stone_hit", -9.0, squash=4.0)
+def broad_face():
+    return stone_strike(77, 313, 0.052, 41)
+
+
+@sound("stone_hit_2", -9.0, squash=4.0)
+def corner():
+    return stone_strike(86, 373, 0.078, 38)
+
+
 def swish(seconds, at, width, low, high):
     """A blade or a shaft through the air."""
     return noise(seconds, low, high) * hump(seconds, at, width)

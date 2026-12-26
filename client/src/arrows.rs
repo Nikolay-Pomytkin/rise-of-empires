@@ -186,9 +186,7 @@ impl Missile {
         }
     }
 
-    /// What that volley sounds like where it lands. A shell or a heavy
-    /// stone bursts, or throws up the water by a ship; an arrow, a sling
-    /// stone or a bullet only strikes.
+    /// Heavy stones fracture on land. In the water they splash like shells.
     fn struck(self, water: bool) -> Cue {
         match self {
             Self::Arrow | Self::Sling => Cue::Hit,
@@ -196,7 +194,8 @@ impl Missile {
             Self::Flak => Cue::Airburst,
             Self::Stone(_) | Self::Shell { .. } | Self::Bomb if water => Cue::Splash,
             Self::Bomb => Cue::Bomb,
-            Self::Stone(_) | Self::Shell { .. } => Cue::Blast,
+            Self::Stone(_) => Cue::StoneHit,
+            Self::Shell { .. } => Cue::Blast,
         }
     }
 }
@@ -868,7 +867,8 @@ mod tests {
         assert_eq!(Arrow.struck(false), Cue::Hit);
         assert_eq!(Sling.struck(true), Cue::Hit);
         assert_eq!(Bullet.struck(true), Cue::Bullet);
-        assert_eq!(Stone(6.).struck(false), Cue::Blast);
+        assert_eq!(Stone(6.).struck(false), Cue::StoneHit);
+        assert_eq!(shell.struck(false), Cue::Blast);
         assert_eq!(Stone(6.).struck(true), Cue::Splash);
         assert_eq!(shell.struck(true), Cue::Splash);
         // A biplane has machine guns before the infantry does.

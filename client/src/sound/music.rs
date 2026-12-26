@@ -1,24 +1,37 @@
-//! One score for the current era. Its pieces take turns, with a while of quiet
-//! between them. A separate battle cue takes over gradually and leaves the
-//! exploration piece running beneath it, so it can resume mid-phrase. When the
-//! match is over, a last piece tells how it went.
+//! Each era's pieces take turns. In the first two eras, brief skirmishes
+//! add an accent to the town music. A full battle takes over gradually
+//! and leaves the town piece running beneath it, ready to resume.
 use super::{Output, Settings, Voice};
 
-/// The pieces of each era, in turn. An era opens with its first.
-const ERAS: [[&str; 2]; 4] = [
-    ["hearth", "terrace"],
-    ["cloister", "pilgrim"],
-    ["foundry", "gaslight"],
-    ["meridian", "skyline"],
+/// Hearth opens the menu. The first settlement picks up at the next piece.
+const ERAS: [&[&str]; 4] = [
+    &["hearth", "river_market", "terrace"],
+    &["cloister", "pilgrim"],
+    &["foundry", "gaslight"],
+    &["meridian", "skyline"],
 ];
+pub(super) const SKIRMISHES: [&str; 2] = ["skirmish_a", "skirmish_b"];
 /// Battle with blades and bows, and with powder and steel.
 pub(super) const BATTLE: &str = "standards";
 const GUNS: &str = "barrage";
 const VICTORY: &str = "laurel";
 const DEFEAT: &str = "embers";
-pub(super) const TRACKS: [&str; 12] = [
-    ERAS[0][0], ERAS[0][1], ERAS[1][0], ERAS[1][1], ERAS[2][0], ERAS[2][1], ERAS[3][0], ERAS[3][1],
-    BATTLE, GUNS, VICTORY, DEFEAT,
+pub(super) const TRACKS: [&str; 15] = [
+    ERAS[0][0],
+    ERAS[0][1],
+    ERAS[0][2],
+    ERAS[1][0],
+    ERAS[1][1],
+    ERAS[2][0],
+    ERAS[2][1],
+    ERAS[3][0],
+    ERAS[3][1],
+    SKIRMISHES[0],
+    SKIRMISHES[1],
+    BATTLE,
+    GUNS,
+    VICTORY,
+    DEFEAT,
 ];
 /// Seconds of quiet after a piece: at least, and at most.
 const REST: (f32, f32) = (20.0, 50.0);
@@ -49,11 +62,16 @@ pub(super) fn volume(settings: &Settings, paused: bool) -> f32 {
 #[derive(Default)]
 pub(super) struct Score {
     playing: Vec<Part>,
+    in_match: bool,
     era: u8,
+    contact: Option<Contact>,
+    short: Option<Accent>,
+    next_short: usize,
+    cooldown: f32,
     battle_left: f32,
     intensity: f32,
     rest: f32,
-    /// How many of its pieces each era has played to the end.
+    /// Which piece is next in each era, counting the menu as the first.
     turns: [usize; 4],
     /// How the match has ended, once it has, and whether that has been played.
     ending: Option<bool>,
@@ -69,6 +87,21 @@ struct Part {
     battle: bool,
 }
 
+/// Time since the first visible strike, reset on warning, and time
+/// since the most recent strike. A volley counts as one.
+#[derive(Default)]
+struct Contact {
+    age: f32,
+    quiet: f32,
+    warned: bool,
+}
+
+struct Accent {
+    key: &'static str,
+    age: f32,
+    voice: Option<Voice>,
+}
+
 impl Score {
     pub(super) fn silence(&self) {
         for part in &self.playing {
@@ -76,16 +109,111 @@ impl Score {
         }
     }
 
-    pub(super) fn battle(&mut self) {
+    /// Keep the menu music until the first playable frame. A pause or
+    /// replay seek within a match should never restart the playlist.
+    pub(super) fn location(&mut self, in_game: bool, playable: bool) {
+        if self.in_match != in_game && (!in_game || playable) {
+            self.in_match = in_game;
+            self.turns[0] = usize::from(in_game);
+            self.cooldown = 0.0;
+            self.rest = 0.0;
+        }
+    }
+
+    fn battle(&mut self) {
+        self.contact = None;
         self.battle_left = 12.0;
     }
 
     pub(super) fn calm(&mut self) {
         self.battle_left = 0.0;
+        self.contact = None;
+        self.short = None;
     }
 
     pub(super) fn in_battle(&self) -> bool {
-        self.battle_left > 0.0 || self.intensity > 0.0
+        self.battle_left > 0.0 || self.intensity > 0.0 || self.short.is_some()
+    }
+
+    /// A new warning is enough by itself. Otherwise wait for fighting
+    /// at least a second apart, with no gap longer than four seconds.
+    /// Only fresh fighting can escalate a skirmish to the full score.
+    pub(super) fn observe(&mut self, elapsed: f32, era: u8, strike: bool, warning: bool) {
+        self.cooldown = (self.cooldown - elapsed).max(0.0);
+        if let Some(short) = &mut self.short {
+            short.age += elapsed;
+            if short.age >= 12.0 || (short.voice.is_none() && short.age >= 1.0) || era >= 3 {
+                self.short = None;
+            }
+        }
+        if let Some(contact) = &mut self.contact {
+            contact.age += elapsed;
+            contact.quiet += elapsed;
+            if contact.quiet > 4.0 || era >= 3 {
+                self.contact = None;
+            }
+        }
+        if !strike && !warning {
+            return;
+        }
+        if era >= 3 || self.battle_left > 0.0 || self.intensity > 0.0 {
+            self.battle();
+            return;
+        }
+        let contact = self.contact.get_or_insert_default();
+        contact.quiet = 0.0;
+        if !contact.warned && (warning || contact.age >= 1.0) {
+            contact.warned = true;
+            contact.age = 0.0;
+            if self.cooldown == 0.0 {
+                self.short = Some(Accent {
+                    key: SKIRMISHES[self.next_short],
+                    age: 0.0,
+                    voice: None,
+                });
+            }
+        } else if contact.warned && contact.age >= 8.0 {
+            self.battle();
+        }
+    }
+
+    /// If it looks like a prolonged fight, give the loader a head start.
+    pub(super) fn building(&self) -> bool {
+        self.contact
+            .as_ref()
+            .is_some_and(|c| c.warned && c.age >= 4.0 && c.quiet < 1.0)
+    }
+
+    pub(super) fn accent(&self) -> Option<&'static str> {
+        self.short.as_ref().map(|s| s.key)
+    }
+
+    pub(super) fn full_battle(&self) -> bool {
+        self.battle_left > 0.0
+    }
+
+    /// The short cue and the town share the same headroom. Don't turn
+    /// the town down until there's a voice to play over it.
+    fn play_accent(&mut self, out: &mut Output, level: f32) -> f32 {
+        let Some(short) = &mut self.short else {
+            return 1.0;
+        };
+        if short.voice.is_none() && level > 0.0 {
+            let Some(voice) = out.play(short.key, 0.0, 0.0, 1.0) else {
+                return 1.0;
+            };
+            short.voice = Some(voice);
+            self.next_short = (self.next_short + 1) % SKIRMISHES.len();
+            self.cooldown = 30.0;
+        }
+        let Some(voice) = &short.voice else {
+            return 1.0;
+        };
+        let amount = (short.age / 0.25)
+            .min((12.0 - short.age) / 3.0)
+            .clamp(0.0, 1.0);
+        voice.set_volume(level * 0.35 * amount);
+        1.0 - 0.37 * amount
     }
 
     /// The match has been won, or lost. None while it goes on.
@@ -108,11 +236,10 @@ impl Score {
         }
     }
 
-    /// What is played in battle, as of the last [`Self::update`]. A fight that
-    /// outlasts an age keeps the piece it began with.
-    pub(super) fn fight(&self) -> &'static str {
+    /// A fight that outlasts an age keeps the piece it began with.
+    pub(super) fn fight(&self, era: u8) -> &'static str {
         let now = self.playing.iter().find(|part| part.battle);
-        now.map_or(battle_piece(self.era), |part| part.key)
+        now.map_or(battle_piece(era), |part| part.key)
     }
 
     fn rested(&mut self) -> f32 {
@@ -121,6 +248,12 @@ impl Score {
     }
 
     pub(super) fn update(&mut self, out: &mut Output, dt: f32, era: u8, level: f32) {
+        if level == 0.0 {
+            self.short = None;
+        }
+        if self.era != era {
+            self.rest = self.rest.min(5.0);
+        }
         self.era = era;
         self.battle_left = (self.battle_left - dt).max(0.0);
         self.rest = (self.rest - dt).max(0.0);
@@ -134,10 +267,12 @@ impl Score {
         if done && self.ending.is_some() {
             self.ended = true;
         } else if done {
-            self.turns[(era.clamp(1, 4) - 1) as usize] += 1;
+            if self.in_match {
+                self.turns[(era.clamp(1, 4) - 1) as usize] += 1;
+            }
             self.rest = self.rested();
         }
-        let (theme, fight) = (self.piece(era), self.fight());
+        let (theme, fight) = (self.piece(era), self.fight(era));
         for (key, battle) in [(theme, false), (fight, true)] {
             if level <= 0.0
                 || self.playing.iter().any(|part| part.key == key)
@@ -171,6 +306,7 @@ impl Score {
             // No long silence straight after a battle.
             self.rest = self.rest.min(5.0);
         }
+        let town = self.play_accent(out, level * (1.0 - self.intensity));
         self.playing.retain_mut(|part| {
             let gain = if part.battle {
                 self.intensity
@@ -181,7 +317,7 @@ impl Score {
                     -1.0
                 };
                 part.gain = (part.gain + change * dt / 2.4).clamp(0.0, 1.0);
-                part.gain * (1.0 - self.intensity)
+                part.gain * (1.0 - self.intensity) * town
             };
             part.voice.set_volume(level * gain);
             if part.battle {
@@ -243,10 +379,35 @@ mod tests {
     }
 
     #[test]
+    fn the_menu_crossfades_to_a_playable_town_once_the_music_arrives() {
+        let (mut output, _samples) = Output::offline();
+        let mut score = Score::default();
+        output.prepare_fixture("hearth");
+        score.location(true, false);
+        score.update(&mut output, 3., 1, 1.);
+        assert_eq!(heard(&score), ["hearth"]);
+        score.rest = 30.;
+        score.location(true, true);
+        score.update(&mut output, 1., 1, 1.);
+        assert_eq!(score.piece(1), "river_market");
+        assert_eq!(score.playing[0].gain, 1.);
+        output.prepare_fixture("river_market");
+        score.update(&mut output, 1.2, 1, 1.);
+        assert_eq!(heard(&score), ["hearth", "river_market"]);
+        assert!(score.playing.iter().all(|p| p.gain == 0.5));
+        score.location(true, false);
+        score.update(&mut output, 1.2, 1, 1.);
+        assert_eq!(heard(&score), ["river_market"]);
+        score.location(false, false);
+        assert_eq!(score.piece(1), "hearth");
+    }
+
+    #[test]
     fn an_eras_pieces_take_turns_with_a_rest_between_them() {
         let (mut output, mut samples, mut score) = ready();
+        score.location(true, true);
         let mut rests = Vec::new();
-        for key in ["hearth", "terrace", "hearth"] {
+        for key in ["river_market", "terrace", "hearth"] {
             assert_eq!(score.piece(1), key);
             score.update(&mut output, 0.1, 1, 1.);
             assert_eq!(heard(&score), [key]);
@@ -262,7 +423,68 @@ mod tests {
         assert_ne!(rests[0], rests[1]);
         // Another era has its own turns, and this one's are kept.
         assert_eq!(score.piece(2), "cloister");
-        assert_eq!(score.piece(1), "terrace");
+        assert_eq!(score.piece(1), "river_market");
+        score.rest = 30.;
+        score.update(&mut output, 5., 2, 1.);
+        assert_eq!(heard(&score), ["cloister"]);
+    }
+
+    #[test]
+    fn a_stray_shot_is_quiet_and_brief_fights_alternate_with_time_between() {
+        let (mut output, _samples, mut score) = ready();
+        score.observe(0., 1, true, false);
+        score.observe(0.5, 1, true, false);
+        assert!(!score.in_battle(), "one volley");
+        score.observe(4.1, 1, true, false);
+        assert!(!score.in_battle(), "too far apart");
+        score.observe(1., 1, true, false);
+        score.update(&mut output, 0.1, 1, 1.);
+        assert_eq!(score.accent(), Some("skirmish_a"));
+        score.observe(1., 1, false, false);
+        assert_eq!(score.play_accent(&mut output, 1.), 0.63);
+        score.observe(11., 1, false, false);
+        assert!(!score.in_battle());
+        assert_eq!(score.play_accent(&mut output, 1.), 1.);
+        score.observe(1., 2, false, true);
+        assert!(!score.in_battle(), "a fresh warning during cooldown");
+        score.observe(17., 2, false, true);
+        assert_eq!(score.accent(), Some("skirmish_b"));
+        score.calm();
+        assert!(!score.in_battle());
+    }
+
+    #[test]
+    fn a_late_accent_expires_and_a_sustained_battle_waits_for_its_own_track() {
+        let (mut output, _samples) = Output::offline();
+        let mut score = Score::default();
+        output.prepare_fixture("cloister");
+        score.observe(0., 2, false, true);
+        assert_eq!(score.accent(), Some("skirmish_a"));
+        assert_eq!(score.play_accent(&mut output, 1.), 1.);
+        output.prepare_fixture("skirmish_a");
+        for second in 1..=8 {
+            score.observe(1., 2, true, false);
+            score.update(&mut output, 1., 2, 1.);
+            assert_eq!(score.accent(), None);
+            assert_eq!(score.building(), (4..8).contains(&second));
+            assert_eq!(score.full_battle(), second == 8);
+            assert_eq!(score.intensity, 0.);
+        }
+        output.prepare_fixture(BATTLE);
+        for _ in 0..120 {
+            score.observe(1., 2, true, false);
+            score.update(&mut output, 1., 2, 1.);
+            assert_eq!(heard(&score), ["cloister", BATTLE]);
+        }
+        assert_eq!(score.intensity, 1.);
+        for _ in 0..16 {
+            score.observe(1., 2, false, false);
+            score.update(&mut output, 1., 2, 1.);
+        }
+        assert_eq!(heard(&score), ["cloister"]);
+        score.observe(0., 3, true, false);
+        assert!(score.full_battle());
+        assert_eq!(score.accent(), None);
     }
 
     #[test]
@@ -270,15 +492,15 @@ mod tests {
         let (mut output, _samples, mut score) = ready();
         score.battle();
         score.update(&mut output, 0.1, 2, 1.);
-        assert_eq!(score.fight(), BATTLE);
+        assert_eq!(score.fight(2), BATTLE);
         score.battle();
         score.update(&mut output, 0.1, 3, 1.);
-        assert_eq!(score.fight(), BATTLE);
+        assert_eq!(score.fight(3), BATTLE);
         assert!(!heard(&score).contains(&GUNS));
         for _ in 0..20 {
             score.update(&mut output, 1., 3, 1.);
         }
-        assert_eq!(score.fight(), GUNS);
+        assert_eq!(score.fight(3), GUNS);
         score.battle();
         score.update(&mut output, 0.1, 3, 1.);
         assert!(heard(&score).contains(&GUNS));
