@@ -553,23 +553,9 @@ body:has(dialog[open]) {
 }
 footer {
   padding: 2.5rem 0;
+  text-align: center;
   color: #b5c2c6;
   font: 0.89rem/1.65 var(--sans);
-}
-footer p {
-  max-width: 100ch;
-  margin-top: 0.65rem;
-}
-footer a {
-  color: #f2d6a1;
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-}
-footer .links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.45rem 1.6rem;
-  margin: 0 0 1rem;
 }
 @media (prefers-reduced-motion: no-preference) {
   html {
