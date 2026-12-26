@@ -59,10 +59,19 @@
     unique_units: [
         (
             name: "English Longbowman",
+            art: Longbowman,
             replaces: Archer,
             tier: 2,
             stats: (range: 0.5, hp: -5),
             description: "Yew bows open fire earlier. Screen these lightly protected archers with infantry.",
+        ),
+        (
+            name: "Churchill Tank",
+            art: Churchill,
+            replaces: Cavalry,
+            tier: 4,
+            stats: (armor: 1, cooldown: 2),
+            description: "Thick armour helps this tank lead an assault. Its gun takes longer to reload.",
         ),
     ],
     unique_buildings: [

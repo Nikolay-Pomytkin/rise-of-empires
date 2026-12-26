@@ -1250,7 +1250,7 @@ fn stats_line(session: &SimSession, entity: &EntitySnapshot) -> Option<Stats> {
                 .unwrap_or_default();
             Some(Stats::Unit(
                 UnitStats::new(def, &mods),
-                def.signature.clone(),
+                def.signature.as_ref().map(|s| s.detail.clone()),
             ))
         }
         EntityType::Building(_) => building_report(session, entity).map(Stats::Building),
@@ -1576,7 +1576,8 @@ impl Group {
                 let signature = match (session.info.as_ref(), first.entity_type) {
                     (Some(info), EntityType::Unit(unit)) => info
                         .unit_def_of(first.owner, unit)
-                        .and_then(|d| d.signature.as_deref()),
+                        .and_then(|d| d.signature.as_ref())
+                        .map(|s| s.detail.as_str()),
                     _ => None,
                 };
                 let response = ui
@@ -1931,7 +1932,11 @@ mod tests {
             leader: "elizabeth".into(),
         });
         player.researched_techs.push("archer_2".into());
-        snapshot.players[1].researched_techs.push("archer_2".into());
+        player.current_age = shared::AgeId::new("modern_age");
+        player
+            .researched_techs
+            .extend(["cavalry_2", "cavalry_3", "cavalry_4"].map(String::from));
+        snapshot.players[1].researched_techs = player.researched_techs.clone();
         client.keyframe(snapshot);
         let info = client.info.as_ref().unwrap();
         let troop = entity(EntityType::Unit(UnitType::Archer));
@@ -1960,6 +1965,25 @@ mod tests {
         assert_eq!(stats.health, 40);
         assert_eq!(stats.attack, 7, "Elizabeth's bonus applies");
         assert!(details.contains("Replaces Archer"));
+
+        let tank = entity(EntityType::Unit(UnitType::Cavalry));
+        assert_eq!(
+            info.unit_look(tank.owner, UnitType::Cavalry),
+            crate::session::UnitLook::Signature(shared::SignatureArt::Churchill)
+        );
+        assert_eq!(
+            info.unit_look(Some(client.player), UnitType::Cavalry),
+            crate::session::UnitLook::Era(4)
+        );
+        assert_eq!(
+            info.name_of(tank.entity_type, tank.owner).unwrap(),
+            "Churchill Tank"
+        );
+        let Some(Stats::Unit(stats, Some(details))) = stats_line(&client, &tank) else {
+            panic!("missing modern signature")
+        };
+        assert_eq!(stats.armor, 5);
+        assert!(details.contains("Replaces Tank") && details.contains("Modern Age"));
     }
 
     #[test]

@@ -455,20 +455,27 @@ fn unit_article(data: &Data, unit: UnitType) -> Page {
     let mut signatures = data
         .empires
         .iter()
-        .filter_map(|empire| {
-            let def = data.game.unit_defs.signature(&empire.id)?;
-            (def.unit_type == unit).then_some((empire, def))
+        .flat_map(|empire| {
+            data.game
+                .unit_defs
+                .signatures(&empire.id)
+                .iter()
+                .map(move |def| (empire, def))
         })
+        .filter(|(_, def)| def.unit_type == unit)
         .peekable();
     if signatures.peek().is_some() {
-        body.push_str("<h2 id=\"signatures\">Signature units</h2>\n<p>Only the named tier changes. The next upgrade returns the line to its usual form.</p>\n");
+        body.push_str(r#"<h2 id="signatures">Signature units</h2>
+<p>Each replacement applies only at the listed tier. Upgrading this line changes all its troops together.</p>
+"#);
         for (empire, def) in signatures {
             let _ = writeln!(
                 body,
-                r#"<p><a href="{}#signature">{}</a> · <strong>{}</strong><br>{}</p>"#,
+                r#"<p>{} <strong>{}</strong> · <a href="{}#signature">{}</a><br>{}</p>"#,
+                signature_portrait(def),
+                esc(&def.name),
                 empire_page(empire),
                 esc(&empire.name),
-                esc(&def.name),
                 signature_details(def)
             );
         }
@@ -1775,7 +1782,12 @@ pub(super) fn a_style(styles: &[Strategy]) -> String {
 
 /// The same tier, research, numbers and tradeoff the player sees in game.
 fn signature_details(def: &sim::UnitDef) -> String {
-    esc(def.signature.as_deref().expect("a signature unit")).replace('\n', "<br>")
+    esc(&def.signature.as_ref().expect("a signature unit").detail).replace('\n', "<br>")
+}
+
+fn signature_portrait(def: &sim::UnitDef) -> String {
+    let signature = def.signature.as_ref().expect("a signature unit");
+    portrait(signature.art.key(), "", "icon")
 }
 
 fn empires_index(data: &Data) -> Page {
@@ -1801,30 +1813,23 @@ fn empires_index(data: &Data) -> Page {
     body.push_str("</div>\n");
 
     body.push_str(r#"<h2 id="signatures">Signature units</h2>
-<p>Each empire fields one signature unit. A gold diamond marks its portrait on the training and research cards. Train it at the same building, using the same command. Tier 1 is available from the start. For later tiers, research the listed upgrade once its age opens. Advancing the age alone leaves your troops as they are.</p>
-<p>Research changes the whole line, including troops already in the field. The next upgrade ends the specialisation. Counters and leader bonuses still apply. A player without an empire keeps the ordinary line. There are 20 ticks in a second.</p>
-<div class="table-wrap"><table class="stats"><thead><tr><th>Empire</th><th>Unit</th><th>What changes</th></tr></thead><tbody>
+<p>Each empire has an earlier signature unit and a Modern Age one. A gold diamond marks their portraits. Use the usual building and command. Tier 1 is available from the start. For later tiers, research the listed upgrade once its age opens. Advancing the age alone leaves your troops as they are.</p>
+<p>Research changes every unit in that line. When the two signatures belong to different lines you can keep both in the field. For example, the British can research Tanks while keeping their archers at tier 2. Counters and leader bonuses still apply. A player without an empire keeps the ordinary units. There are 20 ticks in a second.</p>
+<div class="table-wrap"><table class="stats signatures"><thead><tr><th>Empire</th><th>Unit</th><th>What changes</th></tr></thead><tbody>
 "#);
     for empire in &data.empires {
-        let def = data
-            .game
-            .unit_defs
-            .signature(&empire.id)
-            .expect("one per empire");
-        let _ = writeln!(
-            body,
-            r#"<tr><td class="name"><a href="{}#signature">{}</a></td><td>{} <a href="{}#signatures">{}</a></td><td class="does">{}</td></tr>"#,
-            empire_page(empire),
-            esc(&empire.name),
-            portrait(
-                empire.id.signature_art().expect("signature art").key(),
-                "",
-                "icon"
-            ),
-            unit_page(def.unit_type),
-            esc(&def.name),
-            signature_details(def)
-        );
+        for def in data.game.unit_defs.signatures(&empire.id) {
+            let _ = writeln!(
+                body,
+                r#"<tr><td class="name"><a href="{}#signature">{}</a></td><td>{} <a href="{}#signatures">{}</a></td><td class="does">{}</td></tr>"#,
+                empire_page(empire),
+                esc(&empire.name),
+                signature_portrait(def),
+                unit_page(def.unit_type),
+                esc(&def.name),
+                signature_details(def)
+            );
+        }
     }
     body.push_str("</tbody></table></div>\n");
 
@@ -1909,35 +1914,35 @@ fn empire_article(data: &Data, empire: &shared::EmpireDef) -> Page {
     }
     body.push_str("</ul>\n");
 
-    let unit = data
-        .game
-        .unit_defs
-        .signature(&empire.id)
-        .expect("one per empire");
-    let trainers = trained_at(data, unit.unit_type)
-        .into_iter()
-        .map(|b| building_link(data, b))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let _ = writeln!(
-        body,
-        r#"<h2 id="signature">Signature unit</h2>
-<p>{} <a href="{}#signatures">{}</a> · {}<br>{}</p>
-<p>Costs {}. Before bonuses it has {} hit points, {} armour and attack {} every {} ticks. The next upgrade returns it to the usual line. <a href="empires.html#signatures">Compare all signature units</a>.</p>"#,
-        portrait(
-            empire.id.signature_art().expect("signature art").key(),
-            "",
-            "icon"
-        ),
-        unit_page(unit.unit_type),
-        esc(&unit.name),
-        trainers,
-        signature_details(unit),
-        cost(&unit.cost),
-        unit.hp,
-        unit.armor,
-        attack_line(unit),
-        unit.attack_cooldown_ticks
+    body.push_str(
+        r#"<h2 id="signature">Signature units</h2>
+"#,
+    );
+    for unit in data.game.unit_defs.signatures(&empire.id) {
+        let trainers = trained_at(data, unit.unit_type)
+            .into_iter()
+            .map(|b| building_link(data, b))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let _ = writeln!(
+            body,
+            r#"<p>{} <a href="{}#signatures">{}</a> · {}<br>{}</p>
+<p>Costs {}. Before bonuses it has {} hit points, {} armour and attack {} every {} ticks.</p>"#,
+            signature_portrait(unit),
+            unit_page(unit.unit_type),
+            esc(&unit.name),
+            trainers,
+            signature_details(unit),
+            cost(&unit.cost),
+            unit.hp,
+            unit.armor,
+            attack_line(unit),
+            unit.attack_cooldown_ticks
+        );
+    }
+    body.push_str(
+        r#"<p><a href="empires.html#signatures">Compare all signature units</a>.</p>
+"#,
     );
 
     body.push_str("<h2 id=\"leaders\">Leaders</h2>\n<p>Each adds bonuses of their own.</p>\n<div class=\"leaders-row\">\n");

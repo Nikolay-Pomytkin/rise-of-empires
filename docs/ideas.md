@@ -7,7 +7,7 @@ Four ideas from the list made after 0.12.0 are in the game.
 - **Sound and music.** Workshops, markets, troops, weapons and nature are heard from where they are, news has sounds of its own, and the music follows the era and the fighting. See [Sound and music](audio.md).
 - **City planning.** The placement preview shows the streets, the workplaces that gain and the way to the next city size, and every city has an overview. See [City planning](city-planning/README.md).
 - **Smarter opponents.** They scout, raid workplaces, go round the side, turn back, land from the sea, guard narrow approaches and castles, and play in one of four styles. See [Computer opponents](../README.md#computer-opponents).
-- **Signature units.** Each empire fields its own version of one military tier. See [Signature units](../README.md#signature-units).
+- **Signature units.** Each empire has an earlier signature unit and a Modern Age one. See [Signature units](../README.md#signature-units).
 
 ## Shortlist
 
