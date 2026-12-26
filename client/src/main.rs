@@ -17,6 +17,7 @@ mod by_field;
 mod camera;
 mod chronicle;
 mod cities;
+mod conquest;
 mod control_groups;
 mod crops;
 mod cursor;
@@ -146,6 +147,7 @@ fn main() {
     #[cfg(target_arch = "wasm32")]
     app.add_plugins(shipped_assets::AheadPlugin);
     app.add_plugins(GameStatePlugin)
+        .add_plugins(conquest::ConquestPlugin)
         .add_plugins((
             CameraPlugin,
             InputPlugin,

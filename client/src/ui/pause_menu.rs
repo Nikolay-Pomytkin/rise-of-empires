@@ -67,6 +67,7 @@ pub(super) fn prepare(mut menu: ResMut<PauseMenuState>, server: Res<AssetServer>
 #[allow(clippy::too_many_arguments)]
 pub fn ui_pause_menu(
     mut contexts: EguiContexts,
+    mut campaign: ResMut<crate::conquest::Conquest>,
     mut next_state: ResMut<NextState<GameState>>,
     mut exit: MessageWriter<AppExit>,
     mut menu_state: ResMut<PauseMenuState>,
@@ -84,6 +85,11 @@ pub fn ui_pause_menu(
 ) {
     // A match on a server goes on behind this menu, and is the server's to
     // keep: there is nothing here to save or to load over it.
+    if campaign.dialog_open() {
+        let Ok(ctx) = contexts.ctx_mut() else { return };
+        campaign.pause_dialog(ctx, &mut save_events, &mut report);
+        return;
+    }
     let remote = session.remote;
     // A replay is watched: nothing to save, load or resign, and it is left
     // for its match's entry in the match history, on the Profile page.
@@ -94,6 +100,8 @@ pub fn ui_pause_menu(
         Mode::Replay
     } else if remote {
         Mode::Multiplayer
+    } else if campaign.in_battle() {
+        Mode::Conquest
     } else if setup.tutorial {
         Mode::Tutorial
     } else {
@@ -101,6 +109,10 @@ pub fn ui_pause_menu(
     };
     // How the Quick Save button's save went.
     if let Some(went) = report.quick.take() {
+        if campaign.leaving() && went.is_ok() {
+            next_state.set(GameState::MainMenu);
+            return;
+        }
         menu_state.save_message = Some(match went {
             Ok(()) => ("Quick saved".to_owned(), true),
             Err(why) => (format!("The match could not be saved: {why}."), false),
@@ -122,7 +134,7 @@ pub fn ui_pause_menu(
         .as_ref()
         .and_then(|snapshot| snapshot.players.iter().find(|p| p.id == session.player))
         .is_some_and(|player| player.status == shared::PlayerStatus::Playing);
-    let may_resign = playing && matches!(mode, Mode::Single | Mode::Multiplayer);
+    let may_resign = playing && matches!(mode, Mode::Single | Mode::Conquest | Mode::Multiplayer);
     if !may_resign {
         menu_state.resigning = false;
     }
@@ -157,6 +169,10 @@ pub fn ui_pause_menu(
         Action::Quick => {
             save_events.write(SaveGameEvent::quick(SaveFrom::Quick));
         }
+        Action::Save | Action::Load if mode == Mode::Conquest => {
+            report.saved = None;
+            campaign.open_archive(action == Action::Save);
+        }
         Action::Save => saves.open_to_save(),
         Action::Load => saves.open_to_load(),
         Action::Settings => settings_menu.open = true,
@@ -166,6 +182,10 @@ pub fn ui_pause_menu(
             menu_state.resigning = false;
             session.enqueue(shared::GameCommand::Resign);
             next_state.set(GameState::InGame);
+        }
+        Action::Leave if mode == Mode::Conquest => {
+            campaign.save_and_leave();
+            save_events.write(SaveGameEvent::quick(SaveFrom::Quick));
         }
         Action::Leave => {
             if let Some(entry) = replay {

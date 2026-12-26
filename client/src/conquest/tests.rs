@@ -1,0 +1,443 @@
+use super::*;
+use shared::{GameCommand, PlayerId, StampedCommand};
+
+fn roman() -> World {
+    let mut world = World::new(&sim::load_empire_data(), Vec::new()).unwrap();
+    world.new_game.seed = 71;
+    let caesar = world
+        .new_game
+        .rulers
+        .iter()
+        .position(|r| r.leader.0 == "julius_caesar")
+        .unwrap();
+    world.choose(caesar);
+    world.play(Order::Start).unwrap();
+    world
+}
+
+#[test]
+fn every_ruler_has_a_matching_capital_and_a_playable_opening() {
+    let data = sim::load_empire_data();
+    let mut world = World::new(&data, Vec::new()).unwrap();
+    for starts in [Starts::Historical, Starts::Shuffled] {
+        for index in 0..world.new_game.rulers.len() {
+            world.run = None;
+            let draft = &mut world.new_game;
+            draft.starts = starts;
+            draft.seed = index as u64;
+            draft.preview = Position::new(&world.board, starts, draft.seed);
+            world.choose(index);
+            let at = world.selected.clone();
+            world.play(Order::Start).unwrap();
+            assert_eq!(world.source.as_deref(), Some(at.as_str()));
+            let run = world.run.as_ref().unwrap();
+            assert_eq!(run.campaign.position, world.new_game.preview);
+            assert_eq!(run.campaign.position.owner(&at), Some(&run.ruler.empire));
+            let mut choices = 0;
+            for to in world.board.provinces()[&at].routes.keys() {
+                if let Ok(battle) = run.campaign.preview(&world.board, &at, to) {
+                    choices += 1;
+                    if battle.instant.is_none() {
+                        let plan = run.plan(&battle).unwrap();
+                        assert_eq!(plan.setup.rulers[0].as_ref(), Some(&run.ruler));
+                        assert_eq!((plan.start_age, plan.final_age), (1, 2));
+                    }
+                }
+            }
+            assert!(choices > 0);
+        }
+    }
+}
+
+#[test]
+fn expedition_resume_and_result_follow_the_actual_local_player_once() {
+    for won in [false, true] {
+        let mut world = roman();
+        world.select("gaul".into(), true);
+        assert_eq!(world.source.as_deref(), Some("italy"));
+        world.play(Order::Attack).unwrap();
+        let run = world.run.as_ref().unwrap().clone();
+        let mut session = SimSession::default();
+        session.start_saved(run.start().unwrap());
+        session.advance(0.25, 5);
+        assert!(world.resolve(&session).is_err());
+        let save = SaveBody {
+            sim: session.runtime.as_mut().unwrap().save().unwrap(),
+            view: SavedView::default(),
+        };
+        let mut stale = save.clone();
+        stale.sim.encounter.as_mut().unwrap().rival_troops += 1;
+        assert!(run.resume(stale).is_err());
+        let mut resumed = SimSession::default();
+        let mut changed = save.clone();
+        changed.sim.world ^= 1;
+        assert!(run.resume(changed).unwrap().is_none());
+        resumed.start_saved(run.resume(save).unwrap().unwrap());
+        assert_eq!(session.tick(), resumed.tick());
+        if won {
+            let tick = resumed.tick() + 1;
+            resumed
+                .runtime
+                .as_mut()
+                .unwrap()
+                .enqueue_commands(vec![StampedCommand::new(
+                    tick,
+                    PlayerId(2),
+                    12,
+                    GameCommand::Resign,
+                )]);
+        } else {
+            resumed.enqueue(GameCommand::Resign);
+        }
+        resumed.advance(0.25, 5);
+        resumed.remote = true;
+        assert!(world.resolve(&resumed).is_err());
+        resumed.remote = false;
+        assert_eq!(world.resolve(&resumed).unwrap().0, won);
+        assert!(world.resolve(&resumed).is_err());
+        let c = &world.run.as_ref().unwrap().campaign;
+        assert_eq!(c.position.owner("gaul") == Some(&c.human), won);
+        assert!(c.attack_used());
+        c.validate(&world.board).unwrap();
+    }
+}
+
+#[test]
+fn a_reloaded_capital_defense_returns_to_the_interrupted_turn() {
+    let mut world = roman();
+    world.new_game.seed = 42;
+    world.play(Order::Start).unwrap();
+    world.play(Order::Fortify).unwrap();
+    for _ in 0..40 {
+        world.play(Order::End).unwrap();
+        if world.run.as_ref().unwrap().campaign.pending().is_some() {
+            break;
+        }
+    }
+    let run = world.run.as_ref().unwrap().clone();
+    let plan = run.pending().unwrap();
+    assert!(plan.defending);
+    assert_eq!(world.selected, "italy");
+    assert_eq!(plan.setup.rulers[0].as_ref(), Some(&run.ruler));
+    let mut original = SimSession::default();
+    original.start_saved(run.start().unwrap());
+    original.advance(0.25, 5);
+    let save = SaveBody {
+        view: SavedView::default(),
+        sim: original.runtime.as_mut().unwrap().save().unwrap(),
+    };
+    for winner in [PlayerId(2), PlayerId::PLAYER_1] {
+        world.reopen(run.clone());
+        let mut session = SimSession::default();
+        session.start_saved(run.resume(save.clone()).unwrap().unwrap());
+        let loser = if winner == PlayerId(2) {
+            PlayerId::PLAYER_1
+        } else {
+            PlayerId(2)
+        };
+        let tick = session.tick() + 1;
+        session
+            .runtime
+            .as_mut()
+            .unwrap()
+            .enqueue_commands(vec![StampedCommand::new(
+                tick,
+                loser,
+                13,
+                GameCommand::Resign,
+            )]);
+        session.advance(0.25, 5);
+        let held = winner == PlayerId::PLAYER_1;
+        assert_eq!(world.resolve(&session).unwrap().0, held);
+        assert!(world.resolve(&session).is_err());
+        let c = &world.run.as_ref().unwrap().campaign;
+        assert_eq!(c.defeated(), !held);
+        assert_eq!(
+            c.completed_turns,
+            run.campaign.completed_turns + u32::from(held)
+        );
+        assert!(c.pending().is_none());
+        c.validate(&world.board).unwrap();
+    }
+}
+
+#[test]
+fn named_saves_can_be_opened_before_starting_or_replacing_a_game() {
+    let mut game = Conquest {
+        world: Some(World::new(&sim::load_empire_data(), Vec::new()).unwrap()),
+        ..default()
+    };
+    game.open_archive(true);
+    assert!(!game.dialog_open());
+    game.open_archive(false);
+    assert!(game.dialog_open());
+    assert!(game.world.unwrap().run.is_none());
+}
+
+/// Drive actual egui pointer presses, including the chart's foreground
+/// panel over the map. Never opens a window or writes to the user's saves.
+#[test]
+fn a_returning_player_can_enter_from_the_menu_select_a_route_and_fight() {
+    play_from_chart(1280., 720.);
+    play_from_chart(840., 560.);
+}
+
+fn play_from_chart(width: f32, height: f32) {
+    use egui::{Event, PointerButton, Pos2, RawInput, Rect, Shape};
+    let data = sim::load_empire_data();
+    let mut world = roman();
+    world.run = None;
+    world.source = None;
+    let ctx = egui::Context::default();
+    let frame = |world: &mut World, events, label: &str| {
+        let mut order = None;
+        let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(width, height));
+        let output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..default()
+            },
+            |ui| {
+                order = chart::show(ui.ctx(), Some(world), &data, None, None, false);
+            },
+        );
+        let button = output.shapes.iter().find_map(|shape| {
+            if let Shape::Text(text) = &shape.shape {
+                let bounds = text.galley.rect.translate(text.pos.to_vec2());
+                if text.galley.text() == label && shape.clip_rect.contains(bounds.center()) {
+                    return Some(bounds.center());
+                }
+            }
+            None
+        });
+        output.drop_without_applying_deltas();
+        (button, order)
+    };
+    let click = |world: &mut World, label: &str| {
+        frame(world, vec![], label);
+        let pos = frame(world, vec![], label)
+            .0
+            .unwrap_or_else(|| panic!("missing {label}"));
+        let click = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: default(),
+        };
+        frame(world, vec![Event::PointerMoved(pos)], label);
+        frame(world, vec![click(true)], label);
+        frame(world, vec![click(false)], label).1
+    };
+    assert_eq!(click(&mut world, "Load"), Some(Order::Load));
+    assert_eq!(click(&mut world, "Begin campaign"), Some(Order::Start));
+    world.play(Order::Start).unwrap();
+    assert_eq!(
+        click(&mut world, "Gaul  ·  Capital"),
+        Some(Order::Select("gaul".into(), true))
+    );
+    world.select("gaul".into(), true);
+    assert_eq!(click(&mut world, "End turn"), Some(Order::End));
+    assert_eq!(click(&mut world, "Commit attack"), Some(Order::Attack));
+    world.play(Order::Attack).unwrap();
+    assert_eq!(frame(&mut world, vec![], "End turn").0, None);
+    assert_eq!(click(&mut world, "Log"), Some(Order::Journal));
+    world.journal = true;
+    assert_eq!(frame(&mut world, vec![], "Fight battle").0, None);
+    assert_eq!(click(&mut world, "Back"), Some(Order::Journal));
+    world.journal = false;
+    assert_eq!(click(&mut world, "Fight battle"), Some(Order::Fight));
+}
+
+#[test]
+fn a_battle_borrows_the_session_and_gives_back_the_last_skirmish_options() {
+    use bevy::state::app::StatesPlugin;
+    let mut world = roman();
+    world.select("gaul".into(), true);
+    world.play(Order::Attack).unwrap();
+    let setup = GameSetupData {
+        difficulty: AiDifficulty::Hard,
+        ai_opponents: 4,
+        quick_battle: true,
+        seed: 485,
+        ..default()
+    };
+    let mut app = App::new();
+    app.add_plugins(StatesPlugin)
+        .insert_state(GameState::Conquest)
+        .insert_resource(sim::load_empire_data())
+        .insert_resource(setup.clone())
+        .insert_non_send(PendingLoad::default())
+        .init_resource::<SaveReport>()
+        .insert_resource(Conquest {
+            world: Some(world),
+            order: Some(Order::Fight),
+            resolved: Some((false, "Earlier battle".into())),
+            ..default()
+        })
+        .add_plugins(ConquestPlugin);
+    app.update();
+    assert!(app.world().resource::<Conquest>().in_battle());
+    assert!(app.world().resource::<Conquest>().resolved.is_none());
+    assert!(app.world().resource::<SaveReport>().loading);
+    app.update();
+    assert_eq!(
+        *app.world().resource::<State<GameState>>().get(),
+        GameState::InGame
+    );
+    let load = app
+        .world_mut()
+        .non_send_mut::<PendingLoad>()
+        .0
+        .take()
+        .unwrap();
+    assert!(load.runtime.encounter().is_some());
+    let mut session = SimSession::default();
+    session.start_saved(load);
+    assert!(!app.world().resource::<GameSetupData>().quick_battle);
+    session.enqueue(GameCommand::Resign);
+    session.advance(0.25, 5);
+    {
+        let mut game = app.world_mut().resource_mut::<Conquest>();
+        let result = game.world.as_mut().unwrap().resolve(&session).unwrap();
+        game.resolved = Some(result);
+        let mut queued = NextState::Pending(GameState::Paused);
+        egui::Context::default()
+            .run_ui(default(), |ui| {
+                game.show_result(ui.ctx(), &session, &mut queued)
+            })
+            .drop_without_applying_deltas();
+        assert!(matches!(queued, NextState::Unchanged));
+        game.returning = true;
+    }
+    app.world_mut()
+        .resource_mut::<NextState<GameState>>()
+        .set(GameState::MainMenu);
+    app.update();
+    assert!(!app.world().resource::<Conquest>().in_battle());
+    assert!(app.world().resource::<SaveReport>().loading);
+    app.update();
+    assert_eq!(
+        *app.world().resource::<State<GameState>>().get(),
+        GameState::Conquest
+    );
+    assert!(!app.world().resource::<SaveReport>().loading);
+    let saved = app.world().resource::<GameSetupData>();
+    assert_eq!(saved.skirmish_setup(), setup.skirmish_setup());
+    assert!(saved.quick_battle);
+    assert_eq!(saved.seed, 485);
+}
+
+/// Start the test program again between phases. A fresh process has no
+/// in-memory board, selected ruler or pending result to fall back on.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn restart_during_a_battle_and_after_capturing_a_capital() {
+    const STEP: &str = "ROE_TEST_CAMPAIGN_RESTART";
+    let Ok(phase) = std::env::var(STEP) else {
+        let root = std::env::temp_dir().join(format!(
+            "roe-test-conquest-{}-{}",
+            std::process::id(),
+            random_u64()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        for phase in ["save", "resolve", "reopen"] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .env(STEP, phase)
+                .env("RISE_SAVES_DIR", &root)
+                .args([
+                    "--exact",
+                    "conquest::tests::restart_during_a_battle_and_after_capturing_a_capital",
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{phase}: {} {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        assert!(root.join("conquest").is_dir());
+        std::fs::remove_dir_all(root).unwrap();
+        return;
+    };
+    let root = std::path::PathBuf::from(std::env::var_os("RISE_SAVES_DIR").unwrap());
+    assert!(root
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .starts_with("roe-test-conquest-"));
+    let mut world = World::new(&sim::load_empire_data(), archive::list()).unwrap();
+    match phase.as_str() {
+        "save" => {
+            let mut world = roman();
+            world.select("gaul".into(), true);
+            world.play(Order::Attack).unwrap();
+            let run = world.run.as_ref().unwrap();
+            let mut session = SimSession::default();
+            session.start_saved(run.start().unwrap());
+            session.advance(0.25, 5);
+            let body = SaveBody {
+                view: SavedView {
+                    color: 3,
+                    ..default()
+                },
+                sim: session.runtime.as_mut().unwrap().save().unwrap(),
+            };
+            archive::write("slot-gaul", "Crossing into Gaul", run, Some(&body)).unwrap();
+        }
+        "resolve" => {
+            assert_eq!(world.entries.len(), 1);
+            let (run, body) = archive::load("slot-gaul", &world.board).unwrap();
+            let load = run.resume(body.unwrap()).unwrap().unwrap();
+            assert_eq!(load.view.color, 3);
+            assert_eq!(load.tick, 5);
+            let mut session = SimSession::default();
+            session.start_saved(load);
+            world.run = Some(run);
+            session
+                .runtime
+                .as_mut()
+                .unwrap()
+                .enqueue_commands(vec![StampedCommand::new(
+                    6,
+                    PlayerId(2),
+                    1,
+                    GameCommand::Resign,
+                )]);
+            session.advance(0.25, 5);
+            assert!(world.resolve(&session).unwrap().0);
+            world.remember();
+            assert!(world.warning.is_none());
+            world.select("rhine".into(), true);
+            world.atlas.restore_camera([714., 190., 4.5]);
+            world
+                .checkpoint("slot-rhine", "Plan the next move")
+                .unwrap();
+        }
+        "reopen" => {
+            assert_eq!(world.entries.len(), 3);
+            let (run, body) = archive::load("continue", &world.board).unwrap();
+            assert!(body.is_none());
+            assert!(run.campaign.pending().is_none());
+            assert_eq!(run.campaign.position.owner("gaul"), Some(&run.ruler.empire));
+            world.reopen(run);
+            assert_eq!(world.selected, "gaul");
+            let (plan, body) = archive::load("slot-rhine", &world.board).unwrap();
+            assert!(body.is_none());
+            world.reopen(plan);
+            assert_eq!(world.selected, "rhine");
+            assert_eq!(world.source.as_deref(), Some("gaul"));
+            assert_eq!(world.atlas.camera(), [714., 190., 4.5]);
+            let (old, battle) = archive::load("slot-gaul", &world.board).unwrap();
+            assert!(battle.is_some());
+            assert!(old.campaign.pending().is_some());
+            assert_ne!(old.campaign.position.owner("gaul"), Some(&old.ruler.empire));
+            world.reopen(old);
+            assert_eq!(world.source.as_deref(), Some("italy"));
+            assert_eq!(world.selected, "gaul");
+        }
+        _ => panic!("unknown phase"),
+    }
+}

@@ -404,6 +404,7 @@ impl Plugin for UiPlugin {
                 EguiPrimaryContextPass,
                 ui_pause_menu.run_if(
                     in_state(GameState::Paused)
+                        .and_then(crate::save_load::not_loading)
                         .and_then(settings_closed)
                         .and_then(saves_closed),
                 ),

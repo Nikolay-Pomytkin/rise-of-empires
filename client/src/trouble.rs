@@ -55,8 +55,12 @@ fn explain(message: &str) -> String {
 
 /// What to tell the player when the graphics fail in the middle of a game,
 /// with the name of the save their match went into.
-pub fn graphics_failed(saved: Option<&str>) -> String {
+pub fn graphics_failed(saved: Option<&str>, campaign: bool) -> String {
     let rest = match saved {
+        Some(_) if campaign => {
+            "Your battle is saved. Start the game again and choose Continue under Conquest."
+                .to_owned()
+        }
         Some(save) => format!(
             "Your match is saved: start the game again and choose \"{save}\" under Load Game."
         ),
@@ -176,8 +180,11 @@ mod tests {
 
     #[test]
     fn a_match_saved_when_the_graphics_fail_is_named() {
-        assert!(graphics_failed(Some("Rescued match")).contains("\"Rescued match\" under Load"));
-        assert!(!graphics_failed(None).contains("saved"));
+        assert!(graphics_failed(Some("Rescued match"), true).contains("Continue under Conquest"));
+        assert!(
+            graphics_failed(Some("Rescued match"), false).contains("\"Rescued match\" under Load")
+        );
+        assert!(!graphics_failed(None, false).contains("saved"));
     }
 
     /// What finds the engine's words above has to follow when it changes

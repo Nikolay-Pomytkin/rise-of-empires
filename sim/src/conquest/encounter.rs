@@ -366,11 +366,19 @@ fn deploy(
             } else {
                 UnitType::Infantry
             };
-            let def = data
-                .unit_defs
-                .for_tier(kind, modifiers.get(player).tier(kind))
-                .ok_or("Missing campaign unit.")?;
-            let id = systems::spawn_unit(&mut commands, &mut world, &mut ids, def, player, x, z);
+            let mut deployed = None;
+            systems::grant_units(
+                &mut commands,
+                &mut world,
+                &mut ids,
+                &data,
+                &modifiers,
+                player,
+                kind,
+                [(x, z)],
+                |id| deployed = Some(id),
+            );
+            let id = deployed.ok_or("Missing campaign unit.")?;
             if seat == 1 {
                 rival.push(id);
             }

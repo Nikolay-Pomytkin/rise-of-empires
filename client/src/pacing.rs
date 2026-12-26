@@ -57,6 +57,7 @@ pub(crate) fn match_runs(state: &GameState, remote: bool) -> bool {
         | GameState::Multiplayer
         | GameState::GameSetup
         | GameState::Preparing
+        | GameState::Conquest
         | GameState::Profile => false,
     }
 }

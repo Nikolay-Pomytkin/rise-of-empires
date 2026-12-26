@@ -1,0 +1,617 @@
+//! Single-player Conquest. The campaign owns the strategic position. A
+//! battle borrows it through one pending expedition, never through the
+//! multiplayer protocol or the skirmish save list.
+
+mod archive;
+mod atlas;
+mod chart;
+mod files;
+#[cfg(test)]
+mod tests;
+
+use bevy::prelude::*;
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass, EguiTextureHandle};
+use shared::{AiDifficulty, EmpireId, Ruler};
+use sim::conquest::{encounter::Encounter, Battle, Board, Campaign, Position, Starts};
+use sim::EmpireData;
+
+use crate::{
+    game_state::{random_u64, GameSetupData, GameState},
+    render::ArtAssets,
+    save_load::{Loaded, PendingLoad, SaveBody, SaveFrom, SaveGameEvent, SaveReport, SavedView},
+    session::{SimSession, DEFAULT_TICK_RATE},
+};
+use archive::Run;
+pub(crate) use chart::mission;
+
+pub(crate) struct ConquestPlugin;
+
+impl Plugin for ConquestPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Conquest>()
+            .add_systems(OnEnter(GameState::Conquest), enter)
+            .add_systems(OnEnter(GameState::MainMenu), leave_battle)
+            .add_systems(
+                Update,
+                execute.run_if(in_state(GameState::Conquest).or_else(in_state(GameState::Paused))),
+            )
+            .add_systems(
+                EguiPrimaryContextPass,
+                show.run_if(in_state(GameState::Conquest).and_then(crate::save_load::not_loading)),
+            );
+    }
+}
+
+#[derive(Resource, Default)]
+pub(crate) struct Conquest {
+    world: Option<World>,
+    error: Option<String>,
+    /// A request from egui. Executed once in Update, even on a multi-pass frame.
+    order: Option<Order>,
+    /// Only set from the instant an expedition enters the sim until teardown.
+    before_battle: Option<GameSetupData>,
+    returning: bool,
+    /// Once the result is known, persist it before displaying the debrief.
+    resolved: Option<(bool, String)>,
+    leaving: bool,
+    dialog: Option<files::Dialog>,
+}
+
+struct World {
+    board: Board,
+    tree: sim::TechTree,
+    atlas: atlas::Atlas,
+    new_game: Draft,
+    run: Option<Run>,
+    selected: String,
+    source: Option<String>,
+    entries: Vec<archive::Entry>,
+    warning: Option<String>,
+    notice: Option<String>,
+    journal: bool,
+}
+
+struct Draft {
+    rulers: Vec<Ruler>,
+    ruler: usize,
+    difficulty: AiDifficulty,
+    starts: Starts,
+    seed: u64,
+    preview: Position,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Order {
+    Menu,
+    Choose(usize),
+    Shuffle,
+    Start,
+    Select(String, bool),
+    Recruit,
+    Fortify,
+    Move,
+    Attack,
+    Fight,
+    Auto,
+    End,
+    Save,
+    Load,
+    Restore(String),
+    Journal,
+}
+
+impl Run {
+    fn plan(&self, battle: &Battle) -> Result<Encounter, String> {
+        Encounter::plan(
+            &battle.expedition,
+            battle.seed,
+            battle.token,
+            self.campaign.completed_turns,
+            battle.defending,
+            battle.attack_strength,
+            battle.defense_strength,
+            &self.ruler,
+            self.difficulty,
+        )
+    }
+
+    fn pending(&self) -> Result<Encounter, String> {
+        self.plan(
+            self.campaign
+                .pending()
+                .ok_or("There is no pending battle.")?,
+        )
+    }
+
+    fn start(&self) -> Result<Loaded, String> {
+        let battle = self.pending()?;
+        let runtime = battle.start(DEFAULT_TICK_RATE)?;
+        Ok(Loaded {
+            runtime,
+            setup: battle.setup,
+            seed: battle.seed,
+            tick: 0,
+            next_sequence: 0,
+            tick_rate: DEFAULT_TICK_RATE,
+            view: SavedView::default(),
+        })
+    }
+
+    /// A changed battlefield can be fought from the same expedition on
+    /// the board. A mismatched or corrupt checkpoint cannot.
+    fn resume(&self, save: SaveBody) -> Result<Option<Loaded>, String> {
+        let sim = save.sim;
+        if sim.encounter.as_ref() != Some(&self.pending()?) {
+            return Err("The battle orders and campaign do not match.".into());
+        }
+        let runtime = match sim::SimRuntime::restore(&sim) {
+            Ok(runtime) => runtime,
+            Err(sim::RestoreError::OtherWorld) => return Ok(None),
+            Err(sim::RestoreError::Damaged(_)) => {
+                return Err("This battle cannot be restored.".into())
+            }
+        };
+        Ok(Some(Loaded {
+            runtime,
+            setup: sim.setup,
+            seed: sim.seed,
+            tick: sim.tick,
+            next_sequence: sim.command_sequence,
+            tick_rate: sim.tick_rate,
+            view: save.view,
+        }))
+    }
+}
+
+impl World {
+    fn new(data: &EmpireData, entries: Vec<archive::Entry>) -> Result<Self, String> {
+        let board = Board::world(data)?;
+        let mut empires: Vec<_> = data.empires.values().collect();
+        empires.sort_by_key(|empire| &empire.name);
+        let rulers: Vec<_> = empires
+            .into_iter()
+            .flat_map(|empire| {
+                empire.leaders.iter().map(|leader| Ruler {
+                    empire: empire.id.clone(),
+                    leader: leader.id.clone(),
+                })
+            })
+            .collect();
+        let first = rulers.first().ok_or("No campaign rulers are available.")?;
+        let seed = random_u64();
+        let starts = Starts::Historical;
+        let preview = Position::new(&board, starts, seed);
+        let selected = seat(&board, &preview, &first.empire);
+        let new_game = Draft {
+            rulers,
+            ruler: 0,
+            difficulty: AiDifficulty::default(),
+            starts,
+            seed,
+            preview,
+        };
+        Ok(Self {
+            board,
+            tree: sim::GameData::embedded().tech_tree,
+            new_game,
+            selected,
+            entries,
+            run: None,
+            source: None,
+            atlas: default(),
+            warning: None,
+            notice: None,
+            journal: false,
+        })
+    }
+
+    fn ruler(&self) -> &Ruler {
+        self.run
+            .as_ref()
+            .map_or(&self.new_game.rulers[self.new_game.ruler], |run| &run.ruler)
+    }
+
+    fn choose(&mut self, ruler: usize) {
+        self.new_game.ruler = ruler;
+        self.selected = seat(&self.board, &self.new_game.preview, &self.ruler().empire);
+        self.atlas.focus(&self.selected);
+    }
+
+    fn select(&mut self, id: String, focus: bool) {
+        if !self.board.provinces().contains_key(&id) {
+            return;
+        }
+        self.notice = None;
+        if let Some(run) = &self.run {
+            let c = &run.campaign;
+            if c.pending().is_some() {
+                return;
+            }
+            if c.position.owner(&id) == Some(&c.human) && c.position.has_army(&id) {
+                self.source = Some(id.clone());
+            }
+            if focus {
+                self.atlas.focus(&id);
+            }
+            self.journal = false;
+            self.selected = id;
+        } else if let Some(owner) = self.new_game.preview.capital_of(&id) {
+            if let Some(ruler) = self.new_game.rulers.iter().position(|r| r.empire == *owner) {
+                self.choose(ruler);
+            }
+        }
+    }
+
+    /// Keep a living army selected across turn boundaries. An incoming
+    /// attack takes precedence even if there are other orders outstanding.
+    fn orient(&mut self) {
+        let Some(run) = &self.run else { return };
+        let c = &run.campaign;
+        self.journal = false;
+        if let Some(battle) = c.pending() {
+            self.source = Some(battle.expedition.from.clone());
+            self.selected.clone_from(&battle.expedition.to);
+        } else {
+            let ready =
+                |id: &str| c.position.has_army(id) && c.position.owner(id) == Some(&c.human);
+            let at = if ready(&self.selected) {
+                Some(self.selected.clone())
+            } else {
+                self.board.provinces().keys().find(|id| ready(id)).cloned()
+            };
+            self.selected = at
+                .clone()
+                .unwrap_or_else(|| seat(&self.board, &c.position, &c.human));
+            self.source = at;
+        }
+        self.atlas.focus(&self.selected);
+    }
+
+    fn checkpoint(&self, key: &str, name: &str) -> Result<(), String> {
+        let mut run = self.run.clone().ok_or("No campaign is open.")?;
+        if run.campaign.pending().is_none() {
+            run.bookmark = Some(archive::Bookmark {
+                province: self.selected.clone(),
+                army: self.source.clone(),
+                camera: self.atlas.camera(),
+            });
+        }
+        archive::write(key, name, &run, None)
+    }
+
+    fn reopen(&mut self, mut run: Run) {
+        let c = &run.campaign;
+        let bookmark = run.bookmark.take().filter(|mark| {
+            c.pending().is_none()
+                && self.board.provinces().contains_key(&mark.province)
+                && mark.army.as_deref().is_some_and(|army| {
+                    c.position.has_army(army) && c.position.owner(army) == Some(&c.human)
+                })
+        });
+        self.run = Some(run);
+        self.notice = None;
+        self.selected.clear();
+        self.orient();
+        if let Some(mark) = bookmark {
+            self.selected = mark.province;
+            self.source = mark.army;
+            self.atlas.restore_camera(mark.camera);
+        }
+    }
+
+    fn remember(&mut self) {
+        if self.run.is_some() {
+            self.warning = self
+                .checkpoint("continue", "Continue")
+                .err()
+                .map(|e| format!("Campaign not saved. {e}"));
+        }
+    }
+
+    /// Only mutate on a strategic order. Looking at a position, previewing
+    /// a battle or reading an old save must not replace Continue.
+    fn play(&mut self, order: Order) -> Result<(), String> {
+        self.notice = None;
+        let d = &mut self.new_game;
+        if order == Order::Start {
+            let ruler = d.rulers[d.ruler].clone();
+            self.run = Some(Run {
+                campaign: Campaign::new(&self.board, ruler.empire.clone(), d.starts, d.seed)?,
+                ruler,
+                difficulty: d.difficulty,
+                bookmark: None,
+            });
+        } else {
+            let c = &mut self.run.as_mut().ok_or("No campaign is open.")?.campaign;
+            let from = || self.source.as_deref().ok_or("Select an army first.");
+            match order {
+                Order::Recruit => c.recruit(&self.board, &self.selected)?,
+                Order::Fortify => c.fortify(&self.board, &self.selected)?,
+                Order::Move => c.move_army(&self.board, from()?, &self.selected)?,
+                Order::Attack => c.attack(&self.board, from()?, &self.selected)?,
+                Order::End => c.end_turn(&self.board)?,
+                Order::Auto => {
+                    let target = c
+                        .pending()
+                        .ok_or("No defense is pending.")?
+                        .expedition
+                        .to
+                        .clone();
+                    c.auto_defend(&self.board)?;
+                    let held = c.position.owner(&target) == Some(&c.human);
+                    let name = &self.board.provinces()[&target].name;
+                    self.notice = Some(if held {
+                        format!("Your army held {name}.")
+                    } else {
+                        format!("Your empire lost {name}.")
+                    });
+                }
+                _ => return Err("Unknown order.".to_owned()),
+            }
+        }
+        if order != Order::Fortify {
+            self.orient();
+        }
+        Ok(())
+    }
+
+    fn resolve(&mut self, session: &SimSession) -> Result<(bool, String), String> {
+        let run = self.run.as_mut().ok_or("No campaign is open.")?;
+        let encounter = session
+            .runtime
+            .as_ref()
+            .and_then(|r| r.encounter())
+            .ok_or("Missing battle orders.")?;
+        if session.remote
+            || session.watching()
+            || session.seed != encounter.seed
+            || &run.pending()? != encounter
+        {
+            return Err("This result belongs to a different campaign battle.".into());
+        }
+        // The score card only announces an ending. Take the result from
+        // the matching simulation, including a defeat on the first tick.
+        let status = session
+            .current
+            .as_ref()
+            .and_then(|s| {
+                s.players
+                    .iter()
+                    .find(|p| p.id == shared::PlayerId::PLAYER_1)
+            })
+            .map(|p| p.status);
+        let won = match status {
+            Some(shared::PlayerStatus::Won) => true,
+            Some(shared::PlayerStatus::Defeated) => false,
+            _ => return Err("The battle is still in progress.".into()),
+        };
+        let pending = run.campaign.pending().ok_or("No battle is pending.")?;
+        let target = &self.board.provinces()[&pending.expedition.to].name;
+        let effect = match (pending.defending, won) {
+            (true, true) => format!("Your army held {target}."),
+            (true, false) => format!("Your empire lost {target}."),
+            (false, true) => format!("You took {target}."),
+            (false, false) => format!("Your expedition to {target} failed."),
+        };
+        run.campaign.resolve(&self.board, encounter.token, won)?;
+        self.orient();
+        Ok((won, effect))
+    }
+}
+
+fn seat(board: &Board, position: &Position, empire: &EmpireId) -> String {
+    board
+        .provinces()
+        .keys()
+        .find(|id| position.capital_of(id) == Some(empire))
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn enter(mut game: ResMut<Conquest>, data: Res<EmpireData>, mut report: ResMut<SaveReport>) {
+    report.loading = false;
+    game.returning = false;
+    if game.world.is_none() {
+        match World::new(&data, archive::list()) {
+            Ok(world) => game.world = Some(world),
+            Err(reason) => game.error = Some(reason),
+        }
+    }
+}
+
+fn leave_battle(
+    mut game: ResMut<Conquest>,
+    mut setup: ResMut<GameSetupData>,
+    pending: NonSend<PendingLoad>,
+    mut next: ResMut<NextState<GameState>>,
+    mut report: ResMut<SaveReport>,
+) {
+    // Loading a different checkpoint from Pause also goes through MainMenu.
+    if pending.0.is_some() {
+        return;
+    }
+    if let Some(previous) = game.before_battle.take() {
+        *setup = previous;
+    }
+    if game.returning {
+        game.resolved = None;
+        report.loading = true;
+        next.set(GameState::Conquest);
+    } else {
+        *game = default();
+    }
+}
+
+fn execute(
+    mut game: ResMut<Conquest>,
+    mut setup: ResMut<GameSetupData>,
+    mut next: ResMut<NextState<GameState>>,
+    mut pending: NonSendMut<PendingLoad>,
+    mut report: ResMut<SaveReport>,
+) {
+    let Some(order) = game.order.take() else {
+        return;
+    };
+    let apply = || -> Result<(), String> {
+        game.error = None;
+        let in_battle = game.in_battle();
+        let Some(world) = game.world.as_mut() else {
+            next.set(GameState::MainMenu);
+            return Ok(());
+        };
+        let loaded = match order {
+            Order::Menu => {
+                next.set(GameState::MainMenu);
+                return Ok(());
+            }
+            Order::Save | Order::Load => {
+                game.open_archive(order == Order::Save);
+                return Ok(());
+            }
+            Order::Choose(i) => {
+                world.choose(i);
+                return Ok(());
+            }
+            Order::Shuffle => {
+                let d = &mut world.new_game;
+                d.seed = random_u64();
+                d.preview = Position::new(&world.board, d.starts, d.seed);
+                let i = d.ruler;
+                world.choose(i);
+                return Ok(());
+            }
+            Order::Select(id, focus) => {
+                world.select(id, focus);
+                return Ok(());
+            }
+            Order::Journal => {
+                world.journal = !world.journal;
+                return Ok(());
+            }
+            Order::Restore(key) => {
+                let (run, body) = archive::load(&key, &world.board)?;
+                let checkpoint = body.is_some();
+                let loaded = body.map(|save| run.resume(save)).transpose()?.flatten();
+                world.reopen(run);
+                world.warning = (checkpoint && loaded.is_none()).then(|| "The battlefield changed. Your campaign is intact. Choose Fight battle to restart this encounter. Your save is unchanged.".to_owned());
+                game.dialog = None;
+                if in_battle && loaded.is_none() {
+                    game.returning = true;
+                    report.loading = true;
+                    next.set(GameState::MainMenu);
+                }
+                loaded
+            }
+            Order::Fight => Some(world.run.as_ref().ok_or("No campaign is open.")?.start()?),
+            order => {
+                world.play(order)?;
+                world.remember();
+                None
+            }
+        };
+        if let Some(loaded) = loaded {
+            // A load from Pause can replace the session without first
+            // tearing down the campaign. Debriefs belong to one battle.
+            game.resolved = None;
+            game.before_battle.get_or_insert_with(|| setup.clone());
+            setup.lead(loaded.setup.rulers.first().and_then(Option::as_ref));
+            pending.0 = Some(loaded);
+            report.loading = true;
+            next.set(if in_battle {
+                GameState::MainMenu
+            } else {
+                GameState::InGame
+            });
+        }
+        Ok(())
+    };
+    if let Err(reason) = apply() {
+        game.error = Some(reason);
+    }
+}
+
+fn show(
+    mut contexts: EguiContexts,
+    mut game: ResMut<Conquest>,
+    data: Res<EmpireData>,
+    art: Option<Res<ArtAssets>>,
+    images: Res<Assets<Image>>,
+) {
+    let portrait = game
+        .world
+        .as_ref()
+        .and_then(|world| art.as_ref()?.leader_portrait(&world.ruler().leader))
+        .filter(|image| images.contains(image.id()))
+        .map(|image| contexts.add_image(EguiTextureHandle::Weak(image.id())));
+    let Ok(ctx) = contexts.ctx_mut() else { return };
+    let game = &mut *game;
+    let modal = game.dialog.is_some();
+    let request = chart::show(
+        ctx,
+        game.world.as_mut(),
+        &data,
+        portrait,
+        game.error.as_deref(),
+        modal,
+    );
+    if modal {
+        game.files(ctx, None);
+    } else if game.order.is_none() {
+        game.order = request;
+    }
+}
+
+impl Conquest {
+    pub(crate) fn in_battle(&self) -> bool {
+        self.before_battle.is_some()
+    }
+    pub(crate) fn dialog_open(&self) -> bool {
+        self.dialog.is_some()
+    }
+    pub(crate) fn leaving(&mut self) -> bool {
+        std::mem::take(&mut self.leaving)
+    }
+    pub(crate) fn save_and_leave(&mut self) {
+        self.leaving = true;
+    }
+
+    pub(crate) fn show_result(
+        &mut self,
+        ctx: &egui::Context,
+        session: &SimSession,
+        next: &mut NextState<GameState>,
+    ) {
+        if self.returning {
+            return;
+        }
+        // Escape may have queued Pause just before the last simulation
+        // tick. Once the battle has ended only the debrief should open.
+        if matches!(
+            next,
+            NextState::Pending(GameState::Paused)
+                | NextState::PendingIfDifferent(GameState::Paused)
+        ) {
+            next.reset();
+        }
+        let Some(world) = self.world.as_mut() else {
+            return;
+        };
+        if self.resolved.is_none() && self.error.is_none() {
+            match world.resolve(session) {
+                Ok(result) => {
+                    self.resolved = Some(result);
+                    world.remember();
+                }
+                Err(reason) => self.error = Some(reason),
+            }
+        }
+        if chart::result(
+            ctx,
+            self.resolved.as_ref(),
+            self.error.as_deref().or(world.warning.as_deref()),
+        ) {
+            self.returning = true;
+            next.set(GameState::MainMenu);
+        }
+    }
+}

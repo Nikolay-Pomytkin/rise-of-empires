@@ -92,6 +92,7 @@ fn rescue(
 /// window shows nothing any more, so a message box tells them, and the game
 /// closes.
 fn say_so(
+    session: NonSend<SimSession>,
     mut graphics: ResMut<Graphics>,
     report: Res<SaveReport>,
     mut exit: MessageWriter<AppExit>,
@@ -101,7 +102,15 @@ fn say_so(
     }
     *graphics = Graphics::GivenUp;
     let saved = report.rescued == Some(true);
-    if saved {
+    let campaign = saved
+        && session
+            .runtime
+            .as_ref()
+            .and_then(|r| r.encounter())
+            .is_some();
+    if campaign {
+        error!("The graphics failed. The battle is saved under Conquest / Continue.");
+    } else if saved {
         error!("The graphics failed. The match is saved as \"{RESCUED}\".");
     } else {
         error!("The graphics failed.");
@@ -109,12 +118,15 @@ fn say_so(
     #[cfg(all(target_arch = "wasm32", not(test)))]
     {
         let _ = &mut exit;
-        page::tell(saved);
+        page::tell(saved, campaign);
     }
     #[cfg(not(all(target_arch = "wasm32", not(test))))]
     exit.write(AppExit::error());
     #[cfg(not(target_arch = "wasm32"))]
-    crate::trouble::tell(&crate::trouble::graphics_failed(saved.then_some(RESCUED)));
+    crate::trouble::tell(&crate::trouble::graphics_failed(
+        saved.then_some(RESCUED),
+        campaign,
+    ));
 }
 
 #[cfg(all(target_arch = "wasm32", not(test)))]
@@ -154,12 +166,16 @@ mod page {
     }
 
     /// The page shows what happened, and whether a match was saved.
-    pub(super) fn tell(saved: bool) {
+    pub(super) fn tell(saved: bool, campaign: bool) {
         let Some(window) = web_sys::window() else {
             return;
         };
         let with = web_sys::CustomEventInit::new();
-        with.set_detail(&saved.into());
+        with.set_detail(&if campaign {
+            "conquest".into()
+        } else {
+            saved.into()
+        });
         if let Ok(event) =
             web_sys::CustomEvent::new_with_event_init_dict("game-graphics-lost", &with)
         {
