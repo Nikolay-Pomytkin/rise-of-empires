@@ -71,7 +71,7 @@ pub(super) fn show(
     };
     let click = floating::tiles(ui, &places, &[&prepare, &target, &launch]);
     let limit = match left {
-        0 => "Final strike incoming".into(),
+        0 => "0 left · Final strike incoming".into(),
         1 => "Last launch · Draw for all".into(),
         n => format!("{n} shared launches left"),
     };
