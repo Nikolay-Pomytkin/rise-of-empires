@@ -1,6 +1,7 @@
 //! The build menu's icons: a painted emblem per building, the same for every
-//! player, culture and era (`assets/sprites/build_icons/`), requested on first use in
-//! the browser. A building without one is shown by its portrait instead.
+//! player, culture and era (`assets/sprites/build_icons/`). The browser loads
+//! them on demand, with a head start for a new town's first three choices.
+//! A building without one is shown by its portrait instead.
 
 use std::collections::HashMap;
 
@@ -12,6 +13,26 @@ use crate::render::{art_entry, ArtEntry};
 /// Each building's icon, for those that have one.
 #[derive(Resource, Default)]
 pub struct BuildIcons(pub HashMap<BuildingType, ArtEntry<Handle<Image>>>);
+
+impl BuildIcons {
+    /// These are the workplaces the initial stockpile can pay for. Don't
+    /// make them wait behind the locked choices when selecting a citizen.
+    pub(crate) fn first_orders(&self) {
+        #[cfg(target_arch = "wasm32")]
+        if crate::shipped_assets::saves_data() {
+            return;
+        }
+        for kind in [
+            BuildingType::Farm,
+            BuildingType::LumberCamp,
+            BuildingType::Mine,
+        ] {
+            if let Some(entry) = self.0.get(&kind) {
+                std::sync::LazyLock::force(entry);
+            }
+        }
+    }
+}
 
 /// The icon's file in `sprites/build_icons/`, without `.png`; `None` for a
 /// building that has none (shown by its portrait): the gate, which is laid
@@ -94,6 +115,31 @@ pub fn load_build_icons(mut commands: Commands, server: Res<AssetServer>) {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn first_icons_leave_the_rest_of_the_catalog_alone() {
+        use std::sync::LazyLock;
+        let icons = BuildIcons(
+            BuildingType::ALL
+                .into_iter()
+                .map(|kind| {
+                    let entry: ArtEntry<Handle<Image>> = LazyLock::new(Box::new(Handle::default));
+                    (kind, entry)
+                })
+                .collect(),
+        );
+        icons.first_orders();
+        for (kind, entry) in &icons.0 {
+            assert_eq!(
+                LazyLock::get(entry).is_some(),
+                matches!(
+                    *kind,
+                    BuildingType::Farm | BuildingType::LumberCamp | BuildingType::Mine
+                ),
+                "{kind:?}"
+            );
+        }
+    }
 
     #[test]
     fn every_icon_named_is_there_and_every_file_is_named() {

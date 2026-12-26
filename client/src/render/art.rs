@@ -1559,6 +1559,13 @@ impl ArtAssets {
         }
     }
 
+    /// Three workers can finish a field in under four seconds. Give its
+    /// first crop and sowing pose a head start without holding the clock.
+    fn first_farm(&mut self, culture: Culture, era: u8) {
+        self.expect_work_at(BuildingType::Farm, culture, era);
+        self.cultured_sprite(crate::crops::FarmStage::Tilled.art(), culture, era);
+    }
+
     /// Whether `image` is a unit sheet that has come.
     pub fn can_draw_from(&self, image: &Handle<Image>) -> bool {
         let sheet = self.sheets.picture(image.id());
@@ -2631,6 +2638,7 @@ pub fn load_match_cultures(
     asset_server: Res<AssetServer>,
     mut layouts: ResMut<Assets<TextureAtlasLayout>>,
     art: Option<ResMut<ArtAssets>>,
+    icons: Option<Res<crate::ui::BuildIcons>>,
     (mut loading, mut checked): (ResMut<MatchArtLoading>, Local<Option<(u64, bool)>>),
 ) {
     let (Some(mut art), Some(snapshot)) = (art, session.current.as_ref()) else {
@@ -2720,6 +2728,14 @@ pub fn load_match_cultures(
         &asset_server,
         &mut layouts,
     ) {
+        if start == StartArt::FirstOrders {
+            if let Some(info) = &session.info {
+                art.first_farm(local, info.era_of(Some(viewer)));
+            }
+            if let Some(icons) = icons {
+                icons.first_orders();
+            }
+        }
         art.set_changed();
     }
     // Only bookkeeping: nothing drawn changes, so don't mark the art changed.
@@ -2822,6 +2838,15 @@ pub fn load_needed_art(
             {
                 art.scaffold(def.footprint, 0, true);
                 art.scaffold(def.footprint, 1, true);
+                // A farm can turn into a pig pen the moment it is built.
+                // Wait for the choice of a farm before asking for that variant.
+                if def.building_type == BuildingType::Farm {
+                    art.cultured_sprite(
+                        FARM_PIGS_ART,
+                        cultures.of(Some(viewer)),
+                        info.era_of(Some(viewer)),
+                    );
+                }
                 art.expect_work_at(
                     def.building_type,
                     cultures.of(Some(viewer)),
@@ -3168,6 +3193,49 @@ mod tests {
         assert_eq!(art.in_view, [keep.untyped()]);
     }
 
+    // Put one desktop sprite back behind the browser's lazy entry.
+    fn defer_sprite(art: &mut ArtAssets, server: &AssetServer, name: &str) {
+        let source = server.clone();
+        let def = art.catalog.looks[name].clone();
+        let density = art.density;
+        let lazy: ArtEntry<ArtSprite> =
+            LazyLock::new(Box::new(move || sprite_art(&source, &def, density)));
+        art.sprites.insert(name.to_owned(), lazy);
+    }
+
+    #[test]
+    fn a_quick_field_starts_early_without_extending_the_opening_wait() {
+        for culture in Culture::ALL {
+            let Page { mut art, server } = Page::empty();
+            art.load_looks(
+                &[(culture, 1)],
+                &[1],
+                StartArt::FirstOrders,
+                &server,
+                &mut Assets::default(),
+            );
+            let name = format!("{}_ancient", cultured("farm_tilled", culture));
+            defer_sprite(&mut art, &server, &name);
+            art.first_farm(culture, 1);
+            let field = LazyLock::get(&art.sprites[&name]).unwrap();
+            let worker = art.unit(UnitType::Citizen, culture, 1).unwrap();
+            let sow = &worker.anim(CitizenAnim::Sow).layers;
+            let expected = [&sow.base, sow.team.as_ref().unwrap()]
+                .map(|layer| art.sheets.path(layer.id()).unwrap().to_owned());
+            assert!(sow
+                .ids()
+                .chain(field.layers.ids())
+                .all(|id| !art.pending.values().any(|group| group.contains(&id))));
+            let mut asked = Vec::new();
+            art.sheets.fetch(true, |path| {
+                asked.push(path.to_owned());
+                default()
+            });
+            assert_eq!(asked.len(), 2);
+            assert!(expected.iter().all(|path| asked.contains(path)));
+        }
+    }
+
     #[test]
     fn choosing_a_workplace_brings_its_job_ahead_of_background_art() {
         let culture = Culture::European;
@@ -3185,16 +3253,8 @@ mod tests {
                 &server,
                 &mut Assets::default(),
             );
-            // Put one desktop sprite back behind the browser's lazy entry.
             let name = art.after_opening[0].clone();
-            let (source, def, density) = (
-                server.clone(),
-                art.catalog.looks[&name].clone(),
-                art.density,
-            );
-            let lazy: ArtEntry<ArtSprite> =
-                LazyLock::new(Box::new(move || sprite_art(&source, &def, density)));
-            art.sprites.insert(name.clone(), lazy);
+            defer_sprite(&mut art, &server, &name);
             art.pending.clear();
             art.placed = true;
             let mut loading = MatchArtLoading::default();

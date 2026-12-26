@@ -806,7 +806,9 @@ mod tests {
         assert_eq!(page.fetch(), ["recruit"]);
         page.sheets.decode(&mut page.images, || false);
         assert!(page.come(&recruit));
+        assert!(page.sheets.jobs_queued());
         assert_eq!(page.fetch(), ["fall"]);
+        assert!(!page.sheets.jobs_queued());
         page.sheets.decode(&mut page.images, || false);
         assert!(page.sheets.all_here());
         assert!(opening.iter().all(|image| page.come(image)));

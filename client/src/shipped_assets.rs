@@ -163,6 +163,8 @@ mod reader {
 }
 
 #[cfg(target_arch = "wasm32")]
+pub(crate) use ahead::saves_data;
+#[cfg(target_arch = "wasm32")]
 pub use ahead::AheadPlugin;
 #[cfg(target_arch = "wasm32")]
 pub use reader::register;
