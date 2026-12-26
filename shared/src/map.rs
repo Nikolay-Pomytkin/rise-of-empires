@@ -347,6 +347,8 @@ pub const MAX_STARTS: usize = 8;
 pub struct GameMap {
     kind: MapKind,
     #[serde(default)]
+    geography: Geography,
+    #[serde(default)]
     opening: Opening,
     /// Tiles run from `-half` to `half` on both axes.
     half: i32,
@@ -466,6 +468,7 @@ impl GameMap {
         };
         let mut map = Self {
             kind,
+            geography,
             opening: if kind == MapKind::Open {
                 Opening::Waterside
             } else {
@@ -535,6 +538,11 @@ impl GameMap {
 
     pub fn kind(&self) -> MapKind {
         self.kind
+    }
+
+    /// Also governs where resources can be added around a crowded start.
+    pub fn geography(&self) -> Geography {
+        self.geography
     }
 
     /// Tiles run from `-half()` to `half()` on both axes.
@@ -1710,6 +1718,7 @@ mod tests {
         }
         GameMap {
             kind: MapKind::Open,
+            geography: Geography::Original,
             opening: Opening::Waterside,
             half,
             side,
