@@ -729,6 +729,19 @@ mod tests {
     }
 
     #[test]
+    fn a_missile_silo_links_the_shared_limit_to_the_draw() {
+        let pages = &wiki().pages;
+        let silo = &pages[building_page(BuildingType::MissileSilo)];
+        assert!(silo.contains("General Staff"));
+        assert!(silo.contains("combat.html#missiles"));
+        assert!(portraits_used(silo)
+            .iter()
+            .any(|f| f == "missile_silo_base.png"));
+        assert!(pages["combat.html"].contains("End match"));
+        assert!(pages["victory.html"].contains("combat.html#missiles"));
+    }
+
+    #[test]
     fn what_looks_the_same_in_every_culture_shows_its_ages_instead() {
         let pages = &wiki().pages;
         for building in [BuildingType::Airfield, BuildingType::AntiAirGun] {

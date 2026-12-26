@@ -95,6 +95,15 @@ fn step(session: &mut SimSession) -> bool {
     if playback.broken.is_some() || next > playback.replay.end_tick {
         return false;
     }
+    // A recording with ticks after a draw is corrupt. The runtime stays
+    // on the final tick, so a seek could otherwise keep chasing its end.
+    if runtime
+        .get_snapshot()
+        .is_some_and(shared::WorldSnapshot::drawn)
+    {
+        playback.broken = Some(next);
+        return false;
+    }
     let orders = playback.replay.orders_at(next);
     runtime.enqueue_commands(orders.iter().map(|order| order.stamped()).collect());
     runtime.step();
@@ -503,6 +512,61 @@ mod tests {
             }
         }
         panic!("the replay never ended");
+    }
+
+    #[test]
+    fn a_paused_missile_waits_and_replay_cannot_step_beyond_a_draw() {
+        use std::time::Duration;
+        // Bring a match and a replay to the same last two ticks.
+        let mut session = watch(recorded(10, 10));
+        let mut saved = session.runtime.as_mut().unwrap().save().unwrap();
+        saved.missiles.fired = shared::launch_limit(saved.players.len()) as u8;
+        saved.missiles.strikes.push(shared::Strike {
+            silo: shared::EntityId(1),
+            owner: PlayerId(1),
+            target: (0, 0),
+            impact: 2,
+        });
+        let runtime = sim::SimRuntime::restore(&saved).unwrap();
+        session.show(runtime.get_snapshot().unwrap().clone(), true);
+        session.runtime = Some(runtime);
+        let playback = session.watching.take();
+        let mut app = App::new();
+        app.insert_non_send(session)
+            .insert_resource(State::new(GameState::Paused))
+            .init_resource::<Time>()
+            .init_resource::<crate::render::MatchArtLoading>()
+            .init_resource::<crate::ui::Tips>()
+            .add_systems(Update, crate::session::drive_sim);
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_secs(30));
+        app.update();
+        assert_eq!(app.world().non_send::<SimSession>().tick(), 0);
+        app.insert_resource(State::new(GameState::InGame));
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_millis(50));
+        app.update();
+        assert_eq!(app.world().non_send::<SimSession>().tick(), 1);
+        app.update();
+        let mut session = app.world_mut().non_send_mut::<SimSession>();
+        assert!(session.current.as_ref().unwrap().drawn());
+        session.enqueue(GameCommand::Resign);
+        assert!(session
+            .runtime
+            .as_mut()
+            .unwrap()
+            .save()
+            .unwrap()
+            .commands
+            .is_empty());
+        session.watching = playback;
+        session.runtime = Some(sim::SimRuntime::restore(&saved).unwrap());
+        assert!(step(&mut session));
+        assert!(step(&mut session));
+        assert!(!step(&mut session));
+        assert_eq!(session.watching.as_ref().unwrap().broken, Some(3));
     }
 
     #[test]
