@@ -84,6 +84,7 @@ STATIC = {
     },
     "stone_quarry": (models.stone_quarry, (-1.15, -1.1, 0), (1.15, 1.1, 1.0), False),
     "fish": (models.fish, (-0.8, -0.8, 0), (0.8, 0.8, 0.65), False),
+    "ancient_ruins": (rares.ancient_ruins, (-1.15, -1.15, 0), (1.15, 1.15, 2.3), False),
     "oil_seep": (models.oil_seep, (-1.6, -1.6, 0), (1.6, 1.6, 0.3), False),
     # Mountain peaks: 2x2-tile resource nodes, clustered into ranges; one
     # rock per biome (terra.py), named like the trees.

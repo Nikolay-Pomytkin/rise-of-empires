@@ -1507,14 +1507,18 @@ fn citizen_anim(
                 works
             }
         }
-        Some(CitizenActivity::ToSite | CitizenActivity::ToWork) if plant_when_still && !moving => {
+        Some(CitizenActivity::ToSite | CitizenActivity::ToWork | CitizenActivity::ToShelter)
+            if plant_when_still && !moving =>
+        {
             CitizenAnim::Idle
         }
-        Some(CitizenActivity::ToSite | CitizenActivity::ToWork) => CitizenAnim::Walk,
+        Some(CitizenActivity::ToSite | CitizenActivity::ToWork | CitizenActivity::ToShelter) => {
+            CitizenAnim::Walk
+        }
         // Plain move orders: snapshots arrive at the sim rate, so a frame or
         // two without movement is normal while walking.
         Some(CitizenActivity::Idle) | None if moving => CitizenAnim::Walk,
-        Some(CitizenActivity::Idle) | None => CitizenAnim::Idle,
+        Some(CitizenActivity::Idle | CitizenActivity::Sheltered) | None => CitizenAnim::Idle,
     }
 }
 

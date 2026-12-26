@@ -208,6 +208,9 @@ impl SimRuntime {
         let bases =
             crate::scenario::spawn_bases(runtime.app.world_mut(), &seats[..usize::from(players)]);
         runtime.compute_borders();
+        if setup.difficulty != shared::AiDifficulty::Peaceful {
+            crate::scenario::place_ruins(runtime.app.world_mut(), &bases);
+        }
         {
             let mut ai = runtime.app.world_mut().resource_mut::<AiPlayers>();
             for opponent in &seats[humans..usize::from(players)] {
@@ -357,6 +360,7 @@ impl SimRuntime {
         self.add_player(PlayerId::PLAYER_2);
         let layout = crate::scenario::spawn_skirmish(self.app.world_mut());
         self.compute_borders();
+        crate::scenario::place_ruins(self.app.world_mut(), std::slice::from_ref(&layout));
         // One human and nobody else.
         self.app.insert_resource(crate::Cheats(true));
         layout

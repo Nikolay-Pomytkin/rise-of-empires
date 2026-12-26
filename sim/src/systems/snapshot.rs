@@ -184,6 +184,12 @@ fn hidden_state_digest(
                     h.u8(3);
                     h.u64(building.0);
                 }
+                Task::Shelter { city, work, until } => {
+                    h.u8(4);
+                    h.u64(city.0);
+                    h.option(work, |h, id| h.u64(id.0));
+                    h.u64(until);
+                }
             }
             h.f32(task.goal.0);
             h.f32(task.goal.1);
@@ -538,7 +544,7 @@ pub fn generate_snapshot(
     hidden: Query<HiddenState, Without<ResourceNode>>,
     fights: Query<FightState, Without<ResourceNode>>,
     nodes: Res<MapNodes>,
-    rares: Res<MapRares>,
+    (rares, ruins): (Res<MapRares>, Res<crate::Ruins>),
     rng: Res<SimRng>,
     id_gen: Res<EntityIdGenerator>,
     modifiers: Res<PlayerModifiers>,
@@ -550,6 +556,7 @@ pub fn generate_snapshot(
 ) {
     let mut snapshot = WorldSnapshot::new(tick.tick());
     snapshot.market = sim_world.market;
+    snapshot.ruins.clone_from(&ruins.0);
     snapshot.entities.reserve(entities.iter().len());
 
     // Citizens assigned to each workplace, working or on their way.
@@ -628,9 +635,11 @@ pub fn generate_snapshot(
                     // Mending looks like building.
                     (Task::Repair(_), false) => CitizenActivity::ToSite,
                     (Task::Repair(_), true) => CitizenActivity::Building,
+                    (Task::Shelter { .. }, false) => CitizenActivity::ToShelter,
+                    (Task::Shelter { .. }, true) => CitizenActivity::Sheltered,
                 },
                 building: task.building(),
-                facing: (task.arrived && task.building().is_some())
+                facing: (inside.is_none() && task.arrived && task.building().is_some())
                     .then_some([task.facing.0, task.facing.1]),
             }),
             production_queue: queue.map(|q| ProductionQueueState {

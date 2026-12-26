@@ -105,7 +105,7 @@ pub fn process_commands(
         mut traders,
         mut regions,
         mut campers,
-        map_rares,
+        (map_rares, ruins),
         roads,
         requirements,
         everyone,
@@ -133,7 +133,7 @@ pub fn process_commands(
         // Derived from the map alone, so not part of the state.
         Local<Option<LandRegions>>,
         Query<(&SimEntity, &Owner, &mut Merchant)>,
-        Res<MapRares>,
+        (Res<MapRares>, Res<crate::Ruins>),
         Res<Roads>,
         Res<Requirements>,
         // Every unit alive, wherever it is, for what a building requires.
@@ -604,6 +604,7 @@ pub fn process_commands(
                     &buildings,
                     &nodes,
                     &map_rares,
+                    (&ruins, player),
                     &claimed,
                     &laid_this_tick,
                 );
@@ -788,6 +789,7 @@ pub fn process_commands(
                     &buildings,
                     &nodes,
                     &map_rares,
+                    (&ruins, player),
                     &claimed,
                     &laid_this_tick,
                 );
@@ -1027,6 +1029,38 @@ pub fn process_commands(
                 }
                 if state.spend(&fitting.cost) {
                     state.gate_upgrades.push(upgrade);
+                }
+            }
+
+            GameCommand::TownBell { city } | GameCommand::AllClear { city } => {
+                let Some((entity, at, _)) = super::bell::town(&sim_world, &buildings, city, player)
+                else {
+                    continue;
+                };
+                if matches!(command, GameCommand::AllClear { .. }) {
+                    commands.entity(entity).insert(super::bell::AllClear);
+                    continue;
+                }
+                commands.entity(entity).remove::<super::bell::AllClear>();
+                let held = inside.iter().filter(|(_, _, _, i, ..)| i.0 == city).count();
+                for citizen in super::bell::call(
+                    &sim_world,
+                    &game_data,
+                    &territory,
+                    regions.get_or_insert_with(|| map.0.land_regions()),
+                    &buildings,
+                    &mut units,
+                    player,
+                    city,
+                    &at,
+                    held,
+                    &tick_scheduler,
+                ) {
+                    if let Ok(mut fighter) = fighters.get_mut(citizen) {
+                        fighter.stand_down();
+                    }
+                    commands.entity(citizen).remove::<(Garrisoning, Facing)>();
+                    book.clear(citizen, &queues);
                 }
             }
 
@@ -1686,6 +1720,7 @@ fn occupants_now(
     buildings: &Buildings,
     nodes: &Query<(&SimEntity, &SimPosition, &ResourceNode)>,
     rares: &MapRares,
+    (ruins, player): (&crate::Ruins, PlayerId),
     claimed: &std::collections::BTreeSet<EntityId>,
     laid_this_tick: &[PlacedBuilding],
 ) -> Vec<Occupant> {
@@ -1710,6 +1745,7 @@ fn occupants_now(
             claimed: false,
         }))
         .collect();
+    occupants.extend(ruins.0.iter().filter_map(|site| site.ground(player)));
     occupants.extend(laid_this_tick.iter().map(|laid| laid.occupant));
     occupants
 }
