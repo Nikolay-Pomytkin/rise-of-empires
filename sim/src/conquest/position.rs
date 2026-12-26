@@ -12,13 +12,13 @@ use super::{Board, Neutral, Route, Starts};
 /// battles for Gaul can change its owner without eliminating that owner.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Position {
-    capitals: BTreeMap<String, EmpireId>,
-    owners: BTreeMap<String, EmpireId>,
+    pub(super) capitals: BTreeMap<String, EmpireId>,
+    pub(super) owners: BTreeMap<String, EmpireId>,
     // An army is a marker in an owned province, not a set of battle units.
-    armies: BTreeSet<String>,
+    pub(super) armies: BTreeSet<String>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Target {
     Neutral(Neutral),
     Rival {
@@ -30,7 +30,7 @@ pub enum Target {
     },
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Expedition {
     pub from: String,
     pub to: String,

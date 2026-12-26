@@ -9,8 +9,11 @@ use shared::EmpireId;
 
 use crate::{rng::SplitMix, AgeDef, EmpireData, TechTree};
 
+pub mod encounter;
 mod position;
+mod strategy;
 pub use position::{Expedition, Position, Target};
+pub use strategy::{reward, Battle, Campaign, Instant, Reward, FORTIFY_COST, RECRUIT_COST};
 
 pub const TURNS_PER_AGE: u32 = 3;
 
@@ -34,7 +37,7 @@ pub enum Starts {
     Shuffled,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Route {
     Land,
     Sea,
@@ -42,7 +45,7 @@ pub enum Route {
 
 /// What the preview offers if the province has no owner. Shuffling can
 /// leave even a historical homeland unoccupied.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Neutral {
     Claim,
     Settle,

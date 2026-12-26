@@ -106,6 +106,7 @@ fn waiting_research(queue: &ProductionQueue) -> Option<usize> {
 /// buildings, spawns trained units and applies finished research.
 #[allow(clippy::type_complexity)]
 pub fn production_system(
+    encounter: Option<Res<crate::conquest::encounter::Encounter>>,
     mut commands: Commands,
     mut sim_world: ResMut<SimWorld>,
     mut id_gen: ResMut<EntityIdGenerator>,
@@ -372,6 +373,13 @@ pub fn production_system(
     }
 
     for (_, player_id, id) in research {
+        // A restored or captured queue cannot bypass a campaign age limit.
+        if encounter
+            .as_ref()
+            .is_some_and(|battle| battle.blocks(&game_data.tech_tree, &id))
+        {
+            continue;
+        }
         if let Some(state) = sim_world.get_player_mut(player_id) {
             complete_research(state, &id, &game_data, &mut modifiers);
         }

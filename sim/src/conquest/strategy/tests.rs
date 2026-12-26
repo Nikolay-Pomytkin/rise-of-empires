@@ -1,0 +1,370 @@
+use super::*;
+use crate::conquest::TURNS_PER_AGE;
+
+fn world() -> Board {
+    Board::world(&crate::load_empire_data()).unwrap()
+}
+
+fn start(board: &Board, human: &str) -> Campaign {
+    Campaign::new(board, EmpireId::from(human), Starts::Historical, 42).unwrap()
+}
+
+fn restored(board: &Board, game: &Campaign) -> Campaign {
+    let copy: Campaign = ron::from_str(&ron::to_string(game).unwrap()).unwrap();
+    copy.validate(board).unwrap();
+    assert_eq!(game, &copy);
+    copy
+}
+
+#[test]
+fn a_free_claim_uses_the_attack_but_not_the_redeployment() {
+    let board = world();
+    let mut game = start(&board, "british");
+    let me = game.human.clone();
+    let before = game.clone();
+    let offer = game.preview(&board, "britain", "canada").unwrap();
+    assert_eq!(offer.instant, Some(Instant::Claim));
+    assert_eq!(offer.attacker_odds, 100);
+    assert_eq!(game, before);
+    assert!(game.attack(&board, "gaul", "rhine").is_err());
+    assert!(game.move_army(&board, "britain", "canada").is_err());
+    assert_eq!(game, before);
+
+    game.attack(&board, "britain", "canada").unwrap();
+    assert!(game.pending().is_none() && game.attack_used() && !game.move_used());
+    assert_eq!(game.position.owner("canada"), Some(&me));
+    assert_eq!(game.income(&me), before.income(&me) + 1);
+    assert_eq!(game.army_limit(&me), before.army_limit(&me) + 1);
+    assert!(game.attack(&board, "canada", "west").is_err());
+    game.move_army(&board, "canada", "britain").unwrap();
+    assert!(game.move_army(&board, "britain", "canada").is_err());
+    assert!(game.recruit(&board, "canada").is_err());
+    let mut copy = restored(&board, &game);
+    copy.end_turn(&board).unwrap();
+    assert_eq!(copy.completed_turns, 1);
+    assert_eq!(copy.treasury(&me), before.treasury(&me) + copy.income(&me));
+    assert!(!copy.attack_used() && !copy.move_used());
+    let purse = copy.treasury(&me);
+    copy.recruit(&board, "canada").unwrap();
+    assert!(copy.recruit(&board, "canada").is_err());
+    assert_eq!(copy.army_count(&me), 2);
+    assert_eq!(copy.treasury(&me), purse - RECRUIT_COST);
+}
+
+#[test]
+fn a_real_attack_freezes_the_board_and_accepts_one_result() {
+    let board = world();
+    let mut game = start(&board, "romans");
+    let rhine = game.preview(&board, "italy", "rhine").unwrap();
+    let west = game.preview(&board, "italy", "gaul").unwrap();
+    game.attack(&board, "italy", "rhine").unwrap();
+    assert_eq!(game.pending(), Some(&rhine));
+    let before = game.clone();
+    assert!(game.end_turn(&board).is_err());
+    assert!(game.fortify(&board, "italy").is_err());
+    assert!(game.auto_defend(&board).is_err());
+    assert!(game.resolve(&board, west.token, true).is_err());
+    assert_eq!(before, game);
+    game = restored(&board, &game);
+    game.resolve(&board, rhine.token, true).unwrap();
+    assert!(game.resolve(&board, rhine.token, false).is_err());
+    assert!(game.attack(&board, "rhine", "gaul").is_err());
+    assert_eq!(game.position.owner("rhine"), Some(&game.human));
+    assert!(game.position.has_army("rhine"));
+
+    let mut lost = before;
+    lost.resolve(&board, rhine.token, false).unwrap();
+    assert_eq!(lost.position.owner("rhine"), None);
+    assert!(lost.position.has_army("italy"));
+    lost.end_turn(&board).unwrap();
+    assert!(lost.resolve(&board, rhine.token, true).is_err());
+    assert_eq!(game.position.owner("rhine"), Some(&game.human));
+}
+
+#[test]
+fn an_army_can_move_through_friendly_provinces_but_not_blocked_ones() {
+    let board = world();
+    let mut game = start(&board, "romans");
+    game.position
+        .owners
+        .insert("north".into(), game.human.clone());
+    assert!(game.move_army(&board, "italy", "north").is_err());
+    game.position
+        .owners
+        .insert("rhine".into(), game.human.clone());
+    game.move_army(&board, "italy", "north").unwrap();
+    game.attack(&board, "north", "canada").unwrap();
+    assert!(game.position.has_army("canada"));
+    assert!(!game.position.has_army("north"));
+}
+
+#[test]
+fn only_the_last_lost_army_regroups_at_home() {
+    let board = world();
+    let mut game = start(&board, "british");
+    game.attack(&board, "britain", "canada").unwrap();
+    game.end_turn(&board).unwrap();
+    let mut two = game.clone();
+    two.position
+        .owners
+        .insert("australasia".into(), two.human.clone());
+    two.recruit(&board, "australasia").unwrap();
+    for (state, regrouped) in [(&mut game, true), (&mut two, false)] {
+        state.attack(&board, "canada", "east").unwrap();
+        state
+            .resolve(&board, state.pending().unwrap().token, false)
+            .unwrap();
+        assert!(!state.position.has_army("canada"));
+        assert_eq!(state.position.has_army("britain"), regrouped);
+        assert_eq!(state.army_count(&state.human), 1);
+        restored(&board, state);
+    }
+}
+
+#[test]
+fn three_to_one_overruns_a_province_but_never_an_original_capital() {
+    let board = world();
+    let mut game = start(&board, "romans");
+    for id in ["danube", "north", "steppe", "anatolia", "siberia"] {
+        game.position.owners.insert(id.into(), game.human.clone());
+        game.position.armies.insert(id.into());
+    }
+    game.position.armies.remove("russia");
+    game.position
+        .owners
+        .insert("persia".into(), EmpireId::from("russians"));
+    game.position.armies.insert("persia".into());
+    let siege = game.preview(&board, "north", "russia").unwrap();
+    assert_eq!(siege.attack_strength, 10);
+    assert_eq!(siege.defense_strength, 3);
+    assert_eq!(siege.instant, None);
+
+    let mut front = start(&board, "romans");
+    let france = EmpireId::from("french");
+    front
+        .position
+        .owners
+        .insert("maghreb".into(), france.clone());
+    for id in ["sahel", "nile"] {
+        front.position.owners.insert(id.into(), front.human.clone());
+        front.position.armies.insert(id.into());
+    }
+    let cross = front.preview(&board, "italy", "maghreb").unwrap();
+    assert_eq!(cross.attack_strength, 6);
+    assert_eq!(cross.defense_strength, 2);
+    assert_eq!(cross.instant, Some(Instant::Overrun));
+    front.forts.insert("maghreb".into());
+    let defended = front.preview(&board, "italy", "maghreb").unwrap();
+    assert_eq!(defended.defense_strength, 4);
+    assert_eq!(defended.instant, None);
+    front.forts.clear();
+    front.attack(&board, "italy", "maghreb").unwrap();
+    assert!(front.pending().is_none() && front.attack_used());
+    assert_eq!(front.position.owner("maghreb"), Some(&front.human));
+}
+
+#[test]
+fn annexation_transfers_provinces_and_income_but_disbands_the_defeated_armies() {
+    let board = world();
+    let mut game = start(&board, "romans");
+    let france = EmpireId::from("french");
+    game.position.owners.insert("rhine".into(), france.clone());
+    game.position.armies.insert("rhine".into());
+    game.forts.insert("gaul".into());
+    game.attack(&board, "italy", "gaul").unwrap();
+    let battle = game.pending().unwrap();
+    assert_eq!(battle.expedition.defending_support, ["rhine"]);
+    assert_eq!(battle.defense_strength, 9);
+    game.resolve(&board, battle.token, true).unwrap();
+    assert_eq!(game.income(&france), 0);
+    assert_eq!(game.army_count(&france), 0);
+    assert_eq!(game.army_count(&game.human), 1);
+    assert_eq!(game.army_limit(&game.human), 3);
+    assert_eq!(game.position.owner("rhine"), Some(&game.human));
+    assert!(!game.fortified("gaul"));
+    restored(&board, &game);
+}
+
+#[test]
+fn malformed_saves_stale_forces_and_wrong_results_are_rejected() {
+    let board = world();
+    assert!(Campaign::new(&board, EmpireId::from("unknown"), Starts::Shuffled, 9).is_err());
+    let mut game = start(&board, "romans");
+    game.attack(&board, "italy", "gaul").unwrap();
+    let token = game.pending().unwrap().token;
+    let changes: [fn(&mut Campaign); 7] = [
+        |c| c.seed += 1,
+        |c| c.attacked = false,
+        |c| c.pending.as_mut().unwrap().attacker_odds += 1,
+        |c| {
+            c.position.armies.insert("sahel".into());
+        },
+        |c| {
+            c.position.owners.remove("korea");
+        },
+        |c| {
+            c.forts.insert("nowhere".into());
+        },
+        |c| {
+            c.tribute.remove("greeks");
+        },
+    ];
+    for change in changes {
+        let mut damaged = game.clone();
+        change(&mut damaged);
+        assert!(damaged.validate(&board).is_err());
+    }
+    game.position
+        .owners
+        .insert("rhine".into(), game.human.clone());
+    game.position.armies.insert("rhine".into());
+    let stale = game.clone();
+    assert!(game.resolve(&board, token, true).is_err());
+    assert_eq!(game, stale);
+}
+
+#[test]
+fn defense_interrupts_then_resumes_the_same_round_once() {
+    let board = world();
+    let mut game = start(&board, "romans");
+    game.fortify(&board, "italy").unwrap();
+    assert_eq!(game.treasury(&game.human), 0);
+    assert!(game.fortify(&board, "italy").is_err());
+    for _ in 0..40 {
+        game.end_turn(&board).unwrap();
+        if game.pending().is_some() {
+            break;
+        }
+    }
+    let turn = game.completed_turns;
+    let defense = game
+        .pending()
+        .expect("eventually the capital comes under attack")
+        .clone();
+    assert!(defense.defending);
+    assert!(turn >= 2 * TURNS_PER_AGE);
+    let mut auto = restored(&board, &game);
+    auto.auto_defend(&board).unwrap();
+    let mut manual = game.clone();
+    manual
+        .resolve(&board, defense.token, !defense.attacker_wins())
+        .unwrap();
+    assert_eq!(manual, auto);
+
+    let mut victory = game.clone();
+    victory.resolve(&board, defense.token, true).unwrap();
+    assert!(victory.pending().is_none());
+    assert_eq!(victory.completed_turns, turn + 1);
+    assert!(!victory.defeated());
+    assert!(victory.resolve(&board, defense.token, true).is_err());
+    victory = restored(&board, &victory);
+    victory.end_turn(&board).unwrap();
+    assert!(victory.pending().is_none());
+    assert_eq!(victory.completed_turns, turn + 2);
+    game.resolve(&board, defense.token, false).unwrap();
+    assert!(game.defeated());
+    assert!(game.end_turn(&board).is_err());
+    restored(&board, &game);
+}
+
+#[test]
+fn every_empire_can_observe_a_reproducible_war_without_early_eliminations() {
+    let board = world();
+    for starts in [Starts::Historical, Starts::Shuffled] {
+        let mut survivors = [0; 8];
+        let mut defenses = 0;
+        let games = board
+            .homelands
+            .values()
+            .flat_map(|human| [17, 42, 49, 73].map(|seed| (human, seed)));
+        for (human, seed) in games {
+            let mut game = Campaign::new(&board, human.clone(), starts, seed).unwrap();
+            let mut copy = restored(&board, &game);
+            for turn in 1..=24 {
+                for state in [&mut game, &mut copy] {
+                    let reprieve = state.targeted_last_turn;
+                    state.end_turn(&board).unwrap();
+                    if let Some(battle) = state.pending() {
+                        assert!(!reprieve);
+                        assert!(battle.defending);
+                        // Hold the original seat indefinitely to measure the
+                        // pace of rival expansion across all age boundaries.
+                        assert!(turn > 2 * TURNS_PER_AGE);
+                        defenses += 1;
+                        state.resolve(&board, battle.token, true).unwrap();
+                    }
+                    assert_eq!(state.completed_turns, turn);
+                    assert!(state.pending().is_none());
+                }
+                if turn <= 2 * TURNS_PER_AGE {
+                    assert_eq!(game.tribute.len(), 9);
+                }
+                if turn == 2 * TURNS_PER_AGE {
+                    assert!(game.position.owners.len() > 9);
+                }
+                if turn % 3 == 0 {
+                    survivors[(turn / 3 - 1) as usize] += game.tribute.len();
+                    copy = restored(&board, &copy);
+                }
+                assert_eq!(game, copy);
+            }
+        }
+        assert!(defenses > 0);
+        assert!(survivors[7] < survivors[1]);
+        eprintln!(
+            "{starts:?}, 36 observer games, survivors every 3 turns {survivors:?}, defenses {}",
+            defenses / 2
+        );
+    }
+}
+
+#[test]
+fn an_unbeaten_roman_campaign_can_end_at_the_last_capital() {
+    let board = world();
+    let mut game = start(&board, "romans");
+    // Take every original capital via the open North Atlantic route, then
+    // redeploy through friendly territory to cross the Adriatic.
+    let route = [
+        ("italy", "gaul"),
+        ("gaul", "iberia"),
+        ("iberia", "britain"),
+        ("britain", "north"),
+        ("north", "russia"),
+        ("russia", "steppe"),
+        ("steppe", "china"),
+        ("china", "korea"),
+        ("korea", "japan"),
+        ("italy", "balkans"),
+    ];
+    for (from, to) in route {
+        if game.winner().is_some() || game.position.owner(to) == Some(&game.human) {
+            continue;
+        }
+        if !game.position.has_army(from) {
+            let at = board
+                .provinces
+                .keys()
+                .find(|id| game.can_move(&board, id, from).is_ok())
+                .unwrap();
+            game.move_army(&board, at, from).unwrap();
+        }
+        game.attack(&board, from, to).unwrap();
+        if let Some(battle) = game.pending() {
+            game.resolve(&board, battle.token, true).unwrap();
+        }
+        if game.winner().is_none() {
+            game.end_turn(&board).unwrap();
+            if let Some(battle) = game.pending() {
+                game.resolve(&board, battle.token, true).unwrap();
+            }
+            game = restored(&board, &game);
+        }
+    }
+    assert_eq!(game.winner(), Some(&game.human));
+    assert!(!game.defeated());
+    assert!(game.position.owners.len() < board.provinces.len());
+    assert!(game.end_turn(&board).is_err());
+    assert!(game.attack(&board, "gaul", "rhine").is_err());
+    assert!(game.fortify(&board, "gaul").is_err());
+    restored(&board, &game);
+}

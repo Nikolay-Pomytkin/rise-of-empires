@@ -141,7 +141,11 @@ pub fn process_commands(
         // The orders units have waiting, and those whose turn has come.
         (Query<&OrderQueue>, ResMut<DueOrders>),
     ),
-    (mut air, caravan_room): (crate::systems::AirOrders, crate::systems::CaravanRoom),
+    (mut air, caravan_room, encounter): (
+        crate::systems::AirOrders,
+        crate::systems::CaravanRoom,
+        Option<Res<crate::conquest::encounter::Encounter>>,
+    ),
 ) {
     // Advance tick
     tick_scheduler.advance();
@@ -172,6 +176,18 @@ pub fn process_commands(
             .is_some_and(|state| !state.playing())
         {
             continue;
+        }
+        if let Some(encounter) = encounter.as_ref() {
+            let blocked = match &stamped.command {
+                GameCommand::ResearchTech { tech_id, .. } => {
+                    encounter.blocks(&game_data.tech_tree, &tech_id.0)
+                }
+                GameCommand::ReachAge { age } => encounter.blocks(&game_data.tech_tree, &age.0),
+                _ => false,
+            };
+            if blocked {
+                continue;
+            }
         }
         // Any order to a unit other than to fight ends the fight it is in.
         let fight_ends = match &stamped.command {
