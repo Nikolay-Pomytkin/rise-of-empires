@@ -1,5 +1,5 @@
 use bevy_app::{App, FixedUpdate};
-use bevy_ecs::prelude::*;
+use bevy_ecs::{prelude::*, system::RunSystemOnce};
 use shared::{AgeId, GameCommand, PlayerId, ResourceBundle, StampedCommand, WorldSnapshot};
 
 use crate::scenario::SkirmishLayout;
@@ -207,6 +207,16 @@ impl SimRuntime {
         runtime.seat_rulers(setup, rng_seed, led);
         let bases =
             crate::scenario::spawn_bases(runtime.app.world_mut(), &seats[..usize::from(players)]);
+        runtime.app.insert_resource(crate::CustomRules(setup.rules));
+        if setup.rules.start_age > 1 {
+            let world = runtime.app.world_mut();
+            world
+                .run_system_once(crate::systems::starting_research)
+                .expect("starting research");
+            world
+                .run_system_once(crate::systems::town_hit_points_system)
+                .expect("starting cities");
+        }
         runtime.compute_borders();
         {
             let mut ai = runtime.app.world_mut().resource_mut::<AiPlayers>();
@@ -230,6 +240,11 @@ impl SimRuntime {
             .app
             .insert_resource(crate::world::Setup(setup.clone()));
         runtime.give_styles(rng_seed);
+        runtime
+            .app
+            .world_mut()
+            .resource_mut::<AiPlayers>()
+            .limit_ages(setup.rules.final_age);
         (runtime, bases)
     }
 
@@ -277,6 +292,7 @@ impl SimRuntime {
                 continue;
             };
             state.resources.add(&extra);
+            state.resources.add(&setup.rules.stock.extra());
             state.ruler = ruler;
         }
     }

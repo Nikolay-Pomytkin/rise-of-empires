@@ -106,6 +106,7 @@ fn waiting_research(queue: &ProductionQueue) -> Option<usize> {
 /// buildings, spawns trained units and applies finished research.
 #[allow(clippy::type_complexity)]
 pub fn production_system(
+    rules: Res<crate::CustomRules>,
     mut commands: Commands,
     mut sim_world: ResMut<SimWorld>,
     mut id_gen: ResMut<EntityIdGenerator>,
@@ -372,8 +373,42 @@ pub fn production_system(
     }
 
     for (_, player_id, id) in research {
+        // A restored or inherited queue cannot bypass the ceiling.
+        if game_data
+            .tech_tree
+            .get_age(&id)
+            .is_some_and(|age| age.order > u32::from(rules.0.final_age))
+        {
+            continue;
+        }
         if let Some(state) = sim_world.get_player_mut(player_id) {
             complete_research(state, &id, &game_data, &mut modifiers);
+        }
+    }
+}
+
+/// Give each empire the discoveries of every earlier age, including
+/// unit upgrades and the prerequisites for the new age's Library lines.
+/// Research of the starting age itself still has to be earned.
+pub(crate) fn starting_research(
+    rules: Res<crate::CustomRules>,
+    data: Res<GameData>,
+    mut world: ResMut<SimWorld>,
+    mut modifiers: ResMut<PlayerModifiers>,
+) {
+    let tree = &data.tech_tree;
+    let start = u32::from(rules.0.start_age);
+    let Some(age) = tree.ages.iter().find(|a| a.order == start) else {
+        return;
+    };
+    for state in world.players.values_mut().filter(|p| p.capital.is_some()) {
+        complete_research(state, &age.id, &data, &mut modifiers);
+        for tech in tree
+            .techs
+            .iter()
+            .filter(|tech| tree.age_of_tech(tech).order < start)
+        {
+            complete_research(state, &tech.id, &data, &mut modifiers);
         }
     }
 }

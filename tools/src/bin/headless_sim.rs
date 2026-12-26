@@ -5,7 +5,9 @@
 //! `headless_sim <ticks> <seed> [commands.ron] [--ai <count>] [--difficulty <easy|medium|hard>]
 //! [--map <islands|east-west|north-south|riverlands|inland-sea|twin-bays|open>]
 //! [--opening <inland|waterside|random>]
-//! [--victory <capital|conquest|territory|wonders>] [--no-requirements] [--no-goals] [--ages]`
+//! [--victory <capital|conquest|territory|wonders|classic>]
+//! [--start-age <1-8>] [--final-age <1-8>] [--stock <standard|stocked|rich>]
+//! [--peace <0|5|10>] [--fast-economy] [--no-requirements] [--no-goals] [--ages]`
 //!
 //! `--no-requirements` plays without what buildings require (a wonder's
 //! farms, cities or army), as the match settings screen's switch does, and
@@ -61,9 +63,40 @@ fn parse_setup(args: &mut Vec<String>) -> Result<SkirmishSetup, String> {
     }
     if let Some(value) = take("--victory")? {
         setup.victory = VictoryCondition::parse(&value).ok_or(format!(
-            "--victory takes capital, conquest, territory or wonders, got {value}"
+            "--victory takes capital, conquest, territory, wonders or classic, got {value}"
         ))?;
     }
+    for (flag, age) in [
+        ("--start-age", &mut setup.rules.start_age),
+        ("--final-age", &mut setup.rules.final_age),
+    ] {
+        if let Some(value) = take(flag)? {
+            *age = value
+                .parse()
+                .map_err(|_| format!("{flag} takes an age from 1 to 8"))?;
+        }
+    }
+    if let Some(value) = take("--stock")? {
+        setup.rules.stock = match value.as_str() {
+            "standard" => shared::StartingStock::Standard,
+            "stocked" => shared::StartingStock::Stocked,
+            "rich" => shared::StartingStock::Rich,
+            _ => return Err("--stock takes standard, stocked or rich".into()),
+        };
+    }
+    if let Some(value) = take("--peace")? {
+        setup.rules.peace = match value.as_str() {
+            "0" => shared::Peace::Off,
+            "5" => shared::Peace::FiveMinutes,
+            "10" => shared::Peace::TenMinutes,
+            _ => return Err("--peace takes 0, 5 or 10 minutes".into()),
+        };
+    }
+    if let Some(at) = args.iter().position(|arg| arg == "--fast-economy") {
+        args.remove(at);
+        setup.rules.fast_economy = true;
+    }
+    setup.rules.validate(setup.victory)?;
     if let Some(at) = args.iter().position(|arg| arg == "--no-requirements") {
         args.remove(at);
         setup.requirements = false;
@@ -73,6 +106,19 @@ fn parse_setup(args: &mut Vec<String>) -> Result<SkirmishSetup, String> {
         setup.goals = false;
     }
     Ok(setup)
+}
+
+/// Show time still to hold, separate from the earliest land victory.
+fn countdown(clock: shared::HoldClock, now: u64) -> String {
+    let Some(left) = clock.ticks_left(now) else {
+        return "idle".into();
+    };
+    let status = if clock.ends().is_some() {
+        "running"
+    } else {
+        "paused"
+    };
+    format!("{status} ({}s left)", left.div_ceil(20))
 }
 
 /// Run the skirmish `ticks` ticks, noting the tick each player was first
@@ -91,7 +137,7 @@ fn print_ages(setup: &SkirmishSetup, seed: u64, ticks: u64) {
             for player in &snapshot.players {
                 reached
                     .entry((player.id.0, player.current_age.0.clone()))
-                    .or_insert(tick);
+                    .or_insert(if tick <= 20 { 0 } else { tick });
             }
         }
     }
@@ -174,6 +220,12 @@ fn main() -> ExitCode {
             setup.victory.describe()
         );
     }
+    if setup.victory == VictoryCondition::Classic && setup.player_count() == 1 {
+        println!("Solo practice. Add --ai 1 or more to play for a Classic victory.");
+    }
+    if setup.rules != shared::MatchRules::default() {
+        println!("Rules: {:?}", setup.rules);
+    }
     if !setup.requirements {
         println!("Requirements: off");
     }
@@ -212,10 +264,26 @@ fn main() -> ExitCode {
             println!();
             println!("Simulation complete");
             println!("Final tick: {}", snapshot.tick);
+            let peace = setup.rules.peace.ticks(20);
+            if snapshot.tick < peace {
+                println!("Peace: {}s left", (peace - snapshot.tick).div_ceil(20));
+            }
             println!("Entities: {}", snapshot.entities.len());
             println!("Players: {}", snapshot.players.len());
             let data = sim::GameData::default();
             for player in &snapshot.players {
+                if setup.victory == VictoryCondition::Classic {
+                    println!(
+                        "  Player {}: {:?}, land {}, wonders {}{}",
+                        player.id.0,
+                        player.status,
+                        countdown(player.classic.land, snapshot.tick),
+                        countdown(player.classic.wonders, snapshot.tick),
+                        player
+                            .classic_win()
+                            .map_or_else(String::new, |how| format!(", won by {}", how.label()))
+                    );
+                }
                 let owned = |wanted: fn(&EntityType) -> bool| {
                     snapshot
                         .entities
@@ -350,6 +418,43 @@ mod tests {
                 assert_eq!((setup.map, setup.opening), (map, opening));
                 assert_eq!(args, ["run", "50", "17", "orders.ron"]);
             }
+        }
+    }
+
+    #[test]
+    fn classic_custom_rules() {
+        assert_eq!(
+            countdown(shared::HoldClock::Running(81), 60),
+            "running (2s left)"
+        );
+        assert_eq!(
+            countdown(shared::HoldClock::Paused(20), 90),
+            "paused (1s left)"
+        );
+        let parse = |s: &str| parse_setup(&mut s.split_whitespace().map(str::to_owned).collect());
+        let setup = parse(
+            "--victory classic --start-age 3 --final-age 4 --fast-economy --peace 5 --stock rich",
+        )
+        .unwrap();
+        assert_eq!(setup.victory, VictoryCondition::Classic);
+        assert_eq!(
+            setup.rules,
+            shared::MatchRules {
+                start_age: 3,
+                final_age: 4,
+                fast_economy: true,
+                peace: shared::Peace::FiveMinutes,
+                stock: shared::StartingStock::Rich
+            }
+        );
+        for bad in [
+            "--start-age 9",
+            "--start-age 4 --final-age 2",
+            "--victory wonders --final-age 3",
+            "--peace 9",
+            "--stock thin",
+        ] {
+            assert!(parse(bad).is_err());
         }
     }
 

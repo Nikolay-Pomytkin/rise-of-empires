@@ -180,7 +180,7 @@ fn blurb(file: &str) -> &'static str {
         "rares.html" => "Sites over the map, the merchants who hold them and what each gives",
         "goals.html" => "What to work toward in a match, and what reaching it pays",
         "combat.html" => "Damage, counters, siege, aircraft and capturing cities",
-        "victory.html" => "Capital, Conquest, Territory and Wonders, and the score",
+        "victory.html" => "Capital, Conquest, Territory, Wonders, Classic and the score",
         "maps.html" => "Six layouts, river navigation, starting cities and climates",
         "units.html" => "Every unit's cost and stats, and who beats whom",
         "buildings.html" => "Every building, what it does and where it goes, and the wonders",
@@ -987,6 +987,15 @@ fn victory() -> Page {
                 minutes = shared::TERRITORY_HOLD_SECONDS / 60,
                 earliest = shared::TERRITORY_EARLIEST_SECONDS / 60
             ),
+            VictoryCondition::Classic => format!(
+                "Play against at least one rival to win. Keep your capital. You have {recapture} seconds to take it back. The last empire standing wins. You can also win by holding {share}% of settled land with {cities} settled cities, or by holding at least {lead} more finished, settled wonders than any remaining rival. Each empire has two public clocks. Each counts down from {minutes} minutes while its condition holds, pauses when it slips and resumes when it returns. Land is checked each second. To win by land you must hold the lead at or after minute {earliest}, even if you earned the time earlier. On a tie, last standing comes first, then land, then wonders. A solo game has no winner.",
+                recapture = sim::ASSIMILATION_SECONDS,
+                share = shared::TERRITORY_WIN_PERMILLE / 10,
+                cities = shared::TERRITORY_CITIES,
+                lead = shared::CLASSIC_WONDER_LEAD,
+                minutes = shared::CLASSIC_HOLD_SECONDS / 60,
+                earliest = shared::TERRITORY_EARLIEST_SECONDS / 60
+            ),
             VictoryCondition::Wonders => format!(
                 "The first empire to hold {wonders} <a href=\"wonders.html\">wonders</a> wins, at the moment its {nth} is finished. A city holds one wonder, so that takes {wonders} cities: your own, with <a href=\"technologies.html#civic\">Civic</a> research to allow them, or ones you capture. A wonder taken with a city counts once the city has assimilated. The empires panel shows how many each empire holds. Losing every city still puts you out.",
                 wonders = shared::WONDERS_TO_WIN,
@@ -1001,6 +1010,9 @@ fn victory() -> Page {
         );
     }
     body.push_str("</tbody></table></div>\n");
+    body.push_str("<h2 id=\"rules\">Custom rules</h2>\n<p>Choose <b>Match rules</b> in setup or in a lobby. Only the host changes lobby rules. Every empire plays by the same rules, including computer opponents.</p>\n");
+    body.push_str("<p>The usual match runs from Ancient to Information. A later start gives you every earlier technology. Your starting age still has discoveries to make. The final age can be the same as the first. Allow at least Medieval for Territory or Classic and Enlightenment for Wonders so Civic research can open enough cities.</p>\n");
+    body.push_str("<p>Standard stock is 200 food and 300 wood plus your empire’s bonus. Stocked adds 250 of each resource and Rich adds 500. Peace is off by default. Choose 5 or 10 minutes to build and move without attacks, attrition or captures. Fast economy doubles regular income and halves the time for research and age advances. Movement, training, construction and victory clocks keep their usual pace.</p>\n");
     body.push_str("<p>A player who is out loses their remaining cities to whoever took the last one, and everything else of theirs is removed.</p>\n");
     body.push_str("<h2 id=\"resign\">Resigning</h2>\n<p><b>Resign</b> on the pause menu gives the match up, after asking. You are out as if conquered, but with no conqueror nobody inherits your empire: your units and buildings are removed and your land is free again. A finished <a href=\"wonders.html\">wonder</a> is the one exception, since the world never loses one: it goes to the rival whose city is nearest. Resigning counts as a defeat in your match history. Computer opponents never resign.</p>\n");
 

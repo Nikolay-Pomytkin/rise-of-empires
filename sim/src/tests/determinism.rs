@@ -192,6 +192,7 @@ fn test_snapshot_hash_consistency() {
             land_share: 0,
             settled_share: 0,
             wins_at: None,
+            classic: Default::default(),
             trade_roads: Vec::new(),
             ruler: None,
             rares: Vec::new(),
@@ -236,6 +237,7 @@ fn test_snapshot_hash_different() {
             land_share: 0,
             settled_share: 0,
             wins_at: None,
+            classic: Default::default(),
             trade_roads: Vec::new(),
             ruler: None,
             rares: Vec::new(),
@@ -389,6 +391,7 @@ fn full_snapshot() -> WorldSnapshot {
             land_share: 0,
             settled_share: 0,
             wins_at: None,
+            classic: Default::default(),
             trade_roads: Vec::new(),
             ruler: None,
             rares: Vec::new(),
@@ -409,7 +412,7 @@ fn full_snapshot() -> WorldSnapshot {
 #[test]
 fn hash_covers_every_snapshot_field() {
     type Edit = fn(&mut WorldSnapshot);
-    let edits: [(&str, Edit); 43] = [
+    let edits: [(&str, Edit); 45] = [
         ("tick", |s| s.tick += 1),
         ("entity type", |s| {
             s.entities[0].entity_type = EntityType::Unit(UnitType::Infantry)
@@ -496,6 +499,12 @@ fn hash_covers_every_snapshot_field() {
         ("land share", |s| s.players[0].land_share = 1),
         ("settled land", |s| s.players[0].settled_share = 1),
         ("countdown", |s| s.players[0].wins_at = Some(3_600)),
+        ("Classic land", |s| {
+            s.players[0].classic.land = shared::HoldClock::Paused(42)
+        }),
+        ("Classic wonders", |s| {
+            s.players[0].classic.wonders = shared::HoldClock::Running(42)
+        }),
         ("resigned", |s| s.players[0].resigned = true),
         ("trade roads", |s| {
             s.players[0].trade_roads = vec![(EntityId(2), EntityId(9))]

@@ -188,6 +188,7 @@ mod from_0_14_0 {
                     requirements: false,
                     goals: false,
                     fair_starts: false,
+                    rules: Default::default(),
                 },
                 color: 6,
             }),

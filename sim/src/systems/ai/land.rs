@@ -79,7 +79,10 @@ impl<'a> Turn<'a> {
     /// Whether it plays for land: that wins the match, and its level is
     /// after it.
     pub(super) fn after_land(&self) -> bool {
-        self.rules.victory == VictoryCondition::Territory && self.profile.land_cities > 0
+        matches!(
+            self.rules.victory,
+            VictoryCondition::Territory | VictoryCondition::Classic
+        ) && self.profile.land_cities > 0
     }
 
     fn rivals_standing(&self) -> impl Iterator<Item = (PlayerId, Standing)> + '_ {

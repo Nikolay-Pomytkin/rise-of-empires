@@ -76,23 +76,17 @@ impl Setup {
         20. + MapKind::CHOICES.len().div_ceil(cols) as f32 * (h + 15.)
     }
 
-    pub(super) fn overview(
+    fn rivals(
         &mut self,
         ui: &Ui,
-        c: Canvas,
-        slim: bool,
+        rules: Canvas,
         empires: &EmpireData,
         art: &Art,
     ) -> Option<Action> {
         let mut action = None;
-        let s = c.scale;
+        let s = rules.scale;
         let draft = &mut self.draft;
         let p = ui.painter();
-        let rules = if slim {
-            c.offset(11., 534.)
-        } else {
-            c.offset(437., 20.)
-        };
         if let Some((empire, leader)) = draft
             .selected_leader
             .as_ref()
@@ -135,7 +129,7 @@ impl Setup {
             draft.ai_opponents > 0,
         );
         heading(ui, rules.at(0., 284., 524., 26.), "Victory", s, false);
-        let victories = VictoryCondition::ALL.map(|v| (v, v.label(), v.describe()));
+        let victories = VictoryCondition::ALL.map(rules::victory_option);
         segments(
             ui,
             rules.at(0., 317., 524., 37.),
@@ -143,10 +137,15 @@ impl Setup {
             &mut draft.victory,
             true,
         );
+        rules::allow_victory(&mut draft.rules, draft.victory);
         p.text(
             rules.at(0., 360., 524., 24.).left_center(),
             Align2::LEFT_CENTER,
-            draft.victory.describe(),
+            if draft.victory == VictoryCondition::Classic && draft.ai_opponents == 0 {
+                "Solo practice · Add an opponent to play for a Classic victory."
+            } else {
+                draft.victory.describe()
+            },
             FontId::proportional(16. * s),
             MUTED,
         );
@@ -165,10 +164,49 @@ impl Setup {
         .into_iter()
         .enumerate()
         {
-            let r = rules.at(0., 393. + i as f32 * 44., 524., 44.);
+            let r = rules::toggle_rect(rules, 389., i);
             p.hline(r.x_range(), r.top(), Stroke::new(1., LINE));
             toggle(ui, r, name, value, s).on_hover_text(hint);
         }
+
+        rules::open(
+            ui,
+            rules.offset(0., 437.),
+            draft.rules,
+            &mut self.show_rules,
+        );
+        action
+    }
+
+    pub(super) fn overview(
+        &mut self,
+        ui: &Ui,
+        c: Canvas,
+        slim: bool,
+        empires: &EmpireData,
+        art: &Art,
+    ) -> Option<Action> {
+        let s = c.scale;
+        let p = ui.painter();
+        let rules = if slim {
+            c.offset(11., 534.)
+        } else {
+            c.offset(437., 20.)
+        };
+        let mut action = if self.show_rules {
+            rules::panel(
+                ui,
+                rules,
+                &mut self.draft.rules,
+                self.draft.victory,
+                true,
+                &mut self.show_rules,
+            );
+            None
+        } else {
+            self.rivals(ui, rules, empires, art)
+        };
+        let draft = &mut self.draft;
 
         let left = c.offset(if slim { 68.5 } else { 0. }, 0.);
         let column = c.at(0., 0., if slim { 546. } else { 409. }, 514.);

@@ -50,6 +50,14 @@ pub use scenario::SkirmishLayout;
 pub use tick::*;
 pub use world::*;
 
+/// Immutable for the match. Restored from the saved setup.
+#[derive(Resource, Default)]
+pub struct CustomRules(pub shared::MatchRules);
+
+fn fighting_allowed(tick: Res<TickScheduler>, rules: Res<CustomRules>) -> bool {
+    tick.tick() > rules.0.peace.ticks(tick.tick_rate)
+}
+
 /// Main simulation plugin
 ///
 /// Configurable tick rate and RNG seed.
@@ -96,6 +104,7 @@ impl bevy_app::Plugin for SimPlugin {
             .insert_resource(CommandBuffer::default())
             .insert_resource(SimWorld::default())
             .insert_resource(Cheats::default())
+            .init_resource::<CustomRules>()
             .insert_resource(Victory::default())
             .insert_resource(Requirements::default())
             .insert_resource(WorldMap(shared::GameMap::lay_out(
@@ -179,10 +188,16 @@ impl bevy_app::Plugin for SimPlugin {
                     // and then who is out of the match is settled.
                     // (Grouped only because a list holds twenty at most.)
                     (
-                        systems::attrition_system,
-                        systems::combat_system,
-                        systems::air_combat_system,
-                        systems::capture_system,
+                        // All damage (including missiles, towers and raids) and
+                        // captures wait. Resignation and victory still run.
+                        (
+                            systems::attrition_system,
+                            systems::combat_system,
+                            systems::air_combat_system,
+                            systems::capture_system,
+                        )
+                            .chain()
+                            .run_if(fighting_allowed),
                         systems::wonder_system,
                         systems::death_system,
                         systems::victory_system,

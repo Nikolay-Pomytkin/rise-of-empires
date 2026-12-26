@@ -1,6 +1,8 @@
 //! A match won by land: most of what is settled, enough cities, and the
 //! three minutes a rival has to stop it.
 
+mod classic;
+
 use super::combat::{order, squad, status, RIVAL};
 use super::economy::{snapshot, spawn_citizen, step, ME};
 use super::{spawn_finished, with_usual_rivals};
@@ -230,7 +232,7 @@ fn a_match_won_or_lost_another_way_is_not_put_down_to_land() {
 }
 
 #[test]
-fn land_wins_only_a_territory_match_and_means_the_same_in_all_of_them() {
+fn land_wins_only_territory_and_classic_and_means_the_same_in_all_matches() {
     let mut shares = Vec::new();
     for victory in VictoryCondition::ALL {
         let mut runtime = two_players(victory);
@@ -251,7 +253,10 @@ fn land_wins_only_a_territory_match_and_means_the_same_in_all_of_them() {
         }
         assert_eq!(me.land_share, mine * 1000 / all);
         shares.push(me.land_share);
-        if victory == VictoryCondition::Territory {
+        if matches!(
+            victory,
+            VictoryCondition::Territory | VictoryCondition::Classic
+        ) {
             continue;
         }
         assert_eq!((me.settled_share, me.wins_at), (0, None), "{victory:?}");

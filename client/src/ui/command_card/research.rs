@@ -190,7 +190,7 @@ pub(super) fn lines(
     let tile = |id: &str, title: &str, tells: &str, about: String, done, locked: Option<String>| {
         let price = tree.research_price(id, discount);
         let time = price.as_ref().map_or(String::new(), |(_, ticks)| {
-            let mut text = seconds_label(*ticks, tick_rate);
+            let mut text = seconds_label(info.setup().rules.research_ticks(*ticks), tick_rate);
             if discount > 0 {
                 text.push_str(&format!(" ({discount}% off)"));
             }
@@ -260,7 +260,10 @@ pub(super) fn lines(
             let tells = age_about(info, age, raise);
             // The age before first; then, for the next one, this age's
             // Library research.
-            let locked = if age.order > current + 1 {
+            let capped = age.order > u32::from(info.setup().rules.final_age);
+            let locked = if capped {
+                Some("Beyond the final age".to_owned())
+            } else if age.order > current + 1 {
                 before.map(|a| format!("Needs the {}", a.name))
             } else if age.order == current + 1 {
                 tree.advance_needs(&player.current_age.0, age, &player.researched_techs)
@@ -271,7 +274,7 @@ pub(super) fn lines(
             let done = age.order <= current;
             let mut tile = tile(&age.id, &age.name, &tells, about, done, locked);
             let known = tree.researched_in(&player.current_age.0, &player.researched_techs);
-            if age.order == current + 1 && known < age.needs_research {
+            if !capped && age.order == current + 1 && known < age.needs_research {
                 tile.subtitle = format!("{known} of {} tracks done", age.needs_research);
             }
             Step {

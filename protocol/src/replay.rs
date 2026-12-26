@@ -126,7 +126,14 @@ impl Replay {
         let body =
             miniz_oxide::inflate::decompress_to_vec_with_limit(&bytes[6..], MAX_INFLATED_BYTES)
                 .map_err(|err| ReplayError::Malformed(format!("{err:?}")))?;
-        crate::decode(&body).map_err(|err| ReplayError::Malformed(err.to_string()))
+        let replay: Self =
+            crate::decode(&body).map_err(|err| ReplayError::Malformed(err.to_string()))?;
+        replay
+            .setup
+            .rules
+            .validate(replay.setup.victory)
+            .map_err(|message| ReplayError::Malformed(message.into()))?;
+        Ok(replay)
     }
 
     /// The orders stamped for `tick`.
@@ -198,6 +205,21 @@ mod tests {
             ],
             end_tick: 2000,
         }
+    }
+
+    #[test]
+    fn classic_replay_obeys_the_match_limits() {
+        let mut game = replay();
+        game.setup.victory = shared::VictoryCondition::Classic;
+        game.setup.rules.fast_economy = true;
+        game.setup.rules.start_age = 4;
+        let copy = Replay::from_bytes(&game.to_bytes()).unwrap();
+        assert_eq!(copy.setup, game.setup);
+        game.setup.rules.final_age = 2;
+        assert!(matches!(
+            Replay::from_bytes(&game.to_bytes()),
+            Err(ReplayError::Malformed(_))
+        ));
     }
 
     #[test]

@@ -115,6 +115,37 @@ impl Screen {
 }
 
 #[test]
+fn classic_custom_rules_survive_setup_and_returning() {
+    let mut view = Screen::new();
+    view.click("Continue");
+    view.click("Classic");
+    view.click("0");
+    assert!(view
+        .frame(vec![])
+        .1
+        .iter()
+        .any(|(s, _)| s.contains("Solo practice")));
+    view.click("1");
+    view.click("Match rules");
+    view.click("Stocked");
+    view.click("10 min");
+    view.click("Fast");
+    view.click("Match setup");
+    let mut saved = last();
+    saved.setup = view.panel.draft.skirmish_setup();
+    let rules = saved.setup.rules;
+    assert_eq!(rules.stock, shared::StartingStock::Stocked);
+    assert_eq!(rules.peace, shared::Peace::TenMinutes);
+    assert!(rules.fast_economy);
+    assert_eq!(Setup::new(&view.data, Some(&saved)).draft.rules, rules);
+    view.panel.draft.tutorial = true;
+    assert_eq!(
+        view.panel.draft.skirmish_setup().rules,
+        shared::MatchRules::default()
+    );
+}
+
+#[test]
 fn real_clicks_edit_cancel_and_launch_the_previewed_match() {
     let mut view = Screen::new();
     let seed = view.panel.draft.seed;

@@ -727,6 +727,80 @@ async fn a_cheat_is_ignored_in_a_match_between_people() {
 }
 
 #[tokio::test]
+async fn classic_custom_rules_are_authoritative_and_leaving_ends_a_bid() {
+    let server = start(quick()).await;
+    let mut host = Client::connect(server.addr, "Ada").await;
+    let mut guest = Client::connect(server.addr, "Ben").await;
+    let mut choice = LobbySettings {
+        victory: shared::VictoryCondition::Classic,
+        rules: shared::MatchRules {
+            start_age: 3,
+            final_age: 2,
+            peace: shared::Peace::FiveMinutes,
+            stock: shared::StartingStock::Stocked,
+            fast_economy: true,
+        },
+        ..settings(0)
+    };
+    host.send(ClientMessage::CreateLobby {
+        name: String::new(),
+        public: false,
+        settings: choice,
+    })
+    .await;
+    assert_eq!(host.error().await, ErrorCode::BadMessage);
+    let lobby = host.create(false, 0).await;
+    guest.join(&lobby).await;
+    host.lobby().await;
+    choice.rules.start_age = 1;
+    host.send(ClientMessage::UpdateSettings(choice)).await;
+    assert_eq!(host.error().await, ErrorCode::BadMessage);
+    choice.rules.start_age = 3;
+    choice.rules.final_age = 4;
+    guest.send(ClientMessage::UpdateSettings(choice)).await;
+    assert_eq!(guest.error().await, ErrorCode::NotHost);
+    host.send(ClientMessage::UpdateSettings(choice)).await;
+    assert_eq!(guest.lobby().await.0.settings, choice);
+    host.send(ClientMessage::StartMatch).await;
+    let (setup, me) = host.match_started().await;
+    assert_eq!(setup.rules, choice.rules);
+    assert_eq!(setup.victory, choice.victory);
+    assert_eq!(guest.match_started().await.0, setup);
+    assert!(host
+        .world()
+        .players
+        .iter()
+        .all(|p| p.current_age.0 == "medieval_age" && p.resources.wood >= 550));
+    let token = guest.session;
+    drop(guest);
+    host.until(|msg| match msg {
+        ServerMessage::LobbyState { lobby, .. }
+            if lobby.seats.iter().any(|seat| !seat.connected) =>
+        {
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+    host.play_to(host.world().tick + 3).await;
+    assert!(host
+        .world()
+        .players
+        .iter()
+        .all(|p| p.status == shared::PlayerStatus::Playing));
+    let mut guest = Client::hello(server.addr, "Ben", Some(token)).await;
+    assert_eq!(guest.match_started().await.0, setup);
+    guest.send(ClientMessage::LeaveLobby).await;
+    host.play_until(60, "last standing", |c| {
+        c.world()
+            .players
+            .iter()
+            .any(|p| p.id == me && p.status == shared::PlayerStatus::Won)
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn the_hosts_wonder_requirements_reach_the_match() {
     let server = start(quick()).await;
 
