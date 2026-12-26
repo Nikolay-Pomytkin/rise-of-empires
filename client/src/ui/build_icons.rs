@@ -55,7 +55,7 @@ fn file_name(building: BuildingType) -> Option<&'static str> {
         BuildingType::Wall => "wall",
         BuildingType::Airfield => "airfield",
         BuildingType::AntiAirGun => "anti_air_gun",
-        BuildingType::MissileSilo => return None,
+        BuildingType::MissileSilo => "missile_silo",
         // Laid with the wall, never from the menu.
         BuildingType::Gate => return None,
     })

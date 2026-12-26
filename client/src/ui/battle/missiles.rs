@@ -1,0 +1,257 @@
+//! Warning rings belong to the order, even over unexplored ground. Nothing
+//! at the target is queried. Only the owner sees the missile leaving home.
+
+use super::{palette, Notice};
+use crate::fog::FogOfWar;
+use crate::input::{missile_tile, InputState, MissileAim};
+use crate::iso::grid_to_screen;
+use crate::session::SimSession;
+use bevy::prelude::{Camera, GlobalTransform, Vec2};
+use bevy_egui::egui::{self, pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Shape, Stroke};
+use shared::{BLAST_RADIUS, WARNING_SECONDS};
+
+const FIRE: Color32 = Color32::from_rgb(255, 106, 62);
+const LIGHT: Color32 = Color32::from_rgb(255, 225, 152);
+
+/// The launch limit appears for everyone as the first empire reaches the
+/// Modern Age. It stays up between shots and comes back on a saved match.
+pub(super) fn notice(session: &SimSession, aim: Option<MissileAim>) -> Option<Notice> {
+    let world = session.current.as_ref()?;
+    let left = world.launches_left();
+    let flights = &world.missiles.strikes;
+    let remaining = |tick: u64| {
+        tick.saturating_sub(world.tick)
+            .div_ceil(u64::from(session.tick_rate.max(1)))
+    };
+    let (text, colour) = if world.drawn() {
+        (
+            "Draw · The last missile struck".into(),
+            palette::GOLD_BRIGHT,
+        )
+    } else if left == 0 {
+        (
+            format!(
+                "FINAL LAUNCH   ·   Match ends in a draw in {} s",
+                remaining(flights.last()?.impact)
+            ),
+            FIRE,
+        )
+    } else if let Some(next) = flights.iter().find(|s| s.impact > world.tick) {
+        (
+            format!(
+                "NUCLEAR STRIKE   ·   Impact in {} s   ·   {left} shared launches left",
+                remaining(next.impact)
+            ),
+            FIRE,
+        )
+    } else if !flights.is_empty() {
+        (
+            format!("Missile impact   ·   {left} shared launches left"),
+            LIGHT,
+        )
+    } else if let Some(aim) = aim {
+        let action = if aim.target.is_none() {
+            "Click explored ground"
+        } else if aim.final_shot {
+            "Confirm End match to draw for everyone"
+        } else {
+            "Confirm Launch at the silo"
+        };
+        (
+            format!("{action}   ·   Friendly fire   ·   Esc to cancel"),
+            LIGHT,
+        )
+    } else if world.missiles.fired > 0
+        || session.info.as_ref().is_some_and(|info| {
+            world
+                .players
+                .iter()
+                .any(|p| info.tech_tree().age_reached(&p.current_age.0, "modern_age"))
+        })
+    {
+        if left == 1 {
+            (
+                "1 nuclear launch left   ·   The next strike ends the match in a draw".into(),
+                FIRE,
+            )
+        } else {
+            (
+                format!("Nuclear launches left   ·   {left} shared by all empires"),
+                palette::GOLD_BRIGHT,
+            )
+        }
+    } else {
+        return None;
+    };
+    Some(Notice {
+        text,
+        colour,
+        left: 1.,
+    })
+}
+
+pub(super) fn draw(
+    ctx: &egui::Context,
+    session: &SimSession,
+    input: &InputState,
+    (camera, transform): (&Camera, &GlobalTransform),
+    scale: f32,
+    fog: Option<&FogOfWar>,
+) {
+    let Some(world) = &session.current else {
+        return;
+    };
+    if input.missile.is_none() && world.missiles.strikes.is_empty() {
+        return;
+    }
+    let painter = ctx.layer_painter(egui::LayerId::background());
+    let project = |x, z| {
+        let point = camera
+            .world_to_viewport(transform, grid_to_screen(x, z).extend(0.))
+            .ok()?
+            / scale.max(0.1);
+        Some(pos2(point.x, point.y))
+    };
+    // The projected circle's axes follow the two diagonals of the grid.
+    let Some(origin) = project(0., 0.) else {
+        return;
+    };
+    let half = BLAST_RADIUS * std::f32::consts::FRAC_1_SQRT_2;
+    let Some(edge) = project(half, 0.) else {
+        return;
+    };
+    let radius = (edge - origin).abs() * 2.;
+    let center = |(x, z): (i32, i32)| project(x as f32, z as f32);
+    if let Some(aim) = input.missile {
+        let over = input
+            .mouse_grid
+            .filter(|_| !crate::ui::ui_wants_pointer(ctx));
+        let preview = over.and_then(|g| missile_tile(g, fog));
+        if let Some(at) = aim.target.or(preview).and_then(center) {
+            ring(
+                &painter,
+                at,
+                radius,
+                LIGHT,
+                if aim.target.is_some() {
+                    "Marked"
+                } else {
+                    "Target"
+                },
+            );
+        } else if let Some(at) = over.and_then(|g| project(g.x, g.y)) {
+            ring(&painter, at, radius, palette::PARCHMENT_DIM, "Unexplored");
+        }
+    }
+    let rate = session.tick_rate.max(1) as f32;
+    for shot in &world.missiles.strikes {
+        let Some(at) = center(shot.target) else {
+            continue;
+        };
+        if shot.impact > world.tick {
+            let left = (shot.impact - world.tick) as f32 / rate;
+            let age = WARNING_SECONDS as f32 - left;
+            let label = format!("Impact in {:.0} s", left.ceil());
+            ring(&painter, at, radius, FIRE, &label);
+            let pulse = left.fract();
+            painter.add(Shape::ellipse_stroke(
+                at,
+                radius * (0.72 + pulse * 0.28),
+                (2., FIRE.gamma_multiply(1. - pulse)),
+            ));
+            if age < 2. && shot.owner == session.player {
+                if let Some(silo) = world
+                    .entities
+                    .iter()
+                    .find(|e| e.id == shot.silo && e.owner == Some(session.player))
+                {
+                    if let Some(base) = project(silo.position[0], silo.position[2]) {
+                        flight(&painter, base - vec2(0., 28. + 190. * age * age), -1.);
+                    }
+                }
+            }
+            if left <= 2. {
+                flight(&painter, at - vec2(0., left * 210.), 1.);
+            }
+        } else {
+            impact(
+                &painter,
+                at,
+                radius,
+                (world.tick - shot.impact) as f32 / rate,
+            );
+        }
+    }
+}
+
+fn ring(p: &Painter, at: Pos2, radius: egui::Vec2, ink: Color32, title: &str) {
+    p.add(Shape::ellipse_filled(at, radius, ink.gamma_multiply(0.105)));
+    p.add(Shape::ellipse_stroke(
+        at,
+        radius,
+        (4., Color32::from_black_alpha(175)),
+    ));
+    p.add(Shape::ellipse_stroke(at, radius, (2., ink)));
+    for sign in [-1., 1.] {
+        for axis in [vec2(1., 0.), vec2(0., 1.)] {
+            p.line_segment(
+                [at + axis * (sign * 5.), at + axis * (sign * 18.)],
+                (2., ink),
+            );
+        }
+    }
+    let text = p.layout_no_wrap(title.to_owned(), FontId::proportional(14.), ink);
+    let rect = Align2::CENTER_BOTTOM.anchor_size(at - vec2(0., 22.), text.size() + vec2(18., 8.));
+    p.rect_filled(rect, 4., palette::HUD);
+    p.galley(rect.min + vec2(9., 4.), text, ink);
+}
+
+fn flight(p: &Painter, at: Pos2, direction: f32) {
+    let up = vec2(0., -direction);
+    for i in 1..=12 {
+        let t = i as f32 / 12.;
+        p.circle_filled(
+            at + up * (20. + 72. * t),
+            3. + 6. * t,
+            FIRE.gamma_multiply((1. - t) * 0.55),
+        );
+    }
+    p.line_segment([at + up * 10., at + up * 32.], (4., LIGHT));
+    p.add(Shape::convex_polygon(
+        vec![
+            at,
+            at + up * 19. - vec2(5., 0.),
+            at + up * 16. + vec2(5., 0.),
+        ],
+        Color32::WHITE,
+        Stroke::new(1.5, palette::INK_DEEP),
+    ));
+}
+
+fn impact(p: &Painter, at: Pos2, radius: egui::Vec2, age: f32) {
+    let front = (age * 1.3 + 0.08).min(1.);
+    let fade = (1. - age / 3.).max(0.);
+    let heat = (1. - age * 0.8).max(0.);
+    p.add(Shape::ellipse_filled(
+        at,
+        radius * front,
+        FIRE.gamma_multiply(0.32 * fade),
+    ));
+    p.add(Shape::ellipse_stroke(
+        at,
+        radius * front,
+        (2. + 6. * heat, LIGHT.gamma_multiply(fade)),
+    ));
+    for i in 0..16 {
+        let a = i as f32 * 2.4;
+        let v = vec2(a.cos(), a.sin() * 0.55);
+        let pos = at + v * radius.y * (0.25 + 0.32 * front) - vec2(0., age * (16. + i as f32));
+        p.circle_filled(
+            pos,
+            radius.y * (0.11 + age * 0.06),
+            Color32::from_black_alpha((105. * fade) as u8),
+        );
+        p.circle_filled(pos, radius.y * 0.135 * heat, FIRE.gamma_multiply(heat));
+    }
+    p.circle_filled(at, radius.y * 0.46 * heat, LIGHT.gamma_multiply(heat));
+}

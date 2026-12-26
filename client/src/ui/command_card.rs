@@ -17,6 +17,7 @@ mod airfield;
 mod build;
 mod floating;
 mod research;
+mod silo;
 mod site;
 mod tile;
 
@@ -150,6 +151,7 @@ enum Card {
     Air {
         bases: Vec<EntityId>,
     },
+    Silo(EntityId),
     /// A gate: a button for each empire upgrade.
     Gate {
         building: EntityId,
@@ -1097,6 +1099,9 @@ pub fn ui_command_card(
                     side.min.y += height + 6.0;
                 }
             }
+            Card::Silo(id) => {
+                order = silo::show(ui, menu, *id, &session, player, &mut input, running);
+            }
             Card::Air { bases } => {
                 let look = airfield::Look {
                     session: &session,
@@ -1448,6 +1453,12 @@ fn choose_card(
                     .to_owned(),
             ],
         };
+    }
+    if building == BuildingType::MissileSilo
+        && selection.selected.len() == 1
+        && one.construction.is_none()
+    {
+        return Card::Silo(one.id);
     }
     if let Some(garrison) = &def.garrison {
         let in_city = session.info.as_ref().is_some_and(|info| {

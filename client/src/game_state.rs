@@ -555,6 +555,7 @@ pub(crate) fn handle_pause_input(
         && placement.catalog_focus.is_none()
         && placement.research_tree.is_none()
         && input.armed.is_none()
+        && input.missile.is_none()
         && input.right_press.is_none()
         && !console.open
         && !chat.open

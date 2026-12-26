@@ -181,19 +181,21 @@ fn age_order(session: &SimSession) -> impl Fn(&AgeId) -> u8 + '_ {
 pub fn outcome_of(status: PlayerStatus) -> Outcome {
     match status {
         PlayerStatus::Won => Outcome::Won,
+        PlayerStatus::Draw => Outcome::Draw,
         PlayerStatus::Defeated => Outcome::Defeated,
         PlayerStatus::Playing => Outcome::Unfinished,
     }
 }
 
-/// Whether someone has won: the match is decided.
+/// A win or the last missile has decided the match.
 pub fn decided(snapshot: &WorldSnapshot) -> bool {
-    snapshot
-        .players
-        .iter()
-        .filter(|player| player.status == PlayerStatus::Won)
-        .count()
-        == 1
+    snapshot.drawn()
+        || snapshot
+            .players
+            .iter()
+            .filter(|player| player.status == PlayerStatus::Won)
+            .count()
+            == 1
 }
 
 /// What a single-player match is reported as, as of `snapshot`.
