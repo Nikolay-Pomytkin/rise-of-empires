@@ -80,8 +80,23 @@ impl Biome {
     }
 }
 
+mod coasts;
+mod legacy;
 mod openings;
 mod regions;
+mod waterways;
+
+/// The generator saved alongside the seed. Old games keep their exact coastlines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Geography {
+    #[default]
+    Original,
+    Varied,
+}
+
+fn original_downstream() -> [i32; 2] {
+    [0, 1]
+}
 
 /// Where the first cities are founded. Old saved setups always started by water.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -202,10 +217,10 @@ impl MapKind {
             MapKind::NorthSouth => "Two great lands, north and south, split by a channel",
             MapKind::Open => "Land everywhere",
             Self::Riverlands => {
-                "Two tributaries join a winding river that ships can enter from the sea."
+                "A river with one or two sources that ships can enter from the sea."
             }
-            Self::InlandSea => "A central sea with islands, ringed by continuous land.",
-            Self::TwinBays => "Two bays cut deep into the land, leaving a narrow bridge.",
+            Self::InlandSea => "A sea with one to four islands and room to march around it.",
+            Self::TwinBays => "Two deep bays on the same or different shores of a broad mainland.",
         }
     }
 }
@@ -341,6 +356,9 @@ pub struct GameMap {
     /// Only Riverlands needs a current field.
     #[serde(default)]
     river: Vec<RiverTile>,
+    /// Cardinal direction toward the river mouth, for bank and current effects.
+    #[serde(default = "original_downstream")]
+    downstream: [i32; 2],
     /// Player start positions (grid x, z), on land, one per player in
     /// player order.
     starts: Vec<(f32, f32)>,
@@ -374,7 +392,15 @@ impl GameMap {
     pub fn for_match(setup: &SkirmishSetup, seed: u64, half: i32) -> Self {
         let players = usize::from(setup.player_count());
         let fair = setup.fair_starts;
-        Self::lay_out(setup.map, seed, half, players, setup.opening, fair)
+        Self::with_geography(
+            setup.map,
+            seed,
+            half,
+            players,
+            setup.opening,
+            fair,
+            setup.geography,
+        )
     }
 
     /// [`Self::generate_for_players`] with a choice of opening. These two
@@ -398,6 +424,20 @@ impl GameMap {
         opening: Opening,
         fair: bool,
     ) -> Self {
+        Self::with_geography(kind, seed, half, players, opening, fair, Geography::Varied)
+    }
+
+    /// Replay an existing layout with the generator that first made it.
+    pub fn with_geography(
+        kind: MapKind,
+        seed: u64,
+        half: i32,
+        players: usize,
+        opening: Opening,
+        fair: bool,
+        geography: Geography,
+    ) -> Self {
+        let legacy = geography == Geography::Original;
         let opening = opening.resolve(seed);
         let half = half.max(1);
         let side = (half * 2 + 1) as usize;
@@ -405,13 +445,21 @@ impl GameMap {
         let fair = fair && players > 1;
         let players = players.clamp(MIN_STARTS, MAX_STARTS);
         let mut river = Vec::new();
+        let mut downstream = original_downstream();
         let (tiles, starts) = match kind {
             MapKind::Open => (vec![Terrain::Land; side * side], open_starts(half, players)),
-            MapKind::Islands => islands(seed, half, players, fair),
-            MapKind::EastWest => split(seed, half, players, Split::EastWest),
-            MapKind::NorthSouth => split(seed, half, players, Split::NorthSouth),
+            MapKind::Islands => islands(seed, half, players, fair, legacy),
+            MapKind::EastWest => split(seed, half, players, Split::EastWest, legacy),
+            MapKind::NorthSouth => split(seed, half, players, Split::NorthSouth, legacy),
             MapKind::Riverlands | MapKind::InlandSea | MapKind::TwinBays => {
-                let (tiles, currents) = regions::generate(kind, seed, half);
+                let (tiles, currents) = if legacy {
+                    legacy::generate(kind, seed, half)
+                } else {
+                    if kind == MapKind::Riverlands {
+                        downstream = regions::downstream(seed);
+                    }
+                    regions::generate(kind, seed, half)
+                };
                 river = currents;
                 (tiles, Vec::new())
             }
@@ -427,6 +475,7 @@ impl GameMap {
             side,
             tiles,
             river,
+            downstream,
             starts,
             // The open map keeps its order and all that is on it: the
             // tutorial goes by it.
@@ -504,6 +553,17 @@ impl GameMap {
         let col = (x + self.half) as usize;
         let row = (z + self.half) as usize;
         self.tiles[row * self.side + col]
+    }
+
+    /// Unit vector pointing along the river basin toward the sea.
+    pub fn downstream(&self) -> [i32; 2] {
+        self.downstream
+    }
+
+    /// Position along the basin, from the upstream edge (0) to the sea edge (1).
+    pub fn river_progress(&self, x: i32, z: i32) -> f32 {
+        let [dx, dz] = self.downstream;
+        (self.half + x * dx + z * dz) as f32 / (2 * self.half) as f32
     }
 
     pub fn river(&self, x: i32, z: i32) -> RiverTile {
@@ -839,6 +899,7 @@ struct Continent {
     x: f32,
     z: f32,
     radius: f32,
+    coast: Option<coasts::Island>,
 }
 
 /// Where the islands of an islands map are and who starts where on them,
@@ -851,11 +912,17 @@ struct Archipelago {
 
 /// One island per player, spread over the map, each player starting at the
 /// centre of their own.
-fn islands(seed: u64, half: i32, players: usize, fair: bool) -> (Vec<Terrain>, Vec<(f32, f32)>) {
+fn islands(
+    seed: u64,
+    half: i32,
+    players: usize,
+    fair: bool,
+    legacy: bool,
+) -> (Vec<Terrain>, Vec<(f32, f32)>) {
     let mut rng = Rng(seed ^ 0x6d61_7067_656e);
     let h = half as f32;
     let count = players.max(MIN_STARTS);
-    let mut draw = |first| archipelago(&mut rng, h, count, first);
+    let mut draw = |first| archipelago(&mut rng, h, count, first, legacy);
     let Archipelago {
         islands,
         noise_seed,
@@ -885,7 +952,7 @@ const CANDIDATES: usize = 24;
 
 /// `count` islands, the first at the best of `first` random spots, and a
 /// start on each.
-fn archipelago(rng: &mut Rng, h: f32, count: usize, first: usize) -> Archipelago {
+fn archipelago(rng: &mut Rng, h: f32, count: usize, first: usize, legacy: bool) -> Archipelago {
     // Fewer islands are bigger: about the same land in all.
     let size = (0.78 / (count as f32).sqrt()).clamp(0.22, 0.5);
     // Centres stay where the start's cleared land misses the edge ocean.
@@ -918,9 +985,17 @@ fn archipelago(rng: &mut Rng, h: f32, count: usize, first: usize) -> Archipelago
             x,
             z,
             radius: h * size * rng.range(0.92, 1.08),
+            coast: None,
         });
     }
     let noise_seed = rng.next() as u32;
+
+    if !legacy {
+        let mut coast = Rng(u64::from(noise_seed) ^ 0x6973_6c61_6e64);
+        for island in &mut placed {
+            island.coast = Some(coasts::Island::new(&mut coast));
+        }
+    }
 
     // Each player somewhere on their island, a little way in from its
     // shore in some direction, never right by it.
@@ -997,10 +1072,18 @@ const FRAC_1_SQRT_2: f32 = std::f32::consts::FRAC_1_SQRT_2;
 /// Two great lands split by a wide, meandering channel through the middle
 /// of the map, with ocean around the edge. Players alternate sides (player 1
 /// west, or south), each side's players spread evenly along it.
-fn split(seed: u64, half: i32, players: usize, split: Split) -> (Vec<Terrain>, Vec<(f32, f32)>) {
+fn split(
+    seed: u64,
+    half: i32,
+    players: usize,
+    split: Split,
+    legacy: bool,
+) -> (Vec<Terrain>, Vec<(f32, f32)>) {
     let mut rng = Rng(seed ^ 0x73_706c_6974);
     let h = half as f32;
     let noise_seed = rng.next() as u32;
+
+    let channel = (!legacy).then(|| coasts::Strait::new(noise_seed));
 
     // Each land is half the diamond: a triangle whose tip is a corner of the
     // map. Starts sit a third of the way out (near its middle), spread along
@@ -1010,8 +1093,15 @@ fn split(seed: u64, half: i32, players: usize, split: Split) -> (Vec<Terrain>, V
     let along_reach = (corner - across) * 0.72;
     let on_side = |side: usize| (players + 1 - side) / 2; // side 0 gets the odd one
     let land = |x: f32, z: f32| {
-        let (across, along) = split.rotate(x, z);
-        split_tile(&[], x, z, across, along, h, noise_seed) == Terrain::Land
+        split_tile(
+            &[],
+            x,
+            z,
+            split.rotate(x, z),
+            h,
+            noise_seed,
+            channel.as_ref(),
+        ) == Terrain::Land
     };
     let mut starts = Vec::with_capacity(players);
     let mut placed_on = [0usize; 2];
@@ -1066,8 +1156,15 @@ fn split(seed: u64, half: i32, players: usize, split: Split) -> (Vec<Terrain>, V
         let z = row as f32 - h;
         for col in 0..side {
             let x = col as f32 - h;
-            let (across, along) = split.rotate(x, z);
-            tiles[row * side + col] = split_tile(&starts, x, z, across, along, h, noise_seed);
+            tiles[row * side + col] = split_tile(
+                &starts,
+                x,
+                z,
+                split.rotate(x, z),
+                h,
+                noise_seed,
+                channel.as_ref(),
+            );
         }
     }
     (tiles, starts)
@@ -1082,10 +1179,10 @@ fn split_tile(
     starts: &[(f32, f32)],
     x: f32,
     z: f32,
-    across: f32,
-    along: f32,
+    (across, along): (f32, f32),
     h: f32,
     seed: u32,
+    channel: Option<&coasts::Strait>,
 ) -> Terrain {
     for (sx, sz) in starts {
         let (dx, dz) = (x - sx, z - sz);
@@ -1095,21 +1192,28 @@ fn split_tile(
     }
     // The channel's centre wanders with distance along it, and its width
     // breathes between straits and open water.
-    let centre = CHANNEL_MEANDER * (fbm(along / 150.0, 0.5, seed ^ 0x11) * 2.0 - 1.0);
-    let width = CHANNEL_HALF_WIDTH + 20.0 * (fbm(along / 60.0, 3.5, seed ^ 0x22) - 0.5);
+    let (centre, width) = match channel {
+        Some(strait) => strait.section(along, h),
+        None => (
+            CHANNEL_MEANDER * (fbm(along / 150.0, 0.5, seed ^ 0x11) * 2.0 - 1.0),
+            CHANNEL_HALF_WIDTH + 20.0 * (fbm(along / 60.0, 3.5, seed ^ 0x22) - 0.5),
+        ),
+    };
     // Ragged coasts, on the channel and on the open sea.
-    let coast = 7.0 * (fbm(x / 26.0, z / 26.0, seed ^ 0x33) - 0.5);
+    let roughness = if channel.is_some() { 18.0 } else { 7.0 };
+    let coast = roughness * (fbm(x / 26.0, z / 26.0, seed ^ 0x33) - 0.5);
     if (across - centre).abs() <= width + coast {
         return Terrain::Water;
     }
     // Wide bays bite into the outer coast.
     let edge = (h - x.abs()).min(h - z.abs());
-    let bays = 90.0 * (fbm(x / 80.0, z / 80.0, seed ^ 0x9e37) - 0.45).max(0.0);
+    let reach = if channel.is_some() { 122.0 } else { 90.0 };
+    let bays = reach * (fbm(x / 80.0, z / 80.0, seed ^ 0x9e37) - 0.45).max(0.0);
     if edge <= EDGE_OCEAN + bays + coast {
         return Terrain::Water;
     }
-    // And the odd lake inland.
-    if fbm(x / 50.0, z / 50.0, seed ^ 0x44) > 0.73 {
+    // Only old matches have inland ponds that can strand a fleet.
+    if channel.is_none() && fbm(x / 50.0, z / 50.0, seed ^ 0x44) > 0.73 {
         return Terrain::Water;
     }
     Terrain::Land
@@ -1132,7 +1236,11 @@ fn continent_tile(
 
     // Warp the plane before measuring distances, so continents come out as
     // irregular blobs and the straits between them bend.
-    let warp = 38.0;
+    let warp = if continents[0].coast.is_some() {
+        h * 0.12
+    } else {
+        38.0
+    };
     let wx = x + warp * (fbm(x / 110.0, z / 110.0, seed ^ 0x51) * 2.0 - 1.0);
     let wz = z + warp * (fbm(x / 110.0, z / 110.0, seed ^ 0xa7) * 2.0 - 1.0);
 
@@ -1151,10 +1259,16 @@ fn continent_tile(
         }
     }
 
-    let radius = continents[nearest].radius;
+    let island = &continents[nearest];
+    let radius = island.radius;
     // Ragged coastlines: fractal noise pushes the shore in and out.
     let wobble = fbm(x / 46.0, z / 46.0, seed) * 2.0 - 1.0;
-    let land = 1.0 - d1 + 0.42 * wobble;
+    let land = match &island.coast {
+        Some(coast) => {
+            coast.radius((wx - island.x) / radius, (wz - island.z) / radius) - d1 + 0.33 * wobble
+        }
+        None => 1.0 - d1 + 0.42 * wobble,
+    };
     // Keep a sea lane where two continents would otherwise meet. Its width
     // wanders between narrow straits and open sounds.
     let gap = (d2 - d1) * radius;
@@ -1602,6 +1716,7 @@ mod tests {
             side,
             tiles,
             river: Vec::new(),
+            downstream: original_downstream(),
             starts: Vec::new(),
             fair: false,
             biomes: vec![Biome::Temperate; side * side],
@@ -1904,7 +2019,7 @@ mod tests {
     #[test]
     fn the_first_island_is_no_longer_the_one_in_the_middle() {
         let from_the_middle = |fair| -> f32 {
-            let firsts = (0..12).map(|seed| islands(seed, HALF, 4, fair).1[0]);
+            let firsts = (0..12).map(|seed| islands(seed, HALF, 4, fair, false).1[0]);
             firsts.map(|(x, z)| x.hypot(z)).sum()
         };
         let (old, fair) = (from_the_middle(false), from_the_middle(true));
@@ -1930,6 +2045,40 @@ mod tests {
         };
         let seeds = (0..12).filter(|&seed| west(seed)).count();
         assert!((2..=10).contains(&seeds), "{seeds} of 12");
+    }
+
+    #[test]
+    fn saved_fair_starts_keep_their_original_geography() {
+        // From the last generator, after fair starts were introduced.
+        let before = [
+            (MapKind::Islands, 428948187966258065),
+            (MapKind::EastWest, 14975714515472555997),
+            (MapKind::NorthSouth, 16832139121978309262),
+            (MapKind::Riverlands, 13236875854518242394),
+            (MapKind::InlandSea, 2599382752271203572),
+            (MapKind::TwinBays, 3540149326063686856),
+        ];
+        let mut setup: SkirmishSetup =
+            ron::from_str("(ai_opponents: 3, fair_starts: true)").unwrap();
+        for (map, digest) in before {
+            setup.map = map;
+            assert_eq!(
+                GameMap::for_match(&setup, 12345, HALF).digest(),
+                digest,
+                "{map:?}"
+            );
+            let new = SkirmishSetup {
+                map,
+                opening: setup.opening,
+                ai_opponents: 3,
+                ..Default::default()
+            };
+            assert_ne!(
+                GameMap::for_match(&new, 12345, HALF).digest(),
+                digest,
+                "{map:?}"
+            );
+        }
     }
 
     #[test]

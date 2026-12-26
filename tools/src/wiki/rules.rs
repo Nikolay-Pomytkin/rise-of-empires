@@ -1053,12 +1053,12 @@ fn maps(data: &Data) -> Page {
     body.push_str("<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Map</th><th>Layout</th></tr></thead>\n<tbody>\n");
     for kind in MapKind::CHOICES {
         let layout = match kind {
-            MapKind::Islands => "Each empire has an island of its own. This is the default map.",
-            MapKind::EastWest => "A channel separates the western and eastern continents, with half of the players on each.",
-            MapKind::NorthSouth => "A channel separates the northern and southern continents, with half of the players on each.",
-            MapKind::Riverlands => "Two tributaries join and flow to the sea. Ships can sail upriver from the coast. Land units can walk around the sources or row across after you build a dockyard.",
-            MapKind::InlandSea => "A continuous ring of land surrounds a central sea dotted with islands. March around the shore or take a ship across.",
-            MapKind::TwinBays => "Two bays cut into opposite coasts. The land bridge between them gives armies a short route across the mainland.",
+            MapKind::Islands => "Each empire has an island of its own. Look for coves along the coast when choosing a landing site. This is the default map.",
+            MapKind::EastWest => "A winding channel separates the western and eastern continents. It opens into a bay on each side.",
+            MapKind::NorthSouth => "A winding channel with two broad bays separates the northern and southern continents.",
+            MapKind::Riverlands => "A river with one or two sources flows to the sea. Its mouth can lie on any coast. Ships can sail upriver from the coast. Land units can walk around the sources or row across after you build a dockyard.",
+            MapKind::InlandSea => "A broad ring of land surrounds a sea with one to four islands. March around the shore or take a ship across.",
+            MapKind::TwinBays => "Two deep bays can open on the same coast, on neighbouring coasts or across the mainland from one another. Scout the ends of both bays to find a route inland.",
             MapKind::Open => "Open land.",
         };
         let _ = writeln!(

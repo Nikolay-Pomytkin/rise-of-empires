@@ -128,12 +128,12 @@ The card in the top right corner gives one goal at a time, a gold outline marks 
 
 Choose a 513 × 513 tile map in match settings. The preview shows the generated terrain and starting cities for the selected map, opening and player count.
 
-- **Islands** gives each empire its own island. This is the default map.
-- **East–West** puts half of the empires on each side of a wide channel between two continents.
+- **Islands** gives each empire its own island. The seed shapes its headlands and coves. This is the default map.
+- **East–West** divides the empires between two continents. A channel winds between them and widens into bays on either shore.
 - **North–South** turns the channel to run across the screen.
-- **Riverlands** has two tributaries that meet and flow into the sea. Ships can sail upriver. Armies can march around the sources or row across once their empire has a dockyard.
-- **Inland Sea** has an island-dotted sea surrounded by a continuous ring of land.
-- **Twin Bays** leaves a central land bridge between two deep inlets.
+- **Riverlands** has one or two headwaters. The river can reach the sea on any coast. Ships can sail upriver. Armies can march around the sources or row across once their empire has a dockyard.
+- **Inland Sea** has a broad ring of land around a sea with one to four islands.
+- **Twin Bays** has two deep inlets on the same, adjacent or opposite coasts. Armies can march across the mainland between them.
 
 The host chooses one opening for everyone on any map. **Random** uses the match seed to choose **Inland** 70% of the time and **Waterside** 30% of the time. Waterside puts water inside the first city's borders. Inland leaves room to grow before reaching water. On Islands, East–West and North–South, research Civic at a library and found your next city towards a coast so you can build a dockyard.
 

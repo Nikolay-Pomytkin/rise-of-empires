@@ -1,0 +1,3 @@
+mutants 1/1
+shared
+shared --ignored opening_sweep
