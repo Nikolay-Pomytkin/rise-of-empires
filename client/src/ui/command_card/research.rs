@@ -313,7 +313,7 @@ pub(super) fn lines(
             let at = |tier| info.unit_at(Some(player.id), unit, tier);
             if let (Some(from), Some(to)) = (at(tier - 1), at(tier)) {
                 if from.signature.is_some() || to.signature.is_some() {
-                    about = format!("{} → {}", from.name, to.name);
+                    about = format!("{} to {}", from.name, to.name);
                     tells = format!(
                         "{about}\nUpgrades every unit of this line and all future recruits."
                     );
