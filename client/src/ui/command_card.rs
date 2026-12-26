@@ -1373,6 +1373,10 @@ fn choose_card(
             aside: Vec::new(),
         };
     };
+    let income = session
+        .info
+        .as_ref()
+        .map_or(1, |info| info.setup().rules.income_factor());
     let EntityType::Building(building) = one.entity_type else {
         let (lines, aside) = match one.entity_type {
             EntityType::Unit(UnitType::FishingBoat) => {
@@ -1384,7 +1388,8 @@ fn choose_card(
                 if let Some(fishing) = boat.and_then(|def| def.fishing) {
                     nets += &format!(
                         ": {} food and {} gold a minute",
-                        fishing.food_per_minute, fishing.gold_per_minute
+                        fishing.food_per_minute * income,
+                        fishing.gold_per_minute * income
                     );
                 }
                 nets.push('.');
@@ -1450,7 +1455,7 @@ fn choose_card(
                 "{} of {} scholars inside · {} {} a minute.",
                 place.workers,
                 place.slots,
-                place.workers * work.per_minute,
+                place.workers * work.per_minute * income,
                 resource_word(work.resource)
             ),
             _ if building == BuildingType::Dockyard => {
@@ -1531,7 +1536,7 @@ fn choose_card(
         };
     }
     if let (Some(work), Some(place)) = (def.work, one.workplace.as_ref()) {
-        let each = work.per_minute * (100 + place.city_boost) / 100;
+        let each = work.per_minute * income * (100 + place.city_boost) / 100;
         let what = resource_word(work.resource);
         let help = "Right-click it with citizens to put them to work.";
         return Card::Note {
@@ -3250,6 +3255,7 @@ mod tests {
             land_share: 0,
             settled_share: 0,
             wins_at: None,
+            classic: Default::default(),
             trade_roads: vec![],
             ruler: None,
             rares: Vec::new(),

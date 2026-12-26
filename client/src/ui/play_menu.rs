@@ -3,6 +3,7 @@
 
 pub(super) mod frame;
 mod rulers;
+pub(super) mod rules;
 mod world;
 pub(super) use world::{segments, toggle};
 
@@ -54,6 +55,7 @@ pub(super) struct Setup {
     draft: GameSetupData,
     page: Page,
     returning: bool,
+    show_rules: bool,
     previews: match_settings::Previews,
     banner: Option<(Scene, Handle<Image>)>,
 }
@@ -70,6 +72,7 @@ impl Setup {
             };
             if let Some(ruler) = ruler.filter(|r| {
                 saved.extra_humans == 0
+                    && saved.rules.validate(saved.victory).is_ok()
                     && empires.is_ruler(r)
                     && MapKind::CHOICES.contains(&saved.map)
                     && AiDifficulty::ALL.contains(&saved.difficulty)
@@ -84,6 +87,7 @@ impl Setup {
                 draft.ai_opponents = saved.ai_opponents;
                 draft.difficulty = saved.difficulty;
                 draft.victory = saved.victory;
+                draft.rules = saved.rules;
                 draft.requirements = saved.requirements;
                 draft.goals = saved.goals;
                 returning = true;
@@ -101,6 +105,7 @@ impl Setup {
         Self {
             draft,
             returning,
+            show_rules: false,
             page: if returning { Page::Match } else { Page::Empire },
             previews: default(),
             banner: None,
@@ -121,6 +126,7 @@ impl Setup {
                 self.draft = before.clone();
                 self.page = Page::Match;
             }
+            (Page::Match, Action::Back) if self.show_rules => self.show_rules = false,
             (Page::Match, Action::Back) if !self.returning => self.page = Page::Empire,
             (_, Action::Back) => return Some(Action::Back),
             (_, Action::Next) if !self.draft.is_ready() => {}

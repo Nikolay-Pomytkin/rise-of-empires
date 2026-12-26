@@ -99,7 +99,8 @@ fn show(
                 ui.spacing_mut().item_spacing.y = gap;
                 ui.spacing_mut().interact_size.y = row_height;
                 let victory = session.info.as_ref().map(|info| info.victory());
-                let territory = victory == Some(shared::VictoryCondition::Territory);
+                let classic = victory == Some(shared::VictoryCondition::Classic);
+                let territory = classic || victory == Some(shared::VictoryCondition::Territory);
                 let wonder_race = victory == Some(shared::VictoryCondition::Wonders);
                 let info = session.info.as_ref();
                 let seats: Vec<_> = roster
@@ -132,7 +133,10 @@ fn show(
                         land: player
                             .filter(|_| territory)
                             .map(|p| Claim::of(p, snapshot, session.tick_rate)),
-                        wonders: wonder_race.then(|| {
+                        classic: player
+                            .filter(|_| classic)
+                            .map(|p| (p.classic, snapshot.tick, session.tick_rate)),
+                        wonders: (classic || wonder_race).then(|| {
                             info.map_or(0, |info| info.wonders_held(seat.player, snapshot))
                         }),
                     };
@@ -244,6 +248,8 @@ struct Standing {
     /// The wonders they hold that count towards the win, in a match won by
     /// wonders.
     wonders: Option<u32>,
+    /// Both clocks and the time of this snapshot, for the hover detail.
+    classic: Option<(shared::ClassicClocks, u64, u32)>,
 }
 
 impl Standing {
@@ -256,6 +262,10 @@ impl Standing {
         match (self.status, self.land, self.wonders) {
             (PlayerStatus::Defeated, ..) => ("Defeated".to_owned(), palette::DANGER),
             (PlayerStatus::Won, ..) => ("Victor".to_owned(), palette::GOLD_BRIGHT),
+            (PlayerStatus::Playing, Some(land), Some(held)) => (
+                format!("{}% land · {held} wonders", land.share / 10),
+                palette::GOLD_BRIGHT,
+            ),
             (PlayerStatus::Playing, Some(land), _) => match land.left {
                 Some(left) => (
                     format!("Wins in {}", land_race::clock(left)),
@@ -287,6 +297,9 @@ impl Standing {
     /// The same without who plays, for a row with no room for both.
     fn short_note(&self) -> Option<String> {
         match (self.status, self.land, self.wonders) {
+            (PlayerStatus::Playing, Some(land), Some(held)) => {
+                Some(format!("{}% · {held} W", land.share / 10))
+            }
             (PlayerStatus::Playing, Some(land), _) if land.left.is_none() => {
                 Some(format!("{}% settled", land.share / 10))
             }
@@ -448,6 +461,22 @@ fn seat_row(
                 super::tooltip::line(ui, &line, palette::GOLD);
             }
         }
+        if let Some((clocks, tick, rate)) = standing.classic {
+            if standing.status == PlayerStatus::Playing {
+                let land = land_race::progress(clocks.land, tick, rate);
+                let wonders = land_race::progress(clocks.wonders, tick, rate);
+                super::tooltip::line(
+                    ui,
+                    &format!("Land · {land} · From minute 20"),
+                    palette::GOLD,
+                );
+                super::tooltip::line(
+                    ui,
+                    &format!("Wonders · {wonders} · Lead by 3"),
+                    palette::GOLD,
+                );
+            }
+        }
         if !wonders.is_empty() {
             ui.label(
                 egui::RichText::new(format!("Wonders: {}", wonders.join(", ")))
@@ -607,6 +636,7 @@ mod tests {
             ..default()
         };
         let standing = |land, wonders| Standing {
+            classic: None,
             status: PlayerStatus::Playing,
             land,
             wonders,
@@ -749,6 +779,7 @@ mod tests {
             left,
         };
         let playing = |land| Standing {
+            classic: None,
             status: PlayerStatus::Playing,
             land,
             wonders: None,
@@ -769,6 +800,7 @@ mod tests {
         let (note, colour) = playing(Some(claim(612, enough, Some(161)))).note("Hard AI".into());
         assert_eq!((&*note, colour), ("Wins in 2:41", palette::GOLD_BRIGHT));
         let out = Standing {
+            classic: None,
             status: PlayerStatus::Defeated,
             land: Some(claim(0, 0, None)),
             wonders: None,
@@ -779,6 +811,7 @@ mod tests {
     #[test]
     fn standing_counts_wonders_in_a_wonders_match() {
         let holding = |wonders, status| Standing {
+            classic: None,
             status,
             land: None,
             wonders: Some(wonders),

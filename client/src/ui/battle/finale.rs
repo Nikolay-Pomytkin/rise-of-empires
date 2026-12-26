@@ -61,6 +61,24 @@ impl Report {
             }
         }
 
+        if info.is_some_and(|i| i.victory() == VictoryCondition::Classic)
+            && !(outcome == Ending::Defeat && resigned)
+        {
+            if let Some((id, route)) = players.iter().find_map(|p| Some((p.id, p.classic_win()?))) {
+                let who = if id == me {
+                    "You".to_owned()
+                } else {
+                    super::capitalised(&roster.empire_name(id))
+                };
+                let how = match route {
+                    VictoryCondition::Territory => "by holding the land lead for three minutes",
+                    VictoryCondition::Wonders => "with a three-wonder lead for three minutes",
+                    _ => "as the last empire standing",
+                };
+                reason = format!("{who} won {how}.");
+            }
+        }
+
         // Unlike population and cities, these survive defeat and resignation.
         let clock = top_bar::clock_label(session.tick() / u64::from(session.tick_rate.max(1)));
         let age = mine

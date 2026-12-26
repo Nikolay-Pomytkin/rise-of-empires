@@ -265,7 +265,103 @@ pub(super) fn ui_land_countdown(
         let mine = player == selection.active_player;
         show(ctx, player, &who, mine, claim, left) + GAP
     });
+    let mut lines = Vec::new();
+    if let (Some(info), Some(world)) = (&session.info, &session.current) {
+        let rate = u64::from(session.tick_rate.max(1));
+        let peace = info.setup().rules.peace.ticks(session.tick_rate);
+        if world.tick < peace {
+            lines.push(format!(
+                "Peace · {}",
+                clock((peace - world.tick).div_ceil(rate))
+            ));
+        }
+        if info.victory() == VictoryCondition::Classic {
+            for player in world
+                .players
+                .iter()
+                .filter(|p| p.status == PlayerStatus::Playing)
+            {
+                for (race, hold, earliest) in [
+                    ("Land", player.classic.land, player.wins_at),
+                    ("Wonders", player.classic.wonders, None),
+                ] {
+                    if let Some(end) = hold.ends() {
+                        let who = if player.id == selection.active_player {
+                            "You".to_owned()
+                        } else {
+                            super::battle::capitalised(&roster.empire_name(player.id))
+                        };
+                        let mut left = clock(end.saturating_sub(world.tick).div_ceil(rate));
+                        if let Some(win) = earliest.filter(|&win| win > end) {
+                            if world.tick >= end {
+                                left = "Held".into();
+                            }
+                            left.push_str(&format!(" · Win at {}", clock(win.div_ceil(rate))));
+                        }
+                        lines.push(format!("{race} · {who} · {left}"));
+                    }
+                }
+            }
+        }
+    }
+    let depth = if lines.is_empty() {
+        depth
+    } else {
+        depth + public_clocks(ctx, &lines, depth) + GAP
+    };
     ctx.data_mut(|data| data.insert_temp(egui::Id::new(DEPTH), depth));
+}
+
+/// One compact line per active race, even if different empires lead.
+fn public_clocks(ctx: &egui::Context, lines: &[String], offset: f32) -> f32 {
+    let screen = ctx.viewport_rect();
+    let top = screen.top() + super::top_bar::under_bar(ctx) + offset;
+    theme::map_label("match_clocks")
+        .anchor(Align2::CENTER_TOP, vec2(0., top))
+        .constrain(false)
+        .show(ctx, |ui| {
+            let width = (screen.width() - 24.).clamp(120., 360.);
+            let (rect, _) = ui.allocate_exact_size(
+                vec2(width, 8. + 23. * lines.len() as f32),
+                egui::Sense::hover(),
+            );
+            ui.painter().rect(
+                rect,
+                6.,
+                palette::HUD,
+                Stroke::new(1., palette::GOLD),
+                StrokeKind::Inside,
+            );
+            for (i, text) in lines.iter().enumerate() {
+                let line = theme::display_galley_within(
+                    ui,
+                    text,
+                    15.,
+                    0.4,
+                    palette::GOLD_BRIGHT,
+                    width - 18.,
+                );
+                let center = pos2(rect.center().x, rect.top() + 15.5 + 23. * i as f32);
+                ui.painter()
+                    .galley(center - line.size() * 0.5, line, palette::GOLD_BRIGHT);
+            }
+        })
+        .response
+        .rect
+        .height()
+}
+
+/// In the empires panel, show what is banked even after losing the lead.
+pub(super) fn progress(hold: shared::HoldClock, tick: u64, rate: u32) -> String {
+    let Some(left) = hold.ticks_left(tick) else {
+        return "Not started".into();
+    };
+    let left = clock(left.div_ceil(u64::from(rate.max(1))));
+    if hold.ends().is_some() {
+        format!("{left} to hold")
+    } else {
+        format!("Paused · {left} left")
+    }
 }
 
 /// Draw the plaque and give its height.
@@ -480,6 +576,15 @@ mod tests {
         // Won, it is over.
         snapshot.players[0].status = Won;
         assert_eq!(left(&snapshot), None);
+    }
+
+    #[test]
+    fn classic_progress_counts_pauses_and_resumes() {
+        use shared::HoldClock::*;
+        assert_eq!(progress(Idle, 0, 20), "Not started");
+        assert_eq!(progress(Running(3820), 220, 20), "3:00 to hold");
+        assert_eq!(progress(Paused(1201), 5000, 20), "Paused · 1:01 left");
+        assert_eq!(progress(Running(6201), 5001, 20), "1:00 to hold");
     }
 
     #[test]

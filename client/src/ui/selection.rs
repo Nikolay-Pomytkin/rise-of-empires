@@ -921,7 +921,7 @@ fn merchant_line(session: &SimSession, entity: &EntitySnapshot) -> Option<String
         .copied()
         .unwrap_or(0);
     let percent = shared::merchant_percent(at_home, mods.tax_percent, bonus);
-    let per_minute = def.per_minute * percent / 100;
+    let per_minute = def.per_minute * percent * info.setup().rules.income_factor() / 100;
     Some(format!(
         "Camped at the {} · {per_minute} {} a minute",
         def.name.to_lowercase(),
@@ -979,7 +979,8 @@ fn trade_line(
         .owner
         .and_then(|owner| snapshot.players.iter().find(|p| p.id == owner))
         .map_or(0, |player| info.modifiers(player, snapshot).trade_bonus);
-    let pay = shared::paid_per_trip(shared::route_tiles(home, away), bonus);
+    let pay = shared::paid_per_trip(shared::route_tiles(home, away), bonus)
+        * info.setup().rules.income_factor();
     let city = |(x, z)| {
         entity
             .owner
