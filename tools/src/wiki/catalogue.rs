@@ -642,7 +642,10 @@ fn gallery<'a>(pictures: impl IntoIterator<Item = (String, &'a str)>) -> String 
 
 /// Whether it looks the same whoever builds it.
 fn looks_alike(data: &Data, building: BuildingType) -> bool {
-    data.building(building).is_wonder() || building.is_wall() || two_ages(building)
+    data.building(building).is_wonder()
+        || building.is_wall()
+        || two_ages(building)
+        || building == BuildingType::MissileSilo
 }
 
 /// Whether it comes with the Industrial Age and looks different in the next
@@ -860,6 +863,11 @@ fn building_notes(data: &Data, building: BuildingType) -> Vec<String> {
                 "When laid it claims the nearest free nodes in reach that a worker can stand beside, {each} (a peak in the middle of a range can't be worked); the nodes it would claim turn red while you place it. Resources never run out."
             )]
         }
+        BuildingType::MissileSilo => vec![
+            format!("Prepare one nuclear missile for {}. It takes {} seconds. After launch, wait {} seconds before preparing another.", cost(&shared::MISSILE_COST), shared::PREPARE_SECONDS, shared::RELOAD_SECONDS),
+            "Choose <b>Target</b>, mark explored ground, then confirm on the silo. Right-click or press <kbd>Esc</kbd> to cancel before launch. See <a href=\"combat.html#missiles\">Nuclear strikes</a>.".to_owned(),
+            "The limit is shared across all empires. The last strike ends the match in a draw. A captured or destroyed silo loses its load. A missile already in flight carries on.".to_owned(),
+        ],
         BuildingType::Airfield => vec![
             format!(
                 "Select it to order its squadrons: raid a place (<kbd>R</kbd>, then click) or keep one covered (<kbd>C</kbd>, then click). See <a href=\"combat.html#aircraft\">Aircraft</a>.",
