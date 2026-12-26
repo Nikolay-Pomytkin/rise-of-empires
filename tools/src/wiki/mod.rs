@@ -425,6 +425,7 @@ pub(crate) fn building_page(building: BuildingType) -> &'static str {
         BuildingType::Gate => "gate.html",
         BuildingType::Airfield => "airfield.html",
         BuildingType::AntiAirGun => "anti-air-gun.html",
+        BuildingType::MissileSilo => "missile-silo.html",
     }
 }
 
@@ -494,6 +495,7 @@ pub(crate) fn building_art(building: BuildingType) -> &'static str {
         BuildingType::Gate => "gate",
         BuildingType::Airfield => "airfield",
         BuildingType::AntiAirGun => "anti_air_gun",
+        BuildingType::MissileSilo => "missile_silo",
     }
 }
 
