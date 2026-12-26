@@ -131,6 +131,7 @@ sparse! {
         status: PlayerStatus,
         capital: Option<EntityId>,
         wins_at: Option<u64>,
+        classic: shared::ClassicClocks,
         trade_roads: Vec<(EntityId, EntityId)>,
         ruler: Option<shared::Ruler>,
         rares: Vec<shared::rares::Rare>,
@@ -478,6 +479,7 @@ impl PlayerChange {
             land_share,
             settled_share,
             wins_at,
+            classic,
             trade_roads,
             ruler,
             rares,
@@ -503,6 +505,7 @@ impl PlayerChange {
             land_share: unless(*land_share == b.land_share, &b.land_share),
             settled_share: unless(*settled_share == b.settled_share, &b.settled_share),
             wins_at: unless(*wins_at == b.wins_at, &b.wins_at),
+            classic: unless(*classic == b.classic, &b.classic),
             trade_roads: unless(*trade_roads == b.trade_roads, &b.trade_roads),
             ruler: unless(*ruler == b.ruler, &b.ruler),
             rares: unless(*rares == b.rares, &b.rares),
@@ -528,6 +531,7 @@ impl PlayerChange {
             status,
             capital,
             wins_at,
+            classic,
             trade_roads,
             ruler,
             rares,
@@ -554,6 +558,7 @@ impl PlayerChange {
         set(&mut player.status, status);
         set(&mut player.capital, capital);
         set(&mut player.wins_at, wins_at);
+        set(&mut player.classic, classic);
         set(&mut player.trade_roads, trade_roads);
         set(&mut player.ruler, ruler);
         set(&mut player.rares, rares);
@@ -1170,6 +1175,10 @@ mod tests {
             (6, |p| p.land_share += 5),
             (6, |p| p.settled_share += 5),
             (8, |p| p.wins_at = Some(24_000)),
+            (16, |p| {
+                p.classic.land = shared::HoldClock::Running(12000);
+                p.classic.wonders = shared::HoldClock::Paused(3400);
+            }),
             (9, |p| p.trade_roads.push((EntityId(3), EntityId(4)))),
             (6, |p| p.rares.push(shared::rares::Rare::ALL[0])),
             (16, |p| p.looted.gold += 7),

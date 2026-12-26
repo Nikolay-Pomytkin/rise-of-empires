@@ -192,6 +192,59 @@ pub enum PlayerStatus {
     Won,
 }
 
+/// One of a Classic match's two races. A running clock only changes when
+/// it pauses or resumes, so a client can count down between snapshots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum HoldClock {
+    #[default]
+    Idle,
+    /// Tick when the required time has been held. For land, the match's
+    /// minimum time may keep the player waiting beyond this tick.
+    Running(u64),
+    /// Ticks of the required time still to hold on regaining the lead.
+    Paused(u64),
+}
+
+impl HoldClock {
+    pub fn ends(self) -> Option<u64> {
+        match self {
+            Self::Running(tick) => Some(tick),
+            _ => None,
+        }
+    }
+
+    /// Time still to hold, independent of the minimum time for land.
+    pub fn ticks_left(self, now: u64) -> Option<u64> {
+        match self {
+            Self::Idle => None,
+            Self::Running(end) => Some(end.saturating_sub(now)),
+            Self::Paused(left) => Some(left),
+        }
+    }
+
+    fn hash_into(self, h: &mut StateHasher) {
+        match self {
+            Self::Idle => h.u8(0),
+            Self::Running(end) => {
+                h.u8(1);
+                h.u64(end);
+            }
+            Self::Paused(left) => {
+                h.u8(2);
+                h.u64(left);
+            }
+        }
+    }
+}
+
+/// Each empire keeps its own progress in both races. A player who wins
+/// keeps only the winning clock, even after the other empires change hands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ClassicClocks {
+    pub land: HoldClock,
+    pub wonders: HoldClock,
+}
+
 /// Total orders at a unit trainer, including the active order and any upgrades.
 pub const PRODUCTION_QUEUE_SIZE: usize = 10;
 /// Buildings that only research keep their shorter queue.
@@ -295,16 +348,18 @@ pub struct PlayerSnapshot {
     /// second. The history's figures read it.
     #[serde(default)]
     pub land_share: u32,
-    /// In a territory match, their share of the settled land (the land
+    /// In Territory and Classic, their share of the settled land (the land
     /// inside anyone's borders), in thousandths, as of the last whole
     /// second: what the match is won by. 0 in any other match.
     #[serde(default)]
     pub settled_share: u32,
-    /// In a territory match, the tick at which they win if they go on
+    /// In Territory and Classic, the tick at which they win if they go on
     /// holding enough of the settled land: their countdown, while it runs.
     /// It stays on a player who has won by it.
     #[serde(default)]
     pub wins_at: Option<u64>,
+    #[serde(default)]
+    pub classic: ClassicClocks,
     /// The trade roads the player's caravans have opened: pairs of trade
     /// posts (the lower id first, sorted) that a caravan has walked between.
     /// Roads are laid between them (`RoadInputs::with_trade_roads`).
@@ -334,6 +389,21 @@ pub struct PlayerSnapshot {
 }
 
 impl PlayerSnapshot {
+    /// In a Classic match, how this player won. Never infer it from what
+    /// they own after taking over the defeated players' empires.
+    pub fn classic_win(&self) -> Option<crate::VictoryCondition> {
+        use crate::VictoryCondition;
+        (self.status == PlayerStatus::Won).then(|| {
+            if self.classic.land.ends().is_some() {
+                VictoryCondition::Territory
+            } else if self.classic.wonders.ends().is_some() {
+                VictoryCondition::Wonders
+            } else {
+                VictoryCondition::Capital
+            }
+        })
+    }
+
     /// How many `unit_type` the player has ordered.
     pub fn ordered(&self, unit_type: UnitType) -> u32 {
         self.ordered
@@ -543,6 +613,12 @@ impl WorldSnapshot {
             h.u32(player.land_share);
             h.u32(player.settled_share);
             h.option(player.wins_at, |h, tick| h.u64(tick));
+            // Preserve replay checkpoints for matches without these races.
+            if player.classic != ClassicClocks::default() {
+                h.u8(0xC1);
+                player.classic.land.hash_into(&mut h);
+                player.classic.wonders.hash_into(&mut h);
+            }
             h.len(player.trade_roads.len());
             for (a, b) in &player.trade_roads {
                 h.u64(a.0);

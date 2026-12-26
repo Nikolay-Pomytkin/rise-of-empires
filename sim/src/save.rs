@@ -366,6 +366,11 @@ impl SimRuntime {
     /// saved would have.
     pub fn restore(saved: &SavedMatch) -> Result<Self, RestoreError> {
         let damaged = |what: &str| RestoreError::Damaged(what.to_owned());
+        saved
+            .setup
+            .rules
+            .validate(saved.setup.victory)
+            .map_err(damaged)?;
         if saved.tick_rate == 0 {
             return Err(damaged("no tick rate"));
         }
