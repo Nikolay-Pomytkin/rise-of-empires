@@ -1,0 +1,3 @@
+[
+ {"name":"Only one active project","file":"client/src/ui/command_card/research.rs","old":"return row.steps.iter().map(|step| (row, step)).collect();","new":"return row.steps.iter().take(1).map(|step| (row, step)).collect();","tests":"client projects_open_together"}
+]
