@@ -233,32 +233,82 @@ fn flight(p: &Painter, at: Pos2, direction: f32) {
     ));
 }
 
+/// A soft particle with the fog, fire and light all batched in one mesh.
+fn puff(mesh: &mut egui::Mesh, center: Pos2, radius: egui::Vec2, color: Color32) {
+    const SIDES: u32 = 16;
+    let first = mesh.vertices.len() as u32;
+    mesh.colored_vertex(center, color);
+    for i in 0..SIDES {
+        let angle = std::f32::consts::TAU * i as f32 / SIDES as f32;
+        let rim = vec2(radius.x * angle.cos(), radius.y * angle.sin());
+        mesh.colored_vertex(center + rim, Color32::TRANSPARENT);
+    }
+    for i in 0..SIDES {
+        mesh.add_triangle(first, first + 1 + i, first + 1 + (i + 1) % SIDES);
+    }
+}
+
 fn impact(p: &Painter, at: Pos2, radius: egui::Vec2, age: f32) {
     let front = (age * 1.3 + 0.08).min(1.);
     let fade = (1. - age / 3.).max(0.);
     let heat = (1. - age * 0.8).max(0.);
-    p.add(Shape::ellipse_filled(
-        at,
-        radius * front,
-        FIRE.gamma_multiply(0.32 * fade),
-    ));
+    let size = radius.y;
+    let mut clouds = egui::Mesh::default();
+    puff(&mut clouds, at, radius * front, FIRE.gamma_multiply(fade));
     p.add(Shape::ellipse_stroke(
         at,
         radius * front,
         (2. + 6. * heat, LIGHT.gamma_multiply(fade)),
     ));
-    for i in 0..16 {
+
+    // Dark smoke lifts behind the flash. The same tick always shows the
+    // same plume, including after a pause, seek or reload.
+    for i in 0..28 {
         let a = i as f32 * 2.4;
-        let v = vec2(a.cos(), a.sin() * 0.55);
-        let pos = at + v * radius.y * (0.25 + 0.32 * front) - vec2(0., age * (16. + i as f32));
-        p.circle_filled(
+        let span = (i * 13 % 29) as f32 / 29.;
+        let up = age * (0.22 + 0.42 * span);
+        let drift = vec2(a.cos() * span, a.sin() * span * 0.55);
+        let pos = at + (drift * (0.15 + front * 0.68) - vec2(0., up)) * size;
+        let width = size * (0.21 + span * 0.22 + age * 0.09);
+        puff(
+            &mut clouds,
             pos,
-            radius.y * (0.11 + age * 0.06),
-            Color32::from_black_alpha((105. * fade) as u8),
+            vec2(width, width),
+            Color32::from_rgb(46, 33, 33).gamma_multiply(0.76 * fade),
         );
-        p.circle_filled(pos, radius.y * 0.135 * heat, FIRE.gamma_multiply(heat));
+        let fire = pos + vec2(0., 0.28 * width);
+        puff(
+            &mut clouds,
+            fire,
+            vec2(width, width) * 0.88,
+            FIRE.gamma_multiply(heat),
+        );
     }
-    p.circle_filled(at, radius.y * 0.46 * heat, LIGHT.gamma_multiply(heat));
+    let glow = at - vec2(0., age * 0.17 * size);
+    puff(
+        &mut clouds,
+        glow,
+        vec2(0.85, 0.64) * size,
+        LIGHT.gamma_multiply(heat),
+    );
+    puff(
+        &mut clouds,
+        glow,
+        vec2(0.54, 0.4) * size,
+        Color32::WHITE.gamma_multiply(heat),
+    );
+    p.add(Shape::mesh(clouds));
+
+    for i in 0..24 {
+        let a = i as f32 * 2.4;
+        let v = vec2(a.cos(), a.sin() * 0.58);
+        let travel = size * front * (0.52 + (i * 7 % 13) as f32 * 0.085);
+        let tip = glow + v * travel - vec2(0., heat * age * size);
+        p.line_segment(
+            [tip - v * (travel * heat * 0.26), tip],
+            (1.8, LIGHT.gamma_multiply(heat)),
+        );
+    }
 }
 
 #[cfg(test)]
