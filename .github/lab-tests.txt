@@ -1,0 +1,9 @@
+shared
+shared --ignored opening_sweep
+sim 1/3
+sim 2/3
+sim 3/3
+client
+tools
+fmt
+lint

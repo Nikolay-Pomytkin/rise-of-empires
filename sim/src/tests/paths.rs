@@ -77,6 +77,7 @@ fn an_army_and_another_island() -> (SimRuntime, Vec<EntityId>, (f32, f32)) {
         extra_humans: 1,
         // The tests know the land this seed gives without.
         fair_starts: false,
+        geography: shared::Geography::Original,
         ..SkirmishSetup::default()
     };
     let (mut runtime, bases) = SimRuntime::start_match(TICK_RATE, 31, &setup);
@@ -928,8 +929,10 @@ fn an_army_and_the_far_side(
     kind: UnitType,
     count: usize,
 ) -> (SimRuntime, Vec<EntityId>, (f32, f32)) {
+    // These recorded routes put water between two armies at specific seeds.
     let setup = SkirmishSetup {
         map,
+        geography: shared::Geography::Original,
         ..SkirmishSetup::against_ai(1, AiDifficulty::Peaceful)
     };
     let (mut runtime, bases) = SimRuntime::start_match(TICK_RATE, seed, &setup);
