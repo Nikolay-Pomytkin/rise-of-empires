@@ -201,6 +201,30 @@ mod tests {
     }
 
     #[test]
+    fn missile_orders_survive_the_replay_file() {
+        let mut played = replay();
+        played.orders[0].command = GameCommand::PrepareMissile { silo: EntityId(7) };
+        played.orders[1].command = GameCommand::LaunchMissile {
+            silo: EntityId(7),
+            target: (-3, 2),
+            confirm_final: true,
+        };
+        let stored = Replay::from_bytes(&played.to_bytes()).unwrap();
+        assert!(matches!(
+            stored.orders_at(10)[0].command,
+            GameCommand::PrepareMissile { silo: EntityId(7) }
+        ));
+        assert!(matches!(
+            stored.orders_at(13)[0].command,
+            GameCommand::LaunchMissile {
+                silo: EntityId(7),
+                target: (-3, 2),
+                confirm_final: true
+            }
+        ));
+    }
+
+    #[test]
     fn a_replay_survives_being_stored() {
         let replay = replay();
         assert!(replay.is_sound());
