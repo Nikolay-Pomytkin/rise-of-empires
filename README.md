@@ -262,9 +262,9 @@ The warship bonuses of Elizabeth I, Yi Sun-sin and Peter I apply to both regular
 
 ### Signature units
 
-[See the nine units on the field, with attack animations](docs/reviews/signature-units/).
+[Earlier units in action](docs/reviews/signature-units/) · [Modern Age units in action](docs/reviews/modern-signatures/)
 
-Each empire replaces one tier of a military line. Each signature has its own model, animations and portrait. A gold diamond marks it on training, research and selection cards. Hover for the tradeoff. Use the usual building, hotkey and upgrade. The line keeps its counters and bonuses. The two first-tier replacements are available as soon as the Barracks is ready. For the others, research the upgrade in the table. Advancing the age alone leaves the line unchanged.
+Each empire has two signature units. One replaces an earlier military tier and the other replaces tier 4 in the Modern Age. Each signature has its own model, animations and portrait. A gold diamond marks it on training, research and selection cards. Hover for the tradeoff. Use the usual building, hotkey and upgrade. The line keeps its counters and bonuses. The two first-tier replacements are available as soon as the Barracks is ready. For the others, research the upgrade in the table. Advancing the age alone leaves the line unchanged.
 
 | Empire | Signature unit | Replaces | Available with | Change from that tier |
 |---|---|---|---|---|
@@ -278,7 +278,19 @@ Each empire replaces one tier of a military line. Each signature has its own mod
 | Russian | Streltsy | Rifleman | Enlightenment Age · Riflemen | +7 HP, −0.5 range |
 | Spanish | Tercio Pikeman | Pikeman | Medieval Age · Pikemen | +8 HP, 2 more ticks between attacks |
 
-An upgrade changes existing troops and future recruits together. Troops keep their share of health. The next upgrade ends the specialisation. A player without an empire keeps every ordinary tier. Each second is 20 ticks. The numbers in `assets/data/empires/*.roe` are changes to `assets/data/units.roe`.
+| Empire | Modern signature | Replaces | Modern Age research | Change from tier 4 |
+|---|---|---|---|---|
+| British | Churchill Tank | Tank | Tanks | +1 armour, 2 more ticks between attacks |
+| Chinese | Type 63 Rocket Artillery | Artillery | Artillery | +4 attack, 8 more ticks between attacks |
+| French | Legion Gunner | Machine Gunner | Machine Gunners | +8 HP, 2 more ticks between attacks |
+| Greek | Evzone | Infantry | Infantry | +1 attack, +10 food cost |
+| Japanese | Yamato Battleship | Battleship | Battleships | +4 attack, −0.5 range |
+| Korean | K9 Howitzer | Howitzer | Howitzers | +0.5 range, −1 armour |
+| Roman | Bersagliere | Infantry | Infantry | 2 fewer ticks between attacks, −10 HP |
+| Russian | T-34 | Tank | Tanks | −15 food cost, −10 HP |
+| Spanish | Churruca Destroyer | Destroyer | Destroyers | 3 fewer ticks between main gun shots, −40 HP |
+
+An upgrade changes existing troops and future recruits together. Troops keep their share of health and remaining attack delay, up to the new cooldown. Orders already in the queue keep their price. The next upgrade of the same line ends its earlier specialisation. The Romans and Greeks return to ordinary infantry at tiers 2 and 3 before gaining their Modern Age troops. The other seven empires can field both units together. For example, the British can research Tanks while keeping English Longbowmen at tier 2. Computer opponents follow the same rules. A player without an empire keeps every ordinary tier. Each second is 20 ticks. The numbers in `assets/data/empires/*.roe` are changes to `assets/data/units.roe`.
 
 ### Combat
 

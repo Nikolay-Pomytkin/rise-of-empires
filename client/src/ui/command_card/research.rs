@@ -317,10 +317,10 @@ pub(super) fn lines(
                     tells = format!(
                         "{about}\nUpgrades every unit of this line and all future recruits."
                     );
-                    if let Some(detail) = &to.signature {
+                    if let Some(replacement) = &to.signature {
                         signature = true;
                         tells.push('\n');
-                        tells.push_str(detail);
+                        tells.push_str(&replacement.detail);
                     }
                 }
             }

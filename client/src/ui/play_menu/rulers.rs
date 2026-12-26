@@ -199,7 +199,12 @@ impl Art {
                 .collect();
             let rows = bonuses.iter().map(|g| g.rows.len()).sum::<usize>() as f32;
             let pitch = (84. / rows.max(1.)).clamp(21., 24.);
-            let banner = (64. + rows * pitch).max(148.);
+            // A signature name can wrap. Reserve its measured height even
+            // when the font is taller than the usual distance between rows.
+            let height_of = |g: &std::sync::Arc<egui::Galley>| {
+                (g.rows.len() as f32 * pitch).max(g.size().y / s)
+            };
+            let banner = (64. + bonuses.iter().map(height_of).sum::<f32>()).max(148.);
             self.paint_banner(ui, body.at(0., 0., w, banner));
             title(
                 ui,
@@ -211,7 +216,7 @@ impl Art {
             );
             let mut top = 58.;
             for bonus in bonuses {
-                let r = body.at(38., top, w - 45., bonus.rows.len() as f32 * pitch);
+                let r = body.at(38., top, w - 45., height_of(&bonus));
                 let first = r.left_top() + vec2(-13., pitch / 2.) * s;
                 theme::paint_diamond(p, first, 4. * s, GOLD);
                 p.galley(

@@ -183,9 +183,12 @@ fn each_signature_changes_only_its_own_tier_and_has_a_tradeoff() {
     let empires = data.empires.all_empires();
     assert_eq!(empires.len(), 9);
     for empire in empires {
-        let [spec] = empire.unique_units.as_slice() else {
-            panic!("one per empire")
+        let [first, modern] = empire.unique_units.as_slice() else {
+            panic!("two per empire")
         };
+        assert!(first.tier < 4);
+        assert_eq!(modern.tier, 4);
+        assert_eq!(data.unit_defs.signatures(&empire.id).len(), 2);
         let ruler = Ruler {
             empire: empire.id.clone(),
             leader: empire.leaders[0].id.clone(),
@@ -202,12 +205,25 @@ fn each_signature_changes_only_its_own_tier_and_has_a_tradeoff() {
                 .for_player(RIVAL, base.unit_type, base.tier)
                 .unwrap();
             assert!(std::ptr::eq(base, theirs));
-            if (base.unit_type, base.tier) != (spec.replaces, spec.tier) {
+            let Some(spec) = empire
+                .unique_units
+                .iter()
+                .find(|s| (base.unit_type, base.tier) == (s.replaces, s.tier))
+            else {
                 assert!(std::ptr::eq(ours, base));
                 continue;
-            }
+            };
             assert_eq!(ours.name, spec.name);
-            assert!(ours.signature.as_ref().unwrap().contains(&base.name));
+            let signature = ours.signature.as_ref().unwrap();
+            assert_eq!(signature.art, spec.art);
+            assert!(signature.detail.contains(&base.name));
+            if spec.tier == 4 {
+                assert!(signature.detail.contains("Modern Age"));
+            }
+            assert_eq!(ours.flak, base.flak);
+            assert_eq!(ours.vs_air, base.vs_air);
+            assert_eq!(ours.vs_buildings, base.vs_buildings);
+            assert_eq!(ours.vs_units, base.vs_units);
             assert_eq!(ours.bonus_vs, base.bonus_vs);
             assert_eq!(ours.population, base.population);
             assert_eq!(ours.era(), base.era());
@@ -226,6 +242,53 @@ fn each_signature_changes_only_its_own_tier_and_has_a_tradeoff() {
                 ours.name
             );
         }
+    }
+}
+
+#[test]
+fn each_modern_signature_needs_its_own_upgrade_in_the_modern_age() {
+    use UnitType::*;
+    let data = GameData::embedded();
+    for (empire, unit, name, key) in [
+        ("romans", Infantry, "Bersagliere", "infantry_bersagliere"),
+        ("greeks", Infantry, "Evzone", "infantry_evzone"),
+        ("french", Archer, "Legion Gunner", "archer_legion_gunner"),
+        ("british", Cavalry, "Churchill Tank", "cavalry_churchill"),
+        ("russians", Cavalry, "T-34", "cavalry_t34"),
+        (
+            "chinese",
+            Catapult,
+            "Type 63 Rocket Artillery",
+            "catapult_type63",
+        ),
+        ("koreans", Trebuchet, "K9 Howitzer", "trebuchet_k9"),
+        ("spanish", Warship, "Churruca Destroyer", "warship_churruca"),
+        (
+            "japanese",
+            HeavyWarship,
+            "Yamato Battleship",
+            "heavy_warship_yamato",
+        ),
+    ] {
+        let def = &data.unit_defs.signatures(&EmpireId::new(empire))[1];
+        assert_eq!(
+            (def.unit_type, def.tier, def.name.as_str()),
+            (unit, 4, name)
+        );
+        assert_eq!(def.signature.as_ref().unwrap().art.key(), key);
+        let tree = &data.tech_tree;
+        let tech = tree
+            .techs
+            .iter()
+            .find(|tech| {
+                tech.effects.iter().any(
+                    |e| matches!(e, Effect::UnitUpgrade { unit: kind, tier: 4 } if *kind == unit),
+                )
+            })
+            .unwrap();
+        assert!(!tree.can_research(&tech.id, "industrial_age", &tech.requires));
+        assert!(!tree.can_research(&tech.id, "modern_age", &[]));
+        assert!(tree.can_research(&tech.id, "modern_age", &tech.requires));
     }
 }
 
@@ -373,4 +436,113 @@ fn signatures_on_both_sides_change_the_damage_and_time_between_hits() {
     assert_eq!(health(&restored, target), (42, 52));
     restored.step();
     assert_eq!(health(&restored, target), (32, 52));
+}
+
+#[test]
+fn both_signatures_can_serve_an_opponent_and_survive_a_save() {
+    use super::air::at_tier;
+    use super::empires::ruler;
+    let setup = SkirmishSetup {
+        map: MapKind::Open,
+        goals: false,
+        ..SkirmishSetup::against_ai(1, AiDifficulty::Medium)
+    };
+    // Keep the saved rulers even when the seed would deal someone else.
+    let led = vec![None, Some(ruler("british", "elizabeth"))];
+    let (mut game, bases) = SimRuntime::begin(20, 47, &setup, Some(led));
+    let (x, z) = bases[1].start;
+    game.sim_world_mut()
+        .get_player_mut(RIVAL)
+        .unwrap()
+        .current_age = AgeId::new("modern_age");
+    let bow = spawn_unit_at(&mut game, UnitType::Archer, RIVAL, (x + 5., z));
+    let tank = spawn_unit_at(&mut game, UnitType::Cavalry, RIVAL, (x + 6., z));
+    at_tier(&mut game, RIVAL, UnitType::Archer, 2);
+    at_tier(&mut game, RIVAL, UnitType::Cavalry, 3);
+    game.step();
+    assert_eq!(health(&game, bow), (40, 40));
+    assert_eq!(tier_and_armor(&mut game, tank).0, 3);
+    at_tier(&mut game, RIVAL, UnitType::Cavalry, 4);
+    game.step();
+    assert_eq!(tier_and_armor(&mut game, tank), (4, 5));
+    assert_eq!(health(&game, bow), (40, 40));
+    let text = ron::to_string(&game.save().unwrap()).unwrap();
+    let mut restored = SimRuntime::restore(&ron::from_str(&text).unwrap()).unwrap();
+    for runtime in [&mut game, &mut restored] {
+        assert_eq!(tier_and_armor(runtime, tank), (4, 5));
+        let defs = &runtime.world_mut().resource::<GameData>().unit_defs;
+        assert_eq!(
+            defs.for_player(RIVAL, UnitType::Cavalry, 4).unwrap().name,
+            "Churchill Tank"
+        );
+        assert_eq!(
+            defs.for_player(ME, UnitType::Cavalry, 4).unwrap().name,
+            "Tank"
+        );
+        at_tier(runtime, RIVAL, UnitType::Archer, 3);
+    }
+    for _ in 0..30 {
+        game.step();
+        restored.step();
+        assert_eq!(
+            snapshot(&game).compute_hash(),
+            snapshot(&restored).compute_hash()
+        );
+    }
+    assert_eq!(health(&game, bow), (57, 57));
+    assert_eq!(tier_and_armor(&mut game, tank), (4, 5));
+}
+
+#[test]
+fn a_modern_signature_keeps_old_wounds_cooldown_and_the_price_paid() {
+    let setup = SkirmishSetup {
+        rulers: vec![Some(super::empires::ruler("russians", "peter_the_great"))],
+        goals: false,
+        opening: Opening::Inland,
+        ..Default::default()
+    };
+    let (mut game, bases) = SimRuntime::start_match(20, 301, &setup);
+    let (x, z) = bases[0].start;
+    let stable = super::air::building(&mut game, BuildingType::Stable, ME, (x + 7., z));
+    let tank = spawn_unit_at(&mut game, UnitType::Cavalry, ME, (x + 5., z));
+    {
+        let mut world = game.sim_world_mut();
+        let state = world.get_player_mut(ME).unwrap();
+        state.current_age = AgeId::new("modern_age");
+        state.resources = ResourceBundle::splat(500);
+    }
+    super::air::at_tier(&mut game, ME, UnitType::Cavalry, 4);
+    game.step();
+    assert_eq!(health(&game, tank), (179, 179));
+    game.enqueue_commands(vec![command(
+        2,
+        0,
+        GameCommand::QueueUnit {
+            building: stable,
+            unit_type: UnitType::Cavalry,
+        },
+    )]);
+    game.step();
+    // Recreate an old save with an ordinary Tank and another on order.
+    let mut old = game.save().unwrap();
+    let troop = old.entities.iter_mut().find(|e| e.id == tank.0).unwrap();
+    troop.health = Some(Health {
+        current: 63,
+        max: 189,
+    });
+    troop.combat_stats.as_mut().unwrap().cooldown_remaining = 13;
+    let trainer = old.entities.iter_mut().find(|e| e.id == stable.0).unwrap();
+    let order = &mut trainer.queue.as_mut().unwrap().items[0];
+    assert_eq!(order.cost.food, 165);
+    order.cost.food = 180;
+    let left = order.ticks_remaining;
+    let mut restored = SimRuntime::restore(&old).unwrap();
+    assert_eq!(health(&restored, tank), (179 / 3, 179));
+    let live = restored.save().unwrap();
+    let troop = live.entities.iter().find(|e| e.id == tank.0).unwrap();
+    assert_eq!(troop.combat_stats.as_ref().unwrap().cooldown_remaining, 13);
+    let trainer = live.entities.iter().find(|e| e.id == stable.0).unwrap();
+    let paid = &trainer.queue.as_ref().unwrap().items[0];
+    assert_eq!(paid.cost.food, 180);
+    assert_eq!(paid.ticks_remaining, left);
 }
