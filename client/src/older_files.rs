@@ -188,6 +188,7 @@ mod from_0_14_0 {
                     requirements: false,
                     goals: false,
                     fair_starts: false,
+                    geography: shared::Geography::Original,
                 },
                 color: 6,
             }),

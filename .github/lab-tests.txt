@@ -1,0 +1,5 @@
+mutants 1/1
+shared
+shared --ignored opening_sweep
+sim 1/2
+sim 2/2
