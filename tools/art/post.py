@@ -376,6 +376,11 @@ UNIT_CFG = {
 for _role in ("infantry", "cavalry", "archer", "mounted_archer"):
     for _culture in CULTURES:
         UNIT_CFG[f"{_role}_{_culture}"] = UNIT_CFG[_role]
+for _key in (
+    "infantry_romans", "infantry_greeks", "infantry_japanese", "infantry_spanish",
+    "archer_british", "archer_chinese", "archer_russians", "cavalry_french", "warship_koreans",
+):
+    UNIT_CFG[_key] = UNIT_CFG[_key.split("_")[0]]
 # Aircraft (blender/aircraft.py): nothing on the map stands before one in the
 # air, so they have no silhouettes, and the frames of their clips are not
 # steps in time. Each also gets the shape of its shadow (`planform`).

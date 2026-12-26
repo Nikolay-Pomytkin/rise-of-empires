@@ -797,6 +797,40 @@ for _key, (_rig, *_settings) in UNITS.items():
         PORTRAITS[_key] = (_unit_portrait(_base, _actor), *PORTRAITS[_key][1:])
 
 
+def _register_signatures():
+    # These rigs dress themselves. Keep them out of the culture costume pass.
+    import signature_blades as blades
+    import signature_horse_ship as mounted
+    import signature_ranged as ranged
+
+    def soldier(key, actor, bounds=SOLDIER_BOUNDS, height=1.14, size=0.86, heading=200):
+        UNITS[key] = (actor, SOLDIER_ANIMS, bounds, CITIZEN_SCALE)
+        PORTRAITS[key] = (partial(_soldier_bust, actor, heading), (0, 0, height), size, 6, True)
+
+    soldier("infantry_romans", blades.Legionary)
+    soldier("infantry_greeks", blades.Hoplite, ((-1.6, -1.6, 0), (1.6, 1.6, 2.1)), 1.17, 0.90, 214)
+    soldier("infantry_japanese", blades.Samurai, height=1.095, size=0.84)
+    soldier("infantry_spanish", blades.Tercio, ((-1.65, -1.65, 0), (1.65, 1.65, 2.55)), 1.13, 0.87)
+    soldier("archer_british", ranged.Longbowman, height=1.16)
+    soldier("archer_chinese", ranged.ChuKoNu, height=1.15, size=0.88)
+    soldier("archer_russians", ranged.Streltsy, height=1.12, size=0.89)
+
+    rider = "cavalry_french"
+    UNITS[rider] = (mounted.Gendarme, SOLDIER_ANIMS, ((-1.9, -1.9, 0), (1.9, 1.9, 2.30)), CITIZEN_SCALE)
+    PORTRAITS[rider] = (partial(_rider, mounted.Gendarme, 289), (0.105, -0.105, 1.587), 2.26, 10, True)
+
+    ship = "warship_koreans"
+    UNITS[ship] = (mounted.TurtleShip, {"idle": 6, "sail": 8, "attack": 8},
+                   ((-1.67, -1.67, 0), (1.67, 1.67, 1.52)), 1.0)
+    PORTRAITS[ship] = (partial(_boat_scene, mounted.TurtleShip, "sail", 0.25, 280),
+                       (0, 0, 0.56), 2.78, 20, True)
+    NO_SHADOW.add(ship)
+    WATER_PORTRAITS.add(ship)
+
+
+_register_signatures()
+
+
 # Install one builder for both cameras, after era and culture inheritance.
 # Each port is dressed facing the sea (+X), then turned as a complete scene.
 def _register_quarters():

@@ -402,6 +402,9 @@ pub(super) fn paint_state(ui: &egui::Ui, rect: Rect, picture: Rect, tile: &Tile,
         let red = picture.with_min_y(picture.bottom() - picture.height() * cover);
         painter.rect_filled(red, 0.0, SHORT_RED);
     }
+    if tile.signature {
+        theme::paint_signature(painter, picture);
+    }
     if let Some(count) = tile.badge.filter(|&n| n > 0) {
         let radius = (rect.width() * 0.11).clamp(8.0, 11.0);
         let center = rect.right_top() + vec2(-radius - 2.0, radius + 2.0);

@@ -5,19 +5,80 @@ use shared::{EntityId, EntityType, MapNode, PlayerId, ResourceType, UnitType::*,
 
 pub(super) fn origin(scene: &str) -> Option<(f32, f32)> {
     Some(match scene {
-        "regiments" | "march" | "losses" | "armour" => (0., 0.),
+        "regiments" | "march" | "losses" | "armour" | "signature_blades" | "signature_ranks" => {
+            (0., 0.)
+        }
         "groves" => match std::env::var("ROE_BIOME").as_deref() {
             Ok("winter") => (192., -192.),
             Ok("desert") => (0., 192.),
             _ => (0., 0.),
         },
-        "fleet" => (41., 30.),
+        "fleet" | "signature_fleet" => (41., 30.),
         _ => return None,
     })
 }
 
+/// Stage real rulers and upgrades so a bad owner or tier lookup is visible.
+pub(super) fn signatures(name: &str) -> Option<&'static [&'static str]> {
+    Some(match name {
+        "signature_blades" => &["romans", "greeks", "japanese", "spanish"],
+        "signature_ranks" => &["british", "chinese", "russians", "french"],
+        "signature_fleet" => &["koreans", "koreans"],
+        _ => return None,
+    })
+}
+
+fn signature_scene(names: &[&str], x: f32, z: f32) -> WorldSnapshot {
+    let empires = sim::load_empire_data();
+    let mut world = WorldSnapshot::new(100);
+    for (i, name) in names.iter().enumerate() {
+        let empire = empires.get_empire(&shared::EmpireId::new(*name)).unwrap();
+        let spec = &empire.unique_units[0];
+        let owner = PlayerId(i as u8 + 1);
+        let age = ["classical_age", "medieval_age", "industrial_age"][spec.tier as usize - 1];
+        let mut player = scene_player(owner, age);
+        player.ruler = Some(shared::Ruler {
+            empire: empire.id.clone(),
+            leader: empire.leaders[0].id.clone(),
+        });
+        let line = match spec.replaces {
+            Warship => "galley",
+            Cavalry => "cavalry",
+            Archer => "archer",
+            Infantry => "infantry",
+            _ => unreachable!(),
+        };
+        for k in 2..=spec.tier {
+            player.researched_techs.push(format!("{line}_{k}"));
+        }
+        world.players.push(player);
+        let ship = spec.replaces == Warship;
+        let col = (i as f32 - (names.len() - 1) as f32 * 0.5) * if ship { 3.8 } else { 2.08 };
+        let rows: &[f32] = if ship { &[-0.64] } else { &[0.54, -2.54] };
+        for (j, &row) in rows.iter().enumerate() {
+            let mut unit = scene_piece(
+                EntityId(1 + world.entities.len() as u64),
+                owner,
+                EntityType::Unit(spec.replaces),
+                x + row + col,
+                z + row - col,
+            );
+            unit.facing = Some(match (ship, i % 2, j) {
+                (true, 1, _) => [-1., 0.],
+                (_, _, 1) => [-1., -1.],
+                _ => [0., -1.],
+            });
+            world.entities.push(unit);
+        }
+    }
+    world
+}
+
 pub(super) fn scene(name: &str) -> Option<WorldSnapshot> {
     let (x, z) = origin(name)?;
+    if let Some(names) = signatures(name) {
+        return Some(signature_scene(names, x, z));
+    }
     let mut world = WorldSnapshot::new(100);
     let tier = match std::env::var("ROE_ERA").as_deref() {
         Ok("antiquity") => 1,
@@ -137,14 +198,42 @@ pub(super) fn scene(name: &str) -> Option<WorldSnapshot> {
     Some(world)
 }
 
-/// Remove three columns via the normal snapshot delta. The first remains live.
+/// Feed the review scenes through the normal snapshot delta and animation systems.
 pub(super) fn advance(
     name: &str,
     left: u32,
     sequence: bool,
     session: &mut crate::session::SimSession,
 ) {
-    if sequence && name == "armour" && left == 32 {
+    if sequence && signatures(name).is_some() && left <= 40 {
+        let mut now = session.current.clone().unwrap();
+        now.tick += 1;
+        let rows = if name == "signature_fleet" { 1 } else { 2 };
+        for (i, unit) in now.entities.iter_mut().enumerate() {
+            if rows == 2 && i % 2 == 0 {
+                continue;
+            }
+            if left > 24 {
+                // Leave room to see the drawn bows, muzzle flash and lance.
+                let travel = match unit.entity_type {
+                    EntityType::Unit(Archer) => 0.014,
+                    EntityType::Unit(Cavalry) => 0.032,
+                    EntityType::Unit(Infantry) => 0.04,
+                    _ => 0.026,
+                };
+                let step = if i / rows % 2 == 0 { travel } else { -travel };
+                unit.position[0] += step;
+                unit.position[2] -= step;
+            } else {
+                unit.combat = Some(shared::CombatState {
+                    target: EntityId(1 + (i ^ rows) as u64),
+                    strikes: 1,
+                    in_range: true,
+                });
+            }
+        }
+        session.show(now, false);
+    } else if sequence && name == "armour" && left == 32 {
         // Replace every ID in one frame, just like a fresh spawn.
         let mut now = session.current.clone().unwrap();
         for e in &mut now.entities {

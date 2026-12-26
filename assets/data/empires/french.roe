@@ -56,4 +56,13 @@
             ],
         ),
     ],
+    unique_units: [
+        (
+            name: "Gendarme",
+            replaces: Cavalry,
+            tier: 2,
+            stats: (attack: 1, food: 10),
+            description: "A hard-hitting mounted lancer. Feeding the heavy horses makes a large force costly.",
+        ),
+    ],
 )

@@ -48,16 +48,16 @@ pub(super) fn rank_sheets(
         let now = Drawn {
             kind: unit.kind,
             culture: unit.culture,
-            era: unit.era,
+            look: unit.look,
             anim: unit.anim,
             in_view: view.is_none_or(|view| view.contains(at)),
             behind: behind.contains(&root),
             stands_in: false,
         };
         drawn.insert(now);
-        if let Some(era) = unit.next_era {
+        if let Some(look) = unit.next_look {
             drawn.insert(Drawn {
-                era,
+                look,
                 stands_in: true,
                 ..now
             });
@@ -71,7 +71,7 @@ pub(super) fn rank_sheets(
             drawn.insert(Drawn {
                 kind: UnitType::Squadron,
                 culture,
-                era,
+                look: crate::session::UnitLook::Era(era),
                 anim,
                 in_view: sky.is_none_or(|view| view.contains(at)),
                 behind: false,
@@ -216,7 +216,7 @@ mod tests {
         let world = page.app.world_mut();
         let server = world.resource::<AssetServer>().clone();
         world.resource_scope(|world, mut layouts: Mut<Assets<TextureAtlasLayout>>| {
-            let need = Need::Unit(UnitType::Squadron, Culture::European, 3);
+            let need = Need::Unit(UnitType::Squadron, Culture::European, 3.into());
             let mut art = world.resource_mut::<ArtAssets>();
             art.load_now(&[need].into(), &server, &mut layouts);
         });
