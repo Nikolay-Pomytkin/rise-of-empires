@@ -465,6 +465,19 @@ impl SimRuntime {
         }
         self.app.world_mut().run_schedule(FixedUpdate);
         self.collect_latest_snapshot();
+        if self
+            .latest_snapshot
+            .as_ref()
+            .is_some_and(WorldSnapshot::drawn)
+        {
+            // There is no next tick to discard orders or recompute roads
+            // after buildings fell. A restore computes these immediately.
+            self.app
+                .world_mut()
+                .insert_resource(CommandBuffer::default());
+            self.compute_borders();
+            self.capture_snapshot();
+        }
     }
 
     fn collect_latest_snapshot(&mut self) {

@@ -26,6 +26,7 @@ fn launch(silo: EntityId, target: (i32, i32), confirm_final: bool) -> GameComman
     }
 }
 
+#[track_caller]
 fn restore(game: &mut SimRuntime) -> SimRuntime {
     let text = ron::to_string(&game.save().unwrap()).unwrap();
     let copy = SimRuntime::restore(&ron::from_str(&text).unwrap()).unwrap();
@@ -190,16 +191,26 @@ fn final_launch_needs_fresh_consent_and_draws_only_after_the_blast() {
     assert!(snapshot(&game).missiles.ready(other, game.current_tick()));
     order(&mut game, ME, launch(other, (0, 0), true));
     let impact = game.current_tick() + WARNING_SECONDS * 20;
-    order(&mut game, RIVAL, GameCommand::Resign);
     assert_eq!(snapshot(&game).launches_left(), 0);
     let mut game = restore(&mut game);
+    order(&mut game, RIVAL, GameCommand::Resign);
+    // Resignation removes a city after roads are computed. A restore
+    // recomputes them at once. Compare the full hashes on the next tick.
+    let mut copy = SimRuntime::restore(&game.save().unwrap()).unwrap();
+    game.step();
+    copy.step();
+    assert_eq!(
+        snapshot(&game).compute_hash(),
+        snapshot(&copy).compute_hash()
+    );
     let extra = building(&mut game, BuildingType::MissileSilo, ME, (15., 0.));
     load(&mut game, extra);
     order(&mut game, ME, launch(extra, (0, 0), true));
     assert_eq!(snapshot(&game).missiles.fired, 5);
-    step(&mut game, (WARNING_SECONDS * 20 - 3) as u32);
+    step(&mut game, (WARNING_SECONDS * 20 - 4) as u32);
     assert_eq!(game.current_tick(), impact - 1);
     assert_eq!(snapshot(&game).players[0].status, PlayerStatus::Playing);
+    game.enqueue_for_next_tick(ME, 2, vec![GameCommand::Resign]);
     let last = building(&mut game, BuildingType::Farm, ME, (0., 0.));
     game.step();
     assert!(hp(&game, last).is_none());
@@ -235,4 +246,53 @@ fn a_regular_victory_cancels_pending_strikes_and_an_enemy_cannot_inherit_a_load(
     assert!(snapshot(&game).missiles.strikes.is_empty());
     order(&mut game, ME, GameCommand::PrepareMissile { silo: other });
     assert!(snapshot(&game).missiles.silos.is_empty());
+}
+
+#[test]
+fn a_silo_needs_its_age_and_research_and_one_city_can_only_build_one() {
+    use super::economy::{build, building_at, find_site};
+    let (mut game, bases) = air_match("industrial_age");
+    game.step();
+    let base = &bases[0];
+    let kind = BuildingType::MissileSilo;
+    let first = find_site(&game, base, kind, |_, _| true);
+    let other = find_site(&game, base, kind, |x, z| {
+        (x - first.0).abs() >= 4 || (z - first.1).abs() >= 4
+    });
+    let order_site = build(&base.citizens, kind, first);
+    game.sim_world_mut()
+        .get_player_mut(ME)
+        .unwrap()
+        .researched_techs
+        .push("military_7".into());
+    order(&mut game, ME, order_site.clone());
+    assert!(building_at(&game, first).is_none());
+    {
+        let mut sim = game.sim_world_mut();
+        let p = sim.get_player_mut(ME).unwrap();
+        p.current_age = AgeId::new("modern_age");
+        p.researched_techs.clear();
+    }
+    order(&mut game, ME, order_site.clone());
+    assert!(building_at(&game, first).is_none());
+    game.sim_world_mut()
+        .get_player_mut(ME)
+        .unwrap()
+        .researched_techs
+        .push("military_7".into());
+    order(&mut game, ME, order_site);
+    assert_eq!(
+        building_at(&game, first).unwrap().entity_type,
+        EntityType::Building(kind)
+    );
+    // The foundation already occupies the city's only place.
+    order(&mut game, ME, build(&base.citizens, kind, other));
+    assert_eq!(
+        snapshot(&game)
+            .entities
+            .iter()
+            .filter(|e| e.entity_type == EntityType::Building(kind))
+            .count(),
+        1
+    );
 }
