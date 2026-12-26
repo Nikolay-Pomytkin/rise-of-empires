@@ -992,6 +992,10 @@ def _register_air():
     import aircraft
     import industrial_air
     import modern_air
+    import missile_silo
+
+    STATIC["missile_silo"] = (missile_silo.build, (-1.56, -1.56, 0), (1.56, 1.56, 2.4), True)
+    PORTRAITS["missile_silo"] = (missile_silo.build, (0, 0, 0.85), 3.92, 23, True)
 
     for suffix, place in (("", industrial_air), ("_modern", modern_air)):
         STATIC["airfield" + suffix] = (place.airfield, *place.BOUNDS, True)

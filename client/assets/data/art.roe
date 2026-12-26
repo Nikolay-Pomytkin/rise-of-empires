@@ -388,6 +388,7 @@
         "anti_air_gun_pit_modern": (path: "sprites/buildings/anti_air_gun_pit_modern_{layer}.png", size: (404, 298), anchor: (192.36, 98.68), footprint: 339.4, pick: Some((55, 29, 360, 295))),
         "anti_air_gun_pit_mediterranean": (path: "sprites/buildings/anti_air_gun_pit_{layer}.png", size: (387, 274), anchor: (192.36, 98.68), footprint: 339.4, pick: Some((54, 30, 335, 272))),
         "anti_air_gun_pit_asian": (path: "sprites/buildings/anti_air_gun_pit_{layer}.png", size: (387, 274), anchor: (192.36, 98.68), footprint: 339.4, pick: Some((54, 30, 335, 272))),
+        "missile_silo": (path: "sprites/buildings/missile_silo_{layer}.png", size: (611, 427), anchor: (287.52, 144.76), footprint: 509.1, pick: Some((20, 13, 555, 424))),
     },
     citizen: (
         sheet: "sprites/units/citizen_{anim}_{layer}.png",
@@ -1944,5 +1945,6 @@
         "archer_russians": "sprites/portraits/archer_russians_{layer}.png",
         "cavalry_french": "sprites/portraits/cavalry_french_{layer}.png",
         "infantry_spanish": "sprites/portraits/infantry_spanish_{layer}.png",
+        "missile_silo": "sprites/portraits/missile_silo_{layer}.png",
     },
 )

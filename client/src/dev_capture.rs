@@ -8,6 +8,7 @@
 //! or five gate levels with `gates_row_diag_medieval`. Set ROE_CAPTURE_SEQUENCE=1
 //! for a two-second sequence on `losses`, `march`, `fleet`, `armour`,
 //! `signature_blades`, `signature_ranks` or `signature_fleet`.
+//! `silo_ready`, `silo_warning`, `silo_impact` and `silo_last` stage the missile HUD.
 //! `streets` compares the same lots and farm approach on real terrain.
 //! `hud_citizen+library+army` photographs the lower panels over a real town,
 //! one picture per thing selected: see [`hud`]. `air_card+aim+raid` does the
@@ -701,7 +702,7 @@ mod imp {
     use crate::render::{ArtAssets, MatchArtLoading};
     use crate::session::SimSession;
 
-    /// Gate used in `gate_panel_*` captures (selected in the command card).
+    /// Selected building for the gate and silo command cards.
     pub const PANEL_GATE: EntityId = EntityId(42);
     /// Dockyard selected in the `army_afloat` capture.
     pub const AFLOAT_DOCK: EntityId = EntityId(80);
@@ -960,6 +961,10 @@ mod imp {
         if matches!(scene, "worksites" | "breeze") {
             return vec![(1.0, output.to_path_buf())];
         }
+        if scene.starts_with("silo_") {
+            let scale = if scene == "silo_ready" { 0.52 } else { 1.05 };
+            return vec![(scale, output.to_path_buf())];
+        }
         if scene == "team_colors" {
             return vec![
                 (1.6, parent.join(format!("{stem}_far.{ext}"))),
@@ -1086,6 +1091,7 @@ mod imp {
                     || super::air::is_air(&scene))
                     && std::env::var_os("ROE_CAPTURE_SEQUENCE").is_some(),
                 show_hud: scene.starts_with("gate_panel_")
+                    || scene.starts_with("silo_")
                     || scene == "army_afloat"
                     || super::hud::subjects(&scene).is_some(),
                 window_size,
@@ -1132,6 +1138,7 @@ mod imp {
         ));
         setup.ai_opponents = match capture.as_ref().map(|cfg| cfg.scene.as_str()) {
             Some("team_colors") => 7,
+            Some(name) if name.starts_with("silo_") => 1,
             Some("streets_ai") => {
                 setup.difficulty = shared::AiDifficulty::Hard;
                 1
@@ -1205,6 +1212,9 @@ mod imp {
     }
 
     fn build_scene(name: &str, finished_wings: bool) -> WorldSnapshot {
+        if name.starts_with("silo_") {
+            return silo_scene(name);
+        }
         if let Some(snapshot) = super::field_review::scene(name) {
             return snapshot;
         }
@@ -1287,6 +1297,79 @@ mod imp {
         };
         snapshot.entities.sort_by_key(|entity| entity.id);
         snapshot
+    }
+
+    /// Fixed review snapshots. The warning and the impact use the same target.
+    fn silo_scene(name: &str) -> WorldSnapshot {
+        use shared::{Silo, SiloState, Strike};
+        let rate = u64::from(crate::session::DEFAULT_TICK_RATE);
+        let mut world = WorldSnapshot::new(600 * rate);
+        let owner = PlayerId::PLAYER_1;
+        let enemy = PlayerId(2);
+        let mut player = rich_player_for_scene("modern");
+        player.researched_techs.push("military_7".into());
+        world.players.push(player);
+        world.players.push(super::scene_player(enemy, "modern_age"));
+        let ready = name == "silo_ready";
+        let hit = name == "silo_impact";
+        let state = if ready {
+            SiloState::Preparing {
+                ready_at: world.tick,
+            }
+        } else {
+            world.missiles.fired = if name == "silo_last" {
+                shared::launch_limit(2) as u8
+            } else {
+                1
+            };
+            let impact = if hit {
+                world.tick - rate / 2
+            } else {
+                world.tick + 7 * rate
+            };
+            world.missiles.strikes.push(Strike {
+                silo: PANEL_GATE,
+                owner,
+                target: (5, -5),
+                impact,
+            });
+            SiloState::Reloading {
+                empty_at: impact + (shared::RELOAD_SECONDS - shared::WARNING_SECONDS) * rate,
+            }
+        };
+        world.missiles.silos.push(Silo {
+            id: PANEL_GATE,
+            owner,
+            state,
+        });
+        let data = sim::GameData::embedded();
+        for (id, who, kind, x, z) in [
+            (PANEL_GATE, owner, BuildingType::MissileSilo, -6., 6.),
+            (EntityId(43), owner, BuildingType::AntiAirGun, -4., 3.),
+            (EntityId(44), owner, BuildingType::Barracks, -6., 10.),
+            (EntityId(45), owner, BuildingType::SiegeFactory, -1., 6.),
+            (EntityId(46), enemy, BuildingType::TownCenter, 6., -4.),
+            (EntityId(47), enemy, BuildingType::Market, 5., -10.),
+            (EntityId(48), enemy, BuildingType::Library, 1., -5.),
+            (EntityId(49), enemy, BuildingType::AntiAirGun, 8., -8.),
+        ] {
+            if hit && who == enemy && kind != BuildingType::TownCenter {
+                continue;
+            }
+            let mut e = super::scene_piece(id, who, EntityType::Building(kind), x, z);
+            let hp = data.building_defs.for_type(kind).unwrap().hp;
+            e.health = Some((
+                if hit && who == enemy {
+                    hp.saturating_sub(shared::BLAST_DAMAGE)
+                        .max(shared::city_floor(hp))
+                } else {
+                    hp
+                },
+                hp,
+            ));
+            world.entities.push(e);
+        }
+        world
     }
 
     fn players_for_scene(name: &str) -> Vec<PlayerSnapshot> {
@@ -2314,6 +2397,13 @@ mod imp {
     }
 
     fn scene_camera_focus(scene: &str, entities: &[EntitySnapshot], shot_stem: &str) -> (f32, f32) {
+        if scene.starts_with("silo_") {
+            return if scene == "silo_ready" {
+                (-6., 6.)
+            } else {
+                (-1., -1.)
+            };
+        }
         if let Some(origin) = super::field_review::origin(scene) {
             return origin;
         }
@@ -2712,6 +2802,10 @@ mod imp {
         }
 
         const SCENES: &[&str] = &[
+            "silo_ready",
+            "silo_warning",
+            "silo_last",
+            "silo_impact",
             "gates_row_x",
             "gates_row_z",
             "gates_stair",
