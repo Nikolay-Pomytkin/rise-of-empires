@@ -57,6 +57,14 @@ fn one_payment_one_missile_and_no_blind_or_early_shots() {
     assert_eq!(def.required_age.as_deref(), Some("modern_age"));
     let site = spawn_site(&mut game, &def, ME, (6., 0.));
     let pay = GameCommand::PrepareMissile { silo };
+    assert!(matches!(
+        pay.clone().queued(),
+        GameCommand::PrepareMissile { .. }
+    ));
+    assert!(matches!(
+        launch(silo, (0, 0), false).queued(),
+        GameCommand::LaunchMissile { .. }
+    ));
     order(&mut game, RIVAL, pay.clone());
     order(&mut game, ME, GameCommand::PrepareMissile { silo: site });
     order(
@@ -103,8 +111,10 @@ fn one_payment_one_missile_and_no_blind_or_early_shots() {
     assert!(!game.has_seen(ME, 240, 240));
     order(&mut game, ME, launch(silo, (240, 240), false));
     order(&mut game, RIVAL, launch(silo, (0, 0), false));
+    order(&mut game, ME, launch(silo, (0, 0), true));
     assert_eq!(snapshot(&game).launches_left(), 5);
-    game.enqueue_for_next_tick(ME, 0, vec![launch(silo, (0, 0), false); 2]);
+    let target = (base.start.0 as i32, base.start.1 as i32);
+    game.enqueue_for_next_tick(ME, 0, vec![launch(silo, target, false); 2]);
     game.step();
     assert_eq!(snapshot(&game).launches_left(), 4);
     assert_eq!(snapshot(&game).missiles.strikes.len(), 1);
@@ -116,6 +126,17 @@ fn one_payment_one_missile_and_no_blind_or_early_shots() {
     );
     order(&mut game, ME, GameCommand::PrepareMissile { silo });
     assert_eq!(snapshot(&game).players[0].resources, cost);
+    // Reload takes a full two minutes. Start again with a new payment.
+    let mut game = restore(&mut game);
+    step(&mut game, (RELOAD_SECONDS * 20 - 2) as u32);
+    assert!(snapshot(&game).missiles.state(silo).is_some());
+    game.step();
+    assert!(snapshot(&game).missiles.state(silo).is_none());
+    assert!(snapshot(&game).missiles.strikes.is_empty());
+    order(&mut game, ME, GameCommand::PrepareMissile { silo });
+    assert!(cost.subtract(&MISSILE_COST));
+    assert_eq!(snapshot(&game).players[0].resources, cost);
+    assert_eq!(snapshot(&game).launches_left(), 4);
 }
 
 #[test]

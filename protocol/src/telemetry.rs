@@ -126,7 +126,7 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "is_zero_u16")]
         render_scale_x100: u16,
     },
-    /// A match was won, lost, or left before either.
+    /// A match ended or the player left it.
     MatchEnd {
         number: u32,
         /// `won`, `lost`, `draw` or `left`.
