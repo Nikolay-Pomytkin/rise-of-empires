@@ -641,3 +641,35 @@ fn a_tile_says_in_few_words_what_its_research_does() {
         }
     }
 }
+
+#[test]
+fn upgrade_previews_follow_the_signature_in_both_directions() {
+    let mut session = SimSession::default();
+    let setup = shared::SkirmishSetup {
+        rulers: vec![Some(shared::Ruler {
+            empire: "british".into(),
+            leader: "elizabeth".into(),
+        })],
+        ..Default::default()
+    };
+    session.start_skirmish(20, 1, &setup);
+    let player = &session.current.as_ref().unwrap().players[0];
+    let lines = lines_at(&session, player, BuildingType::Barracks);
+    let step = |id: &str| {
+        &lines
+            .iter()
+            .flat_map(|line| &line.steps)
+            .find(|s| s.id == id)
+            .unwrap()
+            .tile
+    };
+    let bows = step("archer_2");
+    assert!(bows.signature);
+    assert_eq!(bows.about, "Slinger → English Longbowman");
+    assert!(bows.tooltip.contains("Medieval Age"));
+    assert!(bows.tooltip.contains("+0.5 range"));
+    let guns = step("archer_3");
+    assert!(!guns.signature);
+    assert_eq!(guns.about, "English Longbowman → Rifleman");
+    assert_eq!(step("infantry_2").about, "Hoplites become Pikemen");
+}

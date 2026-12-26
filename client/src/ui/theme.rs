@@ -312,6 +312,16 @@ pub fn paint_diamond(painter: &Painter, center: Pos2, radius: f32, color: Color3
     ));
 }
 
+/// A gold lozenge at the foot of a signature unit's shared portrait.
+/// Leave the top corners for hotkeys and counts and the foot for progress.
+pub fn paint_signature(painter: &Painter, picture: Rect) {
+    let r = (picture.height() * 0.14).clamp(4.0, 7.0);
+    let at = picture.left_bottom() + vec2(r + 4.0, -r - 6.0);
+    paint_diamond(painter, at, r + 2.0, palette::INK_DEEP);
+    paint_diamond(painter, at, r, palette::GOLD_BRIGHT);
+    paint_diamond(painter, at, r * 0.45, palette::INK_DEEP);
+}
+
 /// Full-screen sea-chart backdrop: vignette, graticule, and portolan rhumb
 /// lines radiating from two wind roses.
 pub fn paint_atlas_backdrop(ctx: &egui::Context) {
