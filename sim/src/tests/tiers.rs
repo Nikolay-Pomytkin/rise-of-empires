@@ -374,3 +374,58 @@ fn signatures_on_both_sides_change_the_damage_and_time_between_hits() {
     restored.step();
     assert_eq!(health(&restored, target), (32, 52));
 }
+
+#[test]
+fn smoke_every_signature_for_both_leaders() {
+    let data = GameData::embedded();
+    let mut count = 0;
+    for empire in data.empires.all_empires() {
+        let def = data.unit_defs.signature(&empire.id).unwrap();
+        let unit = def.unit_type;
+        let kind = match unit {
+            UnitType::Cavalry => BuildingType::Stable,
+            UnitType::Warship => BuildingType::Dockyard,
+            UnitType::Infantry | UnitType::Archer => BuildingType::Barracks,
+            _ => unreachable!(),
+        };
+        for (i, leader) in empire.leaders.iter().enumerate() {
+            let setup = SkirmishSetup {
+                rulers: vec![Some(Ruler { empire: empire.id.clone(), leader: leader.id.clone() })],
+                goals: false,
+                opening: if i == 0 || unit == UnitType::Warship { Opening::Waterside } else { Opening::Inland },
+                ..Default::default()
+            };
+            let (mut game, bases) = SimRuntime::start_match(20, 12345, &setup);
+            {
+                let mut world = game.sim_world_mut();
+                let player = world.get_player_mut(ME).unwrap();
+                player.resources = ResourceBundle::splat(5000);
+                player.current_age = AgeId::new("modern_age");
+            }
+            super::air::at_tier(&mut game, ME, unit, def.tier);
+            game.step();
+            let (_, building) = finish_at_nearest_site(&mut game, &bases[0], kind);
+            let tick = game.current_tick();
+            game.enqueue_commands(vec![command(tick + 1, 0, GameCommand::QueueUnit { building, unit_type: unit })]);
+            step(&mut game, 2);
+            assert_eq!(super::economy::me(&game).ordered(unit), 1, "{}", def.name);
+            let mut restored = SimRuntime::restore(&game.save().unwrap()).unwrap();
+            for _ in 0..=def.train_time_ticks {
+                game.step();
+                restored.step();
+                assert_eq!(snapshot(&game).compute_hash(), snapshot(&restored).compute_hash(), "{}", def.name);
+            }
+            let id = snapshot(&game).entities.iter().find(|e| e.entity_type == EntityType::Unit(unit) && e.owner == Some(ME)).unwrap().id;
+            assert_eq!(health(&game, id), (def.hp, def.hp), "{}", def.name);
+            assert_eq!(tier_and_armor(&mut game, id), (def.tier, def.armor), "{}", def.name);
+            let entity = game.sim_world_mut().get_bevy_entity(id).unwrap();
+            let stats = game.world_mut().get::<CombatStats>(entity).unwrap();
+            assert_eq!(stats.attack_damage, def.attack, "{}", def.name);
+            assert_eq!(stats.attack_range, def.attack_range, "{}", def.name);
+            assert_eq!(stats.attack_cooldown, def.attack_cooldown_ticks, "{}", def.name);
+            count += 1;
+        }
+    }
+    assert_eq!(count, 18);
+}
+
