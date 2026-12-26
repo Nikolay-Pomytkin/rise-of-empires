@@ -23,6 +23,7 @@
 //! ```
 
 pub mod components;
+pub mod conquest;
 pub mod data;
 pub mod rng;
 pub mod runtime;
