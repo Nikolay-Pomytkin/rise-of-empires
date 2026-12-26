@@ -1,0 +1,4 @@
+sim 1/2
+sim 2/2
+fmt
+lint

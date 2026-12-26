@@ -3267,14 +3267,7 @@ mod tests {
             (MapKind::InlandSea, 4),
             (MapKind::TwinBays, 5),
         ] {
-            // Keep the same twelve detours for the path cache cost comparison.
-            let setup = shared::SkirmishSetup {
-                map: kind,
-                fair_starts: false,
-                geography: shared::Geography::Original,
-                ..Default::default()
-            };
-            let map = GameMap::for_match(&setup, seed, 72);
+            let map = GameMap::generate(kind, seed, 72);
             let (obstacles, roads) = scattered(&map, &mut next);
             let land = map.land_regions();
             let on = |cell: Cell| {
