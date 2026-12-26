@@ -397,6 +397,7 @@ mod tests {
             "barracks",
             "barracks_industrial",
             "barracks_modern",
+            "missile_silo",
             "town_center_asian",
         ] {
             assert!(catalog().contains_key(look));
