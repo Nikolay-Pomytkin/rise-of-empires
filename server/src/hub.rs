@@ -661,6 +661,7 @@ impl Hub {
                 "The server has no room for another lobby.",
             ));
         }
+        validate_settings(settings)?;
         let network = session.network;
         let theirs = self.lobbies.values().filter(|l| l.network == network);
         if theirs.count() >= self.config.max_lobbies_per_address {
@@ -855,6 +856,7 @@ impl Hub {
         if lobby.game.is_some() {
             return Err(IN_PROGRESS);
         }
+        validate_settings(settings)?;
         lobby.settings = clamp(settings);
         let code = self.lobby_of(token).ok_or(NOT_IN_LOBBY)?;
         self.broadcast_lobby(&code);
@@ -882,7 +884,9 @@ impl Hub {
             ));
         }
 
+        validate_settings(lobby.settings)?;
         let setup = SkirmishSetup {
+            rules: lobby.settings.rules,
             map: lobby.settings.map,
             opening: lobby.settings.opening,
             ai_opponents: lobby.ai_count(),
@@ -1205,6 +1209,13 @@ const IN_PROGRESS: Refusal = (ErrorCode::MatchInProgress, "The match has already
 /// The simulation's id for the player in a seat.
 fn player_of(seat: usize) -> PlayerId {
     PlayerId(seat as u8 + 1)
+}
+
+fn validate_settings(settings: LobbySettings) -> Result<(), Refusal> {
+    settings
+        .rules
+        .validate(settings.victory)
+        .map_err(|message| (ErrorCode::BadMessage, message))
 }
 
 fn clamp(settings: LobbySettings) -> LobbySettings {
