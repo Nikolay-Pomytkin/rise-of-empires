@@ -16,6 +16,8 @@ fn start(opponents: u8, difficulty: AiDifficulty) -> SimRuntime {
 fn against_napoleon(map: MapKind, difficulty: AiDifficulty) -> SimRuntime {
     let setup = SkirmishSetup {
         map,
+        // The timing of the first lumber camp depends on this start.
+        geography: Geography::Original,
         ..SkirmishSetup::against_ai(1, difficulty)
     };
     let napoleon = super::empires::ruler("french", "napoleon");
@@ -791,6 +793,8 @@ fn an_opponent_finds_its_rival_before_it_goes_to_war() {
     // leave home before.
     let setup = SkirmishSetup {
         map: MapKind::Riverlands,
+        // Keep the scout's known route and the time limit for that journey.
+        geography: Geography::Original,
         ..SkirmishSetup::against_ai(1, AiDifficulty::Hard)
     };
     let mut runtime = SimRuntime::start_skirmish(20, 12345, &with_usual_rivals(setup)).0;

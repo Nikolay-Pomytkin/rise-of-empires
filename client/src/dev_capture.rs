@@ -2680,12 +2680,14 @@ mod imp {
         #[test]
         fn waterfront_lots_and_boats_fit_the_island_and_light_maps() {
             use shared::{Biome, GameMap, Side};
-            let map = GameMap::generate_for_players(
-                MapKind::Islands,
-                DEV_CAPTURE_SEED,
-                crate::iso::MAP_HALF,
-                5,
-            );
+            let setup = shared::SkirmishSetup {
+                map: MapKind::Islands,
+                ai_opponents: 4,
+                fair_starts: false,
+                geography: shared::Geography::Original,
+                ..Default::default()
+            };
+            let map = GameMap::for_match(&setup, DEV_CAPTURE_SEED, crate::iso::MAP_HALF);
             let scene = build_scene("waterfront", true);
             for piece in scene.entities {
                 let [x, _, z] = piece.position;
