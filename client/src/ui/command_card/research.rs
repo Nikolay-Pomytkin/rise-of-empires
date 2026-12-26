@@ -106,7 +106,9 @@ impl Line {
             Kind::Ages if step.tile.done => Some(format!("Age {}", roman(step.level))),
             Kind::Ages => Some("Next age".to_owned()),
             Kind::Track => Some(format!("{} {}", self.name, roman(step.level))),
-            Kind::Projects { .. } => Some(line_label(shared::LibraryProject::ALL[step.level - 1].track())),
+            Kind::Projects { .. } => Some(line_label(
+                shared::LibraryProject::ALL[step.level - 1].track(),
+            )),
             Kind::Unit | Kind::Alone => None,
         }
     }
@@ -374,9 +376,16 @@ pub(super) fn lines(
         });
     }
     if here == BuildingType::Library {
-        let steps: Vec<_> = shared::LibraryProject::ALL.into_iter().enumerate()
-            .filter_map(|(i, project)| techs.iter().find(|t| t.project() == Some(project))
-                .map(|tech| step(tech, i + 1))).collect();
+        let steps: Vec<_> = shared::LibraryProject::ALL
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, project)| {
+                techs
+                    .iter()
+                    .find(|t| t.project() == Some(project))
+                    .map(|tech| step(tech, i + 1))
+            })
+            .collect();
         if !steps.is_empty() {
             let unlocked = tree.projects_unlocked(&player.current_age.0, &player.researched_techs);
             found.push(Line {
@@ -387,12 +396,17 @@ pub(super) fn lines(
             });
         }
     }
-    found.extend(techs.iter().filter(|t| t.line.is_none() && t.project().is_none()).map(|tech| Line {
-        kind: Kind::Alone,
-        name: tech.name.clone(),
-        hue: hue(here, &tech.name),
-        steps: vec![step(tech, 1)],
-    }));
+    found.extend(
+        techs
+            .iter()
+            .filter(|t| t.line.is_none() && t.project().is_none())
+            .map(|tech| Line {
+                kind: Kind::Alone,
+                name: tech.name.clone(),
+                hue: hue(here, &tech.name),
+                steps: vec![step(tech, 1)],
+            }),
+    );
     found
 }
 
@@ -887,7 +901,11 @@ pub(super) fn card(ui: &mut Ui, menu: f32, shelf: &Shelf, tree: Tree) -> Option<
             width = (menu - button_width(menu)) / tiles.len() as f32 - GAP;
             "Library projects  ·  Research in any order".to_owned()
         } else {
-            let levels = shelf.lines.iter().filter(|line| line.kind == Kind::Track).flat_map(|line| &line.steps);
+            let levels = shelf
+                .lines
+                .iter()
+                .filter(|line| line.kind == Kind::Track)
+                .flat_map(|line| &line.steps);
             let total = levels.clone().count();
             let done = levels.filter(|step| step.tile.done).count();
             format!("Projects  ·  Information Age + all four tracks  ·  {done}/{total}")
@@ -951,12 +969,20 @@ pub(super) fn beside(
 /// When all tracks are done, their places go to the four independent
 /// projects. Until then the age follows the next level of each track.
 pub(super) fn menu_tiles(lines: &[Line]) -> Vec<(&Line, &Step)> {
-    if let Some(row) = lines.iter().find(|line| matches!(line.kind, Kind::Projects { unlocked: true })) {
+    if let Some(row) = lines
+        .iter()
+        .find(|line| matches!(line.kind, Kind::Projects { unlocked: true }))
+    {
         return row.steps.iter().map(|step| (row, step)).collect();
     }
-    let ordinary = lines.iter().filter(|line| !matches!(line.kind, Kind::Projects { .. } | Kind::Ages));
+    let ordinary = lines
+        .iter()
+        .filter(|line| !matches!(line.kind, Kind::Projects { .. } | Kind::Ages));
     let ages = lines.iter().filter(|line| line.kind == Kind::Ages);
-    ordinary.chain(ages).map(|line| (line, line.shown())).collect()
+    ordinary
+        .chain(ages)
+        .map(|line| (line, line.shown()))
+        .collect()
 }
 
 /// A tall tile for each line, its picture over the words.
@@ -1148,7 +1174,10 @@ fn paint_lying(ui: &Ui, rect: Rect, line: &Line, step: &Step, hovered: bool) {
     // them under a price as well, or tiles side by side would differ.
     const BELOW: f32 = 6.0;
     let least = words.height() + 1.0 - name.size().y - cost::glyph(FOOT);
-    let marks = line.steps.len() > 1 && !matches!(line.kind, Kind::Projects { .. }) && heading.is_none() && foot.is_some();
+    let marks = line.steps.len() > 1
+        && !matches!(line.kind, Kind::Projects { .. })
+        && heading.is_none()
+        && foot.is_some();
     let marks = marks && BELOW <= left.min(least);
     let below = if marks { BELOW } else { 0.0 };
     let foot_height = foot.as_ref().map_or(0.0, |foot| foot.size().y);

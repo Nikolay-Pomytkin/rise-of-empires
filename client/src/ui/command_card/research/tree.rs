@@ -196,11 +196,13 @@ fn show_line(ui: &mut Ui, at: &Layout, top: f32, row: usize, line: &Line) -> Opt
             let rect = picture.union(words);
             let (hovered, ordered) = press(ui, rect, step);
             let tile = &step.tile;
-            ui.painter().rect_filled(rect, 0., super::face(tile, hovered));
+            ui.painter()
+                .rect_filled(rect, 0., super::face(tile, hovered));
             paint_step(ui, picture, tile, hovered, true);
             let ink = super::ink(tile, hovered);
             let name = on_two_lines(ui.painter(), &tile.title, 12., words.width() - 2., ink);
-            ui.painter().galley(words.center() - name.rect.center().to_vec2(), name, ink);
+            ui.painter()
+                .galley(words.center() - name.rect.center().to_vec2(), name, ink);
             paint_edge(ui, rect, tile, hovered);
             if ordered {
                 clicked = Some(step.id.clone());

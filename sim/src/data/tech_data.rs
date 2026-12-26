@@ -183,18 +183,22 @@ impl TechTree {
     /// Each Library track offers one level per age. Standalone upgrades
     /// and research at other buildings never contribute to an advance.
     pub fn library_tracks_in<'a>(&'a self, age: &'a str) -> impl Iterator<Item = &'a TechDef> {
-        self.techs.iter().filter(move |tech| {
-            tech.library_level()
-                && self.age_of_tech(tech).id == age
-        })
+        self.techs
+            .iter()
+            .filter(move |tech| tech.library_level() && self.age_of_tech(tech).id == age)
     }
 
     /// Only completed Library levels count. Queues, ages, optional upgrades
     /// and other projects cannot stand in for a skipped level.
     pub fn projects_unlocked(&self, current: &str, researched: &[String]) -> bool {
-        let Some(age) = self.get_age(current) else { return false };
+        let Some(age) = self.get_age(current) else {
+            return false;
+        };
         age.order as usize == self.ages.len()
-            && self.techs.iter().filter(|tech| tech.library_level())
+            && self
+                .techs
+                .iter()
+                .filter(|tech| tech.library_level())
                 .all(|tech| researched.contains(&tech.id))
     }
 
