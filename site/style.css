@@ -175,96 +175,10 @@ picture {
     object-fit: cover;
 }
 
-/* The painting whole, and the name written across its foot. */
-.hero {
-    position: relative;
-    isolation: isolate;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    justify-content: flex-end;
-    min-height: 100vh;
-    min-height: 100svh;
-    padding: 9rem var(--pad) 3.5rem;
-    overflow: hidden;
-}
-
-.hero::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    background: linear-gradient(transparent 26%, rgba(5, 11, 18, .74) 56%, #070d14 84%);
-}
-
-.hero .paint {
-    /* Drawn the same way while it fades as when it is still. */
-    will-change: opacity;
-    height: 84%;
-    object-position: 50% 100%;
-}
-
-.hero h1 {
-    font-size: clamp(3rem, 8.1vw, 9rem);
-    letter-spacing: .01em;
-    line-height: 1;
-    white-space: nowrap;
-    color: #f9d692;
-    background: linear-gradient(#ffeac1 12%, #f9d692 45%, #e3bd75 62%, #d3a35c 88%);
-    -webkit-background-clip: text;
-    background-clip: text;
-    -webkit-text-fill-color: transparent;
-    filter: drop-shadow(0 2px 3px rgba(4, 7, 12, .95)) drop-shadow(0 0 14px rgba(4, 7, 12, .7));
-}
-
-.hero h1 i {
-    font: italic .62em Georgia, serif;
-}
-
-.tagline,
-.lede,
-.release-line {
-    text-shadow: 0 1px 3px #04070c, 0 0 10px rgba(4, 7, 12, .8);
-}
-
-.tagline {
-    margin: .6rem 0 0;
-    font: 1.35rem/1.3 var(--display);
-    color: #f8d28e;
-}
-
-.lede {
-    margin: .35rem 0 0;
-}
-
-.call {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: .8rem 1.6rem;
-    margin-top: 1.5rem;
-}
-
 .actions {
     display: flex;
     flex-wrap: wrap;
     gap: .8rem;
-}
-
-.release-line {
-    margin: 0;
-    font-size: .92rem;
-    color: var(--parchment-dim);
-}
-
-.needs-computer {
-    color: var(--parchment);
-}
-
-@media (any-pointer: fine) {
-    .needs-computer {
-        display: none;
-    }
 }
 
 figure {
@@ -285,17 +199,6 @@ figcaption {
     background: linear-gradient(transparent, rgba(5, 11, 18, .88));
     font: clamp(1.1rem, 2vw, 1.6rem) var(--display);
     color: var(--gold-bright);
-}
-
-/* The match's own panels run along its foot: its name goes under it. */
-.intro figcaption {
-    position: static;
-    padding-top: 1.1rem;
-    background: none;
-}
-
-.intro h2 {
-    padding: clamp(3rem, 7vw, 6rem) var(--pad) clamp(1.5rem, 3vw, 2.5rem);
 }
 
 /* A chapter: one painting, three things to say beside it. */
@@ -330,188 +233,6 @@ figcaption {
 
 .chapter.left .paint {
     object-position: left center;
-}
-
-.chapter.right {
-    justify-content: flex-end;
-}
-
-.chapter.right::before {
-    background: linear-gradient(-90deg, rgba(5, 11, 18, .9), rgba(5, 11, 18, .7) 26rem, transparent 40rem);
-}
-
-.chapter.right .paint {
-    width: 80%;
-    object-position: 85% center;
-    -webkit-mask-image: linear-gradient(90deg, #000 76%, transparent);
-    mask-image: linear-gradient(90deg, #000 76%, transparent);
-}
-
-.feature + .feature {
-    margin-top: 2rem;
-    padding-top: 1.8rem;
-    border-top: 1px solid var(--rule);
-}
-
-.feature h3 {
-    font-size: 2rem;
-}
-
-.feature p {
-    margin: .5rem 0 0;
-}
-
-.reel {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-}
-
-.reel img {
-    height: 33vw;
-    object-fit: cover;
-}
-
-.reel figure:first-child img {
-    object-position: 72% 50%;
-}
-
-.reel figure:last-child img {
-    object-position: 12% 50%;
-}
-
-.reel figcaption {
-    padding: 3.5rem 1.5rem 1.1rem;
-    font-size: clamp(1rem, 1.4vw, 1.35rem);
-}
-
-/* Every ruler at once. */
-.empires {
-    padding: clamp(3.5rem, 8vw, 7rem) 0 0;
-}
-
-.empires h2,
-.empires .section-note {
-    padding-inline: var(--pad);
-}
-
-.empires .section-note {
-    margin-top: .6rem;
-}
-
-.wall {
-    display: grid;
-    grid-template-columns: repeat(9, minmax(0, 1fr));
-    margin-top: 2.2rem;
-}
-
-.empire {
-    display: flex;
-    flex-direction: column;
-    border-left: 1px solid rgba(227, 182, 104, .2);
-    padding-bottom: 2rem;
-}
-
-.empire:first-child {
-    border: 0;
-}
-
-.leaders img {
-    display: block;
-    width: 100%;
-    height: auto;
-}
-
-.empire h3 {
-    padding: 1rem .8rem 0;
-    font-size: 1.15rem;
-}
-
-.empire p {
-    margin: .3rem 0 0;
-    padding: 0 .8rem;
-    font-size: .92rem;
-    color: var(--gold);
-}
-
-.download {
-    position: relative;
-    isolation: isolate;
-    display: flex;
-    flex-direction: column;
-    justify-content: flex-end;
-    min-height: 100vh;
-    padding: 45vh var(--pad) 3rem;
-}
-
-.download::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    background: linear-gradient(transparent 14%, rgba(5, 11, 18, .85) 48%, rgba(5, 11, 18, .96));
-}
-
-.download .paint {
-    object-position: 50% 0;
-}
-
-.download-grid {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    margin: 1.6rem 0;
-    border-block: 1px solid var(--rule);
-}
-
-.download-card {
-    padding: 1.5rem 1.8rem 1.6rem;
-    border-left: 1px solid var(--rule);
-}
-
-.download-card:first-child {
-    border: 0;
-    padding-left: 0;
-}
-
-.download-card:last-child {
-    padding-right: 0;
-}
-
-.download-card h3 {
-    font-size: 1.8rem;
-}
-
-.download-card .button {
-    display: block;
-    padding-inline: .5rem;
-}
-
-.download-grid:has(.detected) .download-card:not(.detected) .button:not([aria-disabled='true']) {
-    background: rgba(6, 14, 23, .6);
-    border-color: rgba(255, 225, 166, .6);
-    color: var(--gold-bright);
-    font-weight: 400;
-}
-
-.platform-detail {
-    margin: .1rem 0 1rem;
-    color: var(--parchment-dim);
-}
-
-.file-meta {
-    margin: .6rem 0 0;
-    font-size: .92rem;
-    color: var(--gold);
-}
-
-.hint {
-    margin: .5rem 0 0;
-    font-size: .95rem;
-    color: var(--parchment-dim);
-}
-
-.hint em {
-    font-style: normal;
-    color: var(--parchment);
 }
 
 /* The top of a page of the wiki, of the privacy policy and of the terms. */
@@ -588,54 +309,6 @@ footer p {
         max-width: none;
     }
 
-    .chapter .words {
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 1.8rem;
-    }
-
-    .feature + .feature {
-        margin: 0;
-        padding: 0;
-        border: 0;
-    }
-
-    .feature h3 {
-        font-size: 1.6rem;
-    }
-
-    .signin .words {
-        display: block;
-    }
-
-    .wall {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-
-    .empire {
-        border: 0;
-    }
-
-    .leaders {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-    }
-
-    .download-grid {
-        grid-template-columns: 1fr;
-    }
-
-    .download-card,
-    .download-card:first-child,
-    .download-card:last-child {
-        padding: 1.4rem 0;
-        border: 0;
-    }
-
-    .download-card + .download-card {
-        border-top: 1px solid var(--rule);
-    }
-
     .topbar nav {
         gap: .9rem;
         font-size: .88rem;
@@ -656,16 +329,6 @@ footer p {
         display: block;
     }
 
-    .feature + .feature {
-        margin-top: 2rem;
-        padding-top: 1.8rem;
-        border-top: 1px solid var(--rule);
-    }
-
-    .feature h3 {
-        font-size: 2rem;
-    }
-
     .topbar nav a:not(.nav-play) {
         display: none;
     }
@@ -674,68 +337,9 @@ footer p {
         display: block;
     }
 
-    .hero {
-        padding-top: 8.5rem;
-    }
-
-    .hero h1 {
-        font-size: 15vw;
-        line-height: .95;
-        white-space: normal;
-    }
-
-    .hero .paint {
-        height: 64%;
-        object-position: 58% 0;
-    }
-
-    .hero::before {
-        background: linear-gradient(transparent 12%, rgba(5, 11, 18, .72) 36%, #070d14 62%);
-    }
-
     .actions,
     .actions .button {
         width: 100%;
-    }
-
-    .reel {
-        grid-template-columns: 1fr;
-    }
-
-    .reel img {
-        height: auto;
-    }
-
-    figcaption {
-        padding: 2rem var(--pad) .8rem;
-    }
-
-    .wall {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 0 2px;
-    }
-
-    .empire {
-        padding-bottom: 1.4rem;
-    }
-
-    .empire:last-child {
-        grid-column: 1 / -1;
-    }
-
-    .download {
-        min-height: 0;
-        padding-top: 52vw;
-    }
-
-    .download .paint {
-        height: 90vw;
-    }
-
-    .download::before {
-        bottom: auto;
-        height: 91vw;
-        background: linear-gradient(transparent 20%, rgba(7, 13, 20, .8) 66%, #070d14 92%);
     }
 
     .banner {
