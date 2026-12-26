@@ -388,6 +388,7 @@
         "anti_air_gun_pit_modern": (path: "sprites/buildings/anti_air_gun_pit_modern_{layer}.png", size: (404, 298), anchor: (192.36, 98.68), footprint: 339.4, pick: Some((55, 29, 360, 295))),
         "anti_air_gun_pit_mediterranean": (path: "sprites/buildings/anti_air_gun_pit_{layer}.png", size: (387, 274), anchor: (192.36, 98.68), footprint: 339.4, pick: Some((54, 30, 335, 272))),
         "anti_air_gun_pit_asian": (path: "sprites/buildings/anti_air_gun_pit_{layer}.png", size: (387, 274), anchor: (192.36, 98.68), footprint: 339.4, pick: Some((54, 30, 335, 272))),
+        "ancient_ruins": (path: "sprites/resources/ancient_ruins.png", size: (380, 412), anchor: (161.80, 76.40), footprint: 339.4, pick: Some((3, 11, 320, 409))),
     },
     citizen: (
         sheet: "sprites/units/citizen_{anim}_{layer}.png",

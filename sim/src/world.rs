@@ -120,6 +120,10 @@ impl MapNodes {
     }
 }
 
+/// Small enough to snapshot whole. Sites are never removed or reordered.
+#[derive(Resource, Default)]
+pub struct Ruins(pub Vec<shared::Ruin>);
+
 /// The rare resource sites on the map, in id order: everything
 /// `scenario::scatter_rares` placed. Like [`MapNodes`], they never change,
 /// so they are kept here once and left out of the snapshots

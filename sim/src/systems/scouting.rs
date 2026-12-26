@@ -524,6 +524,8 @@ pub fn exploration_system(
     territory: Res<TerritoryMap>,
     game_data: Res<GameData>,
     mut exploration: ResMut<Exploration>,
+    mut ruins: ResMut<crate::Ruins>,
+    tick: Res<crate::TickScheduler>,
     moved: Query<
         (&Owner, &SimPosition, Option<&Unit>, Option<&Building>),
         // A unit promoted to a tier that sees further looks again.
@@ -543,7 +545,12 @@ pub fn exploration_system(
     if fresh || territory.is_changed() {
         exploration.see_territory(&territory.0);
     }
-    let lookers: Vec<_> = if fresh {
+    // A stationary observer can also see a cache being taken.
+    let taken = ruins
+        .0
+        .iter()
+        .any(|site| site.pickup.is_some_and(|p| p.tick == tick.tick()));
+    let lookers: Vec<_> = if fresh || taken {
         everyone.iter().collect()
     } else {
         moved.iter().collect()
@@ -562,6 +569,7 @@ pub fn exploration_system(
         };
         if let Some(sight) = sight {
             exploration.see(owner.player_id, pos.x, pos.z, sight);
+            ruins.look(owner.player_id, pos.x, pos.z, sight);
         }
     }
     // A finished wonder, and the land right around it, is seen by everyone.
@@ -576,6 +584,7 @@ pub fn exploration_system(
         };
         for &id in sim_world.players.keys() {
             exploration.see(PlayerId(id), pos.x, pos.z, radius);
+            ruins.look(PlayerId(id), pos.x, pos.z, radius);
         }
     }
     // The Cosmodrome's holder sees the whole map, and has seen it from then
@@ -583,6 +592,7 @@ pub fn exploration_system(
     for &id in sim_world.players.keys() {
         if modifiers.get(PlayerId(id)).reveals_map {
             exploration.see_all(PlayerId(id));
+            ruins.look(PlayerId(id), 0.0, 0.0, f32::INFINITY);
         }
     }
 }
@@ -678,6 +688,7 @@ fn plan(
     reach: f32,
     claimed: &[((i32, i32), f32)],
     skipped: &BTreeSet<(i32, i32)>,
+    caches: &[(i32, i32)],
 ) -> Option<Plan> {
     if !seen.on_map(start) {
         return None;
@@ -703,6 +714,15 @@ fn plan(
         }
         let tile = seen.tile_at(index);
         let (cx, cz) = seen.cell_of(tile);
+        // Take a discovered cache within this search before another look.
+        // The flood already rules out blocked and unreachable sites.
+        if caches.contains(&tile)
+            && !skipped.contains(&(cx, cz))
+            && !claimed.iter().any(|&(goal, _)| goal == tile)
+        {
+            best = Some((0, steps, index));
+            break;
+        }
         if near[cz as usize * seen.cells + cx as usize]
             && !skipped.contains(&(cx, cz))
             && seen.reveals(tile, reach, claimed)
@@ -787,6 +807,7 @@ pub fn explore_system(
     map: Res<WorldMap>,
     obstacles: Res<Obstacles>,
     exploration: Res<Exploration>,
+    ruins: Res<crate::Ruins>,
     game_data: Res<GameData>,
     mut scouts: Scouts,
     mut scratch: Local<PlanScratch>,
@@ -828,8 +849,16 @@ pub fn explore_system(
         };
         let sight = sight_of(unit);
         let reach = (sight - STANDING_SLACK).max(1.0);
-        // A goal is done with once nothing new would be seen from it.
-        let goal = explorer.goal.filter(|&goal| seen.reveals(goal, reach, &[]));
+        let discovered =
+            |site: &shared::Ruin| seen.has(site.tile) && !site.known_empty(owner.player_id);
+        // Keep walking to a cache even after seeing all the land around it.
+        let goal = explorer.goal.filter(|&goal| {
+            seen.reveals(goal, reach, &[])
+                || ruins
+                    .0
+                    .iter()
+                    .any(|site| site.tile == goal && discovered(site))
+        });
         if explorer.goal.is_some() && goal.is_none() {
             explorer.stalls = 0;
             explorer.retried = false;
@@ -860,6 +889,12 @@ pub fn explore_system(
         let domain = mobility.map_or(Domain::Land, |m| m.0);
         let start = tile_of(pos.x, pos.z);
         // How many tiles the looking reached, for what it cost.
+        let caches: Vec<_> = ruins
+            .0
+            .iter()
+            .filter(|s| discovered(s))
+            .map(|s| s.tile)
+            .collect();
         let mut tiles = 0;
         let mut look = |claimed: &[((i32, i32), f32)]| {
             let found = plan(
@@ -872,6 +907,7 @@ pub fn explore_system(
                 reach,
                 claimed,
                 &explorer.skipped,
+                &caches,
             );
             tiles += scratch.reached.len();
             found
@@ -1141,6 +1177,7 @@ mod tests {
             11.0,
             &[],
             &none,
+            &[],
         )
         .expect("somewhere to go");
         // Two tiles on, a look would reach past the 12 already seen. It
@@ -1162,6 +1199,7 @@ mod tests {
             11.0,
             &[],
             &none,
+            &[],
         );
         assert_eq!(again, Some(found));
 
@@ -1177,7 +1215,8 @@ mod tests {
                 Domain::Land,
                 11.0,
                 &[],
-                &none
+                &none,
+                &[],
             ),
             None
         );
@@ -1215,6 +1254,7 @@ mod tests {
             5.0,
             &[],
             &none,
+            &[],
         )
         .expect("the patch can be reached");
         assert!(found.steps as usize > LEG, "{found:?}");
@@ -1238,6 +1278,7 @@ mod tests {
                     5.0,
                     &[],
                     &none,
+                    &[],
                 );
                 let again = plan(
                     &mut kept,
@@ -1249,6 +1290,7 @@ mod tests {
                     5.0,
                     &[],
                     &none,
+                    &[],
                 );
                 assert_eq!(fresh, again, "{start:?}");
             }
@@ -1266,6 +1308,7 @@ mod tests {
             5.0,
             &[],
             &skipped,
+            &[],
         )
         .expect("another place to stand");
         assert_ne!(seen.cell_of(elsewhere.goal), seen.cell_of(found.goal));
@@ -1287,7 +1330,8 @@ mod tests {
             Domain::Land,
             3.0,
             &[],
-            &none
+            &none,
+            &[],
         )
         .is_some());
         // Wall the scout in: every tile around it is solid.
@@ -1306,7 +1350,8 @@ mod tests {
                 Domain::Land,
                 3.0,
                 &[],
-                &none
+                &none,
+                &[],
             ),
             None
         );
@@ -1323,6 +1368,7 @@ mod tests {
             3.0,
             &[],
             &none,
+            &[],
         )
         .unwrap();
         // Any way out starts through the gap, so nowhere above it is as
@@ -1348,6 +1394,7 @@ mod tests {
             3.0,
             &[],
             &none,
+            &[],
         ) {
             assert!(map.is_land(found.goal.0 as f32, found.goal.1 as f32));
         }
@@ -1361,6 +1408,7 @@ mod tests {
             3.0,
             &[],
             &none,
+            &[],
         );
         assert!(rowing.is_some(), "the sea is still to be seen");
     }

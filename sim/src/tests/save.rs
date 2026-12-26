@@ -173,6 +173,51 @@ fn orders_that_wait_carry_over() {
 }
 
 #[test]
+fn a_bell_carries_over_during_the_walk_and_stay() {
+    let (mut runtime, base) =
+        SimRuntime::start_skirmish(TICK_RATE, 9, &setup(MapKind::Open, 0, AiDifficulty::Medium));
+    let city = base.town_center;
+    runtime.capture_snapshot();
+    let (_, farm) = super::economy::finish_at_nearest_site(&mut runtime, &base, BuildingType::Farm);
+    let me = PlayerId::PLAYER_1;
+    runtime.enqueue_commands(vec![
+        StampedCommand::new(
+            1,
+            me,
+            1,
+            GameCommand::Work {
+                entities: base.citizens.clone(),
+                building: farm,
+            },
+        ),
+        StampedCommand::new(2, me, 2, GameCommand::TownBell { city }),
+        StampedCommand::new(60, me, 3, GameCommand::AllClear { city }),
+    ]);
+    let id = base.citizens[0];
+    let activity = |r: &SimRuntime| {
+        super::combat::entity(r, id)
+            .unwrap()
+            .citizen
+            .clone()
+            .unwrap()
+    };
+    runtime.step();
+    runtime.step();
+    assert_eq!(
+        activity(&runtime).activity,
+        shared::CitizenActivity::ToShelter
+    );
+    let runtime = carried_on_from(runtime, &[2], 38);
+    assert_eq!(
+        activity(&runtime).activity,
+        shared::CitizenActivity::Sheltered
+    );
+    let runtime = carried_on_from(runtime, &[40], 20);
+    assert_eq!(activity(&runtime).building, Some(farm));
+    carried_on_from(runtime, &[60], 40);
+}
+
+#[test]
 fn units_waiting_for_their_paths_carry_over() {
     // More searching asked for than a player gets at once: saved with some
     // of the army waiting its turn and the player's searching spent, the

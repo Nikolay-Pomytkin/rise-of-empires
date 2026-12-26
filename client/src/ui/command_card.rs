@@ -860,15 +860,39 @@ pub fn ui_command_card(
                     let who = worker_word(&session, workers);
                     (call_back_tile(&who, out.len(), free), free)
                 });
+                // The two places beside Train Citizen belong to this city.
+                let bell = trainer
+                    .filter(|e| {
+                        !tutorial.running()
+                            && e.entity_type == EntityType::Building(BuildingType::TownCenter)
+                            && e.construction.is_none()
+                            && e.assimilating.is_none()
+                    })
+                    .and_then(|e| {
+                        let info = session.info.as_ref()?;
+                        let capacity = shared::shelter_capacity(info.city_types(e.id), |age| {
+                            info.tech_tree().age_reached(&player.current_age.0, age)
+                        });
+                        Some(bell_tiles(snapshot, me, e.id, capacity))
+                    });
                 let shown: Vec<&Tile> = tiles
                     .iter()
                     .map(|(_, tile)| tile)
+                    .chain(bell.iter().flat_map(|(_, tiles)| tiles))
                     .chain(let_out.iter())
                     .chain(call_back.iter().map(|(tile, _)| tile))
                     .collect();
-                heading_at(ui, places.head, "Train");
+                let heading = bell.as_ref().map_or("Train", |(title, _)| title.as_str());
+                heading_at(ui, places.head, heading);
                 let click = floating::tiles(ui, &places, &shown);
                 match click {
+                    Some(TileClick::Primary(index)) if bell.is_some() && index >= tiles.len() => {
+                        order = Some(if index == tiles.len() {
+                            GameCommand::TownBell { city: *building }
+                        } else {
+                            GameCommand::AllClear { city: *building }
+                        });
+                    }
                     Some(TileClick::Primary(index)) if index == tiles.len() => {
                         if let_out.as_ref().is_some_and(|tile| tile.enabled) {
                             order = Some(GameCommand::Ungarrison {
@@ -1649,6 +1673,46 @@ fn call_back_tile(who: &str, out: usize, free: usize) -> Tile {
         mark: Some(Mark::CallBack),
         ..Default::default()
     }
+}
+
+/// Both HUD layouts use the same three places and the same heading. Keep
+/// the count there even when there is only room for the marks on the tiles.
+fn bell_tiles(
+    snapshot: &WorldSnapshot,
+    me: PlayerId,
+    city: EntityId,
+    capacity: u32,
+) -> (String, [Tile; 2]) {
+    let (mut inside, mut coming) = (0, 0);
+    for unit in snapshot.entities.iter().filter(|e| e.owner == Some(me)) {
+        let Some(task) = unit.citizen.as_ref().filter(|c| c.building == Some(city)) else {
+            continue;
+        };
+        match task.activity {
+            shared::CitizenActivity::ToShelter => coming += 1,
+            shared::CitizenActivity::Sheltered => inside += 1,
+            _ => {}
+        }
+    }
+    let status = format!("{inside}/{capacity} inside · {coming} coming");
+    let held = inside + coming;
+    let bell = Tile {
+        title: "Town Bell".into(),
+        subtitle: if held >= capacity { "Full".into() } else { format!("{} free", capacity - held) },
+        tooltip: format!("{status}. Call the nearest citizens in this city. Builders and repair crews stay at work. Those called stop earning as they run. The city gains 1 armor while anyone is inside."),
+        enabled: held < capacity,
+        mark: Some(Mark::Bell),
+        ..Default::default()
+    };
+    let clear = Tile {
+        title: "All Clear".into(),
+        subtitle: format!("{inside} inside"),
+        tooltip: format!("{status}. Call off the runners and let everyone out. Citizens return to their former workplaces if places are free."),
+        enabled: held > 0,
+        mark: Some(Mark::LetOut),
+        ..Default::default()
+    };
+    (status, [bell, clear])
 }
 
 /// A castle's card: how many soldiers are inside, its arrows, its border.
@@ -3028,7 +3092,8 @@ mod tests {
                 && def
                     .work
                     .is_some_and(|work| work.workers != UnitType::Citizen);
-            let tiles = def.trains.len() + if inside { 2 } else { 0 };
+            let bell = def.building_type == BuildingType::TownCenter;
+            let tiles = def.trains.len() + if inside || bell { 2 } else { 0 };
             assert!(tiles <= floating::PLACES, "{} has {tiles}", def.name);
         }
     }
@@ -3049,6 +3114,45 @@ mod tests {
         assert!(whole.contains_rect(places.side) && whole.contains_rect(places.queue()));
         assert!(whole.contains_rect(places.note(3, true)));
         assert!(!places.note(1, true).intersects(places.tile(0)));
+    }
+
+    #[test]
+    fn bell_tiles_fit_beside_training_and_include_reserved_places() {
+        let (mut game, bases) = sim::SimRuntime::start_match(20, 17, &Default::default());
+        let me = PlayerId(1);
+        let city = bases[0].town_center;
+        game.capture_snapshot();
+        let (_, idle) = bell_tiles(game.get_snapshot().unwrap(), me, city, 4);
+        assert!(idle[0].enabled && !idle[1].enabled);
+        game.enqueue_for_next_tick(me, 0, vec![GameCommand::TownBell { city }]);
+        game.step();
+        let (title, active) = bell_tiles(game.get_snapshot().unwrap(), me, city, 4);
+        assert_eq!(title, "0/4 inside · 3 coming");
+        assert_eq!(active[0].subtitle, "1 free");
+        let train = Tile {
+            title: "Citizen".into(),
+            ..Default::default()
+        };
+        for size in [vec2(336., 143.), vec2(560., 200.)] {
+            let places = Places::of(egui::Rect::from_min_size(egui::Pos2::ZERO, size), size.x);
+            for n in [1, 2] {
+                let mut picked = None;
+                click_card(
+                    size,
+                    places.tile(n).center(),
+                    egui::PointerButton::Primary,
+                    |ui| {
+                        let places = Places::of(ui.available_rect_before_wrap(), size.x);
+                        if let Some(TileClick::Primary(index)) =
+                            floating::tiles(ui, &places, &[&train, &active[0], &active[1]])
+                        {
+                            picked = Some(index);
+                        }
+                    },
+                );
+                assert_eq!(picked, Some(n));
+            }
+        }
     }
 
     #[test]

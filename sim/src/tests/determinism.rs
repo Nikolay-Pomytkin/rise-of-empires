@@ -201,6 +201,7 @@ fn test_snapshot_hash_consistency() {
         }],
         sim_digest: 0,
         market: MarketPrices::default(),
+        ruins: vec![],
         waiting: vec![],
     };
 
@@ -245,6 +246,7 @@ fn test_snapshot_hash_different() {
         }],
         sim_digest: 0,
         market: MarketPrices::default(),
+        ruins: vec![],
         waiting: vec![],
     };
 
@@ -398,6 +400,7 @@ fn full_snapshot() -> WorldSnapshot {
         }],
         sim_digest: 0,
         market: MarketPrices::default(),
+        ruins: vec![],
         waiting: vec![WaitingOrders {
             unit: EntityId::new(1),
             orders: vec![UnitOrder::AttackMove { x: 4.0, z: 8.0 }],
@@ -409,8 +412,14 @@ fn full_snapshot() -> WorldSnapshot {
 #[test]
 fn hash_covers_every_snapshot_field() {
     type Edit = fn(&mut WorldSnapshot);
-    let edits: [(&str, Edit); 43] = [
+    let edits: [(&str, Edit); 44] = [
         ("tick", |s| s.tick += 1),
+        ("ancient ruins", |s| {
+            s.ruins.push(Ruin {
+                tile: (12, -24),
+                pickup: None,
+            })
+        }),
         ("entity type", |s| {
             s.entities[0].entity_type = EntityType::Unit(UnitType::Infantry)
         }),

@@ -226,6 +226,10 @@ impl Feedback {
             };
             if unit.owner != Some(me)
                 || unit.inside.is_some()
+                || unit
+                    .citizen
+                    .as_ref()
+                    .is_some_and(|task| task.activity == CitizenActivity::ToShelter)
                 || !matches!(unit.entity_type, EntityType::Unit(_))
             {
                 return false;
@@ -312,7 +316,7 @@ fn destination(
     } else if let Some(task) = &unit.citizen {
         if !matches!(
             task.activity,
-            CitizenActivity::ToSite | CitizenActivity::ToWork
+            CitizenActivity::ToSite | CitizenActivity::ToWork | CitizenActivity::ToShelter
         ) {
             return None;
         }

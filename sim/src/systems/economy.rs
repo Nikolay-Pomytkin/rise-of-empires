@@ -269,6 +269,10 @@ pub fn citizen_system(
     >,
 ) {
     for (entity, owner, pos, mut task, move_target, velocity, combat) in citizens.iter_mut() {
+        // The bell admits citizens at the walls and handles blocked routes.
+        if matches!(task.task, Task::Shelter { .. }) {
+            continue;
+        }
         let Some(building) = task.building() else {
             continue;
         };
@@ -1120,8 +1124,10 @@ pub fn death_system(
     };
     let mut dead: Vec<(EntityId, Entity, PlayerId, UnitType)> = units
         .iter()
-        .filter(|(.., health, inside)| {
-            health.is_dead() || inside.is_some_and(|inside| lost(inside.0))
+        .filter(|(_, _, _, unit, health, inside)| {
+            // The bell puts citizens outside even if the city is gone.
+            health.is_dead()
+                || (unit.unit_type != UnitType::Citizen && inside.is_some_and(|i| lost(i.0)))
         })
         .map(|(entity, sim_entity, owner, unit, ..)| {
             (sim_entity.id, entity, owner.player_id, unit.unit_type)

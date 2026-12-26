@@ -205,6 +205,9 @@ pub struct SavedMatch {
     pub command_sequence: u64,
     pub dropped_late: u64,
     pub seen: SavedSeen,
+    /// Older matches had no caches. Do not introduce any under a town.
+    #[serde(default)]
+    pub ruins: Vec<shared::Ruin>,
     pub opponents: Vec<SavedOpponent>,
     /// How much path searching each player's units are behind by
     /// ([`PathWork`]). A match saved before there was such a thing has none.
@@ -356,6 +359,7 @@ impl SimRuntime {
             command_sequence,
             dropped_late,
             seen: world.resource::<Exploration>().saved(),
+            ruins: world.resource::<crate::Ruins>().0.clone(),
             opponents: world.resource::<AiPlayers>().saved(),
             path_work: world.resource::<PathWork>().saved(),
             entities,
@@ -385,6 +389,18 @@ impl SimRuntime {
         if world_digest(world) != saved.world {
             return Err(RestoreError::OtherWorld);
         }
+
+        let mut ruins = world.resource_mut::<crate::Ruins>();
+        if !saved.ruins.is_empty()
+            && !ruins
+                .0
+                .iter()
+                .map(|r| r.tile)
+                .eq(saved.ruins.iter().map(|r| r.tile))
+        {
+            return Err(RestoreError::OtherWorld);
+        }
+        ruins.0.clone_from(&saved.ruins);
 
         // Ids are counted up from 1, and what stands where is kept by 32
         // bits of them (`Obstacles`). No match gets anywhere near that many.

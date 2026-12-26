@@ -88,6 +88,10 @@ pub enum CitizenActivity {
     ToWork,
     /// Working in a building (farming, chopping, mining).
     Working,
+    /// Answering a town bell. The city is in `CitizenState::building`.
+    ToShelter,
+    /// Safe inside the city until the all clear.
+    Sheltered,
 }
 
 /// A citizen's task, for animation and the selection panel.
@@ -343,6 +347,66 @@ impl PlayerSnapshot {
     }
 }
 
+/// A walkable landmark. Until a player sees the empty site they can
+/// still remember the cache, even if another player has taken it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ruin {
+    pub tile: (i32, i32),
+    pub pickup: Option<Pickup>,
+}
+
+/// What actually fit into storage. The low eight bits of `witnesses`
+/// correspond to seats 1 through 8, including anyone who came by later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pickup {
+    pub player: PlayerId,
+    pub tick: u64,
+    pub food: u32,
+    pub wood: u32,
+    pub witnesses: u8,
+}
+
+impl Ruin {
+    pub const SUPPLIES: ResourceBundle = ResourceBundle {
+        food: 25,
+        wood: 25,
+        ..ResourceBundle::ZERO
+    };
+
+    pub fn at(&self) -> (f32, f32) {
+        (self.tile.0 as f32, self.tile.1 as f32)
+    }
+
+    /// A cache keeps the same space as a rare resource site while it
+    /// stands. Seeing it looted frees that land for the player.
+    pub fn ground(&self, viewer: PlayerId) -> Option<crate::Occupant> {
+        let (x, z) = self.at();
+        (!self.known_empty(viewer)).then_some(crate::Occupant {
+            x,
+            z,
+            size: crate::SITE_SIZE,
+            kind: crate::OccupantKind::Rare,
+            owner: None,
+            claimed: false,
+        })
+    }
+
+    /// Only the player who searched the ruins sees a reward.
+    pub fn collected_since(&self, player: PlayerId, tick: u64) -> Option<Pickup> {
+        self.pickup.filter(|p| p.player == player && p.tick > tick)
+    }
+
+    pub fn known_empty(&self, viewer: PlayerId) -> bool {
+        self.pickup
+            .is_some_and(|p| p.witnesses & Self::seat(viewer) != 0)
+    }
+
+    pub fn seat(player: PlayerId) -> u8 {
+        1u8.checked_shl(u32::from(player.0.wrapping_sub(1)))
+            .unwrap_or(0)
+    }
+}
+
 /// Complete snapshot of the world state
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorldSnapshot {
@@ -365,6 +429,9 @@ pub struct WorldSnapshot {
     /// and travel whole each time.
     #[serde(default)]
     pub waiting: Vec<crate::WaitingOrders>,
+    /// In placement order, including those already visited.
+    #[serde(default)]
+    pub ruins: Vec<Ruin>,
 }
 
 impl WorldSnapshot {
@@ -376,6 +443,7 @@ impl WorldSnapshot {
             sim_digest: 0,
             market: crate::market::MarketPrices::default(),
             waiting: Vec::new(),
+            ruins: Vec::new(),
         }
     }
 
@@ -578,6 +646,23 @@ impl WorldSnapshot {
                 for order in &unit.orders {
                     order.hash_into(&mut h);
                 }
+            }
+        }
+
+        // A tutorial or a match from before caches keeps the old hash.
+        if !self.ruins.is_empty() {
+            h.u8(0xB4);
+            h.len(self.ruins.len());
+            for ruin in &self.ruins {
+                h.i32(ruin.tile.0);
+                h.i32(ruin.tile.1);
+                h.option(ruin.pickup, |h, p| {
+                    h.u8(p.player.0);
+                    h.u64(p.tick);
+                    h.u32(p.food);
+                    h.u32(p.wood);
+                    h.u8(p.witnesses);
+                });
             }
         }
 

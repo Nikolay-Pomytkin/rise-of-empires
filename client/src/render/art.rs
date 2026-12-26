@@ -3539,6 +3539,7 @@ mod tests {
             }
         }
         // A merchant camped at a rare, and every rare's site and portrait.
+        assert!(manifest.sprites.contains_key("ancient_ruins"));
         assert!(manifest.sprites.contains_key("merchant_camp"));
         assert!(manifest.sprites.contains_key(shared::HIDDEN_ART));
         for rare in shared::Rare::ALL {

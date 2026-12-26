@@ -1745,6 +1745,8 @@ fn status_line(entity: &EntitySnapshot, names: &Names) -> Option<String> {
             CitizenActivity::Building => "Building",
             CitizenActivity::ToWork => "Heading to work",
             CitizenActivity::Working => "Working",
+            CitizenActivity::ToShelter => "Seeking shelter",
+            CitizenActivity::Sheltered => "Sheltered",
         }
         .to_owned(),
     )

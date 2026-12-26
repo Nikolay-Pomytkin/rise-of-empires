@@ -415,7 +415,9 @@ fn economy(data: &Data) -> Page {
             in_words(shared::MAJOR_CITY_TYPES as u32),
             lot = town_center.footprint,
         ),
-        "Only finished, settled buildings in the city count. The city itself, walls and gates do not count. A building in overlapping districts belongs to the nearest city of its owner. A city shrinks if it loses enough types. Its footprint and bonuses stay the same.".to_owned(),
+        "Only finished, settled buildings in the city count. The city itself, walls and gates do not count. A building in overlapping districts belongs to the nearest city of its owner. A city shrinks if it loses enough types. Its footprint stays the same.".to_owned(),
+        "Select a settled city and use <strong>Town Bell</strong> beside Train Citizen to call its nearest citizens. Small, Large and Major cities shelter 4, 6 and 8 people. Construction and repair crews stay at work. Citizens stop earning as they run and are safe only once inside. The city gains 1 armor while occupied.".to_owned(),
+        "<strong>All Clear</strong> calls off anyone still running and lets everyone out. Citizens return to their former workplaces if a place is still free. A new order on the way to shelter cancels that citizen’s call.".to_owned(),
         format!(
             "At most {} at first, and one more per level of <a href=\"technologies.html#civic\">Civic</a> research at a library.",
             super::base_city_limit()
@@ -1097,6 +1099,13 @@ fn maps(data: &Data) -> Page {
         ),
         "Fish are most plentiful along the coasts.".to_owned(),
     ]));
+
+    let supplies = shared::Ruin::SUPPLIES;
+    let _ = writeln!(
+        body,
+        "<h2 id=\"ruins\">Ancient ruins</h2>\n<p>Look beyond your borders for a pair of broken stone columns. Select a land unit and right-click the ruins. The first arrival finds up to {} food and {} wood, as much as fits in storage. Scouts on Explore can visit ruins you have discovered. A site searched by a rival out of sight stays on your map until you see it again.</p>",
+        supplies.food, supplies.wood
+    );
 
     body.push_str("<h2 id=\"climate\">Climate</h2>\n<p>Each map has temperate grassland, snow and desert, laid out from the seed. Temperate land always lies between snow and desert, and on an islands map each island is one climate. Climate is only looks: it never changes land, water, starts or resources.</p>\n");
 

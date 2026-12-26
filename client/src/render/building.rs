@@ -58,7 +58,11 @@ pub fn occupants(session: &SimSession) -> Vec<Occupant> {
         owner: None,
         claimed: false,
     });
-    buildings.chain(nodes).chain(rares).collect()
+    let ruins = snapshot
+        .ruins
+        .iter()
+        .filter_map(|site| site.ground(session.player));
+    buildings.chain(nodes).chain(rares).chain(ruins).collect()
 }
 
 /// Every resource node a workplace has claimed (lumber camps' trees).

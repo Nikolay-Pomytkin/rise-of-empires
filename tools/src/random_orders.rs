@@ -78,6 +78,8 @@ fn name(command: &GameCommand) -> &'static str {
         GameCommand::AttackMove { .. } => "AttackMove",
         GameCommand::Garrison { .. } => "Garrison",
         GameCommand::Ungarrison { .. } => "Ungarrison",
+        GameCommand::TownBell { .. } => "TownBell",
+        GameCommand::AllClear { .. } => "AllClear",
         GameCommand::Trade { .. } => "Trade",
         GameCommand::ReachAge { .. } => "ReachAge",
         GameCommand::Delete { .. } => "Delete",
@@ -96,7 +98,7 @@ fn name(command: &GameCommand) -> &'static str {
 }
 
 /// Every order's [`name`].
-pub const ORDERS: [&str; 29] = [
+pub const ORDERS: [&str; 31] = [
     "Move",
     "Work",
     "Build",
@@ -112,6 +114,8 @@ pub const ORDERS: [&str; 29] = [
     "AttackMove",
     "Garrison",
     "Ungarrison",
+    "TownBell",
+    "AllClear",
     "Trade",
     "ReachAge",
     "Delete",
@@ -494,6 +498,12 @@ impl View<'_> {
                 builders: self.crowd(dice, me, citizens),
                 from: self.tile(dice, me),
                 to: self.tile(dice, me),
+            },
+            175 => GameCommand::TownBell {
+                city: self.building(dice, me, |b| b == BuildingType::TownCenter),
+            },
+            176 => GameCommand::AllClear {
+                city: self.building(dice, me, |b| b == BuildingType::TownCenter),
             },
             180..=184 => {
                 let sites = self.owned(me).filter(|e| e.construction.is_some());

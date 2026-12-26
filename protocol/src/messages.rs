@@ -267,6 +267,12 @@ mod tests {
         roundtrip_client(ClientMessage::Command(GameCommand::Ungarrison {
             building: EntityId(12),
         }));
+        roundtrip_client(ClientMessage::Command(GameCommand::TownBell {
+            city: EntityId(12),
+        }));
+        roundtrip_client(ClientMessage::Command(GameCommand::AllClear {
+            city: EntityId(12),
+        }));
         for stance in shared::Stance::ALL {
             roundtrip_client(ClientMessage::Command(GameCommand::SetStance {
                 entities: vec![EntityId(4), EntityId(u64::MAX)],
