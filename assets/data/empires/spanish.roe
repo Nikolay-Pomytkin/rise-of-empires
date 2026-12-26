@@ -57,4 +57,13 @@
             ],
         ),
     ],
+    unique_units: [
+        (
+            name: "Tercio Pikeman",
+            replaces: Infantry,
+            tier: 2,
+            stats: (hp: 8, cooldown: 2),
+            description: "Deep ranks of pikes can absorb more punishment. Their measured drill leaves longer gaps between thrusts.",
+        ),
+    ],
 )

@@ -58,20 +58,11 @@
     ],
     unique_units: [
         (
-            id: "hoplite",
-            name: "Hoplite",
-            replaces: Some(Infantry),
-            stats: (
-                health: 70,
-                attack: 8,
-                defense: 12,
-                speed: 4.4,
-                range: 1.0,
-                category: Infantry,
-            ),
-            cost: (food: 40, wood: 0, stone: 0),
-            train_time: 28,
-            description: "Heavy infantry armed with spear and large shield. Excels in defensive formations.",
+            name: "Greek Hoplite",
+            replaces: Infantry,
+            tier: 1,
+            stats: (armor: 1, hp: -8),
+            description: "Broad shields blunt repeated light blows. Heavy hits cut through a smaller health reserve.",
         ),
     ],
     unique_buildings: [

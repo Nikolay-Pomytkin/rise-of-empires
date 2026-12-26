@@ -3,8 +3,8 @@
 //! An empire gives its players a look (its [`Culture`]), city names, a
 //! little more to start with and bonuses for the whole match; its leader
 //! gives two more. Bonuses are [`Effect`]s, as a technology's or a wonder's
-//! are, and the sim adds them to each player's modifiers. Unique units and
-//! buildings are in the data but not yet in the game.
+//! are, and the sim adds them to each player's modifiers. A signature unit replaces
+//! one tier of a military line. Unique buildings are still unused.
 
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +18,66 @@ use crate::resources::{ResourceBundle, ResourceType};
 pub struct Ruler {
     pub empire: EmpireId,
     pub leader: LeaderId,
+}
+
+/// The field rig, card portrait and wiki illustration share one key.
+/// Compact enough to store per sprite. Never serialised or sent on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SignatureArt {
+    Legionary,
+    Hoplite,
+    Samurai,
+    Tercio,
+    Longbowman,
+    ChuKoNu,
+    Streltsy,
+    Gendarme,
+    TurtleShip,
+}
+
+impl SignatureArt {
+    pub const ALL: [Self; 9] = [
+        Self::Legionary,
+        Self::Hoplite,
+        Self::Samurai,
+        Self::Tercio,
+        Self::Longbowman,
+        Self::ChuKoNu,
+        Self::Streltsy,
+        Self::Gendarme,
+        Self::TurtleShip,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Legionary => "infantry_romans",
+            Self::Hoplite => "infantry_greeks",
+            Self::Samurai => "infantry_japanese",
+            Self::Tercio => "infantry_spanish",
+            Self::Longbowman => "archer_british",
+            Self::ChuKoNu => "archer_chinese",
+            Self::Streltsy => "archer_russians",
+            Self::Gendarme => "cavalry_french",
+            Self::TurtleShip => "warship_koreans",
+        }
+    }
+}
+
+impl EmpireId {
+    pub fn signature_art(&self) -> Option<SignatureArt> {
+        Some(match self.0.as_str() {
+            "romans" => SignatureArt::Legionary,
+            "greeks" => SignatureArt::Hoplite,
+            "japanese" => SignatureArt::Samurai,
+            "spanish" => SignatureArt::Tercio,
+            "british" => SignatureArt::Longbowman,
+            "chinese" => SignatureArt::ChuKoNu,
+            "russians" => SignatureArt::Streltsy,
+            "french" => SignatureArt::Gendarme,
+            "koreans" => SignatureArt::TurtleShip,
+            _ => return None,
+        })
+    }
 }
 
 /// The look an empire's buildings and citizens share.
@@ -67,7 +127,7 @@ pub struct EmpireDef {
     /// What its players start with on top of everyone's stock.
     #[serde(default)]
     pub starting_resources: ResourceBundle,
-    /// Unique units: in the data, not yet in the game.
+    /// One signature unit per playable empire.
     #[serde(default)]
     pub unique_units: Vec<UniqueUnitDef>,
     /// Unique buildings: in the data, not yet in the game.
@@ -131,59 +191,29 @@ impl Default for LeaderDef {
     }
 }
 
-/// Unique unit that an empire can build
+/// One military tier, using its usual training building, art and counters.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UniqueUnitDef {
-    /// Identifier for this unique unit
-    pub id: String,
-    /// Display name
     pub name: String,
-    /// Which standard unit this replaces (if any)
-    pub replaces: Option<UnitType>,
-    /// Base stats for this unit
+    pub replaces: UnitType,
+    pub tier: u8,
     pub stats: UniqueUnitStats,
-    /// Cost to produce
-    pub cost: ResourceBundle,
-    /// Training time in ticks
-    pub train_time: u32,
-    /// Description of what makes this unit special
     pub description: String,
 }
 
-/// Stats for a unique unit
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Signed changes to the ordinary tier. Everything else is inherited.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct UniqueUnitStats {
-    pub health: u32,
+    pub hp: i32,
     pub attack: i32,
-    pub defense: i32,
-    pub speed: f32,
+    pub armor: i32,
     pub range: f32,
-    /// Unit category for bonus calculations
-    pub category: UnitCategory,
-}
-
-impl Default for UniqueUnitStats {
-    fn default() -> Self {
-        Self {
-            health: 50,
-            attack: 5,
-            defense: 2,
-            speed: 3.0,
-            range: 1.0,
-            category: UnitCategory::Infantry,
-        }
-    }
-}
-
-/// Categories of units for bonus calculations
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum UnitCategory {
-    Infantry,
-    Cavalry,
-    Ranged,
-    Siege,
-    Naval,
-    Citizen,
+    /// Ticks between attacks. A negative change means faster fire.
+    pub cooldown: i32,
+    /// Food paid when ordered.
+    pub food: i32,
 }
 
 /// Unique building that an empire can construct

@@ -341,7 +341,7 @@ pub fn production_system(
         // At its owner's tier (`promotion_system` moves it on if research
         // finishing this tick raises it).
         let tier = modifiers.get(player_id).tier(unit_type);
-        let Some(def) = game_data.unit_defs.for_tier(unit_type, tier) else {
+        let Some(def) = game_data.unit_defs.for_player(player_id, unit_type, tier) else {
             bevy_log::warn!("no unit definition for {unit_type:?}; nothing spawned");
             continue;
         };

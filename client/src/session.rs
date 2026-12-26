@@ -116,6 +116,20 @@ fn checked(requirements: &[shared::Requirement], holdings: &shared::Holdings) ->
         .collect()
 }
 
+/// A signature replaces exactly one tier. Keep its art key separate from
+/// the era used for sound, terrain, buildings and other units.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum UnitLook {
+    Era(u8),
+    Signature(shared::SignatureArt),
+}
+
+impl From<u8> for UnitLook {
+    fn from(era: u8) -> Self {
+        Self::Era(era)
+    }
+}
+
 /// How a player's things look and what their units are: the era of their
 /// age, and the tier research has brought each unit type to.
 #[derive(Debug, Clone, Default)]
@@ -126,6 +140,8 @@ struct Looks {
     /// The era each unit type is drawn in ([`MatchInfo::look_era`]), which
     /// is asked for several times a frame.
     drawn_in: [u8; UnitType::ALL.len()],
+    /// Also kept before the upgrade so its research card can preview it.
+    signature: Option<(UnitType, u8, shared::SignatureArt)>,
 }
 
 impl Looks {
@@ -141,6 +157,7 @@ impl Looks {
             largest_city: CitySize::unlocked(&data.tech_tree, age),
             tiers,
             drawn_in: looks,
+            signature: None,
         }
     }
 }
@@ -286,9 +303,20 @@ impl MatchInfo {
     /// A unit type as `owner` has it: at the tier their research has
     /// brought it to, as of the last snapshot.
     pub fn unit_def_of(&self, owner: Option<PlayerId>, unit: UnitType) -> Option<&sim::UnitDef> {
-        self.data
-            .unit_defs
-            .for_tier(unit, self.tier_of(owner, unit))
+        self.unit_at(owner, unit, self.tier_of(owner, unit))
+    }
+
+    /// Also used to preview the tiers on either side of an upgrade.
+    pub fn unit_at(
+        &self,
+        owner: Option<PlayerId>,
+        unit: UnitType,
+        tier: u8,
+    ) -> Option<&sim::UnitDef> {
+        match owner {
+            Some(owner) => self.data.unit_defs.for_player(owner, unit, tier),
+            None => self.data.unit_defs.for_tier(unit, tier),
+        }
     }
 
     /// The tier `owner` has `unit` at (1 for nobody's).
@@ -308,6 +336,28 @@ impl MatchInfo {
             || drawn_in(&self.data, unit, 1, 1),
             |looks| looks.drawn_in[unit as usize],
         )
+    }
+
+    pub fn signature_art(
+        &self,
+        owner: Option<PlayerId>,
+        unit: UnitType,
+        tier: u8,
+    ) -> Option<shared::SignatureArt> {
+        let (kind, required, key) = self.looks.get(&owner?)?.signature?;
+        ((unit, tier) == (kind, required)).then_some(key)
+    }
+
+    pub fn unit_look(&self, owner: Option<PlayerId>, unit: UnitType) -> UnitLook {
+        let Some(looks) = owner.and_then(|id| self.looks.get(&id)) else {
+            return UnitLook::Era(self.look_era(owner, unit));
+        };
+        if let Some((kind, tier, name)) = looks.signature {
+            if unit == kind && looks.tiers.get(&kind).copied().unwrap_or(1) == tier {
+                return UnitLook::Signature(name);
+            }
+        }
+        UnitLook::Era(looks.drawn_in[unit as usize])
     }
 
     /// Every era a player's units are drawn in ([`Self::look_era`]): their
@@ -539,6 +589,13 @@ impl MatchInfo {
     /// center claims land, as far as its owner's research reaches and its
     /// city's castle pushes it, as in the sim's `territory_system`.
     pub(crate) fn observe(&mut self, snapshot: &WorldSnapshot) {
+        self.data.unit_defs.set_rulers(
+            &self.data.empires,
+            snapshot
+                .players
+                .iter()
+                .filter_map(|p| Some((p.id, p.ruler.as_ref()?))),
+        );
         // Every player's modifiers, once: their borders, era and tiers.
         let mods: BTreeMap<PlayerId, sim::Modifiers> = snapshot
             .players
@@ -550,18 +607,22 @@ impl MatchInfo {
                 )
             })
             .collect();
-        self.looks = snapshot
-            .players
-            .iter()
-            .map(|player| {
-                let tiers = mods
-                    .get(&player.id)
-                    .map(|mods| mods.unit_tiers.clone())
-                    .unwrap_or_default();
-                let looks = Looks::new(&self.data, &player.current_age.0, tiers);
-                (player.id, looks)
-            })
-            .collect();
+        self.looks =
+            snapshot
+                .players
+                .iter()
+                .map(|player| {
+                    let tiers = mods
+                        .get(&player.id)
+                        .map(|mods| mods.unit_tiers.clone())
+                        .unwrap_or_default();
+                    let mut looks = Looks::new(&self.data, &player.current_age.0, tiers);
+                    looks.signature = self.data.unit_defs.player_signature(player.id).and_then(
+                        |(empire, def)| Some((def.unit_type, def.tier, empire.signature_art()?)),
+                    );
+                    (player.id, looks)
+                })
+                .collect();
         let reach = |owner: PlayerId| {
             mods.get(&owner)
                 .map(sim::Modifiers::reach)
@@ -964,7 +1025,7 @@ impl SimSession {
         info.chronicle = chronicle;
         match scene {
             "army_afloat" => place_army_on_water(info.map(), &mut snapshot),
-            "waterfront" | "streets" | "streets_ai" | "fleet" | "groves" => {} // Already placed on the actual map.
+            "waterfront" | "streets" | "streets_ai" | "fleet" | "signature_fleet" | "groves" => {} // Already placed on the actual map.
             _ if crate::dev_capture::hud::in_a_match(scene) => {}
             _ => place_dev_capture_on_land(info.map(), &mut snapshot),
         }

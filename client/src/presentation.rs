@@ -26,7 +26,7 @@ use crate::render::{
     layers, place_bars, spawn_doodads, spawn_terrain_chunks, team_rgb, ArtAssets, CitizenAnim,
     DoodadAssets, PlacementGhost, ShownBars, TerrainAssets, TerrainChunk, SQUARE_RING_LINE,
 };
-use crate::session::SimSession;
+use crate::session::{SimSession, UnitLook};
 
 mod arrivals;
 mod casualties;
@@ -109,12 +109,9 @@ pub(crate) struct CitizenVisual {
     /// stride. A stride clip follows distance instead, and never this.
     pace: f32,
     culture: Culture,
-    /// The era of its tier, kept up to date: a promoted unit's look, where
-    /// the art has one.
-    era: u8,
-    /// The era it is about to be drawn in, once there is any of that look to
-    /// draw (a sheet can be a while on its way).
-    next_era: Option<u8>,
+    /// Keep the previous outfit until the promoted one has arrived.
+    look: UnitLook,
+    next_look: Option<UnitLook>,
     /// Nothing of its look is here yet, so it stays as it was last drawn.
     held: bool,
     /// Blows struck, as last seen: a new one starts the attack over.
@@ -129,7 +126,7 @@ impl CitizenVisual {
 
     /// The sheets for this unit, while its culture's art is loaded.
     fn looks<'a>(&self, art: &'a ArtAssets) -> Option<&'a crate::render::CitizenArt> {
-        art.unit(self.kind, self.culture, self.era)
+        art.unit(self.kind, self.culture, self.look)
     }
 
     /// A land unit can switch to a rowboat without changing its unit type.
@@ -611,6 +608,10 @@ pub fn sync_presentation(
         // was loaded is drawn again once it is, and a building whose owner
         // reached an era with a look of its own in another.
         let era = era_of(session.info.as_ref(), entity);
+        let look = match (entity.entity_type, session.info.as_ref()) {
+            (EntityType::Unit(kind), Some(info)) => info.unit_look(entity.owner, kind),
+            _ => UnitLook::Era(era),
+        };
         let new_look = |link: &VisualLink| {
             link.era != era
                 && (camped(entity) || !matches!(entity.entity_type, EntityType::Unit(_)))
@@ -783,6 +784,7 @@ pub fn sync_presentation(
                 biome,
                 waterside,
                 era,
+                look,
                 building_variant,
                 revealed,
                 body_alpha,
@@ -835,17 +837,17 @@ pub fn sync_presentation(
             if let (Some((mut citizen, mut anchor)), Some(art)) = (citizen, art.as_deref()) {
                 // Promoted: the new tier's look, from the frame on that
                 // there is any of it to draw.
-                let promoted = (citizen.era != era).then_some(era);
-                if citizen.next_era != promoted {
-                    citizen.next_era = promoted;
+                let promoted = (citizen.look != look).then_some(look);
+                if citizen.next_look != promoted {
+                    citizen.next_look = promoted;
                 }
                 if promoted.is_some()
                     && art
-                        .unit(citizen.kind, citizen.culture, era)
+                        .unit(citizen.kind, citizen.culture, look)
                         .is_none_or(crate::render::CitizenArt::any_here)
                 {
-                    citizen.era = era;
-                    citizen.next_era = None;
+                    citizen.look = look;
+                    citizen.next_look = None;
                     sprite.color = mount_tint(citizen.kind, era, entity.id);
                 }
                 let on_water = session
@@ -1206,8 +1208,10 @@ fn animate_citizen(
     citizen.strikes = strikes;
     let mut anim = match citizen.kind {
         // Striking: soldiers have an attack of their own, citizens swing
-        // their axes, galleys hold still and loose arrows.
-        _ if foe.is_some() && !on_water => {
+        // their axes. Only armed ships with their own clip fire afloat.
+        _ if foe.is_some()
+            && (!on_water || (watercraft(citizen.kind) && looks.has(CitizenAnim::Attack))) =>
+        {
             if let Some(foe) = foe {
                 if opted {
                     aim(citizen, foe - shown);
@@ -1536,6 +1540,7 @@ fn spawn_visual(
     biome: shared::Biome,
     waterside: Option<shared::Side>,
     era: u8,
+    look: UnitLook,
     building_variant: Option<&'static str>,
     revealed: bool,
     body_alpha: f32,
@@ -1569,7 +1574,7 @@ fn spawn_visual(
         // Its planes are put on by `aircraft::make_planes`.
         EntityType::Unit(_) if entity.air.is_some() => None,
         EntityType::Unit(unit) if !camped => {
-            art.and_then(|art| Some((unit, art.unit(unit, culture, era)?)))
+            art.and_then(|art| Some((unit, art.unit(unit, culture, look)?)))
         }
         _ => None,
     };
@@ -1653,8 +1658,8 @@ fn spawn_visual(
                     still_for: 1.0,
                     pace: 0.0,
                     culture,
-                    era,
-                    next_era: None,
+                    look,
+                    next_look: None,
                     held: false,
                     strikes: entity.combat.map_or(0, |c| c.strikes),
                 },

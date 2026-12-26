@@ -434,10 +434,15 @@ impl SimRuntime {
             }
             // Base speed is cached in saves. Use the current tier's value
             // so existing units travel at the same pace as new recruits.
-            if let Some(unit) = &mut restored.unit {
+            if let (Some(unit), Some(owner)) = (&mut restored.unit, &restored.owner) {
                 let defs = &world.resource::<crate::GameData>().unit_defs;
-                if let Some(def) = defs.for_tier(unit.unit_type, unit.tier) {
+                if let Some(def) = defs.for_player(owner.player_id, unit.unit_type, unit.tier) {
                     unit.move_speed = def.speed;
+                    // Older saves have this line's ordinary combat numbers.
+                    // Orders already paid for keep their actual cost and time.
+                    if let Some(hp) = restored.health.as_mut().filter(|_| def.signature.is_some()) {
+                        crate::systems::apply_tier(unit, hp, restored.combat_stats.as_mut(), def);
+                    }
                 }
             }
             let mut entity = world.spawn(SimEntity::new(id));

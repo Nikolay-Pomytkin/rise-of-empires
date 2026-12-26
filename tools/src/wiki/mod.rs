@@ -679,6 +679,28 @@ mod tests {
     }
 
     #[test]
+    fn every_signature_is_explained_on_its_empire_and_unit_pages() {
+        let (data, pages) = (Data::load(), &wiki().pages);
+        for empire in &data.empires {
+            let def = data.game.unit_defs.signature(&empire.id).unwrap();
+            let base = data
+                .game
+                .unit_defs
+                .for_tier(def.unit_type, def.tier)
+                .unwrap();
+            for page in [
+                &pages["empires.html"],
+                &pages[&catalogue::empire_page(empire)],
+                &pages[unit_page(def.unit_type)],
+            ] {
+                assert!(page.contains(&esc(&def.name)));
+                assert!(page.contains(&format!("Replaces {}", esc(&base.name))));
+                assert!(page.contains(&esc(&empire.unique_units[0].description)));
+            }
+        }
+    }
+
+    #[test]
     fn every_leader_is_named_with_the_style_they_play_in() {
         let (data, pages) = (Data::load(), &wiki().pages);
         let opponents = &pages["opponents.html"];

@@ -34,6 +34,13 @@ def roster(assets):
     source = (assets / "data/art.roe").read_text()
     falls = json.loads((assets / "data/falls.json").read_text())
     defs = definitions()
+    signatures = {}
+    for path in (ROOT / "assets/data/empires").glob("*.roe"):
+        card = path.read_text().split("unique_units:", 1)[1].split("]", 1)[0]
+        name = re.search(r'name: "(.+?)"', card)[1]
+        role = re.search(r'replaces: (\w+)', card)[1].lower()
+        era = ERAS[int(re.search(r'tier: (\d+)', card)[1]) - 1]
+        signatures[f"{role}_{path.stem}"] = (name, era, defs[role, era][1])
     entries = {}
     for block in source.split('sheet: "sprites/units/')[1:]:
         key = block.split('_{anim}_')[0]
@@ -69,6 +76,11 @@ def roster(assets):
         entries["scholar" + suffix] = {}
     result = []
     for key, clips in entries.items():
+        if key in signatures:
+            # The team-tinted portrait is also the training emblem.
+            name, era, speed = signatures[key]
+            result.append(dict(key=key, era=era, name=name, icon=None, speed=speed, clips=clips))
+            continue
         era = next((s for s in ERAS if key.endswith("_" + s)), "medieval")
         role = key.removesuffix("_" + era).removesuffix("_asian").removesuffix("_mediterranean")
         name, speed = defs.get((role, era)) or defs[role, ERAS[0]]
@@ -90,8 +102,10 @@ def check(assets, units):
     cells = 0
     for unit in units:
         key = unit["key"]
-        for path in [sprites / "unit_icons" / (unit["icon"] + ".png"),
-                     *(sprites / "portraits" / f"{key}_{layer}.png" for layer in ("base", "team"))]:
+        portraits = [sprites / "portraits" / f"{key}_{layer}.png" for layer in ("base", "team")]
+        if unit["icon"]:
+            portraits.append(sprites / "unit_icons" / (unit["icon"] + ".png"))
+        for path in portraits:
             with Image.open(path) as image:
                 image.verify()
         clips = unit["clips"]
@@ -122,7 +136,7 @@ def check(assets, units):
     unseen = set((sprites / "units").glob("*.png")) - files
     if unseen:
         raise ValueError(f"Unreferenced sheets {sorted(unseen)}")
-    print(f"{len(units)} portraits, {len(set(u['icon'] for u in units))} icons, "
+    print(f"{len(units)} portraits, {len(set(u['icon'] for u in units if u['icon']))} icons, "
           f"{len(files)} sheets and {cells} unique poses checked")
 
 
