@@ -1,7 +1,6 @@
-import type { ColumnDef } from '@tanstack/react-table'
 import { Filter } from 'lucide-react'
 import { ChartCard } from '@/components/chart-card'
-import { DataTable } from '@/components/data-table'
+import { DataTable, type ColumnDef } from '@/components/data-table'
 import { KpiCard } from '@/components/kpi-card'
 import { Button } from '@/components/ui/button'
 import { useFilters } from '@/lib/filters'

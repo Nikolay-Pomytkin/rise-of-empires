@@ -60,7 +60,7 @@ cd client
 trunk serve
 ```
 
-The release build is the whole website. It needs Node.js 20 or newer, Rust, Trunk and Python 3 with Pillow and NumPy (`python3 -m pip install Pillow numpy`). CI installs Trunk 0.22.2.
+The release build is the whole website. It needs Node.js 20 or newer, Rust, Trunk and Python 3 with Pillow and NumPy (`python3 -m pip install Pillow numpy`). CI installs Trunk 0.22.3.
 
 ```bash
 bash scripts/build-site.sh
