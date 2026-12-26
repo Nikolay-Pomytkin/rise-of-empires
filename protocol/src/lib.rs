@@ -59,7 +59,7 @@ use serde::{de::DeserializeOwned, Serialize};
 
 /// Version of the wire format. A server refuses a client whose version
 /// differs from its own.
-pub const PROTOCOL_VERSION: u16 = 52;
+pub const PROTOCOL_VERSION: u16 = 56;
 
 /// The game's version this crate was built from: the server's record of a
 /// match says which build played it.

@@ -1572,6 +1572,7 @@ pub fn begin_match(
         // The scenes stand on the land as it was before fair starts.
         let mut skirmish = SkirmishSetup {
             fair_starts: false,
+            geography: shared::Geography::Original,
             ..setup.skirmish_setup()
         };
         let seed = if crate::dev_capture::air::is_air(&capture.scene) {
