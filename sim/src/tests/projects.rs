@@ -44,6 +44,7 @@ fn projects_require_every_level_but_no_side_upgrades_or_other_projects() {
         let mut with_project = done.clone();
         with_project.push(id.clone());
         assert!(!tree.can_research(id, "information_age", &with_project));
+        assert!(!Modifiers::from_techs(&with_project, tree).has_project(tech.project().unwrap()));
         let active = |age, list: &[String]| Modifiers::compute(list, age, &[], &[], None, &data)
             .has_project(tech.project().unwrap());
         assert!(active("information_age", &with_project));
@@ -51,8 +52,7 @@ fn projects_require_every_level_but_no_side_upgrades_or_other_projects() {
         for skipped in 0..done.len() {
             let mut missing = done.clone();
             missing.remove(skipped);
-            missing.extend(["tools".into(), "granary_1".into(), "military_8".into()]);
-            if done[skipped] == "military_8" { missing.pop(); }
+            missing.extend(["tools".into(), "granary_1".into(), missing[0].clone()]);
             assert!(!tree.can_research(id, "information_age", &missing));
             assert!(tree.locked_because(id, "information_age", &missing).is_some());
             missing.push(id.clone());
@@ -178,10 +178,7 @@ fn prosperity_pays_the_full_extra_quarter_to_a_scholar_without_multiplying_taxes
     assert_eq!(me(&runtime).resources.knowledge,before+15);
     assert_eq!(me(&runtime).income.gold,tax);
     let cap = me(&runtime).storage.knowledge;
-    let mut world = runtime.sim_world_mut();
-    let player = world.get_player_mut(ME).unwrap();
-    player.resources.knowledge = cap - 1;
-    drop(world);
+    runtime.sim_world_mut().get_player_mut(ME).unwrap().resources.knowledge = cap - 1;
     step(&mut runtime, 200);
     assert_eq!(me(&runtime).resources.knowledge,cap);
     runtime.sim_world_mut().get_player_mut(ME).unwrap().add_resources(&ResourceBundle::splat(100));

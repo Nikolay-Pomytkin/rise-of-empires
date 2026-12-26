@@ -585,14 +585,23 @@ impl Modifiers {
         Self::default()
     }
 
-    /// The modifiers of a player who has researched `researched` and holds
-    /// no wonder.
+    /// Ordinary research without an age or wonders. Library projects need
+    /// the player's age as well, so those come through `compute`.
     pub fn from_techs(researched: &[String], tech_tree: &TechTree) -> Self {
+        Self::research_in(researched, tech_tree, None)
+    }
+
+    fn research_in(researched: &[String], tech_tree: &TechTree, age: Option<&str>) -> Self {
         let mut mods = Self::default();
         for tech in researched.iter().filter_map(|id| tech_tree.get_tech(id)) {
             for effect in &tech.effects {
                 mods.apply_effect(effect);
             }
+        }
+        // Scenarios may supply the list directly. Validate the whole set
+        // only once and only for players who already have a project.
+        if mods.library_projects != 0 && !age.is_some_and(|age| tech_tree.projects_unlocked(age, researched)) {
+            mods.library_projects = 0;
         }
         mods
     }
@@ -609,12 +618,7 @@ impl Modifiers {
         ruler: Option<&Ruler>,
         data: &GameData,
     ) -> Self {
-        let mut mods = Self::from_techs(researched, &data.tech_tree);
-        // A scenario can supply a research list directly. Never activate a
-        // project in an earlier age or with a gap in a track.
-        if mods.library_projects != 0 && !data.tech_tree.projects_unlocked(current_age, researched) {
-            mods.library_projects = 0;
-        }
+        let mut mods = Self::research_in(researched, &data.tech_tree, Some(current_age));
         for age in data.tech_tree.ages_through(current_age) {
             for effect in &age.effects {
                 mods.apply_effect(effect);

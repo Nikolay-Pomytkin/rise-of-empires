@@ -1749,8 +1749,8 @@ fn the_age_cheat_reaches_an_age_with_its_library_research() {
         .iter()
         .filter(|tech| tech.researched_at == BuildingType::Library);
     for tech in library_techs {
-        assert!(
-            me(&runtime).researched_techs.contains(&tech.id) == tech.library_level(),
+        assert_eq!(
+            me(&runtime).researched_techs.contains(&tech.id), tech.library_level(),
             "{}",
             tech.id
         );
