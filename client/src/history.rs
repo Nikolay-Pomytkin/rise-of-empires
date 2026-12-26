@@ -678,6 +678,7 @@ mod tests {
             land_share: 0,
             settled_share: 0,
             wins_at: None,
+            classic: Default::default(),
             trade_roads: Vec::new(),
             ruler: Some(Ruler {
                 empire: EmpireId::new(if id == 1 { "britons" } else { "franks" }),

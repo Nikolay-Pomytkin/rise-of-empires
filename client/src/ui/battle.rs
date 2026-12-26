@@ -430,6 +430,7 @@ pub struct BattleNews {
     wonders_held: BTreeMap<PlayerId, u32>,
     /// In a territory match, every player's countdown, as last seen.
     countdowns: land_race::Countdowns,
+    classic: BTreeMap<PlayerId, shared::ClassicClocks>,
     statuses: BTreeMap<PlayerId, PlayerStatus>,
     /// Every player's age, as last seen.
     ages: BTreeMap<PlayerId, String>,
@@ -640,7 +641,11 @@ pub fn watch_the_war(
                 continue;
             }
             if before == Some(me) {
-                let text = if capital == Some(*id) && victory == VictoryCondition::Capital {
+                let text = if capital == Some(*id)
+                    && matches!(
+                        victory,
+                        VictoryCondition::Capital | VictoryCondition::Classic
+                    ) {
                     "Your capital has fallen! Take it back within a minute or lose the match."
                 } else {
                     "A city of yours has fallen! It can be taken back for a minute."
@@ -723,6 +728,43 @@ pub fn watch_the_war(
         }
         told.write_batch(land_race::heard(&news.countdowns, &countdowns, me).map(Told));
         news.countdowns = countdowns;
+    }
+
+    if victory == VictoryCondition::Classic {
+        use shared::HoldClock::{Idle, Paused, Running};
+        for player in snapshot
+            .players
+            .iter()
+            .filter(|p| p.status == PlayerStatus::Playing)
+        {
+            let old = news
+                .classic
+                .insert(player.id, player.classic)
+                .unwrap_or_default();
+            if first {
+                continue;
+            }
+            for (name, before, after) in [
+                ("land", old.land, player.classic.land),
+                ("wonder", old.wonders, player.classic.wonders),
+            ] {
+                let change = match (before, after) {
+                    (Idle, Running(_)) => "started",
+                    (Paused(_), Running(_)) => "resumed",
+                    (Running(_), Paused(_)) => "paused",
+                    _ => continue,
+                };
+                let who = if player.id == me {
+                    "Your".to_owned()
+                } else {
+                    format!("{}’s", capitalised(&roster.empire_name(player.id)))
+                };
+                news.tell(
+                    format!("{who} {name} countdown has {change}."),
+                    palette::GOLD_BRIGHT,
+                );
+            }
+        }
     }
 
     // Players going up the ages.
@@ -1271,6 +1313,7 @@ pub(super) mod tests {
                 land_share: 0,
                 settled_share: 0,
                 wins_at: None,
+                classic: Default::default(),
                 trade_roads: Vec::new(),
                 ruler: None,
                 rares: Vec::new(),
@@ -1319,6 +1362,28 @@ pub(super) mod tests {
         session.current = Some(snapshot);
         let conquest = finale::Report::new(Ending::Defeat, &session, &roster, ME, None);
         assert_eq!(conquest.reason, "Your empire has fallen.");
+    }
+
+    #[test]
+    fn classic_reports_the_winning_clock_after_a_takeover() {
+        let mut session = SimSession::default();
+        let setup = shared::SkirmishSetup {
+            victory: VictoryCondition::Classic,
+            ..default()
+        };
+        session.start_remote(20, 1, &setup, ME);
+        let roster = crate::session::MatchRoster::default();
+        let mut snapshot = world(
+            3600,
+            &[(ME, PlayerStatus::Defeated), (RIVAL, PlayerStatus::Won)],
+        );
+        snapshot.players[1].classic.wonders = shared::HoldClock::Running(3600);
+        session.current = Some(snapshot);
+        let report = finale::Report::new(Ending::Defeat, &session, &roster, ME, None);
+        assert_eq!(
+            report.reason,
+            "Player 2 won with a three-wonder lead for three minutes."
+        );
     }
 
     #[test]

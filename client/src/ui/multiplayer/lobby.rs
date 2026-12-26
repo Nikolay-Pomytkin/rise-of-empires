@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::play_menu::rules as custom;
 use crate::ui::{chat, match_settings, minimap};
 
 pub(super) fn header(ui: &Ui, c: Canvas, lobby: &LobbyInfo, slim: bool) {
@@ -179,7 +180,27 @@ impl MultiplayerScreen {
         if !slim || self.tab == LobbyTab::Settings {
             let right = c.offset(if slim { 22. } else { COLUMN + 22. }, 0.);
             let host = net.is_host() && !lobby.in_match;
-            let settings = rules(ui, right, lobby, host, &mut self.previews);
+            let settings = if self.show_rules {
+                let mut settings = lobby.settings;
+                custom::panel(
+                    ui,
+                    right.offset(0., 14.),
+                    &mut settings.rules,
+                    settings.victory,
+                    host,
+                    &mut self.show_rules,
+                );
+                settings
+            } else {
+                let settings = rules(ui, right, lobby, host, &mut self.previews);
+                custom::open(
+                    ui,
+                    right.offset(0., 460.),
+                    settings.rules,
+                    &mut self.show_rules,
+                );
+                settings
+            };
             if host && settings != lobby.settings {
                 action = Some(Action::Settings(settings));
             }
@@ -340,7 +361,7 @@ fn rules(
         .map(|n| (n, n.to_string(), format!("{n} computer opponents")))
         .collect();
     let levels = AiDifficulty::ALL.map(|d| (d, d.label(), d.describe()));
-    let victories = VictoryCondition::ALL.map(|v| (v, v.label(), v.describe()));
+    let victories = VictoryCondition::ALL.map(custom::victory_option);
     for (y, name) in [(193., "Opening"), (239., "Computers"), (285., "Difficulty")] {
         line(ui, c.at(0., y, 154., 37.), name, 18. * s, TEXT);
     }
@@ -354,6 +375,7 @@ fn rules(
         segments(ui, computers, &counts, &mut settings.ai_opponents, true);
         segments(ui, difficulty, &levels, &mut settings.difficulty, true);
         segments(ui, victory, &victories, &mut settings.victory, true);
+        custom::allow_victory(&mut settings.rules, settings.victory);
     } else {
         for (r, word, hint) in [
             (
@@ -377,6 +399,8 @@ fn rules(
                 .on_hover_text(hint);
         }
         line(ui, victory, settings.victory.label(), 18. * s, PALE);
+        ui.interact(victory, ui.id().with("victory"), egui::Sense::hover())
+            .on_hover_text(custom::victory_option(settings.victory).2);
         line(
             ui,
             c.at(121., 366., 403., 37.),
@@ -400,7 +424,7 @@ fn rules(
     .into_iter()
     .enumerate()
     {
-        let r = c.at(0., 413. + i as f32 * 44., CONTENT, 44.);
+        let r = custom::toggle_rect(c, 410., i);
         p.hline(r.x_range(), r.top(), Stroke::new(1., LINE));
         if host {
             toggle(ui, r, name, value, s).on_hover_text(hint);
@@ -408,7 +432,7 @@ fn rules(
             line(ui, r, name, 18. * s, TEXT);
             line(
                 ui,
-                c.at(252., 413. + i as f32 * 44., 250., 44.),
+                Rect::from_min_size(r.right_center() - vec2(46., 22.) * s, vec2(46., 44.) * s),
                 if *value { "On" } else { "Off" },
                 18. * s,
                 PALE,
