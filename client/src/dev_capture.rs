@@ -9,6 +9,7 @@
 //! for a two-second sequence on `losses`, `march`, `fleet`, `armour`,
 //! `signature_blades`, `signature_ranks`, `signature_fleet`, `signature_modern`,
 //! `signature_armour` or `signature_navy`.
+//! `library_projects` and `library_projects_tree` show a fully researched Library.
 //! `silo_ready`, `silo_warning`, `silo_impact` and `silo_last` stage the missile HUD.
 //! `streets` compares the same lots and farm approach on real terrain.
 //! `hud_citizen+library+army` photographs the lower panels over a real town,
@@ -960,6 +961,9 @@ mod imp {
             };
             return vec![(scale, output.to_path_buf())];
         }
+        if scene.starts_with("library_projects") {
+            return vec![(0.68, output.to_path_buf())];
+        }
         if matches!(scene, "worksites" | "breeze") {
             return vec![(1.0, output.to_path_buf())];
         }
@@ -1094,6 +1098,7 @@ mod imp {
                     && std::env::var_os("ROE_CAPTURE_SEQUENCE").is_some(),
                 show_hud: scene.starts_with("gate_panel_")
                     || scene.starts_with("silo_")
+                    || scene.starts_with("library_projects")
                     || scene == "army_afloat"
                     || super::hud::subjects(&scene).is_some(),
                 window_size,
@@ -1140,7 +1145,7 @@ mod imp {
         ));
         setup.ai_opponents = match capture.as_ref().map(|cfg| cfg.scene.as_str()) {
             Some("team_colors") => 7,
-            Some(name) if name.starts_with("silo_") => 1,
+            Some(name) if name.starts_with("silo_") || name.starts_with("library_projects") => 1,
             Some("streets_ai") => {
                 setup.difficulty = shared::AiDifficulty::Hard;
                 1
@@ -1214,6 +1219,9 @@ mod imp {
     }
 
     fn build_scene(name: &str, finished_wings: bool) -> WorldSnapshot {
+        if name.starts_with("library_projects") {
+            return library_scene();
+        }
         if name.starts_with("silo_") {
             return silo_scene(name);
         }
@@ -1299,6 +1307,41 @@ mod imp {
         };
         snapshot.entities.sort_by_key(|entity| entity.id);
         snapshot
+    }
+
+    fn library_scene() -> WorldSnapshot {
+        let data = sim::GameData::embedded();
+        let mut world = WorldSnapshot::new(600 * u64::from(crate::session::DEFAULT_TICK_RATE));
+        let mut player = rich_player_for_scene("modern");
+        player.current_age = AgeId::new("information_age");
+        player.researched_techs = data
+            .tech_tree
+            .techs
+            .iter()
+            .filter(|tech| tech.library_level())
+            .map(|tech| tech.id.clone())
+            .collect();
+        let owner = player.id;
+        world.players.push(player);
+        world
+            .players
+            .push(super::scene_player(PlayerId(2), "modern_age"));
+        for (id, kind, x, z) in [
+            (PANEL_GATE, BuildingType::Library, 0., 0.),
+            (EntityId(43), BuildingType::University, -5., 0.),
+            (EntityId(44), BuildingType::Market, -1., 5.),
+            (EntityId(45), BuildingType::Temple, 5., 0.),
+            (EntityId(46), BuildingType::TownCenter, 4., 5.),
+        ] {
+            let mut building = super::scene_piece(id, owner, EntityType::Building(kind), x, z);
+            let hp = data.building_defs.for_type(kind).unwrap().hp;
+            building.health = Some((hp, hp));
+            if kind == BuildingType::Library {
+                building.production_queue = Some(shared::ProductionQueueState::default());
+            }
+            world.entities.push(building);
+        }
+        world
     }
 
     /// Fixed review snapshots. The warning and the impact use the same target.
@@ -2399,6 +2442,9 @@ mod imp {
     }
 
     fn scene_camera_focus(scene: &str, entities: &[EntitySnapshot], shot_stem: &str) -> (f32, f32) {
+        if scene.starts_with("library_projects") {
+            return (0., 0.);
+        }
         if scene.starts_with("silo_") {
             return if scene == "silo_ready" {
                 (-6., 6.)
@@ -2498,6 +2544,7 @@ mod imp {
         mut capture: ResMut<DevCapture>,
         mut commands: Commands,
         mut session: NonSendMut<SimSession>,
+        mut placement: ResMut<crate::input::BuildingPlacementState>,
         mut selection: ResMut<crate::input::SelectionState>,
         mut groups: ResMut<crate::control_groups::ControlGroups>,
         walk: Option<ResMut<super::walk::Walk>>,
@@ -2526,6 +2573,9 @@ mod imp {
             if capture.show_hud {
                 selection.active_player = session.player;
                 selection.select(shot_selection(&capture, &session));
+                if capture.scene == "library_projects_tree" {
+                    placement.research_tree = Some(PANEL_GATE);
+                }
             }
             if let Some(world) = &session.current {
                 for (i, members) in super::hud::groups(world).into_iter().enumerate() {
@@ -2805,6 +2855,8 @@ mod imp {
 
         const SCENES: &[&str] = &[
             "silo_ready",
+            "library_projects",
+            "library_projects_tree",
             "silo_warning",
             "silo_last",
             "silo_impact",

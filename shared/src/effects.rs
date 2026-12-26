@@ -201,7 +201,7 @@ impl Effect {
                 format!("Land units move {percent}% faster on water")
             }
             Effect::Project(project) => match project {
-                LibraryProject::StrategicShield => "Buildings take 75% less bomb damage",
+                LibraryProject::StrategicShield => "75% less bomb and missile damage",
                 LibraryProject::WorldFederation => "Instant settlement of ordinary buildings",
                 LibraryProject::GlobalProsperity => "Workers produce 25% more",
                 LibraryProject::Automation => "Units train in half the time",
