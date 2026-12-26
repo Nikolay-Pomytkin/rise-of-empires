@@ -378,3 +378,70 @@ fn shift_sends_one_squadron_with_either_button() {
         assert_eq!(squadrons, shift.then_some(1));
     }
 }
+
+#[test]
+fn missile_clicks_mark_only_and_cancel_on_changed_orders_or_selection() {
+    let id = EntityId(1);
+    let mut field = Field::new(id);
+    let aim = MissileAim {
+        silo: id,
+        target: None,
+        final_shot: false,
+    };
+    {
+        let mut session = field.app.world_mut().non_send_mut::<SimSession>();
+        let world = session.current.as_mut().unwrap();
+        world.entities[0].entity_type = EntityType::Building(BuildingType::MissileSilo);
+        world.missiles.silos.push(shared::Silo {
+            id,
+            owner: ME,
+            state: shared::SiloState::Preparing { ready_at: 1 },
+        });
+    }
+    let mut fog = crate::fog::FogOfWar::new(16, default(), default());
+    assert_eq!(missile_tile(Vec2::ZERO, Some(&fog)), None);
+    fog.reveal_all = true;
+    field.app.insert_resource(fog);
+    field.app.world_mut().resource_mut::<InputState>().missile = Some(aim);
+    field.shift(true);
+    for _ in 0..2 {
+        assert!(field.click(MouseButton::Left, 2., 3.).is_empty());
+        let input = field.app.world().resource::<InputState>();
+        assert_eq!(input.missile.unwrap().target, Some((2, 3)));
+    }
+    assert!(field.click(MouseButton::Right, 2., 3.).is_empty());
+    assert!(field.app.world().resource::<InputState>().missile.is_none());
+    field.app.world_mut().resource_mut::<InputState>().missile = Some(aim);
+    field
+        .app
+        .world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::Escape);
+    field.frame(None);
+    assert!(field.app.world().resource::<InputState>().missile.is_none());
+    field.app.world_mut().resource_mut::<InputState>().missile = Some(aim);
+    field
+        .app
+        .world_mut()
+        .non_send_mut::<SimSession>()
+        .current
+        .as_mut()
+        .unwrap()
+        .missiles
+        .fired = 4;
+    field.frame(None);
+    assert!(field.app.world().resource::<InputState>().missile.is_none());
+    field.app.world_mut().resource_mut::<InputState>().missile = Some(MissileAim {
+        final_shot: true,
+        ..aim
+    });
+    field
+        .app
+        .world_mut()
+        .resource_mut::<SelectionState>()
+        .selected
+        .clear();
+    field.frame(None);
+    assert!(field.app.world().resource::<InputState>().missile.is_none());
+    assert!(field.sent().is_empty());
+}

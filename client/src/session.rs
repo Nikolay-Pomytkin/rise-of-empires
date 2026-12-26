@@ -140,8 +140,8 @@ struct Looks {
     /// The era each unit type is drawn in ([`MatchInfo::look_era`]), which
     /// is asked for several times a frame.
     drawn_in: [u8; UnitType::ALL.len()],
-    /// Also kept before the upgrade so its research card can preview it.
-    signature: Option<(UnitType, u8, shared::SignatureArt)>,
+    /// Resolved once per snapshot. Different lines can both have a signature.
+    signatures: [Option<shared::SignatureArt>; UnitType::ALL.len()],
 }
 
 impl Looks {
@@ -157,7 +157,7 @@ impl Looks {
             largest_city: CitySize::unlocked(&data.tech_tree, age),
             tiers,
             drawn_in: looks,
-            signature: None,
+            signatures: [None; UnitType::ALL.len()],
         }
     }
 }
@@ -334,20 +334,19 @@ impl MatchInfo {
         unit: UnitType,
         tier: u8,
     ) -> Option<shared::SignatureArt> {
-        let (kind, required, key) = self.looks.get(&owner?)?.signature?;
-        ((unit, tier) == (kind, required)).then_some(key)
+        // Research can preview a tier the player has not reached yet.
+        let def = self.data.unit_defs.player_signature(owner?, unit, tier)?;
+        Some(def.signature.as_ref()?.art)
     }
 
     pub fn unit_look(&self, owner: Option<PlayerId>, unit: UnitType) -> UnitLook {
         let Some(looks) = owner.and_then(|id| self.looks.get(&id)) else {
             return UnitLook::Era(self.look_era(owner, unit));
         };
-        if let Some((kind, tier, name)) = looks.signature {
-            if unit == kind && looks.tiers.get(&kind).copied().unwrap_or(1) == tier {
-                return UnitLook::Signature(name);
-            }
-        }
-        UnitLook::Era(looks.drawn_in[unit as usize])
+        looks.signatures[unit as usize].map_or(
+            UnitLook::Era(looks.drawn_in[unit as usize]),
+            UnitLook::Signature,
+        )
     }
 
     /// Every era a player's units are drawn in ([`Self::look_era`]): their
@@ -597,22 +596,24 @@ impl MatchInfo {
                 )
             })
             .collect();
-        self.looks =
-            snapshot
-                .players
-                .iter()
-                .map(|player| {
-                    let tiers = mods
-                        .get(&player.id)
-                        .map(|mods| mods.unit_tiers.clone())
-                        .unwrap_or_default();
-                    let mut looks = Looks::new(&self.data, &player.current_age.0, tiers);
-                    looks.signature = self.data.unit_defs.player_signature(player.id).and_then(
-                        |(empire, def)| Some((def.unit_type, def.tier, empire.signature_art()?)),
-                    );
-                    (player.id, looks)
-                })
-                .collect();
+        self.looks = snapshot
+            .players
+            .iter()
+            .map(|player| {
+                let tiers = mods
+                    .get(&player.id)
+                    .map(|mods| mods.unit_tiers.clone())
+                    .unwrap_or_default();
+                let mut looks = Looks::new(&self.data, &player.current_age.0, tiers);
+                for def in self.data.unit_defs.player_signatures(player.id) {
+                    if looks.tiers.get(&def.unit_type).copied().unwrap_or(1) == def.tier {
+                        looks.signatures[def.unit_type as usize] =
+                            def.signature.as_ref().map(|s| s.art);
+                    }
+                }
+                (player.id, looks)
+            })
+            .collect();
         let reach = |owner: PlayerId| {
             mods.get(&owner)
                 .map(sim::Modifiers::reach)
@@ -1015,7 +1016,8 @@ impl SimSession {
         info.chronicle = chronicle;
         match scene {
             "army_afloat" => place_army_on_water(info.map(), &mut snapshot),
-            "waterfront" | "streets" | "streets_ai" | "fleet" | "signature_fleet" | "groves" => {} // Already placed on the actual map.
+            "waterfront" | "streets" | "streets_ai" | "fleet" | "signature_fleet"
+            | "signature_navy" | "groves" => {} // Already placed on the actual map.
             _ if crate::dev_capture::hud::in_a_match(scene) => {}
             _ => place_dev_capture_on_land(info.map(), &mut snapshot),
         }
@@ -1248,8 +1250,8 @@ impl SimSession {
     /// Order `command` for the local player: stamped for the next tick of
     /// the local sim, or queued for the server, which stamps it itself.
     pub fn enqueue(&mut self, command: GameCommand) {
-        // A replay plays the orders it recorded, and no others.
-        if self.watching() {
+        // A replay plays only recorded orders. A draw is final.
+        if self.watching() || self.current.as_ref().is_some_and(WorldSnapshot::drawn) {
             return;
         }
         if self.remote && self.started || !self.remote && self.runtime.is_some() {
@@ -1288,6 +1290,10 @@ impl SimSession {
     /// frame is one of those, and jumping to the newest tick on each made
     /// everything move in jerks.
     pub(crate) fn advance(&mut self, seconds: f32, most: u32) {
+        if self.current.as_ref().is_some_and(WorldSnapshot::drawn) {
+            self.alpha = 1.;
+            return;
+        }
         let step = 1.0 / self.tick_rate as f32;
         // A long stall is not made up: the match runs at most five ticks
         // behind the clock.

@@ -248,7 +248,7 @@ pub(super) fn ui_land_countdown(
     let running = session
         .current
         .as_ref()
-        .filter(|_| territory)
+        .filter(|snapshot| territory && snapshot.launches_left() != 0)
         .and_then(|snapshot| {
             snapshot.players.iter().find_map(|player| {
                 let claim = Claim::of(player, snapshot, session.tick_rate);

@@ -477,10 +477,22 @@ pub(crate) fn art_entry<T>(load: impl FnOnce() -> T + Send + Sync + 'static) -> 
     entry
 }
 
-fn portrait_entry(server: &AssetServer, path: &str) -> ArtEntry<Layered> {
+fn is_signature_portrait(name: &str) -> bool {
+    shared::SignatureArt::ALL
+        .iter()
+        .any(|model| model.key() == name)
+}
+
+fn portrait_entry(server: &AssetServer, name: &str, path: &str) -> ArtEntry<Layered> {
     let server = server.clone();
     let path = path.to_owned();
-    art_entry(move || load_layers(&server, &path, Kept::Mask))
+    let load = move || load_layers(&server, &path, Kept::Mask);
+    // Even on desktop, most signatures will never appear on a card.
+    if is_signature_portrait(name) {
+        LazyLock::new(Box::new(load))
+    } else {
+        art_entry(load)
+    }
 }
 
 fn sprite_entry(server: &AssetServer, def: &SpriteDef, density: f32) -> ArtEntry<ArtSprite> {
@@ -780,6 +792,10 @@ fn group_of(
     eras: &[Option<String>],
     own: &HashSet<String>,
 ) -> Group {
+    // A single shared look, including when captured by an earlier empire.
+    if name == building_art(BuildingType::MissileSilo) {
+        return Group::Shared;
+    }
     if name.starts_with("scaffold_") {
         return Group::Worksite;
     }
@@ -1184,7 +1200,7 @@ impl ArtAssets {
         }
         for name in portraits {
             if !self.portraits.contains_key(&name) {
-                let layers = portrait_entry(asset_server, &catalog.era_portraits[&name]);
+                let layers = portrait_entry(asset_server, &name, &catalog.era_portraits[&name]);
                 self.portraits.insert(name, layers);
             }
         }
@@ -1928,6 +1944,7 @@ pub fn building_art(building: BuildingType) -> &'static str {
         BuildingType::Gate => "gate_small_x",
         BuildingType::Airfield => "airfield",
         BuildingType::AntiAirGun => "anti_air_gun",
+        BuildingType::MissileSilo => "missile_silo",
     }
 }
 
@@ -2239,7 +2256,7 @@ pub fn load_art_assets(
         .portraits
         .iter()
         .filter(|(name, _)| era_of_name(name, &era_keys).is_none())
-        .map(|(name, path)| (name.clone(), portrait_entry(&asset_server, path)))
+        .map(|(name, path)| (name.clone(), portrait_entry(&asset_server, name, path)))
         .collect();
     let mut catalog = Catalog::new(manifest, &wonder_names(), &era_keys);
     let wardrobe = Wardrobe::new(
@@ -3678,18 +3695,18 @@ mod tests {
                 );
             }
         }
-        // Every culture has its own buildings, citizens and portraits; a
-        // wonder, and a wall, has one look for all of them.
+        // Walls, wonders and missile silos have one look for everyone.
         let data = sim::GameData::embedded();
-        let wonder = |building: BuildingType| {
+        let shared = |building: BuildingType| {
             building.is_wall()
+                || building == BuildingType::MissileSilo
                 || data
                     .building_defs
                     .for_type(building)
                     .is_some_and(|def| def.is_wonder())
         };
         for culture in Culture::ALL {
-            for building in BuildingType::ALL.into_iter().filter(|&b| !wonder(b)) {
+            for building in BuildingType::ALL.into_iter().filter(|&b| !shared(b)) {
                 let name = cultured(building_art(building), culture);
                 assert!(
                     manifest.sprites.contains_key(&name),
@@ -3778,61 +3795,73 @@ mod tests {
         let mut distinct = HashSet::new();
         let owner = PlayerId::PLAYER_1;
         for empire in sim::load_empire_data().all_empires() {
-            let spec = &empire.unique_units[0];
-            let unit = spec.replaces;
-            let model = empire.id.signature_art().unwrap();
-            let key = model.key();
-            let line = match unit {
-                UnitType::Warship => "galley",
-                _ => unit_art(unit).unwrap(),
-            };
-            let mut world = WorldSnapshot::new(1);
-            let mut player = crate::dev_capture::scene_player(owner, "modern_age");
-            player.ruler = Some(Ruler {
-                empire: empire.id.clone(),
-                leader: empire.leaders[0].id.clone(),
-            });
-            world.players.push(player);
-            for tier in 1..=spec.tier + 1 {
-                if tier > 1 {
-                    world.players[0]
-                        .researched_techs
-                        .push(format!("{line}_{tier}"));
-                }
-                info.observe(&world);
-                let look = info.unit_look(Some(owner), unit);
-                assert_eq!(
-                    info.signature_art(Some(owner), unit, spec.tier),
-                    Some(model)
+            for spec in &empire.unique_units {
+                let unit = spec.replaces;
+                let model = spec.art;
+                let key = model.key();
+                assert!(
+                    LazyLock::get(&art.portraits[key]).is_none(),
+                    "{key} loaded before use"
                 );
-                if tier != spec.tier {
-                    assert_eq!(look, UnitLook::Era(tier), "{key}");
-                    continue;
-                }
-                assert_eq!(look, UnitLook::Signature(model));
-                let trainer = Need::Trainable(unit, empire.culture, look);
-                let deployed = Need::Unit(unit, empire.culture, look);
-                assert_eq!(art.needed(&[trainer].into())[key], Clips::Idle);
-                let need = art.needed(&[trainer, deployed].into());
-                assert_eq!(need, HashMap::from([(key.to_owned(), Clips::All)]));
-                art.load_needs(&need, 0., &server, &mut layouts);
-                let portrait = art.signature_portrait(model).unwrap();
-                assert!(portrait.team.is_some() && distinct.insert(portrait.base.id()));
-                let rig = art.unit(unit, empire.culture, look).unwrap();
-                let ship = unit == UnitType::Warship;
-                let travel = if ship {
-                    CitizenAnim::Sail
-                } else {
-                    CitizenAnim::Walk
+                let line = match unit {
+                    UnitType::Warship => "galley",
+                    _ => unit_art(unit).unwrap(),
                 };
-                assert!(rig.has(travel) && rig.has(CitizenAnim::Attack), "{key}");
-                assert_eq!(rig.anim(travel).directions, 16);
-                assert_eq!(rig.anim(CitizenAnim::Attack).frames, 8);
-                assert_eq!(rig.has(CitizenAnim::Row), !ship);
-                assert_eq!(rig.fall.is_some(), !ship);
-                assert!(distinct.insert(rig.anim(CitizenAnim::Attack).layers.base.id()));
+                let mut world = WorldSnapshot::new(1);
+                let mut player = crate::dev_capture::scene_player(owner, "modern_age");
+                player.ruler = Some(Ruler {
+                    empire: empire.id.clone(),
+                    leader: empire.leaders[0].id.clone(),
+                });
+                world.players.push(player);
+                for tier in 1..=4 {
+                    if tier > 1 {
+                        world.players[0]
+                            .researched_techs
+                            .push(format!("{line}_{tier}"));
+                    }
+                    info.observe(&world);
+                    let look = info.unit_look(Some(owner), unit);
+                    assert_eq!(
+                        info.signature_art(Some(owner), unit, spec.tier),
+                        Some(model)
+                    );
+                    let expected = empire
+                        .unique_units
+                        .iter()
+                        .find(|s| s.replaces == unit && s.tier == tier)
+                        .map_or(UnitLook::Era(tier), |s| UnitLook::Signature(s.art));
+                    assert_eq!(look, expected, "{key} at tier {tier}");
+                    if tier != spec.tier {
+                        continue;
+                    }
+                    let trainer = Need::Trainable(unit, empire.culture, look);
+                    let deployed = Need::Unit(unit, empire.culture, look);
+                    assert_eq!(art.needed(&[trainer].into())[key], Clips::Idle);
+                    let need = art.needed(&[trainer, deployed].into());
+                    assert_eq!(need, HashMap::from([(key.to_owned(), Clips::All)]));
+                    art.load_needs(&need, 0., &server, &mut layouts);
+                    let portrait = art.signature_portrait(model).unwrap();
+                    assert!(portrait.team.is_some() && distinct.insert(portrait.base.id()));
+                    let rig = art.unit(unit, empire.culture, look).unwrap();
+                    let ship = matches!(unit, UnitType::Warship | UnitType::HeavyWarship);
+                    let travel = if ship {
+                        CitizenAnim::Sail
+                    } else {
+                        CitizenAnim::Walk
+                    };
+                    assert!(rig.has(travel) && rig.has(CitizenAnim::Attack), "{key}");
+                    assert_eq!(rig.anim(travel).directions, 16);
+                    assert_eq!(rig.anim(CitizenAnim::Attack).frames, 8);
+                    assert_eq!(rig.has(CitizenAnim::Row), !ship);
+                    let falls = matches!(unit, UnitType::Infantry | UnitType::Archer)
+                        || (unit == UnitType::Cavalry && tier < 4);
+                    assert_eq!(rig.fall.is_some(), falls, "{key}");
+                    assert!(distinct.insert(rig.anim(CitizenAnim::Attack).layers.base.id()));
+                }
             }
         }
+        assert_eq!(distinct.len(), 2 * shared::SignatureArt::ALL.len());
     }
 
     #[test]
@@ -4065,11 +4094,11 @@ mod tests {
         let manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
         let has = |name: &str| manifest.sprites.contains_key(name);
         // Every building, and every stage of a farm, belongs to its culture,
-        // but a wonder, and a wall, looks the same to every culture.
+        // except wonders, walls and the missile silo.
         let data = sim::GameData::embedded();
         for building in BuildingType::ALL {
             let def = data.building_defs.for_type(building).expect("defined");
-            if def.is_wonder() || building.is_wall() {
+            if def.is_wonder() || building.is_wall() || building == BuildingType::MissileSilo {
                 let name = building_art(building);
                 assert!(has(name), "{name} missing from the manifest");
                 assert_eq!(culture_of(name, has, &era_keys()), None, "{name}");
@@ -4078,6 +4107,7 @@ mod tests {
         for culture in Culture::ALL {
             let cultured_buildings = BuildingType::ALL.into_iter().filter(|&b| {
                 !b.is_wall()
+                    && b != BuildingType::MissileSilo
                     && !data
                         .building_defs
                         .for_type(b)
@@ -4222,11 +4252,13 @@ mod tests {
             let (base, team, silhouette) = layer_paths(path, false);
             std::iter::once(base).chain(team).chain(silhouette)
         };
-        // Portraits of an era's look load with the era.
+        // Era portraits load with their era and signatures with their cards.
         let portraits: Vec<String> = manifest
             .portraits
             .iter()
-            .filter(|(name, _)| era_of_name(name, &era_keys()).is_none())
+            .filter(|(name, _)| {
+                era_of_name(name, &era_keys()).is_none() && !is_signature_portrait(name)
+            })
             .map(|(_, path)| path.clone())
             .collect();
         let catalog = Catalog::new(manifest, &wonder_names(), &era_keys());

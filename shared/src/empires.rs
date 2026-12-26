@@ -21,8 +21,8 @@ pub struct Ruler {
 }
 
 /// The field rig, card portrait and wiki illustration share one key.
-/// Compact enough to store per sprite. Never serialised or sent on the wire.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// Read from empire data. Never sent on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SignatureArt {
     Legionary,
     Hoplite,
@@ -33,10 +33,19 @@ pub enum SignatureArt {
     Streltsy,
     Gendarme,
     TurtleShip,
+    Bersagliere,
+    Evzone,
+    LegionGunner,
+    Churchill,
+    T34,
+    Type63,
+    K9,
+    Churruca,
+    Yamato,
 }
 
 impl SignatureArt {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 18] = [
         Self::Legionary,
         Self::Hoplite,
         Self::Samurai,
@@ -46,6 +55,15 @@ impl SignatureArt {
         Self::Streltsy,
         Self::Gendarme,
         Self::TurtleShip,
+        Self::Bersagliere,
+        Self::Evzone,
+        Self::LegionGunner,
+        Self::Churchill,
+        Self::T34,
+        Self::Type63,
+        Self::K9,
+        Self::Churruca,
+        Self::Yamato,
     ];
 
     pub fn key(self) -> &'static str {
@@ -59,24 +77,16 @@ impl SignatureArt {
             Self::Streltsy => "archer_russians",
             Self::Gendarme => "cavalry_french",
             Self::TurtleShip => "warship_koreans",
+            Self::Bersagliere => "infantry_bersagliere",
+            Self::Evzone => "infantry_evzone",
+            Self::LegionGunner => "archer_legion_gunner",
+            Self::Churchill => "cavalry_churchill",
+            Self::T34 => "cavalry_t34",
+            Self::Type63 => "catapult_type63",
+            Self::K9 => "trebuchet_k9",
+            Self::Churruca => "warship_churruca",
+            Self::Yamato => "heavy_warship_yamato",
         }
-    }
-}
-
-impl EmpireId {
-    pub fn signature_art(&self) -> Option<SignatureArt> {
-        Some(match self.0.as_str() {
-            "romans" => SignatureArt::Legionary,
-            "greeks" => SignatureArt::Hoplite,
-            "japanese" => SignatureArt::Samurai,
-            "spanish" => SignatureArt::Tercio,
-            "british" => SignatureArt::Longbowman,
-            "chinese" => SignatureArt::ChuKoNu,
-            "russians" => SignatureArt::Streltsy,
-            "french" => SignatureArt::Gendarme,
-            "koreans" => SignatureArt::TurtleShip,
-            _ => return None,
-        })
     }
 }
 
@@ -127,7 +137,7 @@ pub struct EmpireDef {
     /// What its players start with on top of everyone's stock.
     #[serde(default)]
     pub starting_resources: ResourceBundle,
-    /// One signature unit per playable empire.
+    /// The earlier signature first, then the Modern Age unit.
     #[serde(default)]
     pub unique_units: Vec<UniqueUnitDef>,
     /// Unique buildings: in the data, not yet in the game.
@@ -191,11 +201,12 @@ impl Default for LeaderDef {
     }
 }
 
-/// One military tier, using its usual training building, art and counters.
+/// One military tier, using its usual training building and counters.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UniqueUnitDef {
     pub name: String,
+    pub art: SignatureArt,
     pub replaces: UnitType,
     pub tier: u8,
     pub stats: UniqueUnitStats,

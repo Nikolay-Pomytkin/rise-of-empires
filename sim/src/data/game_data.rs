@@ -931,6 +931,7 @@ mod tests {
         assert_eq!(unlock(Granary).as_deref(), Some("commerce_1"));
         assert_eq!(unlock(University).as_deref(), Some("science_1"));
         assert_eq!(unlock(Stable).as_deref(), Some("military_1"));
+        assert_eq!(unlock(MissileSilo).as_deref(), Some("military_7"));
         assert_eq!(unlock(SiegeFactory).as_deref(), Some("military_2"));
         let commerce: Vec<_> = data
             .unlocked_by("commerce_1")

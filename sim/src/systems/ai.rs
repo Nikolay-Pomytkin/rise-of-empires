@@ -6955,6 +6955,51 @@ mod tests {
         });
     }
 
+    #[test]
+    fn a_modern_signature_is_budgeted_alongside_the_earlier_one() {
+        let mut table = Table::new();
+        let ruler = shared::Ruler {
+            empire: "russians".into(),
+            leader: "peter_the_great".into(),
+        };
+        table
+            .data
+            .unit_defs
+            .set_rulers(&table.data.empires, std::iter::once((ME, &ruler)));
+        table.state.ruler = Some(ruler);
+        table.state.current_age = shared::AgeId::new("modern_age");
+        table.state.researched_techs = [
+            "archer_2",
+            "archer_3",
+            "cavalry_2",
+            "cavalry_3",
+            "cavalry_4",
+        ]
+        .map(String::from)
+        .to_vec();
+        table.building(BuildingType::Stable, (5., 0.), false);
+        table.state.resources = table
+            .data
+            .unit_defs
+            .for_tier(UnitType::Cavalry, 4)
+            .unwrap()
+            .cost;
+        table.state.resources.food = 165;
+        turn_orders(&table, |turn| {
+            assert_eq!(turn.price_of(UnitType::Cavalry).unwrap().food, 165);
+            assert!(turn.train(UnitType::Cavalry, 1));
+            assert_eq!(turn.budget, ResourceBundle::ZERO);
+            let tier = turn.modifiers().tier(UnitType::Archer);
+            let archer = turn
+                .rules
+                .data
+                .unit_defs
+                .for_player(turn.player, UnitType::Archer, tier)
+                .unwrap();
+            assert_eq!(archer.name, "Streltsy");
+        });
+    }
+
     /// The commands `act` has a medium opponent's turn at `table` order.
     fn turn_orders(table: &Table, act: impl FnOnce(&mut Turn)) -> Vec<GameCommand> {
         let profile = AiProfile::for_difficulty(AiDifficulty::Medium);

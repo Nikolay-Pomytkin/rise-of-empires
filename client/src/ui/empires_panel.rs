@@ -255,6 +255,7 @@ impl Standing {
     fn note(&self, role: String) -> (String, Color32) {
         match (self.status, self.land, self.wonders) {
             (PlayerStatus::Defeated, ..) => ("Defeated".to_owned(), palette::DANGER),
+            (PlayerStatus::Draw, ..) => ("Draw".to_owned(), palette::PARCHMENT),
             (PlayerStatus::Won, ..) => ("Victor".to_owned(), palette::GOLD_BRIGHT),
             (PlayerStatus::Playing, Some(land), _) => match land.left {
                 Some(left) => (

@@ -187,6 +187,7 @@ Citizens build everything and work in what they build:
 - **Refinery** (one per city, from the Industrial Age, once you have an oil well): the oil wells anywhere on its city's lands, out to the borders, pump 25% more. It stores 300 more oil, and its two upgrades raise the bonus to 50% and 100%, in every city with a refinery.
 - **Airfield** (one per city, from the Industrial Age, once you have an oil well; 300 wood, 200 stone, 100 gold): trains squadrons and is home to 3 of them. See [Aircraft](#aircraft).
 - **Anti-Air Gun** (from the Industrial Age; 80 wood, 120 stone): shoots at the nearest aircraft within 9 tiles, and at nothing else. From the Modern Age it hits harder and reaches 11. Selected, it shows how far.
+- **Missile Silo** (Modern Age, General Staff, one per city) costs 600 stone, 400 gold and 200 oil. See [Nuclear strikes](#nuclear-strikes).
 - **Gold, knowledge and oil** pay for later research and units: knowledge from the Classical Age's Library research and the Medieval Age's advance on, gold from the Gunpowder Age's (and for warships, merchants and most wonders), oil from the Modern Age's and for the Modern era's soldiers.
 - **Storage:** each city stores 500 each of food, wood and stone and 300 each of gold, knowledge and oil, plus what every age reached and Commerce research add. Whatever workers produce past the limit is lost. What you get back for a cancelled unit or research is paid in full, past the limit too; for a foundation you take back, only as far as your stores have room.
 - **Resource bar** (top left): each resource's stock, its limit, and what comes in per minute (from your workers, and from a wonder that pays one). It turns red when full. Hover an icon for its name and details.
@@ -266,9 +267,9 @@ The warship bonuses of Elizabeth I, Yi Sun-sin and Peter I apply to both regular
 
 ### Signature units
 
-[See the nine units on the field, with attack animations](docs/reviews/signature-units/).
+[Earlier units in action](docs/reviews/signature-units/) · [Modern Age units in action](docs/reviews/modern-signatures/)
 
-Each empire replaces one tier of a military line. Each signature has its own model, animations and portrait. A gold diamond marks it on training, research and selection cards. Hover for the tradeoff. Use the usual building, hotkey and upgrade. The line keeps its counters and bonuses. The two first-tier replacements are available as soon as the Barracks is ready. For the others, research the upgrade in the table. Advancing the age alone leaves the line unchanged.
+Each empire has two signature units. One replaces an earlier military tier and the other replaces tier 4 in the Modern Age. Each signature has its own model, animations and portrait. A gold diamond marks it on training, research and selection cards. Hover for the tradeoff. Use the usual building, hotkey and upgrade. The line keeps its counters and bonuses. The two first-tier replacements are available as soon as the Barracks is ready. For the others, research the upgrade in the table. Advancing the age alone leaves the line unchanged.
 
 | Empire | Signature unit | Replaces | Available with | Change from that tier |
 |---|---|---|---|---|
@@ -282,7 +283,19 @@ Each empire replaces one tier of a military line. Each signature has its own mod
 | Russian | Streltsy | Rifleman | Enlightenment Age · Riflemen | +7 HP, −0.5 range |
 | Spanish | Tercio Pikeman | Pikeman | Medieval Age · Pikemen | +8 HP, 2 more ticks between attacks |
 
-An upgrade changes existing troops and future recruits together. Troops keep their share of health. The next upgrade ends the specialisation. A player without an empire keeps every ordinary tier. Each second is 20 ticks. The numbers in `assets/data/empires/*.roe` are changes to `assets/data/units.roe`.
+| Empire | Modern signature | Replaces | Modern Age research | Change from tier 4 |
+|---|---|---|---|---|
+| British | Churchill Tank | Tank | Tanks | +1 armour, 2 more ticks between attacks |
+| Chinese | Type 63 Rocket Artillery | Artillery | Artillery | +4 attack, 8 more ticks between attacks |
+| French | Legion Gunner | Machine Gunner | Machine Gunners | +8 HP, 2 more ticks between attacks |
+| Greek | Evzone | Infantry | Infantry | +1 attack, +10 food cost |
+| Japanese | Yamato Battleship | Battleship | Battleships | +4 attack, −0.5 range |
+| Korean | K9 Howitzer | Howitzer | Howitzers | +0.5 range, −1 armour |
+| Roman | Bersagliere | Infantry | Infantry | 2 fewer ticks between attacks, −10 HP |
+| Russian | T-34 | Tank | Tanks | −15 food cost, −10 HP |
+| Spanish | Churruca Destroyer | Destroyer | Destroyers | 3 fewer ticks between main gun shots, −40 HP |
+
+An upgrade changes existing troops and future recruits together. Troops keep their share of health and remaining attack delay, up to the new cooldown. Orders already in the queue keep their price. The next upgrade of the same line ends its earlier specialisation. The Romans and Greeks return to ordinary infantry at tiers 2 and 3 before gaining their Modern Age troops. The other seven empires can field both units together. For example, the British can research Tanks while keeping English Longbowmen at tier 2. Computer opponents follow the same rules. A player without an empire keeps every ordinary tier. Each second is 20 ticks. The numbers in `assets/data/empires/*.roe` are changes to `assets/data/units.roe`.
 
 ### Combat
 
@@ -370,6 +383,16 @@ An airfield trains **Biplane Squadrons** (60 food, 140 gold and 60 oil for three
 - **Losing an airfield:** the squadrons on the ground are lost with it, whether it is destroyed or captured. Those in the air make for your nearest other airfield with room, or circle for 20 seconds in case one comes free, and are lost.
 
 Medium and Hard opponents fly as well (see below), and put up guns once they know that your squadrons can reach them.
+
+### Nuclear strikes
+
+Research **General Staff** at the Library in the Modern Age. Select citizens and open **Military**. Each city has room for one 3×3 **Missile Silo**. It costs 600 stone, 400 gold and 200 oil. Choose **Prepare** to spend 500 gold, 300 knowledge and 250 oil. After 90 seconds, one missile is ready. It waits for your orders. Computer opponents never launch.
+
+Choose **Target** and click explored ground. The ring shows the area at risk. Click again to move it, or right-click or press **Esc** to cancel. Confirm on the silo with **Launch**. Everyone sees the target and has 12 seconds to move. You cannot recall the missile. Losing a silo destroys its load but leaves a missile in flight. After launch, the silo takes 120 seconds before it can prepare another.
+
+The strike deals 2,400 damage to exposed units and buildings centred within 9 tiles, including your own. Finished wonders are safe. A strike cannot take a city or reduce it below a quarter of its health.
+
+**All empires share a launch limit.** Once an empire reaches the Modern Age, every player sees the remaining count. Start with two more launches than starting empires, with at least five. The final button reads **End match**. Once confirmed, the last strike lands and everyone draws. No victory can pre-empt it.
 
 ### Usage reports
 

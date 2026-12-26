@@ -13,7 +13,8 @@ pub(super) fn origin(scene: &str) -> Option<(f32, f32)> {
             Ok("desert") => (0., 192.),
             _ => (0., 0.),
         },
-        "fleet" | "signature_fleet" => (41., 30.),
+        "signature_modern" | "signature_armour" => (0., 0.),
+        "fleet" | "signature_fleet" | "signature_navy" => (41., 30.),
         _ => return None,
     })
 }
@@ -24,18 +25,30 @@ pub(super) fn signatures(name: &str) -> Option<&'static [&'static str]> {
         "signature_blades" => &["romans", "greeks", "japanese", "spanish"],
         "signature_ranks" => &["british", "chinese", "russians", "french"],
         "signature_fleet" => &["koreans", "koreans"],
+        "signature_modern" => &["romans", "greeks", "french"],
+        "signature_armour" => &["british", "russians", "chinese", "koreans"],
+        "signature_navy" => &["spanish", "japanese"],
         _ => return None,
     })
 }
 
-fn signature_scene(names: &[&str], x: f32, z: f32) -> WorldSnapshot {
+fn signature_scene(scene: &str, names: &[&str], x: f32, z: f32) -> WorldSnapshot {
+    let modern = matches!(
+        scene,
+        "signature_modern" | "signature_armour" | "signature_navy"
+    );
     let empires = sim::load_empire_data();
     let mut world = WorldSnapshot::new(100);
     for (i, name) in names.iter().enumerate() {
         let empire = empires.get_empire(&shared::EmpireId::new(*name)).unwrap();
-        let spec = &empire.unique_units[0];
+        let spec = &empire.unique_units[usize::from(modern)];
         let owner = PlayerId(i as u8 + 1);
-        let age = ["classical_age", "medieval_age", "industrial_age"][spec.tier as usize - 1];
+        let age = [
+            "classical_age",
+            "medieval_age",
+            "industrial_age",
+            "modern_age",
+        ][spec.tier as usize - 1];
         let mut player = scene_player(owner, age);
         player.ruler = Some(shared::Ruler {
             empire: empire.id.clone(),
@@ -43,6 +56,9 @@ fn signature_scene(names: &[&str], x: f32, z: f32) -> WorldSnapshot {
         });
         let line = match spec.replaces {
             Warship => "galley",
+            HeavyWarship => "heavy_warship",
+            Catapult => "catapult",
+            Trebuchet => "trebuchet",
             Cavalry => "cavalry",
             Archer => "archer",
             Infantry => "infantry",
@@ -52,8 +68,14 @@ fn signature_scene(names: &[&str], x: f32, z: f32) -> WorldSnapshot {
             player.researched_techs.push(format!("{line}_{k}"));
         }
         world.players.push(player);
-        let ship = spec.replaces == Warship;
-        let col = (i as f32 - (names.len() - 1) as f32 * 0.5) * if ship { 3.8 } else { 2.08 };
+        let ship = matches!(spec.replaces, Warship | HeavyWarship);
+        let spacing = match scene {
+            "signature_armour" => 2.8,
+            "signature_navy" => 4.25,
+            _ if ship => 3.8,
+            _ => 2.08,
+        };
+        let col = (i as f32 - (names.len() - 1) as f32 * 0.5) * spacing;
         let rows: &[f32] = if ship { &[-0.64] } else { &[0.54, -2.54] };
         for (j, &row) in rows.iter().enumerate() {
             let mut unit = scene_piece(
@@ -77,7 +99,7 @@ fn signature_scene(names: &[&str], x: f32, z: f32) -> WorldSnapshot {
 pub(super) fn scene(name: &str) -> Option<WorldSnapshot> {
     let (x, z) = origin(name)?;
     if let Some(names) = signatures(name) {
-        return Some(signature_scene(names, x, z));
+        return Some(signature_scene(name, names, x, z));
     }
     let mut world = WorldSnapshot::new(100);
     let tier = match std::env::var("ROE_ERA").as_deref() {
@@ -208,7 +230,12 @@ pub(super) fn advance(
     if sequence && signatures(name).is_some() && left <= 40 {
         let mut now = session.current.clone().unwrap();
         now.tick += 1;
-        let rows = if name == "signature_fleet" { 1 } else { 2 };
+        let rows = if matches!(name, "signature_fleet" | "signature_navy") {
+            1
+        } else {
+            2
+        };
+        let count = now.entities.len();
         for (i, unit) in now.entities.iter_mut().enumerate() {
             if rows == 2 && i % 2 == 0 {
                 continue;
@@ -221,12 +248,22 @@ pub(super) fn advance(
                     EntityType::Unit(Infantry) => 0.04,
                     _ => 0.026,
                 };
-                let step = if i / rows % 2 == 0 { travel } else { -travel };
+                let step = if i / rows % 2 == 0 && i + rows < count {
+                    travel
+                } else {
+                    -travel
+                };
                 unit.position[0] += step;
                 unit.position[2] -= step;
             } else {
+                // An odd last column fires back at its nearer neighbour.
+                let other = if (i ^ rows) < count {
+                    i ^ rows
+                } else {
+                    i - rows
+                };
                 unit.combat = Some(shared::CombatState {
-                    target: EntityId(1 + (i ^ rows) as u64),
+                    target: EntityId(1 + other as u64),
                     strikes: 1,
                     in_range: true,
                 });
