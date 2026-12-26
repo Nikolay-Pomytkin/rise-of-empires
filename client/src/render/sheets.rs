@@ -114,7 +114,7 @@ fn bring_in(
     });
     sheets.decode(&mut images, || ms() >= most);
     decoding::spent(ms());
-    sheets.fetch(|path| server.load(path.to_owned()));
+    sheets.fetch(loading.opening(), |path| server.load(path.to_owned()));
     if sheets.arrivals() != settled {
         art.note_sheets_here();
     }

@@ -157,7 +157,13 @@ mod tests {
             world.resource_scope(|world, mut layouts: Mut<Assets<TextureAtlasLayout>>| {
                 let pairs: Vec<_> = eras.iter().map(|&era| (Culture::European, era)).collect();
                 let mut art = world.resource_mut::<ArtAssets>();
-                art.load_looks(&pairs, eras, false, &server, &mut layouts);
+                art.load_looks(
+                    &pairs,
+                    eras,
+                    crate::render::StartArt::All,
+                    &server,
+                    &mut layouts,
+                );
             });
         }
 
