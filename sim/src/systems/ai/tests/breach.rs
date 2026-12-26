@@ -232,6 +232,16 @@ fn channel((kind, half): (MapKind, i32), far: i32) -> (GameMap, f32, f32, f32) {
         let Some(last) = (-60..first - 1).rev().find(|&x| is_dry(x)) else {
             continue;
         };
+        // For the mainland assaults, the wall must meet a beach at
+        // either end. At a headland the wave can land behind the wall.
+        if kind == MapKind::EastWest
+            && [z - 22, z + 22].into_iter().any(|along| {
+                !map.is_land((first + 12) as f32, along as f32)
+                    || map.is_land((first - 12) as f32, along as f32)
+            })
+        {
+            continue;
+        }
         if (first..first + far).all(is_dry) && (last - 16..last).all(is_dry) {
             return (map, last as f32, first as f32, z as f32);
         }

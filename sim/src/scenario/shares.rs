@@ -61,7 +61,16 @@ pub(super) fn even_out(world: &mut World, map: &GameMap, resource: ResourceType)
         let before = have.clone();
         for (seat, &start) in map.starts().iter().enumerate() {
             let home = regions.at(start.0, start.1);
-            for spot in spots(start, &mut rng) {
+            // A bay can leave only a sliver of dry ground between the
+            // groves. Try the tiles between samples if still short. Keep
+            // the same draw and stopping point for saved games.
+            let fill_gaps =
+                map.geography() == shared::Geography::Varied && resource != ResourceType::Food;
+            let gaps = fill_gaps
+                .then(|| between_samples(start))
+                .into_iter()
+                .flatten();
+            for spot in spots(start, &mut rng).into_iter().chain(gaps) {
                 let enough = have.iter().sum::<usize>() * LEAST / (100 * have.len());
                 let lacks = enough.saturating_sub(have[seat]);
                 if lacks == 0 {
@@ -102,6 +111,18 @@ fn spots(start: Point, rng: &mut SplitMix) -> Vec<Point> {
     }
     spots.sort_by_key(|&(order, _)| order);
     spots.into_iter().map(|(_, spot)| spot).collect()
+}
+
+/// Only visited when the usual three-tile grid has run out of room.
+fn between_samples((x, z): Point) -> impl Iterator<Item = Point> {
+    let most = REACH as i32 - 5;
+    (-most..=most).flat_map(move |dz| {
+        (-most..=most).filter_map(move |dx| {
+            let sampled = |d: i32| (d + most) % STEP as i32 == 0;
+            (dx * dx + dz * dz <= most * most && !(sampled(dx) && sampled(dz)))
+                .then_some((x + dx as f32, z + dz as f32))
+        })
+    })
 }
 
 /// Whether a stand of trees or a range fits at `spot`, by the rules for the
