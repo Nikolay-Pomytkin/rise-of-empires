@@ -220,9 +220,10 @@ fn horsemen_do_not_wait_for_those_a_wall_holds_up() {
 const COASTS: (MapKind, i32) = (MapKind::EastWest, 96);
 const ISLANDS: (MapKind, i32) = (MapKind::Islands, 64);
 
-/// Such a map with land on both sides of a channel, `far` tiles deep on the
-/// other one, and the last dry tile before it and the first one behind it.
-fn channel((kind, half): (MapKind, i32), far: i32) -> (GameMap, f32, f32, f32) {
+/// Find the last and first dry tiles across a channel. An army coming
+/// by land also needs room for its home city behind the target.
+fn channel((kind, half): (MapKind, i32), by_sea: bool) -> (GameMap, f32, f32, f32) {
+    let far = if by_sea { 16 } else { 54 };
     for (seed, z) in (1..40).flat_map(|seed| [0, 20, -20].map(|z| (seed, z))) {
         let map = GameMap::generate_for_players(kind, seed, half, 2);
         let is_dry = |x: i32| map.is_land(x as f32, z as f32);
@@ -232,6 +233,18 @@ fn channel((kind, half): (MapKind, i32), far: i32) -> (GameMap, f32, f32, f32) {
         let Some(last) = (-60..first - 1).rev().find(|&x| is_dry(x)) else {
             continue;
         };
+        // For the mainland assaults, the wall must meet a beach at
+        // either end. At a headland the wave can land behind the wall.
+        let reach = BORDER_RADIUS as i32;
+        if by_sea
+            && kind == MapKind::EastWest
+            && [z - reach, z + reach].into_iter().any(|along| {
+                !map.is_land((first + 12) as f32, along as f32)
+                    || map.is_land((first - 12) as f32, along as f32)
+            })
+        {
+            continue;
+        }
         if (first..first + far).all(is_dry) && (last - 16..last).all(is_dry) {
             return (map, last as f32, first as f32, z as f32);
         }
@@ -242,7 +255,7 @@ fn channel((kind, half): (MapKind, i32), far: i32) -> (GameMap, f32, f32, f32) {
 /// A wave of foot soldiers on its way over a channel to a city twelve tiles
 /// inland, whose land reaches `radius` tiles; and the first dry tile there.
 fn over_the_channel(kind: (MapKind, i32), radius: f32) -> (Wave, (f32, f32)) {
-    let (map, last, first, z) = channel(kind, 16);
+    let (map, last, first, z) = channel(kind, true);
     let army = [(Infantry, 10)];
     let w = Wave::between(map, (last - 12., z), (first + 12., z), radius, &army);
     assert!(w.who.len() >= 9);
@@ -251,7 +264,7 @@ fn over_the_channel(kind: (MapKind, i32), radius: f32) -> (Wave, (f32, f32)) {
 
 /// One that comes to such a city by land, with it between them and the sea.
 fn along_the_coast() -> (Wave, (f32, f32)) {
-    let (map, _, first, z) = channel(COASTS, 54);
+    let (map, _, first, z) = channel(COASTS, false);
     let (home, city) = ((first + 52., z), (first + 12., z));
     let mut w = Wave::between(map, home, city, BORDER_RADIUS, &[(Infantry, 10)]);
     assert!(w.who.len() >= 9);
@@ -333,7 +346,7 @@ fn a_gap_in_the_wall_along_the_beach_is_no_place_to_land() {
 
 #[test]
 fn a_wave_that_knows_of_the_wall_sails_for_the_beach_beside_it() {
-    let (map, last, first, z) = channel(COASTS, 16);
+    let (map, last, first, z) = channel(COASTS, true);
     let (home, city) = ((last - 12., z), (first + 12., z));
     let army = [(Infantry, 7), (Cavalry, 3)];
     let mut w = Wave::between(map, home, city, BORDER_RADIUS, &army);
