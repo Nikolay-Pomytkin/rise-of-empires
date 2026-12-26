@@ -369,13 +369,13 @@ Medium and Hard opponents fly as well (see below), and put up guns once they kno
 
 ### Nuclear strikes
 
-Research **General Staff** at the Library in the Modern Age. Select citizens, open **Military** and build a **Missile Silo**. Choose **Prepare** to spend 500 gold, 300 knowledge and 250 oil. After 90 seconds, one missile is ready. It waits for your orders. Computer opponents never launch.
+Research **General Staff** at the Library in the Modern Age. Select citizens and open **Military**. Each city has room for one 3×3 **Missile Silo**. It costs 600 stone, 400 gold and 200 oil. Choose **Prepare** to spend 500 gold, 300 knowledge and 250 oil. After 90 seconds, one missile is ready. It waits for your orders. Computer opponents never launch.
 
 Choose **Target** and click explored ground. The ring shows the area at risk. Click again to move it, or right-click or press **Esc** to cancel. Confirm on the silo with **Launch**. Everyone sees the target and has 12 seconds to move. You cannot recall the missile. Losing a silo destroys its load but leaves a missile in flight. After launch, the silo takes 120 seconds before it can prepare another.
 
 The strike deals 2,400 damage to exposed units and buildings centred within 9 tiles, including your own. Finished wonders are safe. A strike cannot take a city or reduce it below a quarter of its health.
 
-**All empires share a launch limit.** Start with two more launches than starting empires, with at least five. The final button reads **End match**. Once confirmed, the last strike lands and everyone draws. No victory can pre-empt it.
+**All empires share a launch limit.** Once an empire reaches the Modern Age, every player sees the remaining count. Start with two more launches than starting empires, with at least five. The final button reads **End match**. Once confirmed, the last strike lands and everyone draws. No victory can pre-empt it.
 
 ### Usage reports
 
