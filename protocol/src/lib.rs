@@ -31,6 +31,7 @@
 //! Version 47 adds aircraft: two orders, two buildings, a unit, and what a
 //! snapshot says of them.
 //! Version 48 shares out among fair starts what lies around them.
+//! Version 49 adds ancient ruins, bell orders and shelter activity.
 //!
 //! [`telemetry`] is apart from all of that: the usage reports a game sends
 //! the server as JSON, which the version does not cover. So is [`history`]:
@@ -57,7 +58,7 @@ use serde::{de::DeserializeOwned, Serialize};
 
 /// Version of the wire format. A server refuses a client whose version
 /// differs from its own.
-pub const PROTOCOL_VERSION: u16 = 48;
+pub const PROTOCOL_VERSION: u16 = 49;
 
 /// The game's version this crate was built from: the server's record of a
 /// match says which build played it.

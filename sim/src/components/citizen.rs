@@ -15,6 +15,14 @@ pub enum Task {
     /// Mend this damaged building of its owner's. Free, at the pace of
     /// construction.
     Repair(EntityId),
+    /// Answering a bell, or inside the city once arrived. The former
+    /// workplace is remembered, but its slot is free for someone else.
+    Shelter {
+        city: EntityId,
+        work: Option<EntityId>,
+        /// Give up if the route is still blocked at this tick.
+        until: u64,
+    },
 }
 
 /// A citizen's assignment. The citizen walks to `goal`; once it has
@@ -37,6 +45,7 @@ impl CitizenTask {
     pub fn building(&self) -> Option<EntityId> {
         match self.task {
             Task::Idle => None,
+            Task::Shelter { city, .. } => Some(city),
             Task::Build(building) | Task::Work { building, .. } | Task::Repair(building) => {
                 Some(building)
             }

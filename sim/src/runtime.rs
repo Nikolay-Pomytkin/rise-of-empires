@@ -208,6 +208,9 @@ impl SimRuntime {
         let bases =
             crate::scenario::spawn_bases(runtime.app.world_mut(), &seats[..usize::from(players)]);
         runtime.compute_borders();
+        if setup.difficulty != shared::AiDifficulty::Peaceful {
+            crate::scenario::place_ruins(runtime.app.world_mut(), &bases);
+        }
         {
             let mut ai = runtime.app.world_mut().resource_mut::<AiPlayers>();
             for opponent in &seats[humans..usize::from(players)] {

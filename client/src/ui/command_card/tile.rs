@@ -474,6 +474,7 @@ pub(super) enum Mark {
     Patrol,
     Stop,
     Explore,
+    Bell,
     /// Out through a doorway, and back in.
     LetOut,
     CallBack,
@@ -514,6 +515,24 @@ impl Mark {
                 painter.rect_filled(square, 1., ink);
             }
             Mark::Explore => theme::paint_compass_rose(painter, center, radius * 1.15, 0.0),
+            Mark::Bell => {
+                painter.circle_stroke(at(0., -0.78), 0.14 * radius, pen);
+                painter.add(egui::Shape::closed_line(
+                    vec![
+                        at(-0.82, 0.56),
+                        at(-0.57, 0.26),
+                        at(-0.49, -0.37),
+                        at(-0.3, -0.6),
+                        at(0., -0.7),
+                        at(0.3, -0.6),
+                        at(0.49, -0.37),
+                        at(0.57, 0.26),
+                        at(0.82, 0.56),
+                    ],
+                    pen,
+                ));
+                painter.circle_filled(at(0., 0.74), 0.16 * radius, ink);
+            }
             Mark::LetOut | Mark::CallBack => {
                 // A doorway open on the side the arrow passes through.
                 let side = if self == Mark::LetOut { -1. } else { 1. };

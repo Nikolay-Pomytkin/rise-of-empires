@@ -479,7 +479,12 @@ pub fn handle_pointer(
             if !selection.is_empty() {
                 let (target, facing) = match formation {
                     Some((center, facing)) => (center, Some([facing.x, facing.y])),
-                    None => (press.grid, None),
+                    None => {
+                        let cache = session.current.as_ref().and_then(|snapshot| {
+                            crate::rare_sites::ruin_at(snapshot, me, fog.as_deref(), press.grid)
+                        });
+                        (cache.unwrap_or(press.grid), None)
+                    }
                 };
                 travel_hint(&mut session, &selection.selected, target, fog.as_deref());
                 let order = GameCommand::Move {

@@ -292,6 +292,18 @@ pub const LARGE_CITY_AGE: &str = "medieval_age";
 pub const MAJOR_CITY_TYPES: usize = 9;
 pub const MAJOR_CITY_AGE: &str = "industrial_age";
 
+/// Places in the city when its bell rings. Count distinct finished, settled
+/// local building types other than the town center and walls.
+pub fn shelter_capacity(types: usize, age_reached: impl Fn(&str) -> bool) -> u32 {
+    if types >= MAJOR_CITY_TYPES && age_reached(MAJOR_CITY_AGE) {
+        8
+    } else if types >= LARGE_CITY_TYPES && age_reached(LARGE_CITY_AGE) {
+        6
+    } else {
+        4
+    }
+}
+
 /// Tiles around a finished wonder that everyone sees.
 pub const WONDER_REVEAL_MARGIN: f32 = 2.0;
 

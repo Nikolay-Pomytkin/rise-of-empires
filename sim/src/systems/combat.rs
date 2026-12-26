@@ -467,6 +467,12 @@ pub fn combat_system(
     let regions = regions.as_ref().expect("worked out above");
     // Each player's armour bonus for a unit type, worked out once a tick.
     let mut armor_bonus: BTreeMap<(PlayerId, UnitType), u32> = BTreeMap::new();
+    // A bell gives the city one point of armour once somebody reaches
+    // it. The same counts decide the size of a castle's volley.
+    let mut inside: BTreeMap<EntityId, u32> = BTreeMap::new();
+    for within in garrisons.iter() {
+        *inside.entry(within.0).or_default() += 1;
+    }
     let field = Field::new(
         targets
             .iter()
@@ -494,7 +500,11 @@ pub fn combat_system(
                         game_data
                             .building_defs
                             .for_type(b.building_type)
-                            .map_or(0, |d| d.armor),
+                            .map_or(0, |d| d.armor)
+                            + u32::from(
+                                b.building_type == BuildingType::TownCenter
+                                    && inside.contains_key(&sim.id),
+                            ),
                     ),
                     (None, None) => return None,
                 };
@@ -998,7 +1008,7 @@ pub fn combat_system(
         &modifiers,
         &field,
         &mut towers,
-        &garrisons,
+        &inside,
         &mut attack_bonus,
         &mut hits,
     );
@@ -1014,8 +1024,12 @@ pub fn combat_system(
                 commands.entity(mark.entity).insert(LastHit(hit.by_player));
             }
             MarkKind::Unit(_) => {
-                if let Ok((.., mut fighter, _, _, _, _)) = fighters.get_mut(mark.entity) {
-                    fighter.provoked_by.get_or_insert(hit.by_unit);
+                if let Ok((.., mut fighter, _, task, _, _)) = fighters.get_mut(mark.entity) {
+                    // A fleeing citizen keeps running and doesn't carry
+                    // a grudge from the last step into the city.
+                    if !task.is_some_and(|t| matches!(t.task, Task::Shelter { .. })) {
+                        fighter.provoked_by.get_or_insert(hit.by_unit);
+                    }
                 }
             }
         }
@@ -1044,7 +1058,7 @@ fn tower_volleys(
     modifiers: &PlayerModifiers,
     field: &Field,
     towers: &mut Towers,
-    garrisons: &Query<&Inside, With<Unit>>,
+    inside: &BTreeMap<EntityId, u32>,
     attack_bonus: &mut BTreeMap<(PlayerId, Option<(UnitType, u8)>), i32>,
     hits: &mut Vec<Hit>,
 ) {
@@ -1056,10 +1070,6 @@ fn tower_volleys(
         return;
     }
     order.sort_by_key(|(id, _)| *id);
-    let mut inside: BTreeMap<EntityId, u32> = BTreeMap::new();
-    for within in garrisons.iter() {
-        *inside.entry(within.0).or_default() += 1;
-    }
     for (id, entity) in order {
         let Ok((_, _, owner, pos, building, mut tower)) = towers.get_mut(entity) else {
             continue;
@@ -1264,7 +1274,12 @@ fn transfer_city(world: &mut World, city: Entity, to: PlayerId) {
         }
     }
 
-    let mut inside = world.query::<(&Inside, &Unit, &mut Owner, &mut Health, Has<Squadron>)>();
+    // A captured city's sheltered citizens come out under their old
+    // owner's flag in town_bell_system, along with anyone still on the way.
+    let mut inside = world.query_filtered::<
+        (&Inside, &Unit, &mut Owner, &mut Health, Has<Squadron>),
+        Without<Citizen>,
+    >();
     let mut moved_inside: Vec<(EntityId, UnitType)> = Vec::new();
     let member_ids: Vec<EntityId> = members.iter().map(|(id, _)| *id).collect();
     for (within, unit, mut owner, mut health, squadron) in inside.iter_mut(world) {

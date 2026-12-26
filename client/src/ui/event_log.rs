@@ -389,8 +389,8 @@ pub fn track_events(
         return;
     }
     let now = Seen::of(snapshot, session.player);
-    let before = match last {
-        Some((seed, tick, before)) if seed == key.0 && tick < key.1 => before,
+    let (previous_tick, before) = match last {
+        Some((seed, tick, before)) if seed == key.0 && tick < key.1 => (tick, before),
         // A new match: start over.
         _ => {
             log.lines.clear();
@@ -441,10 +441,31 @@ pub fn track_events(
         log.lines.push_back((text, kind, at));
         told.write_batch(kind.cue().map(Told));
     }
+    for text in cache_notices(snapshot, session.player, previous_tick) {
+        log.lines.push_back((text, Happening::Gain, at));
+    }
     while log.lines.len() > LINES {
         log.lines.pop_front();
     }
     log.seen = Some((key.0, key.1, now));
+}
+
+/// A skipped update can span several pickups. Rejoining a match or
+/// restoring a save starts from its current tick, with no old notices.
+fn cache_notices(
+    snapshot: &WorldSnapshot,
+    player: PlayerId,
+    since: u64,
+) -> impl Iterator<Item = String> + '_ {
+    snapshot.ruins.iter().filter_map(move |site| {
+        let pickup = site.collected_since(player, since)?;
+        Some(match (pickup.food, pickup.wood) {
+            (0, 0) => "Ancient ruins · Storage full".into(),
+            (food, 0) => format!("Ancient ruins · +{food} food"),
+            (0, wood) => format!("Ancient ruins · +{wood} wood"),
+            (food, wood) => format!("Ancient ruins · +{food} food, +{wood} wood"),
+        })
+    })
 }
 
 /// Show the log's lines under the resources, fading as they age.
@@ -715,6 +736,33 @@ mod tests {
             others: Default::default(),
             resigned: false,
         }
+    }
+
+    #[test]
+    fn ruins_only_report_new_local_gains_and_account_for_full_storage() {
+        let mut world = WorldSnapshot::new(8);
+        let me = PlayerId(1);
+        world.ruins.push(shared::Ruin {
+            tile: (1, 8),
+            pickup: Some(shared::Pickup {
+                player: me,
+                tick: 6,
+                food: 3,
+                wood: 0,
+                witnesses: 3,
+            }),
+        });
+        assert_eq!(
+            cache_notices(&world, me, 5).next().unwrap(),
+            "Ancient ruins · +3 food"
+        );
+        assert_eq!(cache_notices(&world, me, 6).count(), 0);
+        assert_eq!(cache_notices(&world, PlayerId(2), 5).count(), 0);
+        world.ruins[0].pickup.as_mut().unwrap().food = 0;
+        assert!(cache_notices(&world, me, 5)
+            .next()
+            .unwrap()
+            .contains("Storage full"));
     }
 
     #[test]

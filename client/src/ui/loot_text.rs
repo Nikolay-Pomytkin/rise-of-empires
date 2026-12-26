@@ -3,7 +3,8 @@
 //! buildings that fell since the last snapshot looked at, and fades.
 //! Presentation only, worked out from snapshots: each fallen building is
 //! given the loot `shared::loot` says it yields, as far as what arrived
-//! covers it (storage may have cut it short), in id order.
+//! covers it (storage may have cut it short), in id order. Ancient ruins
+//! already say where and how much the local player found.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -168,15 +169,20 @@ pub fn ui_loot_text(
         if fresh {
             let now = Seen::of(snapshot, session.player);
             let before = match text.seen.take() {
-                Some((seed, tick, before)) if seed == key.0 && tick < key.1 => Some(before),
+                Some((seed, tick, before)) if seed == key.0 && tick < key.1 => Some((tick, before)),
                 _ => None,
             };
-            if let Some(before) = before {
+            if let Some((tick, before)) = before {
                 let cost = |building| {
                     info.building_def(building)
                         .map(|def: &BuildingDef| def.cost)
                 };
-                for (at, share) in sources(&before, &now, cost) {
+                let caches = snapshot.ruins.iter().filter_map(|site| {
+                    let gain = site.collected_since(session.player, tick)?;
+                    let supplies = ResourceBundle::new(gain.food, gain.wood, 0);
+                    (supplies != ResourceBundle::ZERO).then_some((site.at(), supplies))
+                });
+                for (at, share) in sources(&before, &now, cost).into_iter().chain(caches) {
                     let gains = ResourceType::ALL
                         .into_iter()
                         .map(|resource| (resource, share.get(resource)))

@@ -6,12 +6,13 @@
 //!
 //! Sites never move or change and no snapshot carries them
 //! (`MatchInfo::rares`), so they are looked at again only when the fog has
-//! changed, or the player's age has.
+//! changed, or the player's age has. Ancient ruins share the drawing
+//! and picking code but have a snapshot entry for the one-time pickup.
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
-use shared::{EntityId, MapRare, MerchantState, PlayerId, WorldSnapshot};
+use shared::{EntityId, MapRare, MerchantState, PlayerId, Ruin, WorldSnapshot};
 
 use crate::fog::FogOfWar;
 use crate::input::{BuildingPlacementState, InputState, SelectionState};
@@ -36,6 +37,8 @@ pub struct RareSiteVisual;
 pub struct RareVisuals {
     /// Each site's sprite, in the sites' order.
     roots: Vec<(EntityId, Entity)>,
+    /// Ancient ruins stay in placement order, even after a pickup.
+    ruins: Vec<Entity>,
     /// Those the player hasn't found yet, and where they are on the grid.
     /// Found once, a site stays in view.
     unseen: Vec<(Entity, Vec2)>,
@@ -71,6 +74,35 @@ fn art_name(info: &MatchInfo, age: &str, site: &MapRare) -> &'static str {
     } else {
         shared::HIDDEN_ART
     }
+}
+
+/// Site and tooltip share the same fog test. A rival can take a cache out
+/// of sight without the remembered landmark vanishing.
+fn shows_ruin(site: &Ruin, viewer: PlayerId, fog: Option<&FogOfWar>) -> bool {
+    let (x, z) = site.at();
+    fog.is_some_and(|f| {
+        f.shows(viewer, None, x, z)
+            && !site.known_empty(viewer)
+            && !(f.revealed() && site.pickup.is_some())
+    })
+}
+
+/// The same ground and standing columns for hover and a plain right click.
+/// A click on the lintel projects several tiles behind the actual cache.
+pub(crate) fn ruin_at(
+    snapshot: &WorldSnapshot,
+    viewer: PlayerId,
+    fog: Option<&FogOfWar>,
+    grid: Vec2,
+) -> Option<Vec2> {
+    snapshot.ruins.iter().find_map(|site| {
+        let (x, z) = site.at();
+        let offset = grid - Vec2::new(x, z);
+        let picture = grid_to_screen(offset.x, offset.y);
+        let on_stone = picture.x.abs() <= 32.0 && (0.0..=105.0).contains(&picture.y);
+        ((on_stone || offset.abs().max_element() <= 1.0) && shows_ruin(site, viewer, fog))
+            .then_some(Vec2::new(x, z))
+    })
 }
 
 pub fn sync_rare_sites(
@@ -114,6 +146,33 @@ pub fn sync_rare_sites(
     };
     let grid = |site: &MapRare| Vec2::new(site.position[0], site.position[2]);
 
+    if let Some(look) = art.sprite("ancient_ruins") {
+        for (n, site) in current.ruins.iter().enumerate() {
+            let visible = shown_if(shows_ruin(site, viewer, fog.as_deref()));
+            if let Some(&root) = drawn.ruins.get(n) {
+                if let Ok((_, mut visibility, _)) = sprites.get_mut(root) {
+                    visibility.set_if_neq(visible);
+                }
+                continue;
+            }
+            let (x, z) = site.at();
+            let layer = crate::presentation::depth(Vec2::new(x, z));
+            let root = commands
+                .spawn((
+                    RareSiteVisual,
+                    Sprite {
+                        image: look.layers.base.clone(),
+                        custom_size: Some(look.size),
+                        ..default()
+                    },
+                    look.anchor,
+                    Transform::from_translation(grid_to_screen(x, z).extend(layer)),
+                    visible,
+                ))
+                .id();
+            drawn.ruins.push(root);
+        }
+    }
     if drawn.roots.is_empty() {
         for site in info.rares() {
             let at = grid(site);
@@ -249,10 +308,36 @@ pub fn ui_rare_site_tooltip(
     let (Some(grid), Some(screen)) = (input.mouse_grid, input.mouse_screen) else {
         return;
     };
+    let me = selection.active_player;
+    if ruin_at(current, me, fog.as_deref(), grid).is_some() {
+        let Ok(ctx) = contexts.ctx_mut() else { return };
+        if crate::ui::pointer_over_ui(ctx) {
+            return;
+        }
+        let at =
+            egui::pos2(screen.x, screen.y) / settings.ui_scale.max(0.1) + egui::vec2(18.0, 18.0);
+        theme::map_label("ruin_tooltip")
+            .order(egui::Order::Tooltip)
+            .fixed_pos(at)
+            .show(ctx, |ui| {
+                theme::hud_frame().show(ui, |ui| {
+                    tooltip::heading(ui, "Ancient ruins", None);
+                    line(ui, "Move a land unit here to search the ruins.");
+                    let reward = Ruin::SUPPLIES;
+                    dim(
+                        ui,
+                        &format!(
+                            "First arrival gets up to {} food and {} wood.",
+                            reward.food, reward.wood
+                        ),
+                    );
+                });
+            });
+        return;
+    }
     let Some(site) = site_at(info, grid) else {
         return;
     };
-    let me = selection.active_player;
     let (x, z) = site.at();
     if fog.as_deref().is_some_and(|fog| !fog.shows(me, None, x, z)) {
         return;
@@ -366,6 +451,32 @@ fn good(ui: &mut egui::Ui, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ruins_have_no_hit_box_in_fog_and_remember_an_unseen_pickup() {
+        let mut fog = FogOfWar::new(16, default(), default());
+        let me = PlayerId(1);
+        let mut world = WorldSnapshot::new(8);
+        world.ruins.push(Ruin {
+            tile: (0, 0),
+            pickup: None,
+        });
+        let pillar = Vec2::splat(2.);
+        assert_eq!(ruin_at(&world, me, Some(&fog), pillar), None);
+        fog.restamp(&[(Vec2::ZERO, 4.)]);
+        assert_eq!(ruin_at(&world, me, Some(&fog), pillar), Some(Vec2::ZERO));
+        fog.restamp(&[]);
+        world.ruins[0].pickup = Some(shared::Pickup {
+            player: PlayerId(2),
+            tick: 7,
+            food: 25,
+            wood: 25,
+            witnesses: 2,
+        });
+        assert_eq!(ruin_at(&world, me, Some(&fog), pillar), Some(Vec2::ZERO));
+        world.ruins[0].pickup.as_mut().unwrap().witnesses |= 1;
+        assert_eq!(ruin_at(&world, me, Some(&fog), pillar), None);
+    }
 
     #[test]
     fn a_sites_tooltip_tells_a_camp_here_from_a_hold_from_elsewhere() {

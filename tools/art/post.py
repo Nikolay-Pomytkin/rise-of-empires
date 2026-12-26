@@ -99,6 +99,7 @@ ASSETS_CFG = {
     "stone_quarry": ("resources", 4, 0.0, 1.05),
     "fish": ("resources", 3, 0.0, 0.62),
     "oil_seep": ("resources", 3, 0.0, 1.5),
+    "ancient_ruins": ("resources", 3, 0.0, 1.0),
     # Rare resource sites (blender/rares.py): 2 x 2 tile patches with no
     # team colour, like the oil seep; the ring goes round the footprint.
     **{name: ("resources", 3, 0.0, 1.0) for name in RARE_SITES},
