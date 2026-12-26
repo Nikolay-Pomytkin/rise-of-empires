@@ -697,7 +697,210 @@ def embers():
     return s.finish(3.2, tune=("cello",))
 
 
+# ---- river market: the boatmen's call, seven eighths in groups of 3, 2, 2 ----
+
+M = (7, (0, 3, 5))
+market_call = tune("market call", *M, (60, 81),
+    "r.1 A4.2! C5.1 ~D5.1 A4.1 G4.1 | E4.3 r.2 G4.1' C5.1",
+    "F6 C/E",
+    "D5.2! ~C5.1 A4.2* F4.1 G4.1 | B4.3 ~A4.1 G4.1 r.2",
+    "Dm7 G6",
+    "r.1 A4.1 C5.1 E5.2! D5.1 C5.1 | G4.2' r.1 E4.1 G4.1 A4.2",
+    "Fmaj7 C6",
+    "C5.3! ~B4.1 A4.1 G4.1 E4.1 | r.3 D4.1 E4.1 G4.2",
+    "Am7 G6",
+    "A4.2 ~C5.1! D5.2 ~E5.1 F5.1 | E5.3! ~B4.1 C5.1 D5.1 B4.1",
+    "Dm7 Em7",
+    "C5.2! ~A4.1 G4.2 A4.1 F4.1 | E4.3 r.2 G4.1 E4.1",
+    "Fadd9 C/E",
+    "D4.2 G4.1 C5.1 ~B4.1 G4.2 | A4.3 ~G4.1 F4.3",
+    "Gsus,G F6")
+
+market_answer = tune("market answer", *M, (48, 67),
+    "r.2 D3.1 F3.2 ~A3.2 | G3.3! E3.2 r.2 | A3.2 C4.1 D4.2 C4.2 | B3.4 ~G3.3",
+    "Dm7 C/E F6 G",
+    "A3.3! G3.1 E3.1 C3.2 | r.1 D3.2 F3.2 A3.1 G3.1 | E3.3 G3.2 ~B3.2 | A3.5 r.2",
+    "Am7 Dm7 Em7 Am")
+
+market_pipe = tune("market pipe", *M, (62, 81),
+    "r.3 A4.2 C5.1 ~D5.1 | E5.3! D5.1 C5.1 G4.2 | A4.2* r.3 A4.1 C5.1 | D5.5 r.2",
+    "Dm7 C/E F6 G",
+    "E5.2 C5.1 A4.2 r.2 | r.3 A4.2 C5.2 | B4.2 G4.1 B4.2 ~D5.2 | C5.6 r.1",
+    "Am7 Dm7 Em7 Am")
+
+market_shade = tune("market shade", *M, (53, 72),
+    "r.7 | C4.3 ~B3.1 A3.1 G3.2 | B3.5 r.2 | r.3 G3.2 A3.2",
+    "Am Fadd9 Em7 Am7",
+    "C4.4 ~A3.1 D4.2 | B3.3 ~G3.2 r.2 | D4.3 C4.2 B3.1 A3.1 | G3.6 r.1",
+    "Dm7 G Gsus G")
+
+market_dance = tune("market dance", *M, (60, 81),
+    "E4.2' G4.1 C5.2 G4.2 | A4.2 C5.1 D5.1! C5.1 A4.2 | B4.3 ~D5.2 G5.2 | E5.3 ~D5.2 C5.2",
+    "C F6 G Am7",
+    "D5.1' F5.2 E5.1 D5.1 C5.1 A4.1 | G4.2 E4.1 G4.1 A4.1 C5.2 | D5.3! ~C5.2 B4.1 G4.1 | E4.4 r.3",
+    "Dm7 C/E Gsus,G C")
+
+market_home = tune("market home", *M, (60, 81),
+    "A4.2 C5.1 D5.2! C5.1 D5.1 | E5.3 ~D5.1 B4.1 G4.2 | C5.2 ~A4.1 G4.2 A4.1 F4.1 | E4.4 r.3",
+    "Dm7 Em7 Fadd9 C/E",
+    "r.1 A4.2 C5.1 D5.1 A4.1 G4.1 | E4.3 ~G4.2 r.2 | D4.2 G4.1 A4.2 ~G4.2 | F4.6 r.1",
+    "F6 C/E G6 F6")
+
+
+def river_market():
+    s = Stage("river_market", 7, 1, .300, 62, every=4, give=.07, slow=2, by=1.35, strong=M[1])
+    s.size = 136 * players.RATE  # Leave the last strings to ring in the room.
+    cane = s.part("cane", 0, -.13, .44)
+    ly = s.part("lyre", -4.1, .22, .29)
+    lo = s.part("low strings", -5.8, wet=.31)
+    hand = s.part("drum", -10.7, -.075, .26)
+    edge = s.part("fingertips", -16.5, .10, .21)
+    solo = s.part("bow", -.9, -.09, .37)
+    fl = s.part("pipe", -2.4, .26, .48)
+
+    def call(bar, line, strength):
+        cane.sing(reed, line, bar, level=strength, air=.065, bright=2020,
+                  scoop=.18, vibrato=(4.9, 14, .3), glide=.031, attack=.048,
+                  formants=((470, 300, .82), (1010, 370, .46), (2100, 540, .13)))
+
+    def step(bar, chords, level, sparse=False):
+        figure(ly, s, lyre, chords, bar,
+               [(0, "b", 1), (3, 1, .73), (5, 2, .8)] if sparse else
+               [(0, "b", 1), (1.5, 0, .55), (2, 1, .7), (3, 2, 1), (4, 0, .55), (5, 1, .85)],
+               level=level, low=53, high=69, floor=45, spread=.09,
+               more=[(0, "b", 1), (.16, 1, .74), (.35, 2, .62), (4, 1, .62), (6, 0, .65)])
+        roots(lo, s, chords, bar, 38, level, wood=CELLO, bright=1450, attack=.19, release=.2)
+
+    def drum(bar, count, level):
+        for i in range(count):
+            u = (bar + i) * 7
+            if i % 8 != 5:
+                hand.hit(frame_low, u, level=level * (.68 if i % 4 == 0 else 1))
+                edge.hit(frame_edge, u + 2.5, level=level * .37)
+                edge.hit(frame_edge, u + 3, level=level * .78)
+                if i % 4 in (1, 2):
+                    hand.hit(frame_low, u + 5, level=level * .6)
+            edge.hit(frame_edge, u + 6, level=level * .43)
+
+    # Leave the first two bars to the reed and lyre. The little flourishes
+    # answering the reed in the gaps belong to the lyre alone.
+    tune_bars = market_call[0].split("|")
+    for i, strength in enumerate((.79, .94, 1.05, .76)):
+        call(4 * i, " ".join(tune_bars[4 * i : 4 * (i + 1)]), strength)
+    plucks = [
+        "0/F3/.8 .12/C4/.69 .27/A4/.55 3/F4/.5 5/C4/.56",
+        "0/E3/.7 .16/G3/.52 2/C4/.65 3/E4/.83 4/G4/.72 5/E4/.54",
+        "0/D3/.67 2/F3/.54 3/A3/.76 5/C4/.74 6/A3/.5",
+        "0/G3/.78 2/D4/.58 4/B3/.61 5/E4/.74 6/D4/.82",
+        "0/F3/.83 .13/C4/.76 .26/A4/.59 3/A3/.68 5/E4/.61",
+        "0/C4/.63 1/A4/.72 2/G4/.64 3/C4/.57 5/E4/.63",
+        "0/A3/.76 2/E4/.5 3/C4/.76 5/E4/.58",
+        "0/G3/.76 .16/B3/.58 1/D4/.78 2/B4/.86 3/G4/.74 5/D4/.58",
+        "0/D3/.79 1/A3/.63 3/C4/.74 4/A3/.53 5/F4/.71",
+        "0/E3/.83 1.5/B3/.58 2/G4/.49 3/E4/.63 5/B3/.62 6/D4/.51",
+        "0/F3/.75 2/C4/.56 3/F4/.75 4/A3/.52 5/C4/.59",
+        "0/E3/.64 2/G3/.68 3/C4/.78 4/E4/.84 5/C4/.7 6/G3/.53",
+        "0/G3/.58 2/D4/.52 3/G4/.54 5/B3/.57",
+        "0/F3/.61 .15/C4/.5 .3/F4/.43 3/A3/.54 4/C4/.56 5/F4/.48",
+    ]
+    for bar, line in enumerate(plucks):
+        for event in line.split():
+            at, pitch, level = event.split("/")
+            ly.hit(lyre, 7 * bar + float(at), players.read(pitch + ".1")[0][0].pitch, level=float(level))
+    lo.sing(section, """
+        D3.5 A2.2 | G2.6 r.1 | F2.4 ~A2.3 | C3.5 r.2
+        A2.4 E3.2 r.1 | G2.5 B2.2 | D3.3 A2.2 C3.2 | E3.3 B2.2 G2.2
+        F2.5 C3.2 | E3.4 r.3 | G2.3 D3.2 B2.2 | F2.6 r.1
+    """, 2, wood=CELLO, players=3, centre=-.035, width=.41,
+            bright=1680, breathy=.027, attack=.112, release=.19)
+    drum(2, 11, .74)
+
+    # The cello's reply comes twice. A high pipe crosses it the second time.
+    for bar, strength in ((14, .95), (22, .6)):
+        solo.sing(bowed, market_answer[0], bar, strength, wood=CELLO, bright=2100,
+                  vibrato=(5.1, 18, .26), attack=.103, release=.17)
+        step(bar, market_answer[1], .57, sparse=bar == 14)
+    fl.sing(pipe, market_pipe[0], 22, .96, edge=.17)
+    drum(18, 12, .59)
+
+    # Shade. An octave lower, without the drum. Then back into the light.
+    call(30, market_shade[0], .77)
+    step(30, market_shade[1], .44, sparse=True)
+    fl.sing(pipe, market_dance[0], 38, 1.1, edge=.24)
+    step(38, market_dance[1], .69)
+    drum(38, 18, .75)
+
+    # Reprise with bowed strings beneath. An echo of the opening lengthens
+    # the cadence. The lyre and the last of the bass are left to die away.
+    call(46, " ".join(tune_bars[:8]), .98)
+    call(54, market_home[0], .8)
+    reprise = market_call[1].split()[:8]
+    step(46, " ".join(reprise), .56)
+    step(54, market_home[1], .45, sparse=True)
+    chords = " ".join(reprise + market_home[1].split()[:4])
+    hold(s.part("strings", -9, wet=.5), s, chords, 46, 2, 52, 66, each=2, bright=1900, attack=.25, release=.24)
+    return s.finish(seconds=1.86, damp=.85, tune=("cane", "bow", "pipe"))
+
+
+# A skirmish plays over another piece. Keep to D and A in the low strings
+# and let the skins lead. The fourth bar can give way to Standards at 8s.
+skirmish_chords = "D5 D5 D5 D5 D5"
+skirmish_call = tune("skirmish call", 8, (0, 4), (43, 62),
+    "D3.6 ~A2.2 | D3.4 r.4 | A2.8 | D3.4 ~A3.4 | D3.4 r.4", skirmish_chords)
+skirmish_reply = tune("skirmish reply", 8, (0, 4), (43, 62),
+    "r.2 A3.5 ~D3.1 | A2.6 r.2 | D3.6 A3.2 | D4.3 ~A3.5 | A2.6 r.2", skirmish_chords)
+
+
+def skirmish(name, bows, rhythm, steps, fill):
+    s = Stage(name, 8, 2, 60 / 112 / 2, 5, give=0, slow=0)
+    s.size = 12 * players.RATE
+    strings = s.part("bows", -2.7, wet=.32)
+    # Short notes mark a pluck and a brush, longer ones a brush and rim.
+    notes, _ = players.read(rhythm)
+    for n in notes:
+        if n.short:
+            strings.hit(pizzicato, n.at, n.pitch + 12, level=n.level * .46)
+    strings.sing(section, bows[0], 0,
+                 wood=CELLO, players=4, width=.72, bright=2100, attack=.23, release=.2)
+    strings.sing(section, "D2.14 r.2 | D2.4 A2.4 | A2.8 | D2.5 r.3", 0,
+                 wood=CELLO, players=2, width=.32, bright=1370, attack=.27, release=.21)
+    # A sharp breath before the last downbeat and the sound of fingers
+    # on the skin between the blows of the hand.
+    roll = s.part("roll", -13, .21, .4)
+    roll.put(s.when(32) - 1.35, cymbal(3.3, 1.35))
+    rim = s.part("rim", -13.7, -.24, .28)
+    for n in notes:
+        rim.hit(brush, n.at + .6, level=n.level)
+        if not n.short and n.at < 32:
+            rim.hit(frame_edge, n.at + 1.5, level=.71)
+    skins = s.part("skins", 0, wet=.18)
+    for bar, level in enumerate((.79, .62, .92, 1)):
+        for at, kit, loud in (fill if bar == 3 else steps):
+            skins.hit(kit, bar * 8 + at, level=level * loud, pan=-.11 if kit is frame_low else .16)
+    skins.hit(frame_low, 32, level=.78)
+    return s.finish(seconds=1.35, damp=.73)
+
+
+def skirmish_a():
+    return skirmish("skirmish_a", skirmish_call,
+        "D2.2!' r.1 D3.1' A2.1' r.3 | D2.3 A2.1' D3.2' r.2 | D2.1' D3.1' A2.1' D3.1' D2.4 "
+        "| A2.2' A2.2' D3.1' A2.1' D3.2! | D2.4! r.4",
+        [(0, frame_low, .96), (1.5, frame_edge, .42), (3, tabor, .76), (4, frame_low, .65), (7, tabor, .44)],
+        [(0, frame_low, .86), (2, tabor, .53), (4, frame_low, .72), (5, tabor, .5), (6, tabor, .68), (7, tabor, .83)])
+
+
+def skirmish_b():
+    return skirmish("skirmish_b", skirmish_reply,
+        "r.2 A2.1' D3.1' D2.3 r.1 | A2.1' r.2 A2.1' D3.1' r.1 A2.2' | D2.5! D3.1' A2.2' "
+        "| D3.1' A2.1' D3.1' r.2 D3.1' A2.2! | D3.3 r.5",
+        [(0, tabor, .85), (.5, tabor, .49), (2, frame_low, 1), (5, tabor, .74), (6, frame_low, .66)],
+        [(0, tabor, .9), (.5, tabor, .57), (2, frame_low, .82), (3, tabor, .71), (5, frame_low, .94), (5.5, tabor, .6)])
+
+
 PIECES = {
+    "river_market": river_market,
+    "skirmish_a": skirmish_a,
+    "skirmish_b": skirmish_b,
     "terrace": terrace,
     "pilgrim": pilgrim,
     "gaslight": gaslight,
@@ -710,6 +913,7 @@ PIECES = {
 
 # Tunes that are sung at the same time.
 TOGETHER = [
+    ("market answer", "market pipe"),
     ("terrace b, closing", "terrace b, the reed below"),
     ("terrace a", "terrace a, a line above"),
     ("pilgrim b", "pilgrim b, a second fiddle"),
