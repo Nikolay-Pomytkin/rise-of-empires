@@ -503,6 +503,14 @@ pub struct AiPlayers {
 }
 
 impl AiPlayers {
+    /// Let prearranged orders run without the regular planner calling the
+    /// troops back to defend its base. The save already keeps next_think.
+    pub(crate) fn scripted_until(&mut self, player: PlayerId, tick: u64) {
+        if let Some(controller) = self.controllers.get_mut(&player.0) {
+            controller.next_think = tick;
+        }
+    }
+
     /// `player`'s profile, for a test to change how it plays.
     #[cfg(test)]
     pub(crate) fn profile_mut(&mut self, player: PlayerId) -> Option<&mut AiProfile> {
@@ -540,6 +548,12 @@ impl AiPlayers {
                 },
             },
         );
+    }
+
+    pub(crate) fn limit_ages(&mut self, last: u8) {
+        for controller in self.controllers.values_mut() {
+            controller.profile.last_age = controller.profile.last_age.min(u32::from(last));
+        }
     }
 
     /// How `player` plays, if the computer controls it.

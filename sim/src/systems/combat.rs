@@ -40,6 +40,7 @@ use shared::{
 };
 
 use crate::components::*;
+use crate::conquest::encounter::{Encounter, Objective};
 use crate::data::{GameData, PlayerModifiers, UnitDef};
 use crate::systems::{cell_of, clear_line, garrison_exits, Obstacles, TerritoryMap, Walker};
 use crate::world::{SimWorld, Victory, WorldMap};
@@ -1428,6 +1429,33 @@ pub fn victory_system(world: &mut World, mut land: Local<LandHeld>) {
         };
         if !towns.iter().any(hopes) {
             vanish(world, player);
+        }
+    }
+
+    // Only finished, settled towns count. Losing the capital just before
+    // the Hold deadline makes the player take it back before they can win.
+    if let Some(battle) = world.get_resource::<Encounter>() {
+        let human = PlayerId::PLAYER_1;
+        let own = |&(_, holder, from): &(EntityId, PlayerId, Option<PlayerId>)| {
+            holder == human && from.is_none()
+        };
+        let accomplished = match battle.objective {
+            Objective::Capital => false,
+            Objective::Hold => battle.hold_ticks_left(now, rate as u32) == Some(0),
+            Objective::Settle => towns.iter().filter(|t| own(t)).count() >= 2,
+        };
+        if accomplished
+            && world
+                .resource::<SimWorld>()
+                .get_player(human)
+                .is_some_and(|state| {
+                    state.status == PlayerStatus::Playing
+                        && towns
+                            .iter()
+                            .any(|city| Some(city.0) == state.capital && own(city))
+                })
+        {
+            win_outright(world, human);
         }
     }
 

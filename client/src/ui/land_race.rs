@@ -255,16 +255,22 @@ pub(super) fn ui_land_countdown(
                 Some((player.id, claim, claim.left?))
             })
         });
-    let depth = running.map_or(0.0, |(player, claim, left)| {
-        let who = if player == selection.active_player {
-            "You win in".to_owned()
-        } else {
-            let empire = super::battle::capitalised(&roster.empire_name(player));
-            format!("{empire} wins in")
-        };
-        let mine = player == selection.active_player;
-        show(ctx, player, &who, mine, claim, left) + GAP
-    });
+    // Campaign objectives share the countdown's reserved space. Notices
+    // and the placement prompt both use its measured lower edge.
+    let depth = if let Some(battle) = session.runtime.as_ref().and_then(|r| r.encounter()) {
+        crate::conquest::mission(ctx, battle, session.tick(), session.tick_rate) + GAP
+    } else {
+        running.map_or(0.0, |(player, claim, left)| {
+            let who = if player == selection.active_player {
+                "You win in".to_owned()
+            } else {
+                let empire = super::battle::capitalised(&roster.empire_name(player));
+                format!("{empire} wins in")
+            };
+            let mine = player == selection.active_player;
+            show(ctx, player, &who, mine, claim, left) + GAP
+        })
+    };
     ctx.data_mut(|data| data.insert_temp(egui::Id::new(DEPTH), depth));
 }
 

@@ -18,6 +18,7 @@ pub(super) enum Action {
     #[default]
     Play,
     QuickBattle,
+    Conquest,
     Multiplayer,
     Tutorial,
     Settings,
@@ -26,9 +27,10 @@ pub(super) enum Action {
 }
 
 impl Action {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Play,
         Self::QuickBattle,
+        Self::Conquest,
         Self::Multiplayer,
         Self::Tutorial,
         Self::Settings,
@@ -40,6 +42,7 @@ impl Action {
         match self {
             Self::Play => "Play Game",
             Self::QuickBattle => "Quick Battle",
+            Self::Conquest => "Conquest",
             Self::Multiplayer => "Multiplayer",
             Self::Tutorial => "Tutorial",
             Self::Settings => "Settings",
@@ -139,6 +142,7 @@ pub(super) fn ui_main_menu(
             setup.quick_battle = true;
             next_state.set(GameState::InGame);
         }
+        Some(Action::Conquest) => next_state.set(GameState::Conquest),
         Some(Action::Multiplayer) => {
             setup.quick_battle = false;
             next_state.set(GameState::Multiplayer);
@@ -252,16 +256,15 @@ impl Layout {
         let y = match item {
             Action::Profile => 1002.,
             _ => {
-                494.5
-                    + (item as u8 as f32) * 75.65
+                482. + (item as u8 as f32) * 64.
                     + if matches!(item, Action::Settings | Action::Platform) {
-                        31.7
+                        26.
                     } else {
                         0.
                     }
             }
         };
-        Rect::from_center_size(self.at(y), vec2(432., 75.65) * self.scale)
+        Rect::from_center_size(self.at(y), vec2(432., 64.) * self.scale)
     }
 
     fn backdrop(&self, ctx: &egui::Context, title: Option<egui::TextureId>) {
@@ -290,7 +293,7 @@ impl Layout {
                 palette::GOLD_BRIGHT,
             );
         }
-        let center = self.at(775.);
+        let center = self.at(783.);
         let gold = Color32::from_rgb(199, 160, 98);
         strip(
             &painter,
@@ -504,7 +507,7 @@ mod tests {
     }
 
     #[test]
-    fn all_seven_controls_are_independent_click_targets() {
+    fn all_eight_controls_are_independent_click_targets() {
         let ctx = egui::Context::default();
         let menu = Layout::new(Rect::from_min_size(Pos2::ZERO, vec2(1280., 720.)));
         let mut selected = Action::Play;
