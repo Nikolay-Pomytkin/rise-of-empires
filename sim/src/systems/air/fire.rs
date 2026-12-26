@@ -217,7 +217,7 @@ pub fn air_combat_system(
         } else {
             game_data
                 .unit_defs
-                .for_tier(unit.unit_type, unit.tier)
+                .for_player(me, unit.unit_type, unit.tier)
                 .filter(|def| def.flak.is_some() || (def.vs_air > 0 && free))
                 .and_then(|def| {
                     let reach = def.flak.map_or(def.attack_range, |guns| guns.range);
@@ -331,7 +331,7 @@ pub fn air_combat_system(
             (Some(other), _) => {
                 let armor = game_data
                     .unit_defs
-                    .for_tier(other.unit_type, other.tier)
+                    .for_player(theirs.player_id, other.unit_type, other.tier)
                     .map_or(0, |def| def.armor)
                     + modifiers.get(theirs.player_id).armor(other.unit_type);
                 def.damage_to_unit(other.unit_type, armor, bonus)

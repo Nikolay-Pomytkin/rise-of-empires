@@ -57,20 +57,11 @@
     ],
     unique_units: [
         (
-            id: "samurai",
             name: "Samurai",
-            replaces: Some(Infantry),
-            stats: (
-                health: 65,
-                attack: 10,
-                defense: 6,
-                speed: 3.8,
-                range: 1.0,
-                category: Infantry,
-            ),
-            cost: (food: 60, stone: 30),
-            train_time: 32,
-            description: "Elite swordsmen in lacquered armour. Strong against other infantry.",
+            replaces: Infantry,
+            tier: 2,
+            stats: (attack: 1, hp: -10),
+            description: "Swordsmen strike hard in close quarters. Close quickly to limit losses on the approach.",
         ),
     ],
     unique_buildings: [

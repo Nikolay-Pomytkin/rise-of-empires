@@ -1772,7 +1772,7 @@ fn queue_unit(
     (inside_now, housed): (u32, u32),
 ) {
     // At the player's tier: its price and training time.
-    let Some(def) = game_data.unit_defs.for_tier(unit_type, tier) else {
+    let Some(def) = game_data.unit_defs.for_player(player, unit_type, tier) else {
         return;
     };
 

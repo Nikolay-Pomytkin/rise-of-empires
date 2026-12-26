@@ -58,20 +58,11 @@
     ],
     unique_units: [
         (
-            id: "longbowman",
-            name: "Longbowman",
-            replaces: Some(Infantry),
-            stats: (
-                health: 45,
-                attack: 9,
-                defense: 2,
-                speed: 3.5,
-                range: 6.0,
-                category: Ranged,
-            ),
-            cost: (food: 50, wood: 40),
-            train_time: 30,
-            description: "Archers with a yew longbow and a long reach. Devastating behind a line of infantry.",
+            name: "English Longbowman",
+            replaces: Archer,
+            tier: 2,
+            stats: (range: 0.5, hp: -5),
+            description: "Yew bows open fire earlier. Screen these lightly protected archers with infantry.",
         ),
     ],
     unique_buildings: [

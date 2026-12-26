@@ -58,7 +58,7 @@ impl GameData {
     /// Load and validate game data from RON strings
     pub fn load(tech_ron: &str, units_ron: &str, buildings_ron: &str) -> Result<Self, String> {
         let tech_tree = TechTree::from_ron(tech_ron).map_err(|err| format!("techs: {err}"))?;
-        let unit_defs = UnitDefs::from_ron(units_ron).map_err(|err| format!("units: {err}"))?;
+        let mut unit_defs = UnitDefs::from_ron(units_ron).map_err(|err| format!("units: {err}"))?;
         let building_defs =
             BuildingDefs::from_ron(buildings_ron).map_err(|err| format!("buildings: {err}"))?;
         validate_ages(&tech_tree)?;
@@ -157,11 +157,13 @@ impl GameData {
         let goals: Vec<shared::GoalDef> =
             ron::from_str(GOALS_ROE).map_err(|err| format!("goals: {err}"))?;
         shared::validate_goals(&goals).map_err(|err| format!("goals: {err}"))?;
+        let empires = crate::data::load_empire_data();
+        unit_defs.load_signatures(&empires, &tech_tree)?;
         Ok(Self {
             tech_tree,
             unit_defs,
             building_defs,
-            empires: crate::data::load_empire_data(),
+            empires,
             rares,
             goals,
         })

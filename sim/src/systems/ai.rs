@@ -2113,7 +2113,11 @@ impl<'a> Turn<'a> {
     /// What one more `unit` costs it now, at its tier.
     fn price_of(&self, unit: UnitType) -> Option<ResourceBundle> {
         let tier = self.modifiers().tier(unit);
-        let def = self.rules.data.unit_defs.for_tier(unit, tier)?;
+        let def = self
+            .rules
+            .data
+            .unit_defs
+            .for_player(self.player, unit, tier)?;
         Some(def.cost_for(self.state.ordered(unit)))
     }
 
@@ -2182,7 +2186,12 @@ impl<'a> Turn<'a> {
             return false;
         }
         let tier = self.modifiers().tier(unit_type);
-        let Some(def) = self.rules.data.unit_defs.for_tier(unit_type, tier) else {
+        let Some(def) = self
+            .rules
+            .data
+            .unit_defs
+            .for_player(self.player, unit_type, tier)
+        else {
             return false;
         };
         let cost = def.cost_for(self.state.ordered(unit_type));
@@ -6827,6 +6836,30 @@ mod tests {
         let unit = table.view.units.last_mut().unwrap();
         (unit.x, unit.z) = at;
         id
+    }
+
+    #[test]
+    fn a_signature_is_budgeted_at_its_own_price() {
+        let mut table = Table::new();
+        let ruler = shared::Ruler {
+            empire: "romans".into(),
+            leader: "augustus".into(),
+        };
+        table
+            .data
+            .unit_defs
+            .set_rulers(&table.data.empires, std::iter::once((ME, &ruler)));
+        table.state.ruler = Some(ruler);
+        table.building(BuildingType::Barracks, (5., 0.), false);
+        table.state.resources = ResourceBundle::new(60, 20, 0);
+        turn_orders(&table, |turn| {
+            let infantry = UnitType::Infantry;
+            assert_eq!(turn.price_of(infantry).unwrap().food, 65);
+            assert!(!turn.train(infantry, 1));
+            turn.budget.food += 5;
+            assert!(turn.train(infantry, 1));
+            assert_eq!(turn.budget, ResourceBundle::ZERO);
+        });
     }
 
     /// The commands `act` has a medium opponent's turn at `table` order.
