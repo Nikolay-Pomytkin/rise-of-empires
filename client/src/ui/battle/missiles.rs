@@ -249,56 +249,110 @@ fn puff(mesh: &mut egui::Mesh, center: Pos2, radius: egui::Vec2, color: Color32)
 }
 
 fn impact(p: &Painter, at: Pos2, radius: egui::Vec2, age: f32) {
+    // The shock front runs along the ground. A column of hot air rises
+    // through the dust as the upper cloud expands and cools at the rim.
     let front = (age * 1.3 + 0.08).min(1.);
     let fade = (1. - age / 3.).max(0.);
-    let heat = (1. - age * 0.8).max(0.);
+    let heat = (1. - age * 0.72).max(0.);
     let size = radius.y;
     let mut clouds = egui::Mesh::default();
-    puff(&mut clouds, at, radius * front, FIRE.gamma_multiply(fade));
-    p.add(Shape::ellipse_stroke(
-        at,
-        radius * front,
-        (2. + 6. * heat, LIGHT.gamma_multiply(fade)),
-    ));
-
-    // Dark smoke lifts behind the flash. The same tick always shows the
-    // same plume, including after a pause, seek or reload.
-    for i in 0..28 {
+    let smoke = Color32::from_rgb(59, 44, 47);
+    let ember = Color32::from_rgb(255, 94, 13);
+    let gold = Color32::from_rgb(255, 189, 52);
+    let glow = at - vec2(0., age * 0.17 * size);
+    puff(&mut clouds, at, radius * front, ember.gamma_multiply(fade));
+    // Dust settles where the wave passes. Use the simulation clock for
+    // the whole effect so pausing and watching a replay keep it in step.
+    let rim = clouds.vertices.len() as u32;
+    for i in 0..96 {
+        let a = std::f32::consts::TAU * (i as f32 / 96.);
+        let along = vec2(a.cos() * radius.x, a.sin() * size) * front;
+        let h = (i * 19 % 31) as f32 / 31.;
+        clouds.colored_vertex(at + along * (0.67 + 0.12 * h), Color32::TRANSPARENT);
+        clouds.colored_vertex(at + along * 0.96, LIGHT.gamma_multiply(heat * 0.85));
+        clouds.colored_vertex(at + along * 1.01, Color32::TRANSPARENT);
+        let left = rim + 3 * i;
+        let right = rim + 3 * ((i + 1) % 96);
+        for k in 0..2 {
+            clouds.add_triangle(left + k, right + k, right + k + 1);
+            clouds.add_triangle(left + k, right + k + 1, left + k + 1);
+        }
+    }
+    for i in 0..26 {
         let a = i as f32 * 2.4;
-        let span = (i * 13 % 29) as f32 / 29.;
-        let up = age * (0.22 + 0.42 * span);
-        let drift = vec2(a.cos() * span, a.sin() * span * 0.55);
-        let pos = at + (drift * (0.15 + front * 0.68) - vec2(0., up)) * size;
-        let width = size * (0.21 + span * 0.22 + age * 0.09);
+        let h = (i * 19 % 31) as f32 / 31.;
+        let along = vec2(a.cos() * radius.x, a.sin() * size);
+        let w = size * front * (0.21 + 0.13 * h);
+        let dust = at + along * (front * (0.48 + h * 0.39)) - vec2(0., w * age * 0.28);
         puff(
             &mut clouds,
-            pos,
-            vec2(width, width),
-            Color32::from_rgb(46, 33, 33).gamma_multiply(0.76 * fade),
-        );
-        let fire = pos + vec2(0., 0.28 * width);
-        puff(
-            &mut clouds,
-            fire,
-            vec2(width, width) * 0.88,
-            FIRE.gamma_multiply(heat),
+            dust,
+            vec2(w, w * 0.56),
+            Color32::from_rgb(176, 129, 86).gamma_multiply(fade * 0.52),
         );
     }
-    let glow = at - vec2(0., age * 0.17 * size);
+    let rise = 1. - (1. - age).max(0.).powi(2);
+    let cap = at - vec2(0., size * (rise * 0.74 + 0.24 * age));
+    let spread = size * (0.1 + rise * 0.55 + age * 0.08);
+    for i in 0..12 {
+        let t = i as f32 / 12.;
+        let w = spread * (0.35 + 1.6 * (t - 0.48).abs());
+        let c = at + (cap - at) * t + vec2((i as f32 * 2.4).sin() * w * 0.13, 0.);
+        puff(&mut clouds, c, vec2(w, w), smoke.gamma_multiply(fade));
+        puff(&mut clouds, c, vec2(w * 0.8, w), ember.gamma_multiply(heat));
+        puff(
+            &mut clouds,
+            c,
+            vec2(w * 0.42, w * 0.8),
+            LIGHT.gamma_multiply(heat),
+        );
+    }
+    // Slightly different-sized billows keep the outline broken. Paint the
+    // far side first so the inside of the cloud catches the flash below.
+    for i in 0..34 {
+        let a = i as f32 * 2.4;
+        let span = ((i * 13 % 34) as f32 / 34.).sqrt();
+        let u = a.cos() * span;
+        let v = a.sin() * span;
+        let center = cap + vec2(u, v * 0.35 + u * u * 0.19) * spread;
+        let w = spread * (0.35 + 0.27 * (i * 7 % 17) as f32 / 17.);
+        let r = vec2(w, w * 0.85);
+        puff(&mut clouds, center, r, smoke.gamma_multiply(fade));
+        let hot = center + vec2(-0.17 * u, 0.19) * w;
+        puff(
+            &mut clouds,
+            hot,
+            r * 0.92,
+            ember.gamma_multiply((heat * 1.6).min(1.)),
+        );
+        puff(
+            &mut clouds,
+            hot,
+            r * 0.63,
+            gold.gamma_multiply((heat * 1.35).min(1.)),
+        );
+        puff(&mut clouds, hot, r * 0.33, LIGHT.gamma_multiply(heat));
+    }
+    let flash = cap + vec2(0., spread * 0.16);
     puff(
         &mut clouds,
-        glow,
-        vec2(0.85, 0.64) * size,
-        LIGHT.gamma_multiply(heat),
+        flash,
+        vec2(1., 0.55) * spread,
+        gold.gamma_multiply(heat),
     );
     puff(
         &mut clouds,
-        glow,
-        vec2(0.54, 0.4) * size,
+        flash,
+        vec2(0.63, 0.45) * spread,
         Color32::WHITE.gamma_multiply(heat),
     );
+    puff(
+        &mut clouds,
+        at,
+        vec2(0.83, 0.29) * size,
+        LIGHT.gamma_multiply(heat),
+    );
     p.add(Shape::mesh(clouds));
-
     for i in 0..24 {
         let a = i as f32 * 2.4;
         let v = vec2(a.cos(), a.sin() * 0.58);
