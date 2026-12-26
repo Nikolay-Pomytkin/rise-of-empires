@@ -1370,7 +1370,7 @@ impl ArtAssets {
         }
         settle(&mut self.in_view, true);
         loading.observe(requests, pending);
-        if !loading.waiting() {
+        if !loading.waiting() && !self.after_opening.is_empty() && !sheets.jobs_queued() {
             // Keep bandwidth available for the next command. Prefetch in
             // manifest name order, independently of enemies under fog.
             // Placement can request any building ahead of this queue.
@@ -1537,6 +1537,26 @@ impl ArtAssets {
     /// ([`Self::rank_sheets`]).
     pub fn ranks_sheets(&self, opening: bool) -> bool {
         !self.sheets.all_here() || (opening && !self.placed)
+    }
+
+    /// Ask for the next job when choosing a site. Waiting for the first
+    /// frame of work can leave the builder standing on a finished farm.
+    fn expect_work_at(&mut self, site: BuildingType, culture: Culture, era: u8) {
+        if !self.sheets.jobs_queued() {
+            return;
+        }
+        let job = match site {
+            BuildingType::Farm => CitizenAnim::Sow,
+            BuildingType::LumberCamp => CitizenAnim::Chop,
+            BuildingType::Mine => CitizenAnim::Mine,
+            BuildingType::Dockyard => CitizenAnim::Row,
+            _ => return,
+        };
+        if let Some(look) = self.wardrobe.worn(UnitType::Citizen, culture, era) {
+            let layers = &look.anim(job).layers;
+            self.sheets
+                .expect_job(layers.base.id(), layers.team.as_ref().map(Handle::id));
+        }
     }
 
     /// Whether `image` is a unit sheet that has come.
@@ -2802,6 +2822,11 @@ pub fn load_needed_art(
             {
                 art.scaffold(def.footprint, 0, true);
                 art.scaffold(def.footprint, 1, true);
+                art.expect_work_at(
+                    def.building_type,
+                    cultures.of(Some(viewer)),
+                    info.look_era(Some(viewer), UnitType::Citizen),
+                );
             }
         }
         let things = snapshot
@@ -3141,6 +3166,64 @@ mod tests {
         art.load_looks(&advanced, &[2], StartArt::All, &server, &mut layouts);
         assert!(!art.in_view.contains(&mine.untyped()));
         assert_eq!(art.in_view, [keep.untyped()]);
+    }
+
+    #[test]
+    fn choosing_a_workplace_brings_its_job_ahead_of_background_art() {
+        let culture = Culture::European;
+        for (site, job) in [
+            (BuildingType::Farm, CitizenAnim::Sow),
+            (BuildingType::LumberCamp, CitizenAnim::Chop),
+            (BuildingType::Mine, CitizenAnim::Mine),
+            (BuildingType::Dockyard, CitizenAnim::Row),
+        ] {
+            let Page { mut art, server } = Page::empty();
+            art.load_looks(
+                &[(culture, 1)],
+                &[1],
+                StartArt::FirstOrders,
+                &server,
+                &mut Assets::default(),
+            );
+            // Put one desktop sprite back behind the browser's lazy entry.
+            let name = art.after_opening[0].clone();
+            let (source, def, density) = (
+                server.clone(),
+                art.catalog.looks[&name].clone(),
+                art.density,
+            );
+            let lazy: ArtEntry<ArtSprite> =
+                LazyLock::new(Box::new(move || sprite_art(&source, &def, density)));
+            art.sprites.insert(name.clone(), lazy);
+            art.pending.clear();
+            art.placed = true;
+            let mut loading = MatchArtLoading::default();
+            art.check_match_art(&server, culture, &mut loading);
+            assert!(!loading.waiting());
+            assert!(LazyLock::get(&art.sprites[&name]).is_none());
+
+            let worker = art.unit(UnitType::Citizen, culture, 1).unwrap();
+            let layers = &worker.anim(job).layers;
+            let expected = [&layers.base, layers.team.as_ref().unwrap()]
+                .map(|layer| art.sheets.path(layer.id()).unwrap().to_owned());
+            let all: Vec<_> = worker
+                .sheets()
+                .flat_map(|sheet| sheet.layers.ids())
+                .collect();
+            art.expect_work_at(site, culture, 1);
+            let mut asked = Vec::new();
+            art.sheets.fetch(false, |path| {
+                asked.push(path.to_owned());
+                default()
+            });
+            assert!(expected.iter().all(|path| asked.contains(path)), "{site:?}");
+            assert_eq!(asked.len(), 4); // Two background files plus this job.
+            for id in all {
+                art.sheets.arrive(id.typed());
+            }
+            art.check_match_art(&server, culture, &mut loading);
+            assert!(LazyLock::get(&art.sprites[&name]).is_some());
+        }
     }
 
     #[test]

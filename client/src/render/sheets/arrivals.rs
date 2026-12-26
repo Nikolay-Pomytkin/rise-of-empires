@@ -298,6 +298,24 @@ impl Sheets {
         }
     }
 
+    /// Leave bandwidth for workers before speculating on unbuilt buildings.
+    /// A missing reply cannot hold this up once the last jobs are on the way.
+    pub fn jobs_queued(&self) -> bool {
+        self.coming
+            .iter()
+            .any(|sheet| sheet.stagger && matches!(sheet.stage, Stage::Asked))
+    }
+
+    /// A chosen workplace needs its worker as soon as it finishes. Its
+    /// base and team colour can use the normal slots during construction.
+    pub fn expect_job(&mut self, base: AssetId<Image>, team: Option<AssetId<Image>>) {
+        for sheet in &mut self.coming {
+            if sheet.id == base || Some(sheet.id) == team {
+                sheet.stagger = false;
+            }
+        }
+    }
+
     /// Fetch the sheets wanted soonest, by `load`. A displayed pose or a
     /// file the match waits for always goes straight through.
     pub fn fetch(&mut self, opening: bool, mut load: impl FnMut(&str) -> Handle<SheetFile>) {
