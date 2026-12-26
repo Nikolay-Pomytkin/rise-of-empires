@@ -1,0 +1,3 @@
+[
+  {"name":"ignores the owner in the client tier lookup","file":"client/src/session.rs","old":"Some(owner) => self.data.unit_defs.for_player(owner, unit, tier),","new":"Some(_) => self.data.unit_defs.for_tier(unit, tier),","tests":"client upgrade_previews_follow_the_signature signature_names_art_and_tooltips"}
+]
