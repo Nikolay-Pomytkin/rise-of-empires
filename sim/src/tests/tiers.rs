@@ -324,3 +324,53 @@ fn research_moves_wounded_archers_into_and_out_of_the_signature() {
     assert_eq!(health(&game, id), (hurt * 57 / 40, 57));
     assert_eq!(tier_and_armor(&mut game, id).0, 3);
 }
+
+#[test]
+fn signatures_on_both_sides_change_the_damage_and_time_between_hits() {
+    use super::combat::{no_mans_land, order};
+    use super::empires::ruler;
+    let setup = SkirmishSetup {
+        map: MapKind::Open,
+        extra_humans: 1,
+        rulers: vec![
+            Some(ruler("chinese", "qin_shi_huang")),
+            Some(ruler("greeks", "pericles")),
+        ],
+        ..Default::default()
+    };
+    let (mut game, bases) = SimRuntime::start_match(20, 47, &setup);
+    let [rear, front] = [0., 4.].map(|dx| no_mans_land(&game, &bases[0], dx));
+    spawn_unit_at(&mut game, UnitType::Archer, ME, rear);
+    super::air::at_tier(&mut game, ME, UnitType::Archer, 2);
+    let target = spawn_unit_at(&mut game, UnitType::Infantry, RIVAL, front);
+    order(
+        &mut game,
+        RIVAL,
+        GameCommand::SetStance {
+            entities: vec![target],
+            stance: Stance::HoldGround,
+        },
+    );
+    // Idle troops scan on different ticks. Measure from the first hit.
+    for _ in 0..5 {
+        if health(&game, target).0 < 52 {
+            break;
+        }
+        game.step();
+    }
+    // Chu Ko Nu attack 5 × 260% against infantry, less the Greek Hoplite's
+    // 2 armour and Pericles' extra point. The next bolt takes 25 ticks.
+    assert_eq!(health(&game, target), (42, 52));
+    let mut restored = SimRuntime::restore(&game.save().unwrap()).unwrap();
+    for _ in 0..24 {
+        game.step();
+        restored.step();
+        assert_eq!(
+            snapshot(&game).compute_hash(),
+            snapshot(&restored).compute_hash()
+        );
+    }
+    assert_eq!(health(&restored, target), (42, 52));
+    restored.step();
+    assert_eq!(health(&restored, target), (32, 52));
+}

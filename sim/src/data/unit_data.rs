@@ -229,7 +229,7 @@ pub struct UnitDefs {
     #[serde(skip)]
     signatures: Vec<(EmpireId, UnitDef)>,
     #[serde(skip)]
-    by_player: BTreeMap<PlayerId, usize>,
+    by_player: [Option<usize>; shared::MAX_PLAYERS as usize + 1],
 }
 
 impl UnitDefs {
@@ -271,7 +271,7 @@ impl UnitDefs {
     /// For orders and combat, use the owner's version of exactly this tier.
     /// A player without a ruler always has the ordinary line.
     pub fn for_player(&self, player: PlayerId, unit: UnitType, tier: u8) -> Option<&UnitDef> {
-        if let Some(&index) = self.by_player.get(&player) {
+        if let Some(&Some(index)) = self.by_player.get(usize::from(player.0)) {
             let def = &self.signatures[index].1;
             if (unit, tier) == (def.unit_type, def.tier) {
                 return Some(def);
@@ -287,16 +287,13 @@ impl UnitDefs {
         empires: &super::EmpireData,
         rulers: impl Iterator<Item = (PlayerId, &'a shared::Ruler)>,
     ) {
-        self.by_player.clear();
-        for (player, ruler) in rulers {
-            if empires.is_ruler(ruler) {
-                if let Some(index) = self
+        self.by_player.fill(None);
+        for (player, ruler) in rulers.filter(|(_, ruler)| empires.is_ruler(ruler)) {
+            if let Some(slot) = self.by_player.get_mut(usize::from(player.0)) {
+                *slot = self
                     .signatures
                     .iter()
-                    .position(|(id, _)| id == &ruler.empire)
-                {
-                    self.by_player.insert(player, index);
-                }
+                    .position(|(id, _)| id == &ruler.empire);
             }
         }
     }
