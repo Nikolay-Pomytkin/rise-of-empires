@@ -555,6 +555,7 @@ pub fn generate_snapshot(
 ) {
     let mut snapshot = WorldSnapshot::new(tick.tick());
     snapshot.market = sim_world.market;
+    snapshot.missiles = sim_world.missiles.clone();
     snapshot.entities.reserve(entities.iter().len());
 
     // Citizens assigned to each workplace, working or on their way.

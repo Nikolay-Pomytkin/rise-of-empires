@@ -58,10 +58,19 @@
     unique_units: [
         (
             name: "Streltsy",
+            art: Streltsy,
             replaces: Archer,
             tier: 3,
             stats: (hp: 7, range: -0.5),
             description: "Sturdy musketeers hold a firing line under pressure. They must advance closer to shoot.",
+        ),
+        (
+            name: "T-34",
+            art: T34,
+            replaces: Cavalry,
+            tier: 4,
+            stats: (food: -15, hp: -10),
+            description: "Field more tanks on the same rations. Each can take a little less damage.",
         ),
     ],
     unique_buildings: [

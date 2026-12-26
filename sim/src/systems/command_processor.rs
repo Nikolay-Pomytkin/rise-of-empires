@@ -141,7 +141,11 @@ pub fn process_commands(
         // The orders units have waiting, and those whose turn has come.
         (Query<&OrderQueue>, ResMut<DueOrders>),
     ),
-    (mut air, caravan_room): (crate::systems::AirOrders, crate::systems::CaravanRoom),
+    (mut air, caravan_room, exploration): (
+        crate::systems::AirOrders,
+        crate::systems::CaravanRoom,
+        Res<crate::systems::Exploration>,
+    ),
 ) {
     // Advance tick
     tick_scheduler.advance();
@@ -375,6 +379,83 @@ pub fn process_commands(
                     },
                 );
                 air.stand_down(&sim_world, player, &entities);
+            }
+
+            GameCommand::PrepareMissile { silo } | GameCommand::LaunchMissile { silo, .. } => {
+                let Some((_, owner, building, _, _, None, _, _, (health, false))) = sim_world
+                    .get_bevy_entity(silo)
+                    .and_then(|entity| buildings.get(entity).ok())
+                else {
+                    continue;
+                };
+                if building.building_type != BuildingType::MissileSilo
+                    || owner.player_id != player
+                    || health.is_dead()
+                {
+                    continue;
+                }
+                let Some(def) = game_data.building_defs.for_type(building.building_type) else {
+                    continue;
+                };
+                let unlocked = sim_world.get_player(player).is_some_and(|state| {
+                    !state.resigned
+                        && state.status == shared::PlayerStatus::Playing
+                        && def.locked_for(&state.researched_techs).is_none()
+                        && def.required_age.as_ref().is_none_or(|age| {
+                            game_data.tech_tree.age_reached(&state.current_age.0, age)
+                        })
+                });
+                let left = sim_world.missiles.remaining(sim_world.players.len());
+                if !unlocked || left == 0 {
+                    continue;
+                }
+                let rate = u64::from(tick_scheduler.tick_rate.max(1));
+                if let GameCommand::LaunchMissile {
+                    target,
+                    confirm_final,
+                    ..
+                } = command
+                {
+                    let bounds = -map.0.half()..=map.0.half();
+                    if (left == 1) != confirm_final
+                        || !bounds.contains(&target.0)
+                        || !bounds.contains(&target.1)
+                        || !exploration.of(player).is_some_and(|seen| seen.has(target))
+                        || !sim_world.missiles.ready(silo, current_tick)
+                    {
+                        continue;
+                    }
+                    let Some(load) = sim_world
+                        .missiles
+                        .silos
+                        .iter_mut()
+                        .find(|s| s.id == silo && s.owner == player)
+                    else {
+                        continue;
+                    };
+                    load.state = shared::SiloState::Reloading {
+                        empty_at: current_tick + shared::RELOAD_SECONDS * rate,
+                    };
+                    sim_world.missiles.fired += 1;
+                    sim_world.missiles.strikes.push(shared::Strike {
+                        silo,
+                        owner: player,
+                        target,
+                        impact: current_tick + shared::WARNING_SECONDS * rate,
+                    });
+                } else if sim_world.missiles.state(silo).is_none()
+                    && sim_world
+                        .get_player_mut(player)
+                        .is_some_and(|state| state.spend(&shared::MISSILE_COST))
+                {
+                    sim_world.missiles.silos.push(shared::Silo {
+                        id: silo,
+                        owner: player,
+                        state: shared::SiloState::Preparing {
+                            ready_at: current_tick + shared::PREPARE_SECONDS * rate,
+                        },
+                    });
+                }
             }
 
             GameCommand::Raid {

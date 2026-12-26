@@ -266,7 +266,10 @@ impl PlayerState {
 
     /// Whether the player is still in the match: they may give orders.
     pub fn playing(&self) -> bool {
-        self.status != shared::PlayerStatus::Defeated
+        matches!(
+            self.status,
+            shared::PlayerStatus::Playing | shared::PlayerStatus::Won
+        )
     }
 
     /// How many `unit_type` this player has ordered.
@@ -328,6 +331,7 @@ pub struct SimWorld {
     /// The market's prices, the same for every player
     /// ([`GameCommand::Exchange`](shared::GameCommand::Exchange)).
     pub market: shared::MarketPrices,
+    pub missiles: shared::Missiles,
 }
 
 impl SimWorld {

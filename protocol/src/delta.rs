@@ -44,6 +44,7 @@ pub struct SnapshotDelta {
     pub players: PlayerChanges,
     /// The market's prices, if any moved.
     pub market: Option<MarketPrices>,
+    pub missiles: Option<shared::Missiles>,
     /// The orders waiting of every unit whose list changed, whole, and empty
     /// for one that has none left. A unit walking from one of its orders to
     /// the next is in `changed` every tick, and here only when it starts on
@@ -183,6 +184,7 @@ pub fn diff(prev: &WorldSnapshot, next: &WorldSnapshot) -> SnapshotDelta {
         removed,
         players,
         market: (prev.market != next.market).then_some(next.market),
+        missiles: (prev.missiles != next.missiles).then(|| next.missiles.clone()),
         waiting: waiting_changes(&prev.waiting, &next.waiting),
         sim_digest: next.sim_digest,
         hash: None,
@@ -254,6 +256,9 @@ pub fn apply(snapshot: &mut WorldSnapshot, delta: SnapshotDelta) {
                 }
             }
         }
+    }
+    if let Some(missiles) = delta.missiles {
+        snapshot.missiles = missiles;
     }
     if let Some(market) = delta.market {
         snapshot.market = market;
@@ -684,6 +689,42 @@ mod tests {
         let (mut runtime, _) = SimRuntime::start_match(20, 5, &two_humans_and_a_computer());
         runtime.capture_snapshot();
         runtime.get_snapshot().expect("tick 0").clone()
+    }
+
+    #[test]
+    fn missile_orders_and_countdowns_travel_with_the_match() {
+        use shared::{GameCommand, Silo, SiloState, Strike};
+        let before = a_world();
+        let mut after = before.clone();
+        let (id, owner) = (EntityId(42), PlayerId(1));
+        after.missiles.silos.push(Silo {
+            id,
+            owner,
+            state: SiloState::Reloading { empty_at: 3000 },
+        });
+        after.missiles.strikes.push(Strike {
+            silo: id,
+            owner,
+            target: (-9, 7),
+            impact: 440,
+        });
+        after.missiles.fired = 3;
+        assert_ne!(before.compute_hash(), after.compute_hash());
+        assert_eq!(sent(&before, &after).0, after);
+        assert_eq!(sent(&after, &before).0, before);
+        let bytes = crate::encode(&GameCommand::LaunchMissile {
+            silo: id,
+            target: (-9, 7),
+            confirm_final: true,
+        });
+        assert!(matches!(
+            crate::decode::<GameCommand>(&bytes).unwrap(),
+            GameCommand::LaunchMissile {
+                target: (-9, 7),
+                confirm_final: true,
+                ..
+            }
+        ));
     }
 
     #[test]

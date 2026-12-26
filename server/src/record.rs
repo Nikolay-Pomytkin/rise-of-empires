@@ -375,7 +375,7 @@ impl Recorder {
         }
     }
 
-    /// The world after a tick. Once someone has won, the record is written.
+    /// The world after a tick. A win or a draw completes the record.
     pub fn tick(&mut self, world: &WorldSnapshot) {
         if self.done {
             return;
@@ -401,7 +401,7 @@ impl Recorder {
             .players
             .iter()
             .any(|player| player.status == PlayerStatus::Won);
-        if won {
+        if won || world.drawn() {
             self.finish(Ending::Decided, Some(world));
         }
     }
@@ -469,6 +469,7 @@ impl Recorder {
                 let left = self.left_at.get(player).copied();
                 let outcome = match status {
                     PlayerStatus::Won => Outcome::Won,
+                    PlayerStatus::Draw => Outcome::Draw,
                     // Left before being put out: they left.
                     _ if human && left.is_some_and(|l| defeated.is_none_or(|d| l < d)) => {
                         Outcome::Left
@@ -655,6 +656,57 @@ mod tests {
                 _ => None,
             })
             .expect("a finished record")
+    }
+
+    #[test]
+    fn a_missile_draw_ends_the_record_and_replay_once_for_everyone() {
+        let setup = SkirmishSetup {
+            extra_humans: 1,
+            ai_opponents: 0,
+            ..SkirmishSetup::default()
+        };
+        let (mut runtime, _) = SimRuntime::start_match(20, 99, &setup);
+        runtime.capture_snapshot();
+        let mut world = runtime.get_snapshot().unwrap().clone();
+        let (sink, mut records) = unbounded_channel();
+        let mut recorder = Recorder::start(
+            Setup {
+                id: MatchId::from_random(5),
+                started_at: 1_000,
+                seed: 99,
+                tick_rate: 20,
+                setup: &setup,
+                humans: &[seat(1, "Ada"), seat(2, "Ben")],
+                ages: age_order(runtime.tech_tree()),
+                keep_after: KEEP_AFTER_SECONDS,
+            },
+            &world,
+            Some(sink),
+        );
+        recorder.left(PlayerId(2));
+        world.tick = 12;
+        for player in &mut world.players {
+            player.status = PlayerStatus::Draw;
+        }
+        recorder.tick(&world);
+        recorder.stop(Ending::Abandoned, Some(&world));
+        let mut all = Vec::new();
+        while let Ok(record) = records.try_recv() {
+            all.push(record);
+        }
+        assert_eq!(
+            all.iter()
+                .filter(|r| matches!(r, Record::Finished(_)))
+                .count(),
+            1
+        );
+        let result = finished(&all);
+        assert_eq!(result.ending, Ending::Decided);
+        assert_eq!(result.players.len(), 2);
+        assert!(result.players.iter().all(|p| p.outcome == Outcome::Draw));
+        let replay = Replay::from_bytes(result.replay.as_ref().unwrap()).unwrap();
+        assert_eq!(replay.end_tick, world.tick);
+        assert_eq!(replay.hash_at(world.tick), Some(world.compute_hash()));
     }
 
     #[test]

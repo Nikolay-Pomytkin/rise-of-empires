@@ -17,6 +17,7 @@ mod airfield;
 mod build;
 mod floating;
 mod research;
+mod silo;
 mod site;
 mod tile;
 
@@ -65,7 +66,7 @@ fn queued_population(snapshot: &WorldSnapshot, session: &SimSession, player: Pla
 
 /// The build menu, in the order it is shown: each building tab
 /// shows its own, in this order (see [`BuildingCategory`]).
-const BUILD_MENU: [BuildingType; 38] = [
+const BUILD_MENU: [BuildingType; 39] = [
     BuildingType::Farm,
     BuildingType::LumberCamp,
     BuildingType::Mine,
@@ -87,6 +88,7 @@ const BUILD_MENU: [BuildingType; 38] = [
     BuildingType::Wall,
     BuildingType::Airfield,
     BuildingType::AntiAirGun,
+    BuildingType::MissileSilo,
     BuildingType::HangingGardens,
     BuildingType::GreatLibrary,
     BuildingType::Colossus,
@@ -149,6 +151,7 @@ enum Card {
     Air {
         bases: Vec<EntityId>,
     },
+    Silo(EntityId),
     /// A gate: a button for each empire upgrade.
     Gate {
         building: EntityId,
@@ -508,6 +511,7 @@ pub fn ui_command_card(
         Card::Air { .. } => (&[UnitType::Squadron][..], Some(BuildingType::Airfield)),
         _ => (&[][..], None),
     };
+    let mut open_tree = card.keeps_open(placement.research_tree);
     let mut tier_pictures = HashMap::new();
     // What there is to research, by its id, or a gate's fitting by its label.
     let mut research_pictures = HashMap::new();
@@ -537,10 +541,17 @@ pub fn ui_command_card(
         let ages = tree.ages.iter().filter(|age| here(&age.researched_at));
         let ages = ages.map(|age| (age.id.clone(), tech_pictures.of(&age.name)));
         let techs = tree.techs.iter().filter(|tech| here(&tech.researched_at));
-        // An upgrade shows the unit it makes.
+        // The closed tree shows just the next upgrade (or the last once
+        // done). Don't fetch a future signature when its trainer first opens.
         for tech in techs {
             let picture = match research::upgraded(tech) {
-                Some(unit) => of_unit(&mut contexts, unit),
+                Some((unit, tier)) => {
+                    let current = info.tier_of(Some(me), unit);
+                    if open_tree.is_none() && tier != current && tier != current.saturating_add(1) {
+                        continue;
+                    }
+                    of_unit(&mut contexts, (unit, tier))
+                }
                 None => tech_pictures
                     .of(&tech.name)
                     .map(|image| register(&mut contexts, image)),
@@ -631,7 +642,6 @@ pub fn ui_command_card(
         placement.category = BuildingCategory::Civilian;
         placement.catalog_focus = None;
     }
-    let mut open_tree = card.keeps_open(placement.research_tree);
     if placement.research_tree != open_tree {
         placement.research_tree = open_tree;
     }
@@ -796,8 +806,9 @@ pub fn ui_command_card(
                             .map(|(_, now, slots)| (now + here as u32, slots));
                         let mut blocker = train_blocker(queue.items.len(), places, room);
                         let short = cost::shortfall(&cost, &player.resources);
-                        let tooltip = match unit {
-                            UnitType::Caravan => {
+                        let tooltip = match (unit, &def.signature) {
+                            (_, Some(signature)) => signature.detail.clone(),
+                            (UnitType::Caravan, _) => {
                                 let (used, limit) = caravan_places(snapshot, me);
                                 caravan_note = Some(format!("Caravans {used}/{limit} · {note}"));
                                 if used >= limit {
@@ -813,13 +824,13 @@ pub fn ui_command_card(
                                 }
                                 text
                             }
-                            UnitType::Warship if def.signature.is_none() => "Fast ship for fleet battles.".to_owned(),
-                            UnitType::HeavyWarship => format!(
+                            (UnitType::Warship, _) => "Fast ship for fleet battles.".to_owned(),
+                            (UnitType::HeavyWarship, _) => format!(
                                 "Slow ship for coastal sieges.\n{}% damage to buildings · \
                                  {}% to units",
                                 def.vs_buildings, def.vs_units
                             ),
-                            _ => def.signature.clone().unwrap_or_default(),
+                            _ => String::new(),
                         };
                         let step = def.cost_step;
                         // The one being trained now.
@@ -1095,6 +1106,9 @@ pub fn ui_command_card(
                     let height = floating::words(ui, side, line, 12.5, palette::PARCHMENT_DIM);
                     side.min.y += height + 6.0;
                 }
+            }
+            Card::Silo(id) => {
+                order = silo::show(ui, menu, *id, &session, player, &mut input, running);
             }
             Card::Air { bases } => {
                 let look = airfield::Look {
@@ -1482,6 +1496,12 @@ fn choose_card(
                     .to_owned(),
             ],
         };
+    }
+    if building == BuildingType::MissileSilo
+        && selection.selected.len() == 1
+        && one.construction.is_none()
+    {
+        return Card::Silo(one.id);
     }
     if let Some(garrison) = &def.garrison {
         let in_city = session.info.as_ref().is_some_and(|info| {

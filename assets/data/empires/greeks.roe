@@ -59,10 +59,19 @@
     unique_units: [
         (
             name: "Greek Hoplite",
+            art: Hoplite,
             replaces: Infantry,
             tier: 1,
             stats: (armor: 1, hp: -8),
             description: "Broad shields blunt repeated light blows. Heavy hits cut through a smaller health reserve.",
+        ),
+        (
+            name: "Evzone",
+            art: Evzone,
+            replaces: Infantry,
+            tier: 4,
+            stats: (attack: 1, food: 10),
+            description: "Elite guards hit harder. Allow extra provisions for each recruit.",
         ),
     ],
     unique_buildings: [

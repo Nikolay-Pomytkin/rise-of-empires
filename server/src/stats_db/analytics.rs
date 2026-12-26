@@ -222,7 +222,7 @@ unique_matches AS (
         BOOL_OR(quick_battle) AS quick_battle,
         BOOL_OR(console) AS console,
         BOOL_OR(resigned) AS resigned,
-        BOOL_OR(result IN ('won', 'lost')) AS finished,
+        BOOL_OR(result IN ('won', 'lost', 'draw')) AS finished,
         MAX(result) AS result,
         MAX(max_played)::int AS max_played,
         MAX(max_age)::int AS max_age,
@@ -282,6 +282,7 @@ struct TallyAcc {
     started: i64,
     won: i64,
     lost: i64,
+    drawn: i64,
     left: i64,
     resigned: i64,
     minutes: Vec<f64>,
@@ -293,6 +294,7 @@ impl TallyAcc {
         match result {
             Some("won") => self.won += 1,
             Some("lost") => self.lost += 1,
+            Some("draw") => self.drawn += 1,
             Some(_) => self.left += 1,
             None => {}
         }
@@ -309,7 +311,7 @@ impl TallyAcc {
         let lost = self.lost;
         let started = self.started;
         TallyRow {
-            open: (started - won - lost - self.left).max(0),
+            open: (started - won - lost - self.drawn - self.left).max(0),
             win_rate_pct: pct(won, won + lost),
             median_minutes: median_minutes(self.minutes),
             resign_rate_pct: pct(self.resigned, started),
@@ -318,9 +320,20 @@ impl TallyAcc {
             started,
             won,
             lost,
+            drawn: self.drawn,
             left: self.left,
         }
     }
+}
+
+#[test]
+fn a_missile_draw_is_finished_without_a_win_loss_or_departure() {
+    let mut tally = TallyAcc::default();
+    tally.add(Some("draw"), 300, false);
+    let row = tally.into_row(String::new());
+    assert_eq!((row.started, row.drawn), (1, 1));
+    assert_eq!((row.won, row.lost, row.left, row.open), (0, 0, 0, 0));
+    assert_eq!(row.win_rate_pct, None);
 }
 
 fn finish_tallies(map: HashMap<String, TallyAcc>, numeric_keys: bool) -> Vec<TallyRow> {
@@ -1152,7 +1165,7 @@ async fn funnel(
             COUNT(DISTINCT install) FILTER (WHERE mode IS NOT NULL)::bigint AS started,
             COUNT(DISTINCT install) FILTER (WHERE max_played >= 300)::bigint AS played_5m,
             COUNT(DISTINCT install) FILTER (WHERE max_played >= 1200)::bigint AS played_20m,
-            COUNT(DISTINCT install) FILTER (WHERE result IN ('won', 'lost'))::bigint AS finished
+            COUNT(DISTINCT install) FILTER (WHERE result IN ('won', 'lost', 'draw'))::bigint AS finished
         FROM windowed_matches
         "#
     ));
