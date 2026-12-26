@@ -172,11 +172,16 @@ impl PictureLoader {
     ) -> Result<(Image, Option<Cover>), ImageLoaderError> {
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).await?;
-        let kind = context.path().path().extension().and_then(OsStr::to_str);
-        let unpacked = helpers::unpack(&bytes, kind.unwrap_or_default(), settings, covered);
-        if let Some(unpacked) = unpacked.await {
-            super::decoding::turn(unpacked.texels()).await;
-            return Ok(unpacked.take_in(settings));
+        // Dropping the last handle can cancel this future. Once we give a
+        // worker a job, take its reply even if the match ends in between:
+        // dropping Unpacked gives the worker pool its place back.
+        if let Some(_held) = self.server.get_handle::<Image>(context.path()) {
+            let kind = context.path().path().extension().and_then(OsStr::to_str);
+            let unpacked = helpers::unpack(&bytes, kind.unwrap_or_default(), settings, covered);
+            if let Some(unpacked) = unpacked.await {
+                super::decoding::turn(unpacked.texels()).await;
+                return Ok(unpacked.take_in(settings));
+            }
         }
         super::decoding::turn(0).await;
         let mut file = bevy::asset::io::VecReader::new(bytes);
