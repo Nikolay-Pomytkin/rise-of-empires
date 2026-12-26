@@ -365,7 +365,13 @@ fn rules(
     for (y, name) in [(193., "Opening"), (239., "Computers"), (285., "Difficulty")] {
         line(ui, c.at(0., y, 154., 37.), name, 18. * s, TEXT);
     }
-    heading(ui, c.at(0., 332., CONTENT, 27.), "Victory", s, false);
+    let solo = lobby.seats.len() == 1 && settings.ai_opponents == 0;
+    let heading_text = if solo && settings.victory == VictoryCondition::Classic {
+        "Victory · Classic needs a rival"
+    } else {
+        "Victory"
+    };
+    heading(ui, c.at(0., 332., CONTENT, 27.), heading_text, s, false);
     let opening = c.at(159., 193., 365., 37.);
     let computers = c.at(159., 239., 365., 37.);
     let difficulty = c.at(159., 285., 365., 37.);

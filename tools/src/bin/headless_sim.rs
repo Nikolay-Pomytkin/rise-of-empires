@@ -220,6 +220,9 @@ fn main() -> ExitCode {
             setup.victory.describe()
         );
     }
+    if setup.victory == VictoryCondition::Classic && setup.player_count() == 1 {
+        println!("Solo practice. Add --ai 1 or more to play for a Classic victory.");
+    }
     if setup.rules != shared::MatchRules::default() {
         println!("Rules: {:?}", setup.rules);
     }

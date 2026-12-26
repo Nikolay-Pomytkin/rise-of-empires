@@ -988,7 +988,7 @@ fn victory() -> Page {
                 earliest = shared::TERRITORY_EARLIEST_SECONDS / 60
             ),
             VictoryCondition::Classic => format!(
-                "Keep your capital. You have {recapture} seconds to take it back. The last empire standing wins. You can also win by holding {share}% of settled land with {cities} settled cities, or by holding at least {lead} more finished, settled wonders than any remaining rival. Each empire has two public clocks. Each counts down from {minutes} minutes while its condition holds, pauses when it slips and resumes when it returns. Land is checked each second. To win by land you must hold the lead at or after minute {earliest}, even if you earned the time earlier. On a tie, last standing comes first, then land, then wonders. A solo game has no winner.",
+                "Play against at least one rival to win. Keep your capital. You have {recapture} seconds to take it back. The last empire standing wins. You can also win by holding {share}% of settled land with {cities} settled cities, or by holding at least {lead} more finished, settled wonders than any remaining rival. Each empire has two public clocks. Each counts down from {minutes} minutes while its condition holds, pauses when it slips and resumes when it returns. Land is checked each second. To win by land you must hold the lead at or after minute {earliest}, even if you earned the time earlier. On a tie, last standing comes first, then land, then wonders. A solo game has no winner.",
                 recapture = sim::ASSIMILATION_SECONDS,
                 share = shared::TERRITORY_WIN_PERMILLE / 10,
                 cities = shared::TERRITORY_CITIES,
