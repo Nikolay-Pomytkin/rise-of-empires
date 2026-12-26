@@ -152,7 +152,12 @@ jobs:
             echo "Pixi markup is still in the browser bundle"
             exit 1
           fi
-          # Images the landing page borrows from the game build.
+          # The landing page switches unit lines without loading the game.
+          node --check client/dist/landing.js
+          test -s client/dist/landing.css
+          for unit in horseman knight cuirassier tank hoplite pikeman fusilier infantry trireme galley ironclad destroyer; do
+            test -s "client/dist/play/assets/sprites/unit_icons/$unit.png"
+          done
           test -s client/dist/play/assets/fonts/Cinzel.ttf
           test -s client/dist/play/assets/sprites/portraits/citizen_showcase.png
           # build-site.sh checks every file against Pages' 25 MiB limit and,
