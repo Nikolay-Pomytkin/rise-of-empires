@@ -126,6 +126,7 @@ ASSETS_CFG = {
     },
     # Aircraft (blender/industrial_air.py, modern_air.py).
     "airfield": ("buildings", 6, 0.0, 2.5),
+    "missile_silo": ("buildings", 6, 0.0, 1.5),
     "anti_air_gun": ("buildings", 5, 0.0, 1.0),
     "anti_air_gun_pit": ("buildings", 5, 0.0, 1.0),
     "scaffold_2": ("buildings", 3, 0.0, 1.0),
