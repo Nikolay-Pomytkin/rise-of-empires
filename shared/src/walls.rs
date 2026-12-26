@@ -849,7 +849,14 @@ mod tests {
             (MapKind::EastWest, (-38, 25), (-60, 3)),
             (MapKind::NorthSouth, (-41, -21), (-62, 0)),
         ] {
-            let map = GameMap::generate(kind, 12345, 256);
+            // Both stretches of beach are coordinates on the original coast.
+            let setup = crate::SkirmishSetup {
+                map: kind,
+                fair_starts: false,
+                geography: crate::Geography::Original,
+                ..Default::default()
+            };
+            let map = GameMap::for_match(&setup, 12345, 256);
             let (x, z) = map.starts()[0];
             let land = Territory::compute(map.half(), &[Claim::new(1, me, x, z)]);
             let plan = wall_plan(&map, &land, me, from, to, &TileGround::default(), |_, _| {
