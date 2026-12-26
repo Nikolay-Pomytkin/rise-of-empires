@@ -266,6 +266,11 @@ fn submit(
                 .iter()
                 .find(|age| age.id == id)
                 .expect("parsed from these");
+            if session.runtime.as_ref().and_then(|r| r.encounter())
+                .is_some_and(|battle| age.order > u32::from(battle.final_age)) {
+                console.print("That age is beyond this campaign battle’s limit.".to_string(), palette::DANGER);
+                return;
+            }
             // The sim ignores an age already passed; say so here.
             let current = session.current.as_ref().and_then(|snapshot| {
                 let me = snapshot.players.iter().find(|p| p.id == session.player)?;

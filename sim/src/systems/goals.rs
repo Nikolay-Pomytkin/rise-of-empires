@@ -83,7 +83,7 @@ pub fn goals_system(
             continue;
         };
         for &(unit, count) in &def.reward.units {
-            spawn_reward(
+            grant_units(
                 &mut commands,
                 &mut sim_world,
                 &mut id_gen,
@@ -91,16 +91,17 @@ pub fn goals_system(
                 &modifiers,
                 player,
                 unit,
-                count,
-                (x, z),
+                std::iter::repeat_n((x, z), count as usize),
+                |_| {},
             );
         }
     }
 }
 
-/// `count` of `unit` for `player` at `at`, at the player's tier.
+/// Starting armies and goal rewards use the same unit as a new recruit.
+/// A raid needs the new IDs to give orders. A goal has no orders to give.
 #[allow(clippy::too_many_arguments)]
-fn spawn_reward(
+pub(crate) fn grant_units(
     commands: &mut Commands,
     sim_world: &mut SimWorld,
     id_gen: &mut EntityIdGenerator,
@@ -108,15 +109,15 @@ fn spawn_reward(
     modifiers: &PlayerModifiers,
     player: PlayerId,
     unit: UnitType,
-    count: u32,
-    (x, z): (f32, f32),
+    positions: impl IntoIterator<Item = (f32, f32)>,
+    mut on_spawn: impl FnMut(shared::EntityId),
 ) {
     let tier = modifiers.get(player).tier(unit);
     let Some(def) = game_data.unit_defs.for_tier(unit, tier) else {
         return;
     };
-    for _ in 0..count {
-        spawn_unit(commands, sim_world, id_gen, def, player, x, z);
+    for (x, z) in positions {
+        on_spawn(spawn_unit(commands, sim_world, id_gen, def, player, x, z));
     }
 }
 

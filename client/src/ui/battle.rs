@@ -1034,6 +1034,7 @@ fn look_back(
 /// went on watching is won.
 #[allow(clippy::too_many_arguments)]
 pub fn ui_match_end(
+    mut campaign: ResMut<crate::conquest::Conquest>,
     mut contexts: EguiContexts,
     mut news: ResMut<BattleNews>,
     mut next_state: ResMut<NextState<GameState>>,
@@ -1050,6 +1051,13 @@ pub fn ui_match_end(
 ) {
     // A replay's end is told by its controls.
     if news.dismissed || news.held || session.watching() {
+        return;
+    }
+    if campaign.in_battle() {
+        if news.ending_shown() {
+            let Ok(ctx) = contexts.ctx_mut() else { return };
+            campaign.show_result(ctx, &session, &mut next_state);
+        }
         return;
     }
     let info = session.info.as_ref();

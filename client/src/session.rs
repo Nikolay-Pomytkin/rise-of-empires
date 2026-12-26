@@ -1591,6 +1591,7 @@ pub fn begin_match(
     // A saved match carried on (`crate::save_load`, which has set the setup
     // to the save's): its sim is already restored.
     if let Some(loaded) = pending.0.take() {
+        let reported = reported && loaded.runtime.encounter().is_none();
         let (skirmish, seed, tick) = (loaded.setup.clone(), loaded.seed, loaded.tick);
         let view = loaded.view.clone();
         crate::render::set_player_colors(crate::render::match_colors(view.color));

@@ -1,0 +1,460 @@
+//! Conquest's political atlas. Map coordinates live in the artwork, never in the rules.
+mod chart;
+mod symbols;
+
+use bevy_egui::egui::{self, pos2, vec2, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
+use shared::EmpireId;
+use sim::conquest::{Board, Position};
+
+use crate::ui::theme::{self, palette::*};
+use chart::{region, world};
+
+const WORLD: Vec2 = vec2(1440., 612.);
+const MAX_ZOOM: f32 = 8.;
+
+pub(super) fn color(empire: &EmpireId) -> Color32 {
+    match empire.0.as_str() {
+        "british" => Color32::from_rgb(198, 75, 72),
+        "french" => Color32::from_rgb(74, 128, 206),
+        "spanish" => Color32::from_rgb(224, 158, 55),
+        "romans" => Color32::from_rgb(154, 85, 163),
+        "greeks" => Color32::from_rgb(67, 175, 173),
+        "russians" => Color32::from_rgb(92, 157, 93),
+        "chinese" => Color32::from_rgb(220, 111, 55),
+        "koreans" => Color32::from_rgb(102, 101, 183),
+        "japanese" => Color32::from_rgb(212, 147, 161),
+        _ => PARCHMENT_DIM,
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Atlas {
+    view: View,
+    chart: chart::Cache,
+}
+
+#[derive(Clone, Copy)]
+struct View {
+    center: Pos2,
+    zoom: f32,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            center: (WORLD / 2.).to_pos2(),
+            zoom: 1.,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Projection {
+    rect: Rect,
+    center: Pos2,
+    scale: f32,
+}
+
+impl View {
+    fn projection(self, rect: Rect) -> Projection {
+        let fit = ((rect.width() - 24.) / WORLD.x).min((rect.height() - 24.) / WORLD.y);
+        Projection {
+            rect,
+            center: self.center,
+            scale: self.zoom * fit.max(0.01),
+        }
+    }
+
+    fn constrain(&mut self, rect: Rect) {
+        let half = (rect.size() * 0.5 / self.projection(rect).scale).min(WORLD * 0.5);
+        self.center = self.center.clamp(half.to_pos2(), (WORLD - half).to_pos2());
+    }
+
+    fn zoom_at(&mut self, rect: Rect, pointer: Pos2, factor: f32) {
+        let before = self.projection(rect);
+        self.zoom = (self.zoom * factor).clamp(1., MAX_ZOOM);
+        self.center += before.inverse(pointer) - self.projection(rect).inverse(pointer);
+        self.constrain(rect);
+    }
+}
+
+impl Projection {
+    fn project(self, at: Pos2) -> Pos2 {
+        self.rect.center() + (at - self.center) * self.scale
+    }
+
+    fn inverse(self, at: Pos2) -> Pos2 {
+        self.center + (at - self.rect.center()) / self.scale
+    }
+}
+
+struct Pin {
+    region: &'static chart::Region,
+    at: Pos2,
+    radius: f32,
+    owner: Option<Color32>,
+    home: bool,
+    adjacent: bool,
+    source: bool,
+    selected: bool,
+    capital: bool,
+    army: bool,
+    fort: bool,
+}
+
+impl Pin {
+    fn important(&self) -> bool {
+        self.selected || self.source || self.adjacent || self.home
+    }
+}
+
+/// One camera for an entire campaign. The parent owns selection and turn state.
+impl Atlas {
+    // Chart coordinates are independent of the saved window size. The
+    // normal bounds check in show adapts them to the new viewport.
+    pub(super) fn camera(&self) -> [f32; 3] {
+        [self.view.center.x, self.view.center.y, self.view.zoom]
+    }
+
+    pub(super) fn restore_camera(&mut self, [x, y, zoom]: [f32; 3]) {
+        if (0.0..=WORLD.x).contains(&x)
+            && (0.0..=WORLD.y).contains(&y)
+            && (1.0..=MAX_ZOOM).contains(&zoom)
+        {
+            self.view = View {
+                center: pos2(x, y),
+                zoom,
+            };
+        }
+    }
+
+    pub(super) fn focus(&mut self, province: &str) {
+        if let Some(region) = region(province) {
+            self.view.center = region.pin;
+            self.view.zoom = 3.2;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        board: &Board,
+        position: &Position,
+        human: &EmpireId,
+        source: Option<&str>,
+        selected: Option<&str>,
+        fortified: impl Fn(&str) -> bool,
+    ) -> Option<String> {
+        if rect.width() < 40. || rect.height() < 40. {
+            return None;
+        }
+        let p = ui.painter().with_clip_rect(rect);
+        let nav = controls(rect);
+        let map = ui.interact(rect, ui.id().with("atlas"), Sense::click_and_drag());
+        let pointer = map.hover_pos().filter(|pt| !nav.contains(*pt));
+        if let Some(pt) = pointer {
+            let factor = ui.input(|i| (i.smooth_scroll_delta().y * 0.0035).exp() * i.zoom_delta());
+            if factor != 1. {
+                self.view.zoom_at(rect, pt, factor);
+            }
+        }
+        if map.dragged() {
+            self.view.center -= map.drag_delta() / self.view.projection(rect).scale;
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+        self.view.constrain(rect);
+        let projection = self.view.projection(rect);
+
+        let origin = source.or(selected);
+        let routes = origin.and_then(|id| board.provinces().get(id));
+        let pins: Vec<_> = world()
+            .iter()
+            .map(|r| {
+                let id = r.id.as_str();
+                let owner = position.owner(id);
+                let capital = position.capital_of(id).is_some();
+                let army = position.has_army(id);
+                let fort = fortified(id);
+                let adjacent = routes.is_some_and(|from| from.routes.contains_key(id));
+                let major = army || capital || fort || selected == Some(id) || source == Some(id);
+                Pin {
+                    region: r,
+                    at: projection.project(r.pin),
+                    radius: if major {
+                        (12. * projection.scale).clamp(5., 12.)
+                    } else if adjacent {
+                        5.
+                    } else {
+                        3.4
+                    },
+                    owner: owner.map(color),
+                    home: owner == Some(human),
+                    adjacent,
+                    source: source == Some(id),
+                    selected: selected == Some(id),
+                    capital,
+                    army,
+                    fort,
+                }
+            })
+            .collect();
+
+        // Keep hit targets stable while hovering. Hover only changes paint and can add
+        // a callout for an otherwise unlabelled pin.
+        let labels = symbols::layout(ui, board, &pins, rect, nav, projection.scale);
+        let hover = pointer.filter(|_| !map.dragged()).and_then(|pt| {
+            labels
+                .iter()
+                .find(|label| label.rect.contains(pt))
+                .map(|label| label.index)
+                .or_else(|| hit(projection, &pins, pt))
+        });
+        if hover.is_some() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        } else if pointer.is_some() && !map.dragged() && self.view.zoom > 1. {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        }
+
+        chart::sea(ui, &p, projection);
+        self.chart.paint(&p, projection, &pins, hover);
+        if let (Some(from), Some(province)) = (origin.and_then(region), routes) {
+            for (to, kind) in &province.routes {
+                if let Some(dest) = region(to) {
+                    let active =
+                        selected == Some(to) || hover.is_some_and(|n| pins[n].region.id == *to);
+                    chart::route(&p, projection, from.pin, dest.pin, *kind, active);
+                }
+            }
+        }
+        for label in &labels {
+            label.leader(&p, &pins[label.index]);
+        }
+        for (i, pin) in pins.iter().enumerate() {
+            if rect.expand(24.).contains(pin.at) {
+                symbols::marker(&p, pin, hover == Some(i));
+            }
+        }
+        for label in &labels {
+            label.paint(&p, &pins[label.index], hover == Some(label.index));
+        }
+        if let Some(index) = hover.filter(|i| !labels.iter().any(|l| l.index == *i)) {
+            if let Some(province) = board.provinces().get(&pins[index].region.id) {
+                map.clone().on_hover_text_at_pointer(&province.name);
+            }
+        }
+
+        self.navigation(ui, &p, rect, nav, position, human);
+        p.rect_stroke(rect, 2, Stroke::new(1., GOLD_DIM), StrokeKind::Inside);
+        if map.clicked() {
+            return hover.map(|i| pins[i].region.id.clone());
+        }
+        None
+    }
+
+    fn navigation(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &egui::Painter,
+        rect: Rect,
+        nav: Rect,
+        position: &Position,
+        human: &EmpireId,
+    ) {
+        if !nav.is_positive() {
+            return;
+        }
+        p.rect_filled(nav, 4, INK_DEEP);
+        p.rect_stroke(nav, 4, Stroke::new(1., GOLD_DIM), StrokeKind::Inside);
+        let labels = [
+            "Zoom out",
+            "Zoom in",
+            "Show the whole world",
+            "Go to your capital",
+        ];
+        for (i, label) in labels.into_iter().enumerate() {
+            let cell =
+                Rect::from_min_size(nav.min + vec2(2. + i as f32 * 32., 2.), Vec2::splat(32.));
+            let button = ui
+                .interact(cell, ui.id().with(("atlas-control", i)), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(label);
+            let center = cell.center();
+            let ink = if button.hovered() {
+                p.rect_filled(cell, 2, INK);
+                GOLD_BRIGHT
+            } else {
+                GOLD
+            };
+            match i {
+                0 | 1 => {
+                    p.line_segment([center - vec2(6., 0.), center + vec2(6., 0.)], (1.7, ink));
+                    if i == 1 {
+                        p.line_segment([center - vec2(0., 6.), center + vec2(0., 6.)], (1.7, ink));
+                    }
+                }
+                2 => theme::paint_compass_rose(p, center, 10., 0.),
+                _ => symbols::crown(p, center, 9., ink),
+            };
+            if button.clicked() {
+                match i {
+                    0 => self.view.zoom_at(rect, rect.center(), 1. / 1.5),
+                    1 => self.view.zoom_at(rect, rect.center(), 1.5),
+                    2 => self.view = View::default(),
+                    _ => {
+                        if let Some(home) = world()
+                            .iter()
+                            .find(|r| position.capital_of(&r.id) == Some(human))
+                        {
+                            self.focus(&home.id);
+                        }
+                    }
+                }
+                ui.ctx().request_repaint();
+            }
+        }
+    }
+}
+
+fn controls(rect: Rect) -> Rect {
+    if rect.width() < 144. || rect.height() < 48. {
+        Rect::NOTHING
+    } else {
+        Rect::from_min_size(rect.max - vec2(144., 48.), vec2(132., 36.))
+    }
+}
+
+fn hit(proj: Projection, pins: &[Pin], point: Pos2) -> Option<usize> {
+    let closest = pins
+        .iter()
+        .enumerate()
+        .filter(|(_, pin)| pin.at.distance(point) <= (pin.radius + 3.).max(10.))
+        .min_by(|(_, a), (_, b)| a.at.distance_sq(point).total_cmp(&b.at.distance_sq(point)));
+    closest.map(|(i, _)| i).or_else(|| {
+        let at = proj.inverse(point);
+        pins.iter().position(|pin| pin.region.contains(at))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+    use egui::{Event, Modifiers, PointerButton};
+
+    #[test]
+    fn every_playable_province_has_one_pin_inside_its_own_land() {
+        let board = Board::world(&sim::load_empire_data()).unwrap();
+        let ids: BTreeSet<_> = world().iter().map(|r| &r.id).collect();
+        assert_eq!(ids.len(), world().len());
+        assert_eq!(ids, board.provinces().keys().collect());
+        for r in world() {
+            assert!(r.contains(r.pin), "{} pin must be on land", r.id);
+            assert_eq!(
+                world().iter().filter(|other| other.contains(r.pin)).count(),
+                1,
+                "{}",
+                r.id
+            );
+        }
+        assert!(!world().iter().any(|r| r.contains(pos2(150., 362.))));
+    }
+
+    #[test]
+    fn wheel_keeps_the_point_under_the_pointer_and_panning_is_bounded() {
+        let rect = Rect::from_min_size(pos2(100., 20.), vec2(850., 500.));
+        let mut view = View::default();
+        let cursor = pos2(590., 236.);
+        let pt = view.projection(rect).inverse(cursor);
+        view.zoom_at(rect, cursor, 2.4);
+        assert!(view.projection(rect).project(pt).distance(cursor) < 0.001);
+        view.center = pos2(-500., 5000.);
+        view.constrain(rect);
+        let projection = view.projection(rect);
+        assert!(projection.inverse(rect.min).x.abs() < 0.001);
+        assert!((projection.inverse(rect.max).y - WORLD.y).abs() < 0.001);
+        view.zoom_at(rect, rect.center(), 0.01);
+        assert_eq!(view.center, View::default().center);
+    }
+
+    #[test]
+    fn world_and_regional_views_accept_real_clicks_without_label_collisions() {
+        let ctx = egui::Context::default();
+        let board = Board::world(&sim::load_empire_data()).unwrap();
+        let position = Position::new(&board, sim::conquest::Starts::Historical, 1);
+        let human = EmpireId("french".into());
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(850., 500.));
+        let mut atlas = Atlas::default();
+        let frame = |atlas: &mut Atlas, events| {
+            let mut picked = None;
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    picked = atlas.show(
+                        ui,
+                        rect,
+                        &board,
+                        &position,
+                        &human,
+                        Some("gaul"),
+                        Some("italy"),
+                        |id| id == "rhine",
+                    );
+                },
+            );
+            let mut captions = Vec::new();
+            for entry in &output.shapes {
+                if let egui::Shape::Text(text) = &entry.shape {
+                    if board
+                        .provinces()
+                        .values()
+                        .any(|p| p.name == text.galley.text())
+                    {
+                        let bounds = text.galley.rect.translate(text.pos.to_vec2());
+                        assert!(rect.contains_rect(bounds));
+                        assert!(!controls(rect).intersects(bounds));
+                        assert!(captions.iter().all(|prev| !bounds.intersects(*prev)));
+                        captions.push(bounds);
+                    }
+                }
+            }
+            assert!(captions.len() >= 2);
+            output.drop_without_applying_deltas();
+            picked
+        };
+        let click = |atlas: &mut Atlas, pos| {
+            let button = |pressed| Event::PointerButton {
+                pos,
+                pressed,
+                button: PointerButton::Primary,
+                modifiers: Modifiers::NONE,
+            };
+            frame(atlas, vec![Event::PointerMoved(pos)]);
+            frame(atlas, vec![button(true)]);
+            frame(atlas, vec![button(false)])
+        };
+        frame(&mut atlas, vec![]);
+        for id in ["gaul", "italy", "rhine", "korea", "japan"] {
+            let pt = atlas.view.projection(rect).project(region(id).unwrap().pin);
+            assert_eq!(click(&mut atlas, pt).as_deref(), Some(id));
+        }
+        assert!(click(&mut atlas, pos2(40., 300.)).is_none());
+        let center = controls(rect).min + vec2(114., 18.);
+        assert!(click(&mut atlas, center).is_none());
+        assert!(atlas.view.zoom > 1.);
+        frame(&mut atlas, vec![]);
+        let at = atlas
+            .view
+            .projection(rect)
+            .project(region("gaul").unwrap().pin);
+        assert_eq!(click(&mut atlas, at).as_deref(), Some("gaul"));
+        assert!(click(&mut atlas, center - vec2(32., 0.)).is_none());
+        assert_eq!(atlas.view.zoom, 1.);
+    }
+}

@@ -572,6 +572,10 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
         // player's own (client/src/graphics_loss.rs).
         window.addEventListener('game-graphics-lost', event => {
             const why = "Your browser has stopped the game's 3D graphics. That can happen when the graphics driver restarts, or when the computer runs short of memory for them.";
+            if (event.detail === 'conquest') {
+                explain('The graphics have stopped', why + ' Your battle is saved. Reload and choose Continue under Conquest.');
+                return;
+            }
             explain('The graphics have stopped', event.detail
                 ? `${why} Your match is saved: reload, choose Load Game under Play Game, and carry on with \u201cRescued match\u201d.`
                 : `${why} Reload to start the game again.`);

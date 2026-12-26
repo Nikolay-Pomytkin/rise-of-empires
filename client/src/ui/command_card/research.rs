@@ -185,6 +185,11 @@ pub(super) fn lines(
         }
     }
     let current = tree.get_age(&player.current_age.0).map_or(0, |a| a.order);
+    let ceiling = session
+        .runtime
+        .as_ref()
+        .and_then(|runtime| runtime.encounter())
+        .map(|battle| u32::from(battle.final_age));
 
     // What a step says in its tooltip (`tells`) and on its tile (`about`).
     let tile = |id: &str, title: &str, tells: &str, about: String, done, locked: Option<String>| {
@@ -260,7 +265,10 @@ pub(super) fn lines(
             let tells = age_about(info, age, raise);
             // The age before first; then, for the next one, this age's
             // Library research.
-            let locked = if age.order > current + 1 {
+            let beyond = ceiling.is_some_and(|last| age.order > last);
+            let locked = if beyond {
+                Some("Beyond this battle’s age limit".to_owned())
+            } else if age.order > current + 1 {
                 before.map(|a| format!("Needs the {}", a.name))
             } else if age.order == current + 1 {
                 tree.advance_needs(&player.current_age.0, age, &player.researched_techs)
@@ -271,7 +279,7 @@ pub(super) fn lines(
             let done = age.order <= current;
             let mut tile = tile(&age.id, &age.name, &tells, about, done, locked);
             let known = tree.researched_in(&player.current_age.0, &player.researched_techs);
-            if age.order == current + 1 && known < age.needs_research {
+            if !beyond && age.order == current + 1 && known < age.needs_research {
                 tile.subtitle = format!("{known} of {} tracks done", age.needs_research);
             }
             Step {
