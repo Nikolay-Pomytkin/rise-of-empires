@@ -1,0 +1,3 @@
+[
+ {"name":"Client misses completed research","file":"protocol/src/delta.rs","old":"set(&mut player.researched_techs, researched_techs);","new":"drop(researched_techs);","tests":"protocol project_orders_and_completed_research"}
+]
