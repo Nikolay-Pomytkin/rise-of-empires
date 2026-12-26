@@ -10,7 +10,6 @@ import {
 import { Chart } from '@tanstack/charts/react'
 import { scaleLinear } from '@tanstack/charts/scales/linear'
 import { tooltip } from '@tanstack/charts/tooltip'
-import type { ColumnDef } from '@tanstack/react-table'
 import {
   AlertCircle,
   ArrowLeft,
@@ -25,7 +24,7 @@ import {
 } from 'lucide-react'
 import { Link, useParams } from 'react-router-dom'
 import { ChartCard } from '@/components/chart-card'
-import { DataTable } from '@/components/data-table'
+import { DataTable, type ColumnDef } from '@/components/data-table'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'

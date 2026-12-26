@@ -5,7 +5,6 @@ import { Chart } from '@tanstack/charts/react'
 import { scaleBand } from '@tanstack/charts/scales/band'
 import { scaleLinear } from '@tanstack/charts/scales/linear'
 import { tooltip } from '@tanstack/charts/tooltip'
-import type { ColumnDef } from '@tanstack/react-table'
 import {
   AlertCircle,
   CheckCircle2,
@@ -19,7 +18,7 @@ import {
 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { ChartCard } from '@/components/chart-card'
-import { DataTable } from '@/components/data-table'
+import { DataTable, type ColumnDef } from '@/components/data-table'
 import { KpiCard } from '@/components/kpi-card'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
