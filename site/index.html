@@ -24,238 +24,305 @@
     <meta name="twitter:image:alt" content="The words Rise of Empires over a harbour at evening. A port of red roofs and green domes stands on the shore, and red and blue sailing warships are in the bay.">
     <link rel="icon" href="play/assets/favicon.ico">
     <link rel="preload" href="play/assets/fonts/Cinzel.ttf" as="font" type="font/ttf" crossorigin>
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="landing.css">
 </head>
 <body>
-    <header class="topbar">
-        <a class="brand" href="#top" aria-label="Rise of Empires, top of page">
-            <img class="brand-crest" src="img/crest.svg" alt="" width="56" height="22">
-            <span>Rise <small>of</small> Empires</span>
-        </a>
-        <nav aria-label="Sections">
-            <a href="#features">The game</a>
-            <a href="#empires">Empires</a>
-            <a href="wiki/">Wiki</a>
-            <a href="#download">Download</a>
-            <a href="https://github.com/Nikolay-Pomytkin/rise-of-empires">GitHub</a>
-            <a class="nav-play" href="play/">Play</a>
-        </nav>
-    </header>
-
-    <main id="top">
-        <section class="hero">
-            <!-- The first of six paintings; scenes.js fades to the others in turn. -->
-            <picture><source media="(max-width: 640px)" srcset="img/lantern-small.webp"><img class="paint" src="img/lantern-wide.webp" alt="" fetchpriority="high" width="1920" height="1223"></picture>
-            <h1>Rise <i>of</i> Empires</h1>
-            <p class="tagline">Forge an empire across the ages</p>
-            <p class="lede">Real-time strategy, from hoplites to tanks. Nine empires, up to eight players, a new map every match.</p>
-            <div class="call">
-                <div class="actions">
-                    <a class="button primary" href="play/">Play in your browser</a>
-                    <a class="button" id="hero-download" href="#download">Download for desktop</a>
-                </div>
-                <p class="release-line" id="release-line">Windows &middot; macOS &middot; Linux &middot; Browser</p>
-                <p class="release-line needs-computer">Played with a mouse and a keyboard, so on a computer</p>
-            </div>
-        </section>
-
-        <section class="intro" id="features">
-            <h2>The game</h2>
-            <figure class="shot">
-                <picture><source media="(max-width: 640px)" srcset="img/versailles-small.webp"><img src="img/versailles.webp" alt="A French city in the Enlightenment Age, seen in play. Brick streets join a clock tower, a library, a church, a university, farms and a dockyard on the shore, and the Colossus stands on the left. Resources and the ruler, Louis XIV, run along the top. The city's panel and orders are at the bottom, and every empire's age, score and wonders are listed above the minimap." loading="lazy" width="1600" height="900"></picture>
-                <figcaption>Versailles, forty-six minutes in.</figcaption>
-            </figure>
-        </section>
-        <section class="chapter left">
-            <picture><source media="(max-width: 899px)" srcset="img/thebes-small.webp"><img class="paint" src="img/thebes-arch.webp" alt="" loading="lazy" width="1920" height="1080"></picture>
-            <div class="words">
-                <article class="feature">
-                    <h3>Economy</h3>
-                    <p>Farms, lumber camps, mines and fishing boats. Roads lay themselves, and idle citizens find work.</p>
-                </article>
-                <article class="feature">
-                    <h3>Trade</h3>
-                    <p>Caravans between your cities, and a market where every deal moves the price. Merchants work sixteen rare resources, from salt to uranium.</p>
-                </article>
-                <article class="feature">
-                    <h3>Ages</h3>
-                    <p>Eight ages in four eras. Horsemen become knights, then cuirassiers, then tanks. Four lines of research: military, civic, commerce and science.</p>
-                </article>
-            </div>
-        </section>
-        <section class="chapter right">
-            <picture><source media="(max-width: 899px)" srcset="img/express-small.webp"><img class="paint" src="img/express-wide.webp" alt="" loading="lazy" width="1920" height="1223"></picture>
-            <div class="words">
-                <article class="feature">
-                    <h3>Wonders</h3>
-                    <p>Seventeen, from the Hanging Gardens to the Cosmodrome. There is only one of each in the world, so finish yours first.</p>
-                </article>
-                <article class="feature">
-                    <h3>Armies</h3>
-                    <p>Infantry, archers, cavalry and mounted archers, each strong against another. Siege engines break walls, and heavy warships pound the coast.</p>
-                </article>
-                <article class="feature">
-                    <h3>Walls</h3>
-                    <p>Click two points on your border and citizens build the wall between them. Gates appear where roads cross. Arm them with arrow slits, and later machine guns.</p>
-                </article>
-            </div>
-        </section>
-
-        <section class="reel" aria-label="Screenshots">
-            <figure>
-                <picture><source media="(max-width: 640px)" srcset="img/crossing-small.webp"><img src="img/crossing.webp" alt="Soldiers in blue fill a cluster of rowing boats on a wide river. On the other bank a block of spearmen in orange waits for them." loading="lazy" width="1120" height="630"></picture>
-                <figcaption>No bridge, so everyone rows.</figcaption>
-            </figure>
-            <figure>
-                <picture><source media="(max-width: 640px)" srcset="img/gate-small.webp"><img src="img/gate.webp" alt="Infantry in red press up to the gate of a stone wall, with archers, knights and trebuchets behind them. Defenders in teal hold the gate and shoot from inside, where a tiered castle and a barracks are burning." loading="lazy" width="1120" height="630"></picture>
-                <figcaption>A walled town holds its gate.</figcaption>
-            </figure>
-            <figure>
-                <picture><source media="(max-width: 640px)" srcset="img/night-small.webp"><img src="img/night.webp" alt="A modern city in the snow at night. Lit towers with curved tiled eaves, a pagoda and a clock tower stand along paved roads, and the Taj Mahal is in its garden on the left." loading="lazy" width="1120" height="630"></picture>
-                <figcaption>The Taj Mahal, in the snow.</figcaption>
-            </figure>
-        </section>
-        <section class="chapter left">
-            <picture><source media="(max-width: 899px)" srcset="img/rome-small.webp"><img class="paint" src="img/rome-arch.webp" alt="" loading="lazy" width="1920" height="1080"></picture>
-            <div class="words">
-                <article class="feature">
-                    <h3>Conquest</h3>
-                    <p>Cities are captured, not razed. Four ways to win: take the capitals, take every city, hold 60% of the settled land for three minutes, or hold six wonders.</p>
-                </article>
-                <article class="feature">
-                    <h3>Maps</h3>
-                    <p>Six maps with islands, winding rivers and inland seas, over grass, snow and sand. Night falls every ten minutes.</p>
-                </article>
-                <article class="feature">
-                    <h3>Opponents</h3>
-                    <p>Up to seven computer empires, or other players online. Online matches can be watched again, from any player's side.</p>
-                </article>
-            </div>
-        </section>
-
-        <section class="empires" id="empires">
-            <h2>Nine empires</h2>
-            <p class="section-note">Each has bonuses of its own, and each leader adds more.</p>
-            <div class="wall">
-                <article class="empire">
-                    <div class="leaders">
-                        <img src="img/leaders/elizabeth.webp" alt="Elizabeth I" loading="lazy" width="192" height="192">
-                        <img src="img/leaders/victoria.webp" alt="Victoria" loading="lazy" width="192" height="192">
-                    </div>
-                    <h3>British Empire</h3>
-                    <p>Elizabeth I &middot; Victoria</p>
-                </article>
-                <article class="empire">
-                    <div class="leaders">
-                        <img src="img/leaders/qin_shi_huang.webp" alt="Qin Shi Huang" loading="lazy" width="192" height="192">
-                        <img src="img/leaders/wu_zetian.webp" alt="Wu Zetian" loading="lazy" width="192" height="192">
-                    </div>
-                    <h3>Chinese Empire</h3>
-                    <p>Qin Shi Huang &middot; Wu Zetian</p>
-                </article>
-                <article class="empire">
-                    <div class="leaders">
-                        <img src="img/leaders/louis_xiv.webp" alt="Louis XIV" loading="lazy" width="192" height="192">
-                        <img src="img/leaders/napoleon.webp" alt="Napoleon" loading="lazy" width="192" height="192">
-                    </div>
-                    <h3>French Empire</h3>
-                    <p>Louis XIV &middot; Napoleon</p>
-                </article>
-                <article class="empire">
-                    <div class="leaders">
-                        <img src="img/leaders/alexander.webp" alt="Alexander" loading="lazy" width="192" height="192">
-                        <img src="img/leaders/pericles.webp" alt="Pericles" loading="lazy" width="192" height="192">
-                    </div>
-                    <h3>Greek City-States</h3>
-                    <p>Alexander &middot; Pericles</p>
-                </article>
-                <article class="empire">
-                    <div class="leaders">
-                        <img src="img/leaders/nobunaga.webp" alt="Oda Nobunaga" loading="lazy" width="192" height="192">
-                        <img src="img/leaders/tokugawa.webp" alt="Tokugawa Ieyasu" loading="lazy" width="192" height="192">
-                    </div>
-                    <h3>Japanese Shogunate</h3>
-                    <p>Oda Nobunaga &middot; Tokugawa Ieyasu</p>
-                </article>
-                <article class="empire">
-                    <div class="leaders">
-                        <img src="img/leaders/sejong.webp" alt="Sejong" loading="lazy" width="192" height="192">
-                        <img src="img/leaders/yi_sun_sin.webp" alt="Yi Sun-sin" loading="lazy" width="192" height="192">
-                    </div>
-                    <h3>Korean Kingdom</h3>
-                    <p>Sejong &middot; Yi Sun-sin</p>
-                </article>
-                <article class="empire">
-                    <div class="leaders">
-                        <img src="img/leaders/julius_caesar.webp" alt="Julius Caesar" loading="lazy" width="192" height="192">
-                        <img src="img/leaders/augustus.webp" alt="Augustus" loading="lazy" width="192" height="192">
-                    </div>
-                    <h3>Roman Empire</h3>
-                    <p>Julius Caesar &middot; Augustus</p>
-                </article>
-                <article class="empire">
-                    <div class="leaders">
-                        <img src="img/leaders/ivan_the_terrible.webp" alt="Ivan IV" loading="lazy" width="192" height="192">
-                        <img src="img/leaders/peter_the_great.webp" alt="Peter I" loading="lazy" width="192" height="192">
-                    </div>
-                    <h3>Russian Empire</h3>
-                    <p>Ivan IV &middot; Peter I</p>
-                </article>
-                <article class="empire">
-                    <div class="leaders">
-                        <img src="img/leaders/isabella.webp" alt="Isabella I" loading="lazy" width="192" height="192">
-                        <img src="img/leaders/philip_ii.webp" alt="Philip II" loading="lazy" width="192" height="192">
-                    </div>
-                    <h3>Spanish Empire</h3>
-                    <p>Isabella I &middot; Philip II</p>
-                </article>
-            </div>
-        </section>
-
-        <section class="download" id="download">
-            <picture><source media="(max-width: 640px)" srcset="img/terrace-small.webp"><img class="paint" src="img/terrace-wide.webp" alt="" loading="lazy" width="1920" height="1223"></picture>
-            <h2>Download</h2>
-            <p class="section-note" id="download-status">Free. No installer, no account.</p>
-            <div class="download-grid">
-                <article class="download-card" data-platform="windows">
-                    <h3>Windows</h3>
-                    <p class="platform-detail">Windows 10 or 11 &middot; 64-bit</p>
-                    <a class="button primary" data-download="windows"
-                       href="https://github.com/Nikolay-Pomytkin/rise-of-empires/releases/latest/download/RiseOfEmpires-windows-x64.zip">Download for Windows</a>
-                    <p class="file-meta" data-meta="windows">.zip</p>
-                    <p class="hint">If SmartScreen objects: <em>More info</em>, then <em>Run anyway</em>.</p>
-                </article>
-                <article class="download-card" data-platform="macos">
-                    <h3>macOS</h3>
-                    <p class="platform-detail">macOS 11 or later &middot; Apple silicon and Intel</p>
-                    <a class="button primary" data-download="macos"
-                       href="https://github.com/Nikolay-Pomytkin/rise-of-empires/releases/latest/download/RiseOfEmpires-macos-universal.zip">Download for macOS</a>
-                    <p class="file-meta" data-meta="macos">.zip</p>
-                    <p class="hint">Not notarized yet. On first launch: <em>System Settings &rarr; Privacy &amp; Security &rarr; Open Anyway</em>.</p>
-                </article>
-                <article class="download-card" data-platform="linux">
-                    <h3>Linux</h3>
-                    <p class="platform-detail">Ubuntu 22.04 or equivalent &middot; 64-bit</p>
-                    <a class="button primary" data-download="linux"
-                       href="https://github.com/Nikolay-Pomytkin/rise-of-empires/releases/latest/download/RiseOfEmpires-linux-x64.tar.gz">Download for Linux</a>
-                    <p class="file-meta" data-meta="linux">.tar.gz</p>
-                    <p class="hint">Needs Vulkan. There is also an <a data-download="linux-arm64" href="https://github.com/Nikolay-Pomytkin/rise-of-empires/releases/latest/download/RiseOfEmpires-linux-arm64.tar.gz">ARM64 build</a>.</p>
-                </article>
-            </div>
-            <p class="section-note"><a href="https://github.com/Nikolay-Pomytkin/rise-of-empires/releases">All releases</a> &middot; <a href="play/">Play in the browser</a></p>
-        </section>
-    </main>
-
-    <footer>
-        <p>Early development. Expect rough edges.</p>
-        <p>The game sends usage reports to help improve it: match settings, performance, hardware and display details, errors, and how you arrived, linked to your copy's hashed device key and match id. Settings switches them off. <a href="https://github.com/Nikolay-Pomytkin/rise-of-empires#usage-reports">What is sent</a></p>
-        <p>The game keeps a history of your matches, which you see; the server's operator can see it too, for troubleshooting and analytics. Nothing is public. Signing in by email carries it to another computer. <a href="privacy/">Privacy</a> &middot; <a href="terms/">Terms</a></p>
-        <p><a href="wiki/">Wiki</a> &middot; <a href="https://github.com/Nikolay-Pomytkin/rise-of-empires">Source on GitHub</a> &middot; <a href="terms/#licensing">Licensing</a></p>
-    </footer>
-
-
-    <script src="scenes.js" defer></script>
-    <script src="downloads.js" defer></script>
-    <script src="ref.js" defer></script>
+<a class="jump" href="#ages">Skip to gameplay</a>
+<svg aria-hidden="true" style="position:absolute;width:0;height:0">
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M2 12h19m-7-7 7 7-7 7"/></symbol>
+  <symbol id="out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+  <symbol id="save" viewBox="0 0 24 24"><path d="M12 2v13M6 9l6 6 6-6M3 14v6h18v-6"/></symbol>
+</svg>
+<header>
+  <nav aria-label="Main navigation" class="wrap">
+    <a class="pennant" href="#home" aria-label="Rise of Empires home"><img src="img/crest.svg" alt=""></a>
+    <a href="#ages">Gameplay</a>
+    <a href="#empires">Empires</a>
+    <a class="guide" href="wiki/">Wiki <svg aria-hidden="true"><use href="#out"/></svg></a>
+    <a class="downloads" href="#download"><svg aria-hidden="true"><use href="#save"/></svg><span id="hero-download">Download</span><span class="short-label">Download</span></a>
+  </nav>
+</header>
+<main>
+  <section class="hero" id="home" aria-labelledby="title">
+    <div class="scene" id="scene">
+      <picture>
+        <source media="(max-width:860px)" srcset="img/harbor-small.webp">
+        <img src="img/harbor-arch.webp" width="1920" height="1080" fetchpriority="high" alt="">
+      </picture>
+      <img class="fleet" fetchpriority="low" src="img/hero.webp" alt="Red and blue fleets battle at a port." aria-hidden="true">
+    </div>
+    <div class="title">
+      <p class="label">Free real-time strategy</p>
+      <h1 id="title"><span class="rise">Rise</span> <i>of</i> <span class="empires">Empires</span></h1>
+      <p class="lede">Lead one of nine empires through eight ages. <br>Play solo or face up to seven rivals online.</p>
+      <a class="primary desktop" href="play/">Play in browser <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+      <p class="note desktop">No download or account required</p>
+      <a class="primary touch" href="#ages">Explore gameplay <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v17m-7-7 7 7 7-7"/></svg></a>
+      <p class="note touch">Play on a computer with a mouse and keyboard.</p>
+    </div>
+    <button type="button" class="preview" aria-controls="scene" hidden>
+      <img class="game" src="img/hero.webp" alt="">
+      <img class="art" fetchpriority="low" src="img/harbor-small.webp" alt="">
+      <span class="game">In-game view</span><span class="art">View painting</span>
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 8h19l-5-5M22 16H3l5 5"/></svg>
+    </button>
+  </section>
+  <section class="ribbon" id="ages" aria-label="Unit upgrades">
+    <div class="wrap era-bar" id="features">
+      <div class="choose">
+        <label for="branch">Unit upgrades</label>
+        <div class="switch">
+          <select id="branch" disabled>
+            <option>Cavalry</option>
+            <option>Infantry</option>
+            <option>Warships</option>
+          </select>
+          <svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></svg>
+        </div>
+      </div>
+      <ol class="progression" aria-live="polite" aria-atomic="true">
+        <li class="unit"><img loading="lazy" width="90" height="90" alt="" src="play/assets/sprites/unit_icons/horseman.png"><span><small>Antiquity</small><b>Horseman</b></span></li>
+        <li class="unit"><img loading="lazy" width="90" height="90" alt="" src="play/assets/sprites/unit_icons/knight.png"><span><small>Middle Ages</small><b>Knight</b></span></li>
+        <li class="unit"><img loading="lazy" width="90" height="90" alt="" src="play/assets/sprites/unit_icons/cuirassier.png"><span><small>Industrial</small><b>Cuirassier</b></span></li>
+        <li class="unit"><img loading="lazy" width="90" height="90" alt="" src="play/assets/sprites/unit_icons/tank.png"><span><small>Modern</small><b>Tank</b></span></li>
+      </ol>
+    </div>
+  </section>
+  <section id="game" aria-label="Gameplay screenshots">
+    <div class="wrap spread">
+      <div class="chapter">
+        <div aria-live="polite" aria-atomic="true">
+          <div class="label" id="plate-label">In play &nbsp; / &nbsp; Enlightenment Age</div>
+          <h2 id="plate-title">Versailles, 46 minutes in</h2>
+          <p id="plate-text">The Colossus guards your port. Your library is open. Will your next citizen tend a farm or build a wall?</p>
+          <a id="plate-link" href="wiki/economy.html">How a city grows</a>
+        </div>
+        <div class="plates" hidden>
+          <button class="previous" type="button" aria-label="Previous screenshot"><svg aria-hidden="true"><use href="#arrow"/></svg></button>
+          <span id="count">01 / 04</span>
+          <button class="next" type="button" aria-label="Next screenshot"><svg aria-hidden="true"><use href="#arrow"/></svg></button>
+        </div>
+      </div>
+      <a href="img/versailles.webp" class="frame" aria-label="Enlarge gameplay screenshot">
+        <img id="screen" width="1600" height="900" loading="lazy" src="img/versailles.webp" alt="Louis XIV’s city at 46:33, with the Colossus, a library, farms and a dockyard. The city orders, scoreboard and minimap are visible.">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6M9 21H3v-6"/></svg>
+      </a>
+    </div>
+  </section>
+  <section id="empires" aria-labelledby="empires-title">
+    <div class="leader-stage">
+      <div class="leader-art" aria-hidden="true">
+        <picture data-scene="rome" class="active">
+          <source media="(max-width: 800px)" srcset="img/rome-small.webp">
+          <img src="img/rome-arch.webp" alt="" loading="lazy" fetchpriority="low">
+        </picture>
+        <picture data-scene="lantern">
+          <source media="(max-width: 800px)" srcset="img/lantern-small.webp">
+          <img src="img/lantern-wide.webp" alt="" loading="lazy" fetchpriority="low">
+        </picture>
+        <picture data-scene="harbor">
+          <source media="(max-width: 800px)" srcset="img/harbor-small.webp">
+          <img src="img/harbor-arch.webp" alt="" loading="lazy" fetchpriority="low">
+        </picture>
+        <picture data-scene="express">
+          <source media="(max-width: 800px)" srcset="img/express-small.webp">
+          <img src="img/express-wide.webp" alt="" loading="lazy" fetchpriority="low">
+        </picture>
+      </div>
+      <div class="leader-intro">
+        <h2 id="empires-title">Choose an empire</h2>
+        <p>Each empire offers two rulers. Explore their strengths here, then choose your leader in match setup.</p>
+        <a href="wiki/empires.html">All nine empires in the wiki</a>
+      </div>
+      <div class="leader-spotlight" hidden>
+        <button type="button" class="leader-prev" aria-label="Previous leader"></button>
+        <div aria-live="polite" aria-atomic="true">
+          <button type="button" class="leader-realm" aria-haspopup="dialog" aria-controls="leader-comparison" title="Compare both leaders"></button>
+          <h3></h3>
+          <p></p>
+        </div>
+        <button type="button" class="leader-next" aria-label="Next leader"></button>
+      </div>
+    </div>
+    <fieldset class="leader-roster">
+      <legend>Explore the 18 leaders</legend>
+      <div class="leader-rail">
+        <div class="leader-pair" data-scene="rome" data-realm="Roman Empire"
+             data-shared="Build 10% faster and gather 10% more stone. Start with 100 extra stone.">
+          <label data-title="The Conqueror" data-bonus="Your infantry gain 10% attack and march 10% faster.">
+            <input type="radio" name="ruler" value="julius_caesar" checked>
+            <img src="img/leaders/julius_caesar.webp" alt="Julius Caesar" width="90" height="90" loading="lazy">
+          </label>
+          <label data-title="The Builder" data-bonus="Gather 10% more food and push your borders one tile farther.">
+            <input type="radio" name="ruler" value="augustus">
+            <img src="img/leaders/augustus.webp" alt="Augustus" width="90" height="90" loading="lazy">
+          </label>
+          <a href="wiki/romans.html#bonuses">Rome</a>
+        </div>
+        <div class="leader-pair" data-scene="lantern" data-realm="Chinese Empire"
+             data-shared="Research costs 10% less and takes 10% less time. Borders reach one tile farther. Start with 100 extra stone.">
+          <label data-title="The First Emperor" data-bonus="Build 10% faster. Your archers gain one point of armour.">
+            <input type="radio" name="ruler" value="qin_shi_huang">
+            <img src="img/leaders/qin_shi_huang.webp" alt="Qin Shi Huang" width="90" height="90" loading="lazy">
+          </label>
+          <label data-title="The Empress" data-bonus="Your archers gain 10% attack and move 10% faster.">
+            <input type="radio" name="ruler" value="wu_zetian">
+            <img src="img/leaders/wu_zetian.webp" alt="Wu Zetian" width="90" height="90" loading="lazy">
+          </label>
+          <a href="wiki/chinese.html#bonuses">China</a>
+        </div>
+        <div class="leader-pair" data-scene="harbor" data-realm="British Empire"
+             data-shared="Gather 10% more wood and raise taxes by 25%. Start with 100 extra food.">
+          <label data-title="Gloriana" data-bonus="Your warships sail 15% faster and gain one point of armour. Archers gain 10% attack.">
+            <input type="radio" name="ruler" value="elizabeth">
+            <img src="img/leaders/elizabeth.webp" alt="Elizabeth I" width="90" height="90" loading="lazy">
+          </label>
+          <label data-title="The Empress" data-bonus="Train units 10% faster and earn 10% more on every caravan trip.">
+            <input type="radio" name="ruler" value="victoria">
+            <img src="img/leaders/victoria.webp" alt="Victoria" width="90" height="90" loading="lazy">
+          </label>
+          <a href="wiki/british.html#bonuses">Britain</a>
+        </div>
+        <div class="leader-pair" data-scene="express" data-realm="French Empire"
+             data-shared="Gather 10% more food. Your cavalry gain one point of armour. Start with 100 extra food.">
+          <label data-title="The Emperor" data-bonus="Train units 10% faster. Your catapults gain 15% attack.">
+            <input type="radio" name="ruler" value="napoleon">
+            <img src="img/leaders/napoleon.webp" alt="Napoleon" width="90" height="90" loading="lazy">
+          </label>
+          <label data-title="The Sun King" data-bonus="Raise taxes by 50% and store 100 more of each resource.">
+            <input type="radio" name="ruler" value="louis_xiv">
+            <img src="img/leaders/louis_xiv.webp" alt="Louis XIV" width="90" height="90" loading="lazy">
+          </label>
+          <a href="wiki/french.html#bonuses">France</a>
+        </div>
+        <div class="leader-pair" data-scene="lantern" data-realm="Japanese Shogunate"
+             data-shared="Gather 10% more food and train units 10% faster. Start with 100 extra food.">
+          <label data-title="The Great Unifier" data-bonus="Your infantry and archers gain 5% attack.">
+            <input type="radio" name="ruler" value="nobunaga">
+            <img src="img/leaders/nobunaga.webp" alt="Oda Nobunaga" width="90" height="90" loading="lazy">
+          </label>
+          <label data-title="The Shogun" data-bonus="Your infantry gain one point of armour. Inside your borders, units out of combat heal one extra hit point per second.">
+            <input type="radio" name="ruler" value="tokugawa">
+            <img src="img/leaders/tokugawa.webp" alt="Tokugawa Ieyasu" width="90" height="90" loading="lazy">
+          </label>
+          <a href="wiki/japanese.html#bonuses">Japan</a>
+        </div>
+        <div class="leader-pair" data-scene="harbor" data-realm="Greek City-States"
+             data-shared="Gain 15% more knowledge and earn 15% more from caravans. Start with 100 extra food.">
+          <label data-title="The Great" data-bonus="Your cavalry gain 10% attack and ride 10% faster. Gather 10% more food.">
+            <input type="radio" name="ruler" value="alexander">
+            <img src="img/leaders/alexander.webp" alt="Alexander" width="90" height="90" loading="lazy">
+          </label>
+          <label data-title="The Statesman" data-bonus="Your infantry gain one point of armour. Research costs 5% less and takes 5% less time.">
+            <input type="radio" name="ruler" value="pericles">
+            <img src="img/leaders/pericles.webp" alt="Pericles" width="90" height="90" loading="lazy">
+          </label>
+          <a href="wiki/greeks.html#bonuses">Greece</a>
+        </div>
+        <div class="leader-pair" data-scene="harbor" data-realm="Spanish Empire"
+             data-shared="Raise taxes by 25% and found one additional city. Start with 100 extra food.">
+          <label data-title="The Catholic" data-bonus="Scouts and embarked troops move 20% faster. Temples add a tile to borders and city firing range. Cities gain 25% more hit points.">
+            <input type="radio" name="ruler" value="isabella">
+            <img src="img/leaders/isabella.webp" alt="Isabella I" width="90" height="90" loading="lazy">
+          </label>
+          <label data-title="The Prudent" data-bonus="Earn 10 gold a minute. Your infantry gain one point of armour.">
+            <input type="radio" name="ruler" value="philip_ii">
+            <img src="img/leaders/philip_ii.webp" alt="Philip II" width="90" height="90" loading="lazy">
+          </label>
+          <a href="wiki/spanish.html#bonuses">Spain</a>
+        </div>
+        <div class="leader-pair" data-scene="lantern" data-realm="Korean Kingdom"
+             data-shared="Gain 10% more knowledge. Invaders lose one extra hit point each second. Start with 100 extra stone.">
+          <label data-title="The Great" data-bonus="Research costs 3% less and takes 3% less time. Gather 5% more food.">
+            <input type="radio" name="ruler" value="sejong">
+            <img src="img/leaders/sejong.webp" alt="Sejong" width="90" height="90" loading="lazy">
+          </label>
+          <label data-title="The Admiral" data-bonus="Your warships gain 15% attack and one point of armour.">
+            <input type="radio" name="ruler" value="yi_sun_sin">
+            <img src="img/leaders/yi_sun_sin.webp" alt="Yi Sun-sin" width="90" height="90" loading="lazy">
+          </label>
+          <a href="wiki/koreans.html#bonuses">Korea</a>
+        </div>
+        <div class="leader-pair" data-scene="express" data-realm="Russian Empire"
+             data-shared="Gather 10% more wood. Invaders lose two extra hit points each second. Start with 100 extra wood.">
+          <label data-title="The Terrible" data-bonus="Your infantry, catapults and trebuchets gain 10% attack.">
+            <input type="radio" name="ruler" value="ivan_the_terrible">
+            <img src="img/leaders/ivan_the_terrible.webp" alt="Ivan IV" width="90" height="90" loading="lazy">
+          </label>
+          <label data-title="The Great" data-bonus="Build 10% faster. Your warships gain 10% attack.">
+            <input type="radio" name="ruler" value="peter_the_great">
+            <img src="img/leaders/peter_the_great.webp" alt="Peter I" width="90" height="90" loading="lazy">
+          </label>
+          <a href="wiki/russians.html#bonuses">Russia</a>
+        </div>
+      </div>
+    </fieldset>
+    <dialog id="leader-comparison" aria-labelledby="leader-heading">
+      <form method="dialog"><button aria-label="Close comparison" autofocus>×</button></form>
+      <p class="label">Empire bonuses</p>
+      <h3 id="leader-heading"></h3>
+      <p class="leader-shared"></p>
+      <div class="leader-columns">
+        <article><img alt="" width="90" height="90"><h4></h4><em></em><p></p></article>
+        <article><img alt="" width="90" height="90"><h4></h4><em></em><p></p></article>
+      </div>
+      <a>Read the full guide</a>
+    </dialog>
+  </section>
+  <section id="download">
+    <div class="wrap">
+      <div class="label">Play for free</div>
+      <h2>Download for desktop</h2>
+      <p id="download-status">Play on a computer with a mouse and keyboard.</p>
+      <p id="release-line">Windows · macOS · Linux · Browser</p>
+      <div class="platforms">
+        <article class="download-card" data-platform="windows">
+            <a class="download-link" data-download="windows"
+               href="https://github.com/Nikolay-Pomytkin/rise-of-empires/releases/latest/download/RiseOfEmpires-windows-x64.zip">Download for Windows</a>
+            <p class="platform-detail">Windows 10 or 11 &middot; 64-bit</p>
+            <p class="file-meta" data-meta="windows">.zip</p>
+            <p class="hint">Unzip the folder before opening the game.</p>
+        </article>
+        <article class="download-card" data-platform="macos">
+            <a class="download-link" data-download="macos"
+               href="https://github.com/Nikolay-Pomytkin/rise-of-empires/releases/latest/download/RiseOfEmpires-macos-universal.zip">Download for macOS</a>
+            <p class="platform-detail">macOS 11 or later &middot; Apple silicon and Intel</p>
+            <p class="file-meta" data-meta="macos">.zip</p>
+            <p class="hint">This build is not notarized. See the <a href="https://github.com/Nikolay-Pomytkin/rise-of-empires/releases/latest">release notes</a> for installation help.</p>
+        </article>
+        <article class="download-card" data-platform="linux">
+            <a class="download-link" data-download="linux"
+               href="https://github.com/Nikolay-Pomytkin/rise-of-empires/releases/latest/download/RiseOfEmpires-linux-x64.tar.gz">Download for Linux</a>
+            <p class="platform-detail">Ubuntu 22.04 or equivalent &middot; 64-bit</p>
+            <p class="file-meta" data-meta="linux">.tar.gz</p>
+            <p class="hint">Requires Vulkan. Also available as an <a data-download="linux-arm64" href="https://github.com/Nikolay-Pomytkin/rise-of-empires/releases/latest/download/RiseOfEmpires-linux-arm64.tar.gz">ARM64 build</a>.</p>
+        </article>
+      </div>
+      <div class="other">
+        <a class="more" href="https://github.com/Nikolay-Pomytkin/rise-of-empires/releases">All releases</a>
+        <a class="more desktop" href="play/">Play in browser</a>
+        <button class="more touch" id="copy" aria-live="polite" hidden>Copy link for desktop</button>
+      </div>
+    </div>
+  </section>
+</main>
+<footer class="wrap">
+  <div class="links">
+    <a href="#home">Back to top</a><a href="wiki/">Wiki</a>
+    <a href="https://github.com/Nikolay-Pomytkin/rise-of-empires">GitHub</a>
+    <a href="privacy/">Privacy</a><a href="terms/">Terms</a>
+    <a href="terms/#licensing">Licensing</a>
+  </div>
+  <p>Rise of Empires is in early development. Expect rough edges.</p>
+  <p>The game sends usage reports about your matches, hardware, display, performance, errors and how you arrived. Reports link to a hashed device key and match ID. You can switch them off in Settings. <a href="https://github.com/Nikolay-Pomytkin/rise-of-empires#usage-reports">What is sent</a></p>
+  <p>You and the server operator can see your match history. It stays private. Signing in by email lets you carry it to another computer.</p>
+</footer>
+<dialog id="screenshots" aria-labelledby="caption">
+  <form method="dialog"><span id="caption"></span><button aria-label="Close screenshot"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></svg></button></form>
+  <img alt="">
+</dialog>
+<script src="ref.js" defer></script>
+<script src="landing.js" defer></script>
+<script src="downloads.js" defer></script>
 </body>
 </html>
