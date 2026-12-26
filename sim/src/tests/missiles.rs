@@ -8,7 +8,9 @@ use shared::*;
 fn match_with_silo() -> (SimRuntime, SkirmishLayout, EntityId) {
     let (mut game, mut bases) = air_match("modern_age");
     let base = bases.remove(0);
-    let silo = building(&mut game, BuildingType::MissileSilo, ME, (0., 0.));
+    // Open land puts the first town at (0, 0). Leave it outside a
+    // strike on the silo, and the silo outside a strike on the town.
+    let silo = building(&mut game, BuildingType::MissileSilo, ME, (12., 0.));
     game.sim_world_mut()
         .get_player_mut(ME)
         .unwrap()
