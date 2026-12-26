@@ -1,7 +1,8 @@
 // Unit Definitions for Rise RTS
 // This file defines all unit types using RON format.
 //
-// The sim embeds this file and treats it as the only source of unit stats.
+// The sim embeds these base stats. An empire can change one military tier
+// through unique_units in its empire file.
 // There must be a definition for every `UnitType` variant in
 // `shared/src/commands.rs`, its tier 1; loading fails otherwise.
 //

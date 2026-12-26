@@ -259,6 +259,24 @@ You lead one of nine empires under one of its two leaders. The empire sets the l
 
 The warship bonuses of Elizabeth I, Yi Sun-sin and Peter I apply to both regular and heavy warships. An attack bonus is a share of each tier's own attack, rounded to the nearest point (a Hoplite's 6 becomes 7), so it keeps pace as the unit is upgraded.
 
+### Signature units
+
+Each empire replaces one tier of a military line. A gold diamond marks the usual portrait on training, research and selection cards. Hover for the tradeoff. Use the usual building, hotkey and upgrade. The line keeps its counters and bonuses. The two first-tier replacements are available as soon as the Barracks is ready. For the others, research the upgrade in the table. Advancing the age alone leaves the line unchanged.
+
+| Empire | Signature unit | Replaces | Available with | Change from that tier |
+|---|---|---|---|---|
+| British | English Longbowman | Archer | Medieval Age · Archers | +0.5 range, −5 HP |
+| Chinese | Chu Ko Nu | Archer | Medieval Age · Archers | 5 fewer ticks between shots, −1 attack |
+| French | Gendarme | Knight | Medieval Age · Knights | +1 attack, +10 food cost |
+| Greek | Greek Hoplite | Hoplite | Ancient Age · tier 1 | +1 armour, −8 HP |
+| Japanese | Samurai | Pikeman | Medieval Age · Pikemen | +1 attack, −10 HP |
+| Korean | Turtle Ship | Galley | Medieval Age · Galleys | +1 armour, −0.5 range |
+| Roman | Legionary | Hoplite | Ancient Age · tier 1 | +6 HP, +5 food cost |
+| Russian | Streltsy | Rifleman | Enlightenment Age · Riflemen | +7 HP, −0.5 range |
+| Spanish | Tercio Pikeman | Pikeman | Medieval Age · Pikemen | +8 HP, 2 more ticks between attacks |
+
+An upgrade changes existing troops and future recruits together. Troops keep their share of health. The next upgrade ends the specialisation. A player without an empire keeps every ordinary tier. Each second is 20 ticks. The numbers in `assets/data/empires/*.roe` are changes to `assets/data/units.roe`.
+
 ### Combat
 
 - **Soldiers:** infantry (60 food, 20 wood) and archers (45 food, 35 wood) at the barracks; cavalry (100 food, 30 wood) and mounted archers (80 food, 60 wood) at the stable. Each is strong against another: infantry against cavalry, archers against infantry, cavalry against archers, mounted archers and citizens, and mounted archers against infantry. For the same money, archers beat mounted archers too. Mounted archers keep their distance by themselves: when soldiers who fight hand to hand come near, they ride off while they load, turn and shoot again. From horsemen, who would catch them, they don't run. Told to hold their ground they stay where they are, and then infantry beat them. An army keeps together on the march: riders are about a fifth faster than soldiers on foot, siege engines a little slower. Citizens fight with their tools.
@@ -458,7 +476,7 @@ Opponents at one level do not play alike. Each has a temperament, drawn from the
 ### Units
 
 1. Add the variant to `shared/src/commands.rs` (`UnitType` and `UnitType::ALL`, and `UnitType::MILITARY` for a soldier)
-2. Add exactly one definition for it to `assets/data/units.roe` (the sim reads all unit stats from there). A unit with an attack fights; `bonus_vs` and `vs_buildings` set what it is strong against
+2. Add exactly one definition for it to `assets/data/units.roe` (the base stats for each tier). A unit with an attack fights; `bonus_vs` and `vs_buildings` set what it is strong against
 3. Give it its marker components in `spawn_unit` in `sim/src/systems/production.rs`
 4. Map the sprite in `client/src/presentation.rs`
 
@@ -483,7 +501,7 @@ An empire's file in `assets/data/empires/` gives its `effects` and `starting_res
 
 ## Limits
 
-- The unique units and buildings in the empire files (Samurai, Dojo, ...) are not in the game yet
+- Unique buildings in the empire files (Dojo, Academy, ...) are not in the game yet
 - There is one Quick Save, whatever match it is of: a new match's first autosave replaces the last match's. A match to keep is saved under a name
 - Units plan their way round water, buildings and trees but not round each other, so a large army bunches up at narrow turns
 - Arrows, bullets and shells always hit
