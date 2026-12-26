@@ -26,16 +26,13 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # used: no macros (they want a database at build time), and TLS with the
 # certificate roots compiled in, for a database reached over the internet.
 serde_json = "1"
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "tls-rustls-ring-webpki"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "tls-rustls-aws-lc-rs"] }
 # The stats page's password arrives in base64.
 base64 = "0.22"
 # All that is kept of a copy of the game's key is its SHA-256.
 sha2 = "0.11"
 # Keep sign-in email requests on the same TLS provider as sqlx.
-# Stay below 3.6, whose `rustls` feature brings in
-# aws-lc-rs: ring, which sqlx uses, stays the one TLS provider (with two,
-# rustls has no default to fall back on).
-ureq = { version = "~3.5", default-features = false, features = ["rustls"] }
+ureq = { version = "3.6", default-features = false, features = ["rustls"] }
 
 # The `bot` binary and the end-to-end tests speak to the server as a client.
 tokio-tungstenite = "0.30"

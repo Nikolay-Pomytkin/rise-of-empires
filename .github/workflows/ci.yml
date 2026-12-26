@@ -15,10 +15,9 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   # Any compiler warning in our own crates fails CI (dependencies are not
-  # affected: cargo caps their lints). The toolchain is pinned to the same
-  # version in release.yml and scripts/lint.sh, so a new Rust release can't
-  # turn up new warnings unannounced; bump all three together, after
-  # `bash scripts/lint.sh --fix` with the new version.
+  # affected: cargo caps their lints). Keep the toolchain pin in sync
+  # with release.yml, server.yml and scripts/lint.sh. Run
+  # `bash scripts/lint.sh --fix` with the new version before updating.
   RUSTFLAGS: -D warnings
 
 jobs:
@@ -30,7 +29,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.100.1" # pinned: see the RUSTFLAGS note in ci.yml
+          toolchain: "1.101.0" # pinned: see the RUSTFLAGS note in ci.yml
           components: rustfmt
 
       - name: Install Linux dependencies
@@ -51,9 +50,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-1.100.1-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-1.101.0-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-1.100.1-
+            ${{ runner.os }}-cargo-1.101.0-
 
       - name: Check formatting
         run: cargo fmt --all -- --check
@@ -83,7 +82,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.100.1" # pinned: see the RUSTFLAGS note in ci.yml
+          toolchain: "1.101.0" # pinned: see the RUSTFLAGS note in ci.yml
           targets: wasm32-unknown-unknown
 
       - name: Install trunk
@@ -92,7 +91,7 @@ jobs:
           # Pinned: for `latest` the action asks GitHub's API without
           # credentials, and when the runner is rate-limited it quietly
           # installs v0.19.1, which can't read client/Trunk.toml.
-          version: v0.22.2
+          version: v0.22.3
 
       - name: Cache cargo
         uses: actions/cache@v6
@@ -101,9 +100,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: wasm-cargo-1.100.1-${{ hashFiles('**/Cargo.lock') }}
+          key: wasm-cargo-1.101.0-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            wasm-cargo-1.100.1-
+            wasm-cargo-1.101.0-
 
       - name: Set up Node
         uses: actions/setup-node@v7
