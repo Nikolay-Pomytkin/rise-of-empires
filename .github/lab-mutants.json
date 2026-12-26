@@ -1,0 +1,44 @@
+[
+  {
+    "name": "Skip the second signature while compiling the empire",
+    "file": "sim/src/data/unit_data.rs",
+    "old": "for spec in &empire.unique_units {",
+    "new": "for spec in empire.unique_units.iter().take(1) {",
+    "tests": "sim signature"
+  },
+  {
+    "name": "Draw only the earlier signature in the field",
+    "file": "client/src/session.rs",
+    "old": "for def in self.data.unit_defs.player_signatures(player.id) {",
+    "new": "for def in self.data.unit_defs.player_signatures(player.id).iter().take(1) {",
+    "tests": "client signature_names_art signatures_have_distinct"
+  },
+  {
+    "name": "List only the first unit on the empire page",
+    "file": "tools/src/wiki/catalogue.rs",
+    "old": "for unit in data.game.unit_defs.signatures(&empire.id) {",
+    "new": "for unit in data.game.unit_defs.signatures(&empire.id).iter().take(1) {",
+    "tests": "tools every_signature"
+  },
+  {
+    "name": "Leave the modern unit off the empire picker",
+    "file": "client/src/ui/leader_medallion.rs",
+    "old": "for unit in &empire.unique_units {",
+    "new": "for unit in empire.unique_units.iter().take(1) {",
+    "tests": "client both_signature_names"
+  },
+  {
+    "name": "Allow the same military tier twice",
+    "file": "sim/src/data/unit_data.rs",
+    "old": "if (earlier.replaces, earlier.tier) == (modern.replaces, modern.tier) {",
+    "new": "if false {",
+    "tests": "sim signature_data_rejects"
+  },
+  {
+    "name": "Preview only the earlier signature",
+    "file": "client/src/session.rs",
+    "old": "let def = self.data.unit_defs.player_signature(owner?, unit, tier)?;",
+    "new": "if tier == 4 { return None; } let def = self.data.unit_defs.player_signature(owner?, unit, tier)?;",
+    "tests": "client upgrade_previews_follow signatures_have_distinct"
+  }
+]
