@@ -84,6 +84,7 @@ fn hidden_state_digest(
     exploration: &Exploration,
     roads: &Roads,
     path_work: &PathWork,
+    encounter: Option<&crate::conquest::encounter::Encounter>,
 ) -> u64 {
     let mut h = StateHasher::new();
     h.u64(map.0.digest());
@@ -461,6 +462,9 @@ fn hidden_state_digest(
         h.u32(cells);
     }
 
+    if let Some(encounter) = encounter {
+        encounter.hash_into(&mut h);
+    }
     h.finish()
 }
 
@@ -546,6 +550,7 @@ pub fn generate_snapshot(
     ai: Res<AiPlayers>,
     exploration: Res<Exploration>,
     (roads, path_work, game_data): (Res<Roads>, Res<PathWork>, Res<GameData>),
+    encounter: Option<Res<crate::conquest::encounter::Encounter>>,
     mut snapshot_events: bevy_ecs::message::MessageWriter<SnapshotEvent>,
 ) {
     let mut snapshot = WorldSnapshot::new(tick.tick());
@@ -797,6 +802,7 @@ pub fn generate_snapshot(
         &exploration,
         &roads,
         &path_work,
+        encounter.as_deref(),
     );
 
     snapshot_events.write(SnapshotEvent { snapshot });

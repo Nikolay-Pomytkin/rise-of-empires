@@ -28,6 +28,7 @@ use shared::{
 };
 
 use crate::components::*;
+use crate::conquest::encounter::Encounter;
 use crate::systems::{AiPlayers, Exploration, PathWork, SavedOpponent, SavedSeen};
 use crate::world::{MapNodes, MapRares, PlayerState, Setup};
 use crate::{CommandBuffer, EntityIdGenerator, SimRng, SimRuntime, SimWorld, TickConfig};
@@ -212,6 +213,9 @@ pub struct SavedMatch {
     pub path_work: Vec<(PlayerId, u32)>,
     /// Every unit and building, in id order.
     pub entities: Vec<SavedEntity>,
+    /// Campaign battles alone have a strategic identity, objective and age cap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encounter: Option<Encounter>,
 }
 
 /// Why a saved match can't be carried on.
@@ -359,6 +363,7 @@ impl SimRuntime {
             opponents: world.resource::<AiPlayers>().saved(),
             path_work: world.resource::<PathWork>().saved(),
             entities,
+            encounter: world.get_resource::<Encounter>().cloned(),
         })
     }
 
@@ -384,6 +389,12 @@ impl SimRuntime {
         let world = runtime.app.world_mut();
         if world_digest(world) != saved.world {
             return Err(RestoreError::OtherWorld);
+        }
+        if let Some(encounter) = &saved.encounter {
+            encounter
+                .validate_save(saved, world.resource::<crate::GameData>())
+                .map_err(RestoreError::Damaged)?;
+            encounter.install(world);
         }
 
         // Ids are counted up from 1, and what stands where is kept by 32
