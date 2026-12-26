@@ -1283,7 +1283,9 @@ fn transfer_city(world: &mut World, city: Entity, to: PlayerId) {
         moved_inside.push((within.0, unit.unit_type));
     }
 
-    let federation = world.resource::<PlayerModifiers>().get(to)
+    let federation = world
+        .resource::<PlayerModifiers>()
+        .get(to)
         .has_project(shared::LibraryProject::WorldFederation);
     let mut refunds: Vec<ProductionItem> = Vec::new();
     let mut finished_types: Vec<BuildingType> = Vec::new();
@@ -1377,8 +1379,13 @@ pub fn victory_system(world: &mut World, mut land: Local<LandHeld>) {
     world.resource_scope(|world, modifiers: Mut<PlayerModifiers>| {
         for (entity, sim, owner, mut assimilating, town, wonder) in settling.iter_mut(world) {
             assimilating.ticks_left = assimilating.ticks_left.saturating_sub(1);
-            if assimilating.ticks_left == 0 || (!town && !wonder && modifiers.get(owner.player_id)
-                .has_project(shared::LibraryProject::WorldFederation)) {
+            if assimilating.ticks_left == 0
+                || (!town
+                    && !wonder
+                    && modifiers
+                        .get(owner.player_id)
+                        .has_project(shared::LibraryProject::WorldFederation))
+            {
                 settled.push((sim.id, entity, owner.player_id, assimilating.from, town));
             }
         }

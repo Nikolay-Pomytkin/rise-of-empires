@@ -20,7 +20,10 @@ pub enum LibraryProject {
 
 impl LibraryProject {
     pub const ALL: [Self; 4] = [
-        Self::StrategicShield, Self::WorldFederation, Self::GlobalProsperity, Self::Automation,
+        Self::StrategicShield,
+        Self::WorldFederation,
+        Self::GlobalProsperity,
+        Self::Automation,
     ];
 
     pub fn track(self) -> &'static str {
@@ -202,7 +205,8 @@ impl Effect {
                 LibraryProject::WorldFederation => "Instant settlement of ordinary buildings",
                 LibraryProject::GlobalProsperity => "Workers produce 25% more",
                 LibraryProject::Automation => "Units train in half the time",
-            }.to_owned(),
+            }
+            .to_owned(),
             Effect::FreeUnit { .. }
             | Effect::UnitUpgrade { .. }
             | Effect::UnlockUnit { .. }

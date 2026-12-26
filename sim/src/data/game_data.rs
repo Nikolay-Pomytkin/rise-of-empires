@@ -2,8 +2,8 @@
 
 use bevy_ecs::prelude::*;
 use shared::{
-    BuildingType, EntitySnapshot, EntityType, PlayerId, PlayerSnapshot, LibraryProject, ResourceBundle,
-    ResourceType, Ruler, UnitType,
+    BuildingType, EntitySnapshot, EntityType, LibraryProject, PlayerId, PlayerSnapshot,
+    ResourceBundle, ResourceType, Ruler, UnitType,
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -277,13 +277,20 @@ fn validate_ages(tree: &TechTree) -> Result<(), String> {
 fn validate_projects(tree: &TechTree) -> Result<(), String> {
     let mut projects = std::collections::BTreeSet::new();
     for tech in &tree.techs {
-        if !tech.effects.iter().any(|e| matches!(e, TechEffect::Project(_))) {
+        if !tech
+            .effects
+            .iter()
+            .any(|e| matches!(e, TechEffect::Project(_)))
+        {
             continue;
         }
-        if tech.researched_at != BuildingType::Library || tech.line.is_some()
+        if tech.researched_at != BuildingType::Library
+            || tech.line.is_some()
             || !tech.requires.is_empty()
             || tree.age_of_tech(tech).order as usize != tree.ages.len()
-            || !tech.project().is_some_and(|project| projects.insert(project))
+            || !tech
+                .project()
+                .is_some_and(|project| projects.insert(project))
             || tree.techs.iter().filter(|t| t.id == tech.id).count() != 1
         {
             return Err(format!("techs: invalid Library project '{}'", tech.id));
@@ -291,10 +298,17 @@ fn validate_projects(tree: &TechTree) -> Result<(), String> {
     }
     if !projects.is_empty() {
         for project in LibraryProject::ALL {
-            if !projects.contains(&project) || tree.ages.iter().any(|age| {
-                !tree.library_tracks_in(&age.id).any(|t| t.line.as_deref() == Some(project.track()))
-            }) {
-                return Err(format!("techs: missing project or level for {}", project.track()));
+            if !projects.contains(&project)
+                || tree.ages.iter().any(|age| {
+                    !tree
+                        .library_tracks_in(&age.id)
+                        .any(|t| t.line.as_deref() == Some(project.track()))
+                })
+            {
+                return Err(format!(
+                    "techs: missing project or level for {}",
+                    project.track()
+                ));
             }
         }
     }
@@ -600,7 +614,9 @@ impl Modifiers {
         }
         // Scenarios may supply the list directly. Validate the whole set
         // only once and only for players who already have a project.
-        if mods.library_projects != 0 && !age.is_some_and(|age| tech_tree.projects_unlocked(age, researched)) {
+        if mods.library_projects != 0
+            && !age.is_some_and(|age| tech_tree.projects_unlocked(age, researched))
+        {
             mods.library_projects = 0;
         }
         mods
@@ -826,7 +842,11 @@ impl Modifiers {
     /// the rate after Military research and empire bonuses.
     pub fn training_rate(&self) -> u32 {
         let rate = 100 + self.production_speed_bonus.max(0) as u32;
-        if self.has_project(LibraryProject::Automation) { rate * 2 } else { rate }
+        if self.has_project(LibraryProject::Automation) {
+            rate * 2
+        } else {
+            rate
+        }
     }
 
     /// A scholar makes only ten thousandths a tick. Spread the extra
@@ -841,7 +861,11 @@ impl Modifiers {
 
     /// The steady rate, without the small variations between ticks.
     pub fn worker_income(&self, milli: u64, ticks_per_minute: u64) -> u32 {
-        let scale = if self.has_project(LibraryProject::GlobalProsperity) { 5 } else { 4 };
+        let scale = if self.has_project(LibraryProject::GlobalProsperity) {
+            5
+        } else {
+            4
+        };
         (milli * ticks_per_minute * scale / 4000) as u32
     }
 

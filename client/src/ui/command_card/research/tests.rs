@@ -346,9 +346,19 @@ fn the_words_on_a_tile_stay_inside_it() {
                         let area = Rect::from_min_size(pos2(10., 10.), size);
                         let words = texts(|ui| {
                             if size.y > 100. {
-                                standing(ui, area, &[(&shelf.lines[0], &shelf.lines[0].steps[0])], size.x);
+                                standing(
+                                    ui,
+                                    area,
+                                    &[(&shelf.lines[0], &shelf.lines[0].steps[0])],
+                                    size.x,
+                                );
                             } else {
-                                lying(ui, area, &[(&shelf.lines[0], &shelf.lines[0].steps[0])], false);
+                                lying(
+                                    ui,
+                                    area,
+                                    &[(&shelf.lines[0], &shelf.lines[0].steps[0])],
+                                    false,
+                                );
                             }
                         });
                         let id = &shelf.lines[0].steps[0].id;
@@ -632,15 +642,35 @@ fn projects_open_together_on_the_card_and_in_the_tree() {
         let snapshot = session.current.as_ref().unwrap();
         let shelf = |player: &PlayerSnapshot, world: &WorldSnapshot| Shelf {
             building: EntityId(1),
-            lines: lines(session, world, player, 55, BuildingType::Library, false, &HashMap::new()),
+            lines: lines(
+                session,
+                world,
+                player,
+                55,
+                BuildingType::Library,
+                false,
+                &HashMap::new(),
+            ),
             age: 8,
             notes: "",
         };
-        player.researched_techs = tree.techs.iter().filter(|t| t.library_level() && t.id != "civic_3")
-            .map(|t| t.id.clone()).collect();
+        player.researched_techs = tree
+            .techs
+            .iter()
+            .filter(|t| t.library_level() && t.id != "civic_3")
+            .map(|t| t.id.clone())
+            .collect();
         let locked = shelf(&player, snapshot);
-        assert!(locked.lines.last().unwrap().steps.iter().all(|step| step.tile.blocker.is_some()));
-        assert!(menu_tiles(&locked.lines).iter().any(|(_, step)| step.id == "civic_3"));
+        assert!(locked
+            .lines
+            .last()
+            .unwrap()
+            .steps
+            .iter()
+            .all(|step| step.tile.blocker.is_some()));
+        assert!(menu_tiles(&locked.lines)
+            .iter()
+            .any(|(_, step)| step.id == "civic_3"));
         player.researched_techs.push("civic_3".into());
         let ready = shelf(&player, snapshot);
         let tiles = menu_tiles(&ready.lines);
@@ -650,10 +680,13 @@ fn projects_open_together_on_the_card_and_in_the_tree() {
         let row = ready.lines.len() - 1;
         for (index, (_, step)) in tiles.iter().enumerate() {
             assert!(step.tile.enabled && step.tile.tooltip.contains("any order"));
-            assert_eq!(step.tile.price, Some(tree.research_price(&step.id,55).unwrap().0));
+            assert_eq!(
+                step.tile.price,
+                Some(tree.research_price(&step.id, 55).unwrap().0)
+            );
             for column in [index * 2 + 1, index * 2 + 2] {
                 let pos = at.cell(at.rows.top(), row, column).center();
-                assert_eq!(desk.click(pos).as_deref(),Some(step.id.as_str()));
+                assert_eq!(desk.click(pos).as_deref(), Some(step.id.as_str()));
             }
         }
         for size in SCREENS {
@@ -661,25 +694,47 @@ fn projects_open_together_on_the_card_and_in_the_tree() {
                 let mut desk = Desk::new(size, layout, &ready, false);
                 let menu = desk.hud.commands.shrink2(hud_bar::WELL_MARGIN);
                 let mut found = std::collections::BTreeSet::new();
-                for (x,y) in (0..8).flat_map(|x| (0..6).map(move |y| (x,y))) {
-                    let point = vec2((x as f32 + 0.5)/8., (y as f32 + 0.5)/6.);
-                    if let Some(id) = desk.click(menu.min + menu.size() * point) { found.insert(id); }
+                for (x, y) in (0..8).flat_map(|x| (0..6).map(move |y| (x, y))) {
+                    let point = vec2((x as f32 + 0.5) / 8., (y as f32 + 0.5) / 6.);
+                    if let Some(id) = desk.click(menu.min + menu.size() * point) {
+                        found.insert(id);
+                    }
                     desk.open = None;
                 }
                 assert_eq!(found.len(), 4, "{size:?} {layout:?} {found:?}");
             }
         }
         let mut world = snapshot.clone();
-        let building = world.entities.iter_mut().find(|e| e.owner == Some(player.id)).unwrap();
-        let items = tiles[..2].iter().map(|(_, step)| shared::QueueItem {
-            kind: QueueKind::Research(step.id.clone()), ticks_remaining: 540, total_ticks: 1080,
-        }).collect();
+        let building = world
+            .entities
+            .iter_mut()
+            .find(|e| e.owner == Some(player.id))
+            .unwrap();
+        let items = tiles[..2]
+            .iter()
+            .map(|(_, step)| shared::QueueItem {
+                kind: QueueKind::Research(step.id.clone()),
+                ticks_remaining: 540,
+                total_ticks: 1080,
+            })
+            .collect();
         building.production_queue = Some(shared::ProductionQueueState { items, rally: None });
         player.researched_techs.push(tiles[2].1.id.clone());
         player.resources = ResourceBundle::ZERO;
         let busy = shelf(&player, &world);
-        let states: Vec<_> = menu_tiles(&busy.lines).iter().map(|(_,step)| Stand::of(&step.tile)).collect();
-        assert_eq!(states, [Stand::UnderWay(0.5), Stand::Queued, Stand::Done, Stand::Short]);
+        let states: Vec<_> = menu_tiles(&busy.lines)
+            .iter()
+            .map(|(_, step)| Stand::of(&step.tile))
+            .collect();
+        assert_eq!(
+            states,
+            [
+                Stand::UnderWay(0.5),
+                Stand::Queued,
+                Stand::Done,
+                Stand::Short
+            ]
+        );
     });
 }
 

@@ -3212,8 +3212,15 @@ impl<'a> Turn<'a> {
             return false;
         }
         let discount = self.modifiers().research_discount();
-        let air_threat = self.view.sky.squadrons.iter().any(|s| s.owner != self.player);
-        let choice = tree.offered_at(BuildingType::Library, done).into_iter()
+        let air_threat = self
+            .view
+            .sky
+            .squadrons
+            .iter()
+            .any(|s| s.owner != self.player);
+        let choice = tree
+            .offered_at(BuildingType::Library, done)
+            .into_iter()
             .filter(|tech| tree.can_research(&tech.id, current, done))
             .filter_map(|tech| {
                 let (cost, _) = tree.research_price(&tech.id, discount)?;
@@ -3227,8 +3234,11 @@ impl<'a> Turn<'a> {
                     None if tech.library_level() => 1,
                     None => return None,
                 };
-                self.budget.can_afford(&cost).then_some((priority, cost.total(), tech.id.as_str()))
-            }).min();
+                self.budget
+                    .can_afford(&cost)
+                    .then_some((priority, cost.total(), tech.id.as_str()))
+            })
+            .min();
         choice.is_some_and(|(.., id)| self.research_at(BuildingType::Library, id))
     }
 
@@ -5811,19 +5821,45 @@ mod tests {
         in_age(&mut table, "information_age");
         table.state.resources = ResourceBundle::splat(2000);
         let library = table.building(BuildingType::Library, (-6.0, 6.0), false);
-        table.state.researched_techs = table.data.tech_tree.techs.iter()
+        table.state.researched_techs = table
+            .data
+            .tech_tree
+            .techs
+            .iter()
             .filter(|tech| tech.library_level() && tech.id != "civic_7" && tech.id != "civic_8")
-            .map(|tech| tech.id.clone()).collect();
+            .map(|tech| tech.id.clone())
+            .collect();
         let orders = |table: &Table| {
             let hard = AiProfile::for_difficulty(AiDifficulty::Hard);
-            researches(&turn_orders_as(table, &hard, |turn| { turn.climb(); }))
+            researches(&turn_orders_as(table, &hard, |turn| {
+                turn.climb();
+            }))
         };
-        for id in ["civic_7", "civic_8", "global_prosperity", "automation", "strategic_shield", "world_federation"] {
+        for id in [
+            "civic_7",
+            "civic_8",
+            "global_prosperity",
+            "automation",
+            "strategic_shield",
+            "world_federation",
+        ] {
             assert_eq!(orders(&table), [id]);
-            let place = table.view.buildings.iter_mut().find(|b| b.id == library).unwrap();
+            let place = table
+                .view
+                .buildings
+                .iter_mut()
+                .find(|b| b.id == library)
+                .unwrap();
             place.queue.push((QueueKind::Research(id.into()), 1));
             assert!(orders(&table).is_empty());
-            table.view.buildings.iter_mut().find(|b| b.id == library).unwrap().queue.clear();
+            table
+                .view
+                .buildings
+                .iter_mut()
+                .find(|b| b.id == library)
+                .unwrap()
+                .queue
+                .clear();
             table.state.researched_techs.push(id.into());
         }
         assert!(orders(&table).is_empty());
