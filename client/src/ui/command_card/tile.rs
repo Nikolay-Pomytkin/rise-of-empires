@@ -480,9 +480,9 @@ pub(super) enum Mark {
     /// Out through a doorway, and back in.
     LetOut,
     CallBack,
+    Missile,
     /// An aircraft over a target, round a place it guards, and down to its
     /// strip.
-    Missile,
     Raid,
     Cover,
     Home,

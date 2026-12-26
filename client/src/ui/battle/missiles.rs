@@ -31,7 +31,7 @@ pub(super) fn notice(session: &SimSession, aim: Option<MissileAim>) -> Option<No
     } else if left == 0 {
         (
             format!(
-                "FINAL LAUNCH   ·   Match ends in a draw in {} s",
+                "FINAL LAUNCH   ·   0 left   ·   Draw for everyone in {} s",
                 remaining(flights.last()?.impact)
             ),
             FIRE,
@@ -75,8 +75,13 @@ pub(super) fn notice(session: &SimSession, aim: Option<MissileAim>) -> Option<No
                 FIRE,
             )
         } else {
+            let ready = world.missiles.silos.iter().any(|s| {
+                s.owner == session.player
+                    && matches!(s.state, shared::SiloState::Preparing { ready_at } if ready_at <= world.tick)
+            });
+            let extra = if ready { "   ·   Missile ready" } else { "" };
             (
-                format!("Nuclear launches left   ·   {left} shared by all empires"),
+                format!("Nuclear launches left   ·   {left} shared by all empires{extra}"),
                 palette::GOLD_BRIGHT,
             )
         }
@@ -254,4 +259,49 @@ fn impact(p: &Painter, at: Pos2, radius: egui::Vec2, age: f32) {
         p.circle_filled(pos, radius.y * 0.135 * heat, FIRE.gamma_multiply(heat));
     }
     p.circle_filled(at, radius.y * 0.46 * heat, LIGHT.gamma_multiply(heat));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dev_capture::scene_player;
+    use shared::{EntityId, PlayerId, Silo, SiloState, Strike, WorldSnapshot};
+
+    #[test]
+    fn the_missile_limit_and_warning_are_public_but_readiness_is_private() {
+        let id = EntityId(11);
+        let owner = PlayerId(1);
+        let rival = PlayerId(2);
+        let mut world = WorldSnapshot::new(100);
+        world.players = vec![
+            scene_player(owner, "modern_age"),
+            scene_player(rival, "ancient_age"),
+        ];
+        world.missiles.fired = 1;
+        world.missiles.silos.push(Silo {
+            id,
+            owner,
+            state: SiloState::Preparing { ready_at: 100 },
+        });
+        let mut session = SimSession::default();
+        session.tick_rate = 20;
+        session.player = owner;
+        session.current = Some(world);
+        let text = |session: &SimSession| notice(session, None).unwrap().text;
+        assert!(text(&session).contains("Missile ready"));
+        session.player = rival;
+        assert!(text(&session).contains("4 shared"));
+        assert!(!text(&session).contains("ready"));
+        let world = session.current.as_mut().unwrap();
+        world.missiles.fired = 5;
+        world.missiles.strikes.push(Strike {
+            silo: id,
+            owner,
+            target: (3, 4),
+            impact: 201,
+        });
+        assert!(text(&session).contains("Draw for everyone in 6 s"));
+        session.current.as_mut().unwrap().tick += 1;
+        assert!(text(&session).contains("Draw for everyone in 5 s"));
+    }
 }
