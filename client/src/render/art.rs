@@ -1928,6 +1928,7 @@ pub fn building_art(building: BuildingType) -> &'static str {
         BuildingType::Gate => "gate_small_x",
         BuildingType::Airfield => "airfield",
         BuildingType::AntiAirGun => "anti_air_gun",
+        BuildingType::MissileSilo => "missile_silo",
     }
 }
 

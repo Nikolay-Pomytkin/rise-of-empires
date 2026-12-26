@@ -194,6 +194,8 @@ pub enum BuildingType {
     /// From the Industrial Age: shoots at aircraft in reach, and at nothing
     /// else.
     AntiAirGun,
+    /// A single missile, prepared and fired by separate orders.
+    MissileSilo,
 }
 
 /// Where a building sends the units it trains.

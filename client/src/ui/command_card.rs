@@ -65,7 +65,7 @@ fn queued_population(snapshot: &WorldSnapshot, session: &SimSession, player: Pla
 
 /// The build menu, in the order it is shown: each building tab
 /// shows its own, in this order (see [`BuildingCategory`]).
-const BUILD_MENU: [BuildingType; 38] = [
+const BUILD_MENU: [BuildingType; 39] = [
     BuildingType::Farm,
     BuildingType::LumberCamp,
     BuildingType::Mine,
@@ -87,6 +87,7 @@ const BUILD_MENU: [BuildingType; 38] = [
     BuildingType::Wall,
     BuildingType::Airfield,
     BuildingType::AntiAirGun,
+    BuildingType::MissileSilo,
     BuildingType::HangingGardens,
     BuildingType::GreatLibrary,
     BuildingType::Colossus,

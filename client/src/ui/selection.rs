@@ -1856,6 +1856,7 @@ pub(crate) fn kind_label(kind: EntityType) -> &'static str {
         EntityType::Building(shared::BuildingType::Castle) => "Castle",
         EntityType::Building(shared::BuildingType::Airfield) => "Airfield",
         EntityType::Building(shared::BuildingType::AntiAirGun) => "Anti-Air Gun",
+        EntityType::Building(shared::BuildingType::MissileSilo) => "Missile Silo",
         EntityType::Building(shared::BuildingType::Market) => "Market",
         EntityType::Building(shared::BuildingType::Temple) => "Temple",
         EntityType::ResourceNode(ResourceType::Food) => "Fish",
