@@ -738,7 +738,8 @@ pub fn work_system(
             continue;
         }
         let mods = modifiers.get(owner.player_id);
-        let bonus = mods.gather_rate_bonus
+        let bonus = mods
+            .gather_rate_bonus
             .get(&workplace.resource)
             .copied()
             .unwrap_or(0);

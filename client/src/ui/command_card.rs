@@ -1396,10 +1396,19 @@ fn choose_card(
     });
     let ticks = u64::from(session.tick_rate.max(1)) * 60;
     let workplace = |work: shared::WorkDef, workers, boost| {
-        let Some(mods) = output.as_ref() else { return work.per_minute * workers };
-        let bonus = mods.gather_rate_bonus.get(&work.resource).copied().unwrap_or_default();
+        let Some(mods) = output.as_ref() else {
+            return work.per_minute * workers;
+        };
+        let bonus = mods
+            .gather_rate_bonus
+            .get(&work.resource)
+            .copied()
+            .unwrap_or_default();
         let rate = shared::worker_rate(work.per_minute, session.tick_rate);
-        mods.worker_income(shared::workplace_output(rate, workers, bonus, boost).into(), ticks)
+        mods.worker_income(
+            shared::workplace_output(rate, workers, bonus, boost).into(),
+            ticks,
+        )
     };
     let EntityType::Building(building) = one.entity_type else {
         let (lines, aside) = match one.entity_type {
@@ -1411,8 +1420,15 @@ fn choose_card(
                 let mut nets = "Right-click a fish site to cast nets there".to_owned();
                 if let Some(fishing) = boat.and_then(|def| def.fishing) {
                     let catch = |resource, amount: u32| {
-                        let Some(mods) = output.as_ref() else { return amount };
-                        let bonus = mods.gather_rate_bonus.get(&resource).copied().unwrap_or_default().max(-100);
+                        let Some(mods) = output.as_ref() else {
+                            return amount;
+                        };
+                        let bonus = mods
+                            .gather_rate_bonus
+                            .get(&resource)
+                            .copied()
+                            .unwrap_or_default()
+                            .max(-100);
                         let rate = u64::from(amount) * 1000 * (100 + bonus) as u64 / 100 / ticks;
                         mods.worker_income(rate, ticks)
                     };
@@ -2190,7 +2206,10 @@ pub(super) fn next_steps(session: &SimSession, here: BuildingType) -> Vec<String
     let player = players.find(|p| p.id == session.player).expect("a player");
     let none = HashMap::new();
     let lines = research::lines(session, snapshot, player, 0, here, false, &none);
-    research::menu_tiles(&lines).iter().map(|(_, step)| step.id.clone()).collect()
+    research::menu_tiles(&lines)
+        .iter()
+        .map(|(_, step)| step.id.clone())
+        .collect()
 }
 
 /// Whether `player` has no room for more research at their buildings of

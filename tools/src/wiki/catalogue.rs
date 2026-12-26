@@ -1595,7 +1595,11 @@ fn technologies(data: &Data) -> Page {
     }
     body.push_str("</tbody></table></div>\n");
 
-    let projects: Vec<_> = tree.techs.iter().filter(|tech| tech.project().is_some()).collect();
+    let projects: Vec<_> = tree
+        .techs
+        .iter()
+        .filter(|tech| tech.project().is_some())
+        .collect();
     body.push_str("<h2 id=\"projects\">Library projects</h2>\n<p>In the Information Age, finish every level of Military, Civic, Commerce and Science, including any you skipped. A queued level counts only when it finishes. Upgrades at other buildings are optional. The four projects then replace the tracks on the Library card. Research each once in any order. Science discounts apply to both cost and time.</p>\n");
     for tech in &projects {
         let _ = write!(body, "<span id=\"{}\"></span>", tech.id);

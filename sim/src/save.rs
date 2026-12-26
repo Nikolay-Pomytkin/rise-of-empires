@@ -394,7 +394,8 @@ impl SimRuntime {
             for id in &player.researched_techs {
                 if let Some(project) = tree.get_tech(id).and_then(crate::TechDef::project) {
                     if !tree.projects_unlocked(&player.current_age.0, &player.researched_techs)
-                        || !projects.insert((player.id, project)) {
+                        || !projects.insert((player.id, project))
+                    {
                         return Err(damaged("invalid completed Library project"));
                     }
                 }
@@ -402,16 +403,25 @@ impl SimRuntime {
         }
         for entity in &saved.entities {
             for item in entity.queue.iter().flat_map(|q| &q.items) {
-                let shared::QueueKind::Research(id) = &item.kind else { continue };
-                let Some(project) = tree.get_tech(id).and_then(crate::TechDef::project) else { continue };
+                let shared::QueueKind::Research(id) = &item.kind else {
+                    continue;
+                };
+                let Some(project) = tree.get_tech(id).and_then(crate::TechDef::project) else {
+                    continue;
+                };
                 let owner = entity.owner.as_ref().map(|o| o.player_id);
                 let Some(player) = saved.players.iter().find(|p| Some(p.id) == owner) else {
                     return Err(damaged("Library project without an owner"));
                 };
-                if entity.building.as_ref().is_none_or(|b| b.building_type != BuildingType::Library)
-                    || entity.under_construction.is_some() || entity.assimilating.is_some()
+                if entity
+                    .building
+                    .as_ref()
+                    .is_none_or(|b| b.building_type != BuildingType::Library)
+                    || entity.under_construction.is_some()
+                    || entity.assimilating.is_some()
                     || !tree.can_research(id, &player.current_age.0, &player.researched_techs)
-                    || !projects.insert((player.id, project)) {
+                    || !projects.insert((player.id, project))
+                {
                     return Err(damaged("invalid queued Library project"));
                 }
             }
