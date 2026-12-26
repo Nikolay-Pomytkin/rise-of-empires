@@ -147,10 +147,9 @@ pub fn production_system(
 
     for (sim_entity, owner, pos, building, mut queue, spawn_point) in buildings.iter_mut() {
         let player = owner.player_id;
-        let bonus = modifiers.get(player).production_speed_bonus.max(0) as u32;
         let completed = queue.current_mut().is_some_and(|item| {
             let bonus = if matches!(item.kind, QueueKind::Unit(_)) {
-                bonus
+                modifiers.get(player).training_rate() - 100
             } else {
                 0
             };
@@ -408,7 +407,7 @@ pub(crate) fn complete_research(
             state.ruler.as_ref(),
             game_data,
         );
-    } else if !state.researched_techs.iter().any(|done| done == id) {
+    } else if tree.can_research(id, &state.current_age.0, &state.researched_techs) {
         if let Some(tech) = tree.get_tech(id) {
             for effect in &tech.effects {
                 if let TechEffect::PopulationCapBonus { amount } = effect {

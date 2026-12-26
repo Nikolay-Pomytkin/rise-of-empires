@@ -2,7 +2,7 @@
 
 use bevy_ecs::prelude::*;
 use shared::{
-    BuildingType, EntitySnapshot, EntityType, PlayerId, PlayerSnapshot, ResourceBundle,
+    BuildingType, EntitySnapshot, EntityType, PlayerId, PlayerSnapshot, LibraryProject, ResourceBundle,
     ResourceType, Ruler, UnitType,
 };
 use std::collections::{BTreeMap, HashMap};
@@ -62,6 +62,7 @@ impl GameData {
         let building_defs =
             BuildingDefs::from_ron(buildings_ron).map_err(|err| format!("buildings: {err}"))?;
         validate_ages(&tech_tree)?;
+        validate_projects(&tech_tree)?;
         validate_upgrades(&tech_tree, &unit_defs, &building_defs)?;
         validate_aircraft(&tech_tree, &unit_defs, &building_defs)?;
         building_defs.validate_gate_upgrade_ladder(|age| tech_tree.get_age(age).is_some())?;
@@ -266,6 +267,35 @@ fn validate_ages(tree: &TechTree) -> Result<(), String> {
                 tree.eras.len(),
                 last.era
             ));
+        }
+    }
+    Ok(())
+}
+
+/// A project is a separate choice at the Library. No project may count
+/// as a level, grant other effects or depend on another project.
+fn validate_projects(tree: &TechTree) -> Result<(), String> {
+    let mut projects = std::collections::BTreeSet::new();
+    for tech in &tree.techs {
+        if !tech.effects.iter().any(|e| matches!(e, TechEffect::Project(_))) {
+            continue;
+        }
+        if tech.researched_at != BuildingType::Library || tech.line.is_some()
+            || !tech.requires.is_empty()
+            || tree.age_of_tech(tech).order as usize != tree.ages.len()
+            || !tech.project().is_some_and(|project| projects.insert(project))
+            || tree.techs.iter().filter(|t| t.id == tech.id).count() != 1
+        {
+            return Err(format!("techs: invalid Library project '{}'", tech.id));
+        }
+    }
+    if !projects.is_empty() {
+        for project in LibraryProject::ALL {
+            if !projects.contains(&project) || tree.ages.iter().any(|age| {
+                !tree.library_tracks_in(&age.id).any(|t| t.line.as_deref() == Some(project.track()))
+            }) {
+                return Err(format!("techs: missing project or level for {}", project.track()));
+            }
         }
     }
     Ok(())
@@ -487,6 +517,8 @@ pub struct Modifiers {
     pub build_speed_bonus: i32,
     /// Production speed bonus (percentage)
     pub production_speed_bonus: i32,
+    /// One bit per completed Library project.
+    pub library_projects: u8,
     /// Unit HP bonus (percentage)
     pub unit_hp_bonus: i32,
     /// Unit attack bonus (flat)
@@ -578,6 +610,11 @@ impl Modifiers {
         data: &GameData,
     ) -> Self {
         let mut mods = Self::from_techs(researched, &data.tech_tree);
+        // A scenario can supply a research list directly. Never activate a
+        // project in an earlier age or with a gap in a track.
+        if mods.library_projects != 0 && !data.tech_tree.projects_unlocked(current_age, researched) {
+            mods.library_projects = 0;
+        }
         for age in data.tech_tree.ages_through(current_age) {
             for effect in &age.effects {
                 mods.apply_effect(effect);
@@ -717,6 +754,7 @@ impl Modifiers {
             TechEffect::SpeedBonus { unit, percent } => {
                 add_unit_bonus(&mut self.speed_percent, *unit, *percent);
             }
+            TechEffect::Project(project) => self.library_projects |= 1 << (*project as u8),
             TechEffect::WaterSpeed { percent } => self.water_speed_percent += percent,
             TechEffect::UnitUpgrade { unit, tier } => {
                 let at = self.unit_tiers.entry(*unit).or_insert(1);
@@ -770,6 +808,37 @@ impl Modifiers {
             0 => speed,
             percent => speed * (100 + percent) as f32 / 100.0,
         }
+    }
+
+    pub fn has_project(&self, project: LibraryProject) -> bool {
+        self.library_projects & (1 << project as u8) != 0
+    }
+
+    pub fn has_strategic_shield(&self) -> bool {
+        self.has_project(LibraryProject::StrategicShield)
+    }
+
+    /// Training progress per tick, in hundredths. Automation doubles
+    /// the rate after Military research and empire bonuses.
+    pub fn training_rate(&self) -> u32 {
+        let rate = 100 + self.production_speed_bonus.max(0) as u32;
+        if self.has_project(LibraryProject::Automation) { rate * 2 } else { rate }
+    }
+
+    /// A scholar makes only ten thousandths a tick. Spread the extra
+    /// quarters over four ticks so even a single scholar gains 25%.
+    pub fn worker_output(&self, milli: u32, tick: u64) -> u32 {
+        if self.has_project(LibraryProject::GlobalProsperity) {
+            milli + (milli + (tick % 4) as u32) / 4
+        } else {
+            milli
+        }
+    }
+
+    /// The steady rate, without the small variations between ticks.
+    pub fn worker_income(&self, milli: u64, ticks_per_minute: u64) -> u32 {
+        let scale = if self.has_project(LibraryProject::GlobalProsperity) { 5 } else { 4 };
+        (milli * ticks_per_minute * scale / 4000) as u32
     }
 
     /// Get the gather rate multiplier for a resource (1.0 = normal, 1.1 = +10%)

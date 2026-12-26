@@ -183,9 +183,17 @@ mod tests {
                     },
                 })
                 .chain([Order {
+                    tick: 1800,
+                    player: PlayerId(1),
+                    sequence: 500,
+                    command: GameCommand::ResearchTech {
+                        building: EntityId(6),
+                        tech_id: shared::TechId::new("strategic_shield"),
+                    },
+                }, Order {
                     tick: 2000,
                     player: PlayerId(2),
-                    sequence: 500,
+                    sequence: 501,
                     command: GameCommand::Resign,
                 }])
                 .collect(),
