@@ -20,6 +20,66 @@ pub struct Ruler {
     pub leader: LeaderId,
 }
 
+/// The field rig, card portrait and wiki illustration share one key.
+/// Compact enough to store per sprite. Never serialised or sent on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SignatureArt {
+    Legionary,
+    Hoplite,
+    Samurai,
+    Tercio,
+    Longbowman,
+    ChuKoNu,
+    Streltsy,
+    Gendarme,
+    TurtleShip,
+}
+
+impl SignatureArt {
+    pub const ALL: [Self; 9] = [
+        Self::Legionary,
+        Self::Hoplite,
+        Self::Samurai,
+        Self::Tercio,
+        Self::Longbowman,
+        Self::ChuKoNu,
+        Self::Streltsy,
+        Self::Gendarme,
+        Self::TurtleShip,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Legionary => "infantry_romans",
+            Self::Hoplite => "infantry_greeks",
+            Self::Samurai => "infantry_japanese",
+            Self::Tercio => "infantry_spanish",
+            Self::Longbowman => "archer_british",
+            Self::ChuKoNu => "archer_chinese",
+            Self::Streltsy => "archer_russians",
+            Self::Gendarme => "cavalry_french",
+            Self::TurtleShip => "warship_koreans",
+        }
+    }
+}
+
+impl EmpireId {
+    pub fn signature_art(&self) -> Option<SignatureArt> {
+        Some(match self.0.as_str() {
+            "romans" => SignatureArt::Legionary,
+            "greeks" => SignatureArt::Hoplite,
+            "japanese" => SignatureArt::Samurai,
+            "spanish" => SignatureArt::Tercio,
+            "british" => SignatureArt::Longbowman,
+            "chinese" => SignatureArt::ChuKoNu,
+            "russians" => SignatureArt::Streltsy,
+            "french" => SignatureArt::Gendarme,
+            "koreans" => SignatureArt::TurtleShip,
+            _ => return None,
+        })
+    }
+}
+
 /// The look an empire's buildings and citizens share.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum Culture {

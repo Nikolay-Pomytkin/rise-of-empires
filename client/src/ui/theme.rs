@@ -312,7 +312,7 @@ pub fn paint_diamond(painter: &Painter, center: Pos2, radius: f32, color: Color3
     ));
 }
 
-/// A gold lozenge at the foot of a signature unit's shared portrait.
+/// A gold lozenge at the foot of a signature unit's portrait.
 /// Leave the top corners for hotkeys and counts and the foot for progress.
 pub fn paint_signature(painter: &Painter, picture: Rect) {
     let r = (picture.height() * 0.14).clamp(4.0, 7.0);

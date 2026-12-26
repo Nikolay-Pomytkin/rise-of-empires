@@ -15,6 +15,20 @@ The same pass also renders the HUD portraits: close-ups of each unit, building a
 
 See [Unit review](../../docs/miniatures.md) for the full roster, in-game checks and browser packing checks.
 
+### Signature units
+
+The nine keys in `shared::SignatureArt` name both the field rig and its portrait. The models live in `signature_blades.py`, `signature_ranged.py` and `signature_horse_ship.py`. Register them after the regional costumes. A shot starts on the release frame. Check the weapon tip against `client/src/arrows.rs` if you change a bow, gun or prow.
+
+To rebuild just the Legionary from the repository root, use fresh output directories. Pass the same key to both fall commands to preserve other units in the index. Skip the fall commands for ships.
+
+```sh
+blender -b --factory-startup --python-exit-code 1 -P tools/art/blender/render_all.py -- target/legion infantry_romans portrait:infantry_romans
+python3 tools/art/post.py target/legion --only infantry_romans portrait:infantry_romans
+blender -b --factory-startup --python-exit-code 1 -P tools/art/blender/falls.py -- target/legion-falls infantry_romans
+python3 tools/art/blender/falls.py target/legion-falls infantry_romans
+python3 tools/art/roster_review.py target/roster.html --check
+```
+
 ### Casualties
 
 After changing a person or mounted rig, bake the one-shot clips in a fresh output folder. The Blender step skips already completed headings by rig, so remove the changed rig's raw subfolder before reusing a folder. Keep every rig in this folder when packing the complete index.

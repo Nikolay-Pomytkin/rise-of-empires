@@ -102,6 +102,17 @@ pub fn ui_selection_panel(
         .map(|entity| {
             let culture = cultures.of(entity.owner);
             let shown = shown_as(entity);
+            if let (EntityType::Unit(unit), Some(info)) = (shown, session.info.as_ref()) {
+                if let crate::session::UnitLook::Signature(key) = info.unit_look(entity.owner, unit)
+                {
+                    let layers = art.as_ref()?.signature_portrait(key)?;
+                    return Some(theme::Portrait::register(
+                        &mut contexts,
+                        layers,
+                        entity.owner,
+                    ));
+                }
+            }
             // Resolve by the selected owner's tier, including in replays.
             // Looking up an icon starts its download on the web. Let the
             // medallion show the compass until it arrives.
@@ -1934,6 +1945,14 @@ mod tests {
             "Archer"
         );
         assert_eq!(info.look_era(troop.owner, UnitType::Archer), 2);
+        assert_eq!(
+            info.unit_look(troop.owner, UnitType::Archer),
+            crate::session::UnitLook::Signature(shared::SignatureArt::Longbowman)
+        );
+        assert_eq!(
+            info.unit_look(Some(client.player), UnitType::Archer),
+            crate::session::UnitLook::Era(2)
+        );
         let Some(Stats::Unit(stats, Some(details))) = stats_line(&client, &troop) else {
             panic!("missing signature")
         };

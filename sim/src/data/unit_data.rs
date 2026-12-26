@@ -268,11 +268,18 @@ impl UnitDefs {
             .map(|(_, def)| def)
     }
 
+    /// The roster's signature and its empire. The client also needs this
+    /// pair for the art of an upcoming tier, before the upgrade is bought.
+    pub fn player_signature(&self, player: PlayerId) -> Option<(&EmpireId, &UnitDef)> {
+        let index = self.by_player.get(usize::from(player.0))?.as_ref()?;
+        let (empire, def) = self.signatures.get(*index)?;
+        Some((empire, def))
+    }
+
     /// For orders and combat, use the owner's version of exactly this tier.
     /// A player without a ruler always has the ordinary line.
     pub fn for_player(&self, player: PlayerId, unit: UnitType, tier: u8) -> Option<&UnitDef> {
-        if let Some(&Some(index)) = self.by_player.get(usize::from(player.0)) {
-            let def = &self.signatures[index].1;
+        if let Some((_, def)) = self.player_signature(player) {
             if (unit, tier) == (def.unit_type, def.tier) {
                 return Some(def);
             }

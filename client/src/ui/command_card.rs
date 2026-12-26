@@ -512,15 +512,24 @@ pub fn ui_command_card(
     // What there is to research, by its id, or a gate's fitting by its label.
     let mut research_pictures = HashMap::new();
     if let Some(info) = &session.info {
-        let mut register = |image: Handle<Image>| {
+        let register = |contexts: &mut EguiContexts, image: Handle<Image>| {
             let base = contexts.add_image(EguiTextureHandle::Strong(image));
             theme::Portrait { base, team: None }
         };
-        let of_unit = |key| unit_pictures.0.get(&key).map(|image| Handle::clone(image));
+        // Use the same team-tinted portrait for training and the upgrade
+        // preview, including when the preview is one tier ahead of the army.
+        let of_unit = |contexts: &mut EguiContexts, (unit, tier)| {
+            if let Some(key) = info.signature_art(Some(me), unit, tier) {
+                let layers = art.as_ref()?.signature_portrait(key)?;
+                return Some(theme::Portrait::register(contexts, layers, Some(me)));
+            }
+            let image = unit_pictures.0.get(&(unit, tier))?;
+            Some(register(contexts, Handle::clone(image)))
+        };
         for &unit in training {
             let key = (unit, info.tier_of(Some(me), unit));
-            if let Some(image) = of_unit(key) {
-                tier_pictures.insert(key, register(image));
+            if let Some(picture) = of_unit(&mut contexts, key) {
+                tier_pictures.insert(key, picture);
             }
         }
         let tree = info.tech_tree();
@@ -529,21 +538,25 @@ pub fn ui_command_card(
         let ages = ages.map(|age| (age.id.clone(), tech_pictures.of(&age.name)));
         let techs = tree.techs.iter().filter(|tech| here(&tech.researched_at));
         // An upgrade shows the unit it makes.
-        let techs = techs.map(|tech| {
-            let image = match research::upgraded(tech) {
-                Some(unit) => of_unit(unit),
-                None => tech_pictures.of(&tech.name),
+        for tech in techs {
+            let picture = match research::upgraded(tech) {
+                Some(unit) => of_unit(&mut contexts, unit),
+                None => tech_pictures
+                    .of(&tech.name)
+                    .map(|image| register(&mut contexts, image)),
             };
-            (tech.id.clone(), image)
-        });
+            if let Some(picture) = picture {
+                research_pictures.insert(tech.id.clone(), picture);
+            }
+        }
         let fittings = matches!(card, Card::Gate { .. }).then_some(GateUpgrade::ALL);
         let fittings = fittings.into_iter().flatten().map(|fitting| {
             let label = fitting.label();
             (label.to_owned(), tech_pictures.of(label))
         });
-        for (id, image) in ages.chain(techs).chain(fittings) {
+        for (id, image) in ages.chain(fittings) {
             if let Some(image) = image {
-                research_pictures.insert(id, register(image));
+                research_pictures.insert(id, register(&mut contexts, image));
             }
         }
     }

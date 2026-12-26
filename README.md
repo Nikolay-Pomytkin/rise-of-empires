@@ -261,7 +261,9 @@ The warship bonuses of Elizabeth I, Yi Sun-sin and Peter I apply to both regular
 
 ### Signature units
 
-Each empire replaces one tier of a military line. A gold diamond marks the usual portrait on training, research and selection cards. Hover for the tradeoff. Use the usual building, hotkey and upgrade. The line keeps its counters and bonuses. The two first-tier replacements are available as soon as the Barracks is ready. For the others, research the upgrade in the table. Advancing the age alone leaves the line unchanged.
+[See the nine units on the field, with attack animations](docs/reviews/signature-units/).
+
+Each empire replaces one tier of a military line. Each signature has its own model, animations and portrait. A gold diamond marks it on training, research and selection cards. Hover for the tradeoff. Use the usual building, hotkey and upgrade. The line keeps its counters and bonuses. The two first-tier replacements are available as soon as the Barracks is ready. For the others, research the upgrade in the table. Advancing the age alone leaves the line unchanged.
 
 | Empire | Signature unit | Replaces | Available with | Change from that tier |
 |---|---|---|---|---|

@@ -61,7 +61,8 @@ function choose(){
  current=units[+get("unit").value];
  get("era").textContent=names[current.era];
  document.querySelector("h1").textContent=current.name;
- get("icon").src=root+"/unit_icons/"+current.icon+".png";
+ get("icon").hidden=!current.icon;
+ if(current.icon)get("icon").src=root+"/unit_icons/"+current.icon+".png";
  const actions=Object.keys(current.clips);
  get("action").replaceChildren(...actions.map(k=>new Option(k==="walk"?"Move":label(k),k)));
  if(actions.length)get("action").value=["walk","sail","fly"].find(k=>current.clips[k]);

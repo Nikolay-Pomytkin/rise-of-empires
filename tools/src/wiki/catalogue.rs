@@ -1801,7 +1801,7 @@ fn empires_index(data: &Data) -> Page {
     body.push_str("</div>\n");
 
     body.push_str(r#"<h2 id="signatures">Signature units</h2>
-<p>Each empire fields one signature unit. A gold diamond marks it on the usual portrait. Train it at the same building, using the same command. Tier 1 is available from the start. For later tiers, research the listed upgrade once its age opens. Advancing the age alone leaves your troops as they are.</p>
+<p>Each empire fields one signature unit. A gold diamond marks its portrait on the training and research cards. Train it at the same building, using the same command. Tier 1 is available from the start. For later tiers, research the listed upgrade once its age opens. Advancing the age alone leaves your troops as they are.</p>
 <p>Research changes the whole line, including troops already in the field. The next upgrade ends the specialisation. Counters and leader bonuses still apply. A player without an empire keeps the ordinary line. There are 20 ticks in a second.</p>
 <div class="table-wrap"><table class="stats"><thead><tr><th>Empire</th><th>Unit</th><th>What changes</th></tr></thead><tbody>
 "#);
@@ -1813,9 +1813,14 @@ fn empires_index(data: &Data) -> Page {
             .expect("one per empire");
         let _ = writeln!(
             body,
-            r#"<tr><td class="name"><a href="{}#signature">{}</a></td><td><a href="{}#signatures">{}</a></td><td class="does">{}</td></tr>"#,
+            r#"<tr><td class="name"><a href="{}#signature">{}</a></td><td>{} <a href="{}#signatures">{}</a></td><td class="does">{}</td></tr>"#,
             empire_page(empire),
             esc(&empire.name),
+            portrait(
+                empire.id.signature_art().expect("signature art").key(),
+                "",
+                "icon"
+            ),
             unit_page(def.unit_type),
             esc(&def.name),
             signature_details(def)
@@ -1917,8 +1922,13 @@ fn empire_article(data: &Data, empire: &shared::EmpireDef) -> Page {
     let _ = writeln!(
         body,
         r#"<h2 id="signature">Signature unit</h2>
-<p><a href="{}#signatures">{}</a> · {}<br>{}</p>
+<p>{} <a href="{}#signatures">{}</a> · {}<br>{}</p>
 <p>Costs {}. Before bonuses it has {} hit points, {} armour and attack {} every {} ticks. The next upgrade returns it to the usual line. <a href="empires.html#signatures">Compare all signature units</a>.</p>"#,
+        portrait(
+            empire.id.signature_art().expect("signature art").key(),
+            "",
+            "icon"
+        ),
         unit_page(unit.unit_type),
         esc(&unit.name),
         trainers,
