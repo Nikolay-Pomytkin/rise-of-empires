@@ -332,8 +332,8 @@ pub enum GameCommand {
     },
 
     /// A developer cheat: take the issuing player straight to `age`,
-    /// through every age before it, with every Library technology of those
-    /// ages and of `age` itself researched, free. Research queued for any of
+    /// through every age before it, with all Library levels through that
+    /// age researched, free. Projects stay separate. Research queued for any of
     /// them is refunded. An age before the player's own changes nothing.
     /// Like [`GameCommand::GrantResources`], the client's developer console
     /// sends it, and the sim ignores it in a match with more than one human.

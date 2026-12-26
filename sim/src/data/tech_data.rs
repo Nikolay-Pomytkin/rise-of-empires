@@ -40,6 +40,19 @@ pub struct TechDef {
     pub line: Option<String>,
 }
 
+impl TechDef {
+    pub fn project(&self) -> Option<shared::LibraryProject> {
+        match self.effects.as_slice() {
+            [TechEffect::Project(project)] => Some(*project),
+            _ => None,
+        }
+    }
+
+    pub fn library_level(&self) -> bool {
+        self.researched_at == BuildingType::Library && self.line.is_some()
+    }
+}
+
 /// Cost to research a technology or advance an age: any resources,
 /// knowledge and gold included.
 pub type TechCost = ResourceBundle;
@@ -171,10 +184,18 @@ impl TechTree {
     /// and research at other buildings never contribute to an advance.
     pub fn library_tracks_in<'a>(&'a self, age: &'a str) -> impl Iterator<Item = &'a TechDef> {
         self.techs.iter().filter(move |tech| {
-            tech.researched_at == BuildingType::Library
-                && tech.line.is_some()
+            tech.library_level()
                 && self.age_of_tech(tech).id == age
         })
+    }
+
+    /// Only completed Library levels count. Queues, ages, optional upgrades
+    /// and other projects cannot stand in for a skipped level.
+    pub fn projects_unlocked(&self, current: &str, researched: &[String]) -> bool {
+        let Some(age) = self.get_age(current) else { return false };
+        age.order as usize == self.ages.len()
+            && self.techs.iter().filter(|tech| tech.library_level())
+                .all(|tech| researched.contains(&tech.id))
     }
 
     /// Count completed levels, once per track even if an id is repeated.
@@ -289,6 +310,9 @@ impl TechTree {
                 return Some(format!("Needs the {}", age.name));
             }
         }
+        if tech.project().is_some() && !self.projects_unlocked(current_age, researched) {
+            return Some("Finish every level of all four Library tracks".to_owned());
+        }
         tech.requires
             .iter()
             .find(|id| !researched.contains(id))
@@ -324,6 +348,10 @@ impl TechTree {
             if current_order < required_order {
                 return false;
             }
+        }
+
+        if tech.project().is_some() && !self.projects_unlocked(current_age, researched) {
+            return false;
         }
 
         // Check tech requirements

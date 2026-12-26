@@ -1389,6 +1389,18 @@ fn choose_card(
             aside: Vec::new(),
         };
     };
+    let output = std::cell::LazyCell::new(|| {
+        let info = session.info.as_ref()?;
+        let owner = snapshot.players.iter().find(|p| Some(p.id) == one.owner)?;
+        Some(info.modifiers(owner, snapshot))
+    });
+    let ticks = u64::from(session.tick_rate.max(1)) * 60;
+    let workplace = |work: shared::WorkDef, workers, boost| {
+        let Some(mods) = output.as_ref() else { return work.per_minute * workers };
+        let bonus = mods.gather_rate_bonus.get(&work.resource).copied().unwrap_or_default();
+        let rate = shared::worker_rate(work.per_minute, session.tick_rate);
+        mods.worker_income(shared::workplace_output(rate, workers, bonus, boost).into(), ticks)
+    };
     let EntityType::Building(building) = one.entity_type else {
         let (lines, aside) = match one.entity_type {
             EntityType::Unit(UnitType::FishingBoat) => {
@@ -1398,9 +1410,16 @@ fn choose_card(
                     .and_then(|info| info.unit_def(UnitType::FishingBoat));
                 let mut nets = "Right-click a fish site to cast nets there".to_owned();
                 if let Some(fishing) = boat.and_then(|def| def.fishing) {
+                    let catch = |resource, amount: u32| {
+                        let Some(mods) = output.as_ref() else { return amount };
+                        let bonus = mods.gather_rate_bonus.get(&resource).copied().unwrap_or_default().max(-100);
+                        let rate = u64::from(amount) * 1000 * (100 + bonus) as u64 / 100 / ticks;
+                        mods.worker_income(rate, ticks)
+                    };
                     nets += &format!(
                         ": {} food and {} gold a minute",
-                        fishing.food_per_minute, fishing.gold_per_minute
+                        catch(ResourceType::Food, fishing.food_per_minute),
+                        catch(ResourceType::Gold, fishing.gold_per_minute)
                     );
                 }
                 nets.push('.');
@@ -1466,7 +1485,7 @@ fn choose_card(
                 "{} of {} scholars inside · {} {} a minute.",
                 place.workers,
                 place.slots,
-                place.workers * work.per_minute,
+                workplace(work, place.workers, place.city_boost),
                 resource_word(work.resource)
             ),
             _ if building == BuildingType::Dockyard => {
@@ -1547,7 +1566,7 @@ fn choose_card(
         };
     }
     if let (Some(work), Some(place)) = (def.work, one.workplace.as_ref()) {
-        let each = work.per_minute * (100 + place.city_boost) / 100;
+        let each = workplace(work, 1, place.city_boost);
         let what = resource_word(work.resource);
         let help = "Right-click it with citizens to put them to work.";
         return Card::Note {
@@ -1827,7 +1846,7 @@ fn seconds_label(ticks: u32, tick_rate: u32) -> String {
 /// ProductionItem::advance carries hundredths of a tick between updates.
 /// Show the duration of a new order at the current production speed.
 fn training_time(def: &sim::UnitDef, mods: &sim::Modifiers, tick_rate: u32) -> String {
-    let speed = 100 + mods.production_speed_bonus.max(0) as u32;
+    let speed = mods.training_rate();
     seconds_label((def.train_time_ticks * 100).div_ceil(speed), tick_rate)
 }
 
@@ -2171,7 +2190,7 @@ pub(super) fn next_steps(session: &SimSession, here: BuildingType) -> Vec<String
     let player = players.find(|p| p.id == session.player).expect("a player");
     let none = HashMap::new();
     let lines = research::lines(session, snapshot, player, 0, here, false, &none);
-    lines.iter().map(|line| line.shown().id.clone()).collect()
+    research::menu_tiles(&lines).iter().map(|(_, step)| step.id.clone()).collect()
 }
 
 /// Whether `player` has no room for more research at their buildings of

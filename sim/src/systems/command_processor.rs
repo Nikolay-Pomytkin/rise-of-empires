@@ -1842,7 +1842,7 @@ fn queue_unit(
 }
 
 /// The age cheat ([`GameCommand::ReachAge`]): take `player` through every
-/// age up to `age`, researching each one's Library technologies on the way,
+/// age up to `age`, researching its Library levels on the way,
 /// as if each advance and each technology had just finished. Research queued
 /// for any of it is cancelled and refunded, so it never finishes a second
 /// time. An unknown age, or one before the player's own, changes nothing.
@@ -1874,7 +1874,7 @@ fn reach_age(
         for tech in tree
             .techs
             .iter()
-            .filter(|tech| tech.researched_at == BuildingType::Library)
+            .filter(|tech| tech.library_level())
             .filter(|tech| tree.age_of_tech(tech).id == step.id)
         {
             super::production::complete_research(state, &tech.id, game_data, modifiers);

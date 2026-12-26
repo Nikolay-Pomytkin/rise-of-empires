@@ -1,0 +1,8 @@
+[
+ {"name":"Skips prereqs","file":"sim/src/data/tech_data.rs","old":"age.order as usize == self.ages.len()","new":"age.order as usize == self.ages.len() || false","tests":"sim tests::projects"},
+ {"name":"Combined training unchanged","file":"sim/src/data/game_data.rs","old":"rate * 2","new":"rate * 1","tests":"sim tests::projects::automation"},
+ {"name":"Federation never active","file":"sim/src/data/game_data.rs","old":"self.library_projects & (1 << project as u8) != 0","new":"self.library_projects & (1 << project as u8) != 0 && project != LibraryProject::WorldFederation","tests":"sim tests::projects::federation"},
+ {"name":"No shield","file":"sim/src/systems/air/fire.rs","old":"damage.div_ceil(4)","new":"damage.div_ceil(1)","tests":"sim tests::projects::shield"},
+ {"name":"No extra fractions","file":"sim/src/data/game_data.rs","old":"milli + (milli + (tick % 4) as u32) / 4","new":"milli + milli / 4","tests":"sim tests::projects::prosperity"},
+ {"name":"No final research","file":"sim/src/systems/ai.rs","old":"if self.finish_library() {","new":"if false && self.finish_library() {","tests":"sim hard_finishes_skipped_levels"}
+]
