@@ -19,6 +19,7 @@ mod foundations;
 mod goals;
 mod idle;
 mod market;
+mod missiles;
 mod naval;
 mod oil;
 mod orders;

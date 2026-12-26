@@ -182,10 +182,12 @@ impl bevy_app::Plugin for SimPlugin {
                         systems::attrition_system,
                         systems::combat_system,
                         systems::air_combat_system,
+                        systems::missile_system,
                         systems::capture_system,
                         systems::wonder_system,
                         systems::death_system,
                         systems::victory_system,
+                        systems::silo_system,
                         // Then goals reached by those still playing pay.
                         systems::goals_system,
                     )

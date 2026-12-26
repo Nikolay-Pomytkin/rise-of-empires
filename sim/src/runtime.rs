@@ -338,6 +338,13 @@ impl SimRuntime {
 
     /// Queue commands for future execution.
     pub fn enqueue_commands(&mut self, commands: Vec<StampedCommand>) {
+        if self
+            .latest_snapshot
+            .as_ref()
+            .is_some_and(WorldSnapshot::drawn)
+        {
+            return;
+        }
         let mut buffer = self.app.world_mut().resource_mut::<CommandBuffer>();
         for command in commands {
             buffer.push(command);
@@ -449,6 +456,13 @@ impl SimRuntime {
 
     /// Advance the simulation by one fixed tick.
     pub fn step(&mut self) {
+        if self
+            .latest_snapshot
+            .as_ref()
+            .is_some_and(WorldSnapshot::drawn)
+        {
+            return;
+        }
         self.app.world_mut().run_schedule(FixedUpdate);
         self.collect_latest_snapshot();
     }

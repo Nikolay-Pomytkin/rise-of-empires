@@ -454,6 +454,16 @@ pub enum GameCommand {
         target_x: f32,
         target_z: f32,
     },
+
+    /// Pay for one missile. A silo holds just one.
+    PrepareMissile { silo: EntityId },
+    /// The last shot needs explicit consent, even when another player
+    /// launched between the click and this order reaching the server.
+    LaunchMissile {
+        silo: EntityId,
+        target: (i32, i32),
+        confirm_final: bool,
+    },
 }
 
 /// How far a soldier goes after an enemy it takes on by itself: one that

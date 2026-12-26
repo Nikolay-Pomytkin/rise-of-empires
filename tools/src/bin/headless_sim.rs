@@ -269,6 +269,7 @@ fn main() -> ExitCode {
                         shared::PlayerStatus::Playing => "",
                         shared::PlayerStatus::Defeated => " (defeated)",
                         shared::PlayerStatus::Won => " (won)",
+                        shared::PlayerStatus::Draw => " (draw)",
                     },
                     player.current_age.0,
                     owned(|kind| matches!(kind, EntityType::Unit(_))),

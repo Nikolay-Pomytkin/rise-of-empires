@@ -401,7 +401,7 @@ impl Recorder {
             .players
             .iter()
             .any(|player| player.status == PlayerStatus::Won);
-        if won {
+        if won || world.drawn() {
             self.finish(Ending::Decided, Some(world));
         }
     }
@@ -469,6 +469,7 @@ impl Recorder {
                 let left = self.left_at.get(player).copied();
                 let outcome = match status {
                     PlayerStatus::Won => Outcome::Won,
+                    PlayerStatus::Draw => Outcome::Draw,
                     // Left before being put out: they left.
                     _ if human && left.is_some_and(|l| defeated.is_none_or(|d| l < d)) => {
                         Outcome::Left
