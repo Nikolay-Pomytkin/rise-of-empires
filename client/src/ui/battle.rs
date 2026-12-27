@@ -320,6 +320,8 @@ enum Ending {
     /// They have won.
     Victory,
     Draw,
+    /// The player was already out when the last missile landed.
+    FinishedDraw,
     /// They are out of the match, which may go on without them.
     Defeat,
     /// A match they were already out of, and went on watching, is over:
@@ -474,7 +476,7 @@ impl BattleNews {
         match report.outcome {
             Ending::Victory => Some(true),
             Ending::Defeat => Some(false),
-            Ending::Finished { .. } | Ending::Draw => None,
+            Ending::Finished { .. } | Ending::FinishedDraw | Ending::Draw => None,
         }
     }
 
@@ -799,7 +801,17 @@ pub fn watch_the_war(
             }
         }
     }
-    if let Some(ending) = ending(&news.statuses, &statuses, me) {
+    // A spectator's own status stays Defeated. The terminal snapshot
+    // arrives once, even if the last contenders resigned in flight.
+    let screen = if snapshot.drawn()
+        && statuses.get(&me) == Some(&PlayerStatus::Defeated)
+        && news.statuses.get(&me) != Some(&PlayerStatus::Playing)
+    {
+        Some(Ending::FinishedDraw)
+    } else {
+        ending(&news.statuses, &statuses, me)
+    };
+    if let Some(ending) = screen {
         news.ending = Some(finale::Report::new(
             ending,
             &session,
@@ -1023,6 +1035,10 @@ fn ending_words(
         )
     };
     match (ending, by_wonders) {
+        (Ending::FinishedDraw, _) => (
+            "Game Finished",
+            "The last nuclear missile struck. No empire wins.".to_owned(),
+        ),
         (Ending::Draw, _) => (
             "Draw",
             "The last nuclear missile struck. No empire wins.".to_owned(),
@@ -1464,6 +1480,21 @@ pub(super) mod tests {
         // Closed again, it stays closed.
         app.world_mut().resource_mut::<BattleNews>().dismissed = true;
         assert_eq!(see(&mut app, 4, &over), (finished, false));
+
+        // Watch the same defeat again, this time through the last strike.
+        assert_eq!(see(&mut app, 0, &playing), (None, false));
+        assert_eq!(see(&mut app, 1, &out), (Some(Ending::Defeat), true));
+        app.world_mut().resource_mut::<BattleNews>().dismissed = true;
+        let draw = [
+            (ME, Defeated),
+            (RIVAL, PlayerStatus::Draw),
+            (THIRD, PlayerStatus::Draw),
+        ];
+        let finished = Some(Ending::FinishedDraw);
+        assert_eq!(see(&mut app, 3, &draw), (finished, true));
+        let news = app.world().resource::<BattleNews>();
+        assert_eq!(news.ending.as_ref().unwrap().title, "Game Finished");
+        assert_eq!(news.outcome(), None);
     }
 
     #[test]

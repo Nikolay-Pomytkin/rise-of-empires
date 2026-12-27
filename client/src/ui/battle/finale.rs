@@ -96,7 +96,7 @@ impl Report {
         match self.outcome {
             Ending::Victory => Scene::Rome,
             Ending::Defeat => Scene::Lantern,
-            Ending::Draw | Ending::Finished { .. } => Scene::Harbor,
+            Ending::Draw | Ending::FinishedDraw | Ending::Finished { .. } => Scene::Harbor,
         }
     }
 
@@ -187,7 +187,7 @@ impl Report {
         let title_color = match self.outcome {
             Ending::Victory => PALE,
             Ending::Defeat => Color32::from_rgb(255, 174, 146),
-            Ending::Draw | Ending::Finished { .. } => TEXT,
+            Ending::Draw | Ending::FinishedDraw | Ending::Finished { .. } => TEXT,
         };
         let reason = theme::wrapped_galley(
             ui,

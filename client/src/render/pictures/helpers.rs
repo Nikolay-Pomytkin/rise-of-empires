@@ -40,10 +40,6 @@ extern "C" {
     /// so many wait for that at once.
     #[wasm_bindgen(method)]
     fn taken(this: &Helpers, pixels: &Uint8Array);
-
-    /// Whether a match goes on.
-    #[wasm_bindgen(method)]
-    fn play(this: &Helpers, on: bool);
 }
 
 #[wasm_bindgen]
@@ -55,12 +51,6 @@ extern "C" {
 
 thread_local! {
     static HELPERS: Helpers = Helpers::new(&GAME.with(Clone::clone), wasm_bindgen::module());
-}
-
-/// Helpers with nothing to do go while a match is played, and stay otherwise,
-/// to be there when the next one opens.
-pub fn play(on: bool) {
-    HELPERS.with(|helpers| helpers.play(on));
 }
 
 fn format(srgb: bool) -> TextureFormat {

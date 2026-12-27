@@ -10,6 +10,7 @@ mod ahead;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use bevy::asset::{LoadState, RenderAssetUsages, UntypedAssetId};
 use bevy::ecs::system::NonSend;
@@ -276,6 +277,9 @@ pub enum CitizenAnim {
 }
 
 impl CitizenAnim {
+    /// A new town can put its citizens straight to work building.
+    const FIRST_ORDERS: [Self; 4] = [Self::Idle, Self::Walk, Self::Saw, Self::Hammer];
+
     const ALL: [CitizenAnim; 17] = [
         CitizenAnim::Idle,
         CitizenAnim::Walk,
@@ -558,6 +562,12 @@ pub struct ArtAssets {
     local: Culture,
 }
 
+/// The two smallest sites cover the first farms, mines, camps and halls.
+/// Start with the foundation and frame. The full scaffold can come later.
+const FIRST_SITES: [u32; 2] = [2, 3];
+/// How much longer to wait for scaffolding once the town is playable.
+const SITE_GRACE: Duration = Duration::from_millis(500);
+
 /// Avoid formatting the keys every frame while a stage is arriving.
 fn scaffold_keys(footprint: u32) -> [&'static str; 3] {
     const KEYS: [[&str; 3]; shared::MAX_FOOTPRINT as usize - 1] = [
@@ -575,7 +585,7 @@ fn scaffold_keys(footprint: u32) -> [&'static str; 3] {
 enum Group {
     /// At startup, for good.
     Always,
-    /// When construction is visible, even on desktop.
+    /// A visible construction site, or a first foundation in a web skirmish.
     Worksite,
     /// With a match that has a player of this culture, in the eras whose
     /// look it is.
@@ -944,10 +954,11 @@ pub(crate) const CLASSROOMS: [&str; 6] = [
     "university_class_6_asian",
 ];
 
-/// For each manifest name in `has` drawn in one of `pairs` (a culture and an
-/// era, from 1; `keys` say what each era adds to a name), the cultures that
-/// draw it: for each of `bases`, the best look of each pair ([`looks`]).
+/// The best look of each pair ([`looks`]) for each of `bases`. Keep every
+/// name in use, but list only the cultures that need to start waiting for
+/// it. A pair in `previous` already has its pictures or its own wait.
 fn wanted_looks(
+    previous: &[(Culture, u8)],
     bases: &[String],
     pairs: &[(Culture, u8)],
     keys: &[Option<String>],
@@ -956,6 +967,7 @@ fn wanted_looks(
 ) -> BTreeMap<String, Vec<Culture>> {
     let mut wanted: BTreeMap<String, Vec<Culture>> = BTreeMap::new();
     for &(culture, era) in pairs {
+        let added = !previous.contains(&(culture, era));
         for base in bases {
             // Do not load a future medieval city as an ancient fallback.
             if base == crate::cities::CitySize::Large.art() && era_key(keys, era) == Some("ancient")
@@ -968,7 +980,7 @@ fn wanted_looks(
             if let Some(name) = best {
                 let mut include = |name: String| {
                     let drawn_by = wanted.entry(name).or_default();
-                    if !drawn_by.contains(&culture) {
+                    if added && !drawn_by.contains(&culture) {
                         drawn_by.push(culture);
                     }
                 };
@@ -1026,6 +1038,35 @@ enum Clips {
     All,
 }
 
+/// What holds a match while its art comes in. On the web a town with no
+/// other buildings can let those come later. Only a new local skirmish
+/// can also count on its workers starting at home.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum StartArt {
+    All,
+    Town,
+    FirstOrders,
+}
+
+impl StartArt {
+    fn for_match(
+        web: bool,
+        session: &crate::session::SimSession,
+        snapshot: &shared::WorldSnapshot,
+        tutorial: bool,
+    ) -> Self {
+        if !web || snapshot.tick != 0 || snapshot.entities.iter().any(|e| {
+            matches!(e.entity_type, EntityType::Building(kind) if kind != BuildingType::TownCenter)
+        }) {
+            Self::All
+        } else if session.remote || session.loaded || session.prepared || session.watching() || tutorial {
+            Self::Town
+        } else {
+            Self::FirstOrders
+        }
+    }
+}
+
 /// Seconds of real time. A trainer keeps the idle pose warm without
 /// extending the lifetime of a departed unit's other clips.
 struct LastUse {
@@ -1075,11 +1116,11 @@ impl ArtAssets {
     /// buildings load in the other's era. The handles exist at once; the
     /// images arrive over the next frames ([`ArtAssets::check_match_art`]).
     /// Returns whether anything changed.
-    pub fn load_looks(
+    pub(crate) fn load_looks(
         &mut self,
         pairs: &[(Culture, u8)],
         unit_eras: &[u8],
-        opening: bool,
+        start: StartArt,
         asset_server: &AssetServer,
         layouts: &mut Assets<TextureAtlasLayout>,
     ) -> bool {
@@ -1090,7 +1131,9 @@ impl ArtAssets {
         let pairs = sorted_pairs(pairs.iter().copied());
         let mut unit_eras = unit_eras.to_vec();
         sorted(&mut unit_eras);
-        if self.pairs == pairs && self.unit_eras == unit_eras {
+        // An empty list means the menu is letting go of the last match.
+        // The list may already be empty from resetting its opening wait.
+        if !pairs.is_empty() && self.pairs == pairs && self.unit_eras == unit_eras {
             return false;
         }
         self.loaded = Culture::ALL
@@ -1099,10 +1142,14 @@ impl ArtAssets {
             .collect();
         self.eras = pairs.iter().map(|&(_, era)| era).collect();
         sorted(&mut self.eras);
-        self.pairs = pairs;
+        // A new rival or a change of unit tiers mustn't hold up play on
+        // jobs or buildings we deliberately put off for the local player.
+        // A new match always begins with an empty list, even on a restore.
+        let previous = std::mem::replace(&mut self.pairs, pairs);
         self.unit_eras = unit_eras;
         let catalog = &self.catalog;
         let sprites = wanted_looks(
+            &previous,
             &catalog.bases,
             &self.pairs,
             &self.era_keys,
@@ -1110,6 +1157,7 @@ impl ArtAssets {
             |name| catalog.looks.contains_key(name),
         );
         let citizens = wanted_looks(
+            &previous,
             &["citizen".to_owned()],
             &self.pairs,
             &self.era_keys,
@@ -1153,17 +1201,25 @@ impl ArtAssets {
         self.pending
             .retain(|group, _| !matches!(group, Group::Culture(c) if !loaded.contains(c)));
         forget_pending(&mut self.pending, &dropped);
+        self.in_view.retain(|id| !dropped.contains(id));
 
         // Load what is missing. A match waits for what its cultures draw,
         // looks every culture shares included.
-        self.after_opening.clear();
+        self.after_opening.retain(|name| sprites.contains_key(name));
         for (name, drawn_by) in sprites {
+            if drawn_by.is_empty() {
+                continue;
+            }
             let sprite = self
                 .sprites
                 .entry(name.clone())
                 .or_insert_with(|| sprite_entry(asset_server, &catalog.looks[&name], self.density));
-            if opening && base_of(&name, &self.era_keys) != building_art(BuildingType::TownCenter) {
-                self.after_opening.push(name);
+            if start != StartArt::All
+                && base_of(&name, &self.era_keys) != building_art(BuildingType::TownCenter)
+            {
+                if !self.after_opening.contains(&name) {
+                    self.after_opening.push(name);
+                }
                 continue;
             }
             let images: Vec<UntypedAssetId> = sprite.layers.ids().collect();
@@ -1174,7 +1230,11 @@ impl ArtAssets {
                     .extend(images.iter().copied());
             }
         }
+        let mut stagger = HashSet::new();
         for (name, drawn_by) in citizens {
+            if drawn_by.is_empty() {
+                continue;
+            }
             let load = || {
                 let def = &catalog.citizens[&name];
                 citizen_art(
@@ -1189,14 +1249,34 @@ impl ArtAssets {
             let Some(art) = self.wardrobe.load(&name, load) else {
                 continue;
             };
-            let images: Vec<UntypedAssetId> =
-                art.sheets().flat_map(|sheet| sheet.layers.ids()).collect();
+            let images: Vec<UntypedAssetId> = if start == StartArt::FirstOrders {
+                stagger.extend(art.sheets().flat_map(|sheet| sheet.layers.ids()));
+                CitizenAnim::FIRST_ORDERS
+                    .into_iter()
+                    .flat_map(|anim| art.anim(anim).layers.ids())
+                    .collect()
+            } else {
+                art.sheets().flat_map(|sheet| sheet.layers.ids()).collect()
+            };
             for culture in drawn_by {
                 self.pending
                     .entry(Group::Culture(culture))
                     .or_default()
                     .extend(images.iter().copied());
             }
+        }
+        if start == StartArt::FirstOrders {
+            self.sheets
+                .stagger_opening(|id| stagger.contains(&id.untyped()));
+            let mut sites = Vec::new();
+            for tiles in FIRST_SITES {
+                for stage in 0..2 {
+                    if let Some(sprite) = self.scaffold(tiles, stage, true) {
+                        sites.extend(sprite.layers.ids());
+                    }
+                }
+            }
+            self.pending.insert(Group::Worksite, sites);
         }
         for name in portraits {
             if !self.portraits.contains_key(&name) {
@@ -1285,6 +1365,7 @@ impl ArtAssets {
         asset_server: &AssetServer,
         local: Culture,
         loading: &mut MatchArtLoading,
+        now: Duration,
     ) {
         let sheets = &self.sheets;
         let waiting = |id: UntypedAssetId| {
@@ -1315,8 +1396,22 @@ impl ArtAssets {
             settle(images, group.holds_a_match(local));
         }
         settle(&mut self.in_view, true);
+        // The player may never place a building. If only its scaffolding
+        // is late, stop waiting but keep the sprite handles downloading.
+        if pending > 0
+            && self
+                .pending
+                .get(&Group::Worksite)
+                .is_some_and(|sites| sites.len() == pending)
+        {
+            let since = *loading.sites_since.get_or_insert(now);
+            if loading.opened || now.saturating_sub(since) >= SITE_GRACE {
+                self.pending.remove(&Group::Worksite);
+                pending = 0;
+            }
+        }
         loading.observe(requests, pending);
-        if !loading.waiting() {
+        if !loading.waiting() && !self.after_opening.is_empty() && !sheets.jobs_queued() {
             // Keep bandwidth available for the next command. Prefetch in
             // manifest name order, independently of enemies under fog.
             // Placement can request any building ahead of this queue.
@@ -1483,6 +1578,33 @@ impl ArtAssets {
     /// ([`Self::rank_sheets`]).
     pub fn ranks_sheets(&self, opening: bool) -> bool {
         !self.sheets.all_here() || (opening && !self.placed)
+    }
+
+    /// Ask for the next job when choosing a site. Waiting for the first
+    /// frame of work can leave the builder standing on a finished farm.
+    fn expect_work_at(&mut self, site: BuildingType, culture: Culture, era: u8) {
+        if !self.sheets.jobs_queued() {
+            return;
+        }
+        let job = match site {
+            BuildingType::Farm => CitizenAnim::Sow,
+            BuildingType::LumberCamp => CitizenAnim::Chop,
+            BuildingType::Mine => CitizenAnim::Mine,
+            BuildingType::Dockyard => CitizenAnim::Row,
+            _ => return,
+        };
+        if let Some(look) = self.wardrobe.worn(UnitType::Citizen, culture, era) {
+            let layers = &look.anim(job).layers;
+            self.sheets
+                .expect_job(layers.base.id(), layers.team.as_ref().map(Handle::id));
+        }
+    }
+
+    /// Three workers can finish a field in under four seconds. Give its
+    /// first crop and sowing pose a head start without holding the clock.
+    fn first_farm(&mut self, culture: Culture, era: u8) {
+        self.expect_work_at(BuildingType::Farm, culture, era);
+        self.cultured_sprite(crate::crops::FarmStage::Tilled.art(), culture, era);
     }
 
     /// Whether `image` is a unit sheet that has come.
@@ -2258,7 +2380,7 @@ pub fn load_art_assets(
         .filter(|(name, _)| era_of_name(name, &era_keys).is_none())
         .map(|(name, path)| (name.clone(), portrait_entry(&asset_server, name, path)))
         .collect();
-    let mut catalog = Catalog::new(manifest, &wonder_names(), &era_keys);
+    let catalog = Catalog::new(manifest, &wonder_names(), &era_keys);
     let wardrobe = Wardrobe::new(
         catalog.citizens.keys().chain(catalog.units.keys()),
         &era_keys,
@@ -2269,9 +2391,9 @@ pub fn load_art_assets(
         .iter()
         .map(|(name, def)| (name.clone(), sprite_entry(&asset_server, def, density)))
         .collect();
-    // A completed starting city and any construction hidden by fog
-    // need no site images. Ask for them only from ArtAssets::scaffold.
-    for (name, def) in catalog.worksites.drain(..) {
+    // Only the common opening sites and actual placements, never a
+    // construction hidden by fog, may ask for these before they are seen.
+    for (name, def) in catalog.worksites.iter().cloned() {
         let server = asset_server.clone();
         let load = move || sprite_art(&server, &def, density);
         sprites.insert(name, LazyLock::new(Box::new(load)));
@@ -2411,6 +2533,7 @@ pub struct MatchArtLoading {
     pending: usize,
     settled: usize,
     opened: bool,
+    sites_since: Option<Duration>,
 }
 
 impl MatchArtLoading {
@@ -2441,24 +2564,56 @@ impl MatchArtLoading {
 
 /// Out of a match: nothing is waited for, and the units and wonders it
 /// needed are let go (`load_needed_art` doesn't run in the menus to let
-/// them go itself). A culture's art and the map's climates stay loaded, for
-/// a next match that has them.
+/// them go itself). Keep the town and climate ready for a quick rematch.
 pub fn reset_art_loading(mut loading: ResMut<MatchArtLoading>, art: Option<ResMut<ArtAssets>>) {
     *loading = MatchArtLoading::default();
     if let Some(mut art) = art {
         let next = art.bypass_change_detection();
         next.placed = false;
         next.in_view.clear();
-        // A different match can have the same culture and era but start
-        // with a whole city from a save. Recheck its required images.
-        if !art.after_opening.is_empty() {
-            art.after_opening.clear();
-            art.pairs.clear();
-        }
+        // Recheck the next match even at the same tick, culture and era.
+        // A restore may need every pose we put off in a new town.
+        next.after_opening.clear();
+        next.pairs.clear();
+        next.pending
+            .retain(|group, _| matches!(group, Group::Biome(_)));
         if !art.on_demand.is_empty() {
             art.let_go_of_needs();
         }
     }
+}
+
+/// On the web a long match can leave hundreds of megabytes of pictures in
+/// the menu. Give a quick restart and the one-frame trip through the menu
+/// to load a save time to reclaim them. Keep temperate terrain as at boot.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(super) fn retire_match_art(
+    state: Res<State<crate::game_state::GameState>>,
+    time: Res<Time<Real>>,
+    mut since: Local<Option<f64>>,
+    art: Option<ResMut<ArtAssets>>,
+    server: Res<AssetServer>,
+    mut layouts: ResMut<Assets<TextureAtlasLayout>>,
+) {
+    use crate::game_state::GameState;
+    let menu = matches!(
+        state.get(),
+        GameState::MainMenu | GameState::GameSetup | GameState::Multiplayer | GameState::Profile
+    );
+    // A remote map can have terrain before its first snapshot names any players.
+    let Some(mut art) = art.filter(|art| {
+        menu && (!art.loaded.is_empty() || art.biomes.iter().any(|b| *b != Biome::Temperate))
+    }) else {
+        *since = None;
+        return;
+    };
+    let now = time.elapsed_secs_f64();
+    if now - *since.get_or_insert(now) < 5.0 {
+        return;
+    }
+    art.load_looks(&[], &[], StartArt::All, &server, &mut layouts);
+    art.load_biomes(&[], &server);
+    *since = None;
 }
 
 /// The cultures of a match's players, each once, in [`Culture::ALL`] order.
@@ -2527,13 +2682,16 @@ fn pairs_wanted(
 /// presentation, so loading by it gives nothing away.
 #[allow(clippy::too_many_arguments)]
 pub fn load_match_cultures(
+    time: Res<Time<Real>>,
     session: NonSend<crate::session::SimSession>,
+    setup: Res<crate::game_state::GameSetupData>,
     cultures: Res<crate::game_state::PlayerCultures>,
     selection: Res<crate::input::SelectionState>,
     fog: Option<Res<crate::fog::FogOfWar>>,
     asset_server: Res<AssetServer>,
     mut layouts: ResMut<Assets<TextureAtlasLayout>>,
     art: Option<ResMut<ArtAssets>>,
+    icons: Option<Res<crate::ui::BuildIcons>>,
     (mut loading, mut checked): (ResMut<MatchArtLoading>, Local<Option<(u64, bool)>>),
 ) {
     let (Some(mut art), Some(snapshot)) = (art, session.current.as_ref()) else {
@@ -2560,7 +2718,7 @@ pub fn load_match_cultures(
         snapshot.tick,
         fog.as_deref().is_none_or(|fog| fog.revealed()),
     );
-    if !unmet.is_empty() && *checked != Some(key) {
+    if !unmet.is_empty() && (!art.placed || *checked != Some(key)) {
         *checked = Some(key);
         for entity in &snapshot.entities {
             let Some(owner) = entity.owner.filter(|o| !o.is_neutral() && *o != viewer) else {
@@ -2610,25 +2768,37 @@ pub fn load_match_cultures(
         .map_or_else(Vec::new, |info| info.unit_eras().into_iter().collect());
     // A fresh base has only its small city. Restores, joined matches and
     // scenarios with other structures need their complete set right away.
-    let opening = cfg!(target_arch = "wasm32")
-        && snapshot.tick == 0
-        && snapshot.entities.iter().all(|e| match e.entity_type {
-            EntityType::Building(kind) => kind == BuildingType::TownCenter,
-            _ => true,
-        });
+    let start = StartArt::for_match(
+        cfg!(target_arch = "wasm32"),
+        &session,
+        snapshot,
+        setup.tutorial,
+    );
     if art.bypass_change_detection().load_looks(
         &pairs,
         &unit_eras,
-        opening,
+        start,
         &asset_server,
         &mut layouts,
     ) {
+        if start == StartArt::FirstOrders {
+            if let Some(info) = &session.info {
+                art.first_farm(local, info.era_of(Some(viewer)));
+            }
+            if let Some(icons) = icons {
+                icons.first_orders();
+            }
+        }
         art.set_changed();
     }
     // Only bookkeeping: nothing drawn changes, so don't mark the art changed.
     let mut observed = *loading;
-    art.bypass_change_detection()
-        .check_match_art(&asset_server, local, &mut observed);
+    art.bypass_change_detection().check_match_art(
+        &asset_server,
+        local,
+        &mut observed,
+        time.elapsed(),
+    );
     loading.set_if_neq(observed);
 }
 
@@ -2715,6 +2885,32 @@ pub fn load_needed_art(
     // A rematch or a restore can start on the same tick as the last one.
     if !art.placed || known.key != Some(key) {
         known.key = Some(key);
+        // Ask for the foundations as soon as the player picks a building,
+        // even before a position has been chosen.
+        if cfg!(target_arch = "wasm32") {
+            if let Some(def) = placement
+                .placing
+                .filter(|kind| !kind.is_wall())
+                .and_then(|kind| info.building_def(kind))
+            {
+                art.scaffold(def.footprint, 0, true);
+                art.scaffold(def.footprint, 1, true);
+                // A farm can turn into a pig pen the moment it is built.
+                // Wait for the choice of a farm before asking for that variant.
+                if def.building_type == BuildingType::Farm {
+                    art.cultured_sprite(
+                        FARM_PIGS_ART,
+                        cultures.of(Some(viewer)),
+                        info.era_of(Some(viewer)),
+                    );
+                }
+                art.expect_work_at(
+                    def.building_type,
+                    cultures.of(Some(viewer)),
+                    info.look_era(Some(viewer), UnitType::Citizen),
+                );
+            }
+        }
         let things = snapshot
             .entities
             .iter()
@@ -2954,6 +3150,356 @@ mod tests {
     }
 
     #[test]
+    fn only_a_new_local_web_town_can_start_with_just_the_builders() {
+        use crate::session::SimSession;
+        use StartArt::{All, FirstOrders, Town};
+        let mut session = SimSession::default();
+        session.start_skirmish(20, 7, &shared::SkirmishSetup::default());
+        let mut town = session.current.clone().unwrap();
+        assert_eq!(StartArt::for_match(false, &session, &town, false), All);
+        assert_eq!(
+            StartArt::for_match(true, &session, &town, false),
+            FirstOrders
+        );
+        assert_eq!(StartArt::for_match(true, &session, &town, true), Town);
+        session.remote = true;
+        assert_eq!(StartArt::for_match(true, &session, &town, false), Town);
+        session.remote = false;
+        session.loaded = true;
+        assert_eq!(StartArt::for_match(true, &session, &town, false), Town);
+        session.loaded = false;
+        session.prepared = true;
+        assert_eq!(StartArt::for_match(true, &session, &town, false), Town);
+        session.prepared = false;
+        town.tick = 1;
+        assert_eq!(StartArt::for_match(true, &session, &town, false), All);
+        town.tick = 0;
+        town.entities[0].entity_type = EntityType::Building(BuildingType::Farm);
+        assert_eq!(StartArt::for_match(true, &session, &town, false), All);
+    }
+
+    #[test]
+    fn meeting_a_rival_does_not_hold_up_play_but_a_restore_rechecks_every_job() {
+        use bevy::ecs::system::RunSystemOnce;
+        use Culture::{Asian, European};
+        let mut app = art_app();
+        let world = app.world_mut();
+        let server = world.resource::<AssetServer>().clone();
+        let mut layouts = Assets::default();
+        let mut art = world.remove_resource::<ArtAssets>().unwrap();
+        let home = [(European, 1)];
+        let both = [(European, 1), (Asian, 1)];
+        art.load_looks(&home, &[1], StartArt::FirstOrders, &server, &mut layouts);
+        let mine = art
+            .unit(UnitType::Citizen, European, 1)
+            .unwrap()
+            .anim(CitizenAnim::Mine)
+            .layers
+            .base
+            .id();
+        let deferred = art.after_opening.clone();
+        let before = art.pending[&Group::Culture(European)].clone();
+        assert!(!before.contains(&mine.untyped()));
+        art.load_looks(&both, &[1], StartArt::All, &server, &mut layouts);
+        assert!(!art.pending[&Group::Culture(Asian)].is_empty());
+        assert_eq!(art.pending[&Group::Culture(European)], before);
+        assert_eq!(art.after_opening, deferred);
+
+        world.insert_resource(art);
+        world.init_resource::<MatchArtLoading>();
+        world.run_system_once(reset_art_loading).unwrap();
+        let mut art = world.resource_mut::<ArtAssets>();
+        assert!(art.load_looks(&both, &[1], StartArt::All, &server, &mut layouts));
+        assert!(art.pending[&Group::Culture(European)].contains(&mine.untyped()));
+        art.local = European;
+        art.rank_sheets(&HashSet::new(), true);
+        assert_eq!(art.sheets.wanted(mine), Some(Wanted::First));
+    }
+
+    #[test]
+    fn adding_and_retiring_an_era_preserves_the_other_eras_wait() {
+        use Culture::{Asian, European};
+        let Page { mut art, server } = Page::empty();
+        let mut layouts = Assets::default();
+        let both = [(European, 1), (Asian, 1)];
+        art.load_looks(&both, &[1], StartArt::FirstOrders, &server, &mut layouts);
+        let mine = art
+            .unit(UnitType::Citizen, European, 1)
+            .unwrap()
+            .anim(CitizenAnim::Mine)
+            .layers
+            .base
+            .id();
+        let keep = art
+            .unit(UnitType::Citizen, Asian, 1)
+            .unwrap()
+            .anim(CitizenAnim::Mine)
+            .layers
+            .base
+            .id();
+        art.in_view.push(keep.untyped());
+        // Another empire can share the player's culture and lead by an age.
+        let advancing = [(European, 1), (European, 2), (Asian, 1)];
+        art.load_looks(&advancing, &[1, 2], StartArt::All, &server, &mut layouts);
+        assert!(!art.pending[&Group::Culture(European)].contains(&mine.untyped()));
+        // A city whose art is gone cannot keep the opening waiting for it.
+        art.in_view.push(mine.untyped());
+        let advanced = [(European, 2), (Asian, 1)];
+        art.load_looks(&advanced, &[2], StartArt::All, &server, &mut layouts);
+        assert!(!art.in_view.contains(&mine.untyped()));
+        assert_eq!(art.in_view, [keep.untyped()]);
+    }
+
+    // Put one desktop sprite back behind the browser's lazy entry.
+    fn defer_sprite(art: &mut ArtAssets, server: &AssetServer, name: &str) {
+        let source = server.clone();
+        let def = art.catalog.looks[name].clone();
+        let density = art.density;
+        let lazy: ArtEntry<ArtSprite> =
+            LazyLock::new(Box::new(move || sprite_art(&source, &def, density)));
+        art.sprites.insert(name.to_owned(), lazy);
+    }
+
+    #[test]
+    fn a_quick_field_starts_early_without_extending_the_opening_wait() {
+        for culture in Culture::ALL {
+            let Page { mut art, server } = Page::empty();
+            art.load_looks(
+                &[(culture, 1)],
+                &[1],
+                StartArt::FirstOrders,
+                &server,
+                &mut Assets::default(),
+            );
+            let name = format!("{}_ancient", cultured("farm_tilled", culture));
+            defer_sprite(&mut art, &server, &name);
+            art.first_farm(culture, 1);
+            let field = LazyLock::get(&art.sprites[&name]).unwrap();
+            let worker = art.unit(UnitType::Citizen, culture, 1).unwrap();
+            let sow = &worker.anim(CitizenAnim::Sow).layers;
+            let expected = [&sow.base, sow.team.as_ref().unwrap()]
+                .map(|layer| art.sheets.path(layer.id()).unwrap().to_owned());
+            assert!(sow
+                .ids()
+                .chain(field.layers.ids())
+                .all(|id| !art.pending.values().any(|group| group.contains(&id))));
+            let mut asked = Vec::new();
+            art.sheets.fetch(true, |path| {
+                asked.push(path.to_owned());
+                default()
+            });
+            assert_eq!(asked.len(), 2);
+            assert!(expected.iter().all(|path| asked.contains(path)));
+        }
+    }
+
+    #[test]
+    fn choosing_a_workplace_brings_its_job_ahead_of_background_art() {
+        let culture = Culture::European;
+        for (site, job) in [
+            (BuildingType::Farm, CitizenAnim::Sow),
+            (BuildingType::LumberCamp, CitizenAnim::Chop),
+            (BuildingType::Mine, CitizenAnim::Mine),
+            (BuildingType::Dockyard, CitizenAnim::Row),
+        ] {
+            let Page { mut art, server } = Page::empty();
+            art.load_looks(
+                &[(culture, 1)],
+                &[1],
+                StartArt::FirstOrders,
+                &server,
+                &mut Assets::default(),
+            );
+            let name = art.after_opening[0].clone();
+            defer_sprite(&mut art, &server, &name);
+            art.pending.clear();
+            art.placed = true;
+            let mut loading = MatchArtLoading::default();
+            art.check_match_art(&server, culture, &mut loading, Duration::ZERO);
+            assert!(!loading.waiting());
+            assert!(LazyLock::get(&art.sprites[&name]).is_none());
+
+            let worker = art.unit(UnitType::Citizen, culture, 1).unwrap();
+            let layers = &worker.anim(job).layers;
+            let expected = [&layers.base, layers.team.as_ref().unwrap()]
+                .map(|layer| art.sheets.path(layer.id()).unwrap().to_owned());
+            let all: Vec<_> = worker
+                .sheets()
+                .flat_map(|sheet| sheet.layers.ids())
+                .collect();
+            art.expect_work_at(site, culture, 1);
+            let mut asked = Vec::new();
+            art.sheets.fetch(false, |path| {
+                asked.push(path.to_owned());
+                default()
+            });
+            assert!(expected.iter().all(|path| asked.contains(path)), "{site:?}");
+            assert_eq!(asked.len(), 4); // Two background files plus this job.
+            for id in all {
+                art.sheets.arrive(id.typed());
+            }
+            art.check_match_art(&server, culture, &mut loading, Duration::ZERO);
+            assert!(LazyLock::get(&art.sprites[&name]).is_some());
+        }
+    }
+
+    #[test]
+    fn stalled_scaffolding_cannot_hold_a_playable_town() {
+        let Page { mut art, server } = Page::empty();
+        let culture = Culture::European;
+        art.load_looks(
+            &[(culture, 1)],
+            &[1],
+            StartArt::FirstOrders,
+            &server,
+            &mut Assets::default(),
+        );
+        // Unregistered handles stay pending even when the asset server
+        // would answer a real request with a quick failure.
+        let late = Handle::<Image>::default().id().untyped();
+        art.pending.clear();
+        art.pending.insert(Group::Worksite, vec![late]);
+        art.placed = true;
+        let mut loading = MatchArtLoading::default();
+        let mut check = |art: &mut ArtAssets, ms| {
+            art.check_match_art(&server, culture, &mut loading, Duration::from_millis(ms));
+            loading.waiting()
+        };
+
+        // A visible worker still holds the match, however long it takes.
+        let idle = art
+            .unit(UnitType::Citizen, culture, 1)
+            .unwrap()
+            .anim(CitizenAnim::Idle)
+            .layers
+            .base
+            .id();
+        art.in_view.push(idle.untyped());
+        assert!(check(&mut art, 0));
+        assert!(check(&mut art, 3000));
+        art.sheets.arrive(idle);
+        assert!(check(&mut art, 3000));
+        assert!(check(&mut art, 3499));
+        assert!(!check(&mut art, 3500));
+        assert!(!check(&mut art, 3600));
+        assert!(art.scaffold(3, 1, false).is_some());
+    }
+
+    #[test]
+    fn builders_are_ready_before_play_and_other_jobs_can_take_priority() {
+        use CitizenAnim::{Chop, Hammer, Idle, Mine, Row, Saw, Walk};
+        for culture in Culture::ALL {
+            let Page { mut art, server } = Page::empty();
+            art.load_looks(
+                &[(culture, 1)],
+                &[1],
+                StartArt::FirstOrders,
+                &server,
+                &mut Assets::default(),
+            );
+            let worker = art.unit(UnitType::Citizen, culture, 1).unwrap();
+            let needed = &art.pending[&Group::Culture(culture)];
+            for pose in [Idle, Walk, Hammer, Saw] {
+                assert!(worker
+                    .anim(pose)
+                    .layers
+                    .ids()
+                    .all(|id| needed.contains(&id)));
+            }
+            for pose in [Chop, Mine, Row] {
+                assert!(worker
+                    .anim(pose)
+                    .layers
+                    .ids()
+                    .all(|id| !needed.contains(&id)));
+            }
+            assert!(worker
+                .fall
+                .as_ref()
+                .unwrap()
+                .layers
+                .ids()
+                .all(|id| !needed.contains(&id)));
+            let mine = worker.anim(Mine).layers.clone();
+            let sites = &art.pending[&Group::Worksite];
+            for tiles in [2, 3] {
+                for stage in 0..2 {
+                    let look = art.scaffold(tiles, stage, false).unwrap();
+                    assert!(look.layers.ids().all(|id| sites.contains(&id)));
+                }
+                assert!(art.scaffold(tiles, 2, false).is_none());
+            }
+            assert!(art.scaffold(5, 0, false).is_none());
+            let worker = Drawn {
+                look: UnitLook::Era(1),
+                culture,
+                behind: true,
+                ..drawn(UnitType::Citizen, Mine)
+            };
+            art.rank_sheets(&[worker].into(), true);
+            assert!(mine.ids().all(|id| art.in_view.contains(&id)));
+            assert!(art.wanted_now(&mine));
+        }
+    }
+
+    #[test]
+    fn a_menu_keeps_the_last_town_briefly_but_a_pause_keeps_it_indefinitely() {
+        use crate::game_state::GameState;
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut app = art_app();
+        let world = app.world_mut();
+        world.init_resource::<MatchArtLoading>();
+        world.init_resource::<Assets<TextureAtlasLayout>>();
+        let server = world.resource::<AssetServer>().clone();
+        let pairs = [(Culture::European, 1)];
+        let mut art = world.remove_resource::<ArtAssets>().unwrap();
+        art.load_biomes(&Biome::ALL, &server);
+        let mut layouts = Assets::default();
+        art.load_looks(&pairs, &[], StartArt::FirstOrders, &server, &mut layouts);
+        let idle = |art: &ArtAssets| {
+            art.unit(UnitType::Citizen, Culture::European, 1)
+                .map(|worker| worker.anim(CitizenAnim::Idle).layers.base.id())
+        };
+        let old = idle(&art).unwrap();
+        world.insert_resource(art);
+        let mut schedule = Schedule::default();
+        schedule.add_systems(retire_match_art);
+        let mut spend = |world: &mut World, state, seconds| {
+            world.insert_resource(State::new(state));
+            world
+                .resource_mut::<Time<Real>>()
+                .advance_by(Duration::from_secs(seconds));
+            schedule.run(world);
+            idle(world.resource::<ArtAssets>())
+        };
+        assert_eq!(spend(world, GameState::MainMenu, 0), Some(old));
+        assert_eq!(spend(world, GameState::InGame, 1), Some(old));
+        assert_eq!(spend(world, GameState::Paused, 10), Some(old));
+        assert_eq!(spend(world, GameState::Paused, 10), Some(old));
+        world.run_system_once(reset_art_loading).unwrap();
+        assert_eq!(spend(world, GameState::MainMenu, 0), Some(old));
+        assert_eq!(spend(world, GameState::GameSetup, 4), Some(old));
+        assert_eq!(spend(world, GameState::Profile, 1), None);
+        let mut art = world.resource_mut::<ArtAssets>();
+        art.sheets.let_go();
+        assert!(art.sheets.picture(old).is_none());
+        assert!(art.loaded.is_empty() && art.after_opening.is_empty());
+        assert_eq!(art.biomes, [Biome::Temperate]);
+        assert!(!art.sprites.contains_key("town_center_ancient"));
+        assert!(art.sprites.contains_key("tree_0"));
+        // Leave a remote lobby before its first keyframe brings any looks.
+        art.load_biomes(&Biome::ALL, &server);
+        assert_eq!(spend(world, GameState::Multiplayer, 0), None);
+        assert_eq!(spend(world, GameState::Multiplayer, 5), None);
+        let mut art = world.resource_mut::<ArtAssets>();
+        assert_eq!(art.biomes, [Biome::Temperate]);
+        assert!(art.load_looks(&pairs, &[], StartArt::All, &server, &mut layouts));
+        assert_ne!(idle(&art).unwrap(), old);
+        assert!(art.sprites.contains_key("town_center_ancient"));
+    }
+
+    #[test]
     fn opening_waits_for_the_city_and_citizens_but_a_restore_waits_for_all_buildings() {
         use bevy::ecs::system::RunSystemOnce;
         let mut app = art_app();
@@ -2963,7 +3509,7 @@ mod tests {
         let mut art = world.remove_resource::<ArtAssets>().unwrap();
         for culture in Culture::ALL {
             let pairs = [(culture, 1)];
-            art.load_looks(&pairs, &[1], true, &server, &mut layouts);
+            art.load_looks(&pairs, &[1], StartArt::Town, &server, &mut layouts);
             let pending = &art.pending[&Group::Culture(culture)];
             let city = format!("{}_ancient", cultured("town_center", culture));
             assert!(art.sprites[&city]
@@ -2989,7 +3535,7 @@ mod tests {
             world.init_resource::<MatchArtLoading>();
             world.run_system_once(reset_art_loading).unwrap();
             art = world.remove_resource::<ArtAssets>().unwrap();
-            assert!(art.load_looks(&pairs, &[1], false, &server, &mut layouts));
+            assert!(art.load_looks(&pairs, &[1], StartArt::All, &server, &mut layouts));
             assert!(art.after_opening.is_empty());
             let pending = &art.pending[&Group::Culture(culture)];
             for name in &deferred {
@@ -3021,7 +3567,7 @@ mod tests {
             let Self { mut art, server } = Self::empty();
             let mut layouts = Assets::<TextureAtlasLayout>::default();
             let pairs = [(Culture::European, 2)];
-            art.load_looks(&pairs, &[2], false, &server, &mut layouts);
+            art.load_looks(&pairs, &[2], StartArt::All, &server, &mut layouts);
             let needs = [UnitType::Infantry, UnitType::Archer, UnitType::Warship]
                 .map(|unit| Need::Unit(unit, Culture::European, UnitLook::Era(2)));
             let needed = art.needed(&needs.into());
@@ -3361,8 +3907,12 @@ mod tests {
         page.art.pending.clear();
         let mut loading = MatchArtLoading::default();
         let mut check = |page: &mut Page| {
-            page.art
-                .check_match_art(&page.server, Culture::European, &mut loading);
+            page.art.check_match_art(
+                &page.server,
+                Culture::European,
+                &mut loading,
+                Duration::ZERO,
+            );
             (loading.opening(), loading.waiting())
         };
         // It doesn't know yet which units are in view.
@@ -3407,7 +3957,7 @@ mod tests {
         page.arrive(Infantry, Walk);
         let mut loading = MatchArtLoading::default();
         page.art
-            .check_match_art(&page.server, European, &mut loading);
+            .check_match_art(&page.server, European, &mut loading, Duration::ZERO);
         assert!(!loading.waiting());
         page.art
             .load_needs(&trainer, LINGER_SECONDS + 3., &page.server, &mut layouts);
@@ -4210,6 +4760,7 @@ mod tests {
                 .expect("an era with this key");
             let pairs: Vec<(Culture, u8)> = Culture::ALL.map(|culture| (culture, era)).to_vec();
             let wanted = wanted_looks(
+                &[],
                 &catalog.bases,
                 &pairs,
                 &keys,
@@ -4571,7 +5122,7 @@ mod tests {
         let own = own_era_looks(&names, &keys);
         use Culture::*;
         let pairs = |pairs: &[(Culture, u8)]| {
-            wanted_looks(&bases, pairs, &keys, &own, |name| names.contains(name))
+            wanted_looks(&[], &bases, pairs, &keys, &own, |name| names.contains(name))
         };
         let wanted = |eras: &[u8]| {
             let all: Vec<(Culture, u8)> = [European, Asian]
@@ -4613,6 +5164,7 @@ mod tests {
         for culture in Culture::ALL {
             for era in 1..=4 {
                 let wanted = wanted_looks(
+                    &[],
                     &catalog.bases,
                     &[(culture, era)],
                     &keys,
@@ -4658,6 +5210,7 @@ mod tests {
         for culture in Culture::ALL {
             for era in 1..=4 {
                 let wanted = wanted_looks(
+                    &[],
                     &catalog.bases,
                     &[(culture, era)],
                     &keys,
@@ -4707,11 +5260,17 @@ mod tests {
             university.work_inside().unwrap().slots as usize,
             CLASSROOMS.len()
         );
-        let empty = wanted_looks(&catalog.bases, &[], &keys, &catalog.own_era_looks, |name| {
-            catalog.looks.contains_key(name)
-        });
+        let empty = wanted_looks(
+            &[],
+            &catalog.bases,
+            &[],
+            &keys,
+            &catalog.own_era_looks,
+            |name| catalog.looks.contains_key(name),
+        );
         assert!(empty.is_empty());
         let mixed = wanted_looks(
+            &[],
             &catalog.bases,
             &[
                 (Culture::Asian, 2),
@@ -4728,6 +5287,7 @@ mod tests {
         for culture in Culture::ALL {
             for era in 1..=4 {
                 let wanted = wanted_looks(
+                    &[],
                     &catalog.bases,
                     &[(culture, era)],
                     &keys,
@@ -4825,6 +5385,7 @@ mod tests {
             // Every era's buildings load for the culture, and resolve.
             let every_era = [1, 2, 3, 4].map(|era| (culture, era));
             let wanted = wanted_looks(
+                &[],
                 &catalog.bases,
                 &every_era,
                 &keys,

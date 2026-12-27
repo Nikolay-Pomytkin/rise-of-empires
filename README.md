@@ -36,8 +36,8 @@ Dependency direction is `shared ← sim ← client`, and `shared ← protocol`. 
 
 ### Prerequisites
 
-- Rust 1.97.1+ via [rustup](https://rustup.rs/) (CI uses 1.100.1), with the `wasm32-unknown-unknown` target for browser builds
-- [Trunk](https://trunkrs.dev/) for the browser client (CI installs 0.22.2)
+- Rust 1.97.1+ via [rustup](https://rustup.rs/) (CI uses 1.101.0), with the `wasm32-unknown-unknown` target for browser builds
+- [Trunk](https://trunkrs.dev/) for the browser client (CI installs 0.22.3)
 - Node.js 20+ and Python 3 with Pillow and NumPy for the production website build (`bash scripts/build-site.sh`). `trunk serve` can run without them. Packaging the desktop game needs the same Python
 - Linux desktop builds need X11/Wayland development packages (`libxkbcommon`, `libwayland`) and ALSA headers (`libasound2-dev` on Debian and Ubuntu)
 
@@ -392,7 +392,7 @@ Choose **Target** and click explored ground. The ring shows the area at risk. Cl
 
 The strike deals 2,400 damage to exposed units and buildings centred within 9 tiles, including your own. Finished wonders are safe. A strike cannot take a city or reduce it below a quarter of its health.
 
-**All empires share a launch limit.** Once an empire reaches the Modern Age, every player sees the remaining count. Start with two more launches than starting empires, with at least five. The final button reads **End match**. Once confirmed, the last strike lands and everyone draws. No victory can pre-empt it.
+**All empires share a launch limit.** Once an empire reaches the Modern Age, every player sees the remaining count. Start with two more launches than starting empires, with at least five. The final button reads **End match**. Once confirmed, no victory can pre-empt the strike. Only players still in the match at impact draw. Earlier defeats, resignations and departures stand.
 
 ### Usage reports
 

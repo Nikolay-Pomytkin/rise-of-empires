@@ -190,7 +190,7 @@ pub enum PlayerStatus {
     /// The last player standing, or the first to win outright (by holding
     /// enough land, or enough wonders).
     Won,
-    /// The final missile landed. Nobody wins.
+    /// Still playing when the final missile landed.
     Draw,
 }
 
@@ -384,10 +384,12 @@ impl WorldSnapshot {
         }
     }
 
+    /// The last strike ends the match even if every player resigned in flight.
     pub fn drawn(&self) -> bool {
-        self.players
-            .first()
-            .is_some_and(|p| p.status == PlayerStatus::Draw)
+        self.missiles
+            .final_impact(self.players.len())
+            .is_some_and(|impact| impact <= self.tick)
+            || self.players.iter().any(|p| p.status == PlayerStatus::Draw)
     }
 
     pub fn launches_left(&self) -> usize {
