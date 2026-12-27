@@ -28,6 +28,8 @@ pub(super) struct Run {
     pub ruler: Ruler,
     pub difficulty: AiDifficulty,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chronicle: Option<super::chronicle::Chronicle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bookmark: Option<Bookmark>,
 }
 
@@ -191,8 +193,17 @@ fn decode(text: &str, board: &Board) -> Result<(Run, Option<SaveBody>), String> 
     let packed = STANDARD.decode(encoded.trim_end()).map_err(|_| DAMAGED)?;
     let body = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&packed, MAX_BODY)
         .map_err(|_| DAMAGED)?;
-    let (run, battle): (Run, Option<SaveBody>) = ron::de::from_bytes(&body).map_err(|_| DAMAGED)?;
+    let (mut run, battle): (Run, Option<SaveBody>) =
+        ron::de::from_bytes(&body).map_err(|_| DAMAGED)?;
     check_run(board, &run, battle.as_ref())?;
+    // A damaged optional replay must not make a playable campaign inaccessible.
+    if run
+        .chronicle
+        .as_ref()
+        .is_some_and(|h| !h.valid(board, &run.campaign))
+    {
+        run.chronicle = None;
+    }
     if Some(header.entry.turn) != run.campaign.completed_turns.checked_add(1)
         || header.entry.battle != battle.is_some()
     {
@@ -412,6 +423,7 @@ mod tests {
             campaign,
             ruler,
             difficulty: AiDifficulty::Hard,
+            chronicle: None,
             bookmark: None,
         };
         (board, run)
@@ -433,6 +445,33 @@ mod tests {
         assert_eq!(loaded.ruler, run.ruler);
         assert_eq!(loaded.difficulty, run.difficulty);
         assert!(battle.is_none());
+    }
+
+    #[test]
+    fn an_older_campaign_can_start_a_partial_replay_and_discard_bad_history() {
+        use crate::conquest::chronicle::Method;
+        let (board, run) = rome(Starts::Historical);
+        let old = encode("Old", 1, &run, None).unwrap();
+        let (mut loaded, _) = decode(&old, &board).unwrap();
+        assert!(loaded.chronicle.is_none());
+        loaded.campaign.attack(&board, "italy", "gaul").unwrap();
+        let token = loaded.campaign.pending().unwrap().token;
+        let events = loaded
+            .campaign
+            .resolve(&board, token, Outcome::Victory)
+            .unwrap();
+        loaded.record(&board, &events, 0, Some(Method::Fought(120)));
+        let text = encode("New", 2, &loaded, None).unwrap();
+        let (mut other, _) = decode(&text, &board).unwrap();
+        assert_eq!(other.steps().len(), 1);
+        assert_eq!(other.steps()[0].method, Method::Fought(120));
+        let history = other.chronicle.as_mut().unwrap();
+        assert_eq!(history.since, Some(1));
+        history.steps[0].to = "unknown".into();
+        let damaged = encode("Bad replay", 3, &other, None).unwrap();
+        let (recovered, _) = decode(&damaged, &board).unwrap();
+        assert!(recovered.chronicle.is_none());
+        assert_eq!(recovered.campaign, loaded.campaign);
     }
 
     #[test]
