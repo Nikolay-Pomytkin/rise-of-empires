@@ -6,7 +6,7 @@ pub(super) use playback::Playback;
 
 use bevy_egui::egui::{self, pos2, vec2, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 use shared::EmpireId;
-use sim::conquest::{Board, Position};
+use sim::conquest::{Board, Landmark, Position};
 
 use super::routes::Routes;
 use crate::ui::theme::{self, palette::*};
@@ -31,10 +31,21 @@ pub(super) fn color(empire: &EmpireId) -> Color32 {
     }
 }
 
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Layer {
+    #[default]
+    Rewards,
+    Orders,
+    Wonders,
+}
+
 #[derive(Default)]
 pub(super) struct Atlas {
     view: View,
-    pub(super) objectives: bool,
+    // Wonders is a world overview. Keep the local camera until the player
+    // deliberately navigates the overview or a new turn moves the focus.
+    return_view: Option<View>,
+    pub(super) layer: Layer,
     chart: chart::Cache,
     pub(super) relief: Option<egui::TextureId>,
     pub(super) pieces: Option<egui::TextureId>,
@@ -114,6 +125,8 @@ struct Pin {
     town: usize,
     bastion: bool,
     goods: bool,
+    wonder: Option<Landmark>,
+    strength: Option<u8>,
     prize: Option<sim::conquest::Card>,
 }
 
@@ -137,17 +150,30 @@ impl Pin {
 
 /// One camera for an entire campaign. The parent owns selection and turn state.
 impl Atlas {
-    // Chart coordinates are independent of the saved window size. The
-    // normal bounds check in show adapts them to the new viewport.
+    fn change_layer(&mut self, layer: Layer) {
+        if self.layer == layer {
+            return;
+        }
+        if layer == Layer::Wonders {
+            self.return_view = Some(std::mem::take(&mut self.view));
+        } else if let Some(view) = self.return_view.take() {
+            self.view = view;
+        }
+        self.layer = layer;
+    }
+
     pub(super) fn camera(&self) -> [f32; 3] {
         [self.view.center.x, self.view.center.y, self.view.zoom]
     }
 
+    // Chart coordinates are independent of the saved window size. The
+    // normal bounds check in show adapts them to the new viewport.
     pub(super) fn restore_camera(&mut self, [x, y, zoom]: [f32; 3]) {
         if (0.0..=WORLD.x).contains(&x)
             && (0.0..=WORLD.y).contains(&y)
             && (1.0..=MAX_ZOOM).contains(&zoom)
         {
+            self.return_view = None;
             self.view = View {
                 center: pos2(x, y),
                 zoom,
@@ -157,6 +183,7 @@ impl Atlas {
 
     pub(super) fn focus(&mut self, province: &str) {
         if let Some(region) = region(province) {
+            self.return_view = None;
             self.view.center = region.pin;
             self.view.zoom = 5.3;
         }
@@ -181,12 +208,23 @@ impl Atlas {
         }
         let p = ui.painter().with_clip_rect(rect);
         let nav = controls(rect);
+        let layer = options.supplies.map(|_| self.layer);
+        let wonders = layer == Some(Layer::Wonders);
+        let layers = Rect::from_min_size(nav.left_top() - vec2(272., 0.), vec2(264., 36.));
+        let can_switch = layer.is_some() && layers.left() > rect.left() + 8.;
         let income = options
             .supplies
-            .and_then(|rates| symbols::income_box(rect, rates));
-        let layers = Rect::from_min_size(nav.left_top() - vec2(186., 0.), vec2(178., 36.));
-        let can_switch = options.supplies.is_some()
-            && layers.left() > income.map_or(rect.left(), |r| r.right()) + 8.;
+            .and_then(|rates| {
+                if wonders {
+                    Some(Rect::from_min_size(
+                        rect.left_bottom() + vec2(12., -48.),
+                        vec2(170., 36.),
+                    ))
+                } else {
+                    symbols::income_box(rect, rates)
+                }
+            })
+            .filter(|r| r.right() + 8. < layers.left());
         let reserved = if can_switch { nav.union(layers) } else { nav };
         let map = ui.interact(rect, ui.id().with("atlas"), Sense::click_and_drag());
         let pointer = map
@@ -196,6 +234,7 @@ impl Atlas {
         if let Some(pt) = pointer {
             let factor = ui.input(|i| (i.smooth_scroll_delta().y * 0.0035).exp() * i.zoom_delta());
             if factor != 1. {
+                self.return_view = None;
                 self.view.zoom_at(rect, pt, factor);
             }
         }
@@ -228,10 +267,13 @@ impl Atlas {
                     && board.provinces()[id].neutral == sim::conquest::Neutral::Stronghold;
                 let town = symbols::settlement(owner, era, bastion || (fort && !capital));
                 let major = army || capital || fort || selected == Some(id) || source == Some(id);
+                let wonder = board.provinces()[id].wonder.filter(|_| wonders);
                 Pin {
                     region: r,
                     at: projection.project(r.pin),
-                    radius: if major {
+                    radius: if wonder.is_some() {
+                        (10. * projection.scale).clamp(11., 18.)
+                    } else if major {
                         (9. * projection.scale).clamp(5., 12.)
                     } else if adjacent {
                         5.
@@ -250,9 +292,15 @@ impl Atlas {
                     captured: capital && position.capital_of(id) != owner,
                     moving: options.moves.contains_key(id),
                     bastion,
-                    goods: options.supplies.is_some() && !self.objectives,
+                    goods: layer == Some(Layer::Rewards),
+                    wonder,
+                    strength: options
+                        .strengths
+                        .get(id)
+                        .copied()
+                        .filter(|s| *s > 0 && layer == Some(Layer::Orders)),
                     prize: options.prizes.get(id).copied(),
-                    detail: if owner.is_some() || bastion {
+                    detail: if !wonders && (owner.is_some() || bastion) {
                         detail
                     } else {
                         0.
@@ -294,10 +342,15 @@ impl Atlas {
         }
         for (i, pin) in pins.iter().enumerate() {
             if rect.intersects(pin.bounds()) {
-                if let Some(sheet) = self.pieces.filter(|_| pin.detail > 0.) {
+                if let Some(wonder) = pin.wonder {
+                    symbols::monument(&p, pin, wonder, hover == Some(i));
+                } else if let Some(sheet) = self.pieces.filter(|_| pin.detail > 0.) {
                     symbols::miniature(&p, pin, sheet, era, hover == Some(i));
                 } else {
                     symbols::marker(&p, pin, hover == Some(i));
+                }
+                if let Some(level) = pin.strength {
+                    symbols::shield(&p, pin, level);
                 }
             }
         }
@@ -324,6 +377,20 @@ impl Atlas {
                 if pin.adjacent {
                     info.push_str(&format!("\n{}", symbols::objective(pin, province.neutral)));
                 }
+                if let Some(&level) = options.strengths.get(id).filter(|&&n| n > 0) {
+                    info.push_str(&format!(
+                        "\n\nProvince strength {level} / {}\n{}",
+                        sim::conquest::MAX_STRENGTH,
+                        super::garrison(level, options.age)
+                    ));
+                }
+                if let Some(w) = province.wonder {
+                    info.push_str(&format!(
+                        "\n\n{}  ·  World wonder\n{} at the start of every battle while held",
+                        w.name(),
+                        w.bonus()
+                    ));
+                }
                 if let Some(card) = pin.prize {
                     info.push_str(&format!(
                         "\n\nCapture once for {}\n{}",
@@ -339,19 +406,26 @@ impl Atlas {
         if can_switch {
             p.rect_filled(layers, 4, INK_DEEP);
             p.rect_stroke(layers, 4, (1., GOLD_DIM), StrokeKind::Inside);
-            for (right, label) in [(false, "Rewards"), (true, "Orders")] {
+            for (index, (view, label)) in [
+                (Layer::Wonders, "Wonders"),
+                (Layer::Rewards, "Rewards"),
+                (Layer::Orders, "Orders"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 let cell = Rect::from_min_size(
-                    layers.min + vec2(if right { 89. } else { 3. }, 3.),
+                    layers.min + vec2(3. + index as f32 * 86., 3.),
                     vec2(86., 30.),
                 );
                 let tab = ui
                     .interact(cell, ui.id().with(label), Sense::click())
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
                 if tab.clicked() {
-                    self.objectives = right;
+                    self.change_layer(view);
                     ui.ctx().request_repaint();
                 }
-                if self.objectives == right || tab.hovered() {
+                if self.layer == view || tab.hovered() {
                     p.rect_filled(cell, 3, BUTTON_HOVER);
                 }
                 p.text(
@@ -359,7 +433,7 @@ impl Atlas {
                     egui::Align2::CENTER_CENTER,
                     label,
                     egui::FontId::proportional(14.),
-                    if self.objectives == right {
+                    if self.layer == view {
                         GOLD_BRIGHT
                     } else {
                         PARCHMENT_DIM
@@ -368,7 +442,11 @@ impl Atlas {
             }
         }
         if let (Some(bounds), Some(rates)) = (income, options.supplies) {
-            symbols::income_bar(ui, &p, bounds, rates, board, position, human);
+            if wonders {
+                symbols::wonders_bar(ui, &p, bounds, board, position, human);
+            } else {
+                symbols::income_bar(ui, &p, bounds, rates, board, position, human);
+            }
         }
 
         if let Some(frame) = replay {
@@ -428,6 +506,7 @@ impl Atlas {
                 _ => symbols::crown(p, center, 9., ink),
             };
             if button.clicked() {
+                self.return_view = None;
                 match i {
                     0 => self.view.zoom_at(rect, rect.center(), 1. / 1.5),
                     1 => self.view.zoom_at(rect, rect.center(), 1.5),

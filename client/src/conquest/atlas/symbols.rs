@@ -173,6 +173,7 @@ pub(super) fn layout(
         occupied.push(income.expand(4.));
     }
     let mut order = Vec::new();
+    let wonders = pins.iter().any(|pin| pin.wonder.is_some());
     // Reserve the arrowhead between the army and a nearby destination.
     // In particular the Rhine's objective can otherwise cover Rome's arrow.
     if let Some(origin) = pins.iter().find(|p| p.source) {
@@ -187,7 +188,9 @@ pub(super) fn layout(
         }
     }
     for (i, pin) in pins.iter().enumerate() {
-        let extent = pin.radius
+        let extent = pin
+            .radius
+            .max(if pin.strength.is_some() { 11. } else { 0. })
             + if pin.important() || pin.capital {
                 5.
             } else {
@@ -195,7 +198,9 @@ pub(super) fn layout(
             };
         occupied.push(pin.bounds().expand(extent - pin.radius));
         if rect.contains(pin.at)
-            && (pin.important()
+            && (!wonders || pin.wonder.is_some() || pin.selected || pin.source)
+            && (pin.wonder.is_some()
+                || pin.important()
                 || pin.capital
                 || pin.army
                 || pin.fort
@@ -208,6 +213,7 @@ pub(super) fn layout(
     order.sort_by_key(|&i| {
         let pin = &pins[i];
         (
+            pin.wonder.is_none(),
             !pin.selected,
             !pin.source,
             !pin.adjacent,
@@ -223,10 +229,17 @@ pub(super) fn layout(
             continue;
         };
         let size = (11. + scale).clamp(11.5, 14.);
-        let words = theme::display_galley(ui, &province.name, size, 0.38, PARCHMENT);
+        let name = pin.wonder.map_or(province.name.as_str(), |w| w.name());
+        let words = theme::display_galley(ui, name, size, 0.38, PARCHMENT);
         let supply = (pin.goods && (scale >= 1.05 || pin.important() || pin.prize.is_some()))
             .then(|| province.good.yield_per_minute());
-        let detail = if supply.is_some() {
+        let detail = if let Some(w) = pin.wonder {
+            Some(ui.painter().layout_no_wrap(
+                w.bonus().to_owned(),
+                FontId::proportional(13.),
+                GOLD_BRIGHT,
+            ))
+        } else if supply.is_some() {
             pin.prize.map(|card| {
                 use sim::conquest::Card;
                 let text = match card {
@@ -258,7 +271,10 @@ pub(super) fn layout(
             box_size.x = box_size.x.max(second.size().x + 16.);
             box_size.y += second.size().y + 4.;
         }
-        let gap = pin.radius.max(pin.detail * 23.)
+        let gap = pin
+            .radius
+            .max(pin.detail * 23.)
+            .max(if pin.strength.is_some() { 12. } else { 0. })
             + if pin.important() || pin.capital {
                 6.
             } else {
@@ -548,6 +564,141 @@ pub(super) fn income_bar(
                         names.join(", ")
                     ));
                 }
+            }
+        });
+}
+
+pub(super) fn shield(p: &Painter, pin: &Pin, level: u8) {
+    let at = if pin.detail > 0. {
+        pin.at + vec2(if pin.army { 0. } else { 16. }, 8.) * pin.detail
+    } else {
+        pin.at
+    };
+    let outline = [(-9., -9.), (9., -9.), (9., 3.), (0., 12.), (-9., 3.)];
+    p.add(Shape::convex_polygon(
+        outline.into_iter().map(|(x, y)| at + vec2(x, y)).collect(),
+        pin.owner.unwrap_or(GOLD_DIM).lerp_to_gamma(INK_DEEP, 0.63),
+        (1.25, GOLD_BRIGHT),
+    ));
+    p.text(
+        at - vec2(0., 1.),
+        egui::Align2::CENTER_CENTER,
+        level.to_string(),
+        FontId::proportional(14.),
+        Color32::WHITE,
+    );
+}
+
+/// Small gilt silhouettes identify the sites even when their full name
+/// and yield won't both fit on the chart.
+pub(super) fn monument(p: &Painter, pin: &Pin, wonder: Landmark, hover: bool) {
+    let at = pin.at;
+    let r = pin.radius;
+    let s = r / 14.;
+    let point = |x, y| at + vec2(x, y) * s;
+    let gold = if hover || pin.home || pin.selected {
+        GOLD_BRIGHT
+    } else {
+        GOLD
+    };
+    p.circle_filled(at, r + 2., INK_DEEP);
+    if pin.selected || hover {
+        p.circle_stroke(at, r + 5., (1.5, GOLD_BRIGHT));
+    }
+    p.circle_stroke(at, r, (1.6, gold));
+    p.circle_stroke(at, r - 2., (1.5, pin.owner.unwrap_or(GOLD_DIM)));
+    let block = |x, y, w, h| {
+        p.rect_filled(Rect::from_center_size(point(x, y), vec2(w, h) * s), 0, gold);
+    };
+    let roof = |x, y, w, h| {
+        p.add(Shape::convex_polygon(
+            vec![point(x - w, y), point(x, y - h), point(x + w, y)],
+            gold,
+            Stroke::NONE,
+        ));
+    };
+    block(0., 6., 15., 1.5);
+    match wonder {
+        Landmark::Pharos => {
+            block(0., 2., 7., 6.);
+            block(0., -3., 4., 4.);
+            block(0., -5., 7., 1.5);
+            p.circle_filled(point(0., -8.), 1.6 * s, GOLD_BRIGHT);
+        }
+        Landmark::Persepolis | Landmark::Nalanda => {
+            for x in [-6., 0., 6.] {
+                block(x, 1., 2., 7.);
+            }
+            roof(0., -3., 9., 5.);
+        }
+        Landmark::Angkor | Landmark::Orkhon => {
+            for x in [-5_f32, 0., 5.] {
+                let top = if x == 0. { -5. } else { -1. };
+                block(x, (top + 5.) / 2., 3., 5. - top);
+                if wonder == Landmark::Angkor {
+                    roof(x, top, 2., 4.);
+                }
+            }
+        }
+        Landmark::Zimbabwe => {
+            block(0., 2., 15., 5.);
+            for x in [-6., -2., 2., 6.] {
+                block(x, -2., 2., 3.);
+            }
+        }
+        Landmark::Carthage => {
+            block(0., -2., 1., 11.);
+            p.add(Shape::convex_polygon(
+                vec![point(-7., 2.), point(-1.5, -7.), point(-1.5, 2.)],
+                gold,
+                Stroke::NONE,
+            ));
+            p.add(Shape::convex_polygon(
+                vec![point(6., 2.), point(1.5, -4.), point(1.5, 2.)],
+                gold,
+                Stroke::NONE,
+            ));
+            block(0., 4., 12., 1.);
+        }
+        Landmark::MachuPicchu | Landmark::ChichenItza => {
+            for i in 0..4 {
+                block(0., 3.5 - 3. * i as f32, 15. - 3.2 * i as f32, 2.4);
+            }
+        }
+    }
+}
+
+pub(super) fn wonders_bar(
+    ui: &mut egui::Ui,
+    p: &Painter,
+    rect: Rect,
+    board: &Board,
+    position: &Position,
+    human: &EmpireId,
+) {
+    p.rect_filled(rect, 4, HUD);
+    p.rect_stroke(rect, 4, (1., GOLD_DIM), StrokeKind::Inside);
+    let sites = || {
+        board.provinces().iter().filter_map(|(id, province)| {
+            Some((position.owner(id) == Some(human), province.wonder?))
+        })
+    };
+    let count = sites().filter(|(ours, _)| *ours).count();
+    p.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        format!("Wonders held   {count} / {}", sites().count()),
+        FontId::proportional(15.),
+        GOLD_BRIGHT,
+    );
+    ui.interact(rect, ui.id().with("held wonders"), Sense::hover())
+        .on_hover_ui(|ui| {
+            ui.strong("At the start of every battle");
+            if count == 0 {
+                ui.label("Capture a wonder province to gain its bonus.");
+            }
+            for (_, w) in sites().filter(|(ours, _)| *ours) {
+                ui.label(format!("{}   {}", w.name(), w.bonus()));
             }
         });
 }

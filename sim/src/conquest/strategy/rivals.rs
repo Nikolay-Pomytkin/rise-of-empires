@@ -121,6 +121,15 @@ impl Campaign {
         if let Some(at) = fort.filter(|_| *purse >= FORTIFY_COST) {
             *purse -= FORTIFY_COST;
             self.forts.insert(at.clone());
+        } else if fort.is_none() && *purse >= IMPROVE_COST + RECRUIT_COST {
+            // Invest only surplus tribute, once every exposed province has a fort.
+            let at = provinces()
+                .filter(|id| frontier(id) > 0 && self.strength(board, id) < MAX_STRENGTH)
+                .max_by_key(|id| priority(id));
+            if let Some(id) = at {
+                *self.tribute.get_mut(&who.0).unwrap() -= IMPROVE_COST;
+                *self.improvements.entry(id.clone()).or_default() += 1;
+            }
         }
     }
 

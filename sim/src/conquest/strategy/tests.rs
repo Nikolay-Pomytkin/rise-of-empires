@@ -612,3 +612,104 @@ fn buying_a_card_is_once_per_turn_and_cannot_be_rerolled_or_spent_twice() {
     assert!(game.bought_this_turn().is_none());
     assert_eq!(game.cards(card), 0);
 }
+
+#[test]
+fn strength_is_local_capped_paid_for_and_lost_only_on_direct_capture() {
+    let board = world();
+    let mut c = start(&board, "romans");
+    let me = c.human.clone();
+    assert_eq!(c.strength(&board, "italy"), 3);
+    assert_eq!(c.strength(&board, "rhine"), 0);
+    assert_eq!(c.strength(&board, "maghreb"), 4);
+    assert!(c.improve(&board, "italy").is_err());
+    c.fortify(&board, "italy").unwrap();
+    assert_eq!(c.strength(&board, "italy"), 5);
+    assert!(c.improve(&board, "italy").is_err());
+    c.tribute.insert(me.0.clone(), 60);
+    assert!(c.improve(&board, "gaul").is_err());
+    c.improve(&board, "italy").unwrap();
+    assert_eq!(c.treasury(&me), 60 - IMPROVE_COST);
+    assert!(c.improve(&board, "italy").is_err());
+    let mut c = restored(&board, &c);
+    let expedition = c.preview(&board, "italy", "gaul").unwrap();
+    assert_eq!(expedition.deployment.unwrap().strength, 3);
+
+    let siege = c.forecast(&board, c.position.preview(&board, "gaul", "italy").unwrap());
+    assert_eq!(siege.deployment.as_ref().unwrap().strength, 6);
+    assert_eq!(siege.defense_strength, 8);
+    c.pending = Some(siege.clone());
+    assert!(c.improve(&board, "italy").is_err());
+    let mut invalid = c.clone();
+    invalid.improvements.insert("italy".into(), u8::MAX);
+    assert!(invalid.validate(&board).is_err());
+    c.resolve(&board, siege.token, Outcome::Defeat).unwrap();
+    assert_eq!(c.strength(&board, "italy"), 3);
+    restored(&board, &c);
+}
+
+#[test]
+fn wonders_follow_the_province_across_annexation_and_are_bound_to_both_seats() {
+    use crate::conquest::Landmark::*;
+    let board = world();
+    let mut c = start(&board, "romans");
+    let me = c.human.clone();
+    let france = EmpireId::from("french");
+    c.position.owners.insert("andes".into(), me.clone());
+    c.position.owners.insert("nile".into(), france.clone());
+    c.position.owners.insert("maghreb".into(), france.clone());
+    c.forts.insert("nile".into());
+    c.improvements.insert("nile".into(), 1);
+    let attack = c.preview(&board, "italy", "gaul").unwrap();
+    let defense = c.forecast(&board, c.position.preview(&board, "gaul", "italy").unwrap());
+    for b in [&attack, &defense] {
+        assert_eq!(
+            b.deployment.as_ref().unwrap().wonders,
+            [vec![MachuPicchu], vec![Carthage, Pharos]]
+        );
+    }
+    c.attack(&board, "italy", "gaul").unwrap();
+    let mut invalid = c.clone();
+    invalid
+        .pending
+        .as_mut()
+        .unwrap()
+        .deployment
+        .as_mut()
+        .unwrap()
+        .wonders
+        .swap(0, 1);
+    assert!(invalid.validate(&board).is_err());
+    c.resolve(&board, attack.token, Outcome::Victory).unwrap();
+    assert_eq!(c.wonders(&board, &me), vec![MachuPicchu, Carthage, Pharos]);
+    assert!(c.wonders(&board, &france).is_empty());
+    assert_eq!(c.strength(&board, "nile"), 4);
+    restored(&board, &c);
+}
+
+#[test]
+fn unclaimed_wonders_and_old_pending_expeditions_do_not_grant_early_bonuses() {
+    use crate::conquest::Landmark;
+    let board = world();
+    let mut c = start(&board, "romans");
+    c.attack(&board, "italy", "maghreb").unwrap();
+    assert!(c
+        .pending()
+        .unwrap()
+        .deployment
+        .as_ref()
+        .unwrap()
+        .wonders
+        .iter()
+        .all(Vec::is_empty));
+    c.pending.as_mut().unwrap().deployment = None;
+    let mut c = restored(&board, &c);
+    c.resolve(&board, c.pending().unwrap().token, Outcome::Victory)
+        .unwrap();
+    assert_eq!(c.wonders(&board, &c.human), vec![Landmark::Carthage]);
+    c.attacked = false;
+    let next = c.preview(&board, "maghreb", "nile").unwrap();
+    assert_eq!(
+        next.deployment.unwrap().wonders,
+        [vec![Landmark::Carthage], vec![]]
+    );
+}

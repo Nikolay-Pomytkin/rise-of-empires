@@ -117,6 +117,7 @@ fn check_run(board: &Board, run: &Run, battle: Option<&SaveBody>) -> Result<(), 
         };
         if pending.card != encounter.card
             || pending.supplies != encounter.supplies
+            || pending.deployment != encounter.deployment
             || pending.seed != encounter.seed
             || pending.token != encounter.token
             || sim.seed != encounter.seed
@@ -513,6 +514,17 @@ mod tests {
             .as_mut()
             .unwrap()[1]
             .wood += 1;
+        rejected(&run, &stale);
+        let mut stale = body.clone();
+        stale
+            .sim
+            .encounter
+            .as_mut()
+            .unwrap()
+            .deployment
+            .as_mut()
+            .unwrap()
+            .strength += 1;
         rejected(&run, &stale);
         let mut plain = body;
         plain.sim.encounter = None;
