@@ -85,7 +85,8 @@ GitHub Actions builds the site with `bash scripts/build-site.sh` and publishes p
 
 `scripts/package-wasm.mjs` checks every site file against the [25 MiB per-file limit](https://developers.cloudflare.com/pages/platform/limits/). The game stays one linked Rust program:
 
-- At 25 MiB or under, Trunk's wasm file and the page that loads it stay as Trunk wrote them.
+- The entry script and its `snippets/` directory ship together under `/play/client-<hash>/`. The hash covers their paths and contents. Changing a helper gives both the import and preload fresh URLs, even if wasm-bindgen reused its name. The script bytes and Trunk's integrity checks stay intact.
+- At 25 MiB or under, Trunk's wasm file and its preload and initializer URLs stay as Trunk wrote them.
 - Above 25 MiB, the build writes 12 MiB parts with a shorter final part as needed. Each filename includes a hash of its contents and the `.wasm` extension. The build verifies each part, replaces Trunk's wasm preload and initializer URL, then removes the original file. Unexpected Trunk output fails the build.
 - A small script in the page's head asks for all parts at once (`downloadGame`). It verifies each part's SHA-256 digest and decoded length before streaming the bytes in order into one `application/wasm` response for wasm-bindgen. All parts are required to start the game.
 - Beside each part the build puts the same packed as small as brotli can make it, which takes half a minute, and [a Pages Function](#the-packed-program) sends that one to browsers that take it: 7.5 MB in all instead of 11.2.
