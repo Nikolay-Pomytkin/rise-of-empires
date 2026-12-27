@@ -53,6 +53,19 @@ Never commit a database URL, service credential or player record.
 See [config.rs](src/config.rs) for validation and provider URL overrides.
 Tests use a local mail service stand-in.
 
+## Gameplay analytics
+
+Deploy the server before publishing clients that send the `campaign` event.
+The existing events table holds these reports without a schema migration.
+Older clients still contribute their original fields. The new breakdowns
+start with the first updated clients and cannot be reconstructed from old saves.
+
+Under **Gameplay & Balance → Gameplay activity** in `/stats`, three views show different populations.
+
+- **Features** counts each non-tutorial match once among matches with a feature sample. Clients check their own units and technology once per game second and at the result. Progress and end reports carry the accumulated flags. A saved state can already contain a feature and a brief action can escape sampling. Multiplayer combines all reporting players in the filter. A nuclear draw is a match-wide observation.
+- **Match rules** covers fresh skirmishes and multiplayer games with reported settings. Classic wins use the winner's reported condition, including outcomes seen by a losing player.
+- **Conquest** counts actions on the strategic map, distinct installations per action and median turn. A player can load the same save repeatedly. These counts cannot measure unique campaigns or completion rates. The `campaign` mode filter includes battles, while the `conquest` victory rule remains a separate match option.
+
 ## Manual game feedback
 
 In a single-player match, open the console with `~` and enter `feedback Show a rally marker near the Town Center`. The game posts up to 2,000 UTF-8 bytes of text with a compact state sample to its configured game server. A saved report has a receipt ID. If delivery fails, `retry-feedback` resends the last report from the current game process with its original ID and context.

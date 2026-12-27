@@ -85,8 +85,9 @@ const CSV_SQL: &str = "
       AND ($3::text IS NULL OR platform = $3)
       AND ($4::text IS NULL OR version = $4)
       AND ($5::text IS NULL OR country = $5)
-      AND ($6::text IS NULL OR kind <> 'match_start'
-           OR lower(coalesce(data->>'mode', '')) = $6)
+      AND ($6::text IS NULL OR kind NOT IN ('match_start', 'campaign')
+           OR (kind = 'campaign' AND $6 = 'campaign')
+           OR (kind = 'match_start' AND lower(coalesce(data->>'mode', '')) = $6))
       AND (cardinality($7::text[]) = 0 OR install <> ALL ($7))
       AND (cardinality($8::text[]) = 0 OR ip_hash <> ALL ($8))
       AND (cardinality($9::text[]) = 0 OR device_hash <> ALL ($9))

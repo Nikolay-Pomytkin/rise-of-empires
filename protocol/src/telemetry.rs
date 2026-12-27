@@ -57,6 +57,73 @@ pub struct Report {
     pub event: Event,
 }
 
+/// Stable bits in cumulative match samples. Never reuse a bit. A missing
+/// sample is an older client, whereas zero means nothing was observed yet.
+pub mod observed {
+    pub const RUINS: u32 = 1 << 0;
+    pub const SHELTER: u32 = 1 << 1;
+    pub const CARAVAN: u32 = 1 << 2;
+    pub const MERCHANT: u32 = 1 << 3;
+    pub const SIGNATURE: u32 = 1 << 4;
+    pub const MODERN_SIGNATURE: u32 = 1 << 5;
+    pub const AIRCRAFT: u32 = 1 << 6;
+    pub const SILO: u32 = 1 << 7;
+    pub const LAUNCH: u32 = 1 << 8;
+    pub const NUCLEAR_DRAW: u32 = 1 << 9;
+    pub const SHIELD: u32 = 1 << 10;
+    pub const FEDERATION: u32 = 1 << 11;
+    pub const PROSPERITY: u32 = 1 << 12;
+    pub const AUTOMATION: u32 = 1 << 13;
+}
+
+/// A committed action on the strategic map. No campaign identifier,
+/// province, seed, save name or free text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CampaignAction {
+    Historical,
+    Shuffled,
+    Resumed,
+    EndTurn,
+    Recruit,
+    Fortify,
+    Improve,
+    AutoDefense,
+    Attack,
+    Defense,
+    Capture,
+    CardEarned,
+    CardBought,
+    CardPlayed,
+    WonderGained,
+    Won,
+    Lost,
+}
+
+impl CampaignAction {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Historical => "historical",
+            Self::Shuffled => "shuffled",
+            Self::Resumed => "resumed",
+            Self::EndTurn => "end_turn",
+            Self::Recruit => "recruit",
+            Self::Fortify => "fortify",
+            Self::Improve => "improve",
+            Self::AutoDefense => "auto_defense",
+            Self::Attack => "attack",
+            Self::Defense => "defense",
+            Self::Capture => "capture",
+            Self::CardEarned => "card_earned",
+            Self::CardBought => "card_bought",
+            Self::CardPlayed => "card_played",
+            Self::WonderGained => "wonder_gained",
+            Self::Won => "won",
+            Self::Lost => "lost",
+        }
+    }
+}
+
 /// What happened. A match's reports share its `number`, which counts the
 /// matches of the run from 1, so a server can put them together.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,7 +154,7 @@ pub enum Event {
     MatchStart {
         number: u32,
         /// `skirmish`, `tutorial`, `loaded` (a saved match) or
-        /// `multiplayer`.
+        /// `campaign` (a Conquest battle) or `multiplayer`.
         mode: String,
         map: String,
         /// Computer opponents.
@@ -109,6 +176,8 @@ pub enum Event {
         match_id: String,
         #[serde(default, skip_serializing_if = "is_false")]
         quick_battle: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rules: Option<shared::MatchRules>,
     },
     /// A match is still being played.
     MatchProgress {
@@ -125,6 +194,8 @@ pub enum Event {
         fps: u16,
         #[serde(default, skip_serializing_if = "is_zero_u16")]
         render_scale_x100: u16,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        observed: Option<u32>,
     },
     /// A match ended or the player left it.
     MatchEnd {
@@ -141,9 +212,16 @@ pub enum Event {
         resigned: bool,
         #[serde(default, skip_serializing_if = "is_zero_u16")]
         render_scale_x100: u16,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        observed: Option<u32>,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         match_id: String,
+        /// The actual winning condition in a decided Classic match.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        classic_win: String,
     },
+    /// A strategic milestone, including turns with no real-time battle.
+    Campaign { action: CampaignAction, turn: u32 },
     /// The tutorial's player got past a step: `step` of `of` are done,
     /// except the first `skipped`, for a match started from a later part.
     /// Older games had one part, and send none.
@@ -271,6 +349,7 @@ impl Report {
                 opening,
                 match_id,
                 quick_battle,
+                rules,
             } => {
                 json.number("number", *number);
                 json.text("mode", mode);
@@ -286,6 +365,30 @@ impl Report {
                 json.text_nonempty("opening", opening);
                 json.text_nonempty("match_id", match_id);
                 json.flag_true("quick_battle", *quick_battle);
+                if let Some(rules) = rules {
+                    let mut nested = Json::default();
+                    nested.number("start_age", u32::from(rules.start_age));
+                    nested.number("final_age", u32::from(rules.final_age));
+                    nested.text(
+                        "stock",
+                        match rules.stock {
+                            shared::StartingStock::Standard => "Standard",
+                            shared::StartingStock::Stocked => "Stocked",
+                            shared::StartingStock::Rich => "Rich",
+                        },
+                    );
+                    nested.text(
+                        "peace",
+                        match rules.peace {
+                            shared::Peace::Off => "Off",
+                            shared::Peace::FiveMinutes => "FiveMinutes",
+                            shared::Peace::TenMinutes => "TenMinutes",
+                        },
+                    );
+                    nested.flag("fast_economy", rules.fast_economy);
+                    json.key("rules");
+                    json.0.push_str(&nested.finish());
+                }
             }
             Event::MatchProgress {
                 number,
@@ -293,6 +396,7 @@ impl Report {
                 clock,
                 age,
                 fps,
+                observed,
                 render_scale_x100,
             } => {
                 json.number("number", *number);
@@ -301,6 +405,9 @@ impl Report {
                 json.number("age", u32::from(*age));
                 json.number("fps", u32::from(*fps));
                 json.number_nonzero("render_scale_x100", u32::from(*render_scale_x100));
+                if let Some(bits) = observed {
+                    json.number("observed", *bits);
+                }
             }
             Event::MatchEnd {
                 number,
@@ -311,9 +418,12 @@ impl Report {
                 fps,
                 console,
                 resigned,
+                observed,
                 render_scale_x100,
                 match_id,
+                classic_win,
             } => {
+                json.text_nonempty("classic_win", classic_win);
                 json.number("number", *number);
                 json.text("result", result);
                 json.number("played", *played);
@@ -323,7 +433,14 @@ impl Report {
                 json.flag_true("console", *console);
                 json.flag_true("resigned", *resigned);
                 json.number_nonzero("render_scale_x100", u32::from(*render_scale_x100));
+                if let Some(bits) = observed {
+                    json.number("observed", *bits);
+                }
                 json.text_nonempty("match_id", match_id);
+            }
+            Event::Campaign { action, turn } => {
+                json.text("action", action.key());
+                json.number("turn", *turn);
             }
             Event::TutorialStep { step, of, skipped } => {
                 json.number("step", u32::from(*step));
@@ -371,6 +488,7 @@ impl Event {
             Event::MatchStart { .. } => "match_start",
             Event::MatchProgress { .. } => "match_progress",
             Event::MatchEnd { .. } => "match_end",
+            Event::Campaign { .. } => "campaign",
             Event::TutorialStep { .. } => "tutorial_step",
             Event::Lobby { .. } => "lobby",
             Event::ClientError { .. } => "client_error",
@@ -380,7 +498,9 @@ impl Event {
     fn validate(&self) -> Result<(), Invalid> {
         let labels: &[(&'static str, &String)] = match self {
             Event::Launch { render_scale, .. } => &[("render_scale", render_scale)],
-            Event::MatchProgress { .. } | Event::TutorialStep { .. } => &[],
+            Event::MatchProgress { .. } | Event::Campaign { .. } | Event::TutorialStep { .. } => {
+                &[]
+            }
             Event::MatchStart {
                 mode,
                 map,
@@ -440,9 +560,13 @@ impl Event {
             Event::MatchStart {
                 opponents,
                 humans,
+                rules,
                 match_id,
                 ..
             } => {
+                if rules.is_some_and(|r| r.validate(shared::VictoryCondition::Capital).is_err()) {
+                    return Err(Invalid("rules"));
+                }
                 if *opponents > 64 || *humans > 64 {
                     return Err(Invalid("players"));
                 }
@@ -466,11 +590,24 @@ impl Event {
                 fps,
                 render_scale_x100,
                 match_id,
+                classic_win,
                 ..
             } => {
+                if !matches!(
+                    classic_win.as_str(),
+                    "" | "capital" | "territory" | "wonders"
+                ) {
+                    return Err(Invalid("classic_win"));
+                }
                 check_match_clock(*played, *clock, *age, *fps)?;
                 check_render_scale_x100(*render_scale_x100)?;
                 check_match_id(match_id)
+            }
+            Event::Campaign { turn, .. } => {
+                if *turn == 0 {
+                    return Err(Invalid("turn"));
+                }
+                Ok(())
             }
             Event::TutorialStep { step, of, skipped } => {
                 // One that got past nothing has nothing to report.
@@ -675,6 +812,7 @@ mod tests {
             opening: opening.to_owned(),
             match_id: match_id.to_owned(),
             quick_battle,
+            rules: None,
         }
     }
 
@@ -685,6 +823,7 @@ mod tests {
             clock: 1500,
             age: 3,
             fps: 58,
+            observed: None,
             render_scale_x100,
         }
     }
@@ -697,6 +836,8 @@ mod tests {
             clock: 3600,
             age: 6,
             fps: 0,
+            observed: None,
+            classic_win: String::new(),
             console,
             resigned,
             render_scale_x100,
@@ -744,11 +885,64 @@ mod tests {
                 public_lobbies: 0,
                 detail: String::new(),
             },
+            Event::Campaign {
+                action: CampaignAction::AutoDefense,
+                turn: 12,
+            },
             Event::ClientError {
                 source: "wasm".to_owned(),
                 message: "out of memory".to_owned(),
             },
         ]
+    }
+
+    #[test]
+    fn gameplay_samples_round_trip_even_when_no_feature_was_seen() {
+        let mut start = match_start("random", MATCH_ID, false);
+        let mut progress = match_progress(100);
+        let mut end = match_end(false, false, 100, MATCH_ID);
+        if let Event::MatchStart { rules, victory, .. } = &mut start {
+            *rules = Some(shared::MatchRules {
+                start_age: 3,
+                final_age: 6,
+                stock: shared::StartingStock::Stocked,
+                fast_economy: true,
+                peace: shared::Peace::TenMinutes,
+            });
+            *victory = "classic".into();
+        }
+        if let Event::MatchProgress { observed, .. } = &mut progress {
+            *observed = Some(0);
+        }
+        if let Event::MatchEnd {
+            observed,
+            classic_win,
+            ..
+        } = &mut end
+        {
+            *observed = Some(observed::LAUNCH | observed::SHIELD);
+            *classic_win = "territory".into();
+        }
+        for event in [&start, &progress, &end] {
+            round_trip(&report(event.clone()));
+        }
+        if let Event::MatchStart { rules: Some(r), .. } = &mut start {
+            r.start_age = 7;
+        }
+        assert_eq!(start.validate(), Err(Invalid("rules")));
+        if let Event::MatchEnd { classic_win, .. } = &mut end {
+            *classic_win = "other".into();
+        }
+        assert_eq!(end.validate(), Err(Invalid("classic_win")));
+        let campaign = Event::Campaign {
+            action: CampaignAction::Historical,
+            turn: 0,
+        };
+        assert_eq!(campaign.validate(), Err(Invalid("turn")));
+        let bad = report(campaign)
+            .to_json()
+            .replace("historical", "typed text");
+        assert!(serde_json::from_str::<Report>(&bad).is_err());
     }
 
     fn round_trip(report: &Report) {
