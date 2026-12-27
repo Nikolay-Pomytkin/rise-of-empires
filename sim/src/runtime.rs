@@ -21,6 +21,8 @@ use crate::systems::AiPlayers;
 pub struct SimRuntime {
     pub(crate) app: App,
     latest_snapshot: Option<WorldSnapshot>,
+    // The server takes the snapshot. The match still stops on the final strike.
+    drawn: bool,
 }
 
 #[cfg(test)]
@@ -122,6 +124,7 @@ impl SimRuntime {
         Self {
             app,
             latest_snapshot: None,
+            drawn: false,
         }
     }
 
@@ -360,11 +363,7 @@ impl SimRuntime {
 
     /// Queue commands for future execution.
     pub fn enqueue_commands(&mut self, commands: Vec<StampedCommand>) {
-        if self
-            .latest_snapshot
-            .as_ref()
-            .is_some_and(WorldSnapshot::drawn)
-        {
+        if self.drawn {
             return;
         }
         let mut buffer = self.app.world_mut().resource_mut::<CommandBuffer>();
@@ -478,20 +477,12 @@ impl SimRuntime {
 
     /// Advance the simulation by one fixed tick.
     pub fn step(&mut self) {
-        if self
-            .latest_snapshot
-            .as_ref()
-            .is_some_and(WorldSnapshot::drawn)
-        {
+        if self.drawn {
             return;
         }
         self.app.world_mut().run_schedule(FixedUpdate);
         self.collect_latest_snapshot();
-        if self
-            .latest_snapshot
-            .as_ref()
-            .is_some_and(WorldSnapshot::drawn)
-        {
+        if self.drawn {
             // There is no next tick to discard orders or recompute roads
             // after buildings fell. A restore computes these immediately.
             self.app
@@ -509,6 +500,7 @@ impl SimRuntime {
             .resource_mut::<Messages<SnapshotEvent>>();
 
         for event in events.drain() {
+            self.drawn = event.snapshot.drawn();
             self.latest_snapshot = Some(event.snapshot);
         }
     }

@@ -721,6 +721,20 @@ mod tests {
     }
 
     #[test]
+    fn a_missile_draw_preserves_the_spectators_result() {
+        use PlayerStatus::{Defeated, Draw};
+        let mut end = world(20 * 600, &[Defeated, Defeated, Draw, Draw]);
+        end.players[0].resigned = true;
+        let report = report(&end, "Ada");
+        assert!(report.decided);
+        assert_eq!(report.validate(), Ok(()));
+        assert!(report.players[0].resigned);
+        assert_eq!(report.players[0].outcome, Outcome::Defeated);
+        assert_eq!(report.players[1].defeated_at, Some(300));
+        assert_eq!(report.players[2].outcome, Outcome::Draw);
+    }
+
+    #[test]
     fn a_won_match_is_a_report_the_server_takes() {
         let won = world(20 * 600, &[PlayerStatus::Won, PlayerStatus::Defeated]);
         let report = report(&won, "  Ada  ");

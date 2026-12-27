@@ -387,7 +387,7 @@ Choose **Target** and click explored ground. The ring shows the area at risk. Cl
 
 The strike deals 2,400 damage to exposed units and buildings centred within 9 tiles, including your own. Finished wonders are safe. A strike cannot take a city or reduce it below a quarter of its health.
 
-**All empires share a launch limit.** Once an empire reaches the Modern Age, every player sees the remaining count. Start with two more launches than starting empires, with at least five. The final button reads **End match**. Once confirmed, the last strike lands and everyone draws. No victory can pre-empt it.
+**All empires share a launch limit.** Once an empire reaches the Modern Age, every player sees the remaining count. Start with two more launches than starting empires, with at least five. The final button reads **End match**. Once confirmed, no victory can pre-empt the strike. Only players still in the match at impact draw. Earlier defeats, resignations and departures stand.
 
 ### Usage reports
 

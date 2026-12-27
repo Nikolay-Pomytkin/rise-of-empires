@@ -31,7 +31,7 @@ pub(super) fn notice(session: &SimSession, aim: Option<MissileAim>) -> Option<No
     } else if left == 0 {
         (
             format!(
-                "FINAL LAUNCH   ·   0 left   ·   Draw for everyone in {} s",
+                "FINAL LAUNCH   ·   0 left   ·   Match ends in {} s",
                 remaining(flights.last()?.impact)
             ),
             FIRE,
@@ -53,7 +53,7 @@ pub(super) fn notice(session: &SimSession, aim: Option<MissileAim>) -> Option<No
         let action = if aim.target.is_none() {
             "Click explored ground"
         } else if aim.final_shot {
-            "Confirm End match to draw for everyone"
+            "Confirm End match to end in a draw"
         } else {
             "Confirm Launch at the silo"
         };
@@ -404,8 +404,8 @@ mod tests {
             target: (3, 4),
             impact: 201,
         });
-        assert!(text(&session).contains("Draw for everyone in 6 s"));
+        assert!(text(&session).contains("Match ends in 6 s"));
         session.current.as_mut().unwrap().tick += 1;
-        assert!(text(&session).contains("Draw for everyone in 5 s"));
+        assert!(text(&session).contains("Match ends in 5 s"));
     }
 }
