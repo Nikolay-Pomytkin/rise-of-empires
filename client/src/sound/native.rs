@@ -138,6 +138,12 @@ mod tests {
         let beds = super::super::nature::BEDS.iter().map(|bed| bed.file);
         for (key, channels) in super::super::Cue::all()
             .flat_map(|cue| cue.files().iter().map(|&key| (key, 1)))
+            .chain(
+                super::super::replies::COMPANIES
+                    .iter()
+                    .flat_map(|company| company.files.map(|key| (key, 1))),
+            )
+            .chain([(super::super::nature::RANKS.file, 2)])
             .chain(beds.map(|key| (key, 2)))
             .chain(super::super::music::TRACKS.iter().map(|&key| (key, 2)))
         {

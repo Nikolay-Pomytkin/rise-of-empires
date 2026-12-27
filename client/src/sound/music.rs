@@ -6,7 +6,7 @@ use super::{Output, Settings, Voice};
 /// Hearth opens the menu. The first settlement picks up at the next piece.
 const ERAS: [&[&str]; 4] = [
     &["hearth", "river_market", "terrace"],
-    &["cloister", "pilgrim"],
+    &["cloister", "last_ferry", "pilgrim"],
     &["foundry", "gaslight"],
     &["meridian", "skyline"],
 ];
@@ -16,12 +16,13 @@ pub(super) const BATTLE: &str = "standards";
 const GUNS: &str = "barrage";
 const VICTORY: &str = "laurel";
 const DEFEAT: &str = "embers";
-pub(super) const TRACKS: [&str; 15] = [
+pub(super) const TRACKS: [&str; 16] = [
     ERAS[0][0],
     ERAS[0][1],
     ERAS[0][2],
     ERAS[1][0],
     ERAS[1][1],
+    ERAS[1][2],
     ERAS[2][0],
     ERAS[2][1],
     ERAS[3][0],
@@ -427,6 +428,11 @@ mod tests {
         score.rest = 30.;
         score.update(&mut output, 5., 2, 1.);
         assert_eq!(heard(&score), ["cloister"]);
+        run_out(&mut samples, &score);
+        score.update(&mut output, 0.1, 2, 1.);
+        assert_eq!(score.piece(2), "last_ferry");
+        score.update(&mut output, REST.1 + 1., 2, 1.);
+        assert_eq!(heard(&score), ["last_ferry"]);
     }
 
     #[test]

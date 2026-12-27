@@ -674,3 +674,82 @@ fn raid_over_a_battle() {
 /// The scenes of `docs/audio-preview.mp3`: a quiet town, a night, blades and
 /// bows, and a battle with tanks.
 const SCENES: &str = "258:15:0.8,1089:15:0.8,1582:18:1.0,2310:20:1.0";
+
+/// A listening copy, switching companies every three seconds. Use the
+/// desktop mixer at the default levels, with one cue from each empire.
+#[test]
+#[ignore = "writes the unit and battlefield sampler"]
+fn record_companies() {
+    let (mut out, mut samples) = Output::offline();
+    let settings = Settings::default();
+    for key in replies::COMPANIES
+        .iter()
+        .flat_map(|company| company.files)
+        .chain([
+            "select",
+            "order",
+            "attack_order",
+            "clash",
+            "spear",
+            "bow",
+            "hit",
+            nature::RANKS.file,
+            "last_ferry",
+        ])
+    {
+        out.prepare_fixture(key);
+    }
+    let music = out
+        .play("last_ferry", music::volume(&settings, false), 0., 1.)
+        .unwrap();
+    // Begin as the hand drum joins the flute.
+    samples.by_ref().take(20 * RATE * 2).for_each(drop);
+    let mut mixer = Mixer {
+        output: Some(out),
+        ..default()
+    };
+    let mut recording = Vec::new();
+    let cues = [
+        Cue::Ready,
+        Cue::March,
+        Cue::Labour,
+        Cue::Charge,
+        Cue::Ready,
+        Cue::March,
+        Cue::Charge,
+        Cue::Labour,
+        Cue::Charge,
+    ];
+    for frame in 0..36 * 30 {
+        if frame % 90 == 60 && frame / 90 < cues.len() {
+            let slot = frame / 90;
+            mixer.scene.company = Some(&replies::COMPANIES[slot]);
+            let cue = cues[slot];
+            mixer.requests.notify(match cue {
+                Cue::Charge => Cue::AttackOrder,
+                Cue::Ready => Cue::Select,
+                _ => Cue::Order,
+            });
+            mixer.requests.notify(cue);
+        }
+        // Two small volleys, then leave the distant ranks in the open.
+        let blow = match frame {
+            626 | 665 | 819 => Some((Cue::Bow, -0.42)),
+            644 | 684 | 838 => Some((Cue::Hit, 0.28)),
+            712 | 758 | 893 => Some((Cue::Clash, 0.31)),
+            739 | 799 | 917 => Some((Cue::Spear, -0.15)),
+            _ => None,
+        };
+        if let Some((cue, pan)) = blow {
+            mixer.requests.offer(cue, Source { volume: 0.68, pan });
+        }
+        music.set_volume(
+            music::volume(&settings, false) * ((36.0 - frame as f32 * FRAME) / 3.0).min(1.0),
+        );
+        mixer.play(FRAME, &settings);
+        let len = (frame + 1) * RATE / 30 * 2;
+        recording.extend(samples.by_ref().take(len - recording.len()));
+    }
+    assert_eq!(mixer.log.iter().filter(|cue| cue.spoken()).count(), 9);
+    write_wav(&folder().join("companies.wav"), &recording);
+}
