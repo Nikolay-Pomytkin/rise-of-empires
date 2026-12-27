@@ -488,6 +488,21 @@ BuildingDefs(
                 ),
             ],
         ),
+        (
+            building_type: MissileSilo,
+            category: Military,
+            name: "Missile Silo",
+            description: "Prepare a nuclear missile, then choose an explored tile to strike. Friends and foes take damage. The last launch ends the match in a draw",
+            cost: (stone: 600, gold: 400, oil: 200),
+            build_ticks: 1200,
+            hp: 2000,
+            footprint: 3,
+            sight: 8.0,
+            armor: 3,
+            per_city: Some(1),
+            required_age: Some("modern_age"),
+            unlocked_by: Some("military_7"),
+        ),
         // Aircraft, and what shoots them down.
         (
             building_type: Airfield,

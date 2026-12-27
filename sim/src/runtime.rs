@@ -21,6 +21,8 @@ use crate::systems::AiPlayers;
 pub struct SimRuntime {
     pub(crate) app: App,
     latest_snapshot: Option<WorldSnapshot>,
+    // The server takes the snapshot. The match still stops on the final strike.
+    drawn: bool,
 }
 
 #[cfg(test)]
@@ -39,6 +41,28 @@ mod tests {
             .get_snapshot()
             .expect("a snapshot should be emitted every step");
         assert_eq!(snapshot.tick, 1);
+    }
+
+    #[test]
+    fn taking_a_snapshot_moves_it_and_leaves_the_sim_running() {
+        let mut runtime = SimRuntime::init(20, 12345);
+        runtime.bootstrap_skirmish();
+        assert!(runtime.take_snapshot().is_none());
+
+        runtime.capture_snapshot();
+        let entities = runtime.get_snapshot().unwrap().entities.as_ptr();
+        let first = runtime.take_snapshot().unwrap();
+        assert!(!first.entities.is_empty());
+        assert_eq!(first.entities.as_ptr(), entities);
+        assert!(runtime.get_snapshot().is_none());
+        assert!(runtime.take_snapshot().is_none());
+
+        runtime.capture_snapshot();
+        assert_eq!(runtime.take_snapshot().unwrap(), first);
+        runtime.step();
+        assert_eq!(runtime.take_snapshot().unwrap().tick, 1);
+        runtime.step();
+        assert_eq!(runtime.get_snapshot().unwrap().tick, 2);
     }
 
     #[test]
@@ -125,6 +149,7 @@ impl SimRuntime {
         Self {
             app,
             latest_snapshot: None,
+            drawn: false,
         }
     }
 
@@ -364,6 +389,9 @@ impl SimRuntime {
 
     /// Queue commands for future execution.
     pub fn enqueue_commands(&mut self, commands: Vec<StampedCommand>) {
+        if self.drawn {
+            return;
+        }
         let mut buffer = self.app.world_mut().resource_mut::<CommandBuffer>();
         for command in commands {
             buffer.push(command);
@@ -475,8 +503,20 @@ impl SimRuntime {
 
     /// Advance the simulation by one fixed tick.
     pub fn step(&mut self) {
+        if self.drawn {
+            return;
+        }
         self.app.world_mut().run_schedule(FixedUpdate);
         self.collect_latest_snapshot();
+        if self.drawn {
+            // There is no next tick to discard orders or recompute roads
+            // after buildings fell. A restore computes these immediately.
+            self.app
+                .world_mut()
+                .insert_resource(CommandBuffer::default());
+            self.compute_borders();
+            self.capture_snapshot();
+        }
     }
 
     fn collect_latest_snapshot(&mut self) {
@@ -486,6 +526,7 @@ impl SimRuntime {
             .resource_mut::<Messages<SnapshotEvent>>();
 
         for event in events.drain() {
+            self.drawn = event.snapshot.drawn();
             self.latest_snapshot = Some(event.snapshot);
         }
     }
@@ -515,9 +556,16 @@ impl SimRuntime {
             .is_some_and(|seen| seen.has((x, z)))
     }
 
-    /// Read the latest generated snapshot.
+    /// Borrow the latest generated snapshot, if it hasn't been taken.
     pub fn get_snapshot(&self) -> Option<&WorldSnapshot> {
         self.latest_snapshot.as_ref()
+    }
+
+    /// Take the latest snapshot without copying it. Both this and
+    /// [`Self::get_snapshot`] return `None` until the next [`Self::step`]
+    /// or [`Self::capture_snapshot`] publishes another.
+    pub fn take_snapshot(&mut self) -> Option<WorldSnapshot> {
+        self.latest_snapshot.take()
     }
 
     /// Convenience helper to queue commands for current tick + input delay.

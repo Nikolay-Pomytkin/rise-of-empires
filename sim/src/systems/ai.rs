@@ -3202,10 +3202,50 @@ impl<'a> Turn<'a> {
         }
     }
 
+    /// In the last age, spend spare resources on skipped levels and then
+    /// projects. Never wait for one at the expense of other plans.
+    fn finish_library(&mut self) -> bool {
+        use shared::LibraryProject::*;
+        let tree = &self.rules.data.tech_tree;
+        let (current, done) = (&self.state.current_age.0, &self.state.researched_techs);
+        if self.age_order() as usize != tree.ages.len() {
+            return false;
+        }
+        let discount = self.modifiers().research_discount();
+        let air_threat = self
+            .view
+            .sky
+            .squadrons
+            .iter()
+            .any(|s| s.owner != self.player);
+        let choice = tree
+            .offered_at(BuildingType::Library, done)
+            .into_iter()
+            .filter(|tech| tree.can_research(&tech.id, current, done))
+            .filter_map(|tech| {
+                let (cost, _) = tree.research_price(&tech.id, discount)?;
+                let priority = match tech.project() {
+                    Some(StrategicShield) if air_threat => 0,
+                    Some(GlobalProsperity) => 1,
+                    Some(Automation) => 2,
+                    Some(StrategicShield) => 3,
+                    Some(WorldFederation) => 4,
+                    None if tech.line.as_deref() == Some("science") => 0,
+                    None if tech.library_level() => 1,
+                    None => return None,
+                };
+                self.budget
+                    .can_afford(&cost)
+                    .then_some((priority, cost.total(), tech.id.as_str()))
+            })
+            .min();
+        choice.is_some_and(|(.., id)| self.research_at(BuildingType::Library, id))
+    }
+
     /// Go on up the ages: a library in its capital, the Library research its
     /// next age needs, scholars for the knowledge the later ones cost, and
     /// the advance itself, each saved up for in its turn. In its last age,
-    /// scholars alone, for its soldiers' upgrades. Underway while its
+    /// scholars and the Library's projects. Underway while its
     /// library is busy with any of it.
     fn climb(&mut self) -> Progress {
         if self.profile.last_age <= 1 {
@@ -3218,6 +3258,9 @@ impl<'a> Turn<'a> {
             return Progress::Underway;
         }
         let Some(next) = self.next_age() else {
+            if self.finish_library() {
+                return Progress::Ordered;
+            }
             return self.keep_scholars();
         };
         // The advance itself under way (paid for): nothing more to save up
@@ -5773,6 +5816,56 @@ mod tests {
     }
 
     #[test]
+    fn hard_finishes_skipped_levels_then_orders_independent_projects_with_spare_stores() {
+        let mut table = Table::new();
+        in_age(&mut table, "information_age");
+        table.state.resources = ResourceBundle::splat(2000);
+        let library = table.building(BuildingType::Library, (-6.0, 6.0), false);
+        table.state.researched_techs = table
+            .data
+            .tech_tree
+            .techs
+            .iter()
+            .filter(|tech| tech.library_level() && tech.id != "civic_7" && tech.id != "civic_8")
+            .map(|tech| tech.id.clone())
+            .collect();
+        let orders = |table: &Table| {
+            let hard = AiProfile::for_difficulty(AiDifficulty::Hard);
+            researches(&turn_orders_as(table, &hard, |turn| {
+                turn.climb();
+            }))
+        };
+        for id in [
+            "civic_7",
+            "civic_8",
+            "global_prosperity",
+            "automation",
+            "strategic_shield",
+            "world_federation",
+        ] {
+            assert_eq!(orders(&table), [id]);
+            let place = table
+                .view
+                .buildings
+                .iter_mut()
+                .find(|b| b.id == library)
+                .unwrap();
+            place.queue.push((QueueKind::Research(id.into()), 1));
+            assert!(orders(&table).is_empty());
+            table
+                .view
+                .buildings
+                .iter_mut()
+                .find(|b| b.id == library)
+                .unwrap()
+                .queue
+                .clear();
+            table.state.researched_techs.push(id.into());
+        }
+        assert!(orders(&table).is_empty());
+    }
+
+    #[test]
     fn city_improvements_wait_for_an_idle_city_and_do_not_advance_the_age() {
         let mut table = Table::new();
         table.state.resources = ResourceBundle::splat(500);
@@ -6859,6 +6952,51 @@ mod tests {
             turn.budget.food += 5;
             assert!(turn.train(infantry, 1));
             assert_eq!(turn.budget, ResourceBundle::ZERO);
+        });
+    }
+
+    #[test]
+    fn a_modern_signature_is_budgeted_alongside_the_earlier_one() {
+        let mut table = Table::new();
+        let ruler = shared::Ruler {
+            empire: "russians".into(),
+            leader: "peter_the_great".into(),
+        };
+        table
+            .data
+            .unit_defs
+            .set_rulers(&table.data.empires, std::iter::once((ME, &ruler)));
+        table.state.ruler = Some(ruler);
+        table.state.current_age = shared::AgeId::new("modern_age");
+        table.state.researched_techs = [
+            "archer_2",
+            "archer_3",
+            "cavalry_2",
+            "cavalry_3",
+            "cavalry_4",
+        ]
+        .map(String::from)
+        .to_vec();
+        table.building(BuildingType::Stable, (5., 0.), false);
+        table.state.resources = table
+            .data
+            .unit_defs
+            .for_tier(UnitType::Cavalry, 4)
+            .unwrap()
+            .cost;
+        table.state.resources.food = 165;
+        turn_orders(&table, |turn| {
+            assert_eq!(turn.price_of(UnitType::Cavalry).unwrap().food, 165);
+            assert!(turn.train(UnitType::Cavalry, 1));
+            assert_eq!(turn.budget, ResourceBundle::ZERO);
+            let tier = turn.modifiers().tier(UnitType::Archer);
+            let archer = turn
+                .rules
+                .data
+                .unit_defs
+                .for_player(turn.player, UnitType::Archer, tier)
+                .unwrap();
+            assert_eq!(archer.name, "Streltsy");
         });
     }
 

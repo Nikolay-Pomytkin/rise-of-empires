@@ -318,7 +318,7 @@ impl NetClient {
         // A `wss://` connection needs to be told which cryptography to use,
         // once per process. An error only means it already was.
         #[cfg(not(target_arch = "wasm32"))]
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         match connect(&self.url, ewebsock::Options::default()) {
             Ok(socket) => self.socket = Some(socket),
             Err(err) => self.lost(&format!("Could not connect: {err}")),

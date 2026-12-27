@@ -751,6 +751,14 @@ fn combat(data: &Data) -> Page {
     body.push_str("<h2 id=\"aircraft\">Aircraft</h2>\n");
     body.push_str(&aircraft(data));
 
+    body.push_str("<h2 id=\"missiles\">Nuclear strikes</h2>\n");
+    body.push_str(&list(&[
+        format!("Research General Staff at a Library in the Modern Age. Build a {} from the Military tab, one per city. Select it and choose <b>Prepare</b>. Only human players give these orders.", name_of(data, BuildingType::MissileSilo)),
+        "Choose <b>Target</b> and click an explored tile. Check the ring. Click elsewhere to move it, or right-click or press <kbd>Esc</kbd> to cancel. Confirm with <b>Launch</b> on the silo. You cannot recall it.".into(),
+        format!("Everyone sees the target on the map and minimap and has {} seconds to move. The strike deals {} damage to exposed units and buildings whose centres are within {} tiles, including your own. Finished wonders are safe. A strike cannot take a city or bring it below {}% health.", shared::WARNING_SECONDS, shared::BLAST_DAMAGE, tiles(shared::BLAST_RADIUS), shared::CITY_FLOOR_PERCENT),
+        format!("The limit is the number of starting empires plus two, with a minimum of {} launches. Each launch counts against everyone. The final button reads <b>End match</b>. Once confirmed, the last strike ends the match on impact. Only players still in the match draw. Earlier defeats, resignations and departures stand.", shared::launch_limit(2)),
+    ]));
+
     body.push_str("<h2 id=\"buildings\">Buildings</h2>\n");
     body.push_str(&list(&[
         "A building brought to nothing is gone, with whatever it was training, except a city (below). A finished <a href=\"wonders.html\">wonder</a> can't be attacked at all.".to_owned(),
@@ -966,7 +974,7 @@ fn ordinal(n: u32) -> String {
 
 fn victory() -> Page {
     let mut body = String::from(
-        "<p>Choose a victory condition on the match settings screen or in the lobby. The last empire standing always wins. If you lose or resign while at least two rivals are still playing, choose <b>Keep Watching</b> to spectate until the match ends.</p>\n",
+        "<p>Choose a victory condition on the match settings screen or in the lobby. The last empire standing wins unless the <a href=\"combat.html#missiles\">final nuclear launch</a> has already committed the match to a draw. If you lose or resign while at least two rivals are still playing, choose <b>Keep Watching</b> to spectate until the match ends.</p>\n",
     );
     body.push_str("<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Condition</th><th>Rule</th></tr></thead>\n<tbody>\n");
     for condition in VictoryCondition::ALL {

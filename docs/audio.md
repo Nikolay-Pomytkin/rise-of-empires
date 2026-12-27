@@ -24,8 +24,8 @@ Launches and impacts check visibility separately. You can hear a projectile land
 The mix has seven parts, each with a level of its own in [cues.rs](../client/src/sound/cues.rs) (`Part::level`).
 
 - **News** is heard wherever the camera is. It includes a match won or lost, a city founded, taken or fallen, a wonder begun or finished, a goal, a building or a unit ready, a siren for incoming aircraft and the countdown to a win by land with its last ten seconds. A sound never says more than the notice it comes with. Important news waits up to five seconds for its turn. The music and other sounds step back only when the announcement starts. Minor news is dropped while another announcement plays. Each air raid notice can sound one siren, even during a less urgent announcement. A siren that cannot start within half a second is skipped.
-- **The player's hand**: selecting, ordering, a deal at the market, and an order the game refuses.
-- **Battle**: each of the four eras has its own arms. Spears and slings, then steel and bows, then bayonets and muskets, then machine guns, tanks and big guns. Related arms share their waits, so an army with all sorts is heard no more often than one with a single sort. Shells and stones that miss a ship fall in the water.
+- **The player's hand** covers selecting, ordering, trading and refused clicks. [Attack and attack-move](../client/assets/audio/attack_order.mp3) have their own acknowledgement, including orders queued with Shift. A group gets one response.
+- **Battle** changes from spears and slings to steel and bows, then muskets and big guns. Related weapons share a cooldown to keep a mixed army from overwhelming the field. A catapult or trebuchet stone landing on dry ground makes one of two cracks ([first](../client/assets/audio/stone_hit.mp3), [second](../client/assets/audio/stone_hit_2.mp3)). A shell still explodes. Both splash in water.
 - **Aircraft**: Biplanes or jets going over, bombs falling and landing, anti-air guns and their shells, and the end of a squadron. A squadron is heard coming and is loudest as it passes; one that circles is quieter. All this has eight voices of its own, so a raid takes none from the battle, the troops or the work below it.
 - **On the move**: feet, hooves, wheels, engines, oars and steamers.
 - **Work**: axes, picks, scythes, pigs, hammers, mills, markets, forges, factories, oil pumps, nets, engines ticking over on an airfield with squadrons at home, and caravans being paid. Whatever the size of the town, one is heard at a time, a few seconds apart, and the one not heard for longest goes first.
@@ -45,22 +45,24 @@ How often a sound begins in a 40-minute match between computers. The eras are he
 
 ## The score
 
-[Hear 82 seconds of the newer pieces](music-preview.mp3), about 12 seconds of each: Terrace, Pilgrim (0:11), Gaslight (0:23), Skyline (0:34), Barrage (0:46), Laurel (0:57) and Embers (1:08).
+[Hear an earlier 82-second sampler](music-preview.mp3) of Terrace, Pilgrim (0:11), Gaslight (0:23), Skyline (0:34), Barrage (0:46), Laurel (0:57) and Embers (1:08).
 
-Each era has two pieces that take turns, with 20 to 50 seconds of quiet between them. The menu and the first era open with Hearth. When an era changes, its first piece fades in over 2.4 seconds once ready.
+The menu plays [Hearth](../client/assets/audio/hearth.mp3). An Ancient start keeps it playing until the first playable frame and the new piece is ready. Music fades between eras over 2.4 seconds. Within an era, pieces take turns with 20 to 50 seconds of quiet between them.
 
 | Era | First | Then |
 | --- | --- | --- |
-| Ancient, Classical | [Hearth](../client/assets/audio/hearth.mp3) | [Terrace](../client/assets/audio/terrace.mp3): a pipe, a low reed and a lyre over a frame drum. G Mixolydian, 6/8. |
+| Ancient, Classical | [River Market](../client/assets/audio/river_market.mp3) (2:16), a reed and bowed strings over lyre and drum in 7/8 | [Terrace](../client/assets/audio/terrace.mp3), then [Hearth](../client/assets/audio/hearth.mp3) |
 | Medieval, Gunpowder | [Cloister](../client/assets/audio/cloister.mp3) | [Pilgrim](../client/assets/audio/pilgrim.mp3): a road song for fiddles, a recorder and a lute over a drone. E Dorian, in three. |
 | Enlightenment, Industrial | [Foundry](../client/assets/audio/foundry.mp3) | [Gaslight](../client/assets/audio/gaslight.mp3): a waltz for a clarinet, a cello and violins over plucked strings. B flat major. |
 | Modern, Information | [Meridian](../client/assets/audio/meridian.mp3) | [Skyline](../client/assets/audio/skyline.mp3): a cello and violins over a marimba. A major, five beats to the bar. |
 
-Visible fighting or the attack warning brings in a battle piece over 1.8 seconds: [Standards](../client/assets/audio/standards.mp3) in the first two eras, and [Barrage](../client/assets/audio/barrage.mp3) (low brass, snare drums and steel, in E minor) in the ages of guns. The era piece keeps playing underneath with its volume lowered to silence. After 12 seconds without combat cues the music returns over four seconds. A battle that outlasts an age keeps the piece it began with.
+In the first two eras, a warning or visible fighting at least a second apart brings in a 12-second passage over the town music. [Call](../client/assets/audio/skirmish_a.mp3) and [Reply](../client/assets/audio/skirmish_b.mp3) alternate with at least 30 seconds between starts. If the audio takes a second or longer to arrive, that passage is skipped. A lone volley and its impact count only once.
+
+If fighting continues for eight seconds after that first exchange, a fresh strike brings in [Standards](../client/assets/audio/standards.mp3). More than four seconds of quiet resets the buildup. From Enlightenment on, fighting or a warning brings in [Barrage](../client/assets/audio/barrage.mp3) right away. The full battle track fades in over 1.8 seconds while the town piece continues silently. After 12 seconds of calm the town returns over four seconds. A battle that outlasts an age keeps its track.
 
 When a match is won or lost, the music stops, and three seconds later [Laurel](../client/assets/audio/laurel.mp3) or [Embers](../client/assets/audio/embers.mp3) plays once. Closing the end screen to play on brings the era's music back.
 
-The first five pieces share melodic phrases in D minor. The seven newer ones share nothing with them or with each other. They run for 12 minutes 20 seconds and add 7.52 MiB. [pieces.py](../tools/audio/pieces.py) holds their notes. Its players take a whole phrase at a time: slurred notes slide into one another, vibrato starts late and grows, the tone brightens as it gets louder, and wood, brass and a hall color the sound.
+The first five pieces in [score.py](../tools/audio/score.py) share melodic phrases in D minor. [pieces.py](../tools/audio/pieces.py) holds the rest of the score. Its players take a whole phrase at a time. Slurred notes slide into one another, vibrato starts late and grows, and the tone brightens as it gets louder.
 
 ```sh
 target/audio-env/bin/python tools/audio/pieces.py --check
@@ -71,7 +73,7 @@ The first command renders nothing. It checks every tune against its chords for r
 
 ## Assets and verification
 
-Besides the music there are 110 mono sounds, 1.25 MiB, and five stereo stretches of nature, 1.0 MiB. Bevy loads the current theme, requests effects a few at a time once the match art is ready, and leaves the arms and engines of a later era until someone reaches it. Battle music and stretches of nature are fetched when they are first needed. None of these requests blocks play. Desktop streams the score and the nature through Rodio. The browser decodes the same MP3s using Web Audio and releases old themes after a transition. Switching tabs suspends playback and drops transient sounds.
+The game ships 15 music tracks, 113 mono effects and five stereo stretches of nature, about 17.9 MiB in all. Bevy loads the current theme, requests effects a few at a time once the match art is ready, and leaves the arms and engines of a later era until someone reaches it. In the first two eras the mixer can preload the short passages and, after four seconds of continued fighting, Standards. On the web, speculative music requests wait for a quiet connection and respect Save-Data. A cue that's needed can still load on demand. None of these requests blocks play. Desktop streams the score and nature through Rodio. Web Audio releases old themes after a transition. Switching tabs suspends playback and drops transient sounds, including skirmish cues.
 
 The scores, instruments and effects in [tools/audio](../tools/audio) are scripts: seeded synthesis, with no recordings and no samples. The game ships the rendered MP3s. Regeneration is optional and overwrites files in `client/assets/audio`. From the repository root, with Python 3.9 and the versions used for this render, run
 

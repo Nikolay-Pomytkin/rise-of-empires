@@ -100,6 +100,7 @@ impl BuildingDefs {
                         | shared::Effect::UnitHpBonus { .. }
                         | shared::Effect::UnitUpgrade { .. }
                         | shared::Effect::CityDefenceBonus { .. }
+                        | shared::Effect::Project(_)
                         | shared::Effect::Taxation { .. }
                 ) {
                     return Err(format!(

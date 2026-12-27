@@ -199,6 +199,8 @@ pub struct SavedMatch {
     pub next_id: u64,
     pub players: Vec<PlayerState>,
     pub market: MarketPrices,
+    #[serde(default)]
+    pub missiles: shared::Missiles,
     /// Commands waiting for their tick, the next sequence number, and how
     /// many came too late.
     pub commands: Vec<StampedCommand>,
@@ -352,6 +354,7 @@ impl SimRuntime {
             next_id: world.resource::<EntityIdGenerator>().current_id(),
             players: sim_world.players.values().cloned().collect(),
             market: sim_world.market,
+            missiles: sim_world.missiles.clone(),
             commands,
             command_sequence,
             dropped_late,
@@ -384,6 +387,47 @@ impl SimRuntime {
         let world = runtime.app.world_mut();
         if world_digest(world) != saved.world {
             return Err(RestoreError::OtherWorld);
+        }
+
+        // Neither a queued level nor another building's upgrade can unlock
+        // a project. Each project may appear only once across all Libraries.
+        let tree = &world.resource::<crate::GameData>().tech_tree;
+        let mut projects = std::collections::BTreeSet::new();
+        for player in &saved.players {
+            for id in &player.researched_techs {
+                if let Some(project) = tree.get_tech(id).and_then(crate::TechDef::project) {
+                    if !tree.projects_unlocked(&player.current_age.0, &player.researched_techs)
+                        || !projects.insert((player.id, project))
+                    {
+                        return Err(damaged("invalid completed Library project"));
+                    }
+                }
+            }
+        }
+        for entity in &saved.entities {
+            for item in entity.queue.iter().flat_map(|q| &q.items) {
+                let shared::QueueKind::Research(id) = &item.kind else {
+                    continue;
+                };
+                let Some(project) = tree.get_tech(id).and_then(crate::TechDef::project) else {
+                    continue;
+                };
+                let owner = entity.owner.as_ref().map(|o| o.player_id);
+                let Some(player) = saved.players.iter().find(|p| Some(p.id) == owner) else {
+                    return Err(damaged("Library project without an owner"));
+                };
+                if entity
+                    .building
+                    .as_ref()
+                    .is_none_or(|b| b.building_type != BuildingType::Library)
+                    || entity.under_construction.is_some()
+                    || entity.assimilating.is_some()
+                    || !tree.can_research(id, &player.current_age.0, &player.researched_techs)
+                    || !projects.insert((player.id, project))
+                {
+                    return Err(damaged("invalid queued Library project"));
+                }
+            }
         }
 
         // Ids are counted up from 1, and what stands where is kept by 32
@@ -511,6 +555,7 @@ impl SimRuntime {
                 }
             }
             sim_world.market = saved.market;
+            sim_world.missiles = saved.missiles.clone();
         }
         world.resource_mut::<CommandBuffer>().restore(
             saved.commands.clone(),

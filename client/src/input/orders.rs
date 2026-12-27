@@ -63,6 +63,9 @@ pub(crate) struct Feedback {
     replaced: BTreeSet<EntityId>,
     /// Local input only. Coalesce a frame of orders into one acknowledgement.
     pub(crate) orders: u64,
+    /// Include attacks queued with Shift. The marker on a target misses
+    /// attack-moves and can outlast the click that raised it.
+    pub(crate) attack_orders: u64,
     /// Those of them that were deals at a market, which sound of coins.
     pub(crate) deals: u64,
     /// Clicks and orders that could not be done, for the sound of it.
@@ -111,6 +114,17 @@ impl Feedback {
     pub(crate) fn issued(&mut self, command: &GameCommand, world: Option<&WorldSnapshot>) {
         use GameCommand::*;
         self.orders = self.orders.wrapping_add(1);
+        if matches!(
+            command,
+            Attack { .. }
+                | AttackMove { .. }
+                | Queue {
+                    order: UnitOrder::Attack(_) | UnitOrder::AttackMove { .. },
+                    ..
+                }
+        ) {
+            self.attack_orders = self.attack_orders.wrapping_add(1);
+        }
         if matches!(command, Exchange { .. }) {
             self.deals = self.deals.wrapping_add(1);
         }
