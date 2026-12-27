@@ -55,6 +55,12 @@ impl Missiles {
         launch_limit(empires).saturating_sub(usize::from(self.fired))
     }
 
+    /// The match ends at this tick, even if nobody is still playing then.
+    pub fn final_impact(&self, empires: usize) -> Option<u64> {
+        let last = self.strikes.last()?;
+        (self.remaining(empires) == 0).then_some(last.impact)
+    }
+
     pub fn state(&self, id: EntityId) -> Option<SiloState> {
         self.silos.iter().find(|s| s.id == id).map(|s| s.state)
     }

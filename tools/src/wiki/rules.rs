@@ -756,7 +756,7 @@ fn combat(data: &Data) -> Page {
         format!("Research General Staff at a Library in the Modern Age. Build a {} from the Military tab, one per city. Select it and choose <b>Prepare</b>. Only human players give these orders.", name_of(data, BuildingType::MissileSilo)),
         "Choose <b>Target</b> and click an explored tile. Check the ring. Click elsewhere to move it, or right-click or press <kbd>Esc</kbd> to cancel. Confirm with <b>Launch</b> on the silo. You cannot recall it.".into(),
         format!("Everyone sees the target on the map and minimap and has {} seconds to move. The strike deals {} damage to exposed units and buildings whose centres are within {} tiles, including your own. Finished wonders are safe. A strike cannot take a city or bring it below {}% health.", shared::WARNING_SECONDS, shared::BLAST_DAMAGE, tiles(shared::BLAST_RADIUS), shared::CITY_FLOOR_PERCENT),
-        format!("The limit is the number of starting empires plus two, with a minimum of {} launches. Each launch counts against everyone. The final button reads <b>End match</b>. Once confirmed, the last strike ends the match in a draw on impact, even if only one empire is left.", shared::launch_limit(2)),
+        format!("The limit is the number of starting empires plus two, with a minimum of {} launches. Each launch counts against everyone. The final button reads <b>End match</b>. Once confirmed, the last strike ends the match on impact. Only players still in the match draw. Earlier defeats, resignations and departures stand.", shared::launch_limit(2)),
     ]));
 
     body.push_str("<h2 id=\"buildings\">Buildings</h2>\n");

@@ -64,7 +64,7 @@ pub(super) fn show(
     };
     let launch = Tile {
         title: if final_shot { "End match" } else { "Launch" }.into(),
-        subtitle: if final_shot { "Draw for all" } else { "Cannot undo" }.into(),
+        subtitle: if final_shot { "Draw" } else { "Cannot undo" }.into(),
         mark: Some(Mark::Missile),
         tooltip: format!("Fire at the marked tile. Everyone has {WARNING_SECONDS} seconds to move. All empires share the limit. The last strike ends the game in a draw."),
         enabled: live && marked.is_some(), glow: final_shot && marked.is_some(), ..Default::default()
@@ -72,11 +72,11 @@ pub(super) fn show(
     let click = floating::tiles(ui, &places, &[&prepare, &target, &launch]);
     let limit = match left {
         0 => "0 left · Final strike incoming".into(),
-        1 => "Last launch · Draw for all".into(),
+        1 => "Last launch · Draw".into(),
         n => format!("{n} shared launches left"),
     };
     let note = if final_shot {
-        "The final strike ends the match for everyone. Nobody wins.".to_owned()
+        "The last strike ends the match. Only empires still playing draw.".to_owned()
     } else if let Some((x, z)) = marked {
         format!("Target ({x}, {z}) · Everyone in the ring takes damage. Launch cannot be undone.")
     } else if aim.is_some() {

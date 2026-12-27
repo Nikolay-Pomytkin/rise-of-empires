@@ -1437,10 +1437,12 @@ pub fn victory_system(world: &mut World, mut land: Local<LandHeld>) {
     // Once the final launch is accepted, no victory can pre-empt its
     // impact. All blasts due this tick and their deaths have run.
     let sim = world.resource::<SimWorld>();
-    if sim.missiles.remaining(sim.players.len()) == 0 {
-        if sim.missiles.strikes.last().is_some_and(|s| s.impact <= now) {
+    if let Some(impact) = sim.missiles.final_impact(sim.players.len()) {
+        if impact <= now {
             for state in world.resource_mut::<SimWorld>().players.values_mut() {
-                state.status = PlayerStatus::Draw;
+                if state.status == PlayerStatus::Playing {
+                    state.status = PlayerStatus::Draw;
+                }
                 state.wins_at = None;
             }
         }

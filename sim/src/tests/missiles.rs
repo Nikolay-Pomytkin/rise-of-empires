@@ -237,16 +237,39 @@ fn final_launch_needs_fresh_consent_and_draws_only_after_the_blast() {
     let last = building(&mut game, BuildingType::Farm, ME, (0., 0.));
     game.step();
     assert!(hp(&game, last).is_none());
-    assert!(snapshot(&game)
-        .players
-        .iter()
-        .all(|p| p.status == PlayerStatus::Draw));
+    let end = snapshot(&game);
+    assert!(end.drawn());
+    assert_eq!(end.players[0].status, PlayerStatus::Draw);
+    assert_eq!(end.players[1].status, PlayerStatus::Defeated);
+    assert!(end.players[1].resigned);
     let mut game = restore(&mut game);
     let hash = snapshot(&game).compute_hash();
     order(&mut game, ME, launch(extra, (0, 0), true));
     assert_eq!(game.current_tick(), impact);
     assert_eq!(snapshot(&game).compute_hash(), hash);
     assert!(game.save().unwrap().commands.is_empty());
+}
+
+#[test]
+fn a_final_missile_stops_the_clock_even_if_both_players_resigned() {
+    let (mut game, _, silo) = match_with_silo();
+    load(&mut game, silo);
+    game.sim_world_mut().missiles.fired = 4;
+    order(&mut game, ME, launch(silo, (0, 0), true));
+    let impact = snapshot(&game).missiles.strikes[0].impact;
+    order(&mut game, ME, GameCommand::Resign);
+    order(&mut game, RIVAL, GameCommand::Resign);
+    assert!(!snapshot(&game).drawn());
+    step(&mut game, (WARNING_SECONDS * 20) as u32);
+    assert_eq!(game.current_tick(), impact);
+    assert!(snapshot(&game).drawn());
+    assert!(snapshot(&game)
+        .players
+        .iter()
+        .all(|p| p.resigned && p.status == PlayerStatus::Defeated));
+    let mut copy = restore(&mut game);
+    copy.step();
+    assert_eq!(copy.current_tick(), impact);
 }
 
 #[test]
