@@ -165,7 +165,7 @@ mod reader {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub use ahead::AheadPlugin;
+pub use ahead::{saves_data, AheadPlugin};
 #[cfg(target_arch = "wasm32")]
 pub use reader::register;
 
