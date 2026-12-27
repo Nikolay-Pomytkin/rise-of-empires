@@ -1,11 +1,12 @@
 //! Single-player setup. Keep the draft (including its seed) while browsing
 //! rulers, maps and saves. Only Start Game publishes it to the session.
 
-pub(super) mod frame;
+pub(crate) mod frame;
 mod rulers;
+pub(crate) use rulers::card_surface;
 pub(super) mod rules;
 mod world;
-pub(super) use world::{segments, toggle};
+pub(crate) use world::{segments, toggle};
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
@@ -147,14 +148,14 @@ pub(super) fn release(mut commands: Commands) {
 }
 
 #[derive(Default)]
-pub(super) struct Art {
-    pub(super) frame: Option<TextureId>,
+pub(crate) struct Art {
+    pub(crate) frame: Option<TextureId>,
     banner: Option<TextureId>,
     portraits: Vec<(LeaderId, TextureId)>,
 }
 
 impl Art {
-    pub(super) fn load_empire(
+    pub(crate) fn load_empire(
         &mut self,
         empire: &EmpireDef,
         banner: &mut Option<(Scene, Handle<Image>)>,
@@ -171,12 +172,25 @@ impl Art {
         if banner.as_ref().is_none_or(|(old, _)| *old != scene) {
             *banner = Some((scene, server.load(scene.path(1080))));
         }
+        self.banner = banner
+            .as_ref()
+            .filter(|(_, handle)| images.contains(handle.id()))
+            .map(|(_, handle)| contexts.add_image(EguiTextureHandle::Weak(handle.id())));
+        self.load_portraits(empire, images, contexts, sprites);
+    }
+
+    pub(crate) fn load_portraits(
+        &mut self,
+        empire: &EmpireDef,
+        images: &Assets<Image>,
+        contexts: &mut EguiContexts,
+        sprites: Option<&ArtAssets>,
+    ) {
         let mut texture = |handle: &Handle<Image>| {
             images
                 .contains(handle.id())
                 .then(|| contexts.add_image(EguiTextureHandle::Weak(handle.id())))
         };
-        self.banner = banner.as_ref().and_then(|(_, h)| texture(h));
         for leader in &empire.leaders {
             if let Some(id) = sprites
                 .as_ref()

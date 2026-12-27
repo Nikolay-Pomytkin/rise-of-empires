@@ -19,6 +19,7 @@ use sim::conquest::{
 };
 use sim::EmpireData;
 
+use crate::ui::{crown, PauseMenuState};
 use crate::{
     game_state::{random_u64, GameSetupData, GameState},
     render::ArtAssets,
@@ -36,6 +37,7 @@ impl Plugin for ConquestPlugin {
             .add_systems(OnEnter(GameState::Conquest), enter)
             .add_systems(OnExit(GameState::Conquest), |mut game: ResMut<Conquest>| {
                 game.paintings = None;
+                game.banner = None;
             })
             .add_systems(OnEnter(GameState::MainMenu), leave_battle)
             .add_systems(
@@ -52,6 +54,7 @@ impl Plugin for ConquestPlugin {
 #[derive(Resource, Default)]
 pub(crate) struct Conquest {
     world: Option<World>,
+    banner: Option<(crown::Scene, Handle<Image>)>,
     paintings: Option<[Handle<Image>; 3]>,
     error: Option<String>,
     /// A request from egui. Executed once in Update, even on a multi-pass frame.
@@ -783,8 +786,11 @@ fn execute(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn show(
     mut contexts: EguiContexts,
+    mut gallery: ResMut<crown::Gallery>,
+    sheet: Res<PauseMenuState>,
     mut game: ResMut<Conquest>,
     data: Res<EmpireData>,
     art: Option<Res<ArtAssets>>,
@@ -812,25 +818,41 @@ fn show(
         world.atlas.relief = relief.or(overview);
         world.atlas.pieces = pieces;
     }
-    let portrait = game
-        .world
-        .as_ref()
-        .and_then(|world| art.as_ref()?.leader_portrait(&world.ruler().leader))
-        .filter(|image| images.contains(image.id()))
-        .map(|image| contexts.add_image(EguiTextureHandle::Weak(image.id())));
     let Ok(ctx) = contexts.ctx_mut() else { return };
+    let ctx = ctx.clone();
     let game = &mut *game;
+    let mut menu = crown::Art::default();
+    menu.frame = sheet.texture(&mut contexts, &images);
+    if let Some(world) = &game.world {
+        let empire = &data.empires[&world.ruler().empire];
+        if world.run.is_none() {
+            menu.load_empire(
+                empire,
+                &mut game.banner,
+                &server,
+                &images,
+                &mut contexts,
+                art.as_deref(),
+            );
+        } else {
+            game.banner = None;
+            menu.load_portraits(empire, &images, &mut contexts, art.as_deref());
+        }
+        if world.run.is_none() || world.recap.as_ref().is_some_and(|r| !r.map_open) {
+            gallery.paint(&ctx, &mut contexts, &server, &images, 0.);
+        }
+    }
     let modal = game.dialog.is_some();
     let request = chart::show(
-        ctx,
+        &ctx,
         game.world.as_mut(),
         &data,
-        portrait,
+        &menu,
         game.error.as_deref(),
         modal,
     );
     if modal {
-        game.files(ctx, None);
+        game.files(&ctx, None, menu.frame);
     } else if game.order.is_none() {
         game.order = request;
     }
@@ -855,6 +877,7 @@ impl Conquest {
         ctx: &egui::Context,
         session: &SimSession,
         next: &mut NextState<GameState>,
+        sheet: Option<egui::TextureId>,
     ) {
         if self.returning {
             return;
@@ -884,6 +907,7 @@ impl Conquest {
             ctx,
             self.resolved.as_ref(),
             world.recap.is_some(),
+            sheet,
             self.error.as_deref().or(world.warning.as_deref()),
         ) {
             self.returning = true;

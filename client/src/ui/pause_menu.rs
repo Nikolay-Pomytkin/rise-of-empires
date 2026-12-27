@@ -38,7 +38,7 @@ pub struct PauseMenuState {
 }
 
 impl PauseMenuState {
-    pub(super) fn texture(
+    pub(crate) fn texture(
         &self,
         contexts: &mut EguiContexts,
         images: &Assets<Image>,
@@ -86,8 +86,9 @@ pub fn ui_pause_menu(
     // A match on a server goes on behind this menu, and is the server's to
     // keep: there is nothing here to save or to load over it.
     if campaign.dialog_open() {
+        let sheet = menu_state.texture(&mut contexts, &images);
         let Ok(ctx) = contexts.ctx_mut() else { return };
-        campaign.pause_dialog(ctx, &mut save_events, &mut report);
+        campaign.pause_dialog(ctx, &mut save_events, &mut report, sheet);
         return;
     }
     let remote = session.remote;

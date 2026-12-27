@@ -819,7 +819,7 @@ pub fn paint_medallion(
 }
 
 /// Shared frame for the larger menus. Stretch plain bands between ornaments.
-pub(super) fn crown_window(
+pub(crate) fn crown_window(
     ui: &egui::Ui,
     r: Rect,
     s: f32,
@@ -902,7 +902,7 @@ pub(super) fn crown_switch(p: &Painter, track: Rect, value: bool, hot: bool) -> 
 }
 
 /// Paint the gold button even before the sheet arrives. Returns its text color.
-pub(super) fn crown_primary(
+pub(crate) fn crown_primary(
     p: &Painter,
     r: Rect,
     frame: Option<egui::TextureId>,

@@ -4,7 +4,7 @@
 use super::*;
 use crate::save_load::{ago, clean_name, now_seconds};
 use crate::ui::theme::palette::*;
-use chart::{button, heading, note};
+use chart::{button, child, dialog, note};
 
 pub(super) struct Dialog {
     entries: Vec<archive::Entry>,
@@ -90,6 +90,7 @@ impl Conquest {
         ctx: &egui::Context,
         writer: &mut MessageWriter<SaveGameEvent>,
         report: &mut SaveReport,
+        sheet: Option<egui::TextureId>,
     ) {
         if let Some(result) = report.saved.take() {
             match result {
@@ -106,18 +107,19 @@ impl Conquest {
                 }
             }
         }
-        self.files(ctx, Some(writer));
+        self.files(ctx, Some(writer), sheet);
     }
 
     pub(super) fn files(
         &mut self,
         ctx: &egui::Context,
         writer: Option<&mut MessageWriter<SaveGameEvent>>,
+        sheet: Option<egui::TextureId>,
     ) {
         let Some(dialog) = &mut self.dialog else {
             return;
         };
-        let Some(action) = dialog.show(ctx, self.error.as_deref()) else {
+        let Some(action) = dialog.show(ctx, self.error.as_deref(), sheet) else {
             return;
         };
         self.error = None;
@@ -154,113 +156,113 @@ impl Conquest {
 }
 
 impl Dialog {
-    fn show(&mut self, ctx: &egui::Context, error: Option<&str>) -> Option<Action> {
-        let view = ctx.viewport_rect();
-        let width = (view.width() - 66.).clamp(230., 545.);
+    fn show(
+        &mut self,
+        ctx: &egui::Context,
+        error: Option<&str>,
+        sheet: Option<egui::TextureId>,
+    ) -> Option<Action> {
         let mut request = None;
-        let modal = egui::Modal::new("conquest files".into())
-            .frame(
-                egui::Frame::new()
-                    .fill(PLAQUE)
-                    .stroke((1., GOLD_DIM))
-                    .inner_margin(18),
-            )
-            .show(ctx, |ui| {
-                ui.set_width(width);
-                heading(
-                    ui,
-                    if self.save {
-                        "Save campaign"
-                    } else {
-                        "Load campaign"
-                    },
-                    23.,
-                );
-                if let Some(reason) = error {
-                    note(ui, reason, DANGER);
-                }
-                if self.save {
-                    note(
-                        ui,
-                        "Create a new checkpoint. Earlier saves stay available.",
-                        PARCHMENT,
-                    );
-                    ui.add_space(8.);
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.name)
-                            .char_limit(48)
-                            .desired_width(width),
-                    );
-                    ui.add_space(8.);
-                    if button(
-                        ui,
-                        "Save checkpoint",
-                        true,
-                        !self.name.trim().is_empty() && self.pending.is_none(),
-                    )
-                    .clicked()
-                    {
-                        request = Some(Action::Save);
+        let title = if self.save {
+            "Save campaign"
+        } else {
+            "Load campaign"
+        };
+        let height = if self.save {
+            336.
+        } else {
+            290. + 100. * self.entries.len().min(4) as f32
+        };
+        let size = egui::vec2(634., height + if error.is_some() { 68. } else { 0. });
+        let modal = dialog(ctx, "conquest files", title, size, sheet, |ui, window| {
+            let [back, _, save] = window.actions(218.);
+            if crown::action_button(ui, back, "Back", sheet, false, self.pending.is_none()) {
+                request = Some(Action::Close);
+            }
+            let mut body = child(ui, "checkpoints", window.body.shrink2(egui::vec2(24., 16.)));
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(&mut body, |ui| {
+                    ui.set_width(ui.available_width());
+                    if let Some(reason) = error {
+                        note(ui, reason, DANGER);
                     }
-                } else if self.entries.is_empty() {
-                    note(ui, "No campaigns have been saved here.", PARCHMENT);
-                } else {
-                    note(
-                        ui,
-                        "Loading replaces your current position. Save first to keep it.",
-                        PARCHMENT_DIM,
-                    );
-                    let now = now_seconds();
-                    egui::ScrollArea::vertical()
-                        .max_height((view.height() - 240.).max(90.))
-                        .show(ui, |ui| {
-                            for entry in &self.entries {
-                                ui.push_id(&entry.key, |ui| {
-                                    ui.add_space(6.);
-                                    ui.separator();
-                                    ui.add_space(4.);
-                                    note(ui, &entry.name, GOLD_BRIGHT);
-                                    let stage = if entry.battle { "Battle" } else { "Map" };
-                                    note(
-                                        ui,
-                                        format!(
-                                            "{}  ·  Turn {}  ·  {}  ·  {}",
-                                            entry.empire,
-                                            entry.turn,
-                                            stage,
-                                            ago(entry.when, now)
-                                        ),
-                                        PARCHMENT,
-                                    );
-                                    ui.columns(2, |cols| {
-                                        if self.confirm.as_ref() == Some(&entry.key) {
-                                            if button(&mut cols[0], "Keep", false, true).clicked() {
-                                                self.confirm = None;
-                                            }
-                                            if button(&mut cols[1], "Confirm delete", false, true)
-                                                .clicked()
-                                            {
-                                                request = Some(Action::Delete(entry.key.clone()));
-                                            }
-                                        } else {
-                                            if button(&mut cols[0], "Load", true, true).clicked() {
-                                                request = Some(Action::Load(entry.key.clone()));
-                                            }
-                                            if button(&mut cols[1], "Delete", false, true).clicked()
-                                            {
-                                                self.confirm = Some(entry.key.clone());
-                                            }
+                    if self.save {
+                        note(
+                            ui,
+                            "Create a new checkpoint. Earlier saves stay available.",
+                            PARCHMENT,
+                        );
+                        ui.add_space(8.);
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.name)
+                                .char_limit(48)
+                                .desired_width(ui.available_width()),
+                        );
+                    } else if self.entries.is_empty() {
+                        note(ui, "No campaigns have been saved here.", PARCHMENT);
+                    } else {
+                        note(
+                            ui,
+                            "Loading replaces your current position. Save first to keep it.",
+                            PARCHMENT_DIM,
+                        );
+                        let now = now_seconds();
+
+                        for entry in &self.entries {
+                            ui.push_id(&entry.key, |ui| {
+                                ui.add_space(6.);
+                                ui.separator();
+                                ui.add_space(4.);
+                                note(ui, &entry.name, GOLD_BRIGHT);
+                                let stage = if entry.battle { "Battle" } else { "Map" };
+                                note(
+                                    ui,
+                                    format!(
+                                        "{}  ·  Turn {}  ·  {}  ·  {}",
+                                        entry.empire,
+                                        entry.turn,
+                                        stage,
+                                        ago(entry.when, now)
+                                    ),
+                                    PARCHMENT,
+                                );
+                                ui.columns(2, |cols| {
+                                    if self.confirm.as_ref() == Some(&entry.key) {
+                                        if button(&mut cols[0], "Keep", false, true).clicked() {
+                                            self.confirm = None;
                                         }
-                                    });
+                                        if button(&mut cols[1], "Confirm delete", false, true)
+                                            .clicked()
+                                        {
+                                            request = Some(Action::Delete(entry.key.clone()));
+                                        }
+                                    } else {
+                                        if button(&mut cols[0], "Load", true, true).clicked() {
+                                            request = Some(Action::Load(entry.key.clone()));
+                                        }
+                                        if button(&mut cols[1], "Delete", false, true).clicked() {
+                                            self.confirm = Some(entry.key.clone());
+                                        }
+                                    }
                                 });
-                            }
-                        });
-                }
-                ui.add_space(10.);
-                if button(ui, "Back", false, self.pending.is_none()).clicked() {
-                    request = Some(Action::Close);
-                }
-            });
+                            });
+                        }
+                    }
+                });
+            if self.save
+                && crown::action_button(
+                    ui,
+                    save,
+                    "Save checkpoint",
+                    sheet,
+                    true,
+                    !self.name.trim().is_empty() && self.pending.is_none(),
+                )
+            {
+                request = Some(Action::Save);
+            }
+        });
         if modal.should_close() && self.pending.is_none() {
             Some(Action::Close)
         } else {

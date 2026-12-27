@@ -1,6 +1,8 @@
 # Conquest campaign
 
-Choose **Conquest** on the main menu. Pick a ruler and a starting position, then choose **Begin campaign**. You can also load a named save or continue the last campaign. The existing Conquest victory condition still means taking every city in a single skirmish.
+Choose **Conquest** on the main menu. Pick a capital on the atlas or use the arrows beside the empire name. Hover over the banner to see the empire’s bonuses. Compare the two rulers and select a portrait. On a small screen, hover over a portrait to see its battle bonuses.
+
+Choose **Historical** or **Shuffled**, set the battle difficulty and choose **Begin campaign**. To return to an existing campaign, use **Continue** or **Load** in the header. The Conquest victory condition in a single skirmish still means taking every city.
 
 ![Historical starting positions with Rome selected](menu/conquest-world.webp)
 
@@ -37,7 +39,7 @@ Each territory has a challenge for when it starts neutral. Settle supplies the c
 4. On turn three a battle can reach Classical. Even after an advance in that battle, another defense that turn still begins in Ancient. Turn four starts the whole world in Classical and allows Medieval. From turn 22 onward all battles stay in Information.
 5. Keep the option to strike directly at enemy capitals. Neutral ground has to earn a detour by changing the next battle, opening a route or protecting a flank.
 
-![Comparing routes from Italy and previewing the attack on Gaul](menu/conquest-expedition.webp)
+![Previewing the attack on Gaul from Italy](menu/conquest-expedition.webp)
 
 In this example, France invades Italy from the Rhine on turn nine. Its army in Gaul supports the attack. Rome fortified Italy on the first turn and upgraded it to strength six on turn three. It can fight for its capital or take a 67% chance of holding it automatically.
 
@@ -64,6 +66,10 @@ The [campaign manual](https://steamcdn-a.akamaihd.net/steam/apps/287450/manuals/
 | One campaign corrupts another | Save before invading. Win and save again, then load the first file and lose. | The two files must resume with their own territories, clock and armies, and neither can overwrite a skirmish save. |
 
 ## Playing a turn
+
+The top bar shows tribute and income, armies and capacity, and how many capitals you hold. Hover over your ruler to check battle bonuses. The turn indicator shows when the next age begins. When space is tight, hover over its diamonds to read the forecast.
+
+![Starting a campaign as Elizabeth I](menu/conquest-hud.webp)
 
 Select an army to see its orders. Gold arrows show available attacks. Blue arrows mark friendly marches. Select an empty friendly province farther away to trace the route through your territory. A dashed line crosses the sea. The **Routes** list lets you find a destination outside the current view.
 
@@ -107,7 +113,7 @@ For example, Britain can claim Northern America on turn one and use the Reinforc
 
 You may also spend **12 tribute** on a random card once per strategic turn, outside a pending battle. That costs the same as recruiting an army. Loading an earlier save on the same turn gives the same draw. The hand shows where each card came from.
 
-![Reinforcements earned in Northern America and Provisions bought with tribute](menu/conquest-cards.webp)
+![Choosing Reinforcements earned in Northern America for the Atlantic Coast expedition](menu/conquest-cards.webp)
 
 | Card | Effect |
 | --- | --- |
@@ -191,6 +197,8 @@ Take the last rival capital or lose your own to open the campaign summary. After
 Older saves show the final map and the latest campaign log entries. If you continue an older campaign, its replay and battle totals begin with the first newly recorded turn. The summary shows final province count in place of an unknown historical peak.
 
 ## Checkpoints
+
+![Loading a named checkpoint or continuing the last campaign](menu/conquest-load.webp)
 
 - **Save** on the map or **Save Game** during a paused battle creates a named checkpoint. Reusing a name creates another slot. The list shows the empire, turn and whether it contains a battle. A saved map returns to the province, army and zoom you were inspecting. A pending battle takes priority.
 - **Continue** follows strategic orders, quick saves, enabled autosaves and **Save & Leave**. Beginning another campaign replaces Continue, so name a checkpoint before switching campaigns. Skirmish saves remain separate.

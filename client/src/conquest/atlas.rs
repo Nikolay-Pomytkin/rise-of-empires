@@ -406,39 +406,29 @@ impl Atlas {
         if can_switch {
             p.rect_filled(layers, 4, INK_DEEP);
             p.rect_stroke(layers, 4, (1., GOLD_DIM), StrokeKind::Inside);
-            for (index, (view, label)) in [
-                (Layer::Wonders, "Wonders"),
-                (Layer::Rewards, "Rewards"),
-                (Layer::Orders, "Orders"),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let cell = Rect::from_min_size(
-                    layers.min + vec2(3. + index as f32 * 86., 3.),
-                    vec2(86., 30.),
-                );
-                let tab = ui
-                    .interact(cell, ui.id().with(label), Sense::click())
-                    .on_hover_cursor(egui::CursorIcon::PointingHand);
-                if tab.clicked() {
-                    self.change_layer(view);
-                    ui.ctx().request_repaint();
-                }
-                if self.layer == view || tab.hovered() {
-                    p.rect_filled(cell, 3, BUTTON_HOVER);
-                }
-                p.text(
-                    cell.center(),
-                    egui::Align2::CENTER_CENTER,
-                    label,
-                    egui::FontId::proportional(14.),
-                    if self.layer == view {
-                        GOLD_BRIGHT
-                    } else {
-                        PARCHMENT_DIM
-                    },
-                );
+            let mut selected = self.layer;
+            crate::ui::crown::segments(
+                ui,
+                layers.shrink(3.),
+                &[
+                    (
+                        Layer::Wonders,
+                        "Wonders",
+                        "Locate wonders and see who holds them.",
+                    ),
+                    (Layer::Rewards, "Rewards", "Show province income and cards."),
+                    (
+                        Layer::Orders,
+                        "Orders",
+                        "Inspect moves, attacks and defenses.",
+                    ),
+                ],
+                &mut selected,
+                true,
+            );
+            if self.layer != selected {
+                self.change_layer(selected);
+                ui.ctx().request_repaint();
             }
         }
         if let (Some(bounds), Some(rates)) = (income, options.supplies) {
