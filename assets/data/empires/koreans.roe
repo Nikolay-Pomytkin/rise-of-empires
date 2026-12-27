@@ -57,4 +57,22 @@
             ],
         ),
     ],
+    unique_units: [
+        (
+            name: "Turtle Ship",
+            art: TurtleShip,
+            replaces: Warship,
+            tier: 2,
+            stats: (armor: 1, range: -0.5),
+            description: "A covered deck protects the crew. Sail close to bring the guns to bear.",
+        ),
+        (
+            name: "K9 Howitzer",
+            art: K9,
+            replaces: Trebuchet,
+            tier: 4,
+            stats: (range: 0.5, armor: -1),
+            description: "Extra reach lets this gun open fire first. Its lighter armour leaves it exposed up close.",
+        ),
+    ],
 )

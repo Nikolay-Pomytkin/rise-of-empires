@@ -873,7 +873,7 @@ fn the_sixth_wonder_wins_a_wonders_match() {
 }
 
 #[test]
-fn wonders_win_only_a_wonders_match() {
+fn wonders_win_immediately_only_in_a_wonders_match() {
     for victory in VictoryCondition::ALL {
         if victory == VictoryCondition::Wonders {
             continue;

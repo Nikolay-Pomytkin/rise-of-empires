@@ -211,6 +211,27 @@ fn browse_refresh_join_by_code_or_list_and_create() {
 }
 
 #[test]
+fn classic_and_custom_rules_use_the_hosts_settings() {
+    let mut v = Screen::new();
+    v.enter(1);
+    assert!(
+        matches!(v.click("Classic"), Some(Action::Settings(s)) if s.victory == VictoryCondition::Classic)
+    );
+    v.click("Match rules");
+    let fast = v.at("Fast");
+    assert!(matches!(v.press(fast), Some(Action::Settings(s)) if s.rules.fast_economy));
+    assert!(
+        matches!(v.click("5 min"), Some(Action::Settings(s)) if s.rules.peace == shared::Peace::FiveMinutes)
+    );
+    v.click("Match setup");
+    v.enter(2);
+    v.click("Match rules");
+    v.at("Normal");
+    assert!(v.press(fast).is_none());
+    assert!(!v.labels.iter().any(|(text, _)| text == "Fast"));
+}
+
+#[test]
 fn only_host_changes_rules_and_starts_while_guests_can_choose_a_ruler() {
     let mut v = Screen::new();
     v.enter(1);

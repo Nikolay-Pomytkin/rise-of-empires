@@ -113,7 +113,7 @@ pub(crate) fn grant_units(
     mut on_spawn: impl FnMut(shared::EntityId),
 ) {
     let tier = modifiers.get(player).tier(unit);
-    let Some(def) = game_data.unit_defs.for_tier(unit, tier) else {
+    let Some(def) = game_data.unit_defs.for_player(player, unit, tier) else {
         return;
     };
     for (x, z) in positions {

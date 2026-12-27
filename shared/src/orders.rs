@@ -211,6 +211,8 @@ impl GameCommand {
             | GameCommand::ReachAge { .. }
             | GameCommand::Delete { .. }
             | GameCommand::CancelFoundation { .. }
+            | GameCommand::PrepareMissile { .. }
+            | GameCommand::LaunchMissile { .. }
             | GameCommand::Raid { .. }
             | GameCommand::Cover { .. }
             | GameCommand::Exchange { .. }

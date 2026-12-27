@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::empires::Ruler;
-use crate::map::{MapKind, Opening};
+use crate::map::{Geography, MapKind, Opening};
 
 /// Most computer opponents one match can hold. With the human player that
 /// makes eight empires.
@@ -84,7 +84,12 @@ pub enum VictoryCondition {
     /// The first player to hold [`WONDERS_TO_WIN`] wonders, finished and
     /// settled, wins outright. Losing every city still puts a player out.
     Wonders,
+    /// Last capital standing, or a cumulative lead by land or wonders.
+    Classic,
 }
+
+pub const CLASSIC_WONDER_LEAD: u32 = 3;
+pub const CLASSIC_HOLD_SECONDS: u32 = 180;
 
 /// The share of the settled land, in thousandths, that wins a
 /// [`VictoryCondition::Territory`] match once it has been held for
@@ -114,11 +119,12 @@ pub const TERRITORY_EARLIEST_SECONDS: u32 = 20 * 60;
 pub const WONDERS_TO_WIN: u32 = 6;
 
 impl VictoryCondition {
-    pub const ALL: [VictoryCondition; 4] = [
+    pub const ALL: [VictoryCondition; 5] = [
         VictoryCondition::Capital,
         VictoryCondition::Conquest,
         VictoryCondition::Territory,
         VictoryCondition::Wonders,
+        VictoryCondition::Classic,
     ];
 
     pub fn label(self) -> &'static str {
@@ -127,6 +133,7 @@ impl VictoryCondition {
             VictoryCondition::Conquest => "Conquest",
             VictoryCondition::Territory => "Territory",
             VictoryCondition::Wonders => "Wonders",
+            VictoryCondition::Classic => "Classic",
         }
     }
 
@@ -139,6 +146,7 @@ impl VictoryCondition {
                 "Hold 60% of the settled land with 4 cities for 3 minutes"
             }
             VictoryCondition::Wonders => "Hold 6 wonders to win",
+            VictoryCondition::Classic => "Last capital, or lead by land or wonders for 3 minutes",
         }
     }
 
@@ -173,6 +181,8 @@ pub struct SkirmishSetup {
     /// How the match is won.
     #[serde(default)]
     pub victory: VictoryCondition,
+    #[serde(default)]
+    pub rules: crate::MatchRules,
     /// The empire and leader each human chose, in player order (player 1
     /// first); `None`, or a human past the list's end, leads none. The
     /// computer opponents' are drawn from the seed (`sim::rulers_of`),
@@ -198,6 +208,10 @@ pub struct SkirmishSetup {
     /// [`GameMap::for_match`]: crate::GameMap::for_match
     #[serde(default)]
     pub fair_starts: bool,
+    /// Which generator turns the seed into the terrain of this match.
+    /// Saves predating this field may already have fair starts.
+    #[serde(default)]
+    pub geography: Geography,
 }
 
 /// What a setting that is on unless switched off reads as when a file
@@ -221,10 +235,12 @@ impl SkirmishSetup {
             difficulty,
             extra_humans: 0,
             victory: VictoryCondition::Capital,
+            rules: crate::MatchRules::default(),
             rulers: Vec::new(),
             requirements: true,
             goals: true,
             fair_starts: true,
+            geography: Geography::Varied,
         }
     }
 
@@ -355,5 +371,9 @@ mod tests {
         assert!(SkirmishSetup::default().fair_starts);
         let old: SkirmishSetup = ron::from_str("(map: Islands, ai_opponents: 2)").unwrap();
         assert!(!old.fair_starts);
+        assert_eq!(old.geography, Geography::Original);
+        let latest: SkirmishSetup = ron::from_str("(fair_starts: true)").unwrap();
+        assert_eq!(latest.geography, Geography::Original);
+        assert_eq!(SkirmishSetup::default().geography, Geography::Varied);
     }
 }

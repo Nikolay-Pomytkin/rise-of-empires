@@ -787,7 +787,13 @@ fn briefing(ui: &mut Ui, world: &World, battle: &Battle, pending: bool, order: &
     }
 }
 
-pub(crate) fn mission(ctx: &egui::Context, battle: &Encounter, tick: u64, rate: u32) -> f32 {
+pub(crate) fn mission(
+    ctx: &egui::Context,
+    battle: &Encounter,
+    tick: u64,
+    rate: u32,
+    top: f32,
+) -> f32 {
     let message = match battle.hold_ticks_left(tick, rate) {
         Some(0) => "Retake and secure your capital.".to_owned(),
         Some(ticks) => {
@@ -801,9 +807,8 @@ pub(crate) fn mission(ctx: &egui::Context, battle: &Encounter, tick: u64, rate: 
         None => battle.objective_text().to_owned(),
     };
     let width = ctx.viewport_rect().width();
-    let y = crate::ui::top_bar_depth(width) + 10.;
     theme::map_label("conquest objective")
-        .anchor(Align2::CENTER_TOP, vec2(0., y))
+        .anchor(Align2::CENTER_TOP, vec2(0., top))
         .show(ctx, |ui| {
             theme::hud_frame().show(ui, |ui| {
                 ui.set_max_width((width * 0.48).clamp(190., 430.));
@@ -817,7 +822,7 @@ pub(crate) fn mission(ctx: &egui::Context, battle: &Encounter, tick: u64, rate: 
 
 pub(super) fn result(
     ctx: &egui::Context,
-    result: Option<&(bool, String)>,
+    result: Option<&(Outcome, String)>,
     error: Option<&str>,
 ) -> bool {
     let mut go = false;
@@ -831,8 +836,13 @@ pub(super) fn result(
         .show(ctx, |ui| {
             ui.set_width((ctx.viewport_rect().width() - 75.).clamp(220., 390.));
             ui.vertical_centered(|ui| {
-                if let Some((won, text)) = result {
-                    heading(ui, if *won { "Victory" } else { "Defeat" }, 29.);
+                if let Some((outcome, text)) = result {
+                    let title = match outcome {
+                        Outcome::Victory => "Victory",
+                        Outcome::Defeat => "Defeat",
+                        Outcome::Draw => "Draw",
+                    };
+                    heading(ui, title, 29.);
                     rule(ui);
                     note(ui, text, PARCHMENT);
                 } else {

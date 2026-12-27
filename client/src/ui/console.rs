@@ -266,9 +266,9 @@ fn submit(
                 .iter()
                 .find(|age| age.id == id)
                 .expect("parsed from these");
-            if session.runtime.as_ref().and_then(|r| r.encounter())
-                .is_some_and(|battle| age.order > u32::from(battle.final_age)) {
-                console.print("That age is beyond this campaign battle’s limit.".to_string(), palette::DANGER);
+            if session.info.as_ref()
+                .is_some_and(|info| age.order > u32::from(info.setup().rules.final_age)) {
+                console.print("That age is beyond the final age.".to_string(), palette::DANGER);
                 return;
             }
             // The sim ignores an age already passed; say so here.
@@ -335,7 +335,7 @@ fn submit(
             for text in [
                 format!("{GIVE_USAGE}: add to your stock"),
                 resource_list(),
-                format!("{AGE_USAGE}: go to that age, with all Library research up to it"),
+                format!("{AGE_USAGE}: complete Library tracks through that age, leaving projects to research"),
                 age_list(&ages),
                 format!("{FOG_USAGE}: show the whole map, or bring the fog of war back"),
                 format!("{FEEDBACK_USAGE} sends text and match details privately. Use retry-feedback after an error."),

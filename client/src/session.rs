@@ -48,8 +48,8 @@ pub struct BuildingWalls {
 /// the trees, peaks, fish and oil seeps on it, the unit, building and
 /// technology definitions, every player's borders and the roads.
 ///
-/// The client works all of it out for itself, the same way the sim does, so
-/// it is the same whether the sim runs here or on a server.
+/// A local skirmish takes its map from the sim. For a match on a server,
+/// the client works it out from the same setup and seed.
 pub struct MatchInfo {
     map: GameMap,
     /// The map's resource nodes, in id order. They never move or change, so
@@ -116,6 +116,20 @@ fn checked(requirements: &[shared::Requirement], holdings: &shared::Holdings) ->
         .collect()
 }
 
+/// A signature replaces exactly one tier. Keep its art key separate from
+/// the era used for sound, terrain, buildings and other units.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum UnitLook {
+    Era(u8),
+    Signature(shared::SignatureArt),
+}
+
+impl From<u8> for UnitLook {
+    fn from(era: u8) -> Self {
+        Self::Era(era)
+    }
+}
+
 /// How a player's things look and what their units are: the era of their
 /// age, and the tier research has brought each unit type to.
 #[derive(Debug, Clone, Default)]
@@ -126,6 +140,8 @@ struct Looks {
     /// The era each unit type is drawn in ([`MatchInfo::look_era`]), which
     /// is asked for several times a frame.
     drawn_in: [u8; UnitType::ALL.len()],
+    /// Resolved once per snapshot. Different lines can both have a signature.
+    signatures: [Option<shared::SignatureArt>; UnitType::ALL.len()],
 }
 
 impl Looks {
@@ -141,6 +157,7 @@ impl Looks {
             largest_city: CitySize::unlocked(&data.tech_tree, age),
             tiers,
             drawn_in: looks,
+            signatures: [None; UnitType::ALL.len()],
         }
     }
 }
@@ -163,9 +180,19 @@ impl MatchInfo {
     pub fn new(
         seed: u64,
         setup: &SkirmishSetup,
+        placed: (Vec<MapNode>, Vec<shared::MapRare>),
+    ) -> Self {
+        #[cfg(test)]
+        tests::MAPS_GENERATED.with(|count| count.set(count.get() + 1));
+        let map = GameMap::for_match(setup, seed, sim::WORLD_HALF_EXTENT as i32);
+        Self::on_map(map, setup, placed)
+    }
+
+    fn on_map(
+        map: GameMap,
+        setup: &SkirmishSetup,
         (mut nodes, mut rares): (Vec<MapNode>, Vec<shared::MapRare>),
     ) -> Self {
-        let map = GameMap::for_match(setup, seed, sim::WORLD_HALF_EXTENT as i32);
         nodes.sort_unstable_by_key(|node| node.id);
         rares.sort_unstable_by_key(|site| site.id);
         Self {
@@ -276,9 +303,20 @@ impl MatchInfo {
     /// A unit type as `owner` has it: at the tier their research has
     /// brought it to, as of the last snapshot.
     pub fn unit_def_of(&self, owner: Option<PlayerId>, unit: UnitType) -> Option<&sim::UnitDef> {
-        self.data
-            .unit_defs
-            .for_tier(unit, self.tier_of(owner, unit))
+        self.unit_at(owner, unit, self.tier_of(owner, unit))
+    }
+
+    /// Also used to preview the tiers on either side of an upgrade.
+    pub fn unit_at(
+        &self,
+        owner: Option<PlayerId>,
+        unit: UnitType,
+        tier: u8,
+    ) -> Option<&sim::UnitDef> {
+        match owner {
+            Some(owner) => self.data.unit_defs.for_player(owner, unit, tier),
+            None => self.data.unit_defs.for_tier(unit, tier),
+        }
     }
 
     /// The tier `owner` has `unit` at (1 for nobody's).
@@ -297,6 +335,27 @@ impl MatchInfo {
         looks.map_or_else(
             || drawn_in(&self.data, unit, 1, 1),
             |looks| looks.drawn_in[unit as usize],
+        )
+    }
+
+    pub fn signature_art(
+        &self,
+        owner: Option<PlayerId>,
+        unit: UnitType,
+        tier: u8,
+    ) -> Option<shared::SignatureArt> {
+        // Research can preview a tier the player has not reached yet.
+        let def = self.data.unit_defs.player_signature(owner?, unit, tier)?;
+        Some(def.signature.as_ref()?.art)
+    }
+
+    pub fn unit_look(&self, owner: Option<PlayerId>, unit: UnitType) -> UnitLook {
+        let Some(looks) = owner.and_then(|id| self.looks.get(&id)) else {
+            return UnitLook::Era(self.look_era(owner, unit));
+        };
+        looks.signatures[unit as usize].map_or(
+            UnitLook::Era(looks.drawn_in[unit as usize]),
+            UnitLook::Signature,
         )
     }
 
@@ -529,6 +588,13 @@ impl MatchInfo {
     /// center claims land, as far as its owner's research reaches and its
     /// city's castle pushes it, as in the sim's `territory_system`.
     pub(crate) fn observe(&mut self, snapshot: &WorldSnapshot) {
+        self.data.unit_defs.set_rulers(
+            &self.data.empires,
+            snapshot
+                .players
+                .iter()
+                .filter_map(|p| Some((p.id, p.ruler.as_ref()?))),
+        );
         // Every player's modifiers, once: their borders, era and tiers.
         let mods: BTreeMap<PlayerId, sim::Modifiers> = snapshot
             .players
@@ -548,7 +614,13 @@ impl MatchInfo {
                     .get(&player.id)
                     .map(|mods| mods.unit_tiers.clone())
                     .unwrap_or_default();
-                let looks = Looks::new(&self.data, &player.current_age.0, tiers);
+                let mut looks = Looks::new(&self.data, &player.current_age.0, tiers);
+                for def in self.data.unit_defs.player_signatures(player.id) {
+                    if looks.tiers.get(&def.unit_type).copied().unwrap_or(1) == def.tier {
+                        looks.signatures[def.unit_type as usize] =
+                            def.signature.as_ref().map(|s| s.art);
+                    }
+                }
                 (player.id, looks)
             })
             .collect();
@@ -954,7 +1026,8 @@ impl SimSession {
         info.chronicle = chronicle;
         match scene {
             "army_afloat" => place_army_on_water(info.map(), &mut snapshot),
-            "waterfront" | "streets" | "streets_ai" | "fleet" | "groves" => {} // Already placed on the actual map.
+            "waterfront" | "streets" | "streets_ai" | "fleet" | "signature_fleet"
+            | "signature_navy" | "groves" => {} // Already placed on the actual map.
             _ if crate::dev_capture::hud::in_a_match(scene) => {}
             _ => place_dev_capture_on_land(info.map(), &mut snapshot),
         }
@@ -1012,7 +1085,7 @@ impl SimSession {
         runtime.capture_snapshot();
         let snap = runtime.get_snapshot().cloned();
         let placed = (runtime.nodes().to_vec(), runtime.rares().to_vec());
-        let info = MatchInfo::new(seed, setup, placed);
+        let info = MatchInfo::on_map(runtime.map().clone(), setup, placed);
         *self = Self {
             runtime: Some(runtime),
             info: Some(info),
@@ -1187,8 +1260,8 @@ impl SimSession {
     /// Order `command` for the local player: stamped for the next tick of
     /// the local sim, or queued for the server, which stamps it itself.
     pub fn enqueue(&mut self, command: GameCommand) {
-        // A replay plays the orders it recorded, and no others.
-        if self.watching() {
+        // A replay plays only recorded orders. A draw is final.
+        if self.watching() || self.current.as_ref().is_some_and(WorldSnapshot::drawn) {
             return;
         }
         if self.remote && self.started || !self.remote && self.runtime.is_some() {
@@ -1218,6 +1291,18 @@ impl SimSession {
         self.current.as_ref().map_or(0, |snapshot| snapshot.tick)
     }
 
+    /// Orders run after the current snapshot. Once the last protected
+    /// tick has run, an order for the next tick can start a fight.
+    pub(crate) fn peace_ticks_left(&self) -> u64 {
+        self.info.as_ref().map_or(0, |info| {
+            info.setup()
+                .rules
+                .peace
+                .ticks(self.tick_rate)
+                .saturating_sub(self.tick())
+        })
+    }
+
     /// Spend `seconds` of frame time on whole ticks of the local sim, at
     /// most `most` in one frame, and set how far between the last two ticks
     /// the picture is.
@@ -1227,6 +1312,10 @@ impl SimSession {
     /// frame is one of those, and jumping to the newest tick on each made
     /// everything move in jerks.
     pub(crate) fn advance(&mut self, seconds: f32, most: u32) {
+        if self.current.as_ref().is_some_and(WorldSnapshot::drawn) {
+            self.alpha = 1.;
+            return;
+        }
         let step = 1.0 / self.tick_rate as f32;
         // A long stall is not made up: the match runs at most five ticks
         // behind the clock.
@@ -1511,6 +1600,7 @@ pub fn begin_match(
         // The scenes stand on the land as it was before fair starts.
         let mut skirmish = SkirmishSetup {
             fair_starts: false,
+            geography: shared::Geography::Original,
             ..setup.skirmish_setup()
         };
         let seed = if crate::dev_capture::air::is_air(&capture.scene) {
@@ -2080,6 +2170,30 @@ mod tests {
         let mut delta = protocol::diff(&before, after);
         delta.hash = Some(after.compute_hash());
         protocol::decode(&protocol::encode(&delta)).unwrap()
+    }
+
+    thread_local! {
+        /// Maps generated by MatchInfo itself, beyond the sim's.
+        pub(super) static MAPS_GENERATED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    fn a_local_skirmish_uses_the_sims_map_without_generating_another() {
+        let setup = SkirmishSetup {
+            map: shared::MapKind::Riverlands,
+            opening: shared::Opening::Random,
+            ..SkirmishSetup::against_ai(2, AiDifficulty::Hard)
+        };
+        let mut session = SimSession::default();
+        MAPS_GENERATED.set(0);
+        session.start_skirmish(DEFAULT_TICK_RATE, DEFAULT_SEED, &setup);
+        assert_eq!(MAPS_GENERATED.get(), 0);
+
+        let runtime = session.runtime.as_ref().unwrap();
+        let info = session.info.as_ref().unwrap();
+        assert_eq!(info.map().digest(), runtime.map().digest());
+        assert_eq!(info.nodes(), runtime.nodes());
+        assert_eq!(info.rares(), runtime.rares());
     }
 
     #[test]

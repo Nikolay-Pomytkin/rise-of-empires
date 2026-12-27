@@ -396,6 +396,7 @@ impl Store {
 mod tests {
     use super::*;
     use shared::{EmpireId, LeaderId};
+    use sim::conquest::Outcome;
 
     fn rome(starts: Starts) -> (Board, Run) {
         let board = Board::world(&EMPIRES).unwrap();
@@ -441,8 +442,13 @@ mod tests {
         let (mut other, checkpoint) = decode(&text, &board).unwrap();
         assert!(checkpoint.is_none());
         assert_eq!(other.campaign, run.campaign);
-        run.campaign.resolve(&board, pending, true).unwrap();
-        other.campaign.resolve(&board, pending, false).unwrap();
+        run.campaign
+            .resolve(&board, pending, Outcome::Victory)
+            .unwrap();
+        other
+            .campaign
+            .resolve(&board, pending, Outcome::Defeat)
+            .unwrap();
         assert_ne!(other.campaign.position, run.campaign.position);
         let (original, _) = decode(&text, &board).unwrap();
         assert_eq!(original.campaign.pending().unwrap().token, pending);
@@ -495,7 +501,7 @@ mod tests {
         let mut finished = run.clone();
         finished
             .campaign
-            .resolve(&board, pending.token, true)
+            .resolve(&board, pending.token, Outcome::Victory)
             .unwrap();
         rejected(&finished, &body);
         let mut stale = body.clone();

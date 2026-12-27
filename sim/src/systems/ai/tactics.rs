@@ -876,8 +876,10 @@ impl<'a> Turn<'a> {
             .filter(|t| self.shore(home.point(), t) != Shore::Closed)
             .map(|t| {
                 let held = self.held_by(t);
-                let decisive = self.rules.victory == VictoryCondition::Capital
-                    && self.view.capitals.get(&t.owner) == Some(&t.id);
+                let decisive = matches!(
+                    self.rules.victory,
+                    VictoryCondition::Capital | VictoryCondition::Classic
+                ) && self.view.capitals.get(&t.owner) == Some(&t.id);
                 let close = self.rival_close() == Some(t.owner);
                 let pull = match (decisive, close) {
                     (true, _) => CAPITAL_PULL,
@@ -944,7 +946,11 @@ impl<'a> Turn<'a> {
     pub(super) fn retake_the_capital(&mut self) -> bool {
         let last = self.towns().next().is_none();
         if self.profile.strategy == Strategy::Balanced
-            || !(last || self.rules.victory == VictoryCondition::Capital)
+            || !(last
+                || matches!(
+                    self.rules.victory,
+                    VictoryCondition::Capital | VictoryCondition::Classic
+                ))
         {
             return false;
         }

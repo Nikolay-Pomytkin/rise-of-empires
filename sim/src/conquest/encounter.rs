@@ -5,14 +5,14 @@
 use bevy_ecs::{prelude::*, system::RunSystemOnce};
 use serde::{Deserialize, Serialize};
 use shared::{
-    AiDifficulty, BuildingType, EntityId, GameCommand, MapKind, Opening, PlayerId, Ruler,
-    SkirmishSetup, StateHasher, UnitType, VictoryCondition,
+    AiDifficulty, BuildingType, EntityId, GameCommand, MapKind, MatchRules, Opening, PlayerId,
+    Ruler, SkirmishSetup, StateHasher, UnitType, VictoryCondition,
 };
 
 use super::{battle_ages, Expedition, Neutral, Route, Target};
 use crate::{
     rng::SplitMix, systems, EntityIdGenerator, GameData, PlayerModifiers, SavedMatch, SimRuntime,
-    SimWorld, TechTree, WorldMap,
+    SimWorld, WorldMap,
 };
 
 const HOLD_SECONDS: u64 = 240;
@@ -83,6 +83,8 @@ impl Encounter {
         let data = &*DATA;
         let (start, end) = battle_ages(&data.tech_tree, completed_turns);
         let mut setup = SkirmishSetup::against_ai(1, difficulty);
+        setup.rules.start_age = start.order as u8;
+        setup.rules.final_age = end.order as u8;
         (setup.map, setup.opening) = battlefield(expedition, objective);
         setup.rulers.push(Some(ruler.clone()));
         if let Some(empire) = rival {
@@ -116,11 +118,11 @@ impl Encounter {
             (attackers, defenders)
         };
         let encounter = Self {
+            start_age: setup.rules.start_age,
+            final_age: setup.rules.final_age,
             setup,
             seed,
             token,
-            start_age: start.order as u8,
-            final_age: end.order as u8,
             objective,
             defending,
             human_troops,
@@ -152,13 +154,12 @@ impl Encounter {
         let (mut runtime, bases) = SimRuntime::start_match(tick_rate, self.seed, &self.setup);
         let world = runtime.app.world_mut();
         self.validate(world.resource::<GameData>())?;
-        self.install(world);
-        world
-            .run_system_once(starting_research)
-            .map_err(|e| e.to_string())?;
-        world
-            .run_system_once(systems::town_hit_points_system)
-            .map_err(|e| e.to_string())?;
+        world.insert_resource(self.clone());
+        if self.objective == Objective::Settle {
+            world
+                .run_system_once(settlement_supplies)
+                .map_err(|e| e.to_string())?;
+        }
         world
             .run_system_once(systems::obstacle_system)
             .map_err(|e| e.to_string())?;
@@ -198,7 +199,13 @@ impl Encounter {
             .find(|a| a.order == u32::from(self.start_age))
             .ok_or("Unknown campaign age.")?;
         let end = data.tech_tree.next_age(&age.id).unwrap_or(age);
-        if self.setup.extra_humans != 0
+        let rules = MatchRules {
+            start_age: self.start_age,
+            final_age: self.final_age,
+            ..Default::default()
+        };
+        if self.setup.rules != rules
+            || self.setup.extra_humans != 0
             || self.setup.ai_opponents != 1
             || self.setup.victory != VictoryCondition::Capital
             || !AiDifficulty::ALL.contains(&self.setup.difficulty)
@@ -240,19 +247,6 @@ impl Encounter {
         Ok(())
     }
 
-    pub(crate) fn install(&self, world: &mut World) {
-        let mut ai = world.resource_mut::<systems::AiPlayers>();
-        ai.limit_ages(self.final_age);
-        world.insert_resource(self.clone());
-    }
-
-    /// Check when ordering research and again when a queue completes.
-    pub(crate) fn blocks(&self, tree: &TechTree, id: &str) -> bool {
-        tree.get_age(id)
-            .or_else(|| tree.get_tech(id).map(|tech| tree.age_of_tech(tech)))
-            .is_some_and(|age| age.order > u32::from(self.final_age))
-    }
-
     pub(crate) fn hash_into(&self, h: &mut StateHasher) {
         h.u64(self.seed);
         h.u64(self.token);
@@ -290,34 +284,19 @@ fn battlefield(expedition: &Expedition, objective: Objective) -> (MapKind, Openi
     }
 }
 
-fn starting_research(
-    encounter: Res<Encounter>,
+// The match setup has already granted earlier discoveries to both sides.
+fn settlement_supplies(
     data: Res<GameData>,
     mut world: ResMut<SimWorld>,
     mut modifiers: ResMut<PlayerModifiers>,
 ) {
-    let tree = &data.tech_tree;
-    let age = tree
-        .ages
-        .iter()
-        .find(|a| a.order == u32::from(encounter.start_age))
-        .expect("validated age");
-    for state in world.players.values_mut() {
-        systems::complete_research(state, &age.id, &data, &mut modifiers);
-        for tech in tree
-            .techs
-            .iter()
-            .filter(|tech| tree.age_of_tech(tech).order < age.order)
-        {
-            systems::complete_research(state, &tech.id, &data, &mut modifiers);
-        }
-        if state.id == PlayerId::PLAYER_1 && encounter.objective == Objective::Settle {
-            systems::complete_research(state, "civic_1", &data, &mut modifiers);
-            if let Some(city) = data.building_defs.for_type(BuildingType::TownCenter) {
-                state.resources.wood = state.resources.wood.max(city.cost.wood);
-                state.resources.stone = state.resources.stone.max(city.cost.stone);
-            }
-        }
+    let state = world
+        .get_player_mut(PlayerId::PLAYER_1)
+        .expect("campaign player");
+    systems::complete_research(state, "civic_1", &data, &mut modifiers);
+    if let Some(city) = data.building_defs.for_type(BuildingType::TownCenter) {
+        state.resources.wood = state.resources.wood.max(city.cost.wood);
+        state.resources.stone = state.resources.stone.max(city.cost.stone);
     }
 }
 
@@ -607,6 +586,53 @@ mod tests {
     }
 
     #[test]
+    fn an_information_age_checkpoint_keeps_modern_signatures_and_leaves_projects_to_earn() {
+        for defending in [false, true] {
+            let battle = plan("italy", "gaul", 21, defending);
+            let mut game = battle.start(20).unwrap();
+            let mut resumed = SimRuntime::restore(&game.save().unwrap()).unwrap();
+            for runtime in [&mut game, &mut resumed] {
+                let data = runtime.app.world().resource::<GameData>();
+                let view = snapshot(runtime);
+                for player in &view.players {
+                    let empire = &player.ruler.as_ref().unwrap().empire;
+                    let signature = &data.unit_defs.signatures(empire)[1];
+                    let soldier = view
+                        .entities
+                        .iter()
+                        .find(|e| {
+                            e.owner == Some(player.id)
+                                && e.entity_type == EntityType::Unit(signature.unit_type)
+                        })
+                        .unwrap();
+                    assert_eq!(soldier.health, Some((signature.hp, signature.hp)));
+                    assert!(!data
+                        .tech_tree
+                        .projects_unlocked(&player.current_age.0, &player.researched_techs));
+                }
+                runtime.enqueue_for_next_tick(
+                    ME,
+                    0,
+                    vec![GameCommand::ReachAge {
+                        age: AgeId::new("information_age"),
+                    }],
+                );
+                runtime.step();
+                let player = &snapshot(runtime).players[0];
+                assert!(runtime.tech_tree().can_research(
+                    "automation",
+                    &player.current_age.0,
+                    &player.researched_techs
+                ));
+            }
+            assert_eq!(
+                snapshot(&game).compute_hash(),
+                snapshot(&resumed).compute_hash()
+            );
+        }
+    }
+
+    #[test]
     fn an_over_limit_library_order_is_free_and_an_inherited_queue_cannot_bypass_the_cap() {
         let mut runtime = plan("italy", "gaul", 0, false).start(20).unwrap();
         runtime
@@ -750,6 +776,41 @@ mod tests {
     }
 
     #[test]
+    fn the_final_missile_preempts_a_hold_victory_even_across_a_checkpoint() {
+        let battle = plan("italy", "rhine", 21, false);
+        let mut game = battle.start(20).unwrap();
+        let deadline = HOLD_SECONDS * 20;
+        {
+            let mut world = game.sim_world_mut();
+            world.missiles.fired = shared::launch_limit(2) as u8;
+            world.missiles.strikes.push(shared::Strike {
+                owner: ME,
+                silo: EntityId(9999),
+                impact: deadline + 1,
+                target: (0, 0),
+            });
+        }
+        step_to(&mut game, deadline);
+        assert!(snapshot(&game)
+            .players
+            .iter()
+            .all(|p| p.status == PlayerStatus::Playing));
+        let mut resumed = SimRuntime::restore(&game.save().unwrap()).unwrap();
+        for runtime in [&mut game, &mut resumed] {
+            runtime.step();
+            assert!(snapshot(runtime)
+                .players
+                .iter()
+                .all(|p| p.status == PlayerStatus::Draw));
+            assert!(snapshot(runtime).drawn());
+        }
+        assert_eq!(
+            snapshot(&game).compute_hash(),
+            snapshot(&resumed).compute_hash()
+        );
+    }
+
+    #[test]
     fn the_deadline_does_not_save_a_captured_capital_or_a_resignation() {
         let battle = plan("japan", "indies", 0, false);
         let mut runtime = battle.start(20).unwrap();
@@ -827,7 +888,15 @@ mod tests {
         save.players[0].ruler = ruler;
         save.players[0].current_age = AgeId::new("ancient_age");
         assert!(SimRuntime::restore(&save).is_err());
-        let mut regular = SimRuntime::start_match(20, battle.seed, &battle.setup).0;
+        let mut regular = SimRuntime::start_match(
+            20,
+            battle.seed,
+            &SkirmishSetup {
+                rules: MatchRules::default(),
+                ..battle.setup.clone()
+            },
+        )
+        .0;
         assert_eq!(regular.encounter(), None);
         let text = ron::ser::to_string(&regular.save().unwrap()).unwrap();
         assert!(!text.contains("encounter:"));
@@ -836,10 +905,13 @@ mod tests {
             ME,
             0,
             vec![GameCommand::ReachAge {
-                age: AgeId::new("medieval_age"),
+                age: AgeId::new("industrial_age"),
             }],
         );
         resumed.step();
-        assert_eq!(snapshot(&resumed).players[0].current_age.0, "medieval_age");
+        assert_eq!(
+            snapshot(&resumed).players[0].current_age.0,
+            "industrial_age"
+        );
     }
 }

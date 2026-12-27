@@ -126,6 +126,7 @@ ASSETS_CFG = {
     },
     # Aircraft (blender/industrial_air.py, modern_air.py).
     "airfield": ("buildings", 6, 0.0, 2.5),
+    "missile_silo": ("buildings", 6, 0.0, 1.5),
     "anti_air_gun": ("buildings", 5, 0.0, 1.0),
     "anti_air_gun_pit": ("buildings", 5, 0.0, 1.0),
     "scaffold_2": ("buildings", 3, 0.0, 1.0),
@@ -376,6 +377,16 @@ UNIT_CFG = {
 for _role in ("infantry", "cavalry", "archer", "mounted_archer"):
     for _culture in CULTURES:
         UNIT_CFG[f"{_role}_{_culture}"] = UNIT_CFG[_role]
+for _key in (
+    "infantry_romans", "infantry_greeks", "infantry_japanese", "infantry_spanish",
+    "archer_british", "archer_chinese", "archer_russians", "cavalry_french", "warship_koreans",
+    "infantry_bersagliere", "infantry_evzone", "archer_legion_gunner",
+    "catapult_type63", "trebuchet_k9", "warship_churruca",
+):
+    UNIT_CFG[_key] = UNIT_CFG[_key.split("_")[0]]
+UNIT_CFG["heavy_warship_yamato"] = UNIT_CFG["heavy_warship"]
+for _key in ("cavalry_churchill", "cavalry_t34"):
+    UNIT_CFG[_key] = UNIT_CFG["cavalry_modern"]
 # Aircraft (blender/aircraft.py): nothing on the map stands before one in the
 # air, so they have no silhouettes, and the frames of their clips are not
 # steps in time. Each also gets the shape of its shadow (`planform`).
@@ -1015,7 +1026,7 @@ def citizen_sheets(raw, key, info, ss, density, kuwahara=CITIZEN_KUWAHARA, shado
     # Siege engines have no boat of their own. On the water the client plays
     # `row`, which is the one ship sheet kept for that (`afloat_row`).
     base, _era = strip_era(key)
-    if base in ("catapult", "trebuchet"):
+    if base in ("catapult", "trebuchet", "catapult_type63", "trebuchet_k9"):
         sheets["row"] = {
             "frames": 8,
             "fps": 8.0,

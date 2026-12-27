@@ -832,6 +832,7 @@ fn outcome_words(
 ) -> (&'static str, egui::Color32) {
     match outcome {
         Outcome::Won => ("Won", palette::BONUS),
+        Outcome::Draw => ("Draw", palette::GOLD),
         Outcome::Defeated if resigned => ("Resigned", palette::DANGER),
         Outcome::Defeated => ("Defeated", palette::DANGER),
         Outcome::Left => ("Left", super::play_menu::MUTED),

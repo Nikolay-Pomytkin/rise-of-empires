@@ -12,7 +12,7 @@ mod tests;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass, EguiTextureHandle};
 use shared::{AiDifficulty, EmpireId, Ruler};
-use sim::conquest::{encounter::Encounter, Battle, Board, Campaign, Position, Starts};
+use sim::conquest::{encounter::Encounter, Battle, Board, Campaign, Outcome, Position, Starts};
 use sim::EmpireData;
 
 use crate::{
@@ -52,7 +52,7 @@ pub(crate) struct Conquest {
     before_battle: Option<GameSetupData>,
     returning: bool,
     /// Once the result is known, persist it before displaying the debrief.
-    resolved: Option<(bool, String)>,
+    resolved: Option<(Outcome, String)>,
     leaving: bool,
     dialog: Option<files::Dialog>,
 }
@@ -123,6 +123,14 @@ impl Run {
         )
     }
 
+    // A checkpoint keeps the generator it started with. All other choices,
+    // including the route, rulers and ages, still come from this expedition.
+    fn pending_on(&self, geography: shared::Geography) -> Result<Encounter, String> {
+        let mut expected = self.pending()?;
+        expected.setup.geography = geography;
+        Ok(expected)
+    }
+
     fn start(&self) -> Result<Loaded, String> {
         let battle = self.pending()?;
         let runtime = battle.start(DEFAULT_TICK_RATE)?;
@@ -140,8 +148,19 @@ impl Run {
     /// A changed battlefield can be fought from the same expedition on
     /// the board. A mismatched or corrupt checkpoint cannot.
     fn resume(&self, save: SaveBody) -> Result<Option<Loaded>, String> {
-        let sim = save.sim;
-        if sim.encounter.as_ref() != Some(&self.pending()?) {
+        let mut sim = save.sim;
+        let expected = self.pending_on(sim.setup.geography)?;
+        // Before custom rules the ages lived only on the encounter. Restore
+        // them before starting the sim and constructing the HUD's MatchInfo.
+        if sim.setup.geography == shared::Geography::Original
+            && sim.setup.rules == shared::MatchRules::default()
+        {
+            if let Some(saved) = sim.encounter.as_mut().filter(|e| e.setup == sim.setup) {
+                saved.setup.rules = expected.setup.rules;
+                sim.setup.rules = expected.setup.rules;
+            }
+        }
+        if sim.encounter.as_ref() != Some(&expected) {
             return Err("The battle orders and campaign do not match.".into());
         }
         let runtime = match sim::SimRuntime::restore(&sim) {
@@ -355,7 +374,7 @@ impl World {
         Ok(())
     }
 
-    fn resolve(&mut self, session: &SimSession) -> Result<(bool, String), String> {
+    fn resolve(&mut self, session: &SimSession) -> Result<(Outcome, String), String> {
         let run = self.run.as_mut().ok_or("No campaign is open.")?;
         let encounter = session
             .runtime
@@ -365,7 +384,7 @@ impl World {
         if session.remote
             || session.watching()
             || session.seed != encounter.seed
-            || &run.pending()? != encounter
+            || &run.pending_on(encounter.setup.geography)? != encounter
         {
             return Err("This result belongs to a different campaign battle.".into());
         }
@@ -380,22 +399,27 @@ impl World {
                     .find(|p| p.id == shared::PlayerId::PLAYER_1)
             })
             .map(|p| p.status);
-        let won = match status {
-            Some(shared::PlayerStatus::Won) => true,
-            Some(shared::PlayerStatus::Defeated) => false,
+        let outcome = match status {
+            Some(shared::PlayerStatus::Won) => Outcome::Victory,
+            Some(shared::PlayerStatus::Defeated) => Outcome::Defeat,
+            Some(shared::PlayerStatus::Draw) => Outcome::Draw,
             _ => return Err("The battle is still in progress.".into()),
         };
         let pending = run.campaign.pending().ok_or("No battle is pending.")?;
         let target = &self.board.provinces()[&pending.expedition.to].name;
-        let effect = match (pending.defending, won) {
-            (true, true) => format!("Your army held {target}."),
-            (true, false) => format!("Your empire lost {target}."),
-            (false, true) => format!("You took {target}."),
-            (false, false) => format!("Your expedition to {target} failed."),
+        let effect = match (pending.defending, outcome) {
+            (_, Outcome::Draw) => {
+                format!("Neither side took ground at {target}. Both armies remain in place.")
+            }
+            (true, Outcome::Victory) => format!("Your army held {target}."),
+            (true, Outcome::Defeat) => format!("Your empire lost {target}."),
+            (false, Outcome::Victory) => format!("You took {target}."),
+            (false, Outcome::Defeat) => format!("Your expedition to {target} failed."),
         };
-        run.campaign.resolve(&self.board, encounter.token, won)?;
+        run.campaign
+            .resolve(&self.board, encounter.token, outcome)?;
         self.orient();
-        Ok((won, effect))
+        Ok((outcome, effect))
     }
 }
 
