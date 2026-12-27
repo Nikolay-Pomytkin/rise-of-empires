@@ -106,7 +106,7 @@ The apps aren't code-signed by a paid certificate yet: Windows SmartScreen and m
 
 Choose **Conquest** on the main menu for a campaign across 38 provinces. Select any empire from its capital or cycle through the rulers. Historical starts put the empires in their homelands. Shuffled starts spread them around the world.
 
-Select an army and an adjacent province to preview a battle. You can make one attack each turn and move one army through friendly land. Your armies, tribute and territory carry over. Each real-time battle starts fresh in the current world age and allows at most one advance. If the last missile ends the battle in a draw, the attack is spent and both armies stay in place. Take every rival capital to win.
+Select an army and an adjacent province to preview a battle. You can make one attack each turn and move one army through friendly land. Your armies, tribute, territory and unused bonus cards carry over. The first direct capture of a province earns a card. Use one before a battle or spend Engineers to build a free fort. Watch rival moves on the map or press **Space** to skip to the next decision. Each real-time battle starts fresh in the current world age and allows at most one advance. If the last missile ends the battle in a draw, the attack is spent and both armies stay in place. Take every rival capital to win.
 
 Use **Save** on the map or **Save Game** during a paused battle to keep a checkpoint. Return through **Conquest** to load it. The [campaign guide](docs/conquest.md) covers routes, rewards and a first expedition as Rome.
 

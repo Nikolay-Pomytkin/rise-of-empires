@@ -14,7 +14,8 @@ mod position;
 mod strategy;
 pub use position::{Expedition, Position, Target};
 pub use strategy::{
-    reward, Battle, Campaign, Instant, Outcome, Reward, FORTIFY_COST, RECRUIT_COST,
+    reward, Action, Battle, Campaign, Card, Instant, Outcome, Reward, TurnEvent, FORTIFY_COST,
+    RECRUIT_COST,
 };
 
 pub const TURNS_PER_AGE: u32 = 3;
