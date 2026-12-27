@@ -83,6 +83,34 @@
     "directions": 8,
     "density": 1.5
   },
+  "sprites/units/archer_british_{anim}_{layer}.png": {
+    "frames": 8,
+    "fps": 13,
+    "frame": [
+      152,
+      128
+    ],
+    "anchor": [
+      70.6,
+      33.8
+    ],
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/archer_chinese_{anim}_{layer}.png": {
+    "frames": 8,
+    "fps": 13,
+    "frame": [
+      141,
+      116
+    ],
+    "anchor": [
+      66.6,
+      32.8
+    ],
+    "directions": 8,
+    "density": 1.5
+  },
   "sprites/units/archer_industrial_{anim}_{layer}.png": {
     "frames": 8,
     "fps": 13,
@@ -93,6 +121,20 @@
     "anchor": [
       65.6,
       30.8
+    ],
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/archer_legion_gunner_{anim}_{layer}.png": {
+    "frames": 8,
+    "fps": 13,
+    "frame": [
+      148,
+      116
+    ],
+    "anchor": [
+      66.6,
+      29.8
     ],
     "directions": 8,
     "density": 1.5
@@ -167,6 +209,20 @@
     "directions": 8,
     "density": 1.5
   },
+  "sprites/units/archer_russians_{anim}_{layer}.png": {
+    "frames": 8,
+    "fps": 13,
+    "frame": [
+      141,
+      122
+    ],
+    "anchor": [
+      65.6,
+      37.8
+    ],
+    "directions": 8,
+    "density": 1.5
+  },
   "sprites/units/cavalry_{anim}_{layer}.png": {
     "frames": 8,
     "fps": 13,
@@ -236,6 +292,20 @@
     ],
     "directions": 8,
     "density": 1.5
+  },
+  "sprites/units/cavalry_french_{anim}_{layer}.png": {
+    "frames": 8,
+    "fps": 13,
+    "frame": [
+      256,
+      204
+    ],
+    "anchor": [
+      120.73513513513512,
+      60.94177215189873
+    ],
+    "directions": 8,
+    "density": 1.2972972972972974
   },
   "sprites/units/cavalry_industrial_{anim}_{layer}.png": {
     "frames": 8,
@@ -489,6 +559,48 @@
     "directions": 8,
     "density": 1.5
   },
+  "sprites/units/infantry_bersagliere_{anim}_{layer}.png": {
+    "frames": 8,
+    "fps": 13,
+    "frame": [
+      147,
+      125
+    ],
+    "anchor": [
+      67.6,
+      37.8
+    ],
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/infantry_evzone_{anim}_{layer}.png": {
+    "frames": 8,
+    "fps": 13,
+    "frame": [
+      125,
+      108
+    ],
+    "anchor": [
+      59.6,
+      31.8
+    ],
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/infantry_greeks_{anim}_{layer}.png": {
+    "frames": 8,
+    "fps": 13,
+    "frame": [
+      224,
+      186
+    ],
+    "anchor": [
+      107.6,
+      58.8
+    ],
+    "directions": 8,
+    "density": 1.5
+  },
   "sprites/units/infantry_industrial_{anim}_{layer}.png": {
     "frames": 8,
     "fps": 13,
@@ -499,6 +611,20 @@
     "anchor": [
       67.6,
       32.8
+    ],
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/infantry_japanese_{anim}_{layer}.png": {
+    "frames": 8,
+    "fps": 13,
+    "frame": [
+      172,
+      145
+    ],
+    "anchor": [
+      85.6,
+      45.8
     ],
     "directions": 8,
     "density": 1.5
@@ -572,6 +698,34 @@
     ],
     "directions": 8,
     "density": 1.5
+  },
+  "sprites/units/infantry_romans_{anim}_{layer}.png": {
+    "frames": 8,
+    "fps": 13,
+    "frame": [
+      136,
+      115
+    ],
+    "anchor": [
+      64.6,
+      35.8
+    ],
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/infantry_spanish_{anim}_{layer}.png": {
+    "frames": 8,
+    "fps": 13,
+    "frame": [
+      256,
+      203
+    ],
+    "anchor": [
+      123.53594306049821,
+      65.36053811659193
+    ],
+    "directions": 8,
+    "density": 1.3665480427046264
   },
   "sprites/units/merchant_{anim}_{layer}.png": {
     "frames": 8,

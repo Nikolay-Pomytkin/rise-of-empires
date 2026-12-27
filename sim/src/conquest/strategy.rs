@@ -60,6 +60,14 @@ pub enum Instant {
     Overrun,
 }
 
+/// The result from the perspective of the human in seat one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Outcome {
+    Victory,
+    Defeat,
+    Draw,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Battle {
     pub token: u64,
@@ -407,7 +415,7 @@ impl Campaign {
                 .is_some_and(|now| self.forecast(now) == *battle)
     }
 
-    pub fn resolve(&mut self, board: &Board, token: u64, human_won: bool) -> Result<(), String> {
+    pub fn resolve(&mut self, board: &Board, token: u64, outcome: Outcome) -> Result<(), String> {
         if !self
             .pending()
             .is_some_and(|b| b.token == token && self.current(board, b))
@@ -415,8 +423,15 @@ impl Campaign {
             return Err("This result does not match the pending battle.".into());
         }
         let battle = self.pending.take().unwrap();
-        let won = human_won != battle.defending;
-        self.finish(board, &battle, won);
+        match outcome {
+            Outcome::Victory => self.finish(board, &battle, !battle.defending),
+            Outcome::Defeat => self.finish(board, &battle, battle.defending),
+            Outcome::Draw => {
+                // The attack is spent. Neither army moves or disbands.
+                let name = &board.provinces[&battle.expedition.to].name;
+                self.record(format!("The battle for {name} ended in a draw."));
+            }
+        }
         if battle.defending {
             self.rivals(board, Some(&battle.expedition.attacker));
         }
@@ -428,7 +443,12 @@ impl Campaign {
             .pending()
             .filter(|b| b.defending)
             .ok_or("Automatic resolution is only available on defense.")?;
-        self.resolve(board, battle.token, !battle.attacker_wins())
+        let outcome = if battle.attacker_wins() {
+            Outcome::Defeat
+        } else {
+            Outcome::Victory
+        };
+        self.resolve(board, battle.token, outcome)
     }
 
     fn finish(&mut self, board: &Board, battle: &Battle, captured: bool) {

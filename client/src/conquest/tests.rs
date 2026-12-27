@@ -93,13 +93,96 @@ fn expedition_resume_and_result_follow_the_actual_local_player_once() {
         resumed.remote = true;
         assert!(world.resolve(&resumed).is_err());
         resumed.remote = false;
-        assert_eq!(world.resolve(&resumed).unwrap().0, won);
+        assert_eq!(
+            world.resolve(&resumed).unwrap().0,
+            if won {
+                Outcome::Victory
+            } else {
+                Outcome::Defeat
+            }
+        );
         assert!(world.resolve(&resumed).is_err());
         let c = &world.run.as_ref().unwrap().campaign;
         assert_eq!(c.position.owner("gaul") == Some(&c.human), won);
         assert!(c.attack_used());
         c.validate(&world.board).unwrap();
     }
+}
+
+#[test]
+fn a_final_missile_in_a_checkpoint_returns_a_draw_to_the_board_once() {
+    let mut world = roman();
+    world.run.as_mut().unwrap().campaign.completed_turns = 21;
+    world.select("gaul".into(), true);
+    world.play(Order::Attack).unwrap();
+    let run = world.run.as_ref().unwrap();
+    let position = run.campaign.position.clone();
+    let mut sim = run.start().unwrap().runtime.save().unwrap();
+    sim.missiles.fired = shared::launch_limit(2) as u8;
+    sim.missiles.strikes.push(shared::Strike {
+        owner: PlayerId::PLAYER_2,
+        silo: shared::EntityId(9999),
+        target: (0, 0),
+        impact: sim.tick + 1,
+    });
+    let mut session = SimSession::default();
+    let save = SaveBody {
+        sim,
+        view: default(),
+    };
+    session.start_saved(run.resume(save).unwrap().unwrap());
+    assert!(world.resolve(&session).is_err());
+    session.advance(0.25, 5);
+    assert!(session.current.as_ref().unwrap().drawn());
+    assert_eq!(world.resolve(&session).unwrap().0, Outcome::Draw);
+    assert!(world.resolve(&session).is_err());
+    let campaign = &world.run.as_ref().unwrap().campaign;
+    assert_eq!(campaign.position, position);
+    assert!(campaign.attack_used() && campaign.pending().is_none());
+    campaign.validate(&world.board).unwrap();
+    world.play(Order::End).unwrap();
+}
+
+#[test]
+fn an_older_checkpoint_keeps_its_geography_and_regains_the_campaign_limits() {
+    let mut world = roman();
+    world.run.as_mut().unwrap().campaign.completed_turns = 6;
+    world.select("gaul".into(), true);
+    world.play(Order::Attack).unwrap();
+    let run = world.run.as_ref().unwrap();
+    let mut plan = run.pending().unwrap();
+    assert_eq!(plan.setup.geography, shared::Geography::Varied);
+    plan.setup.geography = shared::Geography::Original;
+    let mut sim = plan.start(DEFAULT_TICK_RATE).unwrap().save().unwrap();
+    // Earlier checkpoints omitted both new fields from each setup.
+    let setup = ron::to_string(&sim.setup)
+        .unwrap()
+        .replace(
+            &format!("rules:{},", ron::to_string(&sim.setup.rules).unwrap()),
+            "",
+        )
+        .replace(",geography:Original", "");
+    sim.setup = ron::from_str(&setup).unwrap();
+    assert_eq!(sim.setup.rules, shared::MatchRules::default());
+    sim.encounter.as_mut().unwrap().setup = sim.setup.clone();
+    let save = SaveBody {
+        sim,
+        view: default(),
+    };
+    let mut session = SimSession::default();
+    session.start_saved(run.resume(save).unwrap().unwrap());
+    assert_eq!(session.info.as_ref().unwrap().setup(), &plan.setup);
+    session.enqueue(GameCommand::ReachAge {
+        age: shared::AgeId::new("industrial_age"),
+    });
+    session.advance(0.25, 5);
+    assert_eq!(
+        session.current.as_ref().unwrap().players[0].current_age.0,
+        "medieval_age"
+    );
+    session.enqueue(GameCommand::Resign);
+    session.advance(0.25, 5);
+    assert_eq!(world.resolve(&session).unwrap().0, Outcome::Defeat);
 }
 
 #[test]
@@ -148,7 +231,14 @@ fn a_reloaded_capital_defense_returns_to_the_interrupted_turn() {
             )]);
         session.advance(0.25, 5);
         let held = winner == PlayerId::PLAYER_1;
-        assert_eq!(world.resolve(&session).unwrap().0, held);
+        assert_eq!(
+            world.resolve(&session).unwrap().0,
+            if held {
+                Outcome::Victory
+            } else {
+                Outcome::Defeat
+            }
+        );
         assert!(world.resolve(&session).is_err());
         let c = &world.run.as_ref().unwrap().campaign;
         assert_eq!(c.defeated(), !held);
@@ -259,6 +349,13 @@ fn a_battle_borrows_the_session_and_gives_back_the_last_skirmish_options() {
         difficulty: AiDifficulty::Hard,
         ai_opponents: 4,
         quick_battle: true,
+        victory: shared::VictoryCondition::Classic,
+        rules: shared::MatchRules {
+            start_age: 7,
+            fast_economy: true,
+            peace: shared::Peace::TenMinutes,
+            ..default()
+        },
         seed: 485,
         ..default()
     };
@@ -272,7 +369,7 @@ fn a_battle_borrows_the_session_and_gives_back_the_last_skirmish_options() {
         .insert_resource(Conquest {
             world: Some(world),
             order: Some(Order::Fight),
-            resolved: Some((false, "Earlier battle".into())),
+            resolved: Some((Outcome::Defeat, "Earlier battle".into())),
             ..default()
         })
         .add_plugins(ConquestPlugin);
@@ -292,6 +389,16 @@ fn a_battle_borrows_the_session_and_gives_back_the_last_skirmish_options() {
         .take()
         .unwrap();
     assert!(load.runtime.encounter().is_some());
+    assert_eq!(load.setup.human_count(), 1);
+    assert_eq!(load.setup.ai_count(), 1);
+    assert_eq!(load.setup.victory, shared::VictoryCondition::Capital);
+    assert_eq!(
+        load.setup.rules,
+        shared::MatchRules {
+            final_age: 2,
+            ..default()
+        }
+    );
     let mut session = SimSession::default();
     session.start_saved(load);
     assert!(!app.world().resource::<GameSetupData>().quick_battle);
@@ -407,7 +514,7 @@ fn restart_during_a_battle_and_after_capturing_a_capital() {
                     GameCommand::Resign,
                 )]);
             session.advance(0.25, 5);
-            assert!(world.resolve(&session).unwrap().0);
+            assert_eq!(world.resolve(&session).unwrap().0, Outcome::Victory);
             world.remember();
             assert!(world.warning.is_none());
             world.select("rhine".into(), true);

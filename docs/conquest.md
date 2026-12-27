@@ -1,6 +1,6 @@
 # Conquest campaign
 
-**Playable draft.** Choose **Conquest** on the main menu. Pick a ruler and a starting position, then choose **Begin campaign**. You can also load a named save or continue the last campaign. The existing Conquest victory condition still means taking every city in a single skirmish.
+Choose **Conquest** on the main menu. Pick a ruler and a starting position, then choose **Begin campaign**. You can also load a named save or continue the last campaign. The existing Conquest victory condition still means taking every city in a single skirmish.
 
 ![Historical starting positions with Rome selected](menu/conquest-world.webp)
 
@@ -76,10 +76,11 @@ Each turn gives you one attack and one move through connected friendly provinces
 | Fortify | Spend 8 tribute to add two defense here. Bastion provinces add one defense. |
 | Strength | An army contributes two, as does each adjacent reinforcing army. A held province has one base defense and a capital adds two. |
 | Enter battle | The strength forecast changes the soldiers deployed at the start. Towns, units, resources and ongoing research are local to the battle. |
+| Missile draw | The final launch takes precedence over battle objectives. A draw spends the attack and leaves armies, forts and ownership unchanged. On defense the remaining rivals finish their turns. |
 | Auto defend | The displayed percentage applies to automatic resolution only. The seeded outcome survives a reload. |
 | Rival pressure | Rivals wait two full turns before attacking empires and six before attacking capitals. You face at most one invasion in a round, followed by a round without an invasion. |
 
-The [strategic rules](../sim/src/conquest/strategy.rs) use empire IDs. The [battle](../sim/src/conquest/encounter.rs) always gives seat one to the human, including during a defense. A campaign battle owns its age ceiling, opening deployment and objective. The match server and ordinary skirmishes never receive a campaign.
+The [strategic rules](../sim/src/conquest/strategy.rs) use empire IDs. The [battle](../sim/src/conquest/encounter.rs) always gives seat one to the human, including during a defense. Each battle sets its starting and final ages through the same rules as a custom match. The campaign chooses the rulers, terrain, deployment and objective. Skirmish settings stay separate. The match server and ordinary skirmishes never receive a campaign.
 
 ## Checkpoints
 
@@ -92,7 +93,7 @@ The [strategic rules](../sim/src/conquest/strategy.rs) use empire IDs. The [batt
 
 Run `cargo test --locked -p sim --lib conquest` for the board, turns, AI decisions, battle rules and deterministic save tests. Run `cargo test --locked -p client conquest::` for the chart, checkpoints and session integration. Check both native and WebAssembly builds.
 
-Play the Rome sequence above at desktop and compact sizes. Reopen a named save from the initial screen, then save during a defensive battle and restart the game. Check that a loaded battle grants no extra starting troops and that committing its result once resumes the interrupted turn. Also try a full browser storage quota, a skirmish after a campaign and a complete human campaign before promoting the draft.
+Play the Rome sequence above at desktop and compact sizes. Reopen a named save from the initial screen, then save during a defensive battle and restart the game. Check that a loaded battle grants no extra starting troops and that committing its result once resumes the interrupted turn. Also try a full browser storage quota, a skirmish after a campaign and a complete human campaign before release.
 
 ## Decisions for playtests
 

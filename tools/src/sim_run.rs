@@ -15,10 +15,17 @@ pub struct ReplayFile {
     pub tick_rate: u32,
     /// Map and computer opponents. Replays recorded before opponents existed
     /// leave it out and get the original skirmish.
-    #[serde(default)]
+    #[serde(default = "original_setup")]
     pub setup: SkirmishSetup,
     pub commands: Vec<StampedCommand>,
     pub checkpoints: Vec<ReplayCheckpoint>,
+}
+
+fn original_setup() -> SkirmishSetup {
+    SkirmishSetup {
+        geography: shared::Geography::Original,
+        ..Default::default()
+    }
 }
 
 pub struct SimulationRecord {
@@ -57,6 +64,7 @@ pub fn simulate_skirmish(
     final_tick: u64,
     checkpoint_ticks: &[u64],
 ) -> Result<SimulationRecord, String> {
+    setup.rules.validate(setup.victory)?;
     let (mut runtime, _) = SimRuntime::start_skirmish(tick_rate, seed, setup);
     runtime.enqueue_commands(commands);
 

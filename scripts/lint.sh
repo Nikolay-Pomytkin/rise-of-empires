@@ -9,12 +9,12 @@
 #
 # It installs that Rust version next to yours if it is missing, and builds in
 # its own target directory (target/lint), so your usual builds keep their cache.
-# To try a newer Rust before bumping the pin: RUST_TOOLCHAIN=1.101.0 bash scripts/lint.sh --fix
+# To try a newer Rust before bumping the pin: RUST_TOOLCHAIN=stable bash scripts/lint.sh --fix
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# Keep in step with the toolchain in .github/workflows/ci.yml and release.yml.
-toolchain="${RUST_TOOLCHAIN:-1.100.1}"
+# Keep in step with the toolchain in .github/workflows/ci.yml, server.yml and release.yml.
+toolchain="${RUST_TOOLCHAIN:-1.101.0}"
 rustup toolchain install "$toolchain" --profile minimal \
   --component rustfmt --target wasm32-unknown-unknown >/dev/null
 cargo=(cargo "+$toolchain")

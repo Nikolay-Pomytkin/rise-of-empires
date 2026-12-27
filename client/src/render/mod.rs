@@ -65,6 +65,8 @@ impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((SceneryPlugin, sunlight::SunlightPlugin, wind::WindPlugin));
         app.add_plugins(pictures::PicturePlugin);
+        #[cfg(target_arch = "wasm32")]
+        app.add_systems(Update, art::retire_match_art);
         app.add_plugins((decoding::DecodingPlugin, sheets::SheetPlugin));
         app.add_plugins((
             batches::BatchesPlugin,
@@ -95,9 +97,8 @@ impl Plugin for RenderPlugin {
                 .before(bevy::transform::TransformSystems::Propagate)
                 .run_if(in_state(GameState::InGame).or_else(in_state(GameState::Paused))),
         )
-        // Out of a match, nothing is waited for, and its units and
-        // wonders are let go (a culture's art stays loaded, for a next
-        // match that has it).
+        // Out of a match, nothing is waited for. Keep the city's art
+        // for a quick rematch, then let it go in the browser.
         .add_systems(OnEnter(GameState::MainMenu), reset_art_loading)
         .add_systems(OnEnter(GameState::Multiplayer), reset_art_loading)
         .add_systems(OnEnter(GameState::GameSetup), reset_art_loading)

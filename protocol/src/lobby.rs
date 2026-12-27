@@ -58,6 +58,8 @@ pub struct LobbySettings {
     pub difficulty: AiDifficulty,
     /// How the match is won.
     pub victory: VictoryCondition,
+    #[serde(default)]
+    pub rules: shared::MatchRules,
     /// Whether buildings ask for what they require
     /// (`SkirmishSetup::requirements`). On unless the host switches it off.
     pub requirements: bool,
@@ -74,6 +76,7 @@ impl Default for LobbySettings {
             ai_opponents: 0,
             difficulty: AiDifficulty::default(),
             victory: VictoryCondition::default(),
+            rules: shared::MatchRules::default(),
             requirements: true,
             goals: true,
         }

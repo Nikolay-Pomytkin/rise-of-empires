@@ -346,6 +346,7 @@ impl Telemetry {
         let result = match scene.status() {
             PlayerStatus::Playing => None,
             PlayerStatus::Won => Some("won"),
+            PlayerStatus::Draw => Some("draw"),
             PlayerStatus::Defeated => Some("lost"),
         };
         if let Some(result) = result {
@@ -479,6 +480,7 @@ fn victory_label(victory: VictoryCondition) -> &'static str {
         VictoryCondition::Conquest => "conquest",
         VictoryCondition::Territory => "territory",
         VictoryCondition::Wonders => "wonders",
+        VictoryCondition::Classic => "classic",
     }
 }
 

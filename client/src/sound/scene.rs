@@ -46,6 +46,7 @@ pub(super) struct Scene {
     last: Option<(u64, PlayerId, u32, u64)>,
     selected: Vec<EntityId>,
     orders: u64,
+    attack_orders: u64,
     deals: u64,
     refusals: u64,
     progress: Option<(AgeId, usize)>,
@@ -97,6 +98,8 @@ impl Scene {
                     .is_some_and(|p| p.tick == now.tick);
         let feedback = &session.feedback;
         let ordered = self.orders != feedback.orders;
+        let attacked = self.attack_orders != feedback.attack_orders;
+        self.attack_orders = feedback.attack_orders;
         let dealt = self.deals != feedback.deals;
         let refused = self.refusals != feedback.refusals;
         (self.orders, self.deals, self.refusals) =
@@ -106,6 +109,7 @@ impl Scene {
             requests.notify(match (refused, dealt) {
                 (true, _) => Cue::Refused,
                 (_, true) => Cue::Deal,
+                _ if attacked => Cue::AttackOrder,
                 _ => Cue::Order,
             });
         }
@@ -126,9 +130,19 @@ impl Scene {
             for event in events {
                 if let Some(source) = listener.source(event.position) {
                     requests.offer(event.cue, source);
-                    if event.cue != Cue::Collapse {
-                        fighting = true;
-                    }
+                    // In the early eras a single volley mustn't count
+                    // twice toward a skirmish when its stone lands.
+                    fighting |= match event.cue {
+                        Cue::Collapse => false,
+                        Cue::Hit
+                        | Cue::StoneHit
+                        | Cue::Splash
+                        | Cue::Bullet
+                        | Cue::Blast
+                        | Cue::Airburst
+                        | Cue::Bomb => info.era_of(Some(me)) >= 3,
+                        _ => true,
+                    };
                 }
             }
         }
@@ -540,6 +554,33 @@ mod snapshot_tests {
         );
         assert!(sample(&session, &selection).contains_key(&Cue::Order));
         assert!(sample(&session, &selection).is_empty());
+        use shared::{GameCommand, UnitOrder};
+        let units = || selection.selected.clone();
+        for order in [
+            GameCommand::Attack {
+                entities: units(),
+                target: EntityId(7),
+            },
+            GameCommand::AttackMove {
+                entities: units(),
+                target_x: 5.,
+                target_z: 7.,
+            },
+            GameCommand::Queue {
+                units: units(),
+                order: UnitOrder::Attack(EntityId(7)),
+            },
+            GameCommand::Queue {
+                units: units(),
+                order: UnitOrder::AttackMove { x: 5., z: 7. },
+            },
+        ] {
+            session.feedback.issued(&order, Some(&world));
+            let requests = sample(&session, &selection);
+            assert!(requests.contains_key(&Cue::AttackOrder));
+            assert!(!requests.contains_key(&Cue::Order));
+            assert!(sample(&session, &selection).is_empty());
+        }
         world.tick += 1;
         let player = world.players.iter_mut().find(|p| p.id == me).unwrap();
         player.current_age = AgeId("classical_age".into());
@@ -603,6 +644,40 @@ mod snapshot_tests {
         // A rival's, over land that the player doesn't see.
         away.owner = Some(PlayerId(2));
         assert_eq!(heard(vec![base(), away]), []);
+    }
+
+    #[test]
+    fn one_volley_has_two_sounds_but_one_strike_toward_a_skirmish() {
+        let mut session = SimSession::default();
+        session.start_skirmish(20, 101, &SkirmishSetup::against_ai(1, AiDifficulty::Easy));
+        let mut scene = Scene::default();
+        let mut strike = |cue| {
+            let mut requests = Requests::default();
+            let shot = WorldSound {
+                cue,
+                position: Vec2::ZERO,
+            };
+            let fighting = scene.collect(
+                &session,
+                &SelectionState::default(),
+                &BattleNews::default(),
+                None,
+                None,
+                &Listener {
+                    center: Vec2::ZERO,
+                    half: Vec2::splat(250.),
+                    zoom: 1.0,
+                },
+                std::iter::once(&shot),
+                &mut requests,
+            );
+            (fighting, requests.best.contains_key(&cue))
+        };
+        assert_eq!(strike(Cue::Siege), (false, false), "first snapshot");
+        assert_eq!(strike(Cue::Siege), (true, true));
+        assert_eq!(strike(Cue::StoneHit), (false, true));
+        assert_eq!(strike(Cue::Bow), (true, true));
+        assert_eq!(strike(Cue::Hit), (false, true));
     }
 
     #[test]

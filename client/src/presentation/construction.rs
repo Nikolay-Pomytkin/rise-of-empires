@@ -233,7 +233,7 @@ mod tests {
         world.resource_mut::<ArtAssets>().load_looks(
             &[(Culture::European, 1)],
             &[1],
-            false,
+            crate::render::StartArt::All,
             &server,
             &mut Assets::default(),
         );

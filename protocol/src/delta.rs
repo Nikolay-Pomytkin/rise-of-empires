@@ -44,6 +44,7 @@ pub struct SnapshotDelta {
     pub players: PlayerChanges,
     /// The market's prices, if any moved.
     pub market: Option<MarketPrices>,
+    pub missiles: Option<shared::Missiles>,
     /// The orders waiting of every unit whose list changed, whole, and empty
     /// for one that has none left. A unit walking from one of its orders to
     /// the next is in `changed` every tick, and here only when it starts on
@@ -131,6 +132,7 @@ sparse! {
         status: PlayerStatus,
         capital: Option<EntityId>,
         wins_at: Option<u64>,
+        classic: shared::ClassicClocks,
         trade_roads: Vec<(EntityId, EntityId)>,
         ruler: Option<shared::Ruler>,
         rares: Vec<shared::rares::Rare>,
@@ -183,6 +185,7 @@ pub fn diff(prev: &WorldSnapshot, next: &WorldSnapshot) -> SnapshotDelta {
         removed,
         players,
         market: (prev.market != next.market).then_some(next.market),
+        missiles: (prev.missiles != next.missiles).then(|| next.missiles.clone()),
         waiting: waiting_changes(&prev.waiting, &next.waiting),
         sim_digest: next.sim_digest,
         hash: None,
@@ -254,6 +257,9 @@ pub fn apply(snapshot: &mut WorldSnapshot, delta: SnapshotDelta) {
                 }
             }
         }
+    }
+    if let Some(missiles) = delta.missiles {
+        snapshot.missiles = missiles;
     }
     if let Some(market) = delta.market {
         snapshot.market = market;
@@ -478,6 +484,7 @@ impl PlayerChange {
             land_share,
             settled_share,
             wins_at,
+            classic,
             trade_roads,
             ruler,
             rares,
@@ -503,6 +510,7 @@ impl PlayerChange {
             land_share: unless(*land_share == b.land_share, &b.land_share),
             settled_share: unless(*settled_share == b.settled_share, &b.settled_share),
             wins_at: unless(*wins_at == b.wins_at, &b.wins_at),
+            classic: unless(*classic == b.classic, &b.classic),
             trade_roads: unless(*trade_roads == b.trade_roads, &b.trade_roads),
             ruler: unless(*ruler == b.ruler, &b.ruler),
             rares: unless(*rares == b.rares, &b.rares),
@@ -528,6 +536,7 @@ impl PlayerChange {
             status,
             capital,
             wins_at,
+            classic,
             trade_roads,
             ruler,
             rares,
@@ -554,6 +563,7 @@ impl PlayerChange {
         set(&mut player.status, status);
         set(&mut player.capital, capital);
         set(&mut player.wins_at, wins_at);
+        set(&mut player.classic, classic);
         set(&mut player.trade_roads, trade_roads);
         set(&mut player.ruler, ruler);
         set(&mut player.rares, rares);
@@ -684,6 +694,42 @@ mod tests {
         let (mut runtime, _) = SimRuntime::start_match(20, 5, &two_humans_and_a_computer());
         runtime.capture_snapshot();
         runtime.get_snapshot().expect("tick 0").clone()
+    }
+
+    #[test]
+    fn missile_orders_and_countdowns_travel_with_the_match() {
+        use shared::{GameCommand, Silo, SiloState, Strike};
+        let before = a_world();
+        let mut after = before.clone();
+        let (id, owner) = (EntityId(42), PlayerId(1));
+        after.missiles.silos.push(Silo {
+            id,
+            owner,
+            state: SiloState::Reloading { empty_at: 3000 },
+        });
+        after.missiles.strikes.push(Strike {
+            silo: id,
+            owner,
+            target: (-9, 7),
+            impact: 440,
+        });
+        after.missiles.fired = 3;
+        assert_ne!(before.compute_hash(), after.compute_hash());
+        assert_eq!(sent(&before, &after).0, after);
+        assert_eq!(sent(&after, &before).0, before);
+        let bytes = crate::encode(&GameCommand::LaunchMissile {
+            silo: id,
+            target: (-9, 7),
+            confirm_final: true,
+        });
+        assert!(matches!(
+            crate::decode::<GameCommand>(&bytes).unwrap(),
+            GameCommand::LaunchMissile {
+                target: (-9, 7),
+                confirm_final: true,
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -1151,6 +1197,38 @@ mod tests {
     }
 
     #[test]
+    fn project_orders_and_completed_research_reach_the_other_end() {
+        let data = sim::GameData::embedded();
+        let tree = &data.tech_tree;
+        let mut before = a_world();
+        before.players[0].current_age = AgeId::new("information_age");
+        before.players[0].researched_techs = tree
+            .techs
+            .iter()
+            .filter(|t| t.library_level())
+            .map(|t| t.id.clone())
+            .collect();
+        for tech in tree.techs.iter().filter(|t| t.project().is_some()) {
+            let message = crate::ClientMessage::Command(GameCommand::ResearchTech {
+                building: EntityId(42),
+                tech_id: shared::TechId::new(&tech.id),
+            });
+            let order: crate::ClientMessage = crate::decode(&crate::encode(&message)).unwrap();
+            let crate::ClientMessage::Command(GameCommand::ResearchTech { tech_id, .. }) = order
+            else {
+                panic!("missing project")
+            };
+            let mut after = before.clone();
+            after.players[0].researched_techs.push(tech_id.0);
+            let (client, _) = sent(&before, &after);
+            same(&client, &after);
+            let mods = sim::Modifiers::of_snapshot(&client.players[0], &client.entities, &data);
+            assert!(mods.has_project(tech.project().unwrap()));
+            before = after;
+        }
+    }
+
+    #[test]
     fn every_change_to_a_player_is_carried_and_small() {
         let changes: Vec<Change<PlayerSnapshot>> = vec![
             // Someone brought food home and gold was spent.
@@ -1170,6 +1248,10 @@ mod tests {
             (6, |p| p.land_share += 5),
             (6, |p| p.settled_share += 5),
             (8, |p| p.wins_at = Some(24_000)),
+            (16, |p| {
+                p.classic.land = shared::HoldClock::Running(12000);
+                p.classic.wonders = shared::HoldClock::Paused(3400);
+            }),
             (9, |p| p.trade_roads.push((EntityId(3), EntityId(4)))),
             (6, |p| p.rares.push(shared::rares::Rare::ALL[0])),
             (16, |p| p.looted.gold += 7),

@@ -63,21 +63,21 @@ fn a_real_attack_freezes_the_board_and_accepts_one_result() {
     assert!(game.end_turn(&board).is_err());
     assert!(game.fortify(&board, "italy").is_err());
     assert!(game.auto_defend(&board).is_err());
-    assert!(game.resolve(&board, west.token, true).is_err());
+    assert!(game.resolve(&board, west.token, Outcome::Victory).is_err());
     assert_eq!(before, game);
     game = restored(&board, &game);
-    game.resolve(&board, rhine.token, true).unwrap();
-    assert!(game.resolve(&board, rhine.token, false).is_err());
+    game.resolve(&board, rhine.token, Outcome::Victory).unwrap();
+    assert!(game.resolve(&board, rhine.token, Outcome::Defeat).is_err());
     assert!(game.attack(&board, "rhine", "gaul").is_err());
     assert_eq!(game.position.owner("rhine"), Some(&game.human));
     assert!(game.position.has_army("rhine"));
 
     let mut lost = before;
-    lost.resolve(&board, rhine.token, false).unwrap();
+    lost.resolve(&board, rhine.token, Outcome::Defeat).unwrap();
     assert_eq!(lost.position.owner("rhine"), None);
     assert!(lost.position.has_army("italy"));
     lost.end_turn(&board).unwrap();
-    assert!(lost.resolve(&board, rhine.token, true).is_err());
+    assert!(lost.resolve(&board, rhine.token, Outcome::Victory).is_err());
     assert_eq!(game.position.owner("rhine"), Some(&game.human));
 }
 
@@ -112,7 +112,7 @@ fn only_the_last_lost_army_regroups_at_home() {
     for (state, regrouped) in [(&mut game, true), (&mut two, false)] {
         state.attack(&board, "canada", "east").unwrap();
         state
-            .resolve(&board, state.pending().unwrap().token, false)
+            .resolve(&board, state.pending().unwrap().token, Outcome::Defeat)
             .unwrap();
         assert!(!state.position.has_army("canada"));
         assert_eq!(state.position.has_army("britain"), regrouped);
@@ -175,7 +175,8 @@ fn annexation_transfers_provinces_and_income_but_disbands_the_defeated_armies() 
     let battle = game.pending().unwrap();
     assert_eq!(battle.expedition.defending_support, ["rhine"]);
     assert_eq!(battle.defense_strength, 9);
-    game.resolve(&board, battle.token, true).unwrap();
+    game.resolve(&board, battle.token, Outcome::Victory)
+        .unwrap();
     assert_eq!(game.income(&france), 0);
     assert_eq!(game.army_count(&france), 0);
     assert_eq!(game.army_count(&game.human), 1);
@@ -219,7 +220,7 @@ fn malformed_saves_stale_forces_and_wrong_results_are_rejected() {
         .insert("rhine".into(), game.human.clone());
     game.position.armies.insert("rhine".into());
     let stale = game.clone();
-    assert!(game.resolve(&board, token, true).is_err());
+    assert!(game.resolve(&board, token, Outcome::Victory).is_err());
     assert_eq!(game, stale);
 }
 
@@ -247,21 +248,48 @@ fn defense_interrupts_then_resumes_the_same_round_once() {
     auto.auto_defend(&board).unwrap();
     let mut manual = game.clone();
     manual
-        .resolve(&board, defense.token, !defense.attacker_wins())
+        .resolve(
+            &board,
+            defense.token,
+            if defense.attacker_wins() {
+                Outcome::Defeat
+            } else {
+                Outcome::Victory
+            },
+        )
         .unwrap();
     assert_eq!(manual, auto);
 
+    let mut draw = game.clone();
+    draw.resolve(&board, defense.token, Outcome::Draw).unwrap();
+    assert_eq!(draw.completed_turns, turn + 1);
+    assert!(draw.pending().is_none() && !draw.defeated());
+    assert!(draw.fortified("italy"));
+    assert!(draw
+        .history()
+        .iter()
+        .any(|event| event.contains("ended in a draw")));
+    assert!(draw
+        .resolve(&board, defense.token, Outcome::Victory)
+        .is_err());
+    restored(&board, &draw);
+
     let mut victory = game.clone();
-    victory.resolve(&board, defense.token, true).unwrap();
+    victory
+        .resolve(&board, defense.token, Outcome::Victory)
+        .unwrap();
     assert!(victory.pending().is_none());
     assert_eq!(victory.completed_turns, turn + 1);
     assert!(!victory.defeated());
-    assert!(victory.resolve(&board, defense.token, true).is_err());
+    assert!(victory
+        .resolve(&board, defense.token, Outcome::Victory)
+        .is_err());
     victory = restored(&board, &victory);
     victory.end_turn(&board).unwrap();
     assert!(victory.pending().is_none());
     assert_eq!(victory.completed_turns, turn + 2);
-    game.resolve(&board, defense.token, false).unwrap();
+    game.resolve(&board, defense.token, Outcome::Defeat)
+        .unwrap();
     assert!(game.defeated());
     assert!(game.end_turn(&board).is_err());
     restored(&board, &game);
@@ -291,7 +319,9 @@ fn every_empire_can_observe_a_reproducible_war_without_early_eliminations() {
                         // pace of rival expansion across all age boundaries.
                         assert!(turn > 2 * TURNS_PER_AGE);
                         defenses += 1;
-                        state.resolve(&board, battle.token, true).unwrap();
+                        state
+                            .resolve(&board, battle.token, Outcome::Victory)
+                            .unwrap();
                     }
                     assert_eq!(state.completed_turns, turn);
                     assert!(state.pending().is_none());
@@ -350,12 +380,14 @@ fn an_unbeaten_roman_campaign_can_end_at_the_last_capital() {
         }
         game.attack(&board, from, to).unwrap();
         if let Some(battle) = game.pending() {
-            game.resolve(&board, battle.token, true).unwrap();
+            game.resolve(&board, battle.token, Outcome::Victory)
+                .unwrap();
         }
         if game.winner().is_none() {
             game.end_turn(&board).unwrap();
             if let Some(battle) = game.pending() {
-                game.resolve(&board, battle.token, true).unwrap();
+                game.resolve(&board, battle.token, Outcome::Victory)
+                    .unwrap();
             }
             game = restored(&board, &game);
         }

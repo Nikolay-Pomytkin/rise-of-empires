@@ -4,7 +4,7 @@
 
 use bevy_egui::egui::{self, pos2, vec2, Color32, Pos2, Rect, Sense, Stroke, Ui};
 
-use super::{paint_edge, paint_step, press, Line, Shelf};
+use super::{on_two_lines, paint_edge, paint_step, press, Kind, Line, Shelf};
 use crate::ui::command_card::{palette, roman, theme};
 use crate::ui::hud_bar::BarLayout;
 
@@ -186,6 +186,30 @@ fn show_line(ui: &mut Ui, at: &Layout, top: f32, row: usize, line: &Line) -> Opt
     let left = at.rows.left() + 2.0 - name.rect.left();
     let origin = Pos2::new(left, middle - name.size().y / 2.0);
     ui.painter().galley(origin, name, palette::GOLD);
+    if matches!(line.kind, Kind::Projects { .. }) {
+        // One wide tile per project, without a connecting line or an
+        // order between them. Both picture and name accept the order.
+        let mut clicked = None;
+        for (index, step) in line.steps.iter().enumerate() {
+            let picture = at.cell(top, row, index * 2 + 1);
+            let words = at.cell(top, row, index * 2 + 2);
+            let rect = picture.union(words);
+            let (hovered, ordered) = press(ui, rect, step);
+            let tile = &step.tile;
+            ui.painter()
+                .rect_filled(rect, 0., super::face(tile, hovered));
+            paint_step(ui, picture, tile, hovered, true);
+            let ink = super::ink(tile, hovered);
+            let name = on_two_lines(ui.painter(), &tile.title, 12., words.width() - 2., ink);
+            ui.painter()
+                .galley(words.center() - name.rect.center().to_vec2(), name, ink);
+            paint_edge(ui, rect, tile, hovered);
+            if ordered {
+                clicked = Some(step.id.clone());
+            }
+        }
+        return clicked;
+    }
     // Steps ages apart are still one line.
     if let (Some(first), Some(last)) = (line.steps.first(), line.steps.last()) {
         ui.painter().hline(
