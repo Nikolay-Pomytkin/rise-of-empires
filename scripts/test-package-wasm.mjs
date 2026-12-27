@@ -15,7 +15,7 @@ const page = `<link rel="modulepreload" href="/play/client-123abc.js">
 <script type="module">const wasm = await init({module_or_path:'/play/${name}'});
 dispatchEvent(new CustomEvent("TrunkApplicationStarted",{detail:{wasm}}));</script>`;
 
-// Trunk 0.22.2 injects this shape (spaces, crossorigin, as=fetch, and the
+// Trunk 0.22 injects this shape (spaces, crossorigin, as=fetch, and the
 // wasm-bindgen object initializer). The packager must keep the import and
 // the TrunkApplicationStarted boot event.
 const trunkPage = `<link rel="modulepreload" href="/play/client-123abc.js" crossorigin="anonymous" integrity="sha384-js"><link rel="preload" href="/play/${name}" crossorigin="anonymous" integrity="sha384-old" as="fetch" type="application/wasm"></head>
