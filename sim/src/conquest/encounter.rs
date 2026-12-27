@@ -9,7 +9,9 @@ use shared::{
     Ruler, SkirmishSetup, StateHasher, UnitType, VictoryCondition,
 };
 
-use super::{battle_ages, Card, Expedition, Neutral, Route, Target};
+mod defenses;
+
+use super::{battle_ages, Card, Deployment, Expedition, Neutral, Route, Target, MAX_STRENGTH};
 use crate::{
     rng::SplitMix, systems, EntityIdGenerator, GameData, PlayerModifiers, SavedMatch, SimRuntime,
     SimWorld, WorldMap,
@@ -41,6 +43,8 @@ pub struct Encounter {
     pub card: Option<Card>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supplies: Option<[shared::ResourceBundle; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deployment: Option<Deployment>,
 }
 
 impl Encounter {
@@ -133,6 +137,7 @@ impl Encounter {
             rival_troops,
             card: None,
             supplies: None,
+            deployment: None,
         };
         encounter.validate(data)?;
         Ok(encounter)
@@ -188,6 +193,11 @@ impl Encounter {
             world
                 .run_system_once(settlement_supplies)
                 .map_err(|e| e.to_string())?;
+        }
+        if self.deployment.is_some() {
+            world
+                .run_system_once(defenses::place)
+                .map_err(|e| e.to_string())??;
         }
         world
             .run_system_once(systems::obstacle_system)
@@ -246,6 +256,16 @@ impl Encounter {
             final_age: self.final_age,
             ..Default::default()
         };
+        if let Some(plan) = &self.deployment {
+            let mut seen = std::collections::BTreeSet::new();
+            if plan.strength > MAX_STRENGTH
+                || (self.objective != Objective::Capital
+                    && (plan.strength != 0 || !plan.wonders[1].is_empty()))
+                || plan.wonders.iter().flatten().any(|w| !seen.insert(w))
+            {
+                return Err("Invalid provincial deployment.".into());
+            }
+        }
         if self.setup.rules != rules
             || self.setup.extra_humans != 0
             || self.setup.ai_opponents != 1
@@ -310,6 +330,15 @@ impl Encounter {
         h.u32(self.rival_troops);
         if let Some(card) = self.card {
             h.u8(card as u8);
+        }
+        if let Some(plan) = &self.deployment {
+            h.u8(plan.strength);
+            for seat in &plan.wonders {
+                h.u8(seat.len() as u8);
+                for wonder in seat {
+                    h.u8(*wonder as u8);
+                }
+            }
         }
         if let Some(rates) = self.supplies {
             for rate in rates {
@@ -385,6 +414,16 @@ fn deploy(
         .enumerate()
     {
         let player = PlayerId(seat as u8 + 1);
+        let mut extras = Vec::new();
+        if let Some(plan) = &encounter.deployment {
+            let stock = &mut world.get_player_mut(player).unwrap().resources;
+            for &wonder in &plan.wonders[seat] {
+                wonder.grant(stock);
+                if let Some(kind) = wonder.unit() {
+                    extras.push(kind);
+                }
+            }
+        }
         let raiding = seat == 1 && encounter.objective == Objective::Hold;
         let spots = if raiding {
             raid_camp(&map.0, &obstacles, count as usize)?
@@ -394,7 +433,7 @@ fn deploy(
                 &obstacles,
                 map.0.starts()[seat],
                 city.footprint,
-                count as usize,
+                count as usize + extras.len(),
             )
         };
         // Garrison half the defending force with archers. A marching
@@ -402,7 +441,9 @@ fn deploy(
         let garrison = (seat == 0) == encounter.defending && !raiding;
         let ranged_every = if garrison { 2 } else { 3 };
         for (index, (x, z)) in spots.into_iter().enumerate() {
-            let kind = if index % ranged_every == 1 {
+            let kind = if index >= count as usize {
+                extras[index - count as usize]
+            } else if index % ranged_every == 1 {
                 UnitType::Archer
             } else {
                 UnitType::Infantry
@@ -604,6 +645,141 @@ mod tests {
             panic!("builders did not finish {kind:?}");
         }
         panic!("no {kind:?} foundation");
+    }
+
+    #[test]
+    fn the_defender_alone_gets_the_provincial_town_on_both_coasts_and_inland() {
+        use BuildingType::*;
+        for (to, turns, defending) in [
+            ("gaul", 0, false),
+            ("balkans", 3, true),
+            ("gaul", 6, true),
+            ("balkans", 9, false),
+        ] {
+            let mut battle = plan("italy", to, turns, defending);
+            battle.deployment = Some(Deployment {
+                strength: 6,
+                wonders: Default::default(),
+            });
+            let mut live = battle.start(20).unwrap();
+            let defender = if defending { ME } else { THEM };
+            let expected = crate::conquest::defenses(6, battle.start_age).collect::<Vec<_>>();
+            assert_eq!(
+                expected.len(),
+                if turns == 0 {
+                    3
+                } else if turns == 3 {
+                    4
+                } else {
+                    5
+                }
+            );
+            let mut actual = Vec::new();
+            for b in &snapshot(&live).entities {
+                if let EntityType::Building(kind) = b.entity_type {
+                    if kind == TownCenter {
+                        continue;
+                    }
+                    assert_eq!(b.owner, Some(defender));
+                    assert!(b.construction.is_none());
+                    actual.push(kind);
+                    let (x, z) = (b.position[0], b.position[2]);
+                    assert!(live.map().is_land(x, z));
+                    let size = live.building_def(kind).unwrap().footprint;
+                    for e in &snapshot(&live).entities {
+                        if e.id == b.id {
+                            continue;
+                        }
+                        let other = match e.entity_type {
+                            EntityType::Building(k) => live.building_def(k).unwrap().footprint,
+                            _ => 1,
+                        };
+                        assert!(!shared::squares_overlap(
+                            x,
+                            z,
+                            size,
+                            e.position[0],
+                            e.position[2],
+                            other
+                        ));
+                    }
+                }
+            }
+            assert_eq!(actual, expected);
+            live.step();
+            let mut loaded = SimRuntime::restore(&live.save().unwrap()).unwrap();
+            live.step();
+            loaded.step();
+            assert_eq!(
+                snapshot(&live).compute_hash(),
+                snapshot(&loaded).compute_hash()
+            );
+        }
+    }
+
+    #[test]
+    fn wonders_stack_with_cards_and_are_not_reissued_on_load() {
+        use crate::conquest::Landmark::*;
+        let mut battle = plan("italy", "gaul", 0, true)
+            .with_card(Some(Card::Provisions))
+            .unwrap();
+        let control = battle.start(20).unwrap();
+        battle.deployment = Some(Deployment {
+            strength: 1,
+            wonders: [
+                vec![Angkor, Nalanda, Pharos, Carthage, MachuPicchu],
+                vec![Persepolis, Orkhon, Zimbabwe, ChichenItza],
+            ],
+        });
+        let mut live = battle.start(20).unwrap();
+        let stock = |game: &SimRuntime, seat: usize| snapshot(game).players[seat].resources;
+        assert_eq!(
+            stock(&live, 0),
+            stock(&control, 0)
+                + ResourceBundle {
+                    knowledge: 50,
+                    food: 100,
+                    wood: 100,
+                    ..Default::default()
+                }
+        );
+        assert_eq!(
+            stock(&live, 1),
+            stock(&control, 1)
+                + ResourceBundle {
+                    gold: 100,
+                    stone: 100,
+                    ..Default::default()
+                }
+        );
+        for (player, kind) in [
+            (ME, UnitType::Citizen),
+            (ME, UnitType::Scout),
+            (THEM, UnitType::Archer),
+            (THEM, UnitType::Cavalry),
+        ] {
+            let count = |game: &SimRuntime| {
+                snapshot(game)
+                    .entities
+                    .iter()
+                    .filter(|e| e.owner == Some(player) && e.entity_type == EntityType::Unit(kind))
+                    .count()
+            };
+            assert_eq!(count(&live), count(&control) + 1);
+        }
+        live.step();
+        let loaded = SimRuntime::restore(&live.save().unwrap()).unwrap();
+        assert_eq!(snapshot(&live).players, snapshot(&loaded).players);
+        assert_eq!(
+            snapshot(&live).entities.len(),
+            snapshot(&loaded).entities.len()
+        );
+        let plan = battle.deployment.as_mut().unwrap();
+        plan.wonders[1].push(Nalanda);
+        assert!(battle.start(20).is_err());
+        battle.deployment.as_mut().unwrap().strength = 7;
+        battle.deployment.as_mut().unwrap().wonders[1].pop();
+        assert!(battle.start(20).is_err());
     }
 
     #[test]

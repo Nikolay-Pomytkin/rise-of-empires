@@ -463,9 +463,15 @@ fn play_from_chart(width: f32, height: f32) {
     assert!(!world.routes.prizes.contains_key("iberia"));
     assert_eq!(world.routes.supplies.unwrap().stone, 8);
     assert_eq!(click(&mut world, "Orders"), None);
-    assert!(world.atlas.objectives);
+    assert_eq!(world.atlas.layer, atlas::Layer::Orders);
+    let local = world.atlas.camera();
+    assert!(local[2] > 1.);
+    assert_eq!(click(&mut world, "Wonders"), None);
+    assert_eq!(world.atlas.layer, atlas::Layer::Wonders);
+    assert_eq!(world.atlas.camera()[2], 1.);
     assert_eq!(click(&mut world, "Rewards"), None);
-    assert!(!world.atlas.objectives);
+    assert_eq!(world.atlas.layer, atlas::Layer::Rewards);
+    assert_eq!(world.atlas.camera(), local);
     assert_eq!(click(&mut world, "Cards 0"), Some(Order::Cards));
     world.cards_open = true;
     assert_eq!(click(&mut world, "Back"), Some(Order::Cards));
@@ -759,5 +765,75 @@ fn restart_during_a_battle_and_after_capturing_a_capital() {
             assert_eq!(world.selected, "gaul");
         }
         _ => panic!("unknown phase"),
+    }
+}
+
+#[test]
+fn a_province_upgrade_refreshes_the_map_and_the_defense_plan_after_load() {
+    let mut world = roman();
+    world.instant_turns = true;
+    assert_eq!(world.routes.strengths["italy"], 3);
+    world.play(Order::Fortify).unwrap();
+    assert_eq!(world.routes.strengths["italy"], 5);
+    assert!(world.play(Order::Improve).is_err());
+    for _ in 0..2 {
+        world.play(Order::End).unwrap();
+    }
+    world.play(Order::Improve).unwrap();
+    assert_eq!(world.routes.strengths["italy"], 6);
+    let run = world.run.clone().unwrap();
+    let mut world = roman();
+    world.reopen(run);
+    assert_eq!(world.routes.strengths["italy"], 6);
+    for _ in 0..40 {
+        world.play(Order::End).unwrap();
+        let run = world.run.as_ref().unwrap();
+        if let Some(b) = run.campaign.pending() {
+            assert!(b.defending);
+            let plan = run.pending().unwrap();
+            assert_eq!(plan.deployment.as_ref().unwrap().strength, 6);
+            assert_eq!(
+                world.routes.attacks["italy"]
+                    .plan
+                    .as_ref()
+                    .unwrap()
+                    .as_ref(),
+                Some(&plan)
+            );
+            return;
+        }
+    }
+    panic!("The capital was never threatened.");
+}
+
+#[test]
+fn a_wonder_is_listed_in_the_debrief_then_in_every_subsequent_forecast() {
+    let mut world = roman();
+    world.select("maghreb".into(), true);
+    world.play(Order::Attack).unwrap();
+    let run = world.run.as_ref().unwrap();
+    let plan = run.pending().unwrap();
+    assert!(plan.deployment.unwrap().wonders[0].is_empty());
+    let mut session = SimSession::default();
+    session.start_saved(run.start().unwrap());
+    session
+        .runtime
+        .as_mut()
+        .unwrap()
+        .enqueue_commands(vec![StampedCommand::new(
+            1,
+            PlayerId(2),
+            1,
+            GameCommand::Resign,
+        )]);
+    session.advance(0.25, 5);
+    let (result, summary) = world.resolve(&session).unwrap();
+    assert_eq!(result, Outcome::Victory);
+    assert!(summary.contains("Harbours of Carthage"));
+    world.play(Order::End).unwrap();
+    assert!(!world.routes.attacks.is_empty());
+    for f in world.routes.attacks.values() {
+        assert!(f.battle.deployment.as_ref().unwrap().wonders[0]
+            .contains(&sim::conquest::Landmark::Carthage));
     }
 }
