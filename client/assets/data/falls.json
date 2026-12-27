@@ -125,6 +125,20 @@
     "directions": 8,
     "density": 1.5
   },
+  "sprites/units/archer_legion_gunner_{anim}_{layer}.png": {
+    "frames": 8,
+    "fps": 13,
+    "frame": [
+      148,
+      116
+    ],
+    "anchor": [
+      66.6,
+      29.8
+    ],
+    "directions": 8,
+    "density": 1.5
+  },
   "sprites/units/archer_mediterranean_{anim}_{layer}.png": {
     "frames": 8,
     "fps": 13,
@@ -541,6 +555,34 @@
     "anchor": [
       66.6,
       27.8
+    ],
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/infantry_bersagliere_{anim}_{layer}.png": {
+    "frames": 8,
+    "fps": 13,
+    "frame": [
+      147,
+      125
+    ],
+    "anchor": [
+      67.6,
+      37.8
+    ],
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/infantry_evzone_{anim}_{layer}.png": {
+    "frames": 8,
+    "fps": 13,
+    "frame": [
+      125,
+      108
+    ],
+    "anchor": [
+      59.6,
+      31.8
     ],
     "directions": 8,
     "density": 1.5

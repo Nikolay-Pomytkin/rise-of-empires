@@ -35,12 +35,16 @@ def roster(assets):
     falls = json.loads((assets / "data/falls.json").read_text())
     defs = definitions()
     signatures = {}
+    # The same empire can supply several different models in one unit line.
+    models = dict(re.findall(r'Self::(\w+) => "(\w+)"', (ROOT / "shared/src/empires.rs").read_text()))
     for path in (ROOT / "assets/data/empires").glob("*.roe"):
         card = path.read_text().split("unique_units:", 1)[1].split("]", 1)[0]
-        name = re.search(r'name: "(.+?)"', card)[1]
-        role = re.search(r'replaces: (\w+)', card)[1].lower()
-        era = ERAS[int(re.search(r'tier: (\d+)', card)[1]) - 1]
-        signatures[f"{role}_{path.stem}"] = (name, era, defs[role, era][1])
+        for entry in card.split('name: "')[1:]:
+            name = entry.split('"')[0]
+            key = models[re.search(r'art: (\w+)', entry)[1]]
+            role = re.sub(r'(?<!^)([A-Z])', r'_\1', re.search(r'replaces: (\w+)', entry)[1]).lower()
+            era = ERAS[int(re.search(r'tier: (\d+)', entry)[1]) - 1]
+            signatures[key] = (name, era, defs[role, era][1])
     entries = {}
     for block in source.split('sheet: "sprites/units/')[1:]:
         key = block.split('_{anim}_')[0]
@@ -70,6 +74,8 @@ def roster(assets):
                                  w=w, h=h, x=x, y=y, density=fall["density"],
                                  rows=fall["directions"], stride=0)
         entries[key] = clips
+    if missing := signatures.keys() - entries.keys():
+        raise ValueError(f"Missing signature sheets {sorted(missing)}")
     if falls:
         raise ValueError(f"Unreferenced falls {sorted(falls)}")
     for suffix in ("", "_asian", "_mediterranean"):

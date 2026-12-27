@@ -17,6 +17,7 @@ mod airfield;
 mod build;
 mod floating;
 mod research;
+mod silo;
 mod site;
 mod tile;
 
@@ -65,7 +66,7 @@ fn queued_population(snapshot: &WorldSnapshot, session: &SimSession, player: Pla
 
 /// The build menu, in the order it is shown: each building tab
 /// shows its own, in this order (see [`BuildingCategory`]).
-const BUILD_MENU: [BuildingType; 38] = [
+const BUILD_MENU: [BuildingType; 39] = [
     BuildingType::Farm,
     BuildingType::LumberCamp,
     BuildingType::Mine,
@@ -87,6 +88,7 @@ const BUILD_MENU: [BuildingType; 38] = [
     BuildingType::Wall,
     BuildingType::Airfield,
     BuildingType::AntiAirGun,
+    BuildingType::MissileSilo,
     BuildingType::HangingGardens,
     BuildingType::GreatLibrary,
     BuildingType::Colossus,
@@ -149,6 +151,7 @@ enum Card {
     Air {
         bases: Vec<EntityId>,
     },
+    Silo(EntityId),
     /// A gate: a button for each empire upgrade.
     Gate {
         building: EntityId,
@@ -508,6 +511,7 @@ pub fn ui_command_card(
         Card::Air { .. } => (&[UnitType::Squadron][..], Some(BuildingType::Airfield)),
         _ => (&[][..], None),
     };
+    let mut open_tree = card.keeps_open(placement.research_tree);
     let mut tier_pictures = HashMap::new();
     // What there is to research, by its id, or a gate's fitting by its label.
     let mut research_pictures = HashMap::new();
@@ -537,10 +541,17 @@ pub fn ui_command_card(
         let ages = tree.ages.iter().filter(|age| here(&age.researched_at));
         let ages = ages.map(|age| (age.id.clone(), tech_pictures.of(&age.name)));
         let techs = tree.techs.iter().filter(|tech| here(&tech.researched_at));
-        // An upgrade shows the unit it makes.
+        // The closed tree shows just the next upgrade (or the last once
+        // done). Don't fetch a future signature when its trainer first opens.
         for tech in techs {
             let picture = match research::upgraded(tech) {
-                Some(unit) => of_unit(&mut contexts, unit),
+                Some((unit, tier)) => {
+                    let current = info.tier_of(Some(me), unit);
+                    if open_tree.is_none() && tier != current && tier != current.saturating_add(1) {
+                        continue;
+                    }
+                    of_unit(&mut contexts, (unit, tier))
+                }
                 None => tech_pictures
                     .of(&tech.name)
                     .map(|image| register(&mut contexts, image)),
@@ -631,7 +642,6 @@ pub fn ui_command_card(
         placement.category = BuildingCategory::Civilian;
         placement.catalog_focus = None;
     }
-    let mut open_tree = card.keeps_open(placement.research_tree);
     if placement.research_tree != open_tree {
         placement.research_tree = open_tree;
     }
@@ -796,8 +806,9 @@ pub fn ui_command_card(
                             .map(|(_, now, slots)| (now + here as u32, slots));
                         let mut blocker = train_blocker(queue.items.len(), places, room);
                         let short = cost::shortfall(&cost, &player.resources);
-                        let tooltip = match unit {
-                            UnitType::Caravan => {
+                        let tooltip = match (unit, &def.signature) {
+                            (_, Some(signature)) => signature.detail.clone(),
+                            (UnitType::Caravan, _) => {
                                 let (used, limit) = caravan_places(snapshot, me);
                                 caravan_note = Some(format!("Caravans {used}/{limit} · {note}"));
                                 if used >= limit {
@@ -813,13 +824,13 @@ pub fn ui_command_card(
                                 }
                                 text
                             }
-                            UnitType::Warship if def.signature.is_none() => "Fast ship for fleet battles.".to_owned(),
-                            UnitType::HeavyWarship => format!(
+                            (UnitType::Warship, _) => "Fast ship for fleet battles.".to_owned(),
+                            (UnitType::HeavyWarship, _) => format!(
                                 "Slow ship for coastal sieges.\n{}% damage to buildings · \
                                  {}% to units",
                                 def.vs_buildings, def.vs_units
                             ),
-                            _ => def.signature.clone().unwrap_or_default(),
+                            _ => String::new(),
                         };
                         let step = def.cost_step;
                         // The one being trained now.
@@ -1095,6 +1106,9 @@ pub fn ui_command_card(
                     let height = floating::words(ui, side, line, 12.5, palette::PARCHMENT_DIM);
                     side.min.y += height + 6.0;
                 }
+            }
+            Card::Silo(id) => {
+                order = silo::show(ui, menu, *id, &session, player, &mut input, running);
             }
             Card::Air { bases } => {
                 let look = airfield::Look {
@@ -1389,6 +1403,27 @@ fn choose_card(
             aside: Vec::new(),
         };
     };
+    let output = std::cell::LazyCell::new(|| {
+        let info = session.info.as_ref()?;
+        let owner = snapshot.players.iter().find(|p| Some(p.id) == one.owner)?;
+        Some(info.modifiers(owner, snapshot))
+    });
+    let ticks = u64::from(session.tick_rate.max(1)) * 60;
+    let workplace = |work: shared::WorkDef, workers, boost| {
+        let Some(mods) = output.as_ref() else {
+            return work.per_minute * workers;
+        };
+        let bonus = mods
+            .gather_rate_bonus
+            .get(&work.resource)
+            .copied()
+            .unwrap_or_default();
+        let rate = shared::worker_rate(work.per_minute, session.tick_rate);
+        mods.worker_income(
+            shared::workplace_output(rate, workers, bonus, boost).into(),
+            ticks,
+        )
+    };
     let EntityType::Building(building) = one.entity_type else {
         let (lines, aside) = match one.entity_type {
             EntityType::Unit(UnitType::FishingBoat) => {
@@ -1398,9 +1433,23 @@ fn choose_card(
                     .and_then(|info| info.unit_def(UnitType::FishingBoat));
                 let mut nets = "Right-click a fish site to cast nets there".to_owned();
                 if let Some(fishing) = boat.and_then(|def| def.fishing) {
+                    let catch = |resource, amount: u32| {
+                        let Some(mods) = output.as_ref() else {
+                            return amount;
+                        };
+                        let bonus = mods
+                            .gather_rate_bonus
+                            .get(&resource)
+                            .copied()
+                            .unwrap_or_default()
+                            .max(-100);
+                        let rate = u64::from(amount) * 1000 * (100 + bonus) as u64 / 100 / ticks;
+                        mods.worker_income(rate, ticks)
+                    };
                     nets += &format!(
                         ": {} food and {} gold a minute",
-                        fishing.food_per_minute, fishing.gold_per_minute
+                        catch(ResourceType::Food, fishing.food_per_minute),
+                        catch(ResourceType::Gold, fishing.gold_per_minute)
                     );
                 }
                 nets.push('.');
@@ -1448,6 +1497,12 @@ fn choose_card(
             ],
         };
     }
+    if building == BuildingType::MissileSilo
+        && selection.selected.len() == 1
+        && one.construction.is_none()
+    {
+        return Card::Silo(one.id);
+    }
     if let Some(garrison) = &def.garrison {
         let in_city = session.info.as_ref().is_some_and(|info| {
             info.territory()
@@ -1466,7 +1521,7 @@ fn choose_card(
                 "{} of {} scholars inside · {} {} a minute.",
                 place.workers,
                 place.slots,
-                place.workers * work.per_minute,
+                workplace(work, place.workers, place.city_boost),
                 resource_word(work.resource)
             ),
             _ if building == BuildingType::Dockyard => {
@@ -1547,7 +1602,7 @@ fn choose_card(
         };
     }
     if let (Some(work), Some(place)) = (def.work, one.workplace.as_ref()) {
-        let each = work.per_minute * (100 + place.city_boost) / 100;
+        let each = workplace(work, 1, place.city_boost);
         let what = resource_word(work.resource);
         let help = "Right-click it with citizens to put them to work.";
         return Card::Note {
@@ -1827,7 +1882,7 @@ fn seconds_label(ticks: u32, tick_rate: u32) -> String {
 /// ProductionItem::advance carries hundredths of a tick between updates.
 /// Show the duration of a new order at the current production speed.
 fn training_time(def: &sim::UnitDef, mods: &sim::Modifiers, tick_rate: u32) -> String {
-    let speed = 100 + mods.production_speed_bonus.max(0) as u32;
+    let speed = mods.training_rate();
     seconds_label((def.train_time_ticks * 100).div_ceil(speed), tick_rate)
 }
 
@@ -2171,7 +2226,10 @@ pub(super) fn next_steps(session: &SimSession, here: BuildingType) -> Vec<String
     let player = players.find(|p| p.id == session.player).expect("a player");
     let none = HashMap::new();
     let lines = research::lines(session, snapshot, player, 0, here, false, &none);
-    lines.iter().map(|line| line.shown().id.clone()).collect()
+    research::menu_tiles(&lines)
+        .iter()
+        .map(|(_, step)| step.id.clone())
+        .collect()
 }
 
 /// Whether `player` has no room for more research at their buildings of

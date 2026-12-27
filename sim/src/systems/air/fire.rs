@@ -346,6 +346,11 @@ pub fn air_combat_system(
             (None, None) => continue,
         };
         let mut damage = each * flight.bombs;
+        if building.is_some() {
+            damage = modifiers
+                .get(theirs.player_id)
+                .incoming_strike(damage, theirs.player_id != me);
+        }
         // A finished city is never brought lower than this from the air.
         if !site && building.is_some_and(|b| b.building_type == shared::BuildingType::TownCenter) {
             damage = damage.min(

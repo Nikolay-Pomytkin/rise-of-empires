@@ -182,12 +182,23 @@ mod tests {
                         facing: None,
                     },
                 })
-                .chain([Order {
-                    tick: 2000,
-                    player: PlayerId(2),
-                    sequence: 500,
-                    command: GameCommand::Resign,
-                }])
+                .chain([
+                    Order {
+                        tick: 1800,
+                        player: PlayerId(1),
+                        sequence: 500,
+                        command: GameCommand::ResearchTech {
+                            building: EntityId(6),
+                            tech_id: shared::TechId::new("strategic_shield"),
+                        },
+                    },
+                    Order {
+                        tick: 2000,
+                        player: PlayerId(2),
+                        sequence: 501,
+                        command: GameCommand::Resign,
+                    },
+                ])
                 .collect(),
             hashes: vec![
                 Checkpoint { tick: 0, hash: 7 },
@@ -198,6 +209,30 @@ mod tests {
             ],
             end_tick: 2000,
         }
+    }
+
+    #[test]
+    fn missile_orders_survive_the_replay_file() {
+        let mut played = replay();
+        played.orders[0].command = GameCommand::PrepareMissile { silo: EntityId(7) };
+        played.orders[1].command = GameCommand::LaunchMissile {
+            silo: EntityId(7),
+            target: (-3, 2),
+            confirm_final: true,
+        };
+        let stored = Replay::from_bytes(&played.to_bytes()).unwrap();
+        assert!(matches!(
+            stored.orders_at(10)[0].command,
+            GameCommand::PrepareMissile { silo: EntityId(7) }
+        ));
+        assert!(matches!(
+            stored.orders_at(13)[0].command,
+            GameCommand::LaunchMissile {
+                silo: EntityId(7),
+                target: (-3, 2),
+                confirm_final: true
+            }
+        ));
     }
 
     #[test]

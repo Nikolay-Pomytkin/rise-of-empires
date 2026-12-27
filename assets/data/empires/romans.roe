@@ -58,10 +58,19 @@
     unique_units: [
         (
             name: "Legionary",
+            art: Legionary,
             replaces: Infantry,
             tier: 1,
             stats: (hp: 6, food: 5),
             description: "A legion needs more provisions. Its heavy foot can stay in the breach longer.",
+        ),
+        (
+            name: "Bersagliere",
+            art: Bersagliere,
+            replaces: Infantry,
+            tier: 4,
+            stats: (cooldown: -2, hp: -10),
+            description: "These light infantry strike more often. Keep reserves close to replace losses.",
         ),
     ],
     unique_buildings: [
