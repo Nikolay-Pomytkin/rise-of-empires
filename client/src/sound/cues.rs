@@ -33,6 +33,7 @@ pub(crate) enum Cue {
     // Answers to the player's own hand.
     Refused,
     Deal,
+    AttackOrder,
     Order,
     Select,
     // Weapons and what they strike.
@@ -41,6 +42,7 @@ pub(crate) enum Cue {
     Cannon,
     Tank,
     Blast,
+    StoneHit,
     Splash,
     Burst,
     Shot,
@@ -210,6 +212,7 @@ const TABLE: [Spec; Cue::Owl as usize + 1] = {
         spec(Cue::Trained, News, &["trained"], 0.28, 8.0, 1),
         spec(Cue::Refused, Hand, &["refused"], 0.42, 0.3, 1),
         spec(Cue::Deal, Hand, &["coins", "coins_2"], 0.27, 0.12, 1),
+        spec(Cue::AttackOrder, Hand, &["attack_order"], 0.17, 0.115, 1),
         spec(Cue::Order, Hand, &["order"], 0.17, 0.115, 1),
         spec(Cue::Select, Hand, &["select"], 0.14, 0.095, 1),
         spec(Cue::Collapse, Battle, &["collapse"], 0.48, 1.5, 1),
@@ -217,6 +220,7 @@ const TABLE: [Spec; Cue::Owl as usize + 1] = {
         spec(Cue::Cannon, Battle, &["cannon"], 0.50, 0.52, 1),
         spec(Cue::Tank, Battle, &["tank"], 0.62, 0.45, 4),
         spec(Cue::Blast, Battle, &["blast"], 0.48, 0.57, 1),
+        spec(Cue::StoneHit, Battle, &["stone_hit", "stone_hit_2"], 0.48, 0.57, 1),
         spec(Cue::Splash, Battle, &["splash"], 0.40, 0.7, 1),
         spec(Cue::Burst, Battle, &["burst", "burst_2", "burst_3"], 0.56, 0.24, 3),
         spec(Cue::Shot, Battle, &["shot", "shot_2", "shot_3"], 0.38, 0.175, 2),
@@ -302,7 +306,8 @@ impl Cue {
     pub(super) fn kin(self) -> Self {
         match self {
             Self::Gun | Self::Tank => Self::Cannon,
-            Self::Splash => Self::Blast,
+            Self::AttackOrder => Self::Order,
+            Self::StoneHit | Self::Splash => Self::Blast,
             Self::Jets => Self::Biplanes,
             Self::Burst => Self::Shot,
             Self::Sling => Self::Bow,

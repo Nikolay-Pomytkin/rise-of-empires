@@ -158,6 +158,16 @@ fn clip_path(key: &str) -> String {
 /// The most clips being fetched and decoded at a time.
 const ASKED_AT_ONCE: usize = 6;
 
+fn may_preload_music() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use crate::shipped_assets::{line, saves_data};
+        line::quiet(0) && !saves_data()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    true
+}
+
 #[derive(Clone, Copy)]
 struct Source {
     volume: f32,
@@ -243,20 +253,24 @@ impl Mixer {
         &mut self,
         server: &AssetServer,
         assets: &Assets<Clip>,
-        theme: &'static str,
+        era: u8,
         settings: &Settings,
         in_game: bool,
-        era: u8,
+        latest: u8,
     ) {
         let Some(out) = self.output.as_mut() else {
             return;
         };
-        // Never retain decoded music from every era. A fading voice owns
-        // what it still needs. Only fetch the battle score when fighting.
+        // A fading voice owns what it still needs. Drop the short cues
+        // after era two even if the player never heard both.
+        let theme = self.score.piece(era);
+        let fight = self.score.fight(era);
+        let shorts = in_game && era <= 2 && settings.music_volume > 0.0;
         self.bank.clips.retain(|&key, _| {
             let keep = !music::TRACKS.contains(&key)
                 || key == theme
-                || (key == self.score.fight() && in_game);
+                || (key == fight && in_game)
+                || (shorts && music::SKIRMISHES.contains(&key));
             if !keep {
                 out.forget(key);
             }
@@ -264,13 +278,15 @@ impl Mixer {
         });
         if settings.music_volume > 0.0 {
             self.bank.load(server, assets, out, theme);
-            if in_game && self.score.in_battle() {
-                self.bank.load(server, assets, out, self.score.fight());
+            if in_game
+                && (self.score.full_battle() || (self.score.building() && may_preload_music()))
+            {
+                self.bank.load(server, assets, out, fight);
             }
         }
         if in_game {
             let effects = Cue::all()
-                .filter(|cue| cue.era() <= era && cue.volume(settings) > 0.0)
+                .filter(|cue| cue.era() <= latest && cue.volume(settings) > 0.0)
                 .flat_map(|cue| cue.files().iter().copied());
             let beds = self
                 .nature
@@ -279,6 +295,18 @@ impl Mixer {
             for key in effects.chain(beds) {
                 if self.bank.may_ask(key) {
                     self.bank.load(server, assets, out, key);
+                }
+            }
+            // A warning can always ask for its cue. Otherwise, warm both
+            // only when the opening art, action sounds and network allow.
+            if shorts {
+                for key in music::SKIRMISHES {
+                    if self.score.accent() == Some(key)
+                        || self.bank.clips.contains_key(key)
+                        || (self.bank.may_ask(key) && may_preload_music())
+                    {
+                        self.bank.load(server, assets, out, key);
+                    }
                 }
             }
         }
@@ -576,6 +604,10 @@ fn mix(
             .watching
             .as_ref()
             .is_some_and(|p| p.paused || p.jump_to.is_some() || p.broken.is_some());
+    mixer.score.location(
+        in_game,
+        !paused && !loading.waiting() && session.current.is_some(),
+    );
     // A replay's end is no news, and a match may be played on after its own.
     let ended = news.outcome().filter(|_| in_game && !session.watching());
     mixer.score.end(ended);
@@ -621,7 +653,7 @@ fn mix(
             half: projection.area.size() * 0.5,
             zoom: projection.scale,
         };
-        if mixer.scene.collect(
+        let fighting = mixer.scene.collect(
             &session,
             &selection,
             &news,
@@ -630,12 +662,16 @@ fn mix(
             &listener,
             events.read(),
             &mut mixer.requests,
-        ) {
-            mixer.score.battle();
-        }
+        );
         for Told(cue) in told.read() {
             mixer.requests.notify(*cue);
         }
+        let warning = [Cue::Alarm, Cue::Siren]
+            .iter()
+            .any(|cue| mixer.requests.best.contains_key(cue));
+        mixer
+            .score
+            .observe(time.delta_secs(), era, fighting, warning);
         if spoken {
             mixer.requests.notify(Cue::Chat);
         }
@@ -667,7 +703,7 @@ fn mix(
     mixer.sync_clips(
         &server,
         &clips,
-        mixer.score.piece(era),
+        era,
         &settings,
         in_game && !loading.waiting(),
         latest,
@@ -742,6 +778,32 @@ mod tests {
         app.world_mut().resource_mut::<Settings>().muted = true;
         app.update();
         assert!(samples.skip(4096).take(64000).all(|s| s == 0.0));
+    }
+
+    #[test]
+    fn only_an_early_viewer_warms_short_cues_and_only_after_loading() {
+        let (app, _samples) = menu();
+        let (mut mixer, _out) = fixture(&[]);
+        let server = app.world().resource::<AssetServer>();
+        let clips = app.world().resource::<Assets<Clip>>();
+        let mut sync = |music_volume, ready, era| {
+            let settings = Settings {
+                music_volume,
+                effects_volume: 0.0,
+                ambience_volume: 0.0,
+                ..default()
+            };
+            mixer.sync_clips(server, clips, era, &settings, ready, 4);
+            music::SKIRMISHES
+                .iter()
+                .filter(|key| mixer.bank.clips.contains_key(**key))
+                .count()
+        };
+        assert_eq!(sync(1., false, 1), 0);
+        assert_eq!(sync(0., true, 1), 0);
+        assert_eq!(sync(1., true, 1), 2);
+        assert_eq!(sync(1., true, 2), 2);
+        assert_eq!(sync(1., true, 3), 0);
     }
 
     #[test]

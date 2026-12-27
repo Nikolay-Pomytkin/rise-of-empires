@@ -10,7 +10,6 @@ import { Chart } from '@tanstack/charts/react'
 import { scaleBand } from '@tanstack/charts/scales/band'
 import { scaleLinear } from '@tanstack/charts/scales/linear'
 import { tooltip } from '@tanstack/charts/tooltip'
-import type { ColumnDef } from '@tanstack/react-table'
 import {
   AlertTriangle,
   CheckCircle2,
@@ -21,7 +20,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { ChartCard } from '@/components/chart-card'
-import { DataTable } from '@/components/data-table'
+import { DataTable, type ColumnDef } from '@/components/data-table'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'

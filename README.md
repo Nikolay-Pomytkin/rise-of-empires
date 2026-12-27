@@ -36,8 +36,8 @@ Dependency direction is `shared ← sim ← client`, and `shared ← protocol`. 
 
 ### Prerequisites
 
-- Rust 1.97.1+ via [rustup](https://rustup.rs/) (CI uses 1.100.1), with the `wasm32-unknown-unknown` target for browser builds
-- [Trunk](https://trunkrs.dev/) for the browser client (CI installs 0.22.2)
+- Rust 1.97.1+ via [rustup](https://rustup.rs/) (CI uses 1.101.0), with the `wasm32-unknown-unknown` target for browser builds
+- [Trunk](https://trunkrs.dev/) for the browser client (CI installs 0.22.3)
 - Node.js 20+ and Python 3 with Pillow and NumPy for the production website build (`bash scripts/build-site.sh`). `trunk serve` can run without them. Packaging the desktop game needs the same Python
 - Linux desktop builds need X11/Wayland development packages (`libxkbcommon`, `libwayland`) and ALSA headers (`libasound2-dev` on Debian and Ubuntu)
 

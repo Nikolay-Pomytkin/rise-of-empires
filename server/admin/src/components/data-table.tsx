@@ -1,12 +1,19 @@
 import * as React from 'react'
 import {
   flexRender,
-  getCoreRowModel,
-  getFilteredRowModel,
-  getPaginationRowModel,
-  getSortedRowModel,
-  useReactTable,
-  type ColumnDef,
+  columnFilteringFeature,
+  createFilteredRowModel,
+  createPaginatedRowModel,
+  createSortedRowModel,
+  globalFilteringFeature,
+  rowPaginationFeature,
+  rowSortingFeature,
+  sortFn_alphanumeric,
+  sortFn_text,
+  tableFeatures,
+  useTable,
+  type ColumnDef as TableColumnDef,
+  type RowData,
   type SortingState,
 } from '@tanstack/react-table'
 import {
@@ -30,7 +37,21 @@ import {
 } from '@/components/ui/table'
 import { cn } from '@/lib/utils'
 
-export interface DataTableProps<TData> {
+const features = tableFeatures({
+  columnFilteringFeature,
+  globalFilteringFeature,
+  rowPaginationFeature,
+  rowSortingFeature,
+  filteredRowModel: createFilteredRowModel(),
+  sortedRowModel: createSortedRowModel(),
+  paginatedRowModel: createPaginatedRowModel(),
+  sortFns: { alphanumeric: sortFn_alphanumeric, text: sortFn_text },
+})
+
+export type ColumnDef<TData extends RowData, TValue = unknown> =
+  TableColumnDef<typeof features, TData, TValue>
+
+export interface DataTableProps<TData extends RowData> {
   columns: ColumnDef<TData, unknown>[]
   data: TData[]
   initialSorting?: SortingState
@@ -46,7 +67,7 @@ export interface DataTableProps<TData> {
   toolbarExtra?: React.ReactNode
 }
 
-export function DataTable<TData>({
+export function DataTable<TData extends RowData>({
   columns,
   data,
   initialSorting = [],
@@ -63,7 +84,8 @@ export function DataTable<TData>({
   const [sorting, setSorting] = React.useState<SortingState>(initialSorting)
   const [globalFilter, setGlobalFilter] = React.useState('')
 
-  const table = useReactTable({
+  const table = useTable({
+    features,
     data,
     columns,
     state: {
@@ -72,19 +94,16 @@ export function DataTable<TData>({
     },
     onSortingChange: setSorting,
     onGlobalFilterChange: setGlobalFilter,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
-    getPaginationRowModel: getPaginationRowModel(),
     initialState: {
       pagination: {
+        pageIndex: 0,
         pageSize,
       },
     },
   })
 
   const pageCount = table.getPageCount()
-  const pageIndex = table.getState().pagination.pageIndex
+  const pageIndex = table.state.pagination.pageIndex
   const totalFiltered = table.getFilteredRowModel().rows.length
 
   return (
@@ -182,7 +201,7 @@ export function DataTable<TData>({
                       onRowClick && 'cursor-pointer',
                     )}
                   >
-                    {row.getVisibleCells().map((cell) => (
+                    {row.getAllCells().map((cell) => (
                       <TableCell key={cell.id} className="text-xs">
                         {flexRender(
                           cell.column.columnDef.cell,
