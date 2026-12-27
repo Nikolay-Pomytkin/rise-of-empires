@@ -798,6 +798,68 @@ for _key, (_rig, *_settings) in UNITS.items():
         PORTRAITS[_key] = (_unit_portrait(_base, _actor), *PORTRAITS[_key][1:])
 
 
+def _register_signatures():
+    # These rigs dress themselves. Keep them out of the culture costume pass.
+    import signature_blades as blades
+    import signature_horse_ship as mounted
+    import signature_ranged as ranged
+
+    def soldier(key, actor, bounds=SOLDIER_BOUNDS, height=1.14, size=0.86, heading=200):
+        UNITS[key] = (actor, SOLDIER_ANIMS, bounds, CITIZEN_SCALE)
+        PORTRAITS[key] = (partial(_soldier_bust, actor, heading), (0, 0, height), size, 6, True)
+
+    soldier("infantry_romans", blades.Legionary)
+    soldier("infantry_greeks", blades.Hoplite, ((-1.6, -1.6, 0), (1.6, 1.6, 2.1)), 1.17, 0.90, 214)
+    soldier("infantry_japanese", blades.Samurai, height=1.095, size=0.84)
+    soldier("infantry_spanish", blades.Tercio, ((-1.65, -1.65, 0), (1.65, 1.65, 2.55)), 1.13, 0.87)
+    soldier("archer_british", ranged.Longbowman, height=1.16)
+    soldier("archer_chinese", ranged.ChuKoNu, height=1.15, size=0.88)
+    soldier("archer_russians", ranged.Streltsy, height=1.12, size=0.89)
+
+    rider = "cavalry_french"
+    UNITS[rider] = (mounted.Gendarme, SOLDIER_ANIMS, ((-1.9, -1.9, 0), (1.9, 1.9, 2.30)), CITIZEN_SCALE)
+    PORTRAITS[rider] = (partial(_rider, mounted.Gendarme, 289), (0.105, -0.105, 1.587), 2.26, 10, True)
+
+    ship = "warship_koreans"
+    UNITS[ship] = (mounted.TurtleShip, {"idle": 6, "sail": 8, "attack": 8},
+                   ((-1.67, -1.67, 0), (1.67, 1.67, 1.52)), 1.0)
+    PORTRAITS[ship] = (partial(_boat_scene, mounted.TurtleShip, "sail", 0.25, 280),
+                       (0, 0, 0.56), 2.78, 20, True)
+    NO_SHADOW.add(ship)
+    WATER_PORTRAITS.add(ship)
+
+    import modern_signature_foot as foot
+    import modern_signature_ships as fleet
+    import modern_signature_vehicles as mech
+
+    soldier("infantry_bersagliere", foot.Bersagliere, height=1.105, size=0.87, heading=251)
+    soldier("infantry_evzone", foot.Evzone, height=1.085, size=0.84, heading=247)
+    soldier("archer_legion_gunner", foot.LegionGunner, height=1.09, size=0.86, heading=199)
+
+    for key, actor, half, top, heading, target, size, elevation in (
+        ("warship_churruca", fleet.Churruca, 1.64, 1.42, 161, (-0.045, 0.045, 0.41), 2.91, 19),
+        ("heavy_warship_yamato", fleet.Yamato, 1.97, 1.69, 282, (0.04, -0.04, 0.55), 3.46, 18),
+    ):
+        UNITS[key] = (actor, {"idle": 6, "sail": 8, "attack": 8},
+                      ((-half, -half, 0), (half, half, top)), 1.0)
+        PORTRAITS[key] = (partial(_boat_scene, actor, "sail", 0.25, heading),
+                          target, size, elevation, True)
+        NO_SHADOW.add(key)
+        WATER_PORTRAITS.add(key)
+
+    for key, actor, clips, half, top, heading, target, size, elevation in (
+        ("cavalry_churchill", mech.Churchill, SOLDIER_ANIMS, 1.88, 1.25, 279, (0.014, -0.089, 0.542), 2.62, 15),
+        ("cavalry_t34", mech.T34, SOLDIER_ANIMS, 1.86, 1.12, 170, (-0.436, 0.077, 0.47), 2.47, 14),
+        ("catapult_type63", mech.Type63, SIEGE_ANIMS, 1.24, 1.30, 259, (-0.11, -0.05, 0.51), 1.79, 15),
+        ("trebuchet_k9", mech.K9, SIEGE_ANIMS, 1.91, 2.20, 166, (-0.475, 0.118, 0.798), 2.94, 15),
+    ):
+        UNITS[key] = (actor, clips, ((-half, -half, 0), (half, half, top)), CITIZEN_SCALE)
+        PORTRAITS[key] = (partial(_engine, actor, heading), target, size, elevation, True)
+
+
+_register_signatures()
+
+
 # Install one builder for both cameras, after era and culture inheritance.
 # Each port is dressed facing the sea (+X), then turned as a complete scene.
 def _register_quarters():
@@ -959,6 +1021,10 @@ def _register_air():
     import aircraft
     import industrial_air
     import modern_air
+    import missile_silo
+
+    STATIC["missile_silo"] = (missile_silo.build, (-1.56, -1.56, 0), (1.56, 1.56, 2.4), True)
+    PORTRAITS["missile_silo"] = (missile_silo.build, (0, 0, 0.85), 3.92, 23, True)
 
     for suffix, place in (("", industrial_air), ("_modern", modern_air)):
         STATIC["airfield" + suffix] = (place.airfield, *place.BOUNDS, True)

@@ -714,9 +714,11 @@ fn plan(
         }
         let tile = seen.tile_at(index);
         let (cx, cz) = seen.cell_of(tile);
-        // Take a discovered cache within this search before another look.
-        // The flood already rules out blocked and unreachable sites.
-        if caches.contains(&tile)
+        // Visit a known cache within this leg. The search for a distant
+        // patch of fog can span an island, even when no new view is
+        // reachable. Don't turn that into a trek back across known land.
+        if steps as usize <= LEG
+            && caches.contains(&tile)
             && !skipped.contains(&(cx, cz))
             && !claimed.iter().any(|&(goal, _)| goal == tile)
         {

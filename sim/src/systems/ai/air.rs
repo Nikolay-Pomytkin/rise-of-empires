@@ -348,7 +348,11 @@ impl<'a> Turn<'a> {
         let mut insides = BTreeMap::new();
         for u in &self.view.units {
             if let Some(building) = u.inside {
-                let def = self.rules.data.unit_defs.for_tier(u.unit_type, u.tier);
+                let def = self
+                    .rules
+                    .data
+                    .unit_defs
+                    .for_player(u.owner, u.unit_type, u.tier);
                 *insides.entry(building).or_default() += def.map_or(0, |def| def.cost.total());
             }
         }
@@ -375,7 +379,7 @@ impl<'a> Turn<'a> {
         let hit = |u: &&UnitView| rival(u.owner) && wing.def.percent_vs(u.unit_type) >= 100;
         for u in self.view.units.iter().filter(hit) {
             let units = &self.rules.data.unit_defs;
-            let Some(def) = units.for_tier(u.unit_type, u.tier) else {
+            let Some(def) = units.for_player(u.owner, u.unit_type, u.tier) else {
                 continue;
             };
             marks.push(Mark {
@@ -925,7 +929,7 @@ impl<'a> Turn<'a> {
                 OccupantKind::Resource(ResourceType::Oil) => {
                     !o.claimed && apart((o.x, o.z), (px, pz)) < NODE_MARGIN
                 }
-                OccupantKind::Resource(_) | OccupantKind::Rare => false,
+                OccupantKind::Resource(_) | OccupantKind::Rare | OccupantKind::Ruin => false,
             });
             !crowded
                 && check_site(

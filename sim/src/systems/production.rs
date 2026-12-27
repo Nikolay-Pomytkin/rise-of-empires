@@ -106,6 +106,7 @@ fn waiting_research(queue: &ProductionQueue) -> Option<usize> {
 /// buildings, spawns trained units and applies finished research.
 #[allow(clippy::type_complexity)]
 pub fn production_system(
+    rules: Res<crate::CustomRules>,
     mut commands: Commands,
     mut sim_world: ResMut<SimWorld>,
     mut id_gen: ResMut<EntityIdGenerator>,
@@ -147,10 +148,9 @@ pub fn production_system(
 
     for (sim_entity, owner, pos, building, mut queue, spawn_point) in buildings.iter_mut() {
         let player = owner.player_id;
-        let bonus = modifiers.get(player).production_speed_bonus.max(0) as u32;
         let completed = queue.current_mut().is_some_and(|item| {
             let bonus = if matches!(item.kind, QueueKind::Unit(_)) {
-                bonus
+                modifiers.get(player).training_rate() - 100
             } else {
                 0
             };
@@ -341,7 +341,7 @@ pub fn production_system(
         // At its owner's tier (`promotion_system` moves it on if research
         // finishing this tick raises it).
         let tier = modifiers.get(player_id).tier(unit_type);
-        let Some(def) = game_data.unit_defs.for_tier(unit_type, tier) else {
+        let Some(def) = game_data.unit_defs.for_player(player_id, unit_type, tier) else {
             bevy_log::warn!("no unit definition for {unit_type:?}; nothing spawned");
             continue;
         };
@@ -372,8 +372,42 @@ pub fn production_system(
     }
 
     for (_, player_id, id) in research {
+        // A restored or inherited queue cannot bypass the ceiling.
+        if game_data
+            .tech_tree
+            .get_age(&id)
+            .is_some_and(|age| age.order > u32::from(rules.0.final_age))
+        {
+            continue;
+        }
         if let Some(state) = sim_world.get_player_mut(player_id) {
             complete_research(state, &id, &game_data, &mut modifiers);
+        }
+    }
+}
+
+/// Give each empire the discoveries of every earlier age, including
+/// unit upgrades and the prerequisites for the new age's Library lines.
+/// Research of the starting age itself still has to be earned.
+pub(crate) fn starting_research(
+    rules: Res<crate::CustomRules>,
+    data: Res<GameData>,
+    mut world: ResMut<SimWorld>,
+    mut modifiers: ResMut<PlayerModifiers>,
+) {
+    let tree = &data.tech_tree;
+    let start = u32::from(rules.0.start_age);
+    let Some(age) = tree.ages.iter().find(|a| a.order == start) else {
+        return;
+    };
+    for state in world.players.values_mut().filter(|p| p.capital.is_some()) {
+        complete_research(state, &age.id, &data, &mut modifiers);
+        for tech in tree
+            .techs
+            .iter()
+            .filter(|tech| tree.age_of_tech(tech).order < start)
+        {
+            complete_research(state, &tech.id, &data, &mut modifiers);
         }
     }
 }
@@ -408,7 +442,7 @@ pub(crate) fn complete_research(
             state.ruler.as_ref(),
             game_data,
         );
-    } else if !state.researched_techs.iter().any(|done| done == id) {
+    } else if tree.can_research(id, &state.current_age.0, &state.researched_techs) {
         if let Some(tech) = tree.get_tech(id) {
             for effect in &tech.effects {
                 if let TechEffect::PopulationCapBonus { amount } = effect {

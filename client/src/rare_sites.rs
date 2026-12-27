@@ -78,7 +78,7 @@ fn art_name(info: &MatchInfo, age: &str, site: &MapRare) -> &'static str {
 
 /// Site and tooltip share the same fog test. A rival can take a cache out
 /// of sight without the remembered landmark vanishing.
-fn shows_ruin(site: &Ruin, viewer: PlayerId, fog: Option<&FogOfWar>) -> bool {
+pub(crate) fn shows_ruin(site: &Ruin, viewer: PlayerId, fog: Option<&FogOfWar>) -> bool {
     let (x, z) = site.at();
     fog.is_some_and(|f| {
         f.shows(viewer, None, x, z)

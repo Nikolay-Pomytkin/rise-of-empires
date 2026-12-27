@@ -655,6 +655,26 @@ code {
 }
 
 @media (max-width: 640px) {
+    /* Keep the portrait and the full tradeoff together on a narrow page. */
+    .stats.signatures,
+    .stats.signatures :is(tbody, tr, td) {
+        display: block;
+        min-width: 0;
+        white-space: normal;
+    }
+
+    .stats.signatures thead {
+        display: none;
+    }
+
+    .stats.signatures td {
+        padding: 0.35rem 0;
+    }
+
+    .stats.signatures td:not(:last-child) {
+        border-bottom: 0;
+    }
+
     .wiki-main h2 {
         margin-top: 2.6rem;
     }

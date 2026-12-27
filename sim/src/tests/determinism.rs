@@ -147,6 +147,43 @@ fn test_command_buffer_ordering() {
     assert_eq!(tick10_commands[1].player_id, PlayerId::PLAYER_2);
 }
 
+#[test]
+fn snapshots_and_hidden_state_follow_id_order_across_archetypes() {
+    let snapshot = |ids: [u64; 3], cooldown| {
+        let mut runtime = SimRuntime::init(20, 42);
+        for id in ids {
+            let mut entity = runtime.world_mut().spawn((
+                SimEntity::new(EntityId(id)),
+                Unit {
+                    unit_type: UnitType::Infantry,
+                    tier: 1,
+                    move_speed: 2.0,
+                },
+                Combatant::default(),
+                OrderQueue(vec![Waiting {
+                    order: UnitOrder::Attack(EntityId(100)),
+                    spot: None,
+                }]),
+            ));
+            if id == 4 {
+                // Without a position it still contributes to the digest,
+                // but neither it nor its orders appear in the snapshot.
+                entity.get_mut::<Combatant>().unwrap().flak_cooldown = cooldown;
+            } else {
+                entity.insert(SimPosition::new(id as f32, 0.0));
+            }
+        }
+        runtime.capture_snapshot();
+        runtime.get_snapshot().unwrap().clone()
+    };
+    let first = snapshot([9, 4, 1], 7);
+    assert_eq!(first, snapshot([1, 4, 9], 7));
+    let ids = [EntityId(1), EntityId(9)];
+    assert!(first.entities.iter().map(|e| e.id).eq(ids));
+    assert!(first.waiting.iter().map(|w| w.unit).eq(ids));
+    assert_ne!(first.sim_digest, snapshot([9, 4, 1], 8).sim_digest);
+}
+
 /// Test snapshot hash consistency
 #[test]
 fn test_snapshot_hash_consistency() {
@@ -192,6 +229,7 @@ fn test_snapshot_hash_consistency() {
             land_share: 0,
             settled_share: 0,
             wins_at: None,
+            classic: Default::default(),
             trade_roads: Vec::new(),
             ruler: None,
             rares: Vec::new(),
@@ -202,6 +240,7 @@ fn test_snapshot_hash_consistency() {
         sim_digest: 0,
         market: MarketPrices::default(),
         ruins: vec![],
+        missiles: Default::default(),
         waiting: vec![],
     };
 
@@ -237,6 +276,7 @@ fn test_snapshot_hash_different() {
             land_share: 0,
             settled_share: 0,
             wins_at: None,
+            classic: Default::default(),
             trade_roads: Vec::new(),
             ruler: None,
             rares: Vec::new(),
@@ -247,6 +287,7 @@ fn test_snapshot_hash_different() {
         sim_digest: 0,
         market: MarketPrices::default(),
         ruins: vec![],
+        missiles: Default::default(),
         waiting: vec![],
     };
 
@@ -391,6 +432,7 @@ fn full_snapshot() -> WorldSnapshot {
             land_share: 0,
             settled_share: 0,
             wins_at: None,
+            classic: Default::default(),
             trade_roads: Vec::new(),
             ruler: None,
             rares: Vec::new(),
@@ -401,6 +443,7 @@ fn full_snapshot() -> WorldSnapshot {
         sim_digest: 0,
         market: MarketPrices::default(),
         ruins: vec![],
+        missiles: Default::default(),
         waiting: vec![WaitingOrders {
             unit: EntityId::new(1),
             orders: vec![UnitOrder::AttackMove { x: 4.0, z: 8.0 }],
@@ -412,7 +455,23 @@ fn full_snapshot() -> WorldSnapshot {
 #[test]
 fn hash_covers_every_snapshot_field() {
     type Edit = fn(&mut WorldSnapshot);
-    let edits: [(&str, Edit); 44] = [
+    let edits: [(&str, Edit); 49] = [
+        ("missiles fired", |s| s.missiles.fired += 1),
+        ("missile preparing", |s| {
+            s.missiles.silos.push(shared::Silo {
+                id: EntityId(45),
+                owner: PlayerId::PLAYER_1,
+                state: shared::SiloState::Preparing { ready_at: 70 },
+            })
+        }),
+        ("missile in flight", |s| {
+            s.missiles.strikes.push(shared::Strike {
+                silo: EntityId(45),
+                owner: PlayerId::PLAYER_1,
+                target: (-4, 8),
+                impact: 90,
+            })
+        }),
         ("tick", |s| s.tick += 1),
         ("ancient ruins", |s| {
             s.ruins.push(Ruin {
@@ -505,6 +564,12 @@ fn hash_covers_every_snapshot_field() {
         ("land share", |s| s.players[0].land_share = 1),
         ("settled land", |s| s.players[0].settled_share = 1),
         ("countdown", |s| s.players[0].wins_at = Some(3_600)),
+        ("Classic land", |s| {
+            s.players[0].classic.land = shared::HoldClock::Paused(42)
+        }),
+        ("Classic wonders", |s| {
+            s.players[0].classic.wonders = shared::HoldClock::Running(42)
+        }),
         ("resigned", |s| s.players[0].resigned = true),
         ("trade roads", |s| {
             s.players[0].trade_roads = vec![(EntityId(2), EntityId(9))]

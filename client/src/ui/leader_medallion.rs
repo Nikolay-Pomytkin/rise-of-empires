@@ -134,6 +134,14 @@ pub(super) fn empire_bonus_lines(empire: &shared::EmpireDef) -> Vec<String> {
     if !extra.is_empty() {
         lines.push(format!("+{} to start", extra.join(" and +")));
     }
+    for unit in &empire.unique_units {
+        lines.push(format!(
+            "{} · tier {} {}",
+            unit.name,
+            unit.tier,
+            unit.replaces.line()
+        ));
+    }
     lines
 }
 

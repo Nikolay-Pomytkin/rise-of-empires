@@ -245,14 +245,59 @@ fn ruins_ignore_passengers_ships_and_aircraft() {
 
 #[test]
 fn an_older_save_does_not_gain_ruins_under_existing_towns() {
-    let (mut game, _) = SimRuntime::start_match(20, 17, &setup());
+    let setup = SkirmishSetup {
+        map: MapKind::Islands,
+        geography: shared::Geography::Original,
+        ..setup()
+    };
+    let (mut game, _) = SimRuntime::start_match(20, 17, &setup);
     game.step();
     let saved = game.save().unwrap();
     let sites = ron::to_string(&saved.ruins).unwrap();
     let older = ron::to_string(&saved)
         .unwrap()
-        .replace(&format!("ruins:{sites},"), "");
+        .replace(&format!("ruins:{sites},"), "")
+        .replace(",geography:Original", "")
+        .replace(
+            &format!("rules:{},", ron::to_string(&setup.rules).unwrap()),
+            "",
+        );
+    assert!(
+        !older.contains("ruins:") && !older.contains("geography:") && !older.contains("rules:")
+    );
     let mut resumed = SimRuntime::restore(&ron::from_str(&older).unwrap()).unwrap();
     resumed.step();
+    assert_eq!(resumed.map().geography(), shared::Geography::Original);
+    assert_eq!(resumed.map().terrain_digest(), game.map().terrain_digest());
+    assert_eq!(resumed.nodes(), game.nodes());
     assert!(resumed.get_snapshot().unwrap().ruins.is_empty());
+}
+
+#[test]
+fn a_scout_visits_a_nearby_cache_but_will_not_cross_an_explored_map_for_one() {
+    let (mut game, _) = SimRuntime::start_match(20, 7, &setup());
+    game.step();
+    game.world_mut().resource_mut::<Exploration>().see_all(ME);
+    let first = game.get_snapshot().unwrap().ruins[0];
+    let (x, z) = first.at();
+    let scout = spawn_unit_at(&mut game, UnitType::Scout, ME, (x - 4.0, z));
+    let entity = game.sim_world_mut().get_bevy_entity(scout).unwrap();
+    game.enqueue_for_next_tick(
+        ME,
+        0,
+        vec![GameCommand::Explore {
+            scouts: vec![scout],
+        }],
+    );
+    game.step();
+    assert_eq!(
+        game.world_mut().get::<Explorer>(entity).unwrap().goal,
+        Some(first.tile)
+    );
+    super::combat::until(&mut game, 100, |g| {
+        !super::combat::entity(g, scout).unwrap().exploring
+    });
+    let sites = &game.get_snapshot().unwrap().ruins;
+    assert_eq!(sites[0].pickup.unwrap().player, ME);
+    assert!(sites.len() > 1 && sites[1..].iter().all(|s| s.pickup.is_none()));
 }

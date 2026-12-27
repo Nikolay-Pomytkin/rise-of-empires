@@ -16,7 +16,7 @@ use crate::territory::Territory;
 pub const MAX_FOOTPRINT: u32 = 6;
 
 impl BuildingType {
-    pub const ALL: [BuildingType; 39] = [
+    pub const ALL: [BuildingType; 40] = [
         BuildingType::TownCenter,
         BuildingType::Farm,
         BuildingType::LumberCamp,
@@ -56,6 +56,7 @@ impl BuildingType {
         BuildingType::Gate,
         BuildingType::Airfield,
         BuildingType::AntiAirGun,
+        BuildingType::MissileSilo,
     ];
 
     /// The wonders (`category: Wonder` in buildings.roe, which the sim checks
@@ -128,6 +129,7 @@ impl BuildingType {
             BuildingType::Gate => "gates",
             BuildingType::Airfield => "airfields",
             BuildingType::AntiAirGun => "anti-air guns",
+            BuildingType::MissileSilo => "missile silos",
         }
     }
 
@@ -173,6 +175,7 @@ impl BuildingType {
             BuildingType::Gate => "gate",
             BuildingType::Airfield => "airfield",
             BuildingType::AntiAirGun => "anti-air gun",
+            BuildingType::MissileSilo => "missile silo",
         }
     }
 
@@ -191,6 +194,8 @@ pub enum OccupantKind {
     Resource(ResourceType),
     /// A rare resource site: nothing is built on it, but it stops no one.
     Rare,
+    /// Walkable like a rare site, but no merchants camp around it.
+    Ruin,
 }
 
 /// Something on the map a new building may not overlap, and that some

@@ -22,7 +22,11 @@ const GHOST_BLOCKED: Color = Color::srgba(1.0, 0.4, 0.35, 0.6);
 /// Everything on the map a new building must keep clear of, or (forests,
 /// deposits, mines) may need nearby, from the latest snapshot: as the sim
 /// counts them (`occupants_now` in `command_processor.rs`).
-pub fn occupants(session: &SimSession) -> Vec<Occupant> {
+pub fn occupants(
+    session: &SimSession,
+    viewer: PlayerId,
+    fog: Option<&crate::fog::FogOfWar>,
+) -> Vec<Occupant> {
     let (Some(info), Some(snapshot)) = (session.info.as_ref(), session.current.as_ref()) else {
         return Vec::new();
     };
@@ -61,7 +65,8 @@ pub fn occupants(session: &SimSession) -> Vec<Occupant> {
     let ruins = snapshot
         .ruins
         .iter()
-        .filter_map(|site| site.ground(session.player));
+        .filter(|site| crate::rare_sites::shows_ruin(site, viewer, fog))
+        .filter_map(|site| site.ground(viewer));
     buildings.chain(nodes).chain(rares).chain(ruins).collect()
 }
 
@@ -175,6 +180,7 @@ pub fn placement_problem(
     player: PlayerId,
     building: BuildingType,
     step: IVec2,
+    fog: Option<&crate::fog::FogOfWar>,
 ) -> Option<String> {
     let info = session.info.as_ref()?;
     let snapshot = session.current.as_ref()?;
@@ -215,7 +221,7 @@ pub fn placement_problem(
     if let Some(lacking) = info.requires_first(building, player, snapshot) {
         return Some(lacking);
     }
-    let taken = occupants(session);
+    let taken = occupants(session, player, fog);
     if let Err(problem) = check_site(
         info.map(),
         info.territory(),
@@ -318,9 +324,13 @@ pub fn update_placement_ghost(
         Vec3::new(screen.x, screen.y, layers::PLACEMENT_GHOST)
     });
     placement.blocked = match (placement.placing, step) {
-        (Some(building), Some(step)) => {
-            placement_problem(&session, selection.active_player, building, step)
-        }
+        (Some(building), Some(step)) => placement_problem(
+            &session,
+            selection.active_player,
+            building,
+            step,
+            fog.as_deref(),
+        ),
         _ => None,
     };
     if let (Some(building), Some(step), None) = (placement.placing, step, &placement.blocked) {
@@ -562,12 +572,43 @@ mod tests {
     }
 
     #[test]
+    fn placement_only_counts_ruins_the_viewer_remembers() {
+        let mut game = session("classical_age", None);
+        let me = PlayerId::PLAYER_1;
+        let rival = PlayerId::PLAYER_2;
+        let mut fog = crate::fog::FogOfWar::new(16, default(), default());
+        game.current.as_mut().unwrap().ruins = vec![shared::Ruin {
+            tile: (0, 0),
+            pickup: None,
+        }];
+        let on_map = |game: &SimSession, player, fog: &crate::fog::FogOfWar| {
+            occupants(game, player, Some(fog))
+                .iter()
+                .any(|o| o.kind == OccupantKind::Ruin)
+        };
+        assert!(!on_map(&game, me, &fog));
+        fog.restamp(&[(Vec2::ZERO, 4.)]);
+        assert!(on_map(&game, me, &fog));
+        fog.restamp(&[]);
+        game.current.as_mut().unwrap().ruins[0].pickup = Some(shared::Pickup {
+            player: rival,
+            tick: 4,
+            food: 25,
+            wood: 25,
+            witnesses: shared::Ruin::seat(rival),
+        });
+        assert!(on_map(&game, me, &fog));
+        assert!(!on_map(&game, rival, &fog));
+    }
+
+    #[test]
     fn the_ghost_gives_the_sims_reasons_for_a_wonder() {
         let gardens = BuildingType::HangingGardens;
         let anywhere = IVec2::new(0, 0);
         let me = PlayerId::PLAYER_1;
         assert_eq!(
-            placement_problem(&session("ancient_age", None), me, gardens, anywhere).as_deref(),
+            placement_problem(&session("ancient_age", None), me, gardens, anywhere, None)
+                .as_deref(),
             Some("Needs the Classical Age")
         );
         assert_eq!(
@@ -575,7 +616,8 @@ mod tests {
                 &session("classical_age", Some(gardens)),
                 me,
                 gardens,
-                anywhere
+                anywhere,
+                None
             ),
             Some(shared::SiteProblem::WonderBuilt.describe())
         );
@@ -585,6 +627,7 @@ mod tests {
             me,
             gardens,
             anywhere,
+            None,
         );
         assert_ne!(other, Some(shared::SiteProblem::WonderBuilt.describe()));
     }
@@ -595,18 +638,22 @@ mod tests {
         session.start_skirmish(
             crate::session::DEFAULT_TICK_RATE,
             9_001_337,
-            &SkirmishSetup::default(),
+            // The wall and the dock share this exact stretch of beach.
+            &SkirmishSetup {
+                geography: shared::Geography::Original,
+                ..Default::default()
+            },
         );
         let me = PlayerId::PLAYER_1;
         let step = IVec2::new(shared::tile_grid_step(-37), shared::tile_grid_step(-148));
         // A dockyard costs 50 stone, and a skirmish starts with none.
         assert_eq!(
-            placement_problem(&session, me, BuildingType::Dockyard, step).as_deref(),
+            placement_problem(&session, me, BuildingType::Dockyard, step, None).as_deref(),
             Some("Short by 50 stone")
         );
         session.current.as_mut().unwrap().players[0].resources.stone = 50;
         assert_eq!(
-            placement_problem(&session, me, BuildingType::Dockyard, step),
+            placement_problem(&session, me, BuildingType::Dockyard, step, None),
             None
         );
 
@@ -641,7 +688,7 @@ mod tests {
                 placed.owner = Some(owner);
             }
             assert_eq!(
-                placement_problem(&session, me, BuildingType::Dockyard, step),
+                placement_problem(&session, me, BuildingType::Dockyard, step, None),
                 expected,
                 "{kind:?} owned by {owner:?}",
             );

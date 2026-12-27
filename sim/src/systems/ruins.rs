@@ -51,6 +51,34 @@ pub fn visit_ruins(
 }
 
 impl Ruins {
+    /// The border can reach a still-hidden landmark, or a wall can go
+    /// beyond it. An accepted foundation clears any stones it covers,
+    /// without giving away a hidden site, paying supplies or leaving an
+    /// unreachable goal. Other players still have to see the empty ground.
+    pub(super) fn clear_under(&mut self, building: shared::Occupant, tick: u64) {
+        let Some(owner) = building.owner else { return };
+        for site in &mut self.0 {
+            let (x, z) = site.at();
+            if shared::squares_overlap(
+                x,
+                z,
+                shared::SITE_SIZE,
+                building.x,
+                building.z,
+                building.size,
+            ) {
+                let pickup = site.pickup.get_or_insert(Pickup {
+                    player: PlayerId::NEUTRAL,
+                    tick,
+                    food: 0,
+                    wood: 0,
+                    witnesses: 0,
+                });
+                pickup.witnesses |= Ruin::seat(owner);
+            }
+        }
+    }
+
     /// A visit outside a player's sight mustn't change their map or a
     /// scout's destination. Remember the empty site on seeing it again.
     pub(super) fn look(&mut self, player: PlayerId, x: f32, z: f32, sight: f32) {

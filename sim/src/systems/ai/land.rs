@@ -79,7 +79,10 @@ impl<'a> Turn<'a> {
     /// Whether it plays for land: that wins the match, and its level is
     /// after it.
     pub(super) fn after_land(&self) -> bool {
-        self.rules.victory == VictoryCondition::Territory && self.profile.land_cities > 0
+        matches!(
+            self.rules.victory,
+            VictoryCondition::Territory | VictoryCondition::Classic
+        ) && self.profile.land_cities > 0
     }
 
     fn rivals_standing(&self) -> impl Iterator<Item = (PlayerId, Standing)> + '_ {
@@ -258,7 +261,7 @@ impl<'a> Turn<'a> {
         best.into_iter().map(|(.., site)| site).find(|&(x, z)| {
             let (px, pz) = (x as f32, z as f32);
             let crowded = occupants.iter().any(|o| match o.kind {
-                OccupantKind::Resource(_) | OccupantKind::Rare => {
+                OccupantKind::Resource(_) | OccupantKind::Rare | OccupantKind::Ruin => {
                     shared::distance(o.x, o.z, px, pz) < NODE_MARGIN
                 }
                 OccupantKind::Building(_) => {
