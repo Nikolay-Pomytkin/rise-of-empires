@@ -172,7 +172,7 @@ impl Campaign {
                         }
                     }
                 };
-                let battle = self.forecast(e);
+                let battle = self.forecast(board, e);
                 let score = battle.attacker_odds + bonus + rng.below(25) as u32;
                 if best.as_ref().is_none_or(|(value, _)| score > *value) {
                     best = Some((score, battle));

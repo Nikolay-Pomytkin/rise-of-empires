@@ -10,6 +10,7 @@ pub(super) struct Label {
     pub rect: Rect,
     words: Arc<Galley>,
     detail: Option<Arc<Galley>>,
+    supply: Option<(shared::ResourceType, u32)>,
 }
 
 impl Label {
@@ -35,7 +36,38 @@ impl Label {
                 .unwrap_or(if pin.adjacent { GOLD } else { GOLD_DIM })
         };
         let mut title = self.rect;
-        if let Some(detail) = &self.detail {
+        if let Some((resource, amount)) = self.supply {
+            title.max.y -= 21.;
+            let width = 48.
+                + self
+                    .detail
+                    .as_ref()
+                    .map_or(0., |detail| detail.size().x + 22.);
+            let center = title.center_bottom() + vec2(0., 10.);
+            let r = Rect::from_center_size(center, vec2(width, 21.));
+            p.rect_filled(r, 4, HUD);
+            let x = r.left();
+            theme::paint_resource_glyph_scaled(p, pos2(x + 11., center.y), resource, 0.86);
+            p.text(
+                pos2(x + 21., center.y),
+                egui::Align2::LEFT_CENTER,
+                format!("+{amount}"),
+                FontId::proportional(12.5),
+                PARCHMENT,
+            );
+            if let Some(detail) = &self.detail {
+                let seal = pos2(x + 51., center.y);
+                let card = Rect::from_center_size(seal, vec2(10., 14.));
+                p.rect_filled(card, 2, Color32::from_rgb(107, 46, 31));
+                p.rect_stroke(card, 2, (1., GOLD_BRIGHT), StrokeKind::Inside);
+                theme::paint_diamond(p, seal, 2.7, GOLD_BRIGHT);
+                p.galley(
+                    pos2(x + 61., center.y - detail.size().y / 2.),
+                    Arc::clone(detail),
+                    GOLD_BRIGHT,
+                );
+            }
+        } else if let Some(detail) = &self.detail {
             title.max.y -= detail.size().y + 4.;
             let center = pos2(
                 title.center().x,
@@ -112,15 +144,34 @@ fn place(at: Pos2, pad: f32, size: Vec2, free: Rect, occupied: &[Rect]) -> Optio
     fallback
 }
 
+pub(super) fn objective(pin: &Pin, neutral: Neutral) -> &'static str {
+    if pin.moving {
+        "Move army"
+    } else if pin.owner.is_some() {
+        reward(&pin.region.id).label()
+    } else {
+        match neutral {
+            Neutral::Hold => "Hold · 4 min",
+            Neutral::Claim => "Free claim",
+            Neutral::Settle => "Build a city",
+            Neutral::Stronghold => "Stronghold",
+        }
+    }
+}
+
 pub(super) fn layout(
     ui: &egui::Ui,
     board: &Board,
     pins: &[Pin],
     rect: Rect,
     nav: Rect,
+    income: Option<Rect>,
     scale: f32,
 ) -> Vec<Label> {
     let mut occupied = vec![nav.expand(5.)];
+    if let Some(income) = income {
+        occupied.push(income.expand(4.));
+    }
     let mut order = Vec::new();
     // Reserve the arrowhead between the army and a nearby destination.
     // In particular the Rhine's objective can otherwise cover Rome's arrow.
@@ -144,7 +195,12 @@ pub(super) fn layout(
             };
         occupied.push(pin.bounds().expand(extent - pin.radius));
         if rect.contains(pin.at)
-            && (pin.important() || pin.capital || pin.army || pin.fort || scale >= 1.05)
+            && (pin.important()
+                || pin.capital
+                || pin.army
+                || pin.fort
+                || (pin.goods && pin.prize.is_some())
+                || scale >= 1.05)
         {
             order.push(i);
         }
@@ -168,19 +224,22 @@ pub(super) fn layout(
         };
         let size = (11. + scale).clamp(11.5, 14.);
         let words = theme::display_galley(ui, &province.name, size, 0.38, PARCHMENT);
-        let detail = if pin.adjacent && scale >= 2.7 && !pin.source {
-            let label = if pin.moving {
-                "Move army"
-            } else if pin.owner.is_some() {
-                reward(&pin.region.id).label()
-            } else {
-                match province.neutral {
-                    Neutral::Hold => "Hold · 4 min",
-                    Neutral::Claim => "Free claim",
-                    Neutral::Settle => "Build a city",
-                    Neutral::Stronghold => "Stronghold",
-                }
-            };
+        let supply = (pin.goods && (scale >= 1.05 || pin.important() || pin.prize.is_some()))
+            .then(|| province.good.yield_per_minute());
+        let detail = if supply.is_some() {
+            pin.prize.map(|card| {
+                use sim::conquest::Card;
+                let text = match card {
+                    Card::Reinforcements => "Troops",
+                    Card::Provisions => "Provisions",
+                    Card::Engineers => "Engineers",
+                    Card::Fleet => "Convoy",
+                };
+                ui.painter()
+                    .layout_no_wrap(text.to_owned(), FontId::proportional(12.), GOLD_BRIGHT)
+            })
+        } else if pin.adjacent && scale >= 2.7 && !pin.source {
+            let label = objective(pin, province.neutral);
             Some(ui.painter().layout_no_wrap(
                 label.to_owned(),
                 FontId::proportional(12.),
@@ -190,7 +249,12 @@ pub(super) fn layout(
             None
         };
         let mut box_size = words.size() + vec2(if pin.capital { 40. } else { 19. }, 7.);
-        if let Some(second) = &detail {
+        if supply.is_some() {
+            box_size.x = box_size
+                .x
+                .max(48. + detail.as_ref().map_or(0., |d| d.size().x + 22.));
+            box_size.y += 21.;
+        } else if let Some(second) = &detail {
             box_size.x = box_size.x.max(second.size().x + 16.);
             box_size.y += second.size().y + 4.;
         }
@@ -206,6 +270,7 @@ pub(super) fn layout(
                 index,
                 rect: bounds,
                 words,
+                supply,
                 detail,
             });
         }
@@ -416,4 +481,73 @@ pub(in crate::conquest) fn crown(p: &Painter, at: Pos2, r: f32, ink: Color32) {
     }
     let drop = vec2(0., 0.25 * r);
     p.line_segment([a + drop, b + drop], (1.2, ink));
+}
+
+pub(super) fn income_box(rect: Rect, rates: shared::ResourceBundle) -> Option<Rect> {
+    let count = shared::ResourceType::ALL
+        .iter()
+        .filter(|&&kind| rates.get(kind) > 0)
+        .count();
+    let size = vec2(148. + 58. * count as f32, 36.);
+    (count > 0 && rect.width() >= size.x + 166. && rect.height() >= 100.)
+        .then(|| Rect::from_min_size(rect.left_bottom() + vec2(12., -48.), size))
+}
+
+pub(super) fn income_bar(
+    ui: &mut egui::Ui,
+    p: &Painter,
+    rect: Rect,
+    rates: shared::ResourceBundle,
+    board: &Board,
+    position: &Position,
+    human: &EmpireId,
+) {
+    p.rect_filled(rect, 4, HUD);
+    p.rect_stroke(rect, 4, (1., GOLD_DIM), StrokeKind::Inside);
+    let left = rect.left_center();
+    p.text(
+        left + vec2(12., 0.),
+        egui::Align2::LEFT_CENTER,
+        "Battle income / min",
+        FontId::proportional(14.),
+        GOLD_BRIGHT,
+    );
+    let mut at = left + vec2(153., 0.);
+    for kind in shared::ResourceType::ALL {
+        let amount = rates.get(kind);
+        if amount > 0 {
+            theme::paint_resource_glyph_scaled(p, at, kind, 1.1);
+            p.text(
+                at + vec2(12., 0.),
+                egui::Align2::LEFT_CENTER,
+                format!("+{amount}"),
+                FontId::proportional(14.),
+                PARCHMENT,
+            );
+            at.x += 58.;
+        }
+    }
+    ui.interact(rect, ui.id().with("province supplies"), Sense::hover())
+        .on_hover_ui(|ui| {
+            ui.strong("While you hold these provinces");
+            for kind in shared::ResourceType::ALL {
+                if rates.get(kind) > 0 {
+                    let names = board
+                        .provinces()
+                        .iter()
+                        .filter(|(id, province)| {
+                            position.owner(id) == Some(human)
+                                && province.good.yield_per_minute().0 == kind
+                        })
+                        .map(|(_, province)| province.name.as_str())
+                        .collect::<Vec<_>>();
+                    ui.label(format!(
+                        "+{} {}/min  ·  {}",
+                        rates.get(kind),
+                        kind.word(),
+                        names.join(", ")
+                    ));
+                }
+            }
+        });
 }

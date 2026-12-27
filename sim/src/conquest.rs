@@ -10,12 +10,14 @@ use shared::EmpireId;
 use crate::{rng::SplitMix, AgeDef, EmpireData, TechTree};
 
 pub mod encounter;
+mod goods;
+pub use goods::Good;
 mod position;
 mod strategy;
 pub use position::{Expedition, Position, Target};
 pub use strategy::{
-    reward, Action, Battle, Campaign, Card, Instant, Outcome, Reward, TurnEvent, FORTIFY_COST,
-    RECRUIT_COST,
+    reward, Action, Battle, Campaign, Card, Instant, Outcome, Reward, TurnEvent, CARD_COST,
+    FORTIFY_COST, RECRUIT_COST,
 };
 
 pub const TURNS_PER_AGE: u32 = 3;
@@ -60,6 +62,7 @@ pub enum Neutral {
 pub struct Province {
     pub name: String,
     pub neutral: Neutral,
+    pub good: Good,
     pub routes: BTreeMap<String, Route>,
 }
 
@@ -75,6 +78,7 @@ struct Entry {
     id: String,
     name: String,
     neutral: Neutral,
+    good: Good,
     home: Option<String>,
     #[serde(default)]
     land: Vec<String>,
@@ -96,6 +100,7 @@ impl Board {
             let province = Province {
                 name: entry.name.clone(),
                 neutral: entry.neutral,
+                good: entry.good,
                 routes: BTreeMap::new(),
             };
             if entry.id.trim().is_empty() || entry.name.trim().is_empty() {

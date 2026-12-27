@@ -11,10 +11,7 @@ fn choice(world: &World, card: Card) -> (&'static str, Option<Order>) {
         return ("Campaign over", None);
     }
     let id = &world.selected;
-    if card == Card::Engineers {
-        if c.pending().is_some() || c.position.owner(id) != Some(&c.human) {
-            return ("Select your land", None);
-        }
+    if card == Card::Engineers && c.pending().is_none() && c.position.owner(id) == Some(&c.human) {
         if c.fortified(id) {
             return ("Already fortified", None);
         }
@@ -31,9 +28,6 @@ fn choice(world: &World, card: Card) -> (&'static str, Option<Order>) {
     }
     if !matches!(f.plan, Ok(Some(_))) {
         return ("No battle", None);
-    }
-    if card == Card::Fleet && f.battle.expedition.route != Route::Sea {
-        return ("Sea routes only", None);
     }
     (
         if world.reserved.is_some() {
@@ -79,8 +73,9 @@ fn emblem(p: &egui::Painter, at: egui::Pos2, card: Card, world: &World) {
 }
 
 fn face(ui: &mut Ui, world: &World, card: Card, order: &mut Option<Order>) {
-    let count = world.run.as_ref().unwrap().campaign.cards(card);
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 225.), Sense::hover());
+    let campaign = &world.run.as_ref().unwrap().campaign;
+    let count = campaign.cards(card);
+    let (r, face) = ui.allocate_exact_size(vec2(ui.available_width(), 248.), Sense::hover());
     let p = ui.painter();
     let active = world.reserved == Some(card);
     let ink = if active {
@@ -125,6 +120,28 @@ fn face(ui: &mut Ui, world: &World, card: Card, order: &mut Option<Order>) {
         desc,
         PARCHMENT,
     );
+    if count > 0 {
+        let names: Vec<_> = campaign
+            .sources(card)
+            .map(|id| world.board.provinces()[id].name.as_str())
+            .collect();
+        let bought = count - names.len();
+        let from = match (names.len(), bought) {
+            (0, _) => "Bought with tribute".to_owned(),
+            (1, 0) => format!("From {}", names[0]),
+            (n, 0) => format!("From {n} provinces"),
+            (n, m) => format!("{n} captured  ·  {m} bought"),
+        };
+        let source = theme::display_galley_within(ui, &from, 12., 0., GOLD, r.width() - 24.);
+        p.galley(
+            r.center_bottom() - vec2(source.size().x / 2., 78.),
+            source,
+            GOLD,
+        );
+        if !names.is_empty() {
+            face.on_hover_text(names.join(" · "));
+        }
+    }
     let (label, action) = choice(world, card);
     let slot = Rect::from_center_size(
         r.center_bottom() - vec2(0., 32.),
@@ -137,6 +154,8 @@ fn face(ui: &mut Ui, world: &World, card: Card, order: &mut Option<Order>) {
 }
 
 pub(super) fn show(ctx: &egui::Context, world: &World) -> Option<Order> {
+    use sim::conquest::CARD_COST;
+    let campaign = &world.run.as_ref()?.campaign;
     let mut order = None;
     let screen = ctx.viewport_rect();
     let frame = egui::Frame::new()
@@ -149,7 +168,7 @@ pub(super) fn show(ctx: &egui::Context, world: &World) -> Option<Order> {
         ui.vertical_centered(|ui| {
             heading(ui, "Campaign cards", 23.);
             let province = &world.board.provinces()[&world.selected].name;
-            note(ui, format!("Selected province  ·  {province}"), GOLD);
+            note(ui, format!("{province}    ·    Treasury  {} tribute",campaign.treasury(&campaign.human)), GOLD);
         });
         rule(ui);
         egui::ScrollArea::vertical()
@@ -165,13 +184,21 @@ pub(super) fn show(ctx: &egui::Context, world: &World) -> Option<Order> {
                     });
                 }
                 ui.add_space(7.);
-                let hint = "Earn a card on your first direct capture of each province. Spend one when you fight. Engineers build a fort immediately.";
+                let hint = "Take a marked province to earn its card once. Keep it even if you lose the land. Play one in any battle, on attack or defense.";
                 note(ui, hint, MUTED);
             });
         rule(ui);
-        ui.vertical_centered(|ui| {
-            ui.set_max_width(164.);
-            if button(ui, "Back", false, true).clicked() {
+        ui.columns(2, |cols| {
+            let offer = campaign.can_buy_card();
+            let label = campaign.bought_this_turn().map_or_else(
+                ||format!("Random card · {CARD_COST} tribute"),
+                |card| format!("Bought {}",card.label()));
+            let buy = button(&mut cols[0], &label, false, offer.is_ok())
+                .on_hover_text(offer.err().unwrap_or_else(||"Buy one random card per turn. Keep it for any later battle.".into()));
+            if buy.clicked() {
+                order = Some(Order::BuyCard);
+            }
+            if button(&mut cols[1], "Back", false, true).clicked() {
                 order = Some(Order::Cards);
             }
         });
