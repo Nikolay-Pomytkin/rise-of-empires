@@ -118,6 +118,7 @@ impl Cache {
         projection: Projection,
         pins: &[Pin],
         hover: Option<usize>,
+        relief: bool,
     ) {
         let shades: Vec<_> = pins
             .iter()
@@ -125,34 +126,31 @@ impl Cache {
             .map(|(i, pin)| {
                 let illuminated = pin.selected || hover == Some(i);
                 let (edge, weight) = if illuminated {
-                    (GOLD_BRIGHT, 3)
-                } else if pin.home || pin.source {
-                    (GOLD, 2)
+                    (Color32::from_rgb(255, 221, 133), 4)
+                } else if pin.moving {
+                    (MARCH, 3)
+                } else if let Some(c) = pin.owner {
+                    (
+                        c.lerp_to_gamma(Color32::WHITE, 0.32),
+                        if pin.source || pin.home { 3 } else { 2 },
+                    )
                 } else if pin.adjacent {
-                    (GOLD_DIM.lerp_to_gamma(GOLD_BRIGHT, 0.52), 1)
+                    (GOLD_BRIGHT, 1)
                 } else {
-                    (Color32::from_rgb(48, 54, 50), 0)
+                    (Color32::from_rgb(58, 52, 39), 0)
                 };
-                let neutral = if i % 2 == 0 {
-                    Color32::from_rgb(137, 133, 103)
+                let fill = if relief {
+                    match pin.owner {
+                        Some(team) => {
+                            theme::with_alpha(team, if projection.scale < 1.8 { 200 } else { 173 })
+                        }
+                        None if illuminated => theme::with_alpha(GOLD_BRIGHT, 60),
+                        None => Color32::TRANSPARENT,
+                    }
                 } else {
-                    Color32::from_rgb(125, 130, 106)
+                    pin.owner.unwrap_or(Color32::from_rgb(137, 133, 103))
                 };
-                let bright = if illuminated {
-                    0.28
-                } else if pin.adjacent {
-                    0.13
-                } else {
-                    0.
-                };
-                Paint {
-                    fill: pin
-                        .owner
-                        .unwrap_or(neutral)
-                        .lerp_to_gamma(PARCHMENT, bright),
-                    edge,
-                    weight,
-                }
+                Paint { fill, edge, weight }
             })
             .collect();
 
@@ -188,28 +186,15 @@ fn build(mesh: &mut Mesh, proj: Projection, shades: &[Paint]) {
         .collect();
 
     let corners: usize = sheets.iter().map(|(island, _)| island.border.len()).sum();
-    // Each corner has a 2-stop shore, the fill, and a 4-stop border.
     mesh.reserve_vertices(corners * 7);
     mesh.reserve_triangles(corners * 9);
-
-    // Coastal shallows go behind *all* regions, so no glow bleeds across a land border.
-    for (island, _) in &sheets {
-        ribbon(
-            mesh,
-            proj,
-            island,
-            &[
-                (0., Color32::from_rgb(66, 109, 115)),
-                (5.5, Color32::TRANSPARENT),
-            ],
-        );
-    }
     for (island, style) in &sheets {
+        if style.fill == Color32::TRANSPARENT {
+            continue;
+        }
         let start = mesh.vertices.len() as u32;
         for &pt in &island.border {
-            let shade = ((pt.y + pt.x * 0.09) / 720.).clamp(0., 1.);
-            let color = style.fill.lerp_to_gamma(INK, 0.24 * shade);
-            mesh.colored_vertex(proj.project(pt), color);
+            mesh.colored_vertex(proj.project(pt), style.fill);
         }
         mesh.indices
             .extend(island.faces.iter().map(|&i| start + u32::from(i)));
@@ -224,10 +209,12 @@ fn build(mesh: &mut Mesh, proj: Projection, shades: &[Paint]) {
             proj,
             island,
             &[
-                (-s - 1.1, Color32::TRANSPARENT),
+                (-s - 1.65, Color32::TRANSPARENT),
+                (-s - 0.35, Color32::from_black_alpha(145)),
                 (-s, style.edge),
                 (s, style.edge),
-                (s + 0.85, Color32::TRANSPARENT),
+                (s + 0.35, Color32::from_black_alpha(125)),
+                (s + 1.5, Color32::TRANSPARENT),
             ],
         );
     }
@@ -253,52 +240,57 @@ fn ribbon(mesh: &mut Mesh, proj: Projection, island: &Island, stops: &[(f32, Col
     }
 }
 
-pub(super) fn sea(ui: &egui::Ui, p: &Painter, proj: Projection) {
+pub(super) fn sea(ui: &egui::Ui, p: &Painter, proj: Projection, relief: Option<egui::TextureId>) {
     let r = proj.rect;
-    let mut wash = Mesh::default();
-    wash.colored_vertex(r.center(), Color32::from_rgb(31, 67, 82));
-    for corner in [
-        r.left_top(),
-        r.right_top(),
-        r.right_bottom(),
-        r.left_bottom(),
-    ] {
-        wash.colored_vertex(corner, Color32::from_rgb(9, 25, 39));
+    let frame = Rect::from_min_max(proj.project(Pos2::ZERO), proj.project(WORLD.to_pos2()));
+    // When the entire globe fits, frame it with a narrow cartouche instead
+    // of stretching the projected coastline to the aspect ratio of the UI.
+    p.rect_filled(r, 0, INK);
+    if frame.top() - r.top() > 72. && r.width() > 400. {
+        let center = pos2(r.center().x, (frame.top() + r.top()) * 0.5);
+        let g = theme::display_galley(ui, "World Atlas", 18., 2., GOLD_BRIGHT);
+        for side in [-1., 1.] {
+            let x = center.x + side * (g.size().x * 0.5 + 18.);
+            let end = x + side * 70.;
+            p.line_segment([pos2(x, center.y), pos2(end, center.y)], (1., GOLD_DIM));
+            theme::paint_diamond(p, pos2(x, center.y), 3., GOLD);
+        }
+        p.galley(center - g.size() * 0.5, g, GOLD_BRIGHT);
     }
-    for i in 1..=4 {
-        wash.add_triangle(0, i, 1 + i % 4);
+    if r.contains_rect(frame) {
+        p.rect_stroke(frame.expand(3.), 0, (1., GOLD_DIM), StrokeKind::Outside);
     }
-    p.add(Shape::mesh(wash));
-
-    let grid = Color32::from_rgba_unmultiplied(134, 193, 202, 25);
-    let pole = proj.project(pos2(720., 356.));
-    for meridian in -6..=6 {
-        let points = (0..=24)
-            .map(|i| {
-                let y = egui::lerp(r.y_range(), i as f32 / 24.);
-                let lat = ((y - pole.y) / (375. * proj.scale)).clamp(-1., 1.);
-                let x = pole.x + meridian as f32 * 120. * proj.scale * (1. - 0.26 * lat * lat);
-                pos2(x, y)
-            })
-            .collect();
-        p.add(Shape::line(points, Stroke::new(0.75, grid)));
+    if let Some(texture) = relief {
+        p.image(
+            texture,
+            frame,
+            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+            Color32::WHITE,
+        );
+    } else {
+        p.rect_filled(frame, 0, Color32::from_rgb(28, 72, 91));
     }
-    for latitude in -6..=6 {
-        let y = pole.y + latitude as f32 * 80. * proj.scale;
-        let weight = if latitude == 0 { 1.4 } else { 0.75 };
-        p.hline(r.x_range(), y, Stroke::new(weight, grid));
+    // Keep the rose out of the way when panning over land or a nameplate.
+    let rose = r.min + vec2(60., 60.);
+    if !r.contains_rect(frame)
+        && r.width() > 560.
+        && frame.shrink(35.).contains(rose)
+        && !world().iter().any(|reg| {
+            proj.project(reg.pin).distance(rose) < 125. || reg.contains(proj.inverse(rose))
+        })
+    {
+        theme::paint_compass_rose(p, rose, 35., 0.);
     }
-
     for (at, name) in [
         (pos2(150., 362.), "Pacific"),
-        (pos2(558., 234.), "Atlantic"),
+        (pos2(612., 158.), "Atlantic"),
         (pos2(1008., 429.), "Indian Ocean"),
     ] {
         let pt = proj.project(at);
-        if !r.contains(pt) {
+        if !r.shrink(70.).contains(pt) {
             continue;
         }
-        let tint = Color32::from_rgb(86, 127, 144);
+        let tint = Color32::from_rgba_unmultiplied(198, 230, 232, 137);
         let size = (proj.scale * 16.).clamp(10., 18.);
         let text = theme::display_galley(ui, name, size, size * 0.18, tint);
         p.galley(pt - text.size() * 0.5, text, tint);
@@ -314,13 +306,81 @@ fn across_pacific(from: Pos2, to: Pos2) -> f32 {
     }
 }
 
-pub(super) fn route(
+pub(super) const MARCH: Color32 = Color32::from_rgb(124, 222, 255);
+#[derive(Clone, Copy, PartialEq)]
+enum Line {
+    Attack,
+    Invasion,
+    March,
+    Support(Color32),
+}
+
+pub(super) fn orders(
+    p: &Painter,
+    proj: Projection,
+    board: &Board,
+    options: &Routes,
+    target: Option<&str>,
+    sheet: Option<egui::TextureId>,
+) {
+    let leg = |from: &str, to: &str, kind: Line, active: bool| {
+        if let (Some(a), Some(b)) = (region(from), region(to)) {
+            route(
+                p,
+                proj,
+                a.pin,
+                b.pin,
+                board.provinces()[from].routes[to],
+                kind,
+                active,
+                sheet,
+            );
+        }
+    };
+    for (to, forecast) in &options.attacks {
+        let e = &forecast.battle.expedition;
+        let active = Some(to.as_str()) == target;
+        leg(
+            &e.from,
+            to,
+            if forecast.battle.defending {
+                Line::Invasion
+            } else {
+                Line::Attack
+            },
+            active,
+        );
+        if active {
+            for id in &e.attacking_support {
+                leg(id, to, Line::Support(color(&e.attacker)), true);
+            }
+            if let sim::conquest::Target::Rival { owner, .. } = &e.target {
+                for id in &e.defending_support {
+                    leg(id, to, Line::Support(color(owner)), true);
+                }
+            }
+        }
+    }
+    for (to, path) in &options.moves {
+        let active = Some(to.as_str()) == target;
+        if active || path.len() == 2 {
+            for pair in path.windows(2) {
+                leg(&pair[0], &pair[1], Line::March, active);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn route(
     p: &Painter,
     proj: Projection,
     from: Pos2,
     to: Pos2,
     kind: Route,
+    line: Line,
     active: bool,
+    sheet: Option<egui::TextureId>,
 ) {
     let wrap = across_pacific(from, to);
     let delta = to - from - vec2(wrap, 0.);
@@ -330,11 +390,13 @@ pub(super) fn route(
     } else {
         0.
     };
-    let weight = if active { 2.25 } else { 1.45 };
-    let light = if active {
-        Color32::from_rgb(255, 239, 179)
-    } else {
-        GOLD_BRIGHT
+    let weight = if active { 4. } else { 2. };
+    let light = match line {
+        Line::Attack if active => Color32::from_rgb(255, 212, 99),
+        Line::Attack => PARCHMENT,
+        Line::March => MARCH,
+        Line::Invasion => Color32::from_rgb(255, 128, 104),
+        Line::Support(c) => c.lerp_to_gamma(Color32::WHITE, 0.54),
     };
     // Pacific crossings continue at the other side of the chart.
     let frame = Rect::from_min_max(proj.project(Pos2::ZERO), proj.project(WORLD.to_pos2()));
@@ -349,15 +411,56 @@ pub(super) fn route(
         if !Rect::from_points(&points).intersects(proj.rect) {
             continue;
         }
+        let shadow = INK_DEEP.gamma_multiply(0.84);
         pen.add(Shape::line(
             points.clone(),
-            Stroke::new(weight + 1.8, INK_DEEP.gamma_multiply(0.65)),
+            Stroke::new(weight + 2.8, shadow),
         ));
         let stroke = Stroke::new(weight, light);
         if sea {
-            pen.extend(Shape::dashed_line(&points, stroke, 6., 3.5));
+            pen.extend(Shape::dashed_line(&points, stroke, 7., 4.));
+        } else if matches!(line, Line::Support(_)) {
+            pen.add(Shape::line(points.clone(), stroke));
+            pen.add(Shape::line(points.clone(), Stroke::new(1.5, shadow)));
         } else {
-            pen.add(Shape::line(points, stroke));
+            pen.add(Shape::line(points.clone(), stroke));
+        }
+        let length = delta.length() * proj.scale;
+        if length < 44. {
+            continue;
+        }
+        let mid = points[10];
+        if let Line::Support(team) = line {
+            pen.circle_filled(mid, 13., INK_DEEP);
+            pen.circle_stroke(mid, 12., (2., team));
+            pen.text(
+                mid,
+                egui::Align2::CENTER_CENTER,
+                "+2",
+                egui::FontId::proportional(13.),
+                PARCHMENT,
+            );
+            continue;
+        }
+        let i = if sea && length > 155. { 17 } else { 13 };
+        let dir = (points[i + 1] - points[i - 1]).normalized();
+        let side = dir.rot90();
+        let size = if active { 10. } else { 7. };
+        let tip = points[i] + dir * size;
+        let near = points[i] - dir * size * 0.7;
+        let arrow = vec![near + side * size * 0.78, tip, near - side * size * 0.78];
+        if line == Line::March {
+            pen.add(Shape::line(arrow.clone(), (5., shadow)));
+            pen.add(Shape::line(arrow, (3., light)));
+        } else {
+            pen.add(Shape::convex_polygon(arrow, light, (1., shadow)));
+        }
+        if sea && length > 132. {
+            if let Some(sheet) = sheet {
+                pen.circle_filled(mid, 14., INK_DEEP);
+                pen.circle_stroke(mid, 14., (1., GOLD));
+                symbols::piece(&pen, sheet, 7, mid, 22.);
+            }
         }
     }
 }

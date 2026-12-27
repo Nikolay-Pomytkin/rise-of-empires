@@ -6,6 +6,7 @@ mod archive;
 mod atlas;
 mod chart;
 mod files;
+mod routes;
 #[cfg(test)]
 mod tests;
 
@@ -30,6 +31,9 @@ impl Plugin for ConquestPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Conquest>()
             .add_systems(OnEnter(GameState::Conquest), enter)
+            .add_systems(OnExit(GameState::Conquest), |mut game: ResMut<Conquest>| {
+                game.paintings = None;
+            })
             .add_systems(OnEnter(GameState::MainMenu), leave_battle)
             .add_systems(
                 Update,
@@ -45,6 +49,7 @@ impl Plugin for ConquestPlugin {
 #[derive(Resource, Default)]
 pub(crate) struct Conquest {
     world: Option<World>,
+    paintings: Option<[Handle<Image>; 3]>,
     error: Option<String>,
     /// A request from egui. Executed once in Update, even on a multi-pass frame.
     order: Option<Order>,
@@ -61,6 +66,7 @@ struct World {
     board: Board,
     tree: sim::TechTree,
     atlas: atlas::Atlas,
+    routes: routes::Routes,
     new_game: Draft,
     run: Option<Run>,
     selected: String,
@@ -69,6 +75,7 @@ struct World {
     warning: Option<String>,
     notice: Option<String>,
     journal: bool,
+    destinations: bool,
 }
 
 struct Draft {
@@ -98,6 +105,7 @@ enum Order {
     Load,
     Restore(String),
     Journal,
+    Routes,
 }
 
 impl Run {
@@ -218,9 +226,11 @@ impl World {
             run: None,
             source: None,
             atlas: default(),
+            routes: default(),
             warning: None,
             notice: None,
             journal: false,
+            destinations: false,
         })
     }
 
@@ -236,6 +246,13 @@ impl World {
         self.atlas.focus(&self.selected);
     }
 
+    fn refresh_routes(&mut self) {
+        if let Some(run) = &self.run {
+            let (age, _) = sim::conquest::battle_ages(&self.tree, run.campaign.completed_turns);
+            self.routes = routes::Routes::new(&self.board, run, self.source.as_deref(), age.era);
+        }
+    }
+
     fn select(&mut self, id: String, focus: bool) {
         if !self.board.provinces().contains_key(&id) {
             return;
@@ -248,11 +265,13 @@ impl World {
             }
             if c.position.owner(&id) == Some(&c.human) && c.position.has_army(&id) {
                 self.source = Some(id.clone());
+                self.refresh_routes();
             }
             if focus {
                 self.atlas.focus(&id);
             }
             self.journal = false;
+            self.destinations = false;
             self.selected = id;
         } else if let Some(owner) = self.new_game.preview.capital_of(&id) {
             if let Some(ruler) = self.new_game.rulers.iter().position(|r| r.empire == *owner) {
@@ -267,6 +286,7 @@ impl World {
         let Some(run) = &self.run else { return };
         let c = &run.campaign;
         self.journal = false;
+        self.destinations = false;
         if let Some(battle) = c.pending() {
             self.source = Some(battle.expedition.from.clone());
             self.selected.clone_from(&battle.expedition.to);
@@ -284,6 +304,7 @@ impl World {
             self.source = at;
         }
         self.atlas.focus(&self.selected);
+        self.refresh_routes();
     }
 
     fn checkpoint(&self, key: &str, name: &str) -> Result<(), String> {
@@ -314,6 +335,7 @@ impl World {
         if let Some(mark) = bookmark {
             self.selected = mark.province;
             self.source = mark.army;
+            self.refresh_routes();
             self.atlas.restore_camera(mark.camera);
         }
     }
@@ -325,6 +347,19 @@ impl World {
                 .err()
                 .map(|e| format!("Campaign not saved. {e}"));
         }
+    }
+
+    /// Save the committed expedition before entering the battlefield. If the
+    /// checkpoint fails, show the warning on the map and leave Fight available.
+    fn launch_attack(&mut self) -> Result<Option<Loaded>, String> {
+        self.play(Order::Attack)?;
+        self.remember();
+        if self.warning.is_some() {
+            return Ok(None);
+        }
+        let run = self.run.as_ref().ok_or("No campaign is open.")?;
+        // Claims and overruns resolve on the board.
+        run.campaign.pending().map(|_| run.start()).transpose()
     }
 
     /// Only mutate on a strategic order. Looking at a position, previewing
@@ -368,7 +403,9 @@ impl World {
                 _ => return Err("Unknown order.".to_owned()),
             }
         }
-        if order != Order::Fortify {
+        if order == Order::Fortify {
+            self.refresh_routes();
+        } else {
             self.orient();
         }
         Ok(())
@@ -508,7 +545,13 @@ fn execute(
                 world.select(id, focus);
                 return Ok(());
             }
+            Order::Routes => {
+                world.destinations = !world.destinations;
+                world.journal = false;
+                return Ok(());
+            }
             Order::Journal => {
+                world.destinations = false;
                 world.journal = !world.journal;
                 return Ok(());
             }
@@ -526,6 +569,7 @@ fn execute(
                 }
                 loaded
             }
+            Order::Attack => world.launch_attack()?,
             Order::Fight => Some(world.run.as_ref().ok_or("No campaign is open.")?.start()?),
             order => {
                 world.play(order)?;
@@ -560,7 +604,29 @@ fn show(
     data: Res<EmpireData>,
     art: Option<Res<ArtAssets>>,
     images: Res<Assets<Image>>,
+    server: Res<AssetServer>,
 ) {
+    // The small atlas can be used during the full relief's download and
+    // decode. Both follow the same projected coastlines at every zoom.
+    let [overview, pieces, relief] = game
+        .paintings
+        .get_or_insert_with(|| {
+            [
+                server.load("conquest/overview.webp"),
+                server.load("conquest/pieces.webp"),
+                server.load("conquest/relief.webp"),
+            ]
+        })
+        .each_ref()
+        .map(|handle| {
+            images
+                .contains(handle.id())
+                .then(|| contexts.add_image(EguiTextureHandle::Weak(handle.id())))
+        });
+    if let Some(world) = game.world.as_mut() {
+        world.atlas.relief = relief.or(overview);
+        world.atlas.pieces = pieces;
+    }
     let portrait = game
         .world
         .as_ref()
