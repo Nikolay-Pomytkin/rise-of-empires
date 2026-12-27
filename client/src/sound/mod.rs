@@ -8,6 +8,7 @@ mod nature;
 mod preview;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod rehearsal;
+mod replies;
 mod scene;
 #[cfg(target_arch = "wasm32")]
 mod web;
@@ -223,9 +224,11 @@ struct Mixer {
     requests: Requests,
     voices: Vec<Playing>,
     cooldowns: HashMap<Cue, f32>,
+    reply_in: f32,
     variation: u32,
     reduction: f32,
     nature: Nature,
+    field: nature::Battlefield,
     /// Seconds left to announce each piece of news.
     news: HashMap<Cue, f32>,
     /// The last announcement and the seconds it still has to itself.
@@ -265,12 +268,22 @@ impl Mixer {
         // after era two even if the player never heard both.
         let theme = self.score.piece(era);
         let fight = self.score.fight(era);
+        let company = self
+            .scene
+            .company
+            .filter(|_| in_game && settings.effects_volume > 0.0);
         let shorts = in_game && era <= 2 && settings.music_volume > 0.0;
         self.bank.clips.retain(|&key, _| {
-            let keep = !music::TRACKS.contains(&key)
-                || key == theme
-                || (key == fight && in_game)
-                || (shorts && music::SKIRMISHES.contains(&key));
+            let keep = if key.starts_with("voice_") {
+                company.is_some_and(|company| company.files.contains(&key))
+            } else if key == nature::RANKS.file {
+                in_game && settings.ambience_volume > 0.0
+            } else {
+                !music::TRACKS.contains(&key)
+                    || key == theme
+                    || (key == fight && in_game)
+                    || (shorts && music::SKIRMISHES.contains(&key))
+            };
             if !keep {
                 out.forget(key);
             }
@@ -285,14 +298,29 @@ impl Mixer {
             }
         }
         if in_game {
-            let effects = Cue::all()
-                .filter(|cue| cue.era() <= latest && cue.volume(settings) > 0.0)
-                .flat_map(|cue| cue.files().iter().copied());
+            let effects = |hand| {
+                Cue::all()
+                    .filter(move |cue| {
+                        (cue.part() == Part::Hand) == hand
+                            && cue.era() <= latest
+                            && cue.volume(settings) > 0.0
+                    })
+                    .flat_map(|cue| cue.files().iter().copied())
+            };
             let beds = self
                 .nature
                 .wants()
                 .filter(|_| settings.ambience_volume > 0.0);
-            for key in effects.chain(beds) {
+            let lines = company.into_iter().flat_map(|company| company.files);
+            let battle = ((self.field.wants() || self.bank.clips.contains_key(nature::RANKS.file))
+                && settings.ambience_volume > 0.0)
+                .then_some(nature::RANKS.file);
+            for key in effects(true)
+                .chain(lines)
+                .chain(battle)
+                .chain(effects(false))
+                .chain(beds)
+            {
                 if self.bank.may_ask(key) {
                     self.bank.load(server, assets, out, key);
                 }
@@ -316,10 +344,12 @@ impl Mixer {
         self.voices.clear();
         self.requests.best.clear();
         self.cooldowns.clear();
+        self.reply_in = 0.0;
         self.reduction = 0.0;
         self.scene = Scene::default();
         self.score.calm();
         self.nature.quiet();
+        self.field = default();
         self.news.clear();
         (self.telling, self.turn, self.hush, self.lull) = default();
     }
@@ -420,9 +450,22 @@ impl Mixer {
         {
             return false;
         }
+        let files = if cue.spoken() {
+            let Some(company) = self.scene.company else {
+                return false;
+            };
+            if self.reply_in > 0.0
+                || self.telling.is_some()
+                || self.voices.iter().any(|v| v.cue.spoken())
+            {
+                return false;
+            }
+            company.lines(cue)
+        } else {
+            cue.files()
+        };
         let roll = self.roll();
         let speed = if cue.alert() { 1.0 } else { 0.91 + 0.18 * roll };
-        let files = cue.files();
         let mut take = 0;
         if files.len() > 1 {
             take = (self.roll() * files.len() as f32) as usize % files.len();
@@ -445,6 +488,9 @@ impl Mixer {
         };
         #[cfg(test)]
         self.log.push(cue);
+        if cue.spoken() {
+            self.reply_in = if cue == Cue::Ready { 1.5 } else { 2.5 };
+        }
         self.takes.insert(cue, take);
         self.voices.push(Playing {
             cue,
@@ -470,6 +516,7 @@ impl Mixer {
         // Cap the step for fades and effects. News must age by the full
         // time between frames, even if a frame took longer than usual.
         let dt = elapsed.min(0.25);
+        self.reply_in = (self.reply_in - dt).max(0.0);
         self.cooldowns.retain(|_, wait| {
             *wait -= dt;
             *wait > 0.0
@@ -502,6 +549,11 @@ impl Mixer {
             };
             self.start(cue, source, cue.volume(settings) * held(cue));
         }
+        if settings.ambience_volume > 0.0 {
+            self.field.observe(dt, &self.requests);
+        } else {
+            self.field = default();
+        }
         self.requests.best.clear();
 
         // A volley followed by several alerts can overload a full-volume
@@ -519,6 +571,12 @@ impl Mixer {
             let scale =
                 (1.0 - Part::Nature.yields() * hush) * (1.0 - 0.5 * lull) * (1.0 - self.reduction);
             self.nature.play(output, dt, settings, scale);
+            self.field.play(
+                output,
+                dt,
+                settings,
+                (1.0 - Part::Battle.yields() * hush) * (1.0 - self.reduction),
+            );
         }
     }
 }
@@ -644,7 +702,9 @@ fn mix(
     } else if let Ok((transform, Projection::Orthographic(projection))) = camera.single() {
         // A replay seek may finish within one frame. Discard both queued
         // news and notices recreated from the destination snapshot.
-        if session.watching() && !mixer.scene.same_view(&session, selection.active_player) {
+        if !mixer.scene.same_view(&session, selection.active_player)
+            && (session.watching() || mixer.scene.last_viewed())
+        {
             mixer.quiet();
             told.clear();
         }
@@ -922,6 +982,111 @@ mod tests {
     fn heard(mixer: &Mixer, part: Part) -> Vec<Cue> {
         let cues = mixer.voices.iter().map(|p| p.cue);
         cues.filter(|cue| cue.part() == part).collect()
+    }
+
+    #[test]
+    fn replies_share_a_pause_keep_clicks_and_never_queue() {
+        let company = &replies::COMPANIES[0];
+        let (mut mixer, mut samples) = fixture(&["order"]);
+        mixer.scene.company = Some(company);
+        let mut settings = Settings::default();
+        mixer.requests.notify(Cue::March);
+        mixer.play(0.1, &settings);
+        assert!(mixer.log.is_empty(), "no speech until decoded");
+        for key in company.files {
+            mixer.output.as_mut().unwrap().prepare_fixture(key);
+        }
+        let mut takes = Vec::new();
+        for i in 0..40 {
+            if i < 36 {
+                mixer.requests.notify(Cue::Order);
+                mixer.requests.notify(Cue::March);
+                if i == 2 {
+                    mixer.requests.notify(Cue::Charge);
+                }
+            }
+            let before = mixer.log.len();
+            mixer.play(0.25, &settings);
+            if mixer.log[before..].contains(&Cue::March) {
+                takes.push(mixer.takes[&Cue::March]);
+            }
+            for _ in 0..16000 {
+                samples.next();
+            }
+        }
+        assert_eq!(takes.len(), 2);
+        assert_ne!(takes[0], takes[1]);
+        assert_eq!(
+            mixer.log.iter().filter(|&&cue| cue == Cue::Order).count(),
+            36
+        );
+        assert!(!mixer.log.contains(&Cue::Charge));
+        mixer.requests.notify(Cue::Charge);
+        mixer.play(0.1, &settings);
+        assert_eq!(mixer.log.last(), Some(&Cue::Charge));
+        assert!(samples.by_ref().take(32000).any(|s| s.abs() > 0.01));
+        settings.effects_volume = 0.0;
+        mixer.play(0.1, &settings);
+        assert!(mixer.voices.is_empty());
+    }
+
+    #[test]
+    fn only_local_replies_load_and_the_battle_bed_waits_for_a_fight() {
+        let (app, _samples) = menu();
+        let (mut mixer, _out) = fixture(&[]);
+        let mut settings = Settings {
+            music_volume: 0.0,
+            ..default()
+        };
+        let first = first_files(&settings);
+        assert!(!first.iter().any(|file| file.contains("voice_")
+            || file.contains("ranks")
+            || file.contains("last_ferry")));
+        mixer
+            .bank
+            .clips
+            .extend(everything().into_iter().map(|key| (key, None)));
+        let sync = |mixer: &mut Mixer, settings: &Settings| {
+            mixer.sync_clips(
+                app.world().resource(),
+                app.world().resource(),
+                1,
+                settings,
+                true,
+                1,
+            );
+            mixer
+                .bank
+                .clips
+                .keys()
+                .filter(|key| key.starts_with("voice_"))
+                .copied()
+                .collect::<std::collections::HashSet<_>>()
+        };
+        for company in &replies::COMPANIES {
+            mixer.scene.company = Some(company);
+            assert_eq!(
+                sync(&mut mixer, &settings),
+                company.files.into_iter().collect()
+            );
+        }
+        settings.effects_volume = 0.0;
+        assert!(sync(&mut mixer, &settings).is_empty());
+        let strike = |mixer: &mut Mixer, cue| {
+            mixer.requests.notify(cue);
+            mixer.play(0.25, &settings);
+            sync(mixer, &settings);
+            mixer.bank.clips.contains_key(nature::RANKS.file)
+        };
+        assert!(!strike(&mut mixer, Cue::Alarm));
+        assert!(!strike(&mut mixer, Cue::Bow));
+        assert!(!strike(&mut mixer, Cue::Hit));
+        assert!(strike(&mut mixer, Cue::Clash));
+        settings.ambience_volume = 0.0;
+        mixer.play(0.25, &settings);
+        sync(&mut mixer, &settings);
+        assert!(!mixer.field.wants());
+        assert!(!mixer.bank.clips.contains_key(nature::RANKS.file));
     }
 
     #[test]
@@ -1257,7 +1422,13 @@ mod tests {
                     game_version: env!("CARGO_PKG_VERSION").into(),
                     seed: 7,
                     tick_rate: 20,
-                    setup: default(),
+                    setup: shared::SkirmishSetup {
+                        rulers: vec![Some(shared::Ruler {
+                            empire: "romans".into(),
+                            leader: "augustus".into(),
+                        })],
+                        ..default()
+                    },
                     orders: vec![],
                     hashes: vec![],
                     end_tick: 10,
@@ -1267,6 +1438,7 @@ mod tests {
                 entry: protocol::history::MatchId::from_random(1),
             });
         app.update();
+        assert!(app.world().non_send::<Mixer>().scene.company.is_none());
         for pause in [true, false] {
             app.world_mut().write_message(Told(Cue::Siren));
             app.update();
@@ -1397,8 +1569,10 @@ mod tests {
     fn everything_shipped_is_used_and_stays_small() {
         let used: std::collections::HashSet<_> = everything()
             .into_iter()
+            .chain(replies::COMPANIES.iter().flat_map(|company| company.files))
             .chain(music::TRACKS)
             .chain(nature::BEDS.iter().map(|bed| bed.file))
+            .chain([nature::RANKS.file])
             .collect();
         let mut bytes = 0;
         for file in std::fs::read_dir("assets/audio").unwrap() {
