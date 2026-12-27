@@ -102,6 +102,7 @@ enum Order {
     Select(String, bool),
     Recruit,
     Fortify,
+    Improve,
     Move,
     Attack,
     Fight,
@@ -134,6 +135,7 @@ impl Run {
         )?
         .with_card(battle.card)?;
         encounter.supplies = battle.supplies;
+        encounter.deployment.clone_from(&battle.deployment);
         Ok(encounter)
     }
 
@@ -267,7 +269,7 @@ impl World {
     fn refresh_routes(&mut self) {
         if let Some(run) = &self.run {
             let (age, _) = sim::conquest::battle_ages(&self.tree, run.campaign.completed_turns);
-            self.routes = routes::Routes::new(&self.board, run, self.source.as_deref(), age.era);
+            self.routes = routes::Routes::new(&self.board, run, self.source.as_deref(), age);
         }
     }
 
@@ -442,6 +444,7 @@ impl World {
             match order {
                 Order::Recruit => c.recruit(&self.board, &self.selected)?,
                 Order::Fortify => c.fortify(&self.board, &self.selected)?,
+                Order::Improve => c.improve(&self.board, &self.selected)?,
                 Order::BuyCard => c.buy_card()?,
                 Order::FreeFort => {
                     c.free_fort(&self.board, &self.selected)?;
@@ -471,11 +474,29 @@ impl World {
                 _ => return Err("Unknown order.".to_owned()),
             }
         }
-        if matches!(order, Order::Fortify | Order::FreeFort | Order::BuyCard) {
+        if matches!(
+            order,
+            Order::Fortify | Order::Improve | Order::FreeFort | Order::BuyCard
+        ) {
             self.refresh_routes();
         } else {
             if let Some(card) = events.first().and_then(|e| e.earned) {
                 self.notice = Some(format!("Earned {}. Open Cards to use it.", card.label()));
+            }
+            if let Some(wonder) = events
+                .first()
+                .filter(|e| order == Order::Attack && e.action == sim::conquest::Action::Captured)
+                .and_then(|e| self.board.provinces()[&e.to].wonder)
+            {
+                let text = format!(
+                    "{}   {} at the start of each battle.",
+                    wonder.name(),
+                    wonder.bonus()
+                );
+                self.notice = Some(match self.notice.take() {
+                    Some(card) => format!("{card}   {text}"),
+                    None => text,
+                });
             }
             self.show_events(events, turn);
         }
@@ -526,6 +547,7 @@ impl World {
         };
         let c = &mut run.campaign;
         let turn = c.completed_turns;
+        let wonders = c.wonders(&self.board, &c.human);
         let supplies = c.supplies(&self.board, &c.human);
         let income = c.income(&c.human);
         let limit = c.army_limit(&c.human);
@@ -535,6 +557,17 @@ impl World {
             lines.push(format!("Earned {}. {}", card.label(), card.description()));
         }
         if !c.defeated() {
+            let held = c.wonders(&self.board, &c.human);
+            for w in held.iter().filter(|w| !wonders.contains(w)) {
+                lines.push(format!(
+                    "{}   {} at the start of each battle.",
+                    w.name(),
+                    w.bonus()
+                ));
+            }
+            for w in wonders.iter().filter(|w| !held.contains(w)) {
+                lines.push(format!("Lost {}.", w.name()));
+            }
             let after = c.supplies(&self.board, &c.human);
             let changes = shared::ResourceType::ALL
                 .into_iter()
@@ -562,6 +595,14 @@ impl World {
         self.show_events(events, turn);
         Ok((outcome, lines.join("\n")))
     }
+}
+
+/// Per-province infrastructure, before armies or the empire's wonders.
+fn garrison(level: u8, age: u8) -> String {
+    std::iter::once("City")
+        .chain(sim::conquest::defenses(level, age).map(|kind| kind.noun()))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn seat(board: &Board, position: &Position, empire: &EmpireId) -> String {

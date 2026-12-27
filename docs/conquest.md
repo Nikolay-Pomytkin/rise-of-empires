@@ -39,7 +39,7 @@ Each territory has a challenge for when it starts neutral. Settle supplies the c
 
 ![Comparing routes from Italy and previewing the attack on Gaul](menu/conquest-expedition.webp)
 
-In this example, France invades Italy from the Rhine on turn eight. Its army in Gaul supports the attack. Rome fortified Italy on the first turn. It can fight for its capital or take a 64% chance of holding it automatically.
+In this example, France invades Italy from the Rhine on turn nine. Its army in Gaul supports the attack. Rome fortified Italy on the first turn and upgraded it to strength six on turn three. It can fight for its capital or take a 67% chance of holding it automatically.
 
 ![The decision to defend Italy or resolve the invasion automatically](menu/conquest-defense.webp)
 
@@ -50,6 +50,8 @@ The original [Rise of Nations manual, pages 30–35](https://steamcdn-a.akamaihd
 The [strategic map](https://steamcdn-a.akamaihd.net/steam/apps/287450/manuals/Manual.PDF#page=18) shows what each province offers before you attack. The [economy and armies](https://steamcdn-a.akamaihd.net/steam/apps/287450/manuals/Manual.PDF#page=19) connect rewards to the next decision. A supply center lets its owner field another army. Tribute can pay for stronger borders or negotiations. The [bonus card rules](https://steamcdn-a.akamaihd.net/steam/apps/287450/manuals/Manual.PDF#page=17) separate expendable cards from the resources an empire controls. Our map distinguishes what you can keep in hand from what you have to defend. We also allow a card in a contested neutral mission. The sites, prices, yields and card effects below are our own first balance pass.
 
 The [campaign retrospective](https://www.gamedeveloper.com/design/ruling-the-world-with-rise-of-nations-again-) describes how a shared historical period changes a real-time match. An [independent analysis of the campaign](https://riseofnations-dev.neocities.org/re/conquest) also distinguishes computer-versus-computer outcomes from the battles a player actually enters. Use quick strategic outcomes between rivals. Never run eight hidden real-time matches on the browser thread.
+
+The [campaign manual](https://steamcdn-a.akamaihd.net/steam/apps/287450/manuals/Manual.PDF#page=18) connects tribute to territory strength and describes wonders held across battles. The [strategic map analysis](https://riseofnations-dev.neocities.org/re/conquest-map) describes starting buildings tied to local strength. We use two separate layers so you can inspect a border before invading or plan a route to a distant wonder.
 
 ## What could spoil a campaign?
 
@@ -118,6 +120,48 @@ Open **Cards** to see the hand. For an attack or a manual defense, select one ba
 
 ![The compact battle preview shows six soldiers and a Remove card button](menu/conquest-reserved.webp)
 
+### Province strength
+
+Open **Orders** to compare local defenses. A held province starts at strength one. An original capital site adds two and a Bastion adds one. An independent stronghold starts at three, plus a possible Bastion. Claims and short neutral missions keep their own objectives.
+
+Select a province you own. **Fortify** adds two levels for 8 tribute or an Engineers card. **Upgrade** then adds one level for 12 tribute, up to six. Each level counts toward the defense forecast. Armies and reinforcements affect the fight separately. Capturing a province breaks its fort and upgrades. Provinces inherited through a capital keep theirs.
+
+The defender starts with the following buildings in addition to the city. Later levels include earlier buildings once the world reaches the required age.
+
+| Strength | Building added | Earliest world age |
+| --- | --- | --- |
+| 2 | Barracks | Ancient |
+| 3 | Library | Ancient |
+| 4 | Farm | Ancient |
+| 5 | Temple | Classical |
+| 6 | Castle | Medieval |
+
+Only the province under attack supplies these buildings. A cramped coastline can leave no legal site for a building. In that case the defender gets its construction materials. A later age advance during the fight does not grant more buildings.
+
+![Rome’s starting buildings in the Medieval defense of Italy](menu/conquest-stronghold.webp)
+
+### World wonders
+
+Open **Wonders** to locate the nine sites. Switching back restores your local view unless you moved the camera. Hold a site to receive its bonus at the start of every subsequent real-time attack and defense, anywhere in the world. The same rules apply to rivals. You can take several bonuses into battle alongside a card. Hover over the troop forecast to inspect both sides. Automatic outcomes use the strategic strength forecast alone.
+
+![Wonder locations and opening bonuses](menu/conquest-wonders.webp)
+
+![The Maghreb preview at 840 × 560](menu/conquest-route-compact.webp)
+
+| Province | Wonder | Starting bonus |
+| --- | --- | --- |
+| Maghreb | Harbours of Carthage | 100 wood |
+| Nile Valley | Great Lighthouse | 1 scout |
+| Persia | Gates of Persepolis | 1 archer |
+| Indian subcontinent | Nalanda | 50 knowledge |
+| Mainland Southeast Asia | Angkor Wat | 1 citizen |
+| Eastern Steppe | Orkhon Monuments | 1 cavalry |
+| Southern Africa | Great Zimbabwe | 100 gold |
+| Mesoamerica | Chichén Itzá | 100 stone |
+| Central Andes | Machu Picchu | 100 food |
+
+The bonus follows the province when its owner changes, including through annexation. A wonder built by citizens during a battle lasts only for that battle.
+
 ### First balance pass
 
 | Decision | Current rule |
@@ -139,6 +183,7 @@ The [strategic rules](../sim/src/conquest/strategy.rs) use empire IDs. The [batt
 - **Continue** follows strategic orders, quick saves, enabled autosaves and **Save & Leave**. Beginning another campaign replaces Continue, so name a checkpoint before switching campaigns. Skirmish saves remain separate.
 - A tactical checkpoint includes the board, pending expedition, single-player simulation and camera. A battle result must match the expedition, ruler, forces and age limits. Changing the battlefield generator can prevent a battle from resuming. In that case a valid board can still open at the pending expedition, ready to fight it again.
 - A battle saved before provincial income was introduced keeps its original economy until that battle ends. Existing cards remain playable even if their province no longer offers one. Future battles use the current holdings.
+- A pending battle saves its starting defenses and both sides’ wonders. Older pending battles keep their original setup. Resuming a tactical checkpoint never grants the opening bonuses twice.
 - Campaigns live on the device. On desktop, the game replaces the file after writing it beside the previous one. In a browser each slot occupies one local storage entry. If the browser refuses a write, the previous entry remains available.
 
 ## Verification before release
@@ -152,7 +197,7 @@ Play the Rome sequence above at desktop and compact sizes. Reopen a named save f
 - What makes the short objectives worth playing? Test one establishment mission and one short defense before designing more.
 - How quickly can a player gain a second army? Should an adjacent force arrive partway through battle, or deploy at the start? What advantage makes an overrun safe?
 - Compare an early random card with saving tribute for an army. Watch whether the income from a captured capital and its provinces makes the next victory too easy.
-- The original also offered diplomatic deals, territory purchases and persistent wonders. Test the value of the current territory rewards before adding another reason to hold a province.
+- Compare upgrading a capital with racing to a wonder. Can a player still contest an empire holding several wonders? Try a diplomatic deal or a territory purchase in a later playtest.
 - How should a sea invasion feel different from moving over land? Test making the approach determine the battlefield before adding a separate fleet to the world map.
 - Can a player follow a rival expansion and identify the next threat before skipping? Compare turn playback with the log.
 

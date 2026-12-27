@@ -196,6 +196,9 @@ impl Campaign {
     }
 
     pub(super) fn matches_card(&self, mut expected: Battle, actual: &Battle) -> bool {
+        if actual.deployment.is_none() && self.improvements.is_empty() {
+            expected.deployment = None;
+        }
         if actual.supplies.is_none() {
             expected.supplies = None;
         }

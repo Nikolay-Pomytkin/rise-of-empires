@@ -2,6 +2,7 @@
 //! the same selected province. Only a button can spend a strategic order.
 use super::*;
 use crate::conquest::routes::Forecast;
+use sim::conquest::{IMPROVE_COST, MAX_STRENGTH};
 
 fn panel(p: &egui::Painter, r: Rect) {
     p.rect_filled(r.translate(vec2(0., 3.)), 6, Color32::from_black_alpha(100));
@@ -204,11 +205,11 @@ pub(super) fn show(
     let mut tray = screen.shrink(12.);
     tray.min.y = tray.bottom()
         - if screen.width() < 1120. {
-            153.
+            168.
         } else if c.pending().is_some() || world.routes.moves.contains_key(&world.selected) {
             140.
         } else {
-            120.
+            137.
         };
     let mut map = Rect::from_min_max(
         bar.left_bottom(),
@@ -443,7 +444,36 @@ fn orders(ui: &mut Ui, r: Rect, world: &World, data: &EmpireData, order: &mut Op
         || "Independent".to_owned(),
         |e| format!("{status} · {}", data.empires[e].name),
     );
-    let good = world.board.provinces()[id].good;
+    let region = &world.board.provinces()[id];
+    let good = region.good;
+    let level = c.strength(&world.board, id);
+    let age = world.routes.age;
+    let defense = |ui: &mut Ui| {
+        if level == 0 {
+            return;
+        }
+        let strength = format!("Strength  {level} / {MAX_STRENGTH}");
+        let tip = format!(
+            "Starting buildings at strength {level}\n{}\n\n\
+             2   Barracks\n3   Library\n4   Farm\n5   Temple from Classical\n6   Castle from Medieval\n\n\
+             If no building site fits, the defender receives its materials.",
+            garrison(level, age)
+        );
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(strength).color(GOLD_BRIGHT).size(14.));
+            let (rect, _) = ui.allocate_exact_size(vec2(60., 14.), Sense::hover());
+            for i in 0..MAX_STRENGTH {
+                theme::paint_diamond(
+                    ui.painter(),
+                    rect.left_center() + vec2(5. + i as f32 * 10., 0.),
+                    4.,
+                    if i < level { GOLD_BRIGHT } else { GOLD_DIM },
+                );
+            }
+        })
+        .response
+        .on_hover_text(tip);
+    };
     let (resource, amount) = good.yield_per_minute();
     let supply = format!("{}  ·  +{} {}/min", good.name(), amount, resource.word());
     if narrow {
@@ -467,6 +497,7 @@ fn orders(ui: &mut Ui, r: Rect, world: &World, data: &EmpireData, order: &mut Op
         heading(&mut province, name, 22.);
         note(&mut province, &subtitle, MUTED);
         note(&mut province, &supply, BONUS);
+        defense(&mut province);
     }
     let mut controls = child(ui, "options", action);
     if forecast.is_none() && !world.routes.moves.contains_key(id) && position.has_army(id) && own {
@@ -491,6 +522,27 @@ fn orders(ui: &mut Ui, r: Rect, world: &World, data: &EmpireData, order: &mut Op
                     .collect::<Vec<_>>()
                     .join(", ");
                 strength.push_str(&format!("\n{side} support from {names}"));
+            }
+        }
+
+        if let Some(deployment) = &plan.deployment {
+            if deployment.strength > 0 {
+                strength.push_str(&format!(
+                    "\n\nProvince strength {}\n{}",
+                    deployment.strength,
+                    garrison(deployment.strength, plan.start_age)
+                ));
+            }
+            for (side, sites) in ["Your wonders", "Rival wonders"]
+                .into_iter()
+                .zip(&deployment.wonders)
+            {
+                if !sites.is_empty() {
+                    strength.push_str(&format!("\n\n{side}"));
+                    for &w in sites {
+                        strength.push_str(&format!("\n{}   {}", w.name(), w.bonus()));
+                    }
+                }
             }
         }
 
@@ -528,8 +580,8 @@ fn orders(ui: &mut Ui, r: Rect, world: &World, data: &EmpireData, order: &mut Op
                 GOLD_BRIGHT,
             );
             for (x, n, label) in [
-                (-42., troops(world, plan), "You"),
-                (42., plan.rival_troops, "Rival"),
+                (-42., troops(world, plan, 0), "You"),
+                (42., troops(world, plan, 1), "Rival"),
             ] {
                 title(ui, center + vec2(x, 0.), &n.to_string(), 23., 59.);
                 p.text(
@@ -555,8 +607,8 @@ fn orders(ui: &mut Ui, r: Rect, world: &World, data: &EmpireData, order: &mut Op
                 ui.label(
                     egui::RichText::new(format!(
                         "Troops    You {}   /   Rival {}",
-                        troops(world, plan),
-                        plan.rival_troops
+                        troops(world, plan, 0),
+                        troops(world, plan, 1)
                     ))
                     .size(14.)
                     .color(PARCHMENT),
@@ -566,6 +618,9 @@ fn orders(ui: &mut Ui, r: Rect, world: &World, data: &EmpireData, order: &mut Op
         }
     }
     let mut notes = child(ui, "mission", mission);
+    if narrow {
+        notes.spacing_mut().item_spacing.y = 1.;
+    }
     egui::ScrollArea::vertical()
         .id_salt(("dispatch", id, c.completed_turns, c.pending().is_some()))
         .auto_shrink([false, false])
@@ -616,8 +671,16 @@ fn orders(ui: &mut Ui, r: Rect, world: &World, data: &EmpireData, order: &mut Op
                         Order::Fortify,
                         order,
                     );
+                } else if level < MAX_STRENGTH {
+                    option(
+                        &mut controls,
+                        &format!("Upgrade · {IMPROVE_COST} tribute"),
+                        c.can_improve(&world.board, id),
+                        Order::Improve,
+                        order,
+                    );
                 } else {
-                    note(&mut controls, "Fortified   +2 defense", BONUS);
+                    note(&mut controls, "Full strength", BONUS);
                 }
             } else {
                 note(
@@ -631,7 +694,33 @@ fn orders(ui: &mut Ui, r: Rect, world: &World, data: &EmpireData, order: &mut Op
                 );
             }
             if narrow {
-                note(ui, &supply, BONUS);
+                if ui.available_width() >= 365. && level > 0 {
+                    ui.horizontal(|ui| {
+                        note(ui, &supply, BONUS);
+                        ui.add_space(10.);
+                        defense(ui);
+                    });
+                } else {
+                    note(ui, &supply, BONUS);
+                    defense(ui);
+                }
+            }
+            if let Some(w) = region.wonder {
+                note(
+                    ui,
+                    format!("{}  ·  {} each battle while held", w.name(), w.bonus()),
+                    BONUS,
+                );
+            }
+            if level > 1
+                && forecast
+                    .is_none_or(|f| f.battle.instant.is_none() && f.battle.deployment.is_some())
+            {
+                note(
+                    ui,
+                    format!("Defending town   ·   {}", garrison(level, age)),
+                    MUTED,
+                );
             }
             let bonus = reward(id);
             let prize = world.routes.prizes.get(id);
@@ -659,10 +748,24 @@ fn option(
     order: &mut Option<Order>,
 ) {
     let response = button(ui, label, false, check.is_ok());
-    if let Err(why) = check {
-        response.on_hover_text(why);
-    } else if response.clicked() {
-        *order = Some(request);
+    let effect = match request {
+        Order::Fortify => "Adds 2 strength to this province and unlocks further upgrades.",
+        Order::Improve => "Adds 1 strength to this province, up to 6.",
+        _ => "",
+    };
+    match check {
+        Err(why) => {
+            response.on_hover_text(if effect.is_empty() {
+                why
+            } else {
+                format!("{why}\n{effect}")
+            });
+        }
+        Ok(()) if response.clicked() => *order = Some(request),
+        Ok(()) if !effect.is_empty() => {
+            response.on_hover_text(effect);
+        }
+        _ => {}
     }
 }
 
@@ -688,9 +791,16 @@ fn gold(ui: &mut Ui, label: &str) -> Response {
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn troops(world: &World, plan: &Encounter) -> u32 {
-    plan.human_troops
-        + if world.reserved == Some(Card::Reinforcements) {
+fn troops(world: &World, plan: &Encounter, seat: usize) -> u32 {
+    let soldiers = [plan.human_troops, plan.rival_troops][seat];
+    soldiers
+        + plan.deployment.as_ref().map_or(0, |d| {
+            d.wonders[seat]
+                .iter()
+                .filter(|w| w.unit().is_some_and(|kind| kind.is_military()))
+                .count() as u32
+        })
+        + if seat == 0 && world.reserved == Some(Card::Reinforcements) {
             Card::EXTRA_TROOPS
         } else {
             0
