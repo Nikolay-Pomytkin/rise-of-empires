@@ -42,6 +42,19 @@ mod selection;
 mod settings_menu;
 mod tech_icons;
 pub mod theme;
+
+/// The strategic campaign lives outside the UI module and uses the same
+/// paintings, controls and ruler plaque as Play Game and the battle HUD.
+pub(crate) mod crown {
+    pub(crate) use super::leader_medallion::{bonus_lines, empire_bonus_lines, show as ruler};
+    pub(crate) use super::main_menu::{Gallery, Scene};
+    pub(crate) use super::play_menu::{
+        card_surface,
+        frame::{action_button, button as control, heading, notice, title},
+        segments, toggle, Art,
+    };
+    pub(crate) use super::top_bar::paint_strip;
+}
 mod tips;
 pub(crate) mod tooltip;
 mod top_bar;
@@ -377,6 +390,7 @@ impl Plugin for UiPlugin {
             )
             .add_systems(OnEnter(GameState::Multiplayer), pause_menu::prepare)
             .add_systems(OnEnter(GameState::Profile), pause_menu::prepare)
+            .add_systems(OnEnter(GameState::Conquest), pause_menu::prepare)
             // Main menu (only in MainMenu state)
             .add_systems(
                 EguiPrimaryContextPass,

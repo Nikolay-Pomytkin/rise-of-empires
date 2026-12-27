@@ -5,16 +5,16 @@ use crate::conquest::routes::Forecast;
 use sim::conquest::{IMPROVE_COST, MAX_STRENGTH};
 
 fn panel(p: &egui::Painter, r: Rect) {
-    p.rect_filled(r.translate(vec2(0., 3.)), 6, Color32::from_black_alpha(100));
-    p.rect_filled(r, 6, PLAQUE);
-    p.rect_stroke(r, 6, (1.25, GOLD), StrokeKind::Inside);
-    p.rect_stroke(r.shrink(4.), 4, (0.75, GOLD_DIM), StrokeKind::Inside);
-    let inside = r.shrink(5.);
-    p.rect_filled(
-        Rect::from_min_max(inside.min, inside.right_center()),
-        4,
-        theme::with_alpha(INK, 143),
+    let frame = theme::hud_frame();
+    p.rect_filled(r.translate(vec2(0., 3.)), 3, Color32::from_black_alpha(100));
+    p.rect(
+        r,
+        frame.corner_radius,
+        frame.fill,
+        frame.stroke,
+        StrokeKind::Inside,
     );
+    theme::paint_hud_ornaments(p, r);
 }
 
 fn title(ui: &Ui, center: egui::Pos2, text: &str, size: f32, width: f32) {
@@ -27,7 +27,7 @@ fn header(
     bar: Rect,
     world: &World,
     data: &EmpireData,
-    portrait: Option<TextureId>,
+    art: &crown::Art,
     order: &mut Option<Order>,
 ) {
     let run = world.run.as_ref().unwrap();
@@ -39,47 +39,34 @@ fn header(
         .find(|l| l.id == run.ruler.leader)
         .unwrap();
     let (age, next) = battle_ages(&world.tree, c.completed_turns);
-    let compact = bar.width() < 1390.;
+    let compact = bar.height() > 70.;
     let p = ui.painter();
-    let y = bar.top() + 33.;
-    let center = pos2(bar.center().x, y);
-    let banner = (bar.width() * 0.22).clamp(278., 320.);
-    p.rect_filled(bar, 0, INK);
-    p.rect_filled(
-        Rect::from_min_max(bar.left_center(), bar.max),
-        0,
-        theme::with_alpha(INK_DEEP, 96),
-    );
-    p.hline(bar.x_range(), bar.bottom() - 3., (1., GOLD_DIM));
-    p.hline(bar.x_range(), bar.bottom(), (2., GOLD));
-    let banner_end = pos2(bar.left() + banner, bar.top());
-    p.add(egui::Shape::convex_polygon(
-        vec![
-            bar.min,
-            banner_end,
-            banner_end + vec2(-33., 63.),
-            bar.min + vec2(0., 63.),
-        ],
-        atlas::color(&c.human).lerp_to_gamma(INK_DEEP, 0.56),
-        (1., GOLD),
-    ));
-    theme::paint_medallion(p, bar.min + vec2(39., 33.), 24., portrait, true);
-    let title_x = bar.left() + 78.;
-    let name = theme::display_galley_within(
+    crown::paint_strip(ui, bar);
+    let (leader, left, right) = if compact {
+        let leader = Rect::from_min_size(bar.min, vec2(bar.width().min(320.), 49.));
+        let line = Rect::from_min_max(bar.min + vec2(0., 49.), bar.max);
+        let split = line.center().x;
+        (
+            leader,
+            Rect::from_min_max(line.min, pos2(split, bar.bottom())),
+            Rect::from_min_max(pos2(split, line.top()), line.max),
+        )
+    } else {
+        let w = (bar.width() - 912.).clamp(262., 322.);
+        let leader = Rect::from_center_size(bar.center() + vec2(0., 9.), vec2(w, 80.));
+        (
+            leader,
+            Rect::from_min_max(bar.min, pos2(leader.left(), bar.bottom())),
+            Rect::from_min_max(leader.right_top(), bar.max),
+        )
+    };
+    crown::ruler(
         ui,
-        &empire.name,
-        if compact { 14. } else { 17. },
-        0.2,
-        GOLD_BRIGHT,
-        banner - 105.,
-    );
-    p.galley(pos2(title_x, y - 22.), name, GOLD_BRIGHT);
-    p.text(
-        pos2(title_x, y + 10.),
-        Align2::LEFT_CENTER,
-        &ruler.name,
-        FontId::proportional(14.),
-        PARCHMENT,
+        leader,
+        Some((empire, ruler)),
+        Some(&empire.name),
+        Some(&age.name),
+        art.portrait(&ruler.id),
     );
     let caps = world
         .board
@@ -87,88 +74,113 @@ fn header(
         .keys()
         .filter(|id| c.position.capital_of(id).is_some() && c.position.owner(id) == Some(&c.human))
         .count();
-    let stats = if compact {
-        bar.min + vec2(22., 85.)
-    } else {
-        bar.min + vec2(banner + 12., 33.)
-    };
-    theme::paint_resource_glyph_scaled(p, stats, shared::ResourceType::Gold, 1.2);
-    let text = |at, txt: String, color| {
-        p.text(
-            at,
-            Align2::LEFT_CENTER,
-            txt,
-            FontId::proportional(15.),
-            color,
-        )
-    };
-    text(
-        stats + vec2(16., 0.),
-        format!("{}   +{} / turn", c.treasury(&c.human), c.income(&c.human)),
-        PARCHMENT,
-    );
-    let army = if compact {
-        stats + vec2(158., 0.)
-    } else {
-        center + vec2(158., 0.)
-    };
-    text(
-        army,
-        format!(
-            "Armies  {} / {}",
-            c.army_count(&c.human),
-            c.army_limit(&c.human)
+    let stats = [
+        (
+            "Tribute",
+            format!("{}  +{} / turn", c.treasury(&c.human), c.income(&c.human)),
         ),
-        PARCHMENT,
-    );
-    let crown = army + vec2(124., 0.);
-    atlas::crown(p, crown, 9., GOLD_BRIGHT);
-    text(
-        crown + vec2(17., 0.),
-        format!("{caps} / {}", data.empires.len()),
-        PARCHMENT,
-    );
-    let badge_center = if compact {
-        pos2(bar.right() - 137., y)
-    } else {
-        center
-    };
-    let badge = Rect::from_center_size(badge_center, vec2(268., 74.));
-    panel(p, badge);
-    title(ui, badge_center - vec2(0., 13.), &age.name, 20., 248.);
-    let step = c.completed_turns % TURNS_PER_AGE;
-    let left = TURNS_PER_AGE - step;
-    let when = if next.order == age.order {
-        "Final age".into()
-    } else if left == 1 {
-        format!("{} next turn", next.name)
-    } else {
-        format!("{} in {left} turns", next.name)
-    };
-    p.text(
-        badge_center + vec2(0., 9.),
-        Align2::CENTER_CENTER,
-        format!("Turn {}  ·  {when}", c.completed_turns + 1),
-        FontId::proportional(13.),
-        PARCHMENT,
-    );
-    for i in 0..TURNS_PER_AGE {
-        theme::paint_diamond(
-            p,
-            badge_center + vec2((i as f32 - 1.) * 16., 26.),
-            3.4,
-            if i <= step || age.order == next.order {
-                GOLD_BRIGHT
-            } else {
-                GOLD_DIM
-            },
+        (
+            "Armies",
+            format!("{} / {}", c.army_count(&c.human), c.army_limit(&c.human)),
+        ),
+        ("Capitals", format!("{caps} / {}", data.empires.len())),
+    ];
+    for (i, (name, value)) in stats.iter().enumerate() {
+        let start = [0., 0.41, 0.71][i];
+        let x = left.left() + start * left.width();
+        let at = pos2(x + (left.width() * 0.055).min(38.), left.center().y);
+        if i > 0 {
+            p.vline(
+                x,
+                left.shrink(10.).y_range(),
+                (1., GOLD.gamma_multiply(0.28)),
+            );
+        }
+        match i {
+            0 => theme::paint_resource_glyph_scaled(p, at, shared::ResourceType::Gold, 1.14),
+            1 => theme::paint_population_glyph(p, at, PARCHMENT),
+            _ => atlas::crown(p, at, 10., GOLD_BRIGHT),
+        }
+        p.text(
+            at + vec2(18., -8.),
+            Align2::LEFT_CENTER,
+            value,
+            FontId::proportional(if compact { 14. } else { 16. }),
+            PARCHMENT,
+        );
+        p.text(
+            at + vec2(18., 10.),
+            Align2::LEFT_CENTER,
+            name,
+            FontId::proportional(13.),
+            MUTED,
         );
     }
-    let total = Card::ALL.iter().map(|&card| c.cards(card)).sum::<usize>();
+    let width = if compact {
+        right.width() - 22.
+    } else {
+        // Give the date room for the full age forecast on desktop.
+        let reserve = if right.width() >= 550. { 211. } else { 118. };
+        (right.width() - reserve).clamp(310., 425.)
+    };
     let nav = Rect::from_center_size(
-        pos2(bar.right() - 178., if compact { stats.y } else { y }),
-        vec2(334., 32.),
+        right.right_center() - vec2(12. + width / 2., 0.),
+        vec2(width, 31.),
     );
+    let turn = if compact {
+        pos2(bar.right() - 112., leader.center().y)
+    } else {
+        pos2((right.left() + nav.left()) / 2., right.center().y)
+    };
+    let until = TURNS_PER_AGE - c.completed_turns % TURNS_PER_AGE;
+    let when = if next.order == age.order {
+        "Final age".into()
+    } else if until == 1 {
+        format!("{} next turn", next.name)
+    } else {
+        format!("{} in {until} turns", next.name)
+    };
+    let turns = if compact {
+        210.
+    } else {
+        nav.left() - right.left() - 6.
+    };
+    title(
+        ui,
+        turn - vec2(0., 9.),
+        &format!("Turn {}", c.completed_turns + 1),
+        16.,
+        turns,
+    );
+    if turns >= 190. {
+        p.text(
+            turn + vec2(0., 10.),
+            Align2::CENTER_CENTER,
+            &when,
+            FontId::proportional(13.),
+            MUTED,
+        );
+    } else {
+        for i in 0..TURNS_PER_AGE {
+            theme::paint_diamond(
+                p,
+                turn + vec2((i as f32 - 1.) * 15., 10.),
+                3.5,
+                if i <= TURNS_PER_AGE - until || age.order == next.order {
+                    GOLD_BRIGHT
+                } else {
+                    GOLD_DIM
+                },
+            );
+        }
+    }
+    ui.interact(
+        Rect::from_center_size(turn, vec2(turns, 46.)),
+        ui.id().with("advance"),
+        Sense::hover(),
+    )
+    .on_hover_text(when);
+    let total = Card::ALL.iter().map(|&card| c.cards(card)).sum::<usize>();
     row(
         &mut child(ui, "actions", nav),
         &[
@@ -176,7 +188,11 @@ fn header(
             (if world.journal { "Back" } else { "Log" }, Order::Journal),
             ("Save", Order::Save),
             ("Load", Order::Load),
-            ("Menu", Order::Menu),
+            if world.recap.is_some() {
+                ("Recap", Order::Review)
+            } else {
+                ("Menu", Order::Menu)
+            },
         ],
         order,
     );
@@ -187,7 +203,7 @@ pub(super) fn show(
     screen: Rect,
     world: &mut World,
     data: &EmpireData,
-    portrait: Option<TextureId>,
+    art: &crown::Art,
     error: Option<&str>,
 ) -> Option<Order> {
     let mut order = None;
@@ -201,7 +217,7 @@ pub(super) fn show(
     let c = &run.campaign;
     let active = !world.journal && c.winner().is_none() && !c.defeated() && c.pending().is_none();
     let mut bar = screen;
-    bar.max.y = bar.top() + if screen.width() < 1390. { 106. } else { 66. };
+    bar.max.y = bar.top() + if screen.width() < 1160. { 98. } else { 62. };
     let mut tray = screen.shrink(12.);
     tray.min.y = tray.bottom()
         - if screen.width() < 1120. {
@@ -254,7 +270,7 @@ pub(super) fn show(
     ) {
         order = Some(Order::Select(id, false));
     }
-    header(ui, bar, world, data, portrait, &mut order);
+    header(ui, bar, world, data, art, &mut order);
     if let Some(rect) = drawer {
         panel(ui.painter(), rect);
         let mut body = child(ui, "drawer", rect.shrink(14.));
@@ -265,7 +281,8 @@ pub(super) fn show(
                 ui.set_width(ui.available_width());
                 if world.journal {
                     heading(ui, "Campaign log", 20.);
-                    ui.checkbox(&mut instant_turns, "Skip turn animations");
+                    let track = ui.allocate_space(vec2(ui.available_width(), 32.)).1;
+                    crown::toggle(ui, track, "Skip turn animations", &mut instant_turns, 0.8);
                     rule(ui);
                     if c.history().is_empty() {
                         let intro = "Select an army, then a province. Each turn allows one attack \
@@ -290,7 +307,7 @@ pub(super) fn show(
         let mut actions = child(
             ui,
             "turn",
-            turn.shrink2(vec2(10., (turn.height() - 91.) * 0.5)),
+            turn.shrink2(vec2(10., (turn.height() - 98.) * 0.5)),
         );
         let remaining = |spent| if spent { "–" } else { "1" };
         actions.vertical_centered(|ui| {
@@ -318,7 +335,12 @@ pub(super) fn show(
         {
             order = Some(Order::Routes);
         }
-        if button(&mut actions, "End turn", false, true).clicked() {
+        let selecting_order = world.routes.attacks.contains_key(&world.selected)
+            || world.routes.moves.contains_key(&world.selected);
+        let end = actions
+            .allocate_space(vec2(actions.available_width(), 36.))
+            .1;
+        if crown::action_button(&actions, end, "End turn", art.frame, !selecting_order, true) {
             order = Some(Order::End);
         }
     }
@@ -359,7 +381,7 @@ pub(super) fn show(
             PARCHMENT,
         );
     } else {
-        orders(ui, inside, world, data, &mut order);
+        orders(ui, inside, world, data, art.frame, &mut order);
     }
     order
 }
@@ -404,7 +426,14 @@ fn destinations(ui: &mut Ui, world: &World, order: &mut Option<Order>) {
     }
 }
 
-fn orders(ui: &mut Ui, r: Rect, world: &World, data: &EmpireData, order: &mut Option<Order>) {
+fn orders(
+    ui: &mut Ui,
+    r: Rect,
+    world: &World,
+    data: &EmpireData,
+    sheet: Option<TextureId>,
+    order: &mut Option<Order>,
+) {
     let run = world.run.as_ref().unwrap();
     let c = &run.campaign;
     let id = &world.selected;
@@ -627,7 +656,7 @@ fn orders(ui: &mut Ui, r: Rect, world: &World, data: &EmpireData, order: &mut Op
         .show(&mut notes, |ui| {
             ui.set_width(ui.available_width());
             if let Some(f) = forecast {
-                briefing(ui, &mut controls, world, data, f, order);
+                briefing(ui, &mut controls, world, data, f, sheet, order);
             } else if own {
                 if let Some(path) = world.routes.moves.get(id) {
                     note(
@@ -638,7 +667,7 @@ fn orders(ui: &mut Ui, r: Rect, world: &World, data: &EmpireData, order: &mut Op
                         ),
                         PARCHMENT,
                     );
-                    if gold(&mut controls, "Move army").clicked() {
+                    if gold(&mut controls, "Move army", sheet).clicked() {
                         *order = Some(Order::Move);
                     }
                 } else if position.has_army(id) {
@@ -769,25 +798,16 @@ fn option(
     }
 }
 
-fn gold(ui: &mut Ui, label: &str) -> Response {
+fn gold(ui: &mut Ui, label: &str, sheet: Option<TextureId>) -> Response {
     let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), 38.), Sense::click());
     let p = ui.painter();
-    p.rect_filled(
-        r,
-        4,
-        if response.hovered() || response.has_focus() {
-            GOLD_BRIGHT
-        } else {
-            GOLD
-        },
-    );
-    p.rect_stroke(r.shrink(3.), 2, (1., GOLD_DIM), StrokeKind::Inside);
-    let mut text = theme::display_galley(ui, label, 15., 0.22, INK_DEEP);
+    let ink = theme::crown_primary(p, r, sheet, response.hovered() || response.has_focus());
+    let mut text = theme::display_galley(ui, label, 15., 0.22, ink);
     if text.size().x > r.width() - 12. {
         let size = (15. * (r.width() - 12.) / text.size().x).max(11.);
-        text = theme::display_galley_within(ui, label, size, 0., INK_DEEP, r.width() - 12.);
+        text = theme::display_galley_within(ui, label, size, 0., ink, r.width() - 12.);
     }
-    p.galley(r.center() - text.size() * 0.5, text, INK_DEEP);
+    p.galley(r.center() - text.size() * 0.5, text, ink);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -813,6 +833,7 @@ fn briefing(
     world: &World,
     data: &EmpireData,
     f: &Forecast,
+    sheet: Option<TextureId>,
     order: &mut Option<Order>,
 ) {
     let b = &f.battle;
@@ -909,7 +930,7 @@ fn briefing(
             BONUS,
         );
     }
-    if gold(actions, &label).clicked() {
+    if gold(actions, &label, sheet).clicked() {
         *order = Some(if pending { Order::Fight } else { Order::Attack });
     }
     if b.defending && b.card.is_none() && world.reserved.is_none() {

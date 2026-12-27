@@ -21,7 +21,7 @@ impl Canvas {
     }
 }
 
-pub(in crate::ui) fn button(ui: &Ui, r: Rect, name: &str) -> Response {
+pub(crate) fn button(ui: &Ui, r: Rect, name: &str) -> Response {
     let response = ui
         .interact(r, ui.id().with(name), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -36,7 +36,7 @@ pub(in crate::ui) fn button(ui: &Ui, r: Rect, name: &str) -> Response {
     response
 }
 
-pub(in crate::ui) fn title(ui: &Ui, r: Rect, text: &str, pt: f32, ink: Color32, center: bool) {
+pub(crate) fn title(ui: &Ui, r: Rect, text: &str, pt: f32, ink: Color32, center: bool) {
     let g = theme::display_galley_within(ui, text, pt, pt * 0.022, ink, r.width());
     let x = if center {
         r.center().x - g.size().x / 2.
@@ -47,7 +47,7 @@ pub(in crate::ui) fn title(ui: &Ui, r: Rect, text: &str, pt: f32, ink: Color32, 
         .galley(pos2(x, r.center().y - g.size().y / 2.), g, ink);
 }
 
-pub(in crate::ui) fn notice(ui: &Ui, r: Rect, text: &str, pt: f32) {
+pub(crate) fn notice(ui: &Ui, r: Rect, text: &str, pt: f32) {
     let mut job =
         egui::text::LayoutJob::simple(text.into(), FontId::proportional(pt), MUTED, r.width());
     job.halign = egui::Align::Center;
@@ -56,7 +56,7 @@ pub(in crate::ui) fn notice(ui: &Ui, r: Rect, text: &str, pt: f32) {
         .galley(r.center() - vec2(0., g.size().y / 2.), g, MUTED);
 }
 
-pub(in crate::ui) fn heading(ui: &Ui, r: Rect, name: &str, s: f32, center: bool) {
+pub(crate) fn heading(ui: &Ui, r: Rect, name: &str, s: f32, center: bool) {
     let g = theme::display_galley(ui, name, 17. * s, 1.65 * s, GOLD);
     let at = if center {
         r.center() - g.size() / 2.
@@ -117,7 +117,7 @@ pub(in crate::ui) fn available_colors(
     }
 }
 
-pub(in crate::ui) fn action_button(
+pub(crate) fn action_button(
     ui: &Ui,
     r: Rect,
     name: &str,

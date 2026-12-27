@@ -26,6 +26,12 @@ fn playing_skipping_and_reopening_the_same_turn_keep_the_same_reward() {
     }
     assert!(instant.playback.is_none());
     let expected = instant.run.as_ref().unwrap();
+    assert_eq!(expected.steps().len(), 1);
+    assert_eq!(expected.steps()[0].method, chronicle::Method::Claim);
+    assert_eq!(
+        chronicle::Reel::new(&instant.board, expected, true).battles,
+        0
+    );
     let timeline = world.playback.as_mut().unwrap();
     let c = &world.run.as_ref().unwrap().campaign;
     assert_eq!(*c, expected.campaign);
@@ -107,6 +113,14 @@ fn every_ruler_has_a_matching_capital_and_a_playable_opening() {
             }
             assert!(choices > 0);
             assert_eq!(world.routes.attacks.len(), choices);
+            // Replay must preserve actual shuffled seats, not reroll from a seed.
+            world.play(Order::End).unwrap();
+            let run = world.run.as_ref().unwrap();
+            let mut reel = chronicle::Reel::new(&world.board, run, true);
+            reel.seek(run.steps(), 0);
+            for id in world.board.provinces().keys() {
+                assert_eq!(reel.owners.get(id), world.new_game.preview.owner(id));
+            }
         }
     }
 }
@@ -214,6 +228,11 @@ fn a_final_missile_in_a_checkpoint_returns_a_draw_to_the_board_once() {
     assert!(world.resolve(&session).is_err());
     let campaign = &world.run.as_ref().unwrap().campaign;
     assert_eq!(campaign.position, position);
+    let run = world.run.as_ref().unwrap();
+    assert_eq!(run.steps().len(), 1);
+    assert_eq!(run.steps()[0].result, chronicle::Decision::Draw);
+    let reel = chronicle::Reel::new(&world.board, run, true);
+    assert_eq!((reel.wins, reel.battles), (0, 1));
     assert!(campaign.attack_used() && campaign.pending().is_none());
     campaign.validate(&world.board).unwrap();
     world.play(Order::End).unwrap();
@@ -291,6 +310,13 @@ fn a_defense_previews_only_the_invasion_and_its_actual_support() {
     restored.reopen(run.clone());
     assert_eq!(restored.routes.attacks["italy"].battle, *battle);
     restored.play(Order::Auto).unwrap();
+    let played = restored.run.as_ref().unwrap();
+    let reel = chronicle::Reel::new(&restored.board, played, true);
+    assert_eq!((reel.battles, reel.seconds), (1, 0));
+    assert_eq!(
+        played.steps()[run.steps().len()].method,
+        chronicle::Method::Automatic
+    );
     assert!(restored
         .routes
         .attacks
@@ -374,6 +400,11 @@ fn a_reloaded_capital_defense_returns_to_the_interrupted_turn() {
         assert!(world.resolve(&session).is_err());
         let c = &world.run.as_ref().unwrap().campaign;
         assert_eq!(c.defeated(), !held);
+        assert_eq!(world.recap.is_some(), !held);
+        if let Some(reel) = &world.recap {
+            assert_eq!((reel.wins, reel.battles), (0, 1));
+            assert_eq!(reel.peak, 1);
+        }
         assert_eq!(
             c.completed_turns,
             run.campaign.completed_turns + u32::from(held)
@@ -425,7 +456,14 @@ fn play_from_chart(width: f32, height: f32) {
                 ..default()
             },
             |ui| {
-                order = chart::show(ui.ctx(), Some(world), &data, None, None, false);
+                order = chart::show(
+                    ui.ctx(),
+                    Some(world),
+                    &data,
+                    &crown::Art::default(),
+                    None,
+                    false,
+                );
             },
         );
         let button = output.shapes.iter().find_map(|shape| {
@@ -456,6 +494,24 @@ fn play_from_chart(width: f32, height: f32) {
         frame(world, vec![click(false)], label).1
     };
     assert_eq!(click(&mut world, "Load"), Some(Order::Load));
+    let caesar = world.new_game.ruler;
+    assert_eq!(
+        click(&mut world, "Augustus"),
+        Some(Order::Choose(caesar + 1))
+    );
+    world.choose(caesar + 1);
+    assert_eq!(
+        click(&mut world, "Julius Caesar"),
+        Some(Order::Choose(caesar))
+    );
+    world.choose(caesar);
+    assert_eq!(click(&mut world, "Shuffled"), Some(Order::Shuffle));
+    assert_eq!(click(&mut world, "Shuffle again"), Some(Order::Shuffle));
+    assert_eq!(click(&mut world, "Hard"), None);
+    assert_eq!(world.new_game.difficulty, AiDifficulty::Hard);
+    assert_eq!(click(&mut world, "Historical"), Some(Order::Shuffle));
+    assert_eq!(click(&mut world, "Medium"), None);
+    assert_eq!(world.new_game.difficulty, AiDifficulty::Medium);
     assert_eq!(click(&mut world, "Begin campaign"), Some(Order::Start));
     world.play(Order::Start).unwrap();
     assert_eq!(world.routes.prizes["gaul"], Card::Reinforcements);
@@ -541,6 +597,26 @@ fn play_from_chart(width: f32, height: f32) {
         world.run.as_ref().unwrap().pending().unwrap().human_troops,
         base + Card::EXTRA_TROOPS
     );
+
+    let mut world = completed_rome();
+    assert!(frame(&mut world, vec![], "End turn").0.is_none());
+    assert_eq!(click(&mut world, "Replay"), None);
+    assert!(world.recap.as_ref().unwrap().playing);
+    assert_eq!(click(&mut world, "Pause"), None);
+    assert!(!world.recap.as_ref().unwrap().playing);
+    assert_eq!(click(&mut world, "Japan"), None);
+    let i = world.recap.as_ref().unwrap().cursor;
+    assert_eq!(world.run.as_ref().unwrap().steps()[i - 1].to, "japan");
+    assert_eq!(click(&mut world, "End"), None);
+    assert_eq!(
+        world.recap.as_ref().unwrap().cursor,
+        world.run.as_ref().unwrap().steps().len()
+    );
+    assert_eq!(click(&mut world, "Save"), Some(Order::Save));
+    assert_eq!(click(&mut world, "New campaign"), Some(Order::NewCampaign));
+    assert_eq!(click(&mut world, "Review map"), Some(Order::Review));
+    world.recap.as_mut().unwrap().map_open = true;
+    assert_eq!(click(&mut world, "Recap"), Some(Order::Review));
 }
 
 #[test]
@@ -615,7 +691,7 @@ fn a_battle_borrows_the_session_and_gives_back_the_last_skirmish_options() {
         let mut queued = NextState::Pending(GameState::Paused);
         egui::Context::default()
             .run_ui(default(), |ui| {
-                game.show_result(ui.ctx(), &session, &mut queued)
+                game.show_result(ui.ctx(), &session, &mut queued, None)
             })
             .drop_without_applying_deltas();
         assert!(matches!(queued, NextState::Unchanged));
@@ -836,4 +912,114 @@ fn a_wonder_is_listed_in_the_debrief_then_in_every_subsequent_forecast() {
         assert!(f.battle.deployment.as_ref().unwrap().wonders[0]
             .contains(&sim::conquest::Landmark::Carthage));
     }
+}
+
+// Use the strategic simulation's unbeaten Roman route. Resolve only the
+// battlefield outcomes here, keeping all rival turns and transfers intact.
+fn finish_battle(world: &mut World, outcome: Outcome) {
+    let run = world.run.as_mut().unwrap();
+    if let Some(battle) = run.campaign.pending() {
+        let turn = run.campaign.completed_turns;
+        let events = run
+            .campaign
+            .resolve(&world.board, battle.token, outcome)
+            .unwrap();
+        world.show_events(
+            events,
+            turn,
+            Some(chronicle::Method::Fought(600 + 73 * u64::from(turn))),
+        );
+    }
+}
+
+fn completed_rome() -> World {
+    let mut world = roman();
+    world.new_game.seed = 42;
+    world.instant_turns = true;
+    world.play(Order::Start).unwrap();
+    for (from, to) in [
+        ("italy", "gaul"),
+        ("gaul", "iberia"),
+        ("iberia", "britain"),
+        ("britain", "north"),
+        ("north", "russia"),
+        ("russia", "steppe"),
+        ("steppe", "china"),
+        ("china", "korea"),
+        ("korea", "japan"),
+        ("italy", "balkans"),
+    ] {
+        let c = &world.run.as_ref().unwrap().campaign;
+        if c.winner().is_some() || c.position.owner(to) == Some(&c.human) {
+            continue;
+        }
+        if !c.position.has_army(from) {
+            let at = world
+                .board
+                .provinces()
+                .keys()
+                .find(|id| c.can_move(&world.board, id, from).is_ok())
+                .unwrap()
+                .clone();
+            world.select(at, false);
+            world.select(from.into(), false);
+            world.play(Order::Move).unwrap();
+        }
+        world.select(from.into(), false);
+        world.select(to.into(), false);
+        world.play(Order::Attack).unwrap();
+        finish_battle(&mut world, Outcome::Victory);
+        if world.recap.is_none() {
+            world.play(Order::End).unwrap();
+            finish_battle(&mut world, Outcome::Victory);
+        }
+    }
+    let c = &world.run.as_ref().unwrap().campaign;
+    assert_eq!(c.winner(), Some(&c.human));
+    world
+}
+
+#[test]
+fn a_completed_campaign_replays_from_its_opening_to_exact_final_ownership() {
+    let mut world = completed_rome();
+    let run = world.run.as_ref().unwrap();
+    let original = run.campaign.clone();
+    assert!(run
+        .chronicle
+        .as_ref()
+        .unwrap()
+        .valid(&world.board, &original));
+    let steps = run.steps();
+    assert!(steps.iter().any(|s| !s.inherited.is_empty()));
+    let reel = world.recap.as_mut().unwrap();
+    assert_eq!(reel.cursor, steps.len());
+    assert!(!reel.playing);
+    assert!(reel.battles > 0 && reel.seconds > 0);
+    assert_eq!(reel.wins, reel.battles);
+    let end = reel.owners.clone();
+    assert!(end.len() < world.board.provinces().len());
+    let mut start = roman();
+    start.new_game.seed = 42;
+    start.play(Order::Start).unwrap();
+    reel.seek(steps, 0);
+    for id in world.board.provinces().keys() {
+        assert_eq!(
+            reel.owners.get(id),
+            start.run.as_ref().unwrap().campaign.position.owner(id)
+        );
+    }
+    reel.playing = true;
+    for t in 0..(steps.len() + 1) * 20 {
+        reel.advance(steps, t as f64 / 10.);
+    }
+    assert_eq!(reel.cursor, steps.len());
+    assert!(!reel.playing);
+    assert_eq!(reel.owners, end);
+    reel.seek(steps, 1);
+    reel.advance(steps, 500.);
+    assert_eq!(reel.cursor, 1);
+    assert_eq!(run.campaign, original);
+    world.instant_turns = false;
+    world.reopen(run.clone());
+    assert!(world.recap.as_ref().unwrap().playing);
 }

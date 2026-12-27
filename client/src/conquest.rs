@@ -5,6 +5,7 @@
 mod archive;
 mod atlas;
 mod chart;
+mod chronicle;
 mod files;
 mod routes;
 #[cfg(test)]
@@ -18,6 +19,7 @@ use sim::conquest::{
 };
 use sim::EmpireData;
 
+use crate::ui::{crown, PauseMenuState};
 use crate::{
     game_state::{random_u64, GameSetupData, GameState},
     render::ArtAssets,
@@ -35,6 +37,7 @@ impl Plugin for ConquestPlugin {
             .add_systems(OnEnter(GameState::Conquest), enter)
             .add_systems(OnExit(GameState::Conquest), |mut game: ResMut<Conquest>| {
                 game.paintings = None;
+                game.banner = None;
             })
             .add_systems(OnEnter(GameState::MainMenu), leave_battle)
             .add_systems(
@@ -51,6 +54,7 @@ impl Plugin for ConquestPlugin {
 #[derive(Resource, Default)]
 pub(crate) struct Conquest {
     world: Option<World>,
+    banner: Option<(crown::Scene, Handle<Image>)>,
     paintings: Option<[Handle<Image>; 3]>,
     error: Option<String>,
     /// A request from egui. Executed once in Update, even on a multi-pass frame.
@@ -82,6 +86,7 @@ struct World {
     reserved: Option<Card>,
     playback: Option<atlas::Playback>,
     instant_turns: bool,
+    recap: Option<chronicle::Reel>,
 }
 
 struct Draft {
@@ -96,6 +101,8 @@ struct Draft {
 #[derive(Clone, Debug, PartialEq)]
 enum Order {
     Menu,
+    NewCampaign,
+    Review,
     Choose(usize),
     Shuffle,
     Start,
@@ -251,6 +258,7 @@ impl World {
             reserved: None,
             playback: None,
             instant_turns: false,
+            recap: None,
         })
     }
 
@@ -313,6 +321,8 @@ impl World {
         self.cards_open = false;
         self.reserved = None;
         self.playback = None;
+        self.recap = (c.winner().is_some() || c.defeated())
+            .then(|| chronicle::Reel::new(&self.board, run, self.instant_turns));
         if let Some(battle) = c.pending() {
             self.source = Some(battle.expedition.from.clone());
             self.selected.clone_from(&battle.expedition.to);
@@ -406,10 +416,13 @@ impl World {
             .map(Some)
     }
 
-    fn show_events(&mut self, events: Vec<TurnEvent>, turn: u32) {
+    fn show_events(&mut self, events: Vec<TurnEvent>, turn: u32, first: Option<chronicle::Method>) {
+        if let Some(run) = &mut self.run {
+            run.record(&self.board, &events, turn, first);
+        }
         let camera = self.atlas.camera();
         self.orient();
-        if !self.instant_turns && !events.is_empty() {
+        if self.recap.is_none() && !self.instant_turns && !events.is_empty() {
             let (age, _) = sim::conquest::battle_ages(&self.tree, turn);
             self.playback = Some(atlas::Playback::new(
                 &self.board,
@@ -435,6 +448,7 @@ impl World {
                 campaign: Campaign::new(&self.board, ruler.empire.clone(), d.starts, d.seed)?,
                 ruler,
                 difficulty: d.difficulty,
+                chronicle: Some(default()),
                 bookmark: None,
             });
         } else {
@@ -498,7 +512,8 @@ impl World {
                     None => text,
                 });
             }
-            self.show_events(events, turn);
+            let auto = (order == Order::Auto).then_some(chronicle::Method::Automatic);
+            self.show_events(events, turn, auto);
         }
         Ok(())
     }
@@ -592,7 +607,8 @@ impl World {
                 lines.push(format!("Army limit   {limit} → {}", c.army_limit(&c.human)));
             }
         }
-        self.show_events(events, turn);
+        let seconds = session.tick() / u64::from(session.tick_rate.max(1));
+        self.show_events(events, turn, Some(chronicle::Method::Fought(seconds)));
         Ok((outcome, lines.join("\n")))
     }
 }
@@ -650,6 +666,7 @@ fn leave_battle(
 
 fn execute(
     mut game: ResMut<Conquest>,
+    data: Res<EmpireData>,
     mut setup: ResMut<GameSetupData>,
     mut next: ResMut<NextState<GameState>>,
     mut pending: NonSendMut<PendingLoad>,
@@ -668,6 +685,19 @@ fn execute(
         let loaded = match order {
             Order::Menu => {
                 next.set(GameState::MainMenu);
+                return Ok(());
+            }
+            Order::NewCampaign => {
+                *world = World::new(&data, archive::list())?;
+                return Ok(());
+            }
+            Order::Review => {
+                if let Some(recap) = &mut world.recap {
+                    recap.playing = false;
+                    recap.map_open = !recap.map_open;
+                    world.journal = false;
+                    world.cards_open = false;
+                }
                 return Ok(());
             }
             Order::Save | Order::Load => {
@@ -756,8 +786,11 @@ fn execute(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn show(
     mut contexts: EguiContexts,
+    mut gallery: ResMut<crown::Gallery>,
+    sheet: Res<PauseMenuState>,
     mut game: ResMut<Conquest>,
     data: Res<EmpireData>,
     art: Option<Res<ArtAssets>>,
@@ -785,25 +818,41 @@ fn show(
         world.atlas.relief = relief.or(overview);
         world.atlas.pieces = pieces;
     }
-    let portrait = game
-        .world
-        .as_ref()
-        .and_then(|world| art.as_ref()?.leader_portrait(&world.ruler().leader))
-        .filter(|image| images.contains(image.id()))
-        .map(|image| contexts.add_image(EguiTextureHandle::Weak(image.id())));
     let Ok(ctx) = contexts.ctx_mut() else { return };
+    let ctx = ctx.clone();
     let game = &mut *game;
+    let mut menu = crown::Art::default();
+    menu.frame = sheet.texture(&mut contexts, &images);
+    if let Some(world) = &game.world {
+        let empire = &data.empires[&world.ruler().empire];
+        if world.run.is_none() {
+            menu.load_empire(
+                empire,
+                &mut game.banner,
+                &server,
+                &images,
+                &mut contexts,
+                art.as_deref(),
+            );
+        } else {
+            game.banner = None;
+            menu.load_portraits(empire, &images, &mut contexts, art.as_deref());
+        }
+        if world.run.is_none() || world.recap.as_ref().is_some_and(|r| !r.map_open) {
+            gallery.paint(&ctx, &mut contexts, &server, &images, 0.);
+        }
+    }
     let modal = game.dialog.is_some();
     let request = chart::show(
-        ctx,
+        &ctx,
         game.world.as_mut(),
         &data,
-        portrait,
+        &menu,
         game.error.as_deref(),
         modal,
     );
     if modal {
-        game.files(ctx, None);
+        game.files(&ctx, None, menu.frame);
     } else if game.order.is_none() {
         game.order = request;
     }
@@ -828,6 +877,7 @@ impl Conquest {
         ctx: &egui::Context,
         session: &SimSession,
         next: &mut NextState<GameState>,
+        sheet: Option<egui::TextureId>,
     ) {
         if self.returning {
             return;
@@ -856,6 +906,8 @@ impl Conquest {
         if chart::result(
             ctx,
             self.resolved.as_ref(),
+            world.recap.is_some(),
+            sheet,
             self.error.as_deref().or(world.warning.as_deref()),
         ) {
             self.returning = true;
