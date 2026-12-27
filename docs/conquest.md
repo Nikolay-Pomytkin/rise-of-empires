@@ -32,14 +32,14 @@ Each territory has a challenge for when it starts neutral. Settle supplies the c
 ### A first campaign as Rome
 
 1. Look west. Gaul is a rival capital and a direct land invasion. Cross the Mediterranean instead and the Maghreb offers a route to West Africa and the Nile. Or turn north into the Rhine to threaten Gaul from two sides.
-2. Pick the Rhine. The short mission there is to hold a position. Compare the forecast with Gaul. Select **Commit attack** to spend the turn’s attack, then **Fight battle** to deploy. The Maghreb instead has a stronghold.
+2. Pick the Rhine. The short mission there is to hold a position. Compare the forecast with Gaul. Pick Gaul again and choose **Fight for Gaul** to spend the turn’s attack and deploy. The game saves the expedition before opening the battlefield. If you return to a pending attack, choose **Fight battle**.
 3. Select **End turn**. Choose **Log** in the top bar to see rival moves. A rival invasion waits for your decision. Fight it yourself or choose **Auto defend** with the displayed chance of holding.
 4. On turn three a battle can reach Classical. Even after an advance in that battle, another defense that turn still begins in Ancient. Turn four starts the whole world in Classical and allows Medieval. From turn 22 onward all battles stay in Information.
 5. Keep the option to strike directly at enemy capitals. Neutral ground has to earn a detour by changing the next battle, opening a route or protecting a flank.
 
 ![Comparing routes from Italy and previewing the attack on Gaul](menu/conquest-expedition.webp)
 
-In this example, France invades Italy from the Rhine on turn eight. Its army in Gaul supports the attack. Rome can fight for its capital or take a 56% chance of holding it automatically.
+In this example, France invades Italy from the Rhine on turn eight. Its army in Gaul supports the attack. Rome fortified Italy on the first turn. It can fight for its capital or take a 64% chance of holding it automatically.
 
 ![The decision to defend Italy or resolve the invasion automatically](menu/conquest-defense.webp)
 
@@ -63,7 +63,11 @@ The [campaign retrospective](https://www.gamedeveloper.com/design/ruling-the-wor
 
 ## Playing a turn
 
-On the chart, select a banner to lead its army. Gold routes mark its neighbors. A dashed route crosses the sea. Scroll to zoom, drag to pan, or choose a neighbor from the list. Selecting another empire’s province shows the stakes before you commit. Select a friendly province without an army to redeploy or recruit there.
+Select an army to see its orders. Gold arrows show available attacks. Blue arrows mark friendly marches. Select an empty friendly province farther away to trace the route through your territory. A dashed line crosses the sea. The **Routes** list lets you find a destination outside the current view.
+
+Scroll to zoom and drag to pan. The compass button shows the world and the crown returns to your capital. Select a target to see the objective, reward and starting troops. Each supporting army adds two strength to its side. Red arrows warn of an incoming invasion.
+
+![A voyage from Japan to Korea](menu/conquest-sea.webp)
 
 Each turn gives you one attack and one move through connected friendly provinces. A free claim and a three-to-one overrun each spend the attack. An unsuccessful expedition disbands the attacking army. An empire that loses its last army regroups at its capital. Capturing an original capital still held by its founder annexes the whole empire. Holding all nine capitals wins immediately, even with other land still independent.
 
@@ -102,3 +106,16 @@ Play the Rome sequence above at desktop and compact sizes. Reopen a named save f
 - What can the treasury buy? Compare a fortification and a second army before adding any more currencies or purchase screens.
 - How should a sea invasion feel different from moving over land? Test making the approach determine the battlefield before adding a separate fleet to the world map.
 - How should the map show several rival moves without forcing the player to watch every one?
+
+## Rebuilding the atlas
+
+Run `bash tools/art/conquest/bake.sh` from the repository root with Node, curl,
+a C++17 compiler, pkg-config, libpng, libwebp and cwebp installed. The first
+run caches zoom 5 [Mapzen terrain tiles](https://registry.opendata.aws/terrain-tiles/)
+under `target/paint/tiles`. See [data credits](../LICENSING.md#conquest-map-data).
+
+The tools use the province outlines in `client/src/conquest/atlas/world.json`
+to fit the relief to the playable coastline. They also assemble the miniatures
+from the game sprites. Commit the three WebPs in `client/assets/conquest/`.
+The game loads these when you enter Conquest and never contacts a terrain
+service. Ownership, selection and routes are drawn over the relief at runtime.
