@@ -657,6 +657,7 @@ pub fn claim_nodes_system(
 #[allow(clippy::type_complexity)]
 #[allow(clippy::too_many_arguments)]
 pub fn work_system(
+    encounter: Option<Res<crate::conquest::encounter::Encounter>>,
     rules: Res<crate::CustomRules>,
     mut sim_world: ResMut<SimWorld>,
     tick: Res<TickScheduler>,
@@ -870,6 +871,16 @@ pub fn work_system(
         player.storage = storage.get(&id).copied().unwrap_or_default();
         let mods = modifiers.get(player.id);
         let mut tribute = mods.tribute;
+        if let Some(rates) = encounter
+            .as_ref()
+            .and_then(|battle| battle.supplies.as_ref())
+        {
+            match player.id {
+                PlayerId::PLAYER_1 => tribute.add(&rates[0]),
+                PlayerId::PLAYER_2 => tribute.add(&rates[1]),
+                _ => {}
+            }
+        }
         if mods.tax_percent > 0 {
             let held = land.get(&player.id).copied().unwrap_or(0);
             tribute.gold += shared::tax_per_minute(held, mods.tax_percent);

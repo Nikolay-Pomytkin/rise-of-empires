@@ -115,12 +115,13 @@ enum Order {
     Cards,
     Reserve(Option<Card>),
     FreeFort,
+    BuyCard,
     Skip,
 }
 
 impl Run {
     fn plan(&self, battle: &Battle) -> Result<Encounter, String> {
-        Encounter::plan(
+        let mut encounter = Encounter::plan(
             &battle.expedition,
             battle.seed,
             battle.token,
@@ -131,7 +132,9 @@ impl Run {
             &self.ruler,
             self.difficulty,
         )?
-        .with_card(battle.card)
+        .with_card(battle.card)?;
+        encounter.supplies = battle.supplies;
+        Ok(encounter)
     }
 
     fn pending(&self) -> Result<Encounter, String> {
@@ -439,6 +442,7 @@ impl World {
             match order {
                 Order::Recruit => c.recruit(&self.board, &self.selected)?,
                 Order::Fortify => c.fortify(&self.board, &self.selected)?,
+                Order::BuyCard => c.buy_card()?,
                 Order::FreeFort => {
                     c.free_fort(&self.board, &self.selected)?;
                     self.cards_open = false;
@@ -467,7 +471,7 @@ impl World {
                 _ => return Err("Unknown order.".to_owned()),
             }
         }
-        if matches!(order, Order::Fortify | Order::FreeFort) {
+        if matches!(order, Order::Fortify | Order::FreeFort | Order::BuyCard) {
             self.refresh_routes();
         } else {
             if let Some(card) = events.first().and_then(|e| e.earned) {
@@ -522,6 +526,7 @@ impl World {
         };
         let c = &mut run.campaign;
         let turn = c.completed_turns;
+        let supplies = c.supplies(&self.board, &c.human);
         let income = c.income(&c.human);
         let limit = c.army_limit(&c.human);
         let events = c.resolve(&self.board, encounter.token, outcome)?;
@@ -530,6 +535,20 @@ impl World {
             lines.push(format!("Earned {}. {}", card.label(), card.description()));
         }
         if !c.defeated() {
+            let after = c.supplies(&self.board, &c.human);
+            let changes = shared::ResourceType::ALL
+                .into_iter()
+                .filter_map(|kind| {
+                    let diff = i64::from(after.get(kind)) - i64::from(supplies.get(kind));
+                    (diff != 0).then(|| format!("{diff:+} {}", kind.word()))
+                })
+                .collect::<Vec<_>>();
+            if !changes.is_empty() {
+                lines.push(format!(
+                    "Battle income per minute   {}",
+                    changes.join(" · ")
+                ));
+            }
             if income != c.income(&c.human) {
                 lines.push(format!(
                     "Tribute per turn   {income} → {}",

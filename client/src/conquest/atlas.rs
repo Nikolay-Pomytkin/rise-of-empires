@@ -34,6 +34,7 @@ pub(super) fn color(empire: &EmpireId) -> Color32 {
 #[derive(Default)]
 pub(super) struct Atlas {
     view: View,
+    pub(super) objectives: bool,
     chart: chart::Cache,
     pub(super) relief: Option<egui::TextureId>,
     pub(super) pieces: Option<egui::TextureId>,
@@ -112,6 +113,8 @@ struct Pin {
     detail: f32,
     town: usize,
     bastion: bool,
+    goods: bool,
+    prize: Option<sim::conquest::Card>,
 }
 
 impl Pin {
@@ -178,11 +181,18 @@ impl Atlas {
         }
         let p = ui.painter().with_clip_rect(rect);
         let nav = controls(rect);
+        let income = options
+            .supplies
+            .and_then(|rates| symbols::income_box(rect, rates));
+        let layers = Rect::from_min_size(nav.left_top() - vec2(186., 0.), vec2(178., 36.));
+        let can_switch = options.supplies.is_some()
+            && layers.left() > income.map_or(rect.left(), |r| r.right()) + 8.;
+        let reserved = if can_switch { nav.union(layers) } else { nav };
         let map = ui.interact(rect, ui.id().with("atlas"), Sense::click_and_drag());
         let pointer = map
             .hover_pos()
             .filter(|_| replay.is_none())
-            .filter(|pt| !nav.contains(*pt));
+            .filter(|pt| !reserved.contains(*pt) && !income.is_some_and(|r| r.contains(*pt)));
         if let Some(pt) = pointer {
             let factor = ui.input(|i| (i.smooth_scroll_delta().y * 0.0035).exp() * i.zoom_delta());
             if factor != 1. {
@@ -240,6 +250,8 @@ impl Atlas {
                     captured: capital && position.capital_of(id) != owner,
                     moving: options.moves.contains_key(id),
                     bastion,
+                    goods: options.supplies.is_some() && !self.objectives,
+                    prize: options.prizes.get(id).copied(),
                     detail: if owner.is_some() || bastion {
                         detail
                     } else {
@@ -251,7 +263,7 @@ impl Atlas {
 
         // Keep hit targets stable while hovering. Hover only changes paint and can add
         // a callout for an otherwise unlabelled pin.
-        let labels = symbols::layout(ui, board, &pins, rect, nav, projection.scale);
+        let labels = symbols::layout(ui, board, &pins, rect, reserved, income, projection.scale);
         let hover = pointer.filter(|_| !map.dragged()).and_then(|pt| {
             labels
                 .iter()
@@ -292,10 +304,71 @@ impl Atlas {
         for label in &labels {
             label.paint(&p, &pins[label.index], hover == Some(label.index));
         }
-        if let Some(index) = hover.filter(|i| !labels.iter().any(|l| l.index == *i)) {
-            if let Some(province) = board.provinces().get(&pins[index].region.id) {
+        if let Some(index) = hover {
+            let pin = &pins[index];
+            let id = &pin.region.id;
+            let province = &board.provinces()[id];
+            if options.supplies.is_some() {
+                let good = province.good;
+                let (kind, rate) = good.yield_per_minute();
+                let perk = sim::conquest::reward(id);
+                let mut info = format!(
+                    "{}  ·  {}\n+{} {}/min in battle while held\n{}  ·  {}",
+                    province.name,
+                    good.name(),
+                    rate,
+                    kind.word(),
+                    perk.label(),
+                    perk.description()
+                );
+                if pin.adjacent {
+                    info.push_str(&format!("\n{}", symbols::objective(pin, province.neutral)));
+                }
+                if let Some(card) = pin.prize {
+                    info.push_str(&format!(
+                        "\n\nCapture once for {}\n{}",
+                        card.label(),
+                        card.description()
+                    ));
+                }
+                map.clone().on_hover_text_at_pointer(info);
+            } else if !labels.iter().any(|l| l.index == index) {
                 map.clone().on_hover_text_at_pointer(&province.name);
             }
+        }
+        if can_switch {
+            p.rect_filled(layers, 4, INK_DEEP);
+            p.rect_stroke(layers, 4, (1., GOLD_DIM), StrokeKind::Inside);
+            for (right, label) in [(false, "Rewards"), (true, "Orders")] {
+                let cell = Rect::from_min_size(
+                    layers.min + vec2(if right { 89. } else { 3. }, 3.),
+                    vec2(86., 30.),
+                );
+                let tab = ui
+                    .interact(cell, ui.id().with(label), Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                if tab.clicked() {
+                    self.objectives = right;
+                    ui.ctx().request_repaint();
+                }
+                if self.objectives == right || tab.hovered() {
+                    p.rect_filled(cell, 3, BUTTON_HOVER);
+                }
+                p.text(
+                    cell.center(),
+                    egui::Align2::CENTER_CENTER,
+                    label,
+                    egui::FontId::proportional(14.),
+                    if self.objectives == right {
+                        GOLD_BRIGHT
+                    } else {
+                        PARCHMENT_DIM
+                    },
+                );
+            }
+        }
+        if let (Some(bounds), Some(rates)) = (income, options.supplies) {
+            symbols::income_bar(ui, &p, bounds, rates, board, position, human);
         }
 
         if let Some(frame) = replay {

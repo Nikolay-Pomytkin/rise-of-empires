@@ -18,6 +18,7 @@ mod rivals;
 mod tests;
 
 pub const RECRUIT_COST: u32 = 12;
+pub const CARD_COST: u32 = 12;
 pub const FORTIFY_COST: u32 = 8;
 const LOG_LINES: usize = 32;
 
@@ -85,6 +86,10 @@ pub struct Battle {
     pub instant: Option<Instant>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card: Option<Card>,
+    /// Per-minute rates at commitment, in seat order. Battles saved before
+    /// provincial supplies finish under their original rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supplies: Option<[shared::ResourceBundle; 2]>,
 }
 
 /// Ephemeral, ordered facts for the atlas. The campaign has already
@@ -130,6 +135,8 @@ pub struct Campaign {
     history: Vec<String>,
     #[serde(default)]
     prizes: BTreeMap<String, Prize>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    purchases: BTreeMap<u32, Prize>,
 }
 
 impl Campaign {
@@ -152,6 +159,7 @@ impl Campaign {
             pending: None,
             history: Vec::new(),
             prizes: BTreeMap::new(),
+            purchases: BTreeMap::new(),
         })
     }
 
@@ -361,12 +369,12 @@ impl Campaign {
             .position
             .preview(board, from, to)
             .ok_or("Choose a neighboring province outside your empire.")?;
-        Ok(self.forecast(expedition))
+        Ok(self.forecast(board, expedition))
     }
 
     /// Every adjacent ally sends two points of support. The original seat
     /// remains a capital site even after the first empire has fallen.
-    fn forecast(&self, expedition: Expedition) -> Battle {
+    fn forecast(&self, board: &Board, expedition: Expedition) -> Battle {
         let target = &expedition.to;
         let attack = 2 + 2 * expedition.attacking_support.len() as u32;
         let garrison = match &expedition.target {
@@ -420,7 +428,19 @@ impl Campaign {
             key.bool(self.fortified(id));
         }
         let defending = self.position.owner(target) == Some(&self.human);
+        let rival = if defending {
+            Some(&expedition.attacker)
+        } else {
+            self.position.owner(target)
+        };
+        let supplies = (defending || expedition.attacker == self.human).then(|| {
+            [
+                self.supplies(board, &self.human),
+                rival.map(|e| self.supplies(board, e)).unwrap_or_default(),
+            ]
+        });
         Battle {
+            supplies,
             seed,
             token: key.finish(),
             expedition,
@@ -480,7 +500,7 @@ impl Campaign {
             && self
                 .position
                 .preview(board, &e.from, &e.to)
-                .is_some_and(|now| self.matches_card(self.forecast(now), battle))
+                .is_some_and(|now| self.matches_card(self.forecast(board, now), battle))
     }
 
     pub fn resolve(
@@ -639,6 +659,10 @@ impl Campaign {
             .prizes
             .keys()
             .any(|id| !board.provinces.contains_key(id) || map.capital_of(id) == Some(&self.human))
+            || self
+                .purchases
+                .keys()
+                .any(|turn| *turn > self.completed_turns)
             || self.history.len() > LOG_LINES
             || self.completed_turns == u32::MAX
             || self

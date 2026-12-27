@@ -47,7 +47,7 @@ In this example, France invades Italy from the Rhine on turn eight. Its army in 
 
 The original [Rise of Nations manual, pages 30–35](https://steamcdn-a.akamaihd.net/steam/apps/287450/manuals/Manual.PDF#page=17) describes a strategic turn with troop movements, an offensive and possible defensive battles. Different targets produce different objectives. Adjacent forces can help either side. Enough support permits a bloodless capture outside the capital. In that game an overrun can leave a further attack available. Our initial interpretation counts it as the turn's attack.
 
-The [strategic map](https://steamcdn-a.akamaihd.net/steam/apps/287450/manuals/Manual.PDF#page=18) shows what each province offers before you attack. The [economy and armies](https://steamcdn-a.akamaihd.net/steam/apps/287450/manuals/Manual.PDF#page=19) connect rewards to the next decision. A supply center lets its owner field another army. Tribute can pay for stronger borders or negotiations. A card can be spent in a particular battle. The useful design test is whether a player can explain why one province is worth a detour. Copying every system at once would make that hard to evaluate.
+The [strategic map](https://steamcdn-a.akamaihd.net/steam/apps/287450/manuals/Manual.PDF#page=18) shows what each province offers before you attack. The [economy and armies](https://steamcdn-a.akamaihd.net/steam/apps/287450/manuals/Manual.PDF#page=19) connect rewards to the next decision. A supply center lets its owner field another army. Tribute can pay for stronger borders or negotiations. The [bonus card rules](https://steamcdn-a.akamaihd.net/steam/apps/287450/manuals/Manual.PDF#page=17) separate expendable cards from the resources an empire controls. Our map distinguishes what you can keep in hand from what you have to defend. We also allow a card in a contested neutral mission. The sites, prices, yields and card effects below are our own first balance pass.
 
 The [campaign retrospective](https://www.gamedeveloper.com/design/ruling-the-world-with-rise-of-nations-again-) describes how a shared historical period changes a real-time match. An [independent analysis of the campaign](https://riseofnations-dev.neocities.org/re/conquest) also distinguishes computer-versus-computer outcomes from the battles a player actually enters. Use quick strategic outcomes between rivals. Never run eight hidden real-time matches on the browser thread.
 
@@ -79,20 +79,38 @@ Choose **Skip**, **Space** or **Esc** to jump to the next decision. **Log → Sk
 
 ![Britain crosses the Atlantic and the other empires take their turns](menu/conquest-turn.webp)
 
+### Province income
+
+**Rewards** shows a resource icon and the amount per minute. The small red and gold card marks a one-time prize. Hover over a province for details. Switch to **Orders** to compare nearby missions and moves. Zoom in if names overlap at world scale.
+
+All 38 provinces supply their current owners, including capitals and land inherited through annexation. Both sides receive their own income throughout each real-time battle, up to normal storage limits. A neutral opponent has no holdings. These supplies stack, transfer with ownership and remain separate from the tribute paid at the end of a strategic turn.
+
+| Goods | Extra income each minute per province |
+| --- | --- |
+| Grain, Fish | 10 food |
+| Timber | 10 wood |
+| Marble, Iron | 8 stone |
+| Silk, Spices, Furs, Silver | 6 gold |
+| Books, Papyrus | 4 knowledge |
+
+Hover over **Battle income / min** to see which provinces are supplying you. Hover over the troop comparison to see each side’s rates before committing. For example, Rome starts with marble in Italy. Taking the Rhine doubles its stone income from 8 to 16 per minute. Taking Gaul instead adds 10 food per minute.
+
 ### Campaign cards
 
-Select a target to preview the card alongside the province benefit. You earn one card the first time you take that province directly, including free claims and overruns. Annexed provinces still contribute their usual benefits. They do not award extra cards. Spent cards stay spent even after you lose and retake their province.
+Each of the four cards has six fixed sites. The first time you take a marked province directly, you get its card. Free claims and overruns count. Starting at a site or inheriting it in an annexation gives no card. The card stays in your hand even if you lose the territory. Recapturing it never pays a second time.
 
 For example, Britain can claim Northern America on turn one and use the Reinforcements card on the Atlantic Coast on turn two.
 
-![Reinforcements reserved for an expedition to the Atlantic Coast](menu/conquest-cards.webp)
+You may also spend **12 tribute** on a random card once per strategic turn, outside a pending battle. That costs the same as recruiting an army. Loading an earlier save on the same turn gives the same draw. The hand shows where each card came from.
+
+![Reinforcements earned in Northern America and Provisions bought with tribute](menu/conquest-cards.webp)
 
 | Card | Effect |
 | --- | --- |
 | Reinforcements | Start with two additional soldiers. |
 | Provisions | Start with 150 extra food and 150 extra wood. |
-| Engineers | Build a fort immediately in an unfortified province you control. Keep your tribute, move and attack. |
-| Naval escort | Start a battle on a sea route with a warship off your coast. |
+| Engineers | Start with 150 extra stone, or build a free fort immediately in an unfortified province you control. |
+| Convoy | Start with a warship on a sea route or 100 extra gold on a land route. |
 
 Open **Cards** to see the hand. For an attack or a manual defense, select one battle card and check the preview. You can remove it or swap it before choosing **Fight**. A loss or draw still uses the card. **Auto defend** uses no cards. A saved battle keeps its original bonus and resumes with the troops and supplies you had left.
 
@@ -118,6 +136,7 @@ The [strategic rules](../sim/src/conquest/strategy.rs) use empire IDs. The [batt
 - **Save** on the map or **Save Game** during a paused battle creates a named checkpoint. Reusing a name creates another slot. The list shows the empire, turn and whether it contains a battle. A saved map returns to the province, army and zoom you were inspecting. A pending battle takes priority.
 - **Continue** follows strategic orders, quick saves, enabled autosaves and **Save & Leave**. Beginning another campaign replaces Continue, so name a checkpoint before switching campaigns. Skirmish saves remain separate.
 - A tactical checkpoint includes the board, pending expedition, single-player simulation and camera. A battle result must match the expedition, ruler, forces and age limits. Changing the battlefield generator can prevent a battle from resuming. In that case a valid board can still open at the pending expedition, ready to fight it again.
+- A battle saved before provincial income was introduced keeps its original economy until that battle ends. Existing cards remain playable even if their province no longer offers one. Future battles use the current holdings.
 - Campaigns live on the device. On desktop, the game replaces the file after writing it beside the previous one. In a browser each slot occupies one local storage entry. If the browser refuses a write, the previous entry remains available.
 
 ## Verification before release
@@ -130,7 +149,8 @@ Play the Rome sequence above at desktop and compact sizes. Reopen a named save f
 
 - What makes the short objectives worth playing? Test one establishment mission and one short defense before designing more.
 - How quickly can a player gain a second army? Should an adjacent force arrive partway through battle, or deploy at the start? What advantage makes an overrun safe?
-- What can the treasury buy? Compare a fortification and a second army before adding any more currencies or purchase screens.
+- Compare an early random card with saving tribute for an army. Watch whether the income from a captured capital and its provinces makes the next victory too easy.
+- The original also offered diplomatic deals, territory purchases and persistent wonders. Test the value of the current territory rewards before adding another reason to hold a province.
 - How should a sea invasion feel different from moving over land? Test making the approach determine the battlefield before adding a separate fleet to the world map.
 - Can a player follow a rival expansion and identify the next threat before skipping? Compare turn playback with the log.
 
