@@ -1,7 +1,6 @@
-//! Projected coastlines and province divisions adapted from Natural Earth 5.1.2
-//! (public domain), via the project's world-openings review map. world.json stores
-//! the pin and simple clockwise rings in 1440 × 612 chart coordinates. Each ring
-//! was ear-clipped offline, so even the browser never triangulates a continent.
+//! Natural Earth 5.1.2 (public domain), grouped into campaign provinces.
+//! tools/art/conquest/provinces.py prepares the shared outlines, two levels of
+//! stroke detail, and fill triangles in the saved 1440 × 612 chart coordinates.
 use std::sync::{Arc, OnceLock};
 
 use egui::{Mesh, Painter, Shape};
@@ -18,8 +17,43 @@ pub(super) struct Region {
 struct Island {
     bounds: Rect,
     border: Vec<Pos2>,
-    normals: Vec<Vec2>,
     faces: Vec<u16>,
+    detail: Vec<Ink>,
+    overview: Vec<Ink>,
+}
+
+struct Ink {
+    at: Pos2,
+    normal: Vec2,
+    // Other side of the edge leaving this vertex. None faces the sea.
+    neighbor: Option<usize>,
+}
+
+impl Ink {
+    fn outline(points: &[Pos2], neighbors: &[Option<usize>], indices: &[u16]) -> Vec<Self> {
+        let n = indices.len();
+        let point = |i| points[usize::from(indices[i])];
+        (0..n)
+            .map(|i| {
+                let at = point(i);
+                let a = at - point((i + n - 1) % n);
+                let b = point((i + 1) % n) - at;
+                let m = (a.normalized() + b.normalized()).rot90() * 0.5;
+                Self {
+                    at,
+                    // Limit the miter at sharp headlands.
+                    normal: m / m.length_sq().max(0.52),
+                    neighbor: neighbors[usize::from(indices[i])],
+                }
+            })
+            .collect()
+    }
+
+    fn draws(&self, owner: usize, shades: &[Paint]) -> bool {
+        // Highlight wins, with a stable tie-break for equally weighted neighbors.
+        self.neighbor
+            .is_none_or(|other| (shades[owner].weight, owner) > (shades[other].weight, other))
+    }
 }
 
 pub(super) fn world() -> &'static [Region] {
@@ -33,6 +67,9 @@ pub(super) fn world() -> &'static [Region] {
     struct Piece {
         border: Vec<[f32; 2]>,
         faces: Vec<u16>,
+        overview: Vec<u16>,
+        #[serde(default)]
+        frontiers: Vec<[usize; 3]>,
     }
 
     static REGIONS: OnceLock<Vec<Region>> = OnceLock::new();
@@ -48,20 +85,16 @@ pub(super) fn world() -> &'static [Region] {
                     .into_iter()
                     .map(|piece| {
                         let border: Vec<Pos2> = piece.border.into_iter().map(Into::into).collect();
-                        let n = border.len();
-                        let normals = (0..n)
-                            .map(|i| {
-                                let a = border[i] - border[(i + n - 1) % n];
-                                let b = border[(i + 1) % n] - border[i];
-                                let m = (a.normalized() + b.normalized()).rot90() * 0.5;
-                                // Limit the miter at sharp headlands.
-                                m / m.length_sq().max(0.52)
-                            })
-                            .collect();
+                        let mut neighbors = vec![None; border.len()];
+                        for [first, end, other] in piece.frontiers {
+                            neighbors[first..end].fill(Some(other));
+                        }
+                        let indices: Vec<_> = (0..border.len() as u16).collect();
                         Island {
                             bounds: Rect::from_points(&border),
+                            detail: Ink::outline(&border, &neighbors, &indices),
+                            overview: Ink::outline(&border, &neighbors, &piece.overview),
                             border,
-                            normals,
                             faces: piece.faces,
                         }
                     })
@@ -100,7 +133,7 @@ impl Region {
 /// Arc, without walking the coast vertices or building per-island egui paths.
 #[derive(Default)]
 pub(super) struct Cache {
-    key: Option<(Projection, Vec<Paint>)>,
+    key: Option<(Projection, Vec<Paint>, f32)>,
     mesh: Arc<Mesh>,
 }
 
@@ -154,7 +187,7 @@ impl Cache {
             })
             .collect();
 
-        let key = (projection, shades);
+        let key = (projection, shades, p.pixels_per_point());
         if self.key.as_ref() != Some(&key) {
             // Reuse our buffers during camera motion. If the renderer still owns
             // the old frame, a fresh mesh avoids cloning geometry about to be cleared.
@@ -164,31 +197,32 @@ impl Cache {
             let mesh = Arc::make_mut(&mut self.mesh);
             mesh.indices.clear();
             mesh.vertices.clear();
-            build(mesh, projection, &key.1);
+            build(mesh, projection, &key.1, key.2);
             self.key = Some(key);
         }
         p.add(Shape::mesh(Arc::clone(&self.mesh)));
     }
 }
 
-fn build(mesh: &mut Mesh, proj: Projection, shades: &[Paint]) {
+fn build(mesh: &mut Mesh, proj: Projection, shades: &[Paint], pixels_per_point: f32) {
+    let pixels = proj.scale * pixels_per_point;
     let visible = Rect::from_min_max(proj.inverse(proj.rect.min), proj.inverse(proj.rect.max))
         .expand(8. / proj.scale);
     let mut sheets: Vec<_> = world()
         .iter()
-        .zip(shades)
-        .flat_map(|(r, style)| {
+        .enumerate()
+        .flat_map(|(owner, r)| {
             r.islands
                 .iter()
                 .filter(|island| visible.intersects(island.bounds))
-                .map(move |island| (island, style))
+                .map(move |island| (island, owner))
         })
         .collect();
 
-    let corners: usize = sheets.iter().map(|(island, _)| island.border.len()).sum();
-    mesh.reserve_vertices(corners * 7);
-    mesh.reserve_triangles(corners * 9);
-    for (island, style) in &sheets {
+    // The terrain, political fill and picker always use the detailed ring.
+    // Only the fine ink needs thinning when several bends share one pixel.
+    for &(island, owner) in &sheets {
+        let style = &shades[owner];
         if style.fill == Color32::TRANSPARENT {
             continue;
         }
@@ -200,43 +234,55 @@ fn build(mesh: &mut Mesh, proj: Projection, shades: &[Paint]) {
             .extend(island.faces.iter().map(|&i| start + u32::from(i)));
     }
 
-    // Draw highlighted outlines last, independent of province ordering.
-    sheets.sort_by_key(|(_, style)| style.weight);
-    for (island, style) in sheets {
-        let s = 0.26 + 0.19 * f32::from(style.weight);
-        ribbon(
-            mesh,
-            proj,
-            island,
-            &[
-                (-s - 1.65, Color32::TRANSPARENT),
-                (-s - 0.35, Color32::from_black_alpha(145)),
-                (-s, style.edge),
-                (s, style.edge),
-                (s + 0.35, Color32::from_black_alpha(125)),
-                (s + 1.5, Color32::TRANSPARENT),
-            ],
-        );
+    sheets.sort_by_key(|&(_, owner)| shades[owner].weight);
+    for (island, owner) in sheets {
+        if island.bounds.size().max_elem() * pixels < 2.5
+            && island.detail.iter().all(|v| v.neighbor.is_none())
+        {
+            continue;
+        }
+        let outline = if pixels < 1.45 {
+            &island.overview
+        } else {
+            &island.detail
+        };
+        ribbon(mesh, proj, outline, owner, shades);
     }
 }
 
-fn ribbon(mesh: &mut Mesh, proj: Projection, island: &Island, stops: &[(f32, Color32)]) {
+fn ribbon(mesh: &mut Mesh, proj: Projection, outline: &[Ink], owner: usize, shades: &[Paint]) {
+    // Cover a full pixel on each side of the solid stroke. A narrower ramp
+    // flickers between the center ink and its dark keyline on shallow slopes.
+    let style = &shades[owner];
+    let s = 0.08 + 0.16 * f32::from(style.weight);
+    let stops = [
+        (-s - 1.85, Color32::TRANSPARENT),
+        (-s - 1.0, Color32::from_black_alpha(93)),
+        (-s, style.edge),
+        (s, style.edge),
+        (s + 1.0, Color32::from_black_alpha(93)),
+        (s + 1.85, Color32::TRANSPARENT),
+    ];
     let stride = stops.len() as u32;
     let first = mesh.vertices.len() as u32;
-    let mut prev = first + (island.border.len() as u32 - 1) * stride;
-    for (&pt, &normal) in island.border.iter().zip(&island.normals) {
+    let mut prev = first + (outline.len() as u32 - 1) * stride;
+    let mut start = outline.last().unwrap();
+    for end in outline {
         let base = mesh.vertices.len() as u32;
-        let screen = proj.project(pt);
-        for &(offset, tint) in stops {
-            mesh.colored_vertex(screen + normal * offset, tint);
+        let screen = proj.project(end.at);
+        for (offset, tint) in stops {
+            mesh.colored_vertex(screen + end.normal * offset, tint);
         }
-        for i in 0..stride - 1 {
-            let a = prev + i;
-            let b = base + i;
-            mesh.add_triangle(a, b, b + 1);
-            mesh.add_triangle(a, b + 1, a + 1);
+        if start.draws(owner, shades) {
+            for i in 0..stride - 1 {
+                let a = prev + i;
+                let b = base + i;
+                mesh.add_triangle(a, b, b + 1);
+                mesh.add_triangle(a, b + 1, a + 1);
+            }
         }
         prev = base;
+        start = end;
     }
 }
 
@@ -491,10 +537,56 @@ mod tests {
     }
 
     #[test]
+    fn both_zoom_levels_share_edges_and_paint_each_frontier_once() {
+        let mut shades: Vec<_> = world()
+            .iter()
+            .map(|_| Paint {
+                fill: Color32::WHITE,
+                edge: Color32::BLACK,
+                weight: 0,
+            })
+            .collect();
+        let key = |v: &Ink| (v.at.x.to_bits(), v.at.y.to_bits());
+        for detailed in [false, true] {
+            let mut edges = std::collections::HashMap::new();
+            for (owner, region) in world().iter().enumerate() {
+                for island in &region.islands {
+                    let ring = if detailed {
+                        &island.detail
+                    } else {
+                        &island.overview
+                    };
+                    assert!(ring.len() >= 3);
+                    for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                        assert!(a.normal.is_finite());
+                        assert_ne!(key(a), key(b));
+                        assert!(edges.insert((key(a), key(b)), (owner, a)).is_none());
+                    }
+                }
+            }
+            let mut shared = 0;
+            for (&(a, b), &(owner, start)) in &edges {
+                let opposite = edges.get(&(b, a));
+                assert_eq!(start.neighbor, opposite.map(|&(id, _)| id));
+                if let Some(&(other, end)) = opposite {
+                    shared += 1;
+                    assert_ne!(owner, other);
+                    assert_ne!(start.draws(owner, &shades), end.draws(other, &shades));
+                    shades[owner].weight = 4;
+                    assert!(start.draws(owner, &shades));
+                    assert!(!end.draws(other, &shades));
+                    shades[owner].weight = 0;
+                }
+            }
+            assert!(shared > 0);
+        }
+    }
+
+    #[test]
     fn rendered_area_matches_the_hit_polygon_on_every_island() {
-        // Source coordinates are in tenths. Twice the area in that grid is exact.
+        // Source coordinates are in hundredths. Twice the area in that grid is exact.
         let cross = |a: Pos2, b: Pos2| {
-            let grid = |v: f32| (v * 10.).round() as i64;
+            let grid = |v: f32| (v * 100.).round() as i64;
             grid(a.x) * grid(b.y) - grid(a.y) * grid(b.x)
         };
         for region in world() {

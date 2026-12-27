@@ -109,13 +109,40 @@ Play the Rome sequence above at desktop and compact sizes. Reopen a named save f
 
 ## Rebuilding the atlas
 
+The atlas projects [Natural Earth countries at 1:50 million](https://www.naturalearthdata.com/downloads/50m-cultural-vectors/50m-admin-0-countries-2/)
+onto the 1440 × 612 campaign chart. The high-detail rings drive picking, fills
+and the terrain bake at every zoom. The world overview strokes a subset of
+those points. Both levels share the same junctions across province borders.
+
+![Close view of the coastline and shared Alpine borders with Gaul selected](menu/conquest-coast.webp)
+
+### Province outlines
+
+Skip this step if you only need to rebuild the WebPs. To change the geography,
+edit `tools/art/conquest/provinces.py` and regenerate the checked-in
+`client/src/conquest/atlas/world.json`. The script groups countries, checks
+the pins, rounds corners without separating neighbors and triangulates the
+result. Only the [campaign board](../assets/data/conquest.roe) defines routes.
+
+From the repository root with Python 3.11, run
+
+```sh
+python3.11 -m venv target/paint/env
+target/paint/env/bin/pip install numpy==2.4.6 shapely==2.1.2
+curl -fsSL https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_50m_admin_0_countries.geojson -o target/paint/countries.geojson
+target/paint/env/bin/python tools/art/conquest/provinces.py target/paint/countries.geojson
+```
+
+### Relief and miniatures
+
 Run `bash tools/art/conquest/bake.sh` from the repository root with Node, curl,
 a C++17 compiler, pkg-config, libpng, libwebp and cwebp installed. The first
 run caches zoom 5 [Mapzen terrain tiles](https://registry.opendata.aws/terrain-tiles/)
 under `target/paint/tiles`. See [data credits](../LICENSING.md#conquest-map-data).
 
-The tools use the province outlines in `client/src/conquest/atlas/world.json`
-to fit the relief to the playable coastline. They also assemble the miniatures
-from the game sprites. Commit the three WebPs in `client/assets/conquest/`.
-The game loads these when you enter Conquest and never contacts a terrain
-service. Ownership, selection and routes are drawn over the relief at runtime.
+The baker uses the inverse of the chart projection for elevation and 16 samples
+per pixel along the shore. It also assembles the miniatures from game sprites.
+Commit changes to the WebPs in `client/assets/conquest/` alongside any new
+outlines. The game loads these images when you enter Conquest and never
+contacts a terrain service. Run `cargo test --locked -p client conquest`
+to check the outlines, shared edges, labels and picking.
