@@ -11,13 +11,15 @@ use crate::{rng::SplitMix, AgeDef, EmpireData, TechTree};
 
 pub mod encounter;
 mod goods;
+mod heritage;
 pub use goods::Good;
+pub use heritage::{defenses, Deployment, Landmark, MAX_STRENGTH};
 mod position;
 mod strategy;
 pub use position::{Expedition, Position, Target};
 pub use strategy::{
     reward, Action, Battle, Campaign, Card, Instant, Outcome, Reward, TurnEvent, CARD_COST,
-    FORTIFY_COST, RECRUIT_COST,
+    FORTIFY_COST, IMPROVE_COST, RECRUIT_COST,
 };
 
 pub const TURNS_PER_AGE: u32 = 3;
@@ -63,6 +65,7 @@ pub struct Province {
     pub name: String,
     pub neutral: Neutral,
     pub good: Good,
+    pub wonder: Option<Landmark>,
     pub routes: BTreeMap<String, Route>,
 }
 
@@ -79,6 +82,7 @@ struct Entry {
     name: String,
     neutral: Neutral,
     good: Good,
+    wonder: Option<Landmark>,
     home: Option<String>,
     #[serde(default)]
     land: Vec<String>,
@@ -96,11 +100,16 @@ impl Board {
         let mut provinces = BTreeMap::new();
         let mut homelands = BTreeMap::new();
         let mut missing: BTreeSet<_> = empires.empires.keys().map(|e| &e.0).collect();
+        let mut sites = BTreeSet::new();
         for entry in &entries {
+            if entry.wonder.is_some_and(|w| !sites.insert(w)) {
+                return Err(format!("Duplicate wonder in {}", entry.id));
+            }
             let province = Province {
                 name: entry.name.clone(),
                 neutral: entry.neutral,
                 good: entry.good,
+                wonder: entry.wonder,
                 routes: BTreeMap::new(),
             };
             if entry.id.trim().is_empty() || entry.name.trim().is_empty() {

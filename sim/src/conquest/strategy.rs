@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use shared::{EmpireId, StateHasher};
 
-use super::{Board, Expedition, Neutral, Position, Starts, Target};
+use super::{Board, Deployment, Expedition, Neutral, Position, Starts, Target, MAX_STRENGTH};
 use crate::rng::SplitMix;
 
 mod cards;
@@ -20,6 +20,7 @@ mod tests;
 pub const RECRUIT_COST: u32 = 12;
 pub const CARD_COST: u32 = 12;
 pub const FORTIFY_COST: u32 = 8;
+pub const IMPROVE_COST: u32 = 12;
 const LOG_LINES: usize = 32;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -90,6 +91,8 @@ pub struct Battle {
     /// provincial supplies finish under their original rules.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supplies: Option<[shared::ResourceBundle; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deployment: Option<Deployment>,
 }
 
 /// Ephemeral, ordered facts for the atlas. The campaign has already
@@ -128,6 +131,8 @@ pub struct Campaign {
     pub completed_turns: u32,
     tribute: BTreeMap<String, u32>,
     forts: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    improvements: BTreeMap<String, u8>,
     moved: bool,
     attacked: bool,
     targeted_last_turn: bool,
@@ -153,6 +158,7 @@ impl Campaign {
             tribute: position.owners.values().map(|e| (e.0.clone(), 8)).collect(),
             position,
             forts: BTreeSet::new(),
+            improvements: BTreeMap::new(),
             moved: false,
             attacked: false,
             targeted_last_turn: false,
@@ -357,6 +363,36 @@ impl Campaign {
         self.record(format!("Fortified {}.", board.provinces[at].name));
     }
 
+    pub(super) fn improvements(&self, id: &str) -> u8 {
+        self.improvements.get(id).copied().unwrap_or_default()
+    }
+
+    pub fn can_improve(&self, board: &Board, id: &str) -> Result<(), String> {
+        self.owned(board, id)?;
+        if !self.fortified(id) {
+            return Err("Build a fort first.".into());
+        }
+        if self.strength(board, id) >= MAX_STRENGTH {
+            return Err("This province is at full strength.".into());
+        }
+        if self.treasury(&self.human) < IMPROVE_COST {
+            return Err(format!("An upgrade costs {IMPROVE_COST} tribute."));
+        }
+        Ok(())
+    }
+
+    pub fn improve(&mut self, board: &Board, id: &str) -> Result<(), String> {
+        self.can_improve(board, id)?;
+        *self.tribute.get_mut(&self.human.0).unwrap() -= IMPROVE_COST;
+        *self.improvements.entry(id.into()).or_default() += 1;
+        self.record(format!(
+            "Raised {} to strength {}.",
+            board.provinces[id].name,
+            self.strength(board, id)
+        ));
+        Ok(())
+    }
+
     pub fn preview(&self, board: &Board, from: &str, to: &str) -> Result<Battle, String> {
         self.owned(board, from)?;
         if self.attacked {
@@ -377,20 +413,17 @@ impl Campaign {
     fn forecast(&self, board: &Board, expedition: Expedition) -> Battle {
         let target = &expedition.to;
         let attack = 2 + 2 * expedition.attacking_support.len() as u32;
-        let garrison = match &expedition.target {
+        let bastion = u32::from(reward(target) == Reward::Bastion);
+        let defense = match &expedition.target {
             Target::Neutral(Neutral::Claim) => 0,
-            Target::Neutral(Neutral::Settle) => 1,
-            Target::Neutral(Neutral::Hold) => 2,
-            Target::Neutral(Neutral::Stronghold) => 3,
-            Target::Rival { capital_site, .. } => {
-                1 + 2 * u32::from(*capital_site)
+            Target::Neutral(Neutral::Settle) => 1 + bastion,
+            Target::Neutral(Neutral::Hold) => 2 + bastion,
+            Target::Neutral(Neutral::Stronghold) | Target::Rival { .. } => {
+                u32::from(self.strength(board, target))
                     + 2 * u32::from(expedition.defended_by_army)
                     + 2 * expedition.defending_support.len() as u32
             }
         };
-        let defense = garrison
-            + u32::from(garrison > 0 && reward(target) == Reward::Bastion)
-            + 2 * u32::from(self.fortified(target));
         let instant = if defense == 0 {
             Some(Instant::Claim)
         } else if attack >= 3 * defense && self.position.capital_of(target).is_none() {
@@ -427,6 +460,10 @@ impl Campaign {
             key.bool(self.position.has_army(id));
             key.bool(self.fortified(id));
         }
+        for (id, extra) in &self.improvements {
+            key.str(id);
+            key.u8(*extra);
+        }
         let defending = self.position.owner(target) == Some(&self.human);
         let rival = if defending {
             Some(&expedition.attacker)
@@ -439,7 +476,15 @@ impl Campaign {
                 rival.map(|e| self.supplies(board, e)).unwrap_or_default(),
             ]
         });
+        let deployment = supplies.map(|_| Deployment {
+            strength: self.strength(board, target),
+            wonders: [
+                self.wonders(board, &self.human),
+                rival.map(|e| self.wonders(board, e)).unwrap_or_default(),
+            ],
+        });
         Battle {
+            deployment,
             supplies,
             seed,
             token: key.finish(),
@@ -563,6 +608,7 @@ impl Campaign {
         if captured {
             assert!(self.position.capture(board, attack));
             self.forts.remove(&attack.to);
+            self.improvements.remove(&attack.to);
             let mut event = match battle.instant {
                 Some(Instant::Claim) => format!("{who} claimed {name}."),
                 Some(Instant::Overrun) => format!("{who} overran {name}."),
@@ -580,6 +626,9 @@ impl Campaign {
                 } else {
                     self.regroup(owner);
                 }
+            }
+            if let Some(wonder) = board.provinces[&attack.to].wonder {
+                event.push_str(&format!(" Gained {}.", wonder.name()));
             }
             if attacker == &self.human {
                 change.earned = self.earn(&attack.to);
@@ -651,6 +700,11 @@ impl Campaign {
                 .iter()
                 .chain(&self.forts)
                 .all(|at| map.owner(at).is_some())
+            || self.improvements.iter().any(|(id, n)| {
+                !self.fortified(id)
+                    || !(1..=3).contains(n)
+                    || self.strength(board, id) > MAX_STRENGTH
+            })
             || map.owners.values().any(|e| self.army_count(e) == 0)
         {
             return Err("The armies and provinces do not match their empires.".into());
