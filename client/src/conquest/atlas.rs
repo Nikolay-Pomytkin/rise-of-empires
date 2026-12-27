@@ -6,23 +6,25 @@ use bevy_egui::egui::{self, pos2, vec2, Color32, Pos2, Rect, Sense, Stroke, Stro
 use shared::EmpireId;
 use sim::conquest::{Board, Position};
 
+use super::routes::Routes;
 use crate::ui::theme::{self, palette::*};
 use chart::{region, world};
 
 const WORLD: Vec2 = vec2(1440., 612.);
 const MAX_ZOOM: f32 = 8.;
 
+pub(super) use symbols::crown;
 pub(super) fn color(empire: &EmpireId) -> Color32 {
     match empire.0.as_str() {
-        "british" => Color32::from_rgb(198, 75, 72),
-        "french" => Color32::from_rgb(74, 128, 206),
-        "spanish" => Color32::from_rgb(224, 158, 55),
-        "romans" => Color32::from_rgb(154, 85, 163),
-        "greeks" => Color32::from_rgb(67, 175, 173),
-        "russians" => Color32::from_rgb(92, 157, 93),
-        "chinese" => Color32::from_rgb(220, 111, 55),
-        "koreans" => Color32::from_rgb(102, 101, 183),
-        "japanese" => Color32::from_rgb(212, 147, 161),
+        "british" => Color32::from_rgb(213, 53, 52),
+        "french" => Color32::from_rgb(39, 104, 222),
+        "spanish" => Color32::from_rgb(232, 143, 23),
+        "romans" => Color32::from_rgb(165, 55, 183),
+        "greeks" => Color32::from_rgb(13, 164, 167),
+        "russians" => Color32::from_rgb(65, 152, 50),
+        "chinese" => Color32::from_rgb(223, 85, 27),
+        "koreans" => Color32::from_rgb(89, 75, 198),
+        "japanese" => Color32::from_rgb(228, 126, 160),
         _ => PARCHMENT_DIM,
     }
 }
@@ -31,6 +33,8 @@ pub(super) fn color(empire: &EmpireId) -> Color32 {
 pub(super) struct Atlas {
     view: View,
     chart: chart::Cache,
+    pub(super) relief: Option<egui::TextureId>,
+    pub(super) pieces: Option<egui::TextureId>,
 }
 
 #[derive(Clone, Copy)]
@@ -100,9 +104,27 @@ struct Pin {
     capital: bool,
     army: bool,
     fort: bool,
+    captured: bool,
+    moving: bool,
+    // Scale relative to the reference miniature. Zero uses a compact pin.
+    detail: f32,
+    town: usize,
+    bastion: bool,
 }
 
 impl Pin {
+    fn bounds(&self) -> Rect {
+        if self.detail > 0. {
+            let span = if self.army { 54. } else { 34. };
+            Rect::from_min_max(
+                self.at - vec2(span, 49.) * self.detail,
+                self.at + vec2(span, 23.) * self.detail,
+            )
+        } else {
+            Rect::from_center_size(self.at, Vec2::splat(2. * self.radius))
+        }
+    }
+
     fn important(&self) -> bool {
         self.selected || self.source || self.adjacent || self.home
     }
@@ -131,7 +153,7 @@ impl Atlas {
     pub(super) fn focus(&mut self, province: &str) {
         if let Some(region) = region(province) {
             self.view.center = region.pin;
-            self.view.zoom = 3.2;
+            self.view.zoom = 5.3;
         }
     }
 
@@ -145,6 +167,7 @@ impl Atlas {
         human: &EmpireId,
         source: Option<&str>,
         selected: Option<&str>,
+        options: &Routes,
         fortified: impl Fn(&str) -> bool,
     ) -> Option<String> {
         if rect.width() < 40. || rect.height() < 40. {
@@ -167,8 +190,12 @@ impl Atlas {
         self.view.constrain(rect);
         let projection = self.view.projection(rect);
 
-        let origin = source.or(selected);
-        let routes = origin.and_then(|id| board.provinces().get(id));
+        let era = options.era.clamp(1, 4);
+        let detail = if self.pieces.is_some() && projection.scale >= 2.05 {
+            (projection.scale / 4.6).min(1.24)
+        } else {
+            0.
+        };
         let pins: Vec<_> = world()
             .iter()
             .map(|r| {
@@ -177,13 +204,16 @@ impl Atlas {
                 let capital = position.capital_of(id).is_some();
                 let army = position.has_army(id);
                 let fort = fortified(id);
-                let adjacent = routes.is_some_and(|from| from.routes.contains_key(id));
+                let adjacent = options.reaches(id);
+                let bastion = owner.is_none()
+                    && board.provinces()[id].neutral == sim::conquest::Neutral::Stronghold;
+                let town = symbols::settlement(owner, era, bastion || (fort && !capital));
                 let major = army || capital || fort || selected == Some(id) || source == Some(id);
                 Pin {
                     region: r,
                     at: projection.project(r.pin),
                     radius: if major {
-                        (12. * projection.scale).clamp(5., 12.)
+                        (9. * projection.scale).clamp(5., 12.)
                     } else if adjacent {
                         5.
                     } else {
@@ -197,6 +227,15 @@ impl Atlas {
                     capital,
                     army,
                     fort,
+                    town,
+                    captured: capital && position.capital_of(id) != owner,
+                    moving: options.moves.contains_key(id),
+                    bastion,
+                    detail: if owner.is_some() || bastion {
+                        detail
+                    } else {
+                        0.
+                    },
                 }
             })
             .collect();
@@ -217,23 +256,24 @@ impl Atlas {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         }
 
-        chart::sea(ui, &p, projection);
-        self.chart.paint(&p, projection, &pins, hover);
-        if let (Some(from), Some(province)) = (origin.and_then(region), routes) {
-            for (to, kind) in &province.routes {
-                if let Some(dest) = region(to) {
-                    let active =
-                        selected == Some(to) || hover.is_some_and(|n| pins[n].region.id == *to);
-                    chart::route(&p, projection, from.pin, dest.pin, *kind, active);
-                }
-            }
-        }
+        chart::sea(ui, &p, projection, self.relief);
+        self.chart
+            .paint(&p, projection, &pins, hover, self.relief.is_some());
+        let target = hover
+            .map(|i| pins[i].region.id.as_str())
+            .filter(|id| options.reaches(id))
+            .or(selected);
+        chart::orders(&p, projection, board, options, target, self.pieces);
         for label in &labels {
             label.leader(&p, &pins[label.index]);
         }
         for (i, pin) in pins.iter().enumerate() {
-            if rect.expand(24.).contains(pin.at) {
-                symbols::marker(&p, pin, hover == Some(i));
+            if rect.intersects(pin.bounds()) {
+                if let Some(sheet) = self.pieces.filter(|_| pin.detail > 0.) {
+                    symbols::miniature(&p, pin, sheet, era, hover == Some(i));
+                } else {
+                    symbols::marker(&p, pin, hover == Some(i));
+                }
             }
         }
         for label in &labels {
@@ -329,7 +369,9 @@ fn hit(proj: Projection, pins: &[Pin], point: Pos2) -> Option<usize> {
     let closest = pins
         .iter()
         .enumerate()
-        .filter(|(_, pin)| pin.at.distance(point) <= (pin.radius + 3.).max(10.))
+        .filter(|(_, pin)| {
+            pin.at.distance(point) <= (pin.radius + 3.).max(10.) || pin.bounds().contains(point)
+        })
         .min_by(|(_, a), (_, b)| a.at.distance_sq(point).total_cmp(&b.at.distance_sq(point)));
     closest.map(|(i, _)| i).or_else(|| {
         let at = proj.inverse(point);
@@ -404,6 +446,7 @@ mod tests {
                         &human,
                         Some("gaul"),
                         Some("italy"),
+                        &Routes::default(),
                         |id| id == "rhine",
                     );
                 },

@@ -37,14 +37,22 @@ fn every_ruler_has_a_matching_capital_and_a_playable_opening() {
             for to in world.board.provinces()[&at].routes.keys() {
                 if let Ok(battle) = run.campaign.preview(&world.board, &at, to) {
                     choices += 1;
+                    let forecast = &world.routes.attacks[to];
+                    assert_eq!(forecast.battle, battle);
+                    assert_eq!(
+                        forecast.plan.as_ref().unwrap().is_none(),
+                        battle.instant.is_some()
+                    );
                     if battle.instant.is_none() {
                         let plan = run.plan(&battle).unwrap();
+                        assert_eq!(forecast.plan.as_ref().unwrap().as_ref(), Some(&plan));
                         assert_eq!(plan.setup.rulers[0].as_ref(), Some(&run.ruler));
                         assert_eq!((plan.start_age, plan.final_age), (1, 2));
                     }
                 }
             }
             assert!(choices > 0);
+            assert_eq!(world.routes.attacks.len(), choices);
         }
     }
 }
@@ -105,7 +113,21 @@ fn expedition_resume_and_result_follow_the_actual_local_player_once() {
         let c = &world.run.as_ref().unwrap().campaign;
         assert_eq!(c.position.owner("gaul") == Some(&c.human), won);
         assert!(c.attack_used());
-        c.validate(&world.board).unwrap();
+        assert!(world.routes.attacks.is_empty());
+        if won {
+            assert_eq!(world.routes.moves["italy"], ["gaul", "italy"]);
+            world.select("italy".into(), false);
+            world.play(Order::Move).unwrap();
+            assert!(world.routes.moves.is_empty());
+            assert!(world.routes.attacks.is_empty());
+        }
+        world
+            .run
+            .as_ref()
+            .unwrap()
+            .campaign
+            .validate(&world.board)
+            .unwrap();
     }
 }
 
@@ -188,6 +210,38 @@ fn an_older_checkpoint_keeps_its_geography_and_regains_the_campaign_limits() {
     session.enqueue(GameCommand::Resign);
     session.advance(0.25, 5);
     assert_eq!(world.resolve(&session).unwrap().0, Outcome::Defeat);
+}
+
+#[test]
+fn a_defense_previews_only_the_invasion_and_its_actual_support() {
+    let mut world = roman();
+    world.new_game.seed = 10;
+    world.play(Order::Start).unwrap();
+    world.play(Order::Fortify).unwrap();
+    for _ in 0..8 {
+        world.play(Order::End).unwrap();
+    }
+    let run = world.run.as_ref().unwrap();
+    let battle = run.campaign.pending().unwrap();
+    assert!(battle.defending);
+    assert_eq!(world.routes.attacks.len(), 1);
+    assert!(world.routes.moves.is_empty());
+    assert_eq!(world.source.as_deref(), Some("rhine"));
+    assert_eq!(world.routes.attacks["italy"].battle, *battle);
+    assert_eq!(battle.expedition.attacking_support, ["gaul"]);
+    assert_eq!(
+        world.routes.attacks["italy"].plan,
+        Ok(Some(run.pending().unwrap()))
+    );
+    let mut restored = roman();
+    restored.reopen(run.clone());
+    assert_eq!(restored.routes.attacks["italy"].battle, *battle);
+    restored.play(Order::Auto).unwrap();
+    assert!(restored
+        .routes
+        .attacks
+        .values()
+        .all(|f| !f.battle.defending));
 }
 
 #[test]
@@ -294,6 +348,7 @@ fn named_saves_can_be_opened_before_starting_or_replacing_a_game() {
 fn a_returning_player_can_enter_from_the_menu_select_a_route_and_fight() {
     play_from_chart(1280., 720.);
     play_from_chart(840., 560.);
+    play_from_chart(1024., 640.);
 }
 
 fn play_from_chart(width: f32, height: f32) {
@@ -302,6 +357,9 @@ fn play_from_chart(width: f32, height: f32) {
     let mut world = roman();
     world.run = None;
     world.source = None;
+    // Exercise the painted layer and real hit geometry even without a GPU.
+    world.atlas.pieces = Some(egui::TextureId::User(1));
+    world.atlas.relief = Some(egui::TextureId::User(2));
     let ctx = egui::Context::default();
     let frame = |world: &mut World, events, label: &str| {
         let mut order = None;
@@ -346,13 +404,15 @@ fn play_from_chart(width: f32, height: f32) {
     assert_eq!(click(&mut world, "Load"), Some(Order::Load));
     assert_eq!(click(&mut world, "Begin campaign"), Some(Order::Start));
     world.play(Order::Start).unwrap();
+    assert_eq!(click(&mut world, "Routes"), Some(Order::Routes));
+    world.destinations = true;
     assert_eq!(
         click(&mut world, "Gaul  ·  Capital"),
         Some(Order::Select("gaul".into(), true))
     );
     world.select("gaul".into(), true);
     assert_eq!(click(&mut world, "End turn"), Some(Order::End));
-    assert_eq!(click(&mut world, "Commit attack"), Some(Order::Attack));
+    assert_eq!(click(&mut world, "Fight for Gaul"), Some(Order::Attack));
     world.play(Order::Attack).unwrap();
     assert_eq!(frame(&mut world, vec![], "End turn").0, None);
     assert_eq!(click(&mut world, "Log"), Some(Order::Journal));
@@ -472,7 +532,7 @@ fn restart_during_a_battle_and_after_capturing_a_capital() {
             random_u64()
         ));
         std::fs::create_dir(&root).unwrap();
-        for phase in ["save", "resolve", "reopen"] {
+        for phase in ["blocked", "save", "resolve", "reopen"] {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
                 .env(STEP, phase)
                 .env("RISE_SAVES_DIR", &root)
@@ -501,13 +561,28 @@ fn restart_during_a_battle_and_after_capturing_a_capital() {
         .starts_with("roe-test-conquest-"));
     let mut world = World::new(&sim::load_empire_data(), archive::list()).unwrap();
     match phase.as_str() {
+        "blocked" => {
+            let mut world = roman();
+            world.select("gaul".into(), true);
+            // A regular file in place of the directory makes writes fail
+            // even if the test is running as a privileged user.
+            let blocker = root.join("conquest");
+            std::fs::write(&blocker, b"blocked").unwrap();
+            assert!(world.launch_attack().unwrap().is_none());
+            std::fs::remove_file(blocker).unwrap();
+            assert!(world.warning.is_some());
+            assert!(world.run.as_ref().unwrap().pending().is_ok());
+        }
         "save" => {
             let mut world = roman();
             world.select("gaul".into(), true);
-            world.play(Order::Attack).unwrap();
+            let loaded = world.launch_attack().unwrap().unwrap();
+            let (saved, body) = archive::load("continue", &world.board).unwrap();
+            assert!(body.is_none());
+            assert_eq!(saved.pending().unwrap().seed, loaded.seed);
             let run = world.run.as_ref().unwrap();
             let mut session = SimSession::default();
-            session.start_saved(run.start().unwrap());
+            session.start_saved(loaded);
             session.advance(0.25, 5);
             let body = SaveBody {
                 view: SavedView {
@@ -519,7 +594,7 @@ fn restart_during_a_battle_and_after_capturing_a_capital() {
             archive::write("slot-gaul", "Crossing into Gaul", run, Some(&body)).unwrap();
         }
         "resolve" => {
-            assert_eq!(world.entries.len(), 1);
+            assert_eq!(world.entries.len(), 2);
             let (run, body) = archive::load("slot-gaul", &world.board).unwrap();
             let load = run.resume(body.unwrap()).unwrap().unwrap();
             assert_eq!(load.view.color, 3);

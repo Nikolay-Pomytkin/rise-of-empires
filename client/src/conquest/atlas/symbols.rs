@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use egui::{FontId, Galley, Painter, Shape};
+use sim::conquest::{reward, Neutral};
 
 use super::*;
 
@@ -8,13 +9,14 @@ pub(super) struct Label {
     pub index: usize,
     pub rect: Rect,
     words: Arc<Galley>,
+    detail: Option<Arc<Galley>>,
 }
 
 impl Label {
     // All leaders go beneath all pins and plaques.
     pub fn leader(&self, p: &Painter, pin: &Pin) {
         let at = self.rect.clamp(pin.at);
-        if at.distance(pin.at) > pin.radius + 8. {
+        if at.distance(pin.at) > pin.radius.max(pin.detail * 24.) + 8. {
             let start = pin.at + (at - pin.at).normalized() * (pin.radius + 3.);
             p.line_segment([start, at], (2., INK_DEEP));
             p.line_segment([start, at], (1., PARCHMENT));
@@ -24,25 +26,55 @@ impl Label {
     pub fn paint(&self, p: &Painter, pin: &Pin, hover: bool) {
         let strong = hover || pin.important();
         let ink = if strong { GOLD_BRIGHT } else { PARCHMENT };
-        let bg = if strong {
-            INK_DEEP
+        let rim = if hover || pin.selected || pin.source {
+            GOLD_BRIGHT
+        } else if pin.moving {
+            super::chart::MARCH
         } else {
-            INK_DEEP.gamma_multiply(0.83)
+            pin.owner
+                .unwrap_or(if pin.adjacent { GOLD } else { GOLD_DIM })
         };
-        p.rect_filled(self.rect, 3, bg);
-        if strong {
-            let rim = if hover || pin.selected || pin.source {
-                GOLD
-            } else {
-                GOLD_DIM
-            };
-            p.rect_stroke(self.rect, 3, Stroke::new(1., rim), StrokeKind::Inside);
+        let mut title = self.rect;
+        if let Some(detail) = &self.detail {
+            title.max.y -= detail.size().y + 4.;
+            let center = pos2(
+                title.center().x,
+                title.bottom() + 2. + detail.size().y * 0.5,
+            );
+            let r = Rect::from_center_size(center, detail.size() + vec2(14., 3.));
+            p.rect_filled(r, 3, HUD);
+            p.galley(center - detail.size() * 0.5, Arc::clone(detail), PARCHMENT);
         }
-        p.galley_with_override_text_color(
-            self.rect.center() - self.words.size() / 2.,
-            Arc::clone(&self.words),
-            ink,
+        p.rect_filled(
+            title,
+            4,
+            if strong {
+                HUD
+            } else {
+                HUD.gamma_multiply(0.91)
+            },
         );
+        p.rect_stroke(
+            title,
+            4,
+            Stroke::new(if strong { 1.35 } else { 0.9 }, rim),
+            StrokeKind::Inside,
+        );
+        let mut text = title.center() - self.words.size() * 0.5;
+        if pin.capital {
+            text.x += 11.;
+            crown(
+                p,
+                pos2(text.x - 14., title.center().y),
+                7.,
+                if pin.captured {
+                    PARCHMENT_DIM
+                } else {
+                    GOLD_BRIGHT
+                },
+            );
+        }
+        p.galley_with_override_text_color(text, Arc::clone(&self.words), ink);
     }
 }
 
@@ -90,6 +122,19 @@ pub(super) fn layout(
 ) -> Vec<Label> {
     let mut occupied = vec![nav.expand(5.)];
     let mut order = Vec::new();
+    // Reserve the arrowhead between the army and a nearby destination.
+    // In particular the Rhine's objective can otherwise cover Rome's arrow.
+    if let Some(origin) = pins.iter().find(|p| p.source) {
+        for to in pins.iter().filter(|p| p.adjacent) {
+            let delta = to.at - origin.at;
+            if (65.0..320.).contains(&delta.length()) {
+                occupied.push(Rect::from_center_size(
+                    origin.at + delta * 0.54,
+                    Vec2::splat(18.),
+                ));
+            }
+        }
+    }
     for (i, pin) in pins.iter().enumerate() {
         let extent = pin.radius
             + if pin.important() || pin.capital {
@@ -97,7 +142,7 @@ pub(super) fn layout(
             } else {
                 2.
             };
-        occupied.push(Rect::from_center_size(pin.at, Vec2::splat(extent * 2.)));
+        occupied.push(pin.bounds().expand(extent - pin.radius));
         if rect.contains(pin.at)
             && (pin.important() || pin.capital || pin.army || pin.fort || scale >= 1.05)
         {
@@ -122,40 +167,151 @@ pub(super) fn layout(
             continue;
         };
         let size = (11. + scale).clamp(11.5, 14.);
-        let words = ui.painter().layout_no_wrap(
-            province.name.clone(),
-            FontId::proportional(size),
-            PARCHMENT,
-        );
-        let gap = pin.radius
+        let words = theme::display_galley(ui, &province.name, size, 0.38, PARCHMENT);
+        let detail = if pin.adjacent && scale >= 2.7 && !pin.source {
+            let label = if pin.moving {
+                "Move army"
+            } else if pin.owner.is_some() {
+                reward(&pin.region.id).label()
+            } else {
+                match province.neutral {
+                    Neutral::Hold => "Hold · 4 min",
+                    Neutral::Claim => "Free claim",
+                    Neutral::Settle => "Build a city",
+                    Neutral::Stronghold => "Stronghold",
+                }
+            };
+            Some(ui.painter().layout_no_wrap(
+                label.to_owned(),
+                FontId::proportional(12.),
+                PARCHMENT,
+            ))
+        } else {
+            None
+        };
+        let mut box_size = words.size() + vec2(if pin.capital { 40. } else { 19. }, 7.);
+        if let Some(second) = &detail {
+            box_size.x = box_size.x.max(second.size().x + 16.);
+            box_size.y += second.size().y + 4.;
+        }
+        let gap = pin.radius.max(pin.detail * 23.)
             + if pin.important() || pin.capital {
                 6.
             } else {
                 3.
             };
-        if let Some(bounds) = place(
-            pin.at,
-            gap,
-            words.size() + vec2(12., 5.),
-            rect.shrink(4.),
-            &occupied,
-        ) {
+        if let Some(bounds) = place(pin.at, gap, box_size, rect.shrink(4.), &occupied) {
             occupied.push(bounds.expand(3.));
             labels.push(Label {
                 index,
                 rect: bounds,
                 words,
+                detail,
             });
         }
     }
     labels
 }
 
+// Slots in the offline sheet. Keep culture independent of the territory
+// so a shuffled capital and a captured one show the current controller.
+pub(super) fn settlement(owner: Option<&EmpireId>, era: u8, fort: bool) -> usize {
+    if fort {
+        return match era {
+            3 => 10,
+            4 => 11,
+            _ => 3,
+        };
+    }
+    let family = match owner.map(|id| id.0.as_str()) {
+        Some("romans" | "greeks") => 1,
+        Some("chinese" | "japanese" | "koreans") => 2,
+        _ => 0,
+    };
+    match era {
+        1 => family,
+        2 => family + 4,
+        3 => 8,
+        _ => 9,
+    }
+}
+
+pub(super) fn piece(p: &Painter, sheet: egui::TextureId, slot: usize, at: Pos2, width: f32) {
+    let uv = Rect::from_min_size(
+        pos2((slot % 4) as f32 * 0.25, (slot / 4) as f32 * 0.25),
+        Vec2::splat(0.25),
+    );
+    p.image(
+        sheet,
+        Rect::from_center_size(at, Vec2::splat(width)),
+        uv,
+        Color32::WHITE,
+    );
+}
+
+pub(super) fn miniature(p: &Painter, pin: &Pin, sheet: egui::TextureId, era: u8, hover: bool) {
+    let s = pin.detail;
+    let at = pin.at;
+    let team = pin.owner.unwrap_or(GOLD_DIM);
+    let offset = |x, y| at + vec2(x, y) * s;
+    let town = if pin.army { offset(-16., -3.) } else { at };
+    let light = hover || pin.selected || pin.source;
+    let rim = if light { GOLD_BRIGHT } else { PARCHMENT };
+    let wide = if pin.capital { 62. } else { 43. };
+    let shadow = |at, r| {
+        p.add(egui::epaint::EllipseShape::filled(
+            at,
+            vec2(r, r * 0.42) * s,
+            Color32::from_black_alpha(112),
+        ))
+    };
+    shadow(town + vec2(0., 9.) * s, wide * 0.48);
+    if pin.owner.is_some() {
+        let top = town + vec2(-wide * 0.37, -40.) * s;
+        let end = top + vec2(0., 43.) * s;
+        p.line_segment([top, end], (3., INK_DEEP));
+        p.line_segment([top, end], (1.4, GOLD));
+        let flag = vec![
+            top,
+            top + vec2(26., 4.) * s,
+            top + vec2(21., 15.) * s,
+            top + vec2(0., 16.) * s,
+        ];
+        p.add(Shape::convex_polygon(flag, team, (1., rim)));
+        theme::paint_diamond(p, top + vec2(9., 8.) * s, 3. * s, PARCHMENT);
+    }
+    piece(p, sheet, pin.town, town, wide * s);
+    if pin.army {
+        let base = offset(23., 12.);
+        shadow(base + vec2(0., 3.) * s, 26.);
+        let r = vec2(23., 8.5) * s;
+        p.add(egui::epaint::EllipseShape::filled(base, r, team));
+        p.add(egui::epaint::EllipseShape::stroke(
+            base,
+            r,
+            (if light { 2. } else { 1. }, rim),
+        ));
+        piece(p, sheet, 11 + usize::from(era), offset(23., -8.), 46. * s);
+    }
+    if pin.fort || pin.bastion {
+        let center = town + vec2(16., 7.) * s;
+        p.circle_filled(center, 9. * s, INK_DEEP);
+        p.circle_stroke(center, 9. * s, (1., GOLD));
+        let shield = [(-4., -4.), (4., -4.), (4., 1.), (0., 5.), (-4., 1.)]
+            .into_iter()
+            .map(|(x, y)| center + vec2(x, y) * s)
+            .collect();
+        p.add(Shape::convex_polygon(shield, team, (1., GOLD_BRIGHT)));
+    }
+}
+
 pub(super) fn marker(p: &Painter, pin: &Pin, hover: bool) {
     let at = pin.at;
     let r = pin.radius;
     let selected = hover || pin.selected;
-    let rim = if selected || pin.home || pin.source {
+    let rim = if pin.moving {
+        super::chart::MARCH
+    } else if selected || pin.home || pin.source {
         GOLD_BRIGHT
     } else if pin.adjacent || pin.capital {
         GOLD
@@ -242,7 +398,7 @@ pub(super) fn marker(p: &Painter, pin: &Pin, hover: bool) {
     }
 }
 
-pub(super) fn crown(p: &Painter, at: Pos2, r: f32, ink: Color32) {
+pub(in crate::conquest) fn crown(p: &Painter, at: Pos2, r: f32, ink: Color32) {
     let a = at + vec2(-0.75 * r, 0.35 * r);
     let b = at + vec2(0.75 * r, 0.35 * r);
     for tip in [vec2(-r, -0.55 * r), vec2(0., -0.83 * r), vec2(r, -0.55 * r)] {
