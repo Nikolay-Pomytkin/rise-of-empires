@@ -151,6 +151,16 @@ impl Encounter {
         Ok(self)
     }
 
+    /// Seat one belongs to the campaign player on both attack and defense.
+    pub fn supplies_for(&self, player: PlayerId) -> Option<&shared::ResourceBundle> {
+        let rates = self.supplies.as_ref()?;
+        match player {
+            PlayerId::PLAYER_1 => Some(&rates[0]),
+            PlayerId::PLAYER_2 => Some(&rates[1]),
+            _ => None,
+        }
+    }
+
     pub fn objective_text(&self) -> &'static str {
         match self.objective {
             Objective::Settle => "Build a second city. Town Charters and supplies are ready.",

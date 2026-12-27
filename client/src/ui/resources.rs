@@ -119,6 +119,20 @@ pub(super) fn show(ui: &egui::Ui, rect: Rect, session: &SimSession, player: &Pla
             super::tooltip::heading(ui, resource_name(resource), None);
             tooltip_line(ui, &format!("{amount} stored of {limit}"));
             tooltip_line(ui, &format!("+{rate} per minute"));
+            if let Some(bonus) = session
+                .runtime
+                .as_ref()
+                .and_then(|runtime| runtime.encounter())
+                .and_then(|battle| battle.supplies_for(player.id))
+                .map(|rates| rates.get(resource))
+                .filter(|&bonus| bonus > 0)
+            {
+                super::tooltip::line(
+                    ui,
+                    &format!("Includes +{bonus}/min from your provinces"),
+                    palette::BONUS,
+                );
+            }
             if full {
                 super::tooltip::line(
                     ui,

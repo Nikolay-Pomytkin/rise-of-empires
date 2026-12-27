@@ -93,7 +93,9 @@ All 38 provinces supply their current owners, including capitals and land inheri
 | Silk, Spices, Furs, Silver | 6 gold |
 | Books, Papyrus | 4 knowledge |
 
-Hover over **Battle income / min** to see which provinces are supplying you. Hover over the troop comparison to see each side’s rates before committing. For example, Rome starts with marble in Italy. Taking the Rhine doubles its stone income from 8 to 16 per minute. Taking Gaul instead adds 10 food per minute.
+Hover over **Battle income / min** to see which provinces are supplying you. Hover over the troop comparison to see each side’s rates before committing. During battle, hover over a resource in the top bar to see the share coming from your provinces. For example, Rome starts with marble in Italy. Taking the Rhine doubles its stone income from 8 to 16 per minute. Taking Gaul instead adds 10 food per minute.
+
+![Britain earns 20 gold per minute in total, including six from the Furs in Northern America](menu/conquest-province-income.webp)
 
 ### Campaign cards
 
