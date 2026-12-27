@@ -295,7 +295,7 @@ impl Setup {
     }
 }
 
-pub(in crate::ui) fn segments<T: Copy + Eq, S: AsRef<str>>(
+pub(crate) fn segments<T: Copy + Eq, S: AsRef<str>>(
     ui: &Ui,
     r: Rect,
     options: &[(T, S, S)],
@@ -353,7 +353,7 @@ pub(in crate::ui) fn segments<T: Copy + Eq, S: AsRef<str>>(
     }
 }
 
-pub(in crate::ui) fn toggle(ui: &Ui, r: Rect, name: &str, value: &mut bool, s: f32) -> Response {
+pub(crate) fn toggle(ui: &Ui, r: Rect, name: &str, value: &mut bool, s: f32) -> Response {
     let p = ui.painter();
     let response = button(ui, r, name);
     if response.clicked() {

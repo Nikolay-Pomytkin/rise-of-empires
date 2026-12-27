@@ -96,7 +96,7 @@ pub(super) fn below_center(ctx: &egui::Context) -> f32 {
     under_bar(ctx) + super::land_race::depth(ctx)
 }
 
-fn paint_strip(ui: &egui::Ui, rect: Rect) {
+pub(crate) fn paint_strip(ui: &egui::Ui, rect: Rect) {
     let painter = ui.painter();
     let mut mesh = Mesh::default();
     let top = Color32::from_rgb(27, 43, 59);

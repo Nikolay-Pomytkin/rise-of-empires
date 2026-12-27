@@ -15,16 +15,18 @@ pub(super) fn choose(draft: &mut GameSetupData, empire: &EmpireDef) {
 }
 
 impl Art {
-    fn medallion(&self, ui: &Ui, id: &LeaderId, at: egui::Pos2, radius: f32) {
-        let texture = self
-            .portraits
+    pub(crate) fn portrait(&self, id: &LeaderId) -> Option<TextureId> {
+        self.portraits
             .iter()
             .find(|(leader, _)| leader == id)
-            .map(|(_, t)| *t);
-        theme::paint_medallion(ui.painter(), at, radius, texture, false);
+            .map(|(_, t)| *t)
     }
 
-    fn paint_banner(&self, ui: &Ui, r: Rect) {
+    fn medallion(&self, ui: &Ui, id: &LeaderId, at: egui::Pos2, radius: f32) {
+        theme::paint_medallion(ui.painter(), at, radius, self.portrait(id), false);
+    }
+
+    pub(crate) fn paint_banner(&self, ui: &Ui, r: Rect) {
         let p = ui.painter();
         p.rect_filled(r, 2., theme::palette::INK_DEEP);
         if let Some(id) = self.banner {
@@ -309,7 +311,7 @@ impl Art {
     }
 }
 
-pub(super) fn card_surface(ui: &Ui, r: Rect, s: f32, selected: bool, hot: bool) {
+pub(crate) fn card_surface(ui: &Ui, r: Rect, s: f32, selected: bool, hot: bool) {
     let p = ui.painter();
     let fill = if selected {
         Color32::from_rgb(47, 52, 51)

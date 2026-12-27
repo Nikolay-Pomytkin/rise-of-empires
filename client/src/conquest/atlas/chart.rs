@@ -194,6 +194,10 @@ impl Cache {
             })
             .collect();
 
+        self.submit(p, projection, shades);
+    }
+
+    fn submit(&mut self, p: &Painter, projection: Projection, shades: Vec<Paint>) {
         let key = (projection, shades, p.pixels_per_point());
         if self.key.as_ref() != Some(&key) {
             // Reuse our buffers during camera motion. If the renderer still owns
@@ -208,6 +212,117 @@ impl Cache {
             self.key = Some(key);
         }
         p.add(Shape::mesh(Arc::clone(&self.mesh)));
+    }
+}
+
+impl Atlas {
+    /// The campaign review uses the same terrain and borders as the order map.
+    /// Only rebuild the political mesh when ownership or focus actually changes.
+    pub(in crate::conquest) fn review(
+        &mut self,
+        ui: &egui::Ui,
+        rect: Rect,
+        board: &Board,
+        run: &crate::conquest::Run,
+        reel: &crate::conquest::chronicle::Reel,
+        data: &sim::EmpireData,
+    ) {
+        let proj = View::default().projection(rect);
+        let p = &ui.painter().with_clip_rect(rect);
+        let step = reel.cursor.checked_sub(1).and_then(|i| run.steps().get(i));
+        sea(ui, p, proj, self.relief);
+        // Clip both halves of Pacific routes to the painted globe.
+        let p = &p.with_clip_rect(Rect::from_min_max(
+            proj.project(Pos2::ZERO),
+            proj.project(WORLD.to_pos2()),
+        ));
+        let shades = world()
+            .iter()
+            .map(|r| {
+                let owner = reel.owners.get(&r.id).map(color);
+                let lit = step.is_some_and(|s| s.to == r.id || s.inherited.contains(&r.id));
+                Paint {
+                    fill: match owner {
+                        Some(c) => theme::with_alpha(c, if lit { 235 } else { 194 }),
+                        None => Color32::TRANSPARENT,
+                    },
+                    edge: if lit {
+                        GOLD_BRIGHT
+                    } else {
+                        owner.map_or(Color32::from_rgb(58, 52, 39), |c| {
+                            c.lerp_to_gamma(Color32::WHITE, 0.33)
+                        })
+                    },
+                    weight: if lit {
+                        4
+                    } else if owner.is_some() {
+                        2
+                    } else {
+                        0
+                    },
+                }
+            })
+            .collect();
+        self.chart.submit(p, proj, shades);
+        if let Some(s) = step {
+            let leg = Leg::new(board, &s.from, &s.to);
+            let ink = if s.attacker == run.campaign.human {
+                GOLD_BRIGHT
+            } else {
+                PARCHMENT
+            };
+            let phase = if reel.playing {
+                (reel.elapsed / 0.32).min(1.)
+            } else {
+                1.
+            };
+            for shift in [0., leg.wrap]
+                .into_iter()
+                .take(if leg.wrap == 0. { 1 } else { 2 })
+            {
+                let points = (0..=24)
+                    .map(|i| proj.project(leg.at(phase * i as f32 / 24.) + vec2(shift, 0.)))
+                    .collect::<Vec<_>>();
+                p.add(Shape::line(points.clone(), (4., INK_DEEP)));
+                p.add(Shape::line(points, (2., ink)));
+            }
+            let at = proj.project(leg.at(1.) + vec2(leg.wrap, 0.));
+            let pulse = (reel.elapsed / 1.15).clamp(0., 1.);
+            if reel.playing {
+                p.circle_stroke(
+                    at,
+                    12. + 25. * pulse,
+                    (2., GOLD_BRIGHT.gamma_multiply(1. - pulse)),
+                );
+            }
+            p.circle_stroke(at, 12., (1.5, GOLD_BRIGHT));
+            theme::paint_diamond(p, at, 5., GOLD_BRIGHT);
+        }
+        let radius = (proj.scale * 10.).clamp(3., 10.);
+        for r in world()
+            .iter()
+            .filter(|r| run.campaign.position.capital_of(&r.id).is_some())
+        {
+            let at = proj.project(r.pin);
+            let team = reel.owners.get(&r.id).map_or(INK, color);
+            p.circle_filled(at, radius + 1., INK_DEEP);
+            p.circle_filled(at, radius, team.lerp_to_gamma(INK_DEEP, 0.48));
+            p.circle_stroke(at, radius, (1., GOLD_BRIGHT));
+            if radius >= 5. {
+                crown(p, at, radius * 0.65, GOLD_BRIGHT);
+            }
+        }
+        let response = ui.interact(rect, ui.id().with("historic province"), Sense::hover());
+        if let Some(at) = response.hover_pos() {
+            let point = proj.inverse(at);
+            if let Some(r) = world().iter().find(|r| r.contains(point)) {
+                let who = reel
+                    .owners
+                    .get(&r.id)
+                    .map_or("Independent", |id| &data.empires[id].name);
+                response.on_hover_text(format!("{}  ·  {who}", board.provinces()[&r.id].name));
+            }
+        }
     }
 }
 

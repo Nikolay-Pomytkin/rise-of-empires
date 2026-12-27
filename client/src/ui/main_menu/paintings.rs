@@ -13,7 +13,7 @@ const AUTO_FADE: f32 = 3.0;
 const PICK_FADE: f32 = 1.2;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(in crate::ui) enum Scene {
+pub(crate) enum Scene {
     Thebes,
     Rome,
     Lantern,
@@ -74,7 +74,7 @@ struct Layer {
 }
 
 #[derive(Resource)]
-pub(in crate::ui) struct Gallery {
+pub(crate) struct Gallery {
     scene: Scene,
     visible: Option<Layer>,
     incoming: Option<Layer>,
@@ -229,7 +229,7 @@ impl Gallery {
     }
 
     /// Returns the wordmark texture for the stationary foreground.
-    pub(in crate::ui) fn paint(
+    pub(crate) fn paint(
         &mut self,
         ctx: &egui::Context,
         contexts: &mut EguiContexts,

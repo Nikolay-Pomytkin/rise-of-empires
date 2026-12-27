@@ -72,7 +72,13 @@ fn emblem(p: &egui::Painter, at: egui::Pos2, card: Card, world: &World) {
     }
 }
 
-fn face(ui: &mut Ui, world: &World, card: Card, order: &mut Option<Order>) {
+fn face(
+    ui: &mut Ui,
+    world: &World,
+    card: Card,
+    sheet: Option<TextureId>,
+    order: &mut Option<Order>,
+) {
     let campaign = &world.run.as_ref().unwrap().campaign;
     let count = campaign.cards(card);
     let (r, face) = ui.allocate_exact_size(vec2(ui.available_width(), 248.), Sense::hover());
@@ -147,62 +153,83 @@ fn face(ui: &mut Ui, world: &World, card: Card, order: &mut Option<Order>) {
         r.center_bottom() - vec2(0., 32.),
         vec2(r.width() - 26., 36.),
     );
-    let mut actions = child(ui, card.label(), slot);
-    if button(&mut actions, label, action.is_some(), action.is_some()).clicked() {
+    let actions = child(ui, card.label(), slot);
+    if crown::action_button(&actions, slot, label, sheet, true, action.is_some()) {
         *order = action;
     }
 }
 
-pub(super) fn show(ctx: &egui::Context, world: &World) -> Option<Order> {
+pub(super) fn show(ctx: &egui::Context, world: &World, sheet: Option<TextureId>) -> Option<Order> {
     use sim::conquest::CARD_COST;
     let campaign = &world.run.as_ref()?.campaign;
     let mut order = None;
-    let screen = ctx.viewport_rect();
-    let frame = egui::Frame::new()
-        .fill(PLAQUE)
-        .stroke((1., GOLD))
-        .inner_margin(18);
-    let result = egui::Modal::new("campaign cards".into()).frame(frame).show(ctx, |ui| {
-        let width = (screen.width() - 64.).clamp(230., 864.);
-        ui.set_width(width);
-        ui.vertical_centered(|ui| {
-            heading(ui, "Campaign cards", 23.);
+    let result = dialog(
+        ctx,
+        "campaign cards",
+        "Campaign cards",
+        vec2(934., 552.),
+        sheet,
+        |ui, window| {
+            let mut room = window.body.shrink2(vec2(19., 10.));
             let province = &world.board.provinces()[&world.selected].name;
-            note(ui, format!("{province}    ·    Treasury  {} tribute",campaign.treasury(&campaign.human)), GOLD);
-        });
-        rule(ui);
-        egui::ScrollArea::vertical()
-            .max_height((screen.height() - 192.).max(115.))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let columns = if width >= 748. {4} else if width >= 386. {2} else {1};
-                for row in Card::ALL.chunks(columns) {
-                    ui.columns(columns, |cols| {
-                        for (col, &card) in cols.iter_mut().zip(row) {
-                            face(col, world, card, &mut order);
-                        }
-                    });
-                }
-                ui.add_space(7.);
-                let hint = "Take a marked province to earn its card once. Keep it even if you lose the land. Play one in any battle, on attack or defense.";
-                note(ui, hint, MUTED);
-            });
-        rule(ui);
-        ui.columns(2, |cols| {
-            let offer = campaign.can_buy_card();
-            let label = campaign.bought_this_turn().map_or_else(
-                ||format!("Random card · {CARD_COST} tribute"),
-                |card| format!("Bought {}",card.label()));
-            let buy = button(&mut cols[0], &label, false, offer.is_ok())
-                .on_hover_text(offer.err().unwrap_or_else(||"Buy one random card per turn. Keep it for any later battle.".into()));
-            if buy.clicked() {
-                order = Some(Order::BuyCard);
-            }
-            if button(&mut cols[1], "Back", false, true).clicked() {
+            let mut sub = room;
+            sub.max.y = sub.top() + 30.;
+            crown::notice(
+                ui,
+                sub,
+                &format!(
+                    "{province}    ·    Treasury  {} tribute",
+                    campaign.treasury(&campaign.human)
+                ),
+                16.,
+            );
+            room.min.y = sub.bottom() + 6.;
+            let mut body = child(ui, "hand", room);
+            let hint = concat!(
+                "Earn a card the first time you capture a marked province. ",
+                "Play one card per battle, on attack or defense."
+            );
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(&mut body, |ui| {
+                    ui.set_width(ui.available_width());
+                    let columns = if room.width() >= 748. {
+                        4
+                    } else if room.width() >= 386. {
+                        2
+                    } else {
+                        1
+                    };
+                    for row in Card::ALL.chunks(columns) {
+                        ui.push_id(row[0].label(), |ui| {
+                            ui.columns(columns, |cols| {
+                                for (col, &card) in cols.iter_mut().zip(row) {
+                                    face(col, world, card, sheet, &mut order);
+                                }
+                            })
+                        });
+                    }
+                    ui.add_space(9.);
+                    ui.vertical_centered(|ui| note(ui, hint, MUTED));
+                });
+            let [back, _, buy] = window.actions(340.);
+            if crown::action_button(ui, back, "Back", sheet, false, true) {
                 order = Some(Order::Cards);
             }
-        });
-    });
+            let offer = campaign.can_buy_card();
+            let label = campaign.bought_this_turn().map_or_else(
+                || format!("Random card · {CARD_COST} tribute"),
+                |card| format!("Bought {}", card.label()),
+            );
+            if crown::action_button(ui, buy, &label, sheet, true, offer.is_ok()) {
+                order = Some(Order::BuyCard);
+            }
+            ui.interact(buy, ui.id().with("price"), Sense::hover())
+                .on_hover_text(offer.err().unwrap_or_else(|| {
+                    "Buy one random card per turn. Keep it for any later battle.".into()
+                }));
+        },
+    );
     if result.backdrop_response.clicked() {
         return Some(Order::Cards);
     }
