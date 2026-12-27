@@ -173,11 +173,18 @@ fn annexation_transfers_provinces_and_income_but_disbands_the_defeated_armies() 
     game.forts.insert("gaul".into());
     game.attack(&board, "italy", "gaul").unwrap();
     let battle = game.pending().unwrap();
+    let [us, them] = battle.supplies.unwrap();
+    assert_eq!((us.stone, us.food), (8, 0));
+    assert_eq!((them.stone, them.food), (8, 10));
     assert_eq!(battle.expedition.defending_support, ["rhine"]);
     assert_eq!(battle.defense_strength, 9);
     game.resolve(&board, battle.token, Outcome::Victory)
         .unwrap();
     assert_eq!(game.income(&france), 0);
+    assert_eq!(game.supplies(&board, &france), shared::ResourceBundle::ZERO);
+    assert_eq!(game.supplies(&board, &game.human), us + them);
+    assert_eq!(game.cards(Card::Reinforcements), 1);
+    assert_eq!(game.cards(Card::Engineers), 0);
     assert_eq!(game.army_count(&france), 0);
     assert_eq!(game.army_count(&game.human), 1);
     assert_eq!(game.army_limit(&game.human), 3);
@@ -243,6 +250,13 @@ fn defense_interrupts_then_resumes_the_same_round_once() {
         .expect("eventually the capital comes under attack")
         .clone();
     assert!(defense.defending);
+    assert_eq!(
+        defense.supplies,
+        Some([
+            game.supplies(&board, &game.human),
+            game.supplies(&board, &defense.expedition.attacker)
+        ])
+    );
     assert!(turn >= 2 * TURNS_PER_AGE);
     let mut auto = restored(&board, &game);
     auto.auto_defend(&board).unwrap();
@@ -417,7 +431,13 @@ fn first_capture_pays_once_and_redeployment_is_only_a_march() {
     let movement = game.move_army(&board, "canada", "britain").unwrap();
     assert_eq!(movement.action, Action::March);
     assert_eq!(movement.earned, None);
+    assert_eq!(game.supplies(&board, &game.human).gold, 6);
     game.position.owners.remove("canada");
+    assert_eq!(game.supplies(&board, &game.human).gold, 0);
+    assert_eq!(
+        game.sources(Card::Reinforcements).collect::<Vec<_>>(),
+        ["canada"]
+    );
     game.attacked = false;
     assert_eq!(
         game.attack(&board, "britain", "canada").unwrap()[0].earned,
@@ -425,6 +445,7 @@ fn first_capture_pays_once_and_redeployment_is_only_a_march() {
     );
     assert_eq!(game.cards(Card::Reinforcements), 1);
     assert_eq!(game.prize("canada"), None);
+    assert_eq!(game.supplies(&board, &game.human).gold, 6);
 }
 
 #[test]
@@ -466,9 +487,11 @@ fn engineers_require_friendly_unfortified_land_and_leave_the_treasury_alone() {
     let mut game = start(&board, "romans");
     game.earn("rhine");
     game.earn("korea");
-    assert!(game
+    let mut inland = game.clone();
+    inland
         .attack_with(&board, "italy", "gaul", Some(Card::Fleet))
-        .is_err());
+        .unwrap();
+    assert_eq!(inland.cards(Card::Fleet), 0);
     assert_eq!(game.cards(Card::Fleet), 1);
     assert!(game.free_fort(&board, "rhine").is_err());
     assert_eq!(game.cards(Card::Engineers), 1);
@@ -511,4 +534,81 @@ fn the_last_event_is_the_pending_invasion_and_a_defense_card_cannot_be_replayed(
     assert_eq!(events[0].action, Action::Repelled);
     assert_eq!(game.cards(Card::Provisions), 0);
     assert!(game.resolve(&board, token, Outcome::Victory).is_err());
+}
+
+#[test]
+fn only_marked_provinces_pay_a_card_and_old_hands_keep_their_unmarked_cards() {
+    let board = world();
+    for card in Card::ALL {
+        assert_eq!(
+            board
+                .provinces
+                .keys()
+                .filter(|id| Card::site(id) == Some(card))
+                .count(),
+            6
+        );
+    }
+    let mut game = start(&board, "japanese");
+    assert_eq!(game.prize("pacific"), None);
+    assert_eq!(
+        game.attack(&board, "japan", "pacific").unwrap()[0].earned,
+        None
+    );
+    assert_eq!(game.supplies(&board, &game.human).food, 20);
+    game.prizes.insert("pacific".into(), Prize::Ready);
+    let mut old = restored(&board, &game);
+    assert_eq!(old.cards(Card::Provisions), 1);
+    old.attacked = false;
+    old.attack_with(&board, "pacific", "mongolia", Some(Card::Provisions))
+        .unwrap();
+    assert_eq!(restored(&board, &old).cards(Card::Provisions), 0);
+}
+
+#[test]
+fn a_neutral_has_no_income_and_an_old_battle_can_finish_without_it() {
+    let board = world();
+    let mut game = start(&board, "romans");
+    game.attack(&board, "italy", "rhine").unwrap();
+    let battle = game.pending.as_mut().unwrap();
+    let [mine, rival] = battle.supplies.unwrap();
+    assert_eq!(mine.stone, 8);
+    assert_eq!(rival, shared::ResourceBundle::ZERO);
+    battle.supplies.as_mut().unwrap()[0].stone += 1;
+    assert!(game.validate(&board).is_err());
+    game.pending.as_mut().unwrap().supplies = None;
+    let mut legacy = restored(&board, &game);
+    legacy
+        .resolve(&board, legacy.pending().unwrap().token, Outcome::Victory)
+        .unwrap();
+    assert_eq!(legacy.supplies(&board, &legacy.human).stone, 16);
+}
+
+#[test]
+fn buying_a_card_is_once_per_turn_and_cannot_be_rerolled_or_spent_twice() {
+    let board = world();
+    let mut game = start(&board, "romans");
+    assert!(game.buy_card().is_err());
+    game.end_turn(&board).unwrap();
+    let before = game.treasury(&game.human);
+    let mut retry = restored(&board, &game);
+    game.buy_card().unwrap();
+    retry.buy_card().unwrap();
+    assert_eq!(game, retry);
+    let card = game.bought_this_turn().unwrap();
+    assert_eq!(game.treasury(&game.human), before - CARD_COST);
+    assert_eq!(game.cards(card), 1);
+    assert!(game.buy_card().is_err());
+    assert_eq!(game, retry);
+    game.attack_with(&board, "italy", "gaul", Some(card))
+        .unwrap();
+    let mut game = restored(&board, &game);
+    let token = game.pending().unwrap().token;
+    assert!(game.buy_card().is_err());
+    assert_eq!(game.cards(card), 0);
+    game.resolve(&board, token, Outcome::Defeat).unwrap();
+    assert!(game.buy_card().is_err());
+    game.end_turn(&board).unwrap();
+    assert!(game.bought_this_turn().is_none());
+    assert_eq!(game.cards(card), 0);
 }

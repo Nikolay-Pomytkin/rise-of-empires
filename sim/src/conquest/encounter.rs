@@ -39,6 +39,8 @@ pub struct Encounter {
     pub rival_troops: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card: Option<Card>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supplies: Option<[shared::ResourceBundle; 2]>,
 }
 
 impl Encounter {
@@ -130,6 +132,7 @@ impl Encounter {
             human_troops,
             rival_troops,
             card: None,
+            supplies: None,
         };
         encounter.validate(data)?;
         Ok(encounter)
@@ -138,10 +141,7 @@ impl Encounter {
     /// Apply only to a fresh plan. Resume compares this plan with the saved
     /// encounter and restores the units and resources already on the field.
     pub fn with_card(mut self, card: Option<Card>) -> Result<Self, String> {
-        if self.card.is_some()
-            || card == Some(Card::Engineers)
-            || (card == Some(Card::Fleet) && self.setup.opening != Opening::Waterside)
-        {
+        if self.card.is_some() {
             return Err("This card cannot be used here.".into());
         }
         if card == Some(Card::Reinforcements) {
@@ -149,6 +149,16 @@ impl Encounter {
         }
         self.card = card;
         Ok(self)
+    }
+
+    /// Seat one belongs to the campaign player on both attack and defense.
+    pub fn supplies_for(&self, player: PlayerId) -> Option<&shared::ResourceBundle> {
+        let rates = self.supplies.as_ref()?;
+        match player {
+            PlayerId::PLAYER_1 => Some(&rates[0]),
+            PlayerId::PLAYER_2 => Some(&rates[1]),
+            _ => None,
+        }
     }
 
     pub fn objective_text(&self) -> &'static str {
@@ -182,11 +192,18 @@ impl Encounter {
         world
             .run_system_once(systems::obstacle_system)
             .map_err(|e| e.to_string())?;
-        if self.card == Some(Card::Provisions) {
+        if let Some(card) = self.card {
             let mut state = world.resource_mut::<SimWorld>();
             let stock = &mut state.get_player_mut(PlayerId::PLAYER_1).unwrap().resources;
-            stock.food += 150;
-            stock.wood += 150;
+            match card {
+                Card::Provisions => {
+                    stock.food += 150;
+                    stock.wood += 150;
+                }
+                Card::Engineers => stock.stone += 150,
+                Card::Fleet if self.setup.opening != Opening::Waterside => stock.gold += 100,
+                _ => {}
+            }
         }
         let rival = world.run_system_once(deploy).map_err(|e| e.to_string())??;
         if self.objective == Objective::Hold {
@@ -239,8 +256,14 @@ impl Encounter {
             || human.empire == rival.empire
             || self.defending && self.objective != Objective::Capital
             || end.order != u32::from(self.final_age)
-            || self.card == Some(Card::Engineers)
-            || (self.card == Some(Card::Fleet) && self.setup.opening != Opening::Waterside)
+            || self.supplies.is_some_and(|rates| {
+                rates.iter().any(|rate| {
+                    rate.oil != 0
+                        || shared::ResourceType::ALL
+                            .into_iter()
+                            .any(|kind| rate.get(kind) > 380)
+                })
+            })
             || !(1..=MAX_TROOPS
                 + Card::EXTRA_TROOPS * u32::from(self.card == Some(Card::Reinforcements)))
                 .contains(&self.human_troops)
@@ -287,6 +310,13 @@ impl Encounter {
         h.u32(self.rival_troops);
         if let Some(card) = self.card {
             h.u8(card as u8);
+        }
+        if let Some(rates) = self.supplies {
+            for rate in rates {
+                for kind in shared::ResourceType::ALL {
+                    h.u32(rate.get(kind));
+                }
+            }
         }
     }
 }
@@ -395,7 +425,7 @@ fn deploy(
             }
         }
     }
-    if encounter.card == Some(Card::Fleet) {
+    if encounter.card == Some(Card::Fleet) && encounter.setup.opening == Opening::Waterside {
         let at = anchorage(&map.0, &obstacles).ok_or("No open water for the naval escort.")?;
         let mut ship = None;
         systems::grant_units(
@@ -581,7 +611,7 @@ mod tests {
         for defending in [false, true] {
             let battle = plan("italy", "balkans", 0, defending);
             let baseline = battle.start(20).unwrap();
-            for card in [Card::Reinforcements, Card::Provisions, Card::Fleet] {
+            for card in Card::ALL {
                 let boosted = battle.clone().with_card(Some(card)).unwrap();
                 assert!(boosted.clone().with_card(Some(card)).is_err());
                 let mut game = boosted.start(20).unwrap();
@@ -591,6 +621,10 @@ mod tests {
                 let extra = if card == Card::Provisions { 150 } else { 0 };
                 assert_eq!(me.resources.food, start.resources.food + extra);
                 assert_eq!(me.resources.wood, start.resources.wood + extra);
+                assert_eq!(
+                    me.resources.stone,
+                    start.resources.stone + 150 * u32::from(card == Card::Engineers)
+                );
                 assert_eq!(view.players[1], snapshot(&baseline).players[1]);
                 assert_eq!(
                     me.population,
@@ -624,8 +658,62 @@ mod tests {
             }
         }
         let land = plan("italy", "gaul", 0, false);
-        assert!(land.clone().with_card(Some(Card::Fleet)).is_err());
-        assert!(land.with_card(Some(Card::Engineers)).is_err());
+        let normal = land.start(20).unwrap();
+        let convoy = land
+            .with_card(Some(Card::Fleet))
+            .unwrap()
+            .start(20)
+            .unwrap();
+        let me = &snapshot(&convoy).players[0];
+        let base = &snapshot(&normal).players[0];
+        assert_eq!(me.resources.gold, base.resources.gold + 100);
+        assert_eq!(me.population, base.population);
+    }
+
+    #[test]
+    fn holdings_pay_both_seats_across_a_mid_minute_checkpoint() {
+        // The scripted opponent in this objective never spends the test income.
+        let mut battle = plan("italy", "rhine", 0, false);
+        let mut plain = battle.start(10).unwrap();
+        let rates = [
+            ResourceBundle {
+                food: 10,
+                stone: 8,
+                knowledge: 4,
+                ..Default::default()
+            },
+            ResourceBundle {
+                wood: 10,
+                gold: 6,
+                ..Default::default()
+            },
+        ];
+        battle.supplies = Some(rates);
+        let mut live = battle.start(10).unwrap();
+        assert_ne!(
+            snapshot(&plain).compute_hash(),
+            snapshot(&live).compute_hash()
+        );
+        for _ in 0..247 {
+            live.step();
+            plain.step();
+        }
+        let mut saved = SimRuntime::restore(&live.save().unwrap()).unwrap();
+        for _ in 247..600 {
+            live.step();
+            plain.step();
+            saved.step();
+        }
+        assert_eq!(
+            snapshot(&live).compute_hash(),
+            snapshot(&saved).compute_hash()
+        );
+        for (i, rate) in rates.into_iter().enumerate() {
+            let a = &snapshot(&plain).players[i];
+            let b = &snapshot(&live).players[i];
+            assert_eq!(b.income, a.income + rate);
+            assert_eq!(b.resources, a.resources + rate);
+        }
     }
 
     #[test]

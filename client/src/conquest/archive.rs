@@ -116,6 +116,7 @@ fn check_run(board: &Board, run: &Run, battle: Option<&SaveBody>) -> Result<(), 
             return Err("This save has a battle without a matching expedition.".into());
         };
         if pending.card != encounter.card
+            || pending.supplies != encounter.supplies
             || pending.seed != encounter.seed
             || pending.token != encounter.token
             || sim.seed != encounter.seed
@@ -457,23 +458,10 @@ mod tests {
 
     #[test]
     fn only_the_pending_battles_own_checkpoint_can_travel_with_the_campaign() {
-        use sim::conquest::encounter::Encounter;
-
         let (board, mut run) = rome(Starts::Historical);
         run.campaign.attack(&board, "italy", "gaul").unwrap();
         let pending = run.campaign.pending().unwrap();
-        let encounter = Encounter::plan(
-            &pending.expedition,
-            pending.seed,
-            pending.token,
-            run.campaign.completed_turns,
-            pending.defending,
-            pending.attack_strength,
-            pending.defense_strength,
-            &run.ruler,
-            run.difficulty,
-        )
-        .unwrap();
+        let encounter = run.pending().unwrap();
         let mut runtime = encounter.start(20).unwrap();
         runtime.step();
         let body = SaveBody {
@@ -514,6 +502,17 @@ mod tests {
         rejected(&run, &stale);
         let mut stale = body.clone();
         stale.sim.encounter.as_mut().unwrap().card = Some(sim::conquest::Card::Provisions);
+        rejected(&run, &stale);
+        let mut stale = body.clone();
+        stale
+            .sim
+            .encounter
+            .as_mut()
+            .unwrap()
+            .supplies
+            .as_mut()
+            .unwrap()[1]
+            .wood += 1;
         rejected(&run, &stale);
         let mut plain = body;
         plain.sim.encounter = None;

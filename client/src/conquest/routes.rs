@@ -9,6 +9,9 @@ pub(super) struct Routes {
     // Destination -> shortest friendly path, including both endpoints.
     pub moves: BTreeMap<String, Vec<String>>,
     pub era: u8,
+    // Present only on the live strategic map, never during a turn replay.
+    pub supplies: Option<shared::ResourceBundle>,
+    pub prizes: BTreeMap<String, Card>,
 }
 
 pub(super) struct Forecast {
@@ -19,7 +22,17 @@ pub(super) struct Forecast {
 impl Routes {
     pub fn new(board: &Board, run: &Run, source: Option<&str>, era: u8) -> Self {
         let c = &run.campaign;
-        let mut routes = Self { era, ..default() };
+        let mut routes = Self {
+            era,
+            supplies: Some(c.supplies(board, &c.human)),
+            prizes: board
+                .provinces()
+                .keys()
+                .filter(|id| c.position.owner(id) != Some(&c.human))
+                .filter_map(|id| c.prize(id).map(|card| (id.clone(), card)))
+                .collect(),
+            ..default()
+        };
         let mut add = |battle: Battle| {
             let plan = if battle.instant.is_some() {
                 Ok(None)
