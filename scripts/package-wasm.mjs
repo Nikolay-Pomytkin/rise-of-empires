@@ -27,7 +27,7 @@ const pagesLimit = 25 * MiB;
 // Where the page has a question first (`gameMayLoad`, in client/index.html),
 // nothing is asked for until it is answered.
 export function downloadGame(parts, { tries = 6, pause = 1000, patience = 20000 } = {}) {
-  const game = { received: 0, total: 0, error: null, response: null };
+  const game = { received: 0, total: 0, verified: false, error: null, response: null };
   for (const { size } of parts) game.total += size;
   const arrived = parts.map(() => 0);
   const asking = new Set();
@@ -110,7 +110,11 @@ export function downloadGame(parts, { tries = 6, pause = 1000, patience = 20000 
     }
     throw new Error(`${message} ${error.message}`);
   }).finally(() => {
-    if (--left === 0) clearInterval(watch);
+    if (--left === 0) {
+      clearInterval(watch);
+      // received is a high-water mark and can include a damaged copy.
+      game.verified = !game.error;
+    }
   }));
   // Each is waited for in its turn below.
   for (const load of loads) load.catch(() => {});

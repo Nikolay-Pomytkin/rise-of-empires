@@ -272,6 +272,7 @@ test("asks for every part at once, counts them and compiles them in order", asyn
   letFirstGo();
   await WebAssembly.instantiateStreaming(game.response);
   assert.equal(game.received, 8);
+  assert.equal(game.verified, true);
   assert.deepEqual(errors, []);
 });
 
@@ -318,8 +319,16 @@ test("a slow part is not given up while another still comes", async t => {
 });
 
 test("a damaged copy is fetched once more past the cache", async t => {
-  const { asked, errors } = serve(t, [[Buffer.from("ffffffff", "hex"), pieces[0]], [pieces[1]]]);
-  await WebAssembly.instantiateStreaming(downloadGame(parts, quick).response);
+  let duringRetry;
+  const retry = () => {
+    duringRetry = { received: game.received, verified: game.verified };
+    return new Response(pieces[0]);
+  };
+  const { asked, errors } = serve(t, [[Buffer.from("ffffffff", "hex"), retry], [pieces[1]]]);
+  const game = downloadGame(parts, quick);
+  await WebAssembly.instantiateStreaming(game.response);
+  assert.deepEqual(duringRetry, { received: game.total, verified: false });
+  assert.equal(game.verified, true);
   assert.deepEqual(asked[0].map(options => options.cache), ["default", "reload"]);
   assert.deepEqual(errors, []);
 });

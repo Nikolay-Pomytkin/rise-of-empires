@@ -90,6 +90,7 @@ GitHub Actions builds the site with `bash scripts/build-site.sh` and publishes p
 - A small script in the page's head asks for all parts at once (`downloadGame`). It verifies each part's SHA-256 digest and decoded length before streaming the bytes in order into one `application/wasm` response for wasm-bindgen. All parts are required to start the game.
 - Beside each part the build puts the same packed as small as brotli can make it, which takes half a minute, and [a Pages Function](#the-packed-program) sends that one to browsers that take it: 7.5 MB in all instead of 11.2.
 - The loading screen shows how much has arrived and stays for as long as something still comes, since a slow connection needs minutes. A part whose connection drops or goes silent is asked for again, six times in all, and time spent offline doesn't count. If a part can't be had, the loading screen names it and offers a reload.
+- The bar reaches 100% once all parts pass verification. The page tracks script loading, game startup and graphics initialization separately. After 15 seconds in one of these stages, the player can reload or keep waiting. A failed module import offers an immediate reload.
 - On a phone or a tablet without a mouse or trackpad, the page says the game needs one and downloads nothing until the visitor asks for it anyway.
 
 #### The packed program
