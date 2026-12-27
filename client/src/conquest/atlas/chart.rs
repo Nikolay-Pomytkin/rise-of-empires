@@ -152,6 +152,7 @@ impl Cache {
         pins: &[Pin],
         hover: Option<usize>,
         relief: bool,
+        replay: Option<&playback::Frame>,
     ) {
         let shades: Vec<_> = pins
             .iter()
@@ -172,17 +173,23 @@ impl Cache {
                 } else {
                     (Color32::from_rgb(58, 52, 39), 0)
                 };
-                let fill = if relief {
-                    match pin.owner {
-                        Some(team) => {
-                            theme::with_alpha(team, if projection.scale < 1.8 { 200 } else { 173 })
+                let pigment = |owner: Option<Color32>| {
+                    if relief {
+                        match owner {
+                            Some(team) => theme::with_alpha(
+                                team,
+                                if projection.scale < 1.8 { 200 } else { 173 },
+                            ),
+                            None if illuminated => theme::with_alpha(GOLD_BRIGHT, 60),
+                            None => Color32::TRANSPARENT,
                         }
-                        None if illuminated => theme::with_alpha(GOLD_BRIGHT, 60),
-                        None => Color32::TRANSPARENT,
+                    } else {
+                        owner.unwrap_or(Color32::from_rgb(137, 133, 103))
                     }
-                } else {
-                    pin.owner.unwrap_or(Color32::from_rgb(137, 133, 103))
                 };
+                let fill = replay
+                    .and_then(|frame| frame.tint(&pin.region.id, pigment))
+                    .unwrap_or_else(|| pigment(pin.owner));
                 Paint { fill, edge, weight }
             })
             .collect();
@@ -353,8 +360,47 @@ fn across_pacific(from: Pos2, to: Pos2) -> f32 {
 }
 
 pub(super) const MARCH: Color32 = Color32::from_rgb(124, 222, 255);
+/// A preview, the arrowhead and a moving army follow the same curve.
+pub(super) struct Leg {
+    from: Pos2,
+    delta: Vec2,
+    bend: f32,
+    pub wrap: f32,
+    pub sea: bool,
+}
+
+impl Leg {
+    pub(super) fn new(board: &Board, from: &str, to: &str) -> Self {
+        let a = region(from).expect("a pin for every province").pin;
+        let b = region(to).expect("a pin for every province").pin;
+        let wrap = across_pacific(a, b);
+        let delta = b - a - vec2(wrap, 0.);
+        let sea = board.provinces()[from].routes[to] == Route::Sea;
+        let bend = if !sea {
+            0.
+        } else {
+            // Take the Atlantic lanes south of Greenland.
+            match (from, to) {
+                ("britain" | "north", "canada") | ("canada", "britain" | "north") => 30.,
+                _ => -(delta.length() * 0.16).clamp(6., 56.),
+            }
+        };
+        Self {
+            from: a,
+            delta,
+            wrap,
+            sea,
+            bend,
+        }
+    }
+
+    pub(super) fn at(&self, t: f32) -> Pos2 {
+        self.from + self.delta * t + vec2(0., 4. * self.bend * t * (1. - t))
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
-enum Line {
+pub(super) enum Line {
     Attack,
     Invasion,
     March,
@@ -370,18 +416,7 @@ pub(super) fn orders(
     sheet: Option<egui::TextureId>,
 ) {
     let leg = |from: &str, to: &str, kind: Line, active: bool| {
-        if let (Some(a), Some(b)) = (region(from), region(to)) {
-            route(
-                p,
-                proj,
-                a.pin,
-                b.pin,
-                board.provinces()[from].routes[to],
-                kind,
-                active,
-                sheet,
-            );
-        }
+        route(p, proj, Leg::new(board, from, to), kind, active, sheet);
     };
     for (to, forecast) in &options.attacks {
         let e = &forecast.battle.expedition;
@@ -417,25 +452,18 @@ pub(super) fn orders(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn route(
+pub(super) fn route(
     p: &Painter,
     proj: Projection,
-    from: Pos2,
-    to: Pos2,
-    kind: Route,
+    leg: Leg,
     line: Line,
     active: bool,
     sheet: Option<egui::TextureId>,
 ) {
-    let wrap = across_pacific(from, to);
-    let delta = to - from - vec2(wrap, 0.);
-    let sea = kind == Route::Sea;
-    let lift = if sea {
-        (delta.length() * 0.16).clamp(6., 56.)
-    } else {
-        0.
-    };
+    let Leg {
+        wrap, delta, sea, ..
+    } = leg;
+
     let weight = if active { 4. } else { 2. };
     let light = match line {
         Line::Attack if active => Color32::from_rgb(255, 212, 99),
@@ -451,7 +479,7 @@ fn route(
         let points: Vec<_> = (0..=24)
             .map(|i| {
                 let t = i as f32 / 24.;
-                proj.project(from + delta * t + vec2(shift, -4. * lift * t * (1. - t)))
+                proj.project(leg.at(t) + vec2(shift, 0.))
             })
             .collect();
         if !Rect::from_points(&points).intersects(proj.rect) {
@@ -525,6 +553,11 @@ mod tests {
                 let shift = across_pacific(a, b);
                 assert_eq!(shift, -across_pacific(b, a));
                 assert!((b.x - a.x - shift).abs() <= WORLD.x / 2.);
+                let forward = Leg::new(&board, id, destination);
+                let reverse = Leg::new(&board, destination, id);
+                for t in [0., 0.25, 0.5, 0.75, 1.] {
+                    assert!(forward.at(t).distance(reverse.at(1. - t) - vec2(shift, 0.)) < 0.001);
+                }
                 if shift != 0. {
                     assert_eq!(*route, Route::Sea);
                 }

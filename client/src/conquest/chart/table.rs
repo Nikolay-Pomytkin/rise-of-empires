@@ -38,7 +38,7 @@ fn header(
         .find(|l| l.id == run.ruler.leader)
         .unwrap();
     let (age, next) = battle_ages(&world.tree, c.completed_turns);
-    let compact = bar.width() < 1170.;
+    let compact = bar.width() < 1390.;
     let p = ui.painter();
     let y = bar.top() + 33.;
     let center = pos2(bar.center().x, y);
@@ -163,13 +163,15 @@ fn header(
             },
         );
     }
+    let total = Card::ALL.iter().map(|&card| c.cards(card)).sum::<usize>();
     let nav = Rect::from_center_size(
-        pos2(bar.right() - 129., if compact { stats.y } else { y }),
-        vec2(236., 32.),
+        pos2(bar.right() - 178., if compact { stats.y } else { y }),
+        vec2(334., 32.),
     );
     row(
         &mut child(ui, "actions", nav),
         &[
+            (&format!("Cards {total}"), Order::Cards),
             (if world.journal { "Back" } else { "Log" }, Order::Journal),
             ("Save", Order::Save),
             ("Load", Order::Load),
@@ -188,11 +190,17 @@ pub(super) fn show(
     error: Option<&str>,
 ) -> Option<Order> {
     let mut order = None;
+    if world.playback.is_some() {
+        let order = playback(ui, screen, world, data);
+        if world.playback.is_some() {
+            return order;
+        }
+    }
     let run = world.run.as_ref().unwrap();
     let c = &run.campaign;
     let active = !world.journal && c.winner().is_none() && !c.defeated() && c.pending().is_none();
     let mut bar = screen;
-    bar.max.y = bar.top() + if screen.width() < 1170. { 106. } else { 66. };
+    bar.max.y = bar.top() + if screen.width() < 1390. { 106. } else { 66. };
     let mut tray = screen.shrink(12.);
     tray.min.y = tray.bottom()
         - if screen.width() < 1120. {
@@ -241,6 +249,7 @@ pub(super) fn show(
         Some(&world.selected),
         &world.routes,
         |id| c.fortified(id),
+        None,
     ) {
         order = Some(Order::Select(id, false));
     }
@@ -248,12 +257,14 @@ pub(super) fn show(
     if let Some(rect) = drawer {
         panel(ui.painter(), rect);
         let mut body = child(ui, "drawer", rect.shrink(14.));
+        let mut instant_turns = world.instant_turns;
         egui::ScrollArea::vertical()
             .id_salt(("orders", world.journal))
             .show(&mut body, |ui| {
                 ui.set_width(ui.available_width());
                 if world.journal {
                     heading(ui, "Campaign log", 20.);
+                    ui.checkbox(&mut instant_turns, "Skip turn animations");
                     rule(ui);
                     if c.history().is_empty() {
                         let intro = "Select an army, then a province. Each turn allows one attack \
@@ -268,6 +279,7 @@ pub(super) fn show(
                     destinations(ui, world, &mut order);
                 }
             });
+        world.instant_turns = instant_turns;
     }
     if active {
         let mut turn = tray;
@@ -493,7 +505,7 @@ fn orders(ui: &mut Ui, r: Rect, world: &World, data: &EmpireData, order: &mut Op
                 GOLD_BRIGHT,
             );
             for (x, n, label) in [
-                (-42., plan.human_troops, "You"),
+                (-42., troops(world, plan), "You"),
                 (42., plan.rival_troops, "Rival"),
             ] {
                 title(ui, center + vec2(x, 0.), &n.to_string(), 23., 59.);
@@ -520,7 +532,8 @@ fn orders(ui: &mut Ui, r: Rect, world: &World, data: &EmpireData, order: &mut Op
                 ui.label(
                     egui::RichText::new(format!(
                         "Troops    You {}   /   Rival {}",
-                        plan.human_troops, plan.rival_troops
+                        troops(world, plan),
+                        plan.rival_troops
                     ))
                     .size(14.)
                     .color(PARCHMENT),
@@ -595,9 +608,13 @@ fn orders(ui: &mut Ui, r: Rect, world: &World, data: &EmpireData, order: &mut Op
                 );
             }
             let bonus = reward(id);
+            let prize = if !own { c.prize(id) } else { None };
+            let extra = prize
+                .map(|p| format!("   ·   Card  {}", p.label()))
+                .unwrap_or_default();
             note(
                 ui,
-                format!("{}  ·  {}", bonus.label(), bonus.description()),
+                format!("{}  ·  {}{extra}", bonus.label(), bonus.description()),
                 GOLD_BRIGHT,
             );
         });
@@ -643,6 +660,15 @@ fn gold(ui: &mut Ui, label: &str) -> Response {
     }
     p.galley(r.center() - text.size() * 0.5, text, INK_DEEP);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn troops(world: &World, plan: &Encounter) -> u32 {
+    plan.human_troops
+        + if world.reserved == Some(Card::Reinforcements) {
+            Card::EXTRA_TROOPS
+        } else {
+            0
+        }
 }
 
 fn briefing(
@@ -725,10 +751,17 @@ fn briefing(
             note(ui, objective, PARCHMENT);
         }
     }
+    if let Some(card) = b.card.or(world.reserved) {
+        note(
+            ui,
+            format!("{}  ·  {}", card.label(), card.description()),
+            BONUS,
+        );
+    }
     if gold(actions, &label).clicked() {
         *order = Some(if pending { Order::Fight } else { Order::Attack });
     }
-    if b.defending {
+    if b.defending && b.card.is_none() && world.reserved.is_none() {
         if button(
             actions,
             &format!("Auto defend · {}%", 100 - b.attacker_odds),
@@ -743,9 +776,134 @@ fn briefing(
         {
             *order = Some(Order::Auto);
         }
+    } else if world.reserved.is_some() {
+        if button(actions, "Remove card", false, true).clicked() {
+            *order = Some(Order::Reserve(None));
+        }
+    } else if !pending
+        && b.instant.is_none()
+        && Card::ALL.into_iter().any(|card| {
+            card != Card::Engineers
+                && run.campaign.cards(card) > 0
+                && (card != Card::Fleet || b.expedition.route == Route::Sea)
+        })
+    {
+        if button(actions, "Choose a card", false, true).clicked() {
+            *order = Some(Order::Cards);
+        }
     } else if !pending {
         actions.vertical_centered(|ui| {
             ui.label(egui::RichText::new("Uses 1 attack").size(13.).color(MUTED));
         });
     }
+}
+
+/// Draw the completed orders on a read-only chart. The live controls
+/// (especially Auto defend) return only after the last frame or a skip.
+fn playback(ui: &mut Ui, screen: Rect, world: &mut World, data: &EmpireData) -> Option<Order> {
+    use sim::conquest::Action;
+    let timeline = world.playback.as_mut()?;
+    let c = &world.run.as_ref()?.campaign;
+    let turn = timeline.turn + 1;
+    let era = timeline.era;
+    let now = ui.input(|i| i.time);
+    let Some(frame) = timeline.frame(now, c) else {
+        world.playback = None;
+        return None;
+    };
+    let e = frame.event();
+    let who = e.before.owner(&e.from).unwrap();
+    let color = atlas::color(who);
+    let target = &world.board.provinces()[&e.to].name;
+    let origin = &world.board.provinces()[&e.from].name;
+    let mut tray = screen.shrink(12.);
+    tray.min.y = tray.bottom() - 106.;
+    let map = Rect::from_min_max(screen.min, pos2(screen.right(), tray.top() - 10.));
+    let mut area = child(ui, "turn map", map);
+    let options = routes::Routes { era, ..default() };
+    world.atlas.show(
+        &mut area,
+        map,
+        &world.board,
+        frame.position(),
+        &c.human,
+        Some(&e.from),
+        Some(&e.to),
+        &options,
+        |id| frame.fortified(id),
+        Some(&frame),
+    );
+    let p = ui.painter();
+    panel(p, tray);
+    let inner = tray.shrink2(vec2(20., 13.));
+    let nav = Rect::from_center_size(inner.right_center() - vec2(72., 0.), vec2(144., 36.));
+    let marker = inner.left_center() + vec2(22., -4.);
+    p.circle_filled(marker, 22., color.lerp_to_gamma(INK, 0.35));
+    p.circle_stroke(marker, 22., (1., GOLD));
+    atlas::crown(p, marker, 12., GOLD_BRIGHT);
+    let x = marker.x + 40.;
+    let label = match e.action {
+        Action::March => format!("March to {target}"),
+        Action::Captured if e.before.capital_of(&e.to).is_some() => format!("{target} falls"),
+        Action::Captured => format!("{target} captured"),
+        Action::Repelled => format!("{target} holds"),
+        Action::Draw => format!("Stalemate at {target}"),
+        Action::Invasion => format!("Invasion of {target}"),
+    };
+    let detail = if let Some(card) = e.earned {
+        format!(
+            "{}  ·  {} card earned",
+            data.empires[who].name,
+            card.label()
+        )
+    } else {
+        format!("{}  ·  From {origin}", data.empires[who].name)
+    };
+    let g = theme::display_galley_within(
+        ui,
+        &label,
+        21.,
+        0.55,
+        GOLD_BRIGHT,
+        (nav.left() - x - 10.).max(20.),
+    );
+    let y = inner.top();
+    p.text(
+        pos2(x, y),
+        Align2::LEFT_TOP,
+        format!("Turn {turn}    ·    {} of {}", frame.index + 1, frame.count),
+        FontId::proportional(13.),
+        MUTED,
+    );
+    p.galley(pos2(x, y + 17.), g, GOLD_BRIGHT);
+    p.text(
+        pos2(x, y + 47.),
+        Align2::LEFT_TOP,
+        detail,
+        FontId::proportional(15.),
+        PARCHMENT,
+    );
+    let step = (inner.width() + 5.) / frame.count as f32;
+    for i in 0..frame.count {
+        let start = inner.left() + i as f32 * step;
+        let len = step - 5.;
+        let fill = if i == frame.index {
+            frame.phase.min(1.)
+        } else if i < frame.index {
+            1.
+        } else {
+            0.
+        };
+        p.hline(start..=start + len, inner.bottom() - 1., (2., GOLD_DIM));
+        p.hline(
+            start..=start + len * fill,
+            inner.bottom() - 1.,
+            (2., GOLD_BRIGHT),
+        );
+    }
+    let skip = button(&mut child(ui, "skip", nav), "Skip", true, true)
+        .on_hover_text("Space or Esc. Turn animations can be switched off in the campaign log.")
+        .clicked();
+    ui.ctx().request_repaint();
+    (skip || ui.input(|i| i.key_pressed(egui::Key::Space))).then_some(Order::Skip)
 }

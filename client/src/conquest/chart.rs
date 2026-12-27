@@ -1,6 +1,7 @@
 //! The Crown chart table. Keep the map interactive while inspecting an
 //! army, reading a dispatch or deciding how to meet an invasion.
 
+mod cards;
 mod table;
 
 use super::*;
@@ -141,7 +142,11 @@ pub(super) fn show(
                 return;
             };
             if let Some(run) = &world.run {
-                if world.journal {
+                if world.playback.is_some() {
+                    back = Order::Skip;
+                } else if world.cards_open {
+                    back = Order::Cards;
+                } else if world.journal {
                     back = Order::Journal;
                 } else if world.destinations {
                     back = Order::Routes;
@@ -152,7 +157,13 @@ pub(super) fn show(
                 {
                     back = Order::Select(origin.clone(), true);
                 }
+                if world.cards_open {
+                    ui.disable();
+                }
                 order = table::show(ui, screen, world, data, portrait, error);
+                if world.cards_open && !modal {
+                    order = cards::show(ctx, world);
+                }
                 return;
             }
             let frame = screen.shrink((screen.height() * 0.022).clamp(5., 24.));
@@ -220,6 +231,7 @@ pub(super) fn show(
                 Some(&world.selected),
                 &world.routes,
                 |_| false,
+                None,
             ) {
                 order = Some(Order::Select(target, false));
             }

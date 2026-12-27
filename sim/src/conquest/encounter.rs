@@ -9,7 +9,7 @@ use shared::{
     Ruler, SkirmishSetup, StateHasher, UnitType, VictoryCondition,
 };
 
-use super::{battle_ages, Expedition, Neutral, Route, Target};
+use super::{battle_ages, Card, Expedition, Neutral, Route, Target};
 use crate::{
     rng::SplitMix, systems, EntityIdGenerator, GameData, PlayerModifiers, SavedMatch, SimRuntime,
     SimWorld, WorldMap,
@@ -37,6 +37,8 @@ pub struct Encounter {
     pub defending: bool,
     pub human_troops: u32,
     pub rival_troops: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<Card>,
 }
 
 impl Encounter {
@@ -127,9 +129,26 @@ impl Encounter {
             defending,
             human_troops,
             rival_troops,
+            card: None,
         };
         encounter.validate(data)?;
         Ok(encounter)
+    }
+
+    /// Apply only to a fresh plan. Resume compares this plan with the saved
+    /// encounter and restores the units and resources already on the field.
+    pub fn with_card(mut self, card: Option<Card>) -> Result<Self, String> {
+        if self.card.is_some()
+            || card == Some(Card::Engineers)
+            || (card == Some(Card::Fleet) && self.setup.opening != Opening::Waterside)
+        {
+            return Err("This card cannot be used here.".into());
+        }
+        if card == Some(Card::Reinforcements) {
+            self.human_troops += Card::EXTRA_TROOPS;
+        }
+        self.card = card;
+        Ok(self)
     }
 
     pub fn objective_text(&self) -> &'static str {
@@ -163,6 +182,12 @@ impl Encounter {
         world
             .run_system_once(systems::obstacle_system)
             .map_err(|e| e.to_string())?;
+        if self.card == Some(Card::Provisions) {
+            let mut state = world.resource_mut::<SimWorld>();
+            let stock = &mut state.get_player_mut(PlayerId::PLAYER_1).unwrap().resources;
+            stock.food += 150;
+            stock.wood += 150;
+        }
         let rival = world.run_system_once(deploy).map_err(|e| e.to_string())??;
         if self.objective == Objective::Hold {
             world
@@ -214,7 +239,11 @@ impl Encounter {
             || human.empire == rival.empire
             || self.defending && self.objective != Objective::Capital
             || end.order != u32::from(self.final_age)
-            || !(1..=MAX_TROOPS).contains(&self.human_troops)
+            || self.card == Some(Card::Engineers)
+            || (self.card == Some(Card::Fleet) && self.setup.opening != Opening::Waterside)
+            || !(1..=MAX_TROOPS
+                + Card::EXTRA_TROOPS * u32::from(self.card == Some(Card::Reinforcements)))
+                .contains(&self.human_troops)
             || !(1..=MAX_TROOPS).contains(&self.rival_troops)
         {
             return Err("Invalid expedition setup.".into());
@@ -256,6 +285,9 @@ impl Encounter {
         h.bool(self.defending);
         h.u32(self.human_troops);
         h.u32(self.rival_troops);
+        if let Some(card) = self.card {
+            h.u8(card as u8);
+        }
     }
 }
 
@@ -363,7 +395,42 @@ fn deploy(
             }
         }
     }
+    if encounter.card == Some(Card::Fleet) {
+        let at = anchorage(&map.0, &obstacles).ok_or("No open water for the naval escort.")?;
+        let mut ship = None;
+        systems::grant_units(
+            &mut commands,
+            &mut world,
+            &mut ids,
+            &data,
+            &modifiers,
+            PlayerId::PLAYER_1,
+            UnitType::Warship,
+            [at],
+            |id| ship = Some(id),
+        );
+        ship.ok_or("Missing escort ship.")?;
+    }
     Ok(rival)
+}
+
+// Prefer a navigable berth off the starting coast, clear of obstacles and
+// with water on all four sides. Never put the escort on an inland pond.
+fn anchorage(map: &shared::GameMap, obstacles: &systems::Obstacles) -> Option<(f32, f32)> {
+    let waters = map.water_regions();
+    let (cx, cz) = map.starts()[0];
+    let half = map.half();
+    (-half..=half)
+        .flat_map(|z| (-half..=half).map(move |x| (x as f32, z as f32)))
+        .filter(|&(x, z)| {
+            waters.at(x, z).is_some() && obstacles.building_at(systems::cell_of(x, z)).is_none()
+        })
+        .min_by_key(|&(x, z)| {
+            let open = [(1., 0.), (-1., 0.), (0., 1.), (0., -1.)]
+                .iter()
+                .all(|(dx, dz)| waters.at(x + dx, z + dz).is_some());
+            (!open, ((x - cx).powi(2) + (z - cz).powi(2)) as u32)
+        })
 }
 
 fn raid_camp(
@@ -507,6 +574,58 @@ mod tests {
             panic!("builders did not finish {kind:?}");
         }
         panic!("no {kind:?} foundation");
+    }
+
+    #[test]
+    fn tactical_cards_only_deploy_for_the_player_and_restoring_does_not_repeat_them() {
+        for defending in [false, true] {
+            let battle = plan("italy", "balkans", 0, defending);
+            let baseline = battle.start(20).unwrap();
+            for card in [Card::Reinforcements, Card::Provisions, Card::Fleet] {
+                let boosted = battle.clone().with_card(Some(card)).unwrap();
+                assert!(boosted.clone().with_card(Some(card)).is_err());
+                let mut game = boosted.start(20).unwrap();
+                let view = snapshot(&game);
+                let me = &view.players[0];
+                let start = &snapshot(&baseline).players[0];
+                let extra = if card == Card::Provisions { 150 } else { 0 };
+                assert_eq!(me.resources.food, start.resources.food + extra);
+                assert_eq!(me.resources.wood, start.resources.wood + extra);
+                assert_eq!(view.players[1], snapshot(&baseline).players[1]);
+                assert_eq!(
+                    me.population,
+                    start.population
+                        + match card {
+                            Card::Reinforcements => 2,
+                            Card::Fleet => game.unit_def(UnitType::Warship).unwrap().population,
+                            _ => 0,
+                        }
+                );
+                if card == Card::Fleet {
+                    let ship = view
+                        .entities
+                        .iter()
+                        .find(|e| {
+                            e.owner == Some(ME)
+                                && e.entity_type == EntityType::Unit(UnitType::Warship)
+                        })
+                        .unwrap();
+                    assert!(game
+                        .map()
+                        .water_regions()
+                        .at(ship.position[0], ship.position[2])
+                        .is_some());
+                }
+                game.step();
+                let saved = game.save().unwrap();
+                let restored = SimRuntime::restore(&saved).unwrap();
+                assert_eq!(restored.encounter(), Some(&boosted));
+                assert_eq!(snapshot(&restored).players, snapshot(&game).players);
+            }
+        }
+        let land = plan("italy", "gaul", 0, false);
+        assert!(land.clone().with_card(Some(Card::Fleet)).is_err());
+        assert!(land.with_card(Some(Card::Engineers)).is_err());
     }
 
     #[test]

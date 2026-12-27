@@ -1,6 +1,8 @@
 //! Conquest's political atlas. Map coordinates live in the artwork, never in the rules.
 mod chart;
+mod playback;
 mod symbols;
+pub(super) use playback::Playback;
 
 use bevy_egui::egui::{self, pos2, vec2, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 use shared::EmpireId;
@@ -13,7 +15,7 @@ use chart::{region, world};
 const WORLD: Vec2 = vec2(1440., 612.);
 const MAX_ZOOM: f32 = 8.;
 
-pub(super) use symbols::crown;
+pub(super) use symbols::{crown, piece};
 pub(super) fn color(empire: &EmpireId) -> Color32 {
     match empire.0.as_str() {
         "british" => Color32::from_rgb(213, 53, 52),
@@ -169,6 +171,7 @@ impl Atlas {
         selected: Option<&str>,
         options: &Routes,
         fortified: impl Fn(&str) -> bool,
+        replay: Option<&playback::Frame>,
     ) -> Option<String> {
         if rect.width() < 40. || rect.height() < 40. {
             return None;
@@ -176,19 +179,25 @@ impl Atlas {
         let p = ui.painter().with_clip_rect(rect);
         let nav = controls(rect);
         let map = ui.interact(rect, ui.id().with("atlas"), Sense::click_and_drag());
-        let pointer = map.hover_pos().filter(|pt| !nav.contains(*pt));
+        let pointer = map
+            .hover_pos()
+            .filter(|_| replay.is_none())
+            .filter(|pt| !nav.contains(*pt));
         if let Some(pt) = pointer {
             let factor = ui.input(|i| (i.smooth_scroll_delta().y * 0.0035).exp() * i.zoom_delta());
             if factor != 1. {
                 self.view.zoom_at(rect, pt, factor);
             }
         }
-        if map.dragged() {
+        if replay.is_none() && map.dragged() {
             self.view.center -= map.drag_delta() / self.view.projection(rect).scale;
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         }
         self.view.constrain(rect);
-        let projection = self.view.projection(rect);
+        let projection = replay.map_or_else(
+            || self.view.projection(rect),
+            |f| f.view(self.view, rect).projection(rect),
+        );
 
         let era = options.era.clamp(1, 4);
         let detail = if self.pieces.is_some() && projection.scale >= 2.05 {
@@ -202,7 +211,7 @@ impl Atlas {
                 let id = r.id.as_str();
                 let owner = position.owner(id);
                 let capital = position.capital_of(id).is_some();
-                let army = position.has_army(id);
+                let army = position.has_army(id) && !replay.is_some_and(|f| f.marching(id));
                 let fort = fortified(id);
                 let adjacent = options.reaches(id);
                 let bastion = owner.is_none()
@@ -258,12 +267,16 @@ impl Atlas {
 
         chart::sea(ui, &p, projection, self.relief);
         self.chart
-            .paint(&p, projection, &pins, hover, self.relief.is_some());
+            .paint(&p, projection, &pins, hover, self.relief.is_some(), replay);
         let target = hover
             .map(|i| pins[i].region.id.as_str())
             .filter(|id| options.reaches(id))
             .or(selected);
-        chart::orders(&p, projection, board, options, target, self.pieces);
+        if let Some(frame) = replay {
+            frame.route(&p, projection, board);
+        } else {
+            chart::orders(&p, projection, board, options, target, self.pieces);
+        }
         for label in &labels {
             label.leader(&p, &pins[label.index]);
         }
@@ -285,7 +298,11 @@ impl Atlas {
             }
         }
 
-        self.navigation(ui, &p, rect, nav, position, human);
+        if let Some(frame) = replay {
+            frame.piece(&p, projection, board, self.pieces, era);
+        } else {
+            self.navigation(ui, &p, rect, nav, position, human);
+        }
         p.rect_stroke(rect, 2, Stroke::new(1., GOLD_DIM), StrokeKind::Inside);
         if map.clicked() {
             return hover.map(|i| pins[i].region.id.clone());
@@ -448,6 +465,7 @@ mod tests {
                         Some("italy"),
                         &Routes::default(),
                         |id| id == "rhine",
+                        None,
                     );
                 },
             );
