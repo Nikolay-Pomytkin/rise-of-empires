@@ -16,14 +16,8 @@ fn display(ui: &Ui, at: egui::Pos2, text: &str, size: f32, width: f32) {
     ui.painter().galley(at - g.size() * 0.5, g, GOLD_BRIGHT);
 }
 
-fn banner(
-    ui: &Ui,
-    bar: Rect,
-    run: &Run,
-    data: &EmpireData,
-    portrait: Option<TextureId>,
-    age: &str,
-) {
+fn banner(ui: &Ui, window: &Window, run: &Run, data: &EmpireData, art: &crown::Art, age: &str) {
+    let bar = window.head;
     let c = &run.campaign;
     let empire = &data.empires[&c.human];
     let leader = empire
@@ -31,77 +25,48 @@ fn banner(
         .iter()
         .find(|l| l.id == run.ruler.leader)
         .unwrap();
-    let p = ui.painter();
-    let won = c.winner() == Some(&c.human);
-    let compact = bar.width() < 1020.;
     let y = bar.center().y;
-    let crest = bar.left_center() + vec2(bar.height() * 0.5, 0.);
-    let team = atlas::color(&c.human);
-    let side = (bar.width() * 0.31).min(342.);
-    let end = bar.min + vec2(side, 0.);
-    p.rect_filled(bar, 0, PLAQUE);
-    p.add(egui::Shape::convex_polygon(
-        vec![
-            bar.min,
-            end,
-            end + vec2(-30., bar.height()),
-            bar.left_bottom(),
-        ],
-        team.lerp_to_gamma(INK_DEEP, 0.63),
-        (1., GOLD_DIM),
-    ));
-    theme::paint_medallion(p, crest, bar.height() * 0.35, portrait, true);
-    let x = bar.left() + bar.height();
-    let w = (side - bar.height() - 24.).max(20.);
-    let g = theme::display_galley_within(
-        ui,
-        &empire.name,
-        if compact { 14. } else { 18. },
-        0.45,
-        GOLD_BRIGHT,
-        w,
-    );
-    p.galley(pos2(x, y - g.size().y - 1.), g, GOLD_BRIGHT);
-    let name = theme::display_galley_within(ui, &leader.name, 13., 0.25, PARCHMENT, w);
-    p.galley(pos2(x, y + 3.), name, PARCHMENT);
-    let size = if compact { 24. } else { 32. };
-    let middle = bar.center();
-    display(
-        ui,
-        middle + vec2(0., 9.),
-        if won { "World united" } else { "Empire fallen" },
-        size,
-        (bar.width() - side * 2.).max(80.),
-    );
-    let at = middle - vec2(0., bar.height() * 0.24);
-    atlas::crown(p, at, 10., if won { GOLD_BRIGHT } else { DANGER });
-    for sign in [-1., 1.] {
-        let tip = at + vec2(sign * 88., 0.);
-        p.line_segment([at + vec2(sign * 21., 0.), tip], (1., GOLD_DIM));
-        theme::paint_diamond(p, tip, 3., GOLD);
+    let s = window.scale;
+    let at = bar.left_center() + vec2(52. * s, 0.);
+    let p = ui.painter();
+    theme::paint_medallion(p, at, 32. * s, art.portrait(&leader.id), true);
+    let width = (bar.width() - 330. * s) / 2.;
+    if width > 186. * s {
+        let x = bar.left() + 100. * s;
+        let text = Rect::from_center_size(
+            pos2(x + (width - 106. * s) / 2., y),
+            vec2(width - 106. * s, 24. * s),
+        );
+        crown::title(
+            ui,
+            text.translate(vec2(0., -12. * s)),
+            &leader.name,
+            19. * s,
+            GOLD_BRIGHT,
+            false,
+        );
+        p.text(
+            text.left_center() + vec2(0., 12. * s),
+            Align2::LEFT_CENTER,
+            &empire.name,
+            FontId::proportional(16. * s),
+            PARCHMENT,
+        );
     }
-    let right = bar.right() - 20.;
-    let g = theme::display_galley_within(
-        ui,
-        age,
-        if compact { 15. } else { 19. },
-        0.5,
-        GOLD_BRIGHT,
-        side - 28.,
-    );
-    p.galley(pos2(right - g.size().x, y - g.size().y), g, GOLD_BRIGHT);
     let start = match c.starts {
         Starts::Historical => "Historical",
         Starts::Shuffled => "Shuffled",
     };
+    let right = bar.right() - 24. * s;
+    let g = theme::display_galley_within(ui, age, 19. * s, 0.5, GOLD_BRIGHT, width.max(0.));
+    p.galley(pos2(right - g.size().x, y - g.size().y), g, GOLD_BRIGHT);
     p.text(
-        pos2(right, y + 12.),
+        pos2(right, y + 13. * s),
         Align2::RIGHT_CENTER,
         format!("Turn {}   ·   {start}", c.completed_turns + 1),
-        FontId::proportional(14.),
+        FontId::proportional(15. * s),
         PARCHMENT,
     );
-    p.hline(bar.x_range(), bar.bottom(), (1., GOLD));
 }
 
 fn totals(ui: &Ui, r: Rect, board: &Board, run: &Run, reel: &Reel) {
@@ -297,7 +262,11 @@ fn highlight(ui: &mut Ui, s: &Step, board: &Board, run: &Run, selected: bool) ->
         },
     );
     if selected {
-        p.rect_stroke(row, 3, (1., GOLD), StrokeKind::Inside);
+        p.rect_filled(
+            Rect::from_min_size(row.min, vec2(3., row.height())),
+            0,
+            GOLD_BRIGHT,
+        );
     }
     let icon = row.left_center() + vec2(17., 0.);
     if home {
@@ -417,38 +386,38 @@ pub(super) fn show(
     screen: Rect,
     world: &mut World,
     data: &EmpireData,
-    portrait: Option<TextureId>,
+    art: &crown::Art,
     error: Option<&str>,
 ) -> Option<Order> {
     let run = world.run.as_ref().unwrap();
     let reel = world.recap.as_mut().unwrap();
-    let small = screen.height() < 680. || screen.width() < 950.;
-    let pad = if small { 8. } else { 16. };
-    let mut bar = screen;
-    bar.max.y = bar.top() + if small { 64. } else { 88. };
+    let title = if run.campaign.winner() == Some(&run.campaign.human) {
+        "World united"
+    } else {
+        "Empire fallen"
+    };
+    let window = Window::paint(ui, screen.shrink(17.), vec2(1510., 864.), art.frame, title);
     let (age, _) = battle_ages(&world.tree, run.campaign.completed_turns);
-    banner(ui, bar, run, data, portrait, &age.name);
-    let mut body = screen.shrink(pad);
-    body.min.y = bar.bottom() + pad;
+    banner(ui, &window, run, data, art, &age.name);
+    let small = window.body.height() < 485.;
+    let pad = if small { 8. } else { 16. };
+    let mut body = window.body;
     if let Some(reason) = error.or(world.warning.as_deref()) {
-        let mut warning = child(ui, "warning", body);
+        let mut warning = child(ui, "warning", body.shrink(pad));
         note(&mut warning, reason, DANGER);
         body.min.y = warning.min_rect().bottom() + pad;
     }
-    let mut actions = body;
-    actions.min.y = body.bottom() - 36.;
-    body.max.y = actions.top() - pad;
     let mut side = body;
     side.min.x = side.right()
-        - (body.width() * 0.245)
-            .clamp(224., 380.)
+        - (body.width() * 0.25)
+            .clamp(226., 380.)
             .min(body.width() * 0.38);
-    body.max.x = side.left() - pad;
-    for rect in [body, side] {
-        ui.painter().rect_filled(rect, 3, PLAQUE);
-        ui.painter()
-            .rect_stroke(rect, 3, (1., GOLD_DIM), StrokeKind::Inside);
-    }
+    body.max.x = side.left();
+    ui.painter()
+        .rect_filled(side, 0, Color32::from_black_alpha(45));
+    ui.painter()
+        .vline(side.left(), side.y_range(), (1., GOLD_DIM));
+    body = body.shrink2(vec2(pad, 0.));
     let mut controls = body;
     controls.min.y = controls.bottom() - if run.steps().is_empty() { 44. } else { 86. };
     let mut stats = body;
@@ -467,20 +436,22 @@ pub(super) fn show(
         world.atlas.review(ui, map, &world.board, run, reel, data);
     }
     let mut order = None;
-    let mut footer = child(ui, "review actions", actions);
-    let buttons = [
-        ("Review map", Order::Review),
-        ("Save", Order::Save),
-        ("Load", Order::Load),
-        ("Main menu", Order::Menu),
-        ("New campaign", Order::NewCampaign),
-    ];
-    footer.columns(buttons.len(), |cols| {
-        for (column, (label, request)) in cols.iter_mut().zip(buttons) {
-            if button(column, label, request == Order::NewCampaign, true).clicked() {
-                order = Some(request);
-            }
-        }
-    });
+    let [left, middle, right] = window.actions(225.);
+    if crown::action_button(ui, left, "Main menu", art.frame, false, true) {
+        order = Some(Order::Menu);
+    }
+    if crown::action_button(ui, right, "New campaign", art.frame, true, true) {
+        order = Some(Order::NewCampaign);
+    }
+    let mid = Rect::from_center_size(middle.center(), vec2(middle.width().min(424.), 31.));
+    row(
+        &mut child(ui, "review", mid),
+        &[
+            ("Review map", Order::Review),
+            ("Save", Order::Save),
+            ("Load", Order::Load),
+        ],
+        &mut order,
+    );
     order
 }

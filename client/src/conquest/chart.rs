@@ -3,18 +3,88 @@
 
 mod cards;
 mod recap;
+mod setup;
 mod table;
 
 use super::*;
 use crate::ui::theme::{self, palette::*};
-use egui::{
-    pos2, vec2, Align2, Color32, FontId, Rect, Response, Sense, Stroke, StrokeKind, TextureId, Ui,
-};
+use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Response, Sense, StrokeKind, TextureId, Ui};
 use sim::conquest::{
     battle_ages, reward, Instant, Neutral, Route, Target, FORTIFY_COST, RECRUIT_COST, TURNS_PER_AGE,
 };
 
-const MUTED: Color32 = Color32::from_rgb(177, 188, 192);
+const MUTED: Color32 = Color32::from_rgb(189, 202, 211);
+
+/// The same header and footer proportions as Play Game. Only the body scrolls.
+pub(super) struct Window {
+    head: Rect,
+    pub(super) body: Rect,
+    foot: Rect,
+    scale: f32,
+}
+
+impl Window {
+    fn paint(
+        ui: &Ui,
+        screen: Rect,
+        size: egui::Vec2,
+        sheet: Option<TextureId>,
+        title: &str,
+    ) -> Self {
+        let room = screen.size().max(vec2(1., 1.));
+        let scale = (room.y / size.y)
+            .clamp(0.8, 1.)
+            .min(room.x / 500.)
+            .min(room.y / 330.);
+        let r = Rect::from_center_size(screen.center(), room.min(size));
+        theme::crown_window(ui, r, scale, sheet, title);
+        let area = r.shrink(2. * scale);
+        let head = Rect::from_min_size(area.min, vec2(area.width(), 96. * scale));
+        let foot = Rect::from_min_max(area.left_bottom() - vec2(0., 76. * scale), area.max);
+        let body = Rect::from_min_max(head.left_bottom(), foot.right_top());
+        for y in [body.top(), body.bottom()] {
+            ui.painter()
+                .hline(body.x_range(), y, (1., GOLD.gamma_multiply(0.35)));
+        }
+        Self {
+            head,
+            body,
+            foot,
+            scale,
+        }
+    }
+    pub(super) fn actions(&self, width: f32) -> [Rect; 3] {
+        let end = self.foot.shrink2(vec2(22., 15.) * self.scale);
+        let w = (width * self.scale).min(end.width() * 0.46);
+        let left = Rect::from_min_size(end.min, vec2(w, end.height()));
+        let right = left.translate(vec2(end.width() - w, 0.));
+        let center =
+            Rect::from_min_max(left.right_top(), right.left_bottom()).shrink2(vec2(8., 0.));
+        [left, center, right]
+    }
+}
+
+/// Keep the edges of the world clickable only after closing a dialog.
+pub(super) fn dialog<T>(
+    ctx: &egui::Context,
+    id: &str,
+    title: &str,
+    size: egui::Vec2,
+    sheet: Option<TextureId>,
+    draw: impl FnOnce(&mut Ui, Window) -> T,
+) -> egui::ModalResponse<T> {
+    let view = ctx.viewport_rect();
+    let size = size.min((view.size() - vec2(28., 32.)).max(vec2(1., 1.)));
+    egui::Modal::new(egui::Id::new(id))
+        .frame(egui::Frame::NONE)
+        .backdrop_color(Color32::from_rgba_unmultiplied(4, 12, 22, 145))
+        .show(ctx, |ui| {
+            ui.set_min_size(size);
+            let rect = Rect::from_min_size(ui.min_rect().min, size);
+            let window = Window::paint(ui, rect, size, sheet, title);
+            draw(ui, window)
+        })
+}
 
 pub(super) fn button(ui: &mut Ui, text: &str, primary: bool, enabled: bool) -> Response {
     let size = vec2(ui.available_width(), if primary { 36. } else { 31. });
@@ -26,53 +96,46 @@ pub(super) fn button(ui: &mut Ui, text: &str, primary: bool, enabled: bool) -> R
             Sense::hover()
         },
     );
-    let lit = enabled && (response.hovered() || response.has_focus());
+    let hot = enabled && (response.hovered() || response.has_focus());
     let p = ui.painter();
-    let fill = if lit {
-        BUTTON_HOVER
-    } else if primary && enabled {
-        INK
+    let ink = if primary && enabled {
+        theme::crown_primary(p, r, None, hot)
     } else {
-        INK_DEEP
-    };
-    let color = if !enabled {
-        PARCHMENT_DIM
-    } else if primary || lit {
-        GOLD_BRIGHT
-    } else {
-        PARCHMENT
-    };
-    p.rect_filled(r, 3., fill);
-    p.rect_stroke(
-        r,
-        3.,
-        Stroke::new(
-            1.,
-            if lit || primary && enabled {
-                GOLD
+        p.rect(
+            r,
+            3,
+            if hot {
+                GOLD.gamma_multiply(0.13)
             } else {
-                GOLD_DIM
+                BUTTON
             },
-        ),
-        StrokeKind::Inside,
-    );
-    // The selected segment must still fit when it's highlighted.
-    let (font, spacing, inset) = if r.width() < 125. {
-        (13., 0.15, 6.)
-    } else if primary {
-        (16., 0.6, 14.)
-    } else {
-        (14., 0.6, 14.)
+            (1., GOLD.gamma_multiply(if enabled { 0.6 } else { 0.25 })),
+            StrokeKind::Inside,
+        );
+        if hot {
+            GOLD_BRIGHT
+        } else if enabled {
+            PARCHMENT
+        } else {
+            PARCHMENT_DIM
+        }
     };
-    let galley = theme::display_galley_within(ui, text, font, spacing, color, r.width() - inset);
-    let truncated = galley.elided;
-    p.galley(r.center() - galley.size() / 2., galley, color);
+    let font = if r.width() < 125. {
+        13.
+    } else if primary {
+        16.
+    } else {
+        14.
+    };
+    let g = theme::display_galley_within(ui, text, font, 0.32, ink, r.width() - 7.);
+    let truncated = g.elided;
+    p.galley(r.center() - g.size() * 0.5, g, ink);
     let response = if truncated {
         response.on_hover_text(text)
     } else {
         response
     };
-    if lit {
+    if enabled {
         response.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
         response
@@ -95,7 +158,7 @@ fn rule(ui: &mut Ui) {
     ui.add_space(5.);
 }
 
-fn child(ui: &mut Ui, id: &str, rect: Rect) -> Ui {
+pub(super) fn child(ui: &mut Ui, id: &str, rect: Rect) -> Ui {
     let mut c = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(rect));
     c.shrink_clip_rect(rect);
     c.spacing_mut().item_spacing = vec2(6., 5.);
@@ -116,14 +179,25 @@ pub(super) fn show(
     ctx: &egui::Context,
     world: Option<&mut World>,
     data: &EmpireData,
-    portrait: Option<TextureId>,
+    art: &crown::Art,
     error: Option<&str>,
     modal: bool,
 ) -> Option<Order> {
     let mut back = Order::Menu;
     let screen = ctx.viewport_rect();
     let mut order = None;
-    theme::paint_atlas_backdrop(ctx);
+    if world
+        .as_ref()
+        .is_none_or(|w| w.run.is_none() || w.recap.as_ref().is_some_and(|r| !r.map_open))
+    {
+        ctx.layer_painter(egui::LayerId::background()).rect_filled(
+            screen,
+            0,
+            Color32::from_black_alpha(83),
+        );
+    } else {
+        theme::paint_atlas_backdrop(ctx);
+    }
     egui::Area::new("Conquest".into())
         .fixed_pos(screen.min)
         .default_size(screen.size())
@@ -144,7 +218,7 @@ pub(super) fn show(
             };
             if let Some(run) = &world.run {
                 if world.recap.as_ref().is_some_and(|r| !r.map_open) {
-                    order = recap::show(ui, screen, world, data, portrait, error);
+                    order = recap::show(ui, screen, world, data, art, error);
                     return;
                 }
                 if world.playback.is_some() {
@@ -167,240 +241,18 @@ pub(super) fn show(
                 if world.cards_open {
                     ui.disable();
                 }
-                order = table::show(ui, screen, world, data, portrait, error);
+                order = table::show(ui, screen, world, data, art, error);
                 if world.cards_open && !modal {
-                    order = cards::show(ctx, world);
+                    order = cards::show(ctx, world, art.frame);
                 }
                 return;
             }
-            let frame = screen.shrink((screen.height() * 0.022).clamp(5., 24.));
-            let thin = frame.width() < 860.;
-            let header = if thin { 50. } else { 65. };
-            let panel = (frame.width() * 0.275)
-                .clamp(if thin { 264. } else { 286. }, 390.)
-                .min(frame.width() * 0.68);
-            let side =
-                Rect::from_min_max(pos2(frame.right() - panel, frame.top() + header), frame.max);
-            let map = Rect::from_min_max(
-                frame.left_top() + vec2(0., header),
-                side.left_bottom() - vec2(9., 0.),
-            );
-            let p = ui.painter().clone();
-            let bar = Rect::from_min_size(frame.min, vec2(frame.width(), header - 7.));
-            for rect in [bar, side] {
-                p.rect_filled(rect, 2., PLAQUE);
-                p.rect_stroke(rect, 2., (1., GOLD_DIM), StrokeKind::Inside);
-            }
-            let title = "Conquest";
-            let detail = "Take every rival capital to unite the world.";
-            let left = bar.left_center() + vec2(16., 0.);
-            let nav = Rect::from_center_size(
-                pos2(side.center().x, bar.center().y),
-                vec2(panel - 14., 31.),
-            );
-            let max = (nav.left() - left.x - 10.).max(10.);
-            let g = theme::display_galley_within(
-                ui,
-                title,
-                if thin { 16. } else { 20. },
-                0.9,
-                GOLD_BRIGHT,
-                max,
-            );
-            p.galley(left - vec2(0., g.size().y / 2. + 8.), g, GOLD_BRIGHT);
-            let mut text_size = if thin { 12. } else { 14. };
-            let line = p.layout_no_wrap(detail.to_owned(), FontId::proportional(text_size), MUTED);
-            if line.size().x > max {
-                text_size *= max / line.size().x;
-            }
-            p.text(
-                left + vec2(0., 9.),
-                Align2::LEFT_CENTER,
-                detail,
-                FontId::proportional(text_size),
-                MUTED,
-            );
-            let mut controls = child(ui, "actions", nav);
-            row(
-                &mut controls,
-                &[("Load", Order::Load), ("Main Menu", Order::Menu)],
-                &mut order,
-            );
-            let active = world.ruler().empire.clone();
-            let mut chart = child(ui, "globe", map);
-            if let Some(target) = world.atlas.show(
-                &mut chart,
-                map,
-                &world.board,
-                &world.new_game.preview,
-                &active,
-                world.source.as_deref(),
-                Some(&world.selected),
-                &world.routes,
-                |_| false,
-                None,
-            ) {
-                order = Some(Order::Select(target, false));
-            }
-            p.rect_stroke(map, 2., (1., GOLD_DIM), StrokeKind::Inside);
-            let mut inner = side.shrink(if thin { 10. } else { 15. });
-            let mut footer = inner;
-            footer.min.y = footer.bottom() - 36.;
-            inner.max.y = footer.top() - 9.;
-            if button(
-                &mut child(ui, "begin", footer),
-                "Begin campaign",
-                true,
-                true,
-            )
-            .clicked()
-            {
-                order = Some(Order::Start);
-            }
-            let mut body = child(ui, "inspector", inner);
-            egui::ScrollArea::vertical()
-                .id_salt(&world.selected)
-                .auto_shrink([false, false])
-                .show(&mut body, |ui| {
-                    ui.set_width(ui.available_width());
-                    if let Some(reason) = error.or(world.warning.as_deref()) {
-                        note(ui, reason, DANGER);
-                    }
-                    setup(
-                        ui,
-                        &mut world.new_game,
-                        &world.entries,
-                        &world.board,
-                        &world.selected,
-                        data,
-                        portrait,
-                        &mut order,
-                    );
-                });
+            order = setup::show(ui, screen, world, data, art, error);
         });
     if !modal && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         return Some(back);
     }
     order
-}
-
-#[allow(clippy::too_many_arguments)]
-fn setup(
-    ui: &mut Ui,
-    draft: &mut Draft,
-    entries: &[archive::Entry],
-    board: &Board,
-    selected: &str,
-    data: &EmpireData,
-    portrait: Option<TextureId>,
-    order: &mut Option<Order>,
-) {
-    if let Some(last) = entries.iter().find(|e| e.key == "continue") {
-        let label = format!("Continue  ·  Turn {}", last.turn);
-        if button(ui, &label, true, true)
-            .on_hover_text(&last.empire)
-            .clicked()
-        {
-            *order = Some(Order::Restore(last.key.clone()));
-        }
-        rule(ui);
-    }
-    let ruler = &draft.rulers[draft.ruler];
-    let empire = &data.empires[&ruler.empire];
-    let current = empire
-        .leaders
-        .iter()
-        .find(|l| l.id == ruler.leader)
-        .expect("draft ruler");
-    ui.vertical_centered(|ui| {
-        heading(ui, "New campaign", 20.);
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 91.), Sense::hover());
-        theme::paint_medallion(ui.painter(), r.center(), 35., portrait, true);
-    });
-    let first = draft
-        .rulers
-        .iter()
-        .position(|r| r.empire == ruler.empire)
-        .unwrap_or(0);
-    let n = draft.rulers.len();
-    let prev = &draft.rulers[(first + n - 1) % n].empire;
-    let prev = draft
-        .rulers
-        .iter()
-        .position(|r| &r.empire == prev)
-        .unwrap_or(0);
-    let next = (first + empire.leaders.len()) % n;
-    let mut switch = |ui: &mut Ui, text: &str, prev: usize, next: usize| {
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 31.), Sense::hover());
-        let mid = theme::display_galley_within(ui, text, 16., 0.2, GOLD_BRIGHT, r.width() - 74.);
-        ui.painter()
-            .galley(r.center() - mid.size() / 2., mid, GOLD_BRIGHT);
-        for (label, x, value) in [("<", r.left(), prev), (">", r.right() - 31., next)] {
-            let mut u = child(
-                ui,
-                &format!("{text}{label}"),
-                Rect::from_min_size(pos2(x, r.top()), vec2(31., 31.)),
-            );
-            if button(&mut u, label, false, true).clicked() {
-                *order = Some(Order::Choose(value));
-            }
-        }
-    };
-    switch(ui, &empire.name, prev, next);
-    if empire.leaders.len() > 1 {
-        let count = empire.leaders.len();
-        switch(
-            ui,
-            &current.name,
-            first + (draft.ruler - first + count - 1) % count,
-            first + (draft.ruler - first + 1) % count,
-        );
-    } else {
-        heading(ui, &current.name, 16.);
-    }
-    note(
-        ui,
-        format!(
-            "{}   ·   {}",
-            board.provinces()[selected].name,
-            empire.theme
-        ),
-        PARCHMENT,
-    );
-    note(ui, &current.description, MUTED);
-    rule(ui);
-    heading(ui, "Starting positions", 14.);
-    ui.columns(2, |cols| {
-        for (ui, (label, start)) in cols.iter_mut().zip([
-            ("Historical", Starts::Historical),
-            ("Shuffled", Starts::Shuffled),
-        ]) {
-            if button(ui, label, draft.starts == start, true).clicked() {
-                draft.starts = start;
-                *order = Some(Order::Shuffle);
-            }
-        }
-    });
-    if draft.starts == Starts::Shuffled && button(ui, "Shuffle again", false, true).clicked() {
-        *order = Some(Order::Shuffle);
-    }
-    heading(ui, "Battle difficulty", 14.);
-    ui.columns(3, |cols| {
-        for (ui, d) in cols.iter_mut().zip(AiDifficulty::ALL) {
-            if button(ui, d.label(), draft.difficulty == d, true)
-                .on_hover_text(d.describe())
-                .clicked()
-            {
-                draft.difficulty = d;
-            }
-        }
-    });
-    ui.add_space(6.);
-    note(
-        ui,
-        "Click a capital to choose its empire. Drag to pan and scroll to zoom.",
-        MUTED,
-    );
 }
 
 pub(crate) fn mission(
@@ -440,42 +292,46 @@ pub(super) fn result(
     ctx: &egui::Context,
     result: Option<&(Outcome, String)>,
     finished: bool,
+    sheet: Option<TextureId>,
     error: Option<&str>,
 ) -> bool {
-    let mut go = false;
-    egui::Modal::new("conquest result".into())
-        .frame(
-            egui::Frame::new()
-                .fill(PLAQUE)
-                .stroke((1., GOLD))
-                .inner_margin(24),
-        )
-        .show(ctx, |ui| {
-            ui.set_width((ctx.viewport_rect().width() - 75.).clamp(220., 390.));
-            ui.vertical_centered(|ui| {
-                if let Some((outcome, text)) = result {
-                    let title = match outcome {
-                        Outcome::Victory => "Victory",
-                        Outcome::Defeat => "Defeat",
-                        Outcome::Draw => "Draw",
-                    };
-                    heading(ui, title, 29.);
-                    rule(ui);
-                    note(ui, text, PARCHMENT);
-                } else {
-                    heading(ui, "Battle unresolved", 24.);
+    let title = match result {
+        Some((Outcome::Victory, _)) => "Victory",
+        Some((Outcome::Defeat, _)) => "Defeat",
+        Some((Outcome::Draw, _)) => "Draw",
+        None => "Battle unresolved",
+    };
+    let lines = result.map_or(0, |(_, text)| text.lines().count());
+    let height = 265. + lines as f32 * 34. + if error.is_some() { 56. } else { 0. };
+    dialog(
+        ctx,
+        "conquest result",
+        title,
+        vec2(548., height),
+        sheet,
+        |ui, window| {
+            let mut body = child(ui, "summary", window.body.shrink(20.));
+            egui::ScrollArea::vertical().show(&mut body, |ui| {
+                if let Some((_, text)) = result {
+                    for (n, line) in text.lines().enumerate() {
+                        if n == 1 {
+                            rule(ui);
+                        }
+                        note(ui, line, if n == 0 { GOLD_BRIGHT } else { PARCHMENT });
+                    }
                 }
                 if let Some(reason) = error {
                     note(ui, reason, DANGER);
                 }
-                ui.add_space(14.);
-                let label = if finished {
-                    "Campaign summary"
-                } else {
-                    "Return to campaign"
-                };
-                go = button(ui, label, true, true).clicked();
             });
-        });
-    go
+            let r = window.foot.shrink2(vec2(26., 15.) * window.scale);
+            let label = if finished {
+                "Campaign summary"
+            } else {
+                "Return to campaign"
+            };
+            crown::action_button(ui, r, label, sheet, true, true)
+        },
+    )
+    .inner
 }

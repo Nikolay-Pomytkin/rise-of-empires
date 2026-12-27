@@ -456,7 +456,14 @@ fn play_from_chart(width: f32, height: f32) {
                 ..default()
             },
             |ui| {
-                order = chart::show(ui.ctx(), Some(world), &data, None, None, false);
+                order = chart::show(
+                    ui.ctx(),
+                    Some(world),
+                    &data,
+                    &crown::Art::default(),
+                    None,
+                    false,
+                );
             },
         );
         let button = output.shapes.iter().find_map(|shape| {
@@ -487,6 +494,24 @@ fn play_from_chart(width: f32, height: f32) {
         frame(world, vec![click(false)], label).1
     };
     assert_eq!(click(&mut world, "Load"), Some(Order::Load));
+    let caesar = world.new_game.ruler;
+    assert_eq!(
+        click(&mut world, "Augustus"),
+        Some(Order::Choose(caesar + 1))
+    );
+    world.choose(caesar + 1);
+    assert_eq!(
+        click(&mut world, "Julius Caesar"),
+        Some(Order::Choose(caesar))
+    );
+    world.choose(caesar);
+    assert_eq!(click(&mut world, "Shuffled"), Some(Order::Shuffle));
+    assert_eq!(click(&mut world, "Shuffle again"), Some(Order::Shuffle));
+    assert_eq!(click(&mut world, "Hard"), None);
+    assert_eq!(world.new_game.difficulty, AiDifficulty::Hard);
+    assert_eq!(click(&mut world, "Historical"), Some(Order::Shuffle));
+    assert_eq!(click(&mut world, "Medium"), None);
+    assert_eq!(world.new_game.difficulty, AiDifficulty::Medium);
     assert_eq!(click(&mut world, "Begin campaign"), Some(Order::Start));
     world.play(Order::Start).unwrap();
     assert_eq!(world.routes.prizes["gaul"], Card::Reinforcements);
@@ -666,7 +691,7 @@ fn a_battle_borrows_the_session_and_gives_back_the_last_skirmish_options() {
         let mut queued = NextState::Pending(GameState::Paused);
         egui::Context::default()
             .run_ui(default(), |ui| {
-                game.show_result(ui.ctx(), &session, &mut queued)
+                game.show_result(ui.ctx(), &session, &mut queued, None)
             })
             .drop_without_applying_deltas();
         assert!(matches!(queued, NextState::Unchanged));

@@ -1143,8 +1143,9 @@ pub fn ui_match_end(
     }
     if campaign.in_battle() {
         if news.ending_shown() {
+            let sheet = pause.texture(&mut contexts, &images);
             let Ok(ctx) = contexts.ctx_mut() else { return };
-            campaign.show_result(ctx, &session, &mut next_state);
+            campaign.show_result(ctx, &session, &mut next_state, sheet);
         }
         return;
     }

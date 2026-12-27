@@ -5,7 +5,7 @@ use shared::{EmpireDef, LeaderDef};
 use super::theme::{self, palette};
 use super::top_bar::MUTED;
 
-pub(super) fn show(
+pub(crate) fn show(
     ui: &egui::Ui,
     plaque: Rect,
     chosen: Option<(&EmpireDef, &LeaderDef)>,
@@ -114,7 +114,7 @@ pub(super) fn show(
 
 /// One line per bonus the empire gives its players, and what it adds to
 /// their starting stock.
-pub(super) fn empire_bonus_lines(empire: &shared::EmpireDef) -> Vec<String> {
+pub(crate) fn empire_bonus_lines(empire: &shared::EmpireDef) -> Vec<String> {
     let mut lines: Vec<String> = empire
         .effects
         .iter()
@@ -146,7 +146,7 @@ pub(super) fn empire_bonus_lines(empire: &shared::EmpireDef) -> Vec<String> {
 }
 
 /// One line per bonus the leader gives, for the card and the medallion.
-pub(super) fn bonus_lines(leader: &LeaderDef) -> Vec<String> {
+pub(crate) fn bonus_lines(leader: &LeaderDef) -> Vec<String> {
     leader
         .effects
         .iter()
