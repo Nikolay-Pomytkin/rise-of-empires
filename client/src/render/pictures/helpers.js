@@ -8,8 +8,8 @@ const HELPERS = Math.min(3, Math.max(1, (navigator.hardwareConcurrency || 2) - 1
 // Pictures handed out for each that the game hasn't taken in yet, so that none
 // runs out of work while the page is busy. More only fill the memory.
 const EACH = 4;
-// Each takes some 50 MB, so in a match, one that has had nothing to do for this
-// long goes. A picture that comes now and then can wait for it to start again.
+// Each takes some 50 MB, so one that has had nothing to do for this long
+// goes, even in the menu. The next picture starts another if it needs one.
 const IDLE_MS = 5_000;
 // A picture takes 20 ms, several times that on a slow computer. If none comes
 // back for this long, none will, and the game does without helpers.
@@ -22,15 +22,7 @@ export class Helpers {
     this.helpers = [];
     this.waiting = [];
     this.out = 0;
-    this.playing = false;
     this.broken = false;
-  }
-
-  // Whether a match goes on. Until one does, the helpers stay: it opens with
-  // hundreds of pictures, and a slow computer takes half a second to start them.
-  play(on) {
-    this.playing = on;
-    for (const helper of this.helpers) this.watch(helper);
   }
 
   // Resolves to a picture, or to nothing if the game has to unpack it itself.
@@ -118,7 +110,7 @@ export class Helpers {
       // A computer that wakes up hears of the time that has passed before it
       // hears from the helper. So listen for another second.
       later(() => later(() => this.giveUp("no answer"), 1000), SILENT_MS);
-    } else if (this.playing) {
+    } else {
       later(() => this.dismiss(helper), IDLE_MS);
     }
   }

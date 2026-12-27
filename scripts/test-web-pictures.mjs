@@ -192,16 +192,12 @@ test("the game doesn't wait for ever for a helper that says nothing", async t =>
   assert.equal(warnings.length, 1);
 });
 
-test("a helper with nothing to do goes while a match is played, and comes back", async t => {
+test("a helper with nothing to do goes even in the menu, and comes back", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const { helpers, came, ask } = setup();
+  const { came, ask } = setup();
   for (let n = 1; n <= 3; n++) ask(n);
   const [first, ...others] = FakeWorker.all;
   for (const worker of FakeWorker.all) worker.unpack();
-  // In the menu they are kept for the match to come.
-  t.mock.timers.tick(60_000);
-  assert.ok(FakeWorker.all.every(worker => worker.running));
-  helpers.play(true);
   // A picture now and then keeps one of them.
   for (let n = 4; n <= 6; n++) {
     t.mock.timers.tick(2_000);
@@ -209,17 +205,42 @@ test("a helper with nothing to do goes while a match is played, and comes back",
     first.unpack();
   }
   assert.ok(first.running && others.every(worker => !worker.running));
-  t.mock.timers.tick(5_000);
+  t.mock.timers.tick(4_999);
+  assert.ok(first.running);
+  t.mock.timers.tick(1);
   assert.ok(!first.running);
   ask(7);
   assert.equal(FakeWorker.all.length, 4);
   FakeWorker.all[3].unpack();
   await settle();
   assert.deepEqual(Object.values(came), [1, 2, 3, 4, 5, 6, 7]);
-  // Back in the menu, whoever is there stays.
-  helpers.play(false);
-  t.mock.timers.tick(60_000);
-  assert.ok(FakeWorker.all[3].running);
+  t.mock.timers.tick(5_000);
+  assert.ok(!FakeWorker.all[3].running);
+  assert.deepEqual(warnings, []);
+});
+
+test("a picture still being unpacked and one waiting for room both come through", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { helpers, came, ask } = setup();
+  // The game can have twelve pictures out at once. The last waits.
+  for (let n = 1; n <= 13; n++) ask(n);
+  const [a, b, c] = FakeWorker.all;
+  for (const worker of [a, b]) {
+    while (worker.orders.length) worker.unpack();
+  }
+  t.mock.timers.tick(5_000);
+  assert.ok(!a.running && !b.running && c.running);
+  while (c.orders.length) c.unpack();
+  t.mock.timers.tick(5_000);
+  assert.ok(!c.running);
+  assert.equal(FakeWorker.all.length, 3);
+  helpers.taken(Uint8Array.of(1));
+  assert.equal(FakeWorker.all.length, 4);
+  const next = FakeWorker.all[3];
+  assert.deepEqual(next.start, a.start);
+  next.unpack();
+  await settle();
+  assert.deepEqual(Object.values(came), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
   assert.deepEqual(warnings, []);
 });
 

@@ -62,26 +62,32 @@ mod page {
         static LINE: RefCell<Line> = RefCell::default();
     }
 
+    /// A request occupies the line until it finishes or is cancelled.
+    /// Leaving the match can drop the read future before HTTP returns.
+    pub struct Turn<'a>(&'a str);
+
+    impl Drop for Turn<'_> {
+        fn drop(&mut self) {
+            for file in LINE.with_borrow_mut(|line| line.settled(self.0)) {
+                file.wake();
+            }
+        }
+    }
+
     /// Wait until `asset` may be asked for.
-    pub async fn turn(asset: &str) {
+    #[must_use]
+    pub async fn turn(asset: &str) -> Turn<'_> {
         std::future::poll_fn(|context| {
             LINE.with_borrow_mut(|line| {
                 if line.may_go(asset) {
                     line.under_way += 1;
-                    return Poll::Ready(());
+                    return Poll::Ready(Turn(asset));
                 }
                 line.waiting.push(context.waker().clone());
                 Poll::Pending
             })
         })
-        .await;
-    }
-
-    /// Say that `asset` has come, or never will.
-    pub fn settled(asset: &str) {
-        for file in LINE.with_borrow_mut(|line| line.settled(asset)) {
-            file.wake();
-        }
+        .await
     }
 
     /// Whether nothing but `ahead` files that nobody waits for is under way.
@@ -97,7 +103,7 @@ mod page {
     }
 }
 
-pub use page::{open, quiet, settled, turn};
+pub use page::{open, quiet, turn};
 
 #[cfg(test)]
 mod tests {
@@ -145,14 +151,30 @@ mod tests {
         assert!(held.as_mut().poll(&mut context).is_pending());
         assert!(!quiet(0));
         for asset in ["menu/rome-1080.webp", "menu/wordmark.png"] {
-            bevy::tasks::block_on(turn(asset));
-            settled(asset);
+            drop(bevy::tasks::block_on(turn(asset)));
         }
         assert!(quiet(0));
-        assert!(held.as_mut().poll(&mut context).is_ready());
+        let std::task::Poll::Ready(request) = held.as_mut().poll(&mut context) else {
+            panic!("the painting and title have both come");
+        };
         // Somebody may wait for this one, unless it was fetched ahead.
         assert!(!quiet(0) && quiet(1));
-        settled(REST[0]);
+        drop(request);
+        assert!(quiet(0));
+    }
+
+    #[test]
+    fn leaving_during_an_http_read_frees_the_line_for_the_next_match() {
+        use std::future::{pending, Future};
+        open();
+        let mut read = Box::pin(async {
+            let _turn = turn(REST[0]).await;
+            pending::<()>().await;
+        });
+        let mut context = std::task::Context::from_waker(Waker::noop());
+        assert!(read.as_mut().poll(&mut context).is_pending());
+        assert!(!quiet(0));
+        drop(read);
         assert!(quiet(0));
     }
 

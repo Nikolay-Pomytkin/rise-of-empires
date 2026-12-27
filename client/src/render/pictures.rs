@@ -127,19 +127,6 @@ fn let_go(covers: Res<Covers>, mut events: MessageReader<AssetEvent<Image>>) {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-fn tell_helpers(
-    state: Res<State<crate::game_state::GameState>>,
-    loading: Res<super::MatchArtLoading>,
-    mut told: Local<bool>,
-) {
-    use super::decoding::Pressure;
-    let playing = Pressure::of(&state, &loading) == Pressure::Play;
-    if std::mem::replace(&mut *told, playing) != playing {
-        helpers::play(playing);
-    }
-}
-
 /// Reads PNG and WebP pictures.
 #[derive(TypePath)]
 struct PictureLoader {
@@ -185,11 +172,16 @@ impl PictureLoader {
     ) -> Result<(Image, Option<Cover>), ImageLoaderError> {
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).await?;
-        let kind = context.path().path().extension().and_then(OsStr::to_str);
-        let unpacked = helpers::unpack(&bytes, kind.unwrap_or_default(), settings, covered);
-        if let Some(unpacked) = unpacked.await {
-            super::decoding::turn(unpacked.texels()).await;
-            return Ok(unpacked.take_in(settings));
+        // Dropping the last handle can cancel this future. Once we give a
+        // worker a job, take its reply even if the match ends in between:
+        // dropping Unpacked gives the worker pool its place back.
+        if let Some(_held) = self.server.get_handle::<Image>(context.path()) {
+            let kind = context.path().path().extension().and_then(OsStr::to_str);
+            let unpacked = helpers::unpack(&bytes, kind.unwrap_or_default(), settings, covered);
+            if let Some(unpacked) = unpacked.await {
+                super::decoding::turn(unpacked.texels()).await;
+                return Ok(unpacked.take_in(settings));
+            }
         }
         super::decoding::turn(0).await;
         let mut file = bevy::asset::io::VecReader::new(bytes);
@@ -228,8 +220,6 @@ pub(super) struct PicturePlugin;
 impl Plugin for PicturePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Covers>().add_systems(Last, let_go);
-        #[cfg(target_arch = "wasm32")]
-        app.add_systems(Update, tell_helpers);
     }
 
     /// The engine registers its own loader when it finishes, and the last one
