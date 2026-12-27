@@ -152,13 +152,16 @@ fn files_on(
     settings: &Settings,
 ) -> Vec<String> {
     let mut files = art.climate_files(climates);
-    files.extend(art.work_files(culture));
+    files.extend(art.builder_files(culture, settings.tutorial_offered));
     files.extend(leader.map(|leader| format!("sprites/portraits/leader_{}.png", leader.0)));
     files.extend(["sprites/doodads/shore.png", "menu/pause.png"].map(str::to_owned));
     files.extend(art.detail_files(culture, climates));
     files.extend(crate::ui::first_unit_icons(BuildingType::TownCenter));
     files.extend(crate::ui::first_build_icons());
     files.extend(crate::sound::first_files(settings));
+    if settings.tutorial_offered {
+        files.extend(art.work_files(culture));
+    }
     files.extend(art.building_files(culture));
     files.push("sprites/combat.png".to_owned());
     files
@@ -207,7 +210,7 @@ fn stop(mut ahead: ResMut<Ahead>) {
 
 /// Whether the browser asks its pages to spare the player's data.
 #[cfg(target_arch = "wasm32")]
-pub fn saves_data() -> bool {
+pub(crate) fn saves_data() -> bool {
     let get = |from: &wasm_bindgen::JsValue, what: &str| js_sys::Reflect::get(from, &what.into());
     let asks = web_sys::window()
         .and_then(|window| get(&window.navigator(), "connection").ok())
@@ -304,6 +307,38 @@ mod tests {
     }
 
     #[test]
+    fn the_menu_fetches_the_first_worksites_before_later_jobs() {
+        let mut app = menu(seasoned());
+        app.update();
+        let art = app.world().resource::<ArtAssets>();
+        let tutorial = files_on(
+            &Biome::ALL,
+            art,
+            Culture::European,
+            None,
+            &Settings::default(),
+        );
+        let before_icons = tutorial.iter().take_while(|file| *file != "menu/pause.png");
+        assert!(before_icons.clone().any(|path| path.contains("_fall_base")));
+        assert!(before_icons.clone().any(|path| path.contains("_mine_base")));
+        assert!(!before_icons.clone().any(|path| path.contains("scaffold")));
+        for culture in Culture::ALL {
+            let files = files_on(&Biome::ALL, art, culture, None, &seasoned());
+            let at = |name: &str| files.iter().position(|file| file.contains(name)).unwrap();
+            for early in [
+                "_saw_base",
+                "_hammer_team",
+                "scaffold_foundation_2",
+                "scaffold_frame_3",
+            ] {
+                assert!(at(early) < at("_mine_base"));
+                assert!(at(early) < at("_fall_base"));
+                assert_eq!(files.iter().filter(|file| file.contains(early)).count(), 1);
+            }
+        }
+    }
+
+    #[test]
     fn files_come_a_few_at_a_time_once_the_menu_is_there() {
         let mut app = menu(seasoned());
         for _ in 0..3 {
@@ -339,10 +374,10 @@ mod tests {
         app.update();
         line::open();
         // The next painting is on its way.
-        bevy::tasks::block_on(line::turn("menu/rome-1080.webp"));
+        let painting = bevy::tasks::block_on(line::turn("menu/rome-1080.webp"));
         app.update();
         assert!(asked(&app).is_empty());
-        line::settled("menu/rome-1080.webp");
+        drop(painting);
         app.update();
         assert_eq!(asked(&app).len(), AT_ONCE);
     }
