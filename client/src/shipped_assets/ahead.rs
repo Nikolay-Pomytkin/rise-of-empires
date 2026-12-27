@@ -207,7 +207,7 @@ fn stop(mut ahead: ResMut<Ahead>) {
 
 /// Whether the browser asks its pages to spare the player's data.
 #[cfg(target_arch = "wasm32")]
-fn saves_data() -> bool {
+pub fn saves_data() -> bool {
     let get = |from: &wasm_bindgen::JsValue, what: &str| js_sys::Reflect::get(from, &what.into());
     let asks = web_sys::window()
         .and_then(|window| get(&window.navigator(), "connection").ok())
