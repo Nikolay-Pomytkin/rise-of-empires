@@ -208,6 +208,9 @@ pub struct SavedMatch {
     pub command_sequence: u64,
     pub dropped_late: u64,
     pub seen: SavedSeen,
+    /// Older matches had no caches. Do not introduce any under a town.
+    #[serde(default)]
+    pub ruins: Vec<shared::Ruin>,
     pub opponents: Vec<SavedOpponent>,
     /// How much path searching each player's units are behind by
     /// ([`PathWork`]). A match saved before there was such a thing has none.
@@ -363,6 +366,7 @@ impl SimRuntime {
             command_sequence,
             dropped_late,
             seen: world.resource::<Exploration>().saved(),
+            ruins: world.resource::<crate::Ruins>().0.clone(),
             opponents: world.resource::<AiPlayers>().saved(),
             path_work: world.resource::<PathWork>().saved(),
             entities,
@@ -404,6 +408,18 @@ impl SimRuntime {
                 .map_err(RestoreError::Damaged)?;
             world.insert_resource(encounter.clone());
         }
+
+        let mut ruins = world.resource_mut::<crate::Ruins>();
+        if !saved.ruins.is_empty()
+            && !ruins
+                .0
+                .iter()
+                .map(|r| r.tile)
+                .eq(saved.ruins.iter().map(|r| r.tile))
+        {
+            return Err(RestoreError::OtherWorld);
+        }
+        ruins.0.clone_from(&saved.ruins);
 
         // Neither a queued level nor another building's upgrade can unlock
         // a project. Each project may appear only once across all Libraries.

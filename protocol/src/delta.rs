@@ -50,6 +50,8 @@ pub struct SnapshotDelta {
     /// the next is in `changed` every tick, and here only when it starts on
     /// one.
     pub waiting: Vec<WaitingOrders>,
+    /// At most ten sites. Sent only on pickup or discovery of an empty site.
+    pub ruins: Option<Vec<shared::Ruin>>,
     pub sim_digest: u64,
     /// `WorldSnapshot::compute_hash` of the snapshot this delta produces,
     /// on the ticks the sender chooses to include it. A receiver whose own
@@ -185,6 +187,7 @@ pub fn diff(prev: &WorldSnapshot, next: &WorldSnapshot) -> SnapshotDelta {
         removed,
         players,
         market: (prev.market != next.market).then_some(next.market),
+        ruins: (prev.ruins != next.ruins).then(|| next.ruins.clone()),
         missiles: (prev.missiles != next.missiles).then(|| next.missiles.clone()),
         waiting: waiting_changes(&prev.waiting, &next.waiting),
         sim_digest: next.sim_digest,
@@ -263,6 +266,9 @@ pub fn apply(snapshot: &mut WorldSnapshot, delta: SnapshotDelta) {
     }
     if let Some(market) = delta.market {
         snapshot.market = market;
+    }
+    if let Some(ruins) = delta.ruins {
+        snapshot.ruins = ruins;
     }
     for unit in delta.waiting {
         let place = snapshot
@@ -697,6 +703,53 @@ mod tests {
     }
 
     #[test]
+    fn a_visit_changes_the_ruins_over_the_wire_once() {
+        let (mut runtime, base) = SimRuntime::start_skirmish(
+            20,
+            7,
+            &SkirmishSetup {
+                map: shared::MapKind::Open,
+                extra_humans: 1,
+                ..Default::default()
+            },
+        );
+        runtime.capture_snapshot();
+        let before = runtime.get_snapshot().unwrap().clone();
+        assert!(diff(&before, &before).ruins.is_none());
+        let (target_x, target_z) = before.ruins[0].at();
+        runtime.enqueue_for_next_tick(
+            PlayerId(1),
+            1,
+            vec![GameCommand::Move {
+                entities: vec![base.citizens[0]],
+                target_x,
+                target_z,
+                facing: None,
+            }],
+        );
+        for _ in 0..500 {
+            runtime.step();
+            if runtime.get_snapshot().unwrap().ruins[0].pickup.is_some() {
+                break;
+            }
+        }
+        let mut after = runtime.get_snapshot().unwrap().clone();
+        assert_eq!(after.ruins[0].pickup.unwrap().player, PlayerId(1));
+        let (client, _) = sent(&before, &after);
+        same(&client, &after);
+        runtime.step();
+        assert!(diff(&client, runtime.get_snapshot().unwrap())
+            .ruins
+            .is_none());
+        // Only the memory of the other seat changes.
+        after.ruins[0].pickup.as_mut().unwrap().witnesses |= 2;
+        assert_ne!(client.compute_hash(), after.compute_hash());
+        same(&sent(&client, &after).0, &after);
+        let keyframe = crate::decode(&crate::encode(&after)).unwrap();
+        same(&keyframe, &after);
+    }
+
+    #[test]
     fn missile_orders_and_countdowns_travel_with_the_match() {
         use shared::{GameCommand, Silo, SiloState, Strike};
         let before = a_world();
@@ -913,6 +966,34 @@ mod tests {
             assert_eq!(client.compute_hash(), after.compute_hash(), "edit {i}");
             assert_ne!(client.compute_hash(), before.compute_hash(), "edit {i}");
         }
+    }
+
+    #[test]
+    fn a_town_bell_walk_entry_and_release_are_carried() {
+        let (mut runtime, bases) = SimRuntime::start_match(20, 5, &two_humans_and_a_computer());
+        runtime.capture_snapshot();
+        let mut client = runtime.get_snapshot().unwrap().clone();
+        let city = bases[0].town_center;
+        runtime.enqueue_commands(vec![
+            StampedCommand::new(1, PlayerId(1), 1, GameCommand::TownBell { city }),
+            StampedCommand::new(60, PlayerId(1), 2, GameCommand::AllClear { city }),
+        ]);
+        let mut stages = Vec::new();
+        for _ in 0..60 {
+            runtime.step();
+            let server = runtime.get_snapshot().unwrap();
+            client = sent(&client, server).0;
+            same(&client, server);
+            let citizen = client
+                .entities
+                .iter()
+                .find(|e| e.id == bases[0].citizens[0])
+                .unwrap();
+            stages.push(citizen.citizen.as_ref().unwrap().activity);
+        }
+        stages.dedup();
+        use shared::CitizenActivity::*;
+        assert_eq!(stages, [ToShelter, Sheltered, Idle]);
     }
 
     #[test]

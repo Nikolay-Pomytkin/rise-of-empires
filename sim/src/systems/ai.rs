@@ -879,6 +879,7 @@ struct WorldView {
     buildings: Vec<BuildingView>,
     nodes: Vec<NodeView>,
     rares: Vec<RareView>,
+    ruins: Vec<Occupant>,
     /// The town center each player began with, whoever holds it now, of
     /// those still playing: in a match won by capitals, what puts them out.
     capitals: BTreeMap<PlayerId, EntityId>,
@@ -979,7 +980,7 @@ pub fn ai_system(
     squadrons: air::AiSquadrons,
     buildings: AiBuildings,
     nodes: AiNodes,
-    rares: Res<MapRares>,
+    (rares, ruins): (Res<MapRares>, Res<crate::Ruins>),
     // (Together only because a system takes sixteen at most.)
     (exploration, modifiers): (Res<Exploration>, Res<PlayerModifiers>),
     // Derived from the map alone, so not part of the state.
@@ -1042,6 +1043,13 @@ pub fn ai_system(
             continue;
         }
         let mut view = controller.mind.intel.view(player, &world, &sight);
+        view.ruins.extend(
+            ruins
+                .0
+                .iter()
+                .filter(|r| rules.explored.is_some_and(|seen| seen.has(r.tile)))
+                .filter_map(|r| r.ground(player)),
+        );
         // Thousands, and the same for everyone: lent, not copied.
         std::mem::swap(&mut view.nodes, &mut world.nodes);
         std::mem::swap(&mut view.rares, &mut world.rares);
@@ -1313,7 +1321,7 @@ fn decide(
                 *turn.crew.entry(building).or_default() += 1;
                 *turn.mending.entry(building).or_default() += 1;
             }
-            None => {}
+            Some(Task::Shelter { .. }) | None => {}
         }
     }
 
@@ -4881,6 +4889,13 @@ impl<'a> Turn<'a> {
                         claimed: false,
                     }),
             )
+            .chain(
+                self.view
+                    .ruins
+                    .iter()
+                    .copied()
+                    .filter(|r| near_a_town(r.x, r.z)),
+            )
             .chain(self.laid.iter().map(|laid| laid.ground))
             .collect()
     }
@@ -4970,7 +4985,7 @@ impl<'a> Turn<'a> {
                     }
                     if free_standing
                         && occupants.iter().any(|o| match o.kind {
-                            OccupantKind::Resource(_) | OccupantKind::Rare => {
+                            OccupantKind::Resource(_) | OccupantKind::Rare | OccupantKind::Ruin => {
                                 tidy && shared::distance(o.x, o.z, x as f32, z as f32) < NODE_MARGIN
                             }
                             // Two squares are closer than the gap when their

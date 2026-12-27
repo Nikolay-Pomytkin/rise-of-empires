@@ -194,6 +194,8 @@ pub enum OccupantKind {
     Resource(ResourceType),
     /// A rare resource site: nothing is built on it, but it stops no one.
     Rare,
+    /// Walkable like a rare site, but no merchants camp around it.
+    Ruin,
 }
 
 /// Something on the map a new building may not overlap, and that some

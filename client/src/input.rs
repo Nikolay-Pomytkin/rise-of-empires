@@ -544,7 +544,12 @@ pub fn handle_pointer(
             if !selection.is_empty() {
                 let (target, facing) = match formation {
                     Some((center, facing)) => (center, Some([facing.x, facing.y])),
-                    None => (press.grid, None),
+                    None => {
+                        let cache = session.current.as_ref().and_then(|snapshot| {
+                            crate::rare_sites::ruin_at(snapshot, me, fog.as_deref(), press.grid)
+                        });
+                        (cache.unwrap_or(press.grid), None)
+                    }
                 };
                 travel_hint(&mut session, &selection.selected, target, fog.as_deref());
                 let order = GameCommand::Move {
@@ -621,8 +626,13 @@ pub fn handle_pointer(
                 match (placement.wall_from, snapped) {
                     (None, Some(start)) => placement.wall_from = Some(start),
                     (Some(start), Some(end)) => {
-                        let preview =
-                            crate::render::walls::wall_preview(&session, me, Some(start), grid);
+                        let preview = crate::render::walls::wall_preview(
+                            &session,
+                            me,
+                            Some(start),
+                            grid,
+                            fog.as_deref(),
+                        );
                         if preview.problem.is_none() && !preview.plan.is_empty() {
                             let wall = GameCommand::BuildWall {
                                 builders: selection.selected.clone(),
@@ -655,6 +665,7 @@ pub fn handle_pointer(
                     selection.active_player,
                     building,
                     step,
+                    fog.as_deref(),
                 )
                 .is_some()
                 {

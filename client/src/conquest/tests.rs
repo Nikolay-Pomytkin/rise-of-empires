@@ -153,25 +153,30 @@ fn an_older_checkpoint_keeps_its_geography_and_regains_the_campaign_limits() {
     let mut plan = run.pending().unwrap();
     assert_eq!(plan.setup.geography, shared::Geography::Varied);
     plan.setup.geography = shared::Geography::Original;
-    let mut sim = plan.start(DEFAULT_TICK_RATE).unwrap().save().unwrap();
-    // Earlier checkpoints omitted both new fields from each setup.
-    let setup = ron::to_string(&sim.setup)
+    let sim = plan.start(DEFAULT_TICK_RATE).unwrap().save().unwrap();
+    // Earlier checkpoints omitted ruins and both new fields from each setup.
+    let older = ron::to_string(&sim)
         .unwrap()
         .replace(
             &format!("rules:{},", ron::to_string(&sim.setup.rules).unwrap()),
             "",
         )
-        .replace(",geography:Original", "");
-    sim.setup = ron::from_str(&setup).unwrap();
-    assert_eq!(sim.setup.rules, shared::MatchRules::default());
-    sim.encounter.as_mut().unwrap().setup = sim.setup.clone();
+        .replace(",geography:Original", "")
+        .replace(
+            &format!("ruins:{},", ron::to_string(&sim.ruins).unwrap()),
+            "",
+        );
+    assert!(
+        !older.contains("ruins:") && !older.contains("rules:") && !older.contains("geography:")
+    );
     let save = SaveBody {
-        sim,
+        sim: ron::from_str(&older).unwrap(),
         view: default(),
     };
     let mut session = SimSession::default();
     session.start_saved(run.resume(save).unwrap().unwrap());
     assert_eq!(session.info.as_ref().unwrap().setup(), &plan.setup);
+    assert!(session.current.as_ref().unwrap().ruins.is_empty());
     session.enqueue(GameCommand::ReachAge {
         age: shared::AgeId::new("industrial_age"),
     });
@@ -204,7 +209,22 @@ fn a_reloaded_capital_defense_returns_to_the_interrupted_turn() {
     assert_eq!(plan.setup.rulers[0].as_ref(), Some(&run.ruler));
     let mut original = SimSession::default();
     original.start_saved(run.start().unwrap());
+    let city = original.current.as_ref().unwrap().players[0]
+        .capital
+        .unwrap();
+    original.enqueue(GameCommand::TownBell { city });
     original.advance(0.25, 5);
+    let before = original.current.as_ref().unwrap();
+    assert!(!before.ruins.is_empty());
+    assert!(before.entities.iter().any(|e| {
+        e.owner == Some(PlayerId::PLAYER_1)
+            && e.citizen.as_ref().is_some_and(|c| {
+                matches!(
+                    c.activity,
+                    shared::CitizenActivity::ToShelter | shared::CitizenActivity::Sheltered
+                )
+            })
+    }));
     let save = SaveBody {
         view: SavedView::default(),
         sim: original.runtime.as_mut().unwrap().save().unwrap(),
@@ -213,6 +233,10 @@ fn a_reloaded_capital_defense_returns_to_the_interrupted_turn() {
         world.reopen(run.clone());
         let mut session = SimSession::default();
         session.start_saved(run.resume(save.clone()).unwrap().unwrap());
+        assert_eq!(
+            session.current.as_ref().unwrap().compute_hash(),
+            before.compute_hash()
+        );
         let loser = if winner == PlayerId(2) {
             PlayerId::PLAYER_1
         } else {

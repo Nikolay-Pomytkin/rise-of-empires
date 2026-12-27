@@ -122,6 +122,7 @@ impl bevy_app::Plugin for SimPlugin {
             .insert_resource(EntityIdGenerator::default())
             .insert_resource(world::MapNodes::default())
             .insert_resource(world::MapRares::default())
+            .insert_resource(Ruins::default())
             .insert_resource(GameData::default())
             .insert_resource(world::Goals::default())
             .insert_resource(PlayerModifiers::default())
@@ -186,7 +187,12 @@ impl bevy_app::Plugin for SimPlugin {
                     systems::find_work_system,
                     // What everyone sees from where they now stand, then
                     // where the exploring scouts go next.
-                    (systems::exploration_system, systems::explore_system).chain(),
+                    (
+                        systems::visit_ruins,
+                        systems::exploration_system,
+                        systems::explore_system,
+                    )
+                        .chain(),
                     // Blows land, a fallen city changes hands, foundations of
                     // wonders finished elsewhere fall, the dead are removed,
                     // and then who is out of the match is settled.
@@ -205,6 +211,7 @@ impl bevy_app::Plugin for SimPlugin {
                             .run_if(fighting_allowed),
                         systems::wonder_system,
                         systems::death_system,
+                        systems::town_bell_system,
                         systems::victory_system,
                         systems::silo_system,
                         // Then goals reached by those still playing pay.

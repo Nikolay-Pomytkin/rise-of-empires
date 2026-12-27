@@ -66,6 +66,12 @@ fn peace_allows_preparation_but_rejects_launches_through_the_last_tick() {
     game.sim_world_mut().get_player_mut(ME).unwrap().resources = ResourceBundle::splat(5000);
     order(&mut game, ME, GameCommand::PrepareMissile { silo });
     let (x, z) = bases[0].start;
+    let city = bases[0].town_center;
+    let sheltered = bases[0].citizens[0];
+    order(&mut game, ME, GameCommand::TownBell { city });
+    super::combat::until(&mut game, 100, |game| {
+        entity(game, sheltered).unwrap().inside == Some(city)
+    });
     let shot = launch(silo, (x as i32, z as i32), false);
     let last = setup.rules.peace.ticks(20);
     game.world_mut()
@@ -79,6 +85,21 @@ fn peace_allows_preparation_but_rejects_launches_through_the_last_tick() {
     order(&mut game, ME, shot);
     assert_eq!(snapshot(&game).missiles.fired, 1);
     assert_eq!(snapshot(&game).missiles.strikes.len(), 1);
+
+    // The bell works throughout peace. After it ends the city's ordinary
+    // armour bonus does not soften a missile, but those inside are safe.
+    let exposed = spawn_unit_at(&mut game, UnitType::Citizen, ME, (x + 4., z));
+    let before = hp(&game, city).unwrap();
+    let inside_hp = hp(&game, sheltered);
+    step(&mut game, (WARNING_SECONDS * 20) as u32);
+    assert_eq!(
+        hp(&game, city),
+        Some(before.saturating_sub(BLAST_DAMAGE).max(city_floor(before)))
+    );
+    assert_eq!(hp(&game, exposed), None);
+    assert_eq!(hp(&game, sheltered), inside_hp);
+    order(&mut game, ME, GameCommand::AllClear { city });
+    assert_eq!(entity(&game, sheltered).unwrap().inside, None);
 }
 
 #[test]

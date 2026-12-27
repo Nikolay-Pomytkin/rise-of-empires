@@ -464,6 +464,12 @@ pub enum GameCommand {
         target: (i32, i32),
         confirm_final: bool,
     },
+
+    /// Call nearby citizens to shelter in this finished, settled city.
+    TownBell { city: EntityId },
+
+    /// Release the citizens in this city and call off those on the way.
+    AllClear { city: EntityId },
 }
 
 /// How far a soldier goes after an enemy it takes on by itself: one that

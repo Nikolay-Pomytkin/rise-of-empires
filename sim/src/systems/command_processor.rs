@@ -105,7 +105,7 @@ pub fn process_commands(
         mut traders,
         mut regions,
         mut campers,
-        map_rares,
+        (map_rares, mut ruins),
         roads,
         requirements,
         everyone,
@@ -133,7 +133,7 @@ pub fn process_commands(
         // Derived from the map alone, so not part of the state.
         Local<Option<LandRegions>>,
         Query<(&SimEntity, &Owner, &mut Merchant)>,
-        Res<MapRares>,
+        (Res<MapRares>, ResMut<crate::Ruins>),
         Res<Roads>,
         Res<Requirements>,
         // Every unit alive, wherever it is, for what a building requires.
@@ -685,7 +685,7 @@ pub fn process_commands(
                         });
                     let laid = laid_this_tick.iter().map(|laid| match laid.occupant.kind {
                         OccupantKind::Building(kind) => (kind, laid.occupant.owner, false),
-                        OccupantKind::Resource(_) | OccupantKind::Rare => {
+                        OccupantKind::Resource(_) | OccupantKind::Rare | OccupantKind::Ruin => {
                             (BuildingType::TownCenter, None, false)
                         }
                     });
@@ -704,6 +704,7 @@ pub fn process_commands(
                     &buildings,
                     &nodes,
                     &map_rares,
+                    (&ruins, player, exploration.of(player)),
                     &claimed,
                     &laid_this_tick,
                 );
@@ -888,6 +889,7 @@ pub fn process_commands(
                     &buildings,
                     &nodes,
                     &map_rares,
+                    (&ruins, player, exploration.of(player)),
                     &claimed,
                     &laid_this_tick,
                 );
@@ -1127,6 +1129,38 @@ pub fn process_commands(
                 }
                 if state.spend(&fitting.cost) {
                     state.gate_upgrades.push(upgrade);
+                }
+            }
+
+            GameCommand::TownBell { city } | GameCommand::AllClear { city } => {
+                let Some((entity, at, _)) = super::bell::town(&sim_world, &buildings, city, player)
+                else {
+                    continue;
+                };
+                if matches!(command, GameCommand::AllClear { .. }) {
+                    commands.entity(entity).insert(super::bell::AllClear);
+                    continue;
+                }
+                commands.entity(entity).remove::<super::bell::AllClear>();
+                let held = inside.iter().filter(|(_, _, _, i, ..)| i.0 == city).count();
+                for citizen in super::bell::call(
+                    &sim_world,
+                    &game_data,
+                    &territory,
+                    regions.get_or_insert_with(|| map.0.land_regions()),
+                    &buildings,
+                    &mut units,
+                    player,
+                    city,
+                    &at,
+                    held,
+                    &tick_scheduler,
+                ) {
+                    if let Ok(mut fighter) = fighters.get_mut(citizen) {
+                        fighter.stand_down();
+                    }
+                    commands.entity(citizen).remove::<(Garrisoning, Facing)>();
+                    book.clear(citizen, &queues);
                 }
             }
 
@@ -1714,6 +1748,9 @@ pub fn process_commands(
             }
         }
     }
+    for laid in laid_this_tick {
+        ruins.clear_under(laid.occupant, current_tick);
+    }
     book.write_back(&mut commands);
 }
 
@@ -1794,6 +1831,7 @@ fn occupants_now(
     buildings: &Buildings,
     nodes: &Query<(&SimEntity, &SimPosition, &ResourceNode)>,
     rares: &MapRares,
+    (ruins, player, seen): (&crate::Ruins, PlayerId, Option<&super::Seen>),
     claimed: &std::collections::BTreeSet<EntityId>,
     laid_this_tick: &[PlacedBuilding],
 ) -> Vec<Occupant> {
@@ -1818,6 +1856,14 @@ fn occupants_now(
             claimed: false,
         }))
         .collect();
+    // Even a wall's route must not disclose an unexplored cache.
+    occupants.extend(
+        ruins
+            .0
+            .iter()
+            .filter(|site| seen.is_some_and(|seen| seen.has(site.tile)))
+            .filter_map(|site| site.ground(player)),
+    );
     occupants.extend(laid_this_tick.iter().map(|laid| laid.occupant));
     occupants
 }

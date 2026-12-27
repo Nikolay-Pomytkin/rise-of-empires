@@ -147,7 +147,7 @@ impl Field {
         let session = self.app.world().non_send::<SimSession>();
         let fits = |tile: IVec2| {
             let step = tile * shared::GRID_STEPS;
-            crate::render::placement_problem(session, ME, BuildingType::Farm, step).is_none()
+            crate::render::placement_problem(session, ME, BuildingType::Farm, step, None).is_none()
         };
         let mut sites: Vec<IVec2> = Vec::new();
         for at in (-7..=7).flat_map(|x| (-7..=7).map(move |z| IVec2::new(x, z))) {

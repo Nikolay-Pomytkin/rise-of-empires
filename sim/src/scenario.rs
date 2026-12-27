@@ -13,6 +13,8 @@ use crate::world::{EntityIdGenerator, SimWorld, WorldMap};
 use crate::TickConfig;
 
 mod groves;
+mod ruins;
+pub(crate) use ruins::place_ruins;
 mod shares;
 mod starts;
 use groves::forest_offsets;
