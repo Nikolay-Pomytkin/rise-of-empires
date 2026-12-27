@@ -72,8 +72,8 @@ export class Sink {
     const buffer = this.clips.get(key)?.buffer;
     if (!this.ready() || !buffer) return;
     const voice = new Voice(this, buffer, volume, pan, speed);
-    // Skirmish accents are stereo, but like alerts they expire on hide.
-    voice.transient ||= key.startsWith("skirmish_");
+    // The battle bed and skirmish accents expire on hide, even in stereo.
+    voice.transient ||= key === "ranks" || key.startsWith("skirmish_");
     this.voices.add(voice);
     return voice;
   }

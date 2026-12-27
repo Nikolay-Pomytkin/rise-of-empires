@@ -63,6 +63,8 @@ pub(crate) struct Feedback {
     replaced: BTreeSet<EntityId>,
     /// Local input only. Coalesce a frame of orders into one acknowledgement.
     pub(crate) orders: u64,
+    /// A spokesperson for the last local unit order, for audio only.
+    pub(crate) reply: Option<(EntityId, crate::sound::Cue)>,
     /// Include attacks queued with Shift. The marker on a target misses
     /// attack-moves and can outlast the click that raised it.
     pub(crate) attack_orders: u64,
@@ -114,6 +116,7 @@ impl Feedback {
     pub(crate) fn issued(&mut self, command: &GameCommand, world: Option<&WorldSnapshot>) {
         use GameCommand::*;
         self.orders = self.orders.wrapping_add(1);
+        self.reply = crate::sound::Cue::reply_to(command);
         if matches!(
             command,
             Attack { .. }

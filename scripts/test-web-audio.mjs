@@ -74,7 +74,7 @@ test("no audio before input, pending decodes cannot revive a forgotten clip", as
 test("a tab switch drops old effects, preserves music and recovers from a late suspend", async () => {
   const sink = setup();
   window.dispatchEvent(new Event("keydown"));
-  for (const [key, channels] of [["order", 1], ["hearth", 2], ["skirmish_a", 2]]) {
+  for (const [key, channels] of [["order", 1], ["hearth", 2], ["skirmish_a", 2], ["ranks", 2], ["voice_romans_move", 1]]) {
     sink.prepare(key, Uint8Array.of(1));
     sink.ctx.decodes.at(-1).resolve({ numberOfChannels: channels });
   }
@@ -82,6 +82,10 @@ test("a tab switch drops old effects, preserves music and recovers from a late s
   const track = sink.play("hearth", 1, 0, 1);
   const accent = sink.play("skirmish_a", 1, 0, 1);
   const order = sink.play("order", 1, 0, 1);
+  const reply = sink.play("voice_romans_move", 0.35, 0, 1);
+  const field = sink.play("ranks", 0.2, 0, 1);
+  assert.equal(reply.source.playbackRate.value, 1);
+  assert.equal(field.panner, undefined);
   assert.equal(track.panner, undefined);
   assert.equal(accent.panner, undefined);
   document.hidden = true;
@@ -89,6 +93,8 @@ test("a tab switch drops old effects, preserves music and recovers from a late s
   assert.equal(sink.ready(), false);
   assert.ok(order.finished());
   assert.ok(accent.finished());
+  assert.ok(field.finished());
+  assert.ok(reply.finished());
   assert.equal(sink.play("order", 1, 0, 1), undefined);
   document.hidden = false;
   document.dispatchEvent(new Event("visibilitychange"));

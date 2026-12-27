@@ -43,6 +43,95 @@ const fn bed(file: &'static str, gain: f32, seconds: f32) -> Bed {
     }
 }
 
+impl Bed {
+    fn play(&self, playing: &mut Vec<(Voice, f32)>, out: &mut Output, dt: f32, gain: f32) {
+        for (_, age) in playing.iter_mut() {
+            *age += dt;
+        }
+        playing.retain(|(voice, _)| !voice.finished());
+        if gain <= 0.0 {
+            playing.clear();
+            return;
+        }
+        // The files begin with a few silent milliseconds.
+        if playing.iter().all(|(_, age)| *age >= self.seconds - JOIN) {
+            playing.extend(
+                out.play(self.file, gain, 0.0, 1.0)
+                    .map(|voice| (voice, 0.0)),
+            );
+        }
+        for (voice, _) in playing.iter() {
+            voice.set_volume(gain);
+        }
+    }
+}
+
+/// The ranks behind the individual blows. Like the land this is stereo
+/// ambience, but an alarm or even an impact on its own tells us nothing
+/// about whether there are troops fighting in view.
+pub(super) const RANKS: Bed = bed("ranks", 0.58, 19.0);
+
+#[derive(Default)]
+pub(super) struct Battlefield {
+    playing: Vec<(Voice, f32)>,
+    since: Option<f32>,
+    strength: f32,
+    level: f32,
+}
+
+impl Battlefield {
+    pub(super) fn observe(&mut self, dt: f32, requests: &Requests) {
+        // Only blows and launches already admitted by fog and camera.
+        // A volley in a single half-second counts as one exchange.
+        let near = requests
+            .best
+            .iter()
+            .filter_map(|(cue, source)| {
+                matches!(
+                    cue,
+                    Cue::Spear
+                        | Cue::Clash
+                        | Cue::Bayonet
+                        | Cue::Bow
+                        | Cue::Sling
+                        | Cue::Siege
+                        | Cue::Gun
+                        | Cue::Burst
+                        | Cue::Shot
+                        | Cue::Cannon
+                        | Cue::Tank
+                )
+                .then_some(source.volume)
+            })
+            .fold(0.0, f32::max);
+        self.since = self.since.map(|age| age + dt).filter(|&age| age < 2.5);
+        if self.since.is_none() {
+            self.strength = 0.0;
+        }
+        if near > 0.0 && self.since.is_none_or(|age| age >= 0.5) {
+            if self.since.is_some() {
+                self.strength = near.min(1.0);
+            }
+            self.since = Some(0.0);
+        }
+        self.level += (self.strength - self.level) * (1.0 - (-dt / 0.55).exp());
+    }
+
+    pub(super) fn wants(&self) -> bool {
+        self.strength > 0.0
+    }
+
+    pub(super) fn play(&mut self, out: &mut Output, dt: f32, settings: &Settings, scale: f32) {
+        // If the download missed this fight, never start its tail in peace.
+        let level = if self.level < FAINT || (!self.wants() && self.playing.is_empty()) {
+            0.0
+        } else {
+            self.level * settings.master_volume * settings.ambience_volume * RANKS.gain * scale
+        };
+        RANKS.play(&mut self.playing, out, dt, level);
+    }
+}
+
 /// Below this a bed is not worth playing, or fetching.
 const FAINT: f32 = 0.0015;
 /// Seconds between looks at what is under the camera.
@@ -297,23 +386,13 @@ impl Nature {
         for (i, bed) in BEDS.iter().enumerate() {
             let step = 1.0 - (-dt / FOLLOW).exp();
             self.level[i] += (self.wanted[i] - self.level[i]) * step;
-            let playing = &mut self.playing[i];
-            for (_, age) in playing.iter_mut() {
-                *age += dt;
-            }
-            playing.retain(|(voice, _)| !voice.finished());
-            let gain = volume * bed.gain * self.level[i];
-            if gain <= FAINT * volume {
-                playing.clear();
-                continue;
-            }
-            // The files begin with a few silent milliseconds.
-            if playing.iter().all(|(_, age)| *age >= bed.seconds - JOIN) {
-                playing.extend(out.play(bed.file, gain, 0.0, 1.0).map(|voice| (voice, 0.0)));
-            }
-            for (voice, _) in playing.iter() {
-                voice.set_volume(gain);
-            }
+            let weight = bed.gain * self.level[i];
+            let gain = if weight <= FAINT {
+                0.0
+            } else {
+                volume * weight
+            };
+            bed.play(&mut self.playing[i], out, dt, gain);
         }
     }
 
@@ -339,6 +418,32 @@ impl Nature {
 mod tests {
     use super::*;
     use shared::{EntityId, MapKind};
+
+    #[test]
+    fn the_field_follows_repeated_visible_blows_and_fades_in_quiet() {
+        let mut field = Battlefield::default();
+        let mut requests = Requests::default();
+        requests.notify(Cue::Siren);
+        requests.notify(Cue::Blast);
+        field.observe(0.5, &requests);
+        let listener = above(0., 0., 1.);
+        assert!(listener.source(Vec2::splat(1000.)).is_none());
+        requests.offer(Cue::Bow, listener.source(Vec2::new(320., 0.)).unwrap());
+        field.observe(0.5, &requests);
+        field.observe(0.1, &requests);
+        assert!(!field.wants(), "one volley");
+        field.observe(0.5, &requests);
+        assert_eq!(field.strength, 0.75);
+        requests.best.clear();
+        for _ in 0..30 {
+            field.observe(0.25, &requests);
+        }
+        assert!(!field.wants());
+        assert!(field.level < FAINT);
+        requests.notify(Cue::Clash);
+        field.observe(0.25, &requests);
+        assert!(!field.wants(), "fresh start");
+    }
 
     fn above(x: f32, z: f32, zoom: f32) -> Listener {
         Listener {

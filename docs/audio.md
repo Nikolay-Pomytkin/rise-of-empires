@@ -1,5 +1,7 @@
 # Sound and music
 
+[Hear all nine empires in 36 seconds](companies.mp3). This is a staged sampler through the desktop mixer. The Last Ferry plays underneath. From 0:02, a unit answers every three seconds, in order from the British, Chinese, French, Greeks, Japanese, Koreans, Romans, Russians and Spanish. Bows and spears join at 0:21, followed by the ranks behind them. In a match you hear only your own empire's replies.
+
 [Listen to 66 seconds of a match](audio-preview.mp3). Computers play it, and it runs through the desktop mixer at the default settings. Nobody clicks, so no orders are heard. The recording is turned up, with half a second across each join.
 
 | Time | Listen for |
@@ -11,7 +13,7 @@
 
 ## Playing a match
 
-**Settings → Audio** is available from the main menu and pause screen. Master starts at 72%, Music at 50%, Effects at 80% and Ambience at 55%. Effects includes news, orders, weapons and troops on the move. Ambience covers work and nature. Mute preserves all four levels. The browser needs a click, tap or key press before it can play audio.
+**Settings → Audio** is available from the main menu and pause screen. Master starts at 72%, Music at 50%, Effects at 80% and Ambience at 55%. Effects includes news, orders, unit voices, weapons and troops on the move. Ambience covers work, nature and the distant sounds of battle. Mute preserves all four levels. The browser needs a click, tap or key press before it can play audio.
 
 Use the play button beside a slider to hear that channel at the current volume. Music plays the start of Hearth, Effects plays the research chime, and Ambience plays the market. Master combines all three. While a sample plays, you can adjust the levels. Press the same button again to stop, or leave Audio. The normal soundtrack continues in the background and becomes audible again when the preview ends.
 
@@ -24,8 +26,8 @@ Launches and impacts check visibility separately. You can hear a projectile land
 The mix has seven parts, each with a level of its own in [cues.rs](../client/src/sound/cues.rs) (`Part::level`).
 
 - **News** is heard wherever the camera is. It includes a match won or lost, a city founded, taken or fallen, a wonder begun or finished, a goal, a building or a unit ready, a siren for incoming aircraft and the countdown to a win by land with its last ten seconds. A sound never says more than the notice it comes with. Important news waits up to five seconds for its turn. The music and other sounds step back only when the announcement starts. Minor news is dropped while another announcement plays. Each air raid notice can sound one siren, even during a less urgent announcement. A siren that cannot start within half a second is skipped.
-- **The player's hand** covers selecting, ordering, trading and refused clicks. [Attack and attack-move](../client/assets/audio/attack_order.mp3) have their own acknowledgement, including orders queued with Shift. A group gets one response.
-- **Battle** changes from spears and slings to steel and bows, then muskets and big guns. Related weapons share a cooldown to keep a mixed army from overwhelming the field. A catapult or trebuchet stone landing on dry ground makes one of two cracks ([first](../client/assets/audio/stone_hit.mp3), [second](../client/assets/audio/stone_hit_2.mp3)). A shell still explodes. Both splash in water.
+- **The player's hand** covers selecting, ordering, trading and refused clicks. [Attack and attack-move](../client/assets/audio/attack_order.mp3) have their own acknowledgement, including orders queued with Shift. A group gets one response. Select one of your units, send it somewhere, assign work or order an attack to hear its voice. Each empire has six short English lines, with two takes each for travel and battle. Repeating a click still gives the usual sound while the unit is quiet. A selection leaves 1.5 seconds before another line, an order 2.5. The same kind of response waits longer. Units leave room for announcements. Buildings, refused orders, other players and replays get no spoken reply.
+- **Battle** changes from spears and slings to steel and bows, then muskets and big guns. Related weapons share a cooldown to keep a mixed army from overwhelming the field. A catapult or trebuchet stone landing on dry ground makes one of two cracks ([first](../client/assets/audio/stone_hit.mp3), [second](../client/assets/audio/stone_hit_2.mp3)). A shell still explodes. Both splash in water. Two visible volleys or blows at least half a second and less than 2.5 seconds apart bring in [distant ranks](../client/assets/audio/ranks.mp3). The strongest source in view sets their level. They fade after 2.5 seconds without another exchange. An off-screen warning, a falling building or a projectile landing cannot start them.
 - **Aircraft**: Biplanes or jets going over, bombs falling and landing, anti-air guns and their shells, and the end of a squadron. A squadron is heard coming and is loudest as it passes; one that circles is quieter. All this has eight voices of its own, so a raid takes none from the battle, the troops or the work below it.
 - **On the move**: feet, hooves, wheels, engines, oars and steamers.
 - **Work**: axes, picks, scythes, pigs, hammers, mills, markets, forges, factories, oil pumps, nets, engines ticking over on an airfield with squadrons at home, and caravans being paid. Whatever the size of the town, one is heard at a time, a few seconds apart, and the one not heard for longest goes first.
@@ -52,7 +54,7 @@ The menu plays [Hearth](../client/assets/audio/hearth.mp3). An Ancient start kee
 | Era | First | Then |
 | --- | --- | --- |
 | Ancient, Classical | [River Market](../client/assets/audio/river_market.mp3) (2:16), a reed and bowed strings over lyre and drum in 7/8 | [Terrace](../client/assets/audio/terrace.mp3), then [Hearth](../client/assets/audio/hearth.mp3) |
-| Medieval, Gunpowder | [Cloister](../client/assets/audio/cloister.mp3) | [Pilgrim](../client/assets/audio/pilgrim.mp3): a road song for fiddles, a recorder and a lute over a drone. E Dorian, in three. |
+| Medieval, Gunpowder | [Cloister](../client/assets/audio/cloister.mp3) | [The Last Ferry](../client/assets/audio/last_ferry.mp3) (1:36), a wooden flute answered by bowed strings over lute and hand drum, then [Pilgrim](../client/assets/audio/pilgrim.mp3): a road song for fiddles, a recorder and a lute over a drone. E Dorian, in three. |
 | Enlightenment, Industrial | [Foundry](../client/assets/audio/foundry.mp3) | [Gaslight](../client/assets/audio/gaslight.mp3): a waltz for a clarinet, a cello and violins over plucked strings. B flat major. |
 | Modern, Information | [Meridian](../client/assets/audio/meridian.mp3) | [Skyline](../client/assets/audio/skyline.mp3): a cello and violins over a marimba. A major, five beats to the bar. |
 
@@ -62,7 +64,7 @@ If fighting continues for eight seconds after that first exchange, a fresh strik
 
 When a match is won or lost, the music stops, and three seconds later [Laurel](../client/assets/audio/laurel.mp3) or [Embers](../client/assets/audio/embers.mp3) plays once. Closing the end screen to play on brings the era's music back.
 
-The first five pieces in [score.py](../tools/audio/score.py) share melodic phrases in D minor. [pieces.py](../tools/audio/pieces.py) holds the rest of the score. Its players take a whole phrase at a time. Slurred notes slide into one another, vibrato starts late and grows, and the tone brightens as it gets louder.
+The first five pieces in [score.py](../tools/audio/score.py) share melodic phrases in D minor. [pieces.py](../tools/audio/pieces.py) holds the other scripted pieces. Its players take a whole phrase at a time. Slurred notes slide into one another, vibrato starts late and grows, and the tone brightens as it gets louder.
 
 ```sh
 target/audio-env/bin/python tools/audio/pieces.py --check
@@ -73,9 +75,18 @@ The first command renders nothing. It checks every tune against its chords for r
 
 ## Assets and verification
 
-The game ships 15 music tracks, 113 mono effects and five stereo stretches of nature, about 17.9 MiB in all. Bevy loads the current theme, requests effects a few at a time once the match art is ready, and leaves the arms and engines of a later era until someone reaches it. In the first two eras the mixer can preload the short passages and, after four seconds of continued fighting, Standards. On the web, speculative music requests wait for a quiet connection and respect Save-Data. A cue that's needed can still load on demand. None of these requests blocks play. Desktop streams the score and nature through Rodio. Web Audio releases old themes after a transition. Switching tabs suspends playback and drops transient sounds, including skirmish cues.
+The game ships 16 music tracks, 113 mono effects, 54 mono replies, five stereo stretches of nature and one stereo battlefield, about 19.56 MiB in all. The menu preload skips the new files. After the match art is ready, the client requests only the six replies for the local empire (34–56 KiB), and only with Effects on. A missing line is skipped. The battlefield waits for visible fighting and the Ambience slider. The Last Ferry loads on its turn. Bevy loads the current theme, requests effects a few at a time once the match art is ready, and leaves the arms and engines of a later era until someone reaches it. In the first two eras the mixer can preload the short passages and, after four seconds of continued fighting, Standards. On the web, speculative music requests wait for a quiet connection and respect Save-Data. A cue that's needed can still load on demand. None of these requests blocks play. Desktop streams the score and stereo ambience through Rodio. Web Audio releases old themes after a transition. Switching tabs suspends playback and drops transient sounds, including replies, the battlefield and skirmish cues.
 
-The scores, instruments and effects in [tools/audio](../tools/audio) are scripts: seeded synthesis, with no recordings and no samples. The game ships the rendered MP3s. Regeneration is optional and overwrites files in `client/assets/audio`. From the repository root, with Python 3.9 and the versions used for this render, run
+The voices, distant ranks and The Last Ferry are original audio generated with Sound. Each unit voice uses a different read-only catalog voice. The MP3s are the shipped masters. The lines were trimmed and levelled individually, and the 19-second battle ambience has three-second fades for overlapping playback. [replies.rs](../client/src/sound/replies.rs) maps orders and empires to the clips.
+
+To rebuild the sampler, run these commands from the repository root. The listening copy has a short fade at both ends and 11 dB of extra gain.
+
+```sh
+cargo test --locked -p client record_companies -- --ignored
+ffmpeg -i target/match/companies.wav -af "afade=t=in:d=0.12,afade=t=out:st=35:d=1,volume=11dB" -codec:a libmp3lame -q:a 2 docs/companies.mp3
+```
+
+The other scores, instruments and effects in [tools/audio](../tools/audio) use seeded synthesis. Regeneration is optional and overwrites their MP3s in `client/assets/audio`. From the repository root, with Python 3.9 and the versions used for this render, run
 
 ```sh
 python3 -m venv target/audio-env
