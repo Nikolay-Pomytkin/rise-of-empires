@@ -115,7 +115,8 @@ fn check_run(board: &Board, run: &Run, battle: Option<&SaveBody>) -> Result<(), 
         let Some((pending, encounter)) = run.campaign.pending().zip(sim.encounter.as_ref()) else {
             return Err("This save has a battle without a matching expedition.".into());
         };
-        if pending.seed != encounter.seed
+        if pending.card != encounter.card
+            || pending.seed != encounter.seed
             || pending.token != encounter.token
             || sim.seed != encounter.seed
             || sim.setup != encounter.setup
@@ -510,6 +511,9 @@ mod tests {
         let mut stale = body.clone();
         stale.sim.seed ^= 1;
         stale.sim.encounter.as_mut().unwrap().seed ^= 1;
+        rejected(&run, &stale);
+        let mut stale = body.clone();
+        stale.sim.encounter.as_mut().unwrap().card = Some(sim::conquest::Card::Provisions);
         rejected(&run, &stale);
         let mut plain = body;
         plain.sim.encounter = None;

@@ -16,6 +16,58 @@ fn roman() -> World {
 }
 
 #[test]
+fn playing_skipping_and_reopening_the_same_turn_keep_the_same_reward() {
+    let mut world = british();
+    let mut instant = british();
+    instant.instant_turns = true;
+    for w in [&mut world, &mut instant] {
+        w.select("canada".into(), true);
+        w.play(Order::Attack).unwrap();
+    }
+    assert!(instant.playback.is_none());
+    let expected = instant.run.as_ref().unwrap();
+    let timeline = world.playback.as_mut().unwrap();
+    let c = &world.run.as_ref().unwrap().campaign;
+    assert_eq!(*c, expected.campaign);
+    assert_eq!(c.cards(Card::Reinforcements), 1);
+    assert!(timeline
+        .frame(40., c)
+        .unwrap()
+        .position()
+        .owner("canada")
+        .is_none());
+    assert_eq!(
+        timeline.frame(41.4, c).unwrap().position().owner("canada"),
+        Some(&c.human)
+    );
+    assert!(timeline.frame(42., c).is_none());
+    world.reopen(expected.clone());
+    assert!(world.playback.is_none());
+    for w in [&mut world, &mut instant] {
+        w.play(Order::End).unwrap();
+    }
+    let campaign = &world.run.as_ref().unwrap().campaign;
+    let timeline = world.playback.as_mut().unwrap();
+    assert!(timeline.frame(50., campaign).unwrap().count > 1);
+    assert!(timeline.frame(120., campaign).is_none());
+    assert_eq!(*campaign, instant.run.as_ref().unwrap().campaign);
+}
+
+fn british() -> World {
+    let mut world = World::new(&sim::load_empire_data(), Vec::new()).unwrap();
+    world.new_game.seed = 42;
+    let ruler = world
+        .new_game
+        .rulers
+        .iter()
+        .position(|r| r.empire.0 == "british")
+        .unwrap();
+    world.choose(ruler);
+    world.play(Order::Start).unwrap();
+    world
+}
+
+#[test]
 fn every_ruler_has_a_matching_capital_and_a_playable_opening() {
     let data = sim::load_empire_data();
     let mut world = World::new(&data, Vec::new()).unwrap();
@@ -404,6 +456,10 @@ fn play_from_chart(width: f32, height: f32) {
     assert_eq!(click(&mut world, "Load"), Some(Order::Load));
     assert_eq!(click(&mut world, "Begin campaign"), Some(Order::Start));
     world.play(Order::Start).unwrap();
+    assert_eq!(click(&mut world, "Cards 0"), Some(Order::Cards));
+    world.cards_open = true;
+    assert_eq!(click(&mut world, "Back"), Some(Order::Cards));
+    world.cards_open = false;
     assert_eq!(click(&mut world, "Routes"), Some(Order::Routes));
     world.destinations = true;
     assert_eq!(
@@ -421,6 +477,50 @@ fn play_from_chart(width: f32, height: f32) {
     assert_eq!(click(&mut world, "Back"), Some(Order::Journal));
     world.journal = false;
     assert_eq!(click(&mut world, "Fight battle"), Some(Order::Fight));
+
+    let mut world = british();
+    world.select("canada".into(), true);
+    world.play(Order::Attack).unwrap();
+    assert_eq!(click(&mut world, "Skip"), Some(Order::Skip));
+    world.playback = None;
+    world.instant_turns = true;
+    world.play(Order::End).unwrap();
+    world.select("east".into(), true);
+    let base = world.routes.attacks["east"]
+        .plan
+        .as_ref()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .human_troops;
+    assert_eq!(click(&mut world, "Choose a card"), Some(Order::Cards));
+    world.cards_open = true;
+    let card = Card::Reinforcements;
+    assert_eq!(
+        click(&mut world, "Use in battle"),
+        Some(Order::Reserve(Some(card)))
+    );
+    world.cards_open = false;
+    world.reserved = Some(card);
+    assert_eq!(click(&mut world, "Remove card"), Some(Order::Reserve(None)));
+    world.select("canada".into(), true);
+    assert!(world.reserved.is_none());
+    assert_eq!(world.run.as_ref().unwrap().campaign.cards(card), 1);
+    world.select("east".into(), true);
+    world.reserved = Some(card);
+    world.play(Order::Attack).unwrap();
+    let run = world.run.as_ref().unwrap();
+    assert_eq!(run.campaign.cards(card), 0);
+    assert_eq!(
+        run.pending().unwrap().human_troops,
+        base + Card::EXTRA_TROOPS
+    );
+    world.reopen(run.clone());
+    assert!(world.reserved.is_none());
+    assert_eq!(
+        world.run.as_ref().unwrap().pending().unwrap().human_troops,
+        base + Card::EXTRA_TROOPS
+    );
 }
 
 #[test]

@@ -236,7 +236,13 @@ pub(super) fn settlement(owner: Option<&EmpireId>, era: u8, fort: bool) -> usize
     }
 }
 
-pub(super) fn piece(p: &Painter, sheet: egui::TextureId, slot: usize, at: Pos2, width: f32) {
+pub(in crate::conquest) fn piece(
+    p: &Painter,
+    sheet: egui::TextureId,
+    slot: usize,
+    at: Pos2,
+    width: f32,
+) {
     let uv = Rect::from_min_size(
         pos2((slot % 4) as f32 * 0.25, (slot / 4) as f32 * 0.25),
         Vec2::splat(0.25),

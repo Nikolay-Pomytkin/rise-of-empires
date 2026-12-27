@@ -10,7 +10,7 @@ Choose **Conquest** on the main menu. Pick a ruler and a starting position, then
 | --- | --- |
 | Where do we play? | A recognizable world, 25–40 territories, over multiple sessions. Pick any playable empire. |
 | Where do we start? | Historical homelands by default. Shuffled starts can place an empire anywhere on the board. |
-| What lasts? | Territory control, strategic armies and their positions, territorial benefits and a campaign currency. Each real-time battle builds its own towns and troops. |
+| What lasts? | Territory control, strategic armies and their positions, territorial benefits, unspent cards and tribute. Each real-time battle builds its own towns and troops. |
 | How do ages advance? | The world changes age every three completed strategic turns. Battles begin in the world age and allow one advance, up to Information. |
 | How many battles? | One attack on a turn. When attacked, choose to defend personally or let the game resolve the defense. |
 | Why move armies? | An adjacent army can reinforce a battle. Overwhelming force can take a non-capital without a battle. Capitals are exempt. |
@@ -33,7 +33,7 @@ Each territory has a challenge for when it starts neutral. Settle supplies the c
 
 1. Look west. Gaul is a rival capital and a direct land invasion. Cross the Mediterranean instead and the Maghreb offers a route to West Africa and the Nile. Or turn north into the Rhine to threaten Gaul from two sides.
 2. Pick the Rhine. The short mission there is to hold a position. Compare the forecast with Gaul. Pick Gaul again and choose **Fight for Gaul** to spend the turn’s attack and deploy. The game saves the expedition before opening the battlefield. If you return to a pending attack, choose **Fight battle**.
-3. Select **End turn**. Choose **Log** in the top bar to see rival moves. A rival invasion waits for your decision. Fight it yourself or choose **Auto defend** with the displayed chance of holding.
+3. Select **End turn** to watch rival moves. Choose **Log** to review them. A rival invasion waits for your decision. Fight it yourself or choose **Auto defend** with the displayed chance of holding.
 4. On turn three a battle can reach Classical. Even after an advance in that battle, another defense that turn still begins in Ancient. Turn four starts the whole world in Classical and allows Medieval. From turn 22 onward all battles stay in Information.
 5. Keep the option to strike directly at enemy capitals. Neutral ground has to earn a detour by changing the next battle, opening a route or protecting a flank.
 
@@ -71,6 +71,33 @@ Scroll to zoom and drag to pan. The compass button shows the world and the crown
 
 Each turn gives you one attack and one move through connected friendly provinces. A free claim and a three-to-one overrun each spend the attack. An unsuccessful expedition disbands the attacking army. An empire that loses its last army regroups at its capital. Capturing an original capital still held by its founder annexes the whole empire. Holding all nine capitals wins immediately, even with other land still independent.
 
+### Watching a turn
+
+The camera follows your army along the route, then the province changes color if you take it. The world view shows rival moves in order. An invasion of your territory brings the camera back to the threatened province and waits for a decision.
+
+Choose **Skip**, **Space** or **Esc** to jump to the next decision. **Log → Skip turn animations** switches to immediate results for this session. The campaign resolves orders before playback, so skipping or loading a checkpoint never repeats an order.
+
+![Britain crosses the Atlantic and the other empires take their turns](menu/conquest-turn.webp)
+
+### Campaign cards
+
+Select a target to preview the card alongside the province benefit. You earn one card the first time you take that province directly, including free claims and overruns. Annexed provinces still contribute their usual benefits. They do not award extra cards. Spent cards stay spent even after you lose and retake their province.
+
+For example, Britain can claim Northern America on turn one and use the Reinforcements card on the Atlantic Coast on turn two.
+
+![Reinforcements reserved for an expedition to the Atlantic Coast](menu/conquest-cards.webp)
+
+| Card | Effect |
+| --- | --- |
+| Reinforcements | Start with two additional soldiers. |
+| Provisions | Start with 150 extra food and 150 extra wood. |
+| Engineers | Build a fort immediately in an unfortified province you control. Keep your tribute, move and attack. |
+| Naval escort | Start a battle on a sea route with a warship off your coast. |
+
+Open **Cards** to see the hand. For an attack or a manual defense, select one battle card and check the preview. You can remove it or swap it before choosing **Fight**. A loss or draw still uses the card. **Auto defend** uses no cards. A saved battle keeps its original bonus and resumes with the troops and supplies you had left.
+
+![The compact battle preview shows six soldiers and a Remove card button](menu/conquest-reserved.webp)
+
 ### First balance pass
 
 | Decision | Current rule |
@@ -105,7 +132,7 @@ Play the Rome sequence above at desktop and compact sizes. Reopen a named save f
 - How quickly can a player gain a second army? Should an adjacent force arrive partway through battle, or deploy at the start? What advantage makes an overrun safe?
 - What can the treasury buy? Compare a fortification and a second army before adding any more currencies or purchase screens.
 - How should a sea invasion feel different from moving over land? Test making the approach determine the battlefield before adding a separate fleet to the world map.
-- How should the map show several rival moves without forcing the player to watch every one?
+- Can a player follow a rival expansion and identify the next threat before skipping? Compare turn playback with the log.
 
 ## Rebuilding the atlas
 

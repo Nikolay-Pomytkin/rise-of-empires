@@ -13,7 +13,9 @@ mod tests;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass, EguiTextureHandle};
 use shared::{AiDifficulty, EmpireId, Ruler};
-use sim::conquest::{encounter::Encounter, Battle, Board, Campaign, Outcome, Position, Starts};
+use sim::conquest::{
+    encounter::Encounter, Battle, Board, Campaign, Card, Outcome, Position, Starts, TurnEvent,
+};
 use sim::EmpireData;
 
 use crate::{
@@ -76,6 +78,10 @@ struct World {
     notice: Option<String>,
     journal: bool,
     destinations: bool,
+    cards_open: bool,
+    reserved: Option<Card>,
+    playback: Option<atlas::Playback>,
+    instant_turns: bool,
 }
 
 struct Draft {
@@ -106,6 +112,10 @@ enum Order {
     Restore(String),
     Journal,
     Routes,
+    Cards,
+    Reserve(Option<Card>),
+    FreeFort,
+    Skip,
 }
 
 impl Run {
@@ -120,7 +130,8 @@ impl Run {
             battle.defense_strength,
             &self.ruler,
             self.difficulty,
-        )
+        )?
+        .with_card(battle.card)
     }
 
     fn pending(&self) -> Result<Encounter, String> {
@@ -231,6 +242,10 @@ impl World {
             notice: None,
             journal: false,
             destinations: false,
+            cards_open: false,
+            reserved: None,
+            playback: None,
+            instant_turns: false,
         })
     }
 
@@ -263,6 +278,9 @@ impl World {
             if c.pending().is_some() {
                 return;
             }
+            if id != self.selected {
+                self.reserved = None;
+            }
             if c.position.owner(&id) == Some(&c.human) && c.position.has_army(&id) {
                 self.source = Some(id.clone());
                 self.refresh_routes();
@@ -287,6 +305,9 @@ impl World {
         let c = &run.campaign;
         self.journal = false;
         self.destinations = false;
+        self.cards_open = false;
+        self.reserved = None;
+        self.playback = None;
         if let Some(battle) = c.pending() {
             self.source = Some(battle.expedition.from.clone());
             self.selected.clone_from(&battle.expedition.to);
@@ -362,10 +383,46 @@ impl World {
         run.campaign.pending().map(|_| run.start()).transpose()
     }
 
+    fn launch_pending(&mut self) -> Result<Option<Loaded>, String> {
+        if let Some(card) = self.reserved {
+            let run = self.run.as_mut().ok_or("No campaign is open.")?;
+            run.campaign.defend_with(&self.board, card)?;
+            self.reserved = None;
+            self.refresh_routes();
+            self.remember();
+            if self.warning.is_some() {
+                return Ok(None);
+            }
+        }
+        self.run
+            .as_ref()
+            .ok_or("No campaign is open.")?
+            .start()
+            .map(Some)
+    }
+
+    fn show_events(&mut self, events: Vec<TurnEvent>, turn: u32) {
+        let camera = self.atlas.camera();
+        self.orient();
+        if !self.instant_turns && !events.is_empty() {
+            let (age, _) = sim::conquest::battle_ages(&self.tree, turn);
+            self.playback = Some(atlas::Playback::new(
+                &self.board,
+                events,
+                camera,
+                turn,
+                age.era,
+                &self.run.as_ref().unwrap().campaign.human,
+            ));
+        }
+    }
+
     /// Only mutate on a strategic order. Looking at a position, previewing
     /// a battle or reading an old save must not replace Continue.
     fn play(&mut self, order: Order) -> Result<(), String> {
         self.notice = None;
+        let mut events = Vec::new();
+        let mut turn = 0;
         let d = &mut self.new_game;
         if order == Order::Start {
             let ruler = d.rulers[d.ruler].clone();
@@ -377,13 +434,20 @@ impl World {
             });
         } else {
             let c = &mut self.run.as_mut().ok_or("No campaign is open.")?.campaign;
+            turn = c.completed_turns;
             let from = || self.source.as_deref().ok_or("Select an army first.");
             match order {
                 Order::Recruit => c.recruit(&self.board, &self.selected)?,
                 Order::Fortify => c.fortify(&self.board, &self.selected)?,
-                Order::Move => c.move_army(&self.board, from()?, &self.selected)?,
-                Order::Attack => c.attack(&self.board, from()?, &self.selected)?,
-                Order::End => c.end_turn(&self.board)?,
+                Order::FreeFort => {
+                    c.free_fort(&self.board, &self.selected)?;
+                    self.cards_open = false;
+                }
+                Order::Move => events.push(c.move_army(&self.board, from()?, &self.selected)?),
+                Order::Attack => {
+                    events = c.attack_with(&self.board, from()?, &self.selected, self.reserved)?
+                }
+                Order::End => events = c.end_turn(&self.board)?,
                 Order::Auto => {
                     let target = c
                         .pending()
@@ -391,7 +455,7 @@ impl World {
                         .expedition
                         .to
                         .clone();
-                    c.auto_defend(&self.board)?;
+                    events = c.auto_defend(&self.board)?;
                     let held = c.position.owner(&target) == Some(&c.human);
                     let name = &self.board.provinces()[&target].name;
                     self.notice = Some(if held {
@@ -403,10 +467,13 @@ impl World {
                 _ => return Err("Unknown order.".to_owned()),
             }
         }
-        if order == Order::Fortify {
+        if matches!(order, Order::Fortify | Order::FreeFort) {
             self.refresh_routes();
         } else {
-            self.orient();
+            if let Some(card) = events.first().and_then(|e| e.earned) {
+                self.notice = Some(format!("Earned {}. Open Cards to use it.", card.label()));
+            }
+            self.show_events(events, turn);
         }
         Ok(())
     }
@@ -453,10 +520,28 @@ impl World {
             (false, Outcome::Victory) => format!("You took {target}."),
             (false, Outcome::Defeat) => format!("Your expedition to {target} failed."),
         };
-        run.campaign
-            .resolve(&self.board, encounter.token, outcome)?;
-        self.orient();
-        Ok((outcome, effect))
+        let c = &mut run.campaign;
+        let turn = c.completed_turns;
+        let income = c.income(&c.human);
+        let limit = c.army_limit(&c.human);
+        let events = c.resolve(&self.board, encounter.token, outcome)?;
+        let mut lines = vec![effect];
+        if let Some(card) = events[0].earned {
+            lines.push(format!("Earned {}. {}", card.label(), card.description()));
+        }
+        if !c.defeated() {
+            if income != c.income(&c.human) {
+                lines.push(format!(
+                    "Tribute per turn   {income} → {}",
+                    c.income(&c.human)
+                ));
+            }
+            if limit != c.army_limit(&c.human) {
+                lines.push(format!("Army limit   {limit} → {}", c.army_limit(&c.human)));
+            }
+        }
+        self.show_events(events, turn);
+        Ok((outcome, lines.join("\n")))
     }
 }
 
@@ -545,6 +630,19 @@ fn execute(
                 world.select(id, focus);
                 return Ok(());
             }
+            Order::Skip => {
+                world.playback = None;
+                return Ok(());
+            }
+            Order::Cards => {
+                world.cards_open = !world.cards_open;
+                return Ok(());
+            }
+            Order::Reserve(card) => {
+                world.reserved = card;
+                world.cards_open = false;
+                return Ok(());
+            }
             Order::Routes => {
                 world.destinations = !world.destinations;
                 world.journal = false;
@@ -570,7 +668,7 @@ fn execute(
                 loaded
             }
             Order::Attack => world.launch_attack()?,
-            Order::Fight => Some(world.run.as_ref().ok_or("No campaign is open.")?.start()?),
+            Order::Fight => world.launch_pending()?,
             order => {
                 world.play(order)?;
                 world.remember();
