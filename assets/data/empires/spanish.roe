@@ -57,4 +57,22 @@
             ],
         ),
     ],
+    unique_units: [
+        (
+            name: "Tercio Pikeman",
+            art: Tercio,
+            replaces: Infantry,
+            tier: 2,
+            stats: (hp: 8, cooldown: 2),
+            description: "Deep ranks of pikes can absorb more punishment. Their measured drill leaves longer gaps between thrusts.",
+        ),
+        (
+            name: "Churruca Destroyer",
+            art: Churruca,
+            replaces: Warship,
+            tier: 4,
+            stats: (cooldown: -3, hp: -40),
+            description: "The main guns fire faster on a lighter hull. The anti-air guns fire at the usual rate.",
+        ),
+    ],
 )

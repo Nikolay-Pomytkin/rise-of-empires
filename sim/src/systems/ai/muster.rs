@@ -112,26 +112,28 @@ type Mix = [f32; LAND_ARMY.len()];
 ///
 /// Its rivals' soldiers are taken to be as far along as its own, with
 /// nothing special about them.
-fn best_mix(defs: &UnitDefs, modifiers: &Modifiers, rides: bool, facing: &Worth) -> Mix {
-    let fighter = |unit: UnitType, modifiers: &Modifiers| {
-        let def = defs.for_tier(unit, modifiers.tier(unit));
-        def.map(|def| Fighter::of(def, modifiers))
-    };
-    let plain = Modifiers {
-        unit_tiers: modifiers.unit_tiers.clone(),
-        ..Modifiers::default()
-    };
+fn best_mix(
+    defs: &UnitDefs,
+    player: PlayerId,
+    modifiers: &Modifiers,
+    rides: bool,
+    facing: &Worth,
+) -> Mix {
+    let plain = Modifiers::default();
     let all: f32 = facing.iter().sum();
     let mut mix = LAND_ARMY.map(|unit| {
-        let Some(own) = fighter(unit, modifiers).filter(|_| rides || !RIDDEN.contains(&unit))
+        let Some(def) = defs
+            .for_player(player, unit, modifiers.tier(unit))
+            .filter(|_| rides || !RIDDEN.contains(&unit))
         else {
             return 0.;
         };
+        let own = Fighter::of(def, modifiers);
         let edge: f32 = FOES
             .iter()
             .zip(facing)
             .filter_map(|(&foe, worth)| {
-                let foe = fighter(foe, &plain)?;
+                let foe = Fighter::of(defs.for_tier(foe, modifiers.tier(foe))?, &plain);
                 Some(fares(&own, &foe) * worth / all.max(1.))
             })
             .sum();
@@ -167,18 +169,18 @@ impl Turn<'_> {
     /// What its rivals may bring against it: everyone it knows of, and the
     /// few it doesn't.
     fn may_face(&self, modifiers: &Modifiers) -> Worth {
-        let price = |unit: UnitType| {
+        let price = |owner, unit: UnitType| {
             let defs = &self.rules.data.unit_defs;
-            let def = defs.for_tier(unit, modifiers.tier(unit));
+            let def = defs.for_player(owner, unit, modifiers.tier(unit));
             def.map_or(0., |def| def.cost.total() as f32)
         };
         let mut worth = [0.; FOES.len()];
         for usual in &mut worth[..3] {
-            *usual = UNSEEN * price(UnitType::Infantry) / 3.;
+            *usual = UNSEEN * price(self.player, UnitType::Infantry) / 3.;
         }
         for soldier in self.known_soldiers() {
             if let Some(kind) = FOES.iter().position(|&foe| foe == soldier.unit_type) {
-                worth[kind] += price(soldier.unit_type);
+                worth[kind] += price(soldier.owner, soldier.unit_type);
             }
         }
         worth
@@ -189,7 +191,7 @@ impl Turn<'_> {
         let modifiers = self.modifiers();
         let facing = self.may_face(&modifiers);
         let defs = &self.rules.data.unit_defs;
-        best_mix(defs, &modifiers, self.profile.rides, &facing)
+        best_mix(defs, self.player, &modifiers, self.profile.rides, &facing)
     }
 
     /// Whether it has no stable, and its army should be horsemen above all.
@@ -249,6 +251,12 @@ pub(crate) fn answer_to(theirs: UnitType, tier: u8) -> Vec<(UnitType, f32)> {
         ..Modifiers::default()
     };
     let facing = FOES.map(|foe| if foe == theirs { 1. } else { 0. });
-    let mix = best_mix(&GameData::embedded().unit_defs, &modifiers, true, &facing);
+    let mix = best_mix(
+        &GameData::embedded().unit_defs,
+        PlayerId(1),
+        &modifiers,
+        true,
+        &facing,
+    );
     LAND_ARMY.into_iter().zip(mix).collect()
 }

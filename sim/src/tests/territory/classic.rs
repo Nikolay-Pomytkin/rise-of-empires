@@ -233,3 +233,38 @@ fn a_solo_empire_cannot_start_either_clock() {
     assert_eq!(me.wins_at, None);
     assert_eq!(me.status, PlayerStatus::Playing);
 }
+
+#[test]
+fn the_final_strike_preempts_classic_and_keeps_an_earlier_resignation() {
+    let mut game = late(starting(Classic, 2));
+    let third = PlayerId(3);
+    order(&mut game, third, GameCommand::Resign);
+    found(&mut game, ME, 3);
+    three_wonders(&mut game, ME);
+    count_the_land(&mut game);
+    let me = standing(&game, ME);
+    let deadline = me.classic.wonders.ends().unwrap();
+    assert!(me.wins_at.is_some());
+    game.world_mut()
+        .resource_mut::<TickScheduler>()
+        .current_tick = deadline - 1;
+    {
+        let mut world = game.sim_world_mut();
+        world.missiles.fired = launch_limit(world.players.len()) as u8;
+        world.missiles.strikes.push(Strike {
+            silo: EntityId(999),
+            owner: RIVAL,
+            target: (150, 150),
+            impact: deadline + 1,
+        });
+    }
+    step(&mut game, 1);
+    assert_eq!(status(&game, ME), PlayerStatus::Playing);
+    assert_eq!(standing(&game, ME).wins_at, None);
+    assert_eq!(standing(&game, ME).classic, ClassicClocks::default());
+    step(&mut game, 1);
+    assert_eq!(status(&game, ME), PlayerStatus::Draw);
+    assert_eq!(status(&game, RIVAL), PlayerStatus::Draw);
+    assert_eq!(status(&game, third), PlayerStatus::Defeated);
+    assert!(standing(&game, third).resigned);
+}

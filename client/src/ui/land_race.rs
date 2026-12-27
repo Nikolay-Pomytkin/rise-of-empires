@@ -248,7 +248,7 @@ pub(super) fn ui_land_countdown(
     let running = session
         .current
         .as_ref()
-        .filter(|_| territory)
+        .filter(|snapshot| territory && snapshot.launches_left() != 0)
         .and_then(|snapshot| {
             snapshot.players.iter().find_map(|player| {
                 let claim = Claim::of(player, snapshot, session.tick_rate);
@@ -268,12 +268,9 @@ pub(super) fn ui_land_countdown(
     let mut lines = Vec::new();
     if let (Some(info), Some(world)) = (&session.info, &session.current) {
         let rate = u64::from(session.tick_rate.max(1));
-        let peace = info.setup().rules.peace.ticks(session.tick_rate);
-        if world.tick < peace {
-            lines.push(format!(
-                "Peace · {}",
-                clock((peace - world.tick).div_ceil(rate))
-            ));
+        let peace = session.peace_ticks_left();
+        if peace > 0 {
+            lines.push(format!("Peace · {}", clock(peace.div_ceil(rate))));
         }
         if info.victory() == VictoryCondition::Classic {
             for player in world

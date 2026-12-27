@@ -141,10 +141,11 @@ pub fn process_commands(
         // The orders units have waiting, and those whose turn has come.
         (Query<&OrderQueue>, ResMut<DueOrders>),
     ),
-    (mut air, caravan_room, rules): (
+    (mut air, caravan_room, rules, exploration): (
         crate::systems::AirOrders,
         crate::systems::CaravanRoom,
         Res<crate::CustomRules>,
+        Res<crate::systems::Exploration>,
     ),
 ) {
     // Advance tick
@@ -186,6 +187,7 @@ pub fn process_commands(
                     | GameCommand::AttackMove { .. }
                     | GameCommand::Raid { .. }
                     | GameCommand::Cover { .. }
+                    | GameCommand::LaunchMissile { .. }
                     | GameCommand::Queue {
                         order: UnitOrder::Attack(_) | UnitOrder::AttackMove { .. },
                         ..
@@ -396,6 +398,83 @@ pub fn process_commands(
                     },
                 );
                 air.stand_down(&sim_world, player, &entities);
+            }
+
+            GameCommand::PrepareMissile { silo } | GameCommand::LaunchMissile { silo, .. } => {
+                let Some((_, owner, building, _, _, None, _, _, (health, false))) = sim_world
+                    .get_bevy_entity(silo)
+                    .and_then(|entity| buildings.get(entity).ok())
+                else {
+                    continue;
+                };
+                if building.building_type != BuildingType::MissileSilo
+                    || owner.player_id != player
+                    || health.is_dead()
+                {
+                    continue;
+                }
+                let Some(def) = game_data.building_defs.for_type(building.building_type) else {
+                    continue;
+                };
+                let unlocked = sim_world.get_player(player).is_some_and(|state| {
+                    !state.resigned
+                        && state.status == shared::PlayerStatus::Playing
+                        && def.locked_for(&state.researched_techs).is_none()
+                        && def.required_age.as_ref().is_none_or(|age| {
+                            game_data.tech_tree.age_reached(&state.current_age.0, age)
+                        })
+                });
+                let left = sim_world.missiles.remaining(sim_world.players.len());
+                if !unlocked || left == 0 {
+                    continue;
+                }
+                let rate = u64::from(tick_scheduler.tick_rate.max(1));
+                if let GameCommand::LaunchMissile {
+                    target,
+                    confirm_final,
+                    ..
+                } = command
+                {
+                    let bounds = -map.0.half()..=map.0.half();
+                    if (left == 1) != confirm_final
+                        || !bounds.contains(&target.0)
+                        || !bounds.contains(&target.1)
+                        || !exploration.of(player).is_some_and(|seen| seen.has(target))
+                        || !sim_world.missiles.ready(silo, current_tick)
+                    {
+                        continue;
+                    }
+                    let Some(load) = sim_world
+                        .missiles
+                        .silos
+                        .iter_mut()
+                        .find(|s| s.id == silo && s.owner == player)
+                    else {
+                        continue;
+                    };
+                    load.state = shared::SiloState::Reloading {
+                        empty_at: current_tick + shared::RELOAD_SECONDS * rate,
+                    };
+                    sim_world.missiles.fired += 1;
+                    sim_world.missiles.strikes.push(shared::Strike {
+                        silo,
+                        owner: player,
+                        target,
+                        impact: current_tick + shared::WARNING_SECONDS * rate,
+                    });
+                } else if sim_world.missiles.state(silo).is_none()
+                    && sim_world
+                        .get_player_mut(player)
+                        .is_some_and(|state| state.spend(&shared::MISSILE_COST))
+                {
+                    sim_world.missiles.silos.push(shared::Silo {
+                        id: silo,
+                        owner: player,
+                        state: shared::SiloState::Preparing {
+                            ready_at: current_tick + shared::PREPARE_SECONDS * rate,
+                        },
+                    });
+                }
             }
 
             GameCommand::Raid {
@@ -1801,7 +1880,7 @@ fn queue_unit(
     (inside_now, housed): (u32, u32),
 ) {
     // At the player's tier: its price and training time.
-    let Some(def) = game_data.unit_defs.for_tier(unit_type, tier) else {
+    let Some(def) = game_data.unit_defs.for_player(player, unit_type, tier) else {
         return;
     };
 
@@ -1871,7 +1950,7 @@ fn queue_unit(
 }
 
 /// The age cheat ([`GameCommand::ReachAge`]): take `player` through every
-/// age up to `age`, researching each one's Library technologies on the way,
+/// age up to `age`, researching its Library levels on the way,
 /// as if each advance and each technology had just finished. Research queued
 /// for any of it is cancelled and refunded, so it never finishes a second
 /// time. An unknown age, or one before the player's own, changes nothing.
@@ -1903,7 +1982,7 @@ fn reach_age(
         for tech in tree
             .techs
             .iter()
-            .filter(|tech| tech.researched_at == BuildingType::Library)
+            .filter(|tech| tech.library_level())
             .filter(|tech| tree.age_of_tech(tech).id == step.id)
         {
             super::production::complete_research(state, &tech.id, game_data, modifiers);

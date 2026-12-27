@@ -424,6 +424,7 @@ pub struct TallyRow {
     pub started: i64,
     pub won: i64,
     pub lost: i64,
+    pub drawn: i64,
     pub left: i64,
     pub open: i64,
     pub win_rate_pct: Option<f64>,

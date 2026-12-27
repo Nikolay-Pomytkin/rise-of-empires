@@ -190,6 +190,8 @@ pub enum PlayerStatus {
     /// The last player standing, or the first to win outright (by holding
     /// enough land, or enough wonders).
     Won,
+    /// Still playing when the final missile landed.
+    Draw,
 }
 
 /// One of a Classic match's two races. A running clock only changes when
@@ -430,6 +432,8 @@ pub struct WorldSnapshot {
     /// The market's prices, the same for every player.
     #[serde(default)]
     pub market: crate::market::MarketPrices,
+    #[serde(default)]
+    pub missiles: crate::Missiles,
     /// The units with orders waiting (`GameCommand::Queue`), in id order.
     /// Apart from the units themselves, which change every tick they walk
     /// and travel whole each time.
@@ -445,8 +449,21 @@ impl WorldSnapshot {
             players: Vec::new(),
             sim_digest: 0,
             market: crate::market::MarketPrices::default(),
+            missiles: crate::Missiles::default(),
             waiting: Vec::new(),
         }
+    }
+
+    /// The last strike ends the match even if every player resigned in flight.
+    pub fn drawn(&self) -> bool {
+        self.missiles
+            .final_impact(self.players.len())
+            .is_some_and(|impact| impact <= self.tick)
+            || self.players.iter().any(|p| p.status == PlayerStatus::Draw)
+    }
+
+    pub fn launches_left(&self) -> usize {
+        self.missiles.remaining(self.players.len())
     }
 
     /// The orders `unit` has waiting, the next one first.
@@ -465,6 +482,7 @@ impl WorldSnapshot {
 
         h.u64(self.tick);
         self.market.hash_into(&mut h);
+        self.missiles.hash_into(&mut h);
 
         h.len(self.entities.len());
         for entity in &self.entities {

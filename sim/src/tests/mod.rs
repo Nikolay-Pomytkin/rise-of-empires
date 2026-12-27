@@ -20,6 +20,7 @@ mod foundations;
 mod goals;
 mod idle;
 mod market;
+mod missiles;
 mod naval;
 mod oil;
 mod orders;
@@ -27,6 +28,7 @@ mod own_fights;
 mod passing;
 mod paths;
 mod peaceful;
+mod projects;
 mod put_out;
 mod rares;
 mod roads;
@@ -137,7 +139,13 @@ fn spawn_unit_at(
     player: PlayerId,
     (x, z): (f32, f32),
 ) -> EntityId {
-    let def = runtime.unit_def(unit_type).expect("a definition").clone();
+    let def = runtime
+        .world_mut()
+        .resource::<GameData>()
+        .unit_defs
+        .for_player(player, unit_type, 1)
+        .expect("a definition")
+        .clone();
     let world = runtime.world_mut();
     let id = world.resource_scope(|world, mut sim_world: Mut<SimWorld>| {
         world.resource_scope(|world, mut id_gen: Mut<EntityIdGenerator>| {

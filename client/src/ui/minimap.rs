@@ -263,6 +263,26 @@ pub fn ui_minimap(
         if let (Ok(window), Ok((transform, camera_state))) = (windows.single(), camera.single()) {
             paint_view(&painter, d, window, transform, camera_state.zoom);
         }
+        // The warning is public, even where the underlying ground is dark.
+        if let Some(world) = &session.current {
+            for shot in &world.missiles.strikes {
+                let center = d.to_minimap(Vec2::new(shot.target.0 as f32, shot.target.1 as f32));
+                let incoming = world.tick < shot.impact;
+                let ink = if incoming {
+                    Color32::from_rgb(255, 91, 59)
+                } else {
+                    palette::GOLD_BRIGHT
+                };
+                let r = if incoming {
+                    8. + (world.tick % 20) as f32 * 0.22
+                } else {
+                    15.
+                };
+                painter.circle_filled(center, 3., ink);
+                painter.circle_stroke(center, r, Stroke::new(3., palette::INK_DEEP));
+                painter.circle_stroke(center, r, Stroke::new(1.8, ink));
+            }
+        }
         // Where the player is under attack, over everything on the map.
         if let Some((sites, age, fade)) = news.alarm() {
             for site in sites {

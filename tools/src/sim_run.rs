@@ -15,10 +15,17 @@ pub struct ReplayFile {
     pub tick_rate: u32,
     /// Map and computer opponents. Replays recorded before opponents existed
     /// leave it out and get the original skirmish.
-    #[serde(default)]
+    #[serde(default = "original_setup")]
     pub setup: SkirmishSetup,
     pub commands: Vec<StampedCommand>,
     pub checkpoints: Vec<ReplayCheckpoint>,
+}
+
+fn original_setup() -> SkirmishSetup {
+    SkirmishSetup {
+        geography: shared::Geography::Original,
+        ..Default::default()
+    }
 }
 
 pub struct SimulationRecord {

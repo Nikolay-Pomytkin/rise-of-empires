@@ -480,7 +480,7 @@ pub fn combat_system(
                         UNIT_RADIUS,
                         game_data
                             .unit_defs
-                            .for_tier(unit.unit_type, unit.tier)
+                            .for_player(owner.player_id, unit.unit_type, unit.tier)
                             .map_or(0, |d| d.armor)
                             + *armor_bonus
                                 .entry((owner.player_id, unit.unit_type))
@@ -542,7 +542,10 @@ pub fn combat_system(
             continue;
         };
         stats.tick_cooldown();
-        let Some(def) = game_data.unit_defs.for_tier(unit.unit_type, unit.tier) else {
+        let Some(def) = game_data
+            .unit_defs
+            .for_player(owner.player_id, unit.unit_type, unit.tier)
+        else {
             continue;
         };
         if !def.fights() {
@@ -1280,6 +1283,10 @@ fn transfer_city(world: &mut World, city: Entity, to: PlayerId) {
         moved_inside.push((within.0, unit.unit_type));
     }
 
+    let federation = world
+        .resource::<PlayerModifiers>()
+        .get(to)
+        .has_project(shared::LibraryProject::WorldFederation);
     let mut refunds: Vec<ProductionItem> = Vec::new();
     let mut finished_types: Vec<BuildingType> = Vec::new();
     for (_, entity) in &members {
@@ -1297,10 +1304,15 @@ fn transfer_city(world: &mut World, city: Entity, to: PlayerId) {
             }
         }
         e.remove::<LastHit>();
-        e.insert(Assimilating {
-            ticks_left: ticks,
-            from,
-        });
+        // A transfer can also follow defeat, after the countdown ran.
+        if federation && !e.contains::<TownCenter>() && !e.contains::<Wonder>() {
+            e.remove::<Assimilating>();
+        } else {
+            e.insert(Assimilating {
+                ticks_left: ticks,
+                from,
+            });
+        }
         // A castle forgets whom it was shooting at.
         if let Some(mut tower) = e.get_mut::<Tower>() {
             tower.target = None;
@@ -1358,14 +1370,25 @@ pub fn victory_system(world: &mut World, mut land: Local<LandHeld>) {
         &Owner,
         &mut Assimilating,
         Has<TownCenter>,
+        Has<Wonder>,
     )>();
     let mut settled: Vec<(EntityId, Entity, PlayerId, PlayerId, bool)> = Vec::new();
-    for (entity, sim, owner, mut assimilating, town) in settling.iter_mut(world) {
-        assimilating.ticks_left = assimilating.ticks_left.saturating_sub(1);
-        if assimilating.ticks_left == 0 {
-            settled.push((sim.id, entity, owner.player_id, assimilating.from, town));
+    // World Federation settles buildings taken before it was researched,
+    // too. City recapture and wonder victory still get the full countdown.
+    world.resource_scope(|world, modifiers: Mut<PlayerModifiers>| {
+        for (entity, sim, owner, mut assimilating, town, wonder) in settling.iter_mut(world) {
+            assimilating.ticks_left = assimilating.ticks_left.saturating_sub(1);
+            if assimilating.ticks_left == 0
+                || (!town
+                    && !wonder
+                    && modifiers
+                        .get(owner.player_id)
+                        .has_project(shared::LibraryProject::WorldFederation))
+            {
+                settled.push((sim.id, entity, owner.player_id, assimilating.from, town));
+            }
         }
-    }
+    });
     settled.sort_by_key(|(id, ..)| *id);
     for (_, entity, ..) in &settled {
         world.entity_mut(*entity).remove::<Assimilating>();
@@ -1444,6 +1467,23 @@ pub fn victory_system(world: &mut World, mut land: Local<LandHeld>) {
         if !towns.iter().any(hopes) {
             vanish(world, player);
         }
+    }
+
+    // Once the final launch is accepted, no victory can pre-empt its
+    // impact. All blasts due this tick and their deaths have run.
+    let sim = world.resource::<SimWorld>();
+    if let Some(impact) = sim.missiles.final_impact(sim.players.len()) {
+        if impact <= now || condition == VictoryCondition::Classic {
+            for state in world.resource_mut::<SimWorld>().players.values_mut() {
+                // The launch ends both Classic races. The draw waits for impact.
+                state.wins_at = None;
+                state.classic = Default::default();
+                if impact <= now && state.status == PlayerStatus::Playing {
+                    state.status = PlayerStatus::Draw;
+                }
+            }
+        }
+        return;
     }
 
     // Land shares, every whole second, in every match: the history's figures

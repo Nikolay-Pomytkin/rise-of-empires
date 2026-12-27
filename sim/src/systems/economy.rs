@@ -739,8 +739,8 @@ pub fn work_system(
         if workers == 0 {
             continue;
         }
-        let bonus = modifiers
-            .get(owner.player_id)
+        let mods = modifiers.get(owner.player_id);
+        let bonus = mods
             .gather_rate_bonus
             .get(&workplace.resource)
             .copied()
@@ -750,7 +750,7 @@ pub fn work_system(
         *income
             .entry((owner.player_id.0, workplace.resource as u8))
             .or_default() += u64::from(gained);
-        workplace.accumulator += gained;
+        workplace.accumulator += mods.worker_output(gained, tick.tick());
         let whole = workplace.accumulator / 1000;
         workplace.accumulator %= 1000;
         if whole > 0 {
@@ -799,8 +799,8 @@ pub fn work_system(
         let id = owner.player_id.0;
         *income.entry((id, ResourceType::Food as u8)).or_default() += u64::from(food);
         *income.entry((id, ResourceType::Gold as u8)).or_default() += u64::from(gold);
-        fisher.food_milli += food;
-        fisher.gold_milli += gold;
+        fisher.food_milli += mods.worker_output(food, tick.tick());
+        fisher.gold_milli += mods.worker_output(gold, tick.tick());
         let mut gathered = shared::ResourceBundle::ZERO;
         gathered.food = fisher.food_milli / 1000;
         gathered.gold = fisher.gold_milli / 1000;
@@ -843,7 +843,7 @@ pub fn work_system(
                 as u32;
         let id = owner.player_id.0;
         *income.entry((id, def.resource as u8)).or_default() += u64::from(gained);
-        merchant.milli += gained;
+        merchant.milli += mods.worker_output(gained, tick.tick());
         let whole = merchant.milli / 1000;
         merchant.milli %= 1000;
         if whole > 0 {
@@ -886,7 +886,7 @@ pub fn work_system(
             let milli = income.get(&(id, resource as u8)).copied().unwrap_or(0);
             per_minute.set(
                 resource,
-                (milli * ticks_per_minute / 1000) as u32 + tribute.get(resource),
+                mods.worker_income(milli, ticks_per_minute) + tribute.get(resource),
             );
         }
         player.income = per_minute;

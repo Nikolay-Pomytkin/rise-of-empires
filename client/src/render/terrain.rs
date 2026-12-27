@@ -163,16 +163,19 @@ fn current_image(map: &GameMap) -> Image {
     let mut data = vec![0u8; (side * side * 4) as usize];
     let index = |x: i32, z: i32| ((z + half) as usize * side as usize + (x + half) as usize) * 4;
     for z in -half..=half {
-        // Let the current dissipate as the channel fans into the bay.
-        let downstream = (z + half) as f32 / (side - 1).max(1) as f32;
-        let strength = ((1. - shows(downstream, (0.69, 0.82))) * 255.).round() as u8;
         for x in -half..=half {
             let tile = map.river(x, z);
             let [u, v] = tile.flow.map(|d| (i16::from(d) + 128) as u8);
             let i = index(x, z);
             data[i] = u;
             data[i + 1] = v;
-            if tile.flow == [0, 0] || strength == 0 {
+            if tile.flow == [0, 0] {
+                continue;
+            }
+            // Let the current dissipate toward this watershed's mouth.
+            let downstream = map.river_progress(x, z);
+            let strength = ((1. - shows(downstream, (0.69, 0.82))) * 255.).round() as u8;
+            if strength == 0 {
                 continue;
             }
             data[i + 2] = strength;
@@ -967,7 +970,7 @@ mod tests {
                         (i16::from(pixel[1]) - 128) as i8
                     ]
                 );
-                assert!(z < 166);
+                assert!(map.river_progress(x, z) < 0.82);
             }
         }
         assert!(flowing > 1000);
@@ -1229,7 +1232,14 @@ mod tests {
 
     #[test]
     fn the_coast_field_is_a_smooth_ramp_across_the_shore() {
-        let map = GameMap::generate(shared::MapKind::Islands, 7, 64);
+        // A straight stretch perpendicular to the x axis on this seed.
+        let setup = shared::SkirmishSetup {
+            map: MapKind::Islands,
+            fair_starts: false,
+            geography: shared::Geography::Original,
+            ..Default::default()
+        };
+        let map = GameMap::for_match(&setup, 7, 64);
         let field = CoastField::new(&map);
         // Deep inland 1, open sea 0, in between where land meets water.
         let (sx, sz) = map.starts()[0];

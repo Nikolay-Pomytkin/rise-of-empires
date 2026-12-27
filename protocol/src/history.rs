@@ -322,19 +322,23 @@ pub enum Outcome {
     /// Still playing when the match stopped under them; or a single-player
     /// match not decided yet, which may still be carried on.
     Unfinished,
+    /// Still playing when the final missile landed.
+    Draw,
 }
 
 impl Outcome {
-    pub const ALL: [Outcome; 4] = [
+    pub const ALL: [Outcome; 5] = [
         Outcome::Won,
         Outcome::Defeated,
         Outcome::Left,
         Outcome::Unfinished,
+        Outcome::Draw,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
             Outcome::Won => "won",
+            Outcome::Draw => "draw",
             Outcome::Defeated => "defeated",
             Outcome::Left => "left",
             Outcome::Unfinished => "unfinished",
@@ -589,7 +593,7 @@ pub struct SingleReport {
     pub opening: String,
     pub requirements: bool,
     pub goals: bool,
-    /// Someone has won.
+    /// Someone won or the final missile landed.
     pub decided: bool,
     /// The developer console changed something in it.
     pub console: bool,
@@ -651,8 +655,19 @@ impl SingleReport {
             .iter()
             .filter(|p| p.outcome == Outcome::Won)
             .count();
-        if self.decided != (winners == 1) {
-            return Err("a decided match has one winner".to_owned());
+        let valid = match (self.decided, winners) {
+            // The last missile ends the match for those still in it. Even
+            // the last two empires can resign while it is in flight.
+            (true, 0) => self.players.iter().all(|p| match p.outcome {
+                Outcome::Draw => !p.resigned && p.defeated_at.is_none(),
+                Outcome::Defeated => true,
+                _ => false,
+            }),
+            (true, 1) | (false, 0) => self.players.iter().all(|p| p.outcome != Outcome::Draw),
+            _ => false,
+        };
+        if !valid {
+            return Err("the results do not match the end of the game".to_owned());
         }
         if self
             .timeline
@@ -805,6 +820,28 @@ mod tests {
             timeline: None,
             ended_at: Some(1_765_000_000),
         }
+    }
+
+    #[test]
+    fn a_final_missile_can_leave_defeats_but_no_winner_or_unfinished_seat() {
+        let mut report = report();
+        report.players[1].outcome = Outcome::Draw;
+        assert!(report.validate().is_err());
+        report.players[0].outcome = Outcome::Draw;
+        assert!(report.validate().is_ok());
+        report.decided = false;
+        assert!(report.validate().is_err());
+        report.decided = true;
+        report.players[0].outcome = Outcome::Unfinished;
+        assert!(report.validate().is_err());
+        report.players[0].outcome = Outcome::Defeated;
+        assert!(report.validate().is_ok());
+        report.players[0].resigned = true;
+        assert!(report.validate().is_ok());
+        report.players[1].defeated_at = Some(540);
+        assert!(report.validate().is_err());
+        report.players[1].outcome = Outcome::Defeated;
+        assert!(report.validate().is_ok());
     }
 
     #[test]

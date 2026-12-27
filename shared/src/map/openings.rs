@@ -351,19 +351,14 @@ mod tests {
         ranges
     }
 
-    // The existing naval Waterside layouts bypass this module entirely, but
-    // for the fair starts of the maps with two lands.
+    // Only the islands map places its Waterside starts directly.
     fn cases() -> impl Iterator<Item = (MapKind, Opening, bool)> {
         let all = MapKind::CHOICES.into_iter().flat_map(|kind| {
             [Opening::Inland, Opening::Waterside]
                 .into_iter()
                 .flat_map(move |opening| [false, true].map(|fair| (kind, opening, fair)))
         });
-        all.filter(|&(kind, opening, fair)| {
-            opening == Opening::Inland
-                || !requires_ships(kind)
-                || (fair && kind != MapKind::Islands)
-        })
+        all.filter(|&(kind, opening, _)| opening == Opening::Inland || kind != MapKind::Islands)
     }
 
     #[test]

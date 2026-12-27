@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::empires::Ruler;
-use crate::map::{MapKind, Opening};
+use crate::map::{Geography, MapKind, Opening};
 
 /// Most computer opponents one match can hold. With the human player that
 /// makes eight empires.
@@ -208,6 +208,10 @@ pub struct SkirmishSetup {
     /// [`GameMap::for_match`]: crate::GameMap::for_match
     #[serde(default)]
     pub fair_starts: bool,
+    /// Which generator turns the seed into the terrain of this match.
+    /// Saves predating this field may already have fair starts.
+    #[serde(default)]
+    pub geography: Geography,
 }
 
 /// What a setting that is on unless switched off reads as when a file
@@ -236,6 +240,7 @@ impl SkirmishSetup {
             requirements: true,
             goals: true,
             fair_starts: true,
+            geography: Geography::Varied,
         }
     }
 
@@ -366,5 +371,9 @@ mod tests {
         assert!(SkirmishSetup::default().fair_starts);
         let old: SkirmishSetup = ron::from_str("(map: Islands, ai_opponents: 2)").unwrap();
         assert!(!old.fair_starts);
+        assert_eq!(old.geography, Geography::Original);
+        let latest: SkirmishSetup = ron::from_str("(fair_starts: true)").unwrap();
+        assert_eq!(latest.geography, Geography::Original);
+        assert_eq!(SkirmishSetup::default().geography, Geography::Varied);
     }
 }

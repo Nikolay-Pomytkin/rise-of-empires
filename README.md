@@ -36,8 +36,8 @@ Dependency direction is `shared ← sim ← client`, and `shared ← protocol`. 
 
 ### Prerequisites
 
-- Rust 1.97.1+ via [rustup](https://rustup.rs/) (CI uses 1.100.1), with the `wasm32-unknown-unknown` target for browser builds
-- [Trunk](https://trunkrs.dev/) for the browser client (CI installs 0.22.2)
+- Rust 1.97.1+ via [rustup](https://rustup.rs/) (CI uses 1.101.0), with the `wasm32-unknown-unknown` target for browser builds
+- [Trunk](https://trunkrs.dev/) for the browser client (CI installs 0.22.3)
 - Node.js 20+ and Python 3 with Pillow and NumPy for the production website build (`bash scripts/build-site.sh`). `trunk serve` can run without them. Packaging the desktop game needs the same Python
 - Linux desktop builds need X11/Wayland development packages (`libxkbcommon`, `libwayland`) and ALSA headers (`libasound2-dev` on Debian and Ubuntu)
 
@@ -128,12 +128,12 @@ The card in the top right corner gives one goal at a time, a gold outline marks 
 
 Choose a 513 × 513 tile map in match settings. The preview shows the generated terrain and starting cities for the selected map, opening and player count.
 
-- **Islands** gives each empire its own island. This is the default map.
-- **East–West** puts half of the empires on each side of a wide channel between two continents.
+- **Islands** gives each empire its own island. The seed shapes its headlands and coves. This is the default map.
+- **East–West** divides the empires between two continents. A channel winds between them and widens into bays on either shore.
 - **North–South** turns the channel to run across the screen.
-- **Riverlands** has two tributaries that meet and flow into the sea. Ships can sail upriver. Armies can march around the sources or row across once their empire has a dockyard.
-- **Inland Sea** has an island-dotted sea surrounded by a continuous ring of land.
-- **Twin Bays** leaves a central land bridge between two deep inlets.
+- **Riverlands** has one or two headwaters. The river can reach the sea on any coast. Ships can sail upriver. Armies can march around the sources or row across once their empire has a dockyard.
+- **Inland Sea** has a broad ring of land around a sea with one to four islands.
+- **Twin Bays** has two deep inlets on the same, adjacent or opposite coasts. Armies can march across the mainland between them.
 
 The host chooses one opening for everyone on any map. **Random** uses the match seed to choose **Inland** 70% of the time and **Waterside** 30% of the time. Waterside puts water inside the first city's borders. Inland leaves room to grow before reaching water. On Islands, East–West and North–South, research Civic at a library and found your next city towards a coast so you can build a dockyard.
 
@@ -187,6 +187,7 @@ Citizens build everything and work in what they build:
 - **Refinery** (one per city, from the Industrial Age, once you have an oil well): the oil wells anywhere on its city's lands, out to the borders, pump 25% more. It stores 300 more oil, and its two upgrades raise the bonus to 50% and 100%, in every city with a refinery.
 - **Airfield** (one per city, from the Industrial Age, once you have an oil well; 300 wood, 200 stone, 100 gold): trains squadrons and is home to 3 of them. See [Aircraft](#aircraft).
 - **Anti-Air Gun** (from the Industrial Age; 80 wood, 120 stone): shoots at the nearest aircraft within 9 tiles, and at nothing else. From the Modern Age it hits harder and reaches 11. Selected, it shows how far.
+- **Missile Silo** (Modern Age, General Staff, one per city) costs 600 stone, 400 gold and 200 oil. See [Nuclear strikes](#nuclear-strikes).
 - **Gold, knowledge and oil** pay for later research and units: knowledge from the Classical Age's Library research and the Medieval Age's advance on, gold from the Gunpowder Age's (and for warships, merchants and most wonders), oil from the Modern Age's and for the Modern era's soldiers.
 - **Storage:** each city stores 500 each of food, wood and stone and 300 each of gold, knowledge and oil, plus what every age reached and Commerce research add. Whatever workers produce past the limit is lost. What you get back for a cancelled unit or research is paid in full, past the limit too; for a foundation you take back, only as far as your stores have room.
 - **Resource bar** (top left): each resource's stock, its limit, and what comes in per minute (from your workers, and from a wonder that pays one). It turns red when full. Hover an icon for its name and details.
@@ -201,6 +202,11 @@ Eight ages, as in Rise of Nations: Ancient (the default start), Classical, Medie
 
 - **Advancing:** at a library, one age after another. Finish the current level of any three of the four Library tracks to unlock the next age. You can return to the fourth track later, completing its earlier levels in order. Only current-age levels count. Pay the advance cost at the Library when you're ready. Each age raises the population cap and storage, and opens the next level of every Library line; the tooltip lists what an age opens.
 - **News:** everyone is told when any empire reaches an age, and louder when it enters a new era.
+- **Library projects** unlock in the Information Age when all 32 levels of Military, Civic, Commerce and Science are complete. Finish any skipped levels. Other buildings’ upgrades are optional. The four projects replace the tracks on the card and have their own row in the Tree. Research each once in any order, with the usual Science discounts.
+  - **Strategic Shield** cuts damage to your cities and buildings from enemy bombs and nuclear strikes by 75%. It leaves troops in the open exposed. Missiles still count against the shared launch limit.
+  - **World Federation** settles captured buildings immediately, including those already assimilating. Town centers and wonders keep their usual countdowns.
+  - **Global Prosperity** raises output from workplaces, fishing boats and camped merchants by 25% after other bonuses. Storage limits still apply.
+  - **Automation** halves unit training time after other bonuses, including the time left on orders already underway.
 - **Unit upgrades:** soldiers, scouts, siege engines and warships have a tier each era (Hoplite, Pikeman, Fusilier, Infantry; Horseman, Knight, Cuirassier, Tank; Catapult, Bombard, Field Gun, Artillery; ...). The next tier is researched where the unit is trained, once its era has come (the barracks, stable, siege factory and dockyard show the next upgrades beside their train buttons), and then every one you have becomes it at once, keeping its share of its hit points, and so does every one you train after. Each tier hits harder, takes more and costs more; the Modern era's runs on oil. A scouts' tier, which only lets them see a tile further and live longer, costs a quarter of a soldiers'. Units go by their tier's name everywhere.
 - **Dockyard upgrades:** regular warships (Trireme → Galley → Ironclad → Destroyer) and heavy warships (War Galley → Galleon → Dreadnought → Battleship) advance in the same eras, but you research each line separately.
 - **Numbers** live in `assets/data/techs.roe` (eras, ages, research) and `assets/data/units.roe` (every tier).
@@ -259,6 +265,38 @@ You lead one of nine empires under one of its two leaders. The empire sets the l
 
 The warship bonuses of Elizabeth I, Yi Sun-sin and Peter I apply to both regular and heavy warships. An attack bonus is a share of each tier's own attack, rounded to the nearest point (a Hoplite's 6 becomes 7), so it keeps pace as the unit is upgraded.
 
+### Signature units
+
+[Earlier units in action](docs/reviews/signature-units/) · [Modern Age units in action](docs/reviews/modern-signatures/)
+
+Each empire has two signature units. One replaces an earlier military tier and the other replaces tier 4 in the Modern Age. Each signature has its own model, animations and portrait. A gold diamond marks it on training, research and selection cards. Hover for the tradeoff. Use the usual building, hotkey and upgrade. The line keeps its counters and bonuses. The two first-tier replacements are available as soon as the Barracks is ready. For the others, research the upgrade in the table. Advancing the age alone leaves the line unchanged.
+
+| Empire | Signature unit | Replaces | Available with | Change from that tier |
+|---|---|---|---|---|
+| British | English Longbowman | Archer | Medieval Age · Archers | +0.5 range, −5 HP |
+| Chinese | Chu Ko Nu | Archer | Medieval Age · Archers | 5 fewer ticks between shots, −1 attack |
+| French | Gendarme | Knight | Medieval Age · Knights | +1 attack, +10 food cost |
+| Greek | Greek Hoplite | Hoplite | Ancient Age · tier 1 | +1 armour, −8 HP |
+| Japanese | Samurai | Pikeman | Medieval Age · Pikemen | +1 attack, −10 HP |
+| Korean | Turtle Ship | Galley | Medieval Age · Galleys | +1 armour, −0.5 range |
+| Roman | Legionary | Hoplite | Ancient Age · tier 1 | +6 HP, +5 food cost |
+| Russian | Streltsy | Rifleman | Enlightenment Age · Riflemen | +7 HP, −0.5 range |
+| Spanish | Tercio Pikeman | Pikeman | Medieval Age · Pikemen | +8 HP, 2 more ticks between attacks |
+
+| Empire | Modern signature | Replaces | Modern Age research | Change from tier 4 |
+|---|---|---|---|---|
+| British | Churchill Tank | Tank | Tanks | +1 armour, 2 more ticks between attacks |
+| Chinese | Type 63 Rocket Artillery | Artillery | Artillery | +4 attack, 8 more ticks between attacks |
+| French | Legion Gunner | Machine Gunner | Machine Gunners | +8 HP, 2 more ticks between attacks |
+| Greek | Evzone | Infantry | Infantry | +1 attack, +10 food cost |
+| Japanese | Yamato Battleship | Battleship | Battleships | +4 attack, −0.5 range |
+| Korean | K9 Howitzer | Howitzer | Howitzers | +0.5 range, −1 armour |
+| Roman | Bersagliere | Infantry | Infantry | 2 fewer ticks between attacks, −10 HP |
+| Russian | T-34 | Tank | Tanks | −15 food cost, −10 HP |
+| Spanish | Churruca Destroyer | Destroyer | Destroyers | 3 fewer ticks between main gun shots, −40 HP |
+
+An upgrade changes existing troops and future recruits together. Troops keep their share of health and remaining attack delay, up to the new cooldown. Orders already in the queue keep their price. The next upgrade of the same line ends its earlier specialisation. The Romans and Greeks return to ordinary infantry at tiers 2 and 3 before gaining their Modern Age troops. The other seven empires can field both units together. For example, the British can research Tanks while keeping English Longbowmen at tier 2. Computer opponents follow the same rules. A player without an empire keeps every ordinary tier. Each second is 20 ticks. The numbers in `assets/data/empires/*.roe` are changes to `assets/data/units.roe`.
+
 ### Combat
 
 - **Soldiers:** infantry (60 food, 20 wood) and archers (45 food, 35 wood) at the barracks; cavalry (100 food, 30 wood) and mounted archers (80 food, 60 wood) at the stable. Each is strong against another: infantry against cavalry, archers against infantry, cavalry against archers, mounted archers and citizens, and mounted archers against infantry. For the same money, archers beat mounted archers too. Mounted archers keep their distance by themselves: when soldiers who fight hand to hand come near, they ride off while they load, turn and shoot again. From horsemen, who would catch them, they don't run. Told to hold their ground they stay where they are, and then infantry beat them. An army keeps together on the march: riders are about a fifth faster than soldiers on foot, siege engines a little slower. Citizens fight with their tools.
@@ -311,7 +349,7 @@ Fog of war covers the map. Your units and buildings see around them (`sight` in 
 - **Right click** with only a city, barracks or dockyard selected: set its rally point. On the ground (or water, for ships), new units go there; on a farm, lumber camp or mine, new citizens go straight to work (or help build it). Right click the building itself to clear it. A university has none: its scholars stay inside
 - **G**: open or close the goals panel (so does the flag in the top right corner)
 - **F3**: show or hide the debug readout
-- **~** (single-player only): open or close the developer console (Esc also closes it). `give <resource|all> <amount>` adds to your stock, past the storage limit, for example `give gold 500` or `give all 1000`; `age <number|name>` takes you to that age with all Library research up to it; `fog off` shows the whole map and `fog on` brings the fog of war back (`fog` alone switches between them); `feedback <sentence>` sends a private report with game context; `help` lists the commands, and the up and down arrows recall earlier ones. While it is open the keyboard types into it, so hotkeys and camera keys wait. There is no console in a multiplayer match
+- **~** (single-player only): open or close the developer console (Esc also closes it). `give <resource|all> <amount>` adds to your stock, past the storage limit, for example `give gold 500` or `give all 1000`; `age <number|name>` takes you to that age with every Library track up to that level and projects left to research; `fog off` shows the whole map and `fog on` brings the fog of war back (`fog` alone switches between them); `feedback <sentence>` sends a private report with game context; `help` lists the commands, and the up and down arrows recall earlier ones. While it is open the keyboard types into it, so hotkeys and camera keys wait. There is no console in a multiplayer match
 
 **Quick Battle** (main menu) starts straight away, leading a random empire under one of its leaders in a random colour, against the opponents last chosen in match settings.
 
@@ -321,7 +359,7 @@ Fog of war covers the map. Your units and buildings see around them (`sight` in 
 
 - Start in Ancient and finish in Information by default. A later start grants all discoveries from earlier ages. Set both ages alike for a single-age game. Territory and Classic require a final age of Medieval or later, and Wonders requires Enlightenment or later, so Civic research can unlock enough cities. Selecting a victory condition or starting age raises the final age if necessary.
 - Standard starts with 200 food and 300 wood plus the empire’s bonus. Stocked adds 250 of every resource and Rich adds 500.
-- Initial peace is off by default. Choose 5 or 10 minutes to move and build without attacks, attrition or captures. The time left appears over the map.
+- Initial peace is off by default. Choose 5 or 10 minutes to move and build without attacks, attrition or captures. You can prepare missiles during peace and launch them once it ends. The time left appears over the map.
 - Normal economy uses the usual rates. Fast doubles regular income from work, fishing, merchants, trade, taxes and tribute. It halves research and advance times, rounding up to a tick. Movement, training, construction, rewards and victory clocks keep their usual pace.
 
 Next time, Play Game goes straight to Match Setup with your last custom choices and a new map seed. **Change** lets you switch rulers. **Load Game** is available on either screen. Loading a save, playing a quick battle or leaving without starting keeps the previous custom choices.
@@ -353,6 +391,16 @@ An airfield trains **Biplane Squadrons** (60 food, 140 gold and 60 oil for three
 - **Losing an airfield:** the squadrons on the ground are lost with it, whether it is destroyed or captured. Those in the air make for your nearest other airfield with room, or circle for 20 seconds in case one comes free, and are lost.
 
 Medium and Hard opponents fly as well (see below), and put up guns once they know that your squadrons can reach them.
+
+### Nuclear strikes
+
+Research **General Staff** at the Library in the Modern Age. Select citizens and open **Military**. Each city has room for one 3×3 **Missile Silo**. It costs 600 stone, 400 gold and 200 oil. Choose **Prepare** to spend 500 gold, 300 knowledge and 250 oil. After 90 seconds, one missile is ready. It waits for your orders. Computer opponents never launch.
+
+Choose **Target** and click explored ground. The ring shows the area at risk. Click again to move it, or right-click or press **Esc** to cancel. Confirm on the silo with **Launch**. Everyone sees the target and has 12 seconds to move. You cannot recall the missile. Losing a silo destroys its load but leaves a missile in flight. After launch, the silo takes 120 seconds before it can prepare another.
+
+The strike deals 2,400 damage to exposed units and buildings centred within 9 tiles, including your own. Finished wonders are safe. A strike cannot take a city or reduce it below a quarter of its health.
+
+**All empires share a launch limit.** Once an empire reaches the Modern Age, every player sees the remaining count. Start with two more launches than starting empires, with at least five. The final button reads **End match**. Once confirmed, no victory can pre-empt the strike. Only players still in the match at impact draw. Earlier defeats, resignations and departures stand.
 
 ### Usage reports
 
@@ -466,7 +514,7 @@ Opponents at one level do not play alike. Each has a temperament, drawn from the
 ### Units
 
 1. Add the variant to `shared/src/commands.rs` (`UnitType` and `UnitType::ALL`, and `UnitType::MILITARY` for a soldier)
-2. Add exactly one definition for it to `assets/data/units.roe` (the sim reads all unit stats from there). A unit with an attack fights; `bonus_vs` and `vs_buildings` set what it is strong against
+2. Add exactly one definition for it to `assets/data/units.roe` (the base stats for each tier). A unit with an attack fights; `bonus_vs` and `vs_buildings` set what it is strong against
 3. Give it its marker components in `spawn_unit` in `sim/src/systems/production.rs`
 4. Map the sprite in `client/src/presentation.rs`
 
@@ -491,7 +539,7 @@ An empire's file in `assets/data/empires/` gives its `effects` and `starting_res
 
 ## Limits
 
-- The unique units and buildings in the empire files (Samurai, Dojo, ...) are not in the game yet
+- Unique buildings in the empire files (Dojo, Academy, ...) are not in the game yet
 - There is one Quick Save, whatever match it is of: a new match's first autosave replaces the last match's. A match to keep is saved under a name
 - Units plan their way round water, buildings and trees but not round each other, so a large army bunches up at narrow turns
 - Arrows, bullets and shells always hit

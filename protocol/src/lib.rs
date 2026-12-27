@@ -31,7 +31,13 @@
 //! Version 47 adds aircraft: two orders, two buildings, a unit, and what a
 //! snapshot says of them.
 //! Version 48 shares out among fair starts what lies around them.
-//! Version 50 carries Classic countdowns and the host’s custom match rules.
+//! Version 52 resolves empire-specific unit prices and stats on both ends.
+//! Version 53 adds the Modern Age signatures. Older clients would quote
+//! the wrong prices and combat stats.
+//! Version 54 carries silo orders, missile warnings and a draw.
+//! Version 55 adds Library projects to research and replay rules.
+//! Version 56 records which geography a match uses to turn its seed into a map.
+//! Version 57 carries Classic countdowns and the host’s custom match rules.
 //!
 //! [`telemetry`] is apart from all of that: the usage reports a game sends
 //! the server as JSON, which the version does not cover. So is [`history`]:
@@ -58,7 +64,7 @@ use serde::{de::DeserializeOwned, Serialize};
 
 /// Version of the wire format. A server refuses a client whose version
 /// differs from its own.
-pub const PROTOCOL_VERSION: u16 = 50;
+pub const PROTOCOL_VERSION: u16 = 57;
 
 /// The game's version this crate was built from: the server's record of a
 /// match says which build played it.

@@ -1,15 +1,25 @@
 //! Unit data definitions
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use shared::{Domain, ResourceBundle, UnitType};
+use shared::{Domain, EmpireId, PlayerId, ResourceBundle, UnitType};
+
+/// What the client and wiki show for the same tier the simulation uses.
+#[derive(Debug, Clone)]
+pub struct Signature {
+    pub art: shared::SignatureArt,
+    pub detail: String,
+}
 
 /// Unit definition loaded from data files
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UnitDef {
     pub id: String,
     pub name: String,
+    /// Replacement, unlock and tradeoffs for a signature unit only.
+    #[serde(skip)]
+    pub signature: Option<Signature>,
     pub unit_type: UnitType,
     pub cost: ResourceBundle,
     pub train_time_ticks: u32,
@@ -223,6 +233,10 @@ pub(crate) fn blow(attack: u32, bonus: i32, percent: u32, armor: u32) -> u32 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UnitDefs {
     pub units: Vec<UnitDef>,
+    #[serde(skip)]
+    signatures: Vec<(EmpireId, Vec<UnitDef>)>,
+    #[serde(skip)]
+    by_player: [Option<usize>; shared::MAX_PLAYERS as usize + 1],
 }
 
 impl UnitDefs {
@@ -250,6 +264,173 @@ impl UnitDefs {
             .iter()
             .filter(|u| u.unit_type == unit_type && u.tier <= tier)
             .max_by_key(|u| u.tier)
+    }
+
+    /// All replacements in the empire's data order, including future upgrades.
+    pub fn signatures(&self, empire: &EmpireId) -> &[UnitDef] {
+        self.signatures
+            .iter()
+            .find(|(id, _)| id == empire)
+            .map_or(&[], |(_, defs)| defs)
+    }
+
+    pub fn player_signatures(&self, player: PlayerId) -> &[UnitDef] {
+        self.by_player
+            .get(usize::from(player.0))
+            .and_then(|&slot| self.signatures.get(slot?))
+            .map_or(&[], |(_, defs)| defs)
+    }
+
+    /// Only the exact replacement, also used for upgrade previews.
+    pub fn player_signature(&self, player: PlayerId, unit: UnitType, tier: u8) -> Option<&UnitDef> {
+        self.player_signatures(player)
+            .iter()
+            .find(|def| (def.unit_type, def.tier) == (unit, tier))
+    }
+
+    /// For orders and combat, use the owner's version of exactly this tier.
+    /// A player without a ruler always has the ordinary line.
+    pub fn for_player(&self, player: PlayerId, unit: UnitType, tier: u8) -> Option<&UnitDef> {
+        self.player_signature(player, unit, tier)
+            .or_else(|| self.for_tier(unit, tier))
+    }
+
+    /// Derived solely from the roster (including a save's original rulers).
+    /// Keep the lookup off the hot path of every unit in every tick.
+    pub fn set_rulers<'a>(
+        &mut self,
+        empires: &super::EmpireData,
+        rulers: impl Iterator<Item = (PlayerId, &'a shared::Ruler)>,
+    ) {
+        self.by_player.fill(None);
+        for (player, ruler) in rulers.filter(|(_, ruler)| empires.is_ruler(ruler)) {
+            if let Some(slot) = self.by_player.get_mut(usize::from(player.0)) {
+                *slot = self
+                    .signatures
+                    .iter()
+                    .position(|(id, _)| id == &ruler.empire);
+            }
+        }
+    }
+
+    /// Compile the sparse changes once, separately from the shared tiers.
+    pub(super) fn load_signatures(
+        &mut self,
+        empires: &super::EmpireData,
+        tree: &super::TechTree,
+    ) -> Result<(), String> {
+        let mut names: BTreeSet<_> = self.units.iter().map(|d| d.name.to_lowercase()).collect();
+        let mut looks = BTreeSet::new();
+        self.signatures.clear();
+        self.by_player.fill(None);
+        for empire in empires.all_empires() {
+            let [earlier, modern] = empire.unique_units.as_slice() else {
+                return Err(format!("{} needs two signature units", empire.name));
+            };
+            if (earlier.replaces, earlier.tier) == (modern.replaces, modern.tier) {
+                return Err(format!("{} replaces the same tier twice", empire.name));
+            }
+            if earlier.tier >= 4 || modern.tier != 4 {
+                return Err(format!(
+                    "{} needs its earlier unit first and tier 4 second",
+                    empire.name
+                ));
+            }
+            let mut defs = Vec::new();
+            for spec in &empire.unique_units {
+                let name = spec.name.trim();
+                if name.is_empty()
+                    || spec.description.trim().is_empty()
+                    || !names.insert(name.to_lowercase())
+                    || !looks.insert(spec.art.key())
+                {
+                    return Err(format!(
+                        "{} has an empty or duplicate signature '{name}'",
+                        empire.name
+                    ));
+                }
+                defs.push(self.compile_signature(spec, tree)?);
+            }
+            self.signatures.push((empire.id.clone(), defs));
+        }
+        Ok(())
+    }
+
+    fn compile_signature(
+        &self,
+        spec: &shared::UniqueUnitDef,
+        tree: &super::TechTree,
+    ) -> Result<UnitDef, String> {
+        let name = &spec.name;
+        let base = self
+            .for_tier(spec.replaces, spec.tier)
+            .filter(|d| d.tier == spec.tier && d.unit_type.is_military() && d.flight.is_none())
+            .ok_or_else(|| format!("{name} needs an existing land or sea military tier"))?;
+        let mut def = base.clone();
+        def.name.clone_from(name);
+        let s = &spec.stats;
+        let change = |value: u32, delta: i32| {
+            value
+                .checked_add_signed(delta)
+                .ok_or_else(|| format!("{name} has an invalid stat change"))
+        };
+        def.hp = change(def.hp, s.hp)?;
+        def.attack = change(def.attack, s.attack)?;
+        def.attack_cooldown_ticks = change(def.attack_cooldown_ticks, s.cooldown)?;
+        def.armor = change(def.armor, s.armor)?;
+        def.cost.food = change(def.cost.food, s.food)?;
+        def.attack_range += s.range;
+        if !same_shape(base, &def)
+            || def.hp == 0
+            || def.attack_cooldown_ticks == 0
+            || !def.attack_range.is_finite()
+            || def.attack_range < 0.0
+        {
+            return Err(format!("{name} changes its role or has invalid stats"));
+        }
+        let mut changes = Vec::new();
+        for (amount, what) in [
+            (s.hp, "health"),
+            (s.attack, "attack"),
+            (s.armor, "armour"),
+            (s.cooldown, "ticks between attacks"),
+            (s.food, "food cost"),
+        ] {
+            if amount != 0 {
+                changes.push(format!("{amount:+} {what}"));
+            }
+        }
+        if s.range != 0.0 {
+            changes.push(format!("{:+} range", s.range));
+        }
+        let when = tree.techs.iter().find(|tech| {
+            tech.effects.iter().any(|effect| {
+                matches!(
+                    effect, shared::Effect::UnitUpgrade { unit, tier }
+                        if (*unit, *tier) == (def.unit_type, def.tier)
+                )
+            })
+        });
+        let age = when.map_or_else(|| tree.first_age(), |tech| tree.age_of_tech(tech));
+        if spec.tier == 4 && age.id != "modern_age" {
+            return Err(format!("{name} must be researched in the Modern Age"));
+        }
+        let unlock = when.map_or_else(
+            || age.name.clone(),
+            |tech| format!("{} · {}", age.name, tech.name),
+        );
+        let detail = format!(
+            "Replaces {} · Tier {} · {unlock}\n{}\n{}",
+            base.name,
+            def.tier,
+            changes.join(" · "),
+            spec.description
+        );
+        def.signature = Some(Signature {
+            art: spec.art,
+            detail,
+        });
+        Ok(def)
     }
 
     /// How many tiers a unit type has.
@@ -365,6 +546,40 @@ impl UnitDefs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signature_data_rejects_duplicates_wrong_tiers_and_invalid_changes() {
+        let mut data = crate::GameData::embedded();
+        let check = |change: fn(&mut shared::UniqueUnitDef)| {
+            let mut empires = data.empires.clone();
+            let romans = empires.empires.get_mut(&EmpireId::new("romans")).unwrap();
+            change(&mut romans.unique_units[1]);
+            data.unit_defs
+                .clone()
+                .load_signatures(&empires, &data.tech_tree)
+                .unwrap_err()
+        };
+        assert!(check(|s| s.tier = 1).contains("same tier"));
+        assert!(check(|s| s.tier = 3).contains("tier 4"));
+        assert!(check(|s| s.replaces = UnitType::Scout).contains("military"));
+        assert!(check(|s| s.art = shared::SignatureArt::Legionary).contains("duplicate"));
+        assert!(check(|s| s.name = "Tank".into()).contains("duplicate"));
+        assert!(check(|s| s.stats.range = 2.).contains("role"));
+        assert!(check(|s| s.stats.cooldown = -20).contains("invalid"));
+        assert!(check(|s| s.stats.hp = -999).contains("invalid"));
+        let tech = data
+            .tech_tree
+            .techs
+            .iter_mut()
+            .find(|t| t.id == "infantry_4")
+            .unwrap();
+        tech.required_age = Some("industrial_age".into());
+        assert!(data
+            .unit_defs
+            .load_signatures(&data.empires, &data.tech_tree)
+            .unwrap_err()
+            .contains("Modern Age"));
+    }
 
     const CITIZEN: &str = r#"(id: "citizen", name: "Citizen", unit_type: Citizen,
         cost: (food: 50), train_time_ticks: 50, hp: 25, speed: 2.0, sight: 7.0, attack: 3,

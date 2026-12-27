@@ -751,6 +751,14 @@ fn combat(data: &Data) -> Page {
     body.push_str("<h2 id=\"aircraft\">Aircraft</h2>\n");
     body.push_str(&aircraft(data));
 
+    body.push_str("<h2 id=\"missiles\">Nuclear strikes</h2>\n");
+    body.push_str(&list(&[
+        format!("Research General Staff at a Library in the Modern Age. Build a {} from the Military tab, one per city. Select it and choose <b>Prepare</b>. Only human players give these orders.", name_of(data, BuildingType::MissileSilo)),
+        "Choose <b>Target</b> and click an explored tile. Check the ring. Click elsewhere to move it, or right-click or press <kbd>Esc</kbd> to cancel. Confirm with <b>Launch</b> on the silo. You cannot recall it.".into(),
+        format!("Everyone sees the target on the map and minimap and has {} seconds to move. The strike deals {} damage to exposed units and buildings whose centres are within {} tiles, including your own. Finished wonders are safe. A strike cannot take a city or bring it below {}% health.", shared::WARNING_SECONDS, shared::BLAST_DAMAGE, tiles(shared::BLAST_RADIUS), shared::CITY_FLOOR_PERCENT),
+        format!("The limit is the number of starting empires plus two, with a minimum of {} launches. Each launch counts against everyone. The final button reads <b>End match</b>. Once confirmed, the last strike ends the match on impact. Only players still in the match draw. Earlier defeats, resignations and departures stand.", shared::launch_limit(2)),
+    ]));
+
     body.push_str("<h2 id=\"buildings\">Buildings</h2>\n");
     body.push_str(&list(&[
         "A building brought to nothing is gone, with whatever it was training, except a city (below). A finished <a href=\"wonders.html\">wonder</a> can't be attacked at all.".to_owned(),
@@ -966,7 +974,7 @@ fn ordinal(n: u32) -> String {
 
 fn victory() -> Page {
     let mut body = String::from(
-        "<p>Choose a victory condition on the match settings screen or in the lobby. The last empire standing always wins. If you lose or resign while at least two rivals are still playing, choose <b>Keep Watching</b> to spectate until the match ends.</p>\n",
+        "<p>Choose a victory condition on the match settings screen or in the lobby. The last empire standing wins unless the <a href=\"combat.html#missiles\">final nuclear launch</a> has already committed the match to a draw. If you lose or resign while at least two rivals are still playing, choose <b>Keep Watching</b> to spectate until the match ends.</p>\n",
     );
     body.push_str("<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Condition</th><th>Rule</th></tr></thead>\n<tbody>\n");
     for condition in VictoryCondition::ALL {
@@ -1012,7 +1020,7 @@ fn victory() -> Page {
     body.push_str("</tbody></table></div>\n");
     body.push_str("<h2 id=\"rules\">Custom rules</h2>\n<p>Choose <b>Match rules</b> in setup or in a lobby. Only the host changes lobby rules. Every empire plays by the same rules, including computer opponents.</p>\n");
     body.push_str("<p>The usual match runs from Ancient to Information. A later start gives you every earlier technology. Your starting age still has discoveries to make. The final age can be the same as the first. Allow at least Medieval for Territory or Classic and Enlightenment for Wonders so Civic research can open enough cities.</p>\n");
-    body.push_str("<p>Standard stock is 200 food and 300 wood plus your empire’s bonus. Stocked adds 250 of each resource and Rich adds 500. Peace is off by default. Choose 5 or 10 minutes to build and move without attacks, attrition or captures. Fast economy doubles regular income and halves the time for research and age advances. Movement, training, construction and victory clocks keep their usual pace.</p>\n");
+    body.push_str("<p>Standard stock is 200 food and 300 wood plus your empire’s bonus. Stocked adds 250 of each resource and Rich adds 500. Peace is off by default. Choose 5 or 10 minutes to build and move without attacks, attrition or captures. You can prepare missiles during peace and launch them once it ends. Fast economy doubles regular income and halves the time for research and age advances. Movement, training, construction and victory clocks keep their usual pace.</p>\n");
     body.push_str("<p>A player who is out loses their remaining cities to whoever took the last one, and everything else of theirs is removed.</p>\n");
     body.push_str("<h2 id=\"resign\">Resigning</h2>\n<p><b>Resign</b> on the pause menu gives the match up, after asking. You are out as if conquered, but with no conqueror nobody inherits your empire: your units and buildings are removed and your land is free again. A finished <a href=\"wonders.html\">wonder</a> is the one exception, since the world never loses one: it goes to the rival whose city is nearest. Resigning counts as a defeat in your match history. Computer opponents never resign.</p>\n");
 
@@ -1065,12 +1073,12 @@ fn maps(data: &Data) -> Page {
     body.push_str("<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Map</th><th>Layout</th></tr></thead>\n<tbody>\n");
     for kind in MapKind::CHOICES {
         let layout = match kind {
-            MapKind::Islands => "Each empire has an island of its own. This is the default map.",
-            MapKind::EastWest => "A channel separates the western and eastern continents, with half of the players on each.",
-            MapKind::NorthSouth => "A channel separates the northern and southern continents, with half of the players on each.",
-            MapKind::Riverlands => "Two tributaries join and flow to the sea. Ships can sail upriver from the coast. Land units can walk around the sources or row across after you build a dockyard.",
-            MapKind::InlandSea => "A continuous ring of land surrounds a central sea dotted with islands. March around the shore or take a ship across.",
-            MapKind::TwinBays => "Two bays cut into opposite coasts. The land bridge between them gives armies a short route across the mainland.",
+            MapKind::Islands => "Each empire has an island of its own. Look for coves along the coast when choosing a landing site. This is the default map.",
+            MapKind::EastWest => "A winding channel separates the western and eastern continents. It opens into a bay on each side.",
+            MapKind::NorthSouth => "A winding channel with two broad bays separates the northern and southern continents.",
+            MapKind::Riverlands => "A river with one or two sources flows to the sea. Its mouth can lie on any coast. Ships can sail upriver from the coast. Land units can walk around the sources or row across after you build a dockyard.",
+            MapKind::InlandSea => "A broad ring of land surrounds a sea with one to four islands. March around the shore or take a ship across.",
+            MapKind::TwinBays => "Two deep bays can open on the same coast, on neighbouring coasts or across the mainland from one another. Scout the ends of both bays to find a route inland.",
             MapKind::Open => "Open land.",
         };
         let _ = writeln!(
