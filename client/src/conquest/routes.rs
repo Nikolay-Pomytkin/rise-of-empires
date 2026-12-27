@@ -44,21 +44,10 @@ impl Routes {
         // can_move decides legality. Walk the graph only to draw the actual
         // legs of a march, including intermediate occupied provinces.
         if !c.move_used() {
-            let mut queue = VecDeque::from([vec![from.to_owned()]]);
-            let mut seen = std::collections::BTreeSet::from([from]);
-            while let Some(path) = queue.pop_front() {
-                for to in board.provinces()[path.last().unwrap()].routes.keys() {
-                    if c.position.owner(to) != Some(&c.human) || !seen.insert(to) {
-                        continue;
-                    }
-                    let mut next = path.clone();
-                    next.push(to.clone());
-                    if c.can_move(board, from, to).is_ok() {
-                        routes.moves.insert(to.clone(), next.clone());
-                    }
-                    queue.push_back(next);
-                }
-            }
+            routes.moves = friendly_paths(board, &c.position, from);
+            routes
+                .moves
+                .retain(|to, _| c.can_move(board, from, to).is_ok());
         }
         routes
     }
@@ -66,4 +55,26 @@ impl Routes {
     pub fn reaches(&self, id: &str) -> bool {
         self.attacks.contains_key(id) || self.moves.contains_key(id)
     }
+}
+
+pub(super) fn friendly_paths(
+    board: &Board,
+    position: &Position,
+    from: &str,
+) -> BTreeMap<String, Vec<String>> {
+    let mut paths = BTreeMap::new();
+    let mut queue = VecDeque::from([vec![from.to_owned()]]);
+    let mut seen = std::collections::BTreeSet::from([from]);
+    while let Some(path) = queue.pop_front() {
+        for to in board.provinces()[path.last().unwrap()].routes.keys() {
+            if position.owner(to) != position.owner(from) || !seen.insert(to) {
+                continue;
+            }
+            let mut next = path.clone();
+            next.push(to.clone());
+            paths.insert(to.clone(), next.clone());
+            queue.push_back(next);
+        }
+    }
+    paths
 }

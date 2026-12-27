@@ -22,7 +22,12 @@ impl Campaign {
         order
     }
 
-    pub(super) fn rivals(&mut self, board: &Board, after: Option<&EmpireId>) {
+    pub(super) fn rivals(
+        &mut self,
+        board: &Board,
+        after: Option<&EmpireId>,
+        events: &mut Vec<TurnEvent>,
+    ) {
         let order = self.order(board);
         let start = after
             .and_then(|last| order.iter().position(|id| id == last))
@@ -37,14 +42,19 @@ impl Campaign {
             if !self.tribute.contains_key(&empire.0) {
                 continue;
             }
-            self.prepare(board, empire);
+            self.prepare(board, empire, events);
             if let Some(battle) = self.choose(board, empire, targeted || self.targeted_last_turn) {
                 if battle.defending && battle.instant.is_none() {
+                    events.push(self.event(
+                        &battle.expedition.from,
+                        &battle.expedition.to,
+                        Action::Invasion,
+                    ));
                     self.pending = Some(battle);
                     return;
                 }
                 targeted |= battle.defending;
-                self.finish(board, &battle, battle.attacker_wins());
+                events.push(self.finish(board, &battle, battle.attacker_wins()));
             }
         }
         if self.defeated() || self.winner().is_some() {
@@ -63,7 +73,7 @@ impl Campaign {
         self.record(format!("Received {} tribute.", self.income(&self.human)));
     }
 
-    fn prepare(&mut self, board: &Board, who: &EmpireId) {
+    fn prepare(&mut self, board: &Board, who: &EmpireId, events: &mut Vec<TurnEvent>) {
         let ours = |id: &str| self.position.owner(id) == Some(who);
         let frontier = |id: &str| {
             board.provinces[id]
@@ -88,6 +98,7 @@ impl Campaign {
             })
             .max_by_key(|(_, to)| priority(to));
         if let Some((from, to)) = redeploy {
+            events.push(self.event(from, to, Action::March));
             self.position.armies.remove(from);
             self.position.armies.insert(to.clone());
             return;

@@ -10,6 +10,9 @@ use shared::{EmpireId, StateHasher};
 use super::{Board, Expedition, Neutral, Position, Starts, Target};
 use crate::rng::SplitMix;
 
+mod cards;
+pub use cards::Card;
+use cards::Prize;
 mod rivals;
 #[cfg(test)]
 mod tests;
@@ -80,6 +83,29 @@ pub struct Battle {
     pub attacker_odds: u32,
     pub defending: bool,
     pub instant: Option<Instant>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<Card>,
+}
+
+/// Ephemeral, ordered facts for the atlas. The campaign has already
+/// applied them. Neither playback nor saved campaigns need to run orders.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Action {
+    March,
+    Captured,
+    Repelled,
+    Draw,
+    Invasion,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TurnEvent {
+    pub before: Position,
+    pub forts: BTreeSet<String>,
+    pub from: String,
+    pub to: String,
+    pub action: Action,
+    pub earned: Option<Card>,
 }
 
 impl Battle {
@@ -102,6 +128,8 @@ pub struct Campaign {
     targeted_last_turn: bool,
     pending: Option<Battle>,
     history: Vec<String>,
+    #[serde(default)]
+    prizes: BTreeMap<String, Prize>,
 }
 
 impl Campaign {
@@ -123,6 +151,7 @@ impl Campaign {
             targeted_last_turn: false,
             pending: None,
             history: Vec::new(),
+            prizes: BTreeMap::new(),
         })
     }
 
@@ -243,8 +272,20 @@ impl Campaign {
             .contains_key(to)
     }
 
-    pub fn move_army(&mut self, board: &Board, from: &str, to: &str) -> Result<(), String> {
+    fn event(&self, from: &str, to: &str, action: Action) -> TurnEvent {
+        TurnEvent {
+            before: self.position.clone(),
+            forts: self.forts.clone(),
+            from: from.into(),
+            to: to.into(),
+            action,
+            earned: None,
+        }
+    }
+
+    pub fn move_army(&mut self, board: &Board, from: &str, to: &str) -> Result<TurnEvent, String> {
         self.can_move(board, from, to)?;
+        let event = self.event(from, to, Action::March);
         self.position.armies.remove(from);
         self.position.armies.insert(to.into());
         self.moved = true;
@@ -252,7 +293,7 @@ impl Campaign {
             "Moved from {} to {}.",
             board.provinces[from].name, board.provinces[to].name
         ));
-        Ok(())
+        Ok(event)
     }
 
     pub fn can_recruit(&self, board: &Board, at: &str) -> Result<(), String> {
@@ -280,11 +321,16 @@ impl Campaign {
         Ok(())
     }
 
-    pub fn can_fortify(&self, board: &Board, at: &str) -> Result<(), String> {
+    fn fort_site(&self, board: &Board, at: &str) -> Result<(), String> {
         self.owned(board, at)?;
         if self.fortified(at) {
             return Err("A fort already stands here.".into());
         }
+        Ok(())
+    }
+
+    pub fn can_fortify(&self, board: &Board, at: &str) -> Result<(), String> {
+        self.fort_site(board, at)?;
         if self.treasury(&self.human) < FORTIFY_COST {
             return Err(format!("A fort costs {FORTIFY_COST} tribute."));
         }
@@ -293,10 +339,14 @@ impl Campaign {
 
     pub fn fortify(&mut self, board: &Board, at: &str) -> Result<(), String> {
         self.can_fortify(board, at)?;
-        self.forts.insert(at.into());
         *self.tribute.get_mut(&self.human.0).unwrap() -= FORTIFY_COST;
-        self.record(format!("Fortified {}.", board.provinces[at].name));
+        self.build_fort(board, at);
         Ok(())
+    }
+
+    fn build_fort(&mut self, board: &Board, at: &str) {
+        self.forts.insert(at.into());
+        self.record(format!("Fortified {}.", board.provinces[at].name));
     }
 
     pub fn preview(&self, board: &Board, from: &str, to: &str) -> Result<Battle, String> {
@@ -383,18 +433,36 @@ impl Campaign {
                 (100 * attack + (attack + defense) / 2) / (attack + defense)
             },
             instant,
+            card: None,
         }
     }
 
-    pub fn attack(&mut self, board: &Board, from: &str, to: &str) -> Result<(), String> {
-        let battle = self.preview(board, from, to)?;
+    pub fn attack(
+        &mut self,
+        board: &Board,
+        from: &str,
+        to: &str,
+    ) -> Result<Vec<TurnEvent>, String> {
+        self.attack_with(board, from, to, None)
+    }
+
+    pub fn attack_with(
+        &mut self,
+        board: &Board,
+        from: &str,
+        to: &str,
+        card: Option<Card>,
+    ) -> Result<Vec<TurnEvent>, String> {
+        let mut battle = self.preview(board, from, to)?;
+        if let Some(card) = card {
+            self.commit_card(&mut battle, card)?;
+        }
         self.attacked = true;
         if battle.instant.is_some() {
-            self.finish(board, &battle, true);
-        } else {
-            self.pending = Some(battle);
+            return Ok(vec![self.finish(board, &battle, true)]);
         }
-        Ok(())
+        self.pending = Some(battle);
+        Ok(Vec::new())
     }
 
     /// Fail closed even if the caller has replaced the position, e.g. by
@@ -412,10 +480,15 @@ impl Campaign {
             && self
                 .position
                 .preview(board, &e.from, &e.to)
-                .is_some_and(|now| self.forecast(now) == *battle)
+                .is_some_and(|now| self.matches_card(self.forecast(now), battle))
     }
 
-    pub fn resolve(&mut self, board: &Board, token: u64, outcome: Outcome) -> Result<(), String> {
+    pub fn resolve(
+        &mut self,
+        board: &Board,
+        token: u64,
+        outcome: Outcome,
+    ) -> Result<Vec<TurnEvent>, String> {
         if !self
             .pending()
             .is_some_and(|b| b.token == token && self.current(board, b))
@@ -423,25 +496,27 @@ impl Campaign {
             return Err("This result does not match the pending battle.".into());
         }
         let battle = self.pending.take().unwrap();
-        match outcome {
+        let event = match outcome {
             Outcome::Victory => self.finish(board, &battle, !battle.defending),
             Outcome::Defeat => self.finish(board, &battle, battle.defending),
             Outcome::Draw => {
                 // The attack is spent. Neither army moves or disbands.
                 let name = &board.provinces[&battle.expedition.to].name;
                 self.record(format!("The battle for {name} ended in a draw."));
+                self.event(&battle.expedition.from, &battle.expedition.to, Action::Draw)
             }
-        }
+        };
+        let mut events = vec![event];
         if battle.defending {
-            self.rivals(board, Some(&battle.expedition.attacker));
+            self.rivals(board, Some(&battle.expedition.attacker), &mut events);
         }
-        Ok(())
+        Ok(events)
     }
 
-    pub fn auto_defend(&mut self, board: &Board) -> Result<(), String> {
+    pub fn auto_defend(&mut self, board: &Board) -> Result<Vec<TurnEvent>, String> {
         let battle = self
             .pending()
-            .filter(|b| b.defending)
+            .filter(|b| b.defending && b.card.is_none())
             .ok_or("Automatic resolution is only available on defense.")?;
         let outcome = if battle.attacker_wins() {
             Outcome::Defeat
@@ -451,11 +526,20 @@ impl Campaign {
         self.resolve(board, battle.token, outcome)
     }
 
-    fn finish(&mut self, board: &Board, battle: &Battle, captured: bool) {
+    fn finish(&mut self, board: &Board, battle: &Battle, captured: bool) -> TurnEvent {
         let attack = &battle.expedition;
         let name = &board.provinces[&attack.to].name;
         let attacker = &attack.attacker;
         let who = capitalized(attacker);
+        let mut change = self.event(
+            &attack.from,
+            &attack.to,
+            if captured {
+                Action::Captured
+            } else {
+                Action::Repelled
+            },
+        );
         if captured {
             assert!(self.position.capture(board, attack));
             self.forts.remove(&attack.to);
@@ -477,12 +561,19 @@ impl Campaign {
                     self.regroup(owner);
                 }
             }
+            if attacker == &self.human {
+                change.earned = self.earn(&attack.to);
+                if let Some(card) = change.earned {
+                    event.push_str(&format!(" Earned {}.", card.label()));
+                }
+            }
             self.record(event);
         } else {
             self.position.armies.remove(&attack.from);
             self.regroup(attacker);
             self.record(format!("{who} failed to take {name}."));
         }
+        change
     }
 
     /// A defeated expedition disbands, but a living empire is never
@@ -500,10 +591,11 @@ impl Campaign {
         }
     }
 
-    pub fn end_turn(&mut self, board: &Board) -> Result<(), String> {
+    pub fn end_turn(&mut self, board: &Board) -> Result<Vec<TurnEvent>, String> {
         self.ready()?;
-        self.rivals(board, None);
-        Ok(())
+        let mut events = Vec::new();
+        self.rivals(board, None, &mut events);
+        Ok(events)
     }
 
     /// Validate after deserialization, before restoring any battle. Save
@@ -543,7 +635,11 @@ impl Campaign {
         {
             return Err("The armies and provinces do not match their empires.".into());
         }
-        if self.history.len() > LOG_LINES
+        if self
+            .prizes
+            .keys()
+            .any(|id| !board.provinces.contains_key(id) || map.capital_of(id) == Some(&self.human))
+            || self.history.len() > LOG_LINES
             || self.completed_turns == u32::MAX
             || self
                 .pending()

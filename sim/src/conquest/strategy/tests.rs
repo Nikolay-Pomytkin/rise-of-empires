@@ -400,3 +400,115 @@ fn an_unbeaten_roman_campaign_can_end_at_the_last_capital() {
     assert!(game.fortify(&board, "gaul").is_err());
     restored(&board, &game);
 }
+
+#[test]
+fn first_capture_pays_once_and_redeployment_is_only_a_march() {
+    let board = world();
+    let mut game = start(&board, "british");
+    let from_legacy = ron::to_string(&game).unwrap().replace(",prizes:{}", "");
+    assert_eq!(ron::from_str::<Campaign>(&from_legacy).unwrap(), game);
+    let before = game.clone();
+    let events = game.attack(&board, "britain", "canada").unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].before, before.position);
+    assert_eq!(events[0].action, Action::Captured);
+    assert_eq!(events[0].earned, Some(Card::Reinforcements));
+    let mut game = restored(&board, &game);
+    let movement = game.move_army(&board, "canada", "britain").unwrap();
+    assert_eq!(movement.action, Action::March);
+    assert_eq!(movement.earned, None);
+    game.position.owners.remove("canada");
+    game.attacked = false;
+    assert_eq!(
+        game.attack(&board, "britain", "canada").unwrap()[0].earned,
+        None
+    );
+    assert_eq!(game.cards(Card::Reinforcements), 1);
+    assert_eq!(game.prize("canada"), None);
+}
+
+#[test]
+fn cards_cannot_be_burned_on_invalid_moves_or_swapped_after_launch() {
+    let board = world();
+    let mut game = start(&board, "british");
+    game.earn("gaul");
+    let before = game.clone();
+    assert!(game
+        .attack_with(&board, "britain", "canada", Some(Card::Reinforcements))
+        .is_err());
+    assert!(game
+        .attack_with(&board, "britain", "gaul", Some(Card::Provisions))
+        .is_err());
+    assert_eq!(before, game);
+    let unassisted = game.preview(&board, "britain", "gaul").unwrap();
+    game.attack_with(&board, "britain", "gaul", Some(Card::Reinforcements))
+        .unwrap();
+    let mut game = restored(&board, &game);
+    let battle = game.pending().unwrap().clone();
+    assert_ne!(battle.token, unassisted.token);
+    assert_eq!(battle.seed, unassisted.seed);
+    assert_eq!(game.cards(Card::Reinforcements), 0);
+    assert!(game
+        .resolve(&board, unassisted.token, Outcome::Victory)
+        .is_err());
+    let mut forged = game.clone();
+    forged.pending.as_mut().unwrap().card = None;
+    assert!(forged.validate(&board).is_err());
+    let events = game.resolve(&board, battle.token, Outcome::Draw).unwrap();
+    assert_eq!(events[0].action, Action::Draw);
+    assert_eq!(game.position, before.position);
+    assert_eq!(game.cards(Card::Reinforcements), 0);
+}
+
+#[test]
+fn engineers_require_friendly_unfortified_land_and_leave_the_treasury_alone() {
+    let board = world();
+    let mut game = start(&board, "romans");
+    game.earn("rhine");
+    game.earn("korea");
+    assert!(game
+        .attack_with(&board, "italy", "gaul", Some(Card::Fleet))
+        .is_err());
+    assert_eq!(game.cards(Card::Fleet), 1);
+    assert!(game.free_fort(&board, "rhine").is_err());
+    assert_eq!(game.cards(Card::Engineers), 1);
+    game.free_fort(&board, "italy").unwrap();
+    assert!(game.fortified("italy"));
+    assert_eq!(game.treasury(&game.human), 8);
+    assert_eq!(game.cards(Card::Engineers), 0);
+    assert!(!game.move_used() && !game.attack_used());
+    game.earn("anatolia");
+    assert!(game.free_fort(&board, "italy").is_err());
+    assert_eq!(game.cards(Card::Engineers), 1);
+}
+
+#[test]
+fn the_last_event_is_the_pending_invasion_and_a_defense_card_cannot_be_replayed() {
+    let board = world();
+    let mut game = start(&board, "romans");
+    game.fortify(&board, "italy").unwrap();
+    game.earn("east");
+    for _ in 0..40 {
+        let events = game.end_turn(&board).unwrap();
+        if game.pending().is_some() {
+            let invasion = events.last().unwrap();
+            assert_eq!(invasion.action, Action::Invasion);
+            assert_eq!(invasion.before, game.position);
+            assert_eq!(invasion.to, "italy");
+            break;
+        }
+        assert!(events.iter().all(|e| e.action != Action::Invasion));
+    }
+    let mut auto = game.clone();
+    auto.auto_defend(&board).unwrap();
+    assert_eq!(auto.cards(Card::Provisions), 1);
+    game.defend_with(&board, Card::Provisions).unwrap();
+    let mut game = restored(&board, &game);
+    assert!(game.auto_defend(&board).is_err());
+    assert!(game.defend_with(&board, Card::Provisions).is_err());
+    let token = game.pending().unwrap().token;
+    let events = game.resolve(&board, token, Outcome::Victory).unwrap();
+    assert_eq!(events[0].action, Action::Repelled);
+    assert_eq!(game.cards(Card::Provisions), 0);
+    assert!(game.resolve(&board, token, Outcome::Victory).is_err());
+}
