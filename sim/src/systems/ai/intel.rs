@@ -332,6 +332,7 @@ impl Intel {
             buildings,
             nodes: Vec::new(),
             rares: Vec::new(),
+            ruins: Vec::new(),
             capitals: world.capitals.clone(),
             race: world.race.clone(),
             remembered: self

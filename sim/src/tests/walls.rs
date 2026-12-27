@@ -1420,3 +1420,104 @@ fn smoothed_wall_follows_an_owned_beach_and_seals_the_coastal_border() {
         );
     }
 }
+
+/// The Classical border on this map clips the corner of a reachable cache
+/// at (13, 24). Two stretches meet on that very corner, at (12, 23).
+fn town_by_ruins() -> (SimRuntime, SkirmishLayout, Ruin) {
+    let mut game = SimRuntime::init_with_map(20, 1, MapKind::Open);
+    let base = game.bootstrap_skirmish();
+    game.sim_world_mut().get_player_mut(ME).unwrap().resources = ResourceBundle::splat(5000);
+    order(
+        &mut game,
+        ME,
+        GameCommand::ReachAge {
+            age: AgeId::new("classical_age"),
+        },
+    );
+    step(&mut game, 2);
+    let ruin = game.get_snapshot().unwrap().ruins[0];
+    assert_eq!(ruin.tile, (13, 24));
+    assert!(!game.has_seen(ME, 13, 24));
+    assert!(walls::on_border(game.map(), game.territory(), ME, 12, 23));
+    (game, base, ruin)
+}
+
+#[test]
+fn a_wall_joint_at_discovered_ruins_seals_the_town_and_leaves_the_cache_reachable() {
+    let (mut game, base, site) = town_by_ruins();
+    let (x, z) = site.at();
+    game.world_mut()
+        .resource_mut::<systems::Exploration>()
+        .see(ME, x, z, 1.);
+    let joints = [[26, 0], [12, 23], [0, 26], [-26, 0], [0, -26]];
+    for (i, &from) in joints.iter().enumerate() {
+        order(
+            &mut game,
+            ME,
+            GameCommand::BuildWall {
+                builders: vec![],
+                from,
+                to: joints[(i + 1) % joints.len()],
+            },
+        );
+    }
+    assert!(way_out(&mut game, base.start).is_none());
+    let laid = pieces(&game, ME);
+    assert!(laid.iter().all(|p| !squares_overlap(
+        x,
+        z,
+        SITE_SIZE,
+        p.position[0],
+        p.position[2],
+        1
+    )));
+    assert!(
+        laid.iter().any(|p| {
+            let (a, b) = tile_of(p);
+            (a - 13).abs().max((b - 24).abs()) == 2
+                && !walls::on_border(game.map(), game.territory(), ME, a, b)
+        }),
+        "the wall goes round the ruins without reserving a merchant ring"
+    );
+    assert_eq!(game.get_snapshot().unwrap().ruins[0].pickup, None);
+    order(
+        &mut game,
+        ME,
+        GameCommand::Move {
+            entities: vec![base.citizens[0]],
+            target_x: x,
+            target_z: z,
+            facing: None,
+        },
+    );
+    until(&mut game, 600, |g| {
+        g.get_snapshot().unwrap().ruins[0].pickup.is_some()
+    });
+    assert_eq!(
+        game.get_snapshot().unwrap().ruins[0].pickup.unwrap().player,
+        ME
+    );
+}
+
+#[test]
+fn an_unseen_cache_does_not_bend_a_wall_or_pay_for_a_foundation() {
+    let wall = GameCommand::BuildWall {
+        builders: vec![],
+        from: [26, 0],
+        to: [12, 23],
+    };
+    let (mut game, _, _) = town_by_ruins();
+    let (mut bare, _, _) = town_by_ruins();
+    bare.world_mut().resource_mut::<Ruins>().0.clear();
+    order(&mut bare, ME, wall.clone());
+    order(&mut game, ME, wall);
+    assert_eq!(pieces(&game, ME), pieces(&bare, ME));
+    assert!(pieces(&game, ME).iter().any(|p| tile_of(p) == (12, 23)));
+    assert_eq!(me(&game).resources, me(&bare).resources);
+    let site = game.get_snapshot().unwrap().ruins[0];
+    assert!(site.known_empty(ME));
+    assert!(!site.known_empty(RIVAL));
+    assert_eq!(site.collected_since(ME, 0), None);
+    assert_eq!(site.ground(ME), None);
+    assert!(site.ground(RIVAL).is_some());
+}

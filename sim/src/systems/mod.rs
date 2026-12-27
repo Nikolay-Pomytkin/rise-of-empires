@@ -4,6 +4,7 @@
 
 mod ai;
 mod air;
+mod bell;
 mod combat;
 mod command_processor;
 mod economy;
@@ -18,6 +19,7 @@ mod pathfinding;
 mod production;
 mod rares;
 mod roads;
+mod ruins;
 mod scouting;
 mod snapshot;
 mod tiers;
@@ -26,6 +28,7 @@ mod wonders;
 
 pub use ai::*;
 pub use air::*;
+pub use bell::town_bell_system;
 pub use combat::*;
 pub use command_processor::*;
 pub use economy::*;
@@ -39,6 +42,7 @@ pub use pathfinding::*;
 pub use production::*;
 pub use rares::*;
 pub use roads::*;
+pub use ruins::*;
 pub use scouting::*;
 pub use snapshot::*;
 pub use tiers::*;

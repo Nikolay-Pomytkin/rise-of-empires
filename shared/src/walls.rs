@@ -150,7 +150,9 @@ impl TileGround {
         for occupant in occupants {
             // How far round its centre it stops a walker, if it does.
             let solid = match occupant.kind {
-                OccupantKind::Building(BuildingType::Farm) | OccupantKind::Rare => None,
+                OccupantKind::Building(BuildingType::Farm)
+                | OccupantKind::Rare
+                | OccupantKind::Ruin => None,
                 OccupantKind::Building(_) => Some(occupant.size as f32 / 2.0),
                 OccupantKind::Resource(resource) => {
                     Some(resource.solid_half()).filter(|&half| half > 0.0)
@@ -168,7 +170,9 @@ impl TileGround {
                 }
                 // An oil seep is walked over round its middle, and an oil
                 // well goes on it; fish are out on the water.
-                OccupantKind::Resource(_) | OccupantKind::Rare => WallGround::Taken,
+                OccupantKind::Resource(_) | OccupantKind::Rare | OccupantKind::Ruin => {
+                    WallGround::Taken
+                }
             };
             // A rare site keeps the ring of tiles round it, where its
             // merchants camp (`rares::spot`), clear of wall too.
@@ -270,6 +274,17 @@ pub fn snap_to_border(
     x: f32,
     z: f32,
 ) -> Option<(i32, i32)> {
+    nearby_border(map, territory, player, x, z, |_| true)
+}
+
+fn nearby_border(
+    map: &GameMap,
+    territory: &Territory,
+    player: PlayerId,
+    x: f32,
+    z: f32,
+    accepts: impl Fn((i32, i32)) -> bool,
+) -> Option<(i32, i32)> {
     if !x.is_finite() || !z.is_finite() {
         return None;
     }
@@ -288,7 +303,7 @@ pub fn snap_to_border(
                 continue;
             }
             let tile = (cx + dx, cz + dz);
-            if on_border(map, territory, player, tile.0, tile.1) {
+            if on_border(map, territory, player, tile.0, tile.1) && accepts(tile) {
                 best = Some((d, tile));
             }
         }
@@ -355,6 +370,25 @@ fn wall_plan_inner(
         return None;
     }
     let taken = |(x, z): (i32, i32)| ground(x, z) == WallGround::Taken;
+    // Two stretches meeting on a walkable site would both stop short,
+    // leaving a breach. Move their joint to the same nearby border tile,
+    // allowing an existing piece so the second stretch meets the first.
+    let joint = |point: (i32, i32)| {
+        if from != to && taken(point) {
+            nearby_border(
+                map,
+                territory,
+                player,
+                point.0 as f32,
+                point.1 as f32,
+                |tile| !taken(tile),
+            )
+            .unwrap_or(point)
+        } else {
+            point
+        }
+    };
+    let (from, to) = (joint(from), joint(to));
     let half = map.half();
     let cost = |tile: (i32, i32)| {
         let (x, z) = tile;

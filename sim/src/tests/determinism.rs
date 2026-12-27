@@ -239,6 +239,7 @@ fn test_snapshot_hash_consistency() {
         }],
         sim_digest: 0,
         market: MarketPrices::default(),
+        ruins: vec![],
         missiles: Default::default(),
         waiting: vec![],
     };
@@ -285,6 +286,7 @@ fn test_snapshot_hash_different() {
         }],
         sim_digest: 0,
         market: MarketPrices::default(),
+        ruins: vec![],
         missiles: Default::default(),
         waiting: vec![],
     };
@@ -440,6 +442,7 @@ fn full_snapshot() -> WorldSnapshot {
         }],
         sim_digest: 0,
         market: MarketPrices::default(),
+        ruins: vec![],
         missiles: Default::default(),
         waiting: vec![WaitingOrders {
             unit: EntityId::new(1),
@@ -452,7 +455,7 @@ fn full_snapshot() -> WorldSnapshot {
 #[test]
 fn hash_covers_every_snapshot_field() {
     type Edit = fn(&mut WorldSnapshot);
-    let edits: [(&str, Edit); 48] = [
+    let edits: [(&str, Edit); 49] = [
         ("missiles fired", |s| s.missiles.fired += 1),
         ("missile preparing", |s| {
             s.missiles.silos.push(shared::Silo {
@@ -470,6 +473,12 @@ fn hash_covers_every_snapshot_field() {
             })
         }),
         ("tick", |s| s.tick += 1),
+        ("ancient ruins", |s| {
+            s.ruins.push(Ruin {
+                tile: (12, -24),
+                pickup: None,
+            })
+        }),
         ("entity type", |s| {
             s.entities[0].entity_type = EntityType::Unit(UnitType::Infantry)
         }),
