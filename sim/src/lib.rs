@@ -74,6 +74,7 @@ pub struct SimPlugin {
     pub players: u8,
     /// See [`shared::SkirmishSetup::fair_starts`].
     pub fair_starts: bool,
+    pub geography: shared::Geography,
 }
 
 impl Default for SimPlugin {
@@ -85,6 +86,7 @@ impl Default for SimPlugin {
             opening: shared::Opening::default(),
             players: 2,
             fair_starts: false,
+            geography: shared::Geography::Varied,
         }
     }
 }
@@ -107,13 +109,14 @@ impl bevy_app::Plugin for SimPlugin {
             .init_resource::<CustomRules>()
             .insert_resource(Victory::default())
             .insert_resource(Requirements::default())
-            .insert_resource(WorldMap(shared::GameMap::lay_out(
+            .insert_resource(WorldMap(shared::GameMap::with_geography(
                 self.map,
                 self.rng_seed,
                 WORLD_HALF_EXTENT as i32,
                 usize::from(self.players),
                 self.opening,
                 self.fair_starts,
+                self.geography,
             )))
             .insert_resource(EntityIdGenerator::default())
             .insert_resource(world::MapNodes::default())
@@ -194,6 +197,7 @@ impl bevy_app::Plugin for SimPlugin {
                             systems::attrition_system,
                             systems::combat_system,
                             systems::air_combat_system,
+                            systems::missile_system,
                             systems::capture_system,
                         )
                             .chain()
@@ -201,6 +205,7 @@ impl bevy_app::Plugin for SimPlugin {
                         systems::wonder_system,
                         systems::death_system,
                         systems::victory_system,
+                        systems::silo_system,
                         // Then goals reached by those still playing pay.
                         systems::goals_system,
                     )

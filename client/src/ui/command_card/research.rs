@@ -69,6 +69,8 @@ pub(super) enum Kind {
     Ages,
     /// Steps that go by their number: "Military III".
     Track,
+    /// Four independent choices in a single row below the tracks.
+    Projects { unlocked: bool },
     /// A unit's upgrades, each of which goes by the new unit's name.
     Unit,
     /// A step in no line.
@@ -104,6 +106,9 @@ impl Line {
             Kind::Ages if step.tile.done => Some(format!("Age {}", roman(step.level))),
             Kind::Ages => Some("Next age".to_owned()),
             Kind::Track => Some(format!("{} {}", self.name, roman(step.level))),
+            Kind::Projects { .. } => Some(line_label(
+                shared::LibraryProject::ALL[step.level - 1].track(),
+            )),
             Kind::Unit | Kind::Alone => None,
         }
     }
@@ -136,7 +141,12 @@ pub(super) fn age_number(info: &MatchInfo, player: &PlayerSnapshot) -> usize {
 pub(super) fn count(tree: &sim::TechTree, here: BuildingType) -> usize {
     let mut named: Vec<&str> = Vec::new();
     let mut alone = 0;
+    let mut projects = false;
     for tech in tree.techs.iter().filter(|tech| tech.researched_at == here) {
+        if tech.project().is_some() {
+            projects = true;
+            continue;
+        }
         match tech.line.as_deref() {
             Some(line) if named.contains(&line) => {}
             Some(line) => named.push(line),
@@ -144,7 +154,7 @@ pub(super) fn count(tree: &sim::TechTree, here: BuildingType) -> usize {
         }
     }
     let ages = tree.ages.iter().any(|age| age.researched_at == here);
-    usize::from(ages) + named.len() + alone
+    usize::from(ages) + named.len() + alone + usize::from(projects)
 }
 
 /// Everything researched at `here`: the ages (at a library), then each line,
@@ -306,9 +316,34 @@ pub(super) fn lines(
         let done = player.researched_techs.contains(&tech.id);
         let locked = tree.locked_because(&tech.id, &player.current_age.0, &player.researched_techs);
         let opens = info.unlocked_by(&tech.id);
-        let tells = with_unlocks(&tech.description, &opens);
-        let about = in_short(tech, &opens);
+        let mut tells = with_unlocks(&tech.description, &opens);
+        let mut about = in_short(tech, &opens);
+        if let Some(project) = tech.project() {
+            let name = line_label(project.track());
+            tells = format!("{name} project · {tells}.\nFinish every level of all four tracks in the Information Age. Choose projects in any order.");
+        }
+        // Keep the research name (also used by the queue and prerequisites)
+        // and show what this empire actually fields, both into and out of
+        // the signature tier.
+        let mut signature = false;
+        if let Some((unit, tier)) = upgraded(tech) {
+            let at = |tier| info.unit_at(Some(player.id), unit, tier);
+            if let (Some(from), Some(to)) = (at(tier - 1), at(tier)) {
+                if from.signature.is_some() || to.signature.is_some() {
+                    about = format!("{} to {}", from.name, to.name);
+                    tells = format!(
+                        "{about}\nUpgrades every unit of this line and all future recruits."
+                    );
+                    if let Some(replacement) = &to.signature {
+                        signature = true;
+                        tells.push('\n');
+                        tells.push_str(&replacement.detail);
+                    }
+                }
+            }
+        }
         let mut tile = tile(&tech.id, &tech.name, &tells, about, done, locked);
+        tile.signature = signature;
         // An upgrade's tooltip shows the unit it makes.
         tile.picture = tile.icon.filter(|_| upgraded(tech).is_some());
         Step {
@@ -326,7 +361,7 @@ pub(super) fn lines(
         // A unit's line goes by its first tier's name ("Hoplite").
         let unit = steps
             .iter()
-            .find_map(|tech| info.unit_def(upgraded(tech)?.0));
+            .find_map(|tech| info.unit_at(Some(player.id), upgraded(tech)?.0, 1));
         let name = unit.map_or_else(|| line_label(line), |def| def.name.clone());
         found.push(Line {
             kind: if unit.is_some() {
@@ -343,12 +378,38 @@ pub(super) fn lines(
                 .collect(),
         });
     }
-    found.extend(techs.iter().filter(|t| t.line.is_none()).map(|tech| Line {
-        kind: Kind::Alone,
-        name: tech.name.clone(),
-        hue: hue(here, &tech.name),
-        steps: vec![step(tech, 1)],
-    }));
+    if here == BuildingType::Library {
+        let steps: Vec<_> = shared::LibraryProject::ALL
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, project)| {
+                techs
+                    .iter()
+                    .find(|t| t.project() == Some(project))
+                    .map(|tech| step(tech, i + 1))
+            })
+            .collect();
+        if !steps.is_empty() {
+            let unlocked = tree.projects_unlocked(&player.current_age.0, &player.researched_techs);
+            found.push(Line {
+                kind: Kind::Projects { unlocked },
+                name: "Projects".to_owned(),
+                hue: palette::GOLD,
+                steps,
+            });
+        }
+    }
+    found.extend(
+        techs
+            .iter()
+            .filter(|t| t.line.is_none() && t.project().is_none())
+            .map(|tech| Line {
+                kind: Kind::Alone,
+                name: tech.name.clone(),
+                hue: hue(here, &tech.name),
+                steps: vec![step(tech, 1)],
+            }),
+    );
     found
 }
 
@@ -502,7 +563,8 @@ fn effect_in_short(effect: &Effect) -> Option<String> {
         } => {
             format!("+{hp_percent}% city hit points\nBorders {border} further")
         }
-        Effect::PopulationCapBonus { .. }
+        Effect::Project(_)
+        | Effect::PopulationCapBonus { .. }
         | Effect::ProductionSpeedBonus { .. }
         | Effect::BuildSpeedBonus { .. } => effect.describe()?,
         _ => return None,
@@ -631,6 +693,9 @@ fn paint_step(ui: &Ui, rect: Rect, tile: &Tile, hovered: bool, badge: bool) {
             painter.hline(picture.x_range(), top, Stroke::new(1.0, palette::DANGER));
         }
         _ => {}
+    }
+    if tile.signature {
+        theme::paint_signature(painter, picture);
     }
     let edge = match stand {
         Stand::Ready if hovered => Stroke::new(2.0, palette::GOLD_BRIGHT),
@@ -828,10 +893,33 @@ pub(super) fn card_width(menu: f32, lines: usize, words: bool) -> f32 {
 /// The whole card of a building that only researches. Returns the step
 /// ordered.
 pub(super) fn card(ui: &mut Ui, menu: f32, shelf: &Shelf, tree: Tree) -> Option<String> {
-    let card = ui.available_rect_before_wrap();
-    let width = tile_width(menu);
+    let mut card = ui.available_rect_before_wrap();
+    let tiles = menu_tiles(&shelf.lines);
+    let mut width = tile_width(menu);
+    if let Some(unlocked) = shelf.lines.iter().find_map(|line| match line.kind {
+        Kind::Projects { unlocked } => Some(unlocked),
+        _ => None,
+    }) {
+        let text = if unlocked {
+            width = (menu - button_width(menu)) / tiles.len() as f32 - GAP;
+            "Library projects  ·  Research in any order".to_owned()
+        } else {
+            let levels = shelf
+                .lines
+                .iter()
+                .filter(|line| line.kind == Kind::Track)
+                .flat_map(|line| &line.steps);
+            let total = levels.clone().count();
+            let done = levels.filter(|step| step.tile.done).count();
+            format!("Projects  ·  Information Age + all four tracks  ·  {done}/{total}")
+        };
+        let label = one_line(ui.painter(), &text, 12.0, card.width(), palette::GOLD);
+        let at = card.center_top() - vec2(label.size().x / 2., 0.);
+        card.min.y += label.size().y + 3.;
+        ui.painter().galley(at, label, palette::GOLD);
+    }
     let (clicked, button, words) = if width < STANDING {
-        let (clicked, button) = lying(ui, card, shelf, true);
+        let (clicked, button) = lying(ui, card, &tiles, true);
         // Beside the button in a row it doesn't fill, or else under it.
         let beside = Rect::from_min_max(button.right_top() + vec2(NOTES_GAP, 0.0), card.max);
         let under = card.with_min_y(button.bottom() + 6.0);
@@ -842,8 +930,8 @@ pub(super) fn card(ui: &mut Ui, menu: f32, shelf: &Shelf, tree: Tree) -> Option<
         };
         (clicked, button, words)
     } else {
-        let clicked = standing(ui, card, shelf, width);
-        let tiles = shelf.lines.len() as f32 * (width + GAP);
+        let clicked = standing(ui, card, &tiles, width);
+        let tiles = tiles.len() as f32 * (width + GAP);
         let size = vec2(button_width(menu), card.height());
         let button = Rect::from_min_size(card.min + vec2(tiles, 0.0), size);
         (clicked, button, card.with_min_x(button.right() + NOTES_GAP))
@@ -864,12 +952,13 @@ pub(super) fn beside(
     // With one step to a line the tiles show all there is.
     let button = shelf.has_tree().then(|| button_width(menu));
     let room = side.with_max_x(side.right() - button.map_or(0.0, |width| width + GAP));
-    let count = shelf.lines.len().max(1) as f32;
+    let tiles = menu_tiles(&shelf.lines);
+    let count = tiles.len().max(1) as f32;
     let width = ((room.width() + GAP) / count - GAP).min(BESIDE);
     let (clicked, edge) = if width < STANDING {
-        (lying(ui, room, shelf, false).0, room.right())
+        (lying(ui, room, &tiles, false).0, room.right())
     } else {
-        let clicked = standing(ui, room, shelf, width);
+        let clicked = standing(ui, room, &tiles, width);
         (clicked, room.left() + count * (width + GAP) - GAP)
     };
     let ordered = button.and_then(|width| {
@@ -880,30 +969,39 @@ pub(super) fn beside(
     clicked.or(ordered)
 }
 
-/// The lines in the order of their tiles: the age is what the others lead
-/// to, so it comes last.
-fn ages_last<'a>(shelf: &'a Shelf) -> Vec<&'a Line> {
-    let (ages, others): (Vec<&Line>, Vec<&Line>) =
-        shelf.lines.iter().partition(|line| line.kind == Kind::Ages);
-    others.into_iter().chain(ages).collect()
+/// When all tracks are done, their places go to the four independent
+/// projects. Until then the age follows the next level of each track.
+pub(super) fn menu_tiles(lines: &[Line]) -> Vec<(&Line, &Step)> {
+    if let Some(row) = lines
+        .iter()
+        .find(|line| matches!(line.kind, Kind::Projects { unlocked: true }))
+    {
+        return row.steps.iter().map(|step| (row, step)).collect();
+    }
+    let ordinary = lines
+        .iter()
+        .filter(|line| !matches!(line.kind, Kind::Projects { .. } | Kind::Ages));
+    let ages = lines.iter().filter(|line| line.kind == Kind::Ages);
+    ordinary
+        .chain(ages)
+        .map(|line| (line, line.shown()))
+        .collect()
 }
 
 /// A tall tile for each line, its picture over the words.
-fn standing(ui: &mut Ui, area: Rect, shelf: &Shelf, width: f32) -> Option<String> {
-    let lines = ages_last(shelf);
-    let words: Vec<Said> = lines
+fn standing(ui: &mut Ui, area: Rect, tiles: &[(&Line, &Step)], width: f32) -> Option<String> {
+    let words: Vec<Said> = tiles
         .iter()
-        .map(|line| Said::new(ui, line, width, area.height()))
+        .map(|(line, step)| Said::new(ui, line, step, width, area.height()))
         .collect();
     // Every picture is as tall as the next.
     let below = words.iter().map(Said::height).fold(0.0, f32::max);
     let mut clicked = None;
-    for (index, (line, said)) in lines.iter().zip(&words).enumerate() {
+    for (index, ((line, step), said)) in tiles.iter().zip(&words).enumerate() {
         let rect = Rect::from_min_size(
             area.min + vec2(index as f32 * (width + GAP), 0.0),
             vec2(width, area.height()),
         );
-        let step = line.shown();
         let (hovered, ordered) = press(ui, rect, step);
         if ordered {
             clicked = Some(step.id.clone());
@@ -928,9 +1026,8 @@ const HEADING: f32 = 17.0;
 const MARKS: f32 = 12.0;
 
 impl Said {
-    fn new(ui: &Ui, line: &Line, width: f32, height: f32) -> Self {
+    fn new(ui: &Ui, line: &Line, step: &Step, width: f32, height: f32) -> Self {
         let painter = ui.painter();
-        let step = line.shown();
         let tile = &step.tile;
         let room = width - 2.0 * SIDES;
         let heading = line.heading(step).filter(|_| height >= 130.0).map(|text| {
@@ -971,7 +1068,7 @@ impl Said {
             name,
             about,
             foot: Foot::new(painter, tile, room, 13.0),
-            marks: line.steps.len() > 1,
+            marks: line.steps.len() > 1 && !matches!(line.kind, Kind::Projects { .. }),
         }
     }
 
@@ -1030,9 +1127,8 @@ impl Said {
 /// Where there is no room for standing tiles: each line's next step on a
 /// tile lying on its side, two in a row where they fit. With a `spare`, one
 /// more place than there are lines, and returned.
-fn lying(ui: &mut Ui, area: Rect, shelf: &Shelf, spare: bool) -> (Option<String>, Rect) {
-    let lines = ages_last(shelf);
-    let count = lines.len() + usize::from(spare);
+fn lying(ui: &mut Ui, area: Rect, tiles: &[(&Line, &Step)], spare: bool) -> (Option<String>, Rect) {
+    let count = tiles.len() + usize::from(spare);
     let columns = if area.width() < 290.0 { 1 } else { 2 };
     let rows = count.div_ceil(columns).max(1) as f32;
     let size = (area.size() + vec2(GAP, GAP)) / vec2(columns as f32, rows) - vec2(GAP, GAP);
@@ -1042,16 +1138,15 @@ fn lying(ui: &mut Ui, area: Rect, shelf: &Shelf, spare: bool) -> (Option<String>
         Rect::from_min_size(area.min + place * (size + vec2(GAP, GAP)), size)
     };
     let mut clicked = None;
-    for (index, line) in lines.iter().enumerate() {
+    for (index, (line, step)) in tiles.iter().enumerate() {
         let rect = cell(index);
-        let step = line.shown();
         let (hovered, ordered) = press(ui, rect, step);
         if ordered {
             clicked = Some(step.id.clone());
         }
         paint_lying(ui, rect, line, step, hovered);
     }
-    (clicked, cell(lines.len()))
+    (clicked, cell(tiles.len()))
 }
 
 /// The picture, and beside it which step it is, its name, and what it costs
@@ -1082,7 +1177,10 @@ fn paint_lying(ui: &Ui, rect: Rect, line: &Line, step: &Step, hovered: bool) {
     // them under a price as well, or tiles side by side would differ.
     const BELOW: f32 = 6.0;
     let least = words.height() + 1.0 - name.size().y - cost::glyph(FOOT);
-    let marks = line.steps.len() > 1 && heading.is_none() && foot.is_some();
+    let marks = line.steps.len() > 1
+        && !matches!(line.kind, Kind::Projects { .. })
+        && heading.is_none()
+        && foot.is_some();
     let marks = marks && BELOW <= left.min(least);
     let below = if marks { BELOW } else { 0.0 };
     let foot_height = foot.as_ref().map_or(0.0, |foot| foot.size().y);

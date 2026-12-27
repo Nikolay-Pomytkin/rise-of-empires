@@ -122,10 +122,8 @@ mod reader {
             let Some(asset) = path.to_str() else {
                 return Err(AssetReaderError::NotFound(path.to_owned()));
             };
-            line::turn(asset).await;
-            let fetched = self.fetch(asset).await;
-            line::settled(asset);
-            Ok(VecReader::new(fetched?))
+            let _turn = line::turn(asset).await;
+            Ok(VecReader::new(self.fetch(asset).await?))
         }
 
         // The game ships no `.meta` files (`AssetMetaCheck::Never`).
@@ -164,6 +162,8 @@ mod reader {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) use ahead::saves_data;
 #[cfg(target_arch = "wasm32")]
 pub use ahead::AheadPlugin;
 #[cfg(target_arch = "wasm32")]

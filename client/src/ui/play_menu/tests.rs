@@ -233,3 +233,36 @@ fn every_empire_fits_and_a_small_window_keeps_the_main_buttons() {
         }
     }
 }
+
+#[test]
+fn both_signature_names_fit_above_the_leaders_even_on_a_narrow_banner() {
+    let mut view = Screen::new();
+    for size in [vec2(1280., 720.), vec2(720., 480.), vec2(390., 570.)] {
+        view.size = size;
+        for e in view.data.clone().all_empires() {
+            rulers::choose(&mut view.panel.draft, e);
+            view.frame(vec![]);
+            let text = view.frame(vec![]).1;
+            let leaders = text
+                .iter()
+                .find(|(s, _)| s == "Choose your leader")
+                .unwrap()
+                .1;
+            let mut previous = 0.;
+            for spec in &e.unique_units {
+                let rect = text
+                    .iter()
+                    .find(|(s, _)| s.starts_with(&spec.name))
+                    .unwrap()
+                    .1;
+                assert!(
+                    rect.top() >= previous && rect.bottom() < leaders.top(),
+                    "{} {size:?} {rect:?}",
+                    spec.name
+                );
+                assert!(rect.left() > 0. && rect.right() < size.x);
+                previous = rect.bottom();
+            }
+        }
+    }
+}

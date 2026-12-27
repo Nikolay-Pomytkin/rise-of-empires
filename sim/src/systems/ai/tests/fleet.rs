@@ -598,9 +598,20 @@ fn no_boat_is_built_or_sent_out_with_a_rivals_ships_off_the_port() {
     assert_eq!(fishes(true), (false, false));
 }
 
+// These inland ponds only occur on the original split maps.
+fn coast_with_ponds(seed: u64) -> GameMap {
+    let setup = shared::SkirmishSetup {
+        map: MapKind::EastWest,
+        fair_starts: false,
+        geography: shared::Geography::Original,
+        ..Default::default()
+    };
+    GameMap::for_match(&setup, seed, 96)
+}
+
 /// A town at `home` on a map with ponds, its rival's on the other land.
 fn by_a_pond(seed: u64, home: Point) -> Strait {
-    let map = GameMap::generate_for_players(MapKind::EastWest, seed, 96, 2);
+    let map = coast_with_ponds(seed);
     let lands = map.land_regions();
     let over = |at: &&Point| lands.at(at.0, at.1) != lands.at(home.0, home.1);
     let there = *map.starts().iter().find(over).expect("a rival's land");
@@ -768,7 +779,7 @@ fn they_go_to_where_a_raid_was_last_seen() {
 #[test]
 fn they_leave_a_raid_alone_that_they_can_not_sail_to() {
     // The sea, and a pond.
-    let map = GameMap::generate_for_players(MapKind::EastWest, 2, 96, 2);
+    let map = coast_with_ponds(2);
     let waters = map.water_regions();
     let half = map.half();
     let mut wet = (-half..=half)

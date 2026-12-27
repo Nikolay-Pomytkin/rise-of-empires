@@ -591,7 +591,11 @@ mod tests {
         session.start_skirmish(
             crate::session::DEFAULT_TICK_RATE,
             9_001_337,
-            &SkirmishSetup::default(),
+            // The wall and the dock share this exact stretch of beach.
+            &SkirmishSetup {
+                geography: shared::Geography::Original,
+                ..Default::default()
+            },
         );
         let me = PlayerId::PLAYER_1;
         let step = IVec2::new(shared::tile_grid_step(-37), shared::tile_grid_step(-148));

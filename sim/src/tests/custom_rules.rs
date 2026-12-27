@@ -190,11 +190,22 @@ fn peace_stops_queued_and_automatic_attacks_through_the_last_tick() {
     assert_eq!((hp(&game, a), hp(&game, b)), before);
     game.world_mut()
         .resource_mut::<TickScheduler>()
-        .current_tick = 5 * 60 * 20 - 1;
-    step(&mut game, 1);
+        .current_tick = 5 * 60 * 20 - 5;
+    // Each idle soldier scans once in five ticks, on a tick set by
+    // its id. The map changes those ids. Cover a whole scan either side.
+    step(&mut game, 5);
     assert_eq!((hp(&game, a), hp(&game, b)), before);
-    step(&mut game, 1);
+    order(
+        &mut game,
+        ME,
+        GameCommand::Attack {
+            entities: vec![a],
+            target: b,
+        },
+    );
     assert!(hp(&game, b) < before.1);
+    step(&mut game, 4);
+    assert!(hp(&game, a) < before.0);
 }
 
 #[test]

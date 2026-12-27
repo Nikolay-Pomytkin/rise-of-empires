@@ -56,4 +56,22 @@
             ],
         ),
     ],
+    unique_units: [
+        (
+            name: "Gendarme",
+            art: Gendarme,
+            replaces: Cavalry,
+            tier: 2,
+            stats: (attack: 1, food: 10),
+            description: "A hard-hitting mounted lancer. Feeding the heavy horses makes a large force costly.",
+        ),
+        (
+            name: "Legion Gunner",
+            art: LegionGunner,
+            replaces: Archer,
+            tier: 4,
+            stats: (hp: 8, cooldown: 2),
+            description: "Legion gunners can hold an exposed position longer. They pause longer between bursts.",
+        ),
+    ],
 )

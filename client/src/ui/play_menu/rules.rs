@@ -200,12 +200,12 @@ pub(in crate::ui) fn panel(
             (
                 Peace::FiveMinutes,
                 "5 min",
-                "Build and move for five minutes without attacks or captures.",
+                "Build and move for five minutes without attacks, missile launches or captures.",
             ),
             (
                 Peace::TenMinutes,
                 "10 min",
-                "Build and move for ten minutes without attacks or captures.",
+                "Build and move for ten minutes without attacks, missile launches or captures.",
             ),
         ],
         editable,

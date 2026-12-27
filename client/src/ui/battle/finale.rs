@@ -114,7 +114,7 @@ impl Report {
         match self.outcome {
             Ending::Victory => Scene::Rome,
             Ending::Defeat => Scene::Lantern,
-            Ending::Finished { .. } => Scene::Harbor,
+            Ending::Draw | Ending::FinishedDraw | Ending::Finished { .. } => Scene::Harbor,
         }
     }
 
@@ -205,7 +205,7 @@ impl Report {
         let title_color = match self.outcome {
             Ending::Victory => PALE,
             Ending::Defeat => Color32::from_rgb(255, 174, 146),
-            Ending::Finished { .. } => TEXT,
+            Ending::Draw | Ending::FinishedDraw | Ending::Finished { .. } => TEXT,
         };
         let reason = theme::wrapped_galley(
             ui,
@@ -358,6 +358,19 @@ mod tests {
 
     use super::super::tests::world;
     use PlayerStatus::{Defeated, Playing, Won};
+
+    #[test]
+    fn missile_draw_is_final_even_for_someone_who_was_watching() {
+        let mut session = SimSession::default();
+        let me = PlayerId(1);
+        let draw = PlayerStatus::Draw;
+        let snapshot = world(200, &[(me, draw), (PlayerId(2), draw)]);
+        assert!(crate::history::decided(&snapshot));
+        session.current = Some(snapshot);
+        let report = Report::new(Ending::Draw, &session, &MatchRoster::default(), me, None);
+        assert_eq!(report.title, "Draw");
+        assert!(!report.can_watch(&session));
+    }
 
     #[test]
     fn a_resigned_player_can_only_watch_while_two_rivals_are_still_playing() {

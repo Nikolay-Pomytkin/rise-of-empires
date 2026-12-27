@@ -194,6 +194,8 @@ pub enum BuildingType {
     /// From the Industrial Age: shoots at aircraft in reach, and at nothing
     /// else.
     AntiAirGun,
+    /// A single missile, prepared and fired by separate orders.
+    MissileSilo,
 }
 
 /// Where a building sends the units it trains.
@@ -332,8 +334,8 @@ pub enum GameCommand {
     },
 
     /// A developer cheat: take the issuing player straight to `age`,
-    /// through every age before it, with every Library technology of those
-    /// ages and of `age` itself researched, free. Research queued for any of
+    /// through every age before it, with all Library levels through that
+    /// age researched, free. Projects stay separate. Research queued for any of
     /// them is refunded. An age before the player's own changes nothing.
     /// Like [`GameCommand::GrantResources`], the client's developer console
     /// sends it, and the sim ignores it in a match with more than one human.
@@ -451,6 +453,16 @@ pub enum GameCommand {
         bases: Vec<EntityId>,
         target_x: f32,
         target_z: f32,
+    },
+
+    /// Pay for one missile. A silo holds just one.
+    PrepareMissile { silo: EntityId },
+    /// The last shot needs explicit consent, even when another player
+    /// launched between the click and this order reaching the server.
+    LaunchMissile {
+        silo: EntityId,
+        target: (i32, i32),
+        confirm_final: bool,
     },
 }
 
