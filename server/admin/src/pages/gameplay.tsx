@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { GameplayActivityCard } from './gameplay-activity'
 import { useQuery } from '@tanstack/react-query'
 import {
   barX,
@@ -97,6 +98,7 @@ function resolveTallyLabel(
     | 'plain',
   row: TallyRow,
 ): string {
+  if (category === 'modes' && row.key === 'campaign') return 'Conquest battles'
   if (category === 'empires') return resolveEmpireName(meta, row.key)
   if (category === 'leaders') return resolveLeaderName(meta, row.key)
   if (category === 'maps') return labelFor(meta?.maps, row.key)
@@ -1212,6 +1214,14 @@ export function GameplayPage() {
           </CardContent>
         </Card>
       </div>
+
+      <GameplayActivityCard
+        data={data}
+        ages={meta?.ages}
+        mode={filters.mode}
+        loading={loading}
+        error={errorMessage}
+      />
 
       {/* Authoritative Balance Section */}
       <ChartCard

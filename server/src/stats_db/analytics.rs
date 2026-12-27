@@ -36,8 +36,8 @@ const FILTER_CORE: &str = r#"
     AND (cardinality($9::text[]) = 0 OR NOT (e.device_hash = ANY($9::text[])))
 "#;
 
-/// When `$6` is set, keep events whose `(install, session)` has a `match_start`
-/// in that mode.
+/// Include sessions with the selected mode. A turn on the strategic map
+/// also qualifies a session for campaign mode, even before its first battle.
 const FILTER_MODE: &str = r#"
     AND (
         $6::text IS NULL
@@ -45,8 +45,8 @@ const FILTER_MODE: &str = r#"
             SELECT 1 FROM events ms
             WHERE ms.install = e.install
               AND ms.session = e.session
-              AND ms.kind = 'match_start'
-              AND ms.data->>'mode' = $6
+              AND ((ms.kind = 'match_start' AND ms.data->>'mode' = $6)
+                   OR (ms.kind = 'campaign' AND $6 = 'campaign'))
         )
     )
 "#;
@@ -147,6 +147,9 @@ player_matches AS (
         MAX(data->>'opening') FILTER (WHERE kind = 'match_start') AS opening,
         MAX(data->>'difficulty') FILTER (WHERE kind = 'match_start') AS difficulty,
         MAX(data->>'victory') FILTER (WHERE kind = 'match_start') AS victory,
+        MAX((data->'rules')::text) FILTER (WHERE kind = 'match_start') AS setup_rules,
+        BIT_OR((data->>'observed')::bigint) AS observed,
+        MAX(NULLIF(data->>'classic_win', '')) FILTER (WHERE kind = 'match_end' AND data->>'result' IN ('won', 'lost')) AS classic_win,
         MAX(data->>'empire') FILTER (WHERE kind = 'match_start') AS empire,
         MAX(data->>'leader') FILTER (WHERE kind = 'match_start') AS leader,
         COALESCE(
@@ -1425,6 +1428,9 @@ pub async fn gameplay(
             COALESCE(opening, '') AS opening,
             COALESCE(difficulty, '') AS difficulty,
             COALESCE(victory, '') AS victory,
+            setup_rules,
+            observed,
+            classic_win,
             COALESCE(empire, '') AS empire,
             COALESCE(leader, '') AS leader,
             opponents,
@@ -1534,10 +1540,12 @@ pub async fn gameplay(
                 } else {
                     rules.goals_off += 1;
                 }
-                if bool_col(row, "quick_battle") {
-                    rules.quick_battle += 1;
-                } else {
-                    rules.custom_setup += 1;
+                if matches!(mode.as_str(), "skirmish" | "multiplayer") {
+                    if bool_col(row, "quick_battle") {
+                        rules.quick_battle += 1;
+                    } else {
+                        rules.custom_setup += 1;
+                    }
                 }
             }
             if bool_col(row, "console") {
@@ -1593,7 +1601,8 @@ pub async fn gameplay(
         .collect();
     ages.sort_by_key(|a| a.age);
 
-    let (authoritative_pvp, authoritative_pve, authoritative_endings) = tokio::try_join!(
+    let (campaign, authoritative_pvp, authoritative_pve, authoritative_endings) = tokio::try_join!(
+        campaign_actions(pool, filter, excl),
         authoritative_balance(pool, filter, excl, true),
         authoritative_balance(pool, filter, excl, false),
         authoritative_endings(pool, filter, excl),
@@ -1613,11 +1622,48 @@ pub async fn gameplay(
         leaders: finish_tallies(leaders, false),
         empire_leaders: empire_leader_rows,
         rules,
+        activity: super::gameplay::activity(&rows),
+        campaign,
         ages,
         authoritative_pvp,
         authoritative_pve,
         authoritative_endings,
     })
+}
+
+// A campaign may have no battles in this window. Its strategic actions
+// belong to campaign mode even in sessions that also played a skirmish.
+async fn campaign_actions(
+    pool: &PgPool,
+    filter: &QueryFilter,
+    excl: &ResolvedExclusions,
+) -> Result<Vec<super::CampaignStat>, String> {
+    let sql = format!(
+        r#"
+        SELECT data->>'action' AS action, COUNT(*) AS events,
+               COUNT(DISTINCT install) AS installs,
+               percentile_cont(0.5) WITHIN GROUP (ORDER BY (data->>'turn')::float8) AS median_turn
+        FROM events e
+        WHERE kind = 'campaign'
+          AND e.at BETWEEN to_timestamp($1::bigint) AND to_timestamp($2::bigint)
+          AND ($6::text IS NULL OR $6 = 'campaign')
+          {FILTER_CORE}
+        GROUP BY 1 ORDER BY 1
+    "#
+    );
+    let rows = within_db(
+        bind_filters(query_sql(sql), filter.from, filter.to, filter, excl).fetch_all(pool),
+    )
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|row| super::CampaignStat {
+            action: str_col(row, "action"),
+            events: i64_col(row, "events"),
+            installs: i64_col(row, "installs"),
+            median_turn: f64_opt(row, "median_turn"),
+        })
+        .collect())
 }
 
 async fn authoritative_balance(

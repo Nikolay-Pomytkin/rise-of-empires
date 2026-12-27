@@ -2216,6 +2216,7 @@ fn match_start(
         opening: String::new(),
         match_id: String::new(),
         quick_battle: false,
+        rules: None,
     }
 }
 
@@ -2226,6 +2227,7 @@ fn match_progress(number: u32, fps: u16) -> protocol::telemetry::Event {
         clock: 60,
         age: 1,
         fps,
+        observed: None,
         render_scale_x100: 0,
     }
 }
@@ -3069,6 +3071,171 @@ async fn audience_keeps_the_long_tail_in_its_denominators() {
         assert_eq!(count("(other)"), other);
         assert_eq!(report.languages.iter().map(|r| r.players).sum::<i64>(), 110);
     }
+    scratch.remove().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
+async fn gameplay_merges_observations_and_keeps_board_actions_separate() {
+    use protocol::telemetry::{observed, CampaignAction, Event};
+    use rise_server::events::Store;
+
+    let scratch = Scratch::new("gameplay").await;
+    let server = start_keeping(&scratch).await;
+    let store = Store::new(&scratch.url()).unwrap();
+    store.prepare().await.unwrap();
+    let at = rise_server::unix_now() - 5;
+    let id = MatchId::from_random(42).to_string();
+    let rules = shared::MatchRules {
+        start_age: 2,
+        final_age: 7,
+        stock: shared::StartingStock::Rich,
+        peace: shared::Peace::FiveMinutes,
+        fast_economy: true,
+    };
+    // Two players, several samples, one Classic match. Only the second
+    // player saw the finish. The first player left before it ended.
+    for (who, bits) in [('1', observed::CARAVAN), ('2', observed::LAUNCH)] {
+        let mut start = with_match_id(
+            match_start(
+                1,
+                "multiplayer",
+                "open",
+                0,
+                2,
+                "easy",
+                "classic",
+                "romans",
+                "",
+            ),
+            &id,
+        );
+        if let Event::MatchStart { rules: r, .. } = &mut start {
+            *r = Some(rules);
+        }
+        let mut sample = match_progress(1, 60);
+        if let Event::MatchProgress { observed, .. } = &mut sample {
+            *observed = Some(bits);
+        }
+        for event in [start, sample.clone(), sample] {
+            keep_event(&store, at, &hex32(who), &session_hex(who), event).await;
+        }
+    }
+    keep_event(
+        &store,
+        at,
+        &hex32('2'),
+        &session_hex('2'),
+        Event::MatchEnd {
+            number: 1,
+            result: "won".into(),
+            played: 601,
+            clock: 601,
+            age: 7,
+            fps: 60,
+            console: false,
+            resigned: false,
+            render_scale_x100: 100,
+            match_id: id,
+            classic_win: "wonders".into(),
+            observed: Some(observed::SILO | observed::LAUNCH),
+        },
+    )
+    .await;
+    // A legacy start is not a negative observation. A new campaign
+    // sample with no bits counts, and tutorials never do.
+    for (n, mode) in [(2, "loaded"), (3, "campaign"), (4, "tutorial")] {
+        let mut start = match_start(n, mode, "open", 1, 1, "easy", "capital", "british", "");
+        let mut sample = match_progress(n, 60);
+        if mode != "loaded" {
+            if let Event::MatchStart { rules: r, .. } = &mut start {
+                *r = Some(rules);
+            }
+            if let Event::MatchProgress { observed, .. } = &mut sample {
+                *observed = Some(if mode == "tutorial" {
+                    observed::RUINS
+                } else {
+                    0
+                });
+            }
+        }
+        for event in [start, sample] {
+            keep_event(&store, at, &hex32('3'), &session_hex('3'), event).await;
+        }
+    }
+    // The campaign need not have launched a single battle yet.
+    for turn in [2, 4] {
+        let event = Event::Campaign {
+            action: CampaignAction::CardPlayed,
+            turn,
+        };
+        let json = telemetry_report(&hex32('4'), &session_hex('4'), event, None).to_json();
+        let status = post_report(server.addr, &json).await;
+        assert!(status.contains("204"), "{status}");
+    }
+    let auth = basic(STATS_TOKEN);
+    for query in ["", "&mode=campaign", "&mode=multiplayer", "&platform=linux"] {
+        let (status, _, body) = stats_json(
+            server.addr,
+            "GET",
+            &format!("/stats/api/gameplay?days=7&refresh=1{query}"),
+            &[("Authorization", &auth)],
+            "",
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        let a = &body["activity"];
+        let actions = &body["campaign"];
+        if query.is_empty() || query == "&mode=campaign" {
+            assert_eq!(actions[0]["action"], "card_played", "{body}");
+            assert_eq!(actions[0]["installs"], 1);
+            assert_eq!(actions[0]["events"], 2);
+            assert_eq!(actions[0]["median_turn"], 3.0);
+        } else {
+            assert_eq!(actions, &serde_json::json!([]));
+        }
+        if query == "&platform=linux" {
+            assert_eq!(a["matches"], 0);
+        } else if query == "&mode=campaign" {
+            assert_eq!(a["matches"], 1);
+            assert_eq!(a["sampled"], 1);
+            assert_eq!(a["setups"], 0);
+            assert_eq!(body["rules"]["custom_setup"], 0);
+        } else {
+            assert_eq!(a["matches"], if query.is_empty() { 3 } else { 1 });
+            assert_eq!(a["sampled"], if query.is_empty() { 2 } else { 1 });
+            assert_eq!(
+                a["features"],
+                serde_json::json!({"caravan":1,"launch":1,"silo":1})
+            );
+            assert_eq!(a["setups"], 1);
+            assert_eq!(a["start_ages"]["2"], 1);
+            assert_eq!(a["final_ages"]["7"], 1);
+            assert_eq!(a["stock"]["rich"], 1);
+            assert_eq!(a["peace"]["five"], 1);
+            assert_eq!(a["economy"]["fast"], 1);
+            assert_eq!(a["classic_wins"]["wonders"], 1);
+        }
+    }
+    let mut filter = rise_server::stats_db::QueryFilter::from_params(
+        &Default::default(),
+        rise_server::unix_now(),
+    );
+    filter.exclude_dev = true;
+    let excluded = rise_server::stats_db::ResolvedExclusions {
+        installs: vec![hex32('2'), hex32('4')],
+        ..Default::default()
+    };
+    let report =
+        rise_server::stats_db::gameplay(store.pool(), &filter, &excluded, &Default::default())
+            .await
+            .unwrap();
+    assert!(report.campaign.is_empty());
+    assert_eq!(report.activity.features.len(), 1);
+    assert_eq!(report.activity.features["caravan"], 1);
+    assert!(report.activity.classic_wins.is_empty());
+    drop(store);
+    drop(server);
     scratch.remove().await;
 }
 
