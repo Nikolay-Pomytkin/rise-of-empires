@@ -2,6 +2,7 @@
 //! army, reading a dispatch or deciding how to meet an invasion.
 
 mod cards;
+mod recap;
 mod table;
 
 use super::*;
@@ -142,6 +143,10 @@ pub(super) fn show(
                 return;
             };
             if let Some(run) = &world.run {
+                if world.recap.as_ref().is_some_and(|r| !r.map_open) {
+                    order = recap::show(ui, screen, world, data, portrait, error);
+                    return;
+                }
                 if world.playback.is_some() {
                     back = Order::Skip;
                 } else if world.cards_open {
@@ -150,6 +155,8 @@ pub(super) fn show(
                     back = Order::Journal;
                 } else if world.destinations {
                     back = Order::Routes;
+                } else if world.recap.is_some() {
+                    back = Order::Review;
                 } else if let Some(origin) = world
                     .source
                     .as_ref()
@@ -432,6 +439,7 @@ pub(crate) fn mission(
 pub(super) fn result(
     ctx: &egui::Context,
     result: Option<&(Outcome, String)>,
+    finished: bool,
     error: Option<&str>,
 ) -> bool {
     let mut go = false;
@@ -461,7 +469,12 @@ pub(super) fn result(
                     note(ui, reason, DANGER);
                 }
                 ui.add_space(14.);
-                go = button(ui, "Return to campaign", true, true).clicked();
+                let label = if finished {
+                    "Campaign summary"
+                } else {
+                    "Return to campaign"
+                };
+                go = button(ui, label, true, true).clicked();
             });
         });
     go

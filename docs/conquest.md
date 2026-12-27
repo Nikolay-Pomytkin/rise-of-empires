@@ -177,6 +177,19 @@ The bonus follows the province when its owner changes, including through annexat
 
 The [strategic rules](../sim/src/conquest/strategy.rs) use empire IDs. The [battle](../sim/src/conquest/encounter.rs) always gives seat one to the human, including during a defense. Each battle sets its starting and final ages through the same rules as a custom match. The campaign chooses the rulers, terrain, deployment and objective. Skirmish settings stay separate. The match server and ordinary skirmishes never receive a campaign.
 
+## Reviewing a finished campaign
+
+Take the last rival capital or lose your own to open the campaign summary. After a real-time battle, choose **Campaign summary** on the battle result. A campaign that ends on the map goes straight to the summary.
+
+- **Pause** the replay, drag the timeline or choose a highlight to see the borders at that moment. A crown marks a capital. When a capital falls, the other provinces it brings with it light up in the same frame. Hover over the highlight to see their names.
+- **End** jumps to the final borders. **Replay** returns to the opening map. If you enabled **Skip turn animations**, the summary starts at the end.
+- **Review map** opens the final atlas. Choose **Recap** or press **Esc** to return. Neither map inspection nor replay issues orders or changes your checkpoint.
+- The totals cover the whole recorded campaign, even while the map is rewound. **Battles won** includes automatic defenses and counts draws as battles. Claims and overruns change territory without counting as battles. **In battle** measures game time in real-time battles.
+
+![A Roman victory after taking all nine capitals](menu/conquest-victory.webp)
+
+Older saves show the final map and the latest campaign log entries. If you continue an older campaign, its replay and battle totals begin with the first newly recorded turn. The summary shows final province count in place of an unknown historical peak.
+
 ## Checkpoints
 
 - **Save** on the map or **Save Game** during a paused battle creates a named checkpoint. Reusing a name creates another slot. The list shows the empire, turn and whether it contains a battle. A saved map returns to the province, army and zoom you were inspecting. A pending battle takes priority.

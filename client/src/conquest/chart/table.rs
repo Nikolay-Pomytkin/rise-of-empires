@@ -176,7 +176,11 @@ fn header(
             (if world.journal { "Back" } else { "Log" }, Order::Journal),
             ("Save", Order::Save),
             ("Load", Order::Load),
-            ("Menu", Order::Menu),
+            if world.recap.is_some() {
+                ("Recap", Order::Review)
+            } else {
+                ("Menu", Order::Menu)
+            },
         ],
         order,
     );

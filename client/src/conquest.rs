@@ -5,6 +5,7 @@
 mod archive;
 mod atlas;
 mod chart;
+mod chronicle;
 mod files;
 mod routes;
 #[cfg(test)]
@@ -82,6 +83,7 @@ struct World {
     reserved: Option<Card>,
     playback: Option<atlas::Playback>,
     instant_turns: bool,
+    recap: Option<chronicle::Reel>,
 }
 
 struct Draft {
@@ -96,6 +98,8 @@ struct Draft {
 #[derive(Clone, Debug, PartialEq)]
 enum Order {
     Menu,
+    NewCampaign,
+    Review,
     Choose(usize),
     Shuffle,
     Start,
@@ -251,6 +255,7 @@ impl World {
             reserved: None,
             playback: None,
             instant_turns: false,
+            recap: None,
         })
     }
 
@@ -313,6 +318,8 @@ impl World {
         self.cards_open = false;
         self.reserved = None;
         self.playback = None;
+        self.recap = (c.winner().is_some() || c.defeated())
+            .then(|| chronicle::Reel::new(&self.board, run, self.instant_turns));
         if let Some(battle) = c.pending() {
             self.source = Some(battle.expedition.from.clone());
             self.selected.clone_from(&battle.expedition.to);
@@ -406,10 +413,13 @@ impl World {
             .map(Some)
     }
 
-    fn show_events(&mut self, events: Vec<TurnEvent>, turn: u32) {
+    fn show_events(&mut self, events: Vec<TurnEvent>, turn: u32, first: Option<chronicle::Method>) {
+        if let Some(run) = &mut self.run {
+            run.record(&self.board, &events, turn, first);
+        }
         let camera = self.atlas.camera();
         self.orient();
-        if !self.instant_turns && !events.is_empty() {
+        if self.recap.is_none() && !self.instant_turns && !events.is_empty() {
             let (age, _) = sim::conquest::battle_ages(&self.tree, turn);
             self.playback = Some(atlas::Playback::new(
                 &self.board,
@@ -435,6 +445,7 @@ impl World {
                 campaign: Campaign::new(&self.board, ruler.empire.clone(), d.starts, d.seed)?,
                 ruler,
                 difficulty: d.difficulty,
+                chronicle: Some(default()),
                 bookmark: None,
             });
         } else {
@@ -498,7 +509,8 @@ impl World {
                     None => text,
                 });
             }
-            self.show_events(events, turn);
+            let auto = (order == Order::Auto).then_some(chronicle::Method::Automatic);
+            self.show_events(events, turn, auto);
         }
         Ok(())
     }
@@ -592,7 +604,8 @@ impl World {
                 lines.push(format!("Army limit   {limit} → {}", c.army_limit(&c.human)));
             }
         }
-        self.show_events(events, turn);
+        let seconds = session.tick() / u64::from(session.tick_rate.max(1));
+        self.show_events(events, turn, Some(chronicle::Method::Fought(seconds)));
         Ok((outcome, lines.join("\n")))
     }
 }
@@ -650,6 +663,7 @@ fn leave_battle(
 
 fn execute(
     mut game: ResMut<Conquest>,
+    data: Res<EmpireData>,
     mut setup: ResMut<GameSetupData>,
     mut next: ResMut<NextState<GameState>>,
     mut pending: NonSendMut<PendingLoad>,
@@ -668,6 +682,19 @@ fn execute(
         let loaded = match order {
             Order::Menu => {
                 next.set(GameState::MainMenu);
+                return Ok(());
+            }
+            Order::NewCampaign => {
+                *world = World::new(&data, archive::list())?;
+                return Ok(());
+            }
+            Order::Review => {
+                if let Some(recap) = &mut world.recap {
+                    recap.playing = false;
+                    recap.map_open = !recap.map_open;
+                    world.journal = false;
+                    world.cards_open = false;
+                }
                 return Ok(());
             }
             Order::Save | Order::Load => {
@@ -856,6 +883,7 @@ impl Conquest {
         if chart::result(
             ctx,
             self.resolved.as_ref(),
+            world.recap.is_some(),
             self.error.as_deref().or(world.warning.as_deref()),
         ) {
             self.returning = true;
