@@ -10,7 +10,8 @@
 #include <webp/encode.h>
 using namespace std;
 constexpr int W = 4096, H = 1741;
-constexpr float scale = W / 1440.f;
+constexpr float scale = W / 1440.f, vscale = H / 612.f;
+constexpr int samples = 4, full = samples * samples;
 static float dem[8192][8192], a[H][W], dist[H][W];
 static unsigned char land[H][W], pix[H][W][3];
 inline float sat(float x) { return clamp(x, 0.f, 1.f); }
@@ -66,64 +67,78 @@ void field() {
   ifstream data("geo.dat");
   if (!data)
     exit(3);
+  // Integrate 4 x 4 samples at the shore. The same half-open scanline
+  // convention on every island makes a shared edge count exactly once.
   int cnt;
   while (data >> cnt) {
     vector<pair<float, float>> p(cnt);
-    float y0 = H, y1 = 0;
+    float y0 = H * samples, y1 = 0;
     for (auto &[x, y] : p) {
       data >> x >> y;
-      x = x * scale - .5;
-      y = y * scale - .5;
+      x = x * scale * samples - .5;
+      y = y * vscale * samples - .5;
       y0 = min(y0, y);
       y1 = max(y1, y);
     }
-    for (int i = max(0, (int)ceil(y0)); i <= min(H - 1, (int)y1); i++) {
+    for (int i = max(0, (int)ceil(y0)); i <= min(H * samples - 1, (int)y1); i++) {
       vector<float> cross;
       for (int j = 0, k = cnt - 1; j < cnt; k = j++) {
         auto [x, y] = p[j];
         auto [u, v] = p[k];
-        if ((y > i) != (v > i))
+        if ((y > i) != (v > i)) {
+          if (y > v) {
+            swap(x, u);
+            swap(y, v);
+          }
           cross.push_back(x + (i - y) * (u - x) / (v - y));
+        }
       }
       sort(cross.begin(), cross.end());
       for (size_t j = 1; j < cross.size(); j += 2)
         for (int q = max(0, (int)ceil(cross[j - 1]));
-             q < min(W, (int)ceil(cross[j])); q++)
-          land[i][q] = 1;
+             q < min(W * samples, (int)ceil(cross[j])); q++)
+          ++land[i / samples][q / samples];
     }
   }
-  for (int y = 0; y < H; y++)
+  for (int y = 0; y < H; y++) {
+    // Invert the Natural Earth I projection in provinces.py once per row.
+    // Using a different projection here shifts the mountains under the sea.
+    const double dy0 = (356. - (y + .5) / vscale) / 257.;
+    double lo = -M_PI / 2, hi = M_PI / 2;
+    for (int step = 0; step < 32; ++step) {
+      double v = (lo + hi) / 2, t = v * v;
+      double north = v * (1.007226 + .015085 * t + t * t * t *
+                           (-.044475 + t * (.028874 - .005916 * t)));
+      if (north < dy0)
+        lo = v;
+      else
+        hi = v;
+    }
+    double lat = (lo + hi) / 2, t = lat * lat;
+    double width = 257. * (.8707 - .131979 * t + t * t *
+                          (-.013791 + t * t * t * (.003971 - .001529 * t)));
+    float dy = clamp((1 - asinh(tan(lat)) / M_PI) * 4096 - .5, 0., 8190.);
     for (int x = 0; x < W; x++) {
-      // Approximate inverse Robinson using linear interpolation between
-      // parallels spaced five degrees apart. Match the board's cropped poles.
-      static constexpr float longitude[] = {
-          1,     .9986, .9954, .99,   .9822, .973,  .96,   .9427, .9216, .8962,
-          .8679, .835,  .7986, .7597, .7186, .6732, .6213, .5722, .5322};
-      static constexpr float latitude[] = {
-          0,     .062,  .124,  .186,  .248,  .31,   .372,  .434,  .4958, .5571,
-          .6176, .6769, .7346, .7903, .8435, .8936, .9394, .9761, 1};
-      float v = (356 - (y + .5f) / scale) / 365.25f;
-      int k = 0;
-      while (k < 17 && latitude[k + 1] < abs(v))
-        ++k;
-      float f = (abs(v) - latitude[k]) / (latitude[k + 1] - latitude[k]);
-      float lat = copysign((k + f) * 5, v);
-      float lon = ((x + .5f) / scale - 720) /
-                  (4 * mix(longitude[k], longitude[k + 1], f));
+      double lon = ((x + .5) / scale - 720.) / width * 180. / M_PI;
       float dx = clamp((lon / 360 + 0.5) * 8192 - .5, 0., 8190.);
-      float dy = clamp((1 - asinh(tan(lat * M_PI / 180)) / M_PI) * 4096 - .5,
-                       0., 8190.);
       int i = dx, j = dy;
       float z = mix(mix(dem[j][i], dem[j][i + 1], dx - i),
                     mix(dem[j + 1][i], dem[j + 1][i + 1], dx - i), dy - j);
       a[y][x] = z;
-      dist[y][x] = 1000;
+      if (land[y][x] > full)
+        exit(5); // Overlapping provinces.
+      dist[y][x] = land[y][x] && land[y][x] < full
+                       ? abs(float(land[y][x]) / full - .5f)
+                       : 1000.f;
     }
+  }
   for (int s : {1, -1})
     for (int y = s == 1 ? 1 : H - 2; y >= 0 && y < H; y += s)
       for (int x = s == 1 ? 1 : W - 2; x > 0 && x < W - 1; x += s) {
         auto d = [&](int X, int Y, float step) {
-          return land[y][x] != land[Y][X] ? step * .5f : dist[Y][X] + step;
+          return (land[y][x] >= full / 2) != (land[Y][X] >= full / 2)
+                     ? step * .5f
+                     : dist[Y][X] + step;
         };
         dist[y][x] = min({dist[y][x], d(x - s, y, 1), d(x, y - s, 1),
                           d(x - s, y - s, 1.4142), d(x + s, y - s, 1.4142)});
@@ -132,7 +147,7 @@ void field() {
 void paint() {
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {
-      float xi = x / scale, yi = y / scale;
+      float xi = x / scale, yi = y / vscale;
       float m = cloud(x * .007, y * .007), f = cloud(x * .051, y * .051),
             f2 = cloud(x * .112 + 172, y * .1);
       float paper = rand2(x, y) * .033 + f2 * .05 + f * .047 + m * .078,
@@ -176,14 +191,16 @@ void paint() {
                  forest * (f2 * .23 + n(x * .35, y * .35) * .09) -
                  min(.25f, shadow * .26f));
         c = mix(c, Col{235, 214, 163}, .55 * exp(-d / 4));
-      } else {
+      }
+      if (land[y][x] < full) {
+        Col shore = c;
         float sea = exp(-d / 19), threads = n(x * .05, y * .73 + 4 * f) * .023;
 
         c = mix(Col{25, 70, 92}, Col{44, 121, 143},
                 sat(.13 + .8 * sea + .66 * m + .35 * f));
         c = mix(c, Col{84, 165, 171}, .87 * exp(-d / 6));
         c = mix(c, Col{218, 218, 174}, .6 * exp(-d / 1.25));
-        c = c * (1 + paper * .86 + threads);
+        c = mix(c * (1 + paper * .86 + threads), shore, float(land[y][x]) / full);
       }
       auto u = [](float f) { return (unsigned char)clamp(f, 0.f, 255.f); };
       pix[y][x][0] = u(c.r);
