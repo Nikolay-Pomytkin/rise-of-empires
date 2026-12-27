@@ -83,6 +83,7 @@ pub(super) fn two_player_match(victory: VictoryCondition) -> (SimRuntime, Vec<Sk
         victory,
         // The tests know the land this seed gives without.
         fair_starts: false,
+        geography: shared::Geography::Original,
         ..SkirmishSetup::default()
     };
     let (mut runtime, bases) = SimRuntime::start_match(20, 4242, &setup);

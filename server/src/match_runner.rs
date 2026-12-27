@@ -168,6 +168,7 @@ fn run(params: MatchParams, inputs: Receiver<MatchInput>, recorder: &mut Option<
         loop {
             let wait = next_step.saturating_duration_since(Instant::now());
             match inputs.recv_timeout(wait) {
+                Ok(MatchInput::Command { .. }) if world.drawn() => continue,
                 Ok(MatchInput::Command { player, command }) => {
                     // Stamped for the tick about to run, with the player the
                     // connection belongs to. An earlier tick would be
@@ -201,6 +202,19 @@ fn run(params: MatchParams, inputs: Receiver<MatchInput>, recorder: &mut Option<
                 Ok(MatchInput::Left { player }) => {
                     players.remove(&player);
                     recorder.left(player);
+                    // A seat is held through disconnects. Once it is gone for
+                    // good, a Classic clock must not win on its behalf.
+                    if params.setup.victory == shared::VictoryCondition::Classic && !world.drawn() {
+                        sequence += 1;
+                        let tick = runtime.current_tick() + 1;
+                        recorder.order(tick, player, sequence, &GameCommand::Resign);
+                        runtime.enqueue_commands(vec![StampedCommand::new(
+                            tick,
+                            player,
+                            sequence,
+                            GameCommand::Resign,
+                        )]);
+                    }
                 }
                 Ok(MatchInput::Stop(ending)) => {
                     recorder.stop(ending, Some(&world));
@@ -214,6 +228,12 @@ fn run(params: MatchParams, inputs: Receiver<MatchInput>, recorder: &mut Option<
             }
         }
 
+        // Keep the terminal keyframe available to reconnecting players,
+        // without sending duplicate ticks or recording more commands.
+        if world.drawn() {
+            next_step = Instant::now() + Duration::from_secs(60);
+            continue;
+        }
         runtime.step();
         let Some(next) = runtime.take_snapshot() else {
             continue;

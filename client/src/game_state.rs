@@ -17,6 +17,8 @@ pub enum GameState {
     Multiplayer,
     /// Game setup - empire, leader, and opponents
     GameSetup,
+    /// Single-player campaign, including its setup and strategic map.
+    Conquest,
     /// A later part of the tutorial: the town it starts from is being built
     /// under the loading note, and its match begins once that stands
     /// (`ui::tutorial::TownPlugin`).
@@ -46,6 +48,7 @@ pub struct GameSetupData {
     pub color: u8,
     /// How the match is won.
     pub victory: VictoryCondition,
+    pub rules: shared::MatchRules,
     /// Whether buildings ask for what they require (a wonder's farms,
     /// cities or army: `shared::Requirement`). On unless switched off.
     pub requirements: bool,
@@ -114,6 +117,7 @@ impl Default for GameSetupData {
             opening: Opening::Random,
             color: 0,
             victory: VictoryCondition::default(),
+            rules: shared::MatchRules::default(),
             requirements: true,
             goals: true,
             seed: random_u64(),
@@ -151,6 +155,7 @@ impl GameSetupData {
             map: self.map,
             opening: self.opening,
             victory: self.victory,
+            rules: self.rules,
             requirements: self.requirements,
             goals: self.goals,
             rulers: ruler.into_iter().map(Some).collect(),
@@ -555,6 +560,7 @@ pub(crate) fn handle_pause_input(
         && placement.catalog_focus.is_none()
         && placement.research_tree.is_none()
         && input.armed.is_none()
+        && input.missile.is_none()
         && input.right_press.is_none()
         && !console.open
         && !chat.open
@@ -570,13 +576,15 @@ pub(crate) fn handle_pause_input(
 }
 
 fn handle_unpause_input(
+    report: Option<Res<crate::save_load::SaveReport>>,
+    campaign: Option<Res<crate::conquest::Conquest>>,
     keyboard: Res<ButtonInput<KeyCode>>,
     settings_menu: Res<crate::settings::SettingsMenu>,
     saves_menu: Res<crate::ui::SavesMenu>,
     mut pause_menu: ResMut<crate::ui::PauseMenuState>,
     mut next_state: ResMut<NextState<GameState>>,
 ) {
-    if !keyboard.just_pressed(KeyCode::Escape) {
+    if !keyboard.just_pressed(KeyCode::Escape) || report.is_some_and(|r| r.loading) {
         return;
     }
     // Asked whether to resign: Esc is "no".
@@ -586,7 +594,7 @@ fn handle_unpause_input(
     }
     // With settings or the list of saves open, Esc closes them instead (see
     // `ui_settings_menu`, `ui_saves_menu`).
-    if !settings_menu.open && !saves_menu.is_open() {
+    if !settings_menu.open && !saves_menu.is_open() && !campaign.is_some_and(|c| c.dialog_open()) {
         next_state.set(GameState::InGame);
     }
 }

@@ -105,7 +105,7 @@ pub fn process_commands(
         mut traders,
         mut regions,
         mut campers,
-        map_rares,
+        (map_rares, mut ruins),
         roads,
         requirements,
         everyone,
@@ -133,7 +133,7 @@ pub fn process_commands(
         // Derived from the map alone, so not part of the state.
         Local<Option<LandRegions>>,
         Query<(&SimEntity, &Owner, &mut Merchant)>,
-        Res<MapRares>,
+        (Res<MapRares>, ResMut<crate::Ruins>),
         Res<Roads>,
         Res<Requirements>,
         // Every unit alive, wherever it is, for what a building requires.
@@ -141,7 +141,12 @@ pub fn process_commands(
         // The orders units have waiting, and those whose turn has come.
         (Query<&OrderQueue>, ResMut<DueOrders>),
     ),
-    (mut air, caravan_room): (crate::systems::AirOrders, crate::systems::CaravanRoom),
+    (mut air, caravan_room, rules, exploration): (
+        crate::systems::AirOrders,
+        crate::systems::CaravanRoom,
+        Res<crate::CustomRules>,
+        Res<crate::systems::Exploration>,
+    ),
 ) {
     // Advance tick
     tick_scheduler.advance();
@@ -170,6 +175,24 @@ pub fn process_commands(
         if sim_world
             .get_player(player)
             .is_some_and(|state| !state.playing())
+        {
+            continue;
+        }
+        // Check both when an order is given and when it comes due. Ignore
+        // it before it can clear an existing task, pay oil or reserve a slot.
+        if current_tick <= rules.0.peace.ticks(tick_scheduler.tick_rate)
+            && matches!(
+                stamped.command,
+                GameCommand::Attack { .. }
+                    | GameCommand::AttackMove { .. }
+                    | GameCommand::Raid { .. }
+                    | GameCommand::Cover { .. }
+                    | GameCommand::LaunchMissile { .. }
+                    | GameCommand::Queue {
+                        order: UnitOrder::Attack(_) | UnitOrder::AttackMove { .. },
+                        ..
+                    }
+            )
         {
             continue;
         }
@@ -375,6 +398,83 @@ pub fn process_commands(
                     },
                 );
                 air.stand_down(&sim_world, player, &entities);
+            }
+
+            GameCommand::PrepareMissile { silo } | GameCommand::LaunchMissile { silo, .. } => {
+                let Some((_, owner, building, _, _, None, _, _, (health, false))) = sim_world
+                    .get_bevy_entity(silo)
+                    .and_then(|entity| buildings.get(entity).ok())
+                else {
+                    continue;
+                };
+                if building.building_type != BuildingType::MissileSilo
+                    || owner.player_id != player
+                    || health.is_dead()
+                {
+                    continue;
+                }
+                let Some(def) = game_data.building_defs.for_type(building.building_type) else {
+                    continue;
+                };
+                let unlocked = sim_world.get_player(player).is_some_and(|state| {
+                    !state.resigned
+                        && state.status == shared::PlayerStatus::Playing
+                        && def.locked_for(&state.researched_techs).is_none()
+                        && def.required_age.as_ref().is_none_or(|age| {
+                            game_data.tech_tree.age_reached(&state.current_age.0, age)
+                        })
+                });
+                let left = sim_world.missiles.remaining(sim_world.players.len());
+                if !unlocked || left == 0 {
+                    continue;
+                }
+                let rate = u64::from(tick_scheduler.tick_rate.max(1));
+                if let GameCommand::LaunchMissile {
+                    target,
+                    confirm_final,
+                    ..
+                } = command
+                {
+                    let bounds = -map.0.half()..=map.0.half();
+                    if (left == 1) != confirm_final
+                        || !bounds.contains(&target.0)
+                        || !bounds.contains(&target.1)
+                        || !exploration.of(player).is_some_and(|seen| seen.has(target))
+                        || !sim_world.missiles.ready(silo, current_tick)
+                    {
+                        continue;
+                    }
+                    let Some(load) = sim_world
+                        .missiles
+                        .silos
+                        .iter_mut()
+                        .find(|s| s.id == silo && s.owner == player)
+                    else {
+                        continue;
+                    };
+                    load.state = shared::SiloState::Reloading {
+                        empty_at: current_tick + shared::RELOAD_SECONDS * rate,
+                    };
+                    sim_world.missiles.fired += 1;
+                    sim_world.missiles.strikes.push(shared::Strike {
+                        silo,
+                        owner: player,
+                        target,
+                        impact: current_tick + shared::WARNING_SECONDS * rate,
+                    });
+                } else if sim_world.missiles.state(silo).is_none()
+                    && sim_world
+                        .get_player_mut(player)
+                        .is_some_and(|state| state.spend(&shared::MISSILE_COST))
+                {
+                    sim_world.missiles.silos.push(shared::Silo {
+                        id: silo,
+                        owner: player,
+                        state: shared::SiloState::Preparing {
+                            ready_at: current_tick + shared::PREPARE_SECONDS * rate,
+                        },
+                    });
+                }
             }
 
             GameCommand::Raid {
@@ -585,7 +685,7 @@ pub fn process_commands(
                         });
                     let laid = laid_this_tick.iter().map(|laid| match laid.occupant.kind {
                         OccupantKind::Building(kind) => (kind, laid.occupant.owner, false),
-                        OccupantKind::Resource(_) | OccupantKind::Rare => {
+                        OccupantKind::Resource(_) | OccupantKind::Rare | OccupantKind::Ruin => {
                             (BuildingType::TownCenter, None, false)
                         }
                     });
@@ -604,6 +704,7 @@ pub fn process_commands(
                     &buildings,
                     &nodes,
                     &map_rares,
+                    (&ruins, player, exploration.of(player)),
                     &claimed,
                     &laid_this_tick,
                 );
@@ -788,6 +889,7 @@ pub fn process_commands(
                     &buildings,
                     &nodes,
                     &map_rares,
+                    (&ruins, player, exploration.of(player)),
                     &claimed,
                     &laid_this_tick,
                 );
@@ -1030,6 +1132,38 @@ pub fn process_commands(
                 }
             }
 
+            GameCommand::TownBell { city } | GameCommand::AllClear { city } => {
+                let Some((entity, at, _)) = super::bell::town(&sim_world, &buildings, city, player)
+                else {
+                    continue;
+                };
+                if matches!(command, GameCommand::AllClear { .. }) {
+                    commands.entity(entity).insert(super::bell::AllClear);
+                    continue;
+                }
+                commands.entity(entity).remove::<super::bell::AllClear>();
+                let held = inside.iter().filter(|(_, _, _, i, ..)| i.0 == city).count();
+                for citizen in super::bell::call(
+                    &sim_world,
+                    &game_data,
+                    &territory,
+                    regions.get_or_insert_with(|| map.0.land_regions()),
+                    &buildings,
+                    &mut units,
+                    player,
+                    city,
+                    &at,
+                    held,
+                    &tick_scheduler,
+                ) {
+                    if let Ok(mut fighter) = fighters.get_mut(citizen) {
+                        fighter.stand_down();
+                    }
+                    commands.entity(citizen).remove::<(Garrisoning, Facing)>();
+                    book.clear(citizen, &queues);
+                }
+            }
+
             GameCommand::Garrison { entities, building } => {
                 // Only into the player's own finished, settled building that
                 // holds a garrison, or that units work inside (a university:
@@ -1178,6 +1312,7 @@ pub fn process_commands(
                 player,
                 &tech_id.0,
                 modifiers.get(player).research_discount(),
+                rules.0,
             ),
 
             GameCommand::SetRally { building, rally } => {
@@ -1556,6 +1691,13 @@ pub fn process_commands(
             }
 
             GameCommand::ReachAge { age } => {
+                if game_data
+                    .tech_tree
+                    .get_age(&age.0)
+                    .is_some_and(|age| age.order > u32::from(rules.0.final_age))
+                {
+                    continue;
+                }
                 if !cheats.0 {
                     bevy_log::warn!(
                         "ignored an age cheat from player {}: cheats are off in this match",
@@ -1605,6 +1747,9 @@ pub fn process_commands(
                 }
             }
         }
+    }
+    for laid in laid_this_tick {
+        ruins.clear_under(laid.occupant, current_tick);
     }
     book.write_back(&mut commands);
 }
@@ -1686,6 +1831,7 @@ fn occupants_now(
     buildings: &Buildings,
     nodes: &Query<(&SimEntity, &SimPosition, &ResourceNode)>,
     rares: &MapRares,
+    (ruins, player, seen): (&crate::Ruins, PlayerId, Option<&super::Seen>),
     claimed: &std::collections::BTreeSet<EntityId>,
     laid_this_tick: &[PlacedBuilding],
 ) -> Vec<Occupant> {
@@ -1710,6 +1856,14 @@ fn occupants_now(
             claimed: false,
         }))
         .collect();
+    // Even a wall's route must not disclose an unexplored cache.
+    occupants.extend(
+        ruins
+            .0
+            .iter()
+            .filter(|site| seen.is_some_and(|seen| seen.has(site.tile)))
+            .filter_map(|site| site.ground(player)),
+    );
     occupants.extend(laid_this_tick.iter().map(|laid| laid.occupant));
     occupants
 }
@@ -1842,7 +1996,7 @@ fn queue_unit(
 }
 
 /// The age cheat ([`GameCommand::ReachAge`]): take `player` through every
-/// age up to `age`, researching each one's Library technologies on the way,
+/// age up to `age`, researching its Library levels on the way,
 /// as if each advance and each technology had just finished. Research queued
 /// for any of it is cancelled and refunded, so it never finishes a second
 /// time. An unknown age, or one before the player's own, changes nothing.
@@ -1874,7 +2028,7 @@ fn reach_age(
         for tech in tree
             .techs
             .iter()
-            .filter(|tech| tech.researched_at == BuildingType::Library)
+            .filter(|tech| tech.library_level())
             .filter(|tech| tree.age_of_tech(tech).id == step.id)
         {
             super::production::complete_research(state, &tech.id, game_data, modifiers);
@@ -1923,6 +2077,7 @@ fn research(
     player: PlayerId,
     id: &str,
     discount: u32,
+    rules: shared::MatchRules,
 ) {
     let Some(state) = sim_world.get_player(player) else {
         return;
@@ -1942,7 +2097,7 @@ fn research(
         let current = tree.get_age(&state.current_age.0).map_or(0, |a| a.order);
         // One age at a time, once enough of this age's Library research is done.
         let short = tree.advance_needs(&state.current_age.0, age, &state.researched_techs);
-        if age.order != current + 1 || short.is_some() {
+        if age.order > u32::from(rules.final_age) || age.order != current + 1 || short.is_some() {
             return;
         }
     } else if !tree.can_research(id, &state.current_age.0, &state.researched_techs) {
@@ -1953,7 +2108,7 @@ fn research(
     else {
         return;
     };
-    let item = ProductionItem::research(id, cost, ticks);
+    let item = ProductionItem::research(id, cost, rules.research_ticks(ticks));
 
     // The player's finished, settled buildings that research it, each with
     // how much waits there and whether it has room for more.

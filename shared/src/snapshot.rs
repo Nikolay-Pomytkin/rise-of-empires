@@ -88,6 +88,10 @@ pub enum CitizenActivity {
     ToWork,
     /// Working in a building (farming, chopping, mining).
     Working,
+    /// Answering a town bell. The city is in `CitizenState::building`.
+    ToShelter,
+    /// Safe inside the city until the all clear.
+    Sheltered,
 }
 
 /// A citizen's task, for animation and the selection panel.
@@ -190,6 +194,61 @@ pub enum PlayerStatus {
     /// The last player standing, or the first to win outright (by holding
     /// enough land, or enough wonders).
     Won,
+    /// Still playing when the final missile landed.
+    Draw,
+}
+
+/// One of a Classic match's two races. A running clock only changes when
+/// it pauses or resumes, so a client can count down between snapshots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum HoldClock {
+    #[default]
+    Idle,
+    /// Tick when the required time has been held. For land, the match's
+    /// minimum time may keep the player waiting beyond this tick.
+    Running(u64),
+    /// Ticks of the required time still to hold on regaining the lead.
+    Paused(u64),
+}
+
+impl HoldClock {
+    pub fn ends(self) -> Option<u64> {
+        match self {
+            Self::Running(tick) => Some(tick),
+            _ => None,
+        }
+    }
+
+    /// Time still to hold, independent of the minimum time for land.
+    pub fn ticks_left(self, now: u64) -> Option<u64> {
+        match self {
+            Self::Idle => None,
+            Self::Running(end) => Some(end.saturating_sub(now)),
+            Self::Paused(left) => Some(left),
+        }
+    }
+
+    fn hash_into(self, h: &mut StateHasher) {
+        match self {
+            Self::Idle => h.u8(0),
+            Self::Running(end) => {
+                h.u8(1);
+                h.u64(end);
+            }
+            Self::Paused(left) => {
+                h.u8(2);
+                h.u64(left);
+            }
+        }
+    }
+}
+
+/// Each empire keeps its own progress in both races. A player who wins
+/// keeps only the winning clock, even after the other empires change hands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ClassicClocks {
+    pub land: HoldClock,
+    pub wonders: HoldClock,
 }
 
 /// Total orders at a unit trainer, including the active order and any upgrades.
@@ -295,16 +354,18 @@ pub struct PlayerSnapshot {
     /// second. The history's figures read it.
     #[serde(default)]
     pub land_share: u32,
-    /// In a territory match, their share of the settled land (the land
+    /// In Territory and Classic, their share of the settled land (the land
     /// inside anyone's borders), in thousandths, as of the last whole
     /// second: what the match is won by. 0 in any other match.
     #[serde(default)]
     pub settled_share: u32,
-    /// In a territory match, the tick at which they win if they go on
+    /// In Territory and Classic, the tick at which they win if they go on
     /// holding enough of the settled land: their countdown, while it runs.
     /// It stays on a player who has won by it.
     #[serde(default)]
     pub wins_at: Option<u64>,
+    #[serde(default)]
+    pub classic: ClassicClocks,
     /// The trade roads the player's caravans have opened: pairs of trade
     /// posts (the lower id first, sorted) that a caravan has walked between.
     /// Roads are laid between them (`RoadInputs::with_trade_roads`).
@@ -334,12 +395,89 @@ pub struct PlayerSnapshot {
 }
 
 impl PlayerSnapshot {
+    /// In a Classic match, how this player won. Never infer it from what
+    /// they own after taking over the defeated players' empires.
+    pub fn classic_win(&self) -> Option<crate::VictoryCondition> {
+        use crate::VictoryCondition;
+        (self.status == PlayerStatus::Won).then(|| {
+            if self.classic.land.ends().is_some() {
+                VictoryCondition::Territory
+            } else if self.classic.wonders.ends().is_some() {
+                VictoryCondition::Wonders
+            } else {
+                VictoryCondition::Capital
+            }
+        })
+    }
+
     /// How many `unit_type` the player has ordered.
     pub fn ordered(&self, unit_type: UnitType) -> u32 {
         self.ordered
             .iter()
             .find(|(kind, _)| *kind == unit_type)
             .map_or(0, |(_, count)| *count)
+    }
+}
+
+/// A walkable landmark. Until a player sees the empty site they can
+/// still remember the cache, even if another player has taken it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ruin {
+    pub tile: (i32, i32),
+    pub pickup: Option<Pickup>,
+}
+
+/// What actually fit into storage. The low eight bits of `witnesses`
+/// correspond to seats 1 through 8, including anyone who came by later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pickup {
+    /// Neutral when an unseen site was cleared by a foundation.
+    pub player: PlayerId,
+    pub tick: u64,
+    pub food: u32,
+    pub wood: u32,
+    pub witnesses: u8,
+}
+
+impl Ruin {
+    pub const SUPPLIES: ResourceBundle = ResourceBundle {
+        food: 25,
+        wood: 25,
+        ..ResourceBundle::ZERO
+    };
+
+    pub fn at(&self) -> (f32, f32) {
+        (self.tile.0 as f32, self.tile.1 as f32)
+    }
+
+    /// A cache keeps the same space as a rare resource site while it
+    /// stands. Seeing it looted frees that land for the player.
+    pub fn ground(&self, viewer: PlayerId) -> Option<crate::Occupant> {
+        let (x, z) = self.at();
+        (!self.known_empty(viewer)).then_some(crate::Occupant {
+            x,
+            z,
+            size: crate::SITE_SIZE,
+            kind: crate::OccupantKind::Ruin,
+            owner: None,
+            claimed: false,
+        })
+    }
+
+    /// Only the player who searched the ruins sees a reward.
+    pub fn collected_since(&self, player: PlayerId, tick: u64) -> Option<Pickup> {
+        self.pickup
+            .filter(|p| !p.player.is_neutral() && p.player == player && p.tick > tick)
+    }
+
+    pub fn known_empty(&self, viewer: PlayerId) -> bool {
+        self.pickup
+            .is_some_and(|p| p.witnesses & Self::seat(viewer) != 0)
+    }
+
+    pub fn seat(player: PlayerId) -> u8 {
+        1u8.checked_shl(u32::from(player.0.wrapping_sub(1)))
+            .unwrap_or(0)
     }
 }
 
@@ -360,11 +498,16 @@ pub struct WorldSnapshot {
     /// The market's prices, the same for every player.
     #[serde(default)]
     pub market: crate::market::MarketPrices,
+    #[serde(default)]
+    pub missiles: crate::Missiles,
     /// The units with orders waiting (`GameCommand::Queue`), in id order.
     /// Apart from the units themselves, which change every tick they walk
     /// and travel whole each time.
     #[serde(default)]
     pub waiting: Vec<crate::WaitingOrders>,
+    /// In placement order, including those already visited.
+    #[serde(default)]
+    pub ruins: Vec<Ruin>,
 }
 
 impl WorldSnapshot {
@@ -375,8 +518,22 @@ impl WorldSnapshot {
             players: Vec::new(),
             sim_digest: 0,
             market: crate::market::MarketPrices::default(),
+            missiles: crate::Missiles::default(),
             waiting: Vec::new(),
+            ruins: Vec::new(),
         }
+    }
+
+    /// The last strike ends the match even if every player resigned in flight.
+    pub fn drawn(&self) -> bool {
+        self.missiles
+            .final_impact(self.players.len())
+            .is_some_and(|impact| impact <= self.tick)
+            || self.players.iter().any(|p| p.status == PlayerStatus::Draw)
+    }
+
+    pub fn launches_left(&self) -> usize {
+        self.missiles.remaining(self.players.len())
     }
 
     /// The orders `unit` has waiting, the next one first.
@@ -395,6 +552,7 @@ impl WorldSnapshot {
 
         h.u64(self.tick);
         self.market.hash_into(&mut h);
+        self.missiles.hash_into(&mut h);
 
         h.len(self.entities.len());
         for entity in &self.entities {
@@ -543,6 +701,12 @@ impl WorldSnapshot {
             h.u32(player.land_share);
             h.u32(player.settled_share);
             h.option(player.wins_at, |h, tick| h.u64(tick));
+            // Preserve replay checkpoints for matches without these races.
+            if player.classic != ClassicClocks::default() {
+                h.u8(0xC1);
+                player.classic.land.hash_into(&mut h);
+                player.classic.wonders.hash_into(&mut h);
+            }
             h.len(player.trade_roads.len());
             for (a, b) in &player.trade_roads {
                 h.u64(a.0);
@@ -578,6 +742,23 @@ impl WorldSnapshot {
                 for order in &unit.orders {
                     order.hash_into(&mut h);
                 }
+            }
+        }
+
+        // A tutorial or a match from before caches keeps the old hash.
+        if !self.ruins.is_empty() {
+            h.u8(0xB4);
+            h.len(self.ruins.len());
+            for ruin in &self.ruins {
+                h.i32(ruin.tile.0);
+                h.i32(ruin.tile.1);
+                h.option(ruin.pickup, |h, p| {
+                    h.u8(p.player.0);
+                    h.u64(p.tick);
+                    h.u32(p.food);
+                    h.u32(p.wood);
+                    h.u8(p.witnesses);
+                });
             }
         }
 

@@ -34,7 +34,7 @@ const EXIT_RINGS: i32 = 5;
 /// tiles across, stand: one tile apart, on rings just outside its walls,
 /// those nearest its front corner (grid -x, -z, toward the camera) first,
 /// on dry land not taken by a building. If there are not enough such spots,
-/// the rest share the front corner.
+/// the rest share the first clear spot.
 pub fn garrison_exits(
     map: &GameMap,
     obstacles: &Obstacles,
@@ -62,7 +62,19 @@ pub fn garrison_exits(
         })
         .take(count)
         .collect();
-    spots.resize(count, (at.0 - clear, at.1 - clear));
+    // If other buildings now surround it, keep looking outwards. Never
+    // use an unchecked corner in water or inside another building.
+    let spare = spots.first().copied().or_else(|| {
+        (reach + 1..=2 * map.half()).find_map(|r| {
+            (-r..=r)
+                .flat_map(|i| [(i, -r), (-r, i), (r, i), (i, r)])
+                .map(|(dx, dz)| (at.0 + dx as f32, at.1 + dz as f32))
+                .find(|&(x, z)| {
+                    Domain::Land.allows(map, x, z) && obstacles.building_at(cell_of(x, z)).is_none()
+                })
+        })
+    });
+    spots.resize(count, spare.unwrap_or(at));
     spots
 }
 
@@ -201,6 +213,19 @@ pub fn garrison_system(
 mod tests {
     use super::*;
     use shared::MapKind;
+
+    #[test]
+    fn a_bell_uses_clear_ground_even_when_the_usual_exits_are_all_blocked() {
+        let map = GameMap::generate(MapKind::Open, 1, 64);
+        let mut obstacles = Obstacles::default();
+        obstacles.set(vec![(EntityId(1), 0.0, 0.0, 10.0)]);
+        let spots = garrison_exits(&map, &obstacles, (0.0, 0.0), 5, 8);
+        assert_eq!(spots.len(), 8);
+        for (x, z) in spots {
+            assert!(map.is_land(x, z));
+            assert!(obstacles.building_at(cell_of(x, z)).is_none());
+        }
+    }
 
     #[test]
     fn exits_are_outside_the_walls_and_apart() {

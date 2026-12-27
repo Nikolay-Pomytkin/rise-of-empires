@@ -61,9 +61,13 @@ pub(super) fn even_out(world: &mut World, map: &GameMap, resource: ResourceType)
         let before = have.clone();
         for (seat, &start) in map.starts().iter().enumerate() {
             let home = regions.at(start.0, start.1);
-            for spot in spots(start, &mut rng) {
-                let enough = have.iter().sum::<usize>() * LEAST / (100 * have.len());
-                let lacks = enough.saturating_sub(have[seat]);
+            let short = |counts: &[usize]| {
+                let enough = counts.iter().sum::<usize>() * LEAST / (100 * counts.len());
+                enough.saturating_sub(counts[seat])
+            };
+            let candidates = spots(start, &mut rng);
+            for &spot in &candidates {
+                let lacks = short(&have);
                 if lacks == 0 {
                     break;
                 }
@@ -80,6 +84,13 @@ pub(super) fn even_out(world: &mut World, map: &GameMap, resource: ResourceType)
                 if more > 0 {
                     have = within_reach(world, map, &regions, resource);
                 }
+            }
+            if resource == ResourceType::Wood
+                && map.geography() == shared::Geography::Varied
+                && short(&have) > 0
+                && small_grove(world, map, &regions, start, &candidates, &mut rng)
+            {
+                have = within_reach(world, map, &regions, resource);
             }
         }
         if have == before {
@@ -102,6 +113,45 @@ fn spots(start: Point, rng: &mut SplitMix) -> Vec<Point> {
     }
     spots.sort_by_key(|&(order, _)| order);
     spots.into_iter().map(|(_, spot)| spot).collect()
+}
+
+/// A bay sometimes leaves no room for a full five-tile radius. Try a
+/// four-tree stand on the same sites. Check each trunk for the five tiles
+/// of walking room that a larger stand would leave around it.
+fn small_grove(
+    world: &mut World,
+    map: &GameMap,
+    regions: &shared::LandRegions,
+    start: Point,
+    candidates: &[Point],
+    rng: &mut SplitMix,
+) -> bool {
+    let home = regions.at(start.0, start.1);
+    let trees = super::forest_offsets(rng, 4);
+    for &(cx, cz) in candidates {
+        if map
+            .starts()
+            .iter()
+            .any(|&(x, z)| distance(cx, cz, x, z) <= START_CLEARING)
+        {
+            continue;
+        }
+        let fits =
+            |&(dx, dz): &Point| {
+                let (x, z) = (cx + dx, cz + dz);
+                regions.at(x, z) == home
+                    && world.resource::<MapNodes>().all().iter().all(|node| {
+                        distance(x, z, node.position[0], node.position[2]) >= APART - 5.0
+                    })
+            };
+        if trees.iter().all(fits) {
+            for &(dx, dz) in &trees {
+                spawn_resource(world, ResourceType::Wood, cx + dx, cz + dz);
+            }
+            return true;
+        }
+    }
+    false
 }
 
 /// Whether a stand of trees or a range fits at `spot`, by the rules for the

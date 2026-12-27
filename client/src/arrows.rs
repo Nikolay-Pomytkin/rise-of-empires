@@ -315,13 +315,20 @@ fn attachment(heading: f32, height: f32, reach: f32, side: f32) -> Vec2 {
 }
 
 // Weapon tips measured on the first (release) pose of the signature rigs.
-// The ship and musket already have a flash in that frame.
+// Guns already have a flash in that frame.
 fn signature_tip(key: shared::SignatureArt, heading: f32) -> Option<Vec2> {
     let (height, reach, side) = match key {
         shared::SignatureArt::Longbowman => (40., 23., -6.),
         shared::SignatureArt::ChuKoNu => (33., 28., -3.5),
         shared::SignatureArt::Streltsy => (36., 54., -8.5),
         shared::SignatureArt::TurtleShip => (27., 60., 0.),
+        shared::SignatureArt::LegionGunner => (27.05, 44.12, -4.),
+        shared::SignatureArt::Churchill => (25., 51., 0.),
+        shared::SignatureArt::T34 => (23.6, 59., 0.),
+        shared::SignatureArt::Type63 => (30.34, 28.64, -2.67),
+        shared::SignatureArt::K9 => (60.3, 62.9, 0.),
+        shared::SignatureArt::Churruca => (13.68, 54.88, -0.13),
+        shared::SignatureArt::Yamato => (17.90, 70.62, -0.17),
         _ => return None,
     };
     Some(attachment(heading, height, reach, side))
@@ -795,6 +802,13 @@ mod tests {
             (ChuKoNu, Vec2::new(28., 31.25)),
             (Streltsy, Vec2::new(54., 31.75)),
             (TurtleShip, Vec2::new(60., 27.)),
+            (LegionGunner, Vec2::new(44.12, 25.05)),
+            (Churchill, Vec2::new(51., 25.)),
+            (T34, Vec2::new(59., 23.6)),
+            (Type63, Vec2::new(28.64, 29.005)),
+            (K9, Vec2::new(62.9, 60.3)),
+            (Churruca, Vec2::new(54.88, 13.615)),
+            (Yamato, Vec2::new(70.62, 17.815)),
         ] {
             assert!(signature_tip(look, right).unwrap().distance(tip) < 0.1);
             let opposite = signature_tip(look, right + std::f32::consts::PI).unwrap();

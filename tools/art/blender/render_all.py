@@ -84,6 +84,7 @@ STATIC = {
     },
     "stone_quarry": (models.stone_quarry, (-1.15, -1.1, 0), (1.15, 1.1, 1.0), False),
     "fish": (models.fish, (-0.8, -0.8, 0), (0.8, 0.8, 0.65), False),
+    "ancient_ruins": (rares.ancient_ruins, (-1.15, -1.15, 0), (1.15, 1.15, 2.3), False),
     "oil_seep": (models.oil_seep, (-1.6, -1.6, 0), (1.6, 1.6, 0.3), False),
     # Mountain peaks: 2x2-tile resource nodes, clustered into ranges; one
     # rock per biome (terra.py), named like the trees.
@@ -827,6 +828,34 @@ def _register_signatures():
     NO_SHADOW.add(ship)
     WATER_PORTRAITS.add(ship)
 
+    import modern_signature_foot as foot
+    import modern_signature_ships as fleet
+    import modern_signature_vehicles as mech
+
+    soldier("infantry_bersagliere", foot.Bersagliere, height=1.105, size=0.87, heading=251)
+    soldier("infantry_evzone", foot.Evzone, height=1.085, size=0.84, heading=247)
+    soldier("archer_legion_gunner", foot.LegionGunner, height=1.09, size=0.86, heading=199)
+
+    for key, actor, half, top, heading, target, size, elevation in (
+        ("warship_churruca", fleet.Churruca, 1.64, 1.42, 161, (-0.045, 0.045, 0.41), 2.91, 19),
+        ("heavy_warship_yamato", fleet.Yamato, 1.97, 1.69, 282, (0.04, -0.04, 0.55), 3.46, 18),
+    ):
+        UNITS[key] = (actor, {"idle": 6, "sail": 8, "attack": 8},
+                      ((-half, -half, 0), (half, half, top)), 1.0)
+        PORTRAITS[key] = (partial(_boat_scene, actor, "sail", 0.25, heading),
+                          target, size, elevation, True)
+        NO_SHADOW.add(key)
+        WATER_PORTRAITS.add(key)
+
+    for key, actor, clips, half, top, heading, target, size, elevation in (
+        ("cavalry_churchill", mech.Churchill, SOLDIER_ANIMS, 1.88, 1.25, 279, (0.014, -0.089, 0.542), 2.62, 15),
+        ("cavalry_t34", mech.T34, SOLDIER_ANIMS, 1.86, 1.12, 170, (-0.436, 0.077, 0.47), 2.47, 14),
+        ("catapult_type63", mech.Type63, SIEGE_ANIMS, 1.24, 1.30, 259, (-0.11, -0.05, 0.51), 1.79, 15),
+        ("trebuchet_k9", mech.K9, SIEGE_ANIMS, 1.91, 2.20, 166, (-0.475, 0.118, 0.798), 2.94, 15),
+    ):
+        UNITS[key] = (actor, clips, ((-half, -half, 0), (half, half, top)), CITIZEN_SCALE)
+        PORTRAITS[key] = (partial(_engine, actor, heading), target, size, elevation, True)
+
 
 _register_signatures()
 
@@ -992,6 +1021,10 @@ def _register_air():
     import aircraft
     import industrial_air
     import modern_air
+    import missile_silo
+
+    STATIC["missile_silo"] = (missile_silo.build, (-1.56, -1.56, 0), (1.56, 1.56, 2.4), True)
+    PORTRAITS["missile_silo"] = (missile_silo.build, (0, 0, 0.85), 3.92, 23, True)
 
     for suffix, place in (("", industrial_air), ("_modern", modern_air)):
         STATIC["airfield" + suffix] = (place.airfield, *place.BOUNDS, True)

@@ -59,6 +59,7 @@ pub struct MultiplayerScreen {
     chat: String,
     join_or_host: bool,
     tab: LobbyTab,
+    show_rules: bool,
     picker: Option<GameSetupData>,
     banner: Option<(Scene, Handle<Image>)>,
     previews: Previews,
@@ -108,6 +109,7 @@ fn remembered(address: &str) -> String {
 
 pub(super) fn release(mut screen: ResMut<MultiplayerScreen>) {
     screen.picker = None;
+    screen.show_rules = false;
     screen.banner = None;
     screen.previews.clear();
     screen.tab = LobbyTab::Players;

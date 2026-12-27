@@ -1258,3 +1258,37 @@ RARES = {
     "rare_uranium": (uranium, 0.55, ((0.1, 0.1, 0.18), 1.47, 24)),
     "rare_hidden": (hidden, 0.3, None),
 }
+
+
+def ancient_ruins():
+    """Two surviving columns of a portico and the stump of a third.
+    The open side faces the camera, with a small brass-bound coffer."""
+    chalk = paint("ruin_chalk", (0.87, 0.76, 0.53), (0.53, 0.43, 0.31), scale=9)
+    worn = paint("ruin_worn", (0.62, 0.52, 0.37), (0.33, 0.29, 0.24), scale=7)
+    moss = paint("ruin_moss", (0.18, 0.29, 0.07), (0.04, 0.11, 0.02))
+    brass = paint("ruin_brass", (1.0, 0.57, 0.075), roughness=0.35, metallic=0.35)
+    cedar = paint("ruin_cedar", (0.43, 0.09, 0.025), (0.19, 0.04, 0.01))
+    fading_pad(1.12, 1.1, moss, round_=True)
+    for i in range(3):
+        for j in range(3):
+            if (i, j) != (0, 0):
+                box((0.54, 0.54, 0.14), (0.56 * (i - 1), 0.56 * (j - 1), 0.08), worn)
+    for x, y, drums in [(-0.53, 0.53, 4), (0.53, 0.53, 4), (0.53, -0.53, 1)]:
+        box((0.5, 0.5, 0.15), (x, y, 0.22), chalk)
+        cylinder(0.226, 0.12, (x, y, 0.35), worn)
+        for n in range(drums):
+            cylinder(0.175, 0.292, (x, y, 0.56 + n * 0.3), chalk, smooth=False)
+        if drums == 4:
+            cylinder(0.23, 0.12, (x, y, 1.67), chalk)
+            box((0.48, 0.48, 0.14), (x, y, 1.8), worn)
+    box((1.67, 0.42, 0.24), (0, 0.53, 1.99), chalk)
+    box((1.39, 0.49, 0.09), (0.11, 0.53, 2.15), worn)
+    box((0.21, 0.05, 0.21), (0, 0.308, 1.99), brass, rot=(0, 0.785, 0))
+    for x, y, z in [(-0.48, 0.43, 2.13), (-0.6, 0.36, 2.02), (0.48, -0.62, 0.71),
+                    (0.55, -0.5, 0.18), (-0.62, 0.32, 0.27)]:
+        box((0.23, 0.18, 0.105), (x, y, z), moss, rot=(0, 0.24, 0.25))
+    cylinder(0.16, 0.43, (-0.57, -0.55, 0.17), chalk, rot=(0.15, math.pi / 2, 0.46))
+    box((0.52, 0.38, 0.33), (-0.12, -0.17, 0.32), cedar)
+    for x in (-0.31, 0.07):
+        box((0.055, 0.4, 0.35), (x, -0.17, 0.32), brass)
+    box((0.54, 0.4, 0.048), (-0.12, -0.17, 0.395), brass)

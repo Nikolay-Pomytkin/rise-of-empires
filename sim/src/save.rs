@@ -28,6 +28,7 @@ use shared::{
 };
 
 use crate::components::*;
+use crate::conquest::encounter::Encounter;
 use crate::systems::{AiPlayers, Exploration, PathWork, SavedOpponent, SavedSeen};
 use crate::world::{MapNodes, MapRares, PlayerState, Setup};
 use crate::{CommandBuffer, EntityIdGenerator, SimRng, SimRuntime, SimWorld, TickConfig};
@@ -199,12 +200,17 @@ pub struct SavedMatch {
     pub next_id: u64,
     pub players: Vec<PlayerState>,
     pub market: MarketPrices,
+    #[serde(default)]
+    pub missiles: shared::Missiles,
     /// Commands waiting for their tick, the next sequence number, and how
     /// many came too late.
     pub commands: Vec<StampedCommand>,
     pub command_sequence: u64,
     pub dropped_late: u64,
     pub seen: SavedSeen,
+    /// Older matches had no caches. Do not introduce any under a town.
+    #[serde(default)]
+    pub ruins: Vec<shared::Ruin>,
     pub opponents: Vec<SavedOpponent>,
     /// How much path searching each player's units are behind by
     /// ([`PathWork`]). A match saved before there was such a thing has none.
@@ -212,6 +218,9 @@ pub struct SavedMatch {
     pub path_work: Vec<(PlayerId, u32)>,
     /// Every unit and building, in id order.
     pub entities: Vec<SavedEntity>,
+    /// Campaign battles alone have a strategic identity, objective and age cap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encounter: Option<Encounter>,
 }
 
 /// Why a saved match can't be carried on.
@@ -352,13 +361,16 @@ impl SimRuntime {
             next_id: world.resource::<EntityIdGenerator>().current_id(),
             players: sim_world.players.values().cloned().collect(),
             market: sim_world.market,
+            missiles: sim_world.missiles.clone(),
             commands,
             command_sequence,
             dropped_late,
             seen: world.resource::<Exploration>().saved(),
+            ruins: world.resource::<crate::Ruins>().0.clone(),
             opponents: world.resource::<AiPlayers>().saved(),
             path_work: world.resource::<PathWork>().saved(),
             entities,
+            encounter: world.get_resource::<Encounter>().cloned(),
         })
     }
 
@@ -366,6 +378,11 @@ impl SimRuntime {
     /// saved would have.
     pub fn restore(saved: &SavedMatch) -> Result<Self, RestoreError> {
         let damaged = |what: &str| RestoreError::Damaged(what.to_owned());
+        saved
+            .setup
+            .rules
+            .validate(saved.setup.victory)
+            .map_err(damaged)?;
         if saved.tick_rate == 0 {
             return Err(damaged("no tick rate"));
         }
@@ -384,6 +401,65 @@ impl SimRuntime {
         let world = runtime.app.world_mut();
         if world_digest(world) != saved.world {
             return Err(RestoreError::OtherWorld);
+        }
+        if let Some(encounter) = &saved.encounter {
+            encounter
+                .validate_save(saved, world.resource::<crate::GameData>())
+                .map_err(RestoreError::Damaged)?;
+            world.insert_resource(encounter.clone());
+        }
+
+        let mut ruins = world.resource_mut::<crate::Ruins>();
+        if !saved.ruins.is_empty()
+            && !ruins
+                .0
+                .iter()
+                .map(|r| r.tile)
+                .eq(saved.ruins.iter().map(|r| r.tile))
+        {
+            return Err(RestoreError::OtherWorld);
+        }
+        ruins.0.clone_from(&saved.ruins);
+
+        // Neither a queued level nor another building's upgrade can unlock
+        // a project. Each project may appear only once across all Libraries.
+        let tree = &world.resource::<crate::GameData>().tech_tree;
+        let mut projects = std::collections::BTreeSet::new();
+        for player in &saved.players {
+            for id in &player.researched_techs {
+                if let Some(project) = tree.get_tech(id).and_then(crate::TechDef::project) {
+                    if !tree.projects_unlocked(&player.current_age.0, &player.researched_techs)
+                        || !projects.insert((player.id, project))
+                    {
+                        return Err(damaged("invalid completed Library project"));
+                    }
+                }
+            }
+        }
+        for entity in &saved.entities {
+            for item in entity.queue.iter().flat_map(|q| &q.items) {
+                let shared::QueueKind::Research(id) = &item.kind else {
+                    continue;
+                };
+                let Some(project) = tree.get_tech(id).and_then(crate::TechDef::project) else {
+                    continue;
+                };
+                let owner = entity.owner.as_ref().map(|o| o.player_id);
+                let Some(player) = saved.players.iter().find(|p| Some(p.id) == owner) else {
+                    return Err(damaged("Library project without an owner"));
+                };
+                if entity
+                    .building
+                    .as_ref()
+                    .is_none_or(|b| b.building_type != BuildingType::Library)
+                    || entity.under_construction.is_some()
+                    || entity.assimilating.is_some()
+                    || !tree.can_research(id, &player.current_age.0, &player.researched_techs)
+                    || !projects.insert((player.id, project))
+                {
+                    return Err(damaged("invalid queued Library project"));
+                }
+            }
         }
 
         // Ids are counted up from 1, and what stands where is kept by 32
@@ -511,6 +587,7 @@ impl SimRuntime {
                 }
             }
             sim_world.market = saved.market;
+            sim_world.missiles = saved.missiles.clone();
         }
         world.resource_mut::<CommandBuffer>().restore(
             saved.commands.clone(),

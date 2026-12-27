@@ -195,6 +195,7 @@ pub(crate) fn nearest_other(
 /// end, and count trade in each player's income. See the module docs.
 #[allow(clippy::type_complexity)]
 pub fn trade_system(
+    rules: Res<crate::CustomRules>,
     mut commands: Commands,
     mut sim_world: ResMut<SimWorld>,
     game_data: Res<GameData>,
@@ -357,7 +358,8 @@ pub fn trade_system(
             let trip =
                 trader.paid_at != Some(destination.id) && paid_city != Some(destination.city);
             if trip {
-                paid.gold = paid_per_trip(trader.route_tiles, modifiers.get(player).trade_bonus);
+                paid.gold = rules.0.income_factor()
+                    * paid_per_trip(trader.route_tiles, modifiers.get(player).trade_bonus);
             }
             trader.paid_at = Some(destination.id);
             if let Some(state) = sim_world.get_player_mut(player) {
@@ -385,7 +387,7 @@ pub fn trade_system(
         let speed_centi = (speed * 100.0).round().max(0.0) as u32;
         let bonus = mods.trade_bonus;
         *income.entry(player.0).or_default() +=
-            gold_per_minute(trader.route_tiles, speed_centi, bonus);
+            rules.0.income_factor() * gold_per_minute(trader.route_tiles, speed_centi, bonus);
     }
 
     for (player, gold) in income {

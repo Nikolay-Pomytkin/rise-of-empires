@@ -208,9 +208,13 @@ impl GameCommand {
             | GameCommand::SetRally { .. }
             | GameCommand::GrantResources { .. }
             | GameCommand::Ungarrison { .. }
+            | GameCommand::TownBell { .. }
+            | GameCommand::AllClear { .. }
             | GameCommand::ReachAge { .. }
             | GameCommand::Delete { .. }
             | GameCommand::CancelFoundation { .. }
+            | GameCommand::PrepareMissile { .. }
+            | GameCommand::LaunchMissile { .. }
             | GameCommand::Raid { .. }
             | GameCommand::Cover { .. }
             | GameCommand::Exchange { .. }

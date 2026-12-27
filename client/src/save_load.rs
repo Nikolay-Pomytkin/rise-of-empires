@@ -284,6 +284,9 @@ pub struct Loaded {
 /// Restore the match in a save's text.
 pub fn load(text: &str) -> Result<Loaded, LoadError> {
     let (_, body) = read_text(text)?;
+    if body.sim.encounter.is_some() {
+        return Err(LoadError::Damaged);
+    }
     let runtime = sim::SimRuntime::restore(&body.sim).map_err(|err| {
         warn!("A save could not be restored: {err}");
         match err {
@@ -728,6 +731,7 @@ fn autosave(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn save_match(
     mut events: MessageReader<SaveGameEvent>,
+    campaign: Option<Res<crate::conquest::Conquest>>,
     mut session: NonSendMut<SimSession>,
     setup: Res<GameSetupData>,
     roster: Res<MatchRoster>,
@@ -763,9 +767,15 @@ pub(crate) fn save_match(
                 .unwrap_or_default(),
         };
         let name = clean_name(&event.name);
-        let written = save_of(&name, &mut session, &setup, &roster, view)
-            .and_then(|(header, body)| write_text(&header, &body))
-            .and_then(|text| store::write(&key_of(&name), &text));
+        let written =
+            save_of(&name, &mut session, &setup, &roster, view).and_then(|(header, body)| {
+                if body.sim.encounter.is_some() {
+                    let game = campaign.as_deref().ok_or("The campaign is missing.")?;
+                    return game.checkpoint(&name, event.from, &body);
+                }
+                let text = write_text(&header, &body)?;
+                store::write(&key_of(&name), &text)
+            });
         match &written {
             Ok(()) => info!("Saved the match as '{name}'"),
             Err(err) => warn!("The match could not be saved: {err}"),

@@ -8,7 +8,7 @@ use shared::GameMap;
 /// Only on dry tiles touching flowing water. Mix back into the ordinary
 /// shore treatment as the current fades into the bay.
 pub(super) fn freshwater(map: &GameMap, x: i32, z: i32) -> bool {
-    let downstream = (z + map.half()) as f32 / (2 * map.half()).max(1) as f32;
+    let downstream = map.river_progress(x, z);
     roll(x, z, 201) >= smoothstep(0.69, 0.78, downstream)
         && downstream < 0.78
         && [(1, 0), (0, 1), (-1, 0), (0, -1)]

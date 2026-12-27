@@ -35,8 +35,7 @@ impl BuildIcons {
 }
 
 /// The icon's file in `sprites/build_icons/`, without `.png`; `None` for a
-/// building that has none (shown by its portrait): the gate, which is laid
-/// with the wall and never from the menu.
+/// building that has none (shown by its portrait).
 fn file_name(building: BuildingType) -> Option<&'static str> {
     Some(match building {
         BuildingType::TownCenter => "town_center",
@@ -77,6 +76,7 @@ fn file_name(building: BuildingType) -> Option<&'static str> {
         BuildingType::Wall => "wall",
         BuildingType::Airfield => "airfield",
         BuildingType::AntiAirGun => "anti_air_gun",
+        BuildingType::MissileSilo => "missile_silo",
         // Laid with the wall, never from the menu.
         BuildingType::Gate => return None,
     })

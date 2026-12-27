@@ -204,6 +204,13 @@ mod tests {
                 ai_opponents: 3,
                 difficulty: AiDifficulty::Hard,
                 victory: VictoryCondition::Territory,
+                rules: shared::MatchRules {
+                    start_age: 3,
+                    final_age: 5,
+                    stock: shared::StartingStock::Rich,
+                    peace: shared::Peace::FiveMinutes,
+                    fast_economy: true,
+                },
                 requirements: false,
                 goals: false,
             },
@@ -266,6 +273,12 @@ mod tests {
         }));
         roundtrip_client(ClientMessage::Command(GameCommand::Ungarrison {
             building: EntityId(12),
+        }));
+        roundtrip_client(ClientMessage::Command(GameCommand::TownBell {
+            city: EntityId(12),
+        }));
+        roundtrip_client(ClientMessage::Command(GameCommand::AllClear {
+            city: EntityId(12),
         }));
         for stance in shared::Stance::ALL {
             roundtrip_client(ClientMessage::Command(GameCommand::SetStance {

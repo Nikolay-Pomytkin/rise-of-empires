@@ -79,7 +79,7 @@ fn open_ground(
             .collect();
         // What stands far from every city can't be in the way.
         let near = WIDEST_BORDER as f32 * 1.5 + shared::MAX_FOOTPRINT as f32;
-        taken = crate::render::occupants(session);
+        taken = crate::render::occupants(session, session.player, None);
         taken.retain(|o| {
             towns
                 .iter()

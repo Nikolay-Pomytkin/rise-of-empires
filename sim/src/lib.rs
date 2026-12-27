@@ -23,6 +23,7 @@
 //! ```
 
 pub mod components;
+pub mod conquest;
 pub mod data;
 pub mod rng;
 pub mod runtime;
@@ -50,6 +51,14 @@ pub use scenario::SkirmishLayout;
 pub use tick::*;
 pub use world::*;
 
+/// Immutable for the match. Restored from the saved setup.
+#[derive(Resource, Default)]
+pub struct CustomRules(pub shared::MatchRules);
+
+fn fighting_allowed(tick: Res<TickScheduler>, rules: Res<CustomRules>) -> bool {
+    tick.tick() > rules.0.peace.ticks(tick.tick_rate)
+}
+
 /// Main simulation plugin
 ///
 /// Configurable tick rate and RNG seed.
@@ -66,6 +75,7 @@ pub struct SimPlugin {
     pub players: u8,
     /// See [`shared::SkirmishSetup::fair_starts`].
     pub fair_starts: bool,
+    pub geography: shared::Geography,
 }
 
 impl Default for SimPlugin {
@@ -77,6 +87,7 @@ impl Default for SimPlugin {
             opening: shared::Opening::default(),
             players: 2,
             fair_starts: false,
+            geography: shared::Geography::Varied,
         }
     }
 }
@@ -96,19 +107,22 @@ impl bevy_app::Plugin for SimPlugin {
             .insert_resource(CommandBuffer::default())
             .insert_resource(SimWorld::default())
             .insert_resource(Cheats::default())
+            .init_resource::<CustomRules>()
             .insert_resource(Victory::default())
             .insert_resource(Requirements::default())
-            .insert_resource(WorldMap(shared::GameMap::lay_out(
+            .insert_resource(WorldMap(shared::GameMap::with_geography(
                 self.map,
                 self.rng_seed,
                 WORLD_HALF_EXTENT as i32,
                 usize::from(self.players),
                 self.opening,
                 self.fair_starts,
+                self.geography,
             )))
             .insert_resource(EntityIdGenerator::default())
             .insert_resource(world::MapNodes::default())
             .insert_resource(world::MapRares::default())
+            .insert_resource(Ruins::default())
             .insert_resource(GameData::default())
             .insert_resource(world::Goals::default())
             .insert_resource(PlayerModifiers::default())
@@ -173,19 +187,33 @@ impl bevy_app::Plugin for SimPlugin {
                     systems::find_work_system,
                     // What everyone sees from where they now stand, then
                     // where the exploring scouts go next.
-                    (systems::exploration_system, systems::explore_system).chain(),
+                    (
+                        systems::visit_ruins,
+                        systems::exploration_system,
+                        systems::explore_system,
+                    )
+                        .chain(),
                     // Blows land, a fallen city changes hands, foundations of
                     // wonders finished elsewhere fall, the dead are removed,
                     // and then who is out of the match is settled.
                     // (Grouped only because a list holds twenty at most.)
                     (
-                        systems::attrition_system,
-                        systems::combat_system,
-                        systems::air_combat_system,
-                        systems::capture_system,
+                        // All damage (including missiles, towers and raids) and
+                        // captures wait. Resignation and victory still run.
+                        (
+                            systems::attrition_system,
+                            systems::combat_system,
+                            systems::air_combat_system,
+                            systems::missile_system,
+                            systems::capture_system,
+                        )
+                            .chain()
+                            .run_if(fighting_allowed),
                         systems::wonder_system,
                         systems::death_system,
+                        systems::town_bell_system,
                         systems::victory_system,
+                        systems::silo_system,
                         // Then goals reached by those still playing pay.
                         systems::goals_system,
                     )

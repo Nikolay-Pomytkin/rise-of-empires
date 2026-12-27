@@ -78,6 +78,8 @@ fn name(command: &GameCommand) -> &'static str {
         GameCommand::AttackMove { .. } => "AttackMove",
         GameCommand::Garrison { .. } => "Garrison",
         GameCommand::Ungarrison { .. } => "Ungarrison",
+        GameCommand::TownBell { .. } => "TownBell",
+        GameCommand::AllClear { .. } => "AllClear",
         GameCommand::Trade { .. } => "Trade",
         GameCommand::ReachAge { .. } => "ReachAge",
         GameCommand::Delete { .. } => "Delete",
@@ -90,13 +92,15 @@ fn name(command: &GameCommand) -> &'static str {
         GameCommand::UpgradeGate { .. } => "UpgradeGate",
         GameCommand::CancelFoundation { .. } => "CancelFoundation",
         GameCommand::Queue { .. } => "Queue",
+        GameCommand::PrepareMissile { .. } => "PrepareMissile",
+        GameCommand::LaunchMissile { .. } => "LaunchMissile",
         GameCommand::Raid { .. } => "Raid",
         GameCommand::Cover { .. } => "Cover",
     }
 }
 
 /// Every order's [`name`].
-pub const ORDERS: [&str; 29] = [
+pub const ORDERS: [&str; 31] = [
     "Move",
     "Work",
     "Build",
@@ -112,6 +116,8 @@ pub const ORDERS: [&str; 29] = [
     "AttackMove",
     "Garrison",
     "Ungarrison",
+    "TownBell",
+    "AllClear",
     "Trade",
     "ReachAge",
     "Delete",
@@ -495,6 +501,12 @@ impl View<'_> {
                 from: self.tile(dice, me),
                 to: self.tile(dice, me),
             },
+            175 => GameCommand::TownBell {
+                city: self.building(dice, me, |b| b == BuildingType::TownCenter),
+            },
+            176 => GameCommand::AllClear {
+                city: self.building(dice, me, |b| b == BuildingType::TownCenter),
+            },
             180..=184 => {
                 let sites = self.owned(me).filter(|e| e.construction.is_some());
                 let sites: Vec<EntityId> = sites.map(|site| site.id).collect();
@@ -507,7 +519,15 @@ impl View<'_> {
                 units: self.crowd(dice, me, any),
                 order: self.waiting(dice, me),
             },
-            205..=215 => GameCommand::Raid {
+            205..=207 => GameCommand::PrepareMissile {
+                silo: self.building(dice, me, |b| b == BuildingType::MissileSilo),
+            },
+            208..=210 => GameCommand::LaunchMissile {
+                silo: self.building(dice, me, |b| b == BuildingType::MissileSilo),
+                target: self.tile(dice, me).into(),
+                confirm_final: dice.one_in(2),
+            },
+            211..=215 => GameCommand::Raid {
                 bases: self.airfields(dice, me),
                 target_x,
                 target_z,

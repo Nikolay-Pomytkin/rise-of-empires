@@ -938,7 +938,10 @@ fn merchant_line(session: &SimSession, entity: &EntitySnapshot) -> Option<String
         .copied()
         .unwrap_or(0);
     let percent = shared::merchant_percent(at_home, mods.tax_percent, bonus);
-    let per_minute = def.per_minute * percent / 100;
+    let ticks = u64::from(session.tick_rate.max(1)) * 60;
+    let milli = u64::from(def.per_minute) * 1000 * u64::from(percent) / 100 / ticks;
+    let per_minute =
+        mods.worker_income(milli * u64::from(info.setup().rules.income_factor()), ticks);
     Some(format!(
         "Camped at the {} · {per_minute} {} a minute",
         def.name.to_lowercase(),
@@ -996,7 +999,8 @@ fn trade_line(
         .owner
         .and_then(|owner| snapshot.players.iter().find(|p| p.id == owner))
         .map_or(0, |player| info.modifiers(player, snapshot).trade_bonus);
-    let pay = shared::paid_per_trip(shared::route_tiles(home, away), bonus);
+    let pay = shared::paid_per_trip(shared::route_tiles(home, away), bonus)
+        * info.setup().rules.income_factor();
     let city = |(x, z)| {
         entity
             .owner
@@ -1250,7 +1254,7 @@ fn stats_line(session: &SimSession, entity: &EntitySnapshot) -> Option<Stats> {
                 .unwrap_or_default();
             Some(Stats::Unit(
                 UnitStats::new(def, &mods),
-                def.signature.clone(),
+                def.signature.as_ref().map(|s| s.detail.clone()),
             ))
         }
         EntityType::Building(_) => building_report(session, entity).map(Stats::Building),
@@ -1576,7 +1580,8 @@ impl Group {
                 let signature = match (session.info.as_ref(), first.entity_type) {
                     (Some(info), EntityType::Unit(unit)) => info
                         .unit_def_of(first.owner, unit)
-                        .and_then(|d| d.signature.as_deref()),
+                        .and_then(|d| d.signature.as_ref())
+                        .map(|s| s.detail.as_str()),
                     _ => None,
                 };
                 let response = ui
@@ -1780,6 +1785,8 @@ fn status_line(entity: &EntitySnapshot, names: &Names) -> Option<String> {
             CitizenActivity::Building => "Building",
             CitizenActivity::ToWork => "Heading to work",
             CitizenActivity::Working => "Working",
+            CitizenActivity::ToShelter => "Seeking shelter",
+            CitizenActivity::Sheltered => "Sheltered",
         }
         .to_owned(),
     )
@@ -1856,6 +1863,7 @@ pub(crate) fn kind_label(kind: EntityType) -> &'static str {
         EntityType::Building(shared::BuildingType::Castle) => "Castle",
         EntityType::Building(shared::BuildingType::Airfield) => "Airfield",
         EntityType::Building(shared::BuildingType::AntiAirGun) => "Anti-Air Gun",
+        EntityType::Building(shared::BuildingType::MissileSilo) => "Missile Silo",
         EntityType::Building(shared::BuildingType::Market) => "Market",
         EntityType::Building(shared::BuildingType::Temple) => "Temple",
         EntityType::ResourceNode(ResourceType::Food) => "Fish",
@@ -1931,7 +1939,11 @@ mod tests {
             leader: "elizabeth".into(),
         });
         player.researched_techs.push("archer_2".into());
-        snapshot.players[1].researched_techs.push("archer_2".into());
+        player.current_age = shared::AgeId::new("modern_age");
+        player
+            .researched_techs
+            .extend(["cavalry_2", "cavalry_3", "cavalry_4"].map(String::from));
+        snapshot.players[1].researched_techs = player.researched_techs.clone();
         client.keyframe(snapshot);
         let info = client.info.as_ref().unwrap();
         let troop = entity(EntityType::Unit(UnitType::Archer));
@@ -1960,6 +1972,25 @@ mod tests {
         assert_eq!(stats.health, 40);
         assert_eq!(stats.attack, 7, "Elizabeth's bonus applies");
         assert!(details.contains("Replaces Archer"));
+
+        let tank = entity(EntityType::Unit(UnitType::Cavalry));
+        assert_eq!(
+            info.unit_look(tank.owner, UnitType::Cavalry),
+            crate::session::UnitLook::Signature(shared::SignatureArt::Churchill)
+        );
+        assert_eq!(
+            info.unit_look(Some(client.player), UnitType::Cavalry),
+            crate::session::UnitLook::Era(4)
+        );
+        assert_eq!(
+            info.name_of(tank.entity_type, tank.owner).unwrap(),
+            "Churchill Tank"
+        );
+        let Some(Stats::Unit(stats, Some(details))) = stats_line(&client, &tank) else {
+            panic!("missing modern signature")
+        };
+        assert_eq!(stats.armor, 5);
+        assert!(details.contains("Replaces Tank") && details.contains("Modern Age"));
     }
 
     #[test]

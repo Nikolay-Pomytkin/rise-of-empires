@@ -44,11 +44,14 @@ pub struct SnapshotDelta {
     pub players: PlayerChanges,
     /// The market's prices, if any moved.
     pub market: Option<MarketPrices>,
+    pub missiles: Option<shared::Missiles>,
     /// The orders waiting of every unit whose list changed, whole, and empty
     /// for one that has none left. A unit walking from one of its orders to
     /// the next is in `changed` every tick, and here only when it starts on
     /// one.
     pub waiting: Vec<WaitingOrders>,
+    /// At most ten sites. Sent only on pickup or discovery of an empty site.
+    pub ruins: Option<Vec<shared::Ruin>>,
     pub sim_digest: u64,
     /// `WorldSnapshot::compute_hash` of the snapshot this delta produces,
     /// on the ticks the sender chooses to include it. A receiver whose own
@@ -131,6 +134,7 @@ sparse! {
         status: PlayerStatus,
         capital: Option<EntityId>,
         wins_at: Option<u64>,
+        classic: shared::ClassicClocks,
         trade_roads: Vec<(EntityId, EntityId)>,
         ruler: Option<shared::Ruler>,
         rares: Vec<shared::rares::Rare>,
@@ -183,6 +187,8 @@ pub fn diff(prev: &WorldSnapshot, next: &WorldSnapshot) -> SnapshotDelta {
         removed,
         players,
         market: (prev.market != next.market).then_some(next.market),
+        ruins: (prev.ruins != next.ruins).then(|| next.ruins.clone()),
+        missiles: (prev.missiles != next.missiles).then(|| next.missiles.clone()),
         waiting: waiting_changes(&prev.waiting, &next.waiting),
         sim_digest: next.sim_digest,
         hash: None,
@@ -255,8 +261,14 @@ pub fn apply(snapshot: &mut WorldSnapshot, delta: SnapshotDelta) {
             }
         }
     }
+    if let Some(missiles) = delta.missiles {
+        snapshot.missiles = missiles;
+    }
     if let Some(market) = delta.market {
         snapshot.market = market;
+    }
+    if let Some(ruins) = delta.ruins {
+        snapshot.ruins = ruins;
     }
     for unit in delta.waiting {
         let place = snapshot
@@ -478,6 +490,7 @@ impl PlayerChange {
             land_share,
             settled_share,
             wins_at,
+            classic,
             trade_roads,
             ruler,
             rares,
@@ -503,6 +516,7 @@ impl PlayerChange {
             land_share: unless(*land_share == b.land_share, &b.land_share),
             settled_share: unless(*settled_share == b.settled_share, &b.settled_share),
             wins_at: unless(*wins_at == b.wins_at, &b.wins_at),
+            classic: unless(*classic == b.classic, &b.classic),
             trade_roads: unless(*trade_roads == b.trade_roads, &b.trade_roads),
             ruler: unless(*ruler == b.ruler, &b.ruler),
             rares: unless(*rares == b.rares, &b.rares),
@@ -528,6 +542,7 @@ impl PlayerChange {
             status,
             capital,
             wins_at,
+            classic,
             trade_roads,
             ruler,
             rares,
@@ -554,6 +569,7 @@ impl PlayerChange {
         set(&mut player.status, status);
         set(&mut player.capital, capital);
         set(&mut player.wins_at, wins_at);
+        set(&mut player.classic, classic);
         set(&mut player.trade_roads, trade_roads);
         set(&mut player.ruler, ruler);
         set(&mut player.rares, rares);
@@ -684,6 +700,89 @@ mod tests {
         let (mut runtime, _) = SimRuntime::start_match(20, 5, &two_humans_and_a_computer());
         runtime.capture_snapshot();
         runtime.get_snapshot().expect("tick 0").clone()
+    }
+
+    #[test]
+    fn a_visit_changes_the_ruins_over_the_wire_once() {
+        let (mut runtime, base) = SimRuntime::start_skirmish(
+            20,
+            7,
+            &SkirmishSetup {
+                map: shared::MapKind::Open,
+                extra_humans: 1,
+                ..Default::default()
+            },
+        );
+        runtime.capture_snapshot();
+        let before = runtime.get_snapshot().unwrap().clone();
+        assert!(diff(&before, &before).ruins.is_none());
+        let (target_x, target_z) = before.ruins[0].at();
+        runtime.enqueue_for_next_tick(
+            PlayerId(1),
+            1,
+            vec![GameCommand::Move {
+                entities: vec![base.citizens[0]],
+                target_x,
+                target_z,
+                facing: None,
+            }],
+        );
+        for _ in 0..500 {
+            runtime.step();
+            if runtime.get_snapshot().unwrap().ruins[0].pickup.is_some() {
+                break;
+            }
+        }
+        let mut after = runtime.get_snapshot().unwrap().clone();
+        assert_eq!(after.ruins[0].pickup.unwrap().player, PlayerId(1));
+        let (client, _) = sent(&before, &after);
+        same(&client, &after);
+        runtime.step();
+        assert!(diff(&client, runtime.get_snapshot().unwrap())
+            .ruins
+            .is_none());
+        // Only the memory of the other seat changes.
+        after.ruins[0].pickup.as_mut().unwrap().witnesses |= 2;
+        assert_ne!(client.compute_hash(), after.compute_hash());
+        same(&sent(&client, &after).0, &after);
+        let keyframe = crate::decode(&crate::encode(&after)).unwrap();
+        same(&keyframe, &after);
+    }
+
+    #[test]
+    fn missile_orders_and_countdowns_travel_with_the_match() {
+        use shared::{GameCommand, Silo, SiloState, Strike};
+        let before = a_world();
+        let mut after = before.clone();
+        let (id, owner) = (EntityId(42), PlayerId(1));
+        after.missiles.silos.push(Silo {
+            id,
+            owner,
+            state: SiloState::Reloading { empty_at: 3000 },
+        });
+        after.missiles.strikes.push(Strike {
+            silo: id,
+            owner,
+            target: (-9, 7),
+            impact: 440,
+        });
+        after.missiles.fired = 3;
+        assert_ne!(before.compute_hash(), after.compute_hash());
+        assert_eq!(sent(&before, &after).0, after);
+        assert_eq!(sent(&after, &before).0, before);
+        let bytes = crate::encode(&GameCommand::LaunchMissile {
+            silo: id,
+            target: (-9, 7),
+            confirm_final: true,
+        });
+        assert!(matches!(
+            crate::decode::<GameCommand>(&bytes).unwrap(),
+            GameCommand::LaunchMissile {
+                target: (-9, 7),
+                confirm_final: true,
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -867,6 +966,34 @@ mod tests {
             assert_eq!(client.compute_hash(), after.compute_hash(), "edit {i}");
             assert_ne!(client.compute_hash(), before.compute_hash(), "edit {i}");
         }
+    }
+
+    #[test]
+    fn a_town_bell_walk_entry_and_release_are_carried() {
+        let (mut runtime, bases) = SimRuntime::start_match(20, 5, &two_humans_and_a_computer());
+        runtime.capture_snapshot();
+        let mut client = runtime.get_snapshot().unwrap().clone();
+        let city = bases[0].town_center;
+        runtime.enqueue_commands(vec![
+            StampedCommand::new(1, PlayerId(1), 1, GameCommand::TownBell { city }),
+            StampedCommand::new(60, PlayerId(1), 2, GameCommand::AllClear { city }),
+        ]);
+        let mut stages = Vec::new();
+        for _ in 0..60 {
+            runtime.step();
+            let server = runtime.get_snapshot().unwrap();
+            client = sent(&client, server).0;
+            same(&client, server);
+            let citizen = client
+                .entities
+                .iter()
+                .find(|e| e.id == bases[0].citizens[0])
+                .unwrap();
+            stages.push(citizen.citizen.as_ref().unwrap().activity);
+        }
+        stages.dedup();
+        use shared::CitizenActivity::*;
+        assert_eq!(stages, [ToShelter, Sheltered, Idle]);
     }
 
     #[test]
@@ -1151,6 +1278,38 @@ mod tests {
     }
 
     #[test]
+    fn project_orders_and_completed_research_reach_the_other_end() {
+        let data = sim::GameData::embedded();
+        let tree = &data.tech_tree;
+        let mut before = a_world();
+        before.players[0].current_age = AgeId::new("information_age");
+        before.players[0].researched_techs = tree
+            .techs
+            .iter()
+            .filter(|t| t.library_level())
+            .map(|t| t.id.clone())
+            .collect();
+        for tech in tree.techs.iter().filter(|t| t.project().is_some()) {
+            let message = crate::ClientMessage::Command(GameCommand::ResearchTech {
+                building: EntityId(42),
+                tech_id: shared::TechId::new(&tech.id),
+            });
+            let order: crate::ClientMessage = crate::decode(&crate::encode(&message)).unwrap();
+            let crate::ClientMessage::Command(GameCommand::ResearchTech { tech_id, .. }) = order
+            else {
+                panic!("missing project")
+            };
+            let mut after = before.clone();
+            after.players[0].researched_techs.push(tech_id.0);
+            let (client, _) = sent(&before, &after);
+            same(&client, &after);
+            let mods = sim::Modifiers::of_snapshot(&client.players[0], &client.entities, &data);
+            assert!(mods.has_project(tech.project().unwrap()));
+            before = after;
+        }
+    }
+
+    #[test]
     fn every_change_to_a_player_is_carried_and_small() {
         let changes: Vec<Change<PlayerSnapshot>> = vec![
             // Someone brought food home and gold was spent.
@@ -1170,6 +1329,10 @@ mod tests {
             (6, |p| p.land_share += 5),
             (6, |p| p.settled_share += 5),
             (8, |p| p.wins_at = Some(24_000)),
+            (16, |p| {
+                p.classic.land = shared::HoldClock::Running(12000);
+                p.classic.wonders = shared::HoldClock::Paused(3400);
+            }),
             (9, |p| p.trade_roads.push((EntityId(3), EntityId(4)))),
             (6, |p| p.rares.push(shared::rares::Rare::ALL[0])),
             (16, |p| p.looted.gold += 7),

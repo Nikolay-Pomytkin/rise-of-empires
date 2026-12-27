@@ -58,10 +58,19 @@
     unique_units: [
         (
             name: "Samurai",
+            art: Samurai,
             replaces: Infantry,
             tier: 2,
             stats: (attack: 1, hp: -10),
             description: "Swordsmen strike hard in close quarters. Close quickly to limit losses on the approach.",
+        ),
+        (
+            name: "Yamato Battleship",
+            art: Yamato,
+            replaces: HeavyWarship,
+            tier: 4,
+            stats: (attack: 4, range: -0.5),
+            description: "A heavier broadside punishes coastal forts. Sail closer to shore to fire.",
         ),
     ],
     unique_buildings: [
