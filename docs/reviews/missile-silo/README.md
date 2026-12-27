@@ -22,7 +22,7 @@ A finished city survives the strike. Ordinary buildings can fall and units in th
 
 ## Last launch
 
-The last launch needs a separate decision to end the match. A simultaneous launch cannot silently turn an ordinary order into the final one. The match ends in a draw when that missile lands.
+The last launch needs a separate decision to end the match. A simultaneous launch cannot silently turn an ordinary order into the final one. Only players still in the match when the missile lands draw. Earlier defeats, resignations and departures stand. The captured countdown predates this wording change.
 
 ![The final countdown](last.png)
 

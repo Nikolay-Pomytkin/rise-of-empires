@@ -55,6 +55,35 @@ fn nobody_out_owns_anything(runtime: &SimRuntime) {
 }
 
 #[test]
+fn a_final_missile_does_not_turn_a_lost_capital_into_a_draw() {
+    let (mut game, bases) = match_of(3, VictoryCondition::Capital);
+    take(&mut game, &[(bases[0].town_center, SECOND)]);
+    step(&mut game, 20 * 61);
+    assert_eq!(status(&game, ME), PlayerStatus::Defeated);
+    let impact = game.current_tick() + 1;
+    {
+        let mut sim = game.sim_world_mut();
+        sim.missiles.fired = launch_limit(3) as u8;
+        sim.missiles.strikes.push(Strike {
+            silo: EntityId(9999),
+            owner: SECOND,
+            target: (0, 0),
+            impact,
+        });
+    }
+    game.step();
+    assert_eq!(status(&game, ME), PlayerStatus::Defeated);
+    assert!(!snapshot(&game).players[0].resigned);
+    assert_eq!(status(&game, SECOND), PlayerStatus::Draw);
+    assert_eq!(status(&game, THIRD), PlayerStatus::Draw);
+    assert!(game.take_snapshot().unwrap().drawn());
+    game.enqueue_for_next_tick(SECOND, 0, vec![GameCommand::Resign]);
+    game.step();
+    assert_eq!(game.current_tick(), impact);
+    assert!(game.save().unwrap().commands.is_empty());
+}
+
+#[test]
 fn a_city_taken_twice_in_a_minute_still_puts_its_first_owner_out() {
     for victory in VictoryCondition::ALL {
         let (mut runtime, bases) = match_of(3, victory);

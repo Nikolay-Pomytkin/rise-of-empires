@@ -322,7 +322,7 @@ pub enum Outcome {
     /// Still playing when the match stopped under them; or a single-player
     /// match not decided yet, which may still be carried on.
     Unfinished,
-    /// The final missile landed. Everybody drew.
+    /// Still playing when the final missile landed.
     Draw,
 }
 
@@ -592,7 +592,7 @@ pub struct SingleReport {
     pub opening: String,
     pub requirements: bool,
     pub goals: bool,
-    /// Someone has won.
+    /// Someone won or the final missile landed.
     pub decided: bool,
     /// The developer console changed something in it.
     pub console: bool,
@@ -654,16 +654,19 @@ impl SingleReport {
             .iter()
             .filter(|p| p.outcome == Outcome::Won)
             .count();
-        let draws = self
-            .players
-            .iter()
-            .filter(|p| p.outcome == Outcome::Draw)
-            .count();
-        if winners > 1
-            || (draws > 0 && draws != players)
-            || self.decided != (winners == 1 || draws == players)
-        {
-            return Err("a decided match has one winner or everyone draws".to_owned());
+        let valid = match (self.decided, winners) {
+            // The last missile ends the match for those still in it. Even
+            // the last two empires can resign while it is in flight.
+            (true, 0) => self.players.iter().all(|p| match p.outcome {
+                Outcome::Draw => !p.resigned && p.defeated_at.is_none(),
+                Outcome::Defeated => true,
+                _ => false,
+            }),
+            (true, 1) | (false, 0) => self.players.iter().all(|p| p.outcome != Outcome::Draw),
+            _ => false,
+        };
+        if !valid {
+            return Err("the results do not match the end of the game".to_owned());
         }
         if self
             .timeline
@@ -819,7 +822,7 @@ mod tests {
     }
 
     #[test]
-    fn a_final_missile_draws_for_everyone_or_nobody() {
+    fn a_final_missile_can_leave_defeats_but_no_winner_or_unfinished_seat() {
         let mut report = report();
         report.players[1].outcome = Outcome::Draw;
         assert!(report.validate().is_err());
@@ -827,6 +830,17 @@ mod tests {
         assert!(report.validate().is_ok());
         report.decided = false;
         assert!(report.validate().is_err());
+        report.decided = true;
+        report.players[0].outcome = Outcome::Unfinished;
+        assert!(report.validate().is_err());
+        report.players[0].outcome = Outcome::Defeated;
+        assert!(report.validate().is_ok());
+        report.players[0].resigned = true;
+        assert!(report.validate().is_ok());
+        report.players[1].defeated_at = Some(540);
+        assert!(report.validate().is_err());
+        report.players[1].outcome = Outcome::Defeated;
+        assert!(report.validate().is_ok());
     }
 
     #[test]
