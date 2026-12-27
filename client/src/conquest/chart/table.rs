@@ -443,6 +443,9 @@ fn orders(ui: &mut Ui, r: Rect, world: &World, data: &EmpireData, order: &mut Op
         || "Independent".to_owned(),
         |e| format!("{status} · {}", data.empires[e].name),
     );
+    let good = world.board.provinces()[id].good;
+    let (resource, amount) = good.yield_per_minute();
+    let supply = format!("{}  ·  +{} {}/min", good.name(), amount, resource.word());
     if narrow {
         province.horizontal(|ui| {
             let title = theme::display_galley_within(
@@ -463,6 +466,7 @@ fn orders(ui: &mut Ui, r: Rect, world: &World, data: &EmpireData, order: &mut Op
         province.add_space(5.);
         heading(&mut province, name, 22.);
         note(&mut province, &subtitle, MUTED);
+        note(&mut province, &supply, BONUS);
     }
     let mut controls = child(ui, "options", action);
     if forecast.is_none() && !world.routes.moves.contains_key(id) && position.has_army(id) && own {
@@ -490,6 +494,25 @@ fn orders(ui: &mut Ui, r: Rect, world: &World, data: &EmpireData, order: &mut Op
             }
         }
 
+        if let Some([us, them]) = b.supplies {
+            let rates = |s: shared::ResourceBundle| {
+                let amounts = shared::ResourceType::ALL
+                    .into_iter()
+                    .filter(|&kind| s.get(kind) > 0)
+                    .map(|kind| format!("+{} {}", s.get(kind), kind.word()))
+                    .collect::<Vec<_>>();
+                if amounts.is_empty() {
+                    "None".to_string()
+                } else {
+                    amounts.join(", ")
+                }
+            };
+            strength.push_str(&format!(
+                "\n\nProvince income per minute\nYou   {}\nRival   {}",
+                rates(us),
+                rates(them)
+            ));
+        }
         if mission.width() > 504. {
             let mut numbers = mission;
             numbers.min.x = numbers.right() - 146.;
@@ -607,8 +630,11 @@ fn orders(ui: &mut Ui, r: Rect, world: &World, data: &EmpireData, order: &mut Op
                     PARCHMENT,
                 );
             }
+            if narrow {
+                note(ui, &supply, BONUS);
+            }
             let bonus = reward(id);
-            let prize = if !own { c.prize(id) } else { None };
+            let prize = world.routes.prizes.get(id);
             let extra = prize
                 .map(|p| format!("   ·   Card  {}", p.label()))
                 .unwrap_or_default();
@@ -749,12 +775,27 @@ fn briefing(
                 );
             }
             note(ui, objective, PARCHMENT);
+            if b.defending
+                && b.card.is_none()
+                && world.reserved.is_none()
+                && Card::ALL
+                    .into_iter()
+                    .any(|card| run.campaign.cards(card) > 0)
+            {
+                if ui.link("Choose a card for this defense").clicked() {
+                    *order = Some(Order::Cards);
+                }
+            }
         }
     }
     if let Some(card) = b.card.or(world.reserved) {
         note(
             ui,
-            format!("{}  ·  {}", card.label(), card.description()),
+            format!(
+                "{}  ·  {}",
+                card.label(),
+                card.effect(e.route == Route::Sea)
+            ),
             BONUS,
         );
     }
@@ -782,11 +823,9 @@ fn briefing(
         }
     } else if !pending
         && b.instant.is_none()
-        && Card::ALL.into_iter().any(|card| {
-            card != Card::Engineers
-                && run.campaign.cards(card) > 0
-                && (card != Card::Fleet || b.expedition.route == Route::Sea)
-        })
+        && Card::ALL
+            .into_iter()
+            .any(|card| run.campaign.cards(card) > 0)
     {
         if button(actions, "Choose a card", false, true).clicked() {
             *order = Some(Order::Cards);

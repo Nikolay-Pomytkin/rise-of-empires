@@ -30,6 +30,8 @@ fn playing_skipping_and_reopening_the_same_turn_keep_the_same_reward() {
     let c = &world.run.as_ref().unwrap().campaign;
     assert_eq!(*c, expected.campaign);
     assert_eq!(c.cards(Card::Reinforcements), 1);
+    assert_eq!(world.routes.supplies.unwrap().gold, 6);
+    assert!(!world.routes.prizes.contains_key("canada"));
     assert!(timeline
         .frame(40., c)
         .unwrap()
@@ -456,6 +458,14 @@ fn play_from_chart(width: f32, height: f32) {
     assert_eq!(click(&mut world, "Load"), Some(Order::Load));
     assert_eq!(click(&mut world, "Begin campaign"), Some(Order::Start));
     world.play(Order::Start).unwrap();
+    assert_eq!(world.routes.prizes["gaul"], Card::Reinforcements);
+    assert!(!world.routes.prizes.contains_key("italy"));
+    assert!(!world.routes.prizes.contains_key("iberia"));
+    assert_eq!(world.routes.supplies.unwrap().stone, 8);
+    assert_eq!(click(&mut world, "Orders"), None);
+    assert!(world.atlas.objectives);
+    assert_eq!(click(&mut world, "Rewards"), None);
+    assert!(!world.atlas.objectives);
     assert_eq!(click(&mut world, "Cards 0"), Some(Order::Cards));
     world.cards_open = true;
     assert_eq!(click(&mut world, "Back"), Some(Order::Cards));
@@ -495,6 +505,10 @@ fn play_from_chart(width: f32, height: f32) {
         .human_troops;
     assert_eq!(click(&mut world, "Choose a card"), Some(Order::Cards));
     world.cards_open = true;
+    assert_eq!(
+        click(&mut world, "Random card · 12 tribute"),
+        Some(Order::BuyCard)
+    );
     let card = Card::Reinforcements;
     assert_eq!(
         click(&mut world, "Use in battle"),
