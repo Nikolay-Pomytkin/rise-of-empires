@@ -91,6 +91,51 @@ test("Trunk 0.22 initializer keeps the import and boot event when split", t => {
   assert.ok(reassemble(root).equals(bytes));
 });
 
+// A browser can keep any of these URLs from the previous deployment. The
+// picture worker uses import.meta.url, so the import itself must move too.
+function checkScripts(root, html, cache = new Map()) {
+  const files = new Map();
+  for (const [tag] of html.matchAll(/<link\b[^>]*rel="modulepreload"[^>]*>/g)) {
+    const [, url] = tag.match(/href="([^"]+)"/);
+    const bytes = cache.get(url) ?? readFileSync(join(root, url));
+    cache.set(url, bytes);
+    const sri = "sha384-" + createHash("sha384").update(bytes).digest("base64");
+    assert.ok(tag.includes(`integrity="${sri}"`), `stale or invalid module at ${url}`);
+    files.set(url, bytes.toString());
+  }
+  const [, entry] = html.match(/import init, \* as bindings from ['"]([^'"]+)['"]/);
+  assert.ok(files.has(entry), "entry point and preload must agree");
+  const helpers = [...files.get(entry).matchAll(/from\s*['"](\.\/snippets\/[^'"]+)['"]/g)];
+  assert.ok(helpers.length > 0);
+  for (const [, relative] of helpers) {
+    const path = new URL(relative, "https://game.test" + entry).pathname;
+    assert.ok(files.has(path), `missing preload for ${path}`);
+  }
+  return [...files.keys()].sort();
+}
+
+test("a cached script from an earlier release cannot block an updated picture worker", t => {
+  const cache = new Map();
+  const worker = "snippets/client-abc/src/render/pictures/helpers.js";
+  const glue = `import { Helpers } from './${worker}';`;
+  const sri = text => "sha384-" + createHash("sha384").update(text).digest("base64");
+  function publish(version, split) {
+    const helper = `export const Helpers = ${version};`;
+    const preload = `<link rel="modulepreload" href="/play/${worker}" integrity="${sri(helper)}">`;
+    const { root } = fixture(t, split ? 2 * MiB : 8, preload + trunkPage.replace("sha384-js", sri(glue)));
+    mkdirSync(join(root, "play/snippets/client-abc/src/render/pictures"), { recursive: true });
+    writeFileSync(join(root, "play", worker), helper);
+    writeFileSync(join(root, "play/client-123abc.js"), glue);
+    packageWasm(root, 1);
+    const html = readFileSync(join(root, "play/index.html"), "utf8");
+    return checkScripts(root, html, cache);
+  }
+  const first = publish(1, false);
+  const second = publish(2, true);
+  assert.ok(second.every(path => !first.includes(path)));
+  assert.deepEqual(publish(2, false), second, "identical scripts retain their URLs");
+});
+
 test("rejects unexpected templates and bad sizes without deleting the input", t => {
   const { root, bytes } = fixture(t, 2 * MiB, page.replace("module_or_path", "unknown"));
   for (const size of ["", "0", "1.1", "bad", "26"]) {
@@ -272,6 +317,7 @@ test("asks for every part at once, counts them and compiles them in order", asyn
   letFirstGo();
   await WebAssembly.instantiateStreaming(game.response);
   assert.equal(game.received, 8);
+  assert.equal(game.verified, true);
   assert.deepEqual(errors, []);
 });
 
@@ -318,8 +364,16 @@ test("a slow part is not given up while another still comes", async t => {
 });
 
 test("a damaged copy is fetched once more past the cache", async t => {
-  const { asked, errors } = serve(t, [[Buffer.from("ffffffff", "hex"), pieces[0]], [pieces[1]]]);
-  await WebAssembly.instantiateStreaming(downloadGame(parts, quick).response);
+  let duringRetry;
+  const retry = () => {
+    duringRetry = { received: game.received, verified: game.verified };
+    return new Response(pieces[0]);
+  };
+  const { asked, errors } = serve(t, [[Buffer.from("ffffffff", "hex"), retry], [pieces[1]]]);
+  const game = downloadGame(parts, quick);
+  await WebAssembly.instantiateStreaming(game.response);
+  assert.deepEqual(duringRetry, { received: game.total, verified: false });
+  assert.equal(game.verified, true);
   assert.deepEqual(asked[0].map(options => options.cache), ["default", "reload"]);
   assert.deepEqual(errors, []);
 });
@@ -361,6 +415,7 @@ if (process.env.TEST_SITE) {
     const play = join(site, "play");
     const html = readFileSync(join(play, "index.html"), "utf8");
     assert.match(html, /game-download-error/);
+    checkScripts(site, html);
     const sent = checkPressed(play);
     const files = readdirSync(play).filter(f => f.endsWith(".wasm"));
     let bytes;

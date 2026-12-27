@@ -7,7 +7,7 @@ import { runInNewContext } from "node:vm";
 // of stand-ins: when it asks for full screen, who gets Esc then, and what a
 // pinch does.
 const html = readFileSync(new URL("../client/index.html", import.meta.url), "utf8");
-const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
+const script = html.match(/<script id="game-page">([\s\S]*?)<\/script>/)[1];
 
 // The window, where whoever asked for the first say (`true`) hears of
 // something before the others, as in a browser.
@@ -21,7 +21,8 @@ class Window {
   }
   dispatchEvent(event) {
     const all = this.hearers.filter(({ type }) => type === event.type);
-    for (const { hear } of [...all.filter(h => h.first), ...all.filter(h => !h.first)]) hear(event);
+    const bubbles = !event.target || event.target === this;
+    for (const { hear } of [...all.filter(h => h.first), ...all.filter(h => bubbles && !h.first)]) hear(event);
   }
 }
 
@@ -30,12 +31,19 @@ class Window {
 function open({ knows = false, lock = false } = {}) {
   const clock = { now: 0 };
   const document = new EventTarget();
-  const element = () => Object.assign(new EventTarget(), {
-    classList: { contains: () => false, add() {}, toggle() {} },
-    style: { setProperty() {} },
-    querySelector: element,
-    setAttribute() {},
-  });
+  const elements = new Map();
+  const element = key => {
+    if (!elements.has(key)) {
+      const names = new Set();
+      elements.set(key, Object.assign(new EventTarget(), {
+        classList: { contains: name => names.has(name), add: name => names.add(name), toggle() {} },
+        style: { setProperty() {} },
+        querySelector: element,
+        setAttribute(name, value) { this[name] = value; },
+      }));
+    }
+    return elements.get(key);
+  };
   const page = {
     dataset: {},
     async requestFullscreen(options) {
@@ -47,7 +55,8 @@ function open({ knows = false, lock = false } = {}) {
   };
   const window = new Window();
   const wheel = [];
-  const browser = { page, clock, window, wheel, asked: 0, keepsEsc: false, locked: [], document };
+  const browser = { page, clock, window, wheel, asked: 0, keepsEsc: false, locked: [], document, element };
+  browser.canvas = { dispatchEvent: event => wheel.push(event) };
   Object.assign(document, {
     documentElement: page,
     fullscreenEnabled: true,
@@ -57,7 +66,7 @@ function open({ knows = false, lock = false } = {}) {
       document.dispatchEvent(new Event("fullscreenchange"));
     },
     getElementById: element,
-    querySelector: name => (name === "canvas" ? { dispatchEvent: event => wheel.push(event) } : element()),
+    querySelector: name => name === "canvas" ? browser.canvas : element(name),
     createElement: () => ({ getContext: () => ({ getExtension: () => null }) }),
   });
   runInNewContext(script, {
@@ -71,8 +80,8 @@ function open({ knows = false, lock = false } = {}) {
       ? { keyboard: { async lock(keys) { browser.locked = [...keys]; }, unlock() { browser.locked = []; } } }
       : {},
     performance: { now: () => clock.now },
-    setInterval: () => 0,
-    clearInterval() {},
+    setInterval: tick => { browser.tick = tick; return 1; },
+    clearInterval() { browser.tick = null; },
     localStorage: { getItem: () => null },
   });
   browser.press = async (type, key) => {
@@ -83,6 +92,71 @@ function open({ knows = false, lock = false } = {}) {
 }
 
 const told = browser => "escKept" in browser.page.dataset;
+
+test("a full download can still be retrying a damaged part", () => {
+  const b = open();
+  b.canvas = null;
+  b.window.gameDownload = { received: 8, total: 8, verified: false };
+  b.tick();
+  assert.match(b.element("loading-text").textContent, /Checking/);
+  assert.equal(b.element(".progress")["aria-valuenow"], "99");
+  b.clock.now = 20_000;
+  b.window.gameDownload.verified = true;
+  b.tick();
+  assert.equal(b.element(".progress")["aria-valuenow"], "100");
+  assert.equal(b.element("retry-start").hidden, true);
+});
+
+test("a slow launch can be retried or left to finish, with no interruption after startup", () => {
+  const b = open();
+  b.canvas = null;
+  b.window.gameDownload = { received: 8, total: 8, verified: true };
+  b.window.wasmBindings = {};
+  b.tick();
+  b.window.dispatchEvent({ type: "TrunkApplicationStarted" });
+  b.tick();
+  assert.match(b.element("loading-text").textContent, /graphics/i);
+  b.clock.now = 25_000;
+  b.tick();
+  assert.equal(b.element("retry-start").hidden, false);
+  assert.equal(b.element("error-overlay").classList.contains("visible"), false);
+  b.canvas = {};
+  b.tick();
+  assert.equal(b.element("retry-start").hidden, true);
+  assert.equal(b.element("loading").classList.contains("hidden"), true);
+  assert.equal(b.tick, null);
+});
+
+test("the page catches a missing game module even if Trunk's initializer never ran", () => {
+  const b = open();
+  b.canvas = null;
+  const target = { tagName: "SCRIPT", type: "module", textContent: "TrunkApplicationStarted" };
+  b.window.dispatchEvent({ type: "error", target });
+  assert.match(b.element("error-message").textContent, /game script/i);
+  assert.equal(b.element("error-overlay").classList.contains("visible"), true);
+});
+
+test("a slow game script shows its own stage and a failed start can be reloaded", () => {
+  const b = open();
+  b.canvas = null;
+  b.window.gameDownload = { received: 8, total: 8, verified: true };
+  b.tick();
+  assert.match(b.element("loading-text").textContent, /scripts/);
+  b.window.wasmBindings = {};
+  b.tick();
+  assert.match(b.element("loading-text").textContent, /Starting the game/);
+  b.window.dispatchEvent({ type: "TrunkApplicationStartupFailed", detail: { error: Error("bad wasm") } });
+  assert.equal(b.element("error-message").textContent, "bad wasm");
+  assert.equal(b.element("error-overlay").classList.contains("visible"), true);
+  assert.equal(b.tick, null);
+});
+
+test("a startup failure preserves the more specific part error", () => {
+  const b = open();
+  b.window.dispatchEvent({ type: "game-download-error", detail: "Could not load game part 3/4" });
+  b.window.dispatchEvent({ type: "TrunkApplicationStartupFailed", detail: { error: Error("bad wasm") } });
+  assert.equal(b.element("error-message").textContent, "Could not load game part 3/4");
+});
 
 test("full screen is asked for when the first click is over, so the page stays put under it", async () => {
   const browser = open();
