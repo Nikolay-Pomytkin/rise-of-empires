@@ -127,10 +127,11 @@ fn no_opponents_is_the_original_skirmish() {
     assert_eq!(layout.town_center, original_layout.town_center);
     assert_eq!(layout.citizens, original_layout.citizens);
     assert!(with_setup.ai_players().is_empty());
-    assert_eq!(
-        run(&mut with_setup, 50).compute_hash(),
-        run(&mut original, 50).compute_hash()
-    );
+    let configured = run(&mut with_setup, 50);
+    let bootstrapped = run(&mut original, 50);
+    assert!(!configured.ruins.is_empty());
+    assert_eq!(configured.ruins, bootstrapped.ruins);
+    assert_eq!(configured.compute_hash(), bootstrapped.compute_hash());
 }
 
 #[test]

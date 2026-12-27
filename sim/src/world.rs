@@ -120,6 +120,10 @@ impl MapNodes {
     }
 }
 
+/// Small enough to snapshot whole. Sites are never removed or reordered.
+#[derive(Resource, Default)]
+pub struct Ruins(pub Vec<shared::Ruin>);
+
 /// The rare resource sites on the map, in id order: everything
 /// `scenario::scatter_rares` placed. Like [`MapNodes`], they never change,
 /// so they are kept here once and left out of the snapshots
@@ -193,15 +197,18 @@ pub struct PlayerState {
     pub status: shared::PlayerStatus,
     /// Share of the map's land, in thousandths, as of the last whole second.
     pub land_share: u32,
-    /// In a territory match, share of the settled land, in thousandths, as
+    /// In Territory and Classic, share of the settled land, in thousandths, as
     /// of the last whole second (`victory_system`).
     #[serde(default)]
     pub settled_share: u32,
-    /// In a territory match, the tick at which they win unless a rival stops
+    /// In Territory and Classic, the tick at which they win unless a rival stops
     /// them: set while they hold enough of the settled land, and kept by a
     /// player who has won by it.
     #[serde(default)]
     pub wins_at: Option<u64>,
+    /// Progress in each Classic race, even when its leader changes.
+    #[serde(default)]
+    pub classic: shared::ClassicClocks,
     /// Pairs of trade posts (the lower id first) a caravan of theirs has
     /// walked between: a road is laid between each (`trade_system`).
     pub trade_roads: std::collections::BTreeSet<(EntityId, EntityId)>,
@@ -255,6 +262,7 @@ impl PlayerState {
             land_share: 0,
             settled_share: 0,
             wins_at: None,
+            classic: Default::default(),
             trade_roads: Default::default(),
             ruler: None,
             rares: Vec::new(),
@@ -266,7 +274,19 @@ impl PlayerState {
 
     /// Whether the player is still in the match: they may give orders.
     pub fn playing(&self) -> bool {
-        self.status != shared::PlayerStatus::Defeated
+        matches!(
+            self.status,
+            shared::PlayerStatus::Playing | shared::PlayerStatus::Won
+        )
+    }
+
+    /// A player put out by any means leaves both Classic races immediately.
+    pub(crate) fn mark_defeated(&mut self) {
+        self.status = shared::PlayerStatus::Defeated;
+        if self.classic != shared::ClassicClocks::default() {
+            self.classic = Default::default();
+            self.wins_at = None;
+        }
     }
 
     /// How many `unit_type` this player has ordered.
@@ -328,6 +348,7 @@ pub struct SimWorld {
     /// The market's prices, the same for every player
     /// ([`GameCommand::Exchange`](shared::GameCommand::Exchange)).
     pub market: shared::MarketPrices,
+    pub missiles: shared::Missiles,
 }
 
 impl SimWorld {

@@ -10,6 +10,7 @@
 
 mod borders;
 mod finale;
+mod missiles;
 mod raids;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -318,11 +319,16 @@ pub(super) fn capitalised(text: &str) -> String {
 enum Ending {
     /// They have won.
     Victory,
+    Draw,
+    /// The player was already out when the last missile landed.
+    FinishedDraw,
     /// They are out of the match, which may go on without them.
     Defeat,
     /// A match they were already out of, and went on watching, is over:
     /// `winner` has won it.
-    Finished { winner: PlayerId },
+    Finished {
+        winner: PlayerId,
+    },
 }
 
 /// The end-of-match screen that is due now, if any: `was` is every player's
@@ -353,6 +359,7 @@ fn ending(
             winner.map(|winner| Ending::Finished { winner })
         }
         PlayerStatus::Won => Some(Ending::Victory),
+        PlayerStatus::Draw => Some(Ending::Draw),
         // A match joined or loaded after it was over.
         PlayerStatus::Defeated if was.is_empty() => Some(match won(now) {
             Some(winner) => Ending::Finished { winner },
@@ -430,6 +437,7 @@ pub struct BattleNews {
     wonders_held: BTreeMap<PlayerId, u32>,
     /// In a territory match, every player's countdown, as last seen.
     countdowns: land_race::Countdowns,
+    classic: BTreeMap<PlayerId, shared::ClassicClocks>,
     statuses: BTreeMap<PlayerId, PlayerStatus>,
     /// Every player's age, as last seen.
     ages: BTreeMap<PlayerId, String>,
@@ -469,7 +477,7 @@ impl BattleNews {
         match report.outcome {
             Ending::Victory => Some(true),
             Ending::Defeat => Some(false),
-            Ending::Finished { .. } => None,
+            Ending::Finished { .. } | Ending::FinishedDraw | Ending::Draw => None,
         }
     }
 
@@ -640,7 +648,11 @@ pub fn watch_the_war(
                 continue;
             }
             if before == Some(me) {
-                let text = if capital == Some(*id) && victory == VictoryCondition::Capital {
+                let text = if capital == Some(*id)
+                    && matches!(
+                        victory,
+                        VictoryCondition::Capital | VictoryCondition::Classic
+                    ) {
                     "Your capital has fallen! Take it back within a minute or lose the match."
                 } else {
                     "A city of yours has fallen! It can be taken back for a minute."
@@ -725,6 +737,43 @@ pub fn watch_the_war(
         news.countdowns = countdowns;
     }
 
+    if victory == VictoryCondition::Classic {
+        use shared::HoldClock::{Idle, Paused, Running};
+        for player in snapshot
+            .players
+            .iter()
+            .filter(|p| p.status == PlayerStatus::Playing)
+        {
+            let old = news
+                .classic
+                .insert(player.id, player.classic)
+                .unwrap_or_default();
+            if first {
+                continue;
+            }
+            for (name, before, after) in [
+                ("land", old.land, player.classic.land),
+                ("wonder", old.wonders, player.classic.wonders),
+            ] {
+                let change = match (before, after) {
+                    (Idle, Running(_)) => "started",
+                    (Paused(_), Running(_)) => "resumed",
+                    (Running(_), Paused(_)) => "paused",
+                    _ => continue,
+                };
+                let who = if player.id == me {
+                    "Your".to_owned()
+                } else {
+                    format!("{}’s", capitalised(&roster.empire_name(player.id)))
+                };
+                news.tell(
+                    format!("{who} {name} countdown has {change}."),
+                    palette::GOLD_BRIGHT,
+                );
+            }
+        }
+    }
+
     // Players going up the ages.
     let ages: BTreeMap<PlayerId, String> = snapshot
         .players
@@ -794,7 +843,17 @@ pub fn watch_the_war(
             }
         }
     }
-    if let Some(ending) = ending(&news.statuses, &statuses, me) {
+    // A spectator's own status stays Defeated. The terminal snapshot
+    // arrives once, even if the last contenders resigned in flight.
+    let screen = if snapshot.drawn()
+        && statuses.get(&me) == Some(&PlayerStatus::Defeated)
+        && news.statuses.get(&me) != Some(&PlayerStatus::Playing)
+    {
+        Some(Ending::FinishedDraw)
+    } else {
+        ending(&news.statuses, &statuses, me)
+    };
+    if let Some(ending) = screen {
         news.ending = Some(finale::Report::new(
             ending,
             &session,
@@ -840,19 +899,40 @@ pub fn ui_battle_news(
     news: Res<BattleNews>,
     placement: Res<BuildingPlacementState>,
     session: NonSend<SimSession>,
+    input: Res<crate::input::InputState>,
+    camera: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
+    settings: Res<Settings>,
+    fog: Option<Res<FogOfWar>>,
 ) {
-    if news.notices.is_empty() || (news.ending_shown() && !session.watching()) {
+    let Ok(ctx) = contexts.ctx_mut() else { return };
+    let warning = missiles::notice(&session, input.missile);
+    if let Ok(view) = camera.single() {
+        missiles::draw(
+            ctx,
+            &session,
+            &input,
+            view,
+            settings.ui_scale,
+            fog.as_deref(),
+        );
+    }
+    if (news.notices.is_empty() && warning.is_none())
+        || (news.ending_shown() && !session.watching())
+    {
         return;
     }
-    let Ok(ctx) = contexts.ctx_mut() else { return };
     let plaque = placement
         .placing
         .filter(|_| !session.watching())
         .and_then(|_| ctx.memory(|m| m.area_rect(egui::Id::new("placement_indicator"))));
-    show_notices(ctx, &news.notices, plaque);
+    show_notices(ctx, warning.iter().chain(&news.notices), plaque);
 }
 
-fn show_notices(ctx: &egui::Context, notices: &[Notice], plaque: Option<egui::Rect>) {
+fn show_notices<'a>(
+    ctx: &egui::Context,
+    notices: impl IntoIterator<Item = &'a Notice>,
+    plaque: Option<egui::Rect>,
+) {
     use egui::{vec2, Align2, FontId, Sense, Stroke, StrokeKind};
     let top = super::top_bar::below_center(ctx);
     let top = plaque.map_or(top, |r| top.max(r.bottom() + 6.));
@@ -997,6 +1077,14 @@ fn ending_words(
         )
     };
     match (ending, by_wonders) {
+        (Ending::FinishedDraw, _) => (
+            "Game Finished",
+            "The last nuclear missile struck. No empire wins.".to_owned(),
+        ),
+        (Ending::Draw, _) => (
+            "Draw",
+            "The last nuclear missile struck. No empire wins.".to_owned(),
+        ),
         (Ending::Victory, Some(_)) => (
             "Victory",
             format!("Your {WONDERS_TO_WIN} wonders have won you the match."),
@@ -1034,6 +1122,7 @@ fn look_back(
 /// went on watching is won.
 #[allow(clippy::too_many_arguments)]
 pub fn ui_match_end(
+    mut campaign: ResMut<crate::conquest::Conquest>,
     mut contexts: EguiContexts,
     mut news: ResMut<BattleNews>,
     mut next_state: ResMut<NextState<GameState>>,
@@ -1050,6 +1139,13 @@ pub fn ui_match_end(
 ) {
     // A replay's end is told by its controls.
     if news.dismissed || news.held || session.watching() {
+        return;
+    }
+    if campaign.in_battle() {
+        if news.ending_shown() {
+            let Ok(ctx) = contexts.ctx_mut() else { return };
+            campaign.show_result(ctx, &session, &mut next_state);
+        }
         return;
     }
     let info = session.info.as_ref();
@@ -1271,6 +1367,7 @@ pub(super) mod tests {
                 land_share: 0,
                 settled_share: 0,
                 wins_at: None,
+                classic: Default::default(),
                 trade_roads: Vec::new(),
                 ruler: None,
                 rares: Vec::new(),
@@ -1322,6 +1419,28 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn classic_reports_the_winning_clock_after_a_takeover() {
+        let mut session = SimSession::default();
+        let setup = shared::SkirmishSetup {
+            victory: VictoryCondition::Classic,
+            ..default()
+        };
+        session.start_remote(20, 1, &setup, ME);
+        let roster = crate::session::MatchRoster::default();
+        let mut snapshot = world(
+            3600,
+            &[(ME, PlayerStatus::Defeated), (RIVAL, PlayerStatus::Won)],
+        );
+        snapshot.players[1].classic.wonders = shared::HoldClock::Running(3600);
+        session.current = Some(snapshot);
+        let report = finale::Report::new(Ending::Defeat, &session, &roster, ME, None);
+        assert_eq!(
+            report.reason,
+            "Player 2 won with a three-wonder lead for three minutes."
+        );
+    }
+
+    #[test]
     fn notices_wrap_below_placement_and_leave_the_map_clickable() {
         use egui::{pos2, vec2, Event, Rect};
         let mut news = BattleNews::default();
@@ -1340,7 +1459,7 @@ pub(super) mod tests {
                     events: vec![Event::PointerMoved(point)],
                     ..default()
                 });
-                show_notices(&ctx, &news.notices, Some(plaque));
+                show_notices(&ctx, news.notices.iter(), Some(plaque));
                 ctx.end_pass().drop_without_applying_deltas();
             }
             let strip = ctx.memory(|m| m.area_rect(egui::Id::new("battle_news")).unwrap());
@@ -1434,6 +1553,21 @@ pub(super) mod tests {
         // Closed again, it stays closed.
         app.world_mut().resource_mut::<BattleNews>().dismissed = true;
         assert_eq!(see(&mut app, 4, &over), (finished, false));
+
+        // Watch the same defeat again, this time through the last strike.
+        assert_eq!(see(&mut app, 0, &playing), (None, false));
+        assert_eq!(see(&mut app, 1, &out), (Some(Ending::Defeat), true));
+        app.world_mut().resource_mut::<BattleNews>().dismissed = true;
+        let draw = [
+            (ME, Defeated),
+            (RIVAL, PlayerStatus::Draw),
+            (THIRD, PlayerStatus::Draw),
+        ];
+        let finished = Some(Ending::FinishedDraw);
+        assert_eq!(see(&mut app, 3, &draw), (finished, true));
+        let news = app.world().resource::<BattleNews>();
+        assert_eq!(news.ending.as_ref().unwrap().title, "Game Finished");
+        assert_eq!(news.outcome(), None);
     }
 
     #[test]

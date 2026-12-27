@@ -14,6 +14,7 @@ const CORAL: Color32 = Color32::from_rgb(237, 160, 140);
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Mode {
     Single,
+    Conquest,
     Tutorial,
     Multiplayer,
     Replay,
@@ -45,6 +46,7 @@ impl Action {
             Self::Load => "Load Game",
             Self::Settings => "Settings",
             Self::Resign | Self::Confirm => "Resign",
+            Self::Leave if mode == Mode::Conquest => "Save & Leave",
             Self::Leave if mode == Mode::Replay => "Leave Replay",
             Self::Leave if mode == Mode::Multiplayer => "Leave Match",
             Self::Leave => "Main Menu",
@@ -91,7 +93,7 @@ impl Menu<'_> {
             add(Cancel, 12., 46.);
         } else {
             add(Resume, 0., 52.);
-            if matches!(self.mode, Mode::Single | Mode::Tutorial) {
+            if matches!(self.mode, Mode::Single | Mode::Conquest | Mode::Tutorial) {
                 add(Quick, 9., 45.);
                 add(Save, 0., 45.);
                 add(Load, 0., 45.);
@@ -218,6 +220,11 @@ impl Menu<'_> {
                     } else {
                         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
                         match action {
+                            Action::Quick if self.mode == Mode::Conquest => {
+                                response.on_hover_text(
+                                    "Update Continue with this campaign and battle.",
+                                );
+                            }
                             Action::Quick => {
                                 response.on_hover_text(super::quick_save_hint(self.autosave));
                             }
@@ -292,6 +299,7 @@ impl Paint<'_> {
             _ if menu.confirming => "Resign?",
             Mode::Replay => "Replay Paused",
             Mode::Multiplayer => "Match Menu",
+            Mode::Conquest => "Conquest Paused",
             _ => "Game Paused",
         };
         let s = self.scale;
@@ -316,7 +324,7 @@ impl Paint<'_> {
         // A toast must never obscure a button. In short windows it takes
         // the place of the match details, without moving any hit targets.
         if let Some((message, success)) =
-            note.filter(|_| menu.mode == Mode::Single && !menu.confirming)
+            note.filter(|_| matches!(menu.mode, Mode::Single | Mode::Conquest) && !menu.confirming)
         {
             let screen = self.ui.ctx().content_rect();
             let below = screen.bottom() - panel.bottom() >= 60.;
@@ -389,7 +397,11 @@ impl Paint<'_> {
             }
         }
         if menu.confirming {
-            let message = "Your empire leaves the map and this counts as a defeat. You can watch if two or more rivals remain.";
+            let message = if menu.mode == Mode::Conquest {
+                "Concede this battle and return to the campaign. Losing your capital ends the campaign."
+            } else {
+                "Your empire leaves the map and this counts as a defeat. You can watch if two or more rivals remain."
+            };
             let mut job = egui::text::LayoutJob::simple(
                 message.into(),
                 FontId::proportional(19. * s),
@@ -561,7 +573,7 @@ mod tests {
         Menu {
             mode,
             desktop,
-            can_resign: matches!(mode, Mode::Single | Mode::Multiplayer),
+            can_resign: matches!(mode, Mode::Single | Mode::Conquest | Mode::Multiplayer),
             confirming: false,
             autosave: true,
             empire: "Japanese Shogunate",
@@ -585,6 +597,11 @@ mod tests {
             actions(&menu(Mode::Single, true)),
             [Resume, Quick, Save, Load, Settings, Resign, Leave, Exit]
         );
+        assert_eq!(
+            actions(&menu(Mode::Conquest, false)),
+            [Resume, Quick, Save, Load, Settings, Resign, Leave]
+        );
+        assert_eq!(Leave.label(Mode::Conquest), "Save & Leave");
         assert_eq!(
             actions(&menu(Mode::Replay, false)),
             [Resume, Settings, Leave]
@@ -612,6 +629,7 @@ mod tests {
             let screen = Rect::from_min_size(Pos2::ZERO, size);
             for mode in [
                 Mode::Single,
+                Mode::Conquest,
                 Mode::Tutorial,
                 Mode::Multiplayer,
                 Mode::Replay,

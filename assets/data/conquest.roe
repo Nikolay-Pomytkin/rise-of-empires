@@ -1,0 +1,46 @@
+// The world of the single-player Conquest campaign. IDs survive renames.
+// A neutral challenge only applies when no empire holds the province.
+// List each route once. A route connects its endpoints in both directions.
+[
+    (id: "britain", name: "British Isles", neutral: Stronghold, home: Some("british"), sea: ["gaul", "north", "iberia", "canada"]),
+    (id: "gaul", name: "Gaul", neutral: Hold, home: Some("french"), land: ["iberia", "rhine", "italy"]),
+    (id: "iberia", name: "Iberia", neutral: Settle, home: Some("spanish"), sea: ["maghreb", "caribbean"]),
+    (id: "italy", name: "Italy", neutral: Stronghold, home: Some("romans"), land: ["rhine"], sea: ["maghreb", "balkans"]),
+    (id: "balkans", name: "Balkans", neutral: Settle, home: Some("greeks"), land: ["danube", "anatolia"], sea: ["nile"]),
+    (id: "rhine", name: "Rhine", neutral: Hold, land: ["danube", "north"]),
+    (id: "danube", name: "Danube", neutral: Stronghold, land: ["russia"], sea: ["north"]),
+    (id: "north", name: "Northern Europe", neutral: Claim, land: ["russia"], sea: ["canada"]),
+    (id: "russia", name: "Western Russia", neutral: Hold, home: Some("russians"), land: ["siberia", "steppe", "anatolia"]),
+
+    (id: "siberia", name: "Siberia", neutral: Settle, land: ["steppe", "mongolia", "pacific"]),
+    (id: "pacific", name: "Pacific Russia", neutral: Claim, land: ["mongolia"], sea: ["japan", "canada"]),
+    (id: "steppe", name: "Central Asia", neutral: Claim, land: ["persia", "china", "mongolia"]),
+    (id: "anatolia", name: "Anatolia", neutral: Hold, land: ["persia", "arabia"]),
+    (id: "persia", name: "Persia", neutral: Stronghold, land: ["india", "arabia"]),
+    (id: "arabia", name: "Arabia", neutral: Claim, land: ["nile"], sea: ["horn", "india"]),
+    (id: "india", name: "Indian subcontinent", neutral: Settle, land: ["indochina"], sea: ["indies"]),
+    (id: "china", name: "China", neutral: Stronghold, home: Some("chinese"), land: ["indochina", "mongolia", "korea"], sea: ["indies"]),
+    (id: "mongolia", name: "Eastern Steppe", neutral: Hold, land: ["korea"]),
+    (id: "korea", name: "Korea", neutral: Settle, home: Some("koreans"), sea: ["japan"]),
+    (id: "japan", name: "Japan", neutral: Stronghold, home: Some("japanese"), sea: ["indies", "west"]),
+    (id: "indochina", name: "Mainland Southeast Asia", neutral: Claim, sea: ["indies"]),
+    (id: "indies", name: "East Indies", neutral: Hold, sea: ["australasia"]),
+    (id: "australasia", name: "Australasia", neutral: Settle, sea: ["andes"]),
+
+    (id: "maghreb", name: "Maghreb", neutral: Stronghold, land: ["nile", "sahel"]),
+    (id: "nile", name: "Nile Valley", neutral: Stronghold, land: ["sahel", "horn"]),
+    (id: "sahel", name: "West Africa", neutral: Settle, land: ["congo"], sea: ["amazon"]),
+    (id: "congo", name: "Congo Basin", neutral: Hold, land: ["horn", "cape"]),
+    (id: "horn", name: "East Africa", neutral: Settle, land: ["cape"]),
+    (id: "cape", name: "Southern Africa", neutral: Claim, sea: ["pampas", "india"]),
+
+    (id: "canada", name: "Northern America", neutral: Claim, land: ["west", "east"]),
+    (id: "west", name: "Pacific Coast", neutral: Claim, land: ["east", "mexico"]),
+    (id: "east", name: "Atlantic Coast", neutral: Settle, land: ["mexico"], sea: ["caribbean"]),
+    (id: "mexico", name: "Mesoamerica", neutral: Hold, land: ["orinoco"], sea: ["caribbean"]),
+    (id: "caribbean", name: "Caribbean", neutral: Claim, sea: ["orinoco"]),
+    (id: "orinoco", name: "Northern Andes", neutral: Settle, land: ["andes", "amazon"]),
+    (id: "andes", name: "Central Andes", neutral: Stronghold, land: ["pampas", "amazon"]),
+    (id: "amazon", name: "Amazon Basin", neutral: Hold, land: ["pampas"]),
+    (id: "pampas", name: "Southern Cone", neutral: Claim),
+]

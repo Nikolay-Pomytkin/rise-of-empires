@@ -1,5 +1,5 @@
 use bevy_app::{App, FixedUpdate};
-use bevy_ecs::prelude::*;
+use bevy_ecs::{prelude::*, system::RunSystemOnce};
 use shared::{AgeId, GameCommand, PlayerId, ResourceBundle, StampedCommand, WorldSnapshot};
 
 use crate::scenario::SkirmishLayout;
@@ -21,6 +21,8 @@ use crate::systems::AiPlayers;
 pub struct SimRuntime {
     pub(crate) app: App,
     latest_snapshot: Option<WorldSnapshot>,
+    // The server takes the snapshot. The match still stops on the final strike.
+    drawn: bool,
 }
 
 #[cfg(test)]
@@ -96,7 +98,30 @@ impl SimRuntime {
     /// Initialize the runtime on a specific kind of map.
     pub fn init_with_map(tick_rate: u32, rng_seed: u64, map: MapKind) -> Self {
         let opening = shared::Opening::Waterside;
-        Self::init_for_players(tick_rate, rng_seed, map, 2, opening, false)
+        Self::init_for_players(
+            tick_rate,
+            rng_seed,
+            map,
+            2,
+            opening,
+            false,
+            shared::Geography::Varied,
+        )
+    }
+
+    /// Fixtures with recorded shorelines, deposits and clear paths use the
+    /// original islands. New skirmishes pick their geography from the setup.
+    #[cfg(test)]
+    pub(crate) fn original_islands(tick_rate: u32, seed: u64) -> Self {
+        Self::init_for_players(
+            tick_rate,
+            seed,
+            MapKind::Islands,
+            2,
+            shared::Opening::Waterside,
+            false,
+            shared::Geography::Original,
+        )
     }
 
     /// Initialize the runtime on a map with a start position for each of
@@ -108,6 +133,7 @@ impl SimRuntime {
         players: u8,
         opening: shared::Opening,
         fair_starts: bool,
+        geography: shared::Geography,
     ) -> Self {
         let mut app = App::new();
         app.add_plugins(SimPlugin {
@@ -117,11 +143,13 @@ impl SimRuntime {
             players,
             opening,
             fair_starts,
+            geography,
         });
 
         Self {
             app,
             latest_snapshot: None,
+            drawn: false,
         }
     }
 
@@ -218,6 +246,7 @@ impl SimRuntime {
             players,
             setup.opening,
             setup.fair_starts,
+            setup.geography,
         );
 
         // A match always seats two players, even when the second has no
@@ -229,7 +258,20 @@ impl SimRuntime {
         runtime.seat_rulers(setup, rng_seed, led);
         let bases =
             crate::scenario::spawn_bases(runtime.app.world_mut(), &seats[..usize::from(players)]);
+        runtime.app.insert_resource(crate::CustomRules(setup.rules));
+        if setup.rules.start_age > 1 {
+            let world = runtime.app.world_mut();
+            world
+                .run_system_once(crate::systems::starting_research)
+                .expect("starting research");
+            world
+                .run_system_once(crate::systems::town_hit_points_system)
+                .expect("starting cities");
+        }
         runtime.compute_borders();
+        if setup.difficulty != shared::AiDifficulty::Peaceful {
+            crate::scenario::place_ruins(runtime.app.world_mut(), &bases);
+        }
         {
             let mut ai = runtime.app.world_mut().resource_mut::<AiPlayers>();
             for opponent in &seats[humans..usize::from(players)] {
@@ -252,6 +294,11 @@ impl SimRuntime {
             .app
             .insert_resource(crate::world::Setup(setup.clone()));
         runtime.give_styles(rng_seed);
+        runtime
+            .app
+            .world_mut()
+            .resource_mut::<AiPlayers>()
+            .limit_ages(setup.rules.final_age);
         (runtime, bases)
     }
 
@@ -307,6 +354,7 @@ impl SimRuntime {
                 continue;
             };
             state.resources.add(&extra);
+            state.resources.add(&setup.rules.stock.extra());
             state.ruler = ruler;
         }
     }
@@ -360,6 +408,9 @@ impl SimRuntime {
 
     /// Queue commands for future execution.
     pub fn enqueue_commands(&mut self, commands: Vec<StampedCommand>) {
+        if self.drawn {
+            return;
+        }
         let mut buffer = self.app.world_mut().resource_mut::<CommandBuffer>();
         for command in commands {
             buffer.push(command);
@@ -387,6 +438,7 @@ impl SimRuntime {
         self.add_player(PlayerId::PLAYER_2);
         let layout = crate::scenario::spawn_skirmish(self.app.world_mut());
         self.compute_borders();
+        crate::scenario::place_ruins(self.app.world_mut(), std::slice::from_ref(&layout));
         // One human and nobody else.
         self.app.insert_resource(crate::Cheats(true));
         layout
@@ -471,8 +523,20 @@ impl SimRuntime {
 
     /// Advance the simulation by one fixed tick.
     pub fn step(&mut self) {
+        if self.drawn {
+            return;
+        }
         self.app.world_mut().run_schedule(FixedUpdate);
         self.collect_latest_snapshot();
+        if self.drawn {
+            // There is no next tick to discard orders or recompute roads
+            // after buildings fell. A restore computes these immediately.
+            self.app
+                .world_mut()
+                .insert_resource(CommandBuffer::default());
+            self.compute_borders();
+            self.capture_snapshot();
+        }
     }
 
     fn collect_latest_snapshot(&mut self) {
@@ -482,6 +546,7 @@ impl SimRuntime {
             .resource_mut::<Messages<SnapshotEvent>>();
 
         for event in events.drain() {
+            self.drawn = event.snapshot.drawn();
             self.latest_snapshot = Some(event.snapshot);
         }
     }

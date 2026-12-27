@@ -60,10 +60,19 @@
     unique_units: [
         (
             name: "Chu Ko Nu",
+            art: ChuKoNu,
             replaces: Archer,
             tier: 2,
             stats: (attack: -1, cooldown: -5),
             description: "A repeating crossbow fires faster. Armour takes a larger share of each bolt.",
+        ),
+        (
+            name: "Type 63 Rocket Artillery",
+            art: Type63,
+            replaces: Catapult,
+            tier: 4,
+            stats: (attack: 4, cooldown: 8),
+            description: "A rocket salvo hits buildings hard. Protect the launcher during the longer reload.",
         ),
     ],
     unique_buildings: [

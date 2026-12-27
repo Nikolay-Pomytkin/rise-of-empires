@@ -929,7 +929,7 @@ impl<'a> Turn<'a> {
                 OccupantKind::Resource(ResourceType::Oil) => {
                     !o.claimed && apart((o.x, o.z), (px, pz)) < NODE_MARGIN
                 }
-                OccupantKind::Resource(_) | OccupantKind::Rare => false,
+                OccupantKind::Resource(_) | OccupantKind::Rare | OccupantKind::Ruin => false,
             });
             !crowded
                 && check_site(

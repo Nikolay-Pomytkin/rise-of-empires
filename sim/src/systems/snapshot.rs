@@ -94,6 +94,7 @@ fn hidden_state_digest(
     exploration: &Exploration,
     roads: &Roads,
     path_work: &PathWork,
+    encounter: Option<&crate::conquest::encounter::Encounter>,
 ) -> u64 {
     let mut h = StateHasher::new();
     h.u64(map.0.digest());
@@ -194,6 +195,12 @@ fn hidden_state_digest(
                 Task::Repair(building) => {
                     h.u8(3);
                     h.u64(building.0);
+                }
+                Task::Shelter { city, work, until } => {
+                    h.u8(4);
+                    h.u64(city.0);
+                    h.option(work, |h, id| h.u64(id.0));
+                    h.u64(until);
                 }
             }
             h.f32(task.goal.0);
@@ -427,6 +434,11 @@ fn hidden_state_digest(
             h.u32(mods.speed_percent.get(&unit).copied().unwrap_or(0));
         }
         h.u32(mods.water_speed_percent);
+        // Preserve earlier replay checkpoints until a project is finished.
+        if mods.library_projects != 0 {
+            h.u8(0xB3);
+            h.u8(mods.library_projects);
+        }
         // Persists even when there is no gate in the snapshot.
         if !player.gate_upgrades.is_empty() {
             h.u8(0xB2);
@@ -462,6 +474,9 @@ fn hidden_state_digest(
         h.u32(cells);
     }
 
+    if let Some(encounter) = encounter {
+        encounter.hash_into(&mut h);
+    }
     h.finish()
 }
 
@@ -503,12 +518,13 @@ fn air_state(squadron: &Squadron, airborne: bool) -> AirState {
 #[allow(deprecated)]
 pub fn generate_snapshot(
     tick: Res<TickScheduler>,
+    setup: Option<Res<crate::world::Setup>>,
     sim_world: Res<SimWorld>,
     // Resource nodes are part of the map (`MapNodes`), not of the snapshot:
     // the query skips them.
     entities: Query<SnapshotRow, Without<ResourceNode>>,
     nodes: Res<MapNodes>,
-    rares: Res<MapRares>,
+    (rares, ruins): (Res<MapRares>, Res<crate::Ruins>),
     rng: Res<SimRng>,
     id_gen: Res<EntityIdGenerator>,
     modifiers: Res<PlayerModifiers>,
@@ -516,10 +532,13 @@ pub fn generate_snapshot(
     ai: Res<AiPlayers>,
     exploration: Res<Exploration>,
     (roads, path_work, game_data): (Res<Roads>, Res<PathWork>, Res<GameData>),
+    encounter: Option<Res<crate::conquest::encounter::Encounter>>,
     mut snapshot_events: bevy_ecs::message::MessageWriter<SnapshotEvent>,
 ) {
     let mut snapshot = WorldSnapshot::new(tick.tick());
     snapshot.market = sim_world.market;
+    snapshot.ruins.clone_from(&ruins.0);
+    snapshot.missiles = sim_world.missiles.clone();
     // Read the components once. Sort just the ids and references, so no
     // wide row or finished entity snapshot has to move.
     let rows: Vec<_> = entities.iter().collect();
@@ -611,9 +630,11 @@ pub fn generate_snapshot(
                     // Mending looks like building.
                     (Task::Repair(_), false) => CitizenActivity::ToSite,
                     (Task::Repair(_), true) => CitizenActivity::Building,
+                    (Task::Shelter { .. }, false) => CitizenActivity::ToShelter,
+                    (Task::Shelter { .. }, true) => CitizenActivity::Sheltered,
                 },
                 building: task.building(),
-                facing: (task.arrived && task.building().is_some())
+                facing: (inside.is_none() && task.arrived && task.building().is_some())
                     .then_some([task.facing.0, task.facing.1]),
             }),
             production_queue: queue.map(|q| ProductionQueueState {
@@ -749,6 +770,7 @@ pub fn generate_snapshot(
             land_share: player.land_share,
             settled_share: player.settled_share,
             wins_at: player.wins_at,
+            classic: player.classic,
             trade_roads: player.trade_roads.iter().copied().collect(),
             ruler: player.ruler.clone(),
             rares: player.rares.clone(),
@@ -774,7 +796,25 @@ pub fn generate_snapshot(
         &exploration,
         &roads,
         &path_work,
+        encounter.as_deref(),
     );
 
+    // Preserve the checkpoint hashes of every pre-rules match. Even at
+    // tick zero, different clocks, ceilings and rates must be detectable.
+    if let Some(setup) = setup {
+        let rules = setup.0.rules;
+        let classic = setup.0.victory == shared::VictoryCondition::Classic;
+        if classic || rules != shared::MatchRules::default() {
+            let mut h = StateHasher::new();
+            h.u64(snapshot.sim_digest);
+            h.u8(setup.0.victory as u8);
+            h.u8(rules.start_age);
+            h.u8(rules.final_age);
+            h.u8(rules.stock as u8);
+            h.u8(rules.peace as u8);
+            h.bool(rules.fast_economy);
+            snapshot.sim_digest = h.finish();
+        }
+    }
     snapshot_events.write(SnapshotEvent { snapshot });
 }

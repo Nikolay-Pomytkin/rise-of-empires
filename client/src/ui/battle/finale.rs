@@ -61,6 +61,24 @@ impl Report {
             }
         }
 
+        if info.is_some_and(|i| i.victory() == VictoryCondition::Classic)
+            && !(outcome == Ending::Defeat && resigned)
+        {
+            if let Some((id, route)) = players.iter().find_map(|p| Some((p.id, p.classic_win()?))) {
+                let who = if id == me {
+                    "You".to_owned()
+                } else {
+                    super::capitalised(&roster.empire_name(id))
+                };
+                let how = match route {
+                    VictoryCondition::Territory => "by holding the land lead for three minutes",
+                    VictoryCondition::Wonders => "with a three-wonder lead for three minutes",
+                    _ => "as the last empire standing",
+                };
+                reason = format!("{who} won {how}.");
+            }
+        }
+
         // Unlike population and cities, these survive defeat and resignation.
         let clock = top_bar::clock_label(session.tick() / u64::from(session.tick_rate.max(1)));
         let age = mine
@@ -96,7 +114,7 @@ impl Report {
         match self.outcome {
             Ending::Victory => Scene::Rome,
             Ending::Defeat => Scene::Lantern,
-            Ending::Finished { .. } => Scene::Harbor,
+            Ending::Draw | Ending::FinishedDraw | Ending::Finished { .. } => Scene::Harbor,
         }
     }
 
@@ -187,7 +205,7 @@ impl Report {
         let title_color = match self.outcome {
             Ending::Victory => PALE,
             Ending::Defeat => Color32::from_rgb(255, 174, 146),
-            Ending::Finished { .. } => TEXT,
+            Ending::Draw | Ending::FinishedDraw | Ending::Finished { .. } => TEXT,
         };
         let reason = theme::wrapped_galley(
             ui,
@@ -340,6 +358,19 @@ mod tests {
 
     use super::super::tests::world;
     use PlayerStatus::{Defeated, Playing, Won};
+
+    #[test]
+    fn missile_draw_is_final_even_for_someone_who_was_watching() {
+        let mut session = SimSession::default();
+        let me = PlayerId(1);
+        let draw = PlayerStatus::Draw;
+        let snapshot = world(200, &[(me, draw), (PlayerId(2), draw)]);
+        assert!(crate::history::decided(&snapshot));
+        session.current = Some(snapshot);
+        let report = Report::new(Ending::Draw, &session, &MatchRoster::default(), me, None);
+        assert_eq!(report.title, "Draw");
+        assert!(!report.can_watch(&session));
+    }
 
     #[test]
     fn a_resigned_player_can_only_watch_while_two_rivals_are_still_playing() {

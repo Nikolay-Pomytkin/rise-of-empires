@@ -115,6 +115,37 @@ impl Screen {
 }
 
 #[test]
+fn classic_custom_rules_survive_setup_and_returning() {
+    let mut view = Screen::new();
+    view.click("Continue");
+    view.click("Classic");
+    view.click("0");
+    assert!(view
+        .frame(vec![])
+        .1
+        .iter()
+        .any(|(s, _)| s.contains("Solo practice")));
+    view.click("1");
+    view.click("Match rules");
+    view.click("Stocked");
+    view.click("10 min");
+    view.click("Fast");
+    view.click("Match setup");
+    let mut saved = last();
+    saved.setup = view.panel.draft.skirmish_setup();
+    let rules = saved.setup.rules;
+    assert_eq!(rules.stock, shared::StartingStock::Stocked);
+    assert_eq!(rules.peace, shared::Peace::TenMinutes);
+    assert!(rules.fast_economy);
+    assert_eq!(Setup::new(&view.data, Some(&saved)).draft.rules, rules);
+    view.panel.draft.tutorial = true;
+    assert_eq!(
+        view.panel.draft.skirmish_setup().rules,
+        shared::MatchRules::default()
+    );
+}
+
+#[test]
 fn real_clicks_edit_cancel_and_launch_the_previewed_match() {
     let mut view = Screen::new();
     let seed = view.panel.draft.seed;
@@ -198,6 +229,39 @@ fn every_empire_fits_and_a_small_window_keeps_the_main_buttons() {
             ] {
                 let rect = texts.iter().find(|(s, _)| s == label).unwrap().1;
                 assert!(screen.contains_rect(rect));
+            }
+        }
+    }
+}
+
+#[test]
+fn both_signature_names_fit_above_the_leaders_even_on_a_narrow_banner() {
+    let mut view = Screen::new();
+    for size in [vec2(1280., 720.), vec2(720., 480.), vec2(390., 570.)] {
+        view.size = size;
+        for e in view.data.clone().all_empires() {
+            rulers::choose(&mut view.panel.draft, e);
+            view.frame(vec![]);
+            let text = view.frame(vec![]).1;
+            let leaders = text
+                .iter()
+                .find(|(s, _)| s == "Choose your leader")
+                .unwrap()
+                .1;
+            let mut previous = 0.;
+            for spec in &e.unique_units {
+                let rect = text
+                    .iter()
+                    .find(|(s, _)| s.starts_with(&spec.name))
+                    .unwrap()
+                    .1;
+                assert!(
+                    rect.top() >= previous && rect.bottom() < leaders.top(),
+                    "{} {size:?} {rect:?}",
+                    spec.name
+                );
+                assert!(rect.left() > 0. && rect.right() < size.x);
+                previous = rect.bottom();
             }
         }
     }

@@ -36,7 +36,7 @@ fn through_a_file(saved: &SavedMatch) -> SavedMatch {
 /// Run `runtime` to each of `at`, and there save it, restore the save and
 /// check the restored match runs on for `after` ticks exactly as the one
 /// saved does. The original goes on from where the comparison left it.
-fn carried_on_from(mut runtime: SimRuntime, at: &[u64], after: u64) -> SimRuntime {
+pub(super) fn carried_on_from(mut runtime: SimRuntime, at: &[u64], after: u64) -> SimRuntime {
     for &tick in at {
         assert!(runtime.current_tick() <= tick, "tick {tick} has passed");
         while runtime.current_tick() < tick {
@@ -107,6 +107,10 @@ fn a_match_saved_before_there_was_a_countdown_is_carried_on() {
     let ends = player.wins_at.expect("a countdown");
     let mut older = saved.replace(&format!("wins_at:Some({ends}),"), "");
     older = older.replace("wins_at:None,", "");
+    older = older.replace("classic:(land:Idle,wonders:Idle),", "");
+    let rules = ron::to_string(&shared::MatchRules::default()).unwrap();
+    older = older.replace(&format!("rules:{rules},"), "");
+    assert!(!older.contains("classic:") && !older.contains("rules:"));
     for player in &runtime.get_snapshot().unwrap().players {
         older = older.replace(&format!("settled_share:{},", player.settled_share), "");
     }
@@ -170,6 +174,51 @@ fn orders_that_wait_carry_over() {
     let runtime = carried_on_from(runtime, &[2], 60);
     let runtime = carried_on_from(runtime, &[90], 100);
     carried_on_from(runtime, &[200], 300);
+}
+
+#[test]
+fn a_bell_carries_over_during_the_walk_and_stay() {
+    let (mut runtime, base) =
+        SimRuntime::start_skirmish(TICK_RATE, 9, &setup(MapKind::Open, 0, AiDifficulty::Medium));
+    let city = base.town_center;
+    runtime.capture_snapshot();
+    let (_, farm) = super::economy::finish_at_nearest_site(&mut runtime, &base, BuildingType::Farm);
+    let me = PlayerId::PLAYER_1;
+    runtime.enqueue_commands(vec![
+        StampedCommand::new(
+            1,
+            me,
+            1,
+            GameCommand::Work {
+                entities: base.citizens.clone(),
+                building: farm,
+            },
+        ),
+        StampedCommand::new(2, me, 2, GameCommand::TownBell { city }),
+        StampedCommand::new(60, me, 3, GameCommand::AllClear { city }),
+    ]);
+    let id = base.citizens[0];
+    let activity = |r: &SimRuntime| {
+        super::combat::entity(r, id)
+            .unwrap()
+            .citizen
+            .clone()
+            .unwrap()
+    };
+    runtime.step();
+    runtime.step();
+    assert_eq!(
+        activity(&runtime).activity,
+        shared::CitizenActivity::ToShelter
+    );
+    let runtime = carried_on_from(runtime, &[2], 38);
+    assert_eq!(
+        activity(&runtime).activity,
+        shared::CitizenActivity::Sheltered
+    );
+    let runtime = carried_on_from(runtime, &[40], 20);
+    assert_eq!(activity(&runtime).building, Some(farm));
+    carried_on_from(runtime, &[60], 40);
 }
 
 #[test]

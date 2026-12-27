@@ -73,6 +73,8 @@ pub struct InputState {
     /// An order armed by its key (or the command card), which the next
     /// left click on the map gives the selected soldiers or air bases.
     pub armed: Option<Armed>,
+    /// A map click only marks a tile. The card confirms the launch.
+    pub(crate) missile: Option<MissileAim>,
     /// What an armed raid or cover would do where the pointer is.
     pub(crate) aim: Option<sorties::Aim>,
     /// What was given with Shift held and stays in hand for the next click.
@@ -93,6 +95,42 @@ pub struct InputState {
     /// Where the pointer is (grid) while that press is dragged: the
     /// formation faces from the press toward it.
     pub formation_to: Option<Vec2>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct MissileAim {
+    pub silo: EntityId,
+    pub target: Option<(i32, i32)>,
+    pub final_shot: bool,
+}
+
+impl MissileAim {
+    pub fn valid(self, world: &shared::WorldSnapshot, me: PlayerId, selected: &[EntityId]) -> bool {
+        selected == [self.silo]
+            && world.launches_left() > 0
+            && self.final_shot == (world.launches_left() == 1)
+            && world.missiles.ready(self.silo, world.tick)
+            && world
+                .players
+                .iter()
+                .any(|p| p.id == me && p.status == shared::PlayerStatus::Playing)
+            && world.entities.iter().any(|e| {
+                e.id == self.silo
+                    && e.owner == Some(me)
+                    && e.entity_type == EntityType::Building(BuildingType::MissileSilo)
+                    && e.assimilating.is_none()
+                    && e.construction.is_none()
+            })
+    }
+}
+
+pub(crate) fn missile_tile(grid: Vec2, fog: Option<&crate::fog::FogOfWar>) -> Option<(i32, i32)> {
+    let at = (grid + Vec2::splat(0.5)).floor();
+    if !at.is_finite() || at.abs().max_element() > crate::iso::MAP_HALF as f32 {
+        return None;
+    }
+    fog.filter(|f| f.at(at.x, at.y) != crate::fog::Knowledge::Unexplored)
+        .map(|_| (at.x as i32, at.y as i32))
 }
 
 /// An order that waits for a click on the map to say where.
@@ -189,6 +227,7 @@ impl InputState {
 /// doesn't send its order on coming back.
 fn cancel_right_press(mut input: ResMut<InputState>) {
     input.cancel_right_press();
+    input.missile = None;
     input.left_held = false;
     input.dragging = false;
     input.drag_start = None;
@@ -345,6 +384,32 @@ pub fn handle_pointer(
         });
     }
     let me = selection.active_player;
+    if let Some(mut aim) = input_state.missile {
+        let cancel = mouse.just_pressed(MouseButton::Right)
+            || (!keyboard_blocked && keyboard.just_pressed(KeyCode::Escape));
+        if cancel
+            || session.watching()
+            || !session
+                .current
+                .as_ref()
+                .is_some_and(|w| aim.valid(w, me, &selection.selected))
+        {
+            input_state.missile = None;
+            return;
+        }
+        // Left clicks never fire, even with Shift or a double click.
+        // A bad second click must not leave a previous target confirmed.
+        if !pointer_blocked && mouse.just_pressed(MouseButton::Left) {
+            aim.target = cursor
+                .and_then(|_| input_state.mouse_grid)
+                .and_then(|grid| missile_tile(grid, fog.as_deref()));
+            input_state.missile = Some(aim);
+            session
+                .feedback
+                .explain(aim.target.is_none().then_some("Choose an explored tile"));
+        }
+        return;
+    }
     let fighters = fighters_selected(&session, &selection);
     let bases = sorties::bases_selected(&session, &selection);
     let nobody = |armed: Armed| {
@@ -479,7 +544,12 @@ pub fn handle_pointer(
             if !selection.is_empty() {
                 let (target, facing) = match formation {
                     Some((center, facing)) => (center, Some([facing.x, facing.y])),
-                    None => (press.grid, None),
+                    None => {
+                        let cache = session.current.as_ref().and_then(|snapshot| {
+                            crate::rare_sites::ruin_at(snapshot, me, fog.as_deref(), press.grid)
+                        });
+                        (cache.unwrap_or(press.grid), None)
+                    }
                 };
                 travel_hint(&mut session, &selection.selected, target, fog.as_deref());
                 let order = GameCommand::Move {
@@ -556,8 +626,13 @@ pub fn handle_pointer(
                 match (placement.wall_from, snapped) {
                     (None, Some(start)) => placement.wall_from = Some(start),
                     (Some(start), Some(end)) => {
-                        let preview =
-                            crate::render::walls::wall_preview(&session, me, Some(start), grid);
+                        let preview = crate::render::walls::wall_preview(
+                            &session,
+                            me,
+                            Some(start),
+                            grid,
+                            fog.as_deref(),
+                        );
                         if preview.problem.is_none() && !preview.plan.is_empty() {
                             let wall = GameCommand::BuildWall {
                                 builders: selection.selected.clone(),
@@ -590,6 +665,7 @@ pub fn handle_pointer(
                     selection.active_player,
                     building,
                     step,
+                    fog.as_deref(),
                 )
                 .is_some()
                 {

@@ -17,6 +17,7 @@ mod airfield;
 mod build;
 mod floating;
 mod research;
+mod silo;
 mod site;
 mod tile;
 
@@ -65,7 +66,7 @@ fn queued_population(snapshot: &WorldSnapshot, session: &SimSession, player: Pla
 
 /// The build menu, in the order it is shown: each building tab
 /// shows its own, in this order (see [`BuildingCategory`]).
-const BUILD_MENU: [BuildingType; 38] = [
+const BUILD_MENU: [BuildingType; 39] = [
     BuildingType::Farm,
     BuildingType::LumberCamp,
     BuildingType::Mine,
@@ -87,6 +88,7 @@ const BUILD_MENU: [BuildingType; 38] = [
     BuildingType::Wall,
     BuildingType::Airfield,
     BuildingType::AntiAirGun,
+    BuildingType::MissileSilo,
     BuildingType::HangingGardens,
     BuildingType::GreatLibrary,
     BuildingType::Colossus,
@@ -149,6 +151,7 @@ enum Card {
     Air {
         bases: Vec<EntityId>,
     },
+    Silo(EntityId),
     /// A gate: a button for each empire upgrade.
     Gate {
         building: EntityId,
@@ -508,6 +511,7 @@ pub fn ui_command_card(
         Card::Air { .. } => (&[UnitType::Squadron][..], Some(BuildingType::Airfield)),
         _ => (&[][..], None),
     };
+    let mut open_tree = card.keeps_open(placement.research_tree);
     let mut tier_pictures = HashMap::new();
     // What there is to research, by its id, or a gate's fitting by its label.
     let mut research_pictures = HashMap::new();
@@ -537,10 +541,17 @@ pub fn ui_command_card(
         let ages = tree.ages.iter().filter(|age| here(&age.researched_at));
         let ages = ages.map(|age| (age.id.clone(), tech_pictures.of(&age.name)));
         let techs = tree.techs.iter().filter(|tech| here(&tech.researched_at));
-        // An upgrade shows the unit it makes.
+        // The closed tree shows just the next upgrade (or the last once
+        // done). Don't fetch a future signature when its trainer first opens.
         for tech in techs {
             let picture = match research::upgraded(tech) {
-                Some(unit) => of_unit(&mut contexts, unit),
+                Some((unit, tier)) => {
+                    let current = info.tier_of(Some(me), unit);
+                    if open_tree.is_none() && tier != current && tier != current.saturating_add(1) {
+                        continue;
+                    }
+                    of_unit(&mut contexts, (unit, tier))
+                }
                 None => tech_pictures
                     .of(&tech.name)
                     .map(|image| register(&mut contexts, image)),
@@ -631,7 +642,6 @@ pub fn ui_command_card(
         placement.category = BuildingCategory::Civilian;
         placement.catalog_focus = None;
     }
-    let mut open_tree = card.keeps_open(placement.research_tree);
     if placement.research_tree != open_tree {
         placement.research_tree = open_tree;
     }
@@ -796,8 +806,9 @@ pub fn ui_command_card(
                             .map(|(_, now, slots)| (now + here as u32, slots));
                         let mut blocker = train_blocker(queue.items.len(), places, room);
                         let short = cost::shortfall(&cost, &player.resources);
-                        let tooltip = match unit {
-                            UnitType::Caravan => {
+                        let tooltip = match (unit, &def.signature) {
+                            (_, Some(signature)) => signature.detail.clone(),
+                            (UnitType::Caravan, _) => {
                                 let (used, limit) = caravan_places(snapshot, me);
                                 caravan_note = Some(format!("Caravans {used}/{limit} · {note}"));
                                 if used >= limit {
@@ -813,13 +824,13 @@ pub fn ui_command_card(
                                 }
                                 text
                             }
-                            UnitType::Warship if def.signature.is_none() => "Fast ship for fleet battles.".to_owned(),
-                            UnitType::HeavyWarship => format!(
+                            (UnitType::Warship, _) => "Fast ship for fleet battles.".to_owned(),
+                            (UnitType::HeavyWarship, _) => format!(
                                 "Slow ship for coastal sieges.\n{}% damage to buildings · \
                                  {}% to units",
                                 def.vs_buildings, def.vs_units
                             ),
-                            _ => def.signature.clone().unwrap_or_default(),
+                            _ => String::new(),
                         };
                         let step = def.cost_step;
                         // The one being trained now.
@@ -876,15 +887,39 @@ pub fn ui_command_card(
                     let who = worker_word(&session, workers);
                     (call_back_tile(&who, out.len(), free), free)
                 });
+                // The two places beside Train Citizen belong to this city.
+                let bell = trainer
+                    .filter(|e| {
+                        !tutorial.running()
+                            && e.entity_type == EntityType::Building(BuildingType::TownCenter)
+                            && e.construction.is_none()
+                            && e.assimilating.is_none()
+                    })
+                    .and_then(|e| {
+                        let info = session.info.as_ref()?;
+                        let capacity = shared::shelter_capacity(info.city_types(e.id), |age| {
+                            info.tech_tree().age_reached(&player.current_age.0, age)
+                        });
+                        Some(bell_tiles(snapshot, me, e.id, capacity))
+                    });
                 let shown: Vec<&Tile> = tiles
                     .iter()
                     .map(|(_, tile)| tile)
+                    .chain(bell.iter().flat_map(|(_, tiles)| tiles))
                     .chain(let_out.iter())
                     .chain(call_back.iter().map(|(tile, _)| tile))
                     .collect();
-                heading_at(ui, places.head, "Train");
+                let heading = bell.as_ref().map_or("Train", |(title, _)| title.as_str());
+                heading_at(ui, places.head, heading);
                 let click = floating::tiles(ui, &places, &shown);
                 match click {
+                    Some(TileClick::Primary(index)) if bell.is_some() && index >= tiles.len() => {
+                        order = Some(if index == tiles.len() {
+                            GameCommand::TownBell { city: *building }
+                        } else {
+                            GameCommand::AllClear { city: *building }
+                        });
+                    }
                     Some(TileClick::Primary(index)) if index == tiles.len() => {
                         if let_out.as_ref().is_some_and(|tile| tile.enabled) {
                             order = Some(GameCommand::Ungarrison {
@@ -1095,6 +1130,9 @@ pub fn ui_command_card(
                     let height = floating::words(ui, side, line, 12.5, palette::PARCHMENT_DIM);
                     side.min.y += height + 6.0;
                 }
+            }
+            Card::Silo(id) => {
+                order = silo::show(ui, menu, *id, &session, player, &mut input, running);
             }
             Card::Air { bases } => {
                 let look = airfield::Look {
@@ -1389,6 +1427,31 @@ fn choose_card(
             aside: Vec::new(),
         };
     };
+    let income = session
+        .info
+        .as_ref()
+        .map_or(1, |info| info.setup().rules.income_factor());
+    let output = std::cell::LazyCell::new(|| {
+        let info = session.info.as_ref()?;
+        let owner = snapshot.players.iter().find(|p| Some(p.id) == one.owner)?;
+        Some(info.modifiers(owner, snapshot))
+    });
+    let ticks = u64::from(session.tick_rate.max(1)) * 60;
+    let workplace = |work: shared::WorkDef, workers, boost| {
+        let Some(mods) = output.as_ref() else {
+            return work.per_minute * workers;
+        };
+        let bonus = mods
+            .gather_rate_bonus
+            .get(&work.resource)
+            .copied()
+            .unwrap_or_default();
+        let rate = shared::worker_rate(work.per_minute, session.tick_rate);
+        mods.worker_income(
+            u64::from(income * shared::workplace_output(rate, workers, bonus, boost)),
+            ticks,
+        )
+    };
     let EntityType::Building(building) = one.entity_type else {
         let (lines, aside) = match one.entity_type {
             EntityType::Unit(UnitType::FishingBoat) => {
@@ -1398,9 +1461,23 @@ fn choose_card(
                     .and_then(|info| info.unit_def(UnitType::FishingBoat));
                 let mut nets = "Right-click a fish site to cast nets there".to_owned();
                 if let Some(fishing) = boat.and_then(|def| def.fishing) {
+                    let catch = |resource, amount: u32| {
+                        let Some(mods) = output.as_ref() else {
+                            return amount;
+                        };
+                        let bonus = mods
+                            .gather_rate_bonus
+                            .get(&resource)
+                            .copied()
+                            .unwrap_or_default()
+                            .max(-100);
+                        let rate = u64::from(amount) * 1000 * (100 + bonus) as u64 / 100 / ticks;
+                        mods.worker_income(rate * u64::from(income), ticks)
+                    };
                     nets += &format!(
                         ": {} food and {} gold a minute",
-                        fishing.food_per_minute, fishing.gold_per_minute
+                        catch(ResourceType::Food, fishing.food_per_minute),
+                        catch(ResourceType::Gold, fishing.gold_per_minute)
                     );
                 }
                 nets.push('.');
@@ -1448,6 +1525,12 @@ fn choose_card(
             ],
         };
     }
+    if building == BuildingType::MissileSilo
+        && selection.selected.len() == 1
+        && one.construction.is_none()
+    {
+        return Card::Silo(one.id);
+    }
     if let Some(garrison) = &def.garrison {
         let in_city = session.info.as_ref().is_some_and(|info| {
             info.territory()
@@ -1466,7 +1549,7 @@ fn choose_card(
                 "{} of {} scholars inside · {} {} a minute.",
                 place.workers,
                 place.slots,
-                place.workers * work.per_minute,
+                workplace(work, place.workers, place.city_boost),
                 resource_word(work.resource)
             ),
             _ if building == BuildingType::Dockyard => {
@@ -1547,7 +1630,7 @@ fn choose_card(
         };
     }
     if let (Some(work), Some(place)) = (def.work, one.workplace.as_ref()) {
-        let each = work.per_minute * (100 + place.city_boost) / 100;
+        let each = workplace(work, 1, place.city_boost);
         let what = resource_word(work.resource);
         let help = "Right-click it with citizens to put them to work.";
         return Card::Note {
@@ -1665,6 +1748,46 @@ fn call_back_tile(who: &str, out: usize, free: usize) -> Tile {
         mark: Some(Mark::CallBack),
         ..Default::default()
     }
+}
+
+/// Both HUD layouts use the same three places and the same heading. Keep
+/// the count there even when there is only room for the marks on the tiles.
+fn bell_tiles(
+    snapshot: &WorldSnapshot,
+    me: PlayerId,
+    city: EntityId,
+    capacity: u32,
+) -> (String, [Tile; 2]) {
+    let (mut inside, mut coming) = (0, 0);
+    for unit in snapshot.entities.iter().filter(|e| e.owner == Some(me)) {
+        let Some(task) = unit.citizen.as_ref().filter(|c| c.building == Some(city)) else {
+            continue;
+        };
+        match task.activity {
+            shared::CitizenActivity::ToShelter => coming += 1,
+            shared::CitizenActivity::Sheltered => inside += 1,
+            _ => {}
+        }
+    }
+    let status = format!("{inside}/{capacity} inside · {coming} coming");
+    let held = inside + coming;
+    let bell = Tile {
+        title: "Town Bell".into(),
+        subtitle: if held >= capacity { "Full".into() } else { format!("{} free", capacity - held) },
+        tooltip: format!("{status}. Call the nearest citizens in this city. Builders and repair crews stay at work. Those called stop earning as they run. The city gains 1 armor while anyone is inside."),
+        enabled: held < capacity,
+        mark: Some(Mark::Bell),
+        ..Default::default()
+    };
+    let clear = Tile {
+        title: "All Clear".into(),
+        subtitle: format!("{inside} inside"),
+        tooltip: format!("{status}. Call off the runners and let everyone out. Citizens return to their former workplaces if places are free."),
+        enabled: held > 0,
+        mark: Some(Mark::LetOut),
+        ..Default::default()
+    };
+    (status, [bell, clear])
 }
 
 /// A castle's card: how many soldiers are inside, its arrows, its border.
@@ -1827,7 +1950,7 @@ fn seconds_label(ticks: u32, tick_rate: u32) -> String {
 /// ProductionItem::advance carries hundredths of a tick between updates.
 /// Show the duration of a new order at the current production speed.
 fn training_time(def: &sim::UnitDef, mods: &sim::Modifiers, tick_rate: u32) -> String {
-    let speed = 100 + mods.production_speed_bonus.max(0) as u32;
+    let speed = mods.training_rate();
     seconds_label((def.train_time_ticks * 100).div_ceil(speed), tick_rate)
 }
 
@@ -2171,7 +2294,10 @@ pub(super) fn next_steps(session: &SimSession, here: BuildingType) -> Vec<String
     let player = players.find(|p| p.id == session.player).expect("a player");
     let none = HashMap::new();
     let lines = research::lines(session, snapshot, player, 0, here, false, &none);
-    lines.iter().map(|line| line.shown().id.clone()).collect()
+    research::menu_tiles(&lines)
+        .iter()
+        .map(|(_, step)| step.id.clone())
+        .collect()
 }
 
 /// Whether `player` has no room for more research at their buildings of
@@ -3044,7 +3170,8 @@ mod tests {
                 && def
                     .work
                     .is_some_and(|work| work.workers != UnitType::Citizen);
-            let tiles = def.trains.len() + if inside { 2 } else { 0 };
+            let bell = def.building_type == BuildingType::TownCenter;
+            let tiles = def.trains.len() + if inside || bell { 2 } else { 0 };
             assert!(tiles <= floating::PLACES, "{} has {tiles}", def.name);
         }
     }
@@ -3065,6 +3192,45 @@ mod tests {
         assert!(whole.contains_rect(places.side) && whole.contains_rect(places.queue()));
         assert!(whole.contains_rect(places.note(3, true)));
         assert!(!places.note(1, true).intersects(places.tile(0)));
+    }
+
+    #[test]
+    fn bell_tiles_fit_beside_training_and_include_reserved_places() {
+        let (mut game, bases) = sim::SimRuntime::start_match(20, 17, &Default::default());
+        let me = PlayerId(1);
+        let city = bases[0].town_center;
+        game.capture_snapshot();
+        let (_, idle) = bell_tiles(game.get_snapshot().unwrap(), me, city, 4);
+        assert!(idle[0].enabled && !idle[1].enabled);
+        game.enqueue_for_next_tick(me, 0, vec![GameCommand::TownBell { city }]);
+        game.step();
+        let (title, active) = bell_tiles(game.get_snapshot().unwrap(), me, city, 4);
+        assert_eq!(title, "0/4 inside · 3 coming");
+        assert_eq!(active[0].subtitle, "1 free");
+        let train = Tile {
+            title: "Citizen".into(),
+            ..Default::default()
+        };
+        for size in [vec2(336., 143.), vec2(560., 200.)] {
+            let places = Places::of(egui::Rect::from_min_size(egui::Pos2::ZERO, size), size.x);
+            for n in [1, 2] {
+                let mut picked = None;
+                click_card(
+                    size,
+                    places.tile(n).center(),
+                    egui::PointerButton::Primary,
+                    |ui| {
+                        let places = Places::of(ui.available_rect_before_wrap(), size.x);
+                        if let Some(TileClick::Primary(index)) =
+                            floating::tiles(ui, &places, &[&train, &active[0], &active[1]])
+                        {
+                            picked = Some(index);
+                        }
+                    },
+                );
+                assert_eq!(picked, Some(n));
+            }
+        }
     }
 
     #[test]
@@ -3266,6 +3432,7 @@ mod tests {
             land_share: 0,
             settled_share: 0,
             wins_at: None,
+            classic: Default::default(),
             trade_roads: vec![],
             ruler: None,
             rares: Vec::new(),

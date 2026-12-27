@@ -22,10 +22,9 @@
 //! - [`victory_system`]: counts assimilation down; when a captured city
 //!   has settled, works out who is out of the match by the match's
 //!   [`VictoryCondition`]; keeps everyone's share of the land, and in a
-//!   territory match the countdown of whoever holds enough of what is
-//!   settled; names the first to run it out, or to hold enough wonders, the
-//!   winner of a match won that way; and names the last player standing the
-//!   winner.
+//!   Territory or Classic match the countdown of whoever holds enough of
+//!   what is settled. In Classic, land and wonder leads each have a clock
+//!   that pauses when lost. The last player standing wins in any match.
 //!
 //! Everything here goes through units and buildings in id order, and keeps
 //! its own state on components that the state hash covers.
@@ -34,12 +33,14 @@ use std::collections::BTreeMap;
 
 use bevy_ecs::prelude::*;
 use shared::{
-    BuildingAttack, BuildingType, Domain, EntityId, GameMap, LandRegions, PlayerId, PlayerStatus,
-    Stance, UnitType, VictoryCondition, TERRITORY_CITIES, TERRITORY_EARLIEST_SECONDS,
-    TERRITORY_HOLD_SECONDS, TERRITORY_WIN_PERMILLE, WONDERS_TO_WIN,
+    BuildingAttack, BuildingType, Domain, EntityId, GameMap, HoldClock, LandRegions, PlayerId,
+    PlayerStatus, Stance, UnitType, VictoryCondition, CLASSIC_HOLD_SECONDS, CLASSIC_WONDER_LEAD,
+    TERRITORY_CITIES, TERRITORY_EARLIEST_SECONDS, TERRITORY_HOLD_SECONDS, TERRITORY_WIN_PERMILLE,
+    WONDERS_TO_WIN,
 };
 
 use crate::components::*;
+use crate::conquest::encounter::{Encounter, Objective};
 use crate::data::{GameData, PlayerModifiers, UnitDef};
 use crate::systems::{cell_of, clear_line, garrison_exits, Obstacles, TerritoryMap, Walker};
 use crate::world::{SimWorld, Victory, WorldMap};
@@ -467,6 +468,12 @@ pub fn combat_system(
     let regions = regions.as_ref().expect("worked out above");
     // Each player's armour bonus for a unit type, worked out once a tick.
     let mut armor_bonus: BTreeMap<(PlayerId, UnitType), u32> = BTreeMap::new();
+    // A bell gives the city one point of armour once somebody reaches
+    // it. The same counts decide the size of a castle's volley.
+    let mut inside: BTreeMap<EntityId, u32> = BTreeMap::new();
+    for within in garrisons.iter() {
+        *inside.entry(within.0).or_default() += 1;
+    }
     let field = Field::new(
         targets
             .iter()
@@ -494,7 +501,11 @@ pub fn combat_system(
                         game_data
                             .building_defs
                             .for_type(b.building_type)
-                            .map_or(0, |d| d.armor),
+                            .map_or(0, |d| d.armor)
+                            + u32::from(
+                                b.building_type == BuildingType::TownCenter
+                                    && inside.contains_key(&sim.id),
+                            ),
                     ),
                     (None, None) => return None,
                 };
@@ -1001,7 +1012,7 @@ pub fn combat_system(
         &modifiers,
         &field,
         &mut towers,
-        &garrisons,
+        &inside,
         &mut attack_bonus,
         &mut hits,
     );
@@ -1017,8 +1028,12 @@ pub fn combat_system(
                 commands.entity(mark.entity).insert(LastHit(hit.by_player));
             }
             MarkKind::Unit(_) => {
-                if let Ok((.., mut fighter, _, _, _, _)) = fighters.get_mut(mark.entity) {
-                    fighter.provoked_by.get_or_insert(hit.by_unit);
+                if let Ok((.., mut fighter, _, task, _, _)) = fighters.get_mut(mark.entity) {
+                    // A fleeing citizen keeps running and doesn't carry
+                    // a grudge from the last step into the city.
+                    if !task.is_some_and(|t| matches!(t.task, Task::Shelter { .. })) {
+                        fighter.provoked_by.get_or_insert(hit.by_unit);
+                    }
                 }
             }
         }
@@ -1047,7 +1062,7 @@ fn tower_volleys(
     modifiers: &PlayerModifiers,
     field: &Field,
     towers: &mut Towers,
-    garrisons: &Query<&Inside, With<Unit>>,
+    inside: &BTreeMap<EntityId, u32>,
     attack_bonus: &mut BTreeMap<(PlayerId, Option<(UnitType, u8)>), i32>,
     hits: &mut Vec<Hit>,
 ) {
@@ -1059,10 +1074,6 @@ fn tower_volleys(
         return;
     }
     order.sort_by_key(|(id, _)| *id);
-    let mut inside: BTreeMap<EntityId, u32> = BTreeMap::new();
-    for within in garrisons.iter() {
-        *inside.entry(within.0).or_default() += 1;
-    }
     for (id, entity) in order {
         let Ok((_, _, owner, pos, building, mut tower)) = towers.get_mut(entity) else {
             continue;
@@ -1267,7 +1278,12 @@ fn transfer_city(world: &mut World, city: Entity, to: PlayerId) {
         }
     }
 
-    let mut inside = world.query::<(&Inside, &Unit, &mut Owner, &mut Health, Has<Squadron>)>();
+    // A captured city's sheltered citizens come out under their old
+    // owner's flag in town_bell_system, along with anyone still on the way.
+    let mut inside = world.query_filtered::<
+        (&Inside, &Unit, &mut Owner, &mut Health, Has<Squadron>),
+        Without<Citizen>,
+    >();
     let mut moved_inside: Vec<(EntityId, UnitType)> = Vec::new();
     let member_ids: Vec<EntityId> = members.iter().map(|(id, _)| *id).collect();
     for (within, unit, mut owner, mut health, squadron) in inside.iter_mut(world) {
@@ -1283,6 +1299,10 @@ fn transfer_city(world: &mut World, city: Entity, to: PlayerId) {
         moved_inside.push((within.0, unit.unit_type));
     }
 
+    let federation = world
+        .resource::<PlayerModifiers>()
+        .get(to)
+        .has_project(shared::LibraryProject::WorldFederation);
     let mut refunds: Vec<ProductionItem> = Vec::new();
     let mut finished_types: Vec<BuildingType> = Vec::new();
     for (_, entity) in &members {
@@ -1300,10 +1320,15 @@ fn transfer_city(world: &mut World, city: Entity, to: PlayerId) {
             }
         }
         e.remove::<LastHit>();
-        e.insert(Assimilating {
-            ticks_left: ticks,
-            from,
-        });
+        // A transfer can also follow defeat, after the countdown ran.
+        if federation && !e.contains::<TownCenter>() && !e.contains::<Wonder>() {
+            e.remove::<Assimilating>();
+        } else {
+            e.insert(Assimilating {
+                ticks_left: ticks,
+                from,
+            });
+        }
         // A castle forgets whom it was shooting at.
         if let Some(mut tower) = e.get_mut::<Tower>() {
             tower.target = None;
@@ -1345,9 +1370,8 @@ fn transfer_city(world: &mut World, city: Entity, to: PlayerId) {
 }
 
 /// Count assimilation down, put out the players who have lost, keep land
-/// shares and a territory match's countdown, and name the winner: of a
-/// territory or a wonders match the first to hold enough, of any match the
-/// last player left. See the module docs.
+/// shares and countdowns, and name the winner. In Classic a last survivor
+/// beats either countdown, and land beats wonders if both finish together.
 pub fn victory_system(world: &mut World, mut land: Local<LandHeld>) {
     let rate = u64::from(world.resource::<TickScheduler>().tick_rate.max(1));
     let now = world.resource::<TickScheduler>().tick();
@@ -1362,14 +1386,25 @@ pub fn victory_system(world: &mut World, mut land: Local<LandHeld>) {
         &Owner,
         &mut Assimilating,
         Has<TownCenter>,
+        Has<Wonder>,
     )>();
     let mut settled: Vec<(EntityId, Entity, PlayerId, PlayerId, bool)> = Vec::new();
-    for (entity, sim, owner, mut assimilating, town) in settling.iter_mut(world) {
-        assimilating.ticks_left = assimilating.ticks_left.saturating_sub(1);
-        if assimilating.ticks_left == 0 {
-            settled.push((sim.id, entity, owner.player_id, assimilating.from, town));
+    // World Federation settles buildings taken before it was researched,
+    // too. City recapture and wonder victory still get the full countdown.
+    world.resource_scope(|world, modifiers: Mut<PlayerModifiers>| {
+        for (entity, sim, owner, mut assimilating, town, wonder) in settling.iter_mut(world) {
+            assimilating.ticks_left = assimilating.ticks_left.saturating_sub(1);
+            if assimilating.ticks_left == 0
+                || (!town
+                    && !wonder
+                    && modifiers
+                        .get(owner.player_id)
+                        .has_project(shared::LibraryProject::WorldFederation))
+            {
+                settled.push((sim.id, entity, owner.player_id, assimilating.from, town));
+            }
         }
-    }
+    });
     settled.sort_by_key(|(id, ..)| *id);
     for (_, entity, ..) in &settled {
         world.entity_mut(*entity).remove::<Assimilating>();
@@ -1393,7 +1428,10 @@ pub fn victory_system(world: &mut World, mut land: Local<LandHeld>) {
             if player != from && capital != city {
                 continue;
             }
-            let lost_capital = condition == VictoryCondition::Capital && capital == city;
+            let lost_capital = matches!(
+                condition,
+                VictoryCondition::Capital | VictoryCondition::Classic
+            ) && capital == city;
             if lost_capital || (!holds_a_city(world, player) && !can_take_back(world, player)) {
                 defeat(world, player, captor);
             }
@@ -1409,8 +1447,21 @@ pub fn victory_system(world: &mut World, mut land: Local<LandHeld>) {
         .filter(|state| state.resigned && state.status == PlayerStatus::Playing)
         .map(|state| state.id)
         .collect();
-    for player in resigning {
+    for &player in &resigning {
         resign(world, player);
+    }
+    if condition == VictoryCondition::Classic && !resigning.is_empty() {
+        // A resigning captor takes the captured capital off the map. Its
+        // founder has nothing to retake, even if they hold another city.
+        // That city could itself be another contender's capital.
+        while let Some((player, _)) = contenders(world).into_iter().find(|(_, capital)| {
+            world
+                .resource::<SimWorld>()
+                .get_bevy_entity(*capital)
+                .is_none()
+        }) {
+            vanish(world, player);
+        }
     }
 
     // Nobody can put out a player who has no city and will get none back: the
@@ -1434,9 +1485,61 @@ pub fn victory_system(world: &mut World, mut land: Local<LandHeld>) {
         }
     }
 
+    // Once the final launch is accepted, no victory can pre-empt its
+    // impact. All blasts due this tick and their deaths have run.
+    let sim = world.resource::<SimWorld>();
+    if let Some(impact) = sim.missiles.final_impact(sim.players.len()) {
+        if impact <= now || condition == VictoryCondition::Classic {
+            for state in world.resource_mut::<SimWorld>().players.values_mut() {
+                // The launch ends both Classic races. The draw waits for impact.
+                state.wins_at = None;
+                state.classic = Default::default();
+                if impact <= now && state.status == PlayerStatus::Playing {
+                    state.status = PlayerStatus::Draw;
+                }
+            }
+        }
+        return;
+    }
+
+    // Only finished, settled towns count. Losing the capital just before
+    // the Hold deadline makes the player take it back before they can win.
+    if let Some(battle) = world.get_resource::<Encounter>() {
+        let human = PlayerId::PLAYER_1;
+        let own = |&(_, holder, from): &(EntityId, PlayerId, Option<PlayerId>)| {
+            holder == human && from.is_none()
+        };
+        let accomplished = match battle.objective {
+            Objective::Capital => false,
+            Objective::Hold => battle.hold_ticks_left(now, rate as u32) == Some(0),
+            Objective::Settle => towns.iter().filter(|t| own(t)).count() >= 2,
+        };
+        if accomplished
+            && world
+                .resource::<SimWorld>()
+                .get_player(human)
+                .is_some_and(|state| {
+                    state.status == PlayerStatus::Playing
+                        && towns
+                            .iter()
+                            .any(|city| Some(city.0) == state.capital && own(city))
+                })
+        {
+            win_outright(world, human);
+        }
+    }
+
     // Land shares, every whole second, in every match: the history's figures
     // read them.
     if now % rate == 0 {
+        if condition == VictoryCondition::Classic {
+            // The border map is from the start of the tick. A city lost
+            // on the very last tick must be able to stop a Classic win,
+            // even if the old owner still has four other settled cities.
+            world
+                .run_system_cached(crate::systems::territory_system)
+                .expect("the match has a map and borders");
+        }
         land.follow(
             &world.resource::<WorldMap>().0,
             &world.resource::<TerritoryMap>().0,
@@ -1445,12 +1548,11 @@ pub fn victory_system(world: &mut World, mut land: Local<LandHeld>) {
         for state in world.resource_mut::<SimWorld>().players.values_mut() {
             state.land_share = permille(held[usize::from(state.id.0)], *all);
         }
-        // A territory match: whoever holds enough of the land that is
-        // anyone's wins once their time is up.
-        if condition == VictoryCondition::Territory {
-            let ends = (now + u64::from(TERRITORY_HOLD_SECONDS) * rate)
-                .max(u64::from(TERRITORY_EARLIEST_SECONDS) * rate);
-            if let Some(winner) = count_down(world, held, now, ends) {
+        if matches!(
+            condition,
+            VictoryCondition::Territory | VictoryCondition::Classic
+        ) {
+            if let Some(winner) = count_down(world, held, now, rate, condition) {
                 win_outright(world, winner);
             }
         }
@@ -1472,6 +1574,11 @@ pub fn victory_system(world: &mut World, mut land: Local<LandHeld>) {
         if let Some((_, winner)) = leader {
             win_outright(world, winner);
         }
+    } else if condition == VictoryCondition::Classic {
+        // A land win above has already put everyone else out.
+        if let Some(winner) = wonder_lead(world, now, rate) {
+            win_outright(world, winner);
+        }
     }
 
     // The last player standing wins.
@@ -1491,19 +1598,62 @@ pub fn victory_system(world: &mut World, mut land: Local<LandHeld>) {
         if let Some(state) = sim_world.players.get_mut(&standing[0]) {
             if state.status != PlayerStatus::Won {
                 state.status = PlayerStatus::Won;
-                // Not by their land, whatever was left of its countdown.
+                // Neither race won it, whatever time was left.
                 state.wins_at = None;
+                state.classic = Default::default();
             }
         }
     }
 }
 
-/// In a territory match: everyone's share of the settled land, and whether
-/// they hold enough of it to win. Someone who has begun to hold it wins at
-/// `ends`, and one who no longer does has their countdown stopped. Returns
-/// the player whose time is up at `now`. More than one can never hold
-/// enough at once: it is over half.
-fn count_down(world: &mut World, held: &[u32], now: u64, ends: u64) -> Option<PlayerId> {
+/// A Classic clock runs only while the requirement holds. Keep an absolute
+/// deadline while running and just the remaining time during a pause.
+fn hold(clock: &mut HoldClock, qualifies: bool, now: u64, rate: u64) -> Option<u64> {
+    *clock = match (*clock, qualifies) {
+        (HoldClock::Idle, true) => HoldClock::Running(now + u64::from(CLASSIC_HOLD_SECONDS) * rate),
+        (HoldClock::Running(end), false) => HoldClock::Paused(end.saturating_sub(now)),
+        (HoldClock::Paused(left), true) => HoldClock::Running(now + left),
+        (same, _) => same,
+    };
+    clock.ends()
+}
+
+/// A Classic wonder lead is over the strongest other empire still in play.
+/// At most one empire can qualify. An empty seat or a solo match cannot.
+fn wonder_lead(world: &mut World, now: u64, rate: u64) -> Option<PlayerId> {
+    let active = contenders(world);
+    if active.len() < 2 {
+        return None;
+    }
+    let held = wonders_held_by(world);
+    let count = |id| held.get(&id).copied().unwrap_or(0);
+    let mut sim = world.resource_mut::<SimWorld>();
+    let mut winner = None;
+    for &(player, _) in &active {
+        let ahead = active.iter().all(|&(other, _)| {
+            player == other || count(player) >= count(other) + CLASSIC_WONDER_LEAD
+        });
+        let state = sim.get_player_mut(player).expect("a contender");
+        let ends = hold(&mut state.classic.wonders, ahead, now, rate);
+        if ends.is_some_and(|end| end <= now) {
+            state.classic.land = HoldClock::Idle;
+            state.wins_at = None;
+            winner = Some(player);
+        }
+    }
+    winner
+}
+
+/// Everyone's share of the settled land and whether it wins. Territory
+/// starts over after a loss of the lead. Classic resumes the time left.
+/// More than one can never hold enough at once: it is over half.
+fn count_down(
+    world: &mut World,
+    held: &[u32],
+    now: u64,
+    rate: u64,
+    condition: VictoryCondition,
+) -> Option<PlayerId> {
     const { assert!(TERRITORY_WIN_PERMILLE > 500) };
     // Index 0 is the land that is nobody's.
     let settled = held.iter().skip(1).sum();
@@ -1517,8 +1667,15 @@ fn count_down(world: &mut World, held: &[u32], now: u64, ends: u64) -> Option<Pl
         *cities.entry(owner.player_id).or_default() += 1;
     }
     let players = &mut world.resource_mut::<SimWorld>().players;
-    // Alone on the map, there is nobody to win it from.
-    let contested = players.values().filter(|s| s.capital.is_some()).count() > 1;
+    let classic = condition == VictoryCondition::Classic;
+    let earliest = u64::from(TERRITORY_EARLIEST_SECONDS) * rate;
+    // Territory counts entrants. Classic resolves elimination first, so
+    // its clocks can win only while a rival is still playing.
+    let contested = players
+        .values()
+        .filter(|s| s.capital.is_some() && (!classic || s.status == PlayerStatus::Playing))
+        .count()
+        > 1;
     let mut winner = None;
     for state in players.values_mut() {
         state.settled_share = permille(held[usize::from(state.id.0)], settled);
@@ -1532,8 +1689,15 @@ fn count_down(world: &mut World, held: &[u32], now: u64, ends: u64) -> Option<Pl
             && cities
                 .get(&state.id)
                 .is_some_and(|n| *n >= TERRITORY_CITIES);
-        state.wins_at = holds.then(|| state.wins_at.unwrap_or(ends));
+        state.wins_at = if classic {
+            // The minimum is a floor on the win, not extra time to hold.
+            hold(&mut state.classic.land, holds, now, rate).map(|end| end.max(earliest))
+        } else {
+            let ends = (now + u64::from(TERRITORY_HOLD_SECONDS) * rate).max(earliest);
+            holds.then(|| state.wins_at.unwrap_or(ends))
+        };
         if state.wins_at.is_some_and(|tick| tick <= now) {
+            state.classic.wonders = HoldClock::Idle;
             winner = Some(state.id);
         }
     }
@@ -1610,7 +1774,7 @@ fn defeat(world: &mut World, player: PlayerId, conqueror: PlayerId) {
         if !state.playing() {
             return;
         }
-        state.status = PlayerStatus::Defeated;
+        state.mark_defeated();
     }
     let mut towns = world.query_filtered::<
         (Entity, &SimEntity, &Owner),
@@ -1694,7 +1858,7 @@ fn vanish(world: &mut World, player: PlayerId) {
         if !state.playing() {
             return;
         }
-        state.status = PlayerStatus::Defeated;
+        state.mark_defeated();
     }
 
     // Every rival's finished town center, to find each wonder's heir.

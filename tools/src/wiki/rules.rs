@@ -180,7 +180,7 @@ fn blurb(file: &str) -> &'static str {
         "rares.html" => "Sites over the map, the merchants who hold them and what each gives",
         "goals.html" => "What to work toward in a match, and what reaching it pays",
         "combat.html" => "Damage, counters, siege, aircraft and capturing cities",
-        "victory.html" => "Capital, Conquest, Territory and Wonders, and the score",
+        "victory.html" => "Capital, Conquest, Territory, Wonders, Classic and the score",
         "maps.html" => "Six layouts, river navigation, starting cities and climates",
         "units.html" => "Every unit's cost and stats, and who beats whom",
         "buildings.html" => "Every building, what it does and where it goes, and the wonders",
@@ -415,7 +415,9 @@ fn economy(data: &Data) -> Page {
             in_words(shared::MAJOR_CITY_TYPES as u32),
             lot = town_center.footprint,
         ),
-        "Only finished, settled buildings in the city count. The city itself, walls and gates do not count. A building in overlapping districts belongs to the nearest city of its owner. A city shrinks if it loses enough types. Its footprint and bonuses stay the same.".to_owned(),
+        "Only finished, settled buildings in the city count. The city itself, walls and gates do not count. A building in overlapping districts belongs to the nearest city of its owner. A city shrinks if it loses enough types. Its footprint stays the same.".to_owned(),
+        "Select a settled city and use <strong>Town Bell</strong> beside Train Citizen to call its nearest citizens. Small, Large and Major cities shelter 4, 6 and 8 people. Construction and repair crews stay at work. Citizens stop earning as they run and are safe only once inside. The city gains 1 armor while occupied.".to_owned(),
+        "<strong>All Clear</strong> calls off anyone still running and lets everyone out. Citizens return to their former workplaces if a place is still free. A new order on the way to shelter cancels that citizen’s call.".to_owned(),
         format!(
             "At most {} at first, and one more per level of <a href=\"technologies.html#civic\">Civic</a> research at a library.",
             super::base_city_limit()
@@ -751,6 +753,14 @@ fn combat(data: &Data) -> Page {
     body.push_str("<h2 id=\"aircraft\">Aircraft</h2>\n");
     body.push_str(&aircraft(data));
 
+    body.push_str("<h2 id=\"missiles\">Nuclear strikes</h2>\n");
+    body.push_str(&list(&[
+        format!("Research General Staff at a Library in the Modern Age. Build a {} from the Military tab, one per city. Select it and choose <b>Prepare</b>. Only human players give these orders.", name_of(data, BuildingType::MissileSilo)),
+        "Choose <b>Target</b> and click an explored tile. Check the ring. Click elsewhere to move it, or right-click or press <kbd>Esc</kbd> to cancel. Confirm with <b>Launch</b> on the silo. You cannot recall it.".into(),
+        format!("Everyone sees the target on the map and minimap and has {} seconds to move. The strike deals {} damage to exposed units and buildings whose centres are within {} tiles, including your own. Finished wonders are safe. A strike cannot take a city or bring it below {}% health.", shared::WARNING_SECONDS, shared::BLAST_DAMAGE, tiles(shared::BLAST_RADIUS), shared::CITY_FLOOR_PERCENT),
+        format!("The limit is the number of starting empires plus two, with a minimum of {} launches. Each launch counts against everyone. The final button reads <b>End match</b>. Once confirmed, the last strike ends the match on impact. Only players still in the match draw. Earlier defeats, resignations and departures stand.", shared::launch_limit(2)),
+    ]));
+
     body.push_str("<h2 id=\"buildings\">Buildings</h2>\n");
     body.push_str(&list(&[
         "A building brought to nothing is gone, with whatever it was training, except a city (below). A finished <a href=\"wonders.html\">wonder</a> can't be attacked at all.".to_owned(),
@@ -966,7 +976,7 @@ fn ordinal(n: u32) -> String {
 
 fn victory() -> Page {
     let mut body = String::from(
-        "<p>Choose a victory condition on the match settings screen or in the lobby. The last empire standing always wins. If you lose or resign while at least two rivals are still playing, choose <b>Keep Watching</b> to spectate until the match ends.</p>\n",
+        "<p>Choose a victory condition on the match settings screen or in the lobby. The last empire standing wins unless the <a href=\"combat.html#missiles\">final nuclear launch</a> has already committed the match to a draw. If you lose or resign while at least two rivals are still playing, choose <b>Keep Watching</b> to spectate until the match ends.</p>\n",
     );
     body.push_str("<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Condition</th><th>Rule</th></tr></thead>\n<tbody>\n");
     for condition in VictoryCondition::ALL {
@@ -987,6 +997,15 @@ fn victory() -> Page {
                 minutes = shared::TERRITORY_HOLD_SECONDS / 60,
                 earliest = shared::TERRITORY_EARLIEST_SECONDS / 60
             ),
+            VictoryCondition::Classic => format!(
+                "Play against at least one rival to win. Keep your capital. You have {recapture} seconds to take it back. The last empire standing wins. You can also win by holding {share}% of settled land with {cities} settled cities, or by holding at least {lead} more finished, settled wonders than any remaining rival. Each empire has two public clocks. Each counts down from {minutes} minutes while its condition holds, pauses when it slips and resumes when it returns. Land is checked each second. To win by land you must hold the lead at or after minute {earliest}, even if you earned the time earlier. On a tie, last standing comes first, then land, then wonders. A solo game has no winner.",
+                recapture = sim::ASSIMILATION_SECONDS,
+                share = shared::TERRITORY_WIN_PERMILLE / 10,
+                cities = shared::TERRITORY_CITIES,
+                lead = shared::CLASSIC_WONDER_LEAD,
+                minutes = shared::CLASSIC_HOLD_SECONDS / 60,
+                earliest = shared::TERRITORY_EARLIEST_SECONDS / 60
+            ),
             VictoryCondition::Wonders => format!(
                 "The first empire to hold {wonders} <a href=\"wonders.html\">wonders</a> wins, at the moment its {nth} is finished. A city holds one wonder, so that takes {wonders} cities: your own, with <a href=\"technologies.html#civic\">Civic</a> research to allow them, or ones you capture. A wonder taken with a city counts once the city has assimilated. The empires panel shows how many each empire holds. Losing every city still puts you out.",
                 wonders = shared::WONDERS_TO_WIN,
@@ -1001,6 +1020,9 @@ fn victory() -> Page {
         );
     }
     body.push_str("</tbody></table></div>\n");
+    body.push_str("<h2 id=\"rules\">Custom rules</h2>\n<p>Choose <b>Match rules</b> in setup or in a lobby. Only the host changes lobby rules. Every empire plays by the same rules, including computer opponents.</p>\n");
+    body.push_str("<p>The usual match runs from Ancient to Information. A later start gives you every earlier technology. Your starting age still has discoveries to make. The final age can be the same as the first. Allow at least Medieval for Territory or Classic and Enlightenment for Wonders so Civic research can open enough cities.</p>\n");
+    body.push_str("<p>Standard stock is 200 food and 300 wood plus your empire’s bonus. Stocked adds 250 of each resource and Rich adds 500. Peace is off by default. Choose 5 or 10 minutes to build and move without attacks, attrition or captures. You can prepare missiles during peace and launch them once it ends. Fast economy doubles regular income and halves the time for research and age advances. Movement, training, construction and victory clocks keep their usual pace.</p>\n");
     body.push_str("<p>A player who is out loses their remaining cities to whoever took the last one, and everything else of theirs is removed.</p>\n");
     body.push_str("<h2 id=\"resign\">Resigning</h2>\n<p><b>Resign</b> on the pause menu gives the match up, after asking. You are out as if conquered, but with no conqueror nobody inherits your empire: your units and buildings are removed and your land is free again. A finished <a href=\"wonders.html\">wonder</a> is the one exception, since the world never loses one: it goes to the rival whose city is nearest. Resigning counts as a defeat in your match history. Computer opponents never resign.</p>\n");
 
@@ -1053,12 +1075,12 @@ fn maps(data: &Data) -> Page {
     body.push_str("<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Map</th><th>Layout</th></tr></thead>\n<tbody>\n");
     for kind in MapKind::CHOICES {
         let layout = match kind {
-            MapKind::Islands => "Each empire has an island of its own. This is the default map.",
-            MapKind::EastWest => "A channel separates the western and eastern continents, with half of the players on each.",
-            MapKind::NorthSouth => "A channel separates the northern and southern continents, with half of the players on each.",
-            MapKind::Riverlands => "Two tributaries join and flow to the sea. Ships can sail upriver from the coast. Land units can walk around the sources or row across after you build a dockyard.",
-            MapKind::InlandSea => "A continuous ring of land surrounds a central sea dotted with islands. March around the shore or take a ship across.",
-            MapKind::TwinBays => "Two bays cut into opposite coasts. The land bridge between them gives armies a short route across the mainland.",
+            MapKind::Islands => "Each empire has an island of its own. Look for coves along the coast when choosing a landing site. This is the default map.",
+            MapKind::EastWest => "A winding channel separates the western and eastern continents. It opens into a bay on each side.",
+            MapKind::NorthSouth => "A winding channel with two broad bays separates the northern and southern continents.",
+            MapKind::Riverlands => "A river with one or two sources flows to the sea. Its mouth can lie on any coast. Ships can sail upriver from the coast. Land units can walk around the sources or row across after you build a dockyard.",
+            MapKind::InlandSea => "A broad ring of land surrounds a sea with one to four islands. March around the shore or take a ship across.",
+            MapKind::TwinBays => "Two deep bays can open on the same coast, on neighbouring coasts or across the mainland from one another. Scout the ends of both bays to find a route inland.",
             MapKind::Open => "Open land.",
         };
         let _ = writeln!(
@@ -1097,6 +1119,13 @@ fn maps(data: &Data) -> Page {
         ),
         "Fish are most plentiful along the coasts.".to_owned(),
     ]));
+
+    let supplies = shared::Ruin::SUPPLIES;
+    let _ = writeln!(
+        body,
+        "<h2 id=\"ruins\">Ancient ruins</h2>\n<p>Look beyond your borders for a pair of broken stone columns. Select a land unit and right-click the ruins. The first arrival finds up to {} food and {} wood, as much as fits in storage. Scouts on Explore can detour up to 24 steps to visit discovered ruins. Walls go around known ruins. A foundation over an undiscovered site clears it without a reward. A site searched by a rival out of sight stays on your map until you see it again.</p>",
+        supplies.food, supplies.wood
+    );
 
     body.push_str("<h2 id=\"climate\">Climate</h2>\n<p>Each map has temperate grassland, snow and desert, laid out from the seed. Temperate land always lies between snow and desert, and on an islands map each island is one climate. Climate is only looks: it never changes land, water, starts or resources.</p>\n");
 
@@ -1369,7 +1398,12 @@ fn controls(data: &Data) -> Page {
         ("<kbd>~</kbd>", "Developer console, single-player only. <code>give gold 500</code>, <code>give all 1000</code>, <code>age 6</code> (or <code>age industrial</code>: that age, with all Library research up to it), <code>fog off</code> and <code>fog on</code> (the whole map shown, or the fog of war back), <code>help</code>"),
     ]));
     body.push_str("<p>Quick Battle on the main menu starts straight away with a random empire. Play Game lets you choose your empire, leader and colour, or load a saved match. In Match Setup, click the map to compare all six layouts. Choose the opening, opponents, difficulty, victory condition, building requirements and goals. After you start a custom game, Play Game remembers those choices on this device and rolls a fresh map. Select Change to pick another ruler.</p>\n");
-    body.push_str("<p id=\"saving\">A single-player match is saved from the pause menu, under a name, and carried on from there or from Play Game exactly where it was. Quick Save, on the same menu, saves at once into one save of its own, the Quick Save, and the game writes a single-player match there by itself every 5 minutes of play (Autosave in Settings switches that off) for as long as the match is still being played, so there is a save from shortly before a crash or a lost battle. There is only the one, so a new match's autosave replaces the last match's: a match to keep is saved under a name. The downloaded game keeps saves as files; the browser keeps them for the site, so a match saved in one is not in the other. The tutorial and multiplayer matches can't be saved.</p>\n");
+    body.push_str("<p id=\"saving\">Save a skirmish from the pause menu and carry on from there or from Play Game. Quick Save and the five-minute autosave share one slot. Save under a name to keep a match. Turn Autosave off in Settings. The downloaded game keeps saves as files. The browser keeps them for the site. The tutorial and multiplayer matches can't be saved.</p>\n");
+    body.push_str("<h2 id=\"campaign\">Conquest campaign</h2>\n\
+        <p>Choose Conquest on the main menu to lead one empire across the world. Hold all nine crowns to win. The Conquest victory rule in a single skirmish still requires every city.</p>\n\
+        <p>Drag the map to pan and scroll to zoom. Select a flag to see that army’s routes. Select a neighbour to preview the objective and starting forces. You can move one army through friendly territory and attack once per turn. Nearby armies reinforce both sides. Spend tribute to recruit armies or fortify provinces.</p>\n\
+        <p>Choose End turn to let your rivals act. Open Log to see what changed. If a rival invades, you can fight or let Auto defend decide the battle. Every three turns the world advances an age until Information. A battle begins in the world age and allows at most one advance. If the last missile ends it in a draw, the attack is spent. Both armies stay in place and the province stays as it was.</p>\n\
+        <p>Choose Save on the map or Save Game in a paused battle to keep a checkpoint. Open Conquest again and choose Load for named saves or Continue for the latest automatic checkpoint. Campaign saves are separate from skirmishes.</p>\n");
     Page {
         body,
         ..Page::new("Controls", "Rise of Empires controls and hotkeys.")
