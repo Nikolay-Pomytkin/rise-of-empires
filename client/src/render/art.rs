@@ -10,6 +10,7 @@ mod ahead;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use bevy::asset::{LoadState, RenderAssetUsages, UntypedAssetId};
 use bevy::ecs::system::NonSend;
@@ -552,6 +553,8 @@ pub struct ArtAssets {
 /// The two smallest sites cover the first farms, mines, camps and halls.
 /// Start with the foundation and frame. The full scaffold can come later.
 const FIRST_SITES: [u32; 2] = [2, 3];
+/// How much longer to wait for scaffolding once the town is playable.
+const SITE_GRACE: Duration = Duration::from_millis(500);
 
 /// Avoid formatting the keys every frame while a stage is arriving.
 fn scaffold_keys(footprint: u32) -> [&'static str; 3] {
@@ -1346,6 +1349,7 @@ impl ArtAssets {
         asset_server: &AssetServer,
         local: Culture,
         loading: &mut MatchArtLoading,
+        now: Duration,
     ) {
         let sheets = &self.sheets;
         let waiting = |id: UntypedAssetId| {
@@ -1376,6 +1380,20 @@ impl ArtAssets {
             settle(images, group.holds_a_match(local));
         }
         settle(&mut self.in_view, true);
+        // The player may never place a building. If only its scaffolding
+        // is late, stop waiting but keep the sprite handles downloading.
+        if pending > 0
+            && self
+                .pending
+                .get(&Group::Worksite)
+                .is_some_and(|sites| sites.len() == pending)
+        {
+            let since = *loading.sites_since.get_or_insert(now);
+            if loading.opened || now.saturating_sub(since) >= SITE_GRACE {
+                self.pending.remove(&Group::Worksite);
+                pending = 0;
+            }
+        }
         loading.observe(requests, pending);
         if !loading.waiting() && !self.after_opening.is_empty() && !sheets.jobs_queued() {
             // Keep bandwidth available for the next command. Prefetch in
@@ -2498,6 +2516,7 @@ pub struct MatchArtLoading {
     pending: usize,
     settled: usize,
     opened: bool,
+    sites_since: Option<Duration>,
 }
 
 impl MatchArtLoading {
@@ -2646,6 +2665,7 @@ fn pairs_wanted(
 /// presentation, so loading by it gives nothing away.
 #[allow(clippy::too_many_arguments)]
 pub fn load_match_cultures(
+    time: Res<Time<Real>>,
     session: NonSend<crate::session::SimSession>,
     setup: Res<crate::game_state::GameSetupData>,
     cultures: Res<crate::game_state::PlayerCultures>,
@@ -2756,8 +2776,12 @@ pub fn load_match_cultures(
     }
     // Only bookkeeping: nothing drawn changes, so don't mark the art changed.
     let mut observed = *loading;
-    art.bypass_change_detection()
-        .check_match_art(&asset_server, local, &mut observed);
+    art.bypass_change_detection().check_match_art(
+        &asset_server,
+        local,
+        &mut observed,
+        time.elapsed(),
+    );
     loading.set_if_neq(observed);
 }
 
@@ -3274,7 +3298,7 @@ mod tests {
             art.pending.clear();
             art.placed = true;
             let mut loading = MatchArtLoading::default();
-            art.check_match_art(&server, culture, &mut loading);
+            art.check_match_art(&server, culture, &mut loading, Duration::ZERO);
             assert!(!loading.waiting());
             assert!(LazyLock::get(&art.sprites[&name]).is_none());
 
@@ -3297,9 +3321,51 @@ mod tests {
             for id in all {
                 art.sheets.arrive(id.typed());
             }
-            art.check_match_art(&server, culture, &mut loading);
+            art.check_match_art(&server, culture, &mut loading, Duration::ZERO);
             assert!(LazyLock::get(&art.sprites[&name]).is_some());
         }
+    }
+
+    #[test]
+    fn stalled_scaffolding_cannot_hold_a_playable_town() {
+        let Page { mut art, server } = Page::empty();
+        let culture = Culture::European;
+        art.load_looks(
+            &[(culture, 1)],
+            &[1],
+            StartArt::FirstOrders,
+            &server,
+            &mut Assets::default(),
+        );
+        // Unregistered handles stay pending even when the asset server
+        // would answer a real request with a quick failure.
+        let late = Handle::<Image>::default().id().untyped();
+        art.pending.clear();
+        art.pending.insert(Group::Worksite, vec![late]);
+        art.placed = true;
+        let mut loading = MatchArtLoading::default();
+        let mut check = |art: &mut ArtAssets, ms| {
+            art.check_match_art(&server, culture, &mut loading, Duration::from_millis(ms));
+            loading.waiting()
+        };
+
+        // A visible worker still holds the match, however long it takes.
+        let idle = art
+            .unit(UnitType::Citizen, culture, 1)
+            .unwrap()
+            .anim(CitizenAnim::Idle)
+            .layers
+            .base
+            .id();
+        art.in_view.push(idle.untyped());
+        assert!(check(&mut art, 0));
+        assert!(check(&mut art, 3000));
+        art.sheets.arrive(idle);
+        assert!(check(&mut art, 3000));
+        assert!(check(&mut art, 3499));
+        assert!(!check(&mut art, 3500));
+        assert!(!check(&mut art, 3600));
+        assert!(art.scaffold(3, 1, false).is_some());
     }
 
     #[test]
@@ -3363,7 +3429,6 @@ mod tests {
     fn a_menu_keeps_the_last_town_briefly_but_a_pause_keeps_it_indefinitely() {
         use crate::game_state::GameState;
         use bevy::ecs::system::RunSystemOnce;
-        use std::time::Duration;
 
         let mut app = art_app();
         let world = app.world_mut();
@@ -3825,8 +3890,12 @@ mod tests {
         page.art.pending.clear();
         let mut loading = MatchArtLoading::default();
         let mut check = |page: &mut Page| {
-            page.art
-                .check_match_art(&page.server, Culture::European, &mut loading);
+            page.art.check_match_art(
+                &page.server,
+                Culture::European,
+                &mut loading,
+                Duration::ZERO,
+            );
             (loading.opening(), loading.waiting())
         };
         // It doesn't know yet which units are in view.
@@ -3871,7 +3940,7 @@ mod tests {
         page.arrive(Infantry, Walk);
         let mut loading = MatchArtLoading::default();
         page.art
-            .check_match_art(&page.server, European, &mut loading);
+            .check_match_art(&page.server, European, &mut loading, Duration::ZERO);
         assert!(!loading.waiting());
         page.art
             .load_needs(&trainer, LINGER_SECONDS + 3., &page.server, &mut layouts);
