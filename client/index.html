@@ -288,6 +288,7 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
             color: var(--gold-bright);
         }
 
+        #retry-start,
         #error-content button {
             margin-top: 1.5rem;
             padding: 0.7rem 2.2rem;
@@ -301,6 +302,7 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
             transition: background 0.2s, border-color 0.2s, color 0.2s;
         }
 
+        #retry-start:hover,
         #error-content button:hover {
             background: #1e3244;
             border-color: var(--gold);
@@ -345,6 +347,7 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
         </div>
         <div class="progress" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100"></div>
         <p id="loading-text">Charting the known world&hellip;</p>
+        <button id="retry-start" hidden onclick="location.reload()">Reload</button>
     </div>
 
     <!-- Error overlay -->
@@ -358,7 +361,10 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
         </div>
     </div>
 
-    <script type="module">
+    <!-- Listen before Trunk's deferred module can run or fail to import. -->
+    <script id="game-page">
+    (() => {
+        'use strict';
         window.addEventListener('pagehide', () => {
             const snap = window.__riseTelemetryUnload;
             if (snap && snap.url && snap.body && navigator.sendBeacon) {
@@ -368,16 +374,17 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
         });
 
         // The loading screen stays until the game has made its canvas,
-        // however long that takes: on a slow connection the download alone
-        // is minutes, and only a real failure ends it (`showError`). It
-        // says how much has arrived (`gameDownload`, counted by
-        // scripts/package-wasm.mjs), when nothing has come for a while, and
-        // when the rest is up to the computer.
+        // however long that takes. Offer a reload on a stalled start while
+        // still letting slow machines finish on their own.
         const QUIET_MS = 10000;
         const LONG_START_MS = 15000;
         const progressBar = document.querySelector('.progress');
         const loadingText = document.getElementById('loading-text');
+        const retry = document.getElementById('retry-start');
+        let started = false;
+        window.addEventListener('TrunkApplicationStarted', () => { started = true; });
         let received = -1;
+        let stage;
         let changed = performance.now();
         const touchOnly = document.getElementById('touch-only');
         touchOnly.hidden = !window.gameMayLoad;
@@ -389,6 +396,7 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
         const checkLoading = setInterval(() => {
             if (document.querySelector('canvas')) {
                 clearInterval(checkLoading);
+                retry.hidden = true;
                 document.getElementById('loading').classList.add('hidden');
                 return;
             }
@@ -397,22 +405,38 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
             if (!game) {
                 return;
             }
-            const percent = Math.floor(100 * game.received / game.total);
-            if (game.received !== received) {
+            // A part can still be retrying after every byte arrived once.
+            let next;
+            if (!game.verified) {
+                next = game.received < game.total ? 'download' : 'verify';
+            } else if (started) {
+                next = 'graphics';
+            } else {
+                next = window.wasmBindings ? 'start' : 'scripts';
+            }
+            const percent = game.verified ? 100 : Math.min(99, Math.floor(100 * game.received / game.total));
+            if (game.received !== received || stage !== next) {
+                stage = next;
                 received = game.received;
                 changed = performance.now();
                 progressBar.style.setProperty('--arrived', `${percent}%`);
                 progressBar.setAttribute('aria-valuenow', String(percent));
             }
-            const all = received === game.total;
-            progressBar.classList.toggle('counting', !all);
-            progressBar.classList.toggle('starting', all);
+            progressBar.classList.toggle('counting', !game.verified);
+            progressBar.classList.toggle('starting', game.verified);
             const quiet = performance.now() - changed;
-            const text = all
-                ? (quiet < LONG_START_MS ? 'Starting the game\u2026' : 'Starting the game\u2026 A slower computer can take a minute.')
-                : `${quiet < QUIET_MS ? 'Charting the known world' : 'Waiting for the connection'}\u2026 ${percent}%`;
+            const slow = stage !== 'download' && quiet >= LONG_START_MS;
+            const message = {
+                download: `${quiet < QUIET_MS ? 'Charting the known world' : 'Waiting for the connection'}\u2026 ${percent}%`,
+                verify: 'Checking game files\u2026',
+                scripts: 'Loading game scripts\u2026',
+                start: 'Starting the game\u2026',
+                graphics: 'Preparing graphics\u2026',
+            };
+            const text = message[stage] + (slow ? ' You can keep waiting or reload.' : '');
             if (loadingText.textContent !== text) {
                 loadingText.textContent = text;
+                retry.hidden = !slow;
             }
         }, 100);
 
@@ -437,6 +461,7 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
             window.addEventListener('keydown', goFullscreen);
         };
         const goFullscreen = (event) => {
+            if (event.target === retry) return;
             // Esc never counts as asking (and is how a player says no), and
             // a modifier on its own (Cmd+Tab back into the tab) isn't one
             // the browser takes as asking either.
@@ -537,6 +562,18 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
         // a generic compilation error afterwards.
         let downloadError;
         let errorBeacons = 0;
+        // A failed static import never reaches Trunk's startup handler.
+        // A script element's error event only reaches us in capture.
+        window.addEventListener('error', event => {
+            const script = event.target;
+            if (script?.tagName === 'SCRIPT' && script.type === 'module'
+                && script.textContent.includes('TrunkApplicationStarted')) {
+                showError('A game script failed to load. Reload to try again.');
+            }
+        }, true);
+        window.addEventListener('TrunkApplicationStartupFailed', event => {
+            showError(event.detail?.error?.message || 'The game could not start. Reload to try again.');
+        });
         window.addEventListener('game-download-error', event => {
             downloadError = event.detail;
             showError(downloadError);
@@ -548,6 +585,7 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
         }
 
         window.addEventListener('error', (event) => {
+            if (event.target !== window) return;
             console.error('Game error:', event.error);
             // Without an error of its own it is the browser's remark (a
             // resize it reports late, say), not something the game threw.
@@ -555,6 +593,7 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
         });
 
         window.addEventListener('unhandledrejection', (event) => {
+            if (document.getElementById('error-overlay').classList.contains('visible')) return;
             console.error('Unhandled promise rejection:', event.reason);
             fail(String(event.reason || 'An unexpected error occurred.'), event.reason, true);
         });
@@ -617,6 +656,8 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
             if (overlay.classList.contains('visible')) {
                 return;
             }
+            clearInterval(checkLoading);
+            retry.hidden = true;
             document.getElementById('loading').classList.add('hidden');
             document.getElementById('error-title').textContent = title;
             document.getElementById('error-message').textContent = message;
@@ -675,6 +716,7 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
             });
             navigator.sendBeacon(url, body);
         }
+    })();
     </script>
 </body>
 </html>

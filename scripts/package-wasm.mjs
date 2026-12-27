@@ -1,7 +1,7 @@
 // Post-process a finished Trunk site, not `trunk serve`. The pieces are
 // byte ranges of ONE linked module, not independently executable programs.
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -27,7 +27,7 @@ const pagesLimit = 25 * MiB;
 // Where the page has a question first (`gameMayLoad`, in client/index.html),
 // nothing is asked for until it is answered.
 export function downloadGame(parts, { tries = 6, pause = 1000, patience = 20000 } = {}) {
-  const game = { received: 0, total: 0, error: null, response: null };
+  const game = { received: 0, total: 0, verified: false, error: null, response: null };
   for (const { size } of parts) game.total += size;
   const arrived = parts.map(() => 0);
   const asking = new Set();
@@ -110,7 +110,11 @@ export function downloadGame(parts, { tries = 6, pause = 1000, patience = 20000 
     }
     throw new Error(`${message} ${error.message}`);
   }).finally(() => {
-    if (--left === 0) clearInterval(watch);
+    if (--left === 0) {
+      clearInterval(watch);
+      // received is a high-water mark and can include a damaged copy.
+      game.verified = !game.error;
+    }
   }));
   // Each is waited for in its turn below.
   for (const load of loads) load.catch(() => {});
@@ -147,6 +151,40 @@ function chunkedHtml(html, filename, parts) {
     throw new Error(`Unexpected Trunk WASM preload or initializer for ${url}`);
   }
   return html;
+}
+
+// wasm-bindgen reuses snippet paths even when the JS changes. A browser
+// with an older copy then rejects the new page's integrity check. Move the
+// entry module and its relative imports together, preserving the bytes Trunk
+// signed and the URLs that picture workers derive from import.meta.url.
+function versionScripts(dir) {
+  if (!existsSync(join(dir, "snippets"))) return;
+  const entries = readdirSync(dir).filter(name => /^client-[\da-f]+\.js$/.test(name));
+  if (entries.length !== 1) throw new Error("Expected one Trunk entry script in play/");
+  const [entry] = entries;
+  const index = join(dir, "index.html");
+  const html = readFileSync(index, "utf8");
+  if (!html.includes(`/play/${entry}`) || !html.includes("/play/snippets/")) {
+    throw new Error("Unexpected Trunk script paths in play/index.html");
+  }
+
+  const hash = createHash("sha256");
+  function add(path) {
+    const file = join(dir, path);
+    if (statSync(file).isDirectory()) {
+      for (const name of readdirSync(file).sort()) add(`${path}/${name}`);
+    } else {
+      hash.update(path).update("\0").update(createHash("sha256").update(readFileSync(file)).digest());
+    }
+  }
+  add(entry);
+  add("snippets");
+  const version = `client-${hash.digest("hex").slice(0, 16)}`;
+  mkdirSync(join(dir, version));
+  for (const name of [entry, "snippets"]) renameSync(join(dir, name), join(dir, version, name));
+  writeFileSync(index, html
+    .replaceAll(`/play/${entry}`, `/play/${version}/${entry}`)
+    .replaceAll("/play/snippets/", `/play/${version}/snippets/`));
 }
 
 export function checkSite(directory) {
@@ -204,7 +242,7 @@ export function packageWasm(site, partMiB) {
   if (!bytes.subarray(0, 8).equals(Buffer.from("0061736d01000000", "hex"))) {
     throw new Error(`Invalid WASM header: ${filename}`);
   }
-  // No loader changes below the cap unless explicitly testing smaller parts.
+  // Only split the Wasm above the cap unless testing smaller parts.
   const limit = Number(partMiB ?? (bytes.length > pagesLimit ? 12 : 25));
   if (!Number.isInteger(limit) || limit < 1 || limit > 25) {
     throw new Error("WASM_PART_MIB must be an integer from 1 to 25");
@@ -229,6 +267,7 @@ export function packageWasm(site, partMiB) {
     writeFileSync(index, html);
     unlinkSync(wasm);
   }
+  versionScripts(dir);
   checkSite(site);
   return { wasm, size: bytes.length, count: Math.ceil(bytes.length / step) };
 }
