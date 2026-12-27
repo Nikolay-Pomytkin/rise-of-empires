@@ -871,15 +871,11 @@ pub fn work_system(
         player.storage = storage.get(&id).copied().unwrap_or_default();
         let mods = modifiers.get(player.id);
         let mut tribute = mods.tribute;
-        if let Some(rates) = encounter
+        if let Some(supplies) = encounter
             .as_ref()
-            .and_then(|battle| battle.supplies.as_ref())
+            .and_then(|battle| battle.supplies_for(player.id))
         {
-            match player.id {
-                PlayerId::PLAYER_1 => tribute.add(&rates[0]),
-                PlayerId::PLAYER_2 => tribute.add(&rates[1]),
-                _ => {}
-            }
+            tribute.add(supplies);
         }
         if mods.tax_percent > 0 {
             let held = land.get(&player.id).copied().unwrap_or(0);
