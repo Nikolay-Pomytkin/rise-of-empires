@@ -53,14 +53,15 @@ wasm-bindgen = { workspace = true }
 # with the browser backend (`crypto.getRandomValues`).
 getrandom = { version = "0.3", features = ["wasm_js"] }
 
-# Desktop: the cryptography behind `wss://`. The browser brings its own.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+dirs = "7"
 # Stream the score on desktop. The browser plays the same assets with Web Audio.
 rodio = { version = "0.22", default-features = false, features = ["playback", "mp3"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# Native WebSockets and ureq share the same Rustls provider.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 # One small request at startup: is a newer version out? (src/update.rs)
 # And the account's and the match history's requests (src/http.rs).
-ureq = { version = "3.5", default-features = false, features = ["rustls"] }
+ureq = { version = "3.6", default-features = false, features = ["rustls"] }
 # The account's key: random bytes from the system (src/account.rs). The
 # browser has its own (`crypto.getRandomValues`).
 getrandom = "0.3"
@@ -90,9 +91,6 @@ features = [
     "png",
 ]
 
-[target.'cfg(all(not(target_arch = "wasm32"), target_os = "linux"))'.dependencies]
-dirs = "5.0"
-
 [target.'cfg(all(not(target_arch = "wasm32"), target_os = "linux"))'.dependencies.bevy]
 workspace = true
 default-features = false
@@ -115,9 +113,6 @@ features = [
     "webp",
     "png",
 ]
-
-[target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "linux")))'.dependencies]
-dirs = "5.0"
 
 [target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "linux")))'.dependencies.bevy]
 workspace = true

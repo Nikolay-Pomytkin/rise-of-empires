@@ -166,6 +166,8 @@ struct Coming {
     path: String,
     held: Weak<StrongHandle>,
     wanted: Wanted,
+    /// Spare poses of the opening workers, unless actually in use.
+    stagger: bool,
     stage: Stage,
 }
 
@@ -214,6 +216,7 @@ impl Sheets {
                 path: path.to_owned(),
                 held,
                 wanted: Wanted::default(),
+                stagger: false,
                 stage: Stage::Asked,
             });
         }
@@ -287,12 +290,47 @@ impl Sheets {
         self.paths.retain(|_, sheet| held(sheet));
     }
 
-    /// Fetch the sheets wanted soonest, by `load`.
-    pub fn fetch(&mut self, mut load: impl FnMut(&str) -> Handle<SheetFile>) {
+    /// Spare poses of these citizens leave room for the first order. New
+    /// units that join the game later use the ordinary limit.
+    pub fn stagger_opening(&mut self, citizen: impl Fn(AssetId<Image>) -> bool) {
+        for sheet in &mut self.coming {
+            sheet.stagger |= citizen(sheet.id);
+        }
+    }
+
+    /// Leave bandwidth for workers before speculating on unbuilt buildings.
+    /// A missing reply cannot hold this up once the last jobs are on the way.
+    pub fn jobs_queued(&self) -> bool {
+        self.coming
+            .iter()
+            .any(|sheet| sheet.stagger && matches!(sheet.stage, Stage::Asked))
+    }
+
+    /// A chosen workplace needs its worker as soon as it finishes. Its
+    /// base and team colour can use the normal slots during construction.
+    pub fn expect_job(&mut self, base: AssetId<Image>, team: Option<AssetId<Image>>) {
+        for sheet in &mut self.coming {
+            if sheet.id == base || Some(sheet.id) == team {
+                sheet.stagger = false;
+            }
+        }
+    }
+
+    /// Fetch the sheets wanted soonest, by `load`. A displayed pose or a
+    /// file the match waits for always goes straight through.
+    pub fn fetch(&mut self, opening: bool, mut load: impl FnMut(&str) -> Handle<SheetFile>) {
         // Stable: among those wanted as soon, first asked, first served.
         self.coming.sort_by_key(|sheet| sheet.wanted);
-        let under_way = |sheet: &&Coming| !matches!(sheet.stage, Stage::Asked);
-        let mut places = AT_ONCE.saturating_sub(self.coming.iter().filter(under_way).count());
+        let mut places = AT_ONCE;
+        let mut spare = if opening { 0 } else { 2_usize };
+        for sheet in &self.coming {
+            if !matches!(sheet.stage, Stage::Asked) {
+                places = places.saturating_sub(1);
+                if sheet.stagger {
+                    spare = spare.saturating_sub(1);
+                }
+            }
+        }
         for sheet in &mut self.coming {
             if !matches!(sheet.stage, Stage::Asked) {
                 continue;
@@ -300,6 +338,12 @@ impl Sheets {
             if sheet.wanted > Wanted::First {
                 if places == 0 {
                     break;
+                }
+                if sheet.stagger && sheet.wanted > Wanted::Next {
+                    if spare == 0 {
+                        continue;
+                    }
+                    spare -= 1;
                 }
                 places -= 1;
             }
@@ -595,10 +639,14 @@ mod tests {
 
         /// Fetch what is due, and have all of it come.
         fn fetch(&mut self) -> Vec<String> {
+            self.fetch_during(false)
+        }
+
+        fn fetch_during(&mut self, opening: bool) -> Vec<String> {
             let from = self.fetched.len();
             let files = self.files.get_handle_provider();
             let fetched = &mut self.fetched;
-            self.sheets.fetch(|path| {
+            self.sheets.fetch(opening, |path| {
                 let file = files.reserve_handle().typed::<SheetFile>();
                 fetched.push((path.to_owned(), file.clone()));
                 file
@@ -727,6 +775,46 @@ mod tests {
     }
 
     #[test]
+    fn the_first_order_overtakes_spare_poses_and_the_rest_keep_coming() {
+        let mut page = Page::new();
+        let opening =
+            ["idle", "chop", "row", "mine", "pick", "fall"].map(|name| page.sheets.ask(name));
+        page.sheets
+            .stagger_opening(|id| opening.iter().any(|sheet| sheet.id() == id));
+        page.sheets.rank(|id| {
+            if id == opening[0].id() {
+                Wanted::First
+            } else {
+                Wanted::Soon
+            }
+        });
+        assert_eq!(page.fetch_during(true), ["idle"]);
+        page.sheets.decode(&mut page.images, || false);
+        assert!(page.fetch_during(true).is_empty());
+        // A visible miner gets both layers without waiting behind other jobs.
+        assert_eq!(page.fetch(), ["chop", "row"]);
+        assert!(page.fetch().is_empty());
+        page.sheets.rank(|id| {
+            if id == opening[3].id() || id == opening[4].id() {
+                Wanted::Now
+            } else {
+                Wanted::Soon
+            }
+        });
+        assert_eq!(page.fetch(), ["mine", "pick"]);
+        let recruit = page.sheets.ask("recruit");
+        assert_eq!(page.fetch(), ["recruit"]);
+        page.sheets.decode(&mut page.images, || false);
+        assert!(page.come(&recruit));
+        assert!(page.sheets.jobs_queued());
+        assert_eq!(page.fetch(), ["fall"]);
+        assert!(!page.sheets.jobs_queued());
+        page.sheets.decode(&mut page.images, || false);
+        assert!(page.sheets.all_here());
+        assert!(opening.iter().all(|image| page.come(image)));
+    }
+
+    #[test]
     fn what_is_in_view_comes_first_even_when_it_is_asked_for_last() {
         let mut page = Page::new();
         let last = AT_ONCE + 23;
@@ -807,7 +895,7 @@ mod tests {
         page.sheets.rank(|_| Wanted::Now);
         let files = page.files.get_handle_provider();
         let mut fetched = Vec::new();
-        page.sheets.fetch(|_| {
+        page.sheets.fetch(false, |_| {
             fetched.push(files.reserve_handle().typed::<SheetFile>());
             fetched.last().unwrap().clone()
         });
@@ -834,7 +922,7 @@ mod tests {
         page.sheets.watching = true;
         let handle = page.sheets.ask("a.png");
         let file = page.files.reserve_handle();
-        page.sheets.fetch(|_| file.clone());
+        page.sheets.fetch(false, |_| file.clone());
         let decoded = |file: Vec<u8>| SheetFile::Decoded(Decoded::from_file(file).unwrap());
         page.files.insert(file.id(), decoded(sheet())).unwrap();
         page.sheets

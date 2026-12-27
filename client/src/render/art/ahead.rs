@@ -24,12 +24,30 @@ impl ArtAssets {
         files
     }
 
-    /// Their citizens at any work, and falling: the match is held for these as
-    /// well.
-    pub fn work_files(&self, culture: Culture) -> Vec<String> {
+    /// What the first builders need besides standing and walking.
+    pub fn builder_files(&self, culture: Culture, first_orders: bool) -> Vec<String> {
         let mut files = self.citizen_files(culture, |anim| {
-            !matches!(anim, CitizenAnim::Idle | CitizenAnim::Walk)
+            CitizenAnim::FIRST_ORDERS.contains(&anim)
+                && !matches!(anim, CitizenAnim::Idle | CitizenAnim::Walk)
         });
+        // The tutorial still waits for every job. It doesn't wait for a site.
+        if !first_orders {
+            files.extend(self.work_files(culture));
+            return files;
+        }
+        let sites = self.catalog.worksites.iter().filter(|(name, _)| {
+            FIRST_SITES
+                .iter()
+                .any(|&tiles| scaffold_keys(tiles)[..2].contains(&name.as_str()))
+        });
+        files.extend(sites.flat_map(|(_, def)| files_of(def)));
+        files
+    }
+
+    /// Jobs beyond building, and falling. Fetch these after the first orders.
+    pub fn work_files(&self, culture: Culture) -> Vec<String> {
+        let mut files =
+            self.citizen_files(culture, |anim| !CitizenAnim::FIRST_ORDERS.contains(&anim));
         let citizen = self.first_citizen(culture);
         let fall = citizen.and_then(|def| Some((def, casualty_clips().get(&def.sheet)?)));
         files.extend(fall.into_iter().flat_map(|(def, clip)| {
@@ -94,6 +112,7 @@ impl ArtAssets {
             .map(building_art)
             .collect();
         let mut names: Vec<String> = wanted_looks(
+            &[],
             &self.catalog.bases,
             &[(culture, 1)],
             &self.era_keys,
@@ -161,7 +180,10 @@ mod tests {
     /// Whatever a match asks for as it opens, by the names it asks with.
     #[test]
     fn a_match_waits_for_no_file_that_is_not_listed() {
-        for culture in Culture::ALL {
+        for (culture, start) in Culture::ALL
+            .into_iter()
+            .flat_map(|c| [(c, StartArt::Town), (c, StartArt::FirstOrders)])
+        {
             let mut app = art_app();
             let world = app.world_mut();
             let server = world.resource::<AssetServer>().clone();
@@ -176,11 +198,11 @@ mod tests {
                 .iter()
                 .cloned()
                 .chain(art.climate_files(&on_map))
-                .chain(art.work_files(culture))
+                .chain(art.builder_files(culture, start == StartArt::FirstOrders))
                 .collect();
             let later: HashSet<String> = art.building_files(culture).into_iter().collect();
 
-            art.load_looks(&[(culture, 1)], &[1], true, &server, &mut layouts);
+            art.load_looks(&[(culture, 1)], &[1], start, &server, &mut layouts);
             art.load_biomes(&on_map, &server);
             let mut waits = 0;
             for id in art.pending.values().flatten() {

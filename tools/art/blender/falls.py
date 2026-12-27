@@ -3,6 +3,7 @@
 blender -b --factory-startup -P tools/art/blender/falls.py -- target/falls
 python3 tools/art/blender/falls.py target/falls
 
+Append rig keys after the folder on both commands for a partial bake.
 Keep these separate from the looping clips so a rebake never changes their
 density, atlas layout or stride. Only visible land casualties use them.
 """
@@ -74,7 +75,7 @@ class Motion:
         fall(self.actor, phase * FRAMES / (FRAMES - 1), self.mounted)
 
 
-def render(folder):
+def render(folder, only):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import army
     import heading_grid
@@ -91,7 +92,11 @@ def render(folder):
     rigs.update(art.ERA_CITIZENS)
     for culture, cls in art.CITIZENS.items():
         rigs["citizen" + ("" if culture == "european" else "_" + culture)] = cls
+    if only - rigs.keys():
+        raise ValueError(f"Unknown land rigs: {sorted(only - rigs.keys())}")
     for key, cls in rigs.items():
+        if only and key not in only:
+            continue
         out = folder / key
         out.mkdir(parents=True, exist_ok=True)
         stamp = out / "meta.json"
@@ -126,13 +131,16 @@ def render(folder):
         )
 
 
-def pack(folder):
+def pack(folder, only):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     import post
 
     index = {}
-    for stamp in sorted(folder.glob("*/meta.json")):
-        key = stamp.parent.name
+    stamps = {p.parent.name: p for p in folder.glob("*/meta.json")}
+    if only - stamps.keys():
+        raise ValueError(f"Missing renders: {sorted(only - stamps.keys())}")
+    for key in sorted(only or stamps):
+        stamp = stamps[key]
         data = post.citizen_sheets(
             str(folder), key, json.loads(stamp.read_text()), 1, DENSITY
         )
@@ -142,13 +150,17 @@ def pack(folder):
         index[data["sheet"]] = clip
     if not index:
         raise ValueError(f"No completed rigs in {folder}")
-    (Path(post.ASSETS) / "data/falls.json").write_text(
-        json.dumps(index, indent=2) + "\n"
-    )
+    manifest = Path(post.ASSETS) / "data/falls.json"
+    if only:
+        index = {**json.loads(manifest.read_text()), **index}
+    # Keep the full bake's rig order even when only a subset was replaced.
+    ordered = sorted(index, key=lambda sheet: sheet.partition("_{anim}")[0])
+    manifest.write_text(json.dumps({key: index[key] for key in ordered}, indent=2) + "\n")
 
 
 if __name__ == "__main__":
     if "--" in sys.argv:
-        render(Path(sys.argv[sys.argv.index("--") + 1]))
+        folder, *keys = sys.argv[sys.argv.index("--") + 1:]
+        render(Path(folder), set(keys))
     else:
-        pack(Path(sys.argv[1]))
+        pack(Path(sys.argv[1]), set(sys.argv[2:]))

@@ -194,10 +194,17 @@ struct Prey {
 impl<'a> Turn<'a> {
     /// What a warship at `tier` with this many `hit_points` is worth to a
     /// player with these `modifiers`.
-    fn might(&self, unit: UnitType, tier: u8, hit_points: u32, modifiers: &Modifiers) -> Might {
+    fn might(
+        &self,
+        owner: PlayerId,
+        unit: UnitType,
+        tier: u8,
+        hit_points: u32,
+        modifiers: &Modifiers,
+    ) -> Might {
         let defs = &self.rules.data.unit_defs;
         let (Some(def), Some(usual)) = (
-            defs.for_tier(unit, tier),
+            defs.for_player(owner, unit, tier),
             defs.for_tier(UnitType::Warship, tier),
         ) else {
             return Might::default();
@@ -215,14 +222,21 @@ impl<'a> Turn<'a> {
 
     fn might_of(&self, ships: &[&UnitView]) -> Might {
         let modifiers = self.modifiers();
-        let might = |u: &&UnitView| self.might(u.unit_type, u.tier, u.hit_points, &modifiers);
+        let might =
+            |u: &&UnitView| self.might(u.owner, u.unit_type, u.tier, u.hit_points, &modifiers);
         ships.iter().map(might).sum()
     }
 
     /// The same for a ship of either kind in good repair.
-    fn might_of_a_new(&self, unit: UnitType, tier: u8, modifiers: &Modifiers) -> Might {
-        let def = self.rules.data.unit_defs.for_tier(unit, tier);
-        self.might(unit, tier, def.map_or(0, |def| def.hp), modifiers)
+    fn might_of_a_new(
+        &self,
+        owner: PlayerId,
+        unit: UnitType,
+        tier: u8,
+        modifiers: &Modifiers,
+    ) -> Might {
+        let def = self.rules.data.unit_defs.for_player(owner, unit, tier);
+        self.might(owner, unit, tier, def.map_or(0, |def| def.hp), modifiers)
     }
 
     /// Its rivals' warships that it knows of: those in sight, and of those it
@@ -239,7 +253,7 @@ impl<'a> Turn<'a> {
                 owner: u.owner,
                 id: Some(u.id),
                 at: u.point(),
-                might: self.might(u.unit_type, u.tier, u.hit_points, &plain),
+                might: self.might(u.owner, u.unit_type, u.tier, u.hit_points, &plain),
             });
         let gone = self
             .view
@@ -250,7 +264,7 @@ impl<'a> Turn<'a> {
                 owner: s.owner,
                 id: None,
                 at: s.point(),
-                might: self.might_of_a_new(s.unit_type, s.tier, &plain),
+                might: self.might_of_a_new(s.owner, s.unit_type, s.tier, &plain),
             });
         in_sight.chain(gone).collect()
     }
@@ -327,7 +341,7 @@ impl<'a> Turn<'a> {
         // On paper: in good repair, with those on order.
         let have = self.count_units(UnitType::Warship);
         let tier = modifiers.tier(UnitType::Warship);
-        let each = self.might_of_a_new(UnitType::Warship, tier, &modifiers);
+        let each = self.might_of_a_new(self.player, UnitType::Warship, tier, &modifiers);
         let ours: Might = (0..have).map(|_| each).sum();
         let outbuilt = !ours.beats(self.strongest_rival_fleet(), TAKES_ON);
         let share = if outbuilt { MOST_AT_SEA } else { share };
@@ -552,7 +566,7 @@ impl<'a> Turn<'a> {
     /// How far a ship of its own shoots, in tiles.
     fn reach_of(&self, ship: &UnitView) -> f32 {
         let defs = &self.rules.data.unit_defs;
-        let def = defs.for_tier(ship.unit_type, ship.tier);
+        let def = defs.for_player(ship.owner, ship.unit_type, ship.tier);
         def.map_or(0., |def| def.attack_range)
     }
 

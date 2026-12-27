@@ -46,6 +46,7 @@ pub struct GameSetupData {
     pub color: u8,
     /// How the match is won.
     pub victory: VictoryCondition,
+    pub rules: shared::MatchRules,
     /// Whether buildings ask for what they require (a wonder's farms,
     /// cities or army: `shared::Requirement`). On unless switched off.
     pub requirements: bool,
@@ -114,6 +115,7 @@ impl Default for GameSetupData {
             opening: Opening::Random,
             color: 0,
             victory: VictoryCondition::default(),
+            rules: shared::MatchRules::default(),
             requirements: true,
             goals: true,
             seed: random_u64(),
@@ -151,6 +153,7 @@ impl GameSetupData {
             map: self.map,
             opening: self.opening,
             victory: self.victory,
+            rules: self.rules,
             requirements: self.requirements,
             goals: self.goals,
             rulers: ruler.into_iter().map(Some).collect(),
@@ -555,6 +558,7 @@ pub(crate) fn handle_pause_input(
         && placement.catalog_focus.is_none()
         && placement.research_tree.is_none()
         && input.armed.is_none()
+        && input.missile.is_none()
         && input.right_press.is_none()
         && !console.open
         && !chat.open

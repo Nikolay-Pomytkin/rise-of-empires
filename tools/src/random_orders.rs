@@ -92,6 +92,8 @@ fn name(command: &GameCommand) -> &'static str {
         GameCommand::UpgradeGate { .. } => "UpgradeGate",
         GameCommand::CancelFoundation { .. } => "CancelFoundation",
         GameCommand::Queue { .. } => "Queue",
+        GameCommand::PrepareMissile { .. } => "PrepareMissile",
+        GameCommand::LaunchMissile { .. } => "LaunchMissile",
         GameCommand::Raid { .. } => "Raid",
         GameCommand::Cover { .. } => "Cover",
     }
@@ -517,7 +519,15 @@ impl View<'_> {
                 units: self.crowd(dice, me, any),
                 order: self.waiting(dice, me),
             },
-            205..=215 => GameCommand::Raid {
+            205..=207 => GameCommand::PrepareMissile {
+                silo: self.building(dice, me, |b| b == BuildingType::MissileSilo),
+            },
+            208..=210 => GameCommand::LaunchMissile {
+                silo: self.building(dice, me, |b| b == BuildingType::MissileSilo),
+                target: self.tile(dice, me).into(),
+                confirm_final: dice.one_in(2),
+            },
+            211..=215 => GameCommand::Raid {
                 bases: self.airfields(dice, me),
                 target_x,
                 target_z,

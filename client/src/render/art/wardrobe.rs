@@ -3,9 +3,9 @@
 
 use std::collections::HashSet;
 
-use shared::{Culture, UnitType};
+use shared::{Culture, SignatureArt, UnitType};
 
-use super::{era_key, looks, unit_art, CitizenArt};
+use super::{era_key, looks, unit_art, CitizenArt, UnitLook};
 
 /// The looks of citizens and all other units, by manifest name
 /// (`citizen_asian`, `archer_industrial`).
@@ -20,6 +20,9 @@ pub(super) struct Wardrobe {
     /// The places in `looks` to try, best first ([`looks`]), for every unit
     /// in every culture and era ([`Self::row`]).
     tries: Vec<[Option<u16>; 4]>,
+    /// Signature looks have no regional fallbacks. Resolve their sheet
+    /// indices once, outside the per-unit drawing and prefetch loops.
+    signatures: [Option<u16>; SignatureArt::ALL.len()],
     /// How many eras there are.
     eras: usize,
 }
@@ -35,16 +38,20 @@ impl Wardrobe {
     ) -> Self {
         let mut names: Vec<&String> = names.into_iter().collect();
         names.sort_unstable();
-        let place = |name: &String| {
-            let place = names.binary_search(&name).ok()?;
+        let place = |name: &str| {
+            let place = names.binary_search_by(|s| s.as_str().cmp(name)).ok()?;
             u16::try_from(place).ok()
         };
         let units = UnitType::ALL.len() * Culture::ALL.len() * (eras.len() + 1);
         let mut wardrobe = Self {
             looks: Vec::new(),
             tries: vec![[None; 4]; units],
+            signatures: [None; SignatureArt::ALL.len()],
             eras: eras.len(),
         };
+        for model in SignatureArt::ALL {
+            wardrobe.signatures[model as usize] = place(model.key());
+        }
         for unit in UnitType::ALL {
             let name = match unit {
                 UnitType::Citizen => "citizen",
@@ -57,7 +64,7 @@ impl Wardrobe {
                 for era in 0..=eras.len() as u8 {
                     let wanted = looks(name, culture, era_key(eras, era), own);
                     let row = wardrobe.row(unit, culture, era);
-                    let places = wanted.iter().filter_map(place);
+                    let places = wanted.iter().filter_map(|name| place(name));
                     for (at, place) in wardrobe.tries[row].iter_mut().zip(places) {
                         *at = Some(place);
                     }
@@ -77,8 +84,14 @@ impl Wardrobe {
     }
 
     /// The best look of `unit` that is loaded.
-    pub(super) fn worn(&self, unit: UnitType, culture: Culture, era: u8) -> Option<&CitizenArt> {
-        self.worn_look(unit, culture, era).map(|(_, look)| look)
+    pub(super) fn worn(
+        &self,
+        unit: UnitType,
+        culture: Culture,
+        look: impl Into<UnitLook>,
+    ) -> Option<&CitizenArt> {
+        self.worn_look(unit, culture, look.into())
+            .map(|(_, look)| look)
     }
 
     /// Also give the actual manifest name, even for a fallback look.
@@ -86,8 +99,16 @@ impl Wardrobe {
         &self,
         unit: UnitType,
         culture: Culture,
-        era: u8,
+        look: UnitLook,
     ) -> Option<(&str, &CitizenArt)> {
+        let era = match look {
+            UnitLook::Era(era) => era,
+            UnitLook::Signature(key) => {
+                let place = self.signatures[key as usize]?;
+                let (name, art) = &self.looks[usize::from(place)];
+                return Some((name, art.as_ref()?));
+            }
+        };
         let tries = self.tries.get(self.row(unit, culture, era))?;
         tries.iter().flatten().find_map(|&place| {
             let (name, look) = &self.looks[usize::from(place)];
@@ -98,8 +119,9 @@ impl Wardrobe {
     fn find(&mut self, name: &str) -> Option<&mut Option<CitizenArt>> {
         let place = self
             .looks
-            .binary_search_by(|(look, _)| look.as_str().cmp(name));
-        Some(&mut self.looks[place.ok()?].1)
+            .binary_search_by(|(look, _)| look.as_str().cmp(name))
+            .ok()?;
+        Some(&mut self.looks[place].1)
     }
 
     /// The look called `name`, made by `load` if it isn't loaded. `None` if
@@ -182,11 +204,27 @@ mod tests {
             |number| number % 3 == 2,
         ];
         let mut worn = HashSet::new();
+        let empires = sim::load_empire_data();
         for is_loaded in loaded {
             let mut wardrobe = wardrobe(&catalog);
             for (number, name) in names.iter().enumerate() {
                 if is_loaded(number) {
                     wardrobe.load(name, || look(number)).unwrap();
+                }
+            }
+            for empire in empires.all_empires() {
+                for spec in &empire.unique_units {
+                    let model = spec.art;
+                    let kind = spec.replaces;
+                    let expected = names
+                        .iter()
+                        .position(|name| name.as_str() == model.key())
+                        .unwrap();
+                    let found = wardrobe
+                        .worn(kind, empire.culture, UnitLook::Signature(model))
+                        .map(|art| art.directions);
+                    assert_eq!(found, is_loaded(expected).then_some(expected));
+                    worn.extend(found);
                 }
             }
             for unit in UnitType::ALL {

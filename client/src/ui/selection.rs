@@ -102,6 +102,17 @@ pub fn ui_selection_panel(
         .map(|entity| {
             let culture = cultures.of(entity.owner);
             let shown = shown_as(entity);
+            if let (EntityType::Unit(unit), Some(info)) = (shown, session.info.as_ref()) {
+                if let crate::session::UnitLook::Signature(key) = info.unit_look(entity.owner, unit)
+                {
+                    let layers = art.as_ref()?.signature_portrait(key)?;
+                    return Some(theme::Portrait::register(
+                        &mut contexts,
+                        layers,
+                        entity.owner,
+                    ));
+                }
+            }
             // Resolve by the selected owner's tier, including in replays.
             // Looking up an icon starts its download on the web. Let the
             // medallion show the compass until it arrives.
@@ -761,7 +772,7 @@ impl Card {
             below.push(Row::Progress(done));
         }
         let report = match &lines.stats {
-            Some(Stats::Unit(stats)) if stats.attack > 0 => {
+            Some(Stats::Unit(stats, _)) if stats.attack > 0 => {
                 below.push(Row::Traits(*stats));
                 None
             }
@@ -865,6 +876,12 @@ impl Card {
                     false,
                 );
             }
+            if matches!(self.stats, Some(Stats::Unit(_, Some(_)))) {
+                theme::paint_signature(
+                    ui.painter(),
+                    Rect::from_center_size(center, vec2(side, side)),
+                );
+            }
             left += side + 10.0;
         }
         let top = head.center().y - self.words() / 2.0;
@@ -921,7 +938,10 @@ fn merchant_line(session: &SimSession, entity: &EntitySnapshot) -> Option<String
         .copied()
         .unwrap_or(0);
     let percent = shared::merchant_percent(at_home, mods.tax_percent, bonus);
-    let per_minute = def.per_minute * percent / 100;
+    let ticks = u64::from(session.tick_rate.max(1)) * 60;
+    let milli = u64::from(def.per_minute) * 1000 * u64::from(percent) / 100 / ticks;
+    let per_minute =
+        mods.worker_income(milli * u64::from(info.setup().rules.income_factor()), ticks);
     Some(format!(
         "Camped at the {} · {per_minute} {} a minute",
         def.name.to_lowercase(),
@@ -979,7 +999,8 @@ fn trade_line(
         .owner
         .and_then(|owner| snapshot.players.iter().find(|p| p.id == owner))
         .map_or(0, |player| info.modifiers(player, snapshot).trade_bonus);
-    let pay = shared::paid_per_trip(shared::route_tiles(home, away), bonus);
+    let pay = shared::paid_per_trip(shared::route_tiles(home, away), bonus)
+        * info.setup().rules.income_factor();
     let city = |(x, z)| {
         entity
             .owner
@@ -1213,7 +1234,7 @@ fn unit_traits(ui: &mut egui::Ui, def: &UnitStats) {
 }
 
 enum Stats {
-    Unit(UnitStats),
+    Unit(UnitStats, Option<String>),
     Building(String),
 }
 
@@ -1231,7 +1252,10 @@ fn stats_line(session: &SimSession, entity: &EntitySnapshot) -> Option<Stats> {
                     Some(info.modifiers(player, snapshot))
                 })
                 .unwrap_or_default();
-            Some(Stats::Unit(UnitStats::new(def, &mods)))
+            Some(Stats::Unit(
+                UnitStats::new(def, &mods),
+                def.signature.as_ref().map(|s| s.detail.clone()),
+            ))
         }
         EntityType::Building(_) => building_report(session, entity).map(Stats::Building),
         EntityType::ResourceNode(_) => None,
@@ -1240,8 +1264,11 @@ fn stats_line(session: &SimSession, entity: &EntitySnapshot) -> Option<Stats> {
 
 fn entity_tooltip(ui: &mut egui::Ui, entity: &EntitySnapshot, name: &str, stats: Option<&Stats>) {
     tooltip::heading(ui, &format!("{name} #{}", entity.id.0), None);
-    if let Some(Stats::Unit(unit)) = stats {
+    if let Some(Stats::Unit(unit, signature)) = stats {
         unit.show(ui, entity.health);
+        if let Some(detail) = signature {
+            tooltip::line(ui, detail, palette::GOLD_BRIGHT);
+        }
     } else {
         if let Some((current, max)) = entity.health {
             tooltip::line(ui, &format!("Health {current} / {max}"), palette::PARCHMENT);
@@ -1550,6 +1577,13 @@ impl Group {
                 }
                 let first = &entities[tile[0]];
                 let kind = (names.thing)(shown_as(first), first);
+                let signature = match (session.info.as_ref(), first.entity_type) {
+                    (Some(info), EntityType::Unit(unit)) => info
+                        .unit_def_of(first.owner, unit)
+                        .and_then(|d| d.signature.as_ref())
+                        .map(|s| s.detail.as_str()),
+                    _ => None,
+                };
                 let response = ui
                     .interact(
                         rect,
@@ -1563,6 +1597,9 @@ impl Group {
                             tooltip::line(ui, "Click to select only this one.", palette::GOLD);
                         } else {
                             tooltip::heading(ui, &format!("{kind}  ×{}", tile.len()), None);
+                            if let Some(detail) = signature {
+                                tooltip::line(ui, detail, palette::GOLD_BRIGHT);
+                            }
                             tooltip::line(ui, "Click to select only these.", palette::GOLD);
                         }
                     })
@@ -1575,6 +1612,9 @@ impl Group {
                     response.hovered(),
                     &kind,
                 );
+                if signature.is_some() {
+                    theme::paint_signature(ui.painter(), rect);
+                }
                 if tile.len() > 1 {
                     paint_count(ui.painter(), rect, tile.len());
                 }
@@ -1823,6 +1863,7 @@ pub(crate) fn kind_label(kind: EntityType) -> &'static str {
         EntityType::Building(shared::BuildingType::Castle) => "Castle",
         EntityType::Building(shared::BuildingType::Airfield) => "Airfield",
         EntityType::Building(shared::BuildingType::AntiAirGun) => "Anti-Air Gun",
+        EntityType::Building(shared::BuildingType::MissileSilo) => "Missile Silo",
         EntityType::Building(shared::BuildingType::Market) => "Market",
         EntityType::Building(shared::BuildingType::Temple) => "Temple",
         EntityType::ResourceNode(ResourceType::Food) => "Fish",
@@ -1880,6 +1921,77 @@ mod tests {
         tech: &tech,
         thing: &thing,
     };
+
+    #[test]
+    fn signature_names_art_and_tooltips_follow_the_owner_of_a_remote_unit() {
+        let setup = shared::SkirmishSetup {
+            extra_humans: 1,
+            ..Default::default()
+        };
+        let mut host = SimSession::default();
+        host.start_skirmish(20, 3, &setup);
+        let mut snapshot = host.current.take().unwrap();
+        let mut client = SimSession::default();
+        client.start_remote(20, 3, &setup, PlayerId::PLAYER_2);
+        let player = &mut snapshot.players[0];
+        player.ruler = Some(shared::Ruler {
+            empire: "british".into(),
+            leader: "elizabeth".into(),
+        });
+        player.researched_techs.push("archer_2".into());
+        player.current_age = shared::AgeId::new("modern_age");
+        player
+            .researched_techs
+            .extend(["cavalry_2", "cavalry_3", "cavalry_4"].map(String::from));
+        snapshot.players[1].researched_techs = player.researched_techs.clone();
+        client.keyframe(snapshot);
+        let info = client.info.as_ref().unwrap();
+        let troop = entity(EntityType::Unit(UnitType::Archer));
+        assert_eq!(
+            info.name_of(troop.entity_type, troop.owner).unwrap(),
+            "English Longbowman"
+        );
+        assert_eq!(
+            info.name_of(troop.entity_type, Some(client.player))
+                .unwrap(),
+            "Archer"
+        );
+        assert_eq!(info.look_era(troop.owner, UnitType::Archer), 2);
+        assert_eq!(
+            info.unit_look(troop.owner, UnitType::Archer),
+            crate::session::UnitLook::Signature(shared::SignatureArt::Longbowman)
+        );
+        assert_eq!(
+            info.unit_look(Some(client.player), UnitType::Archer),
+            crate::session::UnitLook::Era(2)
+        );
+        let Some(Stats::Unit(stats, Some(details))) = stats_line(&client, &troop) else {
+            panic!("missing signature")
+        };
+        assert_eq!(stats.range, Some(6.));
+        assert_eq!(stats.health, 40);
+        assert_eq!(stats.attack, 7, "Elizabeth's bonus applies");
+        assert!(details.contains("Replaces Archer"));
+
+        let tank = entity(EntityType::Unit(UnitType::Cavalry));
+        assert_eq!(
+            info.unit_look(tank.owner, UnitType::Cavalry),
+            crate::session::UnitLook::Signature(shared::SignatureArt::Churchill)
+        );
+        assert_eq!(
+            info.unit_look(Some(client.player), UnitType::Cavalry),
+            crate::session::UnitLook::Era(4)
+        );
+        assert_eq!(
+            info.name_of(tank.entity_type, tank.owner).unwrap(),
+            "Churchill Tank"
+        );
+        let Some(Stats::Unit(stats, Some(details))) = stats_line(&client, &tank) else {
+            panic!("missing modern signature")
+        };
+        assert_eq!(stats.armor, 5);
+        assert!(details.contains("Replaces Tank") && details.contains("Modern Age"));
+    }
 
     #[test]
     fn tooltip_stats_use_the_given_tier_and_do_not_arm_noncombatants() {

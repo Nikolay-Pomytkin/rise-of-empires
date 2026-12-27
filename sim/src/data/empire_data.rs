@@ -174,6 +174,7 @@ pub fn standing_effect(effect: &Effect) -> bool {
             | Effect::UnlockBuilding { .. }
             | Effect::FreeUnit { .. }
             | Effect::UnitUpgrade { .. }
+            | Effect::Project(_)
             | Effect::RevealMap
     )
 }

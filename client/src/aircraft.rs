@@ -1057,7 +1057,7 @@ mod tests {
             let server = world.resource::<AssetServer>().clone();
             let mut layouts = Assets::<TextureAtlasLayout>::default();
             let mut art = world.resource_mut::<ArtAssets>();
-            let need = Need::Unit(UnitType::Squadron, BIPLANES.0, BIPLANES.1);
+            let need = Need::Unit(UnitType::Squadron, BIPLANES.0, BIPLANES.1.into());
             art.load_now(&[need].into(), &server, &mut layouts);
             let clips = Self::CLIPS.map(|anim| {
                 let look = art_of(Some(&*art), BIPLANES).expect("they were asked for");

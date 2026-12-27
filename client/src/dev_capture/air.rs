@@ -287,7 +287,7 @@ impl Stage {
             shared::nearest_grid_step(near.y),
         );
         let problem =
-            |step: IVec2| crate::render::placement_problem(&self.look, player, kind, step);
+            |step: IVec2| crate::render::placement_problem(&self.look, player, kind, step, None);
         let step = steps
             .into_iter()
             .map(|step| step + from)

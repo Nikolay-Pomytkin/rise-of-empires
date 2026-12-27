@@ -112,7 +112,7 @@ fn spawn_reward(
     (x, z): (f32, f32),
 ) {
     let tier = modifiers.get(player).tier(unit);
-    let Some(def) = game_data.unit_defs.for_tier(unit, tier) else {
+    let Some(def) = game_data.unit_defs.for_player(player, unit, tier) else {
         return;
     };
     for _ in 0..count {

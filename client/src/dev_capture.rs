@@ -6,7 +6,11 @@
 //!
 //! Stage regional soldiers with `regiments`, forest and deposit layouts with `groves`,
 //! or five gate levels with `gates_row_diag_medieval`. Set ROE_CAPTURE_SEQUENCE=1
-//! for a two-second sequence on `losses`, `march`, `fleet` or `armour`.
+//! for a two-second sequence on `losses`, `march`, `fleet`, `armour`,
+//! `signature_blades`, `signature_ranks`, `signature_fleet`, `signature_modern`,
+//! `signature_armour` or `signature_navy`.
+//! `library_projects` and `library_projects_tree` show a fully researched Library.
+//! `silo_ready`, `silo_warning`, `silo_impact` and `silo_last` stage the missile HUD.
 //! `streets` compares the same lots and farm approach on real terrain.
 //! `hud_citizen+library+army` photographs the lower panels over a real town,
 //! one picture per thing selected: see [`hud`]. `air_card+aim+raid` does the
@@ -148,6 +152,7 @@ pub(crate) fn scene_player(id: PlayerId, age: &str) -> PlayerSnapshot {
         land_share: 0,
         settled_share: 0,
         wins_at: None,
+        classic: Default::default(),
         trade_roads: vec![],
         ruler: None,
         rares: vec![],
@@ -700,7 +705,7 @@ mod imp {
     use crate::render::{ArtAssets, MatchArtLoading};
     use crate::session::SimSession;
 
-    /// Gate used in `gate_panel_*` captures (selected in the command card).
+    /// Selected building for the gate and silo command cards.
     pub const PANEL_GATE: EntityId = EntityId(42);
     /// Dockyard selected in the `army_afloat` capture.
     pub const AFLOAT_DOCK: EntityId = EntityId(80);
@@ -778,8 +783,10 @@ mod imp {
                 .add_systems(
                     Update,
                     (
+                        // Stage the next snapshot only after both the
+                        // weapon pose and its projectile used this one.
                         dev_capture_tick
-                            .after(crate::presentation::sync_presentation)
+                            .after(crate::arrows::fly_arrows)
                             .after(crate::render::curved_walls::sync_curved_walls),
                         quit_after_screenshot,
                     )
@@ -948,12 +955,22 @@ mod imp {
                 "march" => 0.66,
                 "fleet" => 0.56,
                 "armour" => 0.50,
+                "signature_blades" | "signature_ranks" | "signature_modern" => 0.40,
+                "signature_armour" | "signature_navy" => 0.50,
+                "signature_fleet" => 0.48,
                 _ => 0.78,
             };
             return vec![(scale, output.to_path_buf())];
         }
+        if scene.starts_with("library_projects") {
+            return vec![(0.68, output.to_path_buf())];
+        }
         if matches!(scene, "worksites" | "breeze") {
             return vec![(1.0, output.to_path_buf())];
+        }
+        if scene.starts_with("silo_") {
+            let scale = if scene == "silo_ready" { 0.52 } else { 1.05 };
+            return vec![(scale, output.to_path_buf())];
         }
         if scene == "team_colors" {
             return vec![
@@ -1077,9 +1094,12 @@ mod imp {
                 output: output.clone(),
                 shots: capture_shots(&scene, &output),
                 sequence: (matches!(scene.as_str(), "losses" | "march" | "fleet" | "armour")
+                    || super::field_review::signatures(&scene).is_some()
                     || super::air::is_air(&scene))
                     && std::env::var_os("ROE_CAPTURE_SEQUENCE").is_some(),
                 show_hud: scene.starts_with("gate_panel_")
+                    || scene.starts_with("silo_")
+                    || scene.starts_with("library_projects")
                     || scene == "army_afloat"
                     || super::hud::subjects(&scene).is_some(),
                 window_size,
@@ -1126,6 +1146,7 @@ mod imp {
         ));
         setup.ai_opponents = match capture.as_ref().map(|cfg| cfg.scene.as_str()) {
             Some("team_colors") => 7,
+            Some(name) if name.starts_with("silo_") || name.starts_with("library_projects") => 1,
             Some("streets_ai") => {
                 setup.difficulty = shared::AiDifficulty::Hard;
                 1
@@ -1138,7 +1159,10 @@ mod imp {
             .is_some_and(|cfg| cfg.scene.starts_with("empire_wall_"));
         setup.map = if islands_empire
             || capture.as_ref().is_some_and(|cfg| {
-                matches!(cfg.scene.as_str(), "army_afloat" | "waterfront" | "fleet")
+                matches!(
+                    cfg.scene.as_str(),
+                    "army_afloat" | "waterfront" | "fleet" | "signature_fleet" | "signature_navy"
+                )
             }) {
             // Islands: a real shore. Open land has no water at all.
             MapKind::Islands
@@ -1196,6 +1220,12 @@ mod imp {
     }
 
     fn build_scene(name: &str, finished_wings: bool) -> WorldSnapshot {
+        if name.starts_with("library_projects") {
+            return library_scene();
+        }
+        if name.starts_with("silo_") {
+            return silo_scene(name);
+        }
         if let Some(snapshot) = super::field_review::scene(name) {
             return snapshot;
         }
@@ -1280,6 +1310,114 @@ mod imp {
         snapshot
     }
 
+    fn library_scene() -> WorldSnapshot {
+        let data = sim::GameData::embedded();
+        let mut world = WorldSnapshot::new(600 * u64::from(crate::session::DEFAULT_TICK_RATE));
+        let mut player = rich_player_for_scene("modern");
+        player.current_age = AgeId::new("information_age");
+        player.researched_techs = data
+            .tech_tree
+            .techs
+            .iter()
+            .filter(|tech| tech.library_level())
+            .map(|tech| tech.id.clone())
+            .collect();
+        let owner = player.id;
+        world.players.push(player);
+        world
+            .players
+            .push(super::scene_player(PlayerId(2), "modern_age"));
+        for (id, kind, x, z) in [
+            (PANEL_GATE, BuildingType::Library, 0., 0.),
+            (EntityId(43), BuildingType::University, -5., 0.),
+            (EntityId(44), BuildingType::Market, -1., 5.),
+            (EntityId(45), BuildingType::Temple, 5., 0.),
+            (EntityId(46), BuildingType::TownCenter, 4., 5.),
+        ] {
+            let mut building = super::scene_piece(id, owner, EntityType::Building(kind), x, z);
+            let hp = data.building_defs.for_type(kind).unwrap().hp;
+            building.health = Some((hp, hp));
+            if kind == BuildingType::Library {
+                building.production_queue = Some(shared::ProductionQueueState::default());
+            }
+            world.entities.push(building);
+        }
+        world
+    }
+
+    /// Fixed review snapshots. The warning and the impact use the same target.
+    fn silo_scene(name: &str) -> WorldSnapshot {
+        use shared::{Silo, SiloState, Strike};
+        let rate = u64::from(crate::session::DEFAULT_TICK_RATE);
+        let mut world = WorldSnapshot::new(600 * rate);
+        let owner = PlayerId::PLAYER_1;
+        let enemy = PlayerId(2);
+        let mut player = rich_player_for_scene("modern");
+        player.researched_techs.push("military_7".into());
+        world.players.push(player);
+        world.players.push(super::scene_player(enemy, "modern_age"));
+        let ready = name == "silo_ready";
+        let hit = name == "silo_impact";
+        let state = if ready {
+            SiloState::Preparing {
+                ready_at: world.tick,
+            }
+        } else {
+            world.missiles.fired = if name == "silo_last" {
+                shared::launch_limit(2) as u8
+            } else {
+                1
+            };
+            let impact = if hit {
+                world.tick - rate / 2
+            } else {
+                world.tick + 7 * rate
+            };
+            world.missiles.strikes.push(Strike {
+                silo: PANEL_GATE,
+                owner,
+                target: (5, -5),
+                impact,
+            });
+            SiloState::Reloading {
+                empty_at: impact + (shared::RELOAD_SECONDS - shared::WARNING_SECONDS) * rate,
+            }
+        };
+        world.missiles.silos.push(Silo {
+            id: PANEL_GATE,
+            owner,
+            state,
+        });
+        let data = sim::GameData::embedded();
+        for (id, who, kind, x, z) in [
+            (PANEL_GATE, owner, BuildingType::MissileSilo, -6., 6.),
+            (EntityId(43), owner, BuildingType::AntiAirGun, -4., 3.),
+            (EntityId(44), owner, BuildingType::Barracks, -6., 10.),
+            (EntityId(45), owner, BuildingType::SiegeFactory, -1., 6.),
+            (EntityId(46), enemy, BuildingType::TownCenter, 6., -4.),
+            (EntityId(47), enemy, BuildingType::Market, 5., -10.),
+            (EntityId(48), enemy, BuildingType::Library, 1., -5.),
+            (EntityId(49), enemy, BuildingType::AntiAirGun, 8., -8.),
+        ] {
+            if hit && who == enemy && kind != BuildingType::TownCenter {
+                continue;
+            }
+            let mut e = super::scene_piece(id, who, EntityType::Building(kind), x, z);
+            let hp = data.building_defs.for_type(kind).unwrap().hp;
+            e.health = Some((
+                if hit && who == enemy {
+                    hp.saturating_sub(shared::BLAST_DAMAGE)
+                        .max(shared::city_floor(hp))
+                } else {
+                    hp
+                },
+                hp,
+            ));
+            world.entities.push(e);
+        }
+        world
+    }
+
     fn players_for_scene(name: &str) -> Vec<PlayerSnapshot> {
         if name.starts_with("gates_row") || name.starts_with("gate_panel") || name == "army_afloat"
         {
@@ -1315,6 +1453,7 @@ mod imp {
             land_share: 0,
             settled_share: 0,
             wins_at: None,
+            classic: Default::default(),
             trade_roads: vec![],
             ruler: None,
             rares: vec![],
@@ -2305,6 +2444,16 @@ mod imp {
     }
 
     fn scene_camera_focus(scene: &str, entities: &[EntitySnapshot], shot_stem: &str) -> (f32, f32) {
+        if scene.starts_with("library_projects") {
+            return (0., 0.);
+        }
+        if scene.starts_with("silo_") {
+            return if scene == "silo_ready" {
+                (-6., 6.)
+            } else {
+                (-1., -1.)
+            };
+        }
         if let Some(origin) = super::field_review::origin(scene) {
             return origin;
         }
@@ -2397,6 +2546,7 @@ mod imp {
         mut capture: ResMut<DevCapture>,
         mut commands: Commands,
         mut session: NonSendMut<SimSession>,
+        mut placement: ResMut<crate::input::BuildingPlacementState>,
         mut selection: ResMut<crate::input::SelectionState>,
         mut groups: ResMut<crate::control_groups::ControlGroups>,
         walk: Option<ResMut<super::walk::Walk>>,
@@ -2425,6 +2575,9 @@ mod imp {
             if capture.show_hud {
                 selection.active_player = session.player;
                 selection.select(shot_selection(&capture, &session));
+                if capture.scene == "library_projects_tree" {
+                    placement.research_tree = Some(PANEL_GATE);
+                }
             }
             if let Some(world) = &session.current {
                 for (i, members) in super::hud::groups(world).into_iter().enumerate() {
@@ -2671,12 +2824,14 @@ mod imp {
         #[test]
         fn waterfront_lots_and_boats_fit_the_island_and_light_maps() {
             use shared::{Biome, GameMap, Side};
-            let map = GameMap::generate_for_players(
-                MapKind::Islands,
-                DEV_CAPTURE_SEED,
-                crate::iso::MAP_HALF,
-                5,
-            );
+            let setup = shared::SkirmishSetup {
+                map: MapKind::Islands,
+                ai_opponents: 4,
+                fair_starts: false,
+                geography: shared::Geography::Original,
+                ..Default::default()
+            };
+            let map = GameMap::for_match(&setup, DEV_CAPTURE_SEED, crate::iso::MAP_HALF);
             let scene = build_scene("waterfront", true);
             for piece in scene.entities {
                 let [x, _, z] = piece.position;
@@ -2703,6 +2858,12 @@ mod imp {
         }
 
         const SCENES: &[&str] = &[
+            "silo_ready",
+            "library_projects",
+            "library_projects_tree",
+            "silo_warning",
+            "silo_last",
+            "silo_impact",
             "gates_row_x",
             "gates_row_z",
             "gates_stair",

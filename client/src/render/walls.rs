@@ -59,6 +59,7 @@ pub fn wall_preview(
     player: PlayerId,
     from: Option<(i32, i32)>,
     pointer: Vec2,
+    fog: Option<&crate::fog::FogOfWar>,
 ) -> WallPreview {
     let (Some(info), Some(snapshot)) = (session.info.as_ref(), session.current.as_ref()) else {
         return WallPreview::default();
@@ -93,7 +94,7 @@ pub fn wall_preview(
         return problem("Walls follow your border or a beach in your territory");
     };
     let from = from.unwrap_or(to);
-    let occupants = super::occupants(session);
+    let occupants = super::occupants(session, player, fog);
     let ground = TileGround::new(&occupants);
     let Some(plan) = wall_plan(
         info.map(),
@@ -143,6 +144,7 @@ pub fn update_wall_ghost(
     input: Res<InputState>,
     selection: Res<SelectionState>,
     session: NonSend<SimSession>,
+    fog: Option<Res<crate::fog::FogOfWar>>,
     cultures: Res<PlayerCultures>,
     art: Option<Res<ArtAssets>>,
     curved_art: Option<Res<CurvedWallArt>>,
@@ -170,6 +172,7 @@ pub fn update_wall_ghost(
                 selection.active_player,
                 placement.wall_from,
                 pointer,
+                fog.as_deref(),
             )
         });
     placement.blocked = preview.problem.clone();

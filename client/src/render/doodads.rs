@@ -443,7 +443,7 @@ mod tests {
         assert!(reeds > 20 && bank.len() - reeds > 20);
         for p in &bank {
             let IVec2 { x, y: z } = p.grid.round().as_ivec2();
-            assert!((z + map.half()) as f32 <= 0.78 * (2 * map.half()) as f32 + 1.);
+            assert!(map.river_progress(x, z) <= 0.78 + 1. / (2 * map.half()) as f32);
             assert!(
                 (-2..=2).any(|dx| (-2..=2).any(|dz| { map.river(x + dx, z + dz).flow != [0, 0] })),
                 "{p:?}"

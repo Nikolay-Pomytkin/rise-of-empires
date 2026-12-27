@@ -425,6 +425,7 @@ pub(crate) fn building_page(building: BuildingType) -> &'static str {
         BuildingType::Gate => "gate.html",
         BuildingType::Airfield => "airfield.html",
         BuildingType::AntiAirGun => "anti-air-gun.html",
+        BuildingType::MissileSilo => "missile-silo.html",
     }
 }
 
@@ -494,6 +495,7 @@ pub(crate) fn building_art(building: BuildingType) -> &'static str {
         BuildingType::Gate => "gate",
         BuildingType::Airfield => "airfield",
         BuildingType::AntiAirGun => "anti_air_gun",
+        BuildingType::MissileSilo => "missile_silo",
     }
 }
 
@@ -679,6 +681,33 @@ mod tests {
     }
 
     #[test]
+    fn every_signature_is_explained_on_its_empire_and_unit_pages() {
+        let (data, pages) = (Data::load(), &wiki().pages);
+        for empire in &data.empires {
+            let defs = data.game.unit_defs.signatures(&empire.id);
+            assert_eq!(defs.len(), 2);
+            for (spec, def) in empire.unique_units.iter().zip(defs) {
+                let base = data
+                    .game
+                    .unit_defs
+                    .for_tier(def.unit_type, def.tier)
+                    .unwrap();
+                for page in [
+                    &pages["empires.html"],
+                    &pages[&catalogue::empire_page(empire)],
+                    &pages[unit_page(def.unit_type)],
+                ] {
+                    assert!(page.contains(&esc(&def.name)));
+                    assert!(page.contains(&format!("Replaces {}", esc(&base.name))));
+                    assert!(page.contains(&esc(&spec.description)));
+                    assert!(page.contains(&format!("{}_base.png", spec.art.key())));
+                    assert!(page.contains(&format!("{}_team.png", spec.art.key())));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn every_leader_is_named_with_the_style_they_play_in() {
         let (data, pages) = (Data::load(), &wiki().pages);
         let opponents = &pages["opponents.html"];
@@ -702,6 +731,19 @@ mod tests {
         }
         assert!(pages["french.html"].contains("Napoleon as a Warmonger"));
         assert!(pages["chinese.html"].contains("Qin Shi Huang as an Isolationist"));
+    }
+
+    #[test]
+    fn a_missile_silo_links_the_shared_limit_to_the_draw() {
+        let pages = &wiki().pages;
+        let silo = &pages[building_page(BuildingType::MissileSilo)];
+        assert!(silo.contains("General Staff"));
+        assert!(silo.contains("combat.html#missiles"));
+        assert!(portraits_used(silo)
+            .iter()
+            .any(|f| f == "missile_silo_base.png"));
+        assert!(pages["combat.html"].contains("End match"));
+        assert!(pages["victory.html"].contains("combat.html#missiles"));
     }
 
     #[test]
