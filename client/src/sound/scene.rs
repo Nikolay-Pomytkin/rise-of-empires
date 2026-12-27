@@ -44,6 +44,7 @@ impl Listener {
 #[derive(Default)]
 pub(super) struct Scene {
     last: Option<(u64, PlayerId, u32, u64)>,
+    pub(super) company: Option<&'static super::replies::Company>,
     selected: Vec<EntityId>,
     orders: u64,
     attack_orders: u64,
@@ -58,6 +59,10 @@ pub(super) struct Scene {
 }
 
 impl Scene {
+    pub(super) fn last_viewed(&self) -> bool {
+        self.last.is_some()
+    }
+
     pub(super) fn same_view(&self, session: &SimSession, me: PlayerId) -> bool {
         let jumps = session.watching.as_ref().map_or(0, |play| play.jumps);
         self.last.is_some_and(|(seed, player, seek, _)| {
@@ -83,6 +88,7 @@ impl Scene {
             return false;
         };
         let me = selection.active_player;
+        self.company = super::replies::Company::local(session, me);
         let continuing = self.same_view(session, me)
             && self.last.is_some_and(|(_, _, _, tick)| {
                 now.tick >= tick && now.tick - tick <= u64::from(session.tick_rate)
@@ -112,10 +118,19 @@ impl Scene {
                 _ if attacked => Cue::AttackOrder,
                 _ => Cue::Order,
             });
+            if !refused && !dealt && self.company.is_some() {
+                if let Some((unit, cue)) = feedback.reply {
+                    requests.reply(now, me, unit, cue);
+                }
+            }
         }
         if self.selected != selection.selected {
             if !jump && !ordered && !refused && !selection.selected.is_empty() {
                 requests.notify(Cue::Select);
+                let first = selection.selected[0];
+                if self.company.is_some() && !self.selected.contains(&first) {
+                    requests.reply(now, me, first, Cue::Ready);
+                }
             }
             self.selected.clone_from(&selection.selected);
         }

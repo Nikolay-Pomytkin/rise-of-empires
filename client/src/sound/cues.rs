@@ -36,6 +36,10 @@ pub(crate) enum Cue {
     AttackOrder,
     Order,
     Select,
+    Ready,
+    March,
+    Charge,
+    Labour,
     // Weapons and what they strike.
     Collapse,
     Gun,
@@ -215,6 +219,12 @@ const TABLE: [Spec; Cue::Owl as usize + 1] = {
         spec(Cue::AttackOrder, Hand, &["attack_order"], 0.17, 0.115, 1),
         spec(Cue::Order, Hand, &["order"], 0.17, 0.115, 1),
         spec(Cue::Select, Hand, &["select"], 0.14, 0.095, 1),
+        // The local empire supplies these takes (replies.rs). Waits are
+        // per response, in addition to the pause shared by all four.
+        spec(Cue::Ready, Hand, &[], 0.33, 8.0, 1),
+        spec(Cue::March, Hand, &[], 0.35, 4.5, 1),
+        spec(Cue::Charge, Hand, &[], 0.39, 4.5, 1),
+        spec(Cue::Labour, Hand, &[], 0.35, 7.0, 1),
         spec(Cue::Collapse, Battle, &["collapse"], 0.48, 1.5, 1),
         spec(Cue::Gun, Battle, &["gun"], 0.68, 0.62, 4),
         spec(Cue::Cannon, Battle, &["cannon"], 0.50, 0.52, 1),
@@ -274,7 +284,7 @@ const _: () = {
     let mut i = 0;
     while i < TABLE.len() {
         assert!(TABLE[i].cue as usize == i);
-        assert!(!TABLE[i].files.is_empty());
+        assert!(TABLE[i].files.is_empty() == TABLE[i].cue.spoken());
         i += 1;
     }
 };
