@@ -140,7 +140,9 @@ impl Plugin for RenderPlugin {
         .add_systems(
             Update,
             (
-                update_placement_ghost.after(crate::input::handle_pointer),
+                update_placement_ghost
+                    .after(crate::input::handle_pointer)
+                    .before(crate::presentation::sync_nodes),
                 update_plan_marks.after(update_placement_ghost),
                 walls::update_wall_ghost,
             )

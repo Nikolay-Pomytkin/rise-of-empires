@@ -290,9 +290,11 @@ pub struct BuildingPlacementState {
     /// Why the building can't go under the cursor, if it can't (water,
     /// overlap, cost). Updated every frame by the placement ghost.
     pub blocked: Option<String>,
-    /// For a building that claims resource nodes (a lumber camp's trees):
-    /// the ones it would claim under the cursor, highlighted on the map.
+    /// Trees or peaks the building would claim at a valid site.
     pub claims: Vec<shared::EntityId>,
+    /// Nearby trees or peaks taken by visible workplaces, even when the
+    /// proposed site is blocked. These never count toward the forecast.
+    pub(crate) claimed_nearby: Vec<shared::EntityId>,
     /// For the valid snapped site only. Never used to approve an order.
     pub(crate) forecast: Option<crate::planning::Forecast>,
     /// Placing a wall: the border tile clicked first, where it starts. The
