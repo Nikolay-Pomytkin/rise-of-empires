@@ -370,11 +370,9 @@ fn labour(kind: BuildingType, field: Option<FarmStage>, pigs: bool) -> Option<Cu
     }
 }
 
-/// A blow struck hand to hand. A tank resolves its strikes at contact range
-/// even though it fires a gun.
+/// A blow struck hand to hand. Tank fire is heard when its shell launches.
 fn strike(unit: UnitType, tier: u8) -> Cue {
     match (unit, tier) {
-        (UnitType::Cavalry, 4..) => Cue::Tank,
         (UnitType::Infantry, 3..) => Cue::Bayonet,
         (UnitType::Citizen, _) | (_, ..=1) => Cue::Spear,
         _ => Cue::Clash,
@@ -412,8 +410,8 @@ mod tests {
             [Cue::Spear, Cue::Clash, Cue::Bayonet, Cue::Bayonet]
         );
         assert_eq!(
-            [1, 2, 3, 4].map(|tier| strike(Cavalry, tier)),
-            [Cue::Spear, Cue::Clash, Cue::Clash, Cue::Tank]
+            [1, 2, 3].map(|tier| strike(Cavalry, tier)),
+            [Cue::Spear, Cue::Clash, Cue::Clash]
         );
         assert_eq!(strike(Citizen, 1), Cue::Spear);
     }

@@ -7,7 +7,7 @@
 //! tried here. Siege engines beat nobody, but are worth their price at a
 //! building.
 
-use super::combat::{hp, no_mans_land, order, two_player_match, RIVAL};
+use super::combat::{at, entity, hp, no_mans_land, order, two_player_match, RIVAL};
 use super::economy::{step, ME};
 use super::spawn_unit_at;
 use crate::systems::{answer_to, expected};
@@ -54,6 +54,43 @@ fn field(tier: u8) -> (SimRuntime, [(f32, f32); 2]) {
     }
     let ends = [4.0, 18.0].map(|along| no_mans_land(&runtime, &bases[0], along));
     (runtime, ends)
+}
+
+#[test]
+fn tanks_open_fire_at_range_and_spread_out_under_a_focus_order() {
+    let (mut runtime, [from, to]) = field(LAST_TIER);
+    // Three tanks approach the same enemy from a tight file. All three
+    // must be able to shoot without driving into each other or the mark.
+    let tanks = (0..3)
+        .map(|_| spawn_unit_at(&mut runtime, Cavalry, ME, from))
+        .collect::<Vec<_>>();
+    let target = spawn_unit_at(&mut runtime, Cavalry, RIVAL, to);
+    step(&mut runtime, 2);
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::Attack {
+            entities: tanks.clone(),
+            target,
+        },
+    );
+    let firing = |runtime: &SimRuntime| {
+        tanks.iter().all(|&id| {
+            entity(runtime, id)
+                .and_then(|e| e.combat)
+                .is_some_and(|c| c.target == target && c.strikes > 0)
+        })
+    };
+    super::combat::until(&mut runtime, 150, firing);
+    let other = at(&runtime, target);
+    for (i, &id) in tanks.iter().enumerate() {
+        let (x, z) = at(&runtime, id);
+        assert!(distance(x, z, other.0, other.1) > 3.0, "fired at contact");
+        for &ally in &tanks[..i] {
+            let (ax, az) = at(&runtime, ally);
+            assert!(distance(x, z, ax, az) > 1.8, "stacked tanks");
+        }
+    }
 }
 
 /// The share of its hit points `one` has left once `one` and `other` have
