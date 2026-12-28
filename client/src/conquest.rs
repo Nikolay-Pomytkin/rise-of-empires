@@ -10,9 +10,11 @@ mod files;
 mod routes;
 #[cfg(test)]
 mod tests;
+mod usage;
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass, EguiTextureHandle};
+use protocol::telemetry::CampaignAction;
 use shared::{AiDifficulty, EmpireId, Ruler};
 use sim::conquest::{
     encounter::Encounter, Battle, Board, Campaign, Card, Outcome, Position, Starts, TurnEvent,
@@ -85,6 +87,8 @@ struct World {
     cards_open: bool,
     reserved: Option<Card>,
     playback: Option<atlas::Playback>,
+    /// Drained each frame even while reports are switched off. Never saved.
+    usage: Vec<(CampaignAction, u32)>,
     instant_turns: bool,
     recap: Option<chronicle::Reel>,
 }
@@ -257,6 +261,7 @@ impl World {
             cards_open: false,
             reserved: None,
             playback: None,
+            usage: Vec::new(),
             instant_turns: false,
             recap: None,
         })
@@ -364,6 +369,8 @@ impl World {
                     c.position.has_army(army) && c.position.owner(army) == Some(&c.human)
                 })
         });
+        self.usage
+            .push((CampaignAction::Resumed, c.completed_turns.saturating_add(1)));
         self.run = Some(run);
         self.notice = None;
         self.selected.clear();
@@ -402,6 +409,10 @@ impl World {
         if let Some(card) = self.reserved {
             let run = self.run.as_mut().ok_or("No campaign is open.")?;
             run.campaign.defend_with(&self.board, card)?;
+            self.usage.push((
+                CampaignAction::CardPlayed,
+                run.campaign.completed_turns.saturating_add(1),
+            ));
             self.reserved = None;
             self.refresh_routes();
             self.remember();
@@ -488,6 +499,7 @@ impl World {
                 _ => return Err("Unknown order.".to_owned()),
             }
         }
+        self.record_order(&order, &events, turn);
         if matches!(
             order,
             Order::Fortify | Order::Improve | Order::FreeFort | Order::BuyCard
@@ -550,6 +562,7 @@ impl World {
             _ => return Err("The battle is still in progress.".into()),
         };
         let pending = run.campaign.pending().ok_or("No battle is pending.")?;
+        let defending = pending.defending;
         let target = &self.board.provinces()[&pending.expedition.to].name;
         let effect = match (pending.defending, outcome) {
             (_, Outcome::Draw) => {
@@ -567,6 +580,21 @@ impl World {
         let income = c.income(&c.human);
         let limit = c.army_limit(&c.human);
         let events = c.resolve(&self.board, encounter.token, outcome)?;
+        self.usage.push((
+            if defending {
+                CampaignAction::Defense
+            } else {
+                CampaignAction::Attack
+            },
+            turn.saturating_add(1),
+        ));
+        usage::record_changes(
+            &mut self.usage,
+            c,
+            &self.board,
+            &events,
+            turn.saturating_add(1),
+        );
         let mut lines = vec![effect];
         if let Some(card) = events[0].earned {
             lines.push(format!("Earned {}. {}", card.label(), card.description()));

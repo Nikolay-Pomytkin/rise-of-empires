@@ -133,6 +133,10 @@ struct OpenMatch {
     steps: usize,
     /// Last seen match clock, age and render scale: a leave has no scene.
     last_clock: u32,
+    /// Union of observations so short-lived features survive until the
+    /// next scheduled report. Never inspect the entity list every frame.
+    observed: u32,
+    sampled_at: Option<u32>,
     last_age: u8,
     last_render_scale_x100: u16,
     match_id: String,
@@ -168,8 +172,14 @@ impl OpenMatch {
         (frames as f32 / seconds).round().clamp(0.0, 2000.0) as u16
     }
 
-    fn remember(&mut self, scene: &Scene) {
+    fn remember(&mut self, scene: &Scene, status: PlayerStatus) {
         self.last_clock = scene.clock();
+        if !self.ended
+            && (self.sampled_at != Some(self.last_clock) || status != PlayerStatus::Playing)
+        {
+            self.sampled_at = Some(self.last_clock);
+            self.observed |= scene.features();
+        }
         self.last_age = scene.age;
         self.last_render_scale_x100 = scene.render_scale_x100;
         self.console |= scene.console || scene.console_changes != self.console_seen;
@@ -183,6 +193,8 @@ impl OpenMatch {
         Event::MatchEnd {
             number: self.number,
             result: "left".to_owned(),
+            observed: Some(self.observed),
+            classic_win: String::new(),
             played: self.played as u32,
             clock: self.last_clock,
             age: self.last_age,
@@ -208,10 +220,11 @@ fn next_mark(played: u32) -> u32 {
 /// What a frame's report needs of the match being played.
 struct Scene<'a> {
     seed: u64,
-    /// `skirmish`, `tutorial`, `loaded` or `multiplayer`.
+    /// `skirmish`, `tutorial`, `loaded`, `campaign` or `multiplayer`.
     mode: &'static str,
     setup: &'a shared::SkirmishSetup,
     snapshot: &'a WorldSnapshot,
+    looks: Option<&'a crate::session::MatchInfo>,
     me: shared::PlayerId,
     tick_rate: u32,
     /// The local player's age, counted from 1.
@@ -243,6 +256,97 @@ impl Scene<'_> {
         (self.snapshot.tick / u64::from(self.tick_rate.max(1))).min(u64::from(u32::MAX)) as u32
     }
 
+    fn classic_win(&self) -> String {
+        if self.setup.victory != VictoryCondition::Classic {
+            return String::new();
+        }
+        self.snapshot
+            .players
+            .iter()
+            .find_map(|player| player.classic_win())
+            .map_or_else(String::new, |win| victory_label(win).to_owned())
+    }
+
+    /// Only this player's state. Even a public strike by another player
+    /// does not count as using a missile. The final draw is match-wide.
+    fn features(&self) -> u32 {
+        use crate::session::UnitLook;
+        use protocol::telemetry::observed::*;
+        use shared::{BuildingType, EntityType, UnitType};
+        let mut bits = 0;
+        let snap = self.snapshot;
+        if snap
+            .ruins
+            .iter()
+            .any(|r| r.pickup.is_some_and(|p| p.player == self.me))
+        {
+            bits |= RUINS;
+        }
+        if snap.missiles.strikes.iter().any(|s| s.owner == self.me) {
+            bits |= LAUNCH;
+        }
+        if snap
+            .missiles
+            .final_impact(snap.players.len())
+            .is_some_and(|at| at <= snap.tick)
+        {
+            bits |= NUCLEAR_DRAW;
+        }
+        if let Some(player) = snap.players.iter().find(|p| p.id == self.me) {
+            if !player.rares.is_empty() {
+                bits |= MERCHANT;
+            }
+            if let Some(info) = self.looks {
+                for tech in &info.tech_tree().techs {
+                    if let Some(project) = tech.project() {
+                        if player.researched_techs.contains(&tech.id) {
+                            bits |= match project {
+                                shared::LibraryProject::StrategicShield => SHIELD,
+                                shared::LibraryProject::WorldFederation => FEDERATION,
+                                shared::LibraryProject::GlobalProsperity => PROSPERITY,
+                                shared::LibraryProject::Automation => AUTOMATION,
+                            };
+                        }
+                    }
+                }
+            }
+        }
+        for e in snap.entities.iter().filter(|e| e.owner == Some(self.me)) {
+            match e.entity_type {
+                EntityType::Building(BuildingType::MissileSilo)
+                    if e.construction.is_none() && e.assimilating.is_none() =>
+                {
+                    bits |= SILO
+                }
+                EntityType::Unit(UnitType::Citizen)
+                    if e.inside.is_some() && bits & SHELTER == 0 =>
+                {
+                    if snap.entities.iter().any(|city| {
+                        Some(city.id) == e.inside
+                            && city.entity_type == EntityType::Building(BuildingType::TownCenter)
+                    }) {
+                        bits |= SHELTER;
+                    }
+                }
+                EntityType::Unit(UnitType::Caravan) if e.trade.is_some() => bits |= CARAVAN,
+                EntityType::Unit(UnitType::Squadron) => bits |= AIRCRAFT,
+                EntityType::Unit(kind) => {
+                    if let Some(info) = self.looks {
+                        if matches!(info.unit_look(e.owner, kind), UnitLook::Signature(_)) {
+                            bits |= if info.look_era(e.owner, kind) >= 4 {
+                                MODERN_SIGNATURE
+                            } else {
+                                SIGNATURE
+                            };
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        bits
+    }
+
     fn start(&self, number: u32) -> Event {
         let ruler = self
             .snapshot
@@ -265,6 +369,7 @@ impl Scene<'_> {
             opening: opening_label(self.setup.opening).to_owned(),
             match_id: self.match_id.clone(),
             quick_battle: self.quick_battle,
+            rules: Some(self.setup.rules),
         }
     }
 }
@@ -310,6 +415,8 @@ impl Telemetry {
                 frame_seconds: 0.0,
                 steps: 0,
                 last_clock: scene.clock(),
+                observed: 0,
+                sampled_at: None,
                 last_age: scene.age,
                 last_render_scale_x100: scene.render_scale_x100,
                 match_id: scene.match_id.clone(),
@@ -321,7 +428,8 @@ impl Telemetry {
         let Some(open) = self.open.as_mut() else {
             return events;
         };
-        open.remember(scene);
+        let status = scene.status();
+        open.remember(scene, status);
 
         if let Some(tutorial) = scene.tutorial {
             // A match started from a later part has the steps before it
@@ -343,7 +451,7 @@ impl Telemetry {
             open.frame(seconds, scene.drawn);
         }
 
-        let result = match scene.status() {
+        let result = match status {
             PlayerStatus::Playing => None,
             PlayerStatus::Won => Some("won"),
             PlayerStatus::Draw => Some("draw"),
@@ -354,6 +462,7 @@ impl Telemetry {
             events.push(Event::MatchEnd {
                 number: open.number,
                 result: result.to_owned(),
+                classic_win: scene.classic_win(),
                 played: open.played as u32,
                 clock: scene.clock(),
                 age: scene.age,
@@ -361,6 +470,7 @@ impl Telemetry {
                 console: open.console,
                 resigned: open.resigned,
                 render_scale_x100: scene.render_scale_x100,
+                observed: Some(open.observed),
                 match_id: open.match_id.clone(),
             });
         } else if open.played as u32 >= open.next_mark {
@@ -372,6 +482,7 @@ impl Telemetry {
                 age: scene.age,
                 fps: open.take_fps(),
                 render_scale_x100: scene.render_scale_x100,
+                observed: Some(open.observed),
             });
         }
         events
@@ -531,6 +642,21 @@ fn keep_install_id(mut settings: ResMut<Settings>) {
     }
 }
 
+fn match_mode(session: &SimSession, campaign: bool, tutorial: bool) -> &'static str {
+    // Every Conquest encounter enters through start_saved, even a fresh attack.
+    if session.remote {
+        "multiplayer"
+    } else if campaign {
+        "campaign"
+    } else if session.loaded {
+        "loaded"
+    } else if tutorial {
+        "tutorial"
+    } else {
+        "skirmish"
+    }
+}
+
 /// Watch the game and send what [`Telemetry::observe`] finds to report.
 #[allow(clippy::too_many_arguments)]
 fn report(
@@ -539,6 +665,7 @@ fn report(
     session: NonSend<SimSession>,
     setup: Res<GameSetupData>,
     tutorial: Res<Tutorial>,
+    mut campaign: ResMut<crate::conquest::Conquest>,
     time: Res<Time<Real>>,
     mut telemetry: ResMut<Telemetry>,
     account: Res<Account>,
@@ -548,6 +675,8 @@ fn report(
     windows: Query<&Window, With<PrimaryWindow>>,
     adapter: Option<Res<bevy::render::renderer::RenderAdapterInfo>>,
 ) {
+    // Discard actions during opt-out too, so they cannot follow a new ID.
+    let actions = campaign.bypass_change_detection().take_usage();
     let install = match settings.install_id.as_deref() {
         Some(install) if settings.share_usage => install,
         _ => {
@@ -583,16 +712,9 @@ fn report(
                 .map_or(0, |age| age.order.min(u32::from(u8::MAX)) as u8);
             Some(Scene {
                 seed: session.seed,
-                mode: if session.remote {
-                    "multiplayer"
-                } else if session.loaded {
-                    "loaded"
-                } else if setup.tutorial {
-                    "tutorial"
-                } else {
-                    "skirmish"
-                },
+                mode: match_mode(&session, campaign.in_battle(), setup.tutorial),
                 setup: info.setup(),
+                looks: Some(info),
                 snapshot,
                 me: session.player,
                 tick_rate: session.tick_rate,
@@ -614,6 +736,9 @@ fn report(
     // Most frames have nothing to report: leave the resource unchanged then.
     let telemetry = telemetry.bypass_change_detection();
     telemetry.quiet = false;
+    for (action, turn) in actions {
+        telemetry.queue_event(Event::Campaign { action, turn });
+    }
     let device_hash = Some(account.key_hash_hex());
     record_panic_context(
         events_url(DEFAULT_SERVER_URL).as_deref().unwrap_or(""),
@@ -883,6 +1008,8 @@ fn refresh_unload_snapshot(
                 console: open.console,
                 resigned: open.resigned,
                 render_scale_x100: open.last_render_scale_x100,
+                observed: Some(open.observed),
+                classic_win: String::new(),
                 match_id: open.match_id.clone(),
             },
         };
@@ -1211,6 +1338,7 @@ mod tests {
             mode,
             setup,
             snapshot,
+            looks: None,
             me: PlayerId::PLAYER_1,
             tick_rate: 20,
             age: 2,
@@ -1224,6 +1352,138 @@ mod tests {
             console_changes: 0,
             resigned: false,
         }
+    }
+
+    #[test]
+    fn conquest_is_a_mode_even_though_its_battles_are_loaded() {
+        let mut session = SimSession::default();
+        session.loaded = true;
+        assert_eq!(match_mode(&session, true, false), "campaign");
+        assert_eq!(match_mode(&session, false, false), "loaded");
+    }
+
+    #[test]
+    fn samples_are_local_cumulative_and_cleared_between_matches() {
+        use protocol::telemetry::observed::*;
+        use shared::{BuildingType, EntityType, UnitType};
+        let setup = SkirmishSetup {
+            victory: VictoryCondition::Classic,
+            ..default()
+        };
+        let mut world = snapshot(40, PlayerStatus::Playing);
+        let me = PlayerId::PLAYER_1;
+        let player = world.players.iter_mut().find(|p| p.id == me).unwrap();
+        player.rares.push(shared::Rare::Horses);
+        player.ruler = Some(shared::Ruler {
+            empire: shared::EmpireId::new("romans"),
+            leader: shared::LeaderId::new("julius_caesar"),
+        });
+        player.researched_techs.push("global_prosperity".into());
+        let mut info = crate::session::MatchInfo::new(7, &setup, default());
+        info.observe(&world);
+        let mut unit = world.entities[0].clone();
+        unit.owner = Some(me);
+        unit.entity_type = EntityType::Unit(UnitType::Infantry);
+        world.entities.push(unit.clone());
+        unit.owner = Some(PlayerId(2));
+        unit.entity_type = EntityType::Building(BuildingType::MissileSilo);
+        world.entities.push(unit);
+        let mut telemetry = Telemetry::default();
+        let first = Scene {
+            looks: Some(&info),
+            ..scene(7, &setup, &world, "skirmish")
+        };
+        assert_eq!(first.features(), MERCHANT | SIGNATURE | PROSPERITY);
+        telemetry.observe(Some(&first), 0.02);
+        let p = world.players.iter_mut().find(|p| p.id == me).unwrap();
+        p.rares.clear();
+        p.researched_techs.push("infantry_4".into());
+        world.tick += 20;
+        info.observe(&world);
+        let later = Scene {
+            looks: Some(&info),
+            ..scene(7, &setup, &world, "skirmish")
+        };
+        assert_eq!(later.features(), MODERN_SIGNATURE | PROSPERITY);
+        telemetry.observe(Some(&later), 0.02);
+        // The last frame can be in the same second as the previous sample.
+        let p = world.players.iter_mut().find(|p| p.id == me).unwrap();
+        p.status = PlayerStatus::Won;
+        p.classic.wonders = shared::HoldClock::Running(world.tick);
+        world.entities.last_mut().unwrap().owner = Some(me);
+        let last = Scene {
+            looks: Some(&info),
+            ..scene(7, &setup, &world, "skirmish")
+        };
+        let events = telemetry.observe(Some(&last), 0.02);
+        let [Event::MatchEnd {
+            classic_win,
+            observed: Some(bits),
+            ..
+        }] = events.as_slice()
+        else {
+            panic!("{events:?}")
+        };
+        assert_eq!(classic_win, "wonders");
+        assert_eq!(
+            *bits,
+            MERCHANT | SIGNATURE | MODERN_SIGNATURE | PROSPERITY | SILO
+        );
+        let fresh = snapshot(0, PlayerStatus::Playing);
+        telemetry.observe(Some(&scene(9, &setup, &fresh, "skirmish")), 0.02);
+        assert!(matches!(
+            telemetry.observe(None, 0.).as_slice(),
+            [Event::MatchEnd {
+                observed: Some(0),
+                ..
+            }]
+        ));
+    }
+
+    #[test]
+    fn shelters_ruins_and_missiles_only_count_the_local_player_until_a_shared_draw() {
+        use protocol::telemetry::observed::*;
+        use shared::{BuildingType, EntityType, UnitType};
+        let setup = SkirmishSetup::default();
+        let mut world = snapshot(40, PlayerStatus::Playing);
+        let me = PlayerId::PLAYER_1;
+        let city = world
+            .entities
+            .iter()
+            .find(|e| {
+                e.owner == Some(me)
+                    && e.entity_type == EntityType::Building(BuildingType::TownCenter)
+            })
+            .unwrap()
+            .id;
+        let citizen = world
+            .entities
+            .iter_mut()
+            .find(|e| e.owner == Some(me) && e.entity_type == EntityType::Unit(UnitType::Citizen))
+            .unwrap();
+        citizen.inside = Some(city);
+        world.ruins = vec![shared::Ruin {
+            tile: (0, 0),
+            pickup: Some(shared::Pickup {
+                player: me,
+                tick: 2,
+                food: 10,
+                wood: 20,
+                witnesses: 1,
+            }),
+        }];
+        world.missiles.strikes.push(shared::Strike {
+            silo: city,
+            owner: PlayerId(2),
+            target: (0, 0),
+            impact: 41,
+        });
+        world.missiles.fired = shared::launch_limit(world.players.len()) as u8;
+        let seen = |w: &WorldSnapshot| scene(7, &setup, w, "multiplayer").features();
+        assert_eq!(seen(&world), SHELTER | RUINS);
+        world.missiles.strikes[0].owner = me;
+        world.tick = 41;
+        assert_eq!(seen(&world), SHELTER | RUINS | LAUNCH | NUCLEAR_DRAW);
     }
 
     fn kinds(events: &[Event]) -> Vec<&'static str> {
@@ -1292,6 +1552,7 @@ mod tests {
             age: 2,
             fps,
             render_scale_x100: 150,
+            ..
         }] = &reported[..]
         else {
             panic!("{reported:?}");
@@ -1486,8 +1747,14 @@ mod tests {
         let mut telemetry = Telemetry::default();
         telemetry.observe(Some(&scene(7, &setup, &playing, "skirmish")), 0.02);
         let before = telemetry.session.clone();
-
+        let action = Event::Campaign {
+            action: protocol::telemetry::CampaignAction::EndTurn,
+            turn: 3,
+        };
+        telemetry.queue_event(action.clone());
         telemetry.hush();
+        telemetry.queue_event(action);
+        assert!(telemetry.take_queued().is_empty());
         assert_eq!(telemetry.open, None);
         let after = telemetry.session.clone();
         assert_ne!(after, before);
