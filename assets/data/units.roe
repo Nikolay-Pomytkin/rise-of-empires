@@ -11,7 +11,8 @@
 //   at the building that trains it (a UnitUpgrade in techs.roe), and every
 //   one they have is promoted at once. Every tier of a type must take the
 //   same population, go the same way (domain), and do the same kind
-//   of thing (fishing, exploring, attrition, fighting, shooting). `bonus_vs`
+//   of thing (fishing, exploring, attrition, fighting). Tanks switch from
+//   close combat to a ranged gun at tier 4. `bonus_vs`
 //   counts for every tier of the type it names.
 //
 // - cost_step: added to `cost` for every one of the unit the player has
@@ -550,11 +551,12 @@ UnitDefs(
             speed: 3.2,
             sight: 9.0,
             attack: 16,
-            attack_range: 0.5,
+            attack_range: 4.0,
             attack_cooldown_ticks: 20,
             armor: 4,
             population: 1,
-            bonus_vs: {Archer: 175, MountedArcher: 125, Citizen: 150, Catapult: 250, Trebuchet: 250},
+            // A tank now gets the first shot. Infantry still counters it.
+            bonus_vs: {Infantry: 90, Archer: 175, MountedArcher: 125, Citizen: 150, Catapult: 250, Trebuchet: 250},
             vs_buildings: 100,
             tier: 4,
         ),

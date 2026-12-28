@@ -8,7 +8,7 @@
 use std::f32::consts::FRAC_1_SQRT_2;
 
 use bevy_ecs::prelude::*;
-use shared::{Domain, EntityId};
+use shared::{Domain, EntityId, PlayerId, UnitType};
 
 use crate::components::*;
 use crate::data::PlayerModifiers;
@@ -257,9 +257,42 @@ type SeparationQuery<'w, 's> = Query<
         // Gates let their owner's units through; a camped merchant holds
         // its spot.
         (&'static Owner, Option<&'static Merchant>),
+        &'static Unit,
+        Option<&'static Combatant>,
     ),
-    (With<Unit>, Without<Inside>, Without<Airborne>),
+    (Without<Inside>, Without<Airborne>),
 >;
+
+/// Ground troops open up when they engage. Their normal formation and the
+/// space a worker needs to pass a building stay independent of combat.
+#[derive(Clone, Copy, Debug)]
+struct Soldier {
+    owner: PlayerId,
+    fighting: bool,
+    diameter: f32,
+    melee: bool,
+}
+
+impl Soldier {
+    fn new(unit: &Unit, owner: PlayerId, fighter: Option<&Combatant>) -> Option<Self> {
+        use UnitType::*;
+        let (diameter, melee) = match unit.unit_type {
+            Infantry => (1.2, true),
+            Archer => (1.3, false),
+            Cavalry if unit.tier >= 4 => (2.25, false),
+            Cavalry => (1.65, true),
+            MountedArcher => (1.7, false),
+            Catapult | Trebuchet => (1.9, false),
+            _ => return None,
+        };
+        Some(Self {
+            owner,
+            fighting: fighter.is_some_and(|f| f.target.is_some()),
+            diameter,
+            melee,
+        })
+    }
+}
 
 /// A unit as separation sees it.
 #[derive(Clone, Copy, Debug)]
@@ -274,9 +307,27 @@ struct Body {
     commuting: bool,
     /// Unit direction of travel, while walking.
     heading: Option<(f32, f32)>,
+    soldier: Option<Soldier>,
 }
 
-/// Push apart units standing closer than [`UNIT_SPACING`].
+impl Body {
+    fn spacing(&self, other: &Self) -> f32 {
+        let (Some(a), Some(b)) = (self.soldier, other.soldier) else {
+            return UNIT_SPACING;
+        };
+        if !a.fighting && !b.fighting {
+            return UNIT_SPACING;
+        }
+        // A melee blow reaches 0.5 tiles beyond two 0.3-tile radii.
+        // Leave a little slack so opposing lines can make contact.
+        if a.owner != b.owner && (a.melee || b.melee) {
+            return 1.0;
+        }
+        (a.diameter + b.diameter) * 0.5
+    }
+}
+
+/// Push apart units standing closer than their pair spacing.
 ///
 /// - Citizens at work hold their spot; others go around them, except
 ///   citizens on their way to their own job, who pass. They slow a walker
@@ -298,16 +349,26 @@ struct Body {
 pub fn separation_system(
     mut commands: Commands,
     mut units: SeparationQuery,
+    world: Res<crate::SimWorld>,
+    buildings: Query<&Building>,
     tick: Res<TickScheduler>,
     map: Res<WorldMap>,
     obstacles: Res<Obstacles>,
 ) {
     eject_from_buildings(&mut units, &map.0, &obstacles);
 
+    // Several swords must fit along one tile to cut a breach. Use normal
+    // marching clearance while pressing a wall, even before the gap opens.
+    let breaching = |id| {
+        world
+            .get_bevy_entity(id)
+            .and_then(|entity| buildings.get(entity).ok())
+            .is_some_and(|b| b.building_type.is_wall())
+    };
     let mut bodies: Vec<Body> = units
         .iter()
         .map(
-            |(_, sim, pos, target, task, _, _, fisher, _, (_, merchant))| {
+            |(_, sim, pos, target, task, _, _, fisher, _, (owner, merchant), unit, fighter)| {
                 // Working citizens, boats casting their nets and merchants
                 // camped at a rare hold their spot.
                 let holds = task.is_some_and(|t| t.arrived && matches!(t.task, Task::Work { .. }))
@@ -322,6 +383,9 @@ pub fn separation_system(
                     holds,
                     commuting,
                     heading,
+                    soldier: Soldier::new(unit, owner.player_id, fighter).filter(|s| {
+                        !(s.melee && fighter.and_then(|f| f.target).is_some_and(breaching))
+                    }),
                 }
             },
         )
@@ -340,7 +404,7 @@ pub fn separation_system(
         return;
     }
 
-    for (entity, sim, mut pos, target, task, velocity, mobility, _, path, (owner, _)) in
+    for (entity, sim, mut pos, target, task, velocity, mobility, _, path, (owner, _), ..) in
         units.iter_mut()
     {
         let Ok(at) = pushed.binary_search_by_key(&sim.id, |(id, _)| *id) else {
@@ -445,7 +509,7 @@ pub fn separation_system(
 /// around them, or they finished building it and have no work there) step
 /// out to the nearest free cell.
 fn eject_from_buildings(units: &mut SeparationQuery, map: &shared::GameMap, obstacles: &Obstacles) {
-    for (_, _, mut pos, target, task, _, mobility, _, _, (owner, _)) in units.iter_mut() {
+    for (_, _, mut pos, target, task, _, mobility, _, _, (owner, _), ..) in units.iter_mut() {
         if target.is_some() {
             continue;
         }
@@ -509,17 +573,24 @@ struct Push {
     held_off: bool,
 }
 
-/// Every two of `bodies` that stand closer than [`UNIT_SPACING`], as places
+/// Every two of `bodies` that stand closer than their spacing, as places
 /// among them, the lower first. In the order of the first, then row by row
-/// of a grid of [`UNIT_SPACING`]-sized cells, cell by cell, and by place.
+/// of a grid sized for the widest contact, cell by cell, and by place.
 fn close_pairs(bodies: &[Body]) -> Vec<(usize, usize)> {
     // A cell and who is in it as one number, so that a sort puts the three
     // cells next to each other in a row in one run.
     const PLACE_BITS: u32 = 24;
     const CELL_BITS: u32 = 20;
     const FAR: i32 = 1 << (CELL_BITS - 1);
+    // A fighting foot soldier can also meet a tank still on the march.
+    let soldiers = bodies.iter().filter_map(|body| body.soldier);
+    let width = if soldiers.clone().any(|s| s.fighting) {
+        soldiers.map(|s| s.diameter).fold(UNIT_SPACING, f32::max)
+    } else {
+        UNIT_SPACING
+    };
     // Nobody is that far out. If they were, they would share the last cells.
-    let cell = |v: f32| (v / UNIT_SPACING).floor() as i32;
+    let cell = |v: f32| (v / width).floor() as i32;
     let cell = |v: f32| (cell(v).clamp(2 - FAR, FAR - 2) + FAR) as u64;
     let mut grid: Vec<u64> = bodies
         .iter()
@@ -551,7 +622,8 @@ fn close_pairs(bodies: &[Body]) -> Vec<(usize, usize)> {
         for (other_at, other) in run(at + 1, cell + 1).chain(run(row_after, after + 1)) {
             let (a, b) = (&bodies[one], &bodies[other]);
             let (dx, dz) = (b.x - a.x, b.z - a.z);
-            if dx * dx + dz * dz < UNIT_SPACING * UNIT_SPACING {
+            let spacing = a.spacing(b);
+            if dx * dx + dz * dz < spacing * spacing {
                 pairs.push(if one < other {
                     (one, other_at, other)
                 } else {
@@ -565,12 +637,18 @@ fn close_pairs(bodies: &[Body]) -> Vec<(usize, usize)> {
 }
 
 /// How far to move each of `bodies` (sorted by id) so that no two stand
-/// closer than [`UNIT_SPACING`]. What pushes a unit is added up in the order
+/// closer than their spacing. What pushes a unit is added up in the order
 /// of [`close_pairs`]: in another the sum could differ in its last digit.
 fn separation_pushes(bodies: &[Body]) -> Vec<Push> {
     let mut pushes = vec![Push::default(); bodies.len()];
+    let mut contacts = Vec::new();
     for (i, j) in close_pairs(bodies) {
         let (a, b) = (&bodies[i], &bodies[j]);
+        let spacing = a.spacing(b);
+        if spacing > UNIT_SPACING {
+            contacts.push((i, j, spacing));
+            continue;
+        }
         let passes = (a.holds && (b.holds || b.commuting)) || (b.holds && a.commuting);
         if passes {
             continue;
@@ -607,6 +685,42 @@ fn separation_pushes(bodies: &[Body]) -> Vec<Push> {
         pushes[j].by.1 += push_b.1 * amount;
         pushes[i].held_off |= b.holds && !a.holds;
         pushes[j].held_off |= a.holds && !b.holds;
+    }
+    // Resolve a line as a chain of contacts. Include the displacement
+    // already assigned by earlier neighbours, so pushes from either side
+    // cannot simply cancel out and leave a pile of units on one spot.
+    for _ in 0..3 {
+        for &(i, j, spacing) in &contacts {
+            let (a, b) = (&bodies[i], &bodies[j]);
+            let dx = b.x - a.x + pushes[j].by.0 - pushes[i].by.0;
+            let dz = b.z - a.z + pushes[j].by.1 - pushes[i].by.1;
+            let gap = (dx * dx + dz * dz).sqrt();
+            if gap >= spacing {
+                continue;
+            }
+            let u =
+                unit_vector(dx, dz).unwrap_or(PUSH_DIRECTIONS[((a.id.0 ^ b.id.0) % 8) as usize]);
+            // A fighter already in position gives less ground than an
+            // arriving ally. The latter can slide around it to the flank.
+            let share = match (a.heading, b.heading) {
+                (Some(_), None) => 0.86,
+                (None, Some(_)) => 0.14,
+                _ => 0.5,
+            };
+            for (index, body, away, part) in [(i, a, (-u.0, -u.1), share), (j, b, u, 1.0 - share)] {
+                let dir = give_way(body, away);
+                let by = &mut pushes[index].by;
+                let amount = (spacing - gap) * part * 0.7;
+                by.0 += dir.0 * amount;
+                by.1 += dir.1 * amount;
+                // Ease out of a dense group without jumping through walls.
+                let len = (by.0 * by.0 + by.1 * by.1).sqrt();
+                if len > 0.26 {
+                    by.0 *= 0.26 / len;
+                    by.1 *= 0.26 / len;
+                }
+            }
+        }
     }
     pushes
 }
@@ -672,6 +786,7 @@ mod tests {
             holds: false,
             commuting: false,
             heading: None,
+            soldier: None,
         }
     }
 
@@ -741,6 +856,35 @@ mod tests {
         assert_ne!(pushes[0].by, (0.0, 0.0));
         assert_eq!(pushes[0].by.0, -pushes[1].by.0);
         assert_eq!(pushes[0].by.1, -pushes[1].by.1);
+    }
+
+    #[test]
+    fn a_mixed_line_opens_up_only_in_combat_and_keeps_melee_in_reach() {
+        let make = |id, x, unit_type, tier, player, fighting: bool| {
+            let unit = Unit {
+                unit_type,
+                tier,
+                move_speed: 3.2,
+            };
+            let fighter = Combatant {
+                target: fighting.then_some(EntityId(9)),
+                ..Default::default()
+            };
+            Body {
+                soldier: Soldier::new(&unit, PlayerId(player), Some(&fighter)),
+                ..body(id, x, 0.)
+            }
+        };
+        let tank = make(1, -0.9, UnitType::Cavalry, 4, 1, false);
+        let foot = make(2, 0.3, UnitType::Infantry, 1, 1, false);
+        let ally = make(3, 0.3, UnitType::Infantry, 1, 1, true);
+        let enemy = make(4, 0.3, UnitType::Infantry, 1, 2, true);
+        let firing = make(5, 0.9, UnitType::Cavalry, 4, 2, true);
+        assert!(close_pairs(&[tank, foot]).is_empty());
+        assert_eq!(close_pairs(&[tank, ally]), [(0, 1)]);
+        assert_eq!(close_pairs(&[tank, firing]), [(0, 1)]);
+        assert!(tank.spacing(&enemy) <= UNIT_SPACING + 0.5);
+        assert_eq!(firing.spacing(&body(6, 0., 0.)), UNIT_SPACING);
     }
 
     #[test]

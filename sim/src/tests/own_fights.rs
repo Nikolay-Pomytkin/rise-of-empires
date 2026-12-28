@@ -129,6 +129,30 @@ fn with_a_rival_by(
 }
 
 #[test]
+fn a_melee_line_can_reach_a_city_from_one_tile_off_its_edge() {
+    for kind in [
+        BuildingType::TownCenter,
+        BuildingType::Barracks,
+        BuildingType::Wall,
+    ] {
+        let (mut runtime, (x, z)) = open_ground();
+        let centre = x + 20.;
+        let mark = build(&mut runtime, kind, RIVAL, (centre, z));
+        let half = runtime.building_def(kind).unwrap().footprint as f32 * 0.5;
+        let spot = (centre - half - 1., z);
+        let unit = put(&mut runtime, UnitType::Infantry, ME, spot);
+        stand(&mut runtime, ME, unit, Stance::HoldGround);
+        step(&mut runtime, 20);
+        assert_eq!(at(&runtime, unit), spot, "{kind:?}");
+        assert_eq!(
+            !whole(&runtime, mark),
+            kind == BuildingType::TownCenter,
+            "{kind:?}"
+        );
+    }
+}
+
+#[test]
 fn soldiers_at_a_building_turn_on_an_engine_that_strikes_them_and_then_go_on() {
     let (mut runtime, (x, z)) = open_ground();
     let barracks = build(&mut runtime, BuildingType::Barracks, RIVAL, (x + 20.0, z));
