@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { GameplayActivityCard } from './gameplay-activity'
+import { DropOffCard } from './drop-off'
 import { useQuery } from '@tanstack/react-query'
 import {
   barX,
@@ -939,14 +940,14 @@ export function GameplayPage() {
       },
       {
         accessorKey: 'left',
-        header: 'Left',
+        header: 'Left (any cause)',
         cell: ({ row }) => (
           <span className="tabular-nums">{formatNumber(row.original.left)}</span>
         ),
       },
       {
         accessorKey: 'open',
-        header: 'Open',
+        header: 'No end report',
         cell: ({ row }) => (
           <span className="tabular-nums">{formatNumber(row.original.open)}</span>
         ),
@@ -1214,6 +1215,8 @@ export function GameplayPage() {
           </CardContent>
         </Card>
       </div>
+
+      <DropOffCard data={data?.drop_off} loading={loading} error={errorMessage} />
 
       <GameplayActivityCard
         data={data}

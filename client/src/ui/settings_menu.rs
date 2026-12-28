@@ -228,7 +228,7 @@ impl Page {
             Self::Keys => rows.keys(&mut s.keys, asking),
             Self::Privacy => {
                 rows.section("MATCH DATA");
-                rows.toggle("Usage reports", "Share game launches, match types and outcomes to help improve the game. Reports exclude your name and anything you type.", &mut s.share_usage);
+                rows.toggle("Usage reports", "Share launches, match exits, crashes, tutorial skips and building placement counts. Excludes names and typed text.", &mut s.share_usage);
                 rows.toggle("Match history", "Add single-player matches to your private profile history alongside multiplayer matches.", &mut s.match_history);
                 if desktop {
                     rows.section("DESKTOP APP");
@@ -287,6 +287,7 @@ pub(super) fn ui_settings_menu(
     server: Res<AssetServer>,
     images: Res<Assets<Image>>,
     mut panel: Local<Panel>,
+    mut telemetry: ResMut<crate::telemetry::Telemetry>,
     mut preview: ResMut<AudioPreview>,
 ) {
     if !menu.open {
@@ -325,6 +326,10 @@ pub(super) fn ui_settings_menu(
         !cfg!(target_arch = "wasm32"),
     );
     if edited != *settings {
+        if settings.share_usage && !edited.share_usage {
+            edited.install_id = None;
+            telemetry.hush();
+        }
         *settings = edited;
     }
     if close || keyboard.just_pressed(KeyCode::Escape) && !asked {

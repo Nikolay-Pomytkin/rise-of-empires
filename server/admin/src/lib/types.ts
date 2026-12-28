@@ -318,7 +318,31 @@ export interface CampaignStat {
   median_turn: number | null
 }
 
+export interface PlayerOutcomes {
+  starts: number
+  sampled: number
+  decided: number
+  resigned: number
+  intentional: number
+  part_complete: number
+  fatal: number
+  unexplained: number
+  missing_end: number
+  skipped: number
+}
+
+export interface DropOff {
+  modes: Record<string, PlayerOutcomes>
+  placements: Record<string, {
+    attempts: number
+    rejected: number
+    affected: number
+    reasons: Record<string, number>
+  }>
+}
+
 export interface GameplayResponse {
+  drop_off?: DropOff
   activity: GameplayActivity
   campaign: CampaignStat[]
   generated_at: number

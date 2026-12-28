@@ -223,6 +223,19 @@ pub fn placement_problem(
     step: IVec2,
     fog: Option<&crate::fog::FogOfWar>,
 ) -> Option<String> {
+    placement_check(session, player, building, step, fog).map(|(_, message)| message)
+}
+
+/// Keep the typed refusal alongside the local explanation. Only the
+/// pointer's commit path records one, never a preview.
+pub(crate) fn placement_check(
+    session: &SimSession,
+    player: PlayerId,
+    building: BuildingType,
+    step: IVec2,
+    fog: Option<&crate::fog::FogOfWar>,
+) -> Option<(protocol::telemetry::PlacementOutcome, String)> {
+    use protocol::telemetry::PlacementOutcome::*;
     let info = session.info.as_ref()?;
     let snapshot = session.current.as_ref()?;
     let def = info.building_def(building)?;
@@ -232,7 +245,7 @@ pub fn placement_problem(
     // Research it waits for, as the command card says; the card won't
     // start placing it, but nothing else stops `placing` being set.
     if let Some(reason) = info.locked_because(building, &me.researched_techs) {
-        return Some(reason);
+        return Some((Requirements, reason));
     }
     if let Some(age) = &def.required_age {
         let tree = info.tech_tree();
@@ -240,7 +253,7 @@ pub fn placement_problem(
             let name = tree
                 .get_age(age)
                 .map_or(age.as_str(), |age| age.name.as_str());
-            return Some(format!("Needs the {name}"));
+            return Some((Requirements, format!("Needs the {name}")));
         }
     }
     if def.is_wonder() {
@@ -254,13 +267,13 @@ pub fn placement_problem(
                 _ => None,
             });
         if let Some(problem) = shared::wonder_problem(building, player, standing) {
-            return Some(problem.describe());
+            return Some((Requirements, problem.describe()));
         }
     }
     // What it requires of the player, as the sim will ask when the
     // foundation is laid.
     if let Some(lacking) = info.requires_first(building, player, snapshot) {
-        return Some(lacking);
+        return Some((Requirements, lacking));
     }
     let taken = occupants(session, player, fog);
     if let Err(problem) = check_site(
@@ -309,7 +322,18 @@ pub fn placement_problem(
             }
             _ => problem.describe(),
         };
-        return Some(reason);
+        let outcome = match problem {
+            SiteProblem::Occupied => Occupied,
+            SiteProblem::NeedsResource(_) | SiteProblem::NeedsDeposit(_) => NeedsResource,
+            SiteProblem::OutsideCity => OutsideCity,
+            SiteProblem::OutsideBorders => OutsideBorders,
+            SiteProblem::OffMap | SiteProblem::Water | SiteProblem::NeedsCoast => Terrain,
+            SiteProblem::CityLimit { .. }
+            | SiteProblem::WonderBuilt
+            | SiteProblem::AlreadyBuilding
+            | SiteProblem::CityHasWonder => Requirements,
+        };
+        return Some((outcome, reason));
     }
     (!me.resources.can_afford(&def.cost)).then(|| {
         let missing = shared::ResourceType::ALL
@@ -319,7 +343,7 @@ pub fn placement_problem(
                 (n > 0).then(|| format!("{n} {}", r.word()))
             })
             .collect::<Vec<_>>();
-        format!("Short by {}", missing.join(", "))
+        (Cost, format!("Short by {}", missing.join(", ")))
     })
 }
 

@@ -365,13 +365,28 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
     <script id="game-page">
     (() => {
         'use strict';
-        window.addEventListener('pagehide', () => {
+        // A page can come back, including from the back/forward cache.
+        // Send at most the saved progress sample, never a match end.
+        window.addEventListener('pagehide', event => {
+            if (event.persisted || !navigator.sendBeacon) return;
             const snap = window.__riseTelemetryUnload;
-            if (snap && snap.url && snap.body && navigator.sendBeacon) {
+            if (currentMatch()) {
                 navigator.sendBeacon(snap.url, snap.body);
                 window.__riseTelemetryUnload = null;
             }
         });
+
+        function currentMatch() {
+            const snap = window.__riseTelemetryUnload;
+            if (!snap?.body || !snap.url || snap.url !== window.__riseTelemetryUrl) return null;
+            try {
+                const sample = JSON.parse(snap.body);
+                return sample.kind === 'match_progress' && sample.install === usageInstallId()
+                    ? sample : null;
+            } catch {
+                return null;
+            }
+        }
 
         // The loading screen stays until the game has made its canvas,
         // however long that takes. Offer a reload on a stalled start while
@@ -562,6 +577,7 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
         // a generic compilation error afterwards.
         let downloadError;
         let errorBeacons = 0;
+        let stopped = false;
         // A failed static import never reaches Trunk's startup handler.
         // A script element's error event only reaches us in capture.
         window.addEventListener('error', event => {
@@ -638,9 +654,10 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
             const crash = panic || error instanceof WebAssembly.RuntimeError;
             if (crash || (running && !minor)) {
                 explain('The game has stopped', 'It ran into an error it could not get past. Reload to start it again. If you were in a single-player match, choose Load Game under Play Game to carry on from the last autosave.', panic?.message || message);
-                if (!panic?.reported) {
-                    beaconClientError('panic', panic?.message || message);
+                if (!stopped && !panic?.reported) {
+                    beaconClientError(panic ? 'panic' : 'fatal', panic ? 'Rust panic' : 'The game stopped', currentMatch());
                 }
+                stopped = true;
             } else if (running) {
                 beaconClientError('page', message);
             } else {
@@ -672,6 +689,9 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
         }
 
         function usageInstallId() {
+            // Null means the game has explicitly disabled beacons, even
+            // if a storage write failed. Undefined is the startup path.
+            if (window.__riseTelemetryUrl === null) return null;
             try {
                 const raw = localStorage.getItem('rise-rts.settings');
                 if (!raw || /\bshare_usage:\s*false\b/.test(raw)) {
@@ -684,8 +704,9 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
             }
         }
 
-        function beaconClientError(source, message) {
-            if (errorBeacons >= 3 || !navigator.sendBeacon) {
+        function beaconClientError(source, message, match = null) {
+            // Reserve one independent, single-shot beacon for a fatal error.
+            if ((!match && errorBeacons >= 3) || !navigator.sendBeacon) {
                 return;
             }
             const install = usageInstallId();
@@ -711,8 +732,10 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
             const url = window.__riseTelemetryUrl || 'https://server.rise-of-empires.com/events';
             const body = JSON.stringify({
                 install,
-                session: '0000000000000000',
-                version: '0',
+                session: match?.session ?? '0000000000000000',
+                version: match?.version ?? '0',
+                number: match?.number,
+                device_hash: match?.device_hash,
                 platform: 'web',
                 kind: 'client_error',
                 source: src,

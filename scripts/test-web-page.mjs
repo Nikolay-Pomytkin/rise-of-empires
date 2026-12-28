@@ -56,6 +56,7 @@ function open({ knows = false, lock = false } = {}) {
   const window = new Window();
   const wheel = [];
   const browser = { page, clock, window, wheel, asked: 0, keepsEsc: false, locked: [], document, element };
+  browser.beacons = [];
   browser.canvas = { dispatchEvent: event => wheel.push(event) };
   Object.assign(document, {
     documentElement: page,
@@ -75,14 +76,15 @@ function open({ knows = false, lock = false } = {}) {
     },
     window,
     document,
-    console,
-    navigator: lock
-      ? { keyboard: { async lock(keys) { browser.locked = [...keys]; }, unlock() { browser.locked = []; } } }
-      : {},
+    console: { ...console, error() {} },
+    navigator: {
+      keyboard: lock ? { async lock(keys) { browser.locked = [...keys]; }, unlock() { browser.locked = []; } } : undefined,
+      sendBeacon(url, body) { browser.beacons.push([url, JSON.parse(body)]); return true; },
+    },
     performance: { now: () => clock.now },
     setInterval: tick => { browser.tick = tick; return 1; },
     clearInterval() { browser.tick = null; },
-    localStorage: { getItem: () => null },
+    localStorage: { getItem: () => browser.settings ?? null },
   });
   browser.press = async (type, key) => {
     window.dispatchEvent(Object.assign(new Event(type), { key }));
@@ -239,4 +241,74 @@ test("Esc pressed twice within a second leaves full screen, two presses further 
   browser.clock.now = 2000;
   await browser.press("keydown", "Escape");
   assert.equal(browser.document.fullscreenElement, null);
+});
+
+
+function matchPage() {
+  const b = open();
+  const install = 'a'.repeat(32);
+  b.settings = `(share_usage:true,install_id:Some("${install}"))`;
+  const url = 'http://localhost/events';
+  b.window.__riseTelemetryUrl = url;
+  b.window.__riseTelemetryUnload = {
+    url,
+    body: JSON.stringify({
+      kind: 'match_progress', install, session: '1'.repeat(16), number: 4, version: '0.16.0',
+    }),
+  };
+  b.element('loading').classList.add('hidden');
+  b.fail = () => b.window.dispatchEvent({
+    type: 'error', target: b.window, error: Error('private details'), message: 'private details',
+  });
+  return b;
+}
+
+test('hiding a page is never a match end, including a resumable pagehide', () => {
+  const b = matchPage();
+  b.window.dispatchEvent({ type: 'pagehide', persisted: true });
+  b.window.dispatchEvent({ type: 'pageshow' });
+  assert.deepEqual(b.beacons, []);
+  b.window.dispatchEvent({ type: 'pagehide' });
+  b.window.dispatchEvent({ type: 'pagehide' });
+  assert.deepEqual(b.beacons.map(([, event]) => event.kind), ['match_progress']);
+});
+
+test('only the first fatal error carries an active match and no error payload', () => {
+  const b = matchPage();
+  b.fail();
+  b.fail();
+  assert.equal(b.beacons.length, 1);
+  const [url, event] = b.beacons[0];
+  assert.equal(url, 'http://localhost/events');
+  assert.equal(event.source, 'fatal');
+  assert.equal(event.number, 4);
+  assert.equal(event.session, '1'.repeat(16));
+  assert.equal(event.version, '0.16.0');
+  assert.doesNotMatch(JSON.stringify(event), /private details/);
+  const rust = matchPage();
+  rust.window.__risePanic = { message: 'local only', reported: true };
+  rust.fail();
+  assert.deepEqual(rust.beacons, []);
+  const minor = matchPage();
+  minor.window.dispatchEvent({ type: 'unhandledrejection', reason: 'clipboard' });
+  assert.equal(minor.beacons[0][1].source, 'page');
+  assert.equal(minor.beacons[0][1].number, undefined);
+  for (let i = 0; i < 4; i++) minor.window.dispatchEvent({ type: 'unhandledrejection', reason: 'clipboard' });
+  minor.fail();
+  assert.deepEqual(minor.beacons.map(([, event]) => event.source), ['page', 'page', 'page', 'fatal']);
+  const menu = matchPage();
+  menu.window.__riseTelemetryUnload = null;
+  menu.fail();
+  assert.equal(menu.beacons[0][1].number, undefined);
+});
+
+test('opting out suppresses both fallback and pagehide even with stale storage or a stale sample', () => {
+  for (const stored of [true, false]) {
+    const b = matchPage();
+    if (stored) b.settings = b.settings.replace('true', 'false');
+    else b.window.__riseTelemetryUrl = null;
+    b.fail();
+    b.window.dispatchEvent({ type: 'pagehide' });
+    assert.deepEqual(b.beacons, []);
+  }
 });

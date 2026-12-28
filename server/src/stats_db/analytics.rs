@@ -174,7 +174,12 @@ player_matches AS (
         ) AS quick_battle,
         COALESCE(BOOL_OR((data->>'console')::boolean), FALSE) AS console,
         COALESCE(BOOL_OR((data->>'resigned')::boolean), FALSE) AS resigned,
-        MAX(data->>'result') FILTER (WHERE kind = 'match_end') AS result,
+        -- A resumed page can have both a legacy "left" and a decision.
+        COALESCE(MAX(data->>'result') FILTER (WHERE kind = 'match_end'
+                    AND data->>'result' IN ('won', 'lost', 'draw')),
+                 MAX(data->>'result') FILTER (WHERE kind = 'match_end')) AS result,
+        MAX(data->>'exit') FILTER (WHERE kind = 'match_end' AND data->>'result' = 'left') AS exit_action,
+        BOOL_OR((data->'interactions'->>'skipped_tutorial')::boolean) AS skipped_tutorial,
         COALESCE(
             MAX(
                 GREATEST(
@@ -1418,11 +1423,38 @@ pub async fn gameplay(
     excl: &ResolvedExclusions,
     age_names: &HashMap<u8, String>,
 ) -> Result<GameplayResponse, String> {
-    let sql = with_matches(
+    let sql = with_matches(&format!(
         r#"
+        , failures AS (
+            SELECT DISTINCT e.install, e.session, (e.data->>'number')::bigint AS num, TRUE AS fatal
+            FROM events e
+            WHERE e.kind = 'client_error'
+              AND e.at BETWEEN to_timestamp($1::bigint) AND to_timestamp($2::bigint)
+              AND e.data->>'source' IN ('panic', 'fatal', 'graphics')
+              AND e.data->>'number' IS NOT NULL
+              {FILTER_CORE}
+        ), counters AS (
+            -- Samples are cumulative and may be delivered more than once,
+            -- in any order. Take each counter's maximum for this player.
+            SELECT install, session, num, building, outcome, MAX(n::int) AS attempts
+            FROM match_src
+            CROSS JOIN LATERAL jsonb_each((data->'interactions') - 'skipped_tutorial') AS groups(building, counts)
+            CROSS JOIN LATERAL jsonb_each_text(counts) AS values_by_outcome(outcome, n)
+            WHERE data ? 'interactions'
+            GROUP BY install, session, num, building, outcome
+        ), placements AS (
+            SELECT install, session, num,
+                   jsonb_agg(jsonb_build_array(building, outcome, attempts))::text AS clicks
+            FROM counters GROUP BY install, session, num
+        )
         SELECT
             install,
             match_key,
+            started_in_window,
+            exit_action,
+            skipped_tutorial,
+            COALESCE(fatal, FALSE) AS fatal,
+            clicks,
             COALESCE(mode, '') AS mode,
             COALESCE(map, '') AS map,
             COALESCE(opening, '') AS opening,
@@ -1444,8 +1476,10 @@ pub async fn gameplay(
             max_played,
             max_age
         FROM windowed_matches
+        LEFT JOIN failures USING (install, session, num)
+        LEFT JOIN placements USING (install, session, num)
         "#,
-    );
+    ));
     let rows = within_db(
         bind_filters(query_sql(sql), filter.from, filter.to, filter, excl).fetch_all(pool),
     )
@@ -1623,6 +1657,7 @@ pub async fn gameplay(
         empire_leaders: empire_leader_rows,
         rules,
         activity: super::gameplay::activity(&rows),
+        drop_off: super::gameplay::drop_off(&rows)?,
         campaign,
         ages,
         authoritative_pvp,

@@ -13,6 +13,8 @@
 //! two runs of one copy can be told to be one player's; switching reports
 //! off in the settings throws it away.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 /// Where a server takes reports, beside its other addresses.
@@ -124,6 +126,84 @@ impl CampaignAction {
     }
 }
 
+/// Only a committed player action can explain a "left" report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MatchExit {
+    Menu,
+    Desktop,
+    Load,
+    PartComplete,
+}
+
+impl MatchExit {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Menu => "menu",
+            Self::Desktop => "desktop",
+            Self::Load => "load",
+            Self::PartComplete => "part_complete",
+        }
+    }
+}
+
+/// Outcome of a placement click at the client. Issued orders can still
+/// fail in the simulation. Neither cursor movements nor positions travel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlacementOutcome {
+    Issued,
+    Occupied,
+    NeedsResource,
+    OutsideCity,
+    OutsideBorders,
+    Terrain,
+    Requirements,
+    Cost,
+    QueueFull,
+    Wall,
+}
+
+impl PlacementOutcome {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Issued => "issued",
+            Self::Occupied => "occupied",
+            Self::NeedsResource => "needs_resource",
+            Self::OutsideCity => "outside_city",
+            Self::OutsideBorders => "outside_borders",
+            Self::Terrain => "terrain",
+            Self::Requirements => "requirements",
+            Self::Cost => "cost",
+            Self::QueueFull => "queue_full",
+            Self::Wall => "wall",
+        }
+    }
+}
+
+/// Cumulative since this player's match start. Only populated counters
+/// are sent, saturating at 255 per outcome and building group.
+pub type Attempts = BTreeMap<PlacementOutcome, u8>;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Interactions {
+    pub skipped_tutorial: bool,
+    pub lumber_camp: Attempts,
+    pub mine: Attempts,
+    pub other: Attempts,
+}
+
+impl Interactions {
+    pub fn groups(&self) -> [(&'static str, &Attempts); 3] {
+        [
+            ("lumber_camp", &self.lumber_camp),
+            ("mine", &self.mine),
+            ("other", &self.other),
+        ]
+    }
+}
+
 /// What happened. A match's reports share its `number`, which counts the
 /// matches of the run from 1, so a server can put them together.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,12 +276,16 @@ pub enum Event {
         render_scale_x100: u16,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         observed: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        interactions: Option<Interactions>,
     },
     /// A match ended or the player left it.
     MatchEnd {
         number: u32,
         /// `won`, `lost`, `draw` or `left`.
         result: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exit: Option<MatchExit>,
         played: u32,
         clock: u32,
         age: u8,
@@ -214,6 +298,8 @@ pub enum Event {
         render_scale_x100: u16,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         observed: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        interactions: Option<Interactions>,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         match_id: String,
         /// The actual winning condition in a decided Classic match.
@@ -240,7 +326,13 @@ pub enum Event {
         detail: String,
     },
     /// Something went wrong in this copy of the game.
-    ClientError { source: String, message: String },
+    ClientError {
+        source: String,
+        message: String,
+        /// Only a fatal error while this run had an active match.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        number: Option<u32>,
+    },
 }
 
 /// Why a server turns a report away.
@@ -397,6 +489,7 @@ impl Report {
                 age,
                 fps,
                 observed,
+                interactions,
                 render_scale_x100,
             } => {
                 json.number("number", *number);
@@ -405,6 +498,7 @@ impl Report {
                 json.number("age", u32::from(*age));
                 json.number("fps", u32::from(*fps));
                 json.number_nonzero("render_scale_x100", u32::from(*render_scale_x100));
+                json.interactions(interactions);
                 if let Some(bits) = observed {
                     json.number("observed", *bits);
                 }
@@ -412,6 +506,7 @@ impl Report {
             Event::MatchEnd {
                 number,
                 result,
+                exit,
                 played,
                 clock,
                 age,
@@ -419,6 +514,7 @@ impl Report {
                 console,
                 resigned,
                 observed,
+                interactions,
                 render_scale_x100,
                 match_id,
                 classic_win,
@@ -426,6 +522,9 @@ impl Report {
                 json.text_nonempty("classic_win", classic_win);
                 json.number("number", *number);
                 json.text("result", result);
+                if let Some(exit) = exit {
+                    json.text("exit", exit.key());
+                }
                 json.number("played", *played);
                 json.number("clock", *clock);
                 json.number("age", u32::from(*age));
@@ -433,6 +532,7 @@ impl Report {
                 json.flag_true("console", *console);
                 json.flag_true("resigned", *resigned);
                 json.number_nonzero("render_scale_x100", u32::from(*render_scale_x100));
+                json.interactions(interactions);
                 if let Some(bits) = observed {
                     json.number("observed", *bits);
                 }
@@ -456,7 +556,14 @@ impl Report {
                 json.number_nonzero("public_lobbies", u32::from(*public_lobbies));
                 json.text_nonempty("detail", detail);
             }
-            Event::ClientError { source, message } => {
+            Event::ClientError {
+                source,
+                message,
+                number,
+            } => {
+                if let Some(number) = number {
+                    json.number("number", *number);
+                }
                 json.text("source", source);
                 json.text("message", message);
             }
@@ -496,6 +603,30 @@ impl Event {
     }
 
     fn validate(&self) -> Result<(), Invalid> {
+        match self {
+            Event::MatchProgress {
+                number,
+                interactions: Some(sample),
+                ..
+            }
+            | Event::MatchEnd {
+                number,
+                interactions: Some(sample),
+                ..
+            } => {
+                if *number == 0
+                    || sample.lumber_camp.contains_key(&PlacementOutcome::Wall)
+                    || sample.mine.contains_key(&PlacementOutcome::Wall)
+                    || sample
+                        .groups()
+                        .iter()
+                        .any(|(_, group)| group.values().any(|&count| count == 0))
+                {
+                    return Err(Invalid("interactions"));
+                }
+            }
+            _ => {}
+        }
         let labels: &[(&'static str, &String)] = match self {
             Event::Launch { render_scale, .. } => &[("render_scale", render_scale)],
             Event::MatchProgress { .. } | Event::Campaign { .. } | Event::TutorialStep { .. } => {
@@ -591,8 +722,21 @@ impl Event {
                 render_scale_x100,
                 match_id,
                 classic_win,
+                exit,
+                interactions,
+                number,
+                result,
+                resigned,
                 ..
             } => {
+                if exit.is_some() && (result != "left" || *number == 0 || *resigned) {
+                    return Err(Invalid("exit"));
+                }
+                if *exit == Some(MatchExit::PartComplete)
+                    && interactions.as_ref().is_some_and(|s| s.skipped_tutorial)
+                {
+                    return Err(Invalid("exit"));
+                }
                 if !matches!(
                     classic_win.as_str(),
                     "" | "capital" | "territory" | "wonders"
@@ -622,7 +766,24 @@ impl Event {
                 }
                 Ok(())
             }
-            Event::ClientError { source, message } => {
+            Event::ClientError {
+                source,
+                message,
+                number,
+            } => {
+                if let Some(n) = number {
+                    // Linked fatal reports carry no runtime/exception text.
+                    if *n == 0
+                        || !matches!(
+                            (source.as_str(), message.as_str()),
+                            ("panic", "Rust panic")
+                                | ("fatal", "The game stopped")
+                                | ("graphics", "The graphics failed")
+                        )
+                    {
+                        return Err(Invalid("number"));
+                    }
+                }
                 if source.is_empty() {
                     return Err(Invalid("source"));
                 }
@@ -769,6 +930,22 @@ impl Json {
         }
     }
 
+    fn interactions(&mut self, sample: &Option<Interactions>) {
+        let Some(sample) = sample else { return };
+        let mut nested = Json::default();
+        nested.flag("skipped_tutorial", sample.skipped_tutorial);
+        for (name, counts) in sample.groups() {
+            let mut group = Json::default();
+            for (outcome, count) in counts {
+                group.number(outcome.key(), u32::from(*count));
+            }
+            nested.key(name);
+            nested.0.push_str(&group.finish());
+        }
+        self.key("interactions");
+        self.0.push_str(&nested.finish());
+    }
+
     fn finish(mut self) -> String {
         if self.0.is_empty() {
             self.0.push('{');
@@ -824,6 +1001,7 @@ mod tests {
             age: 3,
             fps: 58,
             observed: None,
+            interactions: None,
             render_scale_x100,
         }
     }
@@ -832,11 +1010,13 @@ mod tests {
         Event::MatchEnd {
             number: 2,
             result: "won".to_owned(),
+            exit: None,
             played: 2400,
             clock: 3600,
             age: 6,
             fps: 0,
             observed: None,
+            interactions: None,
             classic_win: String::new(),
             console,
             resigned,
@@ -890,6 +1070,7 @@ mod tests {
                 turn: 12,
             },
             Event::ClientError {
+                number: None,
                 source: "wasm".to_owned(),
                 message: "out of memory".to_owned(),
             },
@@ -967,6 +1148,87 @@ mod tests {
         let mut full = report(match_start("waterside", MATCH_ID, true));
         full.device_hash = Some(DEVICE_HASH.to_owned());
         round_trip(&full);
+    }
+
+    #[test]
+    fn interactions_and_exits_are_bounded_and_optional() {
+        use PlacementOutcome::*;
+        let counts: Attempts = [
+            Issued,
+            Occupied,
+            NeedsResource,
+            OutsideCity,
+            OutsideBorders,
+            Terrain,
+            Requirements,
+            Cost,
+            QueueFull,
+        ]
+        .into_iter()
+        .map(|key| (key, u8::MAX))
+        .collect();
+        let mut sample = Interactions {
+            skipped_tutorial: false,
+            lumber_camp: counts.clone(),
+            mine: counts.clone(),
+            other: counts,
+        };
+        sample.other.insert(Wall, u8::MAX);
+        let mut end = report(match_end(true, false, 100, MATCH_ID));
+        end.device_hash = Some(DEVICE_HASH.to_owned());
+        for why in [
+            MatchExit::Menu,
+            MatchExit::Desktop,
+            MatchExit::Load,
+            MatchExit::PartComplete,
+        ] {
+            if let Event::MatchEnd {
+                exit,
+                result,
+                interactions,
+                ..
+            } = &mut end.event
+            {
+                *exit = Some(why);
+                *result = "left".into();
+                *interactions = Some(sample.clone());
+            }
+            round_trip(&end);
+        }
+        for (key, unknown) in [
+            ("part_complete", "other"),
+            ("lumber_camp", "player_text"),
+            ("needs_resource", "other_reason"),
+            ("255", "256"),
+        ] {
+            assert!(serde_json::from_str::<Report>(&end.to_json().replace(key, unknown)).is_err());
+        }
+        if let Event::MatchEnd { result, .. } = &mut end.event {
+            *result = "draw".into();
+        }
+        assert_eq!(end.validate(), Err(Invalid("exit")));
+        sample.skipped_tutorial = true;
+        let mut progress = report(match_progress(100));
+        if let Event::MatchProgress { interactions, .. } = &mut progress.event {
+            *interactions = Some(sample);
+        }
+        round_trip(&progress);
+        let invalid: Report =
+            serde_json::from_str(&progress.to_json().replace(":255", ":0")).unwrap();
+        assert_eq!(invalid.validate(), Err(Invalid("interactions")));
+        let mut panic = report(Event::ClientError {
+            number: Some(2),
+            source: "panic".into(),
+            message: "Rust panic".into(),
+        });
+        round_trip(&panic);
+        let bad: Report =
+            serde_json::from_str(&panic.to_json().replace("Rust panic", "typed text")).unwrap();
+        assert_eq!(bad.validate(), Err(Invalid("number")));
+        if let Event::ClientError { source, .. } = &mut panic.event {
+            *source = "ws_error".into();
+        }
+        assert_eq!(panic.validate(), Err(Invalid("number")));
     }
 
     #[test]
@@ -1088,17 +1350,20 @@ mod tests {
         assert_eq!(long_gpu.validate(), Err(Invalid("gpu")));
 
         let long_message = Event::ClientError {
+            number: None,
             source: "wasm".to_owned(),
             message: "x".repeat(MAX_ERROR_MESSAGE + 1),
         };
         assert_eq!(report(long_message).validate(), Err(Invalid("message")));
 
         let control = Event::ClientError {
+            number: None,
             source: "wasm".to_owned(),
             message: "out\nof memory".to_owned(),
         };
         assert_eq!(report(control).validate(), Err(Invalid("message")));
         let tab = Event::ClientError {
+            number: None,
             source: "wasm".to_owned(),
             message: "out\tof memory".to_owned(),
         };

@@ -248,6 +248,44 @@ fn an_armed_order_stays_in_hand_until_shift_is_let_go() {
 }
 
 #[test]
+fn only_placement_clicks_count_and_the_preview_never_does() {
+    use crate::telemetry::Telemetry;
+    use protocol::telemetry::PlacementOutcome::{Issued, Occupied};
+    let mut field = Field::new(CITIZEN);
+    field.app.insert_resource(Telemetry::test_match());
+    for building in [BuildingType::LumberCamp, BuildingType::Mine] {
+        *field.placing() = Some(building);
+        for _ in 0..20 {
+            field.point(0., 0.);
+        }
+        assert!(field.click(MouseButton::Left, 0., 0.).is_empty());
+    }
+    let site = field.sites()[0];
+    *field.placing() = Some(BuildingType::Farm);
+    assert_eq!(
+        field
+            .click(MouseButton::Left, site.x as f32, site.y as f32)
+            .len(),
+        1
+    );
+    field
+        .app
+        .world_mut()
+        .resource_mut::<crate::settings::Settings>()
+        .share_usage = false;
+    *field.placing() = Some(BuildingType::Mine);
+    assert!(field.click(MouseButton::Left, 0., 0.).is_empty());
+    let sample = field
+        .app
+        .world()
+        .resource::<Telemetry>()
+        .test_interactions();
+    assert_eq!(sample.lumber_camp, [(Occupied, 1)].into());
+    assert_eq!(sample.mine, [(Occupied, 1)].into());
+    assert_eq!(sample.other, [(Issued, 1)].into());
+}
+
+#[test]
 fn a_building_stays_in_hand_until_shift_is_let_go() {
     use BuildingType::{Farm, Granary};
     let mut field = Field::new(CITIZEN);
@@ -289,7 +327,10 @@ fn a_building_stays_in_hand_until_shift_is_let_go() {
 
 #[test]
 fn a_unit_with_a_full_queue_is_not_asked_and_the_player_hears_why() {
+    use crate::telemetry::Telemetry;
+    use protocol::telemetry::PlacementOutcome::QueueFull;
     let mut field = Field::new(CITIZEN);
+    field.app.insert_resource(Telemetry::test_match());
     let site = field.sites()[0];
     let order = UnitOrder::Work(EntityId(1));
     let mut session = field.app.world_mut().non_send_mut::<SimSession>();
@@ -304,6 +345,15 @@ fn a_unit_with_a_full_queue_is_not_asked_and_the_player_hears_why() {
     assert!(sent.is_empty(), "{sent:?}");
     let session = field.app.world().non_send::<SimSession>();
     assert_eq!(session.feedback.said(), Some("Too many orders waiting"));
+    assert_eq!(
+        field
+            .app
+            .world()
+            .resource::<Telemetry>()
+            .test_interactions()
+            .other,
+        [(QueueFull, 1)].into()
+    );
     // What replaces them all goes through.
     field.shift(false);
     *field.placing() = Some(BuildingType::Farm);
