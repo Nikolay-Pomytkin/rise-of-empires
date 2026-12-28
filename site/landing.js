@@ -8,25 +8,6 @@
     el('.fleet').setAttribute('aria-hidden', String(!playing));
   });
 
-  // The first line is also the no-script version. Native selects may
-  // restore a previous choice when the visitor comes back from the game.
-  const units = {
-    Cavalry: ['Horseman', 'Knight', 'Cuirassier', 'Tank'],
-    Infantry: ['Hoplite', 'Pikeman', 'Fusilier', 'Infantry'],
-    Warships: ['Trireme', 'Galley', 'Ironclad', 'Destroyer'],
-  };
-  const branch = el('#branch');
-  function updateUnits() {
-    document.querySelectorAll('.progression li').forEach((row, i) => {
-      const name = units[branch.value][i];
-      row.querySelector('b').textContent = name;
-      row.querySelector('img').src = 'play/assets/sprites/unit_icons/' + name.toLowerCase() + '.png';
-    });
-  }
-  branch.disabled = false;
-  branch.addEventListener('change', updateUnits);
-  window.addEventListener('pageshow', updateUnits);
-
   const screen = el('#screen');
   const label = el('#plate-label');
   const title = el('#plate-title');
@@ -133,6 +114,105 @@
       copy.replaceWith(address);
     }
   });
+})();
+
+// The initial Cavalry progression also works without JavaScript.
+(() => {
+  const picker = document.querySelector('.choose');
+  const button = picker.querySelector('#branch');
+  const menu = picker.querySelector('#unit-lines');
+  const options = [...menu.children];
+  const columnSize = Math.ceil(options.length / 2);
+  menu.style.setProperty('--rows', columnSize);
+  const rows = document.querySelectorAll('.progression li');
+  const icon = name => 'play/assets/sprites/unit_icons/' + name.toLowerCase().replace(/[ -]/g, '_') + '.png';
+  let selected = menu.querySelector('[aria-selected=true]');
+
+  function close() {
+    menu.hidden = true;
+    button.setAttribute('aria-expanded', 'false');
+  }
+
+  // The ribbon can sit right at the bottom of the first screen.
+  function place() {
+    if (menu.hidden) return;
+    const { top, bottom } = picker.getBoundingClientRect();
+    const below = window.innerHeight - bottom;
+    const above = top > below && below < menu.scrollHeight + 20;
+    menu.classList.toggle('above', above);
+    menu.style.maxHeight = Math.max(0, (above ? top : below) - 20) + 'px';
+  }
+
+  function open() {
+    menu.hidden = false;
+    button.setAttribute('aria-expanded', 'true');
+    place();
+    selected.focus();
+  }
+
+  for (const option of options) {
+    const names = option.dataset.units.split('|');
+    const portrait = new Image(32, 32);
+    portrait.alt = '';
+    portrait.loading = 'lazy';
+    portrait.src = icon(names.find(Boolean));
+    option.prepend(portrait);
+    option.tabIndex = -1;
+    option.setAttribute('aria-selected', String(option === selected));
+    option.addEventListener('click', () => {
+      selected.setAttribute('aria-selected', 'false');
+      selected = option;
+      selected.setAttribute('aria-selected', 'true');
+      picker.querySelector('#branch-name').textContent = option.textContent;
+      rows.forEach((row, i) => {
+        row.hidden = !names[i];
+        if (row.hidden) return;
+        row.querySelector('b').textContent = names[i];
+        row.querySelector('img').src = icon(names[i]);
+      });
+      close();
+      button.focus({ preventScroll: true });
+    });
+  }
+
+  button.disabled = false;
+  button.addEventListener('click', () => menu.hidden ? open() : close());
+  picker.addEventListener('keydown', event => {
+    const key = event.key;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (menu.hidden) {
+      if (key === 'ArrowDown' || key === 'ArrowUp') {
+        event.preventDefault();
+        open();
+      }
+      return;
+    }
+    if (key === 'Escape' || key === 'Tab') {
+      close();
+      button.focus();
+      return;
+    }
+    const current = options.indexOf(event.target);
+    let next;
+    if (key === 'Home') next = 0;
+    else if (key === 'End') next = options.length - 1;
+    else if (key === 'ArrowDown') next = (current + 1) % options.length;
+    else if (key === 'ArrowUp') next = (current + options.length - 1) % options.length;
+    else if (key === 'ArrowLeft' || key === 'ArrowRight') {
+      if (getComputedStyle(menu).display !== 'grid') return;
+      next = current + (key === 'ArrowLeft' ? -columnSize : columnSize);
+    } else if (/^[a-z]$/i.test(key)) {
+      const matches = option => option.textContent[0].toLowerCase() === key.toLowerCase();
+      next = options.findIndex((option, i) => i > current && matches(option));
+      if (next < 0) next = options.findIndex(matches);
+    } else return;
+    event.preventDefault();
+    options[next]?.focus();
+  });
+  document.addEventListener('pointerdown', event => {
+    if (!menu.hidden && !picker.contains(event.target)) close();
+  });
+  window.addEventListener('resize', place);
 })();
 
 // A country name always links to its guide. The portraits preview the
