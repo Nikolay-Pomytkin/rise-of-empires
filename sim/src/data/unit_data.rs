@@ -567,7 +567,7 @@ mod tests {
         assert!(check(|s| s.art = shared::SignatureArt::Legionary).contains("duplicate"));
         assert!(check(|s| s.name = "Tank".into()).contains("duplicate"));
         assert!(check(|s| s.stats.range = 2.).contains("role"));
-        assert!(check(|s| s.stats.cooldown = -24).contains("invalid"));
+        assert!(check(|s| s.stats.cooldown = -22).contains("invalid"));
         assert!(check(|s| s.stats.hp = -999).contains("invalid"));
         let tech = data
             .tech_tree

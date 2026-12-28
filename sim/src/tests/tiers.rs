@@ -422,10 +422,10 @@ fn signatures_on_both_sides_change_the_damage_and_time_between_hits() {
         game.step();
     }
     // Chu Ko Nu attack 5 × 260% against infantry, less the Greek Hoplite's
-    // 2 armour and Pericles' extra point. The next bolt takes 31 ticks.
+    // 2 armour and Pericles' extra point. The next bolt takes 28 ticks.
     assert_eq!(health(&game, target), (42, 52));
     let mut restored = SimRuntime::restore(&game.save().unwrap()).unwrap();
-    for _ in 0..30 {
+    for _ in 0..27 {
         game.step();
         restored.step();
         assert_eq!(
