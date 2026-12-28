@@ -3,7 +3,7 @@
 //! Visual entities are keyed by sim id and follow interpolated grid positions.
 //! Nothing in this module writes back into the simulation.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use bevy::ecs::system::{NonSend, NonSendMut, SystemParam};
 use bevy::prelude::*;
@@ -146,8 +146,14 @@ impl CitizenVisual {
     }
 }
 
-/// Tint of trees a lumber camp works (or would, while placing one).
-const WORKED_NODE_TINT: Color = Color::srgb(1.0, 0.45, 0.4);
+/// Placement distinguishes nodes the new workplace would claim from
+/// those already taken. Selecting a built workplace shows its own nodes.
+const AVAILABLE_NODE_TINT: Color = Color::srgb(0.45, 1.0, 0.52);
+const TAKEN_PEAK_TINT: Color = Color::srgb(1.0, 0.45, 0.4);
+// Sprite tint multiplies the artwork. Boost red on green foliage so a
+// claimed tree reads as red even against the darker evergreens.
+const TAKEN_TREE_TINT: Color = Color::linear_rgb(1.8, 0.07, 0.09);
+const SELECTED_NODE_TINT: Color = Color::srgb(1.0, 0.86, 0.5);
 
 /// Ground speed, in tiles per second, that a walk without a stride was
 /// rendered for. Faster units play it faster so their feet don't slide.
@@ -297,15 +303,15 @@ pub(crate) struct NodeVisual;
 /// The map's resource nodes, as drawn. They never move or change and no
 /// snapshot carries them (`MatchInfo::nodes`), so each is drawn once when
 /// the match starts and looked at again only when the fog has changed (to
-/// show the ones just found) or when the trees a lumber camp works have.
+/// show the ones just found) or when a workplace highlight changes.
 #[derive(Resource, Default)]
 pub struct NodeVisuals {
     roots: HashMap<EntityId, Entity>,
     /// The ones the player hasn't found yet, and where they are on the
     /// grid. Found once, a node stays in view.
     unseen: Vec<(Entity, Vec2)>,
-    /// The ones tinted as worked.
-    worked: HashSet<EntityId>,
+    /// A node can change colour without leaving the highlighted set.
+    tints: HashMap<EntityId, Color>,
     /// Whose fog they were last held against, and whether it was lifted
     /// (the debug window's "reveal all").
     viewer: Option<(PlayerId, bool)>,
@@ -975,7 +981,7 @@ pub fn sync_presentation(
 }
 
 /// Draw the map's resource nodes, once, and keep what little of them changes
-/// up to date: which the player has found, and which a lumber camp works
+/// up to date: which the player has found, and which workplaces highlight
 /// (see [`NodeVisuals`]). On most frames this looks at no node at all.
 #[allow(clippy::too_many_arguments)]
 pub fn sync_nodes(
@@ -1063,31 +1069,42 @@ pub fn sync_nodes(
         });
     }
 
-    // Trees a lumber camp works: the ones the camp being placed would claim,
-    // and those of a selected camp.
-    let mut worked: HashSet<EntityId> = placement.claims.iter().copied().collect();
-    for entity in current
-        .entities
-        .iter()
-        .filter(|e| selection.selected.contains(&e.id))
-    {
-        if let Some(workplace) = &entity.workplace {
-            worked.extend(workplace.nodes.iter().copied());
+    let mut tints = HashMap::new();
+    if let Some(building) = placement.placing {
+        let taken = if building == BuildingType::LumberCamp {
+            TAKEN_TREE_TINT
+        } else {
+            TAKEN_PEAK_TINT
+        };
+        tints.extend(placement.claims.iter().map(|&id| (id, AVAILABLE_NODE_TINT)));
+        tints.extend(placement.claimed_nearby.iter().map(|&id| (id, taken)));
+    } else if !selection.selected.is_empty() {
+        for entity in &current.entities {
+            let Some(work) = &entity.workplace else {
+                continue;
+            };
+            if selection.selected.contains(&entity.id) {
+                tints.extend(work.nodes.iter().map(|&id| (id, SELECTED_NODE_TINT)));
+            }
         }
     }
-    if worked != drawn.worked {
-        for id in worked.symmetric_difference(&drawn.worked) {
-            let tint = if worked.contains(id) {
-                WORKED_NODE_TINT
-            } else {
-                Color::WHITE
-            };
-            let root = drawn.roots.get(id).copied();
+    if tints != drawn.tints {
+        let changed = tints
+            .iter()
+            .filter(|(id, tint)| drawn.tints.get(*id) != Some(*tint))
+            .map(|(&id, &tint)| (id, tint));
+        let cleared = drawn
+            .tints
+            .keys()
+            .filter(|id| !tints.contains_key(*id))
+            .map(|&id| (id, Color::WHITE));
+        for (id, tint) in changed.chain(cleared) {
+            let root = drawn.roots.get(&id).copied();
             if let Some((_, mut sprite, _)) = root.and_then(|root| sprites.get_mut(root).ok()) {
                 sprite.color = tint;
             }
         }
-        drawn.worked = worked;
+        drawn.tints = tints;
     }
 }
 
@@ -2639,38 +2656,49 @@ mod tests {
     }
 
     #[test]
-    fn trees_a_lumber_camp_would_claim_are_tinted_while_it_is_placed() {
+    fn workplace_previews_recolour_nodes_as_their_claims_change() {
         let (mut world, mut schedule, nodes) = node_world();
-        let tree = nodes
-            .iter()
-            .find(|node| node.resource == ResourceType::Wood)
-            .unwrap()
-            .id;
-        // No fog: every node in view.
+        let colour = |world: &World, id| {
+            let root = world.resource::<NodeVisuals>().roots[&id];
+            world.get::<Sprite>(root).unwrap().color
+        };
         schedule.run(&mut world);
         assert_eq!(nodes_in_view(&mut world).0.len(), nodes.len());
-        let colour = |world: &mut World| {
-            let mut query = world.query_filtered::<(&SimVisual, &Sprite), With<NodeVisual>>();
-            let (_, sprite) = query
-                .iter(world)
-                .find(|(visual, _)| visual.sim_id == tree)
-                .unwrap();
-            sprite.color
-        };
-        let plain = colour(&mut world);
 
-        world.resource_mut::<BuildingPlacementState>().claims = vec![tree];
-        schedule.run(&mut world);
-        assert_eq!(colour(&mut world), WORKED_NODE_TINT);
+        for (building, resource, taken) in [
+            (
+                BuildingType::LumberCamp,
+                ResourceType::Wood,
+                TAKEN_TREE_TINT,
+            ),
+            (BuildingType::Mine, ResourceType::Stone, TAKEN_PEAK_TINT),
+        ] {
+            let mut nearby = nodes.iter().filter(|node| node.resource == resource);
+            let a = nearby.next().unwrap().id;
+            let b = nearby.next().unwrap().id;
+            {
+                let mut placement = world.resource_mut::<BuildingPlacementState>();
+                placement.placing = Some(building);
+                placement.claims = vec![a, b];
+            }
+            schedule.run(&mut world);
+            assert_eq!(colour(&world, a), AVAILABLE_NODE_TINT);
 
-        world
-            .resource_mut::<BuildingPlacementState>()
-            .claims
-            .clear();
-        schedule.run(&mut world);
-        assert_eq!(colour(&mut world), Color::WHITE);
-        // (Without art a node is a grey block, until its tint is put back.)
-        assert_ne!(plain, WORKED_NODE_TINT);
+            // A neighbour claims one node while the cursor stays put.
+            {
+                let mut placement = world.resource_mut::<BuildingPlacementState>();
+                placement.claims = vec![b];
+                placement.claimed_nearby = vec![a];
+            }
+            schedule.run(&mut world);
+            assert_eq!(colour(&world, a), taken);
+            assert_eq!(colour(&world, b), AVAILABLE_NODE_TINT);
+
+            world.insert_resource(BuildingPlacementState::default());
+            schedule.run(&mut world);
+            assert_eq!(colour(&world, a), Color::WHITE);
+            assert_eq!(colour(&world, b), Color::WHITE);
+        }
     }
 
     #[test]

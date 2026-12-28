@@ -70,7 +70,7 @@ pub fn occupants(
     buildings.chain(nodes).chain(rares).chain(ruins).collect()
 }
 
-/// Every resource node a workplace has claimed (lumber camps' trees).
+/// Every resource node a workplace has claimed, including trees and peaks.
 pub fn claimed_nodes(snapshot: &WorldSnapshot) -> BTreeSet<EntityId> {
     snapshot
         .entities
@@ -135,6 +135,47 @@ fn claim_preview(
         &solids,
         work.workers_per_node,
     )
+}
+
+/// Show an existing claim only when the player can see the workplace and
+/// knows the node. The placement rules still account for all claims.
+fn collect_nearby_claims(
+    session: &SimSession,
+    viewer: PlayerId,
+    building: BuildingType,
+    step: IVec2,
+    fog: Option<&crate::fog::FogOfWar>,
+    taken: &mut Vec<EntityId>,
+) {
+    let (Some(info), Some(snapshot)) = (session.info.as_ref(), session.current.as_ref()) else {
+        return;
+    };
+    let Some(Placement::NearResource {
+        resource, radius, ..
+    }) = info.building_def(building).map(|def| def.placement)
+    else {
+        return;
+    };
+    let (x, z) = grid_position(step.x, step.y);
+    for site in &snapshot.entities {
+        if site.entity_type != EntityType::Building(building)
+            || fog.is_some_and(|f| !f.shows(viewer, site.owner, site.position[0], site.position[2]))
+        {
+            continue;
+        }
+        let Some(work) = &site.workplace else {
+            continue;
+        };
+        for node in work.nodes.iter().filter_map(|&id| info.node(id)) {
+            let [px, _, pz] = node.position;
+            if node.resource == resource
+                && shared::distance(x, z, px, pz) <= radius
+                && fog.is_none_or(|f| f.explored_near(px, pz, 0))
+            {
+                taken.push(node.id);
+            }
+        }
+    }
 }
 
 /// How near the pointer a deposit must be, in tiles, for a building that
@@ -307,6 +348,7 @@ pub fn update_placement_ghost(
 ) {
     placement.forecast = None;
     placement.claims.clear();
+    placement.claimed_nearby.clear();
     // A wall is laid by two clicks along the border, and drawn as it would
     // go by `walls::update_wall_ghost`.
     if placement.placing.is_some_and(|building| building.is_wall()) {
@@ -333,6 +375,16 @@ pub fn update_placement_ghost(
         ),
         _ => None,
     };
+    if let (Some(building), Some(step)) = (placement.placing, step) {
+        collect_nearby_claims(
+            &session,
+            selection.active_player,
+            building,
+            step,
+            fog.as_deref(),
+            &mut placement.claimed_nearby,
+        );
+    }
     if let (Some(building), Some(step), None) = (placement.placing, step, &placement.blocked) {
         let claims = claim_preview(&session, building, step, fog.as_deref());
         placement
@@ -569,6 +621,131 @@ mod tests {
             snapshot.entities.push(built);
         }
         session
+    }
+
+    const WORKSITES: [(BuildingType, shared::ResourceType, f32); 2] = [
+        (BuildingType::Mine, shared::ResourceType::Stone, 7.),
+        (BuildingType::LumberCamp, shared::ResourceType::Wood, 6.),
+    ];
+
+    fn worksite(kind: BuildingType, resource: shared::ResourceType) -> SimSession {
+        use crate::dev_capture::{scene_piece, scene_player};
+        use shared::{MapNode, WorkplaceState};
+
+        let me = PlayerId::PLAYER_1;
+        let mut player = scene_player(me, "ancient_age");
+        player.resources.food = 300;
+        player.resources.wood = 300;
+        let mut snapshot = WorldSnapshot::new(1);
+        snapshot.players.push(player);
+        let town = EntityType::Building(BuildingType::TownCenter);
+        snapshot
+            .entities
+            .push(scene_piece(EntityId(1), me, town, 0., 0.));
+        let mut rival = scene_piece(
+            EntityId(2),
+            PlayerId::PLAYER_2,
+            EntityType::Building(kind),
+            13.,
+            -5.,
+        );
+        rival.workplace = Some(WorkplaceState {
+            resource,
+            workers: 0,
+            slots: if kind == BuildingType::Mine { 2 } else { 1 },
+            city_boost: 0,
+            nodes: vec![EntityId(3)],
+        });
+        snapshot.entities.push(rival);
+        let node = |id, x, z| MapNode {
+            id: EntityId(id),
+            resource,
+            position: [x, 0., z],
+        };
+        let info = crate::session::MatchInfo::new(
+            crate::session::DEFAULT_SEED,
+            &SkirmishSetup {
+                map: shared::MapKind::Open,
+                ..default()
+            },
+            (vec![node(3, 13., 0.), node(4, 10., 4.)], vec![]),
+        );
+        let mut game = SimSession {
+            info: Some(info),
+            ..default()
+        };
+        game.show(snapshot, true);
+        game
+    }
+
+    #[test]
+    fn worksite_ghost_separates_free_and_taken_nodes_even_at_the_range_limit() {
+        let mut app = App::new();
+        app.init_resource::<InputState>()
+            .init_resource::<SelectionState>()
+            .init_resource::<BuildingPlacementState>()
+            .init_resource::<crate::game_state::PlayerCultures>()
+            .add_systems(Update, update_placement_ghost);
+        fn place(
+            app: &mut App,
+            kind: Option<BuildingType>,
+            x: f32,
+            z: f32,
+        ) -> &BuildingPlacementState {
+            app.world_mut().resource_mut::<InputState>().mouse_grid = Some(Vec2::new(x, z));
+            app.world_mut()
+                .resource_mut::<BuildingPlacementState>()
+                .placing = kind;
+            app.update();
+            app.world().resource::<BuildingPlacementState>()
+        }
+        for (kind, resource, radius) in WORKSITES {
+            app.insert_non_send(worksite(kind, resource));
+            let building = Some(kind);
+            // The two mouse positions snap to the range limit and half a tile beyond it.
+            let edge = 13. - radius;
+            let ghost = place(&mut app, building, edge - 0.2, 0.);
+            assert_eq!(ghost.blocked, None);
+            assert_eq!(ghost.claims, [EntityId(4)]);
+            assert_eq!(ghost.claimed_nearby, [EntityId(3)]);
+            assert!(ghost.forecast.is_some());
+            let ghost = place(&mut app, building, edge - 0.3, 0.);
+            assert!(ghost.claimed_nearby.is_empty());
+            // Only the taken node is in range. There must be no projected income.
+            let ghost = place(&mut app, building, 9., -4.);
+            assert!(ghost.blocked.as_deref().unwrap().contains("unclaimed"));
+            assert!(ghost.claims.is_empty() && ghost.forecast.is_none());
+            assert_eq!(ghost.claimed_nearby, [EntityId(3)]);
+            assert!(place(&mut app, None, 9., -4.).claimed_nearby.is_empty());
+        }
+    }
+
+    #[test]
+    fn taken_node_requires_exploration_and_sight_of_the_rival_worksite() {
+        for (kind, resource, _) in WORKSITES {
+            let game = worksite(kind, resource);
+            let mut fog = crate::fog::FogOfWar::new(32, default(), default());
+            let rival = (Vec2::new(13., -5.), 2.);
+            let node = (Vec2::new(13., 0.), 2.);
+            let taken = |fog: &crate::fog::FogOfWar| {
+                let mut ids = Vec::new();
+                collect_nearby_claims(
+                    &game,
+                    PlayerId::PLAYER_1,
+                    kind,
+                    IVec2::new(14, 0),
+                    Some(fog),
+                    &mut ids,
+                );
+                ids
+            };
+            fog.restamp(&[rival]);
+            assert!(taken(&fog).is_empty());
+            fog.restamp(&[node]);
+            assert!(taken(&fog).is_empty());
+            fog.restamp(&[rival]);
+            assert_eq!(taken(&fog), [EntityId(3)]);
+        }
     }
 
     #[test]
