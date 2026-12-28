@@ -84,6 +84,10 @@ impl Missile {
         match unit {
             // At one another. What they let fall on the ground is a bomb.
             UnitType::Squadron => Missile::Bullet,
+            UnitType::Cavalry if tier >= 4 => Missile::Shell {
+                radius: 3.0,
+                lobbed: false,
+            },
             UnitType::Catapult if guns => Missile::Shell {
                 radius: 3.0,
                 lobbed: true,
@@ -230,7 +234,7 @@ impl Flight {
     }
 
     /// Height of the arc at its top, in world px: higher for longer shots;
-    /// a stone or a gun's shell is lobbed high, a bullet or a ship's shell
+    /// a stone or a gun's shell is lobbed high, a bullet or a tank or ship's shell
     /// flies almost flat.
     fn arc(&self) -> f32 {
         let span = self.from.distance(self.to);
@@ -296,6 +300,7 @@ pub(crate) struct Arrow {
 fn barrel(unit: UnitType, tier: u8, heading: f32) -> Vec2 {
     use UnitType::*;
     let (height, reach, side) = match (unit, tier) {
+        (Cavalry, 4..) => (24., 56., 0.),
         (Archer, 3..) => (28., 46., -5.),
         (MountedArcher, 3) => (52., 39., -4.),
         (MountedArcher, 4..) => (24., 44., 0.),
@@ -391,10 +396,14 @@ pub fn loose_arrows(
     for shooter in &current.entities {
         // What it looses, from how high, and how far from its centre the
         // arrows of a volley may start (a building's walls), in tiles.
-        // Its tier, or the building's era, only changes how it is heard.
+        // Use the owner's tier here. A cavalry upgrade can introduce a gun.
         let mut tier = info.era_of(shooter.owner);
         let (missile, walls) = match shooter.entity_type {
-            EntityType::Unit(unit) if info.unit_def(unit).is_some_and(|def| def.is_ranged()) => {
+            EntityType::Unit(unit)
+                if info
+                    .unit_def_of(shooter.owner, unit)
+                    .is_some_and(|def| def.is_ranged()) =>
+            {
                 tier = info.tier_of(shooter.owner, unit);
                 let missile = Missile::of(unit, tier);
                 tier = heard_as(unit, tier);
@@ -585,7 +594,11 @@ pub fn loose_arrows(
             // One report per volley. Check each end separately when it occurs.
             if k == 0 && source.shown(fog.as_deref(), me) {
                 sounds.write(WorldSound {
-                    cue: missile.loosed(tier),
+                    cue: if shooter.entity_type == EntityType::Unit(UnitType::Cavalry) {
+                        Cue::Tank
+                    } else {
+                        missile.loosed(tier)
+                    },
                     position: path.from,
                 });
             }
@@ -940,6 +953,13 @@ mod tests {
         assert_eq!(Flak.struck(false), Cue::Airburst);
         assert_eq!(Bomb.struck(false), Cue::Bomb);
         assert_eq!(Bomb.struck(true), Cue::Splash);
+    }
+
+    #[test]
+    fn a_tank_fires_flat_shells() {
+        let tank = Missile::of(UnitType::Cavalry, 4);
+        assert!(matches!(tank, Missile::Shell { lobbed: false, .. }));
+        assert_eq!(tank.struck(false), Cue::Blast);
     }
 
     #[test]

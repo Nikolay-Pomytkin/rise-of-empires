@@ -129,6 +129,87 @@ fn with_a_rival_by(
 }
 
 #[test]
+fn an_attack_order_slows_only_the_final_approach() {
+    let (mut game, (x, z)) = open_ground();
+    let mine = put(&mut game, UnitType::Infantry, ME, (x, z));
+    let enemy = put(&mut game, UnitType::Infantry, RIVAL, (x + 15.0, z));
+    stand(&mut game, RIVAL, enemy, Stance::HoldGround);
+    order(
+        &mut game,
+        ME,
+        GameCommand::Attack {
+            entities: vec![mine],
+            target: enemy,
+        },
+    );
+    let advance = |game: &mut SimRuntime| {
+        let start = at(game, mine);
+        step(game, 5);
+        apart(start, at(game, mine))
+    };
+    step(&mut game, 2);
+    let march = advance(&mut game);
+    until(&mut game, 200, |r| apart(at(r, mine), at(r, enemy)) < 2.5);
+    let approach = advance(&mut game);
+    assert!(
+        (approach / march - 0.8).abs() < 0.001,
+        "{approach} vs {march}"
+    );
+}
+
+#[test]
+fn contact_survives_a_small_bump_without_extending_first_strike_range() {
+    let (mut game, (x, z)) = open_ground();
+    let mine = put(&mut game, UnitType::Infantry, ME, (x, z));
+    let enemy = put(&mut game, UnitType::Infantry, RIVAL, (x + 1.2, z));
+    stand(&mut game, ME, mine, Stance::HoldGround);
+    stand(&mut game, RIVAL, enemy, Stance::HoldGround);
+    step(&mut game, 8);
+    assert_eq!(after(&game, mine), None);
+
+    let mark = game.sim_world_mut().get_bevy_entity(enemy).unwrap();
+    let nudge = |game: &mut SimRuntime, gap| {
+        game.world_mut().get_mut::<SimPosition>(mark).unwrap().x = x + gap;
+    };
+    nudge(&mut game, 1.05);
+    until(&mut game, 8, |r| after(r, mine) == Some(enemy));
+    nudge(&mut game, 1.2);
+    step(&mut game, 5);
+    assert_eq!(after(&game, mine), Some(enemy));
+    assert_eq!(at(&game, mine), (x, z));
+    nudge(&mut game, 1.3);
+    step(&mut game, 1);
+    assert_eq!(after(&game, mine), None);
+    nudge(&mut game, 1.2);
+    step(&mut game, 8);
+    assert_eq!(after(&game, mine), None);
+}
+
+#[test]
+fn a_melee_line_can_reach_a_city_from_one_tile_off_its_edge() {
+    for kind in [
+        BuildingType::TownCenter,
+        BuildingType::Barracks,
+        BuildingType::Wall,
+    ] {
+        let (mut runtime, (x, z)) = open_ground();
+        let centre = x + 20.;
+        let mark = build(&mut runtime, kind, RIVAL, (centre, z));
+        let half = runtime.building_def(kind).unwrap().footprint as f32 * 0.5;
+        let spot = (centre - half - 1., z);
+        let unit = put(&mut runtime, UnitType::Infantry, ME, spot);
+        stand(&mut runtime, ME, unit, Stance::HoldGround);
+        step(&mut runtime, 20);
+        assert_eq!(at(&runtime, unit), spot, "{kind:?}");
+        assert_eq!(
+            !whole(&runtime, mark),
+            kind == BuildingType::TownCenter,
+            "{kind:?}"
+        );
+    }
+}
+
+#[test]
 fn soldiers_at_a_building_turn_on_an_engine_that_strikes_them_and_then_go_on() {
     let (mut runtime, (x, z)) = open_ground();
     let barracks = build(&mut runtime, BuildingType::Barracks, RIVAL, (x + 20.0, z));

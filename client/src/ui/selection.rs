@@ -1990,6 +1990,7 @@ mod tests {
             panic!("missing modern signature")
         };
         assert_eq!(stats.armor, 5);
+        assert_eq!(stats.range, Some(4.));
         assert!(details.contains("Replaces Tank") && details.contains("Modern Age"));
     }
 

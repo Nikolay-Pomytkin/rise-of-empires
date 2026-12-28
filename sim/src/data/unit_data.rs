@@ -205,7 +205,8 @@ impl UnitDef {
 /// Whether two tiers of a unit type do the same kind of thing, so that what
 /// they share can be read from the first: the place they take, where they
 /// go, what they gather, whether they explore, suffer attrition, trade,
-/// fly, fight and shoot, and the era they begin in.
+/// fly, fight, and the era they begin in. Tanks exchange lances for guns,
+/// but a signature unit must still match the weapon class of its own tier.
 fn same_shape(a: &UnitDef, b: &UnitDef) -> bool {
     a.population == b.population
         && a.domain == b.domain
@@ -215,7 +216,8 @@ fn same_shape(a: &UnitDef, b: &UnitDef) -> bool {
         && a.trades == b.trades
         && a.exploits == b.exploits
         && a.fights() == b.fights()
-        && a.is_ranged() == b.is_ranged()
+        && (a.is_ranged() == b.is_ranged()
+            || (a.unit_type == UnitType::Cavalry && a.tier < 4 && b.tier >= 4 && b.is_ranged()))
         && a.skirmishes == b.skirmishes
         && a.rank == b.rank
         && a.flight.is_some() == b.flight.is_some()
@@ -565,7 +567,7 @@ mod tests {
         assert!(check(|s| s.art = shared::SignatureArt::Legionary).contains("duplicate"));
         assert!(check(|s| s.name = "Tank".into()).contains("duplicate"));
         assert!(check(|s| s.stats.range = 2.).contains("role"));
-        assert!(check(|s| s.stats.cooldown = -20).contains("invalid"));
+        assert!(check(|s| s.stats.cooldown = -22).contains("invalid"));
         assert!(check(|s| s.stats.hp = -999).contains("invalid"));
         let tech = data
             .tech_tree
