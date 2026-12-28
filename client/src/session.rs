@@ -294,8 +294,8 @@ impl MatchInfo {
     }
 
     /// The definition for a unit type (stats from `units.roe`): its first
-    /// tier, which has everything every tier shares (population, domain,
-    /// range class). For a unit's own numbers and name, [`Self::unit_def_of`].
+    /// tier for shared traits (population, domain). For a unit's range,
+    /// other stats and name, use [`Self::unit_def_of`].
     pub fn unit_def(&self, unit: UnitType) -> Option<&sim::UnitDef> {
         self.data.unit_defs.for_type(unit)
     }

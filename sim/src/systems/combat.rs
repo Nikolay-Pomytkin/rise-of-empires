@@ -71,7 +71,8 @@ const CHASE_SLACK: f32 = 1.5;
 pub const TURNS_ON: f32 = 6.0;
 /// Whoever keeps its distance ([`UnitDef::skirmishes`]) rides off while it
 /// loads once somebody who would strike it is this near, in tiles.
-const TOO_NEAR: f32 = 2.5;
+/// Leave enough time to swing around the neighbours in a firing line.
+const TOO_NEAR: f32 = 4.0;
 /// How far it rides at a time, in tiles, and how long before it can shoot
 /// again it turns round, in ticks. This and [`TOO_NEAR`] are what lets infantry
 /// land a blow now and then: with less nobody on foot ever does, with twice as
@@ -106,6 +107,7 @@ struct Mark {
     /// From its centre to its edge, in tiles.
     radius: f32,
     kind: MarkKind,
+    tier: u8,
     /// Taken off every blow it suffers: its tier's, for a unit.
     armor: u32,
 }
@@ -517,6 +519,7 @@ pub fn combat_system(
                     z: pos.z,
                     radius,
                     kind,
+                    tier: unit.map_or(1, |u| u.tier),
                     armor,
                 })
             })
@@ -572,15 +575,26 @@ pub fn combat_system(
         // reach from where it stands ashore (archers at a ship by the beach).
         let ship = def.domain == Domain::Sea;
         let afloat = !ship && !map.0.is_land(here.0, here.1);
-        let from_land = |mark: &Mark| {
-            ship || map.0.is_land(mark.x, mark.z)
-                || (!afloat && edge_distance(here, mark) <= def.attack_range)
+        // Allow melee soldiers one navigation cell at the edge of a
+        // five-tile city so a line can attack without stacking on a corner.
+        // Smaller targets and wall pieces still require ordinary contact.
+        let city_reach = if unit.unit_type.is_land_military() && !def.is_ranged() {
+            0.5
+        } else {
+            0.0
         };
+        let within_range = |mark: &Mark| {
+            let city = mark.kind == MarkKind::Building(BuildingType::TownCenter);
+            let range = def.attack_range + if city { city_reach } else { 0.0 };
+            edge_distance(here, mark) <= range
+        };
+        let in_reach = |mark: &Mark| !afloat && within_range(mark);
+        let from_land = |mark: &Mark| ship || map.0.is_land(mark.x, mark.z) || in_reach(mark);
         // Somewhere it can fight from: within reach, or where it can go (on
         // foot, only on the land it stands on).
         let reachable = |mark: &Mark| {
             from_land(mark)
-                && (edge_distance(here, mark) <= def.attack_range
+                && (within_range(mark)
                     || (domain.allows(&map.0, mark.x, mark.z)
                         && (domain != Domain::Land
                             || regions.at(here.0, here.1) == regions.at(mark.x, mark.z))))
@@ -627,7 +641,6 @@ pub fn combat_system(
         let own_fight = !matches!(fighter.order, CombatOrder::Attack(_));
         // Holding its ground it strikes only from where it stands.
         let holding = own_fight && stance == Stance::HoldGround;
-        let in_reach = |mark: &Mark| !afloat && edge_distance(here, mark) <= def.attack_range;
         if holding {
             current = current.filter(|&index| in_reach(&field.marks[index]));
         }
@@ -768,7 +781,7 @@ pub fn combat_system(
                         || looks;
                     if current.is_none() && looking {
                         let reach = if keeps_place {
-                            def.attack_range
+                            def.attack_range + city_reach
                         } else {
                             def.sight
                         };
@@ -810,7 +823,7 @@ pub fn combat_system(
                     let MarkKind::Unit(unit) = mark.kind else {
                         return false;
                     };
-                    let them = game_data.unit_defs.for_type(unit);
+                    let them = game_data.unit_defs.for_player(mark.owner, unit, mark.tier);
                     unit.is_military()
                         && them.is_some_and(|d| d.fights() && !d.is_ranged() && d.speed < def.speed)
                 };
@@ -867,7 +880,7 @@ pub fn combat_system(
                     }
                 }
                 fighter.target = Some(mark.id);
-                if edge_distance(here, mark) <= def.attack_range && !afloat {
+                if in_reach(mark) {
                     fighter.in_range = true;
                     fighter.chase = None;
                     if move_target.is_some() {
@@ -2012,6 +2025,7 @@ mod tests {
                     z: next(wide * 10) as f32 / 10.0 - 250.0,
                     radius: UNIT_RADIUS,
                     kind: MarkKind::Unit(UnitType::Archer),
+                    tier: 1,
                     armor: 0,
                 })
                 .collect();
