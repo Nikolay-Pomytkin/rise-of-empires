@@ -84,6 +84,7 @@ pub(crate) enum Cue {
     Refinery,
     Airfield,
     Chop,
+    DoubleChop,
     Pick,
     Nets,
     Pigs,
@@ -264,7 +265,8 @@ const TABLE: [Spec; Cue::Owl as usize + 1] = {
         spec(Cue::Mill, Work, &["mill"], 0.25, 8.5, 1),
         spec(Cue::Refinery, Work, &["refinery"], 0.27, 9.5, 3),
         spec(Cue::Airfield, Work, &["airfield"], 0.33, 8.5, 3),
-        spec(Cue::Chop, Work, &["chop", "chop_2", "chop_3"], 0.48, 5.5, 1),
+        spec(Cue::Chop, Work, &["chop_3"], 0.48, 5.5, 1),
+        spec(Cue::DoubleChop, Work, &["chop", "chop_2"], 0.48, 5.5, 1),
         spec(Cue::Pick, Work, &["pick", "pick_2", "pick_3"], 0.42, 6.0, 1),
         spec(Cue::Nets, Work, &["nets"], 0.27, 7.0, 1),
         spec(Cue::Pigs, Work, &["pigs", "pigs_2"], 0.26, 11.0, 1),
@@ -323,6 +325,7 @@ impl Cue {
             Self::Sling => Self::Bow,
             Self::Spear | Self::Bayonet => Self::Clash,
             Self::Bullet => Self::Hit,
+            Self::DoubleChop => Self::Chop,
             cue => cue,
         }
     }

@@ -43,6 +43,7 @@ import medieval_people as people  # noqa: E402
 import people_finish  # noqa: E402
 import heading_grid  # noqa: E402
 import models  # noqa: E402
+import woodcutting  # noqa: E402
 import medieval_asian  # noqa: E402
 import rares  # noqa: E402
 import terra  # noqa: E402
@@ -1128,10 +1129,13 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
             anim_directions["sail"] = 16
             anims["sail"] = 12
             extra["sail"] = {"fps": 12.0}
+    if "chop" in anims and type(rig)._chop is woodcutting.chop:
+        anims["chop"] = woodcutting.FRAMES
+        extra["chop"] = {"fps": woodcutting.FPS, "columns": 16}
     scene.render.image_settings.compression = 32
     copies = heading_grid.setup(scene, ground)
     # Aircraft cast a shadow only where they stand on the ground.
-    grounded = getattr(rig, "GROUNDED", tuple(anims))
+    grounded = getattr(rig, "GROUNDED_CLIPS", tuple(anims))
     for anim, count in anims.items():
         dirs = anim_directions.get(anim, 8)
         heading_grid.bake(scene, rig, copies, anim, count, dirs, frames_dir, ground if anim in grounded else None, motion)
@@ -1148,7 +1152,7 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
     entry["grid"] = [heading_grid.COLUMNS, heading_grid.ROWS]
     entry["animation_directions"] = anim_directions
     entry["animation_extra"] = extra
-    if hasattr(rig, "GROUNDED"):
+    if hasattr(rig, "GROUNDED_CLIPS"):
         entry["grounded"] = list(grounded)
     if hasattr(rig, "planform"):
         rig.planform(str(frames_dir / "planform.png"))

@@ -64,6 +64,7 @@ def roster(assets):
             steps = min(int(count), 4) if flies else 1
             clips[action] = dict(path=custom[1] if custom else f"{key}_{action}",
                                  frames=int(count) // steps, steps=steps, fps=fps, w=int(width), h=int(height), x=x, y=y,
+                                 columns=int(extra.get("columns", count)),
                                  density=float(extra.get("density", default)),
                                  rows=int(extra.get("directions", directions)), stride=float(extra.get("stride", 0)))
         fall = falls.pop(f"sprites/units/{key}_{{anim}}_{{layer}}.png", None)
@@ -122,7 +123,12 @@ def check(assets, units):
                 raise ValueError(f"Bad heading count for {key}")
         for action, clip in clips.items():
             w, h = clip["w"], clip["h"]
-            expected = w * clip["frames"] * clip["steps"], h * clip["rows"]
+            count = clip["frames"] * clip["steps"]
+            columns = clip.get("columns", count)
+            poses = count * clip["rows"]
+            if columns <= 0 or poses % columns:
+                raise ValueError(f"Incomplete atlas row for {key} {action}")
+            expected = w * columns, h * (poses // columns)
             # Nothing hides who is flat on the ground or up in the air.
             plain = action == "fall" or "fly" in clips
             for layer in (("base", "team") if plain else ("base", "team", "silhouette")):

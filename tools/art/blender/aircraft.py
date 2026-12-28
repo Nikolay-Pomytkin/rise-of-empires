@@ -779,7 +779,7 @@ class _Sheet:
     KIND = None
     CLIPS = {"idle": 2, "fly": STEPS, "left": STEPS * len(BANKS), "right": STEPS * len(BANKS), "spin": 2, "wreck": 1}
     # Those that stand on the ground and cast a shadow there.
-    GROUNDED = ("idle", "wreck")
+    GROUNDED_CLIPS = ("idle", "wreck")
 
     def __init__(self):
         self.root = empty("squadron")

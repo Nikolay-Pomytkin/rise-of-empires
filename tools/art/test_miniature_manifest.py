@@ -74,6 +74,33 @@ class ManifestTests(unittest.TestCase):
                             expected = round(post.SILHOUETTE_FILL * 255) if layer == "silhouette" else 255
                             self.assertEqual(img.getpixel((x, y))[3], expected, (layer, row, frame))
 
+    def test_a_wrapped_clip_keeps_direction_major_order_across_rows(self):
+        # Three poses in four columns puts the second heading across a seam.
+        with tempfile.TemporaryDirectory() as tmp, patch.object(post, "ASSETS", tmp):
+            root = Path(tmp)
+            frames = root / "citizen"
+            frames.mkdir()
+            info = {"directions": 8, "anchor": [8, 5], "animations": {"chop": 3},
+                    "animation_extra": {"chop": {"fps": 12.5, "columns": 4}}}
+            for direction in range(8):
+                for frame in range(3):
+                    img = Image.new("RGBA", (24, 24))
+                    img.putpixel((5 + frame, 5 + direction), (255, 255, 255, 255))
+                    img.save(frames / f"chop_{direction}_{frame}.png")
+                    img.save(frames / f"chop_{direction}_{frame}_mask.png")
+            look = post.citizen_sheets(tmp, "citizen", info, 1, 3)
+            self.assertIn("columns: Some(4)", "\n".join(post.citizen_block(look, 0)))
+            w, h = look["animations"]["chop"]["frame"]
+            with Image.open(root / "sprites/units/citizen_chop_base.png") as sheet:
+                self.assertEqual(sheet.size, (4*w, 6*h))
+                for index in range(24):
+                    direction, frame = divmod(index, 3)
+                    row, col = divmod(index, 4)
+                    pos = (col*w + (w-3)//2 + frame, row*h + (h-8)//2 + direction)
+                    self.assertEqual(sheet.getpixel(pos)[3], 255, index)
+        with self.assertRaises(ValueError):
+            post.sheet_grid(3, 8, {"columns": 5})
+
     def test_partial_bake_can_replace_the_default_citizen(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

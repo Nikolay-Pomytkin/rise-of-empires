@@ -10,6 +10,7 @@ import random
 
 import fields
 import flora
+import woodcutting
 from mathutils import Euler, Matrix, Vector
 from kit import (
     box,
@@ -1010,19 +1011,12 @@ class Citizen(ToyCitizen):
     # Working ----------------------------------------------------------------
     #
     # At a lumber camp's trees, a mine's rock and a farm's field: the axe
-    # swung flat into a trunk from the right (`chop`), the pickaxe brought
+    # swung from the shoulder (`chop`), the pickaxe brought
     # down overhead with chips of rock flying (`mine`), seed thrown from a bag
     # in wide sweeps while a field grows (`sow`), and a scythe mowing it once
     # it is ripe (`reap`). Each tool is held in both hands: it moves on its
-    # own path and the hands follow it (`_arm_to`).
+    # own path and the hands follow it. The axe also turns the wrists.
 
-    # Woodcutting: where the left hand holds the axe (the right is further
-    # up the haft), the haft's heading and how far it points up, the lean and
-    # the turn of the body; as the axe bites and at the top of the swing.
-    CHOP_HIT = ((0.2, -0.05, 0.86), 0.3, 0.0, 0.12, 0.3)
-    CHOP_BOUNCE = ((0.18, -0.08, 0.88), 0.12, 0.12, 0.1, 0.22)
-    CHOP_UP = ((-0.06, -0.3, 1.0), -2.1, 0.35, -0.02, -0.7)
-    CHOP_HANDS = (0.05, 0.2)
     # Mining: the left hand's grip, the haft's tilt below level, the lean
     # and the hip height; as the point strikes and raised overhead.
     MINE_HIT = ((0.27, -0.03, 0.73), 0.62, 0.45, 0.6)
@@ -1080,12 +1074,6 @@ class Citizen(ToyCitizen):
         turn = Matrix.Rotation(angle * k, 3, axis.normalized())
         return c + (turn @ da).normalized() * _lerp(ra, rb, k)
 
-    def _chop_at(self, t):
-        a, b, k = self._swing(t, self.CHOP_HIT, self.CHOP_BOUNCE, self.CHOP_UP)
-        grip = self._arc(a[0], b[0], k, (0.0, 0.0, a[0][2] * (1 - k) + b[0][2] * k))
-        yaw, pitch, lean, twist = (_lerp(x, y, k) for x, y in zip(a[1:], b[1:]))
-        return grip, Euler((0, -pitch, yaw)).to_matrix(), lean, twist
-
     def _mine_at(self, t):
         a, b, k = self._swing(t, self.MINE_HIT, self.MINE_BOUNCE, self.MINE_UP, power=1.7)
         grip = self._arc(a[0], b[0], k, (0.05, -0.03, 1.0))
@@ -1125,31 +1113,16 @@ class Citizen(ToyCitizen):
         root = self.root
         rng = random.Random(23)
         steel = paint("cit_steel", (0.62, 0.64, 0.68), (0.4, 0.42, 0.46), roughness=0.4, metallic=0.6)
-        edge = paint("cit_edge", (0.92, 0.94, 0.96), (0.74, 0.77, 0.8), roughness=0.3, metallic=0.5)
         iron = paint("cit_pick_iron", (0.42, 0.42, 0.45), (0.24, 0.24, 0.27), roughness=0.45, metallic=0.5)
         chips = paint("cit_rock_chip", (0.66, 0.62, 0.56), (0.46, 0.43, 0.39), scale=10)
         seed = paint("cit_seed", (0.9, 0.78, 0.45), (0.72, 0.58, 0.28), scale=12)
 
-        # The axe: a haft along +X, the head at its end, the edge toward +Y
-        # (leading, as the axe swings round to the left).
         self.axe = empty("axe", parent=root)
-        cylinder(0.015, 0.64, (0.32, 0, 0), m["wood"], verts=8, rot=(0, math.pi / 2, 0), parent=self.axe)
-        cylinder(0.019, 0.08, (0.06, 0, 0), m["leather"], verts=8, rot=(0, math.pi / 2, 0), parent=self.axe)
-        sphere(0.022, (0.0, 0, 0), m["wood"], subdiv=1, parent=self.axe)
-        box((0.06, 0.05, 0.042), (0.6, 0, 0), steel, parent=self.axe)  # eye
-        box((0.04, 0.034, 0.034), (0.6, -0.04, 0), steel, parent=self.axe)  # poll
-        box((0.08, 0.08, 0.02), (0.6, 0.06, 0), steel, parent=self.axe)  # cheek
-        box((0.13, 0.016, 0.016), (0.6, 0.105, 0), edge, parent=self.axe)  # bit
-        chop = [self.axe]
-        self.chop_specks = []
-        grip, turn, _, _ = self._chop_at(0.0)
-        bite = grip + turn @ Vector((0.6, 0.11, 0.0))
-        for i in range(5):
-            velocity = turn @ Vector((rng.uniform(-0.3, 0.3), rng.uniform(0.3, 0.7), 0.0)) + Vector((0, 0, rng.uniform(0.6, 1.0)))
-            speck = sphere(rng.uniform(0.014, 0.02), (0, 0, 0), dust, subdiv=1, parent=root)
-            chop.append(speck)
-            self.chop_specks.append((speck, bite, velocity, 0.0, 0.24, 7.0))
-        self.kits["chop"] = chop
+        woodcutting.kit_for(self)
+        # Preserve the other tools' particle patterns. The original five
+        # chips took four draws each from their shared random stream.
+        for _ in range(5 * 4):
+            rng.random()
 
         # The pickaxe: a haft along +X, the head across its end, the point
         # toward -Z (leading, as it comes down), curving back a little.
@@ -1218,14 +1191,7 @@ class Citizen(ToyCitizen):
             self.reap_specks.append((speck, start, velocity, born, 0.3, 6.0))
         self.kits["reap"] = reap
 
-    def _chop(self, t):
-        grip, turn, lean, twist = self._chop_at(t)
-        self._stand(0.63, lean, twist, feet=(-0.08, 0.14))
-        self.axe.location = grip
-        self.axe.rotation_euler = turn.to_euler()
-        for side, along in zip((1, -1), self.CHOP_HANDS):
-            self._arm_to(side, grip + turn @ Vector((along, 0, 0)))
-        self._specks(t, self.chop_specks)
+    _chop = woodcutting.chop
 
     def _mine(self, t):
         grip, turn, lean, hip = self._mine_at(t)

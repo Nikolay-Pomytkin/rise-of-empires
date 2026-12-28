@@ -148,7 +148,7 @@ impl Scene {
                     // In the early eras a single volley mustn't count
                     // twice toward a skirmish when its stone lands.
                     fighting |= match event.cue {
-                        Cue::Collapse => false,
+                        Cue::Collapse | Cue::Chop | Cue::DoubleChop => false,
                         Cue::Hit
                         | Cue::StoneHit
                         | Cue::Splash
@@ -249,6 +249,11 @@ impl Scene {
                         let EntityType::Building(kind) = now.entities[i].entity_type else {
                             return None;
                         };
+                        // Axe blows come from the visible worker's contact
+                        // frames. Later tools still use the workshop rhythm.
+                        if kind == BuildingType::LumberCamp && info.era_of(entity.owner) < 3 {
+                            return None;
+                        }
                         labour(
                             kind,
                             stages.and_then(|s| s.0.get(&site).copied()),
@@ -689,6 +694,8 @@ mod snapshot_tests {
         assert_eq!(strike(Cue::Siege), (false, false), "first snapshot");
         assert_eq!(strike(Cue::Siege), (true, true));
         assert_eq!(strike(Cue::StoneHit), (false, true));
+        assert_eq!(strike(Cue::Chop), (false, true));
+        assert_eq!(strike(Cue::DoubleChop), (false, true));
         assert_eq!(strike(Cue::Bow), (true, true));
         assert_eq!(strike(Cue::Hit), (false, true));
     }
