@@ -70,14 +70,24 @@
   <section class="ribbon" id="ages" aria-label="Unit upgrades">
     <div class="wrap era-bar" id="features">
       <div class="choose">
-        <label for="branch">Unit upgrades</label>
-        <div class="switch">
-          <select id="branch" disabled>
-            <option>Cavalry</option>
-            <option>Infantry</option>
-            <option>Warships</option>
-          </select>
+        <label id="branch-label" for="branch">Unit upgrades</label>
+        <button type="button" id="branch" aria-labelledby="branch-label branch-name"
+                aria-haspopup="listbox" aria-controls="unit-lines" aria-expanded="false" disabled>
+          <span id="branch-name">Cavalry</span>
           <svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></svg>
+        </button>
+        <!-- Each slot is an era. Aircraft first appear in Industrial. -->
+        <div id="unit-lines" role="listbox" aria-labelledby="branch-label" hidden>
+          <button role="option" data-units="Horseman|Knight|Cuirassier|Tank" aria-selected="true">Cavalry</button>
+          <button role="option" data-units="Hoplite|Pikeman|Fusilier|Infantry">Infantry</button>
+          <button role="option" data-units="Slinger|Archer|Rifleman|Machine Gunner">Archers</button>
+          <button role="option" data-units="Chariot Archer|Horse Archer|Dragoon|Armoured Car">Mounted Archers</button>
+          <button role="option" data-units="Pathfinder|Scout|Explorer|Commando">Scouts</button>
+          <button role="option" data-units="Catapult|Bombard|Field Gun|Artillery">Catapults</button>
+          <button role="option" data-units="Onager|Trebuchet|Siege Cannon|Howitzer">Trebuchets</button>
+          <button role="option" data-units="Trireme|Galley|Ironclad|Destroyer">Warships</button>
+          <button role="option" data-units="War Galley|Galleon|Dreadnought|Battleship">Heavy Warships</button>
+          <button role="option" data-units="||Biplane Squadron|Fighter-Bomber Squadron">Aircraft</button>
         </div>
       </div>
       <ol class="progression" aria-live="polite" aria-atomic="true">
