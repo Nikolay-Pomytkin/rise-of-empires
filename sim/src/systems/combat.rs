@@ -583,10 +583,18 @@ pub fn combat_system(
         } else {
             0.0
         };
+        // Allow half a unit radius of give when the next rank bumps an
+        // engaged soldier. Acquiring a target still takes the full approach.
+        let engaged = fighter
+            .target
+            .filter(|_| fighter.in_range && unit.unit_type.is_land_military());
         let within_range = |mark: &Mark| {
             let city = mark.kind == MarkKind::Building(BuildingType::TownCenter);
             let range = def.attack_range + if city { city_reach } else { 0.0 };
-            edge_distance(here, mark) <= range
+            let contact = engaged == Some(mark.id)
+                && matches!(mark.kind, MarkKind::Unit(other) if other.is_land_military());
+            let slack = if contact { UNIT_RADIUS * 0.5 } else { 0.0 };
+            edge_distance(here, mark) <= range + slack
         };
         let in_reach = |mark: &Mark| !afloat && within_range(mark);
         let from_land = |mark: &Mark| ship || map.0.is_land(mark.x, mark.z) || in_reach(mark);

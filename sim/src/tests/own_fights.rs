@@ -129,6 +129,34 @@ fn with_a_rival_by(
 }
 
 #[test]
+fn contact_survives_a_small_bump_without_extending_first_strike_range() {
+    let (mut game, (x, z)) = open_ground();
+    let mine = put(&mut game, UnitType::Infantry, ME, (x, z));
+    let enemy = put(&mut game, UnitType::Infantry, RIVAL, (x + 1.2, z));
+    stand(&mut game, ME, mine, Stance::HoldGround);
+    stand(&mut game, RIVAL, enemy, Stance::HoldGround);
+    step(&mut game, 8);
+    assert_eq!(after(&game, mine), None);
+
+    let mark = game.sim_world_mut().get_bevy_entity(enemy).unwrap();
+    let nudge = |game: &mut SimRuntime, gap| {
+        game.world_mut().get_mut::<SimPosition>(mark).unwrap().x = x + gap;
+    };
+    nudge(&mut game, 1.05);
+    until(&mut game, 8, |r| after(r, mine) == Some(enemy));
+    nudge(&mut game, 1.2);
+    step(&mut game, 5);
+    assert_eq!(after(&game, mine), Some(enemy));
+    assert_eq!(at(&game, mine), (x, z));
+    nudge(&mut game, 1.3);
+    step(&mut game, 1);
+    assert_eq!(after(&game, mine), None);
+    nudge(&mut game, 1.2);
+    step(&mut game, 8);
+    assert_eq!(after(&game, mine), None);
+}
+
+#[test]
 fn a_melee_line_can_reach_a_city_from_one_tile_off_its_edge() {
     for kind in [
         BuildingType::TownCenter,

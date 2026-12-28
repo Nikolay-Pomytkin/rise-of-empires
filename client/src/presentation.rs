@@ -116,6 +116,8 @@ pub(crate) struct CitizenVisual {
     held: bool,
     /// Blows struck, as last seen: a new one starts the attack over.
     strikes: u32,
+    /// Last target and simulation tick in reach, for the attack pose only.
+    contact: Option<(EntityId, u64)>,
 }
 
 impl CitizenVisual {
@@ -860,11 +862,14 @@ pub fn sync_presentation(
                     .filter(|f| f.casting)
                     .and_then(|f| session.info.as_ref()?.node(f.node))
                     .map(|fish| Vec2::new(fish.position[0], fish.position[2]));
-                // A unit fighting within reach faces what it fights.
-                let foe = entity
-                    .combat
-                    .filter(|c| c.in_range)
-                    .and_then(|c| grid_of(current, c.target));
+                let kind = citizen.kind;
+                let foe = attack_pose(
+                    &mut citizen.contact,
+                    entity.combat,
+                    current.tick,
+                    kind.is_land_military() && kind != UnitType::MountedArcher && !on_water,
+                )
+                .and_then(|target| grid_of(current, target));
                 let works = work_anim_at(current, session.info.as_ref(), &farm_stages, entity);
                 animate_citizen(
                     &mut citizen,
@@ -1142,6 +1147,32 @@ fn watercraft(kind: UnitType) -> bool {
     )
 }
 
+/// Don't switch to walking and flip around for a one-step correction
+/// in a crowd. Keep facing the same foe for up to three ticks (150 ms).
+/// A new order, target change or deliberate ride away ends the pose.
+fn attack_pose(
+    contact: &mut Option<(EntityId, u64)>,
+    combat: Option<shared::CombatState>,
+    tick: u64,
+    hold: bool,
+) -> Option<EntityId> {
+    if let Some(fight) = combat {
+        if fight.in_range {
+            *contact = Some((fight.target, tick));
+            return Some(fight.target);
+        }
+        if hold
+            && contact.is_some_and(|(id, last)| {
+                id == fight.target && tick.checked_sub(last).is_some_and(|age| age <= 3)
+            })
+        {
+            return Some(fight.target);
+        }
+    }
+    *contact = None;
+    None
+}
+
 /// Pick a unit's animation and facing from what the snapshot shows. `at`
 /// is where it is drawn, whether that is on water, the fish site it is
 /// netting (a fishing boat), and the enemy it is striking; `works` is how
@@ -1323,6 +1354,10 @@ fn animate_citizen(
         if opted && (phased_beat(anim) || (anim == CitizenAnim::Walk && stride.is_none())) {
             let period = sheet.frames as f32 / sheet.fps.max(f32::MIN_POSITIVE);
             citizen.clock = locomotion::beat_offset(entity.id.0, period);
+        } else if anim == CitizenAnim::Attack && !struck && citizen.kind.is_land_military() {
+            // Back in reach but still reloading. Hold the planted pose
+            // instead of showing an extra swing or muzzle flash.
+            citizen.clock = sheet.frames as f32 / sheet.fps.max(f32::MIN_POSITIVE);
         } else if !(anim == CitizenAnim::Walk && sheet.stride.is_some()) {
             citizen.clock = 0.0;
         }
@@ -1668,6 +1703,7 @@ fn spawn_visual(
                     next_look: None,
                     held: false,
                     strikes: entity.combat.map_or(0, |c| c.strikes),
+                    contact: None,
                 },
                 root_sprite.clone(),
                 sheet.anchor,
@@ -2162,6 +2198,30 @@ fn occludes(kind: EntityType) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_bump_keeps_the_attack_pose_but_a_new_target_or_order_drops_it() {
+        let id = EntityId(5);
+        let fighting = |target, in_range| {
+            Some(shared::CombatState {
+                target,
+                strikes: 1,
+                in_range,
+            })
+        };
+        let mut contact = None;
+        let mut pose = |combat, tick, hold| attack_pose(&mut contact, combat, tick, hold);
+        assert_eq!(pose(fighting(id, false), 9, true), None);
+        assert_eq!(pose(fighting(id, true), 10, true), Some(id));
+        assert_eq!(pose(fighting(id, false), 13, true), Some(id));
+        assert_eq!(pose(fighting(id, false), 14, true), None);
+        assert_eq!(pose(fighting(id, true), 16, true), Some(id));
+        assert_eq!(pose(fighting(EntityId(6), false), 17, true), None);
+        assert_eq!(pose(fighting(id, true), 18, true), Some(id));
+        assert_eq!(pose(None, 19, true), None);
+        assert_eq!(pose(fighting(id, false), 20, true), None);
+        assert_eq!(pose(fighting(id, true), 21, false), Some(id));
+        assert_eq!(pose(fighting(id, false), 22, false), None);
+    }
 
     #[test]
     fn classroom_follows_occupancy_and_clears_on_ungarrison() {

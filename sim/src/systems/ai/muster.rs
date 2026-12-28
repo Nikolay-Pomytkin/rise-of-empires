@@ -48,7 +48,7 @@ impl<'d> Fighter<'d> {
             def,
             attack: modifiers.attack_bonus(unit, def.attack),
             armor: modifiers.armor(unit),
-            speed: modifiers.speed(unit, def.speed),
+            speed: modifiers.speed(unit, def.speed) * crate::systems::combat_speed_factor(unit),
         }
     }
 
