@@ -25,6 +25,7 @@
 
 mod cards;
 mod facts;
+pub(super) mod guidance;
 mod help;
 mod menu;
 mod steps;

@@ -294,6 +294,12 @@ impl Plugin for UiPlugin {
                     .after(goals_panel::ui_goals_panel)
                     .run_if(in_state(GameState::InGame)),
             )
+            .add_systems(
+                EguiPrimaryContextPass,
+                tutorial::guidance::ui_guidance
+                    .after(planning::placement_prompt)
+                    .run_if(in_state(GameState::InGame)),
+            )
             // The town a later part starts from, before its match begins.
             .add_plugins(tutorial::TownPlugin)
             .add_systems(OnEnter(GameState::Preparing), loading_note::take_painting)
@@ -451,7 +457,9 @@ impl Plugin for UiPlugin {
                     land_race::ui_land_countdown
                         .after(top_bar::ui_top_bar)
                         .before(planning::placement_prompt),
-                    planning::placement_prompt.after(ui_command_card),
+                    planning::placement_prompt
+                        .after(ui_command_card)
+                        .after(tutorial::ui_tutorial),
                     ui_minimap,
                     loading_note::ui_loading_note,
                     group_tabs::ui_group_tabs,
