@@ -9,6 +9,8 @@
 //!   sign-in audit logs.
 
 pub mod analytics;
+mod gameplay;
+pub use gameplay::{CampaignStat, GameplayActivity};
 pub mod records;
 
 use std::collections::{BTreeSet, HashMap};
@@ -506,6 +508,8 @@ pub struct GameplayResponse {
     pub leaders: Vec<TallyRow>,
     pub empire_leaders: Vec<EmpireLeaderRow>,
     pub rules: RulesBreakdown,
+    pub activity: GameplayActivity,
+    pub campaign: Vec<CampaignStat>,
     pub ages: Vec<AgeRow>,
     pub authoritative_pvp: Vec<AuthBalanceRow>,
     pub authoritative_pve: Vec<AuthBalanceRow>,
@@ -1076,10 +1080,9 @@ pub async fn filter_options(pool: &PgPool) -> Result<FilterOptions, String> {
     .await?;
     let modes: Vec<String> = within_db(
         sqlx::query_scalar(
-            "SELECT DISTINCT data->>'mode' FROM events
+            "SELECT DISTINCT CASE WHEN kind = 'campaign' THEN 'campaign' ELSE data->>'mode' END FROM events
              WHERE at >= now() - interval '365 days'
-               AND kind = 'match_start'
-               AND COALESCE(data->>'mode', '') <> ''
+               AND (kind = 'campaign' OR (kind = 'match_start' AND COALESCE(data->>'mode', '') <> ''))
              ORDER BY 1 ASC LIMIT 16",
         )
         .fetch_all(pool),

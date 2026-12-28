@@ -298,7 +298,29 @@ export interface AuthBalanceRow {
   avg_loot: number | null
 }
 
+export interface GameplayActivity {
+  matches: number
+  sampled: number
+  features: Record<string, number>
+  classic_wins: Record<string, number>
+  setups: number
+  start_ages: Record<string, number>
+  final_ages: Record<string, number>
+  stock: Record<string, number>
+  peace: Record<string, number>
+  economy: Record<string, number>
+}
+
+export interface CampaignStat {
+  action: string
+  events: number
+  installs: number
+  median_turn: number | null
+}
+
 export interface GameplayResponse {
+  activity: GameplayActivity
+  campaign: CampaignStat[]
   generated_at: number
   cached: boolean
   modes: TallyRow[]

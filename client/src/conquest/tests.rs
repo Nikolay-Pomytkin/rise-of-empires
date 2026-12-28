@@ -16,6 +16,32 @@ fn roman() -> World {
 }
 
 #[test]
+fn orders_report_once_without_tracking_previews_or_replaying_rewards() {
+    use CampaignAction::*;
+    let mut world = british();
+    assert_eq!(world.usage, [(Historical, 1)]);
+    world.select("canada".into(), true);
+    assert_eq!(world.usage.len(), 1);
+    world.play(Order::Attack).unwrap();
+    assert_eq!(
+        world.usage,
+        [(Historical, 1), (Capture, 1), (CardEarned, 1)]
+    );
+    assert!(world.play(Order::Attack).is_err());
+    let run = world.run.clone().unwrap();
+    world.reopen(run);
+    let mut game = Conquest {
+        world: Some(world),
+        ..default()
+    };
+    assert_eq!(
+        game.take_usage(),
+        [(Historical, 1), (Capture, 1), (CardEarned, 1), (Resumed, 1)]
+    );
+    assert!(game.take_usage().is_empty());
+}
+
+#[test]
 fn playing_skipping_and_reopening_the_same_turn_keep_the_same_reward() {
     let mut world = british();
     let mut instant = british();
@@ -178,6 +204,14 @@ fn expedition_resume_and_result_follow_the_actual_local_player_once() {
             }
         );
         assert!(world.resolve(&resumed).is_err());
+        assert_eq!(
+            world
+                .usage
+                .iter()
+                .filter(|(action, _)| *action == CampaignAction::Attack)
+                .count(),
+            1
+        );
         let c = &world.run.as_ref().unwrap().campaign;
         assert_eq!(c.position.owner("gaul") == Some(&c.human), won);
         assert!(c.attack_used());
