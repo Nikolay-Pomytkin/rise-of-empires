@@ -26,6 +26,9 @@ pub const UNIT_SPACING: f32 = 0.6;
 // Keep the sidestep proportional to travel. At the slower march pace
 // the old push could cancel a whole step near a crowded wall or shore.
 const SEPARATION_RATE: f32 = 0.375;
+/// Cap the total correction from the whole line at roughly one foot
+/// soldier's step per tick, even when several ranks arrive together.
+const MAX_CONTACT_PUSH: f32 = 0.125;
 /// How far ahead a unit that is pushed about looks whether it still gets on,
 /// in tiles.
 const LOOKS_AHEAD: f32 = 2.0;
@@ -63,8 +66,22 @@ type MovementQuery<'w, 's> = Query<
         &'static Owner,
         // One waiting for its path heads straight for its target meanwhile.
         Has<PathDue>,
+        Option<&'static Combatant>,
     ),
 >;
+
+/// Close ranks more deliberately than on the march. Mounted archers
+/// also use their chase order to ride away while reloading. Keep their
+/// retreat per volley close to what it was with the shorter reload.
+pub(crate) fn combat_speed_factor(unit: UnitType) -> f32 {
+    if unit == UnitType::MountedArcher {
+        0.85
+    } else if unit.is_land_military() {
+        0.9
+    } else {
+        1.0
+    }
+}
 
 /// Walk units along their [`Path`] (if they have one) and then straight to
 /// their target.
@@ -100,8 +117,19 @@ pub fn movement_system(
     let dt = tick.tick_duration;
     const ARRIVAL_THRESHOLD: f32 = 0.1;
 
-    for (entity, unit, mut pos, target, mut path, task, mut velocity, mobility, owner, waits) in
-        units.iter_mut()
+    for (
+        entity,
+        unit,
+        mut pos,
+        target,
+        mut path,
+        task,
+        mut velocity,
+        mobility,
+        owner,
+        waits,
+        fighter,
+    ) in units.iter_mut()
     {
         let domain = mobility.map_or(Domain::Land, |m| m.0);
         // The next waypoint, or the target itself.
@@ -144,6 +172,14 @@ pub fn movement_system(
             Domain::Sea | Domain::Air => own,
             Domain::Land | Domain::Amphibious if on_water => own,
             Domain::Land | Domain::Amphibious => own * road_speed_factor(&roads, pos.x, pos.z),
+        };
+        // A march, including an attack-move between fights, keeps its
+        // normal pace. Only a live pursuit or skirmish changes the step.
+        let speed = if !on_water && fighter.is_some_and(|f| f.target.is_some() && f.chase.is_some())
+        {
+            speed * combat_speed_factor(unit.unit_type)
+        } else {
+            speed
         };
         let move_distance = speed * dt;
         let arrives = move_distance >= distance;
@@ -689,7 +725,7 @@ fn separation_pushes(bodies: &[Body]) -> Vec<Push> {
     // Resolve a line as a chain of contacts. Include the displacement
     // already assigned by earlier neighbours, so pushes from either side
     // cannot simply cancel out and leave a pile of units on one spot.
-    for _ in 0..3 {
+    for _ in 0..2 {
         for &(i, j, spacing) in &contacts {
             let (a, b) = (&bodies[i], &bodies[j]);
             let dx = b.x - a.x + pushes[j].by.0 - pushes[i].by.0;
@@ -700,24 +736,24 @@ fn separation_pushes(bodies: &[Body]) -> Vec<Push> {
             }
             let u =
                 unit_vector(dx, dz).unwrap_or(PUSH_DIRECTIONS[((a.id.0 ^ b.id.0) % 8) as usize]);
-            // A fighter already in position gives less ground than an
-            // arriving ally. The latter can slide around it to the flank.
+            // Push along the line between centres. Picking a side from
+            // a heading could flip the push every tick in a head-on clash.
+            // The arriving unit gives way first.
             let share = match (a.heading, b.heading) {
-                (Some(_), None) => 0.86,
-                (None, Some(_)) => 0.14,
+                (Some(_), None) => 0.85,
+                (None, Some(_)) => 0.15,
                 _ => 0.5,
             };
-            for (index, body, away, part) in [(i, a, (-u.0, -u.1), share), (j, b, u, 1.0 - share)] {
-                let dir = give_way(body, away);
+            for (index, dir, part) in [(i, (-u.0, -u.1), share), (j, u, 1.0 - share)] {
                 let by = &mut pushes[index].by;
-                let amount = (spacing - gap) * part * 0.7;
+                let amount = (spacing - gap) * part * 0.4;
                 by.0 += dir.0 * amount;
                 by.1 += dir.1 * amount;
                 // Ease out of a dense group without jumping through walls.
                 let len = (by.0 * by.0 + by.1 * by.1).sqrt();
-                if len > 0.26 {
-                    by.0 *= 0.26 / len;
-                    by.1 *= 0.26 / len;
+                if len > MAX_CONTACT_PUSH {
+                    by.0 *= MAX_CONTACT_PUSH / len;
+                    by.1 *= MAX_CONTACT_PUSH / len;
                 }
             }
         }
@@ -885,6 +921,34 @@ mod tests {
         assert_eq!(close_pairs(&[tank, firing]), [(0, 1)]);
         assert!(tank.spacing(&enemy) <= UNIT_SPACING + 0.5);
         assert_eq!(firing.spacing(&body(6, 0., 0.)), UNIT_SPACING);
+    }
+
+    #[test]
+    fn combat_contact_is_bounded_and_does_not_flip_sides_head_on() {
+        let soldier = Some(Soldier {
+            owner: PlayerId(1),
+            fighting: true,
+            diameter: 1.2,
+            melee: true,
+        });
+        let front = Body {
+            soldier,
+            ..body(1, 0., 0.)
+        };
+        for turn in [-0.001, 0.001] {
+            let rear = Body {
+                soldier,
+                heading: Some((1., turn)),
+                ..body(2, -0.5, 0.)
+            };
+            let push = separation_pushes(&[front, rear]);
+            assert!(push[0].by.0 > 0. && push[1].by.0 < 0.);
+            assert!(push[0].by.0 < -push[1].by.0);
+            for p in push {
+                assert_eq!(p.by.1, 0., "a head-on contact should not sidestep");
+                assert!(p.by.0.abs() <= 0.125 + f32::EPSILON);
+            }
+        }
     }
 
     #[test]
