@@ -78,7 +78,7 @@ const TOO_NEAR: f32 = 4.0;
 /// land a blow now and then: with less nobody on foot ever does, with twice as
 /// much they always catch it (`tests/counters.rs` stages both).
 const RIDES_OFF: f32 = 5.0;
-const TURNS_ROUND: u32 = 5;
+const TURNS_ROUND: u32 = 6;
 /// The ways it may ride, as cosine and sine of the angle to straight away
 /// from them, best first. The first is a little to one side, so that it rides
 /// round and not off the map; the last two go past them.

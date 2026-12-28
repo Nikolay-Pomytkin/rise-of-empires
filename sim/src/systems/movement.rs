@@ -66,18 +66,19 @@ type MovementQuery<'w, 's> = Query<
         &'static Owner,
         // One waiting for its path heads straight for its target meanwhile.
         Has<PathDue>,
-        Option<&'static Combatant>,
+        Option<(&'static Combatant, &'static CombatStats)>,
     ),
 >;
 
-/// Close ranks more deliberately than on the march. Mounted archers
-/// also use their chase order to ride away while reloading. Keep their
-/// retreat per volley close to what it was with the shorter reload.
+/// Keep marching at full speed until the chase brings a soldier within
+/// this many tiles of its firing range. This also covers skirmish retreats.
+const APPROACH_TILES: f32 = 4.0;
+
+/// Close pursuit and skirmishing use four fifths of marching speed. The AI
+/// uses the same pace to estimate how long the approach takes.
 pub(crate) fn combat_speed_factor(unit: UnitType) -> f32 {
-    if unit == UnitType::MountedArcher {
-        0.85
-    } else if unit.is_land_military() {
-        0.9
+    if unit.is_military() && unit != UnitType::Squadron {
+        0.8
     } else {
         1.0
     }
@@ -175,8 +176,15 @@ pub fn movement_system(
         };
         // A march, including an attack-move between fights, keeps its
         // normal pace. Only a live pursuit or skirmish changes the step.
-        let speed = if !on_water && fighter.is_some_and(|f| f.target.is_some() && f.chase.is_some())
-        {
+        let speed = if !on_water
+            && fighter.is_some_and(|(f, stats)| {
+                f.target.is_some()
+                    && f.chase.is_some_and(|(x, z)| {
+                        let (dx, dz) = (x - pos.x, z - pos.z);
+                        let limit = stats.attack_range + APPROACH_TILES;
+                        dx * dx + dz * dz <= limit * limit
+                    })
+            }) {
             speed * combat_speed_factor(unit.unit_type)
         } else {
             speed
@@ -739,14 +747,15 @@ fn separation_pushes(bodies: &[Body]) -> Vec<Push> {
             // Push along the line between centres. Picking a side from
             // a heading could flip the push every tick in a head-on clash.
             // The arriving unit gives way first.
+            const ARRIVING_SHARE: f32 = 0.8;
             let share = match (a.heading, b.heading) {
-                (Some(_), None) => 0.85,
-                (None, Some(_)) => 0.15,
+                (Some(_), None) => ARRIVING_SHARE,
+                (None, Some(_)) => 1.0 - ARRIVING_SHARE,
                 _ => 0.5,
             };
             for (index, dir, part) in [(i, (-u.0, -u.1), share), (j, u, 1.0 - share)] {
                 let by = &mut pushes[index].by;
-                let amount = (spacing - gap) * part * 0.4;
+                let amount = (spacing - gap) * part * 0.35;
                 by.0 += dir.0 * amount;
                 by.1 += dir.1 * amount;
                 // Ease out of a dense group without jumping through walls.
