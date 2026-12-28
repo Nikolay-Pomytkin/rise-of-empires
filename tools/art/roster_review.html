@@ -112,7 +112,8 @@ function paint(){
  const zoom=get("scale").checked?2/density:Math.min(248/Math.max(x,w-x),412/(h-y),190/Math.max(1,y));
  for(let i=-1;i<=1;i++){
   const d=(heading+turns+i*turns/4)%turns;
-  draw(stage,layers,[(frame*steps+d%steps)*w,Math.floor(d/steps)*h,w,h],800+i*520-x*zoom,426-(h-y)*zoom,w*zoom,h*zoom,get("cut").checked && layers.length===3);
+  const index=(Math.floor(d/steps)*frames+frame)*steps+d%steps, columns=clip.columns??frames*steps;
+  draw(stage,layers,[(index%columns)*w,Math.floor(index/columns)*h,w,h],800+i*520-x*zoom,426-(h-y)*zoom,w*zoom,h*zoom,get("cut").checked && layers.length===3);
  }
  get("status").textContent="Frame "+(frame+1)+" / "+frames+"   ·   Heading "+(heading+1)+" / "+turns+"   ·   "+w+" × "+h+" px"+(clip.stride?"   ·   "+clip.stride+" tiles per cycle":"");
 }

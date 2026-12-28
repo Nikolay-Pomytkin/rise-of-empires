@@ -55,6 +55,10 @@ struct SpriteDef {
 #[derive(Deserialize, Clone)]
 struct AnimDef {
     frames: u32,
+    /// Physical cells across the texture. Long clips wrap in heading-major
+    /// order, so the same linear atlas index still selects each pose.
+    #[serde(default)]
+    columns: Option<u32>,
     fps: f32,
     frame: (u32, u32),
     anchor: (f32, f32),
@@ -344,7 +348,7 @@ pub struct SheetAnim {
     /// animation's frames are cropped to their own bounds.
     pub size: Vec2,
     pub anchor: Anchor,
-    /// Rows in this sheet. A clip may have more headings than its look.
+    /// Heading count, independent of the texture's physical row count.
     pub directions: usize,
     /// Tiles of displayed travel per cycle, when the clip is driven by
     /// distance. `None` keeps the clock.
@@ -2214,11 +2218,23 @@ fn resolved_directions(def: &AnimDef, look_directions: u32) -> u32 {
     def.directions.unwrap_or(look_directions)
 }
 
-/// Sheet size in texture pixels. Width is frames across, height is headings
-/// down: the same grid the atlas uses, with no padding and no offset.
+/// Most clips have one row per heading. Wrapped grids still have no gaps.
+fn clip_grid(def: &AnimDef, look_directions: u32) -> Result<(u32, u32), String> {
+    let columns = def.columns.unwrap_or(def.frames);
+    let cells = def
+        .frames
+        .checked_mul(resolved_directions(def, look_directions))
+        .ok_or_else(|| "has too many frames".to_owned())?;
+    if columns == 0 || cells == 0 || !cells.is_multiple_of(columns) {
+        return Err("does not fill complete atlas rows".into());
+    }
+    Ok((columns, cells / columns))
+}
+
+/// Sheet size in texture pixels, using the same grid as the atlas.
 fn clip_extent(def: &AnimDef, look_directions: u32) -> Result<(u32, u32), String> {
-    let rows = resolved_directions(def, look_directions);
-    if def.frames == 0 || def.frame.0 == 0 || def.frame.1 == 0 || rows == 0 {
+    let (columns, rows) = clip_grid(def, look_directions)?;
+    if def.frame.0 == 0 || def.frame.1 == 0 {
         return Err("is empty".into());
     }
     if !def.fps.is_finite() || def.fps <= 0.0 {
@@ -2232,7 +2248,7 @@ fn clip_extent(def: &AnimDef, look_directions: u32) -> Result<(u32, u32), String
     let width = def
         .frame
         .0
-        .checked_mul(def.frames)
+        .checked_mul(columns)
         .ok_or_else(|| "does not fit a sheet".to_owned())?;
     let height = def
         .frame
@@ -2257,8 +2273,7 @@ fn clip_bytes(def: &AnimDef, look_directions: u32, team: bool, silhouette: bool)
     texels.saturating_mul(4 * layers)
 }
 
-/// Atlas index for a direction-major sheet: column is the frame, row is
-/// the heading. Out-of-range inputs stay on the sheet.
+/// Direction-major even when a heading wraps across physical rows.
 pub(crate) fn atlas_index(
     direction: usize,
     frame: usize,
@@ -3063,9 +3078,9 @@ fn citizen_art(
                 return sheet;
             }
         }
-        let rows = resolved_directions(def, c.directions);
+        let (columns, rows) = clip_grid(def, c.directions).expect("validated animation grid");
         let frame = Vec2::new(def.frame.0 as f32, def.frame.1 as f32);
-        let layout = TextureAtlasLayout::from_grid(frame.as_uvec2(), def.frames, rows, None, None);
+        let layout = TextureAtlasLayout::from_grid(frame.as_uvec2(), columns, rows, None, None);
         let path = clip_path(c, def, name);
         let (base, team, outline) = layer_paths(&path, silhouette);
         let layers = Layered {
@@ -3081,7 +3096,7 @@ fn citizen_art(
             fps: def.fps,
             size: frame / def.density.unwrap_or(density),
             anchor: anchor(def.frame, def.anchor),
-            directions: rows as usize,
+            directions: resolved_directions(def, c.directions) as usize,
             stride: def
                 .stride
                 .filter(|stride| stride.is_finite() && *stride > 0.0),
@@ -4482,6 +4497,29 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_axe_keeps_eight_headings_when_the_sequence_wraps() {
+        let manifest: Manifest = ron::from_str(MANIFEST).unwrap();
+        let mut axes = 0;
+        for look in std::iter::once(&manifest.citizen).chain(manifest.citizens.values()) {
+            let clip = &look.animations["chop"];
+            if look.sheet.contains("industrial") || look.sheet.contains("modern") {
+                assert_eq!((clip.frames, clip.columns), (8, None));
+                continue;
+            }
+            axes += 1;
+            assert_eq!((clip.frames, clip.fps), (40, 12.5));
+            assert_eq!(resolved_directions(clip, look.directions), 8);
+            assert_eq!(clip_grid(clip, look.directions).unwrap(), (16, 20));
+            let mut invalid = clip.clone();
+            for cols in [0, 17] {
+                invalid.columns = Some(cols);
+                assert!(clip_extent(&invalid, look.directions).is_err());
+            }
+        }
+        assert_eq!(axes, 6);
     }
 
     #[test]

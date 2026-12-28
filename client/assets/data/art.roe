@@ -398,7 +398,7 @@
         footprint: 73.6,
         directions: 8,
         animations: {
-            "chop": (frames: 8, fps: 12.0, frame: (236, 168), anchor: (89.79, 25.48)),
+            "chop": (frames: 40, fps: 12.5, frame: (128, 100), anchor: (50.97, 20.08), density: Some(1.167173), columns: Some(16)),
             "hammer": (frames: 8, fps: 10.0, frame: (171, 164), anchor: (63.63, 33.44)),
             "idle": (frames: 6, fps: 6.0, frame: (117, 133), anchor: (25.47, 11.15)),
             "mine": (frames: 8, fps: 11.0, frame: (256, 208), anchor: (98.09, 34.27)),
@@ -418,7 +418,7 @@
             footprint: 73.6,
             directions: 8,
             animations: {
-                "chop": (frames: 8, fps: 12.0, frame: (236, 168), anchor: (89.79, 25.48)),
+                "chop": (frames: 40, fps: 12.5, frame: (128, 100), anchor: (50.97, 20.08), density: Some(1.167173), columns: Some(16)),
                 "hammer": (frames: 8, fps: 10.0, frame: (171, 164), anchor: (63.63, 33.44)),
                 "idle": (frames: 6, fps: 6.0, frame: (108, 126), anchor: (23.82, 11.09)),
                 "mine": (frames: 8, fps: 11.0, frame: (256, 208), anchor: (98.09, 34.27)),
@@ -436,7 +436,7 @@
             footprint: 73.6,
             directions: 8,
             animations: {
-                "chop": (frames: 8, fps: 12.0, frame: (236, 168), anchor: (89.79, 25.48)),
+                "chop": (frames: 40, fps: 12.5, frame: (128, 100), anchor: (50.97, 20.08), density: Some(1.167173), columns: Some(16)),
                 "hammer": (frames: 8, fps: 10.0, frame: (173, 164), anchor: (63.78, 33.44)),
                 "idle": (frames: 6, fps: 6.0, frame: (116, 127), anchor: (24.63, 11.11)),
                 "mine": (frames: 8, fps: 11.0, frame: (256, 208), anchor: (98.09, 34.27)),
@@ -489,7 +489,7 @@
             footprint: 73.2,
             directions: 8,
             animations: {
-                "chop": (frames: 8, fps: 12.0, frame: (236, 169), anchor: (89.49, 26.85)),
+                "chop": (frames: 40, fps: 12.5, frame: (128, 100), anchor: (50.97, 20.08), density: Some(1.167173), columns: Some(16)),
                 "hammer": (frames: 8, fps: 10.0, frame: (171, 163), anchor: (63.33, 33.23)),
                 "idle": (frames: 6, fps: 6.0, frame: (113, 125), anchor: (29.24, 11.87)),
                 "mine": (frames: 8, fps: 11.0, frame: (256, 207), anchor: (97.49, 33.97)),
@@ -507,7 +507,7 @@
             footprint: 73.2,
             directions: 8,
             animations: {
-                "chop": (frames: 8, fps: 12.0, frame: (236, 169), anchor: (89.49, 26.85)),
+                "chop": (frames: 40, fps: 12.5, frame: (128, 100), anchor: (50.97, 20.08), density: Some(1.167173), columns: Some(16)),
                 "hammer": (frames: 8, fps: 10.0, frame: (171, 163), anchor: (63.33, 33.23)),
                 "idle": (frames: 6, fps: 6.0, frame: (110, 129), anchor: (29.28, 11.87)),
                 "mine": (frames: 8, fps: 11.0, frame: (256, 207), anchor: (97.49, 33.97)),
@@ -525,7 +525,7 @@
             footprint: 73.2,
             directions: 8,
             animations: {
-                "chop": (frames: 8, fps: 12.0, frame: (236, 169), anchor: (89.49, 26.85)),
+                "chop": (frames: 40, fps: 12.5, frame: (128, 100), anchor: (50.97, 20.08), density: Some(1.167173), columns: Some(16)),
                 "hammer": (frames: 8, fps: 10.0, frame: (174, 163), anchor: (63.27, 33.23)),
                 "idle": (frames: 6, fps: 6.0, frame: (123, 129), anchor: (29.17, 11.80)),
                 "mine": (frames: 8, fps: 11.0, frame: (256, 207), anchor: (97.49, 33.97)),

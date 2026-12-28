@@ -27,6 +27,7 @@ use crate::render::{
     DoodadAssets, PlacementGhost, ShownBars, TerrainAssets, TerrainChunk, SQUARE_RING_LINE,
 };
 use crate::session::{SimSession, UnitLook};
+use crate::sound::{Cue, WorldSound};
 
 mod arrivals;
 mod casualties;
@@ -104,6 +105,8 @@ pub(crate) struct CitizenVisual {
     settle: f32,
     clock: f32,
     last_grid: Vec2,
+    /// A planted stance relative to the simulation position, in tiles.
+    stance: Vec2,
     still_for: f32,
     /// Smoothed ground speed in tiles per second, for a walk that has no
     /// stride. A stride clip follows distance instead, and never this.
@@ -689,12 +692,9 @@ pub fn sync_presentation(
             && hud
                 .curved_network
                 .hide_wall_post(crate::render::walls::tile_of(entity));
-        let screen = grid_to_screen(shown.x, shown.y);
+        let mut screen = grid_to_screen(shown.x, shown.y);
         let mut existing = map.entities.get_mut(&entity.id);
         if let Some(link) = existing.as_deref_mut() {
-            if show_bar {
-                link.show_bar(&mut bars, screen, ratio);
-            }
             // A new era that looks the same: nothing to draw again. But only
             // once its looks are loaded: until then the new era looks like
             // the old one because its art isn't there yet (an `age` cheat,
@@ -715,12 +715,16 @@ pub fn sync_presentation(
                     hide_post,
                 };
                 if link.building_view == Some(view) {
+                    // Cached meshes still need their bar submitted each frame.
+                    if show_bar {
+                        link.show_bar(&mut bars, screen, ratio);
+                    }
                     continue;
                 }
                 link.building_view = Some(view);
             }
         }
-        let z = object_depth(entity.entity_type, shown);
+        let mut z = object_depth(entity.entity_type, shown);
         let mut body_alpha = 1.;
         let mut site = Site::default();
         if let EntityType::Building(kind) = entity.entity_type {
@@ -829,9 +833,6 @@ pub fn sync_presentation(
         if let Ok((mut visual, mut transform, mut sprite, mut visibility, citizen)) =
             roots.get_mut(link.root)
         {
-            if transform.translation != screen.extend(z) {
-                transform.translation = screen.extend(z);
-            }
             if visual.revealed != revealed {
                 visual.revealed = revealed;
             }
@@ -871,7 +872,7 @@ pub fn sync_presentation(
                 )
                 .and_then(|target| grid_of(current, target));
                 let works = work_anim_at(current, session.info.as_ref(), &farm_stages, entity);
-                animate_citizen(
+                let impact = animate_citizen(
                     &mut citizen,
                     (sprite.reborrow(), anchor),
                     art,
@@ -880,6 +881,20 @@ pub fn sync_presentation(
                     works,
                     dt,
                 );
+                if citizen.stance != Vec2::ZERO {
+                    let feet = shown + citizen.stance;
+                    screen = grid_to_screen(feet.x, feet.y);
+                    z = depth(feet);
+                }
+                if let Some(cue) = impact.filter(|_| revealed) {
+                    commands.write_message(WorldSound {
+                        cue,
+                        position: screen,
+                    });
+                }
+            }
+            if transform.translation != screen.extend(z) {
+                transform.translation = screen.extend(z);
             }
             if matches!(entity.entity_type, EntityType::Building(_)) {
                 if sprite.color.alpha() != body_alpha {
@@ -890,6 +905,9 @@ pub fn sync_presentation(
                     visual.occludes = blocks;
                 }
             }
+        }
+        if show_bar {
+            link.show_bar(&mut bars, screen, ratio);
         }
         if let Ok((mut transform, mut visibility, mut sprite)) = rings.get_mut(link.ring) {
             let preview = !selected && in_box;
@@ -1185,10 +1203,8 @@ fn animate_citizen(
     (shown, on_water, fish, foe): (Vec2, bool, Option<Vec2>, Option<Vec2>),
     works: CitizenAnim,
     dt: f32,
-) {
-    let Some(looks) = citizen.looks(art) else {
-        return;
-    };
+) -> Option<Cue> {
+    let looks = citizen.looks(art)?;
     let directions = looks.directions;
     let step = shown - citizen.last_grid;
     citizen.last_grid = shown;
@@ -1348,11 +1364,17 @@ fn animate_citizen(
     }
 
     let sheet = looks.shown(anim);
+    // A missing sheet can temporarily borrow another animation. Never run
+    // the axe choreography on that stand-in, or on the later eras' saws.
+    let axe = anim == CitizenAnim::Chop && sheet.frames == AXE_POSES;
+    let cutting =
+        axe && foe.is_none() && state.is_some_and(|c| c.activity == CitizenActivity::Working);
     let entered = anim != citizen.anim || (struck && anim == CitizenAnim::Attack);
     if entered {
         citizen.anim = anim;
         if opted && (phased_beat(anim) || (anim == CitizenAnim::Walk && stride.is_none())) {
-            let period = sheet.frames as f32 / sheet.fps.max(f32::MIN_POSITIVE);
+            let frames = if cutting { AXE_CYCLE } else { sheet.frames };
+            let period = frames as f32 / sheet.fps.max(f32::MIN_POSITIVE);
             citizen.clock = locomotion::beat_offset(entity.id.0, period);
         } else if anim == CitizenAnim::Attack && !struck && citizen.kind.is_land_military() {
             // Back in reach but still reloading. Hold the planted pose
@@ -1362,7 +1384,21 @@ fn animate_citizen(
             citizen.clock = 0.0;
         }
     }
-    let frame = if anim == CitizenAnim::Walk && sheet.stride.is_some() {
+    let mut impact = None;
+    let frame = if cutting {
+        let before = (citizen.clock * sheet.fps) as usize;
+        citizen.clock += dt;
+        let after = (citizen.clock * sheet.fps) as usize;
+        if sheet.here {
+            impact = axe_impact(before, after);
+        }
+        axe_pose(after)
+    } else if axe {
+        // In combat citizens also swing the axe. Retain the old two-thirds
+        // of a second per attack loop without the extra woodcutting stroke.
+        citizen.clock += dt;
+        (citizen.clock * 1.5 * SHOULDER as f32) as usize % SHOULDER
+    } else if anim == CitizenAnim::Walk && sheet.stride.is_some() {
         locomotion::frame_in_cycle(citizen.gait, sheet.frames)
     } else {
         citizen.clock += match anim {
@@ -1380,11 +1416,74 @@ fn animate_citizen(
     if opted {
         face_sheet(citizen, sheet.directions);
     }
+    if cutting || citizen.stance != Vec2::ZERO {
+        let stance = if cutting && sheet.here {
+            state
+                .and_then(|c| c.facing)
+                .map(|tree| axe_stance(Vec2::from(tree) - shown, citizen.displayed_heading()))
+                .unwrap_or_default()
+        } else {
+            Vec2::ZERO
+        };
+        // Ease into position and back out on departure. Never feed the
+        // correction into travel, pathfinding or fog of war.
+        citizen.stance = citizen.stance.move_towards(stance, 2.5 * dt);
+    }
     // Rather the last frame of an old look than none of the new one.
     citizen.held = !sheet.here && art.can_draw_from(&sprite.image);
     if !citizen.held {
         show_frame(sprite, anchor, sheet, citizen.direction, frame);
     }
+    impact
+}
+
+// tools/art/blender/woodcutting.py bakes both loops from the same contact
+// pose. Play three full swings before the short clearing cut, offset per worker.
+const SHOULDER: usize = 16;
+const DOUBLE_CUT: usize = 24;
+const AXE_POSES: usize = SHOULDER + DOUBLE_CUT;
+const DOUBLE_START: usize = 3 * SHOULDER;
+const AXE_CYCLE: usize = DOUBLE_START + DOUBLE_CUT;
+
+/// Work slots are on a half-tile grid around a square obstacle. The baked
+/// blade reaches 0.86 tiles forward and 0.08 to the side. Plant the feet
+/// relative to the trunk and the actual eight-way pose, within one grid step.
+fn axe_stance(tree: Vec2, heading: f32) -> Vec2 {
+    let forward = Vec2::from_angle(heading);
+    let mut reach = forward * 0.92 - forward.perp() * 0.08;
+    if (forward.x + forward.y).abs() < 0.01 {
+        // Side-on, keep the blade on the near side of the tree's foliage.
+        reach = forward * 0.92 + Vec2::splat(0.05);
+    }
+    (tree - reach).clamp_length_max(0.5)
+}
+
+fn axe_pose(played: usize) -> usize {
+    let phase = played % AXE_CYCLE;
+    if phase < DOUBLE_START {
+        phase % SHOULDER
+    } else {
+        SHOULDER + phase - DOUBLE_START
+    }
+}
+
+/// Check crossings, not equality. A slow frame may skip the impact pose and
+/// a fast one may draw it several times. The double take includes the low hit.
+fn axe_impact(before: usize, after: usize) -> Option<Cue> {
+    let phase = after % AXE_CYCLE;
+    let since = if phase < DOUBLE_START {
+        phase % SHOULDER
+    } else {
+        phase - DOUBLE_START
+    };
+    if after.saturating_sub(before) <= since {
+        return None;
+    }
+    Some(if phase < DOUBLE_START {
+        Cue::Chop
+    } else {
+        Cue::DoubleChop
+    })
 }
 
 /// Point `citizen` at `v`, ignoring a wobble and a vector with no direction.
@@ -1696,6 +1795,7 @@ fn spawn_visual(
                     settle: 0.0,
                     clock,
                     last_grid: grid,
+                    stance: Vec2::ZERO,
                     still_for: 1.0,
                     pace: 0.0,
                     culture,
@@ -2648,6 +2748,47 @@ mod tests {
             tasks,
         );
         assert_eq!(anim, CitizenAnim::Idle);
+    }
+
+    #[test]
+    fn woodcutters_reach_the_trunk_from_grid_slots() {
+        for direction in 0..8 {
+            let heading = locomotion::heading_from_index(direction, 8);
+            let forward = Vec2::from_angle(heading);
+            for distance in [0.6, 0.9, 1.06, 1.4] {
+                let tree = forward * distance;
+                let feet = axe_stance(tree, heading);
+                assert!(feet.length() <= 0.501);
+                let blade = feet + forward * 0.86 - forward.perp() * 0.08;
+                assert!(blade.distance(tree) < 0.17);
+                if matches!(direction, 3 | 7) {
+                    assert!(depth(feet) > depth(tree));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn woodcutters_repeat_three_shoulders_then_clear_the_notch() {
+        let cycle = (0..16).cycle().take(48).chain(16..40);
+        assert!((0..72).map(axe_pose).eq(cycle));
+        assert_eq!(axe_pose(72), 0);
+        let impacts: Vec<_> = (1..=72)
+            .filter_map(|f| axe_impact(f - 1, f).map(|cue| (f, cue)))
+            .collect();
+        assert_eq!(
+            impacts,
+            [
+                (16, Cue::Chop),
+                (32, Cue::Chop),
+                (48, Cue::DoubleChop),
+                (72, Cue::Chop)
+            ]
+        );
+        assert_eq!(axe_impact(47, 49), Some(Cue::DoubleChop));
+        assert_eq!(axe_impact(48, 48), None);
+        assert_eq!(axe_impact(57, 58), None);
+        assert_eq!(axe_impact(71, 74), Some(Cue::Chop));
     }
 
     #[test]

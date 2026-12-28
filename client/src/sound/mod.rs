@@ -415,7 +415,7 @@ impl Mixer {
         }
         let open = self.turn == 0.0;
         let next = Cue::all()
-            .filter(|cue| cue.part() == Part::Work && !self.cooldowns.contains_key(cue))
+            .filter(|cue| cue.part() == Part::Work && !self.cooldowns.contains_key(&cue.kin()))
             .filter_map(|cue| {
                 let source = self.requests.best.get(&cue).filter(|_| open)?;
                 let level = source.volume * cue.volume(settings);
@@ -480,7 +480,14 @@ impl Mixer {
         // Any take will do while the one picked is still on its way.
         let voice = (0..files.len()).find_map(|i| {
             let take = (take + i) % files.len();
-            let voice = output.play(files[take], initial, source.pan, speed)?;
+            // The second axe hit is ten poses after the first (0.8 s).
+            // Match both recordings in tools/audio/work.py to that gap.
+            let rate = match files[take] {
+                "chop" => 0.86 / 0.8,
+                "chop_2" => 0.79 / 0.8,
+                _ => speed,
+            };
+            let voice = output.play(files[take], initial, source.pan, rate)?;
             Some((take, voice))
         });
         let Some((take, voice)) = voice else {
@@ -1535,20 +1542,23 @@ mod tests {
         // One camp by itself keeps its own slower time.
         let camp = minute(&[Cue::Chop]);
         assert!((7..=12).contains(&camp[&Cue::Chop]), "{camp:?}");
+        let mixed = minute(&[Cue::Chop, Cue::DoubleChop]);
+        assert_eq!(mixed.len(), 2);
+        assert!((7..=12).contains(&mixed.values().sum::<u32>()), "{mixed:?}");
     }
 
     #[test]
     fn a_cue_never_repeats_a_take_and_plays_another_while_one_is_missing() {
-        let (mut mixer, _samples) = fixture(&["chop", "chop_3"]);
+        let (mut mixer, _samples) = fixture(&["pick", "pick_3"]);
         let settings = Settings::default();
         let mut takes = Vec::new();
         for _ in 0..24 {
             mixer.voices.clear();
             mixer.cooldowns.clear();
             mixer.turn = 0.0;
-            mixer.requests.notify(Cue::Chop);
+            mixer.requests.notify(Cue::Pick);
             mixer.play(0.1, &settings);
-            takes.push(mixer.takes[&Cue::Chop]);
+            takes.push(mixer.takes[&Cue::Pick]);
         }
         // The second never arrived.
         assert!(takes.iter().all(|&take| take != 1));

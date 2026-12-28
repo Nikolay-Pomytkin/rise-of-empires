@@ -319,7 +319,7 @@ CITIZEN_GROUND = 0.32
 # margin puts it just outside the ground radius.
 RING_MARGIN = 1.25
 
-# Playback speed per animation, for its 8 frames: an axe blow takes 0.67 s,
+# Default playback for eight frames (the two-handed axe has its own rate):
 # a pickaxe blow 0.73 s, a throw of seed or a saw stroke (push and pull) a
 # second, a scythe stroke 0.9 s, a hammer blow 0.8 s and a soldier's blow
 # 0.67 s. The walk's stride is drawn for 12 fps (models.Citizen.JOG_GROUND).
@@ -914,13 +914,21 @@ def animation_frames(raw, key, info, anim, count, directions, ss):
                     yield start + i, f, stem, cell if len(cell) == 3 else (*cell, None)
 
 
+def sheet_grid(frames, directions, extra):
+    """Direction-major cells can wrap onto extra rows for longer clips."""
+    columns = extra.get("columns", frames)
+    if columns < 1 or (frames * directions) % columns:
+        raise ValueError("animation must fill whole atlas rows")
+    return columns, frames * directions // columns
+
+
 def citizen_sheets(raw, key, info, ss, density, kuwahara=CITIZEN_KUWAHARA, shadow_r=CITIZEN_SHADOW, ground=CITIZEN_GROUND, fps=None):
     """Pack one citizen look's (or unit's) frames (`raw/<key>/`) into
     per-animation, per-layer sheets named `<key>_<anim>_<layer>.png` (base,
     team and silhouette).
 
-    Frames are cropped before packing. A clip with its own heading
-    count (such as a 16-direction jog) does not pull the other
+    Frames are cropped before packing. A clip with its own grid
+    (such as a 16-direction jog or a wrapped axe swing) does not pull the other
     clips' scale down; if its sheet would pass 2048 px it gets its own
     `density` instead.
     """
@@ -949,12 +957,11 @@ def citizen_sheets(raw, key, info, ss, density, kuwahara=CITIZEN_KUWAHARA, shado
             })
         crops[anim] = _crop_union(union, info["anchor"])
         del union
-    # One scale for the clips that share the look's heading count, so the
-    # unit keeps its size whatever it does. A clip with more headings is
-    # scaled on its own afterwards and does not shrink the others.
+    # Preserve the common scale of the normal one-row-per-heading clips.
+    extras = info.get("animation_extra") or {}
     fit = 1.0
     for anim, count in counts.items():
-        if dirs_of[anim] != info["directions"]:
+        if dirs_of[anim] != info["directions"] or "columns" in extras.get(anim, {}):
             continue
         (x0, y0, x1, y1), _ = crops[anim]
         fit = min(fit, MAX_SHEET / ((x1 - x0) * count), MAX_SHEET / ((y1 - y0) * dirs_of[anim]))
@@ -967,18 +974,17 @@ def citizen_sheets(raw, key, info, ss, density, kuwahara=CITIZEN_KUWAHARA, shado
         box, anchor = crops[anim]
         cw, ch = box[2] - box[0], box[3] - box[1]
         dirs = dirs_of[anim]
-        anim_fit = fit
-        if dirs != info["directions"]:
-            anim_fit = min(fit, MAX_SHEET / max(cw * count, 1e-6), MAX_SHEET / max(ch * dirs, 1e-6))
+        extra = extras.get(anim, {})
+        columns, rows = sheet_grid(count, dirs, extra)
+        anim_fit = min(fit, MAX_SHEET / (cw * columns), MAX_SHEET / (ch * rows))
         fw = cw if anim_fit == 1.0 else max(1, int(cw * anim_fit))
         fh = ch if anim_fit == 1.0 else max(1, int(ch * anim_fit))
-        extra = (info.get("animation_extra") or {}).get(anim) or {}
         rate = float(extra.get("fps", (fps or {}).get(anim, ANIM_FPS.get(anim, 10.0))))
         # Wheeled rigs keep the duration of the original eight-frame loop.
         if anim == "walk" and info.get("grid") and "fps" not in extra:
             rate *= count / 8
         for layer in ("base", "team", "silhouette") if outlined and anim != "fall" else ("base", "team"):
-            sheet = np.zeros((fh * dirs, fw * count, 4))
+            sheet = np.zeros((fh * rows, fw * columns, 4))
             for d in range(dirs):
                 for f in range(count):
                     x, y, layers = frames[anim, d, f]
@@ -991,7 +997,8 @@ def citizen_sheets(raw, key, info, ss, density, kuwahara=CITIZEN_KUWAHARA, shado
                     img[top:bottom, left:right] = tile[top - dy : bottom - dy, left - dx : right - dx]
                     if anim_fit < 1.0:
                         img = resize(img, (fw, fh))
-                    sheet[d * fh : (d + 1) * fh, f * fw : (f + 1) * fw] = finalize(img)
+                    row, col = divmod(d * count + f, columns)
+                    sheet[row * fh : (row + 1) * fh, col * fw : (col + 1) * fw] = finalize(img)
             write_png(sheet, os.path.join(ASSETS, "sprites", "units", f"{key}_{anim}_{layer}.png"))
             del sheet
         entry = {
@@ -1002,6 +1009,8 @@ def citizen_sheets(raw, key, info, ss, density, kuwahara=CITIZEN_KUWAHARA, shado
         }
         if dirs != info["directions"]:
             entry["directions"] = dirs
+        if columns != count:
+            entry["columns"] = columns
         if "stride" in extra:
             entry["stride"] = float(extra["stride"])
         if anim_fit < fit - 1e-4:
@@ -1765,6 +1774,8 @@ def citizen_block(citizen, indent):
             extra += f", density: Some({fmt_num(s['density'])})"
         if "directions" in s:
             extra += f", directions: Some({int(s['directions'])})"
+        if "columns" in s:
+            extra += f", columns: Some({s['columns']})"
         if "stride" in s:
             extra += f", stride: Some({fmt_num(s['stride'])})"
         lines.append(
