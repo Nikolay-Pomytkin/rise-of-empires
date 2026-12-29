@@ -156,6 +156,26 @@ fn settings_survive_navigation_and_defaults_keep_both_privacy_choices() {
 }
 
 #[test]
+fn reduced_motion_can_be_changed_on_desktop_and_web() {
+    for desktop in [true, false] {
+        let mut view = Screen::new(desktop);
+        let label = view.at("Reduce interface motion");
+        let switch = pos2(710., label.y);
+        let scenery = pos2(view.panel_right() - 60., label.y);
+        view.click(scenery);
+        assert!(!view.settings.reduce_motion && !view.settings.scenery);
+        view.click(scenery);
+        assert!(!view.settings.reduce_motion && view.settings.scenery);
+        view.click(switch);
+        assert!(view.settings.reduce_motion && view.settings.scenery);
+        view.choose("Audio");
+        view.choose("Graphics");
+        view.click(switch);
+        assert!(!view.settings.reduce_motion && view.settings.scenery);
+    }
+}
+
+#[test]
 fn hud_layout_can_be_changed_and_reset_in_a_short_window() {
     for (desktop, size) in [(true, vec2(1280., 720.)), (false, vec2(610., 370.))] {
         let mut view = Screen::new(desktop);

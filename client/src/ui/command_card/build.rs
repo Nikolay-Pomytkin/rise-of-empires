@@ -84,7 +84,7 @@ pub(super) fn show(
     for (i, entry) in entries.iter().enumerate() {
         let cell = grid_cell(body, category, entries.len(), i);
         let response = ui.interact(cell, ui.id().with(("building", entry.kind)), Sense::click());
-        words.paint_tile(ui, i, cell, &entry.tile, response.hovered());
+        words.paint_tile(ui, i, cell, &entry.tile, response.hovered(), None);
         if cell.width() >= 28.
             && entry.tile.pin != Some(true)
             && (entry.tile.blocker.is_some() || entry.tile.pin.is_some())

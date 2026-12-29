@@ -137,7 +137,7 @@ pub(super) struct Cache {
     mesh: Arc<Mesh>,
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq)]
 struct Paint {
     fill: Color32,
     edge: Color32,
@@ -158,7 +158,9 @@ impl Cache {
             .iter()
             .enumerate()
             .map(|(i, pin)| {
-                let illuminated = pin.selected || hover == Some(i);
+                // Live selections have their own layer. Turn playback keeps
+                // its original tint, including the change of ownership.
+                let illuminated = (replay.is_some() && pin.selected) || hover == Some(i);
                 let (edge, weight) = if illuminated {
                     (Color32::from_rgb(255, 221, 133), 4)
                 } else if pin.moving {
@@ -194,6 +196,52 @@ impl Cache {
             })
             .collect();
 
+        self.submit(p, projection, shades);
+    }
+
+    /// Repaint only the two provinces trading focus. Pins, hit tests and
+    /// orders use the current selection throughout, even on the first frame.
+    pub fn wash(
+        &mut self,
+        p: &Painter,
+        projection: Projection,
+        pins: &[Pin],
+        hover: Option<usize>,
+        id: Option<egui::Id>,
+    ) {
+        use egui::emath::ease_in_ease_out as ease;
+        const SECONDS: f32 = 0.180;
+        let Some(next) = pins.iter().position(|pin| pin.selected) else {
+            return;
+        };
+        // The pin indices are the fixed order of the built-in atlas.
+        let (old, t) = id.map_or((next, 1.), |id| {
+            crate::ui::motion::transition(p.ctx(), id, next, SECONDS)
+        });
+        let mut shades = vec![Paint::default(); pins.len()];
+        let mut light = |i: usize, opacity: f32, progress: f32, weight| {
+            // An independent province already has a tint under the pointer.
+            let rest = if pins[i].owner.is_some() || hover == Some(i) {
+                0.11
+            } else {
+                0.20
+            };
+            let peak = rest + 0.07;
+            let fill = if progress < 0.64 {
+                peak * ease(progress / 0.64)
+            } else {
+                peak - 0.07 * ease((progress - 0.64) / 0.36)
+            };
+            shades[i] = Paint {
+                fill: Color32::from_rgb(255, 229, 160).gamma_multiply(opacity * fill),
+                edge: Color32::from_rgb(255, 221, 133).gamma_multiply(opacity),
+                weight,
+            };
+        };
+        if old != next && t * SECONDS < 0.115 {
+            light(old, (1. - t * SECONDS / 0.115).powi(2), 1., 3);
+        }
+        light(next, 0.18 + 0.82 * ease(t), t, 4);
         self.submit(p, projection, shades);
     }
 
@@ -333,6 +381,7 @@ fn build(mesh: &mut Mesh, proj: Projection, shades: &[Paint], pixels_per_point: 
     let mut sheets: Vec<_> = world()
         .iter()
         .enumerate()
+        .filter(|(i, _)| shades[*i] != Paint::default())
         .flat_map(|(owner, r)| {
             r.islands
                 .iter()
@@ -377,12 +426,13 @@ fn ribbon(mesh: &mut Mesh, proj: Projection, outline: &[Ink], owner: usize, shad
     // flickers between the center ink and its dark keyline on shallow slopes.
     let style = &shades[owner];
     let s = 0.08 + 0.16 * f32::from(style.weight);
+    let keyline = Color32::from_black_alpha(93).gamma_multiply_u8(style.edge.a());
     let stops = [
         (-s - 1.85, Color32::TRANSPARENT),
-        (-s - 1.0, Color32::from_black_alpha(93)),
+        (-s - 1.0, keyline),
         (-s, style.edge),
         (s, style.edge),
-        (s + 1.0, Color32::from_black_alpha(93)),
+        (s + 1.0, keyline),
         (s + 1.85, Color32::TRANSPARENT),
     ];
     let stride = stops.len() as u32;
@@ -657,6 +707,74 @@ pub(super) fn route(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn province_wash_follows_the_live_map_without_rebuilding_the_world() {
+        let ctx = egui::Context::default();
+        let board = Board::world(&sim::load_empire_data()).unwrap();
+        let position = Position::new(&board, sim::conquest::Starts::Historical, 1);
+        let human = EmpireId("french".into());
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(850., 500.));
+        let mut atlas = Atlas::default();
+        let frame = |atlas: &mut Atlas, time, scope: &str, selected, instant| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ui| {
+                    atlas.show(
+                        &mut ui.new_child(egui::UiBuilder::new().id_salt(scope)),
+                        rect,
+                        &board,
+                        &position,
+                        &human,
+                        None,
+                        Some(selected),
+                        &Routes::default(),
+                        |_| false,
+                        instant,
+                        None,
+                    );
+                },
+            )
+            .drop_without_applying_deltas();
+            let (_, shades, _) = atlas.highlight.key.as_ref().unwrap();
+            assert!(!atlas.highlight.mesh.indices.is_empty());
+            ["gaul", "italy", "rhine"].map(|id| {
+                let shade = shades[world().iter().position(|r| r.id == id).unwrap()];
+                (shade.edge.a(), shade.fill.a())
+            })
+        };
+        let start = frame(&mut atlas, 0., "globe", "gaul", false);
+        let land = Arc::clone(&atlas.chart.mesh);
+        assert_eq!(start[0], (255, 28));
+        // A new map has its own identity. Steady input must not restart a wash.
+        let italy = frame(&mut atlas, 0.01, "atlas", "italy", false);
+        assert_eq!(italy, [(0, 0), (255, 28), (0, 0)]);
+        let first = frame(&mut atlas, 0.02, "atlas", "rhine", false);
+        assert_eq!(first[2], (46, 0));
+        let mid = frame(&mut atlas, 0.11, "atlas", "rhine", false);
+        assert!(mid[1].0 < first[1].0 && mid[2].0 > first[2].0);
+        let peak = frame(&mut atlas, 0.15, "atlas", "rhine", false);
+        assert_eq!(peak[1], (0, 0));
+        let end = frame(&mut atlas, 0.201, "atlas", "rhine", false);
+        assert!(peak[2].1 > end[2].1);
+        assert_eq!(end[2], (255, 51));
+        assert!(Arc::ptr_eq(&land, &atlas.chart.mesh));
+
+        // Rapid retargeting leaves at most one outgoing province. Both
+        // shortcuts to instant selection cancel any unfinished tint.
+        frame(&mut atlas, 0.21, "atlas", "gaul", false);
+        frame(&mut atlas, 0.24, "atlas", "italy", false);
+        let fast = frame(&mut atlas, 0.27, "atlas", "italy", false);
+        assert!(fast[1].0 > 0 && fast.iter().filter(|p| p.0 > 0).count() <= 2);
+        crate::ui::motion::set_reduced(&ctx, true);
+        assert_eq!(frame(&mut atlas, 0.28, "atlas", "italy", false), italy);
+        crate::ui::motion::set_reduced(&ctx, false);
+        assert_eq!(frame(&mut atlas, 0.29, "atlas", "gaul", true), start);
+    }
 
     #[test]
     fn pacific_lanes_are_short_in_both_directions() {

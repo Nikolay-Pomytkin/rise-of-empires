@@ -136,9 +136,45 @@ impl<'a> Rows<'a> {
         response
     }
 
-    pub fn toggle(&mut self, label: &str, hint: &str, value: &mut bool) {
+    /// Share the first World row so the fog choices still fit. Keep two
+    /// full-size switches, stacking the rows if the labels would crowd them.
+    pub fn paired_toggles(&mut self, left: (&str, &mut bool), right: (&str, &mut bool)) {
         let s = self.scale;
+        let padding = if self.compact { 18. } else { 32. };
+        // Keep the existing switch on the right or in the first row.
+        if self.ui.available_width() < (560. + 2. * padding) * s {
+            self.toggle(right.0, "", right.1);
+            self.toggle(left.0, "", left.1);
+            return;
+        }
+        let row = self.space(if self.short { 44. } else { 51. } * s);
+        self.divider = true;
+        let width = (row.width() - 24. * s) * 0.5;
+        for (x, (label, value)) in [(row.left(), left), (row.right() - width, right)] {
+            let name = self.ui.painter().layout(
+                label.into(),
+                FontId::proportional(18. * s),
+                TEXT,
+                width - 115. * s,
+            );
+            let at = pos2(x, row.center().y - name.size().y * 0.5);
+            self.ui.painter().galley(at, name, TEXT);
+            let center = pos2(x + width - 54.5 * s, row.center().y);
+            self.toggle_at(
+                Rect::from_center_size(center, vec2(109., 36.) * s),
+                label,
+                value,
+            );
+        }
+    }
+
+    pub fn toggle(&mut self, label: &str, hint: &str, value: &mut bool) {
         let r = self.row(label, hint, 109., 36.);
+        self.toggle_at(r, label, value);
+    }
+
+    fn toggle_at(&self, r: Rect, label: &str, value: &mut bool) {
+        let s = self.scale;
         let response = self.button(r, label, 0);
         if response.clicked() {
             *value = !*value;

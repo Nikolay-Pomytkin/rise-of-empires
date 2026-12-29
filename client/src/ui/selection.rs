@@ -857,7 +857,10 @@ impl Card {
         if self.portrait > 0.0 {
             let side = self.portrait;
             let center = pos2(left + side / 2.0, head.center().y);
-            if portrait.is_some_and(|p| p.team.is_some()) {
+            if let Some(face) = portrait.filter(|_| matches!(shown_as(entity), EntityType::Unit(_)))
+            {
+                unit_portrait(ui, center, side, face);
+            } else if portrait.is_some_and(|p| p.team.is_some()) {
                 // Gates have layered art rather than a painted command icon.
                 paint_portrait(
                     ui.painter(),
@@ -1661,6 +1664,36 @@ fn paint_count(painter: &egui::Painter, tile: Rect, count: usize) {
     );
 }
 
+/// Only the art dissolves. Names, health and the frame follow the new unit at once.
+/// Use the panel's identity, not the entity's: switching between two soldiers
+/// with the same art shouldn't restart the fade.
+fn unit_portrait(ui: &egui::Ui, center: egui::Pos2, side: f32, portrait: theme::Portrait) {
+    let (previous, t) =
+        super::motion::transition(ui.ctx(), ui.id().with("unit_face"), portrait, 0.160);
+    let tint = Color32::WHITE.gamma_multiply(t * t * (3.0 - 2.0 * t));
+    let p = ui.painter();
+    if portrait.team.is_some() {
+        let rect = Rect::from_center_size(center, vec2(side - 4.0, side - 4.0));
+        if previous != portrait {
+            previous.paint(p, rect, Color32::WHITE);
+        }
+        portrait.paint(p, rect, tint);
+        p.rect_stroke(
+            rect,
+            2.0,
+            Stroke::new(1.5, palette::GOLD),
+            egui::StrokeKind::Inside,
+        );
+    } else {
+        let layers = [
+            Some((previous.base, Color32::WHITE)),
+            previous.team,
+            (previous != portrait).then_some((portrait.base, tint)),
+        ];
+        theme::paint_medallion_layers(p, center, side / 2.0 - 8.5, &layers, false);
+    }
+}
+
 /// A portrait in a thin gold frame, or a team-coloured placeholder when the
 /// entity has no portrait art yet.
 fn paint_portrait(
@@ -1921,6 +1954,60 @@ mod tests {
         tech: &tech,
         thing: &thing,
     };
+
+    #[test]
+    fn the_portrait_crossfade_reverses_in_place_and_skips_a_gap_or_reduced_motion() {
+        let ctx = egui::Context::default();
+        let face = |id| theme::Portrait {
+            base: egui::TextureId::User(id),
+            team: None,
+        };
+        let frame = |ms: u32, portrait| {
+            ctx.begin_pass(egui::RawInput {
+                time: Some(f64::from(ms) / 1000.0),
+                ..Default::default()
+            });
+            if let Some(portrait) = portrait {
+                let ui = egui::Ui::new(
+                    ctx.clone(),
+                    egui::Id::new("selection"),
+                    egui::UiBuilder::new(),
+                );
+                unit_portrait(&ui, pos2(60., 60.), 72., portrait);
+            }
+            let output = ctx.end_pass();
+            let layers: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Mesh(m) => Some((m.texture_id, m.vertices[0].color.a())),
+                    _ => None,
+                })
+                .collect();
+            output.drop_without_applying_deltas();
+            layers
+        };
+        let (a, b) = (face(1), face(2));
+        assert_eq!(frame(0, Some(a)), [(a.base, 255)]);
+        frame(10, Some(b));
+        assert_eq!(frame(90, Some(b)), [(a.base, 255), (b.base, 128)]);
+        assert_eq!(frame(90, Some(a)), [(b.base, 255), (a.base, 128)]);
+        assert_eq!(frame(170, Some(a)), [(a.base, 255)]);
+        frame(180, None);
+        assert_eq!(frame(190, Some(b)), [(b.base, 255)]);
+        let team = egui::TextureId::User(3);
+        let layered = theme::Portrait {
+            team: Some((team, Color32::RED)),
+            ..a
+        };
+        frame(200, Some(layered));
+        assert_eq!(
+            frame(280, Some(layered)),
+            [(b.base, 255), (a.base, 128), (team, 128)]
+        );
+        crate::ui::motion::set_reduced(&ctx, true);
+        assert_eq!(frame(300, Some(layered)), [(a.base, 255), (team, 255)]);
+    }
 
     #[test]
     fn signature_names_art_and_tooltips_follow_the_owner_of_a_remote_unit() {

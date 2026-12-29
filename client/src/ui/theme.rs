@@ -49,7 +49,7 @@ pub fn team_color(owner: Option<shared::PlayerId>) -> Color32 {
 
 /// A portrait's egui textures: its base and, for art in a player's colour,
 /// its team layer with the colour to draw it in.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Portrait {
     pub base: egui::TextureId,
     pub team: Option<(egui::TextureId, Color32)>,
@@ -773,6 +773,23 @@ pub fn paint_medallion(
     texture: Option<egui::TextureId>,
     lit: bool,
 ) {
+    paint_medallion_layers(
+        painter,
+        center,
+        radius,
+        &[texture.map(|t| (t, Color32::WHITE))],
+        lit,
+    );
+}
+
+/// Draw all the faces with the same circular mask, inside a single fixed rim.
+pub(super) fn paint_medallion_layers(
+    painter: &Painter,
+    center: Pos2,
+    radius: f32,
+    layers: &[Option<(egui::TextureId, Color32)>],
+    lit: bool,
+) {
     let rim = radius + 6.0;
     painter.circle_filled(center, rim, INK_DEEP);
     painter.circle_stroke(
@@ -790,30 +807,26 @@ pub fn paint_medallion(
         );
     }
 
-    match texture {
-        Some(texture) => {
-            // A fan of triangles: the circle's points map onto the square
-            // texture's inscribed circle.
-            const SEGMENTS: u32 = 48;
-            let mut mesh = egui::Mesh::with_texture(texture);
-            let vertex = |pos: Pos2, uv: Pos2| egui::epaint::Vertex {
-                pos,
-                uv,
-                color: Color32::WHITE,
-            };
-            mesh.vertices.push(vertex(center, pos2(0.5, 0.5)));
-            for i in 0..=SEGMENTS {
-                let angle = TAU * i as f32 / SEGMENTS as f32;
-                let dir = vec2(angle.cos(), angle.sin());
-                mesh.vertices
-                    .push(vertex(center + dir * radius, pos2(0.5, 0.5) + dir * 0.5));
-            }
-            for i in 1..=SEGMENTS {
-                mesh.add_triangle(0, i, i + 1);
-            }
-            painter.add(Shape::mesh(mesh));
+    if layers.iter().all(Option::is_none) {
+        paint_compass_rose(painter, center, radius, 0.0);
+    }
+    for &(texture, color) in layers.iter().flatten() {
+        // A fan of triangles: the circle's points map onto the square
+        // texture's inscribed circle.
+        const SEGMENTS: u32 = 48;
+        let mut mesh = egui::Mesh::with_texture(texture);
+        let vertex = |pos: Pos2, uv: Pos2| egui::epaint::Vertex { pos, uv, color };
+        mesh.vertices.push(vertex(center, pos2(0.5, 0.5)));
+        for i in 0..=SEGMENTS {
+            let angle = TAU * i as f32 / SEGMENTS as f32;
+            let dir = vec2(angle.cos(), angle.sin());
+            mesh.vertices
+                .push(vertex(center + dir * radius, pos2(0.5, 0.5) + dir * 0.5));
         }
-        None => paint_compass_rose(painter, center, radius, 0.0),
+        for i in 1..=SEGMENTS {
+            mesh.add_triangle(0, i, i + 1);
+        }
+        painter.add(Shape::mesh(mesh));
     }
     painter.circle_stroke(center, radius, Stroke::new(1.25_f32, GOLD));
 }
