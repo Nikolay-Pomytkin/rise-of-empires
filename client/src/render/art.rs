@@ -4435,10 +4435,12 @@ mod tests {
                     };
                     assert!(rig.has(travel) && rig.has(CitizenAnim::Attack), "{key}");
                     assert_eq!(rig.anim(travel).directions, 16);
-                    let melee = unit == UnitType::Infantry && tier < crate::arrows::FIREARMS_TIER;
+                    let detailed = (unit == UnitType::Infantry
+                        && tier < crate::arrows::FIREARMS_TIER)
+                        || model == shared::SignatureArt::Longbowman;
                     let attack = rig.anim(CitizenAnim::Attack);
-                    assert_eq!(attack.frames, if melee { 18 } else { 8 }, "{key}");
-                    if melee {
+                    assert_eq!(attack.frames, if detailed { 18 } else { 8 }, "{key}");
+                    if detailed {
                         check_person_clip(&art.catalog.units[key], "attack", 18, 27.0);
                     }
                     assert_eq!(rig.has(CitizenAnim::Row), !ship);
@@ -4524,6 +4526,36 @@ mod tests {
         }
     }
 
+    #[test]
+    fn crews_keep_their_work_rhythm_and_the_cart_keeps_its_stride() {
+        let manifest: Manifest = ron::from_str(MANIFEST).unwrap();
+        for look in std::iter::once(&manifest.citizen)
+            .chain(manifest.citizens.values())
+            .chain(
+                [
+                    "merchant",
+                    "merchant_industrial",
+                    "merchant_modern",
+                    "caravan",
+                ]
+                .map(|key| &manifest.units[key]),
+            )
+        {
+            check_person_clip(look, "row", 18, 22.5);
+        }
+        check_person_clip(&manifest.units["fishing_boat"], "fish", 18, 11.25);
+        let cart = &manifest.units["caravan"];
+        for (name, frames, fps, stride, grid) in [
+            ("idle", 12, 8.0, None, (8, 12)),
+            ("walk", 16, 32.0, Some(1.0), (16, 16)),
+        ] {
+            let clip = &cart.animations[name];
+            assert_eq!((clip.frames, clip.fps, clip.stride), (frames, fps, stride));
+            assert_eq!(clip_grid(clip, cart.directions).unwrap(), grid);
+            check_layers(cart, name);
+        }
+    }
+
     fn check_person_clip(look: &CitizenDef, name: &str, frames: u32, fps: f32) {
         let clip = &look.animations[name];
         let path = clip_path(look, clip, name);
@@ -4539,6 +4571,12 @@ mod tests {
             "{path} {grid:?}"
         );
 
+        check_layers(look, name);
+    }
+
+    fn check_layers(look: &CitizenDef, name: &str) {
+        let clip = &look.animations[name];
+        let path = clip_path(look, clip, name);
         // A heading may start halfway across a row. A stale layer with the
         // old dimensions would put a different pose under the team colour.
         let extent = clip_extent(clip, look.directions).unwrap();
