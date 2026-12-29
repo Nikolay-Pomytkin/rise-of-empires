@@ -185,31 +185,47 @@ class Longbowman(era_people.costume(_Marksman, "archer_longbowman")):
         self._ik(-1, free, (-.254, -.44, .82))
 
     def _shoot(self, t):
-        # Raise, push into the bow, anchor just below the eye, loose, and
-        # recover a fresh shaft over the right shoulder.
-        k = _keys([
-            (0,     dict(grip=(.35, .052, .899), twist=-.43, roll=-.56, draw=0)),
-            (.25,   dict(grip=(.555, -.045, 1.114), twist=-.86, roll=-.22, draw=.52)),
-            (.375,  dict(grip=(.6, -.146, 1.157), twist=-1.04, roll=-.112, draw=1)),
-            (.5,    dict(grip=(.6, -.146, 1.157), twist=-1.04, roll=-.112, draw=1)),
-            (.59,   dict(grip=(.605, -.068, 1.159), twist=-1.01, roll=-.117, draw=0)),
-            (.75,   dict(grip=(.521, .011, 1.056), twist=-.79, roll=-.295, draw=0)),
-            (.875,  dict(grip=(.38, .092, .871), twist=-.58, roll=-.63, draw=0)),
+        # The shared marksman pose passes the release halfway around the
+        # cycle. Count from there, with the next arrow at anchor on 16–17.
+        t = (t + .5) % 1
+        aim, level = (.58, -.157, 1.134), (-.05, -.024, .067)
+        rest, low = (.401, -.035, 1.014), (.344, -.114, .124)
+        loose, pickup = (.015, -.204, 1.165), (.257, -.067, 1.04)
+        k = army._melee_keys([
+            (0,     dict(body=(.036, -1.01), grip=aim, turn=level, hand=loose)),
+            (2/18,  dict(body=(.02, -.836), grip=(.525, -.03, 1.119), turn=(.18, .025, .06),
+                         hand=(-.057, -.203, 1.217))),
+            (.15,   dict(body=(.043, -.76), grip=(.5, .003, 1.089), turn=(.262, .077, .07),
+                         hand=(-.116, -.21, 1.257))),
+            (6/18,  dict(body=(.082, -.65), grip=(.39, -.02, .97), turn=(.373, .133, .064),
+                         hand=(.169, -.181, 1.124))),
+            (8/18,  dict(body=(.045, -.6), grip=rest, turn=low, hand=pickup)),
+            (10/18, dict(body=(.044, -.6), grip=(.425, .004, 1.035), turn=(.304, -.15, .108),
+                         hand=pickup)),
+            (13/18, dict(body=(.055, -.84), grip=(.531, -.021, 1.114), turn=(-.066, -.064, .465),
+                         hand=loose)),
+            (16/18, dict(body=(.036, -1.0), grip=aim, turn=level, hand=loose)),
+            (17/18, dict(body=(.036, -1.01), grip=aim, turn=level, hand=loose)),
         ], t)
-        self._brace(.617 + .012*k["draw"], .038, k["twist"], .09*(1-k["draw"]))
-        hand = self._ik(1, k["grip"], (.18, .373, .882))
-        self._hold(self.weapon, hand, (k["roll"], -.046, 0))
-        loaded = t <= .54
-        nock = self._bend_bow(k["draw"], loaded)
+        lean, twist = k["body"]
+        self._brace(.622, lean, twist, .035)
+        self.weapon.rotation_euler = self._turn(k["turn"])
+        axis = self.weapon.rotation_euler.to_matrix().col[2]
+        self.weapon.location = self._ik(1, k["grip"], (.15, .42, 1.05), axis)
+        loaded = t >= 8/18
+        draw = army._smooth((18*t-8)/8)
+        nock = self._bend_bow(draw, loaded)
+
+        # Bring the elbow forward around the quilted jack. Rotate the
+        # empty hand back towards the quiver, then align it with the
+        # string at nocking and keep the fingers on the moving nock.
+        aiming = army._smooth((18*t-10)/6) if loaded else 1-army._smooth(6*t)
+        pole = (.09 - .84*aiming, -.87, 1.06 + .16*aiming)
         if not loaded:
-            nock = _keys([
-                (0, dict(hand=(.207, .074, .931))),
-                (.54, dict(hand=(.05, -.085, 1.18))),
-                (.625, dict(hand=(-.102, -.19, 1.192))),
-                (.75, dict(hand=(-.218, -.145, 1.274))),
-                (.875, dict(hand=(.087, -.226, 1.193))),
-            ], t)["hand"]
-        self._ik(-1, nock, (-.409, -.492, 1.102))
+            reach = army._smooth(6*t) * army._smooth((8-18*t)/6)
+            roll, pitch, yaw = k["turn"]
+            axis = self._turn((roll, pitch - 1.49*reach, yaw)).to_matrix().col[2]
+        self._ik(-1, nock if loaded else k["hand"], pole, axis)
 
 
 class ChuKoNu(era_people.costume(_Marksman, "archer_asian_repeater")):

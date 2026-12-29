@@ -30,10 +30,12 @@ import math
 import bpy
 from mathutils import Vector
 
+import citizen_sculpt as sculpt
 from army import _drape, _seg, _show, kit_mats
 from kit import MeshBuilder, box, cylinder, empty, paint, ring, sphere, tint
 from models import BM, Citizen, _barrel, _sack, rod, stretch
 from siege import _pennant, _wheel
+from woodcutting import palm_offset
 
 # The client plays the walk at WALK_CYCLE_SPEED (2 tiles a second, sped up
 # or slowed to the unit's own pace) for its 8 frames at WALK_FPS, which
@@ -331,8 +333,8 @@ class Trader(Citizen):
         super()._arms({**m, "team": self.coat})
 
     def hand(self, side):
-        """The middle of a hand (world coordinates; needs the scene updated)."""
-        return self.elbows[0 if side < 0 else 1].matrix_world @ Vector((0.003, 0.0, self.ELBOW - 0.505))
+        """Rein socket inside the closed fingers, after the scene updates."""
+        return self.wrists[0 if side < 0 else 1].matrix_world @ palm_offset(side)
 
     def ride(self, seat, lean, hands, feet, twist=0.0):
         """Sit with the hips `seat` above the root, leaning `lean`, the
@@ -343,7 +345,10 @@ class Trader(Citizen):
             thigh, knee = self._leg_to(*feet)
             self.legs[i].rotation_euler = (0.06 * side, thigh, 0)
             self.knees[i].rotation_euler = (0, knee, 0)
-            self._arm_to(side, hands[i])
+            self._work_arm(side, hands[i])
+        # The costume was fitted to the standing pose before the trader
+        # sat down. Bend the sleeves and trousers around the final joints.
+        sculpt.deform(self)
 
 
 class Caravan:

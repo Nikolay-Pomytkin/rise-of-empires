@@ -389,6 +389,7 @@ class ToyCitizen:
     # Rowing: the hips rest on the thwart at this height, in a boat about 1.1
     # tiles long on the map (the rig is drawn at 0.85 scale).
     ROW_SEAT = 0.15
+    ROW_GRIP = False
 
     def _boat(self, m):
         """A small rowboat with two oars, shown only in the `row` animation.
@@ -471,20 +472,38 @@ class ToyCitizen:
         else:
             e = 0.5 - 0.5 * math.cos(math.pi * (t - 0.55) / 0.45)
             sweep, lean = 0.55 - 1.09 * e, 0.26 - 0.3 * e
-        depth = max(0.0, min(1.0, (t + 0.06) / 0.12, (0.6 - t) / 0.1))
-        dip = 0.06 + 0.26 * depth
+            e = 1 - e
+        if self.ROW_GRIP:
+            # Start the catch before the loop wraps. Lower the blade into
+            # the water as it squares, then feather it through recovery.
+            phase = (t + .2) % 1 - .2
+            depth = _smooth((min(phase, .55 - phase) + .10) / .20)
+            sweep, lean = -.54 + .94 * e, -.06 + .25 * e
+            dip, feather = .06 + .345 * depth, 1 - depth
+            foam = 1.2 * _smooth((depth - .7) / .3)
+        else:
+            depth = max(0.0, min(1.0, (t + 0.06) / 0.12, (0.6 - t) / 0.1))
+            dip, feather = 0.06 + 0.26 * depth, 0.0 if depth > 0.2 else 1.0
+            foam = 0.6 + 0.6 * depth if depth >= 0.4 else 0.0
         for oar in self.oars:
-            oar.pose(sweep, dip, 0.0 if depth > 0.2 else 1.0)
+            oar.pose(sweep, dip, feather)
         self._sit(self.ROW_SEAT, lean)
         for leg in self.legs:
             leg.rotation_euler = (0, -1.42, 0)
         for oar in self.oars:
-            self._reach(oar.side, oar.handle())
+            if self.ROW_GRIP:
+                # Thumbs point inboard. Tuck each elbow as the handle
+                # swings forward so the wrist doesn't fold at full reach.
+                grip = oar.handle()
+                pole = (-.65, oar.side * (.8 - .5 * e), -1)
+                self._work_arm(oar.side, grip, grip - oar.lock, pole)
+            else:
+                self._reach(oar.side, oar.handle())
         for oar, splash in zip(self.oars, self.splashes):
             tip = oar.blade_tip()
             splash.location = (tip.x, tip.y, 0.0)
-            splash.scale = (0.6 + 0.6 * depth,) * 2 + (1.0,)
-            splash.hide_render = depth < 0.4
+            splash.scale = (foam, foam, 1.0)
+            splash.hide_render = foam == 0.0
 
     def pose(self, anim, t):
         """t in [0, 1): phase within the looping animation."""
@@ -5090,15 +5109,14 @@ class FishingBoat:
 
         # The cast net in each stage of a throw.
         self.nets = {
-            "bunch": _net_bunch(bm, m, (0, 0, 0), r=0.08, parent=self.man.root, seed=1),
-            "air": _net_disc(bm, m, 0.25, 0.11, parent=self.root, name="net_air"),
+            "bunch": _net_bunch(bm, m, (0, 0, 0), r=0.08, parent=f, seed=1),
+            "air": _net_disc(bm, m, 0.25, 0.11, parent=f, name="net_air"),
             "water": _net_disc(bm, m, 0.27, 0.015, parent=self.root, name="net_water"),
             "sunk": _net_disc(bm, m, 0.27, -0.04, parent=self.root, weights=False, name="net_sunk"),
             "haul": _net_bunch(bm, m, (0, 0, 0), r=0.1, parent=self.root, fish=2, seed=2),
-            "lift": _net_bunch(bm, m, (0, 0, 0), r=0.1, parent=self.root, fish=3, seed=3),
-            "aboard": _net_bunch(bm, m, (0, 0, 0), r=0.11, parent=f, fish=3, seed=4),
+            "lift": _net_bunch(bm, m, (0, 0, 0), r=0.1, parent=f, fish=3, seed=3),
         }
-        self.line = rod(0.005, m["rope"], parent=self.root)
+        self.line = rod(0.005, m["rope"], parent=f)
         self.ripples = [ring(0.3, 0.012, (0, 0, 0.0), bm["foam"], segments=32, parent=self.root) for _ in range(2)]
         for r in self.ripples:
             r.scale = (1, 1, 0.3)
@@ -5112,19 +5130,21 @@ class FishingBoat:
             o.hide_render = not shown
 
     def _hand(self, side):
-        """World-to-boat position of a hand of the fisherman."""
-        bpy.context.view_layer.update()
-        arm = self.man.arms[0 if side < 0 else 1]
-        world = arm.matrix_world @ Vector(self.man.HAND)
-        return self.root.matrix_world.inverted() @ world
+        """The line and the hands move with the hull, even in a swell."""
+        man = self.man
+        i = 0 if side < 0 else 1
+        forearm = man.arms[i].matrix_basis @ man.elbows[i].matrix_basis
+        grip = Vector(man.HAND) + Vector((0, 0, man.ELBOW))
+        return man.root.matrix_basis @ man.body.matrix_basis @ forearm @ grip
 
     def _seated(self, t, sheet=True):
         man = self.man
         man.root.location = (-0.4, 0.0, 0.0)
         man.root.rotation_euler = (0, 0, 0)
         man._sit(0.2 / (0.85 / FISHING_BOAT_SCALE), 0.06 + 0.03 * math.sin(2 * math.pi * t))
-        for leg in man.legs:
+        for leg, knee in zip(man.legs, man.knees):
             leg.rotation_euler = (0, -1.25, 0)
+            knee.rotation_euler = (0, 0, 0)
         k = 1 / man.root.scale[0]
         # Right hand on the tiller, left hand on a sheet.
         tiller = Vector((-0.42 - (-0.4), -0.0, 0.31)) * k
@@ -5153,7 +5173,6 @@ class FishingBoat:
             f.rotation_euler = (0.025 * math.sin(2 * math.pi * t + 1.0), 0.012 * s, 0)
             self.pennant.pose(t, amp=0.25, droop=0.35)
             self._seated(t)
-            self._show(self.nets["aboard"], False)
         elif sailing:
             f.location = (0, 0, 0.012 * s)
             f.rotation_euler = (0.05 + 0.015 * s, -0.025 * math.cos(2 * math.pi * t), 0)
@@ -5163,77 +5182,89 @@ class FishingBoat:
         else:
             self._cast(t)
 
+    # Phase of the cast, lean and turn at the hips, centre of the grip,
+    # and offset to the left hand. Hands are in the fisherman's frame.
+    RELEASE = (.530, .000, 1.04)
+    CAST = (
+        (0,     -.06, -.23, (.275, -.105, .790), (.00, .066, .00)),  # wind up
+        (1/18,  -.03, -.19, (.325, -.090, .830), (.00, .066, .00)),
+        (3/18,   .23,  .01, RELEASE,             (.00, .066, .00)),
+        (4/18,   .30,  .06, (.560,  .020, 1.08), (.00, .123, .01)),
+        (6/18,   .17,  .03, (.390,  .015, .890), (.02, .142, .04)),
+        (8/18,   .09, -.04, (.320,  .000, .805), (.02, .112, .02)),  # splash
+        (10/18,  .28, -.05, (.470,  .000, .795), (.03, .077, .00)),  # reach
+        (12/18, -.10, -.13, (.315, -.030, .930), (.06, .085, -.06)), # haul
+        (13/18, -.13, -.10, (.280, -.030, 1.01), (.04, .082, -.06)),
+        (15/18,  .18,  .03, (.435,  .000, .910), (.00, .085, .00)),  # catch
+        (16/18,  .18,  .01, (.360,  .005, .746), (.00, .085, .00)),
+        (17/18,  .04, -.10, (.285, -.035, .700), (.00, .066, .00)),
+    )
+
     def _cast(self, t):
-        """Throw a cast net over the port side (+Y), let it sink, haul it in."""
+        """Brace on the deck and swing the net over the port side (+Y)."""
         man, f, nets = self.man, self.float, self.nets
-        frame = int(round(t * 8)) % 8
-        k = 1 / man.root.scale[0]
-        f.location = (0, 0, 0.006 * math.sin(2 * math.pi * t))
-        f.rotation_euler = ((0.04, 0.05, 0.02, 0.0, -0.02, -0.04, -0.05, -0.01)[frame], 0, 0)
-        self.pennant.pose(t, amp=0.25, droop=0.35)
-        man.root.location = (-0.2, -0.08, 0.045)
-        man.root.rotation_euler = (0, 0, math.pi / 2)  # facing the port side
-        for leg in man.legs:
-            leg.location.z = man.HIP_Z
-        stance = ((0.1, -0.15), (-0.15, 0.2), (-0.1, 0.1), (0.0, 0.05), (0.05, -0.05), (0.15, -0.1), (0.1, -0.15), (-0.1, 0.25))[frame]
-        man.legs[0].rotation_euler = (0, stance[0], 0)
-        man.legs[1].rotation_euler = (0, stance[1], 0)
-        # Lean, then each hand's target in the fisherman's frame (x forward).
-        lean, right, left = (
-            (-0.18, (-0.12, -0.34, 0.6), (-0.02, -0.26, 0.66)),  # wind-up, the net bunched at the hip
-            (0.28, (0.36, -0.06, 0.92), (0.36, 0.06, 0.94)),  # the throw
-            (0.18, (0.38, -0.04, 0.78), (0.36, 0.1, 0.7)),  # net spreading in the air
-            (0.1, (0.36, -0.04, 0.62), (0.3, 0.1, 0.66)),  # it lands
-            (-0.08, (0.3, -0.06, 0.6), (0.22, 0.08, 0.7)),  # it sinks
-            (-0.2, (0.16, -0.12, 0.66), (0.2, 0.1, 0.72)),  # hauling
-            (-0.12, (0.3, -0.1, 0.66), (0.32, 0.1, 0.66)),  # over the gunwale
-            (0.5, (0.32, -0.1, 0.18), (0.34, 0.1, 0.18)),  # gathering it aboard
-        )[frame]
-        man.body.location = (0, 0, 0)
-        man.body.rotation_euler = (0, lean, 0)
-        for side, target in ((-1, right), (1, left)):
-            man._reach(side, Vector(target) * k)
-        port = -0.2  # the net lands abeam of the fisherman
-        if frame == 0:
+        t %= 1
+        f.location = (0, 0, .006 * math.sin(math.tau * t))
+        f.rotation_euler = (.038 * math.cos(math.tau * t), 0, 0)
+        self.pennant.pose(t, amp=.25, droop=.35)
+        man.root.location = (-.235, -.035, .045)
+        man.root.rotation_euler = (0, 0, math.pi / 2)
+        lean, twist = _loop([(p, Vector((a, b))) for p, a, b, *_ in self.CAST], t)
+        bend = .19
+        man._sit(man.SHIN + man.KNEE * math.cos(bend), lean, twist)
+        for leg, knee in zip(man.legs, man.knees):
+            leg.rotation_euler = (0, -bend, 0)
+            knee.rotation_euler = (0, bend, 0)
+        centre, span = (_loop([(key[0], Vector(key[i])) for key in self.CAST], t) for i in (3, 4))
+        for side in (-1, 1):
+            man._arm_to(side, centre + side * span)
+
+        # Carry the bundle between the palms. The cast leaves the hands
+        # at full extension, unfurls in flight and lands on the water plane.
+        grip = (self._hand(-1) + self._hand(1)) * .5
+        frame = t * 18
+        port, water = man.root.location.x, .68
+        if frame <= 3 or frame >= 17:
             self._show(nets["bunch"], True)
-            nets["bunch"].location = Vector((-0.08, -0.3, 0.62)) * k
-        elif frame == 1:
-            self._show(nets["bunch"], True)
-            nets["bunch"].location = Vector((0.52, 0.0, 1.0)) * k
-        elif frame == 2:
-            self._show(nets["air"], True)
-            nets["air"].location = (port, 0.56, 0.38)
-            nets["air"].rotation_euler = (0.25, 0, 0)
-            self._line(nets["air"].location + Vector((0, -0.02, 0.1)))
-        elif frame == 3:
-            self._show(nets["water"], True)
-            nets["water"].location = (port, 0.6, 0.0)
-            self._ring(0, (port, 0.6), 1.0)
-            self._splashes((port, 0.6), 0.27, 5)
-            self._line((port, 0.6, 0.03))
-        elif frame == 4:
-            self._show(nets["sunk"], True)
-            nets["sunk"].location = (port, 0.6, 0.012)
-            self._ring(0, (port, 0.6), 1.1)
-            self._ring(1, (port, 0.6), 0.65)
-            self._line((port, 0.6, 0.0))
-        elif frame == 5:
-            self._show(nets["haul"], True)
-            nets["haul"].location = (port, 0.5, 0.03)
-            self._ring(0, (port, 0.52), 0.55)
-            self._splashes((port, 0.5), 0.13, 4)
-            self._line((port, 0.5, 0.08))
-        elif frame == 6:
-            self._show(nets["lift"], True)
-            nets["lift"].location = (port + 0.02, 0.4, 0.3)
-            self._ring(0, (port, 0.42), 0.4)
-            self._splashes((port, 0.4), 0.08, 3, z=(0.18, 0.1, 0.04))
+            nets["bunch"].location = grip
+        elif frame < 8:
+            u = (frame - 3) / 5
+            start = f.matrix_basis @ man.root.matrix_basis @ Vector(self.RELEASE)
+            net = nets["air"]
+            self._show(net, True)
+            at = Vector((port, _lerp(start.y, water, u), start.z * (1 - u*u)))
+            net.location = f.matrix_basis.inverted() @ at
+            net.scale = (.28 + .8 * u, .28 + .8 * u, 1 - .85 * u)
+            net.rotation_euler = (.25 * (1 - u), 0, 0)
+            self._line(net.matrix_basis @ Vector((0, 0, .11)))
+        elif frame < 11:
+            net = nets["water" if frame < 9 else "sunk"]
+            self._show(net, True)
+            net.location = (port, water, .01)
+            spread = 1 - .63 * _smooth((frame - 9) / 2)
+            net.scale = (spread, spread, 1)
+            self._ring(0, (port, water), 1 + .12 * (frame - 8))
+            if frame < 9:
+                self._splashes((port, water), .27, 5)
+            else:
+                self._ring(1, (port, water), .7)
+            self._line(f.matrix_basis.inverted() @ Vector((port, water, .02)))
         else:
-            self._show(nets["aboard"], True)
-            nets["aboard"].location = (port + 0.02, 0.12, 0.1)
+            # Pull the pursed net clear of the rail before taking its
+            # weight in both hands for the next cast.
+            u = _smooth((frame - 11) / 4)
+            net = nets["haul" if frame < 13 else "lift"]
+            self._show(net, True)
+            target = f.matrix_basis @ grip
+            at = Vector((target.x, _lerp(water, target.y, u), _lerp(.03, target.z, u)))
+            net.location = at if frame < 13 else f.matrix_basis.inverted() @ at
+            if frame < 15:
+                self._line(f.matrix_basis.inverted() @ (at + Vector((0, 0, .055 * (1-u)))))
+            if frame < 13:
+                self._ring(0, (port, at.y), .62 - .12 * (frame - 11))
+                self._splashes((port, at.y), .09, 3, z=(.10, .06, .02))
 
     def _line(self, to):
-        """The hand line from the fisherman's right hand to the net."""
         self.line.hide_render = False
         stretch(self.line, self._hand(-1), to)
 
