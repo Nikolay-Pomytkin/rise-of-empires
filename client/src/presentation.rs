@@ -34,8 +34,10 @@ mod casualties;
 mod construction;
 mod destruction;
 pub(crate) mod locomotion;
+mod settlement;
 mod strikes;
 
+pub(crate) use construction::interpolated as construction_progress;
 use construction::{Site, Worksites};
 
 #[derive(Resource, Clone)]
@@ -539,7 +541,8 @@ pub(crate) fn teardown_match(
 
 /// Keeps [`sync_presentation`] within Bevy's system parameter limit.
 #[derive(SystemParam)]
-pub(crate) struct PresentationHud<'w> {
+pub(crate) struct PresentationHud<'w, 's> {
+    staging: settlement::Staging<'w, 's>,
     settings: Res<'w, crate::settings::Settings>,
     input: Res<'w, crate::input::InputState>,
     curved_network: Res<'w, crate::render::curved_walls::CurvedWallNetwork>,
@@ -557,7 +560,7 @@ pub fn sync_presentation(
     cultures: Res<PlayerCultures>,
     // Each farm's season.
     farm_stages: Res<FarmStages>,
-    hud: PresentationHud,
+    mut hud: PresentationHud,
     mut map: ResMut<VisualMap>,
     mut roots: Query<(
         &mut SimVisual,
@@ -681,8 +684,40 @@ pub fn sync_presentation(
                 || new_look(link)
                 || link.building_variant != building_variant
         };
-        if map.entities.get(&entity.id).is_some_and(redraw) {
+        let old = map.entities.get(&entity.id);
+        let replacing = old.is_some_and(redraw);
+        // Only a live assignment, city redraw or interrupted transition
+        // needs any extra work. Other units keep their normal animation.
+        let staging = old
+            .filter(|link| {
+                (link.kind == EntityType::Unit(UnitType::Merchant)
+                    && (!link.camped && entity.merchant.is_some() || hud.staging.active(link.root)))
+                    || (link.kind == EntityType::Building(BuildingType::TownCenter)
+                        && (replacing || hud.staging.active(link.root)))
+            })
+            .and_then(|link| {
+                let (visual, .., actor) = roots.get_mut(link.root).ok()?;
+                hud.staging.draw(
+                    &mut commands,
+                    &session,
+                    art.as_deref()?,
+                    entity,
+                    link,
+                    building_variant,
+                    replacing,
+                    revealed,
+                    cultures.of(entity.owner),
+                    era,
+                    visual,
+                    actor.map_or(0., |(actor, _)| actor.displayed_heading()),
+                )
+            });
+        let mut season = 0.;
+        if replacing && staging.is_none() {
             if let Some(link) = map.entities.remove(&entity.id) {
+                if let Ok(field) = hud.staging.fields.get(link.root) {
+                    season = field.progress;
+                }
                 despawn_link(&mut commands, entity.id, link, false, None);
             }
         }
@@ -691,6 +726,14 @@ pub fn sync_presentation(
         let in_box = hud.input.dragging && hud.input.box_preview.contains(&entity.id);
         let selected = (!hud.input.dragging || in_box) && selection.selected.contains(&entity.id);
         let targeted = hud.input.routes.end_at(entity.id);
+        let preview = !selected && in_box;
+        let ring_tint = (revealed && (selected || preview || targeted)).then(|| {
+            if targeted {
+                Color::srgb(1., 0.28, 0.17)
+            } else {
+                Color::srgba(0.98, 0.86, 0.5, if preview { 0.48 } else { 0.95 })
+            }
+        });
         let ratio = health_ratio(entity);
         let show_bar = revealed
             && hud.settings.health_bars.shows(
@@ -703,6 +746,9 @@ pub fn sync_presentation(
                 .curved_network
                 .hide_wall_post(crate::render::walls::tile_of(entity));
         let mut screen = grid_to_screen(shown.x, shown.y);
+        let construction = revealed
+            .then(|| construction_progress(&session, entity))
+            .flatten();
         let mut existing = map.entities.get_mut(&entity.id);
         if let Some(link) = existing.as_deref_mut() {
             // A new era that looks the same: nothing to draw again. But only
@@ -710,13 +756,16 @@ pub fn sync_presentation(
             // the old one because its art isn't there yet (an `age` cheat,
             // or a keyframe, jumps an era with no advance to load it ahead).
             let culture = cultures.of(entity.owner);
-            if link.era != era && art.as_deref().is_some_and(|art| art.has_look(culture, era)) {
+            if staging.is_none()
+                && link.era != era
+                && art.as_deref().is_some_and(|art| art.has_look(culture, era))
+            {
                 link.era = era;
             }
             if matches!(entity.entity_type, EntityType::Building(_)) {
                 let view = BuildingView {
                     shown,
-                    construction: entity.construction.filter(|_| revealed),
+                    construction,
                     health: ratio,
                     revealed,
                     selected,
@@ -724,7 +773,11 @@ pub fn sync_presentation(
                     show_bar,
                     hide_post,
                 };
-                if link.building_view == Some(view) {
+                if staging.is_none()
+                    && link.building_view == Some(view)
+                    && !(link.kind == EntityType::Building(BuildingType::TownCenter)
+                        && hud.staging.active(link.root))
+                {
                     // Cached meshes still need their bar submitted each frame.
                     if show_bar {
                         link.show_bar(&mut bars, screen, ratio);
@@ -750,9 +803,9 @@ pub fn sync_presentation(
                 if let Some(old) = existing.as_ref() {
                     site = old.site;
                 }
-                let visible = entity.construction.filter(|_| revealed).and_then(|p| {
+                let visible = construction.and_then(|p| {
                     let tiles = session.info.as_ref()?.building_def(kind)?.footprint;
-                    Some((p, tiles, art.as_deref()?))
+                    Some((p, tiles, art.as_deref()?, kind == BuildingType::Farm))
                 });
                 let (alpha, waiting) =
                     worksites.draw(&mut commands, &mut site, screen.extend(z), visible);
@@ -805,6 +858,8 @@ pub fn sync_presentation(
                 revealed,
                 body_alpha,
                 site,
+                season,
+                ring_tint,
             );
             let wonder_art = def
                 .filter(|def| def.is_wonder())
@@ -883,6 +938,9 @@ pub fn sync_presentation(
                     works,
                     dt,
                 );
+                if let Some(pose) = staging {
+                    pose.turn(&mut citizen, sprite.reborrow(), art);
+                }
                 if !revealed {
                     citizen.attacks.conceal();
                 }
@@ -901,9 +959,13 @@ pub fn sync_presentation(
             if transform.translation != screen.extend(z) {
                 transform.translation = screen.extend(z);
             }
-            if matches!(entity.entity_type, EntityType::Building(_)) {
-                if sprite.color.alpha() != body_alpha {
-                    sprite.color.set_alpha(body_alpha);
+            if matches!(
+                entity.entity_type,
+                EntityType::Building(_) | EntityType::Unit(UnitType::Merchant)
+            ) {
+                let opacity = staging.map_or(body_alpha, |pose| pose.body);
+                if sprite.color.alpha() != opacity {
+                    sprite.color.set_alpha(opacity);
                 }
                 let blocks = building_occludes(entity.entity_type, body_alpha);
                 if visual.occludes != blocks {
@@ -912,23 +974,28 @@ pub fn sync_presentation(
             }
         }
         if show_bar {
-            link.show_bar(&mut bars, screen, ratio);
+            let mut drawn = *link;
+            if let Some(pose) = staging {
+                drawn.bar_height = pose.bar;
+                drawn.bar = drawn.bar.map(|_| (pose.width * 0.7).clamp(28., 90.));
+            }
+            drawn.show_bar(&mut bars, screen, ratio);
         }
         if let Ok((mut transform, mut visibility, mut sprite)) = rings.get_mut(link.ring) {
-            let preview = !selected && in_box;
-            let show_ring = revealed && (selected || preview || targeted);
-            if show_ring {
-                let tint = if targeted {
-                    Color::srgb(1., 0.28, 0.17)
-                } else {
-                    Color::srgba(0.98, 0.86, 0.5, if preview { 0.48 } else { 0.95 })
-                };
+            if let Some(tint) = ring_tint {
                 if sprite.color != tint {
                     sprite.color = tint;
                 }
+                if link.kind == EntityType::Unit(UnitType::Merchant) {
+                    let width = staging.map_or(link.footprint, |pose| pose.width);
+                    let size = Vec2::new(width, width * 0.5);
+                    if sprite.custom_size != Some(size) {
+                        sprite.custom_size = Some(size);
+                    }
+                }
             }
             transform.translation = screen.extend(layers::GROUND_DECAL);
-            visibility.set_if_neq(if show_ring {
+            visibility.set_if_neq(if ring_tint.is_some() {
                 Visibility::Visible
             } else {
                 Visibility::Hidden
@@ -974,6 +1041,7 @@ pub fn sync_presentation(
             } else {
                 None
             };
+            hud.staging.clear(&mut commands, link.root);
             despawn_link(&mut commands, id, link, fade, casualty);
         }
     }
@@ -1771,6 +1839,8 @@ fn spawn_visual(
     revealed: bool,
     body_alpha: f32,
     site: Site,
+    season: f32,
+    ring_tint: Option<Color>,
 ) -> VisualLink {
     let mut footprint = footprint_px(entity.entity_type);
     let tint = team_tint(entity.owner);
@@ -2001,7 +2071,7 @@ fn spawn_visual(
                 .id();
             commands
                 .entity(root)
-                .insert(FarmCrops::new(culture, era))
+                .insert(FarmCrops::new(culture, era, season))
                 .add_child(fade);
         }
         (root, top)
@@ -2038,7 +2108,7 @@ fn spawn_visual(
         let ring = art?.sprite("selection_square")?;
         Some((ring, square_ring_width(tiles)))
     });
-    let ring_sprite = match (square, art.and_then(|art| art.sprite("selection_ring"))) {
+    let mut ring_sprite = match (square, art.and_then(|art| art.sprite("selection_ring"))) {
         (Some((ring, width)), _) => Sprite {
             image: ring.layers.base.clone(),
             color: Color::srgba(0.98, 0.86, 0.5, 0.95),
@@ -2057,12 +2127,18 @@ fn spawn_visual(
             ..default()
         },
     };
+    let visibility = if let Some(tint) = ring_tint {
+        ring_sprite.color = tint;
+        Visibility::Visible
+    } else {
+        Visibility::Hidden
+    };
     let ring = commands
         .spawn((
             SelectionRing,
             ring_sprite,
             Transform::from_translation(screen.extend(layers::GROUND_DECAL)),
-            Visibility::Hidden,
+            visibility,
         ))
         .id();
 

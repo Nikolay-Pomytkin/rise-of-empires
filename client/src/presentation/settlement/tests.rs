@@ -1,0 +1,468 @@
+use super::*;
+use crate::{
+    crops::{grow_crops, FarmCrops, FarmStages},
+    dev_capture::{scene_piece, scene_player},
+    fog::FogOfWar,
+    game_state::{GameState, PlayerCultures},
+    input::{InputState, SelectionState},
+    overlays::sync_team_layers,
+    presentation::{sync_presentation, VisualMap},
+    render::{curved_walls::CurvedWallNetwork, load_art_assets, Layered, ShownBars, StartArt},
+    session::{DEFAULT_SEED, DEFAULT_TICK_RATE},
+    settings::Settings,
+};
+use shared::{MerchantState, PlayerId, WorldSnapshot};
+
+const ME: PlayerId = PlayerId(1);
+const ID: EntityId = EntityId(1);
+
+/// Real presentation schedule, with manually signalled asset arrivals.
+struct Scene {
+    app: App,
+    schedule: Schedule,
+    snapshot: WorldSnapshot,
+}
+
+impl Scene {
+    fn new() -> Self {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<TextureAtlasLayout>()
+            .init_resource::<VisualMap>()
+            .init_resource::<ShownBars>()
+            .init_resource::<FarmStages>()
+            .init_resource::<SelectionState>()
+            .init_resource::<PlayerCultures>()
+            .init_resource::<InputState>()
+            .init_resource::<Settings>()
+            .init_resource::<CurvedWallNetwork>()
+            .insert_resource(State::new(GameState::InGame))
+            .insert_resource(FogOfWar::new(4, Handle::default(), Handle::default()))
+            .add_systems(Startup, load_art_assets);
+        app.update();
+        let mut session = SimSession::default();
+        session.start_skirmish(
+            DEFAULT_TICK_RATE,
+            DEFAULT_SEED,
+            &shared::SkirmishSetup::default(),
+        );
+        let world = app.world_mut();
+        world.insert_non_send(session);
+        world.resource_mut::<SelectionState>().selected.push(ID);
+        let server = world.resource::<AssetServer>().clone();
+        world.resource_scope(|world, mut layouts: Mut<Assets<TextureAtlasLayout>>| {
+            let mut art = world.resource_mut::<ArtAssets>();
+            let eras = [1, 2, 3, 4];
+            art.load_looks(
+                &eras.map(|era| (Culture::European, era)),
+                &eras,
+                StartArt::All,
+                &server,
+                &mut layouts,
+            );
+            let needs = eras.map(|era| {
+                crate::render::Need::Unit(
+                    UnitType::Merchant,
+                    Culture::European,
+                    crate::session::UnitLook::Era(era),
+                )
+            });
+            art.load_now(&needs.into(), &server, &mut layouts);
+            let idle = art
+                .unit(UnitType::Merchant, Culture::European, 2)
+                .unwrap()
+                .anim(CitizenAnim::Idle)
+                .layers
+                .clone();
+            art.arrive(&idle);
+        });
+        let mut snapshot = WorldSnapshot::new(0);
+        snapshot.players.push(scene_player(ME, "medieval_age"));
+        let mut schedule = Schedule::default();
+        schedule.add_systems((sync_presentation, grow_crops, sync_team_layers).chain());
+        Self {
+            app,
+            schedule,
+            snapshot,
+        }
+    }
+
+    fn arrive(&mut self, layers: Layered) {
+        let mut images = self.app.world_mut().resource_mut::<Assets<Image>>();
+        for image in [Some(layers.base), layers.team].into_iter().flatten() {
+            images.insert(image.id(), Image::default()).unwrap();
+        }
+    }
+
+    fn load(&mut self, name: &str, era: u8) {
+        let art = self.app.world().resource::<ArtAssets>();
+        self.arrive(
+            art.cultured_sprite(name, Culture::European, era)
+                .unwrap()
+                .layers
+                .clone(),
+        );
+    }
+
+    fn show(&mut self, tick: u64) -> VisualLink {
+        let world = self.app.world_mut();
+        let seek = tick <= self.snapshot.tick;
+        self.snapshot.tick = tick;
+        world
+            .non_send_mut::<SimSession>()
+            .show(self.snapshot.clone(), seek);
+        self.schedule.run(world);
+        world.resource::<VisualMap>().entities[&ID]
+    }
+
+    fn merchant(&mut self) {
+        let session = self.app.world().non_send::<SimSession>();
+        let site = session.info.as_ref().unwrap().rares()[0];
+        let (x, z) = shared::spot(site.at(), 0);
+        let mut unit = scene_piece(ID, ME, EntityType::Unit(UnitType::Merchant), x, z);
+        unit.merchant = Some(MerchantState {
+            site: site.id,
+            deployed: false,
+        });
+        self.snapshot.entities = vec![unit];
+        self.load(CAMP_ART, 2);
+    }
+
+    fn town(&mut self) {
+        use BuildingType::*;
+        self.snapshot.entities = [TownCenter, Farm, Market, Barracks, Library, Temple]
+            .into_iter()
+            .zip([(0., 0.), (5., 0.), (-5., 0.), (0., 5.), (0., -5.), (5., 5.)])
+            .enumerate()
+            .map(|(i, (kind, (x, z)))| {
+                scene_piece(EntityId(i as u64 + 1), ME, EntityType::Building(kind), x, z)
+            })
+            .collect();
+        self.snapshot.entities[5].construction = Some(0.99);
+    }
+
+    fn alpha(&self, id: Entity) -> f32 {
+        self.app.world().get::<Sprite>(id).unwrap().color.alpha()
+    }
+}
+
+#[test]
+fn the_merchant_assembles_stock_then_roof_without_losing_selection() {
+    let mut scene = Scene::new();
+    scene.merchant();
+    let spot = scene.snapshot.entities[0].position;
+    scene.snapshot.entities[0].position[0] += 3.;
+    let link = scene.show(0);
+    scene.show(10);
+    assert!(scene.app.world().get::<Project>(link.root).is_none());
+    scene.snapshot.entities[0].position = spot;
+    scene.show(11);
+    assert!(scene.app.world().get::<Project>(link.root).is_none());
+    scene.show(12);
+    let world = scene.app.world();
+    let pick = world.get::<SimVisual>(link.root).unwrap().pick;
+    let parts = world.get::<Project>(link.root).unwrap().parts.clone();
+    assert_eq!(parts.len(), 12);
+    scene.show(52);
+    assert_eq!(scene.alpha(parts[0]), 1.);
+    assert_eq!(scene.alpha(parts[6]), 0.);
+    assert_eq!(scene.alpha(link.root), 1.);
+    scene.show(124);
+    let world = scene.app.world();
+    assert_eq!(world.get::<SimVisual>(link.root).unwrap().pick, pick);
+    assert_eq!(
+        world.get::<Visibility>(link.ring),
+        Some(&Visibility::Visible)
+    );
+    assert!((0.4..1.).contains(&scene.alpha(parts[6])));
+    assert_eq!(scene.alpha(parts[6]), scene.alpha(parts[7]));
+    assert!(scene.alpha(link.root) < 0.2);
+    let width = world
+        .get::<Sprite>(link.ring)
+        .unwrap()
+        .custom_size
+        .unwrap()
+        .x;
+    assert!(width > link.footprint);
+    scene.snapshot.entities[0]
+        .merchant
+        .as_mut()
+        .unwrap()
+        .deployed = true;
+    let camp = scene.show(172);
+    assert!(camp.camped && camp.footprint > width);
+    assert_eq!(
+        scene.app.world().get::<Visibility>(camp.ring),
+        Some(&Visibility::Visible)
+    );
+    assert!(parts
+        .into_iter()
+        .all(|id| scene.app.world().get_entity(id).is_err()));
+}
+
+#[test]
+fn deployment_holds_on_pause_and_catches_up_after_a_late_arrival() {
+    let mut scene = Scene::new();
+    scene.merchant();
+    let root = scene.show(0).root;
+    scene.show(1);
+    scene.show(81);
+    let project = scene.app.world().get::<Project>(root).unwrap();
+    let posts = project.parts[4];
+    let target = project.target_pick;
+    let alpha = scene.alpha(posts);
+    assert!((0.1..0.9).contains(&alpha));
+    scene
+        .app
+        .world_mut()
+        .resource_mut::<Time>()
+        .advance_by(std::time::Duration::from_secs(2));
+    scene.schedule.run(scene.app.world_mut());
+    assert_eq!(scene.alpha(posts), alpha);
+    scene.snapshot.entities[0]
+        .merchant
+        .as_mut()
+        .unwrap()
+        .deployed = true;
+    assert_eq!(scene.show(82).root, root);
+    assert_eq!(
+        scene.app.world().get::<SimVisual>(root).unwrap().pick,
+        target
+    );
+    assert!(scene.show(92).camped);
+    assert!(scene.app.world().get_entity(posts).is_err());
+}
+
+#[test]
+fn a_late_camp_mask_keeps_the_trader_visible_then_assembles_quickly() {
+    let mut scene = Scene::new();
+    scene.merchant();
+    let mask = scene
+        .app
+        .world()
+        .resource::<ArtAssets>()
+        .cultured_sprite(CAMP_ART, Culture::European, 2)
+        .unwrap()
+        .layers
+        .team
+        .clone()
+        .unwrap();
+    scene
+        .app
+        .world_mut()
+        .resource_mut::<Assets<Image>>()
+        .remove(mask.id());
+    let root = scene.show(0).root;
+    scene.show(1);
+    scene.snapshot.entities[0]
+        .merchant
+        .as_mut()
+        .unwrap()
+        .deployed = true;
+    assert_eq!(scene.show(161).root, root);
+    assert_eq!(scene.alpha(root), 1.);
+    assert!(scene.app.world().get::<Project>(root).is_none());
+    scene.load(CAMP_ART, 2);
+    assert_eq!(scene.show(162).root, root);
+    scene.show(167);
+    assert!((0.1..0.9).contains(&scene.alpha(root)));
+    assert!(scene.show(171).camped);
+}
+
+#[test]
+fn interruption_fog_and_seek_discard_all_setup_parts() {
+    let mut scene = Scene::new();
+    scene.merchant();
+    let root = scene.show(0).root;
+    let job = scene.snapshot.entities[0].merchant;
+    for start in [1, 151, 301] {
+        scene.show(start);
+        scene.show(start + 120);
+        let parts = scene
+            .app
+            .world()
+            .get::<Project>(root)
+            .unwrap()
+            .parts
+            .clone();
+        match start {
+            1 => scene.snapshot.entities[0].merchant = None,
+            151 => {
+                scene
+                    .app
+                    .world_mut()
+                    .resource_mut::<SelectionState>()
+                    .active_player = PlayerId(2)
+            }
+            _ => {}
+        }
+        scene.show(if start == 301 { 10 } else { start + 121 });
+        assert_eq!(scene.alpha(root), 1.);
+        assert!(parts
+            .into_iter()
+            .all(|id| scene.app.world().get_entity(id).is_err()));
+        scene.snapshot.entities[0].merchant = job;
+        scene
+            .app
+            .world_mut()
+            .resource_mut::<SelectionState>()
+            .active_player = ME;
+    }
+}
+
+#[test]
+fn the_fifth_neighbour_brings_up_wings_only_after_the_art_arrives() {
+    let mut scene = Scene::new();
+    scene.town();
+    let old = scene.show(0);
+    scene.show(1);
+    scene.snapshot.entities[5].construction = None;
+    assert_eq!(scene.show(2).root, old.root);
+    assert!(scene.app.world().get::<Project>(old.root).is_none());
+    scene.load("town_center_large", 2);
+    scene.show(3);
+    let parts = scene
+        .app
+        .world()
+        .get::<Project>(old.root)
+        .unwrap()
+        .parts
+        .clone();
+    assert_eq!(parts.len(), 6);
+    assert_eq!(scene.show(27).root, old.root);
+    assert!(scene.alpha(parts[0]) > scene.alpha(parts[2]));
+    assert!(scene.alpha(parts[2]) > scene.alpha(parts[4]));
+    assert_eq!(scene.alpha(old.root), 1.);
+    scene.show(43);
+    assert!(scene.alpha(old.root) < 0.6);
+    let large = scene.show(52);
+    assert_eq!(large.building_variant, Some("town_center_large"));
+    assert_ne!(large.root, old.root);
+    let world = scene.app.world();
+    assert_eq!(
+        world.get::<Visibility>(large.ring),
+        Some(&Visibility::Visible)
+    );
+    assert!(parts.into_iter().all(|id| world.get_entity(id).is_err()));
+}
+
+#[test]
+fn a_rescinded_expansion_restores_the_town_and_an_era_keeps_the_crop() {
+    let mut scene = Scene::new();
+    scene.town();
+    scene.load("town_center_large", 2);
+    let old = scene.show(0);
+    let pick = scene.app.world().get::<SimVisual>(old.root).unwrap().pick;
+    scene.show(1);
+    scene.snapshot.entities[5].construction = None;
+    scene.show(2);
+    assert_ne!(
+        scene.app.world().get::<SimVisual>(old.root).unwrap().pick,
+        pick
+    );
+    scene.show(42);
+    assert!(scene.alpha(old.root) < 0.6);
+    scene.snapshot.entities[5].construction = Some(0.75);
+    assert_eq!(scene.show(43).root, old.root);
+    assert_eq!(scene.alpha(old.root), 1.);
+    assert_eq!(
+        scene.app.world().get::<SimVisual>(old.root).unwrap().pick,
+        pick
+    );
+    let world = scene.app.world_mut();
+    let farm = world.resource::<VisualMap>().root(EntityId(2)).unwrap();
+    world.get_mut::<FarmCrops>(farm).unwrap().progress = 0.56;
+    scene.snapshot.players[0] = scene_player(ME, "industrial_age");
+    scene.show(44);
+    let world = scene.app.world();
+    let next = world.resource::<VisualMap>().root(EntityId(2)).unwrap();
+    assert_ne!(next, farm);
+    assert_eq!(world.get::<FarmCrops>(next).unwrap().progress, 0.56);
+}
+
+#[test]
+fn a_farm_uses_only_low_posts_then_fades_in_its_pigs_and_seeks_back() {
+    let mut scene = Scene::new();
+    scene.snapshot.entities = vec![scene_piece(
+        ID,
+        ME,
+        EntityType::Building(BuildingType::Farm),
+        0.,
+        0.,
+    )];
+    scene.app.world_mut().non_send_mut::<SimSession>().seed = (0..100)
+        .find(|seed| crate::crops::keeps_pigs(*seed, ID))
+        .unwrap();
+    scene.snapshot.entities[0].construction = Some(0.15);
+    let farm = scene.show(0);
+    let art = scene.app.world().resource::<ArtAssets>();
+    let layer = art.scaffold(3, 0, false).unwrap().layers.clone();
+    scene.arrive(layer);
+    scene.snapshot.entities[0].construction = Some(0.45);
+    assert_eq!(scene.show(1).site.entities().count(), 1);
+    let mut session = scene.app.world_mut().non_send_mut::<SimSession>();
+    session.alpha = 0.5;
+    let midway = crate::presentation::construction_progress(&session, &scene.snapshot.entities[0]);
+    assert!((midway.unwrap() - 0.30).abs() < 0.001);
+    session.alpha = 1.;
+    let art = scene.app.world().resource::<ArtAssets>();
+    for i in [1, 2] {
+        assert!(art.scaffold(3, i, false).is_none());
+    }
+    let pen = art
+        .cultured_sprite(crate::render::FARM_PIGS_ART, Culture::European, 2)
+        .unwrap()
+        .layers
+        .base
+        .id();
+    scene.snapshot.entities[0].construction = Some(0.84);
+    assert_eq!(scene.show(2).site.entities().count(), 0);
+    // Until the whole pen has arrived the tilled field stays opaque.
+    assert!(scene.alpha(farm.root) > 0.99);
+    scene.load(crate::render::FARM_PIGS_ART, 2);
+    scene.schedule.run(scene.app.world_mut());
+    let world = scene.app.world_mut();
+    let overlay = world
+        .query_filtered::<&Sprite, (With<crate::crops::CropFade>, Without<Colours>)>()
+        .single(world)
+        .unwrap();
+    assert_eq!(overlay.image.id(), pen);
+    assert!((overlay.color.alpha() - 0.5).abs() < 0.01);
+    scene.snapshot.entities[0].construction = Some(0.998);
+    scene.show(3);
+    assert!(scene.alpha(farm.root) < 0.01);
+    scene.snapshot.entities[0].construction = None;
+    scene.show(4);
+    assert_eq!(scene.alpha(farm.root), 1.);
+    let world = scene.app.world_mut();
+    assert_eq!(
+        world
+            .query_filtered::<Entity, With<crate::crops::CropFade>>()
+            .iter(world)
+            .count(),
+        1
+    );
+    assert_eq!(
+        scene
+            .app
+            .world()
+            .get::<Sprite>(farm.root)
+            .unwrap()
+            .image
+            .id(),
+        pen
+    );
+    scene.snapshot.entities[0].construction = Some(0.1);
+    scene.show(1);
+    assert_ne!(
+        scene
+            .app
+            .world()
+            .get::<Sprite>(farm.root)
+            .unwrap()
+            .image
+            .id(),
+        pen
+    );
+}

@@ -225,6 +225,16 @@ pub struct ArtSprite {
 }
 
 impl ArtSprite {
+    /// Keep both halves of an incoming sprite together across a fade.
+    pub(crate) fn ready(&self, images: &Assets<Image>) -> bool {
+        images.contains(self.layers.base.id())
+            && self
+                .layers
+                .team
+                .as_ref()
+                .is_none_or(|h| images.contains(h.id()))
+    }
+
     /// Height of the image above its ground anchor, in world pixels.
     pub fn top(&self) -> f32 {
         self.size.y * (0.5 - self.anchor.0.y)
@@ -2926,15 +2936,15 @@ pub fn load_needed_art(
                 .and_then(|kind| info.building_def(kind))
             {
                 art.scaffold(def.footprint, 0, true);
-                art.scaffold(def.footprint, 1, true);
-                // A farm can turn into a pig pen the moment it is built.
-                // Wait for the choice of a farm before asking for that variant.
+                // A field uses only the low foundation, then its fence and pen.
                 if def.building_type == BuildingType::Farm {
                     art.cultured_sprite(
                         FARM_PIGS_ART,
                         cultures.of(Some(viewer)),
                         info.era_of(Some(viewer)),
                     );
+                } else {
+                    art.scaffold(def.footprint, 1, true);
                 }
                 art.expect_work_at(
                     def.building_type,

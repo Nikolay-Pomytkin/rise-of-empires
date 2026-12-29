@@ -275,9 +275,16 @@ pub fn update_silhouettes(
             } else {
                 silhouette.tint
             };
+            // A merchant disappearing under the awning must leave no
+            // standing outline or clothing over an intervening tree.
+            let alpha = unit_sprite.color.alpha();
+            sprite.color.set_alpha(alpha);
             let layers = [
-                (Some(&unit_sprite.image), Color::srgba(0.93, 0.96, 1., 0.76)),
-                (team, silhouette.tint.with_alpha(0.9)),
+                (
+                    Some(&unit_sprite.image),
+                    Color::srgba(0.93, 0.96, 1., 0.76 * alpha),
+                ),
+                (team, silhouette.tint.with_alpha(0.9 * alpha)),
             ];
             for (i, (image, tint)) in layers.into_iter().enumerate() {
                 // Allocate detail only on first occlusion. Parenting keeps
