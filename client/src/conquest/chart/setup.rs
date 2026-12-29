@@ -16,7 +16,7 @@ pub(super) fn show(
         screen.shrink(17.),
         vec2(1340., 786.),
         art.frame,
-        "Conquest",
+        "Campaign",
     );
     let s = window.scale;
     let room = window.body;

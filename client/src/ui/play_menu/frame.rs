@@ -152,7 +152,7 @@ pub(in crate::ui) fn flow_button(
     response
 }
 
-fn paint_action(
+pub(in crate::ui) fn paint_action(
     ui: &Ui,
     r: Rect,
     name: &str,

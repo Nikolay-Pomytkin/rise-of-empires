@@ -102,6 +102,36 @@ fn british() -> World {
 }
 
 #[test]
+fn a_featured_ruler_sets_the_draft_once_and_leaves_continue_available() {
+    let data = sim::load_empire_data();
+    let mut game = Conquest::default();
+    let ruler = Ruler {
+        empire: EmpireId::new("japanese"),
+        leader: shared::LeaderId::new("tokugawa"),
+    };
+    let entry = archive::Entry {
+        key: "continue".into(),
+        name: "Continue".into(),
+        when: 1,
+        turn: 7,
+        empire: "British Empire".into(),
+        battle: false,
+    };
+    game.preset(&ruler);
+    game.open_setup(&data, vec![entry]).unwrap();
+    let world = game.world.as_ref().unwrap();
+    assert_eq!(world.ruler(), &ruler);
+    assert_eq!(
+        world.new_game.preview.capital_of(&world.selected),
+        Some(&ruler.empire)
+    );
+    assert_eq!(world.entries[0].key, "continue");
+    assert!(world.run.is_none() && game.order.is_none());
+    game.open_setup(&data, vec![]).unwrap();
+    assert_eq!(game.world.unwrap().new_game.ruler, 0);
+}
+
+#[test]
 fn every_ruler_has_a_matching_capital_and_a_playable_opening() {
     let data = sim::load_empire_data();
     let mut world = World::new(&data, Vec::new()).unwrap();

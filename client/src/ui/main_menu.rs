@@ -1,5 +1,6 @@
 //! The title screen. The menu stays still as the scene behind it changes.
 
+mod featured;
 mod motion;
 mod paintings;
 
@@ -11,6 +12,7 @@ pub(crate) use paintings::{Gallery, Scene};
 use super::theme::{self, palette};
 use crate::game_state::GameState;
 
+const UPDATE_BOTTOM: f32 = 31.;
 const UPDATE_BUTTON_SIZE: egui::Vec2 = egui::vec2(290.0, 42.0);
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -18,7 +20,7 @@ pub(super) enum Action {
     #[default]
     Play,
     QuickBattle,
-    Conquest,
+    Campaign,
     Multiplayer,
     Tutorial,
     Settings,
@@ -30,7 +32,7 @@ impl Action {
     const ALL: [Self; 8] = [
         Self::Play,
         Self::QuickBattle,
-        Self::Conquest,
+        Self::Campaign,
         Self::Multiplayer,
         Self::Tutorial,
         Self::Settings,
@@ -42,7 +44,7 @@ impl Action {
         match self {
             Self::Play => "Play Game",
             Self::QuickBattle => "Quick Battle",
-            Self::Conquest => "Conquest",
+            Self::Campaign => "Campaign",
             Self::Multiplayer => "Multiplayer",
             Self::Tutorial => "Tutorial",
             Self::Settings => "Settings",
@@ -64,7 +66,7 @@ pub(super) fn ui_main_menu(
     #[cfg_attr(target_arch = "wasm32", allow(unused_mut))] mut exit: MessageWriter<AppExit>,
     mut settings_menu: ResMut<crate::settings::SettingsMenu>,
     mut setup: ResMut<crate::game_state::GameSetupData>,
-    empires: Option<Res<sim::EmpireData>>,
+    mut featured: featured::Featured,
     mut settings: ResMut<crate::settings::Settings>,
     update: Res<crate::update::UpdateNotice>,
     keyboard: Res<ButtonInput<KeyCode>>,
@@ -104,6 +106,15 @@ pub(super) fn ui_main_menu(
     menu.backdrop(&ctx, title);
     let (label, about) = super::profile_screen::profile_label(&account);
     let mut action = menu.choices(&ctx, selected, (&label, &about), interactive);
+    if interactive && action.is_none() {
+        action = featured.show(
+            &ctx,
+            &menu,
+            &mut contexts,
+            &images,
+            setup.bypass_change_detection(),
+        );
+    }
     let mut part = None;
     if !interactive {
         use super::tutorial::{choose, offer, Pick};
@@ -136,13 +147,13 @@ pub(super) fn ui_main_menu(
             next_state.set(GameState::GameSetup);
         }
         Some(Action::QuickBattle) => {
-            if let Some(empires) = empires.as_deref() {
+            if let Some(empires) = featured.empires.as_deref() {
                 setup.choose_random_empire(empires);
             }
             setup.quick_battle = true;
             next_state.set(GameState::InGame);
         }
-        Some(Action::Conquest) => next_state.set(GameState::Conquest),
+        Some(Action::Campaign) => next_state.set(GameState::Conquest),
         Some(Action::Multiplayer) => {
             setup.quick_battle = false;
             next_state.set(GameState::Multiplayer);
@@ -183,7 +194,7 @@ pub(super) fn ui_main_menu(
     // clear of the menu whatever the window's size.
     if let Some((label, about)) = update.offer(&settings) {
         egui::Area::new(egui::Id::new("update_notice"))
-            .anchor(egui::Align2::RIGHT_BOTTOM, vec2(-20.0, -31.0))
+            .anchor(egui::Align2::RIGHT_BOTTOM, vec2(-20.0, -UPDATE_BOTTOM))
             .show(&ctx, |ui| {
                 if crate::ui::play_menu::frame::flow_button(
                     ui,
@@ -320,20 +331,18 @@ impl Layout {
     ) -> Option<Action> {
         let mut action = None;
         let pointer_moved = ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO);
-        let enter = interactive
-            && ctx.current_pass_index() == 0
-            && ctx.input(|i| {
-                if !i.modifiers.is_none() {
-                    return false;
-                }
-                if i.key_pressed(egui::Key::ArrowUp) {
-                    selected.step(-1);
-                }
-                if i.key_pressed(egui::Key::ArrowDown) {
-                    selected.step(1);
-                }
-                i.key_pressed(egui::Key::Enter)
-            });
+        let listening = interactive && ctx.current_pass_index() == 0;
+        let (step, gallery, enter) = ctx.input(|i| {
+            if !listening || !i.modifiers.is_none() {
+                return (0, false, false);
+            }
+            (
+                i.key_pressed(egui::Key::ArrowDown) as isize
+                    - i.key_pressed(egui::Key::ArrowUp) as isize,
+                i.key_pressed(egui::Key::ArrowLeft) || i.key_pressed(egui::Key::ArrowRight),
+                i.key_pressed(egui::Key::Enter),
+            )
+        });
         egui::Area::new(egui::Id::new("main_menu"))
             .movable(false)
             .constrain(false)
@@ -341,6 +350,17 @@ impl Layout {
             .fade_in(false)
             .show(ctx, |ui| {
                 ui.set_min_size(self.rail.size());
+                // Tab reaches the ruler controls. Arrows still navigate the
+                // original eight rows and paintings, even after a Tab.
+                if step != 0 || gallery {
+                    ui.memory_mut(|m| {
+                        m.move_focus(egui::FocusDirection::None);
+                        if step != 0 {
+                            selected.step(step);
+                            m.request_focus(ui.id().with(*selected as u8));
+                        }
+                    });
+                }
                 let (label, about) = profile;
                 let buttons = Action::ALL.map(|item| {
                     let rect = self.button(item);
@@ -358,8 +378,10 @@ impl Layout {
                     (item, response)
                 });
                 if enter
-                    && (ui.memory(|memory| memory.focused().is_none())
-                        || buttons.iter().any(|(_, response)| response.has_focus()))
+                    && ui.memory(|m| {
+                        m.focused()
+                            .is_none_or(|id| buttons.iter().any(|(_, response)| response.id == id))
+                    })
                 {
                     action = Some(*selected);
                 }

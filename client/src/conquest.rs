@@ -56,6 +56,8 @@ impl Plugin for ConquestPlugin {
 #[derive(Resource, Default)]
 pub(crate) struct Conquest {
     world: Option<World>,
+    /// Only the featured Campaign button requests a starting selection.
+    preset: Option<Ruler>,
     banner: Option<(crown::Scene, Handle<Image>)>,
     paintings: Option<[Handle<Image>; 3]>,
     error: Option<String>,
@@ -220,17 +222,7 @@ impl Run {
 impl World {
     fn new(data: &EmpireData, entries: Vec<archive::Entry>) -> Result<Self, String> {
         let board = Board::world(data)?;
-        let mut empires: Vec<_> = data.empires.values().collect();
-        empires.sort_by_key(|empire| &empire.name);
-        let rulers: Vec<_> = empires
-            .into_iter()
-            .flat_map(|empire| {
-                empire.leaders.iter().map(|leader| Ruler {
-                    empire: empire.id.clone(),
-                    leader: leader.id.clone(),
-                })
-            })
-            .collect();
+        let rulers = crate::game_state::rulers(data);
         let first = rulers.first().ok_or("No campaign rulers are available.")?;
         let seed = random_u64();
         let starts = Starts::Historical;
@@ -662,9 +654,8 @@ fn enter(mut game: ResMut<Conquest>, data: Res<EmpireData>, mut report: ResMut<S
     report.loading = false;
     game.returning = false;
     if game.world.is_none() {
-        match World::new(&data, archive::list()) {
-            Ok(world) => game.world = Some(world),
-            Err(reason) => game.error = Some(reason),
+        if let Err(reason) = game.open_setup(&data, archive::list()) {
+            game.error = Some(reason);
         }
     }
 }
@@ -887,6 +878,25 @@ fn show(
 }
 
 impl Conquest {
+    pub(crate) fn preset(&mut self, ruler: &Ruler) {
+        self.preset = Some(ruler.clone());
+    }
+
+    fn open_setup(
+        &mut self,
+        data: &EmpireData,
+        entries: Vec<archive::Entry>,
+    ) -> Result<(), String> {
+        let mut world = World::new(data, entries)?;
+        if let Some(ruler) = self.preset.take() {
+            if let Some(index) = world.new_game.rulers.iter().position(|r| *r == ruler) {
+                world.choose(index);
+            }
+        }
+        self.world = Some(world);
+        Ok(())
+    }
+
     pub(crate) fn in_battle(&self) -> bool {
         self.before_battle.is_some()
     }
