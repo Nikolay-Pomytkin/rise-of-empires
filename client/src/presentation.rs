@@ -33,6 +33,7 @@ mod arrivals;
 mod casualties;
 mod construction;
 mod destruction;
+mod land_motion;
 pub(crate) mod locomotion;
 mod strikes;
 
@@ -847,6 +848,7 @@ pub fn sync_presentation(
                 visual.revealed = revealed;
             }
             visibility.set_if_neq(shown_if(revealed));
+            let mut foot_offset = Vec2::ZERO;
             if let (Some((mut citizen, anchor)), Some(art)) = (citizen, art.as_deref()) {
                 // Promoted: the new tier's look, from the frame on that
                 // there is any of it to draw.
@@ -886,7 +888,11 @@ pub fn sync_presentation(
                 if !revealed {
                     citizen.attacks.conceal();
                 }
-                if citizen.stance != Vec2::ZERO {
+                if citizen.kind == UnitType::Scout {
+                    // Move the sprite and its shadow together. Keep the ring
+                    // and health bar on the smoothly interpolated path.
+                    foot_offset = grid_to_screen(citizen.stance.x, citizen.stance.y);
+                } else if citizen.stance != Vec2::ZERO {
                     let feet = shown + citizen.stance;
                     screen = grid_to_screen(feet.x, feet.y);
                     z = depth(feet);
@@ -898,8 +904,9 @@ pub fn sync_presentation(
                     });
                 }
             }
-            if transform.translation != screen.extend(z) {
-                transform.translation = screen.extend(z);
+            let position = (screen + foot_offset).extend(z);
+            if transform.translation != position {
+                transform.translation = position;
             }
             if matches!(entity.entity_type, EntityType::Building(_)) {
                 if sprite.color.alpha() != body_alpha {
@@ -1226,13 +1233,14 @@ fn animate_citizen(
     } else {
         None
     };
+    let pose = citizen
+        .attacks
+        .sample(battle, entity, citizen.kind, shown, on_water, hit);
     let strikes::Pose {
         foe,
         struck,
         frame: attack_frame,
-    } = citizen
-        .attacks
-        .sample(battle, entity, citizen.kind, shown, on_water, hit);
+    } = pose;
     let directions = looks.directions;
     let step = shown - citizen.last_grid;
     citizen.last_grid = shown;
@@ -1264,9 +1272,10 @@ fn animate_citizen(
             citizen.direction = direction_index(Vec2::new(x, z), directions);
         }
     }
-    // Wheeled units and ships use mixed headings but still have a
-    // clock-driven loop. Bridge the small gaps between snapshots.
-    if opted && stride.is_none() && dt > 0. {
+    // Bridge small gaps between snapshots on clock-driven walks
+    // and when deciding whether a skirmisher has come to a stop.
+    let mounted = citizen.kind == UnitType::MountedArcher && !on_water;
+    if opted && (stride.is_none() || mounted) && dt > 0. {
         citizen.still_for = if stepping { 0. } else { citizen.still_for + dt };
     }
     // Only clock-driven walks use a smoothed speed.
@@ -1276,6 +1285,20 @@ fn animate_citizen(
     }
     let moving = citizen.still_for < 0.15;
 
+    let ride = if mounted && walk.is_some_and(|sheet| sheet.here) {
+        foe.and_then(|enemy| {
+            land_motion::mounted_step(
+                citizen,
+                sample,
+                step.dot(enemy - shown),
+                &pose,
+                looks.anim(CitizenAnim::Attack),
+                dt,
+            )
+        })
+    } else {
+        None
+    };
     let state = entity.citizen.as_ref();
     let mut anim = match citizen.kind {
         // Striking: soldiers have an attack of their own, citizens swing
@@ -1290,7 +1313,9 @@ fn animate_citizen(
                     citizen.direction = direction_index(foe - shown, directions);
                 }
             }
-            if looks.has(CitizenAnim::Attack) {
+            if ride.is_some() {
+                CitizenAnim::Walk
+            } else if looks.has(CitizenAnim::Attack) {
                 CitizenAnim::Attack
             } else if citizen.kind == UnitType::Citizen {
                 CitizenAnim::Chop
@@ -1354,7 +1379,10 @@ fn animate_citizen(
         }
     };
     if let (Some(stride), Some(walk)) = (stride, walk) {
-        if matches!(anim, CitizenAnim::Walk | CitizenAnim::Idle) {
+        if let Some(distance) = ride {
+            citizen.gait = (citizen.gait + distance / stride).rem_euclid(1.);
+            citizen.settle = 0.;
+        } else if matches!(anim, CitizenAnim::Walk | CitizenAnim::Idle) {
             // Depart from the foot that was down on the last stop.
             let tick = if stepping && citizen.anim != CitizenAnim::Walk {
                 locomotion::start_stride(citizen.gait)
@@ -1431,6 +1459,9 @@ fn animate_citizen(
         attack_frame.filter(|_| anim == CitizenAnim::Attack && looks.anim(CitizenAnim::Attack).here)
     {
         attack
+    } else if mounted && anim == CitizenAnim::Attack && struck {
+        // Even on a slow frame, start a gun burst at the first flash.
+        0
     } else if cutting {
         let before = (citizen.clock * sheet.fps) as usize;
         citizen.clock += dt;
@@ -1446,6 +1477,12 @@ fn animate_citizen(
         (citizen.clock * 1.5 * SHOULDER as f32) as usize % SHOULDER
     } else if anim == CitizenAnim::Walk && sheet.stride.is_some() {
         locomotion::frame_in_cycle(citizen.gait, sheet.frames)
+    } else if let Some(distance) = ride {
+        // The Armoured Car uses a clock clip. Run its wheel cycle at
+        // the authored travel rate, wrapping in either direction.
+        let period = sheet.frames as f32 / sheet.fps;
+        citizen.clock = (citizen.clock + distance / WALK_CYCLE_SPEED).rem_euclid(period);
+        (citizen.clock * sheet.fps) as usize % sheet.frames
     } else {
         citizen.clock += match anim {
             CitizenAnim::Walk => dt * (citizen.pace / WALK_CYCLE_SPEED).clamp(0.45, 3.0),
@@ -1462,7 +1499,13 @@ fn animate_citizen(
     if opted {
         face_sheet(citizen, sheet.directions);
     }
-    if cutting || citizen.stance != Vec2::ZERO {
+    if citizen.kind == UnitType::Scout {
+        citizen.stance = if anim == CitizenAnim::Walk && citizen.settle == 0. && sheet.here {
+            land_motion::scout_stance(citizen.gait, citizen.displayed_heading(), sheet)
+        } else {
+            Vec2::ZERO
+        };
+    } else if cutting || citizen.stance != Vec2::ZERO {
         let stance = if cutting && sheet.here {
             state
                 .and_then(|c| c.facing)
