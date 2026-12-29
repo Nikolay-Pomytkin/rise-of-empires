@@ -254,6 +254,7 @@ impl Setup {
             .backdrop_color(Color32::from_black_alpha(83))
             .show(ctx, |ui| {
                 ui.set_min_size(screen.size());
+                let rise = crate::ui::motion::begin_panel(ui);
                 theme::crown_window(ui, frame, s, art.frame, label);
                 let p = ui.painter().clone();
                 let rule = Stroke::new(1., GOLD.gamma_multiply(0.35));
@@ -386,6 +387,7 @@ impl Setup {
                         }
                     }
                 }
+                rise(ui);
                 if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
                     return Some(Action::Back);
                 }

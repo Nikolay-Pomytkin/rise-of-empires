@@ -56,7 +56,7 @@ rand_core = "0.9.0"
 # WASM support
 console_error_panic_hook = "0.1"
 web-sys = { version = "0.3", features = [
-    "Window", "Storage", "Document", "Element", "Navigator",
+    "Window", "Storage", "Document", "Element", "Navigator", "MediaQueryList",
     # Whether the website has a newer version (client/src/update.rs).
     "Location",
     # The match history's requests (client/src/http.rs), the account's key

@@ -29,6 +29,7 @@ mod loot_text;
 mod main_menu;
 mod match_settings;
 mod minimap;
+pub(crate) mod motion;
 mod multiplayer;
 mod pause_menu;
 mod planning;

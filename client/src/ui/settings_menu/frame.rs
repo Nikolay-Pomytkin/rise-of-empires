@@ -301,6 +301,7 @@ impl Panel {
             ))
             .show(ctx, |ui| {
                 ui.set_min_size(screen.size());
+                let rise = (!paused).then(|| crate::ui::motion::begin_panel(ui));
                 layout.paint(ui, art);
                 layout.navigation(ui, art, &mut self.page);
                 if self.page != Page::Audio {
@@ -325,7 +326,11 @@ impl Panel {
                         self.page
                             .controls(&mut rows, settings, preview, asking, desktop);
                     });
-                layout.footer(ui, art, settings, preview)
+                let done = layout.footer(ui, art, settings, preview);
+                if let Some(rise) = rise {
+                    rise(ui);
+                }
+                done
             })
             .inner
     }

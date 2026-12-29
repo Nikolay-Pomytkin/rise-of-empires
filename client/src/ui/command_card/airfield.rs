@@ -482,7 +482,7 @@ pub(super) fn show(ui: &mut egui::Ui, menu: f32, board: &Board, train: bool) -> 
         let rect = berth(&places, count, index);
         let response = ui.interact(rect, ui.id().with(("berth", index)), Sense::click());
         let usable = tile.enabled && what.press(false).is_some();
-        words.paint_tile(ui, index, rect, tile, usable && response.hovered());
+        words.paint_tile(ui, index, rect, tile, usable && response.hovered(), None);
         let clicked = response.clicked() && usable;
         let keyed = train && usable && matches!(what, Berth::Train(_));
         if let Some(order) = (clicked || keyed)

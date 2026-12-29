@@ -1170,6 +1170,20 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
     if key in MELEE_FOOT:
         anims["attack"] = 18
         extra["attack"] = {"columns": 12 if key in ("infantry_japanese", "infantry_spanish") else 9}
+    # Preserve each loop's duration while sampling the hands more often.
+    # The cart is wider than it is tall, so give it wider atlas cells.
+    if key == "caravan":
+        anims["idle"] = 12
+        extra["idle"] = {"fps": 8.0, "columns": 8}
+    if key == "fishing_boat":
+        anims["fish"] = 18
+        extra["fish"] = {"fps": 11.25, "columns": 12}
+    if key == "archer_british":
+        anims["attack"] = 18
+        extra["attack"] = {"columns": 12}
+    if key == "caravan" or key.startswith(("citizen", "merchant")):
+        anims["row"] = 18
+        extra["row"] = {"fps": 22.5, "columns": 12}
     if "chop" in anims and type(rig)._chop is woodcutting.chop:
         anims["chop"] = woodcutting.FRAMES
         extra["chop"] = {"fps": woodcutting.FPS, "columns": 16}
