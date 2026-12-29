@@ -16,29 +16,198 @@ fn roman() -> World {
 }
 
 #[test]
+fn only_the_visible_setup_reports_once_per_visit() {
+    use CampaignAction::*;
+    let data = sim::load_empire_data();
+    let draft = || World::new(&data, Vec::new()).unwrap();
+    let mut game = Conquest {
+        world: Some(draft()),
+        ..default()
+    };
+    let ctx = egui::Context::default();
+    let draw = |game: &mut Conquest, modal: bool| {
+        ctx.run_ui(default(), |ui| {
+            chart::show(
+                ui.ctx(),
+                game.world.as_mut(),
+                &data,
+                &crown::Art::default(),
+                None,
+                modal,
+            );
+        })
+        .drop_without_applying_deltas();
+    };
+    // Merely creating or editing a draft, occlusion, and a save dialog
+    // above setup are not views. A hidden frame cannot count later.
+    game.world.as_mut().unwrap().choose(1);
+    assert!(game.take_usage(true, true).is_empty());
+    for _ in 0..2 {
+        draw(&mut game, true);
+        assert!(game.take_usage(true, true).is_empty());
+    }
+    draw(&mut game, false);
+    assert!(game.take_usage(true, false).is_empty());
+    assert!(game.take_usage(true, true).is_empty());
+    draw(&mut game, false);
+    assert!(game.take_usage(false, true).is_empty());
+    assert!(game.take_usage(true, true).is_empty());
+    draw(&mut game, false);
+    assert_eq!(game.take_usage(true, true), [(Setup, 0)]);
+    for modal in [false, true, false] {
+        draw(&mut game, modal);
+        assert!(game.take_usage(true, true).is_empty());
+    }
+    game.world = Some(draft());
+    draw(&mut game, false);
+    assert_eq!(game.take_usage(true, true), [(Setup, 0)]);
+}
+
+#[test]
 fn orders_report_once_without_tracking_previews_or_replaying_rewards() {
     use CampaignAction::*;
-    let mut world = british();
-    assert_eq!(world.usage, [(Historical, 1)]);
+    let mut game = Conquest {
+        world: Some(british()),
+        ..default()
+    };
+    assert_eq!(game.take_usage(true, true), [(Historical, 1)]);
+    let world = game.world.as_mut().unwrap();
+    assert!(world.play(Order::Recruit).is_err());
+    assert!(world.play(Order::Move).is_err());
+    assert!(world.play(Order::Attack).is_err());
     world.select("canada".into(), true);
-    assert_eq!(world.usage.len(), 1);
+    assert!(world.usage.is_empty());
     world.play(Order::Attack).unwrap();
     assert_eq!(
         world.usage,
-        [(Historical, 1), (Capture, 1), (CardEarned, 1)]
+        [(FirstOrder, 1), (Capture, 1), (CardEarned, 1)]
     );
     assert!(world.play(Order::Attack).is_err());
     let run = world.run.clone().unwrap();
-    world.reopen(run);
+    world.select("britain".into(), false);
+    world.play(Order::Move).unwrap();
+    assert_eq!(
+        game.take_usage(true, true),
+        [(FirstOrder, 1), (Capture, 1), (CardEarned, 1)]
+    );
+    game.world.as_mut().unwrap().reopen(run);
+    assert_eq!(game.take_usage(true, true), [(Resumed, 1)]);
+    assert!(game.take_usage(true, true).is_empty());
+    let world = game.world.as_mut().unwrap();
+    world.select("britain".into(), false);
+    world.play(Order::Move).unwrap();
+    assert_eq!(game.take_usage(true, true), [(FirstOrderAfterResume, 1)]);
+    game.world.as_mut().unwrap().play(Order::End).unwrap();
+    assert_eq!(game.take_usage(true, true), [(EndTurn, 1)]);
+}
+
+#[test]
+fn a_pending_attack_counts_as_an_order_but_resuming_it_does_not_repeat_it() {
+    use CampaignAction::*;
     let mut game = Conquest {
-        world: Some(world),
+        world: Some(roman()),
         ..default()
     };
+    assert_eq!(game.take_usage(true, true), [(Historical, 1)]);
+    let world = game.world.as_mut().unwrap();
+    world.select("gaul".into(), true);
+    world.play(Order::Attack).unwrap();
+    let run = world.run.clone().unwrap();
+    assert!(run.campaign.pending().is_some());
+    assert_eq!(game.take_usage(true, true), [(FirstOrder, 1)]);
+    game.world.as_mut().unwrap().reopen(run);
+    assert_eq!(game.take_usage(true, true), [(Resumed, 1)]);
+    let world = game.world.as_mut().unwrap();
+    let mut session = SimSession::default();
+    session.start_saved(world.launch_pending().unwrap().unwrap());
+    session.enqueue(GameCommand::Resign);
+    session.advance(0.25, 5);
+    world.resolve(&session).unwrap();
+    assert!(world.resolve(&session).is_err());
+    assert_eq!(game.take_usage(true, true), [(Attack, 1)]);
+    game.world.as_mut().unwrap().play(Order::End).unwrap();
     assert_eq!(
-        game.take_usage(),
-        [(Historical, 1), (Capture, 1), (CardEarned, 1), (Resumed, 1)]
+        game.take_usage(true, true),
+        [(FirstOrderAfterResume, 1), (EndTurn, 1)]
     );
-    assert!(game.take_usage().is_empty());
+}
+
+#[test]
+fn switching_reporting_off_discards_unreported_activity_and_pending_first_orders() {
+    use crate::{
+        settings::Settings,
+        telemetry::{Telemetry, TelemetryPlugin},
+    };
+    use protocol::telemetry::Event;
+    use CampaignAction::*;
+    let mut app = App::new();
+    let mut settings = Settings::default();
+    settings.share_usage = false;
+    settings.install_id = Some("a".repeat(32)); // Even with a stale ID.
+    app.insert_resource(settings)
+        .insert_resource(State::new(GameState::Conquest))
+        .insert_non_send(SimSession::default())
+        .insert_non_send(PendingLoad::default())
+        .insert_resource(crate::account::Account::load_or_make())
+        .init_resource::<GameSetupData>()
+        .init_resource::<crate::history::MatchRecord>()
+        .init_resource::<crate::ui::Tutorial>()
+        .init_resource::<crate::ui::DevConsole>()
+        .init_resource::<crate::render::AutoScale>()
+        .init_resource::<crate::pacing::Seen>()
+        .init_resource::<Time<Real>>()
+        .insert_resource(Conquest {
+            world: Some(roman()),
+            ..default()
+        })
+        .add_plugins(TelemetryPlugin);
+    let play = |app: &mut App, order: Order| {
+        let mut game = app.world_mut().resource_mut::<Conquest>();
+        let world = game.world.as_mut().unwrap();
+        world.new_game.starts = Starts::Shuffled;
+        world.play(order).unwrap();
+        app.update();
+    };
+    app.update();
+    app.update();
+    assert!(app
+        .world()
+        .resource::<Telemetry>()
+        .test_reports()
+        .is_empty());
+    app.world_mut().resource_mut::<Settings>().share_usage = true;
+    play(&mut app, Order::Fortify); // No first order from an unobserved start.
+    play(&mut app, Order::Start);
+    app.world_mut().resource_mut::<Settings>().share_usage = false;
+    app.update();
+    app.world_mut().resource_mut::<Settings>().share_usage = true;
+    play(&mut app, Order::End); // The previous start belonged to another ID.
+    play(&mut app, Order::Start);
+    play(&mut app, Order::End);
+    let reports = app.world().resource::<Telemetry>().test_reports();
+    let actions = reports
+        .iter()
+        .filter_map(|r| match r.event {
+            Event::Campaign {
+                action,
+                campaign_discovery: true,
+                ..
+            } => Some(action),
+            Event::Launch {
+                campaign_discovery: true,
+                ..
+            } => None,
+            _ => panic!("unexpected report"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        actions,
+        [Fortify, Shuffled, EndTurn, Shuffled, FirstOrder, EndTurn]
+    );
+    assert_ne!(
+        reports.first().unwrap().install,
+        reports.last().unwrap().install
+    );
 }
 
 #[test]

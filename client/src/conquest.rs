@@ -91,6 +91,7 @@ struct World {
     playback: Option<atlas::Playback>,
     /// Drained each frame even while reports are switched off. Never saved.
     usage: Vec<(CampaignAction, u32)>,
+    discovery: usage::Discovery,
     instant_turns: bool,
     recap: Option<chronicle::Reel>,
 }
@@ -254,6 +255,7 @@ impl World {
             reserved: None,
             playback: None,
             usage: Vec::new(),
+            discovery: default(),
             instant_turns: false,
             recap: None,
         })
@@ -401,10 +403,9 @@ impl World {
         if let Some(card) = self.reserved {
             let run = self.run.as_mut().ok_or("No campaign is open.")?;
             run.campaign.defend_with(&self.board, card)?;
-            self.usage.push((
-                CampaignAction::CardPlayed,
-                run.campaign.completed_turns.saturating_add(1),
-            ));
+            let turn = run.campaign.completed_turns.saturating_add(1);
+            self.discovery.committed(&mut self.usage, turn);
+            self.usage.push((CampaignAction::CardPlayed, turn));
             self.reserved = None;
             self.refresh_routes();
             self.remember();

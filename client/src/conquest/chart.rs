@@ -248,6 +248,10 @@ pub(super) fn show(
                 return;
             }
             order = setup::show(ui, screen, world, data, art, error);
+            // This branch also runs behind the save dialog and during
+            // egui's invisible sizing passes. Only the front screen counts.
+            world.discovery.setup_drawn =
+                !modal && ui.is_rect_visible(screen) && !ctx.will_discard();
         });
     if !modal && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         return Some(back);

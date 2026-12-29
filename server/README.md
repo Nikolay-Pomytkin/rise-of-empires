@@ -70,7 +70,17 @@ Under **Gameplay & Balance → Gameplay activity** in `/stats`, three views show
 
 - **Features** counts each non-tutorial match once among matches with a feature sample. Clients check their own units and technology once per game second and at the result. Progress and end reports carry the accumulated flags. A saved state can already contain a feature and a brief action can escape sampling. Multiplayer combines all reporting players in the filter. A nuclear draw is a match-wide observation.
 - **Match rules** covers fresh skirmishes and multiplayer games with reported settings. Classic wins use the winner's reported condition, including outcomes seen by a losing player.
-- **Conquest** counts actions on the strategic map, distinct installations per action and median turn. A player can load the same save repeatedly. These counts cannot measure unique campaigns or completion rates. The `campaign` mode filter includes battles, while the `conquest` victory rule remains a separate match option.
+- **Conquest** shows campaign discovery above the existing action totals. The totals include older builds and count actions on the strategic map, distinct installations per action and median turn. A player can load the same save repeatedly. The `campaign` mode filter includes battles, while the `conquest` victory rule remains a separate match option.
+
+#### Campaign discovery
+
+In `/stats/api/gameplay`, `campaign_discovery.reporting` counts distinct installations with a launch or campaign report received in the selected period. Selecting campaign mode limits this base to campaign reports. Other modes exclude campaign discovery. Platform, version, country and developer exclusions apply as usual. The denominator for each share is `supported`, the subset with a report marked `campaign_discovery: true`. Each row counts distinct installations with that milestone on a marked report. An upgrade never reclassifies older events.
+
+Setup counts once per visible visit, before any turn. Starts combine historical and shuffled games. A successful restore counts separately, even on turn one. The first accepted strategic order after a new start and the first after a restore have separate counters. These include moving, spending tribute, playing a card, ending a turn, choosing automatic defense and committing an attack. Reopening a pending battle and resolving it do not repeat the order. The existing `attack` count still measures resolved real-time attacks.
+
+These counts overlap. Reports can arrive independently or outside the period, and one install may play several campaigns. The numbers cannot establish an ordered funnel or completion rate. No campaign identifier is collected.
+
+Update the server first. Older servers ignore the optional support flag and reject the new campaign actions (`setup`, `first_order`, `first_order_after_resume`). Old clients keep sending their existing reports. This change needs no schema migration or multiplayer version bump.
 
 ## Manual game feedback
 

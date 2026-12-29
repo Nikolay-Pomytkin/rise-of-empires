@@ -770,15 +770,18 @@ fn report(
     adapter: Option<Res<bevy::render::renderer::RenderAdapterInfo>>,
 ) {
     // Discard actions during opt-out too, so they cannot follow a new ID.
-    let actions = campaign.bypass_change_detection().take_usage();
-    let install = match settings.install_id.as_deref() {
-        Some(install) if settings.share_usage => install,
-        _ => {
-            if !telemetry.quiet {
-                telemetry.hush();
-            }
-            return;
+    let install = settings
+        .install_id
+        .as_deref()
+        .filter(|_| settings.share_usage);
+    let actions = campaign
+        .bypass_change_detection()
+        .take_usage(install.is_some(), seen.0);
+    let Some(install) = install else {
+        if !telemetry.quiet {
+            telemetry.hush();
         }
+        return;
     };
 
     let window = windows.single().ok();
@@ -831,7 +834,11 @@ fn report(
     let telemetry = telemetry.bypass_change_detection();
     telemetry.quiet = false;
     for (action, turn) in actions {
-        telemetry.queue_event(Event::Campaign { action, turn });
+        telemetry.queue_event(Event::Campaign {
+            action,
+            turn,
+            campaign_discovery: true,
+        });
     }
     let device_hash = Some(account.key_hash_hex());
     // A successful load from Pause (including a Conquest checkpoint)
@@ -933,6 +940,7 @@ fn enrich_launch(
         )
     });
     Event::Launch {
+        campaign_discovery: true,
         referrer: attribution.0.clone(),
         utm_source: attribution.1.clone(),
         utm_campaign: attribution.2.clone(),
@@ -1454,6 +1462,10 @@ mod tests {
         pub(crate) fn test_interactions(&self) -> &Interactions {
             &self.open.as_ref().unwrap().interactions
         }
+
+        pub(crate) fn test_reports(&self) -> &[Report] {
+            &self.outbox.sent
+        }
     }
 
     #[test]
@@ -1941,6 +1953,7 @@ mod tests {
         let action = Event::Campaign {
             action: protocol::telemetry::CampaignAction::EndTurn,
             turn: 3,
+            campaign_discovery: true,
         };
         telemetry.queue_event(action.clone());
         telemetry.hush();
