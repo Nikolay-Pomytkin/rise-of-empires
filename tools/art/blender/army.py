@@ -220,7 +220,7 @@ class _Armed(Citizen):
         """A rotation given in root coordinates, as seen from the body."""
         return (self.body.matrix_basis.to_3x3().inverted() @ Euler(euler).to_matrix()).to_euler()
 
-    def _ik(self, side, target, pole, grip_axis=None):
+    def _ik(self, side, target, pole, grip_axis=None, upper_roll=0):
         """Bend the arm on `side` (-1 right, 1 left) so the hand reaches
         `target`, the elbow bowing toward `pole`. Returns where the hand
         lands, in body coordinates."""
@@ -251,6 +251,8 @@ class _Armed(Citizen):
             # The fingers close around local X. Turn the forearm to the
             # handle, leaving only the final pitch for the wrist.
             upper = Vector((0, 0, -1)).rotation_difference(u).to_matrix()
+            if upper_roll:
+                upper = upper @ Matrix.Rotation(upper_roll, 3, "Z")
             z = (elbow - hand).normalized()
             y = z.cross(grip_axis).normalized()
             forearm = Matrix((y.cross(z), y, z)).transposed()
@@ -474,15 +476,27 @@ class Swordsman(Infantry):
     def _ride(self, anim, t):
         s = math.sin(2 * math.pi * t)
         if anim == "attack":
-            ready = {"hand": (0.16, -0.24, 0.9), "pitch": -1.25, "lean": 0.04, "turn": 0.0}
-            raised = {"hand": (-0.04, -0.22, 1.42), "pitch": -2.6, "lean": -0.08, "turn": -0.32}
-            strike = {"hand": (0.44, -0.24, 1.08), "pitch": -0.5, "lean": 0.2, "turn": 0.28}
-            follow = {"hand": (0.38, -0.27, 0.7), "pitch": 0.75, "lean": 0.24, "turn": 0.3}
-            k = _keys([(0.0, ready), (0.3, raised), (0.4, raised), (0.5, strike), (0.6, follow), (0.72, follow)], t)
-            self._astride(k["lean"], k["turn"])
-            h = self._ik(-1, k["hand"], (-0.2, -0.6, 0.8))
-            self._hold(self.sword, h, (0, k["pitch"], 0.0))
-            self._shield_at((0.18, 0.3, 0.95), 0.75)
+            # Turn from the seat, leading with the shield. The cutting
+            # edge trails the elbow, passes the hand at contact (9/18),
+            # then carries down outside the horse's right shoulder.
+            k = _melee_keys([
+                (0,    dict(body=(.045,-.08,.68), sword=(.196,-.274,.945,-1.24,.09), shield=(.235,.298,.972,.64))),
+                (3/18, dict(body=(-.033,-.34,.93), sword=(.119,-.342,1.175,-1.68,.17), shield=(.32,.267,1.017,.41))),
+                (5/18, dict(body=(-.094,-.48,1.16), sword=(.088,-.36,1.314,-2.165,.24), shield=(.347,.248,1.021,.30))),
+                (6/18, dict(body=(-.016,-.30,1.28), sword=(.193,-.389,1.343,-1.935,.22), shield=(.343,.266,1.007,.36))),
+                (8/18, dict(body=(.22,.20,1.43), sword=(.481,-.376,1.01,-.749,.15), shield=(.263,.337,.913,.68))),
+                (9/18, dict(body=(.294,.37,1.46), sword=(.547,-.338,.875,-.23,.135), shield=(.216,.364,.87,.83))),
+                (11/18, dict(body=(.284,.36,1.47), sword=(.408,-.322,.71,.363,.135), shield=(.17,.376,.84,.93))),
+                (14/18, dict(body=(.139,.12,1.04), sword=(.227,-.305,.744,-.078,-.15), shield=(.184,.352,.907,.84))),
+            ], t)
+            lean, turn, elbow = k["body"]
+            self._set_legs(-.2, -.2, spread=.08, roll=.4)
+            self._sit(self.HIP_Z, lean, turn)
+            if hasattr(self, "wrists"):
+                self.head.rotation_euler = (0, -.72*lean, -.8*turn)
+            sword, shield = k["sword"], k["shield"]
+            self._strike(self.sword, sword[:3], sword[3], sword[4], (-.06, -.88, elbow))
+            self._shield_grip(shield[:3], shield[3], self.SHIELD_GRIP)
             return
         bob = 0.004 * s if anim == "idle" else 0.012 * math.cos(4 * math.pi * t)
         self._astride(0.04 if anim == "idle" else 0.08, 0.0, bob)
@@ -494,11 +508,12 @@ class Swordsman(Infantry):
 class Archer(_Armed):
     """A bowman in light clothes: a team tunic over linen sleeves, a felt
     cap with a feather, a quiver on the back and a bow in the left hand.
-    One loop of `attack` is one shot: nock, draw to the cheek, loose. The
+    One loop of `attack` is one shot: loose, nock, draw to the cheek. The
     game draws the arrow in flight, so the arrow on the string vanishes at
     the loose."""
 
     BOW = 0.43  # half the bow's length
+    BRACE = .115  # distance from the grip to the relaxed string
     CAP = "felt"
 
     def _sleeve(self, m):
@@ -584,23 +599,29 @@ class Archer(_Armed):
         for fa in (0.0, 2.1, 4.2):
             sphere(0.02, (0.009 * math.cos(fa), 0.009 * math.sin(fa), 0.06), k["feather"], scale=(0.35, 0.35, 2.0), subdiv=1, parent=self.arrow)
 
-    def _bow_at(self, hand, euler, draw_hand=None, flex=0.0, arrow=False):
+    def _bow_at(self, hand, euler, draw_hand=None):
         """Hold the bow in the left hand at `hand` (body coordinates),
         turned `euler` (root coordinates). With `draw_hand` (body
         coordinates) the string is pulled back to it."""
         self._hold(self.bow, hand, euler)
-        tips = []
-        for limb, tip, sign in self.limbs:
-            limb.rotation_euler = (0, -flex * sign, 0)
-            tips.append(limb.matrix_basis @ tip)
-        nock = Vector((-0.115, 0, 0))
-        if draw_hand is not None:
+        nock = Vector((-self.BRACE, 0, 0))
+        flex = 0
+        loaded = draw_hand is not None
+        if loaded:
+            # Each half of the string keeps its resting length. Solve
+            # the grip-tip-nock triangle as the hand draws along bow X.
+            tip = self.limbs[0][1]
+            length = (tip - nock).length
             nock = self.bow.matrix_basis.inverted() @ Vector(draw_hand)
-        for string, tip in zip(self.strings, tips):
-            stretch(string, tip, nock)
-        _show(self.arrow, arrow)
-        if arrow:
-            _aim(self.arrow, nock, Vector((0.02, 0.012, 0.0)) - nock)
+            a, b = tip.length, nock.length
+            cosine = (a*a + b*b - length*length) / (2*a*b)
+            flex = math.atan2(tip.z, -tip.x) - math.acos(_clamp(cosine, -1, 1))
+        for string, (limb, tip, sign) in zip(self.strings, self.limbs):
+            limb.rotation_euler = (0, -flex * sign, 0)
+            stretch(string, limb.matrix_basis @ tip, nock)
+        _show(self.arrow, loaded)
+        if loaded:
+            _aim(self.arrow, nock, Vector((0, .027, .042)) - nock)
 
     def pose(self, anim, t):
         self._straighten()
@@ -628,40 +649,57 @@ class Archer(_Armed):
             h = self._ik(1, (0.1 + 0.04 * s, 0.22, 0.65 + bob), (-0.3, 0.4, 0.8))
             self._bow_at(h, (0.06, 0.2, 0.0))
         elif anim == "attack":
-            self._set_legs(0.2, -0.22, drop=0.015)
-            self._set_body(-0.015, 0.0, -0.55)
-            self._shoot(t, (0.5, 0.05, 1.13), (-0.12, 0.0, 0.0))
+            self._shoot(t, (.571, -.13, 1.12), (.23, .02, .07), .465, feet=(-.15, .175))
 
-    def _shoot(self, t, aim, bow_turn, anchor=(0.06, -0.03, 1.2)):
-        """Draw and loose, the bow hand at `aim` (root coordinates)."""
-        h = self._ik(1, aim, (aim[0] - 0.2, aim[1] + 0.3, aim[2] - 0.45))
-        self._hold(self.bow, h, bow_turn)
-        rest = self.body.matrix_basis @ (self.bow.matrix_basis @ Vector((-0.115, 0, 0)))
-        rest = (rest.x, rest.y, rest.z)
-        loosed = (anchor[0] - 0.12, anchor[1] - 0.12, anchor[2] + 0.02)
-        k = _keys(
-            [
-                (0.0, {"hand": rest, "draw": 0.0, "arrow": 1.0}),
-                (0.36, {"hand": anchor, "draw": 1.0, "arrow": 1.0}),
-                (0.56, {"hand": anchor, "draw": 1.0, "arrow": 1.0}),
-                (0.6, {"hand": loosed, "draw": 0.0, "arrow": 0.0}),
-                (0.75, {"hand": loosed, "draw": 0.0, "arrow": 0.0}),
-                (0.98, {"hand": rest, "draw": 0.0, "arrow": 0.0}),
-            ],
-            t,
-        )
-        if 0.58 <= t % 1.0 < 0.6:
-            k["hand"], k["draw"], k["arrow"] = loosed, 0.0, 0.0
-        held = k["arrow"] > 0.5
-        pole = (anchor[0] - 0.45, anchor[1] - 0.35, anchor[2] + 0.05)
-        d = self._ik(-1, k["hand"], pole)
-        self._bow_at(h, bow_turn, d if held else None, flex=0.2 * k["draw"], arrow=held)
+    def _shoot(self, t, aim, bow_turn, draw, feet=None):
+        """Loose at frame zero. Only the string springs forward: the
+        drawing hand follows through past the ear, returning to the
+        resting string at frame 8. Finish with the next arrow at anchor."""
+        t %= 1
+        anchor = Vector(aim) - draw * Euler(bow_turn).to_matrix().col[0]
+        rest = (.36, -.032, 1.018)
+        # Tip the new shaft up over the horse's neck while nocking.
+        low = (.4, -.10, .06)
+        pickup = Vector(rest) - self.BRACE * Euler(low).to_matrix().col[0]
+        released = anchor + Vector((-.024, -.009, .006))
+        k = _melee_keys([
+            (0,     dict(body=(.035,-.97), grip=aim, turn=bow_turn, hand=released)),
+            (2/18,  dict(body=(.012,-.79), grip=(.512,.006,1.145), turn=(.26,.074,.09), hand=(-.039,-.138,1.222))),
+            (3/18,  dict(body=(.046,-.72), grip=(.462,.016,1.084), turn=(.36,.108,.04), hand=(-.089,-.122,1.26))),
+            (6/18,  dict(body=(.096,-.64), grip=(.37,-.005,.977), turn=(.39,.21,.03), hand=(.144,-.106,1.123))),
+            (8/18,  dict(body=(.043,-.62), grip=rest, turn=low, hand=pickup)),
+            (10/18, dict(body=(.049,-.57), grip=(.405,.01,1.025), turn=(.38,-.16,.06), hand=pickup)),
+            (13/18, dict(body=(.066,-.82), grip=(.514,.021,1.101), turn=(.258,-.04,.312), hand=anchor)),
+            (16/18, dict(body=(.036,-.961), grip=aim, turn=bow_turn, hand=anchor)),
+            (17/18, dict(body=(.035,-.97), grip=aim, turn=bow_turn, hand=anchor)),
+        ], t)
+        lean, twist = k["body"]
+        if feet:
+            self._stand(.626, lean, twist, feet)
+            for leg, knee, ankle in zip(self.legs, self.knees, getattr(self, "ankles", ())):
+                ankle.rotation_euler.y = -leg.rotation_euler.y - knee.rotation_euler.y
+        else:
+            self._set_legs(-.2, -.2, spread=.08, roll=.4)
+            self._sit(self.HIP_Z, lean, twist)
+        if hasattr(self, "wrists"):
+            self.head.rotation_euler = (0, -.7*lean, -.93*twist)
+        frame = self._turn(k["turn"]).to_matrix()
+        h = self._ik(1, k["grip"], (.15, .42, .89), frame.col[2])
+        held = t >= 8/18
+        pull = self.BRACE + (draw-self.BRACE)*_smooth((18*t-8)/8)
+        point = self.body.matrix_basis @ (h - pull*frame.col[0]) if held else k["hand"]
+        # Bring the elbow around to pick up the string, then drive it
+        # back. Rotate the raised sleeve out so the elbow stays on the
+        # same side of the skin's 180-degree blend throughout recovery.
+        aiming = _smooth((18*t-10)/6) if held else 1-_smooth(6*t)
+        pole = (.09 - .84*aiming, -.87, 1.06 + .16*aiming)
+        hand = self._ik(-1, point, pole, frame.col[2], upper_roll=-math.pi/2)
+        self._bow_at(h, k["turn"], hand if held else None)
 
     def _ride(self, anim, t):
         s = math.sin(2 * math.pi * t)
         if anim == "attack":
-            self._astride(0.0, -0.5)
-            self._shoot(t, (0.48, 0.12, 1.2), (-0.15, 0.0, 0.15))
+            self._shoot(t, (.575, .065, 1.165), (.417, .03, .39), .507)
             return
         bob = 0.004 * s if anim == "idle" else 0.012 * math.cos(4 * math.pi * t)
         self._astride(0.04 if anim == "idle" else 0.08, 0.0, bob)

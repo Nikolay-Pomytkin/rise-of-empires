@@ -109,14 +109,14 @@ def main():
     if '"stable":' in manifest:
         items.append(("stable", "red", 2.6, 6.4))
     units = [
-        ("infantry", "attack", "red", 7, 4, -0.2, 2.6),
+        ("infantry", "attack", "red", 7, 9, -0.2, 2.6),
         ("infantry", "idle", "red", 6, 0, 0.6, 2.9),
-        ("archer", "attack", "red", 6, 4, -1.2, 2.4),
+        ("archer", "attack", "red", 6, 0, -1.2, 2.4),
         ("archer", "walk", "blue", 2, 3, 2.4, 1.8),
         ("cavalry", "walk", "blue", 1, 2, 2.8, 3.4),
-        ("cavalry", "attack", "red", 5, 4, -2.4, 2.0),
+        ("cavalry", "attack", "red", 5, 9, -2.4, 2.0),
         ("mounted_archer", "idle", "red", 6, 0, -3.2, 3.0),
-        ("mounted_archer", "attack", "blue", 3, 4, 2.8, -2.2),
+        ("mounted_archer", "attack", "blue", 3, 0, 2.8, -2.2),
     ]
     drawables = [(x + z, "sprite", item) for item in items for x, z in [item[2:]]]
     units.extend(("citizen", *c) for c in citizens)

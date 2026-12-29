@@ -253,6 +253,46 @@ mod tests {
     }
 
     #[test]
+    fn kneeling_is_reversible_and_interruptible_even_mid_step() {
+        use crate::presentation::work_transition;
+        use CitizenAnim::{Chop, DrillKneel, Hammer, Idle, Kneel, Mine, Row, Saw, Walk};
+        let mut page = Page::new();
+        page.load(&[1, 3, 4]);
+        for (era, job, pose) in [(1, Saw, Kneel), (3, Mine, DrillKneel), (4, Saw, Kneel)] {
+            // A slow download cannot hold a worker in a transition.
+            let dt = 1.0 / 24.0;
+            assert_eq!(work_transition(Idle, job, 0., dt, page.look(era)), None);
+            page.arrive(&page.clip(era, pose));
+            let look = page.look(era);
+            assert_eq!(work_transition(Walk, job, 0., dt, look), Some((pose, 0.)));
+            assert_eq!(work_transition(job, job, 0., dt, look), None);
+            assert_eq!(work_transition(pose, job, 7.5 * dt, dt, look), None);
+            assert_eq!(work_transition(job, Idle, 0., dt, look).unwrap().0, pose);
+            for i in 0..8 {
+                let time = i as f32 * dt;
+                assert_eq!(
+                    work_transition(pose, job, time, 0., look),
+                    Some((pose, time))
+                );
+                for order in [Walk, Row, Hammer, Chop] {
+                    assert_eq!(work_transition(pose, order, time, dt, look), None);
+                }
+                if let Some((up, t)) = work_transition(pose, Idle, time, dt, look) {
+                    assert_eq!(up, pose);
+                    assert!(t < time);
+                    let resumed = work_transition(pose, job, t, dt, look).unwrap();
+                    assert!((resumed.1 - time).abs() < 1e-5);
+                } else {
+                    assert!(time <= dt);
+                }
+            }
+        }
+        // The pickaxe is used standing.
+        assert_eq!(work_transition(Idle, Mine, 0., 0.02, page.look(1)), None);
+        assert_eq!(work_transition(Idle, Mine, 0., 0.02, page.look(4)), None);
+    }
+
+    #[test]
     fn a_unit_keeps_its_old_look_until_there_is_any_of_the_new_one() {
         let mut page = Page::new();
         let old = page.clip(1, CitizenAnim::Idle);

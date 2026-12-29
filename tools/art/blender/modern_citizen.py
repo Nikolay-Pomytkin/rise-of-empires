@@ -9,7 +9,8 @@ yellow hard hat. The rig and the boat are the plain citizen's, and so are
 the animations, by name, but the work is done with power tools (see
 "Power tools" below): a chainsaw (`chop`), a jackhammer (`mine`), a seed
 spreader cranked on the chest (`sow`), a brush cutter (`reap`), a circular
-saw (`saw`) and a nail gun (`hammer`).
+saw (`saw`) and a nail gun (`hammer`). The oil worker turns the same
+valve (`service`) as the Industrial worker.
 """
 
 import math
@@ -18,10 +19,10 @@ import random
 import bpy
 from mathutils import Euler, Vector
 
-import models
 from industrial_units import _brim, _dome, _no_shadow
 from kit import MeshBuilder, box, cylinder, empty, paint, ring, sphere
 from models import _lerp, _smooth, show
+from oil_service import OilWorker
 
 
 def mats():
@@ -59,7 +60,7 @@ def _band(name, points, normals, width, thickness, mat, parent):
     return mb.finish(parent=parent)
 
 
-class Citizen(models.Citizen):
+class Citizen(OilWorker):
     """`models.Citizen`, always on its European branch, dressed as a worker
     of today."""
 
@@ -368,6 +369,7 @@ class Citizen(models.Citizen):
         self.legs[1].rotation_euler = (0, thigh, 0)
         self.knees[1].rotation_euler = (0, knee, 0)
         self.circ_saw.location = at
+        self.circ_saw.rotation_euler = (0, 0, 0)
         self._work_arm(-1, self.circ_saw.matrix_basis @ Vector(CIRC_GRIP), (1, 0, 0), (-0.2, -1, 0))
         self._work_arm(1, self.SAW_HOLD)
         for speck, port, velocity, born, life, gravity in self.saw_dust:

@@ -13,6 +13,7 @@ citizen's; the work is done with the period's tools:
   height, sawdust falling from the cut;
 - `mine`: single-jacking, kneeling: a short sledge brought down on a drill
   steel held in the left hand, rock chips flying from the hole;
+- `service`: working a handwheel on the well's riser;
 - `sow`: a seed fiddle slung at the belly, its bow drawn back and forth to
   spin the spreader, seed flying out in a fan;
 - `reap`: the scythe, with a cradle of wooden fingers over the blade;
@@ -26,8 +27,8 @@ import random
 import bpy
 from mathutils import Vector
 
-import models
 from kit import MeshBuilder, box, cylinder, empty, paint, ring, sphere
+from oil_service import OilWorker
 
 
 def mats():
@@ -87,7 +88,7 @@ def _lerp(a, b, k):
     return a + (b - a) * k
 
 
-class Citizen(models.Citizen):
+class Citizen(OilWorker):
     """`models.Citizen`, always on its European branch, dressed as a worker
     of about 1880."""
 
