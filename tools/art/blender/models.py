@@ -745,13 +745,13 @@ class Citizen(ToyCitizen):
     SAW_TOP = 0.24
     SAW_ANGLE = 0.55
     SAW_GRIP = (-0.03, 0.0, 0.08)
-    SAW_HOLD = (0.4, 0.1, 0.28)
+    SAW_HOLD = (0.43, 0.16, 0.27)
     # Hammering: hip height, where the hand is as the hammer lands and at
     # the top of the swing, and where the face of the head is on the hammer.
     HAMMER_HIP = 0.64
-    HAMMER_HIT = (0.31, -0.17, 0.77)
-    HAMMER_UP = (0.27, -0.22, 1.34)
-    HAMMER_FACE = (0.2, 0.0, -0.085)
+    HAMMER_HIT = (0.27, -0.17, 0.80)
+    HAMMER_UP = (0.22, -0.28, 1.24)
+    HAMMER_FACE = (0.2, 0.0, -0.09)
 
     def _kits(self, m):
         if not self.BUILDS:
@@ -778,8 +778,14 @@ class Citizen(ToyCitizen):
         self.saw = empty("saw", parent=root)
         box((0.42, 0.006, 0.07), (0.27, 0, 0.035), steel, parent=self.saw, bevel=False)  # blade, teeth along z = 0
         box((0.15, 0.006, 0.1), (0.125, 0, 0.05), steel, parent=self.saw, bevel=False)  # deeper at the heel
-        box((0.11, 0.03, 0.12), (-0.01, 0, 0.075), m["wood"], parent=self.saw)  # handle
-        box((0.05, 0.034, 0.05), (-0.005, 0, 0.08), m["door"], parent=self.saw, bevel=False)  # its hand hole
+        handle = MeshBuilder("saw handle")
+        handle.tube(
+            [(0.062, 0, 0.092), (0.035, 0, 0.135), (-0.03, 0, 0.135), (-0.03, 0, 0.025), (0.062, 0, 0.025)],
+            0.015,
+            m["wood"],
+            sides=8,
+        )
+        handle.finish(parent=self.saw)
         saw.append(self.saw)
         rng = random.Random(11)
         self.dust = []
@@ -801,21 +807,14 @@ class Citizen(ToyCitizen):
 
         # The hammer, in the right hand: a handle along the hand's +X and a
         # head across its end, the face toward -Z.
-        self.hammer = empty("hammer", (0, 0, -self.FOREARM), parent=self.elbows[0])
+        self.hammer = empty("hammer", parent=root)
         cylinder(0.014, 0.26, (0.085, 0, 0), m["wood"], verts=8, rot=(0, math.pi / 2, 0), parent=self.hammer)
         box((0.046, 0.04, 0.135), (0.2, 0, -0.0175), iron, parent=self.hammer)
         cylinder(0.024, 0.02, (0.2, 0, -0.08), iron, verts=10, parent=self.hammer)  # the round face
         hammer = [self.hammer]
         # Find where the head lands, with the hand at HAMMER_HIT and the
         # handle level, and put the trestle and its plank there.
-        self._hammer_stance(0.32)
-        self._arm_to(-1, self.HAMMER_HIT)
-        frame = self._forearm_frame(0)
-        wrist = math.atan2(frame[2][0], frame[2][2])
-        if (frame @ Euler((0, wrist, 0)).to_matrix() @ Vector((1, 0, 0))).x < 0:
-            wrist += math.pi
-        self.hammer_wrist = wrist + 0.1  # the head a touch low, so it hits square
-        face = Vector(self.HAMMER_HIT) + frame @ Euler((0, self.hammer_wrist, 0)).to_matrix() @ Vector(self.HAMMER_FACE)
+        face = Vector(self.HAMMER_HIT) + Vector(self.HAMMER_FACE)
         self.hammer_spot = face
         fx, fy, fz = face
         by = fy + 0.13
@@ -828,7 +827,8 @@ class Citizen(ToyCitizen):
         hammer.append(legs.finish(parent=root))
         for dx, dy in ((0.03, 0.16), (-0.02, 0.3)):
             hammer.append(cylinder(0.012, 0.008, (fx + dx, fy + dy, fz + 0.004), iron, verts=8, parent=root))
-        hammer.append(cylinder(0.011, 0.03, (fx, fy, fz + 0.012), iron, verts=8, parent=root))  # the nail going in
+        self.nail = cylinder(0.011, 0.03, (fx, fy, fz + 0.012), iron, verts=8, parent=root)
+        hammer.append(self.nail)
         self.chips = []
         for i in range(5):
             a = 2 * math.pi * i / 5 + rng.uniform(-0.3, 0.3)
@@ -836,7 +836,7 @@ class Citizen(ToyCitizen):
             speck = sphere(rng.uniform(0.012, 0.017), (0, 0, 0), dust, subdiv=1, parent=root)
             self.chips.append((speck, drift))
             hammer.append(speck)
-        self.hammer_hold = Vector((fx - 0.04, fy + 0.25, fz + 0.03))
+        self.hammer_hold = Vector((fx - 0.04, fy + 0.28, fz + 0.03))
         self.kits["hammer"] = hammer
         self._work_kits(m, dust)
         for parts in self.kits.values():
@@ -849,14 +849,6 @@ class Citizen(ToyCitizen):
             leg.location.z = self.HIP_Z
         self.body.location = (0, 0, 0)
         self.body.rotation_euler = (0, 0, 0)
-
-    def _forearm_frame(self, i):
-        """The rotation from forearm `i`'s frame to the root's, from the
-        joints' angles (no scene update needed)."""
-        body = self.body.rotation_euler.to_matrix()
-        arm = Euler(self.arms[i].rotation_euler).to_matrix()
-        elbow = Euler(self.elbows[i].rotation_euler).to_matrix()
-        return body @ arm @ elbow
 
     def _leg_to(self, x, z):
         """Thigh and knee angles that put a sole at (x, z) from its hip,
@@ -885,6 +877,40 @@ class Citizen(ToyCitizen):
         ry = math.atan2(v.x, v.z) - math.atan2(hx, hz * math.cos(rx))
         self.arms[i].rotation_euler = (rx, ry, 0)
         self.elbows[i].rotation_euler = (0, -bend, 0)
+
+    def _work_arm(self, side, target, axis=None, pole=None):
+        """Put the fingers on a grip in root space. The thumb points along
+        the handle's axis. The elbow pole follows the turning chest."""
+        if not hasattr(self, "wrists"):
+            return self._arm_to(side, target)
+        i = 0 if side < 0 else 1
+        inv = self.body.matrix_basis.inverted()
+        grip = inv @ Vector(target) - self.arms[i].location
+        axis = (inv.to_3x3() @ Vector(axis)).normalized() if axis is not None else None
+        pole = Vector(pole) if pole is not None else Vector((-0.65, 0.8 * side, -1.0))
+        palm = woodcutting.palm_offset(side)
+
+        # Both bones are the same length. The elbow lies on a circle
+        # halfway to the wrist. Project the pole onto this circle, then
+        # subtract the rotated finger socket to refine the wrist position.
+        line = grip
+        for _ in range(8):
+            out = (pole - pole.project(line)).normalized()
+            radius = math.sqrt(max(0.0, self.ELBOW**2 - 0.25 * line.length_squared))
+            upper = 0.5 * line + radius * out
+            lower = line - upper
+            if axis is None:
+                hand = woodcutting.bone(lower, -out)
+            else:
+                y = axis.cross(lower).normalized()
+                hand = Matrix((axis, y, axis.cross(y))).transposed()
+            line = grip - hand @ palm
+
+        arm = woodcutting.bone(upper, -out)
+        fore = woodcutting.bone(lower, hand.col[0])
+        self.arms[i].rotation_euler = arm.to_euler()
+        self.elbows[i].rotation_euler = (arm.transposed() @ fore).to_euler()
+        self.wrists[i].rotation_euler = (fore.transposed() @ hand).to_euler()
 
     def _reach(self, side, target):
         # A straight arm, as the toy's.
@@ -942,7 +968,9 @@ class Citizen(ToyCitizen):
         the plank: a push stroke and a pull each cycle, the body leaning into
         the push, the left hand pressing the plank down."""
         push = 0.5 - 0.5 * math.cos(2 * math.pi * t)
-        self._sit(self.SAW_HIP, 0.45 + 0.08 * push)
+        self._sit(self.SAW_HIP, 0.57 + 0.10 * push)
+        if hasattr(self, "head"):
+            self.head.rotation_euler = (0, 0.28 - 0.05 * push, -0.23)
         self.legs[0].rotation_euler = (0, 0.2, 0)
         self.knees[0].rotation_euler = (0, 1.47, 0)  # shin back along the ground, toes down
         thigh, knee = self._leg_to(0.3, -self.SAW_HIP)
@@ -951,8 +979,9 @@ class Citizen(ToyCitizen):
         slope = Vector((math.cos(self.SAW_ANGLE), 0, -math.sin(self.SAW_ANGLE)))
         self.saw.location = Vector(self.SAW_KERF) - slope * (0.34 - 0.22 * push)
         self.saw.rotation_euler = (0, self.SAW_ANGLE, 0)
-        self._arm_to(-1, self.saw.matrix_basis @ Vector(self.SAW_GRIP))
-        self._arm_to(1, self.SAW_HOLD)
+        frame = self.saw.matrix_basis
+        self._work_arm(-1, frame @ Vector(self.SAW_GRIP), frame.to_3x3().col[2], (-1, -0.7, -0.4))
+        self._work_arm(1, self.SAW_HOLD)
         for speck, start, drift, born, life in self.dust:
             age = (t - born) % 1.0
             if life > 0:
@@ -985,24 +1014,27 @@ class Citizen(ToyCitizen):
         through at the end."""
         hit, up = Vector(self.HAMMER_HIT), Vector(self.HAMMER_UP)
         bounce = hit + Vector((-0.02, 0.0, 0.06))
-        wrist = self.hammer_wrist
-        top = wrist - 1.15
-        if t < 0.1:
-            k = _smooth(t / 0.1)
-            hand, cock, lean = hit.lerp(bounce, k), _lerp(wrist, wrist - 0.35, k), 0.32
-        elif t < 0.5:
-            k = _smooth((t - 0.1) / 0.4)
-            hand, cock, lean = bounce.lerp(up, k), _lerp(wrist - 0.35, top, k), _lerp(0.32, 0.2, k)
+        top = -2.05
+        if t < 0.12:
+            k = _smooth(t / 0.12)
+            hand, cock, lean = hit.lerp(bounce, k), -0.35 * k, 0.32
         elif t < 0.58:
-            hand, cock, lean = up, top, 0.2
+            k = _smooth((t - 0.12) / 0.46)
+            arc = Vector((0.10, -0.025, 0)) * math.sin(math.pi * k)
+            hand, cock, lean = bounce.lerp(up, k) + arc, _lerp(-0.35, top, k), _lerp(0.32, 0.2, k)
         else:
             k = ((t - 0.58) / 0.42) ** 1.4
-            arc = Vector((0.08, 0.0, 0.04)) * math.sin(math.pi * k)
-            hand, cock, lean = up.lerp(hit, k) + arc, _lerp(top, wrist, k**1.3), _lerp(0.2, 0.32, k)
+            arc = Vector((0.135, 0.0, 0.04)) * math.sin(math.pi * k)
+            hand, cock, lean = up.lerp(hit, k) + arc, _lerp(top, 0, k**1.3), _lerp(0.2, 0.32, k)
         self._hammer_stance(lean)
-        self._arm_to(-1, hand)
+        if hasattr(self, "head"):
+            self.head.rotation_euler = (0, 0.51 - lean, -0.16)
+        self.hammer.location = hand
         self.hammer.rotation_euler = (0, cock, 0)
-        self._arm_to(1, self.hammer_hold)
+        # Drive the nail flush on impact. Reset it as the hammer comes up.
+        self.nail.location.z = self.hammer_spot.z - 0.015 + 0.027 * _smooth((hand.z - hit.z) / 0.15)
+        self._work_arm(-1, hand, self.hammer.matrix_basis.to_3x3().col[0], (0.2 + 0.4 * cock, -1, -0.6))
+        self._work_arm(1, self.hammer_hold)
         for speck, drift in self.chips:
             k = t / 0.22
             speck.location = self.hammer_spot + Vector((drift.x * t, drift.y * t, drift.z * t - 2.5 * t * t))
@@ -1014,33 +1046,34 @@ class Citizen(ToyCitizen):
     # swung from the shoulder (`chop`), the pickaxe brought
     # down overhead with chips of rock flying (`mine`), seed thrown from a bag
     # in wide sweeps while a field grows (`sow`), and a scythe mowing it once
-    # it is ripe (`reap`). Each tool is held in both hands: it moves on its
-    # own path and the hands follow it. The axe also turns the wrists.
+    # it is ripe (`reap`). The hands follow each tool's path, with the
+    # wrists turning to keep the fingers wrapped around the handle.
 
-    # Mining: the left hand's grip, the haft's tilt below level, the lean
-    # and the hip height; as the point strikes and raised overhead.
-    MINE_HIT = ((0.27, -0.03, 0.73), 0.62, 0.45, 0.6)
-    MINE_BOUNCE = ((0.29, -0.03, 0.76), 0.42, 0.38, 0.61)
-    MINE_UP = ((0.06, -0.03, 1.34), -2.25, -0.08, 0.65)
+    # Butt, pitch, bank, lean, hips, twist and right-hand slide. Bring
+    # the pick up beside the hat and slide down the haft into contact.
+    MINE_HIT = ((0.275, -0.054, 0.752), 0.585, 0, 0.455, 0.593, 0.12, 0.155)
+    MINE_BOUNCE = ((0.287, -0.053, 0.80), 0.34, 0, 0.41, 0.6, 0.10, 0.163)
+    MINE_UP = ((0.305, -0.175, 1.155), -2.16, 0.39, -0.01, 0.635, -0.30, 0.222)
     MINE_TIP = (0.6, 0.0, -0.19)
-    MINE_HANDS = (0.05, 0.21)
+    MINE_LEFT = 0.05
     # Sowing: the right hand's path in the body's frame, from the bag on the
     # left hip out across the front to the right, where the seed leaves it.
     SOW_HAND = [
-        (0.0, Vector((0.13, 0.12, 0.8))),
-        (0.18, Vector((0.24, 0.02, 0.95))),
-        (0.36, Vector((0.38, -0.12, 1.02))),
-        (0.52, Vector((0.3, -0.36, 1.0))),
-        (0.68, Vector((0.12, -0.36, 0.86))),
-        (0.85, Vector((0.08, -0.08, 0.78))),
+        (0.0, Vector((0.139, 0.117, 0.84))),
+        (0.15, Vector((0.22, 0.055, 0.98))),
+        (0.34, Vector((0.42, -0.12, 1.03))),
+        (0.50, Vector((0.38, -0.41, 0.97))),
+        (0.65, Vector((0.20, -0.49, 0.83))),
+        (0.82, Vector((0.25, -0.10, 0.78))),
+        (0.94, Vector((0.18, 0.10, 0.86))),
     ]
-    SOW_HOLD = (0.1, 0.14, 0.86)
+    SOW_HOLD = (0.075, 0.21, 0.844)
     # Reaping: the scythe in its own frame, turned about the mower's
     # vertical: the heel of the blade, the top of the snath (left hand) and
     # the grip on its nib (right hand).
     REAP_HEEL = (0.56, -0.05, 0.05)
-    REAP_TOP = (0.22, 0.08, 0.86)
-    REAP_NIB = 0.32
+    REAP_TOP = (0.305, 0.14, 0.85)
+    REAP_NIB = 0.27
 
     def _body_frame(self, seat, lean, twist=0.0):
         """Where `_sit` would put the body, and its rotation."""
@@ -1075,16 +1108,19 @@ class Citizen(ToyCitizen):
         return c + (turn @ da).normalized() * _lerp(ra, rb, k)
 
     def _mine_at(self, t):
-        a, b, k = self._swing(t, self.MINE_HIT, self.MINE_BOUNCE, self.MINE_UP, power=1.7)
-        grip = self._arc(a[0], b[0], k, (0.05, -0.03, 1.0))
-        pitch, lean, hip = (_lerp(x, y, k) for x, y in zip(a[1:], b[1:]))
-        return grip, Euler((0, pitch, 0)).to_matrix(), lean, hip
+        a, b, k = self._swing(t, self.MINE_HIT, self.MINE_BOUNCE, self.MINE_UP, hold=0.57, strike=0.6, power=1.45)
+        grip = Vector(a[0]).lerp(Vector(b[0]), k)
+        if a == self.MINE_UP or b == self.MINE_UP:
+            grip.x += 0.10 * math.sin(math.pi * k)
+        pitch, bank, lean, hip, twist, slide = (_lerp(x, y, k) for x, y in zip(a[1:], b[1:]))
+        turn = Matrix.Rotation(bank, 3, "X") @ Matrix.Rotation(pitch, 3, "Y")
+        return grip, turn, lean, hip, twist, slide
 
     def _sow_at(self, t):
         """The body (hip, lean, twist) and the right hand, in the root's
         frame, `t` through a throw."""
-        hip = 0.645 + 0.006 * math.cos(4 * math.pi * t)
-        twist = -0.05 + 0.23 * math.cos(2 * math.pi * t)
+        hip = 0.63 - 0.012 * math.cos(4 * math.pi * t)
+        twist = -0.02 + 0.33 * math.cos(2 * math.pi * t)
         loc, turn = self._body_frame(hip, 0.1, twist)
         return (hip, 0.1, twist), loc + turn @ _loop(self.SOW_HAND, t)
 
@@ -1133,7 +1169,7 @@ class Citizen(ToyCitizen):
         cylinder(0.004, 0.19, (0.615, 0, -0.1), iron, verts=8, radius_top=0.022, rot=(0, 0.22, 0), parent=self.pick)
         cylinder(0.02, 0.15, (0.615, 0, 0.085), iron, verts=8, radius_top=0.006, rot=(0, 0.22, 0), parent=self.pick)
         mine = [self.pick]
-        grip, turn, _, _ = self._mine_at(0.0)
+        grip, turn, *_ = self._mine_at(0.0)
         tip = grip + turn @ Vector(self.MINE_TIP)
         self.mine_specks = []
         for i in range(8):
@@ -1147,8 +1183,8 @@ class Citizen(ToyCitizen):
         # The seed bag on the left hip, its strap over the right shoulder,
         # and the seed thrown from the hand through the sweep.
         b = self.body
-        sow = [sphere(0.07, (0.05, 0.165, 0.76), m["sack"], scale=(0.9, 0.75, 1.1), parent=b)]
-        sow.append(ring(0.04, 0.012, (0.06, 0.16, 0.835), m["leather"], parent=b))
+        sow = [sphere(0.07, (0.095, 0.16, 0.76), m["sack"], scale=(1.0, 0.85, 1.1), parent=b)]
+        sow.append(ring(0.05, 0.012, (0.10, 0.16, 0.835), m["leather"], parent=b))
         strap = MeshBuilder("strap")
         strap.tube([(0.1, -0.12, 1.07), (0.13, -0.02, 0.97), (0.13, 0.08, 0.88), (0.07, 0.16, 0.82)], 0.011, m["leather"], sides=6)
         sow.append(strap.finish(parent=b))
@@ -1170,10 +1206,13 @@ class Citizen(ToyCitizen):
         self.scythe = empty("scythe", parent=root)
         heel, top = Vector(self.REAP_HEEL), Vector(self.REAP_TOP)
         snath = MeshBuilder("snath")
-        snath.tube([heel, heel.lerp(top, 0.5) + Vector((0.03, -0.03, 0.0)), top], 0.015, m["wood"], sides=8)
-        nib = top.lerp(heel, self.REAP_NIB)
-        self.reap_grip = nib + Vector((0.0, -0.075, 0.02))
-        snath.tube([nib, self.reap_grip], 0.012, m["wood"], sides=6)
+        middle = heel.lerp(top, 0.5) + Vector((0.03, -0.03, 0.0))
+        self.reap_axis = (top - middle).normalized()
+        snath.tube([heel, middle, top + self.reap_axis * 0.045], 0.015, m["wood"], sides=8)
+        nib = top.lerp(middle, 2 * self.REAP_NIB)
+        self.reap_nib = Vector((0.0, -0.14, 0.04))
+        self.reap_grip = nib + self.reap_nib
+        snath.tube([nib, nib + 1.3 * self.reap_nib], 0.012, m["wood"], sides=6)
         snath.tube([heel + Vector((0.02, 0.0, 0.0)), heel + Vector((0.11, 0.2, -0.01)), heel + Vector((0.12, 0.4, -0.015)), heel + Vector((0.07, 0.54, -0.015))], 0.02, steel, sides=6, radius_end=0.004)
         snath.finish(parent=self.scythe)
         reap = [self.scythe]
@@ -1194,30 +1233,40 @@ class Citizen(ToyCitizen):
     _chop = woodcutting.chop
 
     def _mine(self, t):
-        grip, turn, lean, hip = self._mine_at(t)
-        self._stand(hip, lean, feet=(-0.12, 0.14))
+        grip, turn, lean, hip, twist, slide = self._mine_at(t)
+        self._stand(hip, lean, twist, feet=(-0.12, 0.14))
+        if hasattr(self, "head"):
+            self.head.rotation_euler = (0, 0.16 - 0.14 * lean, -0.9 * twist - 0.07)
         self.pick.location = grip
         self.pick.rotation_euler = turn.to_euler()
-        for side, along in zip((1, -1), self.MINE_HANDS):
-            self._arm_to(side, grip + turn @ Vector((along, 0, 0)))
+        axis = turn.col[0]
+        self._work_arm(1, grip + self.MINE_LEFT * axis, axis, (0.12 + 0.55 * lean, 1, -0.26 - lean))
+        self._work_arm(-1, grip + slide * axis, axis, (-0.1, -1, -0.25))
         self._specks(t, self.mine_specks)
 
     def _sow(self, t):
         (hip, lean, twist), hand = self._sow_at(t)
         self._stand(hip, lean, twist, feet=(-0.06, 0.12))
-        self._arm_to(-1, hand)
+        if hasattr(self, "head"):
+            self.head.rotation_euler = (0, 0.26 + 0.38 * twist, -0.48 * twist)
+        # Bring the elbow around the ribs as the hand reaches across the
+        # chest, then let it trail the hand through the cast.
+        scoop = (0.5 + 0.5 * math.cos(math.tau * t)) ** 4
+        self._work_arm(-1, hand, pole=(-0.2 + 2.4 * scoop, -1.5 + 1.1 * scoop, -1))
         loc, turn = self._body_frame(hip, lean, twist)
-        self._arm_to(1, loc + turn @ Vector(self.SOW_HOLD))
+        self._work_arm(1, loc + turn @ Vector(self.SOW_HOLD))
         self._specks(t, self.sow_specks)
 
     def _reap(self, t):
         turn, lift = self._reap_at(t)
-        self._stand(0.6, 0.22, 0.65 * turn, feet=(-0.1, 0.16))
+        self._stand(0.59, 0.29, 0.78 * turn, feet=(-0.1, 0.16))
+        if hasattr(self, "head"):
+            self.head.rotation_euler = (0, 0.24, -0.28 * turn)
         self.scythe.location = (0, 0, lift)
         self.scythe.rotation_euler = (0, 0, turn)
         frame = self.scythe.matrix_basis
-        self._arm_to(1, frame @ Vector(self.REAP_TOP))
-        self._arm_to(-1, frame @ self.reap_grip)
+        self._work_arm(1, frame @ Vector(self.REAP_TOP), frame.to_3x3() @ self.reap_axis)
+        self._work_arm(-1, frame @ self.reap_grip, frame.to_3x3() @ self.reap_nib, (-0.4, -1, -0.7))
         self._specks(t, self.reap_specks)
 
     def pose(self, anim, t):

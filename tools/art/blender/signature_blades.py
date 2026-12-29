@@ -311,17 +311,17 @@ class Legionary(_Soldier):
 
     def _attack(self, t):
         # Hide the blade behind the returning shield until it clears the rim.
-        k = army._keys([
-            (0, dict(body=(.605,0,.09,-.16), shield=(.28,.19,.87,.36), blade=(.13,-.26,.84,-.41))),
-            (.25, dict(body=(.577,.04,.18,-.40), shield=(.59,.13,.93,.14), blade=(-.14,-.27,.82,-.12))),
-            (.375, dict(body=(.567,.02,.16,-.18), shield=(.34,.23,.89,.38), blade=(.06,-.262,.809,-.05))),
-            (.50, dict(body=(.558,.12,.32,.31), shield=(.313,.305,.846,.74), blade=(.744,-.134,.924,-.12))),
-            (.61, dict(body=(.56,.11,.29,.24), shield=(.32,.28,.83,.67), blade=(.706,-.135,.933,-.11))),
-            (.77, dict(body=(.58,.04,.13,-.14), shield=(.391,.16,.92,.25), blade=(.204,-.225,.808,-.04))),
+        k = army._melee_keys([
+            (0, dict(body=(.605,0,.09,-.16), shield=(.28,.19,.87,.36), blade=(.165,-.26,.84,-.41))),
+            (.235, dict(body=(.577,.04,.18,-.40), shield=(.59,.13,.93,.14), blade=(-.096,-.31,.817,-.12))),
+            (.35, dict(body=(.567,.02,.16,-.18), shield=(.39,.249,.89,.38), blade=(.082,-.312,.799,-.05))),
+            (.50, dict(body=(.554,.109,.287,.24), shield=(.354,.315,.846,.65), blade=(.64,-.179,.921,-.157))),
+            (.56, dict(body=(.548,.12,.31,.29), shield=(.346,.326,.824,.7), blade=(.715,-.161,.94,-.127))),
+            (.79, dict(body=(.58,.04,.13,-.14), shield=(.391,.16,.92,.25), blade=(.266,-.259,.82,-.04))),
         ], t)
         self._plant(*k["body"], (-.21,.229))
-        self._guard(k["shield"][:3], k["shield"][3])
-        self._grip(k["blade"][:3], k["blade"][3], .062, roll=.51)
+        self._shield_grip(k["shield"][:3], k["shield"][3])
+        self._strike(self.weapon, k["blade"][:3], k["blade"][3], .062, (-.13,-1.04,1.36), roll=.51)
 
 
 class Hoplite(_Soldier):
@@ -434,17 +434,18 @@ class Hoplite(_Soldier):
     def _attack(self, t):
         # Cock the point up and draw the elbow behind the ear. The butt
         # passes well outside the crest as the point drops over the rim.
-        k = army._keys([
-            (0, dict(body=(.588,0,.071,-.24), shaft=(.013,-.254,1.251,-.31), guard=(.316,.236,.898,.42))),
-            (.18, dict(body=(.585,-.071,-.043,-.44), shaft=(-.153,-.271,1.328,-.131), guard=(.34,.159,.957,.24))),
-            (.33, dict(body=(.57,-.052,.015,-.39), shaft=(-.263,-.264,1.301,.055), guard=(.412,.184,.96,.19))),
-            (.5, dict(body=(.543,.112,.264,.186), shaft=(.671,-.208,1.127,.211), guard=(.366,.319,.795,.69))),
-            (.632, dict(body=(.53,.124,.309,.26), shaft=(.721,-.186,1.034,.259), guard=(.28,.327,.749,.79))),
-            (.828, dict(body=(.571,.023,.115,-.076), shaft=(.171,-.264,1.179,.018), guard=(.37,.256,.927,.42))),
+        k = army._melee_keys([
+            (0, dict(body=(.588,0,.071,-.24), shaft=(.053,-.254,1.251,-.263), guard=(.316,.236,.898,.42))),
+            (.18, dict(body=(.581,-.064,-.043,-.44), shaft=(-.153,-.285,1.328,-.131), guard=(.34,.159,.957,.24))),
+            (.278, dict(body=(.57,-.052,.015,-.39), shaft=(-.24,-.31,1.321,.032), guard=(.412,.184,.96,.19))),
+            (.38, dict(body=(.554,.014,.113,-.19), shaft=(.045,-.294,1.283,.108), guard=(.406,.23,.923,.34))),
+            (.5, dict(body=(.543,.103,.264,.186), shaft=(.61,-.208,1.151,.211), guard=(.366,.319,.795,.69))),
+            (.594, dict(body=(.53,.124,.309,.26), shaft=(.709,-.186,1.064,.259), guard=(.31,.35,.749,.75))),
+            (.828, dict(body=(.571,.023,.115,-.076), shaft=(.224,-.264,1.192,.018), guard=(.37,.256,.927,.42))),
         ], t)
         self._plant(*k["body"], (-.23,.22), width=.121)
-        self._guard(k["guard"][:3], k["guard"][3])
-        self._grip(k["shaft"][:3], k["shaft"][3], .107, pole=(-.39,-.63,1.51))
+        self._shield_grip(k["guard"][:3], k["guard"][3])
+        self._strike(self.weapon, k["shaft"][:3], k["shaft"][3], .107, (-.15,-1.22,.47))
         self.shaft.location.x = -1.132
 
 
@@ -577,18 +578,20 @@ class Samurai(_TwoHands):
             self._two_hands(offset+Vector((.318,-.082,.957+.022*s)), -.536-.095*s, -.19, -.127)
 
     def _attack(self, t):
-        k = army._keys([
+        # The hips initiate the cut. Let the point trail the hands on
+        # the way up, then pass through the target without pausing there.
+        k = army._melee_keys([
             (0, dict(body=(.589,0,.084,.12), hands=(.329,-.073,.902), blade=(-.53,-.2,.07))),
-            (.16, dict(body=(.601,-.018,.041,-.23), hands=(.236,-.171,1.127), blade=(-1.22,-.55,.09))),
-            (.32, dict(body=(.574,-.052,-.019,-.49), hands=(.128,-.228,1.263), blade=(-1.86,-.78,.19))),
-            (.445, dict(body=(.568,.012,.11,-.26), hands=(.401,-.149,1.176), blade=(-.99,-.61,.34))),
-            (.525, dict(body=(.552,.085,.239,.19), hands=(.559,.009,.973), blade=(-.014,.022,.72))),
-            (.655, dict(body=(.541,.108,.252,.604), hands=(.391,.223,.756), blade=(.409,1.14,1.06))),
-            (.798, dict(body=(.556,.062,.172,.423), hands=(.353,.182,.769), blade=(.293,.895,.82))),
+            (.16, dict(body=(.596,-.018,.041,-.23), hands=(.264,-.142,1.124), blade=(-1.21,-.52,.09))),
+            (.30, dict(body=(.574,-.052,-.019,-.49), hands=(.155,-.192,1.277), blade=(-1.85,-.71,.19))),
+            (.419, dict(body=(.568,.012,.11,-.26), hands=(.388,-.134,1.201), blade=(-1.05,-.56,.34))),
+            (.52, dict(body=(.552,.085,.239,.19), hands=(.569,.009,.98), blade=(-.027,.022,.72))),
+            (.668, dict(body=(.541,.108,.252,.604), hands=(.438,.21,.758), blade=(.409,1.06,1.06))),
+            (.79, dict(body=(.556,.062,.172,.423), hands=(.388,.147,.787), blade=(.29,.785,.82))),
         ], t)
         self._plant(*k["body"], (.202,-.202), width=.183)
         pitch,yaw,roll = k["blade"]
-        self._two_hands(k["hands"], pitch, yaw, -.127, roll)
+        self._strike(self.weapon, k["hands"], pitch, yaw, (-.15,-1.22,.47), roll, support=-.127)
 
 
 class Tercio(_TwoHands):
@@ -710,16 +713,16 @@ class Tercio(_TwoHands):
     def _attack(self, t):
         # As the head comes down, take the shaft further forward. The rear
         # hand drives the pike under the arm while the front hand guides it.
-        k = army._keys([
-            (0, dict(body=(.603,0,.047,-.244), grip=(.153,-.181,.875), shaft=(-1.109,.17,.42,.889))),
-            (.19, dict(body=(.573,-.047,.071,-.53), grip=(-.106,-.247,.799), shaft=(-.426,.253,.51,1.076))),
-            (.333, dict(body=(.55,-.093,.015,-.683), grip=(-.239,-.242,.706), shaft=(-.152,.239,.541,1.177))),
-            (.465, dict(body=(.544,.053,.214,-.579), grip=(.119,-.227,.774), shaft=(-.113,.206,.488,1.167))),
-            (.568, dict(body=(.533,.123,.281,-.523), grip=(.232,-.211,.874), shaft=(-.028,.19,.438,1.087))),
-            (.691, dict(body=(.535,.108,.249,-.541), grip=(.19,-.217,.821), shaft=(.041,.20,.455,1.098))),
-            (.837, dict(body=(.567,-.018,.108,-.42), grip=(-.052,-.249,.806), shaft=(-.174,.244,.511,1.09))),
+        k = army._melee_keys([
+            (0, dict(body=(.603,0,.047,-.244), grip=(.165,-.214,.905), shaft=(-1.065,.21,.406))),
+            (.18, dict(body=(.573,-.047,.071,-.53), grip=(-.072,-.266,.792), shaft=(-.426,.278,.478))),
+            (.302, dict(body=(.55,-.093,.015,-.683), grip=(-.205,-.285,.705), shaft=(-.152,.262,.515))),
+            (.43, dict(body=(.544,.036,.194,-.546), grip=(.087,-.285,.765), shaft=(-.119,.251,.455))),
+            (.56, dict(body=(.533,.123,.281,-.443), grip=(.337,-.246,.846), shaft=(-.046,.261,.36))),
+            (.68, dict(body=(.535,.098,.22,-.477), grip=(.274,-.257,.807), shaft=(.035,.256,.392))),
+            (.824, dict(body=(.567,-.018,.108,-.42), grip=(-.018,-.267,.795), shaft=(-.174,.266,.485))),
         ], t)
         self._plant(*k["body"], (-.232,.23), width=.125)
-        pitch,yaw,spacing,grip = k["shaft"]
-        self._two_hands(k["grip"], pitch, yaw, spacing)
-        self.shaft.location.x = -grip
+        pitch,yaw,spacing = k["shaft"]
+        self._strike(self.weapon, k["grip"], pitch, yaw, (-.13,-1.04,1.36), support=spacing)
+        self.shaft.location.x = -.98

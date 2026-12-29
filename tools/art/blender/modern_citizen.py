@@ -176,7 +176,7 @@ class Citizen(models.Citizen):
     # The plain citizen's kits with the hand tools swapped for the era's.
     # The blocks, the plank and the trestle stay; each tool is in the
     # citizen's own frame (the spreader on the body), so it turns with them,
-    # shows only in its own animation, and the hands follow it (`_arm_to`).
+    # shows only in its own animation, and the hands follow it (`_work_arm`).
 
     def _kits(self, m):
         super()._kits(m)
@@ -281,31 +281,39 @@ class Citizen(models.Citizen):
         # The bar in the cut, rocking about it as it bites, the body leaning
         # into the saw.
         s, c = math.sin(2 * math.pi * t), math.cos(2 * math.pi * t)
-        turn = Euler((0, 0.08 + 0.05 * s, 0.32 + 0.02 * c)).to_matrix()
+        turn = Euler((0, 0.08 + 0.05 * s, 0.36 + 0.02 * c)).to_matrix()
         grip = CHOP_CUT + turn @ Vector((0.012 * math.sin(2 * math.pi * t + 1.0), 0, 0)) - turn @ Vector(SAW_EDGE)
-        self._stand(0.58 + 0.006 * s, 0.3 + 0.025 * s, 0.3, feet=(-0.12, 0.16))
+        self._stand(0.58 + 0.006 * s, 0.3 + 0.025 * s, 0.08, feet=(-0.12, 0.16))
+        if hasattr(self, "head"):
+            self.head.rotation_euler = (0, 0.39 - 0.025 * s, 0.16)
         self.chainsaw.location = grip
         self.chainsaw.rotation_euler = turn.to_euler()
-        self._arm_to(-1, grip)
-        self._arm_to(1, grip + turn @ Vector(SAW_LEFT))
+        self._work_arm(-1, grip, turn.col[0], (0.2, -1, -0.15))
+        self._work_arm(1, grip + turn @ Vector(SAW_LEFT), -turn.col[1])
         self._specks(t, self.chop_dust)
 
     def _mine(self, t):
         # The breaker hammering on the point, shaking the tool and the arms.
-        k = int(round((t % 1.0) * 8)) % 8
-        lift, tilt, roll = JACK_SHAKE[k]
+        phase = (t % 1.0) * len(JACK_SHAKE)
+        k = int(phase)
+        a, b = JACK_SHAKE[k], JACK_SHAKE[(k + 1) % len(JACK_SHAKE)]
+        lift, tilt, roll = (_lerp(x, y, _smooth(phase - k)) for x, y in zip(a, b))
         turn = Euler((roll, JACK_TILT + tilt, 0))
         tip = JACK_TIP + Vector((0, 0, lift))
         self._stand(0.62 + 0.4 * lift, 0.2 + 0.4 * tilt, 0.0, feet=(-0.12, 0.14))
+        if hasattr(self, "head"):
+            self.head.rotation_euler = (0, 0.56, -0.04)
         self.jackhammer.location = tip
         self.jackhammer.rotation_euler = turn
+        frame = self.jackhammer.matrix_basis
         for side in (-1, 1):
-            self._arm_to(side, tip + turn.to_matrix() @ Vector((0, JACK_GRIP * side, JACK_HANDLE)))
+            grip = frame @ Vector((0, JACK_GRIP * side, JACK_HANDLE))
+            self._work_arm(side, grip, -side * frame.to_3x3().col[1])
         self._specks(t, self.mine_chips)
-        for puff, (dx, dy, phase, r) in zip(self.mine_dust, JACK_DUST):
-            a = (k + phase) % 4
-            puff.location = JACK_TIP + Vector((dx * (1 + 0.5 * a), dy * (1 + 0.5 * a), 0.015 + 0.012 * a))
-            size = r * (0.6 + 0.35 * a)
+        for puff, (dx, dy, offset, r) in zip(self.mine_dust, JACK_DUST):
+            age = (phase + offset) % 4
+            puff.location = JACK_TIP + Vector((dx * (1 + 0.5 * age), dy * (1 + 0.5 * age), 0.015 + 0.012 * age))
+            size = r * (0.6 + 0.35 * age)
             puff.scale = (size * 1.2, size * 1.2, size * 0.5)
 
     def _sow(self, t):
@@ -313,11 +321,13 @@ class Citizen(models.Citizen):
         # little from foot to foot.
         hip, lean, twist = _sow_body(t)
         self._stand(hip, lean, twist, feet=(-0.06, 0.12))
+        if hasattr(self, "head"):
+            self.head.rotation_euler = (0, 0.16, -twist)
         self.crank.rotation_euler = (0, -2 * math.pi * t, 0)
-        self.spinner.rotation_euler = (0, 0, 1.3 * round(t * 8))
+        self.spinner.rotation_euler = (0, 0, 3 * math.pi * t)
         frame = self.body.matrix_basis
-        self._arm_to(-1, frame @ (self.crank.matrix_basis @ Vector(SPREAD_KNOB)))
-        self._arm_to(1, frame @ Vector(SPREAD_HOLD))
+        self._work_arm(-1, frame @ (self.crank.matrix_basis @ Vector(SPREAD_KNOB)), frame.to_3x3().col[1])
+        self._work_arm(1, frame @ Vector(SPREAD_HOLD))
         self._specks(t, self.seeds)
 
     def _reap(self, t):
@@ -325,11 +335,13 @@ class Citizen(models.Citizen):
         # the body turning with it.
         turn = _sweep(t)
         self._stand(0.6, 0.2, 0.8 * turn, feet=(-0.1, 0.16))
+        if hasattr(self, "head"):
+            self.head.rotation_euler = (0, 0.52, 0.2 * turn)
         self.cutter.rotation_euler = (0, 0, turn)
-        self.trimmer_line.rotation_euler = (0, 0, 1.1 * round(t * 8))
+        self.trimmer_line.rotation_euler = (0, 0, 3 * math.pi * t)
         frame = self.cutter.matrix_basis
-        self._arm_to(-1, frame @ self.cutter_grips[0])
-        self._arm_to(1, frame @ self.cutter_grips[1])
+        for side, (grip, inward) in zip((-1, 1), self.cutter_grips):
+            self._work_arm(side, frame @ grip, frame.to_3x3() @ inward)
         self._specks(t, self.chaff)
 
     def _circ_at(self, t):
@@ -347,15 +359,17 @@ class Citizen(models.Citizen):
         # Kneeling, as with the hand saw, the right hand running the saw
         # across the plank's end, the left pressing the plank down.
         at, push = self._circ_at(t)
-        self._sit(self.SAW_HIP, 0.42 + 0.12 * push)
+        self._sit(self.SAW_HIP, 0.57 + 0.1 * push)
+        if hasattr(self, "head"):
+            self.head.rotation_euler = (0, 0.28 - 0.05 * push, -0.23)
         self.legs[0].rotation_euler = (0, 0.2, 0)
         self.knees[0].rotation_euler = (0, 1.47, 0)
         thigh, knee = self._leg_to(0.3, -self.SAW_HIP)
         self.legs[1].rotation_euler = (0, thigh, 0)
         self.knees[1].rotation_euler = (0, knee, 0)
         self.circ_saw.location = at
-        self._arm_to(-1, self.circ_saw.matrix_basis @ Vector(CIRC_GRIP))
-        self._arm_to(1, self.SAW_HOLD)
+        self._work_arm(-1, self.circ_saw.matrix_basis @ Vector(CIRC_GRIP), (1, 0, 0), (-0.2, -1, 0))
+        self._work_arm(1, self.SAW_HOLD)
         for speck, port, velocity, born, life, gravity in self.saw_dust:
             age = (t - born) % 1.0
             spot = self._circ_at(born)[0] + port + velocity * age + Vector((0, 0, -0.5 * gravity * age * age))
@@ -391,10 +405,13 @@ class Citizen(models.Citizen):
         # gun up and back a little.
         spot, lift, kick = self._nailer_at(t % 1.0)
         self._hammer_stance(0.3 - 0.03 * kick)
+        if hasattr(self, "head"):
+            self.head.rotation_euler = (0, 0.34, -0.19)
         self.nailer.location = spot + Vector((0, 0, lift + 0.022 * kick))
         self.nailer.rotation_euler = (0, -0.2 - 0.16 * kick, 0)
-        self._arm_to(-1, self.nailer.matrix_basis @ Vector(NAIL_GRIP))
-        self._arm_to(1, self.hammer_hold)
+        frame = self.nailer.matrix_basis
+        self._work_arm(-1, frame @ Vector(NAIL_GRIP), frame.to_3x3().col[0], (0, -1, -0.35))
+        self._work_arm(1, self.hammer_hold)
         self._specks(t, self.nail_chips)
 
 
@@ -429,7 +446,7 @@ def _drop(obj):
 # The chainsaw: the top of its wrap handle (the left hand) and the point on
 # the bar's lower edge that cuts, in its frame; where that meets the trunk,
 # low on it where the axe bit higher.
-SAW_LEFT = (0.165, 0.0, 0.118)
+SAW_LEFT = (0.165, 0.016, 0.118)
 SAW_EDGE = (0.47, -0.035, -0.058)
 CHOP_CUT = Vector((0.7, 0.18, 0.56))
 
@@ -501,7 +518,7 @@ def jackhammer(tm, parent):
 SPREAD_CRANK = (0.215, -0.122, 0.87)
 SPREAD_KNOB = (0.06, -0.028, 0.0)
 SPREAD_DISC = (0.245, 0.0, 0.745)
-SPREAD_HOLD = (0.28, 0.07, 0.965)
+SPREAD_HOLD = (0.235, 0.11, 0.962)
 
 
 def _sow_body(t):
@@ -567,18 +584,18 @@ def brush_cutter(tm, parent):
     shaft = MeshBuilder("cutter_shaft")
     shaft.tube([e + axis * 0.07, gear], 0.013, st, sides=8)
     # Handlebars on a riser, part way down.
-    root = e + (h - e) * 0.4
-    top = root + Vector((0, 0, 0.13))
-    ends = [top + left * 0.21 * side + Vector((0, 0, 0.05)) for side in (-1, 1)]
+    root = e.lerp(gear, 0.48)
+    top = root + Vector((0, 0.05, 0.13))
+    ends = [top + Vector((0, 0.25 * side, 0.04)) for side in (-1, 1)]
     shaft.tube([root, top], 0.012, d, sides=6)
     shaft.tube([ends[0], top, ends[1]], 0.011, st, sides=6)
     grips = []
     for end in ends:
         inward = (top - end).normalized()
         shaft.tube([end, end + inward * 0.09], 0.017, d, sides=8)
-        grips.append(end + inward * 0.04)
+        grips.append((end + inward * 0.04, inward))
     shaft.finish(parent=c)
-    box((0.03, 0.02, 0.016), grips[0] + Vector((0, 0, -0.02)), o, rot=(0, 0, yaw), parent=c)  # throttle
+    box((0.03, 0.02, 0.016), grips[0][0] + Vector((0, 0, -0.02)), o, rot=(0, 0, yaw), parent=c)  # throttle
     # The engine, its tank and starter, and the muffler.
     box((0.15, 0.13, 0.13), e, o, rot=(0, 0, yaw), parent=c)
     box((0.11, 0.12, 0.05), e + Vector((0, 0, -0.085)), d, rot=(0, 0, yaw), parent=c)

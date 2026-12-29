@@ -4418,12 +4418,17 @@ mod tests {
                     };
                     assert!(rig.has(travel) && rig.has(CitizenAnim::Attack), "{key}");
                     assert_eq!(rig.anim(travel).directions, 16);
-                    assert_eq!(rig.anim(CitizenAnim::Attack).frames, 8);
+                    let melee = unit == UnitType::Infantry && tier < crate::arrows::FIREARMS_TIER;
+                    let attack = rig.anim(CitizenAnim::Attack);
+                    assert_eq!(attack.frames, if melee { 18 } else { 8 }, "{key}");
+                    if melee {
+                        check_person_clip(&art.catalog.units[key], "attack", 18, 27.0);
+                    }
                     assert_eq!(rig.has(CitizenAnim::Row), !ship);
                     let falls = matches!(unit, UnitType::Infantry | UnitType::Archer)
                         || (unit == UnitType::Cavalry && tier < 4);
                     assert_eq!(rig.fall.is_some(), falls, "{key}");
-                    assert!(distinct.insert(rig.anim(CitizenAnim::Attack).layers.base.id()));
+                    assert!(distinct.insert(attack.layers.base.id()));
                 }
             }
         }
@@ -4450,6 +4455,9 @@ mod tests {
                     let expected = era_key(&keys, tier)
                         .map_or_else(|| base.clone(), |suffix| format!("{base}_{suffix}"));
                     assert_eq!(name, expected);
+                    if kind == UnitType::Infantry && tier < crate::arrows::FIREARMS_TIER {
+                        check_person_clip(&catalog.units[&name], "attack", 18, 27.0);
+                    }
                     let key = &catalog.units[&name].sheet;
                     let fall = &casualty_clips()[key];
                     assert_eq!((fall.frames, fall.directions), (8, Some(8)));
@@ -4499,6 +4507,50 @@ mod tests {
         }
     }
 
+    fn check_person_clip(look: &CitizenDef, name: &str, frames: u32, fps: f32) {
+        let clip = &look.animations[name];
+        let path = clip_path(look, clip, name);
+        assert_eq!((clip.frames, clip.fps), (frames, fps), "{path}");
+        assert_eq!(clip.stride, None, "{path}");
+        assert_eq!(resolved_directions(clip, look.directions), 8, "{path}");
+        let grid = clip_grid(clip, look.directions).unwrap();
+        assert!(
+            matches!((frames, grid), (12, (12, 8)) | (18, (12, 12) | (9, 16))),
+            "{path} {grid:?}"
+        );
+
+        // A heading may start halfway across a row. A stale layer with the
+        // old dimensions would put a different pose under the team colour.
+        let extent = clip_extent(clip, look.directions).unwrap();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+        let (base, team, silhouette) = layer_paths(&path, look.silhouette);
+        for layer in std::iter::once(base).chain(team).chain(silhouette) {
+            let file = std::fs::File::open(root.join(&layer)).unwrap();
+            let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
+            let info = decoder.read_header_info().unwrap();
+            assert_eq!((info.width, info.height), extent, "{layer}");
+        }
+    }
+
+    #[test]
+    fn citizen_idle_and_work_keep_their_timing_across_all_eras() {
+        let manifest: Manifest = ron::from_str(MANIFEST).unwrap();
+        assert_eq!(1 + manifest.citizens.len(), 8);
+        for look in std::iter::once(&manifest.citizen).chain(manifest.citizens.values()) {
+            check_person_clip(look, "idle", 12, 12.0);
+            // Keep the duration of each original eight-frame loop.
+            for (name, old_fps) in [
+                ("mine", 11.0),
+                ("sow", 8.0),
+                ("reap", 9.0),
+                ("hammer", 10.0),
+                ("saw", 8.0),
+            ] {
+                check_person_clip(look, name, 18, old_fps * 18.0 / 8.0);
+            }
+        }
+    }
+
     #[test]
     fn the_axe_keeps_eight_headings_when_the_sequence_wraps() {
         let manifest: Manifest = ron::from_str(MANIFEST).unwrap();
@@ -4506,7 +4558,7 @@ mod tests {
         for look in std::iter::once(&manifest.citizen).chain(manifest.citizens.values()) {
             let clip = &look.animations["chop"];
             if look.sheet.contains("industrial") || look.sheet.contains("modern") {
-                assert_eq!((clip.frames, clip.columns), (8, None));
+                check_person_clip(look, "chop", 18, 27.0);
                 continue;
             }
             axes += 1;

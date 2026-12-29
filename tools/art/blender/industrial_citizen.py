@@ -166,30 +166,28 @@ class Citizen(models.Citizen):
     # The plain citizen builds its kits (`models.Citizen._kits`); this one
     # takes away the axe, the pickaxe and the seed bag and puts the period's
     # tools in their place, each in the citizen's own frame like the plain
-    # ones, the hands following them (`_arm_to`).
+    # ones, the hands following them (`_work_arm`).
 
     # The bow saw: where its heel (the handle's end of the frame) is
     # mid-stroke and its heading, half the stroke, the hip height, the
     # feet, and where the hands hold it (in the saw's frame).
-    BOWSAW_AT = (0.18, -0.03, 0.5)
-    BOWSAW_YAW = 0.1
+    BOWSAW_AT = (0.21, -0.16, 0.52)
+    BOWSAW_YAW = 0.32
     BOWSAW_STROKE = 0.1
     BOWSAW_HIP = 0.5
     BOWSAW_FEET = (-0.14, 0.2)
     BOWSAW_GRIP = (-0.055, 0.0, 0.0)
-    BOWSAW_HOLD = (0.22, 0.138, 0.035)
     # Single-jacking: where the drill steel stands in the rock, its tilt
     # back toward the miner and its length, where the left hand holds it,
     # the sledge's heading as it strikes, and the right hand and the sledge
     # raised (grip, pitch) with the lean.
-    STEEL_FOOT = (0.45, -0.01, 0.0)
+    STEEL_FOOT = (0.485, 0.01, 0.0)
     STEEL_TILT = 0.12
     STEEL_LENGTH = 0.42
-    STEEL_HOLD = 0.3
+    STEEL_HOLD = 0.33
     JACK_YAW = 0.75
-    JACK_UP = ((0.12, -0.25, 1.0), -1.9, 0.5)
+    JACK_UP = ((0.265, -0.3, 0.96), -2.0, 0.5)
     JACK_LEAN = 0.55
-    JACK_SHOULDER = (0.2, -0.16, 0.74)
     # The seed fiddle, in the body's frame: the box at the belly, the
     # spindle the bow's thong turns (and the spreader under it), half the
     # bow's stroke, and where the left hand steadies the box.
@@ -197,7 +195,7 @@ class Citizen(models.Citizen):
     FIDDLE_SPINDLE = (0.235, 0.02, 0.745)
     FIDDLE_DISC = 0.7
     FIDDLE_STROKE = 0.11
-    FIDDLE_HOLD = (0.2, 0.1, 0.885)
+    FIDDLE_HOLD = (0.2, 0.1, 0.88)
     FIDDLE_HANDLE = (0.035, -0.33, 0.0)  # on the bow
     FIDDLE_BODY = (0.645, 0.08)  # hip, lean
 
@@ -223,7 +221,10 @@ class Citizen(models.Citizen):
         length, depth = 0.72, 0.16
         box((length - 0.03, 0.026, 0.004), (length / 2, -0.004, 0.0), t["blade"], parent=self.bowsaw, bevel=False)
         bow = MeshBuilder("bow_saw_frame")
-        bow.tube([(length * u, depth * math.sin(math.pi * u) ** 0.6, 0.0) for u in (i / 14 for i in range(15))], 0.0085, t["dark_steel"], sides=8)
+        rail = [Vector((length * u, depth * math.sin(math.pi * u) ** 0.6, 0.0)) for u in (i / 14 for i in range(15))]
+        bow.tube(rail, 0.0085, t["dark_steel"], sides=8)
+        self.bowsaw_hold = rail[4]
+        self.bowsaw_tangent = (rail[5] - rail[3]).normalized()
         bow.finish(parent=self.bowsaw)
         for x in (0.0, length):
             cylinder(0.012, 0.02, (x, 0, 0), t["steel"], verts=8, parent=self.bowsaw)  # the blade's pins
@@ -259,13 +260,14 @@ class Citizen(models.Citizen):
             cylinder(0.027, 0.014, (0.33, 0, z), t["steel"], verts=12, parent=self.jack)  # its faces
         mine = [steel, self.jack, *_heap(t["rock_dust"], foot.x, foot.y, rng, root)]
         # The blow: the sledge's head on the steel, its handle level.
-        head = top + Vector((0, 0, 0.06))
+        head = top + Vector((0, 0, 0.067))
         heading = Vector((math.cos(self.JACK_YAW), math.sin(self.JACK_YAW), 0.0))
         grip = head - heading * 0.33
         self.jack_hit = (grip, 0.0, self.JACK_LEAN)
-        self.jack_bounce = (grip + Vector((-0.01, 0, 0.05)), -0.2, self.JACK_LEAN)
+        self.jack_bounce = (grip + Vector((0.0, -0.012, 0.027)), -0.15, self.JACK_LEAN)
         self.jack_up = (Vector(self.JACK_UP[0]), self.JACK_UP[1], self.JACK_UP[2])
-        self.steel_hold = foot + axis * (self.STEEL_HOLD / axis.z) + Vector((-0.028, 0.012, 0.0))
+        self.steel_axis = axis
+        self.steel_hold = foot + axis * (self.STEEL_HOLD / axis.z)
         self.jack_specks = []
         hole = foot + Vector((0, 0, 0.02))
         for i in range(9):
@@ -305,8 +307,8 @@ class Citizen(models.Citizen):
         strap.finish(parent=fiddle)
         self.fiddle_bow = empty("fiddle_bow", self.FIDDLE_SPINDLE, parent=b)
         bow = MeshBuilder("fiddle_bow")
-        bow.tube([(0.035, 0.06, 0.0), (0.045, -0.13, 0.008), (0.035, -0.3, 0.0)], 0.009, t["ash"], sides=6)
-        bow.tube([(0.035, 0.06, 0.0), (0.0, 0.05, 0.0), (0.0, -0.29, 0.0), (0.035, -0.3, 0.0)], 0.0035, t["thong"], sides=4)
+        bow.tube([(0.035, 0.14, 0.0), (0.045, -0.13, 0.008), (0.035, -0.3, 0.0)], 0.009, t["ash"], sides=6)
+        bow.tube([(0.035, 0.14, 0.0), (0.0, 0.13, 0.0), (0.0, -0.29, 0.0), (0.035, -0.3, 0.0)], 0.0035, t["thong"], sides=4)
         bow.finish(parent=self.fiddle_bow)
         cylinder(0.014, 0.07, (0.035, -0.33, 0.0), t["ash"], verts=8, rot=(math.pi / 2, 0, 0), parent=self.fiddle_bow)  # handle
         # Seed flung off the spreader in a fan ahead, all through the loop.
@@ -372,11 +374,13 @@ class Citizen(models.Citizen):
         push = -math.cos(2 * math.pi * t)
         along = Vector((math.cos(self.BOWSAW_YAW), math.sin(self.BOWSAW_YAW), 0.0))
         self._stand(self.BOWSAW_HIP, 0.42 + 0.05 * push, 0.04 * push, feet=self.BOWSAW_FEET)
+        if hasattr(self, "head"):
+            self.head.rotation_euler = (0, 0.29 - 0.05 * push, -0.04 * push)
         self.bowsaw.location = Vector(self.BOWSAW_AT) + along * (self.BOWSAW_STROKE * push)
         self.bowsaw.rotation_euler = (0, 0, self.BOWSAW_YAW)
         frame = self.bowsaw.matrix_basis
-        self._arm_to(-1, frame @ Vector(self.BOWSAW_GRIP))
-        self._arm_to(1, frame @ Vector(self.BOWSAW_HOLD))
+        self._work_arm(-1, frame @ Vector(self.BOWSAW_GRIP), along, (-0.35, -1, -0.4))
+        self._work_arm(1, frame @ self.bowsaw_hold, frame.to_3x3() @ self.bowsaw_tangent)
         self._specks(t, self.bowsaw_dust)
 
     def _kneel(self, lean):
@@ -392,14 +396,21 @@ class Citizen(models.Citizen):
         """Single-jacking: the sledge lands on the drill steel, bounces, is
         raised over the shoulder and brought down hard, the left hand
         holding the steel in its hole."""
-        a, b, k = self._swing(t, self.jack_hit, self.jack_bounce, self.jack_up, power=1.6)
-        grip = self._arc(a[0], b[0], k, self.JACK_SHOULDER)
+        a, b, k = self._swing(t, self.jack_hit, self.jack_bounce, self.jack_up, hold=0.52, strike=0.58, power=1.35)
+        # Let the hand describe an arc forward and outside the right
+        # shoulder. The rebound just lifts the head free of the steel.
+        grip = a[0].lerp(b[0], k)
+        if t >= 0.1:
+            grip.x += 0.22 * math.sin(math.pi * k)
         pitch, lean = _lerp(a[1], b[1], k), _lerp(a[2], b[2], k)
         self._kneel(lean)
+        if hasattr(self, "head"):
+            self.head.rotation_euler = (0, 1.16 - lean, 0.04)
         self.jack.location = grip
         self.jack.rotation_euler = (0, pitch, self.JACK_YAW)
-        self._arm_to(-1, grip)
-        self._arm_to(1, self.steel_hold)
+        frame = self.jack.matrix_basis
+        self._work_arm(-1, frame @ Vector((0.045, 0, 0)), frame.to_3x3().col[0], (-0.1, -1, 0))
+        self._work_arm(1, self.steel_hold, self.steel_axis)
         self._specks(t, self.jack_specks)
 
     def _sow(self, t):
@@ -408,11 +419,13 @@ class Citizen(models.Citizen):
         c = math.cos(2 * math.pi * t)
         hip, lean = self.FIDDLE_BODY
         self._stand(hip + 0.006 * math.cos(4 * math.pi * t), lean, -0.05 * c, feet=(-0.06, 0.12))
+        if hasattr(self, "head"):
+            self.head.rotation_euler = (0, 0.16, 0.05 * c)
         dy = self.FIDDLE_STROKE * c
         sx, sy, sz = self.FIDDLE_SPINDLE
         self.fiddle_bow.location = (sx, sy + dy, sz)
         self.fiddle_spin.rotation_euler = (0, 0, 30.0 * dy)
         body = self.body.matrix_basis
-        self._arm_to(-1, body @ (self.fiddle_bow.matrix_basis @ Vector(self.FIDDLE_HANDLE)))
-        self._arm_to(1, body @ Vector(self.FIDDLE_HOLD))
+        self._work_arm(-1, body @ (self.fiddle_bow.matrix_basis @ Vector(self.FIDDLE_HANDLE)), body.to_3x3().col[1])
+        self._work_arm(1, body @ Vector(self.FIDDLE_HOLD))
         self._specks(t, self.fiddle_seeds)
