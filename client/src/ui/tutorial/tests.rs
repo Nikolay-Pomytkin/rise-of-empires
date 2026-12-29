@@ -11,6 +11,8 @@ use super::steps::{ARMY, MARCHED, TRACKS};
 use super::town::Town;
 use super::*;
 
+mod guidance;
+
 /// How fast a player reads the cards, in words a second (180 a minute), and
 /// how long they then take to find what to click, in seconds.
 const WORDS_A_SECOND: f32 = 3.0;

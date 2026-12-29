@@ -104,10 +104,25 @@ fn show_prompt(
     footer: &str,
     alarm: bool,
 ) -> Rect {
+    // On a small screen the tutorial objective can cover the end of
+    // the refusal or the forecast. Keep the plaque beside it.
+    let screen = ctx.viewport_rect();
+    let right = ctx.memory(|m| {
+        let id = egui::Id::new("tutorial_goal");
+        m.areas()
+            .is_visible(&egui::LayerId::new(egui::Order::Foreground, id))
+            .then(|| m.area_rect(id))
+            .flatten()
+            .map_or(screen.right(), |r| r.left() - 8.)
+    });
+    let width = (right - screen.left() - 40.).clamp(100., 350.);
+    let shift = (right - screen.center().x - width * 0.5 - 14.).min(0.);
     theme::map_label("placement_indicator")
-        .anchor(Align2::CENTER_TOP, [0.0, super::top_bar::below_center(ctx)])
+        .anchor(
+            Align2::CENTER_TOP,
+            [shift, super::top_bar::below_center(ctx)],
+        )
         .show(ctx, |ui| {
-            let width = 350.0_f32.min(ctx.viewport_rect().width() - 40.0);
             let frame = crown_card(ui);
             let panel = frame.show(ui, |ui| {
                 ui.set_width(width);
@@ -520,6 +535,32 @@ mod tests {
             assert!(rect.contains(pointer), "{width}: {rect:?} {pointer:?}");
             assert!(!crate::ui::pointer_over_ui(&ctx), "{width}");
         }
+    }
+
+    #[test]
+    fn the_tutorial_leaves_room_for_the_placement_message() {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(960., 600.));
+        let mut plaque = Rect::NOTHING;
+        let objective = Rect::from_min_size(pos2(580., 110.), vec2(368., 210.));
+        for _ in 0..3 {
+            pass(&ctx, screen, pos2(380., 155.));
+            egui::Area::new(egui::Id::new("tutorial_goal"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(objective.min)
+                .show(&ctx, |ui| ui.set_min_size(objective.size()));
+            plaque = show_prompt(
+                &ctx,
+                "Placing Mine",
+                None,
+                &[],
+                "Needs an unclaimed peak within 7 tiles that workers can reach",
+                true,
+            );
+            ctx.end_pass().drop_without_applying_deltas();
+        }
+        assert!(screen.contains_rect(plaque) && !plaque.intersects(objective));
+        assert!(!crate::ui::pointer_over_ui(&ctx));
     }
 
     #[test]

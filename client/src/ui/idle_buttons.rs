@@ -95,7 +95,11 @@ pub fn nearest(idle: &[(EntityId, Vec2)], centre: Vec2) -> Option<EntityId> {
 
 /// `player`'s idle units of `kind` in the current snapshot, with where they
 /// are. One with orders waiting is between two of them.
-fn idle_units(session: &SimSession, kind: Idle, player: PlayerId) -> Vec<(EntityId, Vec2)> {
+pub(super) fn idle_units(
+    session: &SimSession,
+    kind: Idle,
+    player: PlayerId,
+) -> Vec<(EntityId, Vec2)> {
     let Some(current) = session.current.as_ref() else {
         return Vec::new();
     };

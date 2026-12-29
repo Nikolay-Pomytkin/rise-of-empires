@@ -88,26 +88,26 @@ pub struct Step {
 pub const STEPS: &[Step] = &[
     Step {
         title: "Select your citizens",
-        instruction: ["Hold the left mouse button and ", "drag a box", " around your citizens."],
-        text: "Find them beside your Small City, dressed in your team colour.",
+        instruction: ["Left-click ", "one citizen", " beside your Small City."],
+        text: "The gold arrow points to an idle citizen. Hold the left mouse button and drag a box to select several.",
         goal: Goal::SelectCitizens,
     },
     Step {
         title: "Build a farm",
-        instruction: ["Choose ", "Farm under Civilian", " and click open ground near your Small City."],
-        text: "Citizens build the farm, then work it for food. Open the catalog to see names and prices.",
+        instruction: ["Choose ", "Farm under Civilian", ". Click open ground inside the dashed city circle."],
+        text: "The gold diamond suggests a spot. Any green preview works. Citizens farm here for food.",
         goal: Goal::Placed(BuildingType::Farm),
     },
     Step {
         title: "Cut wood",
-        instruction: ["Select a citizen and build a ", "lumber camp", " beside a forest."],
-        text: "Each green tree supports one woodcutter, up to nine. Red trees are already claimed.",
+        instruction: ["Select a citizen and choose ", "Lumber Camp", ". Click open ground by the trees below your city."],
+        text: "Try the gold diamond. Each green tree supports one woodcutter. Red trees are already claimed.",
         goal: Goal::Placed(BuildingType::LumberCamp),
     },
     Step {
         title: "Quarry stone",
-        instruction: ["Build a ", "mine", " inside your border, within 7 tiles of a peak."],
-        text: "Each green peak supports two miners. Red peaks are already claimed.",
+        instruction: ["Select a citizen and choose ", "Mine", ". Click open ground near the peaks above your city."],
+        text: "Try the gold diamond or any spot inside your border within 7 tiles of a green peak. Red peaks are claimed.",
         goal: Goal::Placed(BuildingType::Mine),
     },
     Step {
