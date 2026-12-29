@@ -180,15 +180,20 @@ pub(crate) fn ui_guidance(
     let plaque = ctx
         .memory(|m| m.area_rect(egui::Id::new("placement_indicator")))
         .map(|r| r.expand2(vec2(14., 56.)));
-    let clear = |x, z| {
-        project(grid_to_screen(x, z)).is_some_and(|at| {
-            ctx.viewport_rect().shrink(12.).contains(at)
-                && plaque.is_none_or(|r| !r.contains(at))
-                && [-14., 0., 14.]
-                    .into_iter()
-                    .all(|dy| !crate::ui::takes_clicks(ctx, at + vec2(0., dy)))
-        })
+    let visible = |at: Pos2| {
+        ctx.viewport_rect().shrink(12.).contains(at)
+            && plaque.is_none_or(|r| !r.contains(at))
+            && [
+                egui::Vec2::ZERO,
+                vec2(0., -14.),
+                vec2(0., 14.),
+                vec2(-14., 0.),
+                vec2(14., 0.),
+            ]
+            .into_iter()
+            .all(|offset| !crate::ui::takes_clicks(ctx, at + offset))
     };
+    let clear = |x, z| project(grid_to_screen(x, z)).is_some_and(visible);
     let step = suggestion.update(
         &tutorial,
         &session,
@@ -245,7 +250,7 @@ pub(crate) fn ui_guidance(
         let Some(top) = project(grid_to_screen(x + h, z + h)) else {
             return;
         };
-        footprint(&painter, center, right - center, top - center);
+        footprint(&painter, center, right - center, top - center, visible);
     }
 }
 
@@ -262,8 +267,22 @@ fn arrow(p: &egui::Painter, at: Pos2) {
 }
 
 /// Four open corners leave the ghost, roads and node colours readable.
-fn footprint(p: &egui::Painter, at: Pos2, right: egui::Vec2, top: egui::Vec2) {
+fn footprint(
+    p: &egui::Painter,
+    at: Pos2,
+    right: egui::Vec2,
+    top: egui::Vec2,
+    visible: impl Fn(Pos2) -> bool,
+) {
+    // Keep the same productive site when a panel would clip the outline.
+    // The gold diamond alone still marks the exact click.
+    theme::paint_diamond(p, at, 12., palette::INK_DEEP);
+    theme::paint_diamond(p, at, 9., palette::GOLD_BRIGHT);
+    theme::paint_diamond(p, at, 4., palette::INK_DEEP);
     let points = [at + right, at + top, at - right, at - top];
+    if !points.into_iter().all(visible) {
+        return;
+    }
     for (width, ink) in [(5., palette::INK_DEEP), (2.5, palette::GOLD_BRIGHT)] {
         for (i, &corner) in points.iter().enumerate() {
             let from = corner.lerp(points[(i + 3) % 4], 0.32);
@@ -274,7 +293,34 @@ fn footprint(p: &egui::Painter, at: Pos2, right: egui::Vec2, top: egui::Vec2) {
             ));
         }
     }
-    theme::paint_diamond(p, at, 10., palette::INK_DEEP);
-    theme::paint_diamond(p, at, 7., palette::GOLD_BRIGHT);
-    theme::paint_diamond(p, at, 3., palette::INK_DEEP);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panel_over_one_corner_leaves_just_the_center_diamond() {
+        let at = pos2(352., 364.);
+        let bounds = |menu_top: f32| {
+            let ctx = egui::Context::default();
+            ctx.begin_pass(egui::RawInput::default());
+            let painter = ctx.layer_painter(egui::LayerId::background());
+            footprint(&painter, at, vec2(64., 0.), vec2(0., -32.), |p| {
+                p.y < menu_top
+            });
+            let output = ctx.end_pass();
+            let rect = output
+                .shapes
+                .iter()
+                .fold(egui::Rect::NOTHING, |rect, shape| {
+                    rect.union(shape.shape.visual_bounding_rect())
+                });
+            output.drop_without_applying_deltas();
+            rect
+        };
+        let compact = bounds(380.);
+        assert!(compact.contains(at) && compact.bottom() < 380.);
+        assert!(bounds(450.).contains(at + vec2(0., 32.)));
+    }
 }
