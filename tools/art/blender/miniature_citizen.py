@@ -38,6 +38,90 @@ TOE = (0.098, 0.0)
 SOLE = (HEEL, BALL, TOE, (-0.02, 0.0), (0.02, 0.0))
 
 
+def _sole(rig, i):
+    return rig.legs[i].matrix_basis @ rig.knees[i].matrix_basis @ rig.ankles[i].matrix_basis
+
+
+def _right_hand(rig):
+    return rig.body.matrix_basis @ rig.arms[0].matrix_basis @ rig.elbows[0].matrix_basis @ rig.wrists[0].matrix_basis
+
+
+def _turn(joint, parent, axis, angle):
+    """Rotate around an axis in the citizen's frame, about this joint."""
+    basis = parent.to_3x3()
+    turn = basis.transposed() @ Matrix.Rotation(angle, 3, axis) @ basis
+    joint.rotation_euler = (turn @ joint.matrix_basis.to_3x3()).to_euler()
+
+
+def take_knee(rig, t, work):
+    """A reversible step down. Sample the dressed actor's two actual poses:
+    both the stance at rest and the tool sockets vary between costumes."""
+    rig.pose("idle", 0)
+    if t <= 0:
+        return
+    joints = (rig.head, *rig.arms, *rig.elbows, *rig.wrists)
+    start = [joint.rotation_euler.to_quaternion() for joint in joints]
+    hip, lean = rig.legs[0].location.z, rig.body.rotation_euler.y
+    front = _sole(rig, 1).translation.x
+    toe = Vector((TOE[0], 0, 0))
+    back = _sole(rig, 0) @ toe
+
+    rig.pose(work, 0)
+    if t >= 1:
+        return
+    if work == "mine":
+        tool, spray = rig.jack, rig.jack_specks
+    elif hasattr(rig, "circ_saw"):
+        tool, spray = rig.circ_saw, rig.saw_dust
+    else:
+        tool, spray = rig.saw, rig.dust
+    for speck, *_ in spray:
+        speck.hide_render = True
+    socket = _right_hand(rig).inverted() @ tool.matrix_basis
+    rear_foot, front_foot = _sole(rig, 0), _sole(rig, 1)
+
+    # Turn at the hips, keeping the leg roots attached. Carry the tool in
+    # the right hand as the free hand reaches for the plank or drill steel.
+    down = _smooth(t)
+    hip = _lerp(hip, rig.legs[0].location.z, down)
+    rig._sit(hip, _lerp(lean, rig.body.rotation_euler.y, down))
+    for joint, initial in zip(joints, start):
+        joint.rotation_euler = initial.slerp(joint.rotation_euler.to_quaternion(), down).to_euler()
+    body = rig.body.matrix_basis
+    if work == "mine":
+        # Reach over the raised knee before closing on the drill steel.
+        _turn(rig.elbows[1], body @ rig.arms[1].matrix_basis, "Y", -.265 * math.sin(math.pi * t) ** 2)
+    elif not hasattr(rig, "circ_saw"):
+        # Swing the long blade outside the plank, lift it clear, then
+        # lower the teeth into the kerf. The circular saw has a short shoe.
+        lift = .46 * _smooth(t / .5) * _smooth((1 - t) / .33)
+        out = .18 * _smooth(t / .3) * _smooth((.6 - t) / .3)
+        _turn(rig.elbows[0], body @ rig.arms[0].matrix_basis, "Y", -lift)
+        _turn(rig.arms[0], body, "X", -out)
+    carried = _right_hand(rig) @ socket
+    tool.location = carried.translation
+    tool.rotation_euler = carried.to_euler()
+
+    # The left foot steps forward first. Keep the right toe planted
+    # through the weight transfer, then sweep it back under the bent knee.
+    def step(i, x, z, pitch):
+        thigh, knee = rig._leg_to(x, z - hip)
+        rig.legs[i].rotation_euler.y = thigh
+        rig.knees[i].rotation_euler.y = knee
+        rig.ankles[i].rotation_euler.y = pitch - thigh - knee
+
+    land = .38
+    left = _smooth(t / land)
+    right = _smooth((t - land) / (1 - land))
+    step(1, _lerp(front, front_foot.translation.x, left), .096 * left * (1 - left), front_foot.to_euler().y * down)
+    pitch = rear_foot.to_euler().y * _smooth((t - .17) / .83)
+    ankle = back.lerp(rear_foot @ toe, right) - Matrix.Rotation(pitch, 3, "Y") @ toe
+    step(0, ankle.x, ankle.z + .092 * right * (1 - right), pitch)
+    if hasattr(rig, "skirt"):
+        rig._drape(0, 0)
+    sculpt.deform(rig)
+
+
 def _hermite(a, b, da, db, u):
     """Cubic segment with endpoint velocities in units per segment."""
     return _lerp(a, b, _smooth(u)) + u * (1 - u) * ((1 - u) * da - u * db)
@@ -121,6 +205,8 @@ class CitizenAsian(Citizen):
         self.hat_pivot.rotation_euler = (0.0, 0.0, 0.0)
 
     def pose(self, anim, t):
+        if anim == "kneel":
+            return take_knee(self, t, "saw")
         self._reset_extras()
         super().pose(anim, t)
         if anim == "walk":

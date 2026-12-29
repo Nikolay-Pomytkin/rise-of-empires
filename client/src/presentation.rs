@@ -34,6 +34,7 @@ mod casualties;
 mod construction;
 mod destruction;
 pub(crate) mod locomotion;
+mod strikes;
 
 use construction::{Site, Worksites};
 
@@ -117,10 +118,7 @@ pub(crate) struct CitizenVisual {
     next_look: Option<UnitLook>,
     /// Nothing of its look is here yet, so it stays as it was last drawn.
     held: bool,
-    /// Blows struck, as last seen: a new one starts the attack over.
-    strikes: u32,
-    /// Last target and simulation tick in reach, for the attack pose only.
-    contact: Option<(EntityId, u64)>,
+    attacks: strikes::Playback,
 }
 
 impl CitizenVisual {
@@ -579,6 +577,12 @@ pub fn sync_presentation(
         return;
     };
     let alpha = session.alpha.clamp(0.0, 1.0);
+    let battle = strikes::View {
+        session: &session,
+        current,
+        fog: fog.as_deref(),
+        viewer: selection.active_player,
+    };
     // The sim stops while paused, so animations hold their current frame.
     let dt = if *state.get() == GameState::Paused {
         0.0
@@ -869,24 +873,19 @@ pub fn sync_presentation(
                     .filter(|f| f.casting)
                     .and_then(|f| session.info.as_ref()?.node(f.node))
                     .map(|fish| Vec2::new(fish.position[0], fish.position[2]));
-                let kind = citizen.kind;
-                let foe = attack_pose(
-                    &mut citizen.contact,
-                    entity.combat,
-                    current.tick,
-                    kind.is_land_military() && kind != UnitType::MountedArcher && !on_water,
-                )
-                .and_then(|target| grid_of(current, target));
                 let works = work_anim_at(current, session.info.as_ref(), &farm_stages, entity);
                 let impact = animate_citizen(
                     &mut citizen,
                     (sprite.reborrow(), anchor),
                     art,
                     entity,
-                    (shown, on_water, fish, foe),
+                    (shown, on_water, fish, &battle),
                     works,
                     dt,
                 );
+                if !revealed {
+                    citizen.attacks.conceal();
+                }
                 if citizen.stance != Vec2::ZERO {
                     let feet = shown + citizen.stance;
                     screen = grid_to_screen(feet.x, feet.y);
@@ -1210,18 +1209,30 @@ fn attack_pose(
 
 /// Pick a unit's animation and facing from what the snapshot shows. `at`
 /// is where it is drawn, whether that is on water, the fish site it is
-/// netting (a fishing boat), and the enemy it is striking; `works` is how
+/// netting (a fishing boat), and the battle in view; `works` is how
 /// it works at its workplace.
 fn animate_citizen(
     citizen: &mut CitizenVisual,
     (sprite, anchor): (Mut<'_, Sprite>, Mut<'_, Anchor>),
     art: &ArtAssets,
     entity: &EntitySnapshot,
-    (shown, on_water, fish, foe): (Vec2, bool, Option<Vec2>, Option<Vec2>),
+    (shown, on_water, fish, battle): (Vec2, bool, Option<Vec2>, &strikes::View<'_>),
     works: CitizenAnim,
     dt: f32,
 ) -> Option<Cue> {
     let looks = citizen.looks(art)?;
+    let hit = if entity.combat.is_some() || citizen.attacks.active() {
+        strikes::contact(citizen.kind, looks.anim(CitizenAnim::Attack).frames)
+    } else {
+        None
+    };
+    let strikes::Pose {
+        foe,
+        struck,
+        frame: attack_frame,
+    } = citizen
+        .attacks
+        .sample(battle, entity, citizen.kind, shown, on_water, hit);
     let directions = looks.directions;
     let step = shown - citizen.last_grid;
     citizen.last_grid = shown;
@@ -1266,10 +1277,6 @@ fn animate_citizen(
     let moving = citizen.still_for < 0.15;
 
     let state = entity.citizen.as_ref();
-    // Each new blow starts the attack over.
-    let strikes = entity.combat.map_or(citizen.strikes, |c| c.strikes);
-    let struck = strikes != citizen.strikes;
-    citizen.strikes = strikes;
     let mut anim = match citizen.kind {
         // Striking: soldiers have an attack of their own, citizens swing
         // their axes. Only armed ships with their own clip fire afloat.
@@ -1348,19 +1355,19 @@ fn animate_citizen(
     };
     if let (Some(stride), Some(walk)) = (stride, walk) {
         if matches!(anim, CitizenAnim::Walk | CitizenAnim::Idle) {
-            // Choose a lead foot and start phase once on departure. The
-            // rest of the stride remains locked to actual distance travelled.
-            if stepping && citizen.anim != CitizenAnim::Walk {
-                citizen.gait = locomotion::beat_offset(entity.id.0, 1.0);
-            }
-            let tick = locomotion::tick_stride(
-                citizen.gait,
-                citizen.settle,
-                sample,
-                dt,
-                walk.frames,
-                stride,
-            );
+            // Depart from the foot that was down on the last stop.
+            let tick = if stepping && citizen.anim != CitizenAnim::Walk {
+                locomotion::start_stride(citizen.gait)
+            } else {
+                locomotion::tick_stride(
+                    citizen.gait,
+                    citizen.settle,
+                    sample,
+                    dt,
+                    walk.frames,
+                    stride,
+                )
+            };
             citizen.gait = tick.phase;
             citizen.settle = tick.settle;
             anim = match tick.gait {
@@ -1380,16 +1387,29 @@ fn animate_citizen(
         }
     }
 
+    let transition = if citizen.kind == UnitType::Citizen {
+        work_transition(citizen.anim, anim, citizen.clock, dt, looks)
+    } else {
+        None
+    };
+    if let Some((pose, _)) = transition {
+        anim = pose;
+    }
     let sheet = looks.shown(anim);
     // A missing sheet can temporarily borrow another animation. Never run
     // the axe choreography on that stand-in, or on the later eras' saws.
     let axe = anim == CitizenAnim::Chop && sheet.frames == AXE_POSES;
     let cutting =
         axe && foe.is_none() && state.is_some_and(|c| c.activity == CitizenActivity::Working);
+    let from_kneel = matches!(citizen.anim, CitizenAnim::Kneel | CitizenAnim::DrillKneel)
+        && matches!(anim, CitizenAnim::Saw | CitizenAnim::Mine);
     let entered = anim != citizen.anim || (struck && anim == CitizenAnim::Attack);
     if entered {
         citizen.anim = anim;
-        if opted && (phased_beat(anim) || (anim == CitizenAnim::Walk && stride.is_none())) {
+        if from_kneel {
+            // The end of the descent is the first pose of the work loop.
+            citizen.clock = 0.0;
+        } else if opted && (phased_beat(anim) || (anim == CitizenAnim::Walk && stride.is_none())) {
             let frames = if cutting { AXE_CYCLE } else { sheet.frames };
             let period = frames as f32 / sheet.fps.max(f32::MIN_POSITIVE);
             citizen.clock = locomotion::beat_offset(entity.id.0, period);
@@ -1402,7 +1422,16 @@ fn animate_citizen(
         }
     }
     let mut impact = None;
-    let frame = if cutting {
+    let frame = if let Some((_, clock)) = transition {
+        citizen.clock = clock;
+        ((clock * sheet.fps) as usize).min(sheet.frames - 1)
+    } else if from_kneel {
+        0
+    } else if let Some(attack) =
+        attack_frame.filter(|_| anim == CitizenAnim::Attack && looks.anim(CitizenAnim::Attack).here)
+    {
+        attack
+    } else if cutting {
         let before = (citizen.clock * sheet.fps) as usize;
         citizen.clock += dt;
         let after = (citizen.clock * sheet.fps) as usize;
@@ -1577,8 +1606,48 @@ fn mount_tint(kind: UnitType, era: u8, id: EntityId) -> Color {
     }
 }
 
+/// A move, fight, boarding order or new job interrupts standing up. A
+/// cancelled descent retraces only the poses that were actually played.
+fn work_transition(
+    previous: CitizenAnim,
+    requested: CitizenAnim,
+    clock: f32,
+    dt: f32,
+    looks: &crate::render::CitizenArt,
+) -> Option<(CitizenAnim, f32)> {
+    use CitizenAnim::{DrillKneel, Idle, Kneel, Mine, Saw};
+    if previous == requested {
+        return None;
+    }
+    let clip = match (requested, previous) {
+        (Saw, _) | (Idle, Saw | Kneel) => Kneel,
+        (Mine, _) | (Idle, Mine | DrillKneel) => DrillKneel,
+        _ => return None,
+    };
+    // Only the Industrial miner uses the kneeling drill. Skip missing
+    // transitions rather than playing an unrelated fallback backwards.
+    if !looks.has(clip) || !looks.anim(clip).here {
+        return None;
+    }
+    let sheet = looks.anim(clip);
+    let duration = sheet.frames as f32 / sheet.fps;
+    let current = (previous == clip).then_some(clock);
+    let time = kneel_time(current, requested == Idle, dt, duration)?;
+    Some((clip, time))
+}
+
+fn kneel_time(current: Option<f32>, standing_up: bool, dt: f32, duration: f32) -> Option<f32> {
+    if standing_up {
+        let next = current.unwrap_or(duration) - dt;
+        (next > 0.).then_some(next)
+    } else {
+        let next = current.map_or(0., |elapsed| elapsed + dt);
+        (next < duration).then_some(next)
+    }
+}
+
 /// Idle and work loops. Neighbours start at different points of the same
-/// cycle. Movement chooses its own start phase and attacks always start at zero.
+/// cycle. Movement and confirmed attacks choose their own start phase.
 fn phased_beat(anim: CitizenAnim) -> bool {
     matches!(
         anim,
@@ -1588,6 +1657,7 @@ fn phased_beat(anim: CitizenAnim) -> bool {
             | CitizenAnim::Sow
             | CitizenAnim::Reap
             | CitizenAnim::Saw
+            | CitizenAnim::Service
             | CitizenAnim::Hammer
     )
 }
@@ -1604,14 +1674,13 @@ fn builder_anim(citizen: EntityId, site: Option<EntityId>) -> CitizenAnim {
     }
 }
 
-/// How a citizen works at a workplace gathering `resource`: chopping wood,
-/// mining stone (or gold), and on a farm sowing while the crop grows and
-/// reaping it once it is ripe (`stage`, the field's season on this client).
+/// Pick the job from the resource. A farm also depends on its crop stage.
 fn work_anim(resource: Option<ResourceType>, stage: Option<FarmStage>) -> CitizenAnim {
     match resource {
         Some(ResourceType::Food) if stage == Some(FarmStage::Ripe) => CitizenAnim::Reap,
         Some(ResourceType::Food) => CitizenAnim::Sow,
         Some(ResourceType::Stone | ResourceType::Gold) => CitizenAnim::Mine,
+        Some(ResourceType::Oil) => CitizenAnim::Service,
         _ => CitizenAnim::Chop,
     }
 }
@@ -1808,7 +1877,7 @@ fn spawn_visual(
                     direction: facing,
                     heading: locomotion::heading_from_index(facing, bins),
                     bins,
-                    gait: 0.0,
+                    gait: locomotion::lead_foot(entity.id.0),
                     settle: 0.0,
                     clock,
                     last_grid: grid,
@@ -1819,8 +1888,7 @@ fn spawn_visual(
                     look,
                     next_look: None,
                     held: false,
-                    strikes: entity.combat.map_or(0, |c| c.strikes),
-                    contact: None,
+                    attacks: strikes::Playback::new(entity.combat),
                 },
                 root_sprite.clone(),
                 sheet.anchor,
@@ -2820,7 +2888,11 @@ mod tests {
     }
 
     #[test]
-    fn workers_chop_mine_sow_and_reap() {
+    fn workers_use_the_tools_for_their_resource() {
+        assert_eq!(
+            work_anim(Some(ResourceType::Oil), None),
+            CitizenAnim::Service
+        );
         assert_eq!(work_anim(Some(ResourceType::Wood), None), CitizenAnim::Chop);
         assert_eq!(
             work_anim(Some(ResourceType::Stone), None),

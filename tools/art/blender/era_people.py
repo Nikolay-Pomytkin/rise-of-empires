@@ -12,7 +12,7 @@ from kit import empty, ring, sphere, MeshBuilder
 import citizen_sculpt as sculpt
 from citizen_sculpt import _dye, _loft
 from medieval_people import Merchant, Scout, _beard, _locks
-from miniature_citizen import HEEL, TOE, _hermite
+from miniature_citizen import HEEL, TOE, _hermite, take_knee
 from stride_study import Runner
 
 
@@ -171,6 +171,10 @@ def costume(base, key):
             if not self.ready:
                 super().pose(anim, t)
                 return
+            if civilian and anim == "kneel":
+                return take_knee(self, t, "saw")
+            if civilian and industrial and anim == "drill_kneel":
+                return take_knee(self, t, "mine")
             p = self.performance
             p._reset_extras()
             self.load_pivot.matrix_basis = Matrix.Identity(4)

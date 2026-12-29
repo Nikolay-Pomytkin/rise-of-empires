@@ -77,7 +77,7 @@ class European(Runner):
     def pose(self, anim, t):
         super().pose(anim, t)
         for grip, relaxed in self.hands:
-            grip.hide_render = anim == "idle"
+            grip.hide_render = anim == "idle" or (anim == "kneel" and t == 0)
             relaxed.hide_render = not grip.hide_render
 
     def _drape(self, twist, lift):

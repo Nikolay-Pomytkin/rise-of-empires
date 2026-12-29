@@ -31,7 +31,7 @@ portrait pose. See `render_all.py`, "Eras".
 import math
 
 import bpy
-from mathutils import Euler, Vector
+from mathutils import Euler, Matrix, Vector
 
 import army
 import models
@@ -882,9 +882,15 @@ class ChariotBowman(army.Archer):
     def _ride(self, anim, t):
         s = math.sin(TAU * t)
         if anim == "attack":
-            self._set_legs(0.18, -0.18, spread=0.04, drop=0.02)
-            self._set_body(-0.02, 0.02, -0.75)
-            self._shoot(t, (0.48, -0.2, 1.16), (-0.1, 0.0, -0.2))
+            self._set_legs(0, 0, spread=.04)
+            self._shoot(t, (.546, -.16, 1.152), (-.16, .02, -.045), .45, feet=(-.106, .119))
+            # Turn out over the right rail to reload, keeping the stave
+            # and elbow clear of the driver's rein hand. Aim ahead again.
+            frame = 18 * (t % 1)
+            turn = -.60 * army._smooth(min(frame, 17-frame)/4)
+            self.body.matrix_basis = Matrix.Rotation(turn, 4, "Z") @ self.body.matrix_basis
+            if hasattr(self, "wrists"):
+                self.head.rotation_euler.z -= .7*turn
             return
         bob = 0.004 * s if anim == "idle" else 0.012 * abs(math.sin(2 * TAU * t))
         self._set_legs(0.08, -0.08, spread=0.04, drop=0.01)
@@ -1115,7 +1121,7 @@ class ChariotArcher:
             horse.pose("idle", t + 0.37 * i)
             if anim == "attack":
                 # Tossing their heads as the bow is loosed.
-                k = math.sin(math.pi * army._clamp((t % 1.0 - 0.5 - 0.06 * i) / 0.35, 0.0, 1.0))
+                k = math.sin(math.pi * army._clamp((t % 1.0 - 0.06 * i) / 0.35, 0.0, 1.0))
                 horse.neck.rotation_euler = (0, horse.neck.rotation_euler[1] - 0.18 * k, 0.05 * k * (1 if i else -1))
         angle = TAU * TURN * t if walk else 0.0
         for w in self.wheels:

@@ -276,6 +276,12 @@ MELEE_FOOT = {
     "infantry_ancient", "infantry_asian_ancient", "infantry_mediterranean_ancient",
     "infantry_romans", "infantry_greeks", "infantry_japanese", "infantry_spanish",
 }
+SWORD_RIDERS = {"cavalry", "cavalry_asian", "cavalry_mediterranean"}
+BOW_SHOTS = {
+    "archer", "archer_asian", "archer_mediterranean",
+    "mounted_archer", "mounted_archer_asian", "mounted_archer_mediterranean",
+    "mounted_archer_ancient",
+}
 SOLDIER_BOUNDS = ((-1.4, -1.4, 0.0), (1.4, 1.4, 2.0))
 MOUNTED_BOUNDS = ((-1.5, -1.5, 0.0), (1.5, 1.5, 2.3))
 # Siege engines (siege.py) roll and throw. They have no row render: on the
@@ -1143,6 +1149,18 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
         for action in ("mine", "sow", "reap", "saw", "hammer", "chop"):
             anims[action] = 18
             extra[action] = {"columns": 12}
+        # The same short transition plays backwards when standing up.
+        anims["kneel"] = 8
+        extra["kneel"] = {"fps": 24.0, "columns": 8}
+        if key == "citizen_industrial":
+            anims["drill_kneel"] = 8
+            extra["drill_kneel"] = {"fps": 24.0, "columns": 8}
+        if key in ("citizen_industrial", "citizen_modern"):
+            anims["service"] = 18
+            extra["service"] = {"fps": 27.0, "columns": 12}
+    if key in SWORD_RIDERS or key in BOW_SHOTS:
+        anims["attack"] = 18
+        extra["attack"] = {"columns": 12}
     if key in MELEE_FOOT:
         anims["attack"] = 18
         extra["attack"] = {"columns": 12 if key in ("infantry_japanese", "infantry_spanish") else 9}

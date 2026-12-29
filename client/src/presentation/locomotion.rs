@@ -199,43 +199,49 @@ pub(crate) fn nearest_plant(phase: f32) -> f32 {
     }
 }
 
-/// Within half a frame of a plant.
-pub(crate) fn near_plant(phase: f32, frames: usize) -> bool {
-    let phase = wrap_phase(phase);
-    let target = nearest_plant(phase);
-    let delta = if target == 0.0 {
-        phase.min(1.0 - phase)
-    } else {
-        (phase - target).abs()
-    };
-    delta * frames.max(1) as f32 <= 0.5
+/// Vary the initial lead foot without starting anyone in midair.
+pub(crate) fn lead_foot(entity: u64) -> f32 {
+    nearest_plant(beat_offset(entity, 1.0))
 }
 
-/// Move `phase` toward its nearer plant, at a rate that covers a quarter
-/// cycle within [`SETTLE_SECONDS`]. Returns `(phase, arrived)`.
-pub(crate) fn settle_toward_plant(phase: f32, dt: f32) -> (f32, bool) {
-    let phase = wrap_phase(phase);
-    let target = nearest_plant(phase);
-    let delta = if target == 0.0 {
-        let forward = 1.0 - phase;
-        let back = -phase;
-        if forward < phase {
-            forward
-        } else {
-            back
-        }
-    } else {
-        target - phase
-    };
-    if delta.abs() <= 1.0e-4 {
-        return (target, true);
+/// The first moving sample sets the foot down, even at a low frame rate.
+/// Subsequent samples advance from there by distance travelled.
+pub(crate) fn start_stride(phase: f32) -> Stride {
+    Stride {
+        phase: nearest_plant(phase),
+        settle: 0.0,
+        gait: Gait::Cycle,
     }
-    let rate = 0.25 / SETTLE_SECONDS;
-    let step = delta.signum() * rate * dt.max(0.0);
-    if step.abs() >= delta.abs() {
-        (target, true)
+}
+
+/// Finish the current step, never winding the legs back to the previous
+/// contact. Show the landing for one sample before switching to idle.
+fn finish_step(phase: f32, settle: f32, dt: f32, frames: usize) -> Stride {
+    let phase = wrap_phase(phase);
+    let plant = if phase < 0.5 { 0.0 } else { 0.5 };
+    if frame_in_cycle(phase, frames) == frame_in_cycle(plant, frames) {
+        return Stride {
+            phase: plant,
+            settle: 0.0,
+            gait: Gait::Rest,
+        };
+    }
+
+    // Use the usual quarter-cycle pace for a short finish. Only hurry a
+    // longer step enough to land within the same stopping time.
+    let next = plant + 0.5;
+    let remaining = SETTLE_SECONDS - settle;
+    // Five 20 ms samples can add up to just under 100 ms in f32.
+    let advanced = if dt + f32::EPSILON >= remaining {
+        next
     } else {
-        (wrap_phase(phase + step), false)
+        let rate = (0.25 / SETTLE_SECONDS).max((next - phase) / remaining);
+        (phase + rate * dt).min(next)
+    };
+    Stride {
+        phase: wrap_phase(advanced),
+        settle: (settle + dt).min(SETTLE_SECONDS),
+        gait: Gait::Settle,
     }
 }
 
@@ -267,30 +273,7 @@ pub(crate) fn tick_stride(
             settle,
             gait: Gait::Hold,
         },
-        Travel::Still | Travel::Jitter => {
-            if (near_plant(phase, frames) && settle <= 0.0) || settle >= SETTLE_SECONDS {
-                Stride {
-                    phase: nearest_plant(phase),
-                    settle: 0.0,
-                    gait: Gait::Rest,
-                }
-            } else {
-                let (phase, arrived) = settle_toward_plant(phase, dt);
-                if arrived {
-                    Stride {
-                        phase,
-                        settle: 0.0,
-                        gait: Gait::Rest,
-                    }
-                } else {
-                    Stride {
-                        phase,
-                        settle: settle + dt,
-                        gait: Gait::Settle,
-                    }
-                }
-            }
-        }
+        Travel::Still | Travel::Jitter => finish_step(phase, settle, dt, frames),
     }
 }
 
@@ -461,12 +444,82 @@ mod tests {
     }
 
     #[test]
-    fn halfway_between_plants_both_feet_settle_forward() {
+    fn departure_uses_a_planted_foot_and_keeps_it_after_an_interruption() {
+        let mut feet = [false; 2];
+        for id in 0..32 {
+            let start = start_stride(lead_foot(id));
+            assert_eq!(start.gait, Gait::Cycle);
+            assert_eq!(start.settle, 0.0);
+            assert!(start.phase == 0.0 || start.phase == 0.5);
+            feet[frame_in_cycle(start.phase, 16) / 8] = true;
+        }
+        assert_eq!(feet, [true, true]);
         assert_eq!(nearest_plant(0.25), 0.5);
         assert_eq!(nearest_plant(0.75), 0.0);
-        for phase in [0.25, 0.75] {
-            let (next, _) = settle_toward_plant(phase, 1.0 / 60.0);
-            assert!(next > phase);
+        for phase in [0.0, 0.5] {
+            assert_eq!(start_stride(phase).phase, phase);
+        }
+    }
+
+    #[test]
+    fn every_stop_displays_the_next_contact_without_reversing_or_taking_another_step() {
+        for fps in [15, 24, 30, 50, 60, 90, 100, 120, 144] {
+            let dt = 1.0 / fps as f32;
+            let limit = (SETTLE_SECONDS * fps as f32).ceil() as usize;
+            for sample in 0..1024 {
+                let mut phase = sample as f32 / 1024.0;
+                let mut settle = 0.0;
+                let first = frame_in_cycle(phase, 16);
+                let landing = (8 - first % 8) % 8;
+                let mut shown = 0;
+                let mut ticks = 0;
+                loop {
+                    let tick = tick_stride(phase, settle, Travel::Still, dt, 16, 2.25);
+                    if tick.gait == Gait::Rest {
+                        assert_eq!(shown, landing, "missing contact at {sample}, {fps} fps");
+                        assert_eq!(tick.phase, ((first + landing) % 16) as f32 / 16.0);
+                        break;
+                    }
+                    assert_eq!(tick.gait, Gait::Settle);
+                    ticks += 1;
+                    assert!(ticks <= limit, "late stop at {sample}, {fps} fps");
+                    let offset = (frame_in_cycle(tick.phase, 16) + 16 - first) % 16;
+                    assert!(
+                        (shown..=landing).contains(&offset),
+                        "step at {sample}, {fps} fps"
+                    );
+                    shown = offset;
+                    phase = tick.phase;
+                    settle = tick.settle;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_partial_stop_holds_through_a_pause_or_correction_then_resumes_in_place() {
+        let dt = 1.0 / 60.0;
+        for phase in [0.2, 0.7] {
+            let stopping = tick_stride(phase, 0.0, Travel::Jitter, dt, 16, 2.25);
+            assert_eq!(stopping.gait, Gait::Settle);
+            assert!(stopping.phase > phase);
+            for (travel, time) in [(Travel::Still, 0.0), (Travel::Discontinuity, dt)] {
+                let held = tick_stride(stopping.phase, stopping.settle, travel, time, 16, 2.25);
+                assert_eq!(held.gait, Gait::Hold);
+                assert_eq!(held.phase, stopping.phase);
+                assert_eq!(held.settle, stopping.settle);
+            }
+            let resumed = tick_stride(
+                stopping.phase,
+                stopping.settle,
+                moved(0.05, dt),
+                dt,
+                16,
+                2.25,
+            );
+            assert_eq!(resumed.gait, Gait::Cycle);
+            assert_eq!(resumed.settle, 0.0);
+            assert_eq!(resumed.phase, advance_gait(stopping.phase, 0.05, 2.25));
         }
     }
 

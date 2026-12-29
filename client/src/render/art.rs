@@ -264,6 +264,9 @@ pub enum CitizenAnim {
     Sow,
     Reap,
     Saw,
+    Kneel,
+    DrillKneel,
+    Service,
     Hammer,
     Row,
     Sail,
@@ -282,9 +285,9 @@ pub enum CitizenAnim {
 
 impl CitizenAnim {
     /// A new town can put its citizens straight to work building.
-    const FIRST_ORDERS: [Self; 4] = [Self::Idle, Self::Walk, Self::Saw, Self::Hammer];
+    const FIRST_ORDERS: [Self; 5] = [Self::Idle, Self::Walk, Self::Kneel, Self::Saw, Self::Hammer];
 
-    const ALL: [CitizenAnim; 17] = [
+    const ALL: [CitizenAnim; 20] = [
         CitizenAnim::Idle,
         CitizenAnim::Walk,
         CitizenAnim::Chop,
@@ -292,6 +295,9 @@ impl CitizenAnim {
         CitizenAnim::Sow,
         CitizenAnim::Reap,
         CitizenAnim::Saw,
+        CitizenAnim::Kneel,
+        CitizenAnim::DrillKneel,
+        CitizenAnim::Service,
         CitizenAnim::Hammer,
         CitizenAnim::Row,
         CitizenAnim::Sail,
@@ -304,7 +310,7 @@ impl CitizenAnim {
         CitizenAnim::Wreck,
     ];
     /// What every citizen sheet must have.
-    const CITIZEN: [CitizenAnim; 8] = [
+    const CITIZEN: [CitizenAnim; 9] = [
         CitizenAnim::Idle,
         CitizenAnim::Walk,
         CitizenAnim::Chop,
@@ -312,6 +318,7 @@ impl CitizenAnim {
         CitizenAnim::Sow,
         CitizenAnim::Reap,
         CitizenAnim::Saw,
+        CitizenAnim::Kneel,
         CitizenAnim::Hammer,
     ];
 
@@ -324,6 +331,9 @@ impl CitizenAnim {
             CitizenAnim::Sow => "sow",
             CitizenAnim::Reap => "reap",
             CitizenAnim::Saw => "saw",
+            CitizenAnim::Kneel => "kneel",
+            CitizenAnim::DrillKneel => "drill_kneel",
+            CitizenAnim::Service => "service",
             CitizenAnim::Hammer => "hammer",
             CitizenAnim::Row => "row",
             CitizenAnim::Sail => "sail",
@@ -1594,13 +1604,20 @@ impl ArtAssets {
             BuildingType::Farm => CitizenAnim::Sow,
             BuildingType::LumberCamp => CitizenAnim::Chop,
             BuildingType::Mine => CitizenAnim::Mine,
+            BuildingType::OilWell => CitizenAnim::Service,
             BuildingType::Dockyard => CitizenAnim::Row,
             _ => return,
         };
         if let Some(look) = self.wardrobe.worn(UnitType::Citizen, culture, era) {
-            let layers = &look.anim(job).layers;
-            self.sheets
-                .expect_job(layers.base.id(), layers.team.as_ref().map(Handle::id));
+            for pose in std::iter::once(job)
+                .chain((job == CitizenAnim::Mine).then_some(CitizenAnim::DrillKneel))
+            {
+                if look.has(pose) {
+                    let layers = &look.anim(pose).layers;
+                    self.sheets
+                        .expect_job(layers.base.id(), layers.team.as_ref().map(Handle::id));
+                }
+            }
         }
     }
 
@@ -4515,7 +4532,10 @@ mod tests {
         assert_eq!(resolved_directions(clip, look.directions), 8, "{path}");
         let grid = clip_grid(clip, look.directions).unwrap();
         assert!(
-            matches!((frames, grid), (12, (12, 8)) | (18, (12, 12) | (9, 16))),
+            matches!(
+                (frames, grid),
+                (8, (8, 8)) | (12, (12, 8)) | (18, (12, 12) | (9, 16))
+            ),
             "{path} {grid:?}"
         );
 
@@ -4533,11 +4553,39 @@ mod tests {
     }
 
     #[test]
+    fn riders_and_bowmen_keep_the_same_attack_duration() {
+        let manifest: Manifest = ron::from_str(MANIFEST).unwrap();
+        for base in ["cavalry", "archer", "mounted_archer"] {
+            for suffix in ["", "_asian", "_mediterranean"] {
+                check_person_clip(
+                    &manifest.units[&format!("{base}{suffix}")],
+                    "attack",
+                    18,
+                    27.0,
+                );
+            }
+        }
+        check_person_clip(
+            &manifest.units["mounted_archer_ancient"],
+            "attack",
+            18,
+            27.0,
+        );
+    }
+
+    #[test]
     fn citizen_idle_and_work_keep_their_timing_across_all_eras() {
         let manifest: Manifest = ron::from_str(MANIFEST).unwrap();
         assert_eq!(1 + manifest.citizens.len(), 8);
         for look in std::iter::once(&manifest.citizen).chain(manifest.citizens.values()) {
             check_person_clip(look, "idle", 12, 12.0);
+            check_person_clip(look, "kneel", 8, 24.0);
+            if look.sheet.contains("industrial") {
+                check_person_clip(look, "drill_kneel", 8, 24.0);
+            }
+            if look.sheet.contains("industrial") || look.sheet.contains("modern") {
+                check_person_clip(look, "service", 18, 27.0);
+            }
             // Keep the duration of each original eight-frame loop.
             for (name, old_fps) in [
                 ("mine", 11.0),

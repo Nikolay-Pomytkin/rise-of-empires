@@ -65,6 +65,7 @@ pub fn build_spot(site: (f32, f32), footprint: u32, builder: (f32, f32)) -> (f32
 /// Where the worker in `slot` stands at a workplace, and what they face.
 ///
 /// - Farm: in the field, facing along it.
+/// - Oil well: on the deck around the seep, facing the equipment.
 /// - Lumber camp and mine: where the workplace's claim for the slot says,
 ///   right beside their own tree or mountain peak, facing it (see
 ///   [`shared::claim_nodes`]: a spot they can walk to).
@@ -82,6 +83,20 @@ pub fn work_spot(
         BuildingType::LumberCamp | BuildingType::Mine => NodeClaim::spots(claims)
             .nth(slot as usize)
             .unwrap_or(((bx, bz), (bx + 1.0, bz))),
+        BuildingType::OilWell => {
+            // Stand on the two near edges of the three-tile deck, clear
+            // of the solid seep. Spread the five stations across x - z
+            // so the crew stays visible in front of the derrick.
+            let stations = [
+                ((-1.2, -0.15), (-0.65, 0.0)),  // winding wheel
+                ((-0.35, -1.2), (-0.35, -0.6)), // front trestle
+                ((-1.2, 0.75), (-0.6, 0.6)),    // left trestle
+                ((0.45, -1.2), (0.75, -0.75)),  // pitch jars
+                ((-1.2, -1.2), (-0.8, -0.8)),   // casks
+            ];
+            let ((x, z), (fx, fz)) = stations[slot as usize % stations.len()];
+            ((bx + x, bz + z), (bx + fx, bz + fz))
+        }
         _ => {
             // In the field, side by side as the camera sees it: the first
             // two at about the same depth (x + z), a tile and a half apart

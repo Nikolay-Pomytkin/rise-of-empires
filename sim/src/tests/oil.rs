@@ -99,6 +99,47 @@ fn an_oil_well_waits_for_the_industrial_age_and_pumps_oil_into_storage() {
 }
 
 #[test]
+fn a_full_oil_crew_reaches_five_distinct_stations_facing_the_gear() {
+    use super::economy::spawn_citizen;
+
+    let (mut runtime, layout) = rich_runtime(12345);
+    let site = find_site(&runtime, &layout, BuildingType::OilWell, |_, _| true);
+    let (bx, bz) = (site.0 as f32, site.1 as f32);
+    let def = runtime.building_def(BuildingType::OilWell).unwrap().clone();
+    let well = spawn_finished(&mut runtime, &def, ME, (bx, bz));
+    let (sx, sz) = layout.start;
+    let mut crew = layout.citizens;
+    for dx in [-1.0, 1.0] {
+        crew.push(spawn_citizen(&mut runtime, ME, (sx + dx, sz + 4.0)));
+    }
+    runtime.enqueue_commands(vec![command(
+        1,
+        0,
+        GameCommand::Work {
+            entities: crew,
+            building: well,
+        },
+    )]);
+    step(&mut runtime, 20 * 30);
+
+    let mut across = Vec::new();
+    for worker in &snapshot(&runtime).entities {
+        let Some(citizen) = worker.citizen.as_ref().filter(|c| c.building == Some(well)) else {
+            continue;
+        };
+        assert_eq!(citizen.activity, CitizenActivity::Working);
+        let [x, _, z] = worker.position;
+        let [fx, fz] = citizen.facing.unwrap();
+        assert!(distance(fx, fz, bx, bz) < distance(x, z, bx, bz));
+        assert!(x + z < bx + bz, "worker hidden behind the derrick");
+        across.push(x - z);
+    }
+    assert_eq!(across.len(), 5);
+    across.sort_by(f32::total_cmp);
+    assert!(across.windows(2).all(|p| p[1] - p[0] > 0.35), "{across:?}");
+}
+
+#[test]
 fn a_refinery_boosts_the_wells_on_its_citys_lands_beyond_the_city() {
     use super::economy::{finish_at_nearest_site, researched};
     let (mut runtime, layout) = rich_runtime(12345);
