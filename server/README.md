@@ -60,6 +60,12 @@ The existing events table holds these reports without a schema migration.
 Older clients still contribute their original fields. The new breakdowns
 start with the first updated clients and cannot be reconstructed from old saves.
 
+**Gameplay & Balance → Match exits & building placement** uses starts in the selected period, once per reporting player in a match. Reports are joined by installation, run and match number, even in multiplayer. Only evidence received within the period counts. A decision or resignation takes precedence over an exit action, then a linked panic or fatal page or graphics error. A plain `left` has unknown cause. A missing end can include active matches. Errors without a match number stay in Performance. Choosing Skip tutorial leaves the match running, so the skip count overlaps the outcomes.
+
+Progress and end reports carry cumulative counts. Each building group and reason uses the highest count seen, up to 255 per player start. One reporting player can encounter multiple rejections. An issued order can still fail in the simulation. Samples can be missing, and the first rejection can trigger one, so coverage can favor matches with a rejection. Compare counts among sampled starts with that limitation in mind.
+
+These fields extend existing JSON event kinds. Older servers accept the reports but discard the new fields. Update the server first to retain them. There is no database migration or multiplayer version change.
+
 Under **Gameplay & Balance → Gameplay activity** in `/stats`, three views show different populations.
 
 - **Features** counts each non-tutorial match once among matches with a feature sample. Clients check their own units and technology once per game second and at the result. Progress and end reports carry the accumulated flags. A saved state can already contain a feature and a brief action can escape sampling. Multiplayer combines all reporting players in the filter. A nuclear draw is a match-wide observation.

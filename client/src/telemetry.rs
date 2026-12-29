@@ -21,8 +21,8 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use protocol::history::{map_label, opening_label};
 use protocol::telemetry::{
-    clean_text, label, Event, Report, EVENTS_PATH, INSTALL_LEN, MAX_ERROR_MESSAGE, MAX_TEXT,
-    SESSION_LEN,
+    clean_text, label, Event, Interactions, MatchExit, PlacementOutcome, Report, EVENTS_PATH,
+    INSTALL_LEN, MAX_ERROR_MESSAGE, MAX_TEXT, SESSION_LEN,
 };
 use shared::{AiDifficulty, PlayerStatus, VictoryCondition, WorldSnapshot};
 
@@ -67,7 +67,10 @@ pub struct TelemetryPlugin;
 impl Plugin for TelemetryPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Telemetry>()
-            .add_systems(Update, (keep_install_id, report).chain());
+            .add_systems(Update, keep_install_id)
+            // Observe after pointer input, the menu actions and the privacy
+            // switch, including the last frame before Exit to desktop.
+            .add_systems(Last, report);
     }
 }
 
@@ -136,6 +139,11 @@ struct OpenMatch {
     /// Union of observations so short-lived features survive until the
     /// next scheduled report. Never inspect the entity list every frame.
     observed: u32,
+    interactions: Interactions,
+    /// Flush the first refusal in each group and Skip without waiting
+    /// for the first minute. Later attempts ride on normal samples.
+    changed: bool,
+    exit: Option<MatchExit>,
     sampled_at: Option<u32>,
     last_age: u8,
     last_render_scale_x100: u16,
@@ -189,10 +197,25 @@ impl OpenMatch {
         }
     }
 
+    fn progress(&self, fps: u16) -> Event {
+        Event::MatchProgress {
+            number: self.number,
+            played: self.played as u32,
+            clock: self.last_clock,
+            age: self.last_age,
+            fps,
+            render_scale_x100: self.last_render_scale_x100,
+            observed: Some(self.observed),
+            interactions: Some(self.interactions.clone()),
+        }
+    }
+
     fn end_left(&mut self) -> Event {
         Event::MatchEnd {
             number: self.number,
             result: "left".to_owned(),
+            exit: self.exit.filter(|_| !self.resigned),
+            interactions: Some(self.interactions.clone()),
             observed: Some(self.observed),
             classic_win: String::new(),
             played: self.played as u32,
@@ -416,6 +439,9 @@ impl Telemetry {
                 steps: 0,
                 last_clock: scene.clock(),
                 observed: 0,
+                interactions: Interactions::default(),
+                changed: false,
+                exit: None,
                 sampled_at: None,
                 last_age: scene.age,
                 last_render_scale_x100: scene.render_scale_x100,
@@ -462,6 +488,8 @@ impl Telemetry {
             events.push(Event::MatchEnd {
                 number: open.number,
                 result: result.to_owned(),
+                exit: None,
+                interactions: Some(open.interactions.clone()),
                 classic_win: scene.classic_win(),
                 played: open.played as u32,
                 clock: scene.clock(),
@@ -473,19 +501,57 @@ impl Telemetry {
                 observed: Some(open.observed),
                 match_id: open.match_id.clone(),
             });
+        } else if open.exit.is_some() {
+            open.ended = true;
+            events.push(open.end_left());
         } else if open.played as u32 >= open.next_mark {
             open.next_mark = next_mark(open.played as u32);
-            events.push(Event::MatchProgress {
-                number: open.number,
-                played: open.played as u32,
-                clock: scene.clock(),
-                age: scene.age,
-                fps: open.take_fps(),
-                render_scale_x100: scene.render_scale_x100,
-                observed: Some(open.observed),
-            });
+            let fps = open.take_fps();
+            events.push(open.progress(fps));
+        } else if open.changed {
+            // Leave the FPS measurement and its reporting schedule alone.
+            events.push(open.progress(0));
         }
+        open.changed = false;
         events
+    }
+
+    fn active_number(&self) -> Option<u32> {
+        self.open.as_ref().filter(|m| !m.ended).map(|m| m.number)
+    }
+
+    pub fn leave(&mut self, exit: MatchExit) {
+        if let Some(open) = self.open.as_mut().filter(|m| !m.ended) {
+            open.exit.get_or_insert(exit);
+        }
+    }
+
+    pub fn skip_tutorial(&mut self) {
+        if let Some(open) = self.open.as_mut().filter(|m| !m.ended) {
+            open.changed |= !open.interactions.skipped_tutorial;
+            open.interactions.skipped_tutorial = true;
+        }
+    }
+
+    pub fn placement(&mut self, building: shared::BuildingType, outcome: PlacementOutcome) {
+        let Some(open) = self.open.as_mut().filter(|m| !m.ended) else {
+            return;
+        };
+        let attempts = match building {
+            shared::BuildingType::LumberCamp => &mut open.interactions.lumber_camp,
+            shared::BuildingType::Mine => &mut open.interactions.mine,
+            _ => &mut open.interactions.other,
+        };
+        open.changed |= outcome != PlacementOutcome::Issued
+            && attempts.keys().all(|&key| key == PlacementOutcome::Issued);
+        let count = attempts.entry(outcome).or_default();
+        *count = count.saturating_add(1);
+        // A quick retry and then closing the tab can fit entirely between
+        // timer ticks. Refresh the local snapshot without sending a beacon.
+        #[cfg(all(target_arch = "wasm32", not(test)))]
+        {
+            self.last_unload_at = f32::NEG_INFINITY;
+        }
     }
 
     /// Queue an event from the rest of the client. Sent when reports are
@@ -495,7 +561,11 @@ impl Telemetry {
             return;
         }
         match event {
-            Event::ClientError { source, message } => {
+            Event::ClientError {
+                source,
+                message,
+                number,
+            } => {
                 if self.errors_sent >= MOST_ERRORS {
                     return;
                 }
@@ -515,7 +585,11 @@ impl Telemetry {
                 }
                 self.last_error = Some((source.clone(), message.clone()));
                 self.errors_sent += 1;
-                self.queued.push(Event::ClientError { source, message });
+                self.queued.push(Event::ClientError {
+                    source,
+                    message,
+                    number,
+                });
             }
             Event::Lobby {
                 action,
@@ -551,6 +625,11 @@ impl Telemetry {
         self.queue_event(Event::ClientError {
             source: source.to_owned(),
             message: message.to_owned(),
+            number: if source == "graphics" {
+                self.active_number()
+            } else {
+                None
+            },
         });
     }
 
@@ -561,17 +640,31 @@ impl Telemetry {
     /// Reports were switched off: forget the match and say nothing of it.
     /// And take a new id for the run, so that if they are switched on
     /// again, nothing ties what is sent then to what was sent before.
-    fn hush(&mut self) {
+    pub fn hush(&mut self) {
         if !std::mem::replace(&mut self.quiet, true) {
             self.open = None;
             self.session = random_hex(SESSION_LEN / 8);
             self.queued.clear();
+            #[cfg(all(not(target_arch = "wasm32"), not(test)))]
+            if let Some((_, cancelled)) = self.outbox.worker.take() {
+                // Dropping the sender alone would drain the backlog.
+                cancelled.store(true, Ordering::Release);
+            }
             self.errors_sent = 0;
             self.last_error = None;
             self.held_launch = None;
             self.launch_wait = 0;
             clear_panic_context();
             clear_unload_snapshot();
+            #[cfg(all(target_arch = "wasm32", not(test)))]
+            if let Some(window) = web_sys::window() {
+                // Stored settings can lag behind this frame or fail to save.
+                let _ = js_sys::Reflect::set(
+                    &window,
+                    &"__riseTelemetryUrl".into(),
+                    &wasm_bindgen::JsValue::NULL,
+                );
+            }
         }
     }
 }
@@ -663,6 +756,7 @@ fn report(
     settings: Res<Settings>,
     state: Res<State<GameState>>,
     session: NonSend<SimSession>,
+    pending: NonSend<crate::save_load::PendingLoad>,
     setup: Res<GameSetupData>,
     tutorial: Res<Tutorial>,
     mut campaign: ResMut<crate::conquest::Conquest>,
@@ -740,6 +834,12 @@ fn report(
         telemetry.queue_event(Event::Campaign { action, turn });
     }
     let device_hash = Some(account.key_hash_hex());
+    // A successful load from Pause (including a Conquest checkpoint)
+    // replaces this match. A failed load leaves no pending session.
+    if in_match && pending.0.is_some() {
+        telemetry.leave(MatchExit::Load);
+    }
+    let mut events = telemetry.observe(scene.as_ref(), time.delta_secs());
     record_panic_context(
         events_url(DEFAULT_SERVER_URL).as_deref().unwrap_or(""),
         install,
@@ -747,13 +847,13 @@ fn report(
         env!("CARGO_PKG_VERSION"),
         platform(),
         device_hash.as_deref(),
+        telemetry.active_number(),
     );
 
     let gpu = gpu_name(adapter.as_deref());
     let cores = cpu_cores();
     let render_scale = settings.render_scale.label().to_ascii_lowercase();
     let attribution = launch_attribution();
-    let mut events = telemetry.observe(scene.as_ref(), time.delta_secs());
     events.extend(telemetry.take_queued());
 
     let mut send = Vec::new();
@@ -780,11 +880,12 @@ fn report(
         }
     }
 
-    let mut match_start = false;
-    let mut match_end = false;
+    let mut refresh = false;
     for event in send {
-        match_start |= matches!(event, Event::MatchStart { .. });
-        match_end |= matches!(event, Event::MatchEnd { .. });
+        refresh |= matches!(
+            event,
+            Event::MatchStart { .. } | Event::MatchProgress { .. }
+        );
         let report = Report {
             install: install.to_owned(),
             session: telemetry.session.clone(),
@@ -806,8 +907,7 @@ fn report(
         install,
         device_hash.as_deref(),
         time.elapsed_secs(),
-        match_start,
-        match_end,
+        refresh,
     );
 }
 
@@ -961,31 +1061,23 @@ fn refresh_unload_snapshot(
     install: &str,
     device_hash: Option<&str>,
     elapsed: f32,
-    match_start: bool,
-    match_end: bool,
+    refresh: bool,
 ) {
     #[cfg(not(all(target_arch = "wasm32", not(test))))]
     {
-        let _ = (
-            telemetry,
-            install,
-            device_hash,
-            elapsed,
-            match_start,
-            match_end,
-        );
+        let _ = (telemetry, install, device_hash, elapsed, refresh);
     }
     #[cfg(all(target_arch = "wasm32", not(test)))]
     {
         publish_events_url();
-        if match_end || telemetry.open.as_ref().map_or(true, |open| open.ended) {
+        if telemetry.active_number().is_none() {
             clear_unload_snapshot();
             return;
         }
         let Some(open) = telemetry.open.as_ref() else {
             return;
         };
-        let due = match_start || elapsed - telemetry.last_unload_at >= UNLOAD_EVERY;
+        let due = refresh || elapsed - telemetry.last_unload_at >= UNLOAD_EVERY;
         if !due {
             return;
         }
@@ -998,20 +1090,8 @@ fn refresh_unload_snapshot(
             version: env!("CARGO_PKG_VERSION").to_owned(),
             platform: platform().to_owned(),
             device_hash: device_hash.map(str::to_owned),
-            event: Event::MatchEnd {
-                number: open.number,
-                result: "left".to_owned(),
-                played: open.played as u32,
-                clock: open.last_clock,
-                age: open.last_age,
-                fps: 0,
-                console: open.console,
-                resigned: open.resigned,
-                render_scale_x100: open.last_render_scale_x100,
-                observed: Some(open.observed),
-                classic_win: String::new(),
-                match_id: open.match_id.clone(),
-            },
+            // Pagehide can be followed by pageshow. It proves no outcome.
+            event: open.progress(0),
         };
         if report.validate().is_err() {
             return;
@@ -1084,19 +1164,21 @@ struct PanicContext {
     version: String,
     platform: String,
     device_hash: Option<String>,
+    number: Option<u32>,
 }
 
 static PANIC_CONTEXT: Mutex<Option<PanicContext>> = Mutex::new(None);
 
 /// Remember enough of this run to send one [`Event::ClientError`] from the
 /// panic hook. Cleared when reports are off.
-pub fn record_panic_context(
+fn record_panic_context(
     url: &str,
     install: &str,
     session: &str,
     version: &str,
     platform: &str,
     device_hash: Option<&str>,
+    number: Option<u32>,
 ) {
     let Ok(mut slot) = PANIC_CONTEXT.lock() else {
         return;
@@ -1108,6 +1190,7 @@ pub fn record_panic_context(
         version: version.to_owned(),
         platform: platform.to_owned(),
         device_hash: device_hash.map(str::to_owned),
+        number,
     });
 }
 
@@ -1130,7 +1213,7 @@ pub fn hook_panics() {
         let first = !PANICKED.swap(true, Ordering::Relaxed);
         if first {
             let message = clean_text(&info.to_string(), MAX_ERROR_MESSAGE);
-            let reported = send_panic_report(&message);
+            let reported = send_panic_report();
             tell_page_of_panic(&message, reported);
         }
         previous(info);
@@ -1143,15 +1226,15 @@ pub fn hook_panics() {
 
 /// One best-effort POST of the panic. Never panics: a failure here is
 /// dropped. Says whether there was a report to send.
-fn send_panic_report(message: &str) -> bool {
-    let ctx = match PANIC_CONTEXT.lock() {
+fn send_panic_report() -> bool {
+    let ctx = match PANIC_CONTEXT.try_lock() {
         Ok(slot) => slot.clone(),
         Err(_) => None,
     };
     let Some(ctx) = ctx else {
         return false;
     };
-    if ctx.url.is_empty() || !is_install_id(&ctx.install) || message.is_empty() {
+    if ctx.url.is_empty() || !is_install_id(&ctx.install) {
         return false;
     }
     let report = Report {
@@ -1162,7 +1245,9 @@ fn send_panic_report(message: &str) -> bool {
         device_hash: ctx.device_hash,
         event: Event::ClientError {
             source: "panic".to_owned(),
-            message: message.to_owned(),
+            // A panic payload may contain arbitrary application data.
+            message: "Rust panic".to_owned(),
+            number: ctx.number,
         },
     };
     if report.validate().is_err() {
@@ -1220,7 +1305,7 @@ fn post_panic(_url: &str, _body: &str) {}
 #[derive(Default)]
 struct Outbox {
     #[cfg(all(not(target_arch = "wasm32"), not(test)))]
-    worker: Option<std::sync::mpsc::Sender<String>>,
+    worker: Option<(std::sync::mpsc::Sender<String>, std::sync::Arc<AtomicBool>)>,
     #[cfg(test)]
     sent: Vec<Report>,
 }
@@ -1239,19 +1324,20 @@ impl Outbox {
                 return;
             };
             let (sender, receiver) = std::sync::mpsc::channel::<String>();
+            let cancelled = std::sync::Arc::new(AtomicBool::new(false));
+            let stop = cancelled.clone();
             let started = std::thread::Builder::new()
                 .name("usage reports".to_owned())
-                .spawn(move || deliver(&url, receiver));
+                .spawn(move || deliver(&url, receiver, &stop));
             match started {
-                Ok(_) => self.worker = Some(sender),
+                Ok(_) => self.worker = Some((sender, cancelled)),
                 Err(err) => {
                     debug!("Could not start sending usage reports: {err}");
                     return;
                 }
             }
         }
-        if let Some(worker) = &self.worker {
-            // The thread only ends with the game.
+        if let Some((worker, _)) = &self.worker {
             let _ = worker.send(report.to_json());
         }
     }
@@ -1274,7 +1360,7 @@ impl Outbox {
 /// Send each report as it comes, until the game ends. After a few failures
 /// in a row (no network, no server) the rest are let go unsent.
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
-fn deliver(url: &str, reports: std::sync::mpsc::Receiver<String>) {
+fn deliver(url: &str, reports: std::sync::mpsc::Receiver<String>, cancelled: &AtomicBool) {
     const GIVE_UP_AFTER: u32 = 3;
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(5)))
@@ -1284,6 +1370,9 @@ fn deliver(url: &str, reports: std::sync::mpsc::Receiver<String>) {
         .into();
     let mut failures = 0;
     for report in reports {
+        if cancelled.load(Ordering::Acquire) {
+            return;
+        }
         if failures >= GIVE_UP_AFTER {
             continue;
         }
@@ -1352,6 +1441,108 @@ mod tests {
             console_changes: 0,
             resigned: false,
         }
+    }
+
+    impl Telemetry {
+        pub(crate) fn test_match() -> Self {
+            let mut reports = Self::default();
+            let playing = snapshot(40, PlayerStatus::Playing);
+            reports.observe(Some(&scene(7, &default(), &playing, "skirmish")), 0.);
+            reports
+        }
+
+        pub(crate) fn test_interactions(&self) -> &Interactions {
+            &self.open.as_ref().unwrap().interactions
+        }
+    }
+
+    #[test]
+    fn only_a_chosen_exit_is_intentional_and_a_result_takes_priority() {
+        let setup = SkirmishSetup::default();
+        let playing = snapshot(40, PlayerStatus::Playing);
+        let at = scene(7, &setup, &playing, "tutorial");
+        let mut reports = Telemetry::default();
+        reports.observe(Some(&at), 0.);
+        // Pagehide can resume. Losing the scene or socket proves no intent.
+        assert!(matches!(
+            reports.open.as_ref().unwrap().progress(0),
+            Event::MatchProgress { .. }
+        ));
+        reports.push_error("ws_error", "Lost connection");
+        assert!(matches!(
+            reports.take_queued()[..],
+            [Event::ClientError { number: None, .. }]
+        ));
+        assert!(matches!(
+            reports.observe(None, 0.)[..],
+            [Event::MatchEnd { exit: None, .. }]
+        ));
+        for exit in [
+            MatchExit::Menu,
+            MatchExit::Desktop,
+            MatchExit::Load,
+            MatchExit::PartComplete,
+        ] {
+            reports.observe(Some(&at), 0.);
+            reports.leave(exit);
+            let events = reports.observe(Some(&at), 0.);
+            assert!(matches!(events.as_slice(), [Event::MatchEnd {
+                exit: Some(action), interactions: Some(sample), ..
+            }] if *action == exit && !sample.skipped_tutorial));
+            assert_eq!(reports.active_number(), None);
+            assert!(reports.observe(None, 0.).is_empty());
+        }
+        reports.observe(Some(&at), 0.);
+        reports.leave(MatchExit::Menu);
+        let won = snapshot(40, PlayerStatus::Won);
+        let events = reports.observe(Some(&scene(7, &setup, &won, "tutorial")), 0.);
+        assert!(
+            matches!(events.as_slice(), [Event::MatchEnd { exit: None, result, .. }] if result == "won")
+        );
+    }
+
+    #[test]
+    fn skip_and_first_refusals_are_prompt_bounded_and_forgotten_on_opt_out() {
+        use shared::BuildingType::{LumberCamp, Mine};
+        use PlacementOutcome::{NeedsResource, Occupied};
+        let setup = SkirmishSetup::default();
+        let playing = snapshot(40, PlayerStatus::Playing);
+        let at = scene(7, &setup, &playing, "tutorial");
+        let mut reports = Telemetry::default();
+        reports.observe(Some(&at), 0.);
+        reports.skip_tutorial();
+        let events = reports.observe(Some(&at), 0.);
+        assert!(matches!(events.as_slice(), [Event::MatchProgress {
+            number: 1, interactions: Some(sample), ..
+        }] if sample.skipped_tutorial));
+        reports.skip_tutorial();
+        assert!(reports.observe(Some(&at), 0.).is_empty());
+        for building in [LumberCamp, Mine] {
+            reports.placement(building, NeedsResource);
+            assert_eq!(kinds(&reports.observe(Some(&at), 0.)), ["match_progress"]);
+            for _ in 0..300 {
+                reports.placement(building, Occupied);
+                assert!(reports.observe(Some(&at), 0.).is_empty());
+            }
+        }
+        assert_eq!(reports.test_interactions().mine[&Occupied], 255);
+        reports.push_error("graphics", "The graphics failed");
+        assert!(matches!(
+            reports.take_queued()[..],
+            [Event::ClientError {
+                number: Some(1),
+                ..
+            }]
+        ));
+        reports.leave(MatchExit::Menu);
+        reports.hush();
+        reports.skip_tutorial();
+        reports.placement(Mine, Occupied);
+        reports.leave(MatchExit::Desktop);
+        assert!(reports.open.is_none() && reports.active_number().is_none());
+        reports.quiet = false;
+        assert_eq!(kinds(&reports.observe(Some(&at), 0.)), ["match_start"]);
+        assert_eq!(reports.test_interactions(), &Interactions::default());
     }
 
     #[test]

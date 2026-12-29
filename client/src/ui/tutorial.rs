@@ -455,6 +455,7 @@ pub fn track_tutorial(
 
 #[allow(clippy::too_many_arguments)]
 pub fn ui_tutorial(
+    mut telemetry: ResMut<crate::telemetry::Telemetry>,
     mut contexts: EguiContexts,
     keyboard: Res<ButtonInput<KeyCode>>,
     mut tutorial: ResMut<Tutorial>,
@@ -494,6 +495,7 @@ pub fn ui_tutorial(
                 .map(|h| contexts.add_image(EguiTextureHandle::Weak(h.id())));
             let Ok(ctx) = contexts.ctx_mut() else { return };
             if cards::objective(ctx, &tutorial, &settings, sheet, picture) {
+                telemetry.skip_tutorial();
                 tutorial.phase = Phase::Over;
             }
             return;
@@ -507,21 +509,27 @@ pub fn ui_tutorial(
         .contains(painting.id())
         .then(|| contexts.add_image(EguiTextureHandle::Weak(painting.id())));
     let Ok(ctx) = contexts.ctx_mut() else { return };
-    let Some(choice) = page
-        .show(ctx, scene, sheet, picture)
-        .or_else(|| page.shortcut(&keyboard))
-    else {
+    let button = page.show(ctx, scene, sheet, picture);
+    let Some(choice) = button.or_else(|| page.shortcut(&keyboard)) else {
         return;
     };
     tutorial.painting = None;
     match (page, choice) {
         (Page::Finished(_), Choice::Primary) => tutorial.next_part(),
         (Page::Finished(_), Choice::Secondary) => {
+            telemetry.leave(protocol::telemetry::MatchExit::PartComplete);
             next_state.set(GameState::MainMenu);
             tutorial.phase = Phase::Over;
         }
         (_, Choice::Primary) => tutorial.phase = Phase::Goals,
-        (_, Choice::Secondary) => tutorial.phase = Phase::Over,
+        (_, Choice::Secondary) => {
+            // Esc also dismisses the welcome card. Only count activation
+            // of the labeled Skip tutorial button as an explicit choice.
+            if button.is_some() {
+                telemetry.skip_tutorial();
+            }
+            tutorial.phase = Phase::Over;
+        }
     }
 }
 

@@ -9,6 +9,7 @@ use bevy_egui::{EguiContexts, EguiTextureHandle};
 use crate::game_state::GameState;
 use crate::save_load::{SaveFrom, SaveGameEvent, SaveReport, AUTOSAVE_MINUTES};
 use crown::{Action, Menu, Mode};
+use protocol::telemetry::MatchExit;
 
 /// How long the line saying a quick save was made stays, in seconds.
 const NOTE_SECONDS: f32 = 4.0;
@@ -80,7 +81,10 @@ pub fn ui_pause_menu(
     setup: Res<crate::game_state::GameSetupData>,
     mut session: bevy::ecs::system::NonSendMut<crate::session::SimSession>,
     mut history: ResMut<super::ProfileScreen>,
-    roster: Res<crate::session::MatchRoster>,
+    (roster, mut telemetry): (
+        Res<crate::session::MatchRoster>,
+        ResMut<crate::telemetry::Telemetry>,
+    ),
     images: Res<Assets<Image>>,
 ) {
     // A match on a server goes on behind this menu, and is the server's to
@@ -111,6 +115,7 @@ pub fn ui_pause_menu(
     // How the Quick Save button's save went.
     if let Some(went) = report.quick.take() {
         if campaign.leaving() && went.is_ok() {
+            telemetry.leave(MatchExit::Menu);
             next_state.set(GameState::MainMenu);
             return;
         }
@@ -191,10 +196,13 @@ pub fn ui_pause_menu(
         Action::Leave => {
             if let Some(entry) = replay {
                 history.open_after_match(entry);
+            } else {
+                telemetry.leave(MatchExit::Menu);
             }
             next_state.set(GameState::MainMenu);
         }
         Action::Exit => {
+            telemetry.leave(MatchExit::Desktop);
             exit.write(AppExit::Success);
         }
     }

@@ -325,7 +325,10 @@ pub fn handle_pointer(
     art_loading: Res<crate::render::MatchArtLoading>,
     tips: Res<crate::ui::Tips>,
     fog: Option<Res<crate::fog::FogOfWar>>,
-    settings: Res<crate::settings::Settings>,
+    (settings, mut telemetry): (
+        Res<crate::settings::Settings>,
+        Option<ResMut<crate::telemetry::Telemetry>>,
+    ),
 ) {
     let keys = &settings.keys;
     let tapped = |action| keys.just_pressed(action, &keyboard);
@@ -614,6 +617,19 @@ pub fn handle_pointer(
     }
 
     if mouse.just_pressed(MouseButton::Left) {
+        use protocol::telemetry::PlacementOutcome;
+        let order = |issued| {
+            if issued {
+                PlacementOutcome::Issued
+            } else {
+                PlacementOutcome::QueueFull
+            }
+        };
+        let mut attempt = |building, outcome| {
+            if let Some(reports) = telemetry.as_deref_mut().filter(|_| settings.share_usage) {
+                reports.placement(building, outcome);
+            }
+        };
         // A wall: the first click is where it starts on the border, the
         // second where it ends.
         if placement.placing == Some(BuildingType::Wall) {
@@ -641,7 +657,8 @@ pub fn handle_pointer(
                                 from: [start.0, start.1],
                                 to: [end.0, end.1],
                             };
-                            give(&mut session, wall, shift);
+                            let issued = give(&mut session, wall, shift);
+                            attempt(BuildingType::Wall, order(issued));
                             placement.wall_from = None;
                             if shift {
                                 input_state.again = Some(InHand::Building(BuildingType::Wall));
@@ -649,10 +666,14 @@ pub fn handle_pointer(
                                 placement.placing = None;
                             }
                         } else {
+                            attempt(BuildingType::Wall, PlacementOutcome::Wall);
                             session.feedback.refuse();
                         }
                     }
-                    (_, None) => session.feedback.refuse(),
+                    (_, None) => {
+                        attempt(BuildingType::Wall, PlacementOutcome::Wall);
+                        session.feedback.refuse();
+                    }
                 }
             }
             return;
@@ -662,15 +683,14 @@ pub fn handle_pointer(
                 // Same rules the sim enforces; a refused site keeps placement
                 // open so the player can pick another spot.
                 let step = crate::render::placement_step(&session, Some(building), grid);
-                if crate::render::placement_problem(
+                if let Some((outcome, _)) = crate::render::placement_check(
                     &session,
                     selection.active_player,
                     building,
                     step,
                     fog.as_deref(),
-                )
-                .is_some()
-                {
+                ) {
+                    attempt(building, outcome);
                     session.feedback.refuse();
                     return;
                 }
@@ -681,7 +701,8 @@ pub fn handle_pointer(
                     grid_x: step.x,
                     grid_z: step.y,
                 };
-                give(&mut session, site, shift);
+                let issued = give(&mut session, site, shift);
+                attempt(building, order(issued));
                 if shift {
                     // Its builders stay selected for the next.
                     input_state.order_press = true;

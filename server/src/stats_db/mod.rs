@@ -10,7 +10,7 @@
 
 pub mod analytics;
 mod gameplay;
-pub use gameplay::{CampaignStat, GameplayActivity};
+pub use gameplay::{CampaignStat, DropOff, GameplayActivity};
 pub mod records;
 
 use std::collections::{BTreeSet, HashMap};
@@ -509,6 +509,7 @@ pub struct GameplayResponse {
     pub empire_leaders: Vec<EmpireLeaderRow>,
     pub rules: RulesBreakdown,
     pub activity: GameplayActivity,
+    pub drop_off: DropOff,
     pub campaign: Vec<CampaignStat>,
     pub ages: Vec<AgeRow>,
     pub authoritative_pvp: Vec<AuthBalanceRow>,

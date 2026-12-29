@@ -2228,6 +2228,7 @@ fn match_progress(number: u32, fps: u16) -> protocol::telemetry::Event {
         age: 1,
         fps,
         observed: None,
+        interactions: None,
         render_scale_x100: 0,
     }
 }
@@ -3076,6 +3077,185 @@ async fn audience_keeps_the_long_tail_in_its_denominators() {
 
 #[tokio::test]
 #[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
+async fn gameplay_counts_drop_off_per_player_with_evidence_in_the_period() {
+    use protocol::telemetry::{Event, Interactions, MatchExit, PlacementOutcome::*};
+    use rise_server::events::Store;
+    use rise_server::stats_db::{gameplay, QueryFilter, ResolvedExclusions};
+
+    let scratch = Scratch::new("drop_off").await;
+    let server = start_keeping(&scratch).await;
+    let store = Store::new(&scratch.url()).unwrap();
+    store.prepare().await.unwrap();
+    let install = hex32('a');
+    let session = session_hex('a');
+    let now = rise_server::unix_now();
+    let at = now - 10;
+    let start =
+        |number, mode| match_start(number, mode, "open", 1, 1, "easy", "capital", "british", "");
+    let end = |number, exit, interactions| Event::MatchEnd {
+        number,
+        result: "left".into(),
+        played: 20,
+        clock: 20,
+        age: 1,
+        fps: 60,
+        console: false,
+        resigned: false,
+        render_scale_x100: 100,
+        match_id: String::new(),
+        classic_win: String::new(),
+        observed: None,
+        exit,
+        interactions,
+    };
+    let panic = |number| Event::ClientError {
+        source: "panic".into(),
+        message: "Rust panic".into(),
+        number,
+    };
+    let sample = Interactions {
+        skipped_tutorial: true,
+        lumber_camp: [(Issued, 1), (NeedsResource, 2), (Occupied, 1)].into(),
+        mine: [(OutsideBorders, 1)].into(),
+        ..Default::default()
+    };
+    let mut earlier = match_progress(1, 0);
+    if let Event::MatchProgress { interactions, .. } = &mut earlier {
+        *interactions = Some(Interactions {
+            lumber_camp: [(NeedsResource, 1)].into(),
+            ..Default::default()
+        });
+    }
+    for n in 1..=5 {
+        keep_event(&store, at, &install, &session, start(n, "tutorial")).await;
+    }
+    let menu = end(1, Some(MatchExit::Menu), Some(sample));
+    // Exercise the same writer, validation and ingestion path as a game.
+    let json = telemetry_report(&install, &session, menu.clone(), None).to_json();
+    assert!(
+        post_report(server.addr, &json.replace("occupied", "free_text"))
+            .await
+            .contains("400")
+    );
+    assert!(post_report(server.addr, &json).await.contains("204"));
+    for event in [
+        start(1, "tutorial"),
+        menu,
+        earlier,
+        end(
+            2,
+            Some(MatchExit::PartComplete),
+            Some(Interactions::default()),
+        ),
+        panic(Some(3)),
+        panic(Some(3)),     // Same match, two reports.
+        end(4, None, None), // A legacy "left" provides no cause.
+        match_progress(5, 0),
+        panic(None), // An unlinked error cannot explain this match.
+        Event::ClientError {
+            source: "ws_error".into(),
+            message: "Disconnected".into(),
+            number: None,
+        },
+        panic(Some(99)), // No start.
+    ] {
+        keep_event(&store, at, &install, &session, event).await;
+    }
+    // Skirmishes in this same session and a resolved, resumed game.
+    for n in [6, 7] {
+        let mut event = start(n, "skirmish");
+        if let Event::MatchStart {
+            quick_battle,
+            rules,
+            ..
+        } = &mut event
+        {
+            *quick_battle = n == 6;
+            *rules = Some(Default::default());
+        }
+        keep_event(&store, at, &install, &session, event).await;
+    }
+    let mut draw = end(6, None, Some(Interactions::default()));
+    if let Event::MatchEnd { result, .. } = &mut draw {
+        *result = "draw".into();
+    }
+    for event in [
+        draw,
+        end(6, None, None),
+        panic(Some(6)),
+        end(7, Some(MatchExit::Load), None),
+    ] {
+        keep_event(&store, at, &install, &session, event).await;
+    }
+    keep_event(&store, at, &hex32('b'), &session, start(3, "tutorial")).await;
+    // Lookback metadata and future errors must not affect this period.
+    keep_event(
+        &store,
+        now - 32 * 86400,
+        &install,
+        &session,
+        start(8, "tutorial"),
+    )
+    .await;
+    keep_event(&store, at, &install, &session, match_progress(8, 30)).await;
+    keep_event(&store, now + 3600, &install, &session, panic(Some(5))).await;
+
+    let (status, _, body) = stats_json(
+        server.addr,
+        "GET",
+        "/stats/api/gameplay?days=7&refresh=1",
+        &[("Authorization", &basic(STATS_TOKEN))],
+        "",
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let modes = &body["drop_off"]["modes"];
+    assert_eq!(modes["quick_battle"]["decided"], 1);
+    assert_eq!(modes["quick_battle"]["fatal"], 0);
+    assert_eq!(modes["custom"]["intentional"], 1);
+    assert_eq!(modes["tutorial"]["starts"], 6);
+    assert_eq!(modes["tutorial"]["missing_end"], 2);
+
+    let mut filter = QueryFilter::from_params(&Default::default(), rise_server::unix_now());
+    filter.mode = Some("tutorial".into());
+    let excluded = ResolvedExclusions {
+        installs: vec![hex32('b')],
+        ..Default::default()
+    };
+    let data = gameplay(store.pool(), &filter, &excluded, &Default::default())
+        .await
+        .unwrap()
+        .drop_off;
+    assert_eq!(data.modes.len(), 1);
+    let t = &data.modes["tutorial"];
+    assert_eq!((t.starts, t.sampled, t.skipped), (5, 2, 1));
+    assert_eq!(
+        (
+            t.intentional,
+            t.part_complete,
+            t.fatal,
+            t.unexplained,
+            t.missing_end
+        ),
+        (1, 1, 1, 1, 1)
+    );
+    let camp = &data.placements["lumber_camp"];
+    assert_eq!((camp.attempts, camp.rejected, camp.affected), (4, 3, 1));
+    assert_eq!(camp.reasons["needs_resource"], 2);
+    assert_eq!(data.placements["mine"].reasons["outside_borders"], 1);
+    filter.mode = Some("skirmish".into());
+    let data = gameplay(store.pool(), &filter, &excluded, &Default::default())
+        .await
+        .unwrap()
+        .drop_off;
+    assert!(data.placements.is_empty() && !data.modes.contains_key("tutorial"));
+    drop(store);
+    drop(server);
+    scratch.remove().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
 async fn gameplay_merges_observations_and_keeps_board_actions_separate() {
     use protocol::telemetry::{observed, CampaignAction, Event};
     use rise_server::events::Store;
@@ -3139,6 +3319,8 @@ async fn gameplay_merges_observations_and_keeps_board_actions_separate() {
             match_id: id,
             classic_win: "wonders".into(),
             observed: Some(observed::SILO | observed::LAUNCH),
+            exit: None,
+            interactions: None,
         },
     )
     .await;
@@ -3401,6 +3583,7 @@ async fn stats_sql_accuracy_and_exclusions() {
             detail: String::new(),
         },
         Event::ClientError {
+            number: None,
             source: "webgl".to_owned(),
             message: "context lost".to_owned(),
         },
