@@ -168,6 +168,7 @@ class Hoplite(army.Infantry):
     GRIP_WALK = 0.8
     GRIP_FIGHT = 0.95  # overhand, a little behind the balance
     SHIELD = 0.3
+    SHIELD_GRIP = .05
 
     def __init__(self, culture="european", mounted=False):
         self.anc = mats()
@@ -298,14 +299,16 @@ class Hoplite(army.Infantry):
             self._spear_at((0.13 - 0.04 * s, -0.22, 0.9 + bob), -1.25, 0.0, self.GRIP_WALK)
             self._shield_at((0.2, 0.24, 0.85 + bob), 0.6)
         elif anim == "attack":
-            guard = {"hand": (0.02, -0.2, 1.3), "pitch": 0.12, "yaw": 0.08, "lean": 0.05, "turn": 0.0, "drop": 0.03}
-            back = {"hand": (-0.16, -0.22, 1.34), "pitch": 0.06, "yaw": 0.04, "lean": -0.06, "turn": -0.3, "drop": 0.045}
-            out = {"hand": (0.38, -0.12, 1.2), "pitch": 0.2, "yaw": 0.1, "lean": 0.22, "turn": 0.3, "drop": 0.06}
-            k = _keys([(0.0, guard), (0.25, back), (0.36, back), (0.47, out), (0.62, out)], t)
-            self._set_legs(0.32, -0.32, drop=k["drop"])
-            self._set_body(-k["drop"], k["lean"], k["turn"])
-            self._spear_at(k["hand"], k["pitch"], k["yaw"], self.GRIP_FIGHT, pole=(-0.25, -0.6, 1.6))
-            self._shield_at((0.27, 0.17, 0.92), 0.3)
+            # Keep the shaft outside the helmet. Let the shield fall away
+            # as the point comes down over its rim.
+            self._thrust(army._melee_keys([
+                (0, dict(body=(.597,0,.052,-.15), shaft=(.092,-.264,1.275,.091,.09), shield=(.29,.222,.883,.4))),
+                (.26, dict(body=(.57,-.06,-.052,-.4), shaft=(-.19,-.296,1.333,.03,.065), shield=(.388,.17,.965,.2))),
+                (.37, dict(body=(.558,-.005,.085,-.23), shaft=(.013,-.298,1.296,.088,.087), shield=(.396,.215,.93,.3))),
+                (.50, dict(body=(.544,.096,.242,.165), shaft=(.585,-.215,1.158,.192,.12), shield=(.339,.315,.814,.64))),
+                (.58, dict(body=(.535,.11,.27,.232), shaft=(.652,-.188,1.108,.215,.13), shield=(.308,.346,.781,.69))),
+                (.79, dict(body=(.574,.023,.114,-.078), shaft=(.213,-.269,1.224,.133,.102), shield=(.358,.249,.895,.44))),
+            ], t), (-.15, -1.22, .47))
 
 
 # The slinger -------------------------------------------------------------------

@@ -29,6 +29,15 @@ python3 tools/art/blender/falls.py target/legion-falls infantry_romans
 python3 tools/art/roster_review.py target/roster.html --check
 ```
 
+The [slow-motion comparison](../../docs/human-motion.png) shows the old and new worker and infantry poses. Each row plays one complete cycle in the same time.
+
+Before baking changes to arms or weapons, check all worker and foot melee poses, including the midpoints and the loop seam. These checks run without rendering.
+
+```sh
+blender -b --factory-startup --threads 1 --python-exit-code 1 -P tools/art/blender/test_citizen_work.py
+blender -b --factory-startup --threads 1 --python-exit-code 1 -P tools/art/blender/test_melee.py
+```
+
 ### Casualties
 
 After changing a person or mounted rig, bake the one-shot clips in a fresh output folder. The Blender step skips already completed headings by rig, so remove the changed rig's raw subfolder before reusing a folder. Keep every rig in this folder when packing the complete index.
@@ -183,7 +192,8 @@ The art aims to look like photographs of models: real proportions, real material
   - Ancient and Medieval workers use the shoulder chop and double cut in `blender/woodcutting.py`. The leading hand slides down the handle as the head accelerates. Both clips start at contact. The client plays three 16-frame swings and one 24-frame double cut at 12.5 fps, with a different starting point per worker. The second bite is ten frames after the first. Run `blender -b --factory-startup --python-exit-code 1 -P tools/art/blender/check_woodcutting.py` to check grip, foot placement and blade contact on all six rigs.
   - `mine` brings a pickaxe down overhead, rock chips bursting where it lands; `sow` throws seed from a bag on the hip in wide sweeps; `reap` mows with a scythe, chaff flying off the blade. The client picks by the workplace's resource, and on a farm by its season (`presentation::work_anim`).
   - Each tool is its own object on a path of its own (`woodcutting.stroke`, `_mine_at`, `_sow_at`, `_reap_at`), and the hands follow it by IK; the props and the bits thrown (`_specks`) are parented to the citizen, so they turn with them, and show only in their own animation (`Citizen.kits`).
-- **Soldiers** retain the original job poses in `blender/army.py` and use the foot solver during a jog. Riders share a ground-space trot solver with the shorter-striding chariot team. The two legs of a diagonal pair support the moving body together. The solver accounts for body pitch before bending the leg at the knee or hock.
+  - Citizen idle uses 12 poses per second. Work loops other than the double cut use 18 poses at the original duration. Aim each grip at the centre of the closed hand. `Citizen._work_arm` accounts for the distance from wrist to palm when it bends the elbow.
+- **Soldiers** use the foot solver during a jog. Early infantry attack with planted feet and 18 poses at 27 fps. Each thrust or cut lasts two thirds of a second. Wide thrusts pack into nine columns, overhead cuts and raised pikes into twelve. Riders share a ground-space trot solver with the shorter-striding chariot team. The two legs of a diagonal pair support the moving body together. The solver accounts for body pitch before bending the leg at the knee or hock.
 - **The heavy warship** (`blender/galleon.py`, `Galleon`), one look for every culture: a three-masted galleon broader and taller than the war galley it outranks, with a high two-tier stern castle following the hull's lines (side windows, a lit stern gallery, gilt rails, three lanterns), a forecastle and beakhead under a long raked bowsprit, team courses under canvas topsails on the fore and main masts, a team lateen on the mizzen, a team rubbing strake and gilt-framed team panels along the waist, a pennant at every masthead and the team ensign. It has the warship's `idle` (sails slack) and `sail` (sails full, pitching, a wake), and the warship's settings in `post.py` with a wider ring. Its era looks are each a bigger ship than that era's warship:
   - Antiquity (`blender/ancient_navy.py`: `WarGalley`, built on the trireme's rig): a beamy ochre-red galley with two banks of long oars, a covered fighting deck behind a bulwark of team panels and shields, a tall fighting tower forward and a lower one aft, a big team mainsail and a small foresail on a foremast raked over the bow, a bronze ram and volute, and a tall stern fan over a team canopy.
   - Industrial (`blender/industrial_navy.py`: `Dreadnought`, on the ironclad's hull, wake, flags and smoke): a grey steel battleship with three big turret houses (the second raised over the first) with team roof bands, a stepped bridge and conning tower, a tall tripod mast with a spotting top, two broad funnels with team bands, smoking, and boats amidships.

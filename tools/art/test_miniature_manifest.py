@@ -153,6 +153,28 @@ class ManifestTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "grid size"):
                 read()
 
+    def test_more_work_and_attack_poses_keep_the_original_duration(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(post, "ASSETS", tmp):
+            frames = Path(tmp) / "citizen"
+            frames.mkdir()
+            info = {
+                "size": (16, 16), "anchor": (8, 5), "grid": (4, 2), "directions": 8,
+                "animations": {"mine": 18, "attack": 18, "chop": 40},
+                "animation_extra": {
+                    "mine": {"columns": 12}, "attack": {"columns": 9},
+                    "chop": {"columns": 16, "fps": 12.5},
+                },
+                "shadow": False,
+            }
+            for anim, count in info["animations"].items():
+                for f in range(count):
+                    stem = frames / f"{anim}_grid0_{f}"
+                    Image.new("RGBA", (64, 32), "white").save(str(stem) + ".png")
+                    Image.new("RGBA", (64, 32)).save(str(stem) + "_mask.png")
+            clips = post.citizen_sheets(tmp, "citizen", info, 1, 3)["animations"]
+            for anim, seconds in (("mine", 8/11), ("attack", 8/12), ("chop", 40/12.5)):
+                self.assertAlmostEqual(clips[anim]["frames"] / clips[anim]["fps"], seconds)
+
     def test_numbers_keep_a_decimal(self):
         self.assertEqual(post.fmt_num(12), "12.0")
         self.assertEqual(post.fmt_num(2), "2.0")

@@ -271,6 +271,11 @@ CITIZEN_BOUNDS = ((-1.0, -1.0, 0.0), (1.0, 1.0, 1.85))
 CITIZEN_SCALE = 0.85
 
 SOLDIER_ANIMS = {"idle": 6, "walk": 8, "attack": 8, "row": 8}
+MELEE_FOOT = {
+    "infantry", "infantry_asian", "infantry_mediterranean",
+    "infantry_ancient", "infantry_asian_ancient", "infantry_mediterranean_ancient",
+    "infantry_romans", "infantry_greeks", "infantry_japanese", "infantry_spanish",
+}
 SOLDIER_BOUNDS = ((-1.4, -1.4, 0.0), (1.4, 1.4, 2.0))
 MOUNTED_BOUNDS = ((-1.5, -1.5, 0.0), (1.5, 1.5, 2.3))
 # Siege engines (siege.py) roll and throw. They have no row render: on the
@@ -1129,6 +1134,18 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
             anim_directions["sail"] = 16
             anims["sail"] = 12
             extra["sail"] = {"fps": 12.0}
+    # More samples over the same action. 18 poses × 8 views fill a 12 × 12
+    # atlas. Wide thrusts fit at higher resolution in 9 × 16, while overhead
+    # cuts and raised pikes need the extra height per cell.
+    if key == "citizen" or key.startswith("citizen_"):
+        anims["idle"] = 12
+        extra["idle"] = {"fps": 12.0, "columns": 12}
+        for action in ("mine", "sow", "reap", "saw", "hammer", "chop"):
+            anims[action] = 18
+            extra[action] = {"columns": 12}
+    if key in MELEE_FOOT:
+        anims["attack"] = 18
+        extra["attack"] = {"columns": 12 if key in ("infantry_japanese", "infantry_spanish") else 9}
     if "chop" in anims and type(rig)._chop is woodcutting.chop:
         anims["chop"] = woodcutting.FRAMES
         extra["chop"] = {"fps": woodcutting.FPS, "columns": 16}

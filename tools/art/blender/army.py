@@ -18,9 +18,10 @@ Every rig is built at the origin facing +X, standing on Z = 0, and has a
 import math
 
 import bpy
-from mathutils import Euler, Vector
+from mathutils import Euler, Matrix, Vector
 
 from kit import MeshBuilder, box, cylinder, empty, paint, ring, sphere
+from miniature_citizen import _hermite
 from models import Citizen, M, rod, stretch
 
 
@@ -51,6 +52,28 @@ def _keys(keys, t):
                     out[name] = va + (vb - va) * e
             return out
     return dict(keys[0][1])
+
+
+def _melee_keys(keys, t):
+    """Periodic Hermite curves through the guard, strike and recovery.
+
+    Carry velocity through passing poses. Stop each channel only where it
+    reverses, so neither the hands nor the planted stance overshoot a key.
+    """
+    t %= 1
+    i = max(i for i, (time, _) in enumerate(keys) if time <= t)
+    (t0, a), (t1, b), (t2, c), (t3, d) = [keys[j % len(keys)] for j in range(i-1, i+3)]
+    before, span, after = (t1-t0) % 1, (t2-t1) % 1, (t3-t2) % 1
+    u = (t-t1) / span
+
+    def slope(x, y):
+        return 2*x*y/(x+y) if x*y > 0 else 0
+
+    def sample(w, x, y, z):
+        v = (y-x) / span
+        return _hermite(x, y, span*slope((x-w)/before, v), span*slope(v, (z-y)/after), u)
+
+    return {key: tuple(map(sample, a[key], b[key], c[key], d[key])) for key in b}
 
 
 def _show(obj, shown):
@@ -197,7 +220,7 @@ class _Armed(Citizen):
         """A rotation given in root coordinates, as seen from the body."""
         return (self.body.matrix_basis.to_3x3().inverted() @ Euler(euler).to_matrix()).to_euler()
 
-    def _ik(self, side, target, pole):
+    def _ik(self, side, target, pole, grip_axis=None):
         """Bend the arm on `side` (-1 right, 1 left) so the hand reaches
         `target`, the elbow bowing toward `pole`. Returns where the hand
         lands, in body coordinates."""
@@ -205,7 +228,12 @@ class _Armed(Citizen):
         s = Vector((0, self.SHOULDER_Y * side, self.SHOULDER_Z))
         t, pole = self._local(target), self._local(pole)
         d = t - s
-        a, b = self.UPPER, self.LOWER
+        # The fitted sculpt and legacy cylinders have different elbow pivots.
+        gripping = grip_axis is not None and hasattr(self, "wrists")
+        if gripping:
+            a, b = self.elbows[i].location.length, self.wrists[i].location.length
+        else:
+            a, b = self.UPPER, self.LOWER
         dist = _clamp(d.length, 0.05, a + b - 1e-4)
         n = d.normalized()
         cos_a = _clamp((a * a + dist * dist - b * b) / (2 * a * dist), -1.0, 1.0)
@@ -217,11 +245,38 @@ class _Armed(Citizen):
         elbow = s + n * a * cos_a + perp * a * math.sqrt(1 - cos_a * cos_a)
         u = (elbow - s).normalized()
         arm = self.arms[i]
-        arm.rotation_euler = (math.asin(_clamp(u.y, -1, 1)), math.atan2(-u.x, -u.z), 0)
         hand = s + n * dist
+        if gripping:
+            # Swing the sleeve cap without rolling it over the shoulder.
+            # The fingers close around local X. Turn the forearm to the
+            # handle, leaving only the final pitch for the wrist.
+            upper = Vector((0, 0, -1)).rotation_difference(u).to_matrix()
+            z = (elbow - hand).normalized()
+            y = z.cross(grip_axis).normalized()
+            forearm = Matrix((y.cross(z), y, z)).transposed()
+            arm.rotation_euler = upper.to_euler()
+            self.elbows[i].rotation_euler = (upper.transposed() @ forearm).to_euler()
+            self.wrists[i].rotation_euler = (0, -math.asin(_clamp(z.dot(grip_axis), -1, 1)), 0)
+            return hand
+        arm.rotation_euler = (math.asin(_clamp(u.y, -1, 1)), math.atan2(-u.x, -u.z), 0)
         f = arm.rotation_euler.to_matrix().inverted() @ (hand - elbow).normalized()
         self.elbows[i].rotation_euler = (math.asin(_clamp(f.y, -1, 1)), math.atan2(-f.x, -f.z), 0)
         return hand
+
+    def _strike(self, weapon, point, pitch, yaw, pole, roll=0, support=None):
+        weapon.rotation_euler = self._turn((roll, pitch, yaw))
+        axis = weapon.rotation_euler.to_matrix().col[0]
+        weapon.location = self._ik(-1, point, pole, axis)
+        if support is not None:
+            other = self.body.matrix_basis @ (weapon.location + support*axis)
+            # Lead with the left elbow so it clears the cuirass on a cross-body cut.
+            self._ik(1, other, (.5, .87, .38), axis)
+
+    def _shield_grip(self, point, yaw, offset=0):
+        self.shield.rotation_euler = self._turn((0, -.15, yaw))
+        frame = self.shield.rotation_euler.to_matrix()
+        hand = self._ik(1, point, (-.28, .65, .54), frame.col[1])
+        self.shield.location = hand + offset*frame.col[0]
 
     def _hold(self, pivot, hand, euler):
         """Put a held thing's pivot in the hand, turned `euler` (root
@@ -261,6 +316,7 @@ class Infantry(_Armed):
     SPEAR = 1.62  # butt to point
     GRIP_REST = 0.72  # where the hand holds it standing (from the butt)
     GRIP_FIGHT = 0.98  # and fighting, further up so the thrust stays short
+    SHIELD_GRIP = .03
 
     def _torso(self, m):
         b, team, k = self.body, m["team"], self.kit
@@ -332,6 +388,25 @@ class Infantry(_Armed):
         self._hold(self.spear, h, (0, pitch, yaw))
         self.shaft.location = (-grip, 0, 0)
 
+    def _thrust(self, pose, pole):
+        hip, shift, lean, turn = pose["body"]
+        self._sit(hip, lean, turn)
+        self.body.location.x += shift
+        # Keep both soles on the same patch of ground as weight passes
+        # from the rear leg to the bent front knee.
+        for i, foot in enumerate((-.215, .23)):
+            leg = self.legs[i]
+            leg.location = (shift, (-.09, .09)[i], hip)
+            thigh, knee = self._leg_to(foot-shift, -hip)
+            leg.rotation_euler = (0, thigh, 0)
+            self.knees[i].rotation_euler = (0, knee, 0)
+        if hasattr(self, "wrists"):
+            self.head.rotation_euler = (0, -.74*lean, -.85*turn)
+        shaft, shield = pose["shaft"], pose["shield"]
+        self._strike(self.spear, shaft[:3], shaft[3], shaft[4], pole)
+        self.shaft.location.x = -self.GRIP_FIGHT
+        self._shield_grip(shield[:3], shield[3], self.SHIELD_GRIP)
+
     def pose(self, anim, t):
         self._straighten()
         super().pose(anim, t)  # the boat, and rowing
@@ -355,14 +430,16 @@ class Infantry(_Armed):
             self._spear_at((0.13 - 0.04 * s, -0.22, 0.75 + bob), -1.33, 0.0, self.GRIP_REST)
             self._shield_at((0.16, 0.27, 0.82 + bob), 0.8)
         elif anim == "attack":
-            guard = {"hand": (0.16, -0.21, 0.9), "pitch": -0.12, "yaw": 0.1, "lean": 0.05, "turn": 0.0, "drop": 0.03}
-            back = {"hand": (-0.12, -0.24, 0.95), "pitch": -0.16, "yaw": 0.05, "lean": -0.05, "turn": -0.28, "drop": 0.045}
-            out = {"hand": (0.36, -0.1, 0.98), "pitch": 0.02, "yaw": 0.12, "lean": 0.22, "turn": 0.3, "drop": 0.05}
-            k = _keys([(0.0, guard), (0.25, back), (0.36, back), (0.47, out), (0.62, out)], t)
-            self._set_legs(0.3, -0.3, drop=k["drop"])
-            self._set_body(-k["drop"], k["lean"], k["turn"])
-            self._spear_at(k["hand"], k["pitch"], k["yaw"], self.GRIP_FIGHT)
-            self._shield_at((0.24, 0.2, 0.88), 0.3)
+            # Underarm thrust. The shield leads, then opens a lane for
+            # the point as the right shoulder comes through.
+            self._thrust(_melee_keys([
+                (0, dict(body=(.603,0,.07,-.12), shaft=(.213,-.264,.89,-.22,.10), shield=(.31,.21,.89,.36))),
+                (.26, dict(body=(.574,-.063,-.024,-.42), shaft=(-.06,-.307,.817,-.14,.08), shield=(.39,.18,.95,.23))),
+                (.36, dict(body=(.553,-.014,.082,-.26), shaft=(.063,-.316,.838,-.10,.11), shield=(.38,.22,.914,.32))),
+                (.50, dict(body=(.549,.093,.244,.20), shaft=(.592,-.214,.961,-.045,.14), shield=(.373,.318,.839,.61))),
+                (.58, dict(body=(.537,.105,.263,.25), shaft=(.658,-.184,.94,.012,.15), shield=(.357,.33,.812,.68))),
+                (.77, dict(body=(.572,.027,.121,-.07), shaft=(.302,-.255,.843,-.06,.12), shield=(.344,.249,.866,.43))),
+            ], t), (-.13, -1.04, 1.36))
 
     def _ride(self, anim, t):
         """Cavalry ride with sword and shield; see `Swordsman`."""

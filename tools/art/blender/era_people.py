@@ -151,13 +151,17 @@ def costume(base, key):
             # visible wrist and fingers separate from a long sleeve.
             if porter:
                 self.team = self.coat
+            elif industrial and civilian:
+                # The waistcoat stops at the shoulders. Roll the shirt
+                # sleeves up so the forearms read against the coat.
+                self.team = self.dress["shirt"]
             elif modern:
                 self.team = getattr(self, "dress", {}).get("tee", self.trouser)
             elif short:
                 self.team = _dye("raw linen", (.82,.658,.421), (.52,.304,.16))
             elif scout and industrial:
                 self.team = self.trouser
-            self.sleeve = self.team if porter or industrial or (modern and not civilian) else self.skin
+            self.sleeve = self.team if porter or ((industrial or modern) and not civilian) else self.skin
             sculpt.arms(self, m)
             if self.sleeve != self.skin:
                 for elbow in self.elbows:

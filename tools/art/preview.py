@@ -99,7 +99,8 @@ def main():
         k = density / clip["density"]
         d = d * clip["rows"] // 8
         img = compose("sprites/units/" + clip["path"] + "_{layer}.png", team)
-        img = img.crop((f*w, d*h, (f+1)*w, (d+1)*h))
+        row, col = divmod(d * clip["frames"] + f, clip["columns"])
+        img = img.crop((col*w, row*h, (col+1)*w, (row+1)*h))
         if k != 1.0:
             img = img.resize((round(w * k), round(h * k)), Image.LANCZOS)
         return img, clip["x"] * k, clip["y"] * k

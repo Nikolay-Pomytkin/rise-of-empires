@@ -980,8 +980,11 @@ def citizen_sheets(raw, key, info, ss, density, kuwahara=CITIZEN_KUWAHARA, shado
         fw = cw if anim_fit == 1.0 else max(1, int(cw * anim_fit))
         fh = ch if anim_fit == 1.0 else max(1, int(ch * anim_fit))
         rate = float(extra.get("fps", (fps or {}).get(anim, ANIM_FPS.get(anim, 10.0))))
-        # Wheeled rigs keep the duration of the original eight-frame loop.
-        if anim == "walk" and info.get("grid") and "fps" not in extra:
+        # These rates describe an eight-pose cycle. Denser sampling must
+        # leave the swing, work rhythm and wheel speed unchanged. Explicit
+        # timings (e.g. the long woodcutting sequence) take precedence.
+        if (anim in ("walk", "attack", "chop", "mine", "sow", "reap", "saw", "hammer")
+                and info.get("grid") and "fps" not in extra):
             rate *= count / 8
         for layer in ("base", "team", "silhouette") if outlined and anim != "fall" else ("base", "team"):
             sheet = np.zeros((fh * rows, fw * columns, 4))

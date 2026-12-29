@@ -43,7 +43,9 @@ import industrial
 from industrial_units import _brim, _dome
 from kit import MeshBuilder, box, cylinder, empty, paint, ring, sphere, tint
 from merchant import Merchant, _bundle, _lashing, _scales
-from models import BM, Citizen, _barrel, _crate, _root, _sack
+# Keep the base rig private. The era registry looks for Citizen in each
+# module and must find the worker defined in industrial_citizen.
+from models import BM, Citizen as _Citizen, _barrel, _crate, _root, _sack
 
 # Materials ---------------------------------------------------------------------
 
@@ -214,7 +216,7 @@ class _Laden(Merchant):
     def __init__(self):
         self.m = self._mats()
         self.coat = self.m["coat"]
-        Citizen.__init__(self, "european", boat=True)
+        _Citizen.__init__(self, "european", boat=True)
         m = self.m
         # His pack rides in the stern while he rows: clear the citizen's
         # stern thwart and the sack and keg on it (as the plain merchant).
