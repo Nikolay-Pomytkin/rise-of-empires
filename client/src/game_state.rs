@@ -4,7 +4,7 @@
 
 use bevy::prelude::*;
 use shared::{
-    AiDifficulty, EmpireId, LeaderId, MapKind, Opening, PlayerSetup, SkirmishSetup,
+    AiDifficulty, EmpireId, LeaderId, MapKind, Opening, PlayerSetup, Ruler, SkirmishSetup,
     VictoryCondition, MAX_AI_OPPONENTS,
 };
 
@@ -79,21 +79,34 @@ pub struct GameSetupData {
 pub struct Rolled {
     seed: u64,
     color: u8,
-    ruler: Option<PlayerSetup>,
+    choices: std::sync::Arc<[Ruler]>,
+    index: usize,
 }
 
 impl Rolled {
-    fn new(empires: &sim::EmpireData) -> Self {
+    fn new(empires: &sim::EmpireData, roll: u64) -> Self {
+        let choices = rulers(empires);
         Self {
             seed: random_u64(),
             color: (random_u64() % crate::render::TEAM_RGB.len() as u64) as u8,
-            ruler: random_setup(empires, random_u64()),
+            index: (roll % choices.len().max(1) as u64) as usize,
+            choices: choices.into(),
         }
     }
 
+    pub(crate) fn ruler(&self) -> Option<&Ruler> {
+        self.choices.get(self.index)
+    }
+
+    /// Browse in campaign order without changing the waiting map or colour.
+    pub(crate) fn cycle(&mut self, by: isize) {
+        self.index =
+            (self.index as isize + by).rem_euclid(self.choices.len().max(1) as isize) as usize;
+    }
+
     #[cfg(any(target_arch = "wasm32", test))]
-    pub fn seed(&self) -> u64 {
-        self.seed
+    pub fn preload_key(&self) -> (u64, usize) {
+        (self.seed, self.index)
     }
 }
 
@@ -205,25 +218,31 @@ impl GameSetupData {
         self.player_setup.is_some()
     }
 
-    /// Lead a random empire under one of its leaders, in a random colour, on
-    /// a new map, as a quick battle does. Keeps the current empire if there
-    /// are none.
+    /// A single roll for the title screen, the browser preload and the match.
+    pub(crate) fn quick_roll(&mut self, empires: &sim::EmpireData) -> &mut Rolled {
+        self.rolled
+            .get_or_insert_with(|| Rolled::new(empires, random_u64()))
+    }
+
+    /// Use the waiting quick battle, or roll one if there was no preview.
     pub fn choose_random_empire(&mut self, empires: &sim::EmpireData) {
         self.tutorial = false;
         self.quick_battle = true;
-        let rolled = self.rolled.take().unwrap_or_else(|| Rolled::new(empires));
+        let rolled = self
+            .rolled
+            .take()
+            .unwrap_or_else(|| Rolled::new(empires, random_u64()));
         (self.seed, self.color) = (rolled.seed, rolled.color);
-        if let Some(setup) = rolled.ruler {
-            self.selected_empire = Some(setup.empire.clone());
-            self.selected_leader = Some(setup.leader.clone());
-            self.player_setup = Some(setup);
+        if let Some(setup) = rolled.ruler() {
+            self.select_empire(setup.empire.clone());
+            self.select_leader(setup.leader.clone());
         }
     }
 
     /// The match Quick Battle will start.
     #[cfg(any(target_arch = "wasm32", test))]
     pub fn next_quick_battle(&mut self, empires: &sim::EmpireData) -> Self {
-        self.rolled.get_or_insert_with(|| Rolled::new(empires));
+        self.quick_roll(empires);
         let mut next = self.clone();
         next.choose_random_empire(empires);
         next
@@ -260,19 +279,17 @@ impl GameSetupData {
     }
 }
 
-/// The empire and leader `roll` picks: an empire, then one of its leaders,
-/// each equally likely. `None` if no empire has a leader.
-fn random_setup(empires: &sim::EmpireData, roll: u64) -> Option<PlayerSetup> {
-    let candidates: Vec<_> = empires
-        .all_empires()
+/// Empire name order, then each empire's leaders in their published order.
+pub(crate) fn rulers(data: &sim::EmpireData) -> Vec<Ruler> {
+    data.all_empires()
         .into_iter()
-        .filter(|empire| !empire.leaders.is_empty())
-        .collect();
-    let count = candidates.len() as u64;
-    let empire = candidates.get((roll % count.max(1)) as usize)?;
-    let leaders = empire.leaders.len() as u64;
-    let leader = &empire.leaders[((roll / count) % leaders) as usize];
-    Some(PlayerSetup::new(empire.id.clone(), leader.id.clone()))
+        .flat_map(|empire| {
+            empire.leaders.iter().map(|leader| Ruler {
+                empire: empire.id.clone(),
+                leader: leader.id.clone(),
+            })
+        })
+        .collect()
 }
 
 /// A fresh random number for choices outside the sim: a quick battle's
@@ -336,7 +353,8 @@ mod tests {
         let empires = sim::load_empire_data();
         let mut seen = std::collections::BTreeSet::new();
         for roll in 0..200u64 {
-            let setup = random_setup(&empires, roll).expect("an empire");
+            let rolled = Rolled::new(&empires, roll);
+            let setup = rolled.ruler().expect("an empire");
             // The leader belongs to the empire.
             assert!(empires
                 .get_leaders_for_empire(&setup.empire)
@@ -347,11 +365,40 @@ mod tests {
         let leaders: usize = empires.all_empires().iter().map(|e| e.leaders.len()).sum();
         assert_eq!(seen.len(), leaders);
         // No empires: nothing to pick.
-        assert!(random_setup(&sim::EmpireData::default(), 7).is_none());
+        assert!(Rolled::new(&sim::EmpireData::default(), 7)
+            .ruler()
+            .is_none());
 
         let mut data = GameSetupData::default();
         data.choose_random_empire(&empires);
         assert!(data.is_ready());
+    }
+
+    #[test]
+    fn browsing_wraps_through_every_ruler_and_only_changes_the_waiting_leader() {
+        let empires = sim::load_empire_data();
+        let mut data = GameSetupData::default();
+        let before = data.next_quick_battle(&empires);
+        let first = data.quick_roll(&empires).ruler().cloned();
+        let mut seen = std::collections::HashSet::new();
+        for _ in rulers(&empires) {
+            let roll = data.quick_roll(&empires);
+            assert!(seen.insert(roll.ruler().unwrap().clone()));
+            roll.cycle(1);
+        }
+        let roll = data.quick_roll(&empires);
+        assert_eq!(roll.ruler(), first.as_ref());
+        roll.cycle(-1);
+        let picked = roll.ruler().cloned();
+        assert_ne!(picked, first);
+        assert!(!data.is_ready() && !data.quick_battle);
+        let preview = data.next_quick_battle(&empires);
+        assert_eq!((preview.seed, preview.color), (before.seed, before.color));
+        data.choose_random_empire(&empires);
+        assert_eq!(data.skirmish_setup().rulers[0], picked);
+        assert_eq!(data.skirmish_setup(), preview.skirmish_setup());
+        assert_eq!((data.seed, data.color), (preview.seed, preview.color));
+        assert!(data.quick_battle && !data.tutorial && data.rolled.is_none());
     }
 
     #[test]

@@ -56,7 +56,7 @@ impl AssetLoader for FetchedLoader {
 #[derive(Clone, Copy, PartialEq)]
 struct Next {
     tutorial: bool,
-    quick_battle: Option<u64>,
+    quick_battle: Option<(u64, usize)>,
     map: MapKind,
     opening: Opening,
     opponents: u8,
@@ -66,7 +66,7 @@ impl Next {
     fn of(setup: &GameSetupData, settings: &Settings) -> Self {
         Self {
             tutorial: !settings.tutorial_offered,
-            quick_battle: setup.rolled.as_ref().map(|rolled| rolled.seed()),
+            quick_battle: setup.rolled.as_ref().map(|rolled| rolled.preload_key()),
             map: setup.map,
             opening: setup.opening,
             opponents: setup.ai_opponents,
@@ -380,6 +380,22 @@ mod tests {
         drop(painting);
         app.update();
         assert_eq!(asked(&app).len(), AT_ONCE);
+    }
+
+    #[test]
+    fn cycling_replans_the_waiting_art_without_rolling_another_map() {
+        let empires = sim::load_empire_data();
+        let mut setup = GameSetupData::default();
+        let settings = seasoned();
+        setup.next_quick_battle(&empires);
+        let before = Next::of(&setup, &settings);
+        setup.quick_roll(&empires).cycle(1);
+        let after = Next::of(&setup, &settings);
+        assert!(before != after);
+        assert_eq!(
+            before.quick_battle.unwrap().0,
+            after.quick_battle.unwrap().0
+        );
     }
 
     #[test]
