@@ -14,6 +14,14 @@ import sys
 from pathlib import Path
 
 FRAMES = 8
+# These rigs fire on one knee. A second entry occupies columns 8..11,
+# then rejoins the normal roll at frame 4. No second sheet or extra fetch.
+LOW_ENTRY = 4
+KNEELING = {
+    f"archer{region}_{era}"
+    for era in ("industrial", "modern")
+    for region in ("", "_asian", "_mediterranean")
+} | {"archer_legion_gunner"}
 DENSITY = 1.5
 
 
@@ -66,13 +74,39 @@ def fall(actor, t, mounted):
     )
 
 
+def low_fall(actor, frame):
+    """Fold the firing stance into the same shoulder roll, in rig space."""
+    import citizen_sculpt
+
+    actor.root.location = (0, 0, 0)
+    actor.root.rotation_euler.x = 0
+    # Take the sighted pose after the burst. Let the ordinary fall select
+    # visible props so no flash, cartridge or smoke is carried into death.
+    actor.pose("attack", 7 / 8)
+    aim = [(joint, joint.matrix_basis.copy())
+           for joint in [actor.root, *actor.root.children_recursive]]
+    # Aim directly for the first shared, fully folded pose. Blending via
+    # the early upright poses still lifts the head and unplants the knee.
+    fall(actor, LOW_ENTRY / (FRAMES - 1), False)
+    weight = (frame / LOW_ENTRY) ** 1.5
+    for joint, start in aim:
+        if start != joint.matrix_basis:
+            joint.matrix_basis = start.lerp(joint.matrix_basis, weight)
+    citizen_sculpt.deform(actor)
+
+
 class Motion:
-    def __init__(self, actor, mounted):
+    def __init__(self, actor, mounted, count):
         self.actor = actor
         self.mounted = mounted
+        self.count = count
 
     def pose(self, anim, phase):
-        fall(self.actor, phase * FRAMES / (FRAMES - 1), self.mounted)
+        frame = round(phase * self.count)
+        if frame >= FRAMES:
+            low_fall(self.actor, frame - FRAMES)
+        else:
+            fall(self.actor, frame / (FRAMES - 1), self.mounted)
 
 
 def render(folder, only):
@@ -114,8 +148,9 @@ def render(folder, only):
         )
         copies = heading_grid.setup(scene, ground)
 
+        count = FRAMES + LOW_ENTRY if key in KNEELING else FRAMES
         heading_grid.bake(
-            scene, actor, copies, "fall", FRAMES, 8, out, ground, Motion(actor, mounted)
+            scene, actor, copies, "fall", count, 8, out, ground, Motion(actor, mounted, count)
         )
         stamp.write_text(
             json.dumps(
@@ -124,7 +159,7 @@ def render(folder, only):
                     "size": size,
                     "grid": [4, 2],
                     "directions": 8,
-                    "animations": {"fall": FRAMES},
+                    "animations": {"fall": count},
                     "supersample": 1,
                 }
             )

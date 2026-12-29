@@ -267,6 +267,8 @@ pub fn update_silhouettes(
         let shown = hidden_points(at, &blockers) >= HIDDEN_POINTS;
         visibility.set_if_neq(if shown {
             transform.translation = at.truncate().extend(layers::SILHOUETTE);
+            transform.rotation = unit_transform.rotation;
+            transform.scale = unit_transform.scale;
             let team = sheet.and_then(|s| s.layers.team.as_ref());
             // Keep skin, trousers and weapons distinct. Only the uniform
             // receives the team tint. The silhouette supplies a cool rim.
