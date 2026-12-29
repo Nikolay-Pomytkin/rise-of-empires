@@ -1,7 +1,7 @@
 import { ChartCard } from '@/components/chart-card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { formatNumber, formatPct } from '@/lib/format'
-import type { CampaignStat, GameplayResponse, MetaResponse } from '@/lib/types'
+import type { CampaignDiscovery, CampaignStat, GameplayResponse, MetaResponse } from '@/lib/types'
 
 type Labels = Record<string, string>
 const campaignLabels: Labels = {
@@ -17,8 +17,8 @@ const campaignLabels: Labels = {
   card_earned: 'Cards earned',
   card_bought: 'Cards bought',
   card_played: 'Cards played',
-  attack: 'Attacks fought in real time',
-  defense: 'Defenses fought in real time',
+  attack: 'Real-time attacks resolved',
+  defense: 'Real-time defenses resolved',
   auto_defense: 'Automatic defenses',
   won: 'Campaign victories',
   lost: 'Campaign defeats',
@@ -59,16 +59,49 @@ function Shares({ title, labels, counts, total }: {
   )
 }
 
+export function CampaignReach({ data, mode }: { data?: CampaignDiscovery, mode: string }) {
+  if (!data) return <p className="text-muted-foreground text-xs">Campaign discovery unavailable.</p>
+  if (!data.reporting) {
+    return <p className="text-muted-foreground text-xs">No discovery reports for these filters.</p>
+  }
+  const { reporting, supported, ...counts } = data
+  return (
+    <section className="space-y-3">
+      <h3 className="text-sm font-medium">Campaign discovery</h3>
+      <p className="text-muted-foreground text-xs">
+        {formatNumber(supported)} of {formatNumber(reporting)} distinct {reporting === 1 ? 'install' : 'installs'} reporting{' '}
+        {mode === 'campaign' ? 'campaign map activity' : 'a launch or campaign map activity'} in this period
+        sent discovery data. Older builds lack these measurements.
+      </p>
+      {supported > 0 && <>
+        <Shares title={`Share of ${formatNumber(supported)} ${supported === 1 ? 'install' : 'installs'} with discovery data`}
+          counts={counts} total={supported} labels={{
+            setup: 'Saw campaign setup',
+            started: 'Started a new campaign',
+            first_order: 'Gave a first order after starting',
+            resumed: 'Resumed a campaign',
+            first_order_after_resume: 'Gave a first order after resuming',
+          }} />
+        <p className="text-muted-foreground text-xs">
+          Rows overlap. Each counts an install once, even across saves or sessions. Reports may
+          be missing or fall outside the period, so these shares cannot measure conversion.
+          Orders include moving an army and committing an attack before the battle ends.
+        </p>
+      </>}
+    </section>
+  )
+}
+
 function CampaignTable({ rows }: { rows: CampaignStat[] }) {
   if (!rows.length) {
-    return <p className="text-muted-foreground text-xs">No strategic actions reported for these filters.</p>
+    return <p className="text-muted-foreground text-xs">No action breakdown available for these filters.</p>
   }
   const byAction = new Map(rows.map(row => [row.action, row]))
   return (
     <div className="space-y-3">
       <p className="text-muted-foreground text-xs">
-        Each row counts recorded actions and distinct game installations. A player can reopen saves
-        and finish a campaign more than once. Median turn shows when the action happened.
+        Action totals include older builds. Each row counts recorded actions and distinct installations.
+        A player can reopen saves and finish a campaign more than once. Median turn shows when the action happened.
       </p>
       <div className="overflow-x-auto">
         <table className="w-full text-right text-xs tabular-nums">
@@ -163,7 +196,8 @@ export function GameplayActivityCard({ data, ages, mode, loading, error }: {
                 labels={{ capital: 'Last empire standing', territory: 'Territory', wonders: 'Wonders' }} />
             </div>
           </TabsContent>
-          <TabsContent value="campaign" className="pt-2">
+          <TabsContent value="campaign" className="space-y-5 pt-2">
+            <CampaignReach data={data.campaign_discovery} mode={mode} />
             <CampaignTable rows={data.campaign} />
           </TabsContent>
         </Tabs>

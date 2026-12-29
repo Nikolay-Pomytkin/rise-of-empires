@@ -78,14 +78,17 @@ pub mod observed {
     pub const AUTOMATION: u32 = 1 << 13;
 }
 
-/// A committed action on the strategic map. No campaign identifier,
+/// A milestone on the strategic map. No campaign identifier,
 /// province, seed, save name or free text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CampaignAction {
+    Setup,
     Historical,
     Shuffled,
     Resumed,
+    FirstOrder,
+    FirstOrderAfterResume,
     EndTurn,
     Recruit,
     Fortify,
@@ -105,9 +108,12 @@ pub enum CampaignAction {
 impl CampaignAction {
     pub fn key(self) -> &'static str {
         match self {
+            Self::Setup => "setup",
             Self::Historical => "historical",
             Self::Shuffled => "shuffled",
             Self::Resumed => "resumed",
+            Self::FirstOrder => "first_order",
+            Self::FirstOrderAfterResume => "first_order_after_resume",
             Self::EndTurn => "end_turn",
             Self::Recruit => "recruit",
             Self::Fortify => "fortify",
@@ -211,6 +217,10 @@ impl Interactions {
 pub enum Event {
     /// The game started.
     Launch {
+        /// Positive evidence of support, even if this installation never
+        /// opens the map. Builds can share a version during rollout.
+        #[serde(default, skip_serializing_if = "is_false")]
+        campaign_discovery: bool,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         referrer: String,
         #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -307,7 +317,16 @@ pub enum Event {
         classic_win: String,
     },
     /// A strategic milestone, including turns with no real-time battle.
-    Campaign { action: CampaignAction, turn: u32 },
+    Campaign {
+        action: CampaignAction,
+        /// Setup has no turn. All strategic actions are one-based.
+        #[serde(default, skip_serializing_if = "is_zero_u32")]
+        turn: u32,
+        /// A campaign may span the start of the reporting window or
+        /// arrive without its launch.
+        #[serde(default, skip_serializing_if = "is_false")]
+        campaign_discovery: bool,
+    },
     /// The tutorial's player got past a step: `step` of `of` are done,
     /// except the first `skipped`, for a match started from a later part.
     /// Older games had one part, and send none.
@@ -350,6 +369,10 @@ impl std::error::Error for Invalid {}
 /// The longest match a report may tell of, in seconds: a month. Past it
 /// the number is somebody's invention.
 const MAX_SECONDS: u32 = 31 * 24 * 60 * 60;
+
+fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
+}
 
 fn is_zero_u16(value: &u16) -> bool {
     *value == 0
@@ -406,6 +429,7 @@ impl Report {
         json.text("kind", self.event.kind());
         match &self.event {
             Event::Launch {
+                campaign_discovery,
                 referrer,
                 utm_source,
                 utm_campaign,
@@ -416,6 +440,7 @@ impl Report {
                 cores,
                 render_scale,
             } => {
+                json.flag_true("campaign_discovery", *campaign_discovery);
                 json.text_nonempty("referrer", referrer);
                 json.text_nonempty("utm_source", utm_source);
                 json.text_nonempty("utm_campaign", utm_campaign);
@@ -538,9 +563,14 @@ impl Report {
                 }
                 json.text_nonempty("match_id", match_id);
             }
-            Event::Campaign { action, turn } => {
+            Event::Campaign {
+                action,
+                turn,
+                campaign_discovery,
+            } => {
                 json.text("action", action.key());
-                json.number("turn", *turn);
+                json.number_nonzero("turn", *turn);
+                json.flag_true("campaign_discovery", *campaign_discovery);
             }
             Event::TutorialStep { step, of, skipped } => {
                 json.number("step", u32::from(*step));
@@ -576,6 +606,7 @@ impl Event {
     /// A launch with nothing extra said of it: what older games send.
     pub fn launch_plain() -> Self {
         Event::Launch {
+            campaign_discovery: false,
             referrer: String::new(),
             utm_source: String::new(),
             utm_campaign: String::new(),
@@ -747,9 +778,19 @@ impl Event {
                 check_render_scale_x100(*render_scale_x100)?;
                 check_match_id(match_id)
             }
-            Event::Campaign { turn, .. } => {
-                if *turn == 0 {
+            Event::Campaign {
+                action,
+                turn,
+                campaign_discovery,
+            } => {
+                use CampaignAction::*;
+                if (*turn == 0) != (*action == Setup) {
                     return Err(Invalid("turn"));
+                }
+                if matches!(action, Setup | FirstOrder | FirstOrderAfterResume)
+                    && !campaign_discovery
+                {
+                    return Err(Invalid("campaign_discovery"));
                 }
                 Ok(())
             }
@@ -1042,6 +1083,7 @@ mod tests {
                 skipped: 5,
             },
             Event::Launch {
+                campaign_discovery: true,
                 referrer: "https://example.com/play".to_owned(),
                 utm_source: "newsletter".to_owned(),
                 utm_campaign: "winter".to_owned(),
@@ -1068,6 +1110,7 @@ mod tests {
             Event::Campaign {
                 action: CampaignAction::AutoDefense,
                 turn: 12,
+                campaign_discovery: false,
             },
             Event::ClientError {
                 number: None,
@@ -1118,12 +1161,43 @@ mod tests {
         let campaign = Event::Campaign {
             action: CampaignAction::Historical,
             turn: 0,
+            campaign_discovery: false,
         };
         assert_eq!(campaign.validate(), Err(Invalid("turn")));
         let bad = report(campaign)
             .to_json()
             .replace("historical", "typed text");
         assert!(serde_json::from_str::<Report>(&bad).is_err());
+    }
+
+    #[test]
+    fn discovery_distinguishes_setup_from_turns_and_legacy_reports() {
+        use CampaignAction::*;
+        let campaign = |action, turn, campaign_discovery| Event::Campaign {
+            action,
+            turn,
+            campaign_discovery,
+        };
+        for (action, turn) in [(Setup, 0), (FirstOrder, 1), (FirstOrderAfterResume, 7)] {
+            let new = report(campaign(action, turn, true));
+            round_trip(&new);
+            assert_eq!(new.to_json().contains("\"turn\""), action != Setup);
+            assert_eq!(
+                campaign(action, turn, false).validate(),
+                Err(Invalid("campaign_discovery"))
+            );
+        }
+        assert_eq!(campaign(Setup, 1, true).validate(), Err(Invalid("turn")));
+        assert_eq!(
+            campaign(FirstOrder, 0, true).validate(),
+            Err(Invalid("turn"))
+        );
+        for action in [Historical, Shuffled, Resumed, Attack] {
+            let legacy = report(campaign(action, 1, false));
+            assert!(!legacy.to_json().contains("campaign_discovery"));
+            round_trip(&legacy);
+            round_trip(&report(campaign(action, 1, true)));
+        }
     }
 
     fn round_trip(report: &Report) {

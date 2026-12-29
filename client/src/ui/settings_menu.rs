@@ -228,7 +228,7 @@ impl Page {
             Self::Keys => rows.keys(&mut s.keys, asking),
             Self::Privacy => {
                 rows.section("MATCH DATA");
-                rows.toggle("Usage reports", "Share launches, match exits, crashes, tutorial skips and building placement counts. Excludes names and typed text.", &mut s.share_usage);
+                rows.toggle("Usage reports", "Share launches, match exits, crashes, tutorial skips, placement counts, campaign setup and orders. Excludes names and typed text.", &mut s.share_usage);
                 rows.toggle("Match history", "Add single-player matches to your private profile history alongside multiplayer matches.", &mut s.match_history);
                 if desktop {
                     rows.section("DESKTOP APP");

@@ -24,6 +24,17 @@ pub struct GameplayActivity {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct CampaignDiscovery {
+    pub reporting: i64,
+    pub supported: i64,
+    pub setup: i64,
+    pub started: i64,
+    pub resumed: i64,
+    pub first_order: i64,
+    pub first_order_after_resume: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct CampaignStat {
     pub action: String,
     pub events: i64,

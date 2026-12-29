@@ -3256,6 +3256,123 @@ async fn gameplay_counts_drop_off_per_player_with_evidence_in_the_period() {
 
 #[tokio::test]
 #[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
+async fn campaign_discovery_counts_distinct_reporting_installs_in_the_window() {
+    use protocol::telemetry::{CampaignAction::*, Event};
+    use rise_server::events::Store;
+    use rise_server::stats_db::{gameplay, QueryFilter, ResolvedExclusions};
+
+    let scratch = Scratch::new("discovery").await;
+    let server = start_keeping(&scratch).await;
+    let store = Store::new(&scratch.url()).unwrap();
+    store.prepare().await.unwrap();
+    let to = rise_server::unix_now() - 30;
+    let from = to - 60;
+    let action = |action, campaign_discovery| Event::Campaign {
+        action,
+        turn: u32::from(action != Setup),
+        campaign_discovery,
+    };
+    let mut launch = Event::launch_plain();
+    if let Event::Launch {
+        campaign_discovery, ..
+    } = &mut launch
+    {
+        *campaign_discovery = true;
+    }
+    // Keep the version constant. Neither version nor a later upgrade
+    // is evidence that an earlier campaign could report discovery.
+    for (who, session, at, event) in [
+        ('1', 'a', from, action(Setup, true)),
+        ('1', 'a', from, action(Setup, true)),
+        ('1', 'a', from, action(Historical, true)),
+        ('1', 'a', from, action(FirstOrder, true)),
+        ('1', 'b', to, action(Shuffled, true)),
+        ('1', 'b', to, action(FirstOrder, true)),
+        ('1', 'b', to, action(Resumed, true)),
+        ('1', 'b', to, action(FirstOrderAfterResume, true)),
+        ('2', 'a', to, action(Setup, true)),
+        ('3', 'a', to, action(Resumed, true)),
+        ('3', 'a', to, action(Resumed, true)),
+        ('3', 'a', to, action(FirstOrderAfterResume, true)),
+        ('4', 'a', from - 1, action(Historical, true)),
+        ('4', 'a', to, action(FirstOrder, true)),
+        ('5', 'a', from, action(Historical, false)),
+        ('5', 'a', from, action(Resumed, false)),
+        ('5', 'a', from, action(Attack, false)),
+        ('5', 'b', to, launch.clone()),
+        ('6', 'a', from, Event::launch_plain()),
+        ('6', 'a', to, action(Shuffled, false)),
+        ('7', 'a', to, launch),
+        ('8', 'a', to + 1, action(Setup, true)),
+    ] {
+        keep_event(&store, at, &hex32(who), &session_hex(session), event).await;
+    }
+    let url = format!("/stats/api/gameplay?from={from}&to={to}&refresh=1");
+    for (query, reporting, supported) in [("", 7, 6), ("&mode=campaign", 6, 4)] {
+        let (status, _, body) = stats_json(
+            server.addr,
+            "GET",
+            &format!("{url}{query}"),
+            &[("Authorization", &basic(STATS_TOKEN))],
+            "",
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(
+            body["campaign_discovery"],
+            serde_json::json!({
+                "reporting": reporting, "supported": supported, "setup": 2, "started": 1,
+                "first_order": 2, "resumed": 2, "first_order_after_resume": 2,
+            })
+        );
+        // A legacy resolved attack is still a single battle resolution.
+        let actions = body["campaign"].as_array().unwrap();
+        assert_eq!(actions.len(), 4);
+        assert_eq!(
+            actions.iter().find(|r| r["action"] == "attack").unwrap()["events"],
+            1
+        );
+        assert_eq!(body["activity"]["matches"], 0);
+    }
+    let mut filter = QueryFilter::from_params(&Default::default(), to);
+    filter.from = from;
+    let excluded = ResolvedExclusions {
+        installs: vec![hex32('1')],
+        ..Default::default()
+    };
+    for (mode, platform, expected) in [
+        (None, None, (6, 5, 1, 0, 1)),
+        (Some("skirmish"), None, (0, 0, 0, 0, 0)),
+        (None, Some("linux"), (0, 0, 0, 0, 0)),
+    ] {
+        filter.mode = mode.map(str::to_owned);
+        filter.platform = platform.map(str::to_owned);
+        let d = gameplay(store.pool(), &filter, &excluded, &Default::default())
+            .await
+            .unwrap()
+            .campaign_discovery;
+        assert_eq!(
+            (d.reporting, d.supported, d.setup, d.started, d.first_order),
+            expected
+        );
+    }
+
+    // Exercise HTTP validation and the hand-written report encoder too.
+    let json =
+        telemetry_report(&hex32('9'), &session_hex('a'), action(Setup, true), None).to_json();
+    assert!(post_report(server.addr, &json).await.contains("204"));
+    assert!(
+        post_report(server.addr, &json.replace("\"setup\"", "\"typed text\""))
+            .await
+            .contains("400")
+    );
+    drop(store);
+    drop(server);
+    scratch.remove().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
 async fn gameplay_merges_observations_and_keeps_board_actions_separate() {
     use protocol::telemetry::{observed, CampaignAction, Event};
     use rise_server::events::Store;
@@ -3350,6 +3467,7 @@ async fn gameplay_merges_observations_and_keeps_board_actions_separate() {
         let event = Event::Campaign {
             action: CampaignAction::CardPlayed,
             turn,
+            campaign_discovery: false,
         };
         let json = telemetry_report(&hex32('4'), &session_hex('4'), event, None).to_json();
         let status = post_report(server.addr, &json).await;
@@ -3368,6 +3486,8 @@ async fn gameplay_merges_observations_and_keeps_board_actions_separate() {
         assert_eq!(status, 200, "{body}");
         let a = &body["activity"];
         let actions = &body["campaign"];
+        assert_eq!(body["campaign_discovery"]["supported"], 0);
+        assert_eq!(body["campaign_discovery"]["first_order"], 0);
         if query.is_empty() || query == "&mode=campaign" {
             assert_eq!(actions[0]["action"], "card_played", "{body}");
             assert_eq!(actions[0]["installs"], 1);
@@ -3565,6 +3685,7 @@ async fn stats_sql_accuracy_and_exclusions() {
         ("Accept-Language", "fr-FR,fr;q=0.9"),
     ];
     let launch = Event::Launch {
+        campaign_discovery: false,
         referrer: "https://example.com/play".to_owned(),
         utm_source: "newsletter".to_owned(),
         utm_campaign: "winter".to_owned(),

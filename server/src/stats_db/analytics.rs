@@ -1635,12 +1635,14 @@ pub async fn gameplay(
         .collect();
     ages.sort_by_key(|a| a.age);
 
-    let (campaign, authoritative_pvp, authoritative_pve, authoritative_endings) = tokio::try_join!(
-        campaign_actions(pool, filter, excl),
-        authoritative_balance(pool, filter, excl, true),
-        authoritative_balance(pool, filter, excl, false),
-        authoritative_endings(pool, filter, excl),
-    )?;
+    let (campaign, campaign_discovery, authoritative_pvp, authoritative_pve, authoritative_endings) =
+        tokio::try_join!(
+            campaign_actions(pool, filter, excl),
+            campaign_discovery(pool, filter, excl),
+            authoritative_balance(pool, filter, excl, true),
+            authoritative_balance(pool, filter, excl, false),
+            authoritative_endings(pool, filter, excl),
+        )?;
 
     Ok(GameplayResponse {
         generated_at: crate::unix_now(),
@@ -1659,10 +1661,56 @@ pub async fn gameplay(
         activity: super::gameplay::activity(&rows),
         drop_off: super::gameplay::drop_off(&rows)?,
         campaign,
+        campaign_discovery,
         ages,
         authoritative_pvp,
         authoritative_pve,
         authoritative_endings,
+    })
+}
+
+// Reach among installations, independent of event order, session or campaign.
+// Include a launch even without any play. In campaign-only mode the base is
+// map reporters. Never promote an older report because the same install later
+// launched an updated build, or infer setup or an order from a battle.
+async fn campaign_discovery(
+    pool: &PgPool,
+    filter: &QueryFilter,
+    excl: &ResolvedExclusions,
+) -> Result<super::CampaignDiscovery, String> {
+    let sql = format!(
+        r#"
+        WITH reports AS (
+            SELECT e.install, e.data->>'action' AS action,
+                   e.data->>'campaign_discovery' = 'true' AS supported
+            FROM events e
+            WHERE e.at BETWEEN to_timestamp($1::bigint) AND to_timestamp($2::bigint)
+              AND ((e.kind = 'launch' AND $6::text IS NULL)
+                   OR (e.kind = 'campaign' AND ($6 IS NULL OR $6 = 'campaign')))
+              {FILTER_CORE}
+        )
+        SELECT COUNT(DISTINCT install) AS reporting,
+               COUNT(DISTINCT install) FILTER (WHERE supported) AS supported,
+               COUNT(DISTINCT install) FILTER (WHERE supported AND action = 'setup') AS setup,
+               COUNT(DISTINCT install) FILTER (WHERE supported AND action IN ('historical', 'shuffled')) AS started,
+               COUNT(DISTINCT install) FILTER (WHERE supported AND action = 'resumed') AS resumed,
+               COUNT(DISTINCT install) FILTER (WHERE supported AND action = 'first_order') AS first_order,
+               COUNT(DISTINCT install) FILTER (WHERE supported AND action = 'first_order_after_resume') AS first_order_after_resume
+        FROM reports
+        "#
+    );
+    let row = within_db(
+        bind_filters(query_sql(sql), filter.from, filter.to, filter, excl).fetch_one(pool),
+    )
+    .await?;
+    Ok(super::CampaignDiscovery {
+        reporting: i64_col(&row, "reporting"),
+        supported: i64_col(&row, "supported"),
+        setup: i64_col(&row, "setup"),
+        started: i64_col(&row, "started"),
+        resumed: i64_col(&row, "resumed"),
+        first_order: i64_col(&row, "first_order"),
+        first_order_after_resume: i64_col(&row, "first_order_after_resume"),
     })
 }
 
@@ -1680,6 +1728,7 @@ async fn campaign_actions(
                percentile_cont(0.5) WITHIN GROUP (ORDER BY (data->>'turn')::float8) AS median_turn
         FROM events e
         WHERE kind = 'campaign'
+          AND data->>'action' NOT IN ('setup', 'first_order', 'first_order_after_resume')
           AND e.at BETWEEN to_timestamp($1::bigint) AND to_timestamp($2::bigint)
           AND ($6::text IS NULL OR $6 = 'campaign')
           {FILTER_CORE}

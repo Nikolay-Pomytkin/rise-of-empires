@@ -311,6 +311,16 @@ export interface GameplayActivity {
   economy: Record<string, number>
 }
 
+export interface CampaignDiscovery {
+  reporting: number
+  supported: number
+  setup: number
+  started: number
+  resumed: number
+  first_order: number
+  first_order_after_resume: number
+}
+
 export interface CampaignStat {
   action: string
   events: number
@@ -345,6 +355,7 @@ export interface GameplayResponse {
   drop_off?: DropOff
   activity: GameplayActivity
   campaign: CampaignStat[]
+  campaign_discovery?: CampaignDiscovery
   generated_at: number
   cached: boolean
   modes: TallyRow[]

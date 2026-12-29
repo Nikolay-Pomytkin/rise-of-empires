@@ -329,7 +329,9 @@ The game counts building placement clicks by lumber camp, mine and other buildin
 
 Match reports include starting and final ages, starting resources, peace time, economy speed and the winning condition in Classic. Progress and end reports record which features were seen during play, including ruins, sheltered citizens, trade routes, rare resources, signature units, aircraft, missile silos, launches, nuclear draws and the four final Library projects.
 
-Conquest battles are listed separately from ordinary saved matches. Reports from the campaign map include the turn and the type of action, such as starting or resuming a campaign, recruiting armies, improving provinces, capturing land and wonders, earning or using cards, resolving battles and winning or losing a campaign. They omit save names, positions and campaign identifiers.
+Conquest reports record when you see campaign setup, when you start a campaign or open a save, and when the game accepts your first strategic order after each start or load. Moving an army and committing an attack both count. Launch and campaign reports indicate whether the game supports these measurements.
+
+Conquest battles are listed separately from ordinary saved matches. Reports from the campaign map include the turn and the type of action, such as recruiting armies, improving provinces, capturing land and wonders, earning or using cards, resolving battles and winning or losing a campaign. They omit save names, positions, seeds and campaign identifiers.
 
 ## Manual feedback
 
