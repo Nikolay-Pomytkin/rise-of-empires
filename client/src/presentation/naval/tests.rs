@@ -204,6 +204,22 @@ fn passengers_finish_the_pull_float_and_resume_or_disembark() {
 }
 
 #[test]
+fn a_late_boat_sheet_discards_the_borrowed_land_clock_at_anchor() {
+    for kind in [UnitType::Infantry, UnitType::Merchant] {
+        let mut boat = Boat::with_clips(kind, 2.into(), &[Idle, Walk]);
+        for _ in 0..24 {
+            boat.advance(Vec2::ZERO, 0.05);
+        }
+        let sheet = boat.visual().looks(&boat.art).unwrap().anim(Row);
+        let rest = sheet.frames * 3 / 4;
+        let layers = sheet.layers.clone();
+        boat.art.arrive(&layers);
+        assert_eq!(boat.advance(Vec2::ZERO, 0.05).2, rest);
+        assert_eq!(boat.advance(Vec2::NEG_Y * 0.1, 1. / 60.).2, rest);
+    }
+}
+
+#[test]
 fn casting_nets_and_firing_take_over_immediately() {
     let mut fishing = Boat::new(UnitType::FishingBoat, 2.into());
     assert_eq!(fishing.advance(Vec2::X * 0.1, 0.05).0, Sail);

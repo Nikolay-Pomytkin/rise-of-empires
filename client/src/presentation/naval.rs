@@ -34,6 +34,10 @@ pub(super) fn stroke(clock: &mut f32, sheet: &SheetAnim, still_for: f32, dt: f32
     let lifted = period * 0.75;
     if still_for == 0. {
         *clock = (*clock + dt) % period;
+    } else if *clock >= period {
+        // A borrowed land clip can run for several cycles before the boat
+        // arrives. Start a stationary passenger with the oars lifted.
+        *clock = lifted;
     } else if *clock < lifted {
         // Coast through brief gaps between snapshots, then finish the
         // pull forwards. Never begin a fresh stroke after the oars lift.
