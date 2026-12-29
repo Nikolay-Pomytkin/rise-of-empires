@@ -12,6 +12,7 @@ use super::{
     heading_at, icon_tooltip, palette, refuse, research, theme, tooltip, Card, Tile, TileClick,
 };
 use crate::ui::hud_bar::{BarLayout, WELL_MARGIN};
+use crate::ui::motion;
 
 /// The menu is divided in as many columns as the civilian buildings need,
 /// and every card's tiles are as wide as one.
@@ -197,12 +198,28 @@ fn tile_width(card: f32) -> f32 {
 
 /// Up to three tiles in their places. Reports a click on one.
 pub(super) fn tiles(ui: &mut Ui, places: &Places, tiles: &[&Tile]) -> Option<TileClick> {
+    tile_row(ui, places, tiles, |_, _| None)
+}
+
+fn tile_row(
+    ui: &mut Ui,
+    places: &Places,
+    tiles: &[&Tile],
+    press: impl Fn(usize, &egui::Response) -> Option<f32>,
+) -> Option<TileClick> {
     let words = Words::plan(ui.painter(), tiles, places.tile, false);
     let mut clicked = None;
     for (index, tile) in tiles.iter().enumerate() {
         let rect = places.tile(index);
         let response = ui.interact(rect, ui.id().with(("cell", index)), Sense::click());
-        words.paint_tile(ui, index, rect, tile, response.hovered());
+        words.paint_tile(
+            ui,
+            index,
+            rect,
+            tile,
+            response.hovered(),
+            press(index, &response),
+        );
         if response.clicked() && tile.enabled {
             clicked = Some(TileClick::Primary(index));
         } else if response.clicked() && !tile.done {
@@ -225,11 +242,15 @@ pub(super) fn army(
     menu: f32,
     orders: &[Tile; 3],
     stances: &[Tile; 3],
+    keyed: Option<usize>,
 ) -> (Option<usize>, Option<usize>) {
     let places = Places::of(ui.available_rect_before_wrap(), menu);
     heading_at(ui, places.head, "Orders");
     heading_at(ui, places.side_head, "Stance");
-    let order = match tiles(ui, &places, &orders.each_ref()) {
+    let clicked = tile_row(ui, &places, &orders.each_ref(), |index, response| {
+        order_press(response, keyed == Some(index))
+    });
+    let order = match clicked {
         Some(TileClick::Primary(index)) => Some(index),
         _ => None,
     };
@@ -248,6 +269,36 @@ pub(super) fn army(
         (places.side, 1)
     };
     (order, rows(ui, area, stances, columns))
+}
+
+/// A fresh activation replaces the tile's press. Forget it as soon as
+/// the army card disappears, even if another card uses the same cells.
+fn order_press(response: &egui::Response, keyed: bool) -> Option<f32> {
+    let ctx = &response.ctx;
+    let id = response.id.with("army_press");
+    let now = ctx.input(|input| input.time);
+    let pass = ctx.cumulative_pass_nr();
+    let enabled = motion::enabled(ctx) && response.enabled();
+    let pressed = response.clicked() || keyed;
+    let progress = ctx.data_mut(|data| {
+        let (last, start) = if pressed {
+            (pass, now)
+        } else {
+            data.get_temp::<(u64, f64)>(id)?
+        };
+        let t = ((now - start) / 0.140) as f32;
+        if !enabled || t >= 1.0 || last + 1 < pass {
+            data.remove::<(u64, f64)>(id);
+            None
+        } else {
+            data.insert_temp(id, (pass, start));
+            Some(t.max(0.0))
+        }
+    });
+    if progress.is_some() {
+        ctx.request_repaint();
+    }
+    progress
 }
 
 /// A slot for each thing a building can have waiting, the first of them
@@ -346,6 +397,9 @@ pub(super) fn words(ui: &mut Ui, rect: Rect, text: &str, size: f32, ink: Color32
 pub(super) fn rows(ui: &mut Ui, area: Rect, tiles: &[Tile], columns: usize) -> Option<usize> {
     const GAP: f32 = 5.0;
     const TALLEST: f32 = 64.0;
+    // Only the shared stance from the current snapshot is underlined.
+    let selected = tiles.iter().position(|tile| tile.selected);
+    let (_, t) = motion::transition(ui.ctx(), ui.id().with("army_stance"), selected, 0.180);
     let down = tiles.len().div_ceil(columns).max(1) as f32;
     let height = ((area.height() + GAP) / down - GAP).min(TALLEST);
     let width = (area.width() + GAP) / columns as f32 - GAP;
@@ -358,6 +412,16 @@ pub(super) fn rows(ui: &mut Ui, area: Rect, tiles: &[Tile], columns: usize) -> O
         );
         let response = ui.interact(rect, ui.id().with(("row", index)), Sense::click());
         paint_row(ui, rect, tile, response.hovered());
+        if tile.selected {
+            let ease = 1.0 - (1.0 - t).powi(3);
+            let width = (rect.width() - 4.0) * (0.12 + 0.88 * ease);
+            let edge = Rect::from_center_size(rect.center_bottom() - vec2(0., 3.), vec2(width, 2.));
+            ui.painter().rect_filled(
+                edge,
+                0.,
+                palette::GOLD_BRIGHT.gamma_multiply(0.45 + 0.55 * ease),
+            );
+        }
         if response.clicked() && tile.enabled {
             clicked = Some(index);
         } else if response.clicked() && !tile.done {

@@ -102,6 +102,7 @@ impl Words {
         rect: Rect,
         tile: &Tile,
         hovered: bool,
+        press: Option<f32>,
     ) {
         if tile.icon.is_none() && tile.mark.is_none() {
             // Its picture isn't there yet: the name in its place.
@@ -146,7 +147,23 @@ impl Words {
             };
             painter.rect_filled(picture, 0.0, field);
             let radius = (picture.height() * 0.3).min(picture.width() * 0.26);
-            mark.paint(painter, picture.center(), radius, usable);
+            // Only the order glyph moves. Its frame, key and text stay put.
+            let mut depth = 0.0;
+            if let Some(t) = press {
+                let travel = (t / 0.3).min((1.0 - t) / 0.7);
+                depth = travel * (2.0 - travel);
+                for i in 0..5 {
+                    let y = picture.top() + i as f32;
+                    let shade = (100.0 - 20.0 * i as f32) * (1.0 - t).powi(2);
+                    painter.hline(
+                        picture.x_range(),
+                        y,
+                        Stroke::new(1., Color32::from_black_alpha(shade as u8)),
+                    );
+                }
+            }
+            let center = picture.center() + vec2(0., 2.0 * depth);
+            mark.paint(painter, center, radius * (1.0 - 0.06 * depth), usable);
         }
         if let Some(laid) = self.tiles.get(index) {
             let ink = if tile.selected || hovered {

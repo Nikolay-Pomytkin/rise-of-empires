@@ -1250,7 +1250,20 @@ pub fn ui_command_card(
                 let mut orders = order_tiles(*armed, &settings.keys);
                 orders[0].glow = focus == Some(super::tutorial::Focus::AttackMove);
                 let stances = Stance::ALL.map(|each| stance_tile(each, *stance == Some(each)));
-                let picked = floating::army(ui, menu, &orders, &stances);
+                // Keyboard orders already go through handle_pointer. Mirror the
+                // bound key for paint only, including a repeat of an armed order.
+                let keyed = if running && !super::blocks_shortcuts(ctx) {
+                    let tapped = |action| settings.keys.just_pressed(action, &keyboard);
+                    match armed {
+                        _ if tapped(Action::Stop) => Some(2),
+                        Some(Armed::AttackMove) if tapped(Action::AttackMove) => Some(0),
+                        Some(Armed::Patrol) if tapped(Action::Patrol) => Some(1),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                let picked = floating::army(ui, menu, &orders, &stances, keyed);
                 let toggled =
                     |order: Armed, armed: Option<Armed>| (armed != Some(order)).then_some(order);
                 match picked.0 {
@@ -3151,13 +3164,69 @@ mod tests {
             ] {
                 let mut picked = (None, None);
                 click_card(size, at, egui::PointerButton::Primary, |ui| {
-                    let clicked = floating::army(ui, size.x, &orders, &stances);
+                    let clicked = floating::army(ui, size.x, &orders, &stances, None);
                     if clicked != (None, None) {
                         picked = clicked;
                     }
                 });
                 assert_eq!(picked, wanted, "{size:?}");
             }
+        }
+    }
+
+    #[test]
+    fn repeated_orders_move_only_the_glyph_and_only_the_current_stance_is_underlined() {
+        for size in [vec2(626., 186.), vec2(160., 110.)] {
+            let ctx = egui::Context::default();
+            let id = egui::Id::new("army");
+            let area = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+            let stop = Places::of(area, size.x).tile(2);
+            let orders = order_tiles(None, &Keys::default());
+            let frame = |ms: u32, key, stance| {
+                ctx.begin_pass(egui::RawInput {
+                    time: Some(f64::from(ms) / 1000.0),
+                    ..Default::default()
+                });
+                let stances = Stance::ALL.map(|s| stance_tile(s, Some(s) == stance));
+                let mut ui = egui::Ui::new(ctx.clone(), id, UiBuilder::new().max_rect(area));
+                let picked = floating::army(&mut ui, size.x, &orders, &stances, key);
+                assert_eq!(picked, (None, None)); // A key must never synthesize a click.
+                assert_eq!(
+                    ctx.read_response(id.with(("cell", 2_usize))).unwrap().rect,
+                    stop
+                );
+                drop(ui);
+                let output = ctx.end_pass();
+                let mut glyph = None;
+                let mut line = None;
+                for shape in &output.shapes {
+                    match &shape.shape {
+                        egui::Shape::Circle(c) if stop.contains(c.center) => {
+                            glyph = Some((c.center.y, c.radius))
+                        }
+                        egui::Shape::Rect(r) if r.rect.height() == 2. => {
+                            assert!(line.replace(r.rect.width()).is_none());
+                        }
+                        _ => {}
+                    }
+                }
+                output.drop_without_applying_deltas();
+                (glyph.unwrap(), line)
+            };
+            let first = Some(Stance::Defensive);
+            let next = Some(Stance::Aggressive);
+            let (idle, full) = frame(0, None, first);
+            let (_, start) = frame(10, Some(2), next);
+            let (down, growing) = frame(52, None, next);
+            assert!((down.0 - idle.0 - 2.).abs() < 0.001 && down.1 < idle.1);
+            assert!(start.unwrap() < growing.unwrap() && growing.unwrap() < full.unwrap());
+            frame(70, Some(2), next);
+            assert_eq!(frame(112, None, next).0, down);
+            assert_eq!(frame(210, None, next), (idle, full));
+            assert_eq!(frame(220, Some(0), None).1, None);
+            crate::ui::motion::set_reduced(&ctx, true);
+            assert_eq!(frame(230, Some(2), first), (idle, full));
+            assert_eq!(frame(272, None, first), (idle, full));
         }
     }
 

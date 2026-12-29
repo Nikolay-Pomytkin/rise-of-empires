@@ -47,6 +47,7 @@ pub(super) struct Atlas {
     return_view: Option<View>,
     pub(super) layer: Layer,
     chart: chart::Cache,
+    highlight: chart::Cache,
     pub(super) relief: Option<egui::TextureId>,
     pub(super) pieces: Option<egui::TextureId>,
 }
@@ -201,6 +202,7 @@ impl Atlas {
         selected: Option<&str>,
         options: &Routes,
         fortified: impl Fn(&str) -> bool,
+        instant_turns: bool,
         replay: Option<&playback::Frame>,
     ) -> Option<String> {
         if rect.width() < 40. || rect.height() < 40. {
@@ -328,6 +330,15 @@ impl Atlas {
         chart::sea(ui, &p, projection, self.relief);
         self.chart
             .paint(&p, projection, &pins, hover, self.relief.is_some(), replay);
+        if replay.is_none() {
+            self.highlight.wash(
+                &p,
+                projection,
+                &pins,
+                hover,
+                (!instant_turns).then(|| map.id.with("wash")),
+            );
+        }
         let target = hover
             .map(|i| pins[i].region.id.as_str())
             .filter(|id| options.reaches(id))
@@ -607,6 +618,7 @@ mod tests {
                         Some("italy"),
                         &Routes::default(),
                         |id| id == "rhine",
+                        false,
                         None,
                     );
                 },

@@ -263,6 +263,8 @@ pub struct Settings {
     /// map's colour grade and darkened corners (`render::Scenery`). Off
     /// draws the map plainer and a little faster.
     pub scenery: bool,
+    /// Show menu and HUD changes immediately, without their short transitions.
+    pub reduce_motion: bool,
     /// Follow the match clock from morning to night. Off keeps afternoon light.
     pub day_night_cycle: bool,
     pub fog_style: FogStyle,
@@ -326,6 +328,7 @@ impl Default for Settings {
             auto_scale: None,
             frame_limit: FrameLimit::Sixty,
             scenery: true,
+            reduce_motion: false,
             day_night_cycle: true,
             fog_style: FogStyle::default(),
             move_marker: MarkerStyle::default(),
@@ -491,7 +494,7 @@ impl Plugin for SettingsPlugin {
                     toggle_debug,
                     apply_camera,
                     apply_window.run_if(crate::dev_capture::not_capturing),
-                    apply_ui_scale,
+                    apply_interface,
                     crate::pacing::watch_window.run_if(crate::dev_capture::not_capturing),
                     crate::render::watch_frames,
                     crate::render::apply_render_scale,
@@ -544,12 +547,13 @@ fn apply_window(settings: Res<Settings>, mut windows: Query<&mut Window, With<Pr
     }
 }
 
-/// Scale menus and the HUD. Egui's pixels per point are the window's own
-/// scale times this zoom, which is the interface size in the settings.
-fn apply_ui_scale(settings: Res<Settings>, mut contexts: EguiContexts) {
+/// Apply interface motion and size. Keep checking even when Settings hasn't
+/// changed: the browser's reduced-motion preference can change independently.
+fn apply_interface(settings: Res<Settings>, mut contexts: EguiContexts) {
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
+    crate::ui::motion::set_reduced(ctx, settings.reduce_motion);
     if (ctx.zoom_factor() - settings.ui_scale).abs() > f32::EPSILON {
         ctx.set_zoom_factor(settings.ui_scale);
     }
@@ -645,6 +649,7 @@ mod tests {
             auto_scale: Some(1.25),
             frame_limit: FrameLimit::Thirty,
             scenery: false,
+            reduce_motion: true,
             day_night_cycle: false,
             fog_style: FogStyle::Atlas,
             move_marker: MarkerStyle::Ripple,
@@ -695,6 +700,7 @@ mod tests {
         assert_eq!(settings.frame_limit.fps(), Some(60));
         // Or before the ground details: they are on.
         assert!(settings.scenery);
+        assert!(!settings.reduce_motion);
         assert_eq!(settings.fog_style, FogStyle::Clouds);
         assert_eq!(settings.move_marker, MarkerStyle::Compass);
         // One written by hand comes back as it was written.
