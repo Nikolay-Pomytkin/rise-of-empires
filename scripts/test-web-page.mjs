@@ -45,7 +45,7 @@ function open({ knows = false, lock = false } = {}) {
     return elements.get(key);
   };
   const page = {
-    dataset: {},
+    dataset: { gameVersion: "0.17.0" },
     async requestFullscreen(options) {
       browser.asked += 1;
       browser.keepsEsc = knows && options.keyboardLock === "browser";
@@ -96,6 +96,113 @@ function open({ knows = false, lock = false } = {}) {
 }
 
 const told = browser => "escKept" in browser.page.dataset;
+const install = "a".repeat(32);
+const usageOn = `(share_usage:true,install_id:Some("${install}"))`;
+
+test("an opaque script warning leaves startup and its retry timer running", () => {
+  const b = open();
+  b.settings = usageOn;
+  b.canvas = null;
+  for (let i = 0; i < 3; i++) {
+    b.window.dispatchEvent({ type: "error", target: b.window, error: null, message: "Script error." });
+  }
+  assert.equal(b.beacons.length, 1);
+  assert.equal(b.beacons[0][1].source, "page");
+  assert.equal(b.beacons[0][1].version, "0.17.0");
+  b.window.dispatchEvent({ type: "TrunkApplicationStarted" });
+  b.canvas = {};
+  b.tick();
+  assert.equal(b.element("loading").classList.contains("hidden"), true);
+  assert.equal(b.element("error-overlay").classList.contains("visible"), false);
+});
+
+test("a browser warning without an exception cannot block the first frame", () => {
+  const b = open();
+  b.settings = usageOn;
+  b.canvas = null;
+  b.window.dispatchEvent({ type: "error", target: b.window, message: "ResizeObserver loop" });
+  b.canvas = {};
+  b.tick();
+  assert.equal(b.element("loading").classList.contains("hidden"), true);
+  assert.equal(b.element("error-overlay").classList.contains("visible"), false);
+  assert.deepEqual(b.beacons.map(([, event]) => event.message), ["Browser warning"]);
+});
+
+test("a real failure after a warning still stops startup, with private details only on screen", () => {
+  const b = open();
+  b.settings = usageOn;
+  b.canvas = null;
+  b.window.dispatchEvent({ type: "error", target: b.window, message: "Script error." });
+  const message = "Could not load https://example.invalid/private";
+  b.window.dispatchEvent({ type: "TrunkApplicationStartupFailed", detail: { error: Error(message) } });
+  assert.equal(b.element("error-message").textContent, message);
+  assert.equal(b.tick, null);
+  assert.deepEqual(b.beacons.map(([, event]) => event.source), ["page", "load"]);
+  assert.equal(b.beacons[1][1].version, "0.17.0");
+  assert.equal(b.beacons[1][1].message, "Game initialization failed");
+  assert.doesNotMatch(JSON.stringify(b.beacons), /private/);
+});
+
+test("extensions are identified only by the filename or first stack frame", () => {
+  const b = matchPage();
+  const message = "TypeError: Cannot read properties of undefined (reading 'M_ID')";
+  b.window.dispatchEvent({ type: "error", target: b.window, filename: "chrome-extension://private/a.js", error: Error(message) });
+  for (const stack of [
+    message + "\n    at Y (chrome-extension://private/a.js:1:2)",
+    "    at chrome-extension://private/b.js:1:2",
+    "fn@moz-extension://private/a.js:1:2",
+    "@safari-web-extension://private/a.js:1:2",
+  ]) {
+    b.window.dispatchEvent({ type: "unhandledrejection", reason: { stack } });
+  }
+  assert.deepEqual(b.beacons, []);
+  assert.equal(b.element("error-overlay").classList.contains("visible"), false);
+  const stack = "    at game (https://example.invalid/game.js:1:2)\n    at chrome-extension://private/a.js:3:4";
+  b.window.dispatchEvent({ type: "unhandledrejection", reason: { stack } });
+  b.window.dispatchEvent({ type: "error", target: b.window, message, error: Error(message) });
+  assert.deepEqual(b.beacons.map(([, event]) => event.source), ["page", "fatal"]);
+  assert.doesNotMatch(JSON.stringify(b.beacons), /M_ID|private|example\.invalid/);
+});
+
+test("a burst of warnings cannot hide a later fatal error in the menu", () => {
+  const b = matchPage();
+  b.window.__riseTelemetryUnload = null;
+  for (let i = 0; i < 3; i++) {
+    b.window.dispatchEvent({ type: "error", target: b.window, message: "Script error." });
+    b.window.dispatchEvent({ type: "error", target: b.window, message: "ResizeObserver loop" });
+    b.window.dispatchEvent({ type: "unhandledrejection", reason: "private" });
+  }
+  b.fail();
+  b.fail();
+  assert.deepEqual(b.beacons.map(([, event]) => event.source), ["page", "page", "page", "fatal"]);
+  assert.ok(b.beacons.every(([, event]) => event.version === "0.17.0" && event.number === undefined));
+  assert.doesNotMatch(JSON.stringify(b.beacons), /private/);
+});
+
+test("a fallback during teardown cannot be mistaken for a match crash", () => {
+  for (const panic of [true, false]) {
+    const b = matchPage();
+    b.window.dispatchEvent({ type: 'pagehide', persisted: false });
+    assert.equal(b.beacons.shift()[1].kind, 'match_progress');
+    if (panic) b.window.__risePanic = { message: "private", reported: false };
+    b.fail();
+    const [, event] = b.beacons[0];
+    assert.equal(event.source, "teardown");
+    assert.equal(event.message, panic ? "Rust panic" : "The game stopped");
+    assert.equal(event.number, undefined);
+    assert.equal(event.session, "0".repeat(16));
+  }
+});
+
+test("startup warnings respect opt-out and unstamped local builds don't default to production", () => {
+  const b = open();
+  b.settings = usageOn.replace("true", "false");
+  b.window.dispatchEvent({ type: "error", target: b.window, message: "Script error." });
+  delete b.page.dataset.gameVersion;
+  b.settings = usageOn;
+  b.window.dispatchEvent({ type: "TrunkApplicationStartupFailed" });
+  assert.deepEqual(b.beacons, []);
+});
 
 test("a full download can still be retrying a damaged part", () => {
   const b = open();
@@ -157,9 +264,11 @@ test("a slow game script shows its own stage and a failed start can be reloaded"
 
 test("a startup failure preserves the more specific part error", () => {
   const b = open();
+  b.settings = usageOn;
   b.window.dispatchEvent({ type: "game-download-error", detail: "Could not load game part 3/4" });
   b.window.dispatchEvent({ type: "TrunkApplicationStartupFailed", detail: { error: Error("bad wasm") } });
   assert.equal(b.element("error-message").textContent, "Could not load game part 3/4");
+  assert.deepEqual(b.beacons.map(([, event]) => event.message), ["Game download failed"]);
 });
 
 test("full screen is asked for when the first click is over, so the page stays put under it", async () => {
@@ -352,8 +461,7 @@ test("Esc pressed twice within a second leaves full screen, two presses further 
 
 function matchPage() {
   const b = open();
-  const install = 'a'.repeat(32);
-  b.settings = `(share_usage:true,install_id:Some("${install}"))`;
+  b.settings = usageOn;
   const url = 'http://localhost/events';
   b.window.__riseTelemetryUrl = url;
   b.window.__riseTelemetryUnload = {
@@ -372,7 +480,9 @@ function matchPage() {
 test('hiding a page is never a match end, including a resumable pagehide', () => {
   const b = matchPage();
   b.window.dispatchEvent({ type: 'pagehide', persisted: true });
+  assert.equal(b.window.__riseUnloading, false);
   b.window.dispatchEvent({ type: 'pageshow' });
+  assert.equal(b.window.__riseUnloading, false);
   assert.deepEqual(b.beacons, []);
   b.window.dispatchEvent({ type: 'pagehide' });
   b.window.dispatchEvent({ type: 'pagehide' });
@@ -401,7 +511,7 @@ test('only the first fatal error carries an active match and no error payload', 
   assert.equal(minor.beacons[0][1].number, undefined);
   for (let i = 0; i < 4; i++) minor.window.dispatchEvent({ type: 'unhandledrejection', reason: 'clipboard' });
   minor.fail();
-  assert.deepEqual(minor.beacons.map(([, event]) => event.source), ['page', 'page', 'page', 'fatal']);
+  assert.deepEqual(minor.beacons.map(([, event]) => event.source), ['page', 'fatal']);
   const menu = matchPage();
   menu.window.__riseTelemetryUnload = null;
   menu.fail();
@@ -416,5 +526,17 @@ test('opting out suppresses both fallback and pagehide even with stale storage o
     b.fail();
     b.window.dispatchEvent({ type: 'pagehide' });
     assert.deepEqual(b.beacons, []);
+  }
+});
+
+test('an interrupted tutorial only offers the lesson when the rescue succeeded', () => {
+  for (const detail of ['tutorial', 'conquest', false, true]) {
+    const b = matchPage();
+    b.window.dispatchEvent({ type: 'game-graphics-lost', detail });
+    const text = b.element('error-message').textContent;
+    assert.equal(text.includes('Rescued tutorial'), detail === 'tutorial');
+    assert.equal(text.includes('Rescued match'), detail === true);
+    assert.equal(text.includes('Continue under Conquest'), detail === 'conquest');
+    if (!detail) assert.doesNotMatch(text, /saved/i);
   }
 });

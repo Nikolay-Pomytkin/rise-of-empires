@@ -74,10 +74,10 @@ impl View<'_> {
                 std::env::consts::OS
             }
             .to_owned(),
-            mode: if session.loaded {
-                Mode::Loaded
-            } else if self.setup.tutorial {
+            mode: if self.setup.tutorial {
                 Mode::Tutorial
+            } else if session.loaded {
+                Mode::Loaded
             } else if self.setup.quick_battle {
                 Mode::QuickBattle
             } else {

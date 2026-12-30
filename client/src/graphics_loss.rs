@@ -23,6 +23,15 @@ use crate::telemetry::Telemetry;
 /// The save a match goes into when its graphics fail. The quick save is left
 /// as it was.
 pub const RESCUED: &str = "Rescued match";
+pub(crate) const LESSON: &str = "Rescued tutorial";
+
+fn rescue_name(setup: &GameSetupData) -> &'static str {
+    if setup.tutorial {
+        LESSON
+    } else {
+        RESCUED
+    }
+}
 
 pub struct GraphicsLossPlugin;
 
@@ -77,9 +86,9 @@ fn rescue(
     }
     *graphics = Graphics::Rescuing;
     telemetry.push_error("graphics", "The graphics failed");
-    if can_be_kept(&session, &setup) {
+    if can_be_kept(&session, &setup, SaveFrom::Rescue) {
         saves.write(SaveGameEvent {
-            name: RESCUED.to_owned(),
+            name: rescue_name(&setup).to_owned(),
             from: SaveFrom::Rescue,
         });
     }
@@ -92,6 +101,7 @@ fn rescue(
 /// window shows nothing any more, so a message box tells them, and the game
 /// closes.
 fn say_so(
+    setup: Res<GameSetupData>,
     session: NonSend<SimSession>,
     mut graphics: ResMut<Graphics>,
     report: Res<SaveReport>,
@@ -102,6 +112,7 @@ fn say_so(
     }
     *graphics = Graphics::GivenUp;
     let saved = report.rescued == Some(true);
+    let name = rescue_name(&setup);
     let campaign = saved
         && session
             .runtime
@@ -111,20 +122,20 @@ fn say_so(
     if campaign {
         error!("The graphics failed. The battle is saved under Conquest / Continue.");
     } else if saved {
-        error!("The graphics failed. The match is saved as \"{RESCUED}\".");
+        error!("The graphics failed. The match is saved as \"{name}\".");
     } else {
         error!("The graphics failed.");
     }
     #[cfg(all(target_arch = "wasm32", not(test)))]
     {
         let _ = &mut exit;
-        page::tell(saved, campaign);
+        page::tell(saved, campaign, setup.tutorial);
     }
     #[cfg(not(all(target_arch = "wasm32", not(test))))]
     exit.write(AppExit::error());
     #[cfg(not(target_arch = "wasm32"))]
     crate::trouble::tell(&crate::trouble::graphics_failed(
-        saved.then_some(RESCUED),
+        saved.then_some(name),
         campaign,
     ));
 }
@@ -166,13 +177,15 @@ mod page {
     }
 
     /// The page shows what happened, and whether a match was saved.
-    pub(super) fn tell(saved: bool, campaign: bool) {
+    pub(super) fn tell(saved: bool, campaign: bool, tutorial: bool) {
         let Some(window) = web_sys::window() else {
             return;
         };
         let with = web_sys::CustomEventInit::new();
         with.set_detail(&if campaign {
             "conquest".into()
+        } else if saved && tutorial {
+            "tutorial".into()
         } else {
             saved.into()
         });
@@ -239,6 +252,18 @@ mod tests {
             *app.world().resource::<State<GameState>>().get(),
             GameState::Paused
         );
+    }
+
+    #[test]
+    fn a_rescued_lesson_leaves_the_other_rescue_and_quick_save_alone() {
+        let mut app = game(true);
+        app.world_mut()
+            .resource_mut::<GameSetupData>()
+            .start_tutorial(0);
+        *app.world_mut().resource_mut::<Graphics>() = Graphics::Failed;
+        app.update();
+        assert_eq!(asked(&mut app), [LESSON]);
+        assert!(closing(&app));
     }
 
     #[test]

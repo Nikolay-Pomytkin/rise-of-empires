@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { brotliDecompressSync } from "node:zlib";
 import { onRequestGet } from "../functions/play/[file].js";
-import { checkSite, downloadGame, formatReport, packageWasm, pressWasm } from "./package-wasm.mjs";
+import { checkSite, downloadGame, formatReport, packageWasm, pressWasm, stampGameVersion } from "./package-wasm.mjs";
 
 const MiB = 1024 * 1024;
 const name = "client-123abc_bg.wasm";
@@ -64,6 +64,13 @@ function reassemble(root) {
     return bytes;
   }));
 }
+
+test("the page knows its version before any game code loads", t => {
+  const { root } = fixture(t, 8, '<html lang="en">' + page + '</html>');
+  stampGameVersion(root);
+  const html = readFileSync(join(root, "play/index.html"), "utf8");
+  assert.match(html, /^<html data-game-version="\d+\.\d+\.\d+" lang="en">/);
+});
 
 test("exactly 25 MiB keeps Trunk's page and module unchanged", t => {
   const { root, bytes } = fixture(t, 25 * MiB);
@@ -415,6 +422,7 @@ if (process.env.TEST_SITE) {
     const play = join(site, "play");
     const html = readFileSync(join(play, "index.html"), "utf8");
     assert.match(html, /game-download-error/);
+    assert.match(html, /<html data-game-version="\d+\.\d+\.\d+"/);
     checkScripts(site, html);
     const sent = checkPressed(play);
     const files = readdirSync(play).filter(f => f.endsWith(".wasm"));

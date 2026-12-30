@@ -24,6 +24,9 @@ use crate::session::{MatchRoster, SimSession};
 /// The file's layout. A game that reads another number leaves the save
 /// alone and says so.
 pub const FORMAT: u32 = 1;
+/// Older clients must not silently drop the lesson and play a tutorial as
+/// an ordinary skirmish. Ordinary saves still use the original layout.
+pub const TUTORIAL_FORMAT: u32 = 2;
 /// The [`SaveHeader::format`] of a save whose header this game can't read
 /// ([`make_out`]). No layout has it.
 pub const UNREADABLE: u32 = 0;
@@ -88,6 +91,9 @@ impl SaveHeader {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SavedView {
+    /// Only a rescue after graphics loss carries a tutorial lesson.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) tutorial: Option<crate::ui::tutorial::Checkpoint>,
     /// The player's colour, an index into `render::TEAM_RGB`.
     pub color: u8,
     /// Where the camera was (its world position) and how far in.
@@ -247,7 +253,7 @@ pub fn read_text(text: &str) -> Result<(SaveHeader, SaveBody), LoadError> {
     let (first, rest) = text.split_once('\n').ok_or(LoadError::Damaged)?;
     // A header this game can't read is another version's.
     let header: SaveHeader = ron::from_str(first).map_err(|_| LoadError::OtherVersion)?;
-    if header.format != FORMAT {
+    if !matches!(header.format, FORMAT | TUTORIAL_FORMAT) {
         return Err(LoadError::OtherVersion);
     }
     use base64::Engine as _;
@@ -263,6 +269,9 @@ pub fn read_text(text: &str) -> Result<(SaveHeader, SaveBody), LoadError> {
         warn!("A save's match could not be read: {err}");
         LoadError::OtherVersion
     })?;
+    if (header.format == TUTORIAL_FORMAT) != body.view.tutorial.is_some() {
+        return Err(LoadError::Damaged);
+    }
     Ok((header, body))
 }
 
@@ -286,6 +295,16 @@ pub fn load(text: &str) -> Result<Loaded, LoadError> {
     let (_, body) = read_text(text)?;
     if body.sim.encounter.is_some() {
         return Err(LoadError::Damaged);
+    }
+    if let Some(checkpoint) = body.view.tutorial {
+        let mut setup = GameSetupData::default();
+        setup.start_tutorial(checkpoint.began());
+        if !checkpoint.valid(body.sim.tick)
+            || body.sim.seed != setup.match_seed()
+            || body.sim.setup != setup.skirmish_setup()
+        {
+            return Err(LoadError::Damaged);
+        }
     }
     let runtime = sim::SimRuntime::restore(&body.sim).map_err(|err| {
         warn!("A save could not be restored: {err}");
@@ -598,13 +617,18 @@ fn autosaved(remote: bool, tutorial: bool, status: Option<PlayerStatus>) -> bool
 
 /// Whether the match being played is one the game may save by itself
 /// ([`autosaved`]).
-pub(crate) fn can_be_kept(session: &SimSession, setup: &GameSetupData) -> bool {
+pub(crate) fn can_be_kept(session: &SimSession, setup: &GameSetupData, from: SaveFrom) -> bool {
     let status = session
         .current
         .as_ref()
         .and_then(|snapshot| snapshot.players.iter().find(|p| p.id == session.player))
         .map(|player| player.status);
-    session.started && autosaved(session.remote || session.watching(), setup.tutorial, status)
+    session.started
+        && autosaved(
+            session.remote || session.watching(),
+            setup.tutorial && from != SaveFrom::Rescue,
+            status,
+        )
 }
 
 /// Carry on the save kept under this key.
@@ -662,7 +686,7 @@ impl Plugin for SaveLoadPlugin {
 
 /// What a save of the match being played holds, `view` being what the
 /// client keeps of it.
-fn save_of(
+pub(crate) fn save_of(
     name: &str,
     session: &mut SimSession,
     setup: &GameSetupData,
@@ -675,9 +699,8 @@ fn save_of(
     if session.watching() {
         return Err("a replay can't be saved".to_owned());
     }
-    if setup.tutorial {
-        // It is led by the hand from its first step (`ui::tutorial`); a
-        // save of it would be a match with nobody leading.
+    if setup.tutorial && view.tutorial.is_none() {
+        // Without the rescue checkpoint the town would lose its lesson.
         return Err("the tutorial can't be saved".to_owned());
     }
     let player = session.player;
@@ -694,7 +717,11 @@ fn save_of(
     let sim = runtime.save().ok_or("this match can't be saved")?;
     let seat = roster.seat(player);
     let header = SaveHeader {
-        format: FORMAT,
+        format: if view.tutorial.is_some() {
+            TUTORIAL_FORMAT
+        } else {
+            FORMAT
+        },
         name: clean_name(name),
         saved_at: now_seconds(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -719,7 +746,10 @@ fn autosave(
     mut saves: MessageWriter<SaveGameEvent>,
 ) {
     let tick = session.tick();
-    if !settings.autosave || !can_be_kept(&session, &setup) || !clock.due(tick, session.tick_rate) {
+    if !settings.autosave
+        || !can_be_kept(&session, &setup, SaveFrom::Auto)
+        || !clock.due(tick, session.tick_rate)
+    {
         return;
     }
     // From now, however it goes: a save that fails is tried again in its
@@ -744,6 +774,7 @@ pub(crate) fn save_match(
     mut clock: ResMut<Autosave>,
     mut log: ResMut<crate::ui::EventLog>,
     record: Res<crate::history::MatchRecord>,
+    tutorial: Res<crate::ui::Tutorial>,
 ) {
     for event in events.read() {
         let camera = camera.single().ok().map(|(transform, state)| SavedCamera {
@@ -752,6 +783,11 @@ pub(crate) fn save_match(
             zoom: state.zoom,
         });
         let view = SavedView {
+            tutorial: if setup.tutorial && event.from == SaveFrom::Rescue {
+                tutorial.checkpoint()
+            } else {
+                None
+            },
             color: crate::render::player_color(session.player),
             camera,
             cities: cities.named_in_order().to_vec(),
@@ -820,7 +856,11 @@ fn load_match(
         Ok(loaded) => {
             report.load_failed = None;
             report.loading = true;
-            setup.lead(loaded.setup.rulers.first().and_then(Option::as_ref));
+            if let Some(checkpoint) = loaded.view.tutorial {
+                setup.start_tutorial(checkpoint.began());
+            } else {
+                setup.lead(loaded.setup.rulers.first().and_then(Option::as_ref));
+            }
             pending.0 = Some(loaded);
             // From a menu the match is entered at once; from a match, by
             // way of the main menu, which clears the one being left.
@@ -889,6 +929,7 @@ mod tests {
     fn a_save_reads_back_as_the_match_it_was() {
         let (mut runtime, setup) = a_match(900);
         let view = SavedView {
+            tutorial: None,
             color: 3,
             camera: Some(SavedCamera {
                 x: 120.5,
@@ -983,6 +1024,7 @@ mod tests {
         };
 
         let seen = SavedView {
+            tutorial: None,
             color: setup.color,
             camera: Some(camera),
             cities: cities.named_in_order().to_vec(),
@@ -1102,7 +1144,7 @@ mod tests {
 
         // Another layout, or a header this game can't read.
         let mut newer = header("Mine", 1);
-        newer.format = FORMAT + 1;
+        newer.format = TUTORIAL_FORMAT + 1;
         let text = write_text(&newer, &body).expect("written");
         assert_eq!(load(&text).err(), Some(LoadError::OtherVersion));
         assert_eq!(load("(what: 3)\n()").err(), Some(LoadError::OtherVersion));
@@ -1285,6 +1327,7 @@ mod tests {
             .init_resource::<crate::input::SelectionState>()
             .init_resource::<crate::ui::Pins>()
             .init_resource::<crate::history::MatchRecord>()
+            .init_resource::<crate::ui::Tutorial>()
             .init_resource::<SaveReport>()
             .init_resource::<Autosave>()
             .init_resource::<crate::ui::EventLog>()
@@ -1360,6 +1403,53 @@ mod tests {
         play(&mut app, minutes);
         app.update();
         assert_eq!(quick_saves(), [2 * minutes + 100]);
+
+        // Exercise the real save and load requests, including the transition
+        // from a fresh menu with no tutorial selected.
+        let mut setup = GameSetupData::default();
+        setup.start_tutorial(0);
+        let mut session = SimSession::default();
+        session.start_skirmish(20, setup.match_seed(), &setup.skirmish_setup());
+        app.insert_resource(setup)
+            .insert_non_send(session)
+            .init_resource::<crate::ui::Tips>()
+            .init_resource::<crate::ui::BattleNews>()
+            .add_systems(
+                Update,
+                crate::ui::tutorial::track_tutorial.before(save_match),
+            );
+        app.update();
+        let checkpoint = app
+            .world()
+            .resource::<crate::ui::Tutorial>()
+            .checkpoint()
+            .unwrap();
+        let name = crate::graphics_loss::LESSON;
+        app.world_mut().write_message(SaveGameEvent {
+            name: name.to_owned(),
+            from: SaveFrom::Rescue,
+        });
+        app.update();
+        assert_eq!(app.world().resource::<SaveReport>().rescued, Some(true));
+        assert_eq!(quick_saves(), [2 * minutes + 100]);
+        assert_eq!(
+            store::read(&key_of(crate::graphics_loss::RESCUED)).unwrap(),
+            rescued
+        );
+        let mut menu = App::new();
+        menu.add_message::<LoadGameEvent>()
+            .init_resource::<GameSetupData>()
+            .init_resource::<SaveReport>()
+            .insert_non_send(PendingLoad(None))
+            .insert_resource(State::new(GameState::MainMenu))
+            .init_resource::<NextState<GameState>>()
+            .add_systems(Update, load_match);
+        menu.world_mut()
+            .write_message(LoadGameEvent { key: key_of(name) });
+        menu.update();
+        assert!(menu.world().resource::<GameSetupData>().tutorial);
+        let pending = menu.world().non_send::<PendingLoad>();
+        assert_eq!(pending.0.as_ref().unwrap().view.tutorial, Some(checkpoint));
 
         std::env::remove_var("RISE_SAVES_DIR");
         let _ = std::fs::remove_dir_all(&dir);

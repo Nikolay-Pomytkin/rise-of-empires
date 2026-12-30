@@ -942,6 +942,7 @@ async fn client_error_count(
         SELECT COUNT(*)::bigint AS n
         FROM events e
         WHERE e.kind = 'client_error'
+          AND COALESCE(e.data->>'source', '') NOT IN ('page', 'teardown')
           AND e.at >= to_timestamp($1::bigint)
           AND e.at <= to_timestamp($2::bigint)
           {FILTER_CORE}
@@ -2262,7 +2263,7 @@ async fn client_errors_summary(
         r#"
         SELECT
             COALESCE(data->>'source', '') AS source,
-            COALESCE(data->>'message', '') AS message,
+            concat_ws(' · ', COALESCE(data->>'message', ''), data->>'site') AS message,
             COUNT(*)::bigint AS count,
             COUNT(DISTINCT install)::bigint AS players,
             EXTRACT(EPOCH FROM MAX(at))::bigint AS last_seen,
@@ -2311,7 +2312,7 @@ async fn client_errors_recent(
         SELECT
             EXTRACT(EPOCH FROM at)::bigint AS at,
             COALESCE(data->>'source', '') AS source,
-            COALESCE(data->>'message', '') AS message,
+            concat_ws(' · ', COALESCE(data->>'message', ''), data->>'site') AS message,
             platform,
             agent,
             version,

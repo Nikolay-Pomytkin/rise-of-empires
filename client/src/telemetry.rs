@@ -458,8 +458,8 @@ impl Telemetry {
         open.remember(scene, status);
 
         if let Some(tutorial) = scene.tutorial {
-            // A match started from a later part has the steps before it
-            // behind it, and nobody did them.
+            // Starting a later part or resuming a rescued tutorial puts
+            // some steps behind us before this attempt even begins.
             if tutorial.done > open.steps.max(tutorial.skipped) {
                 open.steps = tutorial.done;
                 let count = |steps: usize| steps.min(usize::from(u8::MAX)) as u8;
@@ -566,6 +566,7 @@ impl Telemetry {
                 source,
                 message,
                 number,
+                site,
             } => {
                 if self.errors_sent >= MOST_ERRORS {
                     return;
@@ -590,6 +591,7 @@ impl Telemetry {
                     source,
                     message,
                     number,
+                    site,
                 });
             }
             Event::Lobby {
@@ -624,6 +626,7 @@ impl Telemetry {
 
     pub fn push_error(&mut self, source: &str, message: &str) {
         self.queue_event(Event::ClientError {
+            site: None,
             source: source.to_owned(),
             message: message.to_owned(),
             number: if source == "graphics" {
@@ -742,10 +745,10 @@ fn match_mode(session: &SimSession, campaign: bool, tutorial: bool) -> &'static 
         "multiplayer"
     } else if campaign {
         "campaign"
-    } else if session.loaded {
-        "loaded"
     } else if tutorial {
         "tutorial"
+    } else if session.loaded {
+        "loaded"
     } else {
         "skirmish"
     }
@@ -1222,7 +1225,7 @@ pub fn hook_panics() {
         let first = !PANICKED.swap(true, Ordering::Relaxed);
         if first {
             let message = clean_text(&info.to_string(), MAX_ERROR_MESSAGE);
-            let reported = send_panic_report();
+            let reported = send_panic_report(info.location());
             tell_page_of_panic(&message, reported);
         }
         previous(info);
@@ -1233,9 +1236,40 @@ pub fn hook_panics() {
     }));
 }
 
-/// One best-effort POST of the panic. Never panics: a failure here is
-/// dropped. Says whether there was a report to send.
-fn send_panic_report() -> bool {
+// A repeatable identifier, independent of the build machine. Never transmit
+// the path (which can include a username) or any text from the exception.
+fn panic_site(path: &str, line: u32, column: u32) -> Option<String> {
+    if line == 0 || column == 0 {
+        return None;
+    }
+    let path = path.replace('\\', "/");
+    let file = if path.ends_with("/platform_impl/web/event_loop/runner.rs") {
+        "winit-web".to_string()
+    } else {
+        // FNV-1a on the source path under src/ only, or just the basename.
+        let relative = path.rsplit_once("src/").map_or_else(
+            || path.rsplit('/').next().unwrap_or_default(),
+            |(_, suffix)| suffix,
+        );
+        let id = relative.bytes().fold(0x811c9dc5u32, |id, byte| {
+            (id ^ u32::from(byte)).wrapping_mul(0x01000193)
+        });
+        format!("{id:08x}")
+    };
+    Some(format!("{file}:{line}:{column}"))
+}
+
+fn panic_event(number: Option<u32>, site: Option<String>, unloading: bool) -> Event {
+    Event::ClientError {
+        source: if unloading { "teardown" } else { "panic" }.into(),
+        message: "Rust panic".into(),
+        number: if unloading { None } else { number },
+        site,
+    }
+}
+
+/// Only suppress the browser fallback when the beacon was actually queued.
+fn send_panic_report(location: Option<&std::panic::Location<'_>>) -> bool {
     let ctx = match PANIC_CONTEXT.try_lock() {
         Ok(slot) => slot.clone(),
         Err(_) => None,
@@ -1246,26 +1280,29 @@ fn send_panic_report() -> bool {
     if ctx.url.is_empty() || !is_install_id(&ctx.install) {
         return false;
     }
+    #[cfg(all(target_arch = "wasm32", not(test)))]
+    let unloading = web_sys::window()
+        .and_then(|window| js_sys::Reflect::get(&window, &"__riseUnloading".into()).ok())
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    #[cfg(not(all(target_arch = "wasm32", not(test))))]
+    let unloading = false;
+    let site = location.and_then(|at| panic_site(at.file(), at.line(), at.column()));
     let report = Report {
         install: ctx.install,
         session: ctx.session,
         version: ctx.version,
         platform: ctx.platform,
         device_hash: ctx.device_hash,
-        event: Event::ClientError {
-            source: "panic".to_owned(),
-            // A panic payload may contain arbitrary application data.
-            message: "Rust panic".to_owned(),
-            number: ctx.number,
-        },
+        event: panic_event(ctx.number, site, unloading),
     };
     if report.validate().is_err() {
         return false;
     }
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        post_panic(&ctx.url, &report.to_json());
-    }));
-    true
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        post_panic(&ctx.url, &report.to_json())
+    }))
+    .unwrap_or(false)
 }
 
 /// Leave a panic's words where the page finds them when the browser tells
@@ -1286,28 +1323,34 @@ fn tell_page_of_panic(message: &str, reported: bool) {
 fn tell_page_of_panic(_message: &str, _reported: bool) {}
 
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
-fn post_panic(url: &str, body: &str) {
+fn post_panic(url: &str, body: &str) -> bool {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_millis(1500)))
         .http_status_as_error(false)
         .user_agent(concat!("RiseOfEmpires/", env!("CARGO_PKG_VERSION")))
         .build()
         .into();
-    let _ = agent
+    agent
         .post(url)
         .header("content-type", "application/json")
-        .send(body);
+        .send(body)
+        .is_ok()
 }
 
 #[cfg(all(target_arch = "wasm32", not(test)))]
-fn post_panic(url: &str, body: &str) {
-    if let Some(window) = web_sys::window() {
-        let _ = window.navigator().send_beacon_with_opt_str(url, Some(body));
-    }
+fn post_panic(url: &str, body: &str) -> bool {
+    web_sys::window().is_some_and(|window| {
+        window
+            .navigator()
+            .send_beacon_with_opt_str(url, Some(body))
+            .unwrap_or(false)
+    })
 }
 
 #[cfg(test)]
-fn post_panic(_url: &str, _body: &str) {}
+fn post_panic(_url: &str, _body: &str) -> bool {
+    false
+}
 
 /// The way out: a thread of its own on desktop, the browser's own
 /// background sending on the web, and a list to look at in tests.
@@ -1403,6 +1446,32 @@ fn deliver(url: &str, reports: std::sync::mpsc::Receiver<String>, cancelled: &At
 mod tests {
     use super::*;
     use shared::{MapKind, PlayerId, SkirmishSetup};
+
+    #[test]
+    fn panic_reports_identify_code_without_exposing_build_paths_or_blaming_exit_on_play() {
+        let site = panic_site("/Users/private/client/src/ui/popup.rs", 41, 2);
+        assert_eq!(site, panic_site(r"C:\work\client\src\ui\popup.rs", 41, 2));
+        assert_eq!(
+            panic_site("client/src/telemetry.rs", 41, 2).as_deref(),
+            Some("2882d7e1:41:2")
+        );
+        assert_ne!(site, panic_site("client/src/world/popup.rs", 41, 2));
+        assert!(panic_site("unknown", 0, 0).is_none());
+        let runner = panic_site(
+            "winit-0.30.13/src/platform_impl/web/event_loop/runner.rs",
+            683,
+            69,
+        );
+        assert_eq!(runner.as_deref(), Some("winit-web:683:69"));
+        let active = panic_event(Some(2), runner.clone(), false);
+        assert!(
+            matches!(active, Event::ClientError {number: Some(2), ref source, ..} if source == "panic")
+        );
+        let leaving = panic_event(Some(2), runner, true);
+        assert!(
+            matches!(leaving, Event::ClientError {number: None, ref source, ..} if source == "teardown")
+        );
+    }
 
     fn snapshot(tick: u64, status: PlayerStatus) -> WorldSnapshot {
         let (mut runtime, _) = sim::SimRuntime::start_skirmish(
@@ -1543,6 +1612,7 @@ mod tests {
         assert!(matches!(
             reports.take_queued()[..],
             [Event::ClientError {
+                site: None,
                 number: Some(1),
                 ..
             }]
@@ -1564,6 +1634,7 @@ mod tests {
         session.loaded = true;
         assert_eq!(match_mode(&session, true, false), "campaign");
         assert_eq!(match_mode(&session, false, false), "loaded");
+        assert_eq!(match_mode(&session, false, true), "tutorial");
     }
 
     #[test]

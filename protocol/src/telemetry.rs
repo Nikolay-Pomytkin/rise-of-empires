@@ -351,6 +351,9 @@ pub enum Event {
     ClientError {
         source: String,
         message: String,
+        /// A build-local code and source coordinates. Never the panic payload or path.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        site: Option<String>,
         /// Only a fatal error while this run had an active match.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         number: Option<u32>,
@@ -601,12 +604,16 @@ impl Report {
                 source,
                 message,
                 number,
+                site,
             } => {
                 if let Some(number) = number {
                     json.number("number", *number);
                 }
                 json.text("source", source);
                 json.text("message", message);
+                if let Some(site) = site {
+                    json.text("site", site);
+                }
             }
         }
         json.finish()
@@ -830,6 +837,7 @@ impl Event {
                 source,
                 message,
                 number,
+                site,
             } => {
                 if let Some(n) = number {
                     // Linked fatal reports carry no runtime/exception text.
@@ -842,6 +850,14 @@ impl Event {
                         )
                     {
                         return Err(Invalid("number"));
+                    }
+                }
+                if let Some(site) = site {
+                    if !matches!(source.as_str(), "panic" | "teardown")
+                        || message != "Rust panic"
+                        || !valid_panic_site(site)
+                    {
+                        return Err(Invalid("site"));
                     }
                 }
                 if source.is_empty() {
@@ -904,6 +920,23 @@ fn is_label(text: &str) -> bool {
         && text
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_'))
+}
+
+// Only these fixed labels or a numeric file code followed by a line and column.
+// This also bounds the length of the extra text in the dashboard.
+fn valid_panic_site(site: &str) -> bool {
+    let Some((file, coordinates)) = site.split_once(':') else {
+        return false;
+    };
+    let Some((line, column)) = coordinates.split_once(':') else {
+        return false;
+    };
+    let positive = |n: &str| {
+        n.len() <= 10
+            && n.bytes().all(|b| b.is_ascii_digit())
+            && n.parse::<u32>().is_ok_and(|v| v > 0)
+    };
+    (file == "winit-web" || is_hex(file, 8)) && positive(line) && positive(column)
 }
 
 fn is_hex(text: &str, len: usize) -> bool {
@@ -1134,6 +1167,7 @@ mod tests {
                 campaign_discovery: false,
             },
             Event::ClientError {
+                site: None,
                 number: None,
                 source: "wasm".to_owned(),
                 message: "out of memory".to_owned(),
@@ -1312,6 +1346,7 @@ mod tests {
             serde_json::from_str(&progress.to_json().replace(":255", ":0")).unwrap();
         assert_eq!(invalid.validate(), Err(Invalid("interactions")));
         let mut panic = report(Event::ClientError {
+            site: None,
             number: Some(2),
             source: "panic".into(),
             message: "Rust panic".into(),
@@ -1324,6 +1359,41 @@ mod tests {
             *source = "ws_error".into();
         }
         assert_eq!(panic.validate(), Err(Invalid("number")));
+    }
+
+    #[test]
+    fn panic_sites_are_bounded_and_never_expose_an_exception_or_a_path() {
+        let with_site = |site: &str, source: &str, number| {
+            report(Event::ClientError {
+                source: source.into(),
+                number,
+                site: Some(site.into()),
+                message: "Rust panic".into(),
+            })
+        };
+        round_trip(&with_site("winit-web:683:69", "panic", Some(1)));
+        round_trip(&with_site("1abcde00:5:13", "teardown", None));
+        for bad in [
+            "",
+            "src/file.rs:42:4",
+            "12345678:1:3:foo",
+            "12345678:0:4",
+            "winit-web:-1:2",
+            "winit-web:4294967296:1",
+        ] {
+            assert_eq!(
+                with_site(bad, "panic", Some(1)).validate(),
+                Err(Invalid("site"))
+            );
+        }
+        assert_eq!(
+            with_site("winit-web:1:2", "page", None).validate(),
+            Err(Invalid("site"))
+        );
+        assert_eq!(
+            with_site("winit-web:1:2", "teardown", Some(1)).validate(),
+            Err(Invalid("number"))
+        );
     }
 
     #[test]
@@ -1461,6 +1531,7 @@ mod tests {
         assert_eq!(long_gpu.validate(), Err(Invalid("gpu")));
 
         let long_message = Event::ClientError {
+            site: None,
             number: None,
             source: "wasm".to_owned(),
             message: "x".repeat(MAX_ERROR_MESSAGE + 1),
@@ -1468,12 +1539,14 @@ mod tests {
         assert_eq!(report(long_message).validate(), Err(Invalid("message")));
 
         let control = Event::ClientError {
+            site: None,
             number: None,
             source: "wasm".to_owned(),
             message: "out\nof memory".to_owned(),
         };
         assert_eq!(report(control).validate(), Err(Invalid("message")));
         let tab = Event::ClientError {
+            site: None,
             number: None,
             source: "wasm".to_owned(),
             message: "out\tof memory".to_owned(),
