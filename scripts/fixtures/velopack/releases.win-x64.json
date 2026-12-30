@@ -1,0 +1,30 @@
+{
+  "Assets": [
+    {
+      "FileName": "RiseOfEmpires-1.1.0-win-x64-full.nupkg",
+      "NotesHtml": "",
+      "NotesMarkdown": "",
+      "PackageId": "RiseOfEmpires",
+      "SHA1": "52E6D8AB88471AF82DA12A0EAE7AAB01357E3881",
+      "SHA256": "A18B869B2E81C0C529552A3C4FA5C92ED08B98A4E146AED778D71D27517F83AC",
+      "Size": 4,
+      "Type": "Full",
+      "Version": "1.1.0"
+    },
+    {
+      "FileName": "RiseOfEmpires-1.1.0-win-x64-delta.nupkg",
+      "NotesHtml": "",
+      "NotesMarkdown": "",
+      "PackageId": "RiseOfEmpires",
+      "SHA1": "736FCAB46D3C183000B547CAA2F1F0ABCDCD1C87",
+      "SHA256": "4F4A9410FFCDF895C4ADB880659E9B5C0DD1F23A30790684340B3EAACB045398",
+      "Size": 5,
+      "Type": "Delta",
+      "Version": "1.1.0"
+    }
+  ],
+  "Channel": "win-x64",
+  "DeltaFrom": "1.0.0",
+  "Protocol": 59,
+  "Version": "1.1.0"
+}

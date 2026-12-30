@@ -232,6 +232,8 @@ pub struct Settings {
     /// Ask at startup whether a newer version is out, and say so on the
     /// main menu (desktop only; see `update.rs`).
     pub check_for_updates: bool,
+    /// Opt in to staging verified updates. Restarting always takes a click.
+    pub auto_download_updates: bool,
     /// Bring up the tips at the start of a match (`ui::tips`).
     pub show_tips: bool,
     /// The tip the next match opens on: the one after the last seen.
@@ -317,6 +319,7 @@ impl Default for Settings {
             player_name: String::new(),
             server_url: String::new(),
             check_for_updates: true,
+            auto_download_updates: false,
             show_tips: true,
             next_tip: 0,
             last_match: None,
@@ -629,6 +632,7 @@ mod tests {
             player_name: "Ada".to_owned(),
             server_url: "wss://play.example/ws".to_owned(),
             check_for_updates: false,
+            auto_download_updates: true,
             show_tips: false,
             next_tip: 7,
             last_match: Some(LastMatch {

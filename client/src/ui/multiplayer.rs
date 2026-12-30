@@ -33,6 +33,8 @@ use super::{
     PauseMenuState,
 };
 use crate::account::Account;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::compatibility::Gate;
 use crate::game_state::{GameSetupData, GameState};
 use crate::net::{is_official, NetClient, Status, DEFAULT_SERVER_URL};
 use crate::render::{ArtAssets, TEAM_RGB};
@@ -123,6 +125,10 @@ enum Action {
     Back,
     SignIn,
     Connect,
+    #[cfg(not(target_arch = "wasm32"))]
+    Retry,
+    #[cfg(not(target_arch = "wasm32"))]
+    Update(u16),
     Join(LobbyCode, &'static str),
     Create,
     Refresh,
@@ -152,6 +158,12 @@ pub(super) fn ui_multiplayer(
     let Ok(ctx) = contexts.ctx_mut() else { return };
     let ctx = ctx.clone();
     gallery.paint(&ctx, &mut contexts, &server, &images, 0.);
+    // Only the offline picker. Returning from a match can show a live
+    // lobby here, and reconnecting already has its own handshake.
+    #[cfg(not(target_arch = "wasm32"))]
+    if net.status == Status::Offline {
+        net.preflight.poll(server_address(&screen));
+    }
     if panel.is_open() {
         return;
     }
@@ -181,6 +193,23 @@ pub(super) fn ui_multiplayer(
     match action {
         Action::Back => next_state.set(GameState::MainMenu),
         Action::SignIn => panel.open_to_sign_in(&mut account),
+        #[cfg(not(target_arch = "wasm32"))]
+        Action::Update(required) => {
+            crate::update::request_multiplayer(&ctx, required);
+            next_state.set(GameState::MainMenu);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        Action::Retry => {
+            net.preflight = default();
+            net.notice = None;
+            let address = server_address(&screen);
+            if is_official(address) {
+                net.preflight.poll(address);
+            } else {
+                // The custom server's only version check is its Hello.
+                net.connect(address, &screen.name);
+            }
+        }
         Action::Connect => {
             let address = server_address(&screen);
             settings.player_name = screen.name.trim().to_owned();
@@ -298,6 +327,15 @@ impl MultiplayerScreen {
             Some("Connection lost. Reconnecting…")
         } else {
             net.notice.as_deref()
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let warning = if page == Page::Connect && net.status == Status::Offline {
+            net.preflight
+                .gate(server_address(self))
+                .notice()
+                .or(warning)
+        } else {
+            warning
         };
         let extra = if warning.is_some() { 66. } else { 0. };
         // Keep the frame still as tabs change. In a short window, fit the
@@ -462,15 +500,39 @@ impl MultiplayerScreen {
                         let connecting = net.status == Status::Connecting;
                         let ready =
                             !connecting && !self.name.trim().is_empty() && valid_url(address);
-                        let label = if connecting {
-                            "Connecting…"
+                        let (label, enabled, choice) = if connecting {
+                            ("Connecting…", false, Action::Connect)
                         } else {
-                            "Connect"
+                            #[cfg(target_arch = "wasm32")]
+                            let button = ("Connect", ready, Action::Connect);
+                            #[cfg(not(target_arch = "wasm32"))]
+                            let button = match net.preflight.gate(address) {
+                                Gate::Open => ("Connect", ready, Action::Connect),
+                                Gate::Checking => ("Checking…", false, Action::Connect),
+                                Gate::Update(required) => {
+                                    if action_button(
+                                        ui,
+                                        foot.at(212., 16., 134., 46.),
+                                        "Retry",
+                                        art.frame,
+                                        false,
+                                        is_official(address) || ready,
+                                    ) {
+                                        action = Some(Action::Retry);
+                                    }
+                                    ("Update", true, Action::Update(required))
+                                }
+                                Gate::ServerBehind | Gate::Unreachable | Gate::Incompatible => {
+                                    ("Retry", is_official(address) || ready, Action::Retry)
+                                }
+                            };
+                            button
                         };
-                        if action_button(ui, right, label, art.frame, true, ready) {
-                            action = Some(Action::Connect);
+                        let connect = matches!(choice, Action::Connect);
+                        if action_button(ui, right, label, art.frame, true, enabled) {
+                            action = Some(choice);
                         }
-                        if ready {
+                        if connect && enabled {
                             ui.interact(right, ui.id().with("destination"), egui::Sense::hover())
                                 .on_hover_text(if self.other_server {
                                     format!("Connects to {address}")
@@ -602,16 +664,21 @@ fn field(ui: &mut Ui, r: Rect, id: &str, text: &mut String, limit: usize, hint: 
     }
 }
 
-fn alert(ui: &mut Ui, r: Rect, message: &str, s: f32, art: &Art) {
-    let mut text = r.shrink(6. * s);
-    if message == crate::net::OUTDATED {
+fn alert(ui: &mut Ui, r: Rect, message: &str, s: f32, _art: &Art) {
+    let text = r.shrink(6. * s);
+    #[cfg(target_arch = "wasm32")]
+    let text = if message == crate::net::OUTDATED {
         let link =
             Rect::from_center_size(r.right_center() - vec2(84. * s, 0.), vec2(164., 36.) * s);
-        if action_button(ui, link, crate::update::GET, art.frame, false, true) {
+        if action_button(ui, link, crate::update::GET, _art.frame, false, true) {
             crate::update::get(ui.ctx());
         }
+        let mut text = text;
         text.max.x = link.left() - 10. * s;
-    }
+        text
+    } else {
+        text
+    };
     scroll(ui, text, "notice", false, |ui| {
         ui.vertical_centered(|ui| {
             ui.label(

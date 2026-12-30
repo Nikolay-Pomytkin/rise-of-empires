@@ -20,9 +20,9 @@ cargo build -p client --release
 
 The binary is `target/release/client`. This uses the `release` profile (`opt-level = 3`, fat LTO). Do not enable the `dev` feature for this build. Linux packages need the usual Bevy runtime libraries (Wayland or X11, `libxkbcommon`) and `libasound` for audio.
 
-Releases for players are built by `.github/workflows/release.yml`, with `--profile native-release` (see the README): a zip for Windows, a universal app for macOS (`scripts/package-macos.sh`) and a tarball for each of Linux x64 and ARM64 (`scripts/package-linux.sh`). The game finds its `assets` folder beside the executable, or in the macOS app's `Contents/Resources`.
+[Desktop releases](native-updates.md) build with `--profile native-release --features native-updater`. The workflow uses `scripts/pack-velopack.py` to produce a portable Windows ZIP, a universal macOS app ZIP and x64 and ARM64 Linux AppImages. The Linux tarballs retain manual updates. The game finds assets beside its executable or in the macOS app's `Contents/Resources`.
 
-The packages don't hold `client/assets` as it is, but [packed for players](#packed-art). `scripts/stage-assets.sh` gathers what they ship. The workflow runs it once, in its `art` job, checks that no frame, team layer, building or portrait is missing, and all four packages get that same folder. The package scripts take the folder as their last argument. Without it they pack the art themselves, which needs Python 3 with Pillow and NumPy.
+The packages don't hold `client/assets` as it is, but [packed for players](#packed-art). `scripts/stage-assets.sh` gathers what they ship. The workflow runs it once, in its `art` job, checks that no frame, team layer, building or portrait is missing, and every platform gets that same folder. The package scripts take the folder as their last argument. Without it they pack the art themselves, which needs Python 3 with Pillow and NumPy.
 
 The workflow asks for the newest Windows and macOS runners (`windows-latest`, `macos-latest`) rather than numbered ones. GitHub withdraws a numbered image after a couple of years, and a job that asks for one that is gone fails before it starts with "The configuration ... is not supported". The Linux jobs run inside an `ubuntu:22.04` container whatever the runner, which fixes the oldest C library the game needs.
 

@@ -25,6 +25,9 @@ curl -fsS http://127.0.0.1:8080/healthz
 `/healthz` reports the workspace release as `game_version` and the multiplayer
 wire version as `protocol_version`. The server and desktop builds inherit the
 workspace version. Clients can connect across releases that share a protocol.
+Desktop clients check the official server here before connecting. Keep health
+responses public, small and uncached. All servers must still enforce the
+WebSocket handshake, including reconnects. See [desktop update coordination](../docs/native-updates.md#multiplayer-decision).
 
 Matches and lobbies live in memory. A server asked to stop (`SIGTERM` or
 Ctrl-C) opens no new ones, lets running matches go on for `DRAIN_SECONDS`,

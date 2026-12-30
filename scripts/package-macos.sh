@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # Package the macOS app bundle and zip it.
 #
-#   scripts/package-macos.sh <client binary> <version> <output .zip> [assets]
+#   scripts/package-macos.sh <client binary> <version> <output .zip or .app> [assets]
 #
 # Used by .github/workflows/release.yml with a universal (arm64 + x86_64)
-# binary; works the same locally with a single-architecture one. `assets` is a
+# binary. An .app is left unsigned for Velopack to finish and sign. `assets` is a
 # folder made by scripts/stage-assets.sh, to pack the art once for several
-# packages; without it this makes its own. The bundle is ad-hoc signed only:
+# packages; without it this makes its own. A standalone ZIP is ad-hoc signed only:
 # it is not notarized, so Gatekeeper asks the player to allow it on first
 # launch (see the download page).
 set -euo pipefail
 
 if [ $# -lt 3 ] || [ $# -gt 4 ]; then
-  echo "usage: $0 <client binary> <version> <output .zip> [assets]" >&2
+  echo "usage: $0 <client binary> <version> <output .zip or .app> [assets]" >&2
   exit 1
 fi
 binary=$1
@@ -68,6 +68,14 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+
+# Velopack adds UpdateMac and its metadata before signing the whole app.
+if [[ "$out" == *.app ]]; then
+  mkdir -p "$(dirname "$out")"
+  test ! -e "$out"
+  mv "$app" "$out"
+  exit 0
+fi
 
 # Apple silicon refuses to run unsigned code; an ad-hoc signature is enough
 # to launch once the player allows the app.

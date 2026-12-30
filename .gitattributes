@@ -5,3 +5,7 @@
 /client/assets/fonts/Cinzel-OFL.txt text eol=lf
 # Files that earlier versions of the game wrote, byte for byte.
 /client/older/** -text
+
+# The update signature covers the exact JSON bytes, including on Windows.
+/scripts/fixtures/velopack/** -text
+/scripts/fixtures/velopack/*.sig binary

@@ -35,7 +35,7 @@
         return `${(bytes / (1024 * 1024)).toFixed(0)} MB`;
     }
 
-    // '.zip' or '.tar.gz': everything from the name's first dot.
+    // '.zip', '.tar.gz' or '.AppImage': everything from the name's first dot.
     function extension(file) {
         return file.slice(file.indexOf('.'));
     }
@@ -68,7 +68,6 @@
         }
         if (other) {
             other.href = `https://github.com/${REPO}/releases/latest/download/${FILES['linux-arm64']}`;
-            // The hint's sentence reads the same with either build named.
             other.textContent = 'x64 build';
         }
         if (heroButton.textContent.startsWith('Download for Linux')) heroButton.textContent = 'Download for Linux (ARM64)';
@@ -81,6 +80,30 @@
         document.querySelector(`.download-card[data-platform="${platform}"]`)?.classList.add('detected');
     }
     if (platform === 'linux' && armLinux()) preferArmLinux();
+
+    // The stable tarballs still work on older releases and without the
+    // GitHub API. Prefer each architecture's AppImage only when published.
+    function linuxDownloads(assets) {
+        for (const key of ['linux', 'linux-arm64']) {
+            const archive = FILES[key];
+            const image = archive.replace(/\.tar\.gz$/, '.AppImage');
+            if (!assets.has(image)) continue;
+            FILES[key] = image;
+            const arch = archive.includes('-arm64.') ? 'arm64' : 'x64';
+            document.getElementById('linux-install').hidden = false;
+            if (key !== 'linux') {
+                document.querySelector(`[data-download="${key}"]`).textContent =
+                    `${arch === 'arm64' ? 'ARM64' : 'x64'} AppImage`;
+            }
+            const manual = assets.get(archive);
+            if (manual) {
+                const link = document.querySelector(`[data-archive="${arch}"]`);
+                link.href = manual.browser_download_url;
+                link.hidden = false;
+                document.getElementById('linux-manual').hidden = false;
+            }
+        }
+    }
 
     function noReleaseYet() {
         document.getElementById('download-status').textContent =
@@ -120,20 +143,24 @@
             return response.ok ? response.json() : null;
         })
         .then((release) => {
-            if (!release) return;
+            if (!release || !Array.isArray(release.assets)) return;
             const version = release.tag_name || release.name || '';
-            const assets = release.assets || [];
+            const assets = new Map(release.assets
+                .filter((a) => a.state === 'uploaded' && a.size > 0 && a.browser_download_url)
+                .map((a) => [a.name, a]));
+            linuxDownloads(assets);
             // Only the platforms this release was built for.
             const built = Object.keys(NAMES)
-                .filter((key) => assets.some((a) => a.name === FILES[key]))
+                .filter((key) => assets.has(FILES[key]))
                 .map((key) => NAMES[key]);
             document.getElementById('release-line').textContent = [version, ...built, 'Browser'].join(' · ');
             for (const [key, file] of Object.entries(FILES)) {
-                const asset = assets.find((a) => a.name === file);
+                const asset = assets.get(file);
                 const link = document.querySelector(`[data-download="${key}"]`);
                 const meta = document.querySelector(`[data-meta="${key}"]`);
                 if (!asset) {
                     switchOff(link);
+                    if (!meta) link.hidden = true;
                     if (meta) meta.textContent = `Not in ${version}`;
                     continue;
                 }

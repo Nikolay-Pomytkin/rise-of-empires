@@ -10,6 +10,8 @@ description = "Bevy client for Rise RTS: rendering, input, UI"
 default = []
 # Faster incremental native builds. Never enable this for release or WASM.
 dev = ["bevy/dynamic_linking"]
+# Enable only in desktop packages managed by Velopack.
+native-updater = ["dep:velopack", "dep:ring", "dep:hex", "dep:zip"]
 
 [dependencies]
 shared = { workspace = true }
@@ -55,6 +57,10 @@ getrandom = { version = "0.3", features = ["wasm_js"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 dirs = "7"
+zip = { version = "8.6", optional = true, default-features = false, features = ["deflate"] }
+velopack = { version = "=1.2.161", optional = true, features = ["public-utils"] }
+ring = { version = "0.17", optional = true }
+hex = { version = "0.4", optional = true }
 # Stream the score on desktop. The browser plays the same assets with Web Audio.
 rodio = { version = "0.22", default-features = false, features = ["playback", "mp3"] }
 # Native WebSockets and ureq share the same Rustls provider.

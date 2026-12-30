@@ -240,6 +240,14 @@ impl Page {
                         "Check for a new version when you start the game.",
                         &mut s.check_for_updates,
                     );
+                    #[cfg(all(feature = "native-updater", not(target_arch = "wasm32")))]
+                    if crate::update::managed::enabled() && s.check_for_updates {
+                        rows.toggle(
+                            "Download updates automatically",
+                            "Download in the background. You choose when to restart.",
+                            &mut s.auto_download_updates,
+                        );
+                    }
                 }
             }
         }
