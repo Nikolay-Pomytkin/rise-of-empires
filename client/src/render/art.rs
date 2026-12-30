@@ -4450,6 +4450,10 @@ mod tests {
                     let falls = matches!(unit, UnitType::Infantry | UnitType::Archer)
                         || (unit == UnitType::Cavalry && tier < 4);
                     assert_eq!(rig.fall.is_some(), falls, "{key}");
+                    if let Some(fall) = &rig.fall {
+                        let kneels = model == shared::SignatureArt::LegionGunner;
+                        assert_eq!(fall.frames, if kneels { 12 } else { 8 }, "{key}");
+                    }
                     assert!(distinct.insert(attack.layers.base.id()));
                 }
             }
@@ -4482,7 +4486,11 @@ mod tests {
                     }
                     let key = &catalog.units[&name].sheet;
                     let fall = &casualty_clips()[key];
-                    assert_eq!((fall.frames, fall.directions), (8, Some(8)));
+                    let kneels = kind == UnitType::Archer && tier >= crate::arrows::FIREARMS_TIER;
+                    assert_eq!(
+                        (fall.frames, fall.directions),
+                        (if kneels { 12 } else { 8 }, Some(8))
+                    );
                     clip_extent(fall, 8).unwrap();
                 }
             }

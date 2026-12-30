@@ -64,6 +64,7 @@ function choose(){
  get("icon").hidden=!current.icon;
  if(current.icon)get("icon").src=root+"/unit_icons/"+current.icon+".png";
  const actions=Object.keys(current.clips);
+ if(current.clips.fall?.frames===12)actions.push("fall from aim");
  get("action").replaceChildren(...actions.map(k=>new Option(k==="walk"?"Move":label(k),k)));
  if(actions.length)get("action").value=["walk","sail","fly"].find(k=>current.clips[k]);
  get("motion").hidden=!actions.length;
@@ -74,13 +75,17 @@ function choose(){
 async function refresh(){
  const id=++loading;
  layers=photo=undefined;
- clip=current.clips[get("action").value];
+ const action=get("action").value;
+ clip=current.clips[action==="fall from aim"?"fall":action];
+ if(action.startsWith("fall")&&clip.frames===12){
+  clip={...clip,frames:8,columns:12,entry:action==="fall"?0:8};
+ }
  time=frame=0;
  get("status").textContent="Loading sprites…";
  stage.clearRect(0,0,1600,640);portrait.clearRect(0,0,192,192);
  try{
   const paths=["base","team"].map(k=>"portraits/"+current.key+"_"+k);
-  const plain=get("action").value==="fall"||!!current.clips.fly;
+  const plain=action.startsWith("fall")||!!current.clips.fly;
   get("cut").disabled=plain;
   if(clip)paths.push(...(plain?["base","team"]:["base","team","silhouette"]).map(k=>"units/"+clip.path+"_"+k));
   const art=await Promise.all(paths.map(load));
@@ -112,7 +117,8 @@ function paint(){
  const zoom=get("scale").checked?2/density:Math.min(248/Math.max(x,w-x),412/(h-y),190/Math.max(1,y));
  for(let i=-1;i<=1;i++){
   const d=(heading+turns+i*turns/4)%turns;
-  const index=(Math.floor(d/steps)*frames+frame)*steps+d%steps, columns=clip.columns??frames*steps;
+  const columns=clip.columns??frames*steps;
+  const index=clip.entry!==undefined ? d*columns+(frame<4?clip.entry:0)+frame : (Math.floor(d/steps)*frames+frame)*steps+d%steps;
   draw(stage,layers,[(index%columns)*w,Math.floor(index/columns)*h,w,h],800+i*520-x*zoom,426-(h-y)*zoom,w*zoom,h*zoom,get("cut").checked && layers.length===3);
  }
  get("status").textContent="Frame "+(frame+1)+" / "+frames+"   ·   Heading "+(heading+1)+" / "+turns+"   ·   "+w+" × "+h+" px"+(clip.stride?"   ·   "+clip.stride+" tiles per cycle":"");

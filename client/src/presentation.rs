@@ -31,6 +31,7 @@ use crate::sound::{Cue, WorldSound};
 
 mod arrivals;
 mod casualties;
+mod combat_motion;
 mod construction;
 mod destruction;
 mod land_motion;
@@ -120,6 +121,7 @@ pub(crate) struct CitizenVisual {
     /// Nothing of its look is here yet, so it stays as it was last drawn.
     held: bool,
     attacks: strikes::Playback,
+    reaction: combat_motion::Reaction,
 }
 
 impl CitizenVisual {
@@ -578,6 +580,10 @@ pub fn sync_presentation(
         return;
     };
     let alpha = session.alpha.clamp(0.0, 1.0);
+    let advanced = session
+        .previous
+        .as_ref()
+        .is_some_and(|p| p.tick < current.tick);
     let battle = strikes::View {
         session: &session,
         current,
@@ -881,13 +887,14 @@ pub fn sync_presentation(
                     (sprite.reborrow(), anchor),
                     art,
                     entity,
-                    (shown, on_water, fish, &battle),
+                    (shown, on_water, fish, &battle, revealed && advanced),
                     works,
                     dt,
                 );
                 if !revealed {
                     citizen.attacks.conceal();
                 }
+                citizen.react(transform.reborrow(), entity, art, revealed, advanced, dt);
                 if citizen.kind == UnitType::Scout {
                     // Move the sprite and its shadow together. Keep the ring
                     // and health bar on the smoothly interpolated path.
@@ -960,10 +967,6 @@ pub fn sync_presentation(
             let seen = root.as_ref().is_some_and(|(visual, ..)| visual.revealed);
             // Replacing a snapshot (seek or load) isn't a battle. Neither is
             // walking out of sight or changing appearance at a promotion.
-            let advanced = session
-                .previous
-                .as_ref()
-                .is_some_and(|p| p.tick < current.tick);
             let unit = matches!(link.kind, EntityType::Unit(_));
             let fade = link.fades && seen && (!unit || advanced);
             let casualty = if fade {
@@ -1216,14 +1219,14 @@ fn attack_pose(
 
 /// Pick a unit's animation and facing from what the snapshot shows. `at`
 /// is where it is drawn, whether that is on water, the fish site it is
-/// netting (a fishing boat), and the battle in view; `works` is how
-/// it works at its workplace.
+/// netting (a fishing boat), and the battle in view. Only a visible unit
+/// in advancing snapshots is live. `works` is its current job.
 fn animate_citizen(
     citizen: &mut CitizenVisual,
     (sprite, anchor): (Mut<'_, Sprite>, Mut<'_, Anchor>),
     art: &ArtAssets,
     entity: &EntitySnapshot,
-    (shown, on_water, fish, battle): (Vec2, bool, Option<Vec2>, &strikes::View<'_>),
+    (shown, on_water, fish, battle, live): (Vec2, bool, Option<Vec2>, &strikes::View<'_>, bool),
     works: CitizenAnim,
     dt: f32,
 ) -> Option<Cue> {
@@ -1420,9 +1423,13 @@ fn animate_citizen(
     } else {
         None
     };
-    if let Some((pose, _)) = transition {
-        anim = pose;
-    }
+    let (anim, fixed_clock) = if let Some((pose, clock)) = transition {
+        (pose, Some(clock))
+    } else if anim == CitizenAnim::Attack {
+        combat_motion::gun_pose(citizen, looks, struck, live, dt)
+    } else {
+        (anim, None)
+    };
     let sheet = looks.shown(anim);
     // A missing sheet can temporarily borrow another animation. Never run
     // the axe choreography on that stand-in, or on the later eras' saws.
@@ -1450,7 +1457,7 @@ fn animate_citizen(
         }
     }
     let mut impact = None;
-    let frame = if let Some((_, clock)) = transition {
+    let frame = if let Some(clock) = fixed_clock {
         citizen.clock = clock;
         ((clock * sheet.fps) as usize).min(sheet.frames - 1)
     } else if from_kneel {
@@ -1459,9 +1466,6 @@ fn animate_citizen(
         attack_frame.filter(|_| anim == CitizenAnim::Attack && looks.anim(CitizenAnim::Attack).here)
     {
         attack
-    } else if mounted && anim == CitizenAnim::Attack && struck {
-        // Even on a slow frame, start a gun burst at the first flash.
-        0
     } else if cutting {
         let before = (citizen.clock * sheet.fps) as usize;
         citizen.clock += dt;
@@ -1932,6 +1936,7 @@ fn spawn_visual(
                     next_look: None,
                     held: false,
                     attacks: strikes::Playback::new(entity.combat),
+                    reaction: combat_motion::Reaction::new(entity.health.filter(|_| revealed)),
                 },
                 root_sprite.clone(),
                 sheet.anchor,

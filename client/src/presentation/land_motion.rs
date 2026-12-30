@@ -147,6 +147,7 @@ mod tests {
                 next_look: None,
                 held: false,
                 attacks: default(),
+                reaction: combat_motion::Reaction::new(None),
             };
             Self {
                 art,
@@ -177,7 +178,7 @@ mod tests {
                 (sprite.reborrow(), anchor),
                 &self.art,
                 &self.now.entities[0],
-                (shown, false, None, &battle),
+                (shown, false, None, &battle, true),
                 Idle,
                 dt,
             );
@@ -224,6 +225,8 @@ mod tests {
                     if sample == 45 {
                         assert_eq!(run.draw(sample, distance, 0.), (anim, frame));
                     }
+                } else if sample == 95 && era == 4 {
+                    assert_eq!(anim, Idle);
                 } else if sample == 95 {
                     let attack = run.visual.looks(&run.art).unwrap().anim(Attack);
                     assert_eq!((anim, frame), (Attack, attack.frames - 1));
