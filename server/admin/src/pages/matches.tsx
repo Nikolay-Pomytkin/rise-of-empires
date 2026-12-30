@@ -55,17 +55,48 @@ import {
   formatRelativeTime,
   labelFor,
 } from '@/lib/format'
-import type { AdminMatchRow } from '@/lib/types'
+import type { AdminMatchRow, MatchReport, MetaResponse } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 const ALL_VALUE = '__all__'
 const PAGE_SIZE = 25
 
-function EndingBadge({ ending }: { ending: string }) {
+const kindLabels = new Map([
+  ['multiplayer', 'MP'],
+  ['single', 'SP'],
+  ['tutorial', 'Tutorial'],
+  ['campaign', 'Campaign battle'],
+])
+const exitLabels = new Map([
+  ['menu', 'Returned to menu'],
+  ['load', 'Loaded another game'],
+  ['desktop', 'Exited to desktop'],
+])
+
+function TutorialProgress({ report, meta }: { report: MatchReport; meta?: MetaResponse }) {
+  const { step, of, skipped } = report
+  const title = meta?.tutorial_steps.find((s) => s.step === step)?.title
+  return (
+    <div className="text-muted-foreground text-[11px] whitespace-normal">
+      {step ? (
+        <span>
+          Completed step {step}{of ? `/${of}` : ''}{title && ` · ${title}`}
+        </span>
+      ) : 'Progress unavailable'}
+      {skipped != null && skipped > 0 && <div>Started at step {skipped + 1}</div>}
+    </div>
+  )
+}
+
+function EndingBadge({ ending, report }: { ending: string; report?: MatchReport }) {
   if (ending === 'decided') {
+    const result = report?.result
     return (
-      <Badge variant="success" className="text-[11px]">
-        Decided
+      <Badge
+        variant={result === 'lost' ? 'destructive' : result === 'draw' ? 'secondary' : 'success'}
+        className="text-[11px]"
+      >
+        {result ? labelFor(undefined, result) : 'Decided'}
       </Badge>
     )
   }
@@ -94,9 +125,10 @@ function EndingBadge({ ending }: { ending: string }) {
       </Badge>
     )
   }
+  const reason = ending === 'left' && report?.exit ? exitLabels.get(report.exit) : undefined
   return (
     <Badge variant="secondary" className="text-[11px]">
-      {labelFor(undefined, ending)}
+      {ending === 'no_end' ? 'No end reported' : reason ?? labelFor(undefined, ending)}
     </Badge>
   )
 }
@@ -170,16 +202,7 @@ export function MatchesPage() {
     placeholderData: (prev) => prev,
   })
 
-  const rawItems = matchesQuery.data?.items ?? []
-  const items = React.useMemo(() => {
-    return rawItems.filter((row) => {
-      if (consoleFilter === '0' && row.console_used) return false
-      if (consoleFilter === '1' && !row.console_used) return false
-      if (empire && !row.players.some((p) => p.empire === empire)) return false
-      return true
-    })
-  }, [rawItems, consoleFilter, empire])
-
+  const items = matchesQuery.data?.items ?? []
   const total = matchesQuery.data?.total ?? 0
   const hasLocalFilters = Boolean(
     searchInput || kind || ending || map || empire || consoleFilter,
@@ -214,7 +237,8 @@ export function MatchesPage() {
         <div>
           <h1 className="text-lg font-semibold tracking-tight">Matches</h1>
           <p className="text-muted-foreground text-xs">
-            Server-authoritative multiplayer and single-player match history, timelines, and replays.
+            Tutorials and campaign battles appear when players share usage reports.
+            Resuming a campaign battle counts as another attempt.
           </p>
         </div>
         {matchesQuery.data && (
@@ -249,6 +273,8 @@ export function MatchesPage() {
               <SelectItem value={ALL_VALUE}>All kinds</SelectItem>
               <SelectItem value="multiplayer">Multiplayer</SelectItem>
               <SelectItem value="single">Single-Player</SelectItem>
+              <SelectItem value="tutorial">Tutorial</SelectItem>
+              <SelectItem value="campaign">Campaign battle</SelectItem>
             </SelectContent>
           </Select>
 
@@ -262,6 +288,10 @@ export function MatchesPage() {
             <SelectContent>
               <SelectItem value={ALL_VALUE}>All endings</SelectItem>
               <SelectItem value="decided">Decided</SelectItem>
+              <SelectItem value="part_complete">Part complete</SelectItem>
+              <SelectItem value="resigned">Resigned</SelectItem>
+              <SelectItem value="left">Left</SelectItem>
+              <SelectItem value="no_end">No end reported</SelectItem>
               <SelectItem value="abandoned">Abandoned</SelectItem>
               <SelectItem value="unfinished">Unfinished</SelectItem>
               <SelectItem value="running">Running</SelectItem>
@@ -350,7 +380,7 @@ export function MatchesPage() {
               <TableHead>Kind</TableHead>
               <TableHead>Map / Opening</TableHead>
               <TableHead>Victory / Difficulty</TableHead>
-              <TableHead>Players</TableHead>
+              <TableHead>Players / Progress</TableHead>
               <TableHead className="text-right">Duration</TableHead>
               <TableHead>Ending</TableHead>
               <TableHead className="text-right">Replay</TableHead>
@@ -378,15 +408,17 @@ export function MatchesPage() {
               </TableRow>
             ) : (
               items.map((row: AdminMatchRow) => {
-                const humans = row.players.filter((p) => p.human)
+                const { report } = row
+                const humans = report ? [] : row.players.filter((p) => p.human)
+                const empire = report && meta?.empires.find((e) => e.id === report.empire)
                 const aiCount =
                   row.computers || row.players.filter((p) => !p.human).length
                 return (
                   <TableRow
                     key={row.id}
-                    onClick={() => navigate(`/matches/${row.id}`)}
+                    onClick={report ? undefined : () => navigate(`/matches/${row.id}`)}
                     className={cn(
-                      'cursor-pointer',
+                      report ? 'hover:bg-transparent' : 'cursor-pointer',
                       matchesQuery.isFetching && 'opacity-70',
                     )}
                   >
@@ -416,8 +448,13 @@ export function MatchesPage() {
                           }
                           className="text-[11px]"
                         >
-                          {row.kind === 'multiplayer' ? 'MP' : 'SP'}
+                          {kindLabels.get(row.kind) ?? row.kind}
                         </Badge>
+                        {report && (
+                          <span className="text-muted-foreground text-[11px]">
+                            {report.platform === 'macos' ? 'macOS' : labelFor(undefined, report.platform)}
+                          </span>
+                        )}
                         {row.console_used && (
                           <Badge
                             variant="warning"
@@ -448,6 +485,12 @@ export function MatchesPage() {
 
                     <TableCell className="max-w-[360px] text-xs">
                       <div className="flex flex-wrap items-center gap-1.5">
+                        {report && (
+                          <span>
+                            {empire?.name ?? labelFor(undefined, report.empire)}
+                            {report.leader && ` · ${labelFor(empire?.leaders, report.leader)}`}
+                          </span>
+                        )}
                         {humans.map((p) => {
                           const isWinner = p.outcome === 'won'
                           const empName = labelFor(meta?.empires, p.empire)
@@ -499,18 +542,25 @@ export function MatchesPage() {
                           </span>
                         )}
                       </div>
+                      {report && row.kind === 'tutorial' && (
+                        <TutorialProgress report={report} meta={meta} />
+                      )}
                     </TableCell>
 
                     <TableCell className="tabular-nums whitespace-nowrap text-right text-xs">
+                      {row.ending === 'no_end' && row.seconds != null && '≥ '}
                       {formatDuration(row.seconds)}
                     </TableCell>
 
                     <TableCell className="text-xs">
-                      <EndingBadge ending={row.ending} />
+                      <EndingBadge ending={row.ending} report={report} />
+                      {report?.skipped_tutorial && (
+                        <div className="text-muted-foreground mt-1 text-[11px]">Skipped tutorial</div>
+                      )}
                     </TableCell>
 
                     <TableCell className="text-right text-xs">
-                      {row.replay_bytes !== null ? (
+                      {!report && row.replay_bytes !== null ? (
                         <Button
                           variant="outline"
                           size="xs"

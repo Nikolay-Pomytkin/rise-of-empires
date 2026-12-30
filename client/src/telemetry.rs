@@ -464,6 +464,7 @@ impl Telemetry {
                 open.steps = tutorial.done;
                 let count = |steps: usize| steps.min(usize::from(u8::MAX)) as u8;
                 events.push(Event::TutorialStep {
+                    number: Some(open.number),
                     step: count(tutorial.done),
                     of: count(tutorial.of),
                     skipped: count(tutorial.skipped),
@@ -1896,6 +1897,7 @@ mod tests {
             telemetry.observe(Some(&scene), 0.02)
         };
         let step = |step| Event::TutorialStep {
+            number: Some(1),
             step,
             of: 9,
             skipped: 0,
@@ -1906,6 +1908,28 @@ mod tests {
         assert!(at(1).is_empty());
         // Two steps met at once: the furthest is what counts.
         assert_eq!(at(3), [step(3)]);
+    }
+
+    #[test]
+    fn tutorial_retries_report_steps_under_their_own_match_number() {
+        let setup = SkirmishSetup::default();
+        let playing = snapshot(40, PlayerStatus::Playing);
+        let mut telemetry = Telemetry::default();
+        let mut attempt = scene(7, &setup, &playing, "tutorial");
+        attempt.tutorial = Some(TutorialProgress {
+            done: 1,
+            skipped: 0,
+            of: 26,
+        });
+        for expected in [1, 2] {
+            let events = telemetry.observe(Some(&attempt), 0.02);
+            assert!(matches!(
+                events.as_slice(),
+                [.., Event::MatchStart { number, .. }, Event::TutorialStep { number: Some(step_number), .. }]
+                    if *number == expected && step_number == number
+            ));
+            telemetry.observe(None, 0.02);
+        }
     }
 
     #[test]
@@ -1926,6 +1950,7 @@ mod tests {
         assert_eq!(kinds(&at(8)), ["launch", "match_start"]);
         assert!(at(8).is_empty());
         let step = Event::TutorialStep {
+            number: Some(1),
             step: 9,
             of: 21,
             skipped: 8,

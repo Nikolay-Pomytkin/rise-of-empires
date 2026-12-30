@@ -2613,6 +2613,7 @@ async fn the_store_keeps_reads_and_forgets_reports() {
             &report(
                 "a",
                 Event::TutorialStep {
+                    number: None,
                     step: 2,
                     of: 9,
                     skipped: 0,
@@ -3822,7 +3823,12 @@ async fn stats_sql_accuracy_and_exclusions() {
         );
         keep_event(&store, now - 9, &install, &session, start).await;
         for (step, of, skipped) in reports {
-            let done = Event::TutorialStep { step, of, skipped };
+            let done = Event::TutorialStep {
+                number: (of == 26).then_some(1),
+                step,
+                of,
+                skipped,
+            };
             keep_event(&store, now - 8, &install, &session, done).await;
         }
     }
@@ -3965,6 +3971,188 @@ async fn stats_sql_accuracy_and_exclusions() {
     .await;
     assert_eq!(status, 200, "{restored}");
     assert_eq!(players_of(&restored), included_n, "{restored}");
+    scratch.remove().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
+async fn stats_matches_page_combines_history_and_reported_attempts() {
+    use protocol::telemetry::{CampaignAction, Event, Interactions, MatchExit};
+    use rise_server::events::Store;
+
+    let scratch = Scratch::new("attempts").await;
+    let server = start_keeping(&scratch).await;
+    let addr = server.addr;
+    health_until(addr, |health| health["accounts"] == "kept").await;
+    let store = Store::new(&scratch.url()).unwrap();
+    store.prepare().await.unwrap();
+    let id = MatchId::from_random(923);
+    let body = single_report(id, true, false);
+    let (status, _) = api_json(addr, "POST", "/history/single", Some(&key(42)), &body).await;
+    assert_eq!(status, 204);
+    let install = hex32('a');
+    let session = session_hex('b');
+    let at = rise_server::unix_now() - 200;
+    let start = |number, mode| {
+        match_start(
+            number,
+            mode,
+            "open",
+            1,
+            1,
+            "easy",
+            "capital",
+            "british",
+            "elizabeth",
+        )
+    };
+    let step = |number, step, skipped| Event::TutorialStep {
+        number,
+        step,
+        of: 26,
+        skipped,
+    };
+    let end = |number, result: &str, exit| Event::MatchEnd {
+        number,
+        result: result.into(),
+        exit,
+        played: 93,
+        clock: 1200,
+        age: 2,
+        fps: 60,
+        console: false,
+        resigned: false,
+        observed: None,
+        interactions: None,
+        render_scale_x100: 100,
+        match_id: String::new(),
+        classic_win: String::new(),
+    };
+    let mut skip = match_progress(3, 60);
+    if let Event::MatchProgress { interactions, .. } = &mut skip {
+        *interactions = Some(Interactions {
+            skipped_tutorial: true,
+            ..Default::default()
+        });
+    }
+    for (delta, event) in [
+        (0, start(1, "tutorial")),
+        (1, step(Some(1), 8, 0)),
+        (2, end(1, "left", Some(MatchExit::PartComplete))),
+        (3, start(2, "campaign")),
+        (3, start(2, "campaign")),
+        (4, end(2, "left", Some(MatchExit::Menu))),
+        (5, end(2, "won", None)),
+        (6, start(3, "tutorial")),
+        (7, step(Some(3), 10, 8)),
+        (8, step(Some(3), 9, 8)),
+        (9, step(None, 26, 0)), // Ambiguous, even when only one start is in range.
+        (10, skip),
+        (11, start(u32::MAX, "campaign")),
+        (
+            12,
+            Event::Campaign {
+                action: CampaignAction::AutoDefense,
+                turn: 3,
+                campaign_discovery: true,
+            },
+        ),
+        (13, with_match_id(start(5, "skirmish"), &id.to_string())),
+        (14, match_progress(6, 60)), // Orphan
+    ] {
+        keep_event(&store, at + delta, &install, &session, event).await;
+    }
+    let get = async |params: &str| {
+        let (status, _, body) = stats_json(
+            addr,
+            "GET",
+            &format!("/stats/api/matches?days=7&{params}"),
+            &[("Authorization", &basic(STATS_TOKEN))],
+            "",
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        body
+    };
+    let all = get("").await;
+    assert_eq!(all["total"], 5, "{all}");
+    let items = all["items"].as_array().unwrap();
+    assert_eq!(items.len(), 5);
+    assert!(!all.to_string().contains(&install));
+    assert!(!all.to_string().contains(&session));
+    let history = items.iter().find(|item| item["kind"] == "single").unwrap();
+    assert_eq!(history["id"], id.to_string());
+    assert_eq!(history["victory"], "conquest");
+    assert!(history.get("report").is_none());
+    assert_eq!(history["players"][0]["name"], "Ada");
+    let page = get("limit=2&offset=1").await;
+    assert_eq!(page["total"], 5);
+    assert_eq!(page["items"].as_array().unwrap(), &items[1..3]);
+    let empty = get("offset=5").await;
+    assert_eq!(empty["total"], 5);
+    assert_eq!(empty["items"], serde_json::json!([]));
+
+    let tutorials = get("mode=tutorial").await;
+    assert_eq!(tutorials["total"], 2);
+    let retry = &tutorials["items"][0];
+    assert_eq!(retry["kind"], "tutorial");
+    assert_eq!(retry["ending"], "no_end");
+    assert_eq!(retry["seconds"], 60);
+    assert_eq!(
+        retry["report"],
+        serde_json::json!({
+            "step":10,"of":26,"skipped":8,"skipped_tutorial":true,
+            "platform":"web","empire":"british","leader":"elizabeth","result":null,"exit":null
+        })
+    );
+    assert!(retry["id"].as_str().unwrap().starts_with("report-"));
+    assert_eq!(retry["players"], serde_json::json!([]));
+    assert!(retry["replay_bytes"].is_null());
+    assert_eq!(tutorials["items"][1]["ending"], "part_complete");
+    assert_eq!(tutorials["items"][1]["report"]["step"], 8);
+    let narrow = get(&format!("from={}&to={}&kind=tutorial", at + 6, at + 11)).await;
+    assert_eq!(narrow["total"], 1);
+    assert_eq!(narrow["items"][0], *retry);
+
+    let battles = get("kind=campaign").await;
+    assert_eq!(battles["total"], 2);
+    assert!(battles["items"][0]["seconds"].is_null());
+    assert_eq!(battles["items"][1]["ending"], "decided");
+    assert_eq!(battles["items"][1]["report"]["result"], "won");
+    assert!(battles["items"][1]["report"]["exit"].is_null());
+    assert_eq!(battles["items"][1]["seconds"], 93);
+    for (filter, total) in [
+        ("mode=campaign&ending=decided", 1),
+        ("mode=skirmish", 1),
+        ("kind=single", 1),
+        ("kind=tutorial&ending=part_complete", 1),
+        ("kind=tutorial&ending=no_end", 1),
+        ("mode=campaign&kind=tutorial", 0),
+        ("platform=web&map=open&empire=british", 4),
+        ("version=0.6.0", 4),
+        ("platform=macos", 0),
+        ("country=NZ", 0),
+        ("q=Ada", 1),
+        ("console=0", 3),
+        ("console=1", 0),
+    ] {
+        assert_eq!(get(filter).await["total"], total, "{filter}");
+    }
+
+    // A single tutorial in another session can still use older step reports.
+    let old = session_hex('c');
+    keep_event(&store, at + 20, &install, &old, start(1, "tutorial")).await;
+    keep_event(&store, at + 21, &install, &old, step(None, 3, 0)).await;
+    let legacy = get("kind=tutorial").await;
+    assert_eq!(legacy["items"][0]["report"]["step"], 3);
+    assert!(legacy["items"][0]["seconds"].is_null());
+    scratch
+        .run(format!(
+            "INSERT INTO stats_exclusions(kind, value) VALUES ('install','{install}')"
+        ))
+        .await;
+    assert_eq!(get("").await["total"], 1);
+    assert_eq!(get("exclude_dev=0").await["total"], 6);
     scratch.remove().await;
 }
 

@@ -8,51 +8,61 @@ use shared::figures::Timeline;
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 
+use super::analytics::{bind_filters, with_matches, FILTER_CORE};
 use super::{
     is_missing_table, round1, AccountsListResponse, AccountsQuery, AdminAccountDetail,
     AdminAccountRow, AdminAccountTelemetry, AdminDeviceRow, AdminMatchDetail, AdminMatchPlayer,
-    AdminMatchPlayerBrief, AdminMatchRow, MatchesListResponse, MatchesQuery, QueryFilter,
-    ResolvedExclusions, SigninDayRow, SigninRecentRow, SigninsResponse, QUERY_TIMEOUT,
+    AdminMatchPlayerBrief, AdminMatchRow, MatchReport, MatchesListResponse, MatchesQuery,
+    QueryFilter, ResolvedExclusions, SigninDayRow, SigninRecentRow, SigninsResponse, QUERY_TIMEOUT,
 };
 
 const TIMEOUT_MSG: &str = "the database took too long to answer";
 
-const MATCH_FILTERS: &str = "
+// $1..$9 are shared with analytics::with_matches. Match history has no
+// platform, country or loaded/skirmish flag. Those filters require a report
+// linked to the exact history UUID. Multiplayer is known even without one.
+const HISTORY_FILTERS: &str = "
     m.started_at >= to_timestamp($1::bigint)
     AND m.started_at <= to_timestamp($2::bigint)
-    AND ($3::text IS NULL OR m.kind = $3)
-    AND ($4::text IS NULL OR m.ending = $4)
-    AND ($5::text IS NULL OR m.map = $5)
-    AND ($6::text IS NULL OR m.game_version = $6)
-    AND ($7::bool IS NULL OR m.console_used = $7)
-    AND ($8::text IS NULL OR EXISTS (
-        SELECT 1 FROM match_players mp WHERE mp.match_id = m.id AND mp.empire = $8
+    AND ($4::text IS NULL OR m.game_version = $4)
+    AND ($6::text IS NULL
+         OR ($6 = 'multiplayer' AND m.kind = 'multiplayer')
+         OR ($6 IN ('skirmish', 'loaded') AND m.kind = 'single'))
+    AND (($3::text IS NULL AND $5::text IS NULL AND ($6 IS NULL OR $6 = 'multiplayer'))
+         OR m.id::text IN (SELECT match_key FROM windowed_matches
+                           WHERE mode IN ('multiplayer', 'skirmish', 'loaded')))
+    AND ($10::text IS NULL OR m.kind = $10)
+    AND ($11::text IS NULL OR m.ending = $11)
+    AND ($12::text IS NULL OR m.map = $12)
+    AND ($13::bool IS NULL OR m.console_used = $13)
+    AND ($14::text IS NULL OR EXISTS (
+        SELECT 1 FROM match_players mp WHERE mp.match_id = m.id AND mp.empire = $14
     ))
-    AND ($9::text IS NULL
-         OR position(lower($9) in lower(m.id::text)) > 0
+    AND ($15::text IS NULL
+         OR position(lower($15) in lower(m.id::text)) > 0
          OR EXISTS (
              SELECT 1 FROM match_players mp
              LEFT JOIN accounts a ON a.id = mp.account_id
              WHERE mp.match_id = m.id
                AND (
-                   position(lower($9) in lower(mp.name)) > 0
-                   OR position(lower($9) in lower(COALESCE(a.email, ''))) > 0
+                   position(lower($15) in lower(mp.name)) > 0
+                   OR position(lower($15) in lower(COALESCE(a.email, ''))) > 0
                )
          ))
     AND (
-        NOT $10::bool
+        cardinality($16::text[]) = 0
         OR NOT (
             EXISTS (
                 SELECT 1 FROM match_players mp
                 WHERE mp.match_id = m.id
                   AND mp.human
-                  AND mp.account_id::text = ANY($11::text[])
+                  AND mp.account_id::text = ANY($16::text[])
             )
             AND NOT EXISTS (
                 SELECT 1 FROM match_players mp
                 WHERE mp.match_id = m.id
                   AND mp.human
-                  AND (mp.account_id IS NULL OR NOT (mp.account_id::text = ANY($11::text[])))
+                  AND (mp.account_id IS NULL OR NOT (mp.account_id::text = ANY($16::text[])))
             )
         )
     )";
@@ -197,12 +207,25 @@ fn vec_col(row: &PgRow, name: &str) -> Vec<String> {
 }
 
 fn admin_match_row(row: &PgRow) -> AdminMatchRow {
+    let kind: String = row.get("kind");
+    let report = matches!(kind.as_str(), "tutorial" | "campaign").then(|| MatchReport {
+        platform: row.get("platform"),
+        empire: row.try_get("empire").unwrap_or_default(),
+        leader: row.try_get("leader").unwrap_or_default(),
+        result: row.get("result"),
+        exit: row.get("exit_action"),
+        skipped_tutorial: row.get("skipped_tutorial"),
+        step: row.get("step"),
+        of: row.get("step_total"),
+        skipped: row.get("skipped"),
+    });
     AdminMatchRow {
-        id: row.try_get("id").unwrap_or_default(),
-        kind: row.try_get("kind").unwrap_or_default(),
+        id: row.get("id"),
+        kind,
+        report,
         started_at: row.try_get("started_at").unwrap_or(0),
         ended_at: row.try_get("ended_at").unwrap_or(None),
-        seconds: row.try_get("seconds").unwrap_or(0),
+        seconds: row.get("seconds"),
         map: row.try_get("map").unwrap_or_default(),
         opening: row.try_get("opening").unwrap_or_default(),
         victory: row.try_get("victory").unwrap_or_default(),
@@ -321,7 +344,11 @@ async fn load_players_brief(
 }
 
 async fn attach_players(pool: &PgPool, items: &mut [AdminMatchRow]) -> Result<(), String> {
-    let ids: Vec<String> = items.iter().map(|row| row.id.clone()).collect();
+    let ids: Vec<String> = items
+        .iter()
+        .filter(|row| row.report.is_none())
+        .map(|row| row.id.clone())
+        .collect();
     let mut by_match = load_players_brief(pool, &ids).await?;
     for item in items {
         item.players = by_match.remove(&item.id).unwrap_or_default();
@@ -377,20 +404,34 @@ pub async fn matches_list(
     let (limit, offset) = clamp_page(q.limit, q.offset);
     let kind = trimmed(q.kind.as_deref()).and_then(|s| {
         let s = s.to_ascii_lowercase();
-        matches!(s.as_str(), "multiplayer" | "single").then_some(s)
+        matches!(
+            s.as_str(),
+            "multiplayer" | "single" | "tutorial" | "campaign"
+        )
+        .then_some(s)
     });
     let ending = trimmed(q.ending.as_deref()).and_then(|s| {
         let s = s.to_ascii_lowercase();
         matches!(
             s.as_str(),
-            "decided" | "abandoned" | "unfinished" | "running" | "server_error" | "server_shutdown"
+            "decided"
+                | "abandoned"
+                | "unfinished"
+                | "running"
+                | "server_error"
+                | "server_shutdown"
+                | "left"
+                | "part_complete"
+                | "resigned"
+                | "no_end"
         )
         .then_some(s)
     });
     let map = trimmed(q.map.as_deref()).map(str::to_owned);
-    let version = trimmed(q.version.as_deref())
-        .or_else(|| trimmed(filter.version.as_deref()))
-        .map(str::to_owned);
+    let mut filter = filter.clone();
+    if let Some(version) = trimmed(q.version.as_deref()) {
+        filter.version = Some(version.to_owned());
+    }
     let console =
         trimmed(q.console.as_deref()).and_then(|s| match s.to_ascii_lowercase().as_str() {
             "true" | "1" | "only" => Some(true),
@@ -399,65 +440,97 @@ pub async fn matches_list(
         });
     let empire = trimmed(q.empire.as_deref()).map(str::to_owned);
     let search = trimmed(q.q.as_deref()).map(str::to_owned);
-    let exclude_dev = filter.exclude_dev && !excl.account_ids.is_empty();
-
-    let count_sql = format!("SELECT COUNT(*)::bigint FROM matches m WHERE {MATCH_FILTERS}");
-    let total: i64 = match timed(
-        sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(count_sql))
-            .bind(filter.from)
-            .bind(filter.to)
-            .bind(kind.as_deref())
-            .bind(ending.as_deref())
-            .bind(map.as_deref())
-            .bind(version.as_deref())
-            .bind(console)
-            .bind(empire.as_deref())
-            .bind(search.as_deref())
-            .bind(exclude_dev)
-            .bind(&excl.account_ids)
-            .fetch_one(pool),
-    )
-    .await
-    {
-        Ok(n) => n,
-        Err(err) => {
-            return empty_on_missing(
-                err,
-                MatchesListResponse {
-                    total: 0,
-                    items: Vec::new(),
-                },
-            )
-        }
+    let excluded_accounts = if filter.exclude_dev {
+        excl.account_ids.as_slice()
+    } else {
+        &[]
     };
 
-    let list_sql = format!(
-        "SELECT {MATCH_ROW_SELECT}
-         FROM matches m
-         {MATCH_ROW_JOINS}
-         WHERE {MATCH_FILTERS}
-         ORDER BY m.started_at DESC, m.id DESC
-         LIMIT $12 OFFSET $13"
-    );
-    let rows = match timed(
-        sqlx::query(sqlx::AssertSqlSafe(list_sql))
-            .bind(filter.from)
-            .bind(filter.to)
-            .bind(kind.as_deref())
-            .bind(ending.as_deref())
-            .bind(map.as_deref())
-            .bind(version.as_deref())
-            .bind(console)
-            .bind(empire.as_deref())
-            .bind(search.as_deref())
-            .bind(exclude_dev)
-            .bind(&excl.account_ids)
-            .bind(limit)
-            .bind(offset)
-            .fetch_all(pool),
+    // Only these two modes deliberately bypass profile history. Use their
+    // start event as an opaque row key, never an install, session or UUID.
+    // Page both sources together, then look up steps only for visible rows.
+    let sql = with_matches(&format!(
+        r#"
+        , attempts AS (
+            SELECT start_event_id, install, session, num, mode, started_at, ended_at,
+                   played_seconds, map, opening, victory, difficulty, version,
+                   humans, opponents, console, platform, empire, leader, result,
+                   exit_action, skipped_tutorial,
+                CASE WHEN resigned THEN 'resigned'
+                     WHEN result IN ('won', 'lost', 'draw') THEN 'decided'
+                     WHEN mode = 'tutorial' AND exit_action = 'part_complete' THEN 'part_complete'
+                     WHEN ended_at IS NULL THEN 'no_end'
+                     ELSE 'left' END AS ending
+            FROM windowed_matches
+            WHERE started_in_window AND mode IN ('tutorial', 'campaign')
+              AND ($10::text IS NULL OR mode = $10)
+              AND ($12::text IS NULL OR map = $12)
+              AND ($13::bool IS NULL OR (ended_at IS NOT NULL AND console = $13))
+              AND ($14::text IS NULL OR empire = $14)
+              AND $15::text IS NULL
+        ), matching AS (
+            SELECT {MATCH_ROW_SELECT}, NULL::bigint AS report_id
+            FROM matches m
+            {MATCH_ROW_JOINS}
+            WHERE {HISTORY_FILTERS}
+            UNION ALL
+            SELECT 'report-' || start_event_id, mode,
+                   EXTRACT(EPOCH FROM started_at)::bigint, EXTRACT(EPOCH FROM ended_at)::bigint,
+                   played_seconds, map, opening, victory, difficulty, ending, version,
+                   humans::smallint, opponents::smallint, console, FALSE, NULL::int, start_event_id
+            FROM attempts
+            WHERE $11 IS NULL OR ending = $11
+        ), page AS (
+            SELECT * FROM matching ORDER BY started_at DESC, id DESC LIMIT $17 OFFSET $18
+        )
+        SELECT n.total, p.*, a.platform, a.empire, a.leader, a.result,
+               CASE WHEN a.result = 'left' THEN a.exit_action END AS exit_action,
+               COALESCE(a.skipped_tutorial, FALSE) AS skipped_tutorial,
+               step.step, step.step_total, step.skipped
+        FROM (SELECT COUNT(*) AS total FROM matching) n
+        LEFT JOIN page p ON TRUE
+        LEFT JOIN attempts a ON a.start_event_id = p.report_id
+        LEFT JOIN LATERAL (
+            SELECT (e.data->>'step')::int AS step, (e.data->>'of')::int AS step_total,
+                   COALESCE((e.data->>'skipped')::int, 0) AS skipped
+            FROM events e
+            WHERE a.mode = 'tutorial' AND e.kind = 'tutorial_step'
+              AND e.install = a.install AND e.session = a.session
+              AND e.at BETWEEN to_timestamp($1) AND to_timestamp($2)
+              {FILTER_CORE}
+              AND (e.data->>'number' = a.num::text OR (
+                  -- Old clients sent no number. Another tutorial anywhere
+                  -- in this session makes its unnumbered steps ambiguous.
+                  e.data->>'number' IS NULL AND e.at >= a.started_at
+                  AND NOT EXISTS (
+                      SELECT 1 FROM events other
+                      WHERE other.install = a.install AND other.session = a.session
+                        AND other.kind = 'match_start' AND other.data->>'mode' = 'tutorial'
+                        AND other.data->>'number' IS DISTINCT FROM a.num::text
+                  )
+              ))
+            ORDER BY step DESC, e.id DESC LIMIT 1
+        ) step ON TRUE
+        ORDER BY p.started_at DESC, p.id DESC
+        "#
+    ));
+    let query = bind_filters(
+        sqlx::query(sqlx::AssertSqlSafe(sql)),
+        filter.from,
+        filter.to,
+        &filter,
+        excl,
     )
-    .await
-    {
+    .bind(kind.as_deref())
+    .bind(ending.as_deref())
+    .bind(map.as_deref())
+    .bind(console)
+    .bind(empire.as_deref())
+    .bind(search.as_deref())
+    .bind(excluded_accounts)
+    .bind(limit)
+    .bind(offset);
+    let rows = match timed(query.fetch_all(pool)).await {
         Ok(rows) => rows,
         Err(err) => {
             return empty_on_missing(
@@ -469,8 +542,13 @@ pub async fn matches_list(
             )
         }
     };
-
-    let mut items: Vec<AdminMatchRow> = rows.iter().map(admin_match_row).collect();
+    // The count survives a page past the last item, with a single NULL id.
+    let total = rows[0].get("total");
+    let mut items: Vec<_> = rows
+        .iter()
+        .filter(|row| row.get::<Option<&str>, _>("id").is_some())
+        .map(admin_match_row)
+        .collect();
     attach_players(pool, &mut items).await?;
     Ok(MatchesListResponse { total, items })
 }

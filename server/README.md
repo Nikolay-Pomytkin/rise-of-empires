@@ -60,6 +60,10 @@ The existing events table holds these reports without a schema migration.
 Older clients still contribute their original fields. The new breakdowns
 start with the first updated clients and cannot be reconstructed from old saves.
 
+**Matches** combines saved match history with tutorial attempts and real-time campaign battles from optional usage reports. Choose **Tutorial** or **Campaign battle** under **All kinds** (`kind=tutorial` or `kind=campaign` on `/stats/api/matches`). Each battle start or resume is one attempt. Map actions and automatic defenses stay in Gameplay. A skirmish with the Conquest victory rule is still a skirmish.
+
+The list uses starts and reports received in the selected period. A missing end leaves the outcome unknown and the last reported play time is a lower bound. Older tutorial steps without a match number appear only when the session has one recorded tutorial attempt. Reported attempts have no profile, timeline or replay link. Searching by player, email or match UUID covers history only. Platform and country filters and the skirmish and loaded modes require a matching usage report for a history row.
+
 **Gameplay & Balance → Match exits & building placement** uses starts in the selected period, once per reporting player in a match. Reports are joined by installation, run and match number, even in multiplayer. Only evidence received within the period counts. A decision or resignation takes precedence over an exit action, then a linked panic or fatal page or graphics error. A plain `left` has unknown cause. A missing end can include active matches. Errors without a match number stay in Performance. Choosing Skip tutorial leaves the match running, so the skip count overlaps the outcomes.
 
 Progress and end reports carry cumulative counts. Each building group and reason uses the highest count seen, up to 255 per player start. One reporting player can encounter multiple rejections. An issued order can still fail in the simulation. Samples can be missing, and the first rejection can trigger one, so coverage can favor matches with a rejection. Compare counts among sampled starts with that limitation in mind.
