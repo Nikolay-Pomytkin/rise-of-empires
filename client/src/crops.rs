@@ -1,13 +1,13 @@
 //! A farm's crops through the season. While citizens work a farm its field
 //! grows: bare earth, shoots, a green crop, ripe, harvested, and round
 //! again. Each stage is its own sprite ([`FARM_STAGE_ART`]), all in one
-//! frame, and the next stage fades in over the last moments of the one
-//! before.
+//! frame. The ripe crop gives way to stubble in swaths as citizens reap.
+//! Other stages fade into one another.
 //!
 //! Some farms keep pigs instead ([`keeps_pigs`]: [`PIG_FARM_PERCENT`] of
 //! them, picked from the match seed and the farm's id, so every client
 //! picks the same ones and a farm keeps its look all match). A pig farm is
-//! one sprite all year ([`FARM_PIGS_ART`]), a muddy pen, and its farmers
+//! one pen all year ([`FARM_PIGS_ART`]), a muddy pen, and its farmers
 //! scatter feed (sow) the whole time.
 //!
 //! This is presentation only, like an animation clock: the sim knows nothing
@@ -23,7 +23,8 @@ use shared::{CitizenActivity, Culture, EntityId, EntitySnapshot};
 use crate::game_state::GameState;
 use crate::overlays::{team_tint, TeamLayer};
 use crate::presentation::SimVisual;
-use crate::render::activity::Colours;
+use crate::render::activity::{Activity, Colours};
+use crate::render::harvest::Reaping;
 use crate::render::{ArtAssets, FARM_PIGS_ART, FARM_STAGE_ART};
 use crate::session::SimSession;
 
@@ -178,6 +179,7 @@ pub fn grow_crops(
     session: NonSend<SimSession>,
     art: Option<Res<ArtAssets>>,
     mut stages: ResMut<FarmStages>,
+    mut reaping: Reaping,
     mut farms: Query<
         (
             Entity,
@@ -186,6 +188,7 @@ pub fn grow_crops(
             &mut Sprite,
             &bevy::sprite::Anchor,
             &Children,
+            Option<&mut Activity>,
         ),
         (Without<TeamLayer>, Without<CropFade>),
     >,
@@ -200,14 +203,14 @@ pub fn grow_crops(
     };
     // A local match stops while paused, and so do the crops; one a server
     // runs goes on behind the menu.
-    let dt = if *state.get() == GameState::Paused && !session.remote {
-        0.0
-    } else {
+    let dt = if session.remote {
         time.delta_secs()
+    } else {
+        crate::presentation::effect_step(state.get(), &session, time.delta_secs())
     };
     let working = at_work(&current.entities);
     stages.0.clear();
-    for (root, visual, mut crops, mut sprite, anchor, children) in &mut farms {
+    for (root, visual, mut crops, mut sprite, anchor, children, activity) in &mut farms {
         let Ok(index) = current
             .entities
             .binary_search_by_key(&visual.sim_id.0, |e| e.id.0)
@@ -219,7 +222,7 @@ pub fn grow_crops(
             .pigs
             .get_or_insert_with(|| keeps_pigs(session.seed, visual.sim_id));
         // The pen fades over the newly fenced field during construction.
-        // At completion use the same image year round, with no extra layer.
+        // Only finished pens get a feeding loop, matched to the actual sprite.
         if pigs && farm.construction.is_none() {
             if !crops.pen_shown {
                 if let Some(look) = art
@@ -233,6 +236,9 @@ pub fn grow_crops(
                                 layer.image = team.clone();
                             }
                         }
+                    }
+                    if let Some(clip) = Activity::for_sprite(&sprite) {
+                        commands.entity(root).insert(clip);
                     }
                     crops.pen_shown = true;
                 }
@@ -250,6 +256,10 @@ pub fn grow_crops(
         }
         if crops.pen_shown {
             // Seeking back from a finished pen must put the bare field back.
+            if let Some(mut activity) = activity {
+                activity.clear_layers(&mut commands);
+                commands.entity(root).remove::<Activity>();
+            }
             crops.pen_shown = false;
             crops.shown = None;
         }
@@ -267,6 +277,26 @@ pub fn grow_crops(
             FarmStage::at(crops.progress)
         };
         stages.0.insert(visual.sim_id, stage);
+        // Use the same season clock as the reapers. Leave the whole crop
+        // standing while its cut artwork is still arriving on the web.
+        let ripe = stage == FarmStage::Ripe && farm.construction.is_none() && !pigs;
+        if ripe || crops.shown == Some(FarmStage::Ripe) {
+            let team = children.iter().find(|&child| team_layers.contains(child));
+            let start = FarmStage::Ripe.start();
+            let progress = ripe.then(|| (crops.progress - start) / (FarmStage::Ripe.end() - start));
+            reaping.show(&mut commands, root, team, progress, || {
+                art.cultured_sprite(FarmStage::Harvested.art(), crops.culture, crops.era)
+                    .filter(|look| {
+                        images.contains(look.layers.base.id())
+                            && look
+                                .layers
+                                .team
+                                .as_ref()
+                                .is_none_or(|image| images.contains(image.id()))
+                    })
+            });
+        }
+        let fade = if ripe { 0. } else { fade };
         if crops.shown != Some(stage) {
             if let Some(look) = art.cultured_sprite(stage.art(), crops.culture, crops.era) {
                 sprite.image = look.layers.base.clone();

@@ -18,6 +18,7 @@ mod doodads;
 mod formation;
 mod gate_range;
 mod grid;
+pub(crate) mod harvest;
 mod health_bar;
 mod lines;
 mod move_marker;
@@ -64,6 +65,7 @@ pub struct RenderPlugin;
 impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((SceneryPlugin, sunlight::SunlightPlugin, wind::WindPlugin));
+        app.add_plugins(SpriteMaterialPlugin::<harvest::Harvest>::default());
         app.add_plugins(pictures::PicturePlugin);
         #[cfg(target_arch = "wasm32")]
         app.add_systems(Update, art::retire_match_art);

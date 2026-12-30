@@ -101,6 +101,12 @@ impl Activity {
         })
     }
 
+    pub(crate) fn clear_layers(&mut self, commands: &mut Commands) {
+        for child in self.layers.drain(..) {
+            commands.entity(child).despawn();
+        }
+    }
+
     /// The way the gun on it points.
     pub(crate) fn heading(&self) -> f32 {
         self.heading
@@ -182,9 +188,7 @@ pub(super) fn animate(
     for (root, visual, base, visibility, view, mut activity) in &mut roots {
         if !settings.scenery && !activity.aims() {
             activity.drill = Drill::default();
-            for child in activity.layers.drain(..) {
-                commands.entity(child).despawn();
-            }
+            activity.clear_layers(&mut commands);
             continue;
         }
         // Inherit the parent's fog. Offscreen lots neither fetch new sheets
@@ -622,7 +626,14 @@ mod tests {
         }
         for era in ["", "_ancient"] {
             for culture in ["", "_asian", "_mediterranean"] {
-                for kind in ["stable", "lumber_mill", "barracks", "smelter", "market"] {
+                for kind in [
+                    "stable",
+                    "lumber_mill",
+                    "barracks",
+                    "smelter",
+                    "market",
+                    "farm_pigs",
+                ] {
                     assert!(catalog().contains_key(&format!("{kind}{culture}{era}")));
                 }
             }
@@ -632,7 +643,7 @@ mod tests {
                 let market = format!("market{culture}_{era}");
                 assert_eq!(catalog()[&market][0].image, market);
             }
-            for kind in ["barracks", "smelter"] {
+            for kind in ["barracks", "smelter", "farm_pigs"] {
                 assert!(catalog().contains_key(&format!("{kind}_{era}")));
             }
         }
