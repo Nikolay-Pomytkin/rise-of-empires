@@ -1,7 +1,7 @@
 //! The same snapshot always places the same masonry and timber, including
 //! when seeking through a replay. Each image owns its own crop and anchor.
 
-use super::{Scaffold, SelectionRing, SimVisual};
+use super::{Scaffold, SelectionRing, SimSession, SimVisual};
 use crate::render::ArtAssets;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -29,23 +29,55 @@ struct Pose {
     layers: [f32; 3],
 }
 
-fn ease(p: f32, from: f32, to: f32) -> f32 {
+/// Interpolate only between two observations of the same worksite. A
+/// completed building, a wall and a seek use the snapshot immediately.
+pub(crate) fn interpolated(session: &SimSession, entity: &shared::EntitySnapshot) -> Option<f32> {
+    let p = entity.construction?;
+    let previous = session
+        .previous
+        .as_ref()
+        .filter(|s| s.tick < session.tick());
+    let Some(world) = previous
+        .filter(|_| !matches!(entity.entity_type, shared::EntityType::Building(b) if b.is_wall()))
+    else {
+        return Some(p);
+    };
+    let old = world
+        .entities
+        .binary_search_by_key(&entity.id, |e| e.id)
+        .ok()
+        .map(|i| &world.entities[i])
+        .filter(|e| e.entity_type == entity.entity_type && e.owner == entity.owner)
+        .and_then(|e| e.construction);
+    Some(old.map_or(p, |a| a.lerp(p, session.alpha.clamp(0., 1.))))
+}
+
+pub(super) fn ease(p: f32, from: f32, to: f32) -> f32 {
     let t = ((p - from) / (to - from)).clamp(0., 1.);
     t * t * (3. - 2. * t)
 }
 
 impl Pose {
+    fn field(progress: f32) -> Self {
+        // A low, pegged-out lot gives way to the field and its fence.
+        // The final third belongs to the pen and livestock (crops.rs).
+        Self {
+            building: 0.998 * ease(progress, 0.04, 0.64),
+            layers: [1. - ease(progress, 0.24, 0.69), 0., 0.],
+        }
+    }
+
     fn at(progress: f32) -> Self {
         // At each handoff raise the new frame before taking the old
         // timbers away, keeping the shared footings solid.
-        let frame = ease(progress, 0.21, 0.25);
-        let high = ease(progress, 0.51, 0.55);
+        let frame = ease(progress, 0.14, 0.25);
+        let high = ease(progress, 0.44, 0.55);
         Self {
             // Only a completed building may receive lamps or activity.
-            building: 0.97 * ease(progress, 0.12, 0.97),
+            building: 0.998 * ease(progress, 0.12, 1.),
             layers: [
-                1. - ease(progress, 0.25, 0.29),
-                frame * (1. - ease(progress, 0.55, 0.59)),
+                1. - ease(progress, 0.25, 0.36),
+                frame * (1. - ease(progress, 0.55, 0.65)),
                 high * (1. - ease(progress, 0.72, 1.)),
             ],
         }
@@ -66,23 +98,28 @@ impl Worksites<'_, '_> {
         commands: &mut Commands,
         site: &mut Site,
         position: Vec3,
-        visible: Option<(f32, u32, &ArtAssets)>,
+        visible: Option<(f32, u32, &ArtAssets, bool)>,
     ) -> (f32, bool) {
-        let Some((progress, tiles, art)) = visible else {
+        let Some((progress, tiles, art, field)) = visible else {
             for id in std::mem::take(site).entities() {
                 commands.entity(id).despawn();
             }
             return (1., false);
         };
-        let mut pose = Pose::at(progress);
+        let mut pose = if field {
+            Pose::field(progress)
+        } else {
+            Pose::at(progress)
+        };
         let mut waiting = false;
         let mut previous = None;
         let mut ready = [None; 3];
         for (i, weight) in pose.layers.iter().enumerate() {
             // Give the next stage a head start. A late join goes straight
             // to the current layer without requesting obsolete ones.
-            let ahead = (i == 1 && (0.11..=0.21).contains(&progress))
-                || (i == 2 && (0.41..=0.51).contains(&progress));
+            let ahead = !field
+                && ((i == 1 && (0.04..=0.14).contains(&progress))
+                    || (i == 2 && (0.34..=0.44).contains(&progress)));
             let Some(look) = art.scaffold(tiles, i, *weight > 0. || ahead) else {
                 waiting |= *weight > 0.;
                 continue;

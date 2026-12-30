@@ -21,8 +21,9 @@ use bevy::prelude::*;
 use shared::{CitizenActivity, Culture, EntityId, EntitySnapshot};
 
 use crate::game_state::GameState;
-use crate::overlays::TeamLayer;
+use crate::overlays::{team_tint, TeamLayer};
 use crate::presentation::SimVisual;
+use crate::render::activity::Colours;
 use crate::render::{ArtAssets, FARM_PIGS_ART, FARM_STAGE_ART};
 use crate::session::SimSession;
 
@@ -126,9 +127,9 @@ pub struct FarmCrops {
 }
 
 impl FarmCrops {
-    pub fn new(culture: Culture, era: u8) -> Self {
+    pub fn new(culture: Culture, era: u8, progress: f32) -> Self {
         Self {
-            progress: 0.0,
+            progress,
             culture,
             era,
             shown: None,
@@ -169,18 +170,28 @@ fn growth(dt: f32, working: u32, slots: u32) -> f32 {
 /// Grow every farm's crops and show the stage they are at.
 #[allow(clippy::type_complexity)]
 pub fn grow_crops(
+    mut commands: Commands,
+    images: Res<Assets<Image>>,
+    server: Option<Res<AssetServer>>,
     time: Res<Time>,
     state: Res<State<GameState>>,
     session: NonSend<SimSession>,
     art: Option<Res<ArtAssets>>,
     mut stages: ResMut<FarmStages>,
     mut farms: Query<
-        (&SimVisual, &mut FarmCrops, &mut Sprite, &Children),
+        (
+            Entity,
+            &SimVisual,
+            &mut FarmCrops,
+            &mut Sprite,
+            &bevy::sprite::Anchor,
+            &Children,
+        ),
         (Without<TeamLayer>, Without<CropFade>),
     >,
     mut team_layers: Query<&mut Sprite, (With<TeamLayer>, Without<FarmCrops>, Without<CropFade>)>,
     mut fades: Query<
-        (&mut Sprite, &mut Visibility),
+        (&mut Sprite, &mut Visibility, Has<Colours>),
         (With<CropFade>, Without<FarmCrops>, Without<TeamLayer>),
     >,
 ) {
@@ -196,7 +207,7 @@ pub fn grow_crops(
     };
     let working = at_work(&current.entities);
     stages.0.clear();
-    for (visual, mut crops, mut sprite, children) in &mut farms {
+    for (root, visual, mut crops, mut sprite, anchor, children) in &mut farms {
         let Ok(index) = current
             .entities
             .binary_search_by_key(&visual.sim_id.0, |e| e.id.0)
@@ -207,11 +218,14 @@ pub fn grow_crops(
         let pigs = *crops
             .pigs
             .get_or_insert_with(|| keeps_pigs(session.seed, visual.sim_id));
-        // Bare while it is laid out, like any field, then the same pen all
-        // year; its farmers sow (scatter feed).
+        // The pen fades over the newly fenced field during construction.
+        // At completion use the same image year round, with no extra layer.
         if pigs && farm.construction.is_none() {
             if !crops.pen_shown {
-                if let Some(look) = art.cultured_sprite(FARM_PIGS_ART, crops.culture, crops.era) {
+                if let Some(look) = art
+                    .cultured_sprite(FARM_PIGS_ART, crops.culture, crops.era)
+                    .filter(|look| look.ready(&images, server.as_deref()))
+                {
                     sprite.image = look.layers.base.clone();
                     if let Some(team) = &look.layers.team {
                         for child in children.iter() {
@@ -224,11 +238,20 @@ pub fn grow_crops(
                 }
             }
             for child in children.iter() {
-                if let Ok((_, mut visibility)) = fades.get_mut(child) {
-                    visibility.set_if_neq(Visibility::Hidden);
+                if let Ok((_, mut visibility, paint)) = fades.get_mut(child) {
+                    if paint {
+                        commands.entity(child).despawn();
+                    } else {
+                        visibility.set_if_neq(Visibility::Hidden);
+                    }
                 }
             }
             continue;
+        }
+        if crops.pen_shown {
+            // Seeking back from a finished pen must put the bare field back.
+            crops.pen_shown = false;
+            crops.shown = None;
         }
         // Nothing grows on a field still being laid out.
         if farm.construction.is_none() {
@@ -236,7 +259,13 @@ pub fn grow_crops(
             let busy = working.get(&farm.id).copied().unwrap_or(0);
             crops.progress = (crops.progress + growth(dt, busy, slots)).rem_euclid(1.0);
         }
-        let (stage, fade) = FarmStage::at(crops.progress);
+        let (stage, fade) = if pigs && visual.revealed {
+            let p = crate::presentation::construction_progress(&session, farm).unwrap_or_default();
+            let t = ((p - 0.68) / 0.32).clamp(0., 1.);
+            (FarmStage::Tilled, t * t * (3. - 2. * t))
+        } else {
+            FarmStage::at(crops.progress)
+        };
         stages.0.insert(visual.sim_id, stage);
         if crops.shown != Some(stage) {
             if let Some(look) = art.cultured_sprite(stage.art(), crops.culture, crops.era) {
@@ -251,28 +280,70 @@ pub fn grow_crops(
             }
             crops.shown = Some(stage);
         }
-        let next = art
-            .cultured_sprite(stage.next().art(), crops.culture, crops.era)
-            .filter(|_| fade > 0.0);
+        let name = if pigs {
+            FARM_PIGS_ART
+        } else {
+            stage.next().art()
+        };
+        let next = if fade > 0. {
+            art.cultured_sprite(name, crops.culture, crops.era)
+                .filter(|look| !pigs || look.ready(&images, server.as_deref()))
+        } else {
+            None
+        };
+        // Some fields have a scarecrow with its own team marking. Fade
+        // both away only once the new ground is practically opaque.
+        let alpha = if pigs && next.is_some() {
+            let old = 0.998 * (1. - fade.powi(6));
+            if sprite.color.alpha() != old {
+                sprite.color.set_alpha(old);
+            }
+            fade
+        } else {
+            fade * sprite.color.alpha()
+        };
+        let mut mask = next
+            .filter(|_| pigs)
+            .and_then(|look| look.layers.team.as_ref());
         for child in children.iter() {
-            let Ok((mut overlay, mut visibility)) = fades.get_mut(child) else {
+            let Ok((mut overlay, mut visibility, paint)) = fades.get_mut(child) else {
                 continue;
             };
-            match next {
-                Some(look) => {
-                    if overlay.image != look.layers.base {
-                        overlay.image = look.layers.base.clone();
-                    }
-                    let color = Color::WHITE.with_alpha(fade * sprite.color.alpha());
-                    if overlay.color != color {
-                        overlay.color = color;
-                    }
-                    visibility.set_if_neq(Visibility::Inherited);
-                }
-                None => {
-                    visibility.set_if_neq(Visibility::Hidden);
-                }
+            let (image, tint) = if paint {
+                let Some(image) = mask.take() else {
+                    commands.entity(child).despawn();
+                    continue;
+                };
+                (image, team_tint(farm.owner))
+            } else if let Some(look) = next {
+                (&look.layers.base, Color::WHITE)
+            } else {
+                visibility.set_if_neq(Visibility::Hidden);
+                continue;
+            };
+            if overlay.image != *image {
+                overlay.image = image.clone();
             }
+            let color = tint.with_alpha(alpha);
+            if overlay.color != color {
+                overlay.color = color;
+            }
+            visibility.set_if_neq(Visibility::Inherited);
+        }
+        if let Some(image) = mask {
+            commands.spawn((
+                CropFade,
+                Colours,
+                ChildOf(root),
+                Sprite {
+                    image: image.clone(),
+                    custom_size: sprite.custom_size,
+                    color: team_tint(farm.owner).with_alpha(alpha),
+                    ..default()
+                },
+                *anchor,
+                Transform::from_xyz(0., 0., 0.000015),
+            ));
         }
     }
 }

@@ -172,7 +172,8 @@ pub(super) fn scorch(
         }
         let stages = burns(view.health, structure.width / TILE_W);
         let soot = ((SMOKE - view.health) / SMOKE).clamp(0., 1.);
-        let tint = Color::srgb(1. - 0.32 * soot, 1. - 0.39 * soot, 1. - 0.42 * soot);
+        let tint = Color::srgb(1. - 0.32 * soot, 1. - 0.39 * soot, 1. - 0.42 * soot)
+            .with_alpha(base.color.alpha());
         if base.color != tint {
             base.color = tint;
         }
