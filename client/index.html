@@ -455,53 +455,60 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
             }
         }, 100);
 
-        // Full screen on the first click or key press: a browser only allows
-        // it in answer to one. Asked once, so a player who leaves full screen
-        // (the game's button in the top right corner, or Esc held down)
-        // stays out.
-        //
-        // With a click it is asked for when the button is let go. While it
-        // is down the page must not move: on Windows it did so before a
-        // player could let go, the game saw that happen somewhere else, and
-        // the first choice in the menu was lost. And everything else hears
-        // of the click or the key first: asking uses up what Safari counts
-        // as the player's doing, and the sound needs that to start
-        // (client/src/sound/web.js).
-        const MODIFIERS = ['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Fn'];
-        // Whether this browser leaves Esc to a page that asks for it with the
-        // full screen.
+        // Start every visit in full screen on the first click or key press
+        // the browser allows. Once out, only the corner button, Graphics
+        // setting or F11 should bring it back.
+        let startFullscreen = true;
+        let changingFullscreen = false;
         let escWithFullscreen = false;
-        const listen = () => {
-            window.addEventListener('pointerup', goFullscreen);
-            window.addEventListener('keydown', goFullscreen);
-        };
-        const goFullscreen = (event) => {
+        async function setFullscreen(enabled, automatic = false) {
+            if (changingFullscreen || (enabled && !document.fullscreenEnabled)) return;
+            startFullscreen = false;
+            if (enabled === Boolean(document.fullscreenElement)) return;
+            changingFullscreen = true;
+            try {
+                if (!enabled) {
+                    await document.exitFullscreen();
+                } else {
+                    await document.documentElement.requestFullscreen({
+                        navigationUI: 'hide',
+                        // Firefox reads this option if it supports keeping Esc
+                        // for the page. Other browsers may ignore it.
+                        get keyboardLock() {
+                            escWithFullscreen = true;
+                            return 'browser';
+                        },
+                    });
+                }
+            } catch {
+                // Only retry an initial gesture the browser didn't accept.
+                // A refused toggle must never hijack the next game click.
+                startFullscreen = automatic && !document.fullscreenElement;
+            } finally {
+                changingFullscreen = false;
+            }
+        }
+        // Both controls send the desired state, never a saved preference.
+        window.addEventListener('game-fullscreen', event => setFullscreen(event.detail));
+
+        // Wait for release so the canvas doesn't move under a pressed button
+        // on Windows. Listen after the sound's capture handler since asking
+        // for full screen uses up Safari's user activation.
+        window.addEventListener('pointerup', event => {
+            if (startFullscreen && event.target !== retry) setFullscreen(true, true);
+        });
+        const MODIFIERS = ['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Fn'];
+        window.addEventListener('keydown', event => {
             if (event.target === retry) return;
-            // Esc never counts as asking (and is how a player says no), and
-            // a modifier on its own (Cmd+Tab back into the tab) isn't one
-            // the browser takes as asking either.
-            if (event.key === 'Escape' || MODIFIERS.includes(event.key)) {
-                return;
+            if (event.key === 'F11') {
+                if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+                if (!document.fullscreenEnabled && !document.fullscreenElement) return;
+                event.preventDefault();
+                if (!event.repeat) setFullscreen(!document.fullscreenElement);
+            } else if (startFullscreen && !event.repeat && event.key !== 'Escape' && !MODIFIERS.includes(event.key)) {
+                setFullscreen(true, true);
             }
-            window.removeEventListener('pointerup', goFullscreen);
-            window.removeEventListener('keydown', goFullscreen);
-            const page = document.documentElement;
-            if (document.fullscreenElement || !document.fullscreenEnabled) {
-                return;
-            }
-            // Refused (the browser didn't take this as the player asking):
-            // the next click or key press asks again.
-            page.requestFullscreen({
-                navigationUI: 'hide',
-                // Firefox keeps Esc for the page if asked so, and Safari
-                // may. Only a browser that does reads it, which tells.
-                get keyboardLock() {
-                    escWithFullscreen = true;
-                    return 'browser';
-                },
-            }).catch(listen);
-        };
-        listen();
+        });
 
         // Esc is the game's key (it cancels, closes and pauses), but a
         // browser takes it to leave full screen and never passes it on
@@ -546,7 +553,7 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
             const now = performance.now();
             if (lastEsc !== null && now - lastEsc <= DOUBLE_ESC_MS) {
                 lastEsc = null;
-                document.exitFullscreen();
+                setFullscreen(false);
             } else {
                 lastEsc = now;
             }

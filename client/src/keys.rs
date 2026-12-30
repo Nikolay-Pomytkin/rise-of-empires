@@ -251,6 +251,8 @@ const OTHERS: &[(KeyCode, &str, &str, &str)] = &[
     (KeyCode::F8, "F8", "F8", ""),
     (KeyCode::F9, "F9", "F9", ""),
     (KeyCode::F10, "F10", "F10", ""),
+    // The browser page uses F11 even if an old settings file assigned it.
+    #[cfg(not(target_arch = "wasm32"))]
     (KeyCode::F11, "F11", "F11", ""),
     (KeyCode::F12, "F12", "F12", ""),
 ];
@@ -332,6 +334,8 @@ fn us_print(key: KeyCode) -> &'static str {
 fn fixed(key: KeyCode) -> &'static str {
     use KeyCode::*;
     match key {
+        #[cfg(target_arch = "wasm32")]
+        F11 => "F11 toggles full screen in the browser",
         ShiftLeft | ShiftRight | ControlLeft | ControlRight | SuperLeft | SuperRight => {
             "Shift, Ctrl and Command go with other keys"
         }

@@ -86,9 +86,11 @@ function open({ knows = false, lock = false } = {}) {
     clearInterval() { browser.tick = null; },
     localStorage: { getItem: () => browser.settings ?? null },
   });
-  browser.press = async (type, key) => {
-    window.dispatchEvent(Object.assign(new Event(type), { key }));
+  browser.press = async (type, key, options) => {
+    const event = Object.assign(new Event(type, { cancelable: true }), { key, ...options });
+    window.dispatchEvent(event);
     await new Promise(setImmediate);
+    return event;
   };
   return browser;
 }
@@ -170,6 +172,110 @@ test("full screen is asked for when the first click is over, so the page stays p
   await browser.press("pointerup");
   await browser.press("keydown", "a");
   assert.equal(browser.asked, 1, "a player who left it stays out");
+});
+
+test("fullscreen defaults on for the first eligible gesture, even if initially unavailable", async () => {
+  const b = open();
+  b.document.fullscreenEnabled = false;
+  await b.press("pointerup");
+  assert.equal(b.asked, 0);
+  b.document.fullscreenEnabled = true;
+  await b.press("focus");
+  await b.press("keydown", "Alt");
+  assert.equal(b.asked, 0);
+  await b.press("keydown", "Enter");
+  assert.equal(b.document.fullscreenElement, b.page);
+  await b.press("keydown", "F11");
+  await b.press("pointerup");
+  assert.equal(b.document.fullscreenElement, null, "a normal click shouldn't undo F11");
+});
+
+test("after the browser drops full screen, only a deliberate request restores it", async () => {
+  const b = open({ lock: true });
+  await b.press("pointerup");
+  b.document.exitFullscreen();
+  await b.press("focus");
+  await b.press("pointerup");
+  await b.press("keydown", "a");
+  assert.equal(b.asked, 1);
+  // The corner button and Graphics both ask for a specific state.
+  const request = detail => b.window.dispatchEvent({ type: "game-fullscreen", detail });
+  request(true);
+  await new Promise(setImmediate);
+  assert.equal(b.document.fullscreenElement, b.page);
+  assert.deepEqual(b.locked, ["Escape"]);
+  request(true);
+  assert.equal(b.asked, 2);
+  request(false);
+  await new Promise(setImmediate);
+  assert.equal(b.document.fullscreenElement, null);
+  assert.deepEqual(b.locked, []);
+  await b.press("pointerup");
+  assert.equal(b.asked, 2);
+});
+
+test("F11 is one toggle even as the first key, and works again after leaving", async () => {
+  const b = open({ knows: true });
+  assert.ok((await b.press("keydown", "F11")).defaultPrevented);
+  assert.equal(b.asked, 1);
+  await b.press("keydown", "F11", { repeat: true });
+  await b.press("keydown", "F11", { ctrlKey: true });
+  assert.equal(b.document.fullscreenElement, b.page);
+  await b.press("keydown", "F11");
+  assert.equal(b.document.fullscreenElement, null);
+  await b.press("pointerup");
+  assert.equal(b.asked, 1);
+  await b.press("keydown", "F11");
+  assert.equal(b.asked, 2);
+  assert.ok(told(b));
+  await b.press("keydown", "Escape");
+  await b.press("keydown", "Escape");
+  assert.equal(b.document.fullscreenElement, null);
+});
+
+test("a denied initial gesture retries, a denied return waits for another request", async () => {
+  const b = open();
+  const enter = b.page.requestFullscreen;
+  const deny = async () => { throw new Error("Denied"); };
+  b.page.requestFullscreen = deny;
+  await b.press("pointerup");
+  b.page.requestFullscreen = enter;
+  await b.press("pointerup");
+  assert.equal(b.asked, 1);
+  b.document.exitFullscreen();
+  b.page.requestFullscreen = deny;
+  await b.press("keydown", "F11");
+  b.page.requestFullscreen = enter;
+  await b.press("pointerup");
+  assert.equal(b.asked, 1);
+  await b.press("keydown", "F11");
+  assert.equal(b.asked, 2);
+});
+
+test("a page without fullscreen support leaves F11 to the browser", async () => {
+  const b = open();
+  b.document.fullscreenEnabled = false;
+  assert.equal((await b.press("keydown", "F11")).defaultPrevented, false);
+  b.window.dispatchEvent({ type: "game-fullscreen", detail: true });
+  assert.equal(b.asked, 0);
+});
+
+test("the first click on the corner cannot start a second pending request", async () => {
+  const b = open();
+  const enter = b.page.requestFullscreen;
+  let calls = 0;
+  let finish;
+  b.page.requestFullscreen = async options => {
+    calls++;
+    await new Promise(resolve => { finish = resolve; });
+    return enter(options);
+  };
+  await b.press("pointerup");
+  b.window.dispatchEvent({ type: "game-fullscreen", detail: true });
+  assert.equal(calls, 1);
+  finish();
+  await new Promise(setImmediate);
+  assert.equal(b.document.fullscreenElement, b.page);
 });
 
 test("the sound hears of the first key before full screen uses it up", async () => {
