@@ -102,7 +102,10 @@ impl Page {
                     rows.toggle("Fullscreen", "", &mut s.fullscreen);
                 }
                 rows.section("WORLD");
-                rows.toggle("Scenery and building effects", "", &mut s.scenery);
+                rows.paired_toggles(
+                    ("Reduce interface motion", &mut s.reduce_motion),
+                    ("Scenery and building effects", &mut s.scenery),
+                );
                 rows.toggle(
                     "Day and night cycle",
                     "Turn off for steady afternoon light.",

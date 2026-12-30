@@ -1,8 +1,8 @@
 //! Visible casualties are detached from picking, commands and health bars.
 //! The body, team paint and any smoke share a lifetime and a fog check.
 use super::{
-    destruction, layers, locomotion, show_frame, ArtAssets, CitizenVisual, FogOfWar, GameState,
-    SelectionState, TeamLayer,
+    destruction, layers, locomotion, show_frame, ArtAssets, CitizenAnim, CitizenVisual, FogOfWar,
+    GameState, SelectionState, TeamLayer,
 };
 use bevy::{prelude::*, sprite::Anchor};
 use shared::PlayerId;
@@ -20,8 +20,17 @@ pub(crate) struct Casualty {
     smoke: Option<Entity>,
 }
 
+// In falls.py the optional kneeling entry follows the normal eight cells.
+// Both paths share the roll and final ground pose, 4..7.
+const FALL: usize = 8;
+const ENTRY: usize = 4;
+
 enum Pose {
-    Fall(crate::render::SheetAnim, usize),
+    Fall {
+        sheet: crate::render::SheetAnim,
+        row: usize,
+        kneeling: bool,
+    },
     Wreck,
     Sink(Option<TextureAtlas>),
 }
@@ -36,17 +45,23 @@ impl Casualty {
         anchor: &Anchor,
         owner: Option<PlayerId>,
     ) -> Option<Self> {
-        let fall = actor.looks(art).and_then(|look| look.fall.as_ref());
         let pose = if actor.afloat() {
             Pose::Sink(sprite.texture_atlas.clone())
-        } else if let Some(sheet) = fall {
+        } else if let Some((look, sheet)) = actor
+            .looks(art)
+            .and_then(|look| look.fall.as_ref().map(|s| (look, s)))
+        {
             if !sheet.here {
                 return None;
             }
-            Pose::Fall(
-                sheet.clone(),
-                locomotion::direction_of(actor.displayed_heading(), sheet.directions),
-            )
+            // Use the actual image. An attack still downloading can be
+            // represented by a standing idle, even with anim == Attack.
+            Pose::Fall {
+                sheet: sheet.clone(),
+                row: locomotion::direction_of(actor.displayed_heading(), sheet.directions),
+                kneeling: sheet.frames == FALL + ENTRY
+                    && sprite.image == look.anim(CitizenAnim::Attack).layers.base,
+            }
         } else {
             Pose::Wreck
         };
@@ -65,7 +80,7 @@ impl Casualty {
 
     fn duration(&self) -> f32 {
         match self.pose {
-            Pose::Fall(..) => 4.2,
+            Pose::Fall { .. } => 4.2,
             Pose::Wreck => 5.0,
             Pose::Sink(_) => 1.65,
         }
@@ -82,10 +97,26 @@ impl Casualty {
         let mut opacity = ((self.duration() - t) / 0.85).clamp(0., 1.);
         transform.translation = self.position;
         match &self.pose {
-            Pose::Fall(sheet, row) => {
-                let frame = ((t * sheet.fps) as usize).min(sheet.frames - 1);
+            Pose::Fall {
+                sheet,
+                row,
+                kneeling,
+            } => {
+                let last = if sheet.frames == FALL + ENTRY {
+                    FALL - 1
+                } else {
+                    sheet.frames - 1
+                };
+                let step = ((t * sheet.fps) as usize).min(last);
+                let frame = if *kneeling && step < ENTRY {
+                    FALL + step
+                } else {
+                    step
+                };
+                transform.rotation = Quat::IDENTITY;
+                transform.scale = Vec3::ONE;
                 show_frame(&mut *sprite, anchor, sheet, *row, frame, 0.);
-                if frame + 1 == sheet.frames {
+                if step == last {
                     transform.translation.z = layers::GROUND_DECAL + 0.1;
                 }
             }
@@ -181,7 +212,7 @@ pub(super) fn animate(
         let t = death.elapsed;
         for child in children.into_iter().flatten() {
             if let Ok((mut layer, mut pivot, team)) = paint.get_mut(*child) {
-                if let Pose::Fall(sheet, _) = &death.pose {
+                if let Pose::Fall { sheet, .. } = &death.pose {
                     if let Some(image) = &sheet.layers.team {
                         layer.image = image.clone();
                     }
@@ -251,8 +282,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_body_keeps_its_direction_and_final_contact_pose_until_the_fade() {
+    fn fall(frames: usize, kneeling: bool) -> Casualty {
         let sheet = crate::render::SheetAnim {
             layers: crate::render::Layered {
                 base: default(),
@@ -260,7 +290,7 @@ mod tests {
                 silhouette: None,
             },
             layout: default(),
-            frames: 8,
+            frames,
             fps: 13.,
             size: Vec2::splat(42.),
             anchor: Anchor(Vec2::new(0.1, -0.2)),
@@ -268,7 +298,40 @@ mod tests {
             stride: None,
             here: true,
         };
-        let mut body = casualty(Pose::Fall(sheet, 3), 0.);
+        casualty(
+            Pose::Fall {
+                sheet,
+                row: 3,
+                kneeling,
+            },
+            0.,
+        )
+    }
+
+    #[test]
+    fn a_low_entry_rejoins_the_standing_fall_without_changing_the_landing_time() {
+        let layouts = Assets::default();
+        for kneeling in [false, true] {
+            let mut body = fall(12, kneeling);
+            let mut sprite = Sprite::default();
+            let mut pivot = Anchor::CENTER;
+            let mut transform = Transform::from_rotation(Quat::from_rotation_z(0.04))
+                .with_scale(Vec3::new(1., 0.96, 1.));
+            let start = if kneeling { 8 } else { 0 };
+            for (step, frame) in (start..start + 4).chain(4..=7).chain([7]).enumerate() {
+                body.elapsed = (step as f32 + 0.1) / 13.;
+                body.draw(&mut sprite, &mut pivot, &mut transform, &layouts);
+                assert_eq!(sprite.texture_atlas.as_ref().unwrap().index, 36 + frame);
+                assert_eq!(transform.rotation, Quat::IDENTITY);
+                assert_eq!(transform.scale, Vec3::ONE);
+                assert_eq!(transform.translation.z < body.position.z, step >= 7);
+            }
+        }
+    }
+
+    #[test]
+    fn a_body_keeps_its_direction_and_final_contact_pose_until_the_fade() {
+        let mut body = fall(8, false);
         let layouts = Assets::default();
         let mut sprite = Sprite::default();
         let mut pivot = Anchor::CENTER;

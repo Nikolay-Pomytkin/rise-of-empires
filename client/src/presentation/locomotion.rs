@@ -179,13 +179,13 @@ fn wrap_phase(phase: f32) -> f32 {
     }
 }
 
-/// Frame of a cycle. Phase 0 and a finished loop are frame 0.
+/// Sample the nearest baked pose, including across the seam. A stance
+/// then straddles its authored contact instead of lagging by up to a cell.
 pub(crate) fn frame_in_cycle(phase: f32, frames: usize) -> usize {
     if frames == 0 {
         return 0;
     }
-    let frame = (wrap_phase(phase) * frames as f32).floor() as usize;
-    frame.min(frames - 1)
+    (wrap_phase(phase) * frames as f32).round() as usize % frames
 }
 
 /// The nearer of the two planted poses in a two-step cycle (phase 0 and ½).

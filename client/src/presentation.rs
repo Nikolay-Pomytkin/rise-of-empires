@@ -31,12 +31,16 @@ use crate::sound::{Cue, WorldSound};
 
 mod arrivals;
 mod casualties;
+mod combat_motion;
 mod construction;
 mod destruction;
+mod land_motion;
 pub(crate) mod locomotion;
 mod naval;
+mod settlement;
 mod strikes;
 
+pub(crate) use construction::interpolated as construction_progress;
 use construction::{Site, Worksites};
 
 #[derive(Resource, Clone)]
@@ -122,6 +126,7 @@ pub(crate) struct CitizenVisual {
     /// Nothing of its look is here yet, so it stays as it was last drawn.
     held: bool,
     attacks: strikes::Playback,
+    reaction: combat_motion::Reaction,
 }
 
 impl CitizenVisual {
@@ -542,7 +547,8 @@ pub(crate) fn teardown_match(
 
 /// Keeps [`sync_presentation`] within Bevy's system parameter limit.
 #[derive(SystemParam)]
-pub(crate) struct PresentationHud<'w> {
+pub(crate) struct PresentationHud<'w, 's> {
+    staging: settlement::Staging<'w, 's>,
     settings: Res<'w, crate::settings::Settings>,
     input: Res<'w, crate::input::InputState>,
     curved_network: Res<'w, crate::render::curved_walls::CurvedWallNetwork>,
@@ -560,7 +566,7 @@ pub fn sync_presentation(
     cultures: Res<PlayerCultures>,
     // Each farm's season.
     farm_stages: Res<FarmStages>,
-    hud: PresentationHud,
+    mut hud: PresentationHud,
     mut map: ResMut<VisualMap>,
     mut roots: Query<(
         &mut SimVisual,
@@ -580,6 +586,10 @@ pub fn sync_presentation(
         return;
     };
     let alpha = session.alpha.clamp(0.0, 1.0);
+    let advanced = session
+        .previous
+        .as_ref()
+        .is_some_and(|p| p.tick < current.tick);
     let battle = strikes::View {
         session: &session,
         current,
@@ -684,8 +694,40 @@ pub fn sync_presentation(
                 || new_look(link)
                 || link.building_variant != building_variant
         };
-        if map.entities.get(&entity.id).is_some_and(redraw) {
+        let old = map.entities.get(&entity.id);
+        let replacing = old.is_some_and(redraw);
+        // Only a live assignment, city redraw or interrupted transition
+        // needs any extra work. Other units keep their normal animation.
+        let staging = old
+            .filter(|link| {
+                (link.kind == EntityType::Unit(UnitType::Merchant)
+                    && (!link.camped && entity.merchant.is_some() || hud.staging.active(link.root)))
+                    || (link.kind == EntityType::Building(BuildingType::TownCenter)
+                        && (replacing || hud.staging.active(link.root)))
+            })
+            .and_then(|link| {
+                let (visual, .., actor) = roots.get_mut(link.root).ok()?;
+                hud.staging.draw(
+                    &mut commands,
+                    &session,
+                    art.as_deref()?,
+                    entity,
+                    link,
+                    building_variant,
+                    replacing,
+                    revealed,
+                    cultures.of(entity.owner),
+                    era,
+                    visual,
+                    actor.map_or(0., |(actor, _)| actor.displayed_heading()),
+                )
+            });
+        let mut season = 0.;
+        if replacing && staging.is_none() {
             if let Some(link) = map.entities.remove(&entity.id) {
+                if let Ok(field) = hud.staging.fields.get(link.root) {
+                    season = field.progress;
+                }
                 despawn_link(&mut commands, entity.id, link, false, None);
             }
         }
@@ -694,6 +736,14 @@ pub fn sync_presentation(
         let in_box = hud.input.dragging && hud.input.box_preview.contains(&entity.id);
         let selected = (!hud.input.dragging || in_box) && selection.selected.contains(&entity.id);
         let targeted = hud.input.routes.end_at(entity.id);
+        let preview = !selected && in_box;
+        let ring_tint = (revealed && (selected || preview || targeted)).then(|| {
+            if targeted {
+                Color::srgb(1., 0.28, 0.17)
+            } else {
+                Color::srgba(0.98, 0.86, 0.5, if preview { 0.48 } else { 0.95 })
+            }
+        });
         let ratio = health_ratio(entity);
         let show_bar = revealed
             && hud.settings.health_bars.shows(
@@ -706,6 +756,9 @@ pub fn sync_presentation(
                 .curved_network
                 .hide_wall_post(crate::render::walls::tile_of(entity));
         let mut screen = grid_to_screen(shown.x, shown.y);
+        let construction = revealed
+            .then(|| construction_progress(&session, entity))
+            .flatten();
         let mut existing = map.entities.get_mut(&entity.id);
         if let Some(link) = existing.as_deref_mut() {
             // A new era that looks the same: nothing to draw again. But only
@@ -713,13 +766,16 @@ pub fn sync_presentation(
             // the old one because its art isn't there yet (an `age` cheat,
             // or a keyframe, jumps an era with no advance to load it ahead).
             let culture = cultures.of(entity.owner);
-            if link.era != era && art.as_deref().is_some_and(|art| art.has_look(culture, era)) {
+            if staging.is_none()
+                && link.era != era
+                && art.as_deref().is_some_and(|art| art.has_look(culture, era))
+            {
                 link.era = era;
             }
             if matches!(entity.entity_type, EntityType::Building(_)) {
                 let view = BuildingView {
                     shown,
-                    construction: entity.construction.filter(|_| revealed),
+                    construction,
                     health: ratio,
                     revealed,
                     selected,
@@ -727,7 +783,11 @@ pub fn sync_presentation(
                     show_bar,
                     hide_post,
                 };
-                if link.building_view == Some(view) {
+                if staging.is_none()
+                    && link.building_view == Some(view)
+                    && !(link.kind == EntityType::Building(BuildingType::TownCenter)
+                        && hud.staging.active(link.root))
+                {
                     // Cached meshes still need their bar submitted each frame.
                     if show_bar {
                         link.show_bar(&mut bars, screen, ratio);
@@ -753,9 +813,9 @@ pub fn sync_presentation(
                 if let Some(old) = existing.as_ref() {
                     site = old.site;
                 }
-                let visible = entity.construction.filter(|_| revealed).and_then(|p| {
+                let visible = construction.and_then(|p| {
                     let tiles = session.info.as_ref()?.building_def(kind)?.footprint;
-                    Some((p, tiles, art.as_deref()?))
+                    Some((p, tiles, art.as_deref()?, kind == BuildingType::Farm))
                 });
                 let (alpha, waiting) =
                     worksites.draw(&mut commands, &mut site, screen.extend(z), visible);
@@ -808,6 +868,8 @@ pub fn sync_presentation(
                 revealed,
                 body_alpha,
                 site,
+                season,
+                ring_tint,
             );
             let wonder_art = def
                 .filter(|def| def.is_wonder())
@@ -850,6 +912,7 @@ pub fn sync_presentation(
                 visual.revealed = revealed;
             }
             visibility.set_if_neq(shown_if(revealed));
+            let mut foot_offset = Vec2::ZERO;
             if let (Some((mut citizen, anchor)), Some(art)) = (citizen, art.as_deref()) {
                 // Promoted: the new tier's look, from the frame on that
                 // there is any of it to draw.
@@ -882,14 +945,22 @@ pub fn sync_presentation(
                     (sprite.reborrow(), anchor),
                     art,
                     entity,
-                    (shown, on_water, fish, &battle),
+                    (shown, on_water, fish, &battle, revealed && advanced),
                     works,
                     dt,
                 );
+                if let Some(pose) = staging {
+                    pose.turn(&mut citizen, sprite.reborrow(), art);
+                }
                 if !revealed {
                     citizen.attacks.conceal();
                 }
-                if citizen.stance != Vec2::ZERO {
+                citizen.react(transform.reborrow(), entity, art, revealed, advanced, dt);
+                if citizen.kind == UnitType::Scout {
+                    // Move the sprite and its shadow together. Keep the ring
+                    // and health bar on the smoothly interpolated path.
+                    foot_offset = grid_to_screen(citizen.stance.x, citizen.stance.y);
+                } else if citizen.stance != Vec2::ZERO {
                     let feet = shown + citizen.stance;
                     screen = grid_to_screen(feet.x, feet.y);
                     z = depth(feet);
@@ -901,12 +972,17 @@ pub fn sync_presentation(
                     });
                 }
             }
-            if transform.translation != screen.extend(z) {
-                transform.translation = screen.extend(z);
+            let position = (screen + foot_offset).extend(z);
+            if transform.translation != position {
+                transform.translation = position;
             }
-            if matches!(entity.entity_type, EntityType::Building(_)) {
-                if sprite.color.alpha() != body_alpha {
-                    sprite.color.set_alpha(body_alpha);
+            if matches!(
+                entity.entity_type,
+                EntityType::Building(_) | EntityType::Unit(UnitType::Merchant)
+            ) {
+                let opacity = staging.map_or(body_alpha, |pose| pose.body);
+                if sprite.color.alpha() != opacity {
+                    sprite.color.set_alpha(opacity);
                 }
                 let blocks = building_occludes(entity.entity_type, body_alpha);
                 if visual.occludes != blocks {
@@ -915,23 +991,28 @@ pub fn sync_presentation(
             }
         }
         if show_bar {
-            link.show_bar(&mut bars, screen, ratio);
+            let mut drawn = *link;
+            if let Some(pose) = staging {
+                drawn.bar_height = pose.bar;
+                drawn.bar = drawn.bar.map(|_| (pose.width * 0.7).clamp(28., 90.));
+            }
+            drawn.show_bar(&mut bars, screen, ratio);
         }
         if let Ok((mut transform, mut visibility, mut sprite)) = rings.get_mut(link.ring) {
-            let preview = !selected && in_box;
-            let show_ring = revealed && (selected || preview || targeted);
-            if show_ring {
-                let tint = if targeted {
-                    Color::srgb(1., 0.28, 0.17)
-                } else {
-                    Color::srgba(0.98, 0.86, 0.5, if preview { 0.48 } else { 0.95 })
-                };
+            if let Some(tint) = ring_tint {
                 if sprite.color != tint {
                     sprite.color = tint;
                 }
+                if link.kind == EntityType::Unit(UnitType::Merchant) {
+                    let width = staging.map_or(link.footprint, |pose| pose.width);
+                    let size = Vec2::new(width, width * 0.5);
+                    if sprite.custom_size != Some(size) {
+                        sprite.custom_size = Some(size);
+                    }
+                }
             }
             transform.translation = screen.extend(layers::GROUND_DECAL);
-            visibility.set_if_neq(if show_ring {
+            visibility.set_if_neq(if ring_tint.is_some() {
                 Visibility::Visible
             } else {
                 Visibility::Hidden
@@ -956,10 +1037,6 @@ pub fn sync_presentation(
             let seen = root.as_ref().is_some_and(|(visual, ..)| visual.revealed);
             // Replacing a snapshot (seek or load) isn't a battle. Neither is
             // walking out of sight or changing appearance at a promotion.
-            let advanced = session
-                .previous
-                .as_ref()
-                .is_some_and(|p| p.tick < current.tick);
             let unit = matches!(link.kind, EntityType::Unit(_));
             let fade = link.fades && seen && (!unit || advanced);
             let casualty = if fade {
@@ -977,6 +1054,7 @@ pub fn sync_presentation(
             } else {
                 None
             };
+            hud.staging.clear(&mut commands, link.root);
             despawn_link(&mut commands, id, link, fade, casualty);
         }
     }
@@ -1212,14 +1290,14 @@ fn attack_pose(
 
 /// Pick a unit's animation and facing from what the snapshot shows. `at`
 /// is where it is drawn, whether that is on water, the fish site it is
-/// netting (a fishing boat), and the battle in view; `works` is how
-/// it works at its workplace.
+/// netting (a fishing boat), and the battle in view. Only a visible unit
+/// in advancing snapshots is live. `works` is its current job.
 fn animate_citizen(
     citizen: &mut CitizenVisual,
     (sprite, anchor): (Mut<'_, Sprite>, Mut<'_, Anchor>),
     art: &ArtAssets,
     entity: &EntitySnapshot,
-    (shown, on_water, fish, battle): (Vec2, bool, Option<Vec2>, &strikes::View<'_>),
+    (shown, on_water, fish, battle, live): (Vec2, bool, Option<Vec2>, &strikes::View<'_>, bool),
     works: CitizenAnim,
     dt: f32,
 ) -> Option<Cue> {
@@ -1229,13 +1307,14 @@ fn animate_citizen(
     } else {
         None
     };
+    let pose = citizen
+        .attacks
+        .sample(battle, entity, citizen.kind, shown, on_water, hit);
     let strikes::Pose {
         foe,
         struck,
         frame: attack_frame,
-    } = citizen
-        .attacks
-        .sample(battle, entity, citizen.kind, shown, on_water, hit);
+    } = pose;
     let directions = looks.directions;
     let step = shown - citizen.last_grid;
     citizen.last_grid = shown;
@@ -1268,12 +1347,13 @@ fn animate_citizen(
             citizen.direction = direction_index(Vec2::new(x, z), directions);
         }
     }
-    // Wheeled units and ships use mixed headings but still have a
-    // clock-driven loop. Bridge the small gaps between snapshots.
+    // Bridge small gaps between snapshots on clock-driven walks
+    // and when deciding whether a skirmisher has come to a stop.
+    let mounted = citizen.kind == UnitType::MountedArcher && !on_water;
     if rowing && !stepping && citizen.anim != CitizenAnim::Row {
         // A passenger first seen at rest starts with the oars up.
         citizen.still_for = 1.;
-    } else if opted && (stride.is_none() || rowing) && dt > 0. {
+    } else if opted && (stride.is_none() || rowing || mounted) && dt > 0. {
         citizen.still_for = if stepping { 0. } else { citizen.still_for + dt };
     }
     // Only clock-driven walks use a smoothed speed.
@@ -1283,6 +1363,20 @@ fn animate_citizen(
     }
     let moving = citizen.still_for < 0.15;
 
+    let ride = if mounted && walk.is_some_and(|sheet| sheet.here) {
+        foe.and_then(|enemy| {
+            land_motion::mounted_step(
+                citizen,
+                sample,
+                step.dot(enemy - shown),
+                &pose,
+                looks.anim(CitizenAnim::Attack),
+                dt,
+            )
+        })
+    } else {
+        None
+    };
     let state = entity.citizen.as_ref();
     let mut anim = match citizen.kind {
         // Striking: soldiers have an attack of their own, citizens swing
@@ -1297,7 +1391,9 @@ fn animate_citizen(
                     citizen.direction = direction_index(foe - shown, directions);
                 }
             }
-            if looks.has(CitizenAnim::Attack) {
+            if ride.is_some() {
+                CitizenAnim::Walk
+            } else if looks.has(CitizenAnim::Attack) {
                 CitizenAnim::Attack
             } else if citizen.kind == UnitType::Citizen {
                 CitizenAnim::Chop
@@ -1361,7 +1457,10 @@ fn animate_citizen(
         }
     };
     if let (Some(stride), Some(walk)) = (stride, walk) {
-        if matches!(anim, CitizenAnim::Walk | CitizenAnim::Idle) {
+        if let Some(distance) = ride {
+            citizen.gait = (citizen.gait + distance / stride).rem_euclid(1.);
+            citizen.settle = 0.;
+        } else if matches!(anim, CitizenAnim::Walk | CitizenAnim::Idle) {
             // Depart from the foot that was down on the last stop.
             let tick = if stepping && citizen.anim != CitizenAnim::Walk {
                 locomotion::start_stride(citizen.gait)
@@ -1399,9 +1498,13 @@ fn animate_citizen(
     } else {
         None
     };
-    if let Some((pose, _)) = transition {
-        anim = pose;
-    }
+    let (anim, fixed_clock) = if let Some((pose, clock)) = transition {
+        (pose, Some(clock))
+    } else if anim == CitizenAnim::Attack {
+        combat_motion::gun_pose(citizen, looks, struck, live, dt)
+    } else {
+        (anim, None)
+    };
     let sheet = looks.shown(anim);
     // A missing sheet can temporarily borrow another animation. Never run
     // the axe choreography on that stand-in, or on the later eras' saws.
@@ -1431,7 +1534,7 @@ fn animate_citizen(
     let mut impact = None;
     // A borrowed land clip must keep its own timing and anchor.
     let row = anim == CitizenAnim::Row && looks.anim(anim).here;
-    let frame = if let Some((_, clock)) = transition {
+    let frame = if let Some(clock) = fixed_clock {
         citizen.clock = clock;
         ((clock * sheet.fps) as usize).min(sheet.frames - 1)
     } else if from_kneel {
@@ -1464,6 +1567,12 @@ fn animate_citizen(
         (citizen.clock * 1.5 * SHOULDER as f32) as usize % SHOULDER
     } else if anim == CitizenAnim::Walk && sheet.stride.is_some() {
         locomotion::frame_in_cycle(citizen.gait, sheet.frames)
+    } else if let Some(distance) = ride {
+        // The Armoured Car uses a clock clip. Run its wheel cycle at
+        // the authored travel rate, wrapping in either direction.
+        let period = sheet.frames as f32 / sheet.fps;
+        citizen.clock = (citizen.clock + distance / WALK_CYCLE_SPEED).rem_euclid(period);
+        (citizen.clock * sheet.fps) as usize % sheet.frames
     } else {
         citizen.clock += match anim {
             CitizenAnim::Walk => dt * (citizen.pace / WALK_CYCLE_SPEED).clamp(0.45, 3.0),
@@ -1480,7 +1589,13 @@ fn animate_citizen(
     if opted {
         face_sheet(citizen, sheet.directions, dt);
     }
-    if cutting || citizen.stance != Vec2::ZERO {
+    if citizen.kind == UnitType::Scout {
+        citizen.stance = if anim == CitizenAnim::Walk && citizen.settle == 0. && sheet.here {
+            land_motion::scout_stance(citizen.gait, citizen.displayed_heading(), sheet)
+        } else {
+            Vec2::ZERO
+        };
+    } else if cutting || citizen.stance != Vec2::ZERO {
         let stance = if cutting && sheet.here {
             state
                 .and_then(|c| c.facing)
@@ -1806,6 +1921,8 @@ fn spawn_visual(
     revealed: bool,
     body_alpha: f32,
     site: Site,
+    season: f32,
+    ring_tint: Option<Color>,
 ) -> VisualLink {
     let mut footprint = footprint_px(entity.entity_type);
     let tint = team_tint(entity.owner);
@@ -1926,6 +2043,7 @@ fn spawn_visual(
                     next_look: None,
                     held: false,
                     attacks: strikes::Playback::new(entity.combat),
+                    reaction: combat_motion::Reaction::new(entity.health.filter(|_| revealed)),
                 },
                 root_sprite.clone(),
                 sheet.anchor,
@@ -2038,7 +2156,7 @@ fn spawn_visual(
                 .id();
             commands
                 .entity(root)
-                .insert(FarmCrops::new(culture, era))
+                .insert(FarmCrops::new(culture, era, season))
                 .add_child(fade);
         }
         (root, top)
@@ -2075,7 +2193,7 @@ fn spawn_visual(
         let ring = art?.sprite("selection_square")?;
         Some((ring, square_ring_width(tiles)))
     });
-    let ring_sprite = match (square, art.and_then(|art| art.sprite("selection_ring"))) {
+    let mut ring_sprite = match (square, art.and_then(|art| art.sprite("selection_ring"))) {
         (Some((ring, width)), _) => Sprite {
             image: ring.layers.base.clone(),
             color: Color::srgba(0.98, 0.86, 0.5, 0.95),
@@ -2094,12 +2212,18 @@ fn spawn_visual(
             ..default()
         },
     };
+    let visibility = if let Some(tint) = ring_tint {
+        ring_sprite.color = tint;
+        Visibility::Visible
+    } else {
+        Visibility::Hidden
+    };
     let ring = commands
         .spawn((
             SelectionRing,
             ring_sprite,
             Transform::from_translation(screen.extend(layers::GROUND_DECAL)),
-            Visibility::Hidden,
+            visibility,
         ))
         .id();
 

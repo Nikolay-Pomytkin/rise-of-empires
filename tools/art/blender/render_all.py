@@ -277,6 +277,12 @@ MELEE_FOOT = {
     "infantry_romans", "infantry_greeks", "infantry_japanese", "infantry_spanish",
 }
 SWORD_RIDERS = {"cavalry", "cavalry_asian", "cavalry_mediterranean"}
+MOUNTED_STRIKES = {
+    "cavalry_ancient", "cavalry_asian_ancient", "cavalry_mediterranean_ancient",
+    "cavalry_industrial", "cavalry_asian_industrial", "cavalry_mediterranean_industrial",
+    "cavalry_french",
+}
+SLINGERS = {"archer_ancient", "archer_asian_ancient", "archer_mediterranean_ancient"}
 BOW_SHOTS = {
     "archer", "archer_asian", "archer_mediterranean",
     "mounted_archer", "mounted_archer_asian", "mounted_archer_mediterranean",
@@ -1158,12 +1164,26 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
         if key in ("citizen_industrial", "citizen_modern"):
             anims["service"] = 18
             extra["service"] = {"fps": 27.0, "columns": 12}
-    if key in SWORD_RIDERS or key in BOW_SHOTS:
+    if key in SWORD_RIDERS or key in BOW_SHOTS or key in MOUNTED_STRIKES or key in SLINGERS:
         anims["attack"] = 18
         extra["attack"] = {"columns": 12}
     if key in MELEE_FOOT:
         anims["attack"] = 18
         extra["attack"] = {"columns": 12 if key in ("infantry_japanese", "infantry_spanish") else 9}
+    # Preserve each loop's duration while sampling the hands more often.
+    # The cart is wider than it is tall, so give it wider atlas cells.
+    if key == "caravan":
+        anims["idle"] = 12
+        extra["idle"] = {"fps": 8.0, "columns": 8}
+    if key == "fishing_boat":
+        anims["fish"] = 18
+        extra["fish"] = {"fps": 11.25, "columns": 12}
+    if key == "archer_british":
+        anims["attack"] = 18
+        extra["attack"] = {"columns": 12}
+    if key == "caravan" or key.startswith(("citizen", "merchant")):
+        anims["row"] = 18
+        extra["row"] = {"fps": 22.5, "columns": 12}
     if "chop" in anims and type(rig)._chop is woodcutting.chop:
         anims["chop"] = woodcutting.FRAMES
         extra["chop"] = {"fps": woodcutting.FPS, "columns": 16}

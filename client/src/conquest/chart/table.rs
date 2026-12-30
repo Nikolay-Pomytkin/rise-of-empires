@@ -266,6 +266,7 @@ pub(super) fn show(
         Some(&world.selected),
         &world.routes,
         |id| c.fortified(id),
+        world.instant_turns,
         None,
     ) {
         order = Some(Order::Select(id, false));
@@ -1001,6 +1002,7 @@ fn playback(ui: &mut Ui, screen: Rect, world: &mut World, data: &EmpireData) -> 
         Some(&e.to),
         &options,
         |id| frame.fortified(id),
+        world.instant_turns,
         Some(&frame),
     );
     let p = ui.painter();

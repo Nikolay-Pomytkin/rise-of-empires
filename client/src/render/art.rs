@@ -225,6 +225,15 @@ pub struct ArtSprite {
 }
 
 impl ArtSprite {
+    /// Wait for team paint during the fade. A failed mask should not
+    /// prevent a loaded base from replacing the old sprite indefinitely.
+    pub(crate) fn ready(&self, images: &Assets<Image>, server: Option<&AssetServer>) -> bool {
+        images.contains(self.layers.base.id())
+            && self.layers.team.as_ref().is_none_or(|h| {
+                images.contains(h.id()) || server.is_some_and(|s| s.load_state(h.id()).is_failed())
+            })
+    }
+
     /// Height of the image above its ground anchor, in world pixels.
     pub fn top(&self) -> f32 {
         self.size.y * (0.5 - self.anchor.0.y)
@@ -2926,15 +2935,15 @@ pub fn load_needed_art(
                 .and_then(|kind| info.building_def(kind))
             {
                 art.scaffold(def.footprint, 0, true);
-                art.scaffold(def.footprint, 1, true);
-                // A farm can turn into a pig pen the moment it is built.
-                // Wait for the choice of a farm before asking for that variant.
+                // A field uses only the low foundation, then its fence and pen.
                 if def.building_type == BuildingType::Farm {
                     art.cultured_sprite(
                         FARM_PIGS_ART,
                         cultures.of(Some(viewer)),
                         info.era_of(Some(viewer)),
                     );
+                } else {
+                    art.scaffold(def.footprint, 1, true);
                 }
                 art.expect_work_at(
                     def.building_type,
@@ -3160,6 +3169,45 @@ mod tests {
             .add_systems(Startup, load_art_assets);
         app.update();
         app
+    }
+
+    #[test]
+    fn a_failed_mask_releases_the_base_but_a_missing_base_never_draws() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<Image>();
+        let server = app.world().resource::<AssetServer>().clone();
+        let team =
+            server.add_async::<Image, _>(async { Err(std::io::Error::other("missing mask")) });
+        let mask = team.id();
+        let base = app
+            .world_mut()
+            .resource_mut::<Assets<Image>>()
+            .add(Image::default());
+        let look = ArtSprite {
+            layers: Layered {
+                base,
+                team: Some(team),
+                silhouette: None,
+            },
+            size: Vec2::ONE,
+            anchor: Anchor::default(),
+            footprint: 1.,
+            pick: None,
+            texels: Vec2::ONE,
+        };
+        assert!(!look.ready(app.world().resource(), Some(&server)));
+        let start = std::time::Instant::now();
+        while !server.load_state(mask).is_failed() {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            app.update();
+            std::thread::yield_now();
+        }
+        assert!(look.ready(app.world().resource(), Some(&server)));
+        app.world_mut()
+            .resource_mut::<Assets<Image>>()
+            .remove(look.layers.base.id());
+        assert!(!look.ready(app.world().resource(), Some(&server)));
     }
 
     #[test]
@@ -4435,16 +4483,25 @@ mod tests {
                     };
                     assert!(rig.has(travel) && rig.has(CitizenAnim::Attack), "{key}");
                     assert_eq!(rig.anim(travel).directions, 16);
-                    let melee = unit == UnitType::Infantry && tier < crate::arrows::FIREARMS_TIER;
+                    let detailed = (unit == UnitType::Infantry
+                        && tier < crate::arrows::FIREARMS_TIER)
+                        || matches!(
+                            model,
+                            shared::SignatureArt::Longbowman | shared::SignatureArt::Gendarme
+                        );
                     let attack = rig.anim(CitizenAnim::Attack);
-                    assert_eq!(attack.frames, if melee { 18 } else { 8 }, "{key}");
-                    if melee {
+                    assert_eq!(attack.frames, if detailed { 18 } else { 8 }, "{key}");
+                    if detailed {
                         check_person_clip(&art.catalog.units[key], "attack", 18, 27.0);
                     }
                     assert_eq!(rig.has(CitizenAnim::Row), !ship);
                     let falls = matches!(unit, UnitType::Infantry | UnitType::Archer)
                         || (unit == UnitType::Cavalry && tier < 4);
                     assert_eq!(rig.fall.is_some(), falls, "{key}");
+                    if let Some(fall) = &rig.fall {
+                        let kneels = model == shared::SignatureArt::LegionGunner;
+                        assert_eq!(fall.frames, if kneels { 12 } else { 8 }, "{key}");
+                    }
                     assert!(distinct.insert(attack.layers.base.id()));
                 }
             }
@@ -4477,7 +4534,11 @@ mod tests {
                     }
                     let key = &catalog.units[&name].sheet;
                     let fall = &casualty_clips()[key];
-                    assert_eq!((fall.frames, fall.directions), (8, Some(8)));
+                    let kneels = kind == UnitType::Archer && tier >= crate::arrows::FIREARMS_TIER;
+                    assert_eq!(
+                        (fall.frames, fall.directions),
+                        (if kneels { 12 } else { 8 }, Some(8))
+                    );
                     clip_extent(fall, 8).unwrap();
                 }
             }
@@ -4524,6 +4585,36 @@ mod tests {
         }
     }
 
+    #[test]
+    fn crews_keep_their_work_rhythm_and_the_cart_keeps_its_stride() {
+        let manifest: Manifest = ron::from_str(MANIFEST).unwrap();
+        for look in std::iter::once(&manifest.citizen)
+            .chain(manifest.citizens.values())
+            .chain(
+                [
+                    "merchant",
+                    "merchant_industrial",
+                    "merchant_modern",
+                    "caravan",
+                ]
+                .map(|key| &manifest.units[key]),
+            )
+        {
+            check_person_clip(look, "row", 18, 22.5);
+        }
+        check_person_clip(&manifest.units["fishing_boat"], "fish", 18, 11.25);
+        let cart = &manifest.units["caravan"];
+        for (name, frames, fps, stride, grid) in [
+            ("idle", 12, 8.0, None, (8, 12)),
+            ("walk", 16, 32.0, Some(1.0), (16, 16)),
+        ] {
+            let clip = &cart.animations[name];
+            assert_eq!((clip.frames, clip.fps, clip.stride), (frames, fps, stride));
+            assert_eq!(clip_grid(clip, cart.directions).unwrap(), grid);
+            check_layers(cart, name);
+        }
+    }
+
     fn check_person_clip(look: &CitizenDef, name: &str, frames: u32, fps: f32) {
         let clip = &look.animations[name];
         let path = clip_path(look, clip, name);
@@ -4539,6 +4630,12 @@ mod tests {
             "{path} {grid:?}"
         );
 
+        check_layers(look, name);
+    }
+
+    fn check_layers(look: &CitizenDef, name: &str) {
+        let clip = &look.animations[name];
+        let path = clip_path(look, clip, name);
         // A heading may start halfway across a row. A stale layer with the
         // old dimensions would put a different pose under the team colour.
         let extent = clip_extent(clip, look.directions).unwrap();
@@ -4555,10 +4652,17 @@ mod tests {
     #[test]
     fn riders_and_bowmen_keep_the_same_attack_duration() {
         let manifest: Manifest = ron::from_str(MANIFEST).unwrap();
-        for base in ["cavalry", "archer", "mounted_archer"] {
+        for (base, era) in [
+            ("cavalry", ""),
+            ("archer", ""),
+            ("mounted_archer", ""),
+            ("cavalry", "_ancient"),
+            ("cavalry", "_industrial"),
+            ("archer", "_ancient"),
+        ] {
             for suffix in ["", "_asian", "_mediterranean"] {
                 check_person_clip(
-                    &manifest.units[&format!("{base}{suffix}")],
+                    &manifest.units[&format!("{base}{suffix}{era}")],
                     "attack",
                     18,
                     27.0,

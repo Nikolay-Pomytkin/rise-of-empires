@@ -13,9 +13,33 @@ from PIL import Image
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import post
+import roster_review
 
 
 class ManifestTests(unittest.TestCase):
+    def test_firing_stance_matches_the_low_fall_in_every_heading(self):
+        from blender.falls import KNEELING
+
+        def heights(clip, frame):
+            # Ignore the translucent ground shadow. Each clip has its own
+            # crop, anchor and texels per world pixel.
+            path = roster_review.ASSETS / "sprites/units" / (clip["path"] + "_base.png")
+            with Image.open(path) as image:
+                alpha = image.convert("RGBA").getchannel("A").point(lambda a: 255 if a > 140 else 0)
+            w, h = clip["w"], clip["h"]
+            for d in range(clip["rows"]):
+                row, col = divmod(d * clip["frames"] + frame, clip.get("columns", clip["frames"]))
+                cell = alpha.crop((col*w, row*h, (col+1)*w, (row+1)*h))
+                yield (h - clip["y"] - cell.getbbox()[1]) / clip["density"]
+
+        roster = {u["key"]: u["clips"] for u in roster_review.roster(roster_review.ASSETS)}
+        for key in sorted(KNEELING):
+            with self.subTest(key=key):
+                shot, fall = roster[key]["attack"], roster[key]["fall"]
+                self.assertEqual((shot["rows"], fall["rows"], fall["frames"]), (8, 8, 12))
+                for aim, low in zip(heights(shot, 7), heights(fall, 8)):
+                    self.assertAlmostEqual(aim, low, delta=1.)
+
     def test_leader_paintings_survive_fresh_and_cached_bakes(self):
         paintings = sorted(Path(post.LEADER_PAINTINGS).glob("leader_*.png"))
         self.assertTrue(paintings)

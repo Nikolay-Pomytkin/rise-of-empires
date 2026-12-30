@@ -69,6 +69,7 @@ def costume(base, key):
 
     class Actor(base):
         NECK = 1.15
+        ROW_GRIP = civilian or porter or key == "driver"
         HIP_Y = .064
         free_arms = civilian or (scout and not ancient)
         stride_tiles = motion.STRIDE_TILES

@@ -404,7 +404,7 @@
             "kneel": (frames: 8, fps: 24.0, frame: (212, 191), anchor: (90.00, 38.00), density: Some(3.0)),
             "mine": (frames: 18, fps: 24.75, frame: (170, 136), anchor: (65.38, 23.49), density: Some(1.641026), columns: Some(12)),
             "reap": (frames: 18, fps: 20.25, frame: (170, 155), anchor: (74.95, 37.01), density: Some(2.327273), columns: Some(12)),
-            "row": (frames: 8, fps: 10.0, frame: (192, 132), anchor: (96.00, 48.51)),
+            "row": (frames: 18, fps: 22.5, frame: (170, 117), anchor: (85.00, 42.99), density: Some(2.115702), columns: Some(12)),
             "saw": (frames: 18, fps: 18.0, frame: (170, 140), anchor: (75.30, 36.56), density: Some(2.3379), columns: Some(12)),
             "sow": (frames: 18, fps: 18.0, frame: (170, 154), anchor: (71.98, 36.78), density: Some(2.306306), columns: Some(12)),
             "walk": (frames: 16, fps: 14.222222, frame: (125, 128), anchor: (43.32, 18.59), density: Some(2.145251), directions: Some(16), stride: Some(2.25)),
@@ -425,7 +425,7 @@
                 "kneel": (frames: 8, fps: 24.0, frame: (204, 183), anchor: (88.00, 38.00), density: Some(3.0)),
                 "mine": (frames: 18, fps: 24.75, frame: (170, 136), anchor: (65.38, 23.49), density: Some(1.641026), columns: Some(12)),
                 "reap": (frames: 18, fps: 20.25, frame: (170, 151), anchor: (75.99, 37.55), density: Some(2.359447), columns: Some(12)),
-                "row": (frames: 8, fps: 10.0, frame: (192, 129), anchor: (96.00, 48.57)),
+                "row": (frames: 18, fps: 22.5, frame: (170, 113), anchor: (85.00, 42.81), density: Some(2.115702), columns: Some(12)),
                 "saw": (frames: 18, fps: 18.0, frame: (170, 137), anchor: (77.06, 37.44), density: Some(2.392523), columns: Some(12)),
                 "sow": (frames: 18, fps: 18.0, frame: (170, 149), anchor: (71.98, 36.68), density: Some(2.306306), columns: Some(12)),
                 "walk": (frames: 16, fps: 14.222222, frame: (127, 128), anchor: (45.57, 19.46), density: Some(2.245614), directions: Some(16), stride: Some(2.25)),
@@ -444,7 +444,7 @@
                 "kneel": (frames: 8, fps: 24.0, frame: (207, 184), anchor: (88.00, 38.00), density: Some(3.0)),
                 "mine": (frames: 18, fps: 24.75, frame: (170, 136), anchor: (65.38, 23.49), density: Some(1.641026), columns: Some(12)),
                 "reap": (frames: 18, fps: 20.25, frame: (170, 151), anchor: (74.95, 37.17), density: Some(2.327273), columns: Some(12)),
-                "row": (frames: 8, fps: 10.0, frame: (192, 129), anchor: (96.00, 48.28)),
+                "row": (frames: 18, fps: 22.5, frame: (170, 114), anchor: (85.00, 42.93), density: Some(2.115702), columns: Some(12)),
                 "saw": (frames: 18, fps: 18.0, frame: (170, 135), anchor: (75.99, 36.89), density: Some(2.359447), columns: Some(12)),
                 "sow": (frames: 18, fps: 18.0, frame: (170, 151), anchor: (71.98, 36.79), density: Some(2.306306), columns: Some(12)),
                 "walk": (frames: 16, fps: 14.222222, frame: (128, 125), anchor: (44.36, 18.90), density: Some(2.181818), directions: Some(16), stride: Some(2.25)),
@@ -463,7 +463,7 @@
                 "kneel": (frames: 8, fps: 24.0, frame: (214, 186), anchor: (95.00, 40.00)),
                 "mine": (frames: 18, fps: 24.75, frame: (170, 154), anchor: (61.82, 30.18), density: Some(2.327273), columns: Some(12)),
                 "reap": (frames: 18, fps: 20.25, frame: (170, 148), anchor: (72.96, 36.06), density: Some(2.265487), columns: Some(12)),
-                "row": (frames: 8, fps: 10.0, frame: (242, 164), anchor: (121.00, 61.00)),
+                "row": (frames: 18, fps: 22.5, frame: (170, 114), anchor: (85.00, 42.66), density: Some(2.098361), columns: Some(12)),
                 "saw": (frames: 18, fps: 18.0, frame: (170, 136), anchor: (76.07, 36.53), density: Some(2.3379), columns: Some(12)),
                 "service": (frames: 18, fps: 27.0, frame: (170, 142), anchor: (62.94, 33.33), density: Some(2.178723), columns: Some(12)),
                 "sow": (frames: 18, fps: 18.0, frame: (170, 155), anchor: (82.33, 40.47), density: Some(2.295964), columns: Some(12)),
@@ -482,7 +482,7 @@
                 "kneel": (frames: 8, fps: 24.0, frame: (206, 186), anchor: (81.00, 37.00)),
                 "mine": (frames: 18, fps: 24.75, frame: (170, 147), anchor: (73.18, 29.70), density: Some(2.295964), columns: Some(12)),
                 "reap": (frames: 18, fps: 20.25, frame: (170, 144), anchor: (82.21, 38.26), density: Some(2.098361), columns: Some(12)),
-                "row": (frames: 8, fps: 10.0, frame: (242, 168), anchor: (121.00, 61.00)),
+                "row": (frames: 18, fps: 22.5, frame: (170, 116), anchor: (85.00, 42.37), density: Some(2.098361), columns: Some(12)),
                 "saw": (frames: 18, fps: 18.0, frame: (170, 137), anchor: (66.20, 30.17), density: Some(2.461538), columns: Some(12)),
                 "service": (frames: 18, fps: 27.0, frame: (170, 145), anchor: (62.94, 33.35), density: Some(2.178723), columns: Some(12)),
                 "sow": (frames: 18, fps: 18.0, frame: (170, 147), anchor: (77.20, 26.59), density: Some(2.348624), columns: Some(12)),
@@ -502,7 +502,7 @@
                 "kneel": (frames: 8, fps: 24.0, frame: (212, 182), anchor: (95.00, 40.00), density: Some(3.0)),
                 "mine": (frames: 18, fps: 24.75, frame: (170, 136), anchor: (65.93, 23.49), density: Some(1.641026), columns: Some(12)),
                 "reap": (frames: 18, fps: 20.25, frame: (170, 151), anchor: (75.99, 37.55), density: Some(2.359447), columns: Some(12)),
-                "row": (frames: 8, fps: 10.0, frame: (191, 128), anchor: (95.50, 48.20)),
+                "row": (frames: 18, fps: 22.5, frame: (170, 111), anchor: (85.00, 42.32), density: Some(2.098361), columns: Some(12)),
                 "saw": (frames: 18, fps: 18.0, frame: (170, 135), anchor: (77.13, 37.11), density: Some(2.37037), columns: Some(12)),
                 "sow": (frames: 18, fps: 18.0, frame: (170, 148), anchor: (71.34, 36.43), density: Some(2.285714), columns: Some(12)),
                 "walk": (frames: 16, fps: 14.222222, frame: (128, 128), anchor: (46.41, 20.21), density: Some(2.245614), directions: Some(16), stride: Some(2.25)),
@@ -521,7 +521,7 @@
                 "kneel": (frames: 8, fps: 24.0, frame: (216, 187), anchor: (95.00, 40.00), density: Some(3.0)),
                 "mine": (frames: 18, fps: 24.75, frame: (170, 136), anchor: (65.93, 23.49), density: Some(1.641026), columns: Some(12)),
                 "reap": (frames: 18, fps: 20.25, frame: (170, 150), anchor: (72.96, 36.18), density: Some(2.265487), columns: Some(12)),
-                "row": (frames: 8, fps: 10.0, frame: (191, 132), anchor: (95.50, 48.22)),
+                "row": (frames: 18, fps: 22.5, frame: (170, 115), anchor: (85.00, 42.52), density: Some(2.098361), columns: Some(12)),
                 "saw": (frames: 18, fps: 18.0, frame: (170, 135), anchor: (75.05, 36.05), density: Some(2.306306), columns: Some(12)),
                 "sow": (frames: 18, fps: 18.0, frame: (170, 153), anchor: (71.34, 36.54), density: Some(2.285714), columns: Some(12)),
                 "walk": (frames: 16, fps: 14.222222, frame: (124, 128), anchor: (44.96, 19.64), density: Some(2.181818), directions: Some(16), stride: Some(2.25)),
@@ -540,7 +540,7 @@
                 "kneel": (frames: 8, fps: 24.0, frame: (218, 189), anchor: (95.00, 40.00), density: Some(3.0)),
                 "mine": (frames: 18, fps: 24.75, frame: (170, 136), anchor: (65.93, 23.49), density: Some(1.641026), columns: Some(12)),
                 "reap": (frames: 18, fps: 20.25, frame: (170, 149), anchor: (72.96, 36.12), density: Some(2.265487), columns: Some(12)),
-                "row": (frames: 8, fps: 10.0, frame: (191, 131), anchor: (95.50, 48.14)),
+                "row": (frames: 18, fps: 22.5, frame: (170, 115), anchor: (85.00, 42.52), density: Some(2.098361), columns: Some(12)),
                 "saw": (frames: 18, fps: 18.0, frame: (170, 134), anchor: (75.05, 35.99), density: Some(2.306306), columns: Some(12)),
                 "sow": (frames: 18, fps: 18.0, frame: (170, 152), anchor: (71.34, 36.48), density: Some(2.285714), columns: Some(12)),
                 "walk": (frames: 16, fps: 14.222222, frame: (128, 121), anchor: (42.67, 18.46), density: Some(2.064516), directions: Some(16), stride: Some(2.25)),
@@ -556,7 +556,7 @@
             footprint: 180.3,
             directions: 8,
             animations: {
-                "fish": (frames: 8, fps: 5.0, frame: (256, 235), anchor: (128.10, 66.26)),
+                "fish": (frames: 18, fps: 11.25, frame: (170, 141), anchor: (85.06, 43.66), density: Some(1.712375), columns: Some(12)),
                 "idle": (frames: 6, fps: 4.0, frame: (230, 213), anchor: (115.10, 56.67)),
                 "sail": (frames: 12, fps: 12.0, frame: (149, 128), anchor: (74.28, 38.35), density: Some(1.648069), directions: Some(16)),
             },
@@ -619,7 +619,7 @@
                 "attack": (frames: 18, fps: 27.0, frame: (170, 158), anchor: (62.91, 23.99), density: Some(1.565749), columns: Some(12)),
                 "idle": (frames: 6, fps: 6.0, frame: (251, 206), anchor: (96.54, 35.41)),
                 "row": (frames: 8, fps: 10.0, frame: (194, 137), anchor: (97.00, 48.87)),
-                "walk": (frames: 16, fps: 14.545455, frame: (128, 106), anchor: (50.79, 20.54), density: Some(1.23871), directions: Some(16), stride: Some(2.2)),
+                "walk": (frames: 16, fps: 14.545455, frame: (128, 105), anchor: (50.95, 20.59), density: Some(1.242718), directions: Some(16), stride: Some(2.2)),
             },
         ),
         "mounted_archer": (
@@ -632,7 +632,7 @@
                 "attack": (frames: 18, fps: 27.0, frame: (170, 149), anchor: (64.71, 25.20), density: Some(1.651613), columns: Some(12)),
                 "idle": (frames: 6, fps: 6.0, frame: (257, 200), anchor: (98.85, 36.21)),
                 "row": (frames: 8, fps: 10.0, frame: (199, 144), anchor: (99.50, 50.19)),
-                "walk": (frames: 16, fps: 14.545455, frame: (128, 101), anchor: (50.79, 20.45), density: Some(1.23871), directions: Some(16), stride: Some(2.2)),
+                "walk": (frames: 16, fps: 14.545455, frame: (128, 101), anchor: (50.95, 20.61), density: Some(1.242718), directions: Some(16), stride: Some(2.2)),
             },
         ),
         "catapult": (
@@ -668,8 +668,8 @@
             footprint: 231.6,
             directions: 8,
             animations: {
-                "idle": (frames: 6, fps: 4.0, frame: (341, 217), anchor: (143.49, 52.15)),
-                "row": (frames: 8, fps: 10.0, frame: (204, 144), anchor: (102.00, 51.37)),
+                "idle": (frames: 12, fps: 8.0, frame: (256, 162), anchor: (107.19, 38.93), density: Some(1.891626), columns: Some(8)),
+                "row": (frames: 18, fps: 22.5, frame: (170, 118), anchor: (85.00, 42.34), density: Some(2.098361), columns: Some(12)),
                 "walk": (frames: 16, fps: 32.0, frame: (127, 80), anchor: (53.30, 19.77), density: Some(0.920863), directions: Some(16), stride: Some(1.0)),
             },
         ),
@@ -719,10 +719,10 @@
             footprint: 124.4,
             directions: 8,
             animations: {
-                "attack": (frames: 8, fps: 12.0, frame: (256, 217), anchor: (99.48, 31.20)),
+                "attack": (frames: 18, fps: 27.0, frame: (170, 151), anchor: (68.00, 21.18), density: Some(1.383784), columns: Some(12)),
                 "idle": (frames: 6, fps: 6.0, frame: (217, 190), anchor: (83.46, 30.51)),
                 "row": (frames: 8, fps: 10.0, frame: (168, 122), anchor: (84.00, 42.28)),
-                "walk": (frames: 16, fps: 14.545455, frame: (128, 114), anchor: (50.79, 20.58), density: Some(1.23871), directions: Some(16), stride: Some(2.2)),
+                "walk": (frames: 16, fps: 14.545455, frame: (128, 113), anchor: (50.95, 20.55), density: Some(1.242718), directions: Some(16), stride: Some(2.2)),
             },
         ),
         "mounted_archer_industrial": (
@@ -735,7 +735,7 @@
                 "attack": (frames: 8, fps: 12.0, frame: (256, 180), anchor: (95.00, 27.65)),
                 "idle": (frames: 6, fps: 6.0, frame: (192, 151), anchor: (73.85, 27.12)),
                 "row": (frames: 8, fps: 10.0, frame: (149, 105), anchor: (74.50, 37.46)),
-                "walk": (frames: 16, fps: 14.545455, frame: (128, 101), anchor: (50.79, 20.45), density: Some(1.23871), directions: Some(16), stride: Some(2.2)),
+                "walk": (frames: 16, fps: 14.545455, frame: (128, 101), anchor: (50.95, 20.61), density: Some(1.242718), directions: Some(16), stride: Some(2.2)),
             },
         ),
         "scout_industrial": (
@@ -904,7 +904,7 @@
             directions: 8,
             animations: {
                 "idle": (frames: 6, fps: 4.0, frame: (202, 212), anchor: (59.00, 32.00)),
-                "row": (frames: 8, fps: 10.0, frame: (242, 188), anchor: (121.00, 61.00)),
+                "row": (frames: 18, fps: 22.5, frame: (170, 132), anchor: (85.00, 42.83), density: Some(2.115702), columns: Some(12)),
                 "walk": (frames: 16, fps: 19.047619, frame: (128, 122), anchor: (44.61, 22.71), density: Some(1.593361), directions: Some(16), stride: Some(1.68)),
             },
         ),
@@ -915,7 +915,7 @@
             directions: 8,
             animations: {
                 "idle": (frames: 6, fps: 4.0, frame: (217, 223), anchor: (64.00, 32.00)),
-                "row": (frames: 8, fps: 10.0, frame: (242, 205), anchor: (121.00, 61.00)),
+                "row": (frames: 18, fps: 22.5, frame: (170, 143), anchor: (85.00, 42.55), density: Some(2.098361), columns: Some(12)),
                 "walk": (frames: 16, fps: 19.047619, frame: (128, 126), anchor: (46.15, 24.10), density: Some(1.648069), directions: Some(16), stride: Some(1.68)),
             },
         ),
@@ -926,7 +926,7 @@
             directions: 8,
             animations: {
                 "idle": (frames: 6, fps: 4.0, frame: (226, 224), anchor: (64.00, 32.00)),
-                "row": (frames: 8, fps: 10.0, frame: (242, 205), anchor: (121.00, 61.00)),
+                "row": (frames: 18, fps: 22.5, frame: (170, 143), anchor: (85.00, 42.55), density: Some(2.098361), columns: Some(12)),
                 "walk": (frames: 16, fps: 19.047619, frame: (128, 125), anchor: (46.15, 23.57), density: Some(1.648069), directions: Some(16), stride: Some(1.68)),
             },
         ),
@@ -950,7 +950,7 @@
             footprint: 86.3,
             directions: 8,
             animations: {
-                "attack": (frames: 8, fps: 12.0, frame: (256, 201), anchor: (99.78, 29.22)),
+                "attack": (frames: 18, fps: 27.0, frame: (170, 130), anchor: (66.79, 23.81), density: Some(1.651613), columns: Some(12)),
                 "idle": (frames: 6, fps: 6.0, frame: (146, 159), anchor: (44.45, 13.39)),
                 "row": (frames: 8, fps: 10.0, frame: (226, 166), anchor: (112.81, 57.26)),
                 "walk": (frames: 16, fps: 14.222222, frame: (122, 128), anchor: (42.60, 18.27), density: Some(2.075676), directions: Some(16), stride: Some(2.25)),
@@ -963,10 +963,10 @@
             footprint: 129.7,
             directions: 8,
             animations: {
-                "attack": (frames: 8, fps: 12.0, frame: (256, 221), anchor: (103.71, 37.68)),
+                "attack": (frames: 18, fps: 27.0, frame: (170, 136), anchor: (69.20, 23.52), density: Some(1.286432), columns: Some(12)),
                 "idle": (frames: 6, fps: 6.0, frame: (251, 225), anchor: (86.80, 31.83)),
                 "row": (frames: 8, fps: 10.0, frame: (175, 123), anchor: (87.50, 44.14)),
-                "walk": (frames: 16, fps: 14.545455, frame: (128, 115), anchor: (45.24, 18.25), density: Some(1.103448), directions: Some(16), stride: Some(2.2)),
+                "walk": (frames: 16, fps: 14.545455, frame: (128, 115), anchor: (45.24, 18.37), density: Some(1.103448), directions: Some(16), stride: Some(2.2)),
             },
         ),
         "infantry_ancient": (
@@ -1121,7 +1121,7 @@
                 "attack": (frames: 18, fps: 27.0, frame: (170, 158), anchor: (62.91, 23.99), density: Some(1.565749), columns: Some(12)),
                 "idle": (frames: 6, fps: 6.0, frame: (251, 206), anchor: (96.54, 35.41)),
                 "row": (frames: 8, fps: 10.0, frame: (194, 143), anchor: (97.00, 49.01)),
-                "walk": (frames: 16, fps: 14.545455, frame: (128, 106), anchor: (50.79, 20.54), density: Some(1.23871), directions: Some(16), stride: Some(2.2)),
+                "walk": (frames: 16, fps: 14.545455, frame: (128, 105), anchor: (50.95, 20.59), density: Some(1.242718), directions: Some(16), stride: Some(2.2)),
             },
         ),
         "infantry_mediterranean": (
@@ -1147,7 +1147,7 @@
                 "attack": (frames: 18, fps: 27.0, frame: (170, 158), anchor: (62.91, 23.99), density: Some(1.565749), columns: Some(12)),
                 "idle": (frames: 6, fps: 6.0, frame: (251, 206), anchor: (96.54, 35.41)),
                 "row": (frames: 8, fps: 10.0, frame: (194, 141), anchor: (97.00, 48.87)),
-                "walk": (frames: 16, fps: 14.545455, frame: (128, 106), anchor: (50.79, 20.54), density: Some(1.23871), directions: Some(16), stride: Some(2.2)),
+                "walk": (frames: 16, fps: 14.545455, frame: (128, 105), anchor: (50.95, 20.59), density: Some(1.242718), directions: Some(16), stride: Some(2.2)),
             },
         ),
         "infantry_asian_ancient": (
@@ -1212,7 +1212,7 @@
                 "attack": (frames: 18, fps: 27.0, frame: (170, 149), anchor: (64.71, 25.20), density: Some(1.651613), columns: Some(12)),
                 "idle": (frames: 6, fps: 6.0, frame: (257, 197), anchor: (98.85, 36.27)),
                 "row": (frames: 8, fps: 10.0, frame: (199, 142), anchor: (99.50, 50.36)),
-                "walk": (frames: 16, fps: 14.545455, frame: (128, 100), anchor: (50.79, 20.58), density: Some(1.23871), directions: Some(16), stride: Some(2.2)),
+                "walk": (frames: 16, fps: 14.545455, frame: (128, 99), anchor: (50.95, 20.54), density: Some(1.242718), directions: Some(16), stride: Some(2.2)),
             },
         ),
         "infantry_asian_modern": (
@@ -1251,7 +1251,7 @@
                 "attack": (frames: 18, fps: 27.0, frame: (170, 149), anchor: (64.71, 25.20), density: Some(1.651613), columns: Some(12)),
                 "idle": (frames: 6, fps: 6.0, frame: (257, 199), anchor: (98.85, 36.18)),
                 "row": (frames: 8, fps: 10.0, frame: (199, 145), anchor: (99.50, 50.26)),
-                "walk": (frames: 16, fps: 14.545455, frame: (128, 101), anchor: (50.79, 20.45), density: Some(1.23871), directions: Some(16), stride: Some(2.2)),
+                "walk": (frames: 16, fps: 14.545455, frame: (128, 101), anchor: (50.95, 20.61), density: Some(1.242718), directions: Some(16), stride: Some(2.2)),
             },
         ),
         "archer_asian_ancient": (
@@ -1261,7 +1261,7 @@
             footprint: 86.3,
             directions: 8,
             animations: {
-                "attack": (frames: 8, fps: 12.0, frame: (256, 201), anchor: (99.78, 29.22)),
+                "attack": (frames: 18, fps: 27.0, frame: (170, 130), anchor: (66.79, 23.81), density: Some(1.651613), columns: Some(12)),
                 "idle": (frames: 6, fps: 6.0, frame: (152, 160), anchor: (44.57, 13.40)),
                 "row": (frames: 8, fps: 10.0, frame: (226, 162), anchor: (112.81, 57.17)),
                 "walk": (frames: 16, fps: 14.222222, frame: (123, 128), anchor: (42.95, 18.47), density: Some(2.098361), directions: Some(16), stride: Some(2.25)),
@@ -1274,7 +1274,7 @@
             footprint: 86.3,
             directions: 8,
             animations: {
-                "attack": (frames: 8, fps: 12.0, frame: (256, 201), anchor: (99.78, 29.22)),
+                "attack": (frames: 18, fps: 27.0, frame: (170, 130), anchor: (66.79, 23.81), density: Some(1.651613), columns: Some(12)),
                 "idle": (frames: 6, fps: 6.0, frame: (146, 152), anchor: (44.45, 13.43)),
                 "row": (frames: 8, fps: 10.0, frame: (226, 156), anchor: (112.81, 57.01)),
                 "walk": (frames: 16, fps: 14.222222, frame: (127, 128), anchor: (44.85, 19.20), density: Some(2.181818), directions: Some(16), stride: Some(2.25)),
@@ -1365,10 +1365,10 @@
             footprint: 129.7,
             directions: 8,
             animations: {
-                "attack": (frames: 8, fps: 12.0, frame: (256, 221), anchor: (103.71, 37.68)),
+                "attack": (frames: 18, fps: 27.0, frame: (170, 136), anchor: (69.20, 23.52), density: Some(1.286432), columns: Some(12)),
                 "idle": (frames: 6, fps: 6.0, frame: (251, 225), anchor: (86.80, 31.83)),
                 "row": (frames: 8, fps: 10.0, frame: (175, 125), anchor: (87.50, 44.08)),
-                "walk": (frames: 16, fps: 14.545455, frame: (128, 115), anchor: (45.24, 18.25), density: Some(1.103448), directions: Some(16), stride: Some(2.2)),
+                "walk": (frames: 16, fps: 14.545455, frame: (128, 115), anchor: (45.24, 18.37), density: Some(1.103448), directions: Some(16), stride: Some(2.2)),
             },
         ),
         "cavalry_mediterranean_ancient": (
@@ -1378,10 +1378,10 @@
             footprint: 129.7,
             directions: 8,
             animations: {
-                "attack": (frames: 8, fps: 12.0, frame: (256, 221), anchor: (103.71, 37.68)),
+                "attack": (frames: 18, fps: 27.0, frame: (170, 136), anchor: (69.20, 23.52), density: Some(1.286432), columns: Some(12)),
                 "idle": (frames: 6, fps: 6.0, frame: (251, 225), anchor: (86.80, 31.83)),
                 "row": (frames: 8, fps: 10.0, frame: (175, 121), anchor: (87.50, 43.93)),
-                "walk": (frames: 16, fps: 14.545455, frame: (128, 115), anchor: (45.24, 18.25), density: Some(1.103448), directions: Some(16), stride: Some(2.2)),
+                "walk": (frames: 16, fps: 14.545455, frame: (128, 115), anchor: (45.24, 18.37), density: Some(1.103448), directions: Some(16), stride: Some(2.2)),
             },
         ),
         "cavalry_asian_industrial": (
@@ -1391,10 +1391,10 @@
             footprint: 124.4,
             directions: 8,
             animations: {
-                "attack": (frames: 8, fps: 12.0, frame: (256, 217), anchor: (99.48, 31.20)),
+                "attack": (frames: 18, fps: 27.0, frame: (170, 151), anchor: (68.00, 21.18), density: Some(1.383784), columns: Some(12)),
                 "idle": (frames: 6, fps: 6.0, frame: (217, 190), anchor: (83.46, 30.51)),
                 "row": (frames: 8, fps: 10.0, frame: (168, 121), anchor: (84.00, 42.42)),
-                "walk": (frames: 16, fps: 14.545455, frame: (128, 114), anchor: (50.79, 20.58), density: Some(1.23871), directions: Some(16), stride: Some(2.2)),
+                "walk": (frames: 16, fps: 14.545455, frame: (128, 113), anchor: (50.95, 20.55), density: Some(1.242718), directions: Some(16), stride: Some(2.2)),
             },
         ),
         "cavalry_mediterranean_industrial": (
@@ -1404,10 +1404,10 @@
             footprint: 124.4,
             directions: 8,
             animations: {
-                "attack": (frames: 8, fps: 12.0, frame: (256, 217), anchor: (99.48, 31.20)),
+                "attack": (frames: 18, fps: 27.0, frame: (170, 151), anchor: (68.00, 21.18), density: Some(1.383784), columns: Some(12)),
                 "idle": (frames: 6, fps: 6.0, frame: (217, 190), anchor: (83.46, 30.51)),
                 "row": (frames: 8, fps: 10.0, frame: (168, 118), anchor: (84.00, 42.09)),
-                "walk": (frames: 16, fps: 14.545455, frame: (128, 114), anchor: (50.79, 20.58), density: Some(1.23871), directions: Some(16), stride: Some(2.2)),
+                "walk": (frames: 16, fps: 14.545455, frame: (128, 113), anchor: (50.95, 20.55), density: Some(1.242718), directions: Some(16), stride: Some(2.2)),
             },
         ),
         "mounted_archer_asian_industrial": (
@@ -1420,7 +1420,7 @@
                 "attack": (frames: 8, fps: 12.0, frame: (256, 180), anchor: (95.00, 27.65)),
                 "idle": (frames: 6, fps: 6.0, frame: (192, 151), anchor: (73.85, 27.12)),
                 "row": (frames: 8, fps: 10.0, frame: (149, 107), anchor: (74.50, 37.51)),
-                "walk": (frames: 16, fps: 14.545455, frame: (128, 101), anchor: (50.79, 20.45), density: Some(1.23871), directions: Some(16), stride: Some(2.2)),
+                "walk": (frames: 16, fps: 14.545455, frame: (128, 101), anchor: (50.95, 20.61), density: Some(1.242718), directions: Some(16), stride: Some(2.2)),
             },
         ),
         "mounted_archer_mediterranean_industrial": (
@@ -1433,7 +1433,7 @@
                 "attack": (frames: 8, fps: 12.0, frame: (256, 180), anchor: (95.00, 27.65)),
                 "idle": (frames: 6, fps: 6.0, frame: (192, 151), anchor: (73.85, 27.12)),
                 "row": (frames: 8, fps: 10.0, frame: (149, 105), anchor: (74.50, 37.46)),
-                "walk": (frames: 16, fps: 14.545455, frame: (128, 101), anchor: (50.79, 20.45), density: Some(1.23871), directions: Some(16), stride: Some(2.2)),
+                "walk": (frames: 16, fps: 14.545455, frame: (128, 101), anchor: (50.95, 20.61), density: Some(1.242718), directions: Some(16), stride: Some(2.2)),
             },
         ),
         "squadron_industrial": (
@@ -1484,7 +1484,7 @@
             footprint: 83.5,
             directions: 8,
             animations: {
-                "attack": (frames: 8, fps: 12.0, frame: (256, 219), anchor: (95.71, 21.99)),
+                "attack": (frames: 18, fps: 27.0, frame: (170, 147), anchor: (67.28, 16.90), density: Some(1.796491), columns: Some(12)),
                 "idle": (frames: 6, fps: 6.0, frame: (180, 189), anchor: (50.22, 22.97)),
                 "row": (frames: 8, fps: 10.0, frame: (218, 148), anchor: (108.82, 55.41)),
                 "walk": (frames: 16, fps: 14.222222, frame: (128, 115), anchor: (52.47, 23.42), density: Some(1.593361), directions: Some(16), stride: Some(2.25)),
@@ -1561,7 +1561,7 @@
             footprint: 85.3,
             directions: 8,
             animations: {
-                "attack": (frames: 8, fps: 12.0, frame: (256, 204), anchor: (120.99, 47.74)),
+                "attack": (frames: 18, fps: 27.0, frame: (170, 133), anchor: (78.38, 30.41), density: Some(0.941176), columns: Some(12)),
                 "idle": (frames: 6, fps: 6.0, frame: (200, 178), anchor: (65.14, 21.13)),
                 "row": (frames: 8, fps: 10.0, frame: (115, 99), anchor: (57.40, 29.22)),
                 "walk": (frames: 16, fps: 13.617021, frame: (128, 94), anchor: (47.44, 14.00), density: Some(0.761905), directions: Some(16), stride: Some(2.35)),

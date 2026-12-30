@@ -1,4 +1,4 @@
-//! The title screen. The menu stays still as the scene behind it changes.
+//! The title screen. Only the gold mark moves between the fixed controls.
 
 mod featured;
 mod motion;
@@ -12,6 +12,7 @@ pub(crate) use paintings::{Gallery, Scene};
 use super::theme::{self, palette};
 use crate::game_state::GameState;
 
+const FOCUS: Color32 = Color32::from_rgb(248, 210, 142);
 const UPDATE_BOTTOM: f32 = 31.;
 const UPDATE_BUTTON_SIZE: egui::Vec2 = egui::vec2(290.0, 42.0);
 
@@ -51,6 +52,20 @@ impl Action {
             Self::Platform if cfg!(target_arch = "wasm32") => "Desktop App",
             Self::Platform => "Exit",
             Self::Profile => profile,
+        }
+    }
+
+    fn y(self) -> f32 {
+        match self {
+            Action::Profile => 1002.,
+            _ => {
+                482. + (self as u8 as f32) * 64.
+                    + if matches!(self, Action::Settings | Action::Platform) {
+                        26.
+                    } else {
+                        0.
+                    }
+            }
         }
     }
 
@@ -264,18 +279,7 @@ impl Layout {
     }
 
     fn button(&self, item: Action) -> Rect {
-        let y = match item {
-            Action::Profile => 1002.,
-            _ => {
-                482. + (item as u8 as f32) * 64.
-                    + if matches!(item, Action::Settings | Action::Platform) {
-                        26.
-                    } else {
-                        0.
-                    }
-            }
-        };
-        Rect::from_center_size(self.at(y), vec2(432., 64.) * self.scale)
+        Rect::from_center_size(self.at(item.y()), vec2(432., 64.) * self.scale)
     }
 
     fn backdrop(&self, ctx: &egui::Context, title: Option<egui::TextureId>) {
@@ -385,6 +389,15 @@ impl Layout {
                 {
                     action = Some(*selected);
                 }
+                // Keep the active text, diamonds and input on the selected
+                // row even while the gold band is still on its way there.
+                let y = if interactive {
+                    super::motion::glide(ctx, ui.id().with("focus_band"), selected.y())
+                } else {
+                    selected.y()
+                };
+                let band = Rect::from_center_size(self.at(y), self.button(*selected).size());
+                self.highlight(ui.painter(), band);
                 for (item, response) in buttons {
                     self.choice(ui, item, item.label(label), item == *selected);
                     match item {
@@ -407,32 +420,33 @@ impl Layout {
         action
     }
 
+    fn highlight(&self, painter: &egui::Painter, rect: Rect) {
+        let s = self.scale;
+        let fill = Color32::from_rgb(232, 169, 71);
+        strip(
+            painter,
+            rect,
+            fill,
+            &[(0., 0.), (0.32, 0.10), (0.5, 0.14), (0.68, 0.10), (1., 0.)],
+        );
+        for edge in [rect.center_top(), rect.center_bottom()] {
+            let line = Rect::from_center_size(edge, vec2(rect.width(), (1.12 * s).max(0.75)));
+            strip(
+                painter,
+                line,
+                FOCUS,
+                &[(0., 0.), (0.35, 0.62), (0.5, 1.), (0.65, 0.62), (1., 0.)],
+            );
+        }
+    }
+
     fn choice(&self, ui: &egui::Ui, item: Action, text: &str, active: bool) {
         let rect = self.button(item);
         let painter = ui.painter();
         let s = self.scale;
         let profile = item == Action::Profile;
-        let gold = Color32::from_rgb(248, 210, 142);
-        if active {
-            let fill = Color32::from_rgb(232, 169, 71);
-            strip(
-                painter,
-                rect,
-                fill,
-                &[(0., 0.), (0.32, 0.10), (0.5, 0.14), (0.68, 0.10), (1., 0.)],
-            );
-            for edge in [rect.center_top(), rect.center_bottom()] {
-                let line = Rect::from_center_size(edge, vec2(rect.width(), (1.12 * s).max(0.75)));
-                strip(
-                    painter,
-                    line,
-                    gold,
-                    &[(0., 0.), (0.35, 0.62), (0.5, 1.), (0.65, 0.62), (1., 0.)],
-                );
-            }
-        }
         let color = if active {
-            gold
+            FOCUS
         } else if profile {
             Color32::from_rgb(225, 201, 158)
         } else {
@@ -468,7 +482,7 @@ impl Layout {
         if active {
             let gap = (galley.size().x + icon) * 0.5 + 22. * s;
             for dx in [-gap, gap] {
-                diamond(painter, rect.center() + vec2(dx, 0.), 5.8 * s, gold);
+                diamond(painter, rect.center() + vec2(dx, 0.), 5.8 * s, FOCUS);
             }
         }
         painter.galley_with_override_text_color(
@@ -553,6 +567,55 @@ mod tests {
                 Some(item)
             );
         }
+    }
+
+    #[test]
+    fn the_band_redirects_in_place_but_enter_uses_the_live_row() {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1920., 1080.));
+        let menu = Layout::new(screen);
+        let mut selected = Action::Play;
+        let mut frame = |ms: u32, key: Option<egui::Key>, interactive| {
+            ctx.begin_pass(egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(f64::from(ms) / 1000.),
+                events: key
+                    .into_iter()
+                    .map(|key| egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    })
+                    .collect(),
+                ..default()
+            });
+            let action = menu.choices(&ctx, &mut selected, ("Profile", ""), interactive);
+            let out = ctx.end_pass();
+            let center = out.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Mesh(mesh) if mesh.calc_bounds().size() == vec2(432., 64.) => {
+                    Some(mesh.calc_bounds().center().y)
+                }
+                _ => None,
+            });
+            out.drop_without_applying_deltas();
+            (action, center)
+        };
+        use egui::Key::{ArrowDown, ArrowUp, Enter};
+        frame(0, None, true); // area sizing
+        assert_eq!(frame(1, None, true).1, Some(Action::Play.y()));
+        assert_eq!(frame(10, Some(ArrowDown), true).1, Some(Action::Play.y()));
+        let moving = frame(52, None, true).1.unwrap();
+        assert!(moving > Action::Play.y() && moving < Action::QuickBattle.y());
+        assert_eq!(frame(52, Some(ArrowDown), true).1, Some(moving));
+        assert_eq!(frame(60, Some(Enter), true).0, Some(Action::Campaign));
+        assert_eq!(frame(222, None, true).1, Some(Action::Campaign.y()));
+        frame(230, Some(ArrowUp), true);
+        frame(231, None, false); // a tutorial modal interrupts the transition
+        assert_eq!(frame(232, None, true).1, Some(Action::QuickBattle.y()));
+        super::super::motion::set_reduced(&ctx, true);
+        assert_eq!(frame(240, Some(ArrowUp), true).1, Some(Action::Play.y()));
     }
 
     #[test]

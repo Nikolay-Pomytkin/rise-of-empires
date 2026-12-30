@@ -58,6 +58,7 @@ pub(super) fn show(
         Some(&world.selected),
         &world.routes,
         |_| false,
+        world.instant_turns,
         None,
     ) {
         order = Some(Order::Select(target, false));

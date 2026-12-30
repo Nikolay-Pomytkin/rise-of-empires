@@ -50,6 +50,8 @@ python3 tools/art/roster_review.py target/roster.html --check
 
 The generated `client/assets/data/falls.json` uses the same sheet keys as `art.roe`. Each entry adds two textures when its living look loads. The [review gallery](../../docs/reviews/graphics-200/) includes windowless capture commands.
 
+The Rifleman, Machine Gunner and Legion Gunner share the last four poses between two falls. Each heading has the normal eight cells followed by four more for a death while aiming. In the roster viewer, choose **Fall** for the standing entry or **Fall from aim** for the kneeling one. Both reach cell 7 at the same time.
+
 ## Ranged combat
 
 Run `python3 tools/art/combat/bake.py` from the repository root to rebuild `client/assets/sprites/combat.png`. The sheet packs 24-frame siege, shell and water impacts, smaller strike and discharge clips, a shell's burst among aircraft, what a burning aircraft trails, and five projectile stills. Keep the layout in sync with `client/src/arrows/effects.rs`. Each frame has a three-pixel transparent margin for linear sampling.

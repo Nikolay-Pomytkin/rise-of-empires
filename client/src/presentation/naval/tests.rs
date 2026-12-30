@@ -67,6 +67,8 @@ impl Boat {
             true,
             1.,
             Site::default(),
+            0.,
+            None,
         )
         .root;
         world.flush();
@@ -105,7 +107,7 @@ impl Boat {
             (sprite, anchor),
             &self.art,
             &self.actor,
-            (at, self.water, self.fish, &view),
+            (at, self.water, self.fish, &view, true),
             Idle,
             dt,
         );
