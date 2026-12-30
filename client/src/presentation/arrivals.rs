@@ -253,6 +253,84 @@ mod tests {
     }
 
     #[test]
+    fn rifleman_falls_from_the_visible_pose_even_when_the_attack_is_still_arriving() {
+        use crate::presentation::{casualties, destruction};
+        use crate::render::Need;
+        use CitizenAnim::{Attack, Idle};
+        let mut page = Page::new();
+        page.app
+            .init_resource::<destruction::DamageArt>()
+            .add_systems(Update, casualties::animate.after(sync_team_layers));
+        let world = page.app.world_mut();
+        let server = world.resource::<AssetServer>().clone();
+        let kind = UnitType::Archer;
+        let (idle, shot, fall) =
+            world.resource_scope(|world, mut layouts: Mut<Assets<TextureAtlasLayout>>| {
+                let mut art = world.resource_mut::<ArtAssets>();
+                let need = Need::Unit(kind, Culture::European, 3.into());
+                art.load_now(&[need].into(), &server, &mut layouts);
+                let look = art.unit(kind, Culture::European, 3).unwrap();
+                (
+                    look.anim(Idle).layers.clone(),
+                    look.anim(Attack).layers.clone(),
+                    look.fall.as_ref().unwrap().layers.clone(),
+                )
+            });
+        page.arrive(&idle);
+        page.arrive(&fall);
+        for ready in [false, true] {
+            if ready {
+                page.arrive(&shot);
+            }
+            let mut session = page.app.world_mut().non_send_mut::<SimSession>();
+            let mut snapshot = session.current.clone().unwrap();
+            let owner = PlayerId(1);
+            let mut player = crate::dev_capture::scene_player(owner, "industrial_age");
+            player
+                .researched_techs
+                .extend(["archer_2".into(), "archer_3".into()]);
+            snapshot.players = vec![player];
+            let [x, _, y] = snapshot.entities[0].position;
+            let unit =
+                |id| crate::dev_capture::scene_piece(id, owner, EntityType::Unit(kind), x, y);
+            let target = EntityId(page.citizen.0 + 1);
+            snapshot.entities = vec![unit(page.citizen), unit(target)];
+            snapshot.entities[1].position[0] += 1.;
+            session.show(snapshot.clone(), true);
+            drop(session);
+            assert_eq!(page.drawn(), images(&idle));
+            snapshot.tick += 1;
+            snapshot.entities[0].combat = Some(shared::CombatState {
+                target,
+                strikes: 1,
+                in_range: true,
+            });
+            page.app
+                .world_mut()
+                .non_send_mut::<SimSession>()
+                .show(snapshot.clone(), false);
+            assert_eq!(page.drawn(), images(if ready { &shot } else { &idle }));
+            let world = page.app.world_mut();
+            let root = world.resource::<VisualMap>().root(page.citizen).unwrap();
+            let actor = world.get::<CitizenVisual>(root).unwrap();
+            assert_eq!(actor.anim, Attack);
+            let row = actor.direction;
+            snapshot.tick += 1;
+            snapshot.entities.remove(0);
+            world.non_send_mut::<SimSession>().show(snapshot, false);
+            page.app.update();
+            let world = page.app.world();
+            assert!(world.get::<SimVisual>(root).is_none());
+            let body = world.get::<Sprite>(root).unwrap();
+            assert_eq!(body.image, fall.base);
+            assert_eq!(
+                body.texture_atlas.as_ref().unwrap().index,
+                row * 12 + if ready { 8 } else { 0 }
+            );
+        }
+    }
+
+    #[test]
     fn kneeling_is_reversible_and_interruptible_even_mid_step() {
         use crate::presentation::work_transition;
         use CitizenAnim::{Chop, DrillKneel, Hammer, Idle, Kneel, Mine, Row, Saw, Walk};
