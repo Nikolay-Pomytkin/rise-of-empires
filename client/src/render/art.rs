@@ -4485,7 +4485,10 @@ mod tests {
                     assert_eq!(rig.anim(travel).directions, 16);
                     let detailed = (unit == UnitType::Infantry
                         && tier < crate::arrows::FIREARMS_TIER)
-                        || model == shared::SignatureArt::Longbowman;
+                        || matches!(
+                            model,
+                            shared::SignatureArt::Longbowman | shared::SignatureArt::Gendarme
+                        );
                     let attack = rig.anim(CitizenAnim::Attack);
                     assert_eq!(attack.frames, if detailed { 18 } else { 8 }, "{key}");
                     if detailed {
@@ -4649,10 +4652,17 @@ mod tests {
     #[test]
     fn riders_and_bowmen_keep_the_same_attack_duration() {
         let manifest: Manifest = ron::from_str(MANIFEST).unwrap();
-        for base in ["cavalry", "archer", "mounted_archer"] {
+        for (base, era) in [
+            ("cavalry", ""),
+            ("archer", ""),
+            ("mounted_archer", ""),
+            ("cavalry", "_ancient"),
+            ("cavalry", "_industrial"),
+            ("archer", "_ancient"),
+        ] {
             for suffix in ["", "_asian", "_mediterranean"] {
                 check_person_clip(
-                    &manifest.units[&format!("{base}{suffix}")],
+                    &manifest.units[&format!("{base}{suffix}{era}")],
                     "attack",
                     18,
                     27.0,

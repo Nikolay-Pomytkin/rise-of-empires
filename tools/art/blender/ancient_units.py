@@ -315,8 +315,6 @@ class Hoplite(army.Infantry):
 
 
 SLING = 0.4  # the hand to the pouch
-RELEASE = 0.58  # when the stone leaves, as the plain archer looses
-WHIRLS = 1.25  # turns of the sling overhead before it lets fly
 
 
 class Slinger(army._Armed):
@@ -325,9 +323,8 @@ class Slinger(army._Armed):
     strap from the right shoulder. The sling, two cords and a pouch, hangs
     from his right hand.
 
-    One loop of `attack` is one shot: whirled overhead, slung forward with a
-    step into it at `RELEASE` (the stone vanishes there: the game draws the
-    missile in flight), then a new stone from the satchel into the pouch."""
+    Release on frame zero, follow through, take a stone from the satchel
+    and load the sling before winding up for the next throw."""
 
     def __init__(self, culture="european", mounted=False):
         self.anc = mats()
@@ -383,12 +380,11 @@ class Slinger(army._Armed):
         self.pouch = empty("pouch", parent=root)
         sphere(0.034, (0, 0, 0), a["leather"], scale=(1.6, 0.9, 0.55), parent=self.pouch)
         self.stone = sphere(0.024, (0, 0, 0), a["pebble"], subdiv=1, parent=root)
-        self.held_stone = sphere(0.022, (0, 0, 0), a["pebble"], subdiv=1, parent=root)
+        self.held_stone = sphere(0.024, (0, 0, 0), a["pebble"], subdiv=1, parent=root)
         self.sling = [*self.cords, self.loose_end, self.pouch, self.stone, self.held_stone]
 
-    def _hang(self, hand, pouch, stone=True, loose=None):
-        """String the sling from `hand` to `pouch` (root coordinates); with
-        `loose`, one cord has let go and trails from the pouch to there."""
+    def _hang(self, hand, pouch):
+        """Carry the loaded sling during idle and travel."""
         hand, pouch = Vector(hand), Vector(pouch)
         d = pouch - hand
         side = d.cross(Vector((0, 0, 1)))
@@ -398,17 +394,10 @@ class Slinger(army._Armed):
         self.pouch.location = pouch
         self.pouch.rotation_mode = "QUATERNION"
         self.pouch.rotation_quaternion = side.to_track_quat("X", "Z")
-        if loose is None:
-            stretch(self.cords[0], hand, pouch + side)
-            stretch(self.cords[1], hand, pouch - side)
-            _show(self.loose_end, False)
-        else:
-            stretch(self.cords[0], hand, pouch + side)
-            stretch(self.cords[1], hand, pouch + side * 0.5)
-            stretch(self.loose_end, pouch - side, Vector(loose))
-            _show(self.loose_end, True)
+        stretch(self.cords[0], hand, pouch + side)
+        stretch(self.cords[1], hand, pouch - side)
+        _show(self.loose_end, False)
         self.stone.location = pouch + Vector((0, 0, 0.012))
-        self.stone.hide_render = not stone
 
     def _hand(self, side, target, pole):
         """Put a hand at `target` and say where it went, in root coordinates."""
@@ -443,45 +432,63 @@ class Slinger(army._Armed):
         elif anim == "attack":
             self._shoot(t % 1.0)
 
+    @staticmethod
+    def _sling_frame(t, tilt):
+        """One overhand turn, quickest as the stone passes over the fist.
+        Local +Z points down the cords, +X along the leather pouch. Tilt
+        the loop in for the reload and out to clear the throwing arm."""
+        angle = TAU*t + .68*math.sin(TAU*t)
+        return Matrix.Rotation(angle, 3, "Y") @ Matrix.Rotation(-tilt, 3, "X")
+
     def _shoot(self, t):
-        whirl = {"lean": -0.05, "turn": -0.4, "legs": 0.26, "hand": (0.0, -0.16, 1.5), "left": (0.22, 0.16, 1.02)}
-        sling = {"lean": 0.22, "turn": 0.35, "legs": 0.3, "hand": (0.4, -0.08, 1.1), "left": (-0.1, 0.24, 0.85)}
-        reach = {"lean": 0.08, "turn": 0.05, "legs": 0.2, "hand": (0.2, -0.16, 0.86), "left": (0.0, 0.19, 0.8)}
-        load = {"lean": 0.06, "turn": -0.15, "legs": 0.2, "hand": (0.2, -0.08, 0.98), "left": (0.22, -0.02, 0.92)}
-        raise_ = {"lean": 0.0, "turn": -0.35, "legs": 0.24, "hand": (0.03, -0.18, 1.4), "left": (0.22, 0.16, 1.0)}
-        if t < RELEASE - 0.1:
-            k = dict(whirl)
-        else:
-            k = _keys([(0.0, whirl), (RELEASE - 0.1, whirl), (RELEASE + 0.07, sling), (0.72, sling), (0.8, reach), (0.9, load), (0.96, raise_)], t)
-        self._set_legs(k["legs"], -k["legs"], drop=0.02)
-        self._set_body(-0.02, k["lean"], k["turn"])
-        target = Vector(k["hand"])
-        theta = -math.pi / 2 - TAU * WHIRLS * (RELEASE - t) / RELEASE
-        if t < RELEASE:
-            # Whirling: the hand circles a little overhead as the pouch goes
-            # round, sweeping forward on the right side at the release.
-            target += Vector((0.04 * math.cos(theta + 0.5), 0.04 * math.sin(theta + 0.5), 0))
-        hand = self._hand(-1, target, (target.x - 0.2, target.y - 0.5, target.z + 0.2))
-        left = self._hand(1, k["left"], (k["left"][0] - 0.25, k["left"][1] + 0.4, k["left"][2] - 0.35))
-        if t < RELEASE:
-            u = Vector((math.cos(theta), math.sin(theta), -0.18)).normalized()
-            self._hang(hand, hand + u * SLING)
-        elif t < 0.75:
-            # Let go: the pouch flies on ahead, one cord trailing loose.
-            e = (t - RELEASE) / (0.75 - RELEASE)
-            u = Vector((0.95 - 0.5 * e, -0.1, -0.2 - 0.9 * e)).normalized()
-            pouch = hand + u * SLING
-            self._hang(hand, pouch, stone=False, loose=pouch + Vector((0.18 - 0.12 * e, 0.02, -0.1 - 0.15 * e)))
-        elif t < 0.9:
-            # A stone from the satchel, carried to the pouch.
-            self._hang(hand, hand + Vector((0.03, 0.02, -SLING * 0.9)), stone=False)
-            self.held_stone.hide_render = False
-            self.held_stone.location = left + Vector((0.025, 0, 0.0))
-        else:
-            # Loaded, and swung up into the whirl.
-            e = (t - 0.9) / 0.1
-            u = Vector((0.2 - 1.2 * e, -0.2 * e, -1.0 + 0.8 * e)).normalized()
-            self._hang(hand, hand + u * SLING)
+        # The stone starts in the left fingers. At frame 8 the fingers
+        # meet the exact seat of the stone on the inside of the pouch.
+        carry = Vector((0, .028, .024))
+        load = Vector((.277, -.29, 1.16))
+        seat = Vector((0, 0, SLING - .025))
+        transfer = load + self._sling_frame(8/18, .68) @ seat + carry
+        k = army._melee_keys([
+            (0,     dict(body=(.607, .14, .22), hand=(.41,-.27,1.175), left=(.08,.249,.899), sling=(0, 0))),
+            (2/18,  dict(body=(.594, .235, .36), hand=(.555,-.203,1.027), left=(.017,.217,.801), sling=(.015, 1.17))),
+            (3/18,  dict(body=(.596, .222, .31), hand=(.533,-.19,1.003), left=(-.003,.203,.759), sling=(.08, 1.68))),
+            (5/18,  dict(body=(.613, .173, .167), hand=(.379,-.236,1.09), left=(.158,.162,.836), sling=(.41, 1.1))),
+            (7/18,  dict(body=(.621, .108, .031), hand=(.285,-.284,1.154), left=(.29,.042,.89), sling=(.66, 0))),
+            (8/18,  dict(body=(.622, .095, 0), hand=load, left=transfer, sling=(.68, 0))),
+            (10/18, dict(body=(.616, .047,-.161), hand=(.226,-.306,1.12), left=(.316,.068,.934), sling=(.34, 0))),
+            (13/18, dict(body=(.608,-.064,-.397), hand=(.035,-.35,1.148), left=(.312,.19,1.015), sling=(-.78, 0))),
+            (15/18, dict(body=(.616,-.048,-.328), hand=(.09,-.357,1.245), left=(.262,.227,.987), sling=(-.88, 0))),
+            (16/18, dict(body=(.622, .002,-.149), hand=(.177,-.339,1.279), left=(.208,.248,.964), sling=(-.47, 0))),
+        ], t)
+        self._stand(*k["body"], feet=(-.145, .173))
+        if hasattr(self, "wrists"):
+            _, lean, yaw = k["body"]
+            self.head.rotation_euler = (0, -.73*lean, -.86*yaw)
+        hand, left = Vector(k["hand"]), Vector(k["left"])
+        self._work_arm(-1, hand, pole=(-.64, -.8, .11))
+        self._work_arm(1, left, pole=(-.67, .8, -.45))
+
+        tilt, lag = k["sling"]
+        frame = self._sling_frame(t, tilt)
+        pouch = hand + SLING*frame.col[2]
+        self.pouch.location = pouch
+        self.pouch.rotation_mode = "QUATERNION"
+        self.pouch.rotation_quaternion = frame.to_quaternion()
+        side = .03*frame.col[0]
+        stretch(self.cords[0], hand, pouch - side)
+        # The released cord unrolls from the leading edge. Keep both
+        # halves at full length as the tip curls back into the grip.
+        start = pouch + side
+        half = .5*(hand - start)
+        bend = start + Matrix.Rotation(-1.24*lag, 3, frame.col[1]) @ half
+        tip = bend + Matrix.Rotation(-.76*lag, 3, frame.col[1]) @ half
+        stretch(self.cords[1], start, bend)
+        stretch(self.loose_end, bend, tip)
+
+        # At frame zero the client takes over at (.41, -.27, 1.55).
+        self.held_stone.location = left - carry
+        self.held_stone.hide_render = not (3/18 <= t < 8/18)
+        self.stone.location = hand + frame @ seat
+        self.stone.hide_render = t < 8/18
 
 
 # The pathfinder -----------------------------------------------------------------
@@ -643,6 +650,7 @@ class HorseRider(army.Infantry):
 
     SPEAR = 1.6
     GRIP = 0.62
+    JAVELIN_GRIP = .081  # below the inner shaft's pivot, behind the buckler
 
     def __init__(self, culture="european", mounted=False):
         self.anc = mats()
@@ -730,28 +738,51 @@ class HorseRider(army.Infantry):
             for dy, dz in ((0.03, 0.02), (-0.02, 0.05)):
                 j = empty("javelin", (-0.07, dy, dz), parent=parent)
                 j.rotation_euler = (0, -1.15, 0.0)
+                if dy < 0:
+                    self.inner_javelin = j
                 cylinder(0.009, 1.2, (0.15, 0, 0), a["ash"], verts=6, rot=(0, math.pi / 2, 0), parent=j)
                 cylinder(0.012, 0.09, (0.79, 0, 0), a["iron"], verts=6, radius_top=0.001, rot=(0, math.pi / 2, 0), parent=j)
 
     def _ride(self, anim, t):
         s = math.sin(TAU * t)
         if anim == "attack":
-            ready = {"hand": (0.12, -0.24, 1.22), "pitch": 0.2, "lean": 0.04, "turn": 0.0}
-            raised = {"hand": (-0.12, -0.24, 1.38), "pitch": 0.05, "lean": -0.08, "turn": -0.32}
-            strike = {"hand": (0.42, -0.22, 1.12), "pitch": 0.5, "lean": 0.2, "turn": 0.28}
-            follow = {"hand": (0.4, -0.24, 1.0), "pitch": 0.62, "lean": 0.24, "turn": 0.3}
-            k = _keys([(0.0, ready), (0.3, raised), (0.4, raised), (0.5, strike), (0.6, follow), (0.72, follow)], t)
-            self._astride(k["lean"], k["turn"])
-            self._spear_at(k["hand"], k["pitch"], 0.05, self.GRIP, pole=(-0.25, -0.6, 1.6))
-            self._shield_at((0.2, 0.28, 0.98), 0.7)
+            # Lead with the buckler as the spear draws back, then turn
+            # from the hips and drive the point down past the horse's neck.
+            k = army._melee_keys([
+                (0,     dict(body=(.04,-.08), shaft=(.134,-.286,1.221,.116,.065), shield=(.241,.27,.973,.87))),
+                (3/18,  dict(body=(-.03,-.33), shaft=(-.024,-.31,1.298,.075,.04), shield=(.305,.256,1.004,.81))),
+                (5/18,  dict(body=(-.08,-.45), shaft=(-.17,-.32,1.34,.033,.05), shield=(.331,.239,1.02,.80))),
+                (6/18,  dict(body=(-.02,-.3), shaft=(-.003,-.34,1.31,.104,.063), shield=(.326,.249,1.011,.829))),
+                (8/18,  dict(body=(.19,.21), shaft=(.415,-.311,1.176,.304,.061), shield=(.258,.323,.919,.86))),
+                (9/18,  dict(body=(.263,.315), shaft=(.536,-.287,1.109,.388,.047), shield=(.222,.339,.87,.92))),
+                (11/18, dict(body=(.244,.31), shaft=(.458,-.283,1.049,.521,.059), shield=(.191,.35,.865,1.0))),
+                (14/18, dict(body=(.114,.054), shaft=(.228,-.302,1.135,.211,.047), shield=(.217,.31,.922,.938))),
+            ], t)
+            lean, turn = k["body"]
+            self._set_legs(-.2, -.2, spread=.08, roll=.4)
+            self._sit(self.HIP_Z, lean, turn)
+            if hasattr(self, "wrists"):
+                self.head.rotation_euler = (0, -.72*lean, -.8*turn)
+            shaft, shield = k["shaft"], k["shield"]
+            self._strike(self.spear, shaft[:3], shaft[3], shaft[4], (-.07, -1.13, .51))
+            self.shaft.location.x = -self.GRIP
+            # Grip the inner javelin. The elbow tracks behind the rim
+            # while the rein passes inside it toward the bit.
+            self.shield.rotation_euler = self._turn((0, -.31, shield[3]))
+            frame = self.shield.rotation_euler.to_matrix()
+            axis = frame @ self.inner_javelin.rotation_euler.to_matrix().col[0]
+            hand = self._ik(1, shield[:3], (-.28, .429+.25*turn, .475), axis)
+            self.shield.location = hand - frame @ self.inner_javelin.location + self.JAVELIN_GRIP*axis
             return
         bob = 0.004 * s if anim == "idle" else 0.014 * math.cos(2 * TAU * t)
         self._astride(0.04 if anim == "idle" else 0.08, 0.0, bob)
         self._spear_at((0.16, -0.24, 0.9 + bob), -1.05, 0.0, self.GRIP - 0.1, pole=(-0.2, -0.6, 0.6))
         self._shield_at((0.18, 0.28, 0.96 + bob), 0.95)
 
-    def rein_hand(self):
+    def rein_hand(self, anim):
         """Where the left hand is, in world space (needs the scene updated)."""
+        if anim == "attack" and hasattr(self, "wrists"):
+            return self.wrists[1].matrix_world @ Vector((0, -.024, 0))
         return self.elbows[1].matrix_world @ Vector((0.01, 0.0, -self.LOWER + 0.01))
 
 
@@ -784,7 +815,7 @@ class Horseman(army.Mounted):
         if anim == "row":
             return
         bpy.context.view_layer.update()
-        hand = self.rider.rein_hand()
+        hand = self.rider.rein_hand(anim)
         for r, bit in zip(self.reins, _bits(self.horse)):
             stretch(r, bit, hand)
 
