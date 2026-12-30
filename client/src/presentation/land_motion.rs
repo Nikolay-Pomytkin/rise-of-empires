@@ -179,6 +179,7 @@ mod tests {
                 &self.art,
                 &self.now.entities[0],
                 (shown, false, None, &battle, true),
+                None,
                 Idle,
                 dt,
             );
