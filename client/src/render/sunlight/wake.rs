@@ -36,7 +36,12 @@ impl Wake {
             Travel::Moved { .. } => step / dt,
             Travel::Jitter => Vec2::ZERO,
         };
-        self.velocity = self.velocity.lerp(target, 1. - (-7. * dt).exp());
+        // Through a corner, let the hull turn before the trailing water.
+        // Keep the quick rise and decay when starting, coasting or stopping.
+        let across = self.velocity.perp_dot(target).abs();
+        let along = self.velocity.dot(target).abs();
+        let rate = if across > 0.5 * along { 3.5 } else { 7. };
+        self.velocity = self.velocity.lerp(target, 1. - (-rate * dt).exp());
         if target == Vec2::ZERO && self.velocity.length_squared() < 0.08 * 0.08 {
             self.velocity = Vec2::ZERO;
         }
@@ -155,6 +160,23 @@ mod tests {
             wake.sample(Vec2::new(0.9, i as f32 * 0.1), 0.05);
         }
         assert_eq!(wake.tag(FRAC_PI_2) >> 24, 127);
+    }
+
+    #[test]
+    fn the_trail_stays_on_the_old_side_through_a_galley_turn() {
+        for side in [-1., 1.] {
+            let mut wake = Wake::default();
+            for i in -30..=0 {
+                wake.sample(Vec2::X * i as f32 * 0.08, 1. / 30.);
+            }
+            // A right angle at 30 fps on the 16-heading sailing sheet.
+            for (i, row) in [1, 1, 2, 3, 3, 4].into_iter().enumerate() {
+                wake.sample(Vec2::Y * side * (i + 1) as f32 * 0.08, 1. / 30.);
+                let heading = side * row as f32 * FRAC_PI_4 / 2.;
+                let bend = (wake.tag(heading) >> 24) as f32 - 127.;
+                assert!(bend * side > 0.);
+            }
+        }
     }
 
     #[test]

@@ -36,6 +36,7 @@ mod construction;
 mod destruction;
 mod land_motion;
 pub(crate) mod locomotion;
+mod naval;
 mod settlement;
 mod strikes;
 
@@ -102,6 +103,8 @@ pub(crate) struct CitizenVisual {
     /// Radians, 0 along +x. Shared by every clip, so a coarser idle sheet
     /// does not forget a fine walk heading.
     heading: f32,
+    /// The hull turns toward the accepted course between sprite rows.
+    hull_heading: f32,
     /// How many headings `direction` was chosen from.
     bins: usize,
     /// Cycle phase of a stride walk, in turns. A plant is 0 or ½.
@@ -1315,7 +1318,8 @@ fn animate_citizen(
     let directions = looks.directions;
     let step = shown - citizen.last_grid;
     citizen.last_grid = shown;
-    let opted = looks.shared_heading;
+    let rowing = on_water && looks.has(CitizenAnim::Row);
+    let opted = looks.shared_heading || rowing || watercraft(citizen.kind);
     let walk = opted.then(|| looks.anim(CitizenAnim::Walk));
     let stride = walk.and_then(|sheet| sheet.stride);
     let sample = if opted {
@@ -1346,7 +1350,10 @@ fn animate_citizen(
     // Bridge small gaps between snapshots on clock-driven walks
     // and when deciding whether a skirmisher has come to a stop.
     let mounted = citizen.kind == UnitType::MountedArcher && !on_water;
-    if opted && (stride.is_none() || mounted) && dt > 0. {
+    if rowing && !stepping && citizen.anim != CitizenAnim::Row {
+        // A passenger first seen at rest starts with the oars up.
+        citizen.still_for = 1.;
+    } else if opted && (stride.is_none() || rowing || mounted) && dt > 0. {
         citizen.still_for = if stepping { 0. } else { citizen.still_for + dt };
     }
     // Only clock-driven walks use a smoothed speed.
@@ -1411,7 +1418,7 @@ fn animate_citizen(
             }
         }
         // On the water, a land unit rows its little boat.
-        _ if on_water && looks.has(CitizenAnim::Row) => CitizenAnim::Row,
+        _ if rowing => CitizenAnim::Row,
         _ => {
             let builds = builder_anim(entity.id, state.and_then(|c| c.building));
             if opted {
@@ -1525,6 +1532,8 @@ fn animate_citizen(
         }
     }
     let mut impact = None;
+    // A borrowed land clip must keep its own timing and anchor.
+    let row = anim == CitizenAnim::Row && looks.anim(anim).here;
     let frame = if let Some(clock) = fixed_clock {
         citizen.clock = clock;
         ((clock * sheet.fps) as usize).min(sheet.frames - 1)
@@ -1534,6 +1543,15 @@ fn animate_citizen(
         attack_frame.filter(|_| anim == CitizenAnim::Attack && looks.anim(CitizenAnim::Attack).here)
     {
         attack
+    } else if anim == CitizenAnim::Idle
+        && watercraft(citizen.kind)
+        && !looks.anim(anim).here
+        && looks.anim(CitizenAnim::Sail).here
+    {
+        // A ship may have only its sailing sheet while its idle downloads.
+        sheet.frames * 3 / 4
+    } else if row {
+        naval::stroke(&mut citizen.clock, sheet, citizen.still_for, dt)
     } else if cutting {
         let before = (citizen.clock * sheet.fps) as usize;
         citizen.clock += dt;
@@ -1569,7 +1587,7 @@ fn animate_citizen(
         }
     };
     if opted {
-        face_sheet(citizen, sheet.directions);
+        face_sheet(citizen, sheet.directions, dt);
     }
     if citizen.kind == UnitType::Scout {
         citizen.stance = if anim == CitizenAnim::Walk && citizen.settle == 0. && sheet.here {
@@ -1593,7 +1611,12 @@ fn animate_citizen(
     // Rather the last frame of an old look than none of the new one.
     citizen.held = !sheet.here && art.can_draw_from(&sprite.image);
     if !citizen.held {
-        show_frame(sprite, anchor, sheet, citizen.direction, frame);
+        let lift = if row {
+            naval::lift(citizen.still_for, entity.id.0)
+        } else {
+            0.
+        };
+        show_frame(sprite, anchor, sheet, citizen.direction, frame, lift);
     }
     impact
 }
@@ -1657,14 +1680,21 @@ fn aim(citizen: &mut CitizenVisual, v: Vec2) {
 /// Quantise the shared heading into `directions` rows. A change of row
 /// count snaps to the nearest new heading; the same count holds its sector
 /// until the heading has crossed the boundary.
-fn face_sheet(citizen: &mut CitizenVisual, directions: usize) {
+fn face_sheet(citizen: &mut CitizenVisual, directions: usize, dt: f32) {
     let directions = directions.max(1);
+    // A ship with a firing clip still aims its guns on the strike frame.
+    let heading = if citizen.afloat() && citizen.anim != CitizenAnim::Attack {
+        naval::turn(citizen.hull_heading, citizen.heading, directions, dt)
+    } else {
+        citizen.heading
+    };
+    citizen.hull_heading = heading;
     citizen.direction = if citizen.bins == directions {
-        locomotion::direction_held(citizen.heading, directions, citizen.direction)
-    } else if citizen.heading.is_finite() {
+        locomotion::direction_held(heading, directions, citizen.direction)
+    } else if heading.is_finite() {
         // The angle, not the old row: an odd sixteenth survives a stop on
         // an eight-direction idle sheet.
-        locomotion::direction_of(citizen.heading, directions)
+        locomotion::direction_of(heading, directions)
     } else {
         locomotion::map_direction(citizen.direction, citizen.bins.max(1), directions)
     };
@@ -1681,6 +1711,7 @@ fn show_frame(
     sheet: &crate::render::SheetAnim,
     direction: usize,
     frame: usize,
+    lift: f32,
 ) {
     if sprite.image != sheet.layers.base {
         sprite.image = sheet.layers.base.clone();
@@ -1689,8 +1720,12 @@ fn show_frame(
     if sprite.custom_size != Some(sheet.size) {
         sprite.custom_size = Some(sheet.size);
     }
-    if *anchor != sheet.anchor {
-        *anchor = sheet.anchor;
+    let mut pivot = sheet.anchor;
+    if lift != 0. {
+        pivot.0.y -= lift / sheet.size.y;
+    }
+    if *anchor != pivot {
+        *anchor = pivot;
     }
     let index = crate::render::atlas_index(direction, frame, sheet.frames, sheet.directions);
     // Only touch the atlas when the frame changes, so Bevy doesn't see the
@@ -1955,6 +1990,7 @@ fn spawn_visual(
         let sheet = looks.shown(CitizenAnim::Idle);
         let bins = sheet.directions.max(1);
         let facing = locomotion::map_direction(6, 8, bins);
+        let heading = locomotion::heading_from_index(facing, bins);
         // Spawning in Idle never runs the normal clip-change branch.
         let clock = if looks.shared_heading {
             locomotion::beat_offset(entity.id.0, sheet.frames as f32 / sheet.fps)
@@ -1992,7 +2028,8 @@ fn spawn_visual(
                     kind,
                     anim: CitizenAnim::Idle,
                     direction: facing,
-                    heading: locomotion::heading_from_index(facing, bins),
+                    heading,
+                    hull_heading: heading,
                     bins,
                     gait: locomotion::lead_foot(entity.id.0),
                     settle: 0.0,
@@ -2585,7 +2622,7 @@ mod tests {
         let mut draw = |sheet: &crate::render::SheetAnim, row, frame| {
             world.clear_trackers();
             let (mut sprite, mut anchor) = parts.get_mut(&mut world, id).unwrap();
-            show_frame(sprite.reborrow(), anchor.reborrow(), sheet, row, frame);
+            show_frame(sprite.reborrow(), anchor.reborrow(), sheet, row, frame, 0.);
             (sprite.is_changed(), anchor.is_changed())
         };
         assert_eq!(draw(&sheet, 1, 0), (true, true));

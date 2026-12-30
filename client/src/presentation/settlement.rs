@@ -224,7 +224,8 @@ impl Pose {
             return;
         };
         citizen.heading = angle;
-        super::face_sheet(citizen, sheet.directions);
+        // The frame has already advanced. Only turn the merchant in place.
+        super::face_sheet(citizen, sheet.directions, 0.);
         let index = crate::render::atlas_index(
             citizen.direction,
             atlas.index,
