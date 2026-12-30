@@ -215,7 +215,7 @@ fn tend(panel: &mut AccountPanel, account: &mut Account) {
 /// Esc while a code is on its way: the player is leaving full screen for
 /// their email.
 fn stay_for_the_code(panel: &mut AccountPanel) {
-    super::fullscreen::leave_fullscreen();
+    super::fullscreen::set_fullscreen(false);
     // Esc takes the keyboard from the line being typed in; a step with one
     // line gets it back.
     panel.focus = panel.step != Step::ChangeCodes;

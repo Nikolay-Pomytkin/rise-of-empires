@@ -47,6 +47,11 @@ impl<'a> Rows<'a> {
         self.ui.add_space(gap * s);
         self.divider = false;
         let r = self.space(26. * s);
+        self.heading(r, label);
+    }
+
+    fn heading(&self, r: Rect, label: &str) {
+        let s = self.scale;
         let p = self.ui.painter();
         let g = theme::display_galley(self.ui, label, 17. * s, 1.75 * s, GOLD);
         let x = r.left() + g.size().x + 12. * s;
@@ -56,6 +61,55 @@ impl<'a> Rows<'a> {
             r.center().y,
             Stroke::new(1., GOLD.gamma_multiply(0.3)),
         );
+    }
+
+    /// Report a click, but always paint the actual state. The browser may
+    /// decline a request or take a few frames to finish it.
+    pub fn browser_display(&mut self, active: bool, enabled: bool) -> bool {
+        let label = "Fullscreen";
+        let r = if self.short {
+            // Share the heading so the fog choices stay above the footer.
+            let s = self.scale;
+            let mut row = self.space(44. * s);
+            let r = Rect::from_center_size(
+                row.right_center() - vec2(54.5 * s, 0.),
+                vec2(109., 36.) * s,
+            );
+            let p = self.ui.painter();
+            let hint = p.text(
+                r.left_center(),
+                Align2::RIGHT_CENTER,
+                if enabled { "F11" } else { "Unavailable" },
+                FontId::proportional(14. * s),
+                CAPTION,
+            );
+            let name = p.text(
+                hint.left_center() - vec2(10. * s, 0.),
+                Align2::RIGHT_CENTER,
+                label,
+                FontId::proportional(18. * s),
+                TEXT,
+            );
+            row.max.x = name.left() - 12. * s;
+            self.heading(row, "DISPLAY");
+            r
+        } else {
+            self.section("DISPLAY");
+            let hint = if enabled {
+                "Press F11 to toggle."
+            } else {
+                "Unavailable in this browser."
+            };
+            self.row(label, hint, 109., 36.)
+        };
+        let response = if enabled {
+            self.button(r, label, 0)
+        } else {
+            self.ui
+                .interact(r, self.ui.id().with((label, 0usize)), Sense::hover())
+        };
+        self.paint_toggle(r, label, active, &response, enabled);
+        enabled && response.clicked()
     }
 
     /// Return the control's rectangle in the right column or under the caption.
@@ -174,18 +228,25 @@ impl<'a> Rows<'a> {
     }
 
     fn toggle_at(&self, r: Rect, label: &str, value: &mut bool) {
-        let s = self.scale;
         let response = self.button(r, label, 0);
         if response.clicked() {
             *value = !*value;
         }
-        response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, *value, label));
-        let p = self.ui.painter();
+        self.paint_toggle(r, label, *value, &response, true);
+    }
+
+    fn paint_toggle(&self, r: Rect, label: &str, value: bool, response: &Response, enabled: bool) {
+        let s = self.scale;
+        response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, enabled, value, label));
+        let mut p = self.ui.painter().clone();
+        if !enabled {
+            p.multiply_opacity(0.45);
+        }
         let track =
             Rect::from_center_size(r.right_center() - vec2(27. * s, 0.), vec2(54., 26.) * s);
-        let hot = response.hovered() || response.has_focus();
-        let word = if *value { "On" } else { "Off" };
-        let fg = theme::crown_switch(p, track, *value, hot);
+        let hot = enabled && (response.hovered() || response.has_focus());
+        let word = if value { "On" } else { "Off" };
+        let fg = theme::crown_switch(&p, track, value, hot);
         p.text(
             track.left_center() - vec2(13. * s, 0.),
             Align2::RIGHT_CENTER,
