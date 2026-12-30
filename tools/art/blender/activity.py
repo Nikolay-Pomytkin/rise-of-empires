@@ -28,6 +28,101 @@ def hold(x, a, b, c, d):
     return ease(x, a, b) - ease(x, c, d)
 
 
+def pigs(scene, name):
+    """Root, push the dirt aside, then lift to sniff. Work from the bind
+    pose each time so the herd can be sampled in any order."""
+    pen = scene.objects["pigs"]
+    mesh = pen.data
+    rest = [v.co.copy() for v in mesh.vertices]
+    herd = pen["herd"]
+    # Turn the snouts toward the nearer ends of the trough. The original
+    # builder already offsets the two animals slightly along its length.
+    feeders = [p for p in herd if p["pose"] == "feed"]
+    if feeders:
+        first, second = feeders
+        gap = Vector(first["neck"]) - Vector(second["neck"])
+        a = first["heading"]
+        offset = gap.dot(Vector((-sin(a), cos(a), 0)))
+        direction = 1 if offset > 0 else -1
+        reach = 0.91 - 2.5 * abs(offset)
+
+    # Tiny dark marks only visible as a pig lifts its face out of the mud.
+    eye = kit.paint("pig_eye", (0.023, 0.012, 0.009), roughness=0.36)
+    nostril = kit.paint("nostril", (0.16, 0.042, 0.033))
+
+    def face(pig):
+        a, size = pig["heading"], pig["size"]
+        for side in (-1, 1):
+            across = Vector((-sin(a), cos(a), 0)) * (side * size)
+            nose = Vector(pig["nose"]) + across * 0.010
+            yield kit.sphere(0.006 * size, nose, nostril, subdiv=1), nose
+            if pig["pose"] != "lie":
+                at = Vector(pig["brow"]) + across * 0.039
+                yield kit.sphere(0.009 * size, at, eye, subdiv=1), at
+
+    rigs = [(pig, list(face(pig))) for pig in herd]
+
+    def pose(pig, features, t):
+        body, head, left, right, legs, tail, end = pig["parts"]
+        neck = Vector(pig["neck"])
+        a, size, seed = pig["heading"], pig["size"], pig["seed"]
+        forward = Vector((cos(a), sin(a), 0))
+        across = Vector((-sin(a), cos(a), 0))
+        u = (t + seed * 0.382) % 1
+        phase = tau * u
+        # A second, shorter nose push while down.
+        down = hold(u, 0.04, 0.23, 0.54 + 0.05 * (seed % 3), 0.82)
+        push = hold(u, 0.32, 0.42, 0.47, 0.58)
+        pitch = -0.12 + 0.53 * down + 0.075 * push
+        turn = 0.32 * sin(phase + 0.35) + 0.11 * cos(2 * phase)
+        shift = forward * (0.014 * down + 0.008 * push - 0.01) + across * (0.009 * sin(phase))
+        shift.z = 0.005 * cos(phase) - 0.002 * push
+        if pig["pose"] == "root":
+            pitch -= 0.47
+        elif pig["pose"] == "feed":
+            pitch = -0.63 + 0.35 * down + 0.08 * push
+            turn = direction * (reach + 0.09 * sin(phase))
+            shift -= forward * 0.016
+        elif pig["pose"] == "lie":
+            # A breath and a sleepy lift of the chin.
+            pitch = -0.19 * (1 - down)
+            turn *= 0.32
+            shift = Vector((0, 0, 0.005 * sin(phase)))
+        shift *= size
+
+        for i in range(body, head):
+            mesh.vertices[i].co = rest[i] + shift
+        for i in range(legs, tail):
+            # The top of each thigh follows the weight, trotters stay planted.
+            mesh.vertices[i].co = rest[i] + shift * ease((rest[i].z - pig["z"]) / size, 0.035, 0.08)
+        nod = Matrix.Rotation(turn, 3, "Z") @ Matrix.Rotation(pitch, 3, across)
+        for i in range(head, left):
+            # Tuck the open first ring of the neck inside the shoulders.
+            offset = rest[i] - neck
+            if i < head + 8:
+                offset *= 0.76
+            mesh.vertices[i].co = neck + shift + nod @ offset
+        for feature, point in features:
+            feature.location = neck + shift + nod @ (point - neck)
+        for side, start, stop in ((-1, left, right), (1, right, legs)):
+            hinge = (rest[start] + rest[start + 1]) / 2
+            flick = hold((u + side * 0.06) % 1, 0.65, 0.73, 0.77, 0.9)
+            perk = Matrix.Rotation(-0.22 - 0.98 * flick, 3, across)
+            for i in range(start, stop):
+                ear = hinge + perk @ (rest[i] - hinge)
+                mesh.vertices[i].co = neck + shift + nod @ (ear - neck)
+        swish = Matrix.Rotation(0.78 * sin(phase * 2) * down, 3, forward)
+        for i in range(tail, end):
+            mesh.vertices[i].co = rest[tail] + shift + swish @ (rest[i] - rest[tail])
+
+    def animate(t):
+        for pig, features in rigs:
+            pose(pig, features, t)
+        mesh.update()
+
+    return animate
+
+
 def horses(scene, name):
     """Pivot the neck at the withers. Keep the feet planted and counter-rotate
     the poll as the neck lowers so the nose stays ahead of the front legs."""
@@ -336,6 +431,9 @@ SHARED = {
 
 
 def clips():
+    for name in render_all.STATIC:
+        if name.startswith("farm_pigs"):
+            yield name, (0, 3), (184, 96), 24, 48, pigs
     for era in ("", "_ancient"):
         for culture in ("_asian", "", "_mediterranean"):
             suffix = culture + era

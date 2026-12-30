@@ -599,8 +599,9 @@ def olive_tree(x, y, seed=0):
 def pig(plants, x, y, heading, coat, size=1.0, pose="stand", seed=0, z=0.0):
     """A pig at (x, y) facing `heading`: a round barrel of a body on short
     legs, a head that tapers to a flat snout, flopped ears and a curled
-    tail. `pose` is `stand`, `root` (snout in the mud) or `lie` (flat out on
-    its side, legs out)."""
+    tail. `pose` is `stand`, `root` (snout in the mud), `feed` (at the
+    trough) or `lie` (flat out on its side, legs out). Return its joints
+    and vertex ranges for activity.py. All the pen shares this one mesh."""
     rng = random.Random(seed)
     size *= PIG_SIZE
     d = Vector((math.cos(heading), math.sin(heading), 0.0))
@@ -618,6 +619,7 @@ def pig(plants, x, y, heading, coat, size=1.0, pose="stand", seed=0, z=0.0):
 
     # The body: round in the middle, blunt at both ends, the shoulders a
     # little higher than the rump.
+    body = len(plants.bm.verts)
     rings = 9
     points, radii = [], []
     for k in range(rings + 1):
@@ -628,7 +630,7 @@ def pig(plants, x, y, heading, coat, size=1.0, pose="stand", seed=0, z=0.0):
     plants.tube(points, radii, coat, sides=10)
     # The head: down and forward from the shoulders to a flat snout.
     front = length / 2 - 0.02 * size
-    drop = 0.08 * size if pose == "root" else (0.0 if lying else 0.018 * size)
+    drop = 0.08 * size if pose in ("root", "feed") else (0.0 if lying else 0.018 * size)
     hz = zc + (0.0 if lying else 0.012 * size)
     head = [
         at(front - 0.03 * size, 0.0, hz),
@@ -637,15 +639,19 @@ def pig(plants, x, y, heading, coat, size=1.0, pose="stand", seed=0, z=0.0):
         at(front + 0.095 * size, 0.0, hz - drop),
         at(front + 0.1 * size, 0.0, hz - drop),
     ]
+    skull = len(plants.bm.verts)
     plants.tube(head, [0.055 * size, 0.05 * size, 0.036 * size, 0.024 * size, 0.0], coat, sides=8)
     tip = head[3]
     toward = (head[4] - head[2]).normalized()
     plants.tube([tip - toward * 0.004 * size, tip + toward * 0.006 * size, tip + toward * 0.0062 * size], [0.025 * size, 0.024 * size, 0.0], _vary(rng, SNOUT, 0.05), sides=8)
     # Ears flopped forward over the eyes.
+    ears = []
     for side in (-1, 1):
+        ears.append(len(plants.bm.verts))
         root = head[1] + s * (side * 0.03 * size) + Vector((0, 0, 0.03 * size))
         plants.blade(root, heading + side * 0.55, 0.05 * size, 0.018 * size, rise=0.9, droop=2.2, tint=_vary(rng, coat, 0.04), segments=3, twist=0.2)
     # Legs: short, muddy at the trotters; a lying pig's stick out sideways.
+    legs = len(plants.bm.verts)
     for along in (-0.085, 0.08):
         for side in (-1, 1):
             if lying:
@@ -662,11 +668,18 @@ def pig(plants, x, y, heading, coat, size=1.0, pose="stand", seed=0, z=0.0):
                 plants.tube([top, knee], [0.019 * size, 0.015 * size], coat, sides=5)
                 plants.tube([knee, foot], [0.015 * size, 0.012 * size], MUD, sides=5)
     # A curled tail.
+    curl = len(plants.bm.verts)
     tail = []
     for k in range(6):
         a = k * 1.3
         tail.append(at(-length / 2 - 0.004 * size + 0.008 * size * math.sin(a), 0.008 * size * math.cos(a), zc + 0.025 * size + 0.004 * size * k))
     plants.tube(tail, [0.0045 * size] * 5 + [0.0], coat, sides=4)
+    return dict(
+        parts=[body, skull, *ears, legs, curl, len(plants.bm.verts)],
+        neck=tuple(head[0]), heading=heading, size=size, z=z, seed=seed, pose=pose,
+        nose=tuple(tip + toward * (0.006 * size)),
+        brow=tuple(head[1].lerp(head[2], 0.48) + Vector((0, 0, 0.014 * size))),
+    )
 
 
 def pen_mud():
@@ -738,6 +751,11 @@ def pig_pen(x0, x1, y0, y1, seed, clear=(), pigs=10, workers=_WORKERS, z=0.045):
         return None
 
     plants = Plants("pigs")
+    herd = []
+
+    def animal(*args, **kwargs):
+        herd.append(pig(plants, *args, z=dz, **kwargs))
+
     # The sty, in the back corner (toward +x, +y, behind everything else).
     sx, sy = x1 - 0.3, y1 - 0.26
     if free(sx, sy, 0.0) and w > 1.2 and h > 1.0:
@@ -758,7 +776,7 @@ def pig_pen(x0, x1, y0, y1, seed, clear=(), pigs=10, workers=_WORKERS, z=0.045):
             _disc(f"wallow_{k}", spot[0], spot[1], rng.uniform(0.17, 0.24), rng.uniform(0.11, 0.16), 0.052 + dz, wallow_water(), seed=seed + k)
             # Someone always lies in the wallow.
             if k == 0:
-                pig(plants, spot[0], spot[1], rng.uniform(0, math.tau), PIG_COATS[0], 0.95, "lie", seed=seed + 40, z=dz)
+                animal(*spot, rng.uniform(0, math.tau), PIG_COATS[0], 0.95, "lie", seed=seed + 40)
     # The trough, with feed in it and pigs at it.
     spot = place(0.24)
     if spot:
@@ -775,7 +793,7 @@ def pig_pen(x0, x1, y0, y1, seed, clear=(), pigs=10, workers=_WORKERS, z=0.045):
             # Heads in the trough from either side.
             fx = tx + side * 0.2 * -math.sin(a) + rng.uniform(-0.06, 0.06) * math.cos(a)
             fy = ty + side * 0.2 * math.cos(a) + rng.uniform(-0.06, 0.06) * math.sin(a)
-            pig(plants, fx, fy, a - side * math.pi / 2, rng.choice(PIG_COATS[:3]), 1.0, "root", seed=seed + 50 + side, z=dz)
+            animal(fx, fy, a - side * math.pi / 2, rng.choice(PIG_COATS[:3]), 1.0, "feed", seed=seed + 50 + side)
             taken.append((fx, fy, 0.14))
     # A bed of straw, with the sow and her litter on it.
     spot = place(0.24)
@@ -786,13 +804,13 @@ def pig_pen(x0, x1, y0, y1, seed, clear=(), pigs=10, workers=_WORKERS, z=0.045):
             base = Vector((bx + r * math.cos(a), by + r * math.sin(a) * 0.8, 0.05 + dz))
             plants.blade(base, rng.uniform(0, math.tau), rng.uniform(0.04, 0.07), 0.006, rise=0.15, droop=0.2, tint=_vary(rng, STRAW, 0.15), segments=2, twist=1.4)
         heading = rng.uniform(0, math.tau)
-        pig(plants, bx, by, heading, PIG_COATS[1], 1.1, "lie", seed=seed + 60, z=dz)
+        animal(bx, by, heading, PIG_COATS[1], 1.1, "lie", seed=seed + 60)
         side = Vector((-math.sin(heading), math.cos(heading), 0.0))
         for k in range(4):
             along = -0.08 + 0.055 * k
             px = bx + math.cos(heading) * along - side.x * 0.1
             py = by + math.sin(heading) * along - side.y * 0.1
-            pig(plants, px, py, heading - math.pi / 2 + rng.uniform(-0.3, 0.3), PIG_COATS[1 if k % 2 else 0], 0.45, "root", seed=seed + 70 + k, z=dz)
+            animal(px, py, heading - math.pi / 2 + rng.uniform(-0.3, 0.3), PIG_COATS[1 if k % 2 else 0], 0.45, "root", seed=seed + 70 + k)
     # The rest of the herd about the pen.
     left = max(0, pigs - 5)
     for k in range(left):
@@ -801,5 +819,5 @@ def pig_pen(x0, x1, y0, y1, seed, clear=(), pigs=10, workers=_WORKERS, z=0.045):
             continue
         pose = ("stand", "root", "root", "stand", "lie")[k % 5]
         coat = PIG_COATS[(k * 3 + seed) % len(PIG_COATS)]
-        pig(plants, spot[0], spot[1], rng.uniform(0, math.tau), coat, rng.uniform(0.9, 1.05), pose, seed=seed + 80 + k, z=dz)
-    plants.finish()
+        animal(*spot, rng.uniform(0, math.tau), coat, rng.uniform(0.9, 1.05), pose, seed=seed + 80 + k)
+    plants.finish()["herd"] = herd
