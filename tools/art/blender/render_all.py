@@ -277,6 +277,12 @@ MELEE_FOOT = {
     "infantry_romans", "infantry_greeks", "infantry_japanese", "infantry_spanish",
 }
 SWORD_RIDERS = {"cavalry", "cavalry_asian", "cavalry_mediterranean"}
+MOUNTED_STRIKES = {
+    "cavalry_ancient", "cavalry_asian_ancient", "cavalry_mediterranean_ancient",
+    "cavalry_industrial", "cavalry_asian_industrial", "cavalry_mediterranean_industrial",
+    "cavalry_french",
+}
+SLINGERS = {"archer_ancient", "archer_asian_ancient", "archer_mediterranean_ancient"}
 BOW_SHOTS = {
     "archer", "archer_asian", "archer_mediterranean",
     "mounted_archer", "mounted_archer_asian", "mounted_archer_mediterranean",
@@ -1168,7 +1174,7 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
         if key in ("citizen_industrial", "citizen_modern"):
             anims["service"] = 18
             extra["service"] = {"fps": 27.0, "columns": 12}
-    if key in SWORD_RIDERS or key in BOW_SHOTS:
+    if key in SWORD_RIDERS or key in BOW_SHOTS or key in MOUNTED_STRIKES or key in SLINGERS:
         anims["attack"] = 18
         extra["attack"] = {"columns": 12}
     if key in MARKSMEN or key in BAYONETS:

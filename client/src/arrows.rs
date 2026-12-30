@@ -303,6 +303,9 @@ const MACHINE_GUN: (f32, f32, f32) = (26.28, 41.07, -8.07);
 fn barrel(unit: UnitType, tier: u8, heading: f32) -> Vec2 {
     use UnitType::*;
     let (height, reach, side) = match (unit, tier) {
+        // The Slinger opens the pouch overhead on the first pose.
+        // Its stone is at (.41, -.27, 1.55) before the unit projection.
+        (Archer, tier) if tier < BOMBARD_TIER => (51.64, 15.77, -10.39),
         (Cavalry, 4..) => (24., 56., 0.),
         (Archer, 3) => (28.25, 40.73, -6.28),
         (Archer, 4..) => MACHINE_GUN,
@@ -809,6 +812,15 @@ pub fn fly_arrows(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sling_stone_leaves_the_pouch_in_the_shown_direction() {
+        let right = -std::f32::consts::FRAC_PI_4;
+        let left = right + std::f32::consts::PI;
+        assert!(barrel(UnitType::Archer, 1, right).distance(Vec2::new(15.77, 46.44)) < 0.02);
+        assert!(barrel(UnitType::Archer, 1, left).distance(Vec2::new(-15.77, 56.84)) < 0.02);
+        assert_eq!(barrel(UnitType::Archer, 2, right), Vec2::Y * LOOSE_HEIGHT);
+    }
 
     #[test]
     fn signature_fire_starts_at_the_shown_weapon() {

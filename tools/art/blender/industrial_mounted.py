@@ -429,20 +429,39 @@ class CuirassierRider(_Rider, army.Swordsman):
     def _ride(self, anim, t):
         self.holding_reins = False
         if anim == "attack":
-            carry = {"hand": (0.14, -0.25, 0.9), "pitch": -1.85, "lean": 0.04, "turn": 0.0}
-            raised = {"hand": (-0.05, -0.24, 1.42), "pitch": -2.75, "lean": -0.06, "turn": -0.35}
-            strike = {"hand": (0.46, -0.27, 1.02), "pitch": 0.05, "lean": 0.2, "turn": 0.3}
-            follow = {"hand": (0.4, -0.3, 0.72), "pitch": 0.85, "lean": 0.24, "turn": 0.3}
-            k = _keys([(0.0, carry), (0.28, raised), (0.4, raised), (0.5, strike), (0.6, follow), (0.74, follow)], t)
-            self._seat(k["lean"], k["turn"])
-            h = self._ik(-1, k["hand"], (-0.2, -0.6, 0.8))
-            self._hold(self.sword, h, (0, k["pitch"], 0.0))
-            self._bridle()
+            # Lift from the carry. Lead the long blade with the elbow,
+            # cutting down through frame 9 and circling out to recover.
+            k = army._melee_keys([
+                (0,     dict(body=(.04,0,.68), sword=(.157,-.255,.914,-1.77,0))),
+                (3/18,  dict(body=(-.033,-.34,.93), sword=(.119,-.342,1.175,-1.91,.17))),
+                (5/18,  dict(body=(-.094,-.48,1.16), sword=(.088,-.36,1.314,-2.165,.24))),
+                (6/18,  dict(body=(-.016,-.30,1.28), sword=(.193,-.389,1.343,-1.935,.22))),
+                (8/18,  dict(body=(.22,.20,1.44), sword=(.466,-.376,1.01,-.749,.15))),
+                (9/18,  dict(body=(.294,.37,1.465), sword=(.522,-.355,.869,-.164,.119))),
+                (11/18, dict(body=(.284,.36,1.496), sword=(.365,-.348,.721,.253,.111))),
+                (14/18, dict(body=(.139,.12,1.04), sword=(.223,-.305,.751,-.161,-.15))),
+            ], t)
+            lean, turn, elbow = k["body"]
+            self._seat(lean, turn)
+            sword = k["sword"]
+            self._strike(self.sword, sword[:3], sword[3], sword[4], (.26*turn, -.88, elbow))
+            if hasattr(self, "wrists"):
+                self.head.rotation_euler = (0, -.72*lean, -.8*turn)
+                # Roll the knuckle bow with the closed fist around the blade axis.
+                forearm = self.arms[0].matrix_basis @ self.elbows[0].matrix_basis
+                self.sword.matrix_basis = forearm @ self.wrists[0].matrix_basis
+            # Carry the rein hand ahead of the cuirass as the rider turns.
+            body = self.body.matrix_basis
+            hand = body @ Vector((.26-.045*turn, .165-.043*turn, .9-.042*turn))
+            self._ik(1, hand, body @ Vector((-.109, .67, .662)), Vector((0, 0, 1)))
+            self.holding_reins = True
             return
         s = math.sin(2 * math.pi * t)
         bob = 0.004 * s if anim == "idle" else 0.012 * math.cos(4 * math.pi * t)
         self._seat(0.04 if anim == "idle" else 0.08, 0.0, bob)
         h = self._ik(-1, (0.14, -0.25, 0.9 + bob), (-0.2, -0.6, 0.6))
+        # Clear any rounding left by Blender decomposing the attack grip.
+        self.sword.scale = (1, 1, 1)
         self._hold(self.sword, h, (0, -1.85, 0.0))
         self._bridle(bob)
 
