@@ -13,10 +13,9 @@ Animations, as the caravan has them (`render_all.CARAVAN_ANIMS`):
 
 - `idle`: the engine running, the truck shaking a little on its springs, a
   wisp of exhaust from the stack.
-- `walk`: the wheels roll a whole turn a cycle, the ground a cycle covers
-  (`industrial_trade.WHEEL_R`); with ten wheel nuts each frame turns them a
-  nut and a quarter, so they seem to turn slowly forward. The body rides
-  the road and the exhaust streams back.
+- `walk`: half a wheel turn, with two opposed patches of road dust and
+  a sprung chassis. Twelve poses keep the spokes or nuts within half
+  their 36-degree spacing per sample.
 - `row`: across water (once its owner has a dockyard) the truck rides the
   tank's powered pontoon ferry (`modern_vehicles._Ferry`), shortened to
   its length.
@@ -34,9 +33,8 @@ import math
 from industrial_trade import WHEEL_R
 from kit import MeshBuilder, box, cylinder, empty, paint
 from modern_vehicles import TAU, _disc, _Exhaust, _Ferry, _lofted_shell, _mats as _vehicle_mats, _shell_band, _tyre
+from running_gear import scuff
 
-# Wheel nuts: at an eighth of a turn a frame, ten nuts turn a nut and a
-# quarter, which reads as turning slowly forward.
 NUTS = 10
 
 
@@ -64,6 +62,7 @@ class Truck:
 
     FRONT = 0.56  # the front axle, under the cab
     REAR = (-0.36, -0.69)  # the tandem
+    roll_distance = math.pi * WHEEL_R
     TRACK = 0.3  # half the distance between the wheels
     RAIL = 0.27  # top of the chassis rails
     CAB = (0.36, 0.86, 0.41, 0.97, 0.35)  # back, front, bottom, roof, half its width
@@ -78,6 +77,11 @@ class Truck:
         for side in (1, -1):
             for x in (self.FRONT, *self.REAR):
                 self.wheels.append(self._wheel((x, side * self.TRACK, WHEEL_R), side, 0.08 if x == self.FRONT else 0.1))
+        self.road_marks = [
+            scuff(wheel, math.copysign(.041 if wheel.location.x > 0 else .051, wheel.location.y),
+                  WHEEL_R, repeats=2, offset=wheel.location.x * 1.2)
+            for wheel in self.wheels
+        ]
         self._chassis(b)
         self._cab(b)
         self._box(b)
@@ -241,9 +245,9 @@ class Truck:
         self.ride.location = (0, 0, 0)
         self.ride.rotation_euler = (0, 0, 0)
         if anim == "walk":
-            self._roll(TAU * t)
-            b.location = (0, 0, 0.005 * abs(math.sin(2 * TAU * t)))
-            b.rotation_euler = (0.003 * math.sin(TAU * t), 0.004 * math.sin(2 * TAU * t + 0.6), 0)
+            self._roll(math.pi * t)
+            b.location = (0, 0, 0.008 * math.sin(TAU * t))
+            b.rotation_euler = (0.003 * math.sin(TAU * t), 0.009 * math.sin(TAU * t - 1.1), 0)
             self.exhaust.pose(t, 0.6, drift=0.5, rise=0.18)
             return
         # Idling: the engine's shudder and a wisp from the stack.

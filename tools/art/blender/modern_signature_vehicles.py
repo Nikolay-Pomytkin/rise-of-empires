@@ -24,8 +24,10 @@ from modern_vehicles import (
     _prism,
     _roll,
     _shell_band,
+    _tank_shot,
     _tyre,
 )
+from running_gear import scuff
 from siege import _keyframes
 
 
@@ -79,6 +81,8 @@ class _Tracked(_Vehicle):
         m["olive"] = paint("signature_" + self.LIVERY, *self.PAINT, scale=5, roughness=.57)
         self.ride = empty("ride", parent=self.root)
         self.gear = _Running(m, self.ride, **self.GEAR)
+        self.roll_distance = self.gear.travel
+        self.road_marks = self.gear.marks
         self.hull = empty("hull", parent=self.ride)
         self.turret = empty("turret", self.TURRET, parent=self.hull)
         self.cradle = empty("cradle", self.PIVOT, parent=self.turret)
@@ -139,17 +143,14 @@ class _Tracked(_Vehicle):
         self.cradle.rotation_euler.y = -self.ELEV
         back = whip = 0.
         if shooting:
-            recoil, pitch, settle = self.KICK
-            back = recoil * _keyframes([(0., .35), (.1, 1.), (settle, 0.)], t)
-            rock = pitch * _keyframes([(0., -.36), (.12, -1.), (.32, .31), (.5, -.12), (.72, 0.)], t)
-            _tilt_about(self.hull, rock, (-.78, 0, .29))
+            back = _tank_shot(self.hull, (-.78, 0, .29), t, *self.KICK)
             whip = math.exp(-((t - .13) / .12) ** 2)
         elif walking:
             bounce, roll, lag = self.RIDE
-            wave = math.sin(2 * swing + lag)
-            self.hull.location.z = bounce * math.sin(2 * swing)
+            wave = math.sin(swing + lag)
+            self.hull.location.z = bounce * math.sin(swing)
             self.hull.rotation_euler = (roll * math.sin(swing), bounce * 1.5 * wave, 0)
-            self.cradle.rotation_euler.y -= bounce * math.sin(2 * swing + lag - .5)
+            self.cradle.rotation_euler.y -= bounce * math.sin(swing + lag - .5)
         elif not afloat:
             self.turret.rotation_euler.z = self.SCAN * math.sin(swing)
             self.hull.location.z = .003 * math.sin(2 * swing)
@@ -257,7 +258,7 @@ class T34(_Tracked):
     OUTLETS = [(-1.043, y, .353) for y in (-.157, .157)]
     DRIFT = (-1., 0., .1)
     KICK = (.155, .044, .54)
-    RIDE = (.012, .013, .32)
+    RIDE = (.009, .008, .32)
     SCAN = .075
 
     def _build_hull(self):
@@ -418,6 +419,8 @@ class Type63(_Vehicle):
     PIVOT = (.112, 0, .657)
     ELEV = math.radians(19)
     TIP = (.683, -.074, 0)
+    AXLE = (.078, 0, .226)
+    roll_distance = math.pi * AXLE[2]
 
     def __init__(self):
         super().__init__("Type63")
@@ -425,6 +428,8 @@ class Type63(_Vehicle):
         m["olive"] = paint("signature_reed", (.233, .253, .093), (.123, .14, .061), scale=7, roughness=.55)
         self.body = empty("carriage", parent=self.root)
         self.wheels = [self._wheel(s) for s in (-1, 1)]
+        self.road_marks = [scuff(w, math.copysign(.062, w.location.y), self.AXLE[2], repeats=2)
+                           for w in self.wheels]
         self._carriage()
         self.rack = empty("rack", self.PIVOT, parent=self.body)
         self._cluster()
@@ -449,7 +454,7 @@ class Type63(_Vehicle):
             a = k * math.tau / 8
             b.box((.092 * math.sin(a), .054 * s, .092 * math.cos(a)),
                   (.024, .023, .047), m["olive"], rot=(0, a, 0))
-        return b.finish((.078, s * .451, .226), parent=self.body)
+        return b.finish((self.AXLE[0], s * .451, self.AXLE[2]), parent=self.body)
 
     def _carriage(self):
         m = self.m
@@ -513,16 +518,15 @@ class Type63(_Vehicle):
     def pose(self, anim, t):
         rolling, firing = anim == "walk", anim == "attack"
         phase = math.tau * t
-        jolt = _keyframes([(0., .56), (.115, 1.), (.245, -.32), (.36, .19),
-                           (.49, -.07), (.66, 0.)], t) if firing else 0.
+        jolt = _keyframes([(0., .12), (.125, 1.), (.31, -.18), (.46, .08), (.66, 0.)], t) if firing else 0.
         if rolling:
-            _tilt_about(self.body, .05 + .026 * math.sin(2 * phase), (.078, 0, .226))
-            pitch = -.087 + .017 * math.sin(phase)
+            _tilt_about(self.body, .055 + .012 * math.sin(phase), self.AXLE)
+            pitch = -.087 + .009 * math.sin(phase - .8)
         else:
             _tilt_about(self.body, -.018 * jolt, (-.97, 0, .031))
             pitch = .039 * jolt if firing else .011 * math.sin(phase)
         for wheel in self.wheels:
-            wheel.rotation_euler.y = (phase * .25 if rolling else -.046 * jolt) - self.body.rotation_euler.y
+            wheel.rotation_euler.y = (phase * .5 if rolling else -.018 * jolt) - self.body.rotation_euler.y
         self.rack.rotation_euler = (0, -self.ELEV - pitch, .013 * jolt)
         self.blast.pose(t if firing else None)
         self.pennant.pose(t, amp=.26 + .39 * abs(jolt), droop=-.09 if rolling else .22 - .33 * jolt)

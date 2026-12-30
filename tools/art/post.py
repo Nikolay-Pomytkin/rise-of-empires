@@ -1016,6 +1016,8 @@ def citizen_sheets(raw, key, info, ss, density, kuwahara=CITIZEN_KUWAHARA, shado
             entry["columns"] = columns
         if "stride" in extra:
             entry["stride"] = float(extra["stride"])
+        if extra.get("rolling"):
+            entry["rolling"] = True
         if anim_fit < fit - 1e-4:
             entry["density"] = density * anim_fit
             own.append(anim)
@@ -1781,6 +1783,8 @@ def citizen_block(citizen, indent):
             extra += f", columns: Some({s['columns']})"
         if "stride" in s:
             extra += f", stride: Some({fmt_num(s['stride'])})"
+        if s.get("rolling"):
+            extra += ", rolling: true"
         lines.append(
             f"{pad}    {ron_str(anim)}: (frames: {s['frames']}, fps: {fmt_num(s['fps'])}, "
             f"frame: ({s['frame'][0]}, {s['frame'][1]}), anchor: ({s['anchor'][0]:.2f}, {s['anchor'][1]:.2f}){extra}),"

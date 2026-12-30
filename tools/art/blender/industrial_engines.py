@@ -12,7 +12,7 @@ colour. See industrial.py and render_all.py, "Eras".
   a pole mast with a team pennant, and the team ensign at the stern.
 
 The guns have the plain engines' animations: `idle` (at rest, loaded),
-`walk` (the wheels turning a spoke a cycle, `_Engine._roll`) and `attack`,
+`walk` (carriage lifted by the trail and rolling on the axle) and `attack`,
 one loop a shot: the first frame fires, a bright flash at the muzzle and
 the smoke starting; the barrel recoils along its cradle and the carriage
 kicks while the smoke drifts and thins; and the barrel has run out to rest
@@ -32,6 +32,7 @@ from mathutils import Matrix, Vector
 
 from kit import MeshBuilder, box, cylinder, empty, lumpy, paint, ring, sphere, tint
 from models import BM, Hull, Streamer, rod, stretch, water_cut
+from running_gear import scuff
 from siege import _Engine, _keyframes, _smooth
 
 
@@ -418,6 +419,8 @@ class _Gun(_Engine):
     smoke and all, from the measurements it is built to."""
 
     SPOKES = 12
+    SECTORS = 3  # four spokes per cycle, ten degrees per sample
+    SPOKED = True
     SIZE = 1.0
     ELEV = 0.0
     TRUNNION = (0.0, 0.0, 0.45)
@@ -430,12 +433,22 @@ class _Gun(_Engine):
     def __init__(self, name):
         super().__init__(name)
         self.m = _mats()
+        # The plated Siege Cannon rides on the shoes outside its rim.
+        self.roll_distance = math.tau / self.SECTORS * self.AXLE[2] * self.SIZE
         self.size = empty("size", parent=self.root)
         self.size.scale = (self.SIZE,) * 3
         self.body.parent = self.size
         self.cradle = empty("cradle", self.TRUNNION, parent=self.body)
         self.cradle.rotation_euler = (0, -self.ELEV, 0)
         self.gun = empty("gun", parent=self.cradle)
+
+    def _roll(self, t):
+        # Lift the trail off the road. The axle stays at contact height
+        # and the wheels counter the pitch inherited from the carriage.
+        pitch = .056 + .009 * math.sin(math.tau * t)
+        _tilt_about(self.body, pitch, self.AXLE)
+        for wheel in self.wheels:
+            wheel.rotation_euler.y = math.tau / self.SECTORS * t - pitch
 
     def _axis(self):
         return Vector((math.cos(self.ELEV), 0.0, math.sin(self.ELEV)))
@@ -444,6 +457,10 @@ class _Gun(_Engine):
         return Vector(self.TRUNNION) + self._axis() * self.MUZZLE
 
     def _blast_parts(self, seed):
+        self.road_marks = [
+            scuff(w, math.copysign(self.FACE, w.location.y), self.WHEEL, self.SECTORS, spoked=self.SPOKED)
+            for w in self.wheels
+        ]
         self.flash = _flash(self.m, self.body, self._muzzle() + self._axis() * 0.01, self._axis(), self.BLAST)
         self.smoke = _ShotSmoke(self.size, self.m["smoke"], self._muzzle(), self._axis(), self.BLAST, seed=seed)
 
@@ -459,12 +476,10 @@ class _Gun(_Engine):
             return
         # The barrel is already going back as it fires, is right back the
         # next frame, and runs out again on the recoil buffer.
-        back = _keyframes([(0.0, 0.35), (0.09, 1.0), (0.72, 0.0)], t)
+        back = _keyframes([(0., .18), (.0625, 1.), (.15, .96), (.73, 0.)], t)
         self.gun.location = (-self.RECOIL * back, 0, 0)
-        kick = math.exp(-((t - 0.06) / 0.07) ** 2)
+        kick = _keyframes([(0., .08), (.12, 1.), (.29, 0.), (.38, .14), (.55, 0.)], t)
         _tilt_about(self.body, -self.KICK * kick, self.SPADE)
-        for wheel in self.wheels:
-            wheel.rotation_euler = (0, -0.04 * kick, 0)
         _show(self.flash, t < 0.06)
         self.smoke.shot(t, self.RECOIL * back)
 
@@ -478,6 +493,7 @@ class FieldGun(_Gun):
     SIZE = 1.15
     AXLE = (0.12, 0.0, 0.3)
     WHEEL = 0.3
+    FACE = .026
     TRACK = 0.35
     TRUNNION = (0.14, 0.0, 0.45)
     MUZZLE = 0.72
@@ -587,6 +603,7 @@ class SiegeCannon(_Gun):
 
     AXLE = (0.2, 0.0, 0.48)
     WHEEL = 0.45
+    FACE = .036
     TRACK = 0.52
     ELEV = math.radians(30)
     TRUNNION = (0.24, 0.0, 0.7)

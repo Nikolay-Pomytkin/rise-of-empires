@@ -188,6 +188,27 @@ pub(crate) fn frame_in_cycle(phase: f32, frames: usize) -> usize {
     (wrap_phase(phase) * frames as f32).round() as usize % frames
 }
 
+/// Wheels turn on the very first displacement and stop at any point.
+/// When backing away from a target, keep the nose opposite the motion
+/// and run the same baked strip backwards.
+pub(super) fn roll(phase: f32, stride: f32, travel: Travel, reverse: bool) -> Option<(f32, f32)> {
+    let Travel::Moved { distance, heading } = travel else {
+        return None;
+    };
+    let turns = distance / stride;
+    Some(if reverse {
+        (wrap_phase(phase - turns), (heading + PI).rem_euclid(TAU))
+    } else {
+        (wrap_phase(phase + turns), heading)
+    })
+}
+
+/// The nearest pose keeps a contact patch within half a frame of the
+/// ground in either direction, including across the end of the strip.
+pub(super) fn rolling_frame(phase: f32, frames: usize) -> usize {
+    (wrap_phase(phase) * frames as f32).round() as usize % frames
+}
+
 /// The nearer of the two planted poses in a two-step cycle (phase 0 and ½).
 /// A tie keeps going forward to the next plant.
 pub(crate) fn nearest_plant(phase: f32) -> f32 {
@@ -386,6 +407,27 @@ mod tests {
         assert!(idle < 8);
         assert_eq!(direction_of(heading, 16), 1);
         let _ = idle;
+    }
+
+    #[test]
+    fn wheels_follow_each_displacement_including_the_first_and_the_wrap() {
+        let stride = 1.5;
+        for hz in [15, 30, 60, 120] {
+            let mut phase = 0.;
+            let dt = 1. / hz as f32;
+            for frame in 1..=hz {
+                let (next, _) = roll(phase, stride, moved(3. * dt, dt), false).unwrap();
+                phase = next;
+                let ground = 3. * frame as f32 * dt;
+                let pose = rolling_frame(phase, 12) as f32 * stride / 12.;
+                let slip = (pose - ground + stride * 0.5).rem_euclid(stride) - stride * 0.5;
+                assert!(slip.abs() <= stride / 24. + 1e-5, "{hz} Hz: {slip}");
+            }
+            assert_eq!(rolling_frame(phase, 12), 0);
+        }
+        for sample in [moved(0.2, 0.), moved(0.0001, 0.01), moved(8., 0.01)] {
+            assert_eq!(roll(0.3, stride, sample, false), None);
+        }
     }
 
     #[test]
