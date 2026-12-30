@@ -115,7 +115,7 @@ impl Casualty {
                 };
                 transform.rotation = Quat::IDENTITY;
                 transform.scale = Vec3::ONE;
-                show_frame(&mut *sprite, anchor, sheet, *row, frame);
+                show_frame(&mut *sprite, anchor, sheet, *row, frame, 0.);
                 if step == last {
                     transform.translation.z = layers::GROUND_DECAL + 0.1;
                 }

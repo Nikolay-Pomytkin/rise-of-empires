@@ -134,6 +134,7 @@ mod tests {
                 anim: Idle,
                 direction: 0,
                 heading: 0.,
+                hull_heading: 0.,
                 bins: 8,
                 gait: 0.,
                 settle: 0.,
