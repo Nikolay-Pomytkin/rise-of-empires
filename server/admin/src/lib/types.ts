@@ -470,12 +470,24 @@ export interface AdminMatchPlayerBrief {
   resigned: boolean
 }
 
+export interface MatchReport {
+  platform: string
+  empire: string
+  leader: string
+  result: string | null
+  exit: string | null
+  skipped_tutorial: boolean
+  step: number | null
+  of: number | null
+  skipped: number | null
+}
+
 export interface AdminMatchRow {
   id: string
   kind: string
   started_at: number
   ended_at: number | null
-  seconds: number
+  seconds: number | null
   map: string
   opening: string
   victory: string
@@ -488,6 +500,7 @@ export interface AdminMatchRow {
   has_timeline: boolean
   replay_bytes: number | null
   players: AdminMatchPlayerBrief[]
+  report?: MatchReport
 }
 
 export interface AdminMatchPlayer {

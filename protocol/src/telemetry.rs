@@ -329,8 +329,11 @@ pub enum Event {
     },
     /// The tutorial's player got past a step: `step` of `of` are done,
     /// except the first `skipped`, for a match started from a later part.
-    /// Older games had one part, and send none.
     TutorialStep {
+        /// The same one-based match number as MatchStart in this session.
+        /// Earlier clients reported steps without a match number.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        number: Option<u32>,
         step: u8,
         of: u8,
         #[serde(default, skip_serializing_if = "is_zero_u8")]
@@ -572,7 +575,15 @@ impl Report {
                 json.number_nonzero("turn", *turn);
                 json.flag_true("campaign_discovery", *campaign_discovery);
             }
-            Event::TutorialStep { step, of, skipped } => {
+            Event::TutorialStep {
+                number,
+                step,
+                of,
+                skipped,
+            } => {
+                if let Some(number) = number {
+                    json.number("number", *number);
+                }
                 json.number("step", u32::from(*step));
                 json.number("of", u32::from(*of));
                 json.number_nonzero("skipped", u32::from(*skipped));
@@ -794,7 +805,15 @@ impl Event {
                 }
                 Ok(())
             }
-            Event::TutorialStep { step, of, skipped } => {
+            Event::TutorialStep {
+                number,
+                step,
+                of,
+                skipped,
+            } => {
+                if *number == Some(0) {
+                    return Err(Invalid("number"));
+                }
                 // One that got past nothing has nothing to report.
                 if *step > *of || *of > 64 || (*skipped > 0 && *skipped >= *step) {
                     return Err(Invalid("step"));
@@ -1073,11 +1092,13 @@ mod tests {
             match_progress(0),
             match_end(false, false, 0, ""),
             Event::TutorialStep {
+                number: None,
                 step: 4,
                 of: 9,
                 skipped: 0,
             },
             Event::TutorialStep {
+                number: Some(2),
                 step: 6,
                 of: 9,
                 skipped: 5,
@@ -1388,9 +1409,25 @@ mod tests {
             *result = "x".repeat(MAX_LABEL + 1);
         }
         assert_eq!(report(events[3].clone()).validate(), Err(Invalid("result")));
+        assert_eq!(
+            report(Event::TutorialStep {
+                number: Some(0),
+                step: 1,
+                of: 26,
+                skipped: 0,
+            })
+            .validate(),
+            Err(Invalid("number"))
+        );
         for (step, of, skipped) in [(5, 4, 0), (3, 9, 3), (3, 9, 8)] {
             assert_eq!(
-                report(Event::TutorialStep { step, of, skipped }).validate(),
+                report(Event::TutorialStep {
+                    number: None,
+                    step,
+                    of,
+                    skipped,
+                })
+                .validate(),
                 Err(Invalid("step")),
                 "{step} of {of}, {skipped} skipped"
             );
