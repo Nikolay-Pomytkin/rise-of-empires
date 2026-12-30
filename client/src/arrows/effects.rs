@@ -9,7 +9,7 @@ use bevy::sprite::Anchor;
 use super::{Endpoint, Missile};
 use crate::render::layers;
 
-pub(super) fn atlas(server: &AssetServer) -> Handle<Image> {
+pub(crate) fn atlas(server: &AssetServer) -> Handle<Image> {
     server
         .load_builder()
         .with_settings(|settings: &mut ImageLoaderSettings| {
@@ -26,7 +26,7 @@ fn cell(x: u32, y: u32, size: u32, index: u32) -> Rect {
     Rect::new(x as f32, y as f32, (x + size) as f32, (y + size) as f32)
 }
 
-pub(super) fn projectile(image: &Handle<Image>, missile: Missile) -> Sprite {
+pub(crate) fn projectile(image: &Handle<Image>, missile: Missile) -> Sprite {
     let (index, size) = match missile {
         Missile::Arrow => (0, Vec2::new(21., 11.)),
         Missile::Bullet | Missile::Flak => (1, Vec2::new(17., 8.)),
@@ -80,7 +80,7 @@ impl Clip {
     }
 
     // Seconds and grid layout. The large animations wrap after 12 frames.
-    fn frame(self, age: f32) -> Option<Rect> {
+    pub(crate) fn frame(self, age: f32) -> Option<Rect> {
         let (duration, count, x, y, size) = match self {
             Self::Blast => (1.05, 24, 0, 0, 160),
             Self::Stone => (0.86, 24, 0, 320, 160),

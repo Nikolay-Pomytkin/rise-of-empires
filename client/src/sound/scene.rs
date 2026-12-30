@@ -148,7 +148,9 @@ impl Scene {
                     // In the early eras a single volley mustn't count
                     // twice toward a skirmish when its stone lands.
                     fighting |= match event.cue {
-                        Cue::Collapse | Cue::Chop | Cue::DoubleChop => false,
+                        Cue::Collapse | Cue::Chop | Cue::DoubleChop | Cue::Build | Cue::Pick => {
+                            false
+                        }
                         Cue::Hit
                         | Cue::StoneHit
                         | Cue::Splash
@@ -243,14 +245,14 @@ impl Scene {
             };
             if let Some(citizen) = &entity.citizen {
                 let cue = match citizen.activity {
-                    CitizenActivity::Building => Some(Cue::Build),
+                    // The hammer, pick and early axe are offered on contact
+                    // by presentation::worksite. A sawyer never hammers.
                     CitizenActivity::Working => citizen.building.and_then(|site| {
                         let i = now.entities.binary_search_by_key(&site, |e| e.id).ok()?;
                         let EntityType::Building(kind) = now.entities[i].entity_type else {
                             return None;
                         };
-                        // Axe blows come from the visible worker's contact
-                        // frames. Later tools still use the workshop rhythm.
+                        // The later saws still use the workshop rhythm.
                         if kind == BuildingType::LumberCamp && info.era_of(entity.owner) < 3 {
                             return None;
                         }
@@ -367,7 +369,6 @@ fn workshop(kind: BuildingType, era: u8) -> Option<Cue> {
 fn labour(kind: BuildingType, field: Option<FarmStage>, pigs: bool) -> Option<Cue> {
     match kind {
         BuildingType::LumberCamp => Some(Cue::Chop),
-        BuildingType::Mine => Some(Cue::Pick),
         BuildingType::OilWell => Some(Cue::Pump),
         BuildingType::Farm if pigs => Some(Cue::Pigs),
         BuildingType::Farm if field == Some(FarmStage::Ripe) => Some(Cue::Reap),
@@ -471,7 +472,7 @@ mod tests {
     fn work_sounds_like_its_picture() {
         use BuildingType::*;
         assert_eq!(labour(LumberCamp, None, false), Some(Cue::Chop));
-        assert_eq!(labour(Mine, None, false), Some(Cue::Pick));
+        assert_eq!(labour(Mine, None, false), None);
         assert_eq!(labour(OilWell, None, false), Some(Cue::Pump));
         // Sowing makes no sound worth hearing, and a pen has pigs all year.
         assert_eq!(labour(Farm, Some(FarmStage::Growing), false), None);
@@ -696,6 +697,8 @@ mod snapshot_tests {
         assert_eq!(strike(Cue::StoneHit), (false, true));
         assert_eq!(strike(Cue::Chop), (false, true));
         assert_eq!(strike(Cue::DoubleChop), (false, true));
+        assert_eq!(strike(Cue::Pick), (false, true));
+        assert_eq!(strike(Cue::Build), (false, true));
         assert_eq!(strike(Cue::Bow), (true, true));
         assert_eq!(strike(Cue::Hit), (false, true));
     }

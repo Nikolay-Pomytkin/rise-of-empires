@@ -39,30 +39,29 @@ def chop_3():
     return chop(655, [(0, 1)], 3)
 
 
-# A pick: steel's short ring, the rock giving, crumbs running down.
-def pick(steel, rock, blows, crumbs):
-    x = blank(blows[-1][0] + 0.6)
-    for at, level in blows:
-        place(x, at, metal(steel * between(0.98, 1.02), 0.12, 0.85, (1, 1.51, 2.32, 3.4)), 0.42 * level)
-        place(x, at, stone(rock * between(0.94, 1.06), 1.0), 0.95 * level)
-        place(x, at, thump(165, 0.05), 0.32 * level)
-        place(x, at + 0.05, grit(0.42, crumbs, 800, 3400, 1.5), 0.24 * level)
+# A single pick strike. The next one waits for the miner on screen.
+def pick(steel, rock, crumbs):
+    x = blank(0.6)
+    place(x, 0, metal(steel * between(0.98, 1.02), 0.12, 0.85, (1, 1.51, 2.32, 3.4)), 0.42)
+    place(x, 0, stone(rock * between(0.94, 1.06), 1.0), 0.95)
+    place(x, 0, thump(165, 0.05), 0.32)
+    place(x, 0.05, grit(0.42, crumbs, 800, 3400, 1.5), 0.24)
     return far(outdoors(x, 0.22, 0.4, 0.55, 2900), 15)
 
 
 @sound("pick")
 def pick_1():
-    return pick(2090, 860, [(0, 1), (0.94, 0.85)], 9)
+    return pick(2090, 860, 9)
 
 
 @sound("pick_2")
 def pick_2():
-    return pick(1880, 1010, [(0, 0.9), (0.88, 1)], 12)
+    return pick(1880, 1010, 12)
 
 
 @sound("pick_3")
 def pick_3():
-    return pick(2240, 740, [(0, 1)], 14)
+    return pick(2240, 740, 14)
 
 
 # A scythe through standing corn: the blade's sweep, the stalks falling over.
@@ -118,29 +117,23 @@ def pigs_2():
     return pigs([(0, 88, 0.17, 1.15), (0.72, 78, 0.24, 1.0)])
 
 
-# Hammering, two more takes: nails going home, then a mallet and a plank.
+# Hammering, two more takes of one blow: a nail, then a mallet on a plank.
 @sound("build_2")
 def build_2():
-    x = blank(1.35)
-    for i, at in enumerate([0, 0.27, 0.53, 0.8]):
-        level = [0.8, 0.9, 1, 1][i]
-        place(x, at, wood(300 + 9 * i, 1.4, 0.06), level)
-        place(x, at, noise(0.05, 400, 2600) * pulse(0.05, 0.0008, 0.04), 0.45 * level)
-        place(x, at, metal(2350 + 170 * i, 0.06, 0.8), 0.24 * level)
-        place(x, at, thump(125, 0.06), 0.35 * level)
+    x = blank(0.55)
+    place(x, 0, wood(300, 1.4, 0.06))
+    place(x, 0, noise(0.05, 400, 2600) * pulse(0.05, 0.0008, 0.04), 0.45)
+    place(x, 0, metal(2350, 0.06, 0.8), 0.24)
+    place(x, 0, thump(125, 0.06), 0.35)
     return far(outdoors(x, 0.16, 0.3, 0.42, 2700), 18)
 
 
 @sound("build_3")
 def build_3():
-    x = blank(1.5)
-    for at, pitch in [(0, 208), (0.48, 221)]:
-        place(x, at, wood(pitch, 1.2, 0.085))
-        place(x, at, noise(0.06, 300, 1900) * pulse(0.06, 0.001, 0.05), 0.5)
-        place(x, at, thump(98, 0.08), 0.45)
-    place(x, 1.02, noise(0.1, 500, 2400) * hump(0.1, 0.07, 0.03), 0.14)
-    for at, pitch, level in [(1.08, 342, 0.7), (1.125, 418, 0.4), (1.2, 366, 0.2)]:
-        place(x, at, wood(pitch, 0.9, 0.09), level)
+    x = blank(0.55)
+    place(x, 0, wood(208, 1.2, 0.085))
+    place(x, 0, noise(0.06, 300, 1900) * pulse(0.06, 0.001, 0.05), 0.5)
+    place(x, 0, thump(98, 0.08), 0.45)
     return far(outdoors(x, 0.16, 0.3, 0.42, 2500), 18)
 
 

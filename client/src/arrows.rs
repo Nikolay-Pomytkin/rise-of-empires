@@ -4,7 +4,7 @@
 
 mod effects;
 use effects::Budget;
-pub(crate) use effects::{Clip, Effect};
+pub(crate) use effects::{atlas, projectile, Clip, Effect};
 
 use std::collections::HashMap;
 use std::f32::consts::TAU;

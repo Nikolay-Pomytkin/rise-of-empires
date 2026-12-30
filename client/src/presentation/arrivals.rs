@@ -55,6 +55,11 @@ pub(super) fn rank_sheets(
             stands_in: false,
         };
         drawn.insert(now);
+        // Ask for the tool while the worker finishes the approach. A late
+        // sheet mustn't wait for the last idle pose to start loading.
+        if let Some(anim) = unit.work_entry.job() {
+            drawn.insert(Drawn { anim, ..now });
+        }
         if let Some(look) = unit.next_look {
             drawn.insert(Drawn {
                 look,
@@ -330,6 +335,209 @@ mod tests {
         }
     }
 
+    impl Page {
+        fn worker(era: u8) -> Self {
+            use CitizenAnim::*;
+            let mut page = Self::new();
+            if era != 1 {
+                page.load(&[1, era]);
+            }
+            for clip in [
+                Walk, Idle, Chop, Mine, Sow, Reap, Hammer, Kneel, DrillKneel, Saw,
+            ] {
+                if page.look(era).has(clip) {
+                    page.arrive(&page.clip(era, clip));
+                }
+            }
+            page.drawn();
+            let world = page.app.world_mut();
+            let root = world.resource::<VisualMap>().root(page.citizen).unwrap();
+            world.get_mut::<CitizenVisual>(root).unwrap().look = era.into();
+            page
+        }
+
+        /// Feed the ordinary renderer a southbound approach and a workplace
+        /// across the heading seam. Read the actual sprite, including its row.
+        fn step(
+            &mut self,
+            activity: shared::CitizenActivity,
+            job: CitizenAnim,
+            step: Vec2,
+            dt: f32,
+            live: bool,
+        ) -> (CitizenAnim, usize, usize, bool) {
+            use crate::presentation::{animate_citizen, strikes};
+            let world = self.app.world_mut();
+            let root = world.resource::<VisualMap>().root(self.citizen).unwrap();
+            let mut query =
+                world.query::<(&mut CitizenVisual, &mut Sprite, &mut bevy::sprite::Anchor)>();
+            let mut actor = world
+                .non_send::<SimSession>()
+                .current
+                .as_ref()
+                .unwrap()
+                .entities[0]
+                .clone();
+            world.resource_scope(|world, art: Mut<ArtAssets>| {
+                let (mut unit, mut sprite, anchor) = query.get_mut(world, root).unwrap();
+                let at = unit.last_grid + step;
+                let site = actor.id.0 + 100 + u64::from(job == CitizenAnim::Hammer);
+                actor.citizen = Some(shared::CitizenState {
+                    activity,
+                    building: Some(EntityId(site)),
+                    facing: Some((at + Vec2::ONE).to_array()),
+                });
+                let view = strikes::View {
+                    session: &SimSession {
+                        previous: Some(shared::WorldSnapshot::new(0)),
+                        ..default()
+                    },
+                    current: &shared::WorldSnapshot::new(1),
+                    fog: None,
+                    viewer: PlayerId(1),
+                };
+                let impact = animate_citizen(
+                    &mut unit,
+                    (sprite.reborrow(), anchor),
+                    &art,
+                    &actor,
+                    (at, false, None, &view, live),
+                    job,
+                    None,
+                    dt,
+                );
+                let sheet = unit.sheet(&art).unwrap();
+                assert_eq!(sprite.image, sheet.layers.base);
+                let cell = sprite.texture_atlas.as_ref().unwrap().index;
+                (
+                    unit.anim,
+                    cell / sheet.frames,
+                    cell % sheet.frames,
+                    impact.is_some(),
+                )
+            })
+        }
+    }
+
+    #[test]
+    fn the_last_stride_lands_before_turning_and_lifting_the_axe() {
+        use shared::CitizenActivity::{ToWork, Working};
+        use CitizenAnim::{Chop, Idle, Walk};
+        for fps in [30, 60, 120] {
+            let mut page = Page::worker(1);
+            let dt = 1. / fps as f32;
+            let step = -Vec2::Y * 2.625 * dt;
+            for _ in 0..fps / 5 {
+                assert_eq!(page.step(ToWork, Chop, step, dt, true).0, Walk);
+            }
+            // The new task arrives while the last grid step is interpolating.
+            let mut foot = page.step(Working, Chop, step, dt, true);
+            assert_eq!((foot.0, foot.1), (Walk, 12));
+            let mut turns = Vec::new();
+            for _ in 0..fps {
+                let pose = page.step(Working, Chop, Vec2::ZERO, dt, true);
+                assert!(!pose.3, "no contact during the approach or first lift");
+                assert_eq!(page.step(Working, Chop, Vec2::ZERO, 0., true), pose);
+                match pose.0 {
+                    Walk => foot = pose,
+                    Idle => turns.push(pose.1),
+                    Chop => {
+                        assert_eq!(pose.1, 1);
+                        assert!(matches!(pose.2, 6 | 7));
+                        break;
+                    }
+                    _ => panic!("unexpected pose {pose:?}"),
+                }
+            }
+            assert!(matches!(foot.2, 0 | 8));
+            turns.dedup();
+            assert_eq!(turns, [6, 7, 0, 1]);
+            // A full windup, never a contact or clearing cut on arrival.
+            let mut stroke = Vec::new();
+            for _ in 0..fps {
+                let (anim, _, frame, impact) = page.step(Working, Chop, Vec2::ZERO, dt, true);
+                assert_eq!(anim, Chop);
+                assert_eq!(impact, frame == 0);
+                stroke.push(frame);
+                if frame == 0 {
+                    break;
+                }
+            }
+            stroke.dedup();
+            assert!(stroke.ends_with(&[9, 10, 11, 12, 13, 14, 15, 0]));
+        }
+    }
+
+    #[test]
+    fn workers_take_up_the_tool_before_its_first_stroke() {
+        use shared::CitizenActivity::{Building, ToWork, Working};
+        use CitizenAnim::*;
+        for (era, job, descent, first) in [
+            (1, Sow, None, 2..=2),
+            (1, Reap, None, 0..=0),
+            (1, Mine, None, 6..=7),
+            (1, Hammer, None, 4..=5),
+            (1, Saw, Some(Kneel), 0..=0),
+            (3, Mine, Some(DrillKneel), 0..=0),
+            (3, Chop, None, 0..=0),
+            (4, Mine, None, 0..=0),
+        ] {
+            let mut page = Page::worker(era);
+            let dt = 1. / 24.;
+            let task = if matches!(job, Saw | Hammer) {
+                Building
+            } else {
+                Working
+            };
+            page.step(ToWork, job, -Vec2::Y * 0.1, dt, true);
+            let mut poses = vec![];
+            let mut started = false;
+            for _ in 0..24 {
+                let (anim, row, frame, impact) = page.step(task, job, Vec2::ZERO, dt, true);
+                assert!(!impact);
+                if matches!(anim, Walk | Idle) {
+                    continue;
+                }
+                assert_eq!(row, 1);
+                if anim == job {
+                    assert!(first.contains(&frame), "{era} {job:?} {frame}");
+                    started = true;
+                    break;
+                }
+                assert_eq!(Some(anim), descent);
+                poses.push(frame);
+            }
+            assert!(started);
+            poses.dedup();
+            assert!(poses
+                .into_iter()
+                .eq(0..if descent.is_some() { 8 } else { 0 }));
+        }
+    }
+
+    #[test]
+    fn arrival_is_interruptible_and_never_replayed_on_reveal_or_crop_change() {
+        use shared::CitizenActivity::{Building, ToWork, Working};
+        use CitizenAnim::*;
+        let mut page = Page::worker(1);
+        let dt = 1. / 60.;
+        let stop = Vec2::ZERO;
+        // Already working when loaded. Don't stage an artificial descent.
+        assert_eq!(page.step(Building, Saw, stop, dt, true).0, Saw);
+        assert_eq!(page.step(ToWork, Sow, -Vec2::Y * 0.04, dt, true).0, Walk);
+        assert_eq!(page.step(Working, Sow, stop, dt, true).0, Idle);
+        // A new order owns the very next frame, including its facing.
+        let order = page.step(ToWork, Mine, -Vec2::X * 0.04, dt, true);
+        assert_eq!((order.0, order.1), (Walk, 8));
+        assert_eq!(page.step(Working, Mine, stop, dt, true).0, Idle);
+        assert_eq!(page.step(Working, Mine, stop, dt, false).0, Mine);
+        assert_eq!(page.step(Working, Mine, stop, dt, true).0, Mine);
+        assert_eq!(page.step(Working, Sow, stop, dt, true).0, Sow);
+        assert_eq!(page.step(Working, Reap, stop, dt, true).0, Reap);
+        page.step(ToWork, Saw, -Vec2::Y * 0.04, dt, false);
+        assert_eq!(page.step(Building, Saw, stop, dt, true).0, Saw);
+    }
+
     #[test]
     fn kneeling_is_reversible_and_interruptible_even_mid_step() {
         use crate::presentation::work_transition;
@@ -418,6 +626,72 @@ mod tests {
         assert_eq!(page.drawn(), images(&page.clip(1, CitizenAnim::Chop)));
         page.arrive(&own);
         assert_eq!(page.drawn(), images(&own));
+    }
+
+    #[test]
+    fn worksite_impacts_require_the_same_visible_job_and_real_sheet() {
+        use crate::presentation::worksite::{finish, Mote};
+        use crate::sound::{Cue, WorldSound};
+        use shared::{BuildingType, CitizenActivity, CitizenState};
+        let mut page = Page::new();
+        // The borrowed hammer is also 18 frames, like the missing pick.
+        page.arrive(&page.clip(1, CitizenAnim::Hammer));
+        page.app
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(50),
+            ))
+            .add_message::<WorldSound>()
+            .add_systems(Update, finish.after(sync_presentation));
+        page.app.update();
+        let world = page.app.world_mut();
+        let root = world.resource::<VisualMap>().root(page.citizen).unwrap();
+        world.entity_mut(root).insert(ViewVisibility::VISIBLE);
+        let mut snapshot = world.non_send::<SimSession>().current.clone().unwrap();
+        let [x, _, z] = snapshot.entities[0].position;
+        let mine = EntityId(page.citizen.0 + 1);
+        snapshot.entities.push(crate::dev_capture::scene_piece(
+            mine,
+            PlayerId(1),
+            EntityType::Building(BuildingType::Mine),
+            x + 3.,
+            z,
+        ));
+        let mut draw = |page: &mut Page, site: EntityId, hidden: bool, jump: bool| {
+            snapshot.tick += 1;
+            let worker = &mut snapshot.entities[0];
+            worker.inside = hidden.then_some(site);
+            worker.citizen = Some(CitizenState {
+                activity: CitizenActivity::Working,
+                building: Some(site),
+                facing: Some([x + 1., z]),
+            });
+            snapshot.entities[1].id = site;
+            let world = page.app.world_mut();
+            world
+                .non_send_mut::<SimSession>()
+                .show(snapshot.clone(), jump);
+            // Cross the impact in this update if the pose is eligible.
+            world.get_mut::<CitizenVisual>(root).unwrap().clock = 17.5 / 24.75;
+            page.app.update();
+            let world = page.app.world_mut();
+            let cues = world
+                .resource_mut::<Messages<WorldSound>>()
+                .drain()
+                .map(|event| event.cue)
+                .collect::<Vec<_>>();
+            (cues, world.query::<&Mote>().iter(world).count())
+        };
+        assert_eq!(draw(&mut page, mine, false, false), (vec![], 0));
+        assert_eq!(draw(&mut page, mine, false, false), (vec![], 0));
+        page.arrive(&page.clip(1, CitizenAnim::Mine));
+        assert_eq!(draw(&mut page, mine, false, false), (vec![], 0));
+        assert_eq!(draw(&mut page, mine, false, false), (vec![Cue::Pick], 1));
+        let other = EntityId(mine.0 + 1);
+        assert_eq!(draw(&mut page, other, false, false), (vec![], 0));
+        assert_eq!(draw(&mut page, other, true, false), (vec![], 0));
+        assert_eq!(draw(&mut page, other, false, false), (vec![], 0));
+        assert_eq!(draw(&mut page, other, false, false), (vec![Cue::Pick], 1));
+        assert_eq!(draw(&mut page, other, false, true), (vec![], 0));
     }
 
     #[test]

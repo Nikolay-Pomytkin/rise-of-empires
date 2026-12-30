@@ -137,8 +137,10 @@ def settlement():
         for at, f in [(0, 158), (0.064, 251), (0.22, 137)]:
             place(x, at, knock(f, 0.86))
             place(x, at + 0.009, scrape(100, 340, 23), 0.32)
-    for x in sound("build", 1.13):
-        for at in [0, 0.33, 0.72]:
+    # Keep only the first knock for a visible hammer strike. Still draw the
+    # other two outside the buffer to preserve the shared seed below.
+    for x in sound("build", 0.30):
+        for at in [0.009, 0.33, 0.72]:
             place(x, at, knock(rng.uniform(234, 310), 1.56))
             place(x, at + 0.007, knock(124), 0.62)
             place(x, at + 0.045, scrape(570, 2760, 15), 0.14)
