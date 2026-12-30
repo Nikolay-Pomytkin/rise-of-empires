@@ -140,6 +140,7 @@ mod tests {
                 settle: 0.,
                 clock: 0.,
                 last_grid: Vec2::ZERO,
+                doorstep: Vec2::ZERO,
                 stance: Vec2::ZERO,
                 still_for: 1.,
                 pace: 0.,

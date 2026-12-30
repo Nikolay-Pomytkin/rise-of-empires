@@ -37,7 +37,7 @@ pub(super) fn fringe(
         let grid = main.grid
             + tangent * (side * (0.45 + 0.29 * roll(x, z, seed + 1)))
             + normal * (0.31 * roll(x, z, seed + 2) - 0.16);
-        if !(0.46..=0.67).contains(&coverage(coast, grid)) {
+        if !(0.46..=0.67).contains(&coast.coverage(grid)) {
             continue;
         }
         // Sparse single stalks at either end of the bed, with some
@@ -54,13 +54,6 @@ pub(super) fn fringe(
             ..main
         });
     }
-}
-
-fn coverage(coast: &CoastField, grid: Vec2) -> f32 {
-    let IVec2 { x, y } = grid.floor().as_ivec2();
-    let t = grid - grid.floor();
-    let row = |z| coast.tile(x, z) * (1.0 - t.x) + coast.tile(x + 1, z) * t.x;
-    row(y) * (1.0 - t.y) + row(y + 1) * t.y
 }
 
 /// Keep dark roots, pick out the straw tips and lower the stone profiles.

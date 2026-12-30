@@ -34,9 +34,11 @@ mod casualties;
 mod combat_motion;
 mod construction;
 mod destruction;
+mod idle;
 mod land_motion;
 pub(crate) mod locomotion;
 mod naval;
+mod passage;
 mod settlement;
 mod strikes;
 
@@ -113,6 +115,8 @@ pub(crate) struct CitizenVisual {
     settle: f32,
     clock: f32,
     last_grid: Vec2,
+    /// A short outward step in the clear tile assigned by the garrison.
+    doorstep: Vec2,
     /// A planted stance relative to the simulation position, in tiles.
     stance: Vec2,
     still_for: f32,
@@ -398,7 +402,7 @@ impl Plugin for PresentationPlugin {
                     crate::rare_sites::sync_rare_sites,
                     show_wonder_tops,
                     crate::crops::grow_crops,
-                    sync_team_layers,
+                    (passage::finish, sync_team_layers).chain(),
                     seat_scholars,
                     crate::aircraft::park,
                     update_silhouettes,
@@ -538,6 +542,7 @@ pub(crate) fn teardown_match(
         commands.entity(entity).despawn();
     }
     bars.clear(&mut commands);
+    commands.remove_resource::<crate::render::CoastField>();
     map.entities.clear();
     *nodes = NodeVisuals::default();
     *placement = BuildingPlacementState::default();
@@ -545,9 +550,26 @@ pub(crate) fn teardown_match(
     roster.seats.clear();
 }
 
+/// Visual time for effects that can span simulation ticks and replay controls.
+fn effect_step(state: &GameState, session: &SimSession, dt: f32) -> f32 {
+    if *state != GameState::InGame {
+        return 0.;
+    }
+    let Some(replay) = session.watching.as_ref() else {
+        return dt;
+    };
+    if replay.paused || replay.jump_to.is_some() || replay.broken.is_some() {
+        return 0.;
+    }
+    let speeds = crate::replay::SPEEDS;
+    dt * speeds[replay.speed.min(speeds.len() - 1)]
+}
+
 /// Keeps [`sync_presentation`] within Bevy's system parameter limit.
 #[derive(SystemParam)]
 pub(crate) struct PresentationHud<'w, 's> {
+    coast: Option<Res<'w, crate::render::CoastField>>,
+    server: Option<Res<'w, AssetServer>>,
     staging: settlement::Staging<'w, 's>,
     settings: Res<'w, crate::settings::Settings>,
     input: Res<'w, crate::input::InputState>,
@@ -602,18 +624,24 @@ pub fn sync_presentation(
     } else {
         time.delta_secs()
     };
+    let passage_dt = effect_step(state.get(), &session, time.delta_secs());
     for entity in &current.entities {
         let current_grid = Vec2::new(entity.position[0], entity.position[2]);
+        let mut leaving = None;
         let shown = match entity.entity_type {
             EntityType::Building(b) if b.is_wall() => hud
                 .curved_network
                 .piece_drawn_pos(crate::render::walls::tile_of(entity))
                 .unwrap_or(current_grid),
-            EntityType::Unit(_) => session
-                .previous
-                .as_ref()
-                .and_then(|snapshot| grid_of(snapshot, entity.id))
-                .map_or(current_grid, |previous| previous.lerp(current_grid, alpha)),
+            EntityType::Unit(_) => {
+                let previous = session
+                    .previous
+                    .as_ref()
+                    .and_then(|s| entity_of(s, entity.id));
+                let (grid, door) = passage::unit_grid(previous, current_grid, alpha);
+                leaving = door;
+                grid
+            }
             _ => current_grid,
         };
         // Fog of war: what this player may see of the entity right now. A
@@ -677,6 +705,13 @@ pub fn sync_presentation(
         };
         let building_variant = match entity.entity_type {
             EntityType::Building(BuildingType::Gate) => Some(gate_name_for(entity)),
+            EntityType::Building(BuildingType::MissileSilo) => crate::ui::launch_pad(
+                &session,
+                entity,
+                art.as_deref(),
+                revealed,
+                &hud.staging.images,
+            ),
             EntityType::Building(BuildingType::TownCenter) => session
                 .info
                 .as_ref()
@@ -908,7 +943,8 @@ pub fn sync_presentation(
         if let Ok((mut visual, mut transform, mut sprite, mut visibility, citizen)) =
             roots.get_mut(link.root)
         {
-            if visual.revealed != revealed {
+            let was_revealed = visual.revealed;
+            if was_revealed != revealed {
                 visual.revealed = revealed;
             }
             visibility.set_if_neq(shown_if(revealed));
@@ -933,6 +969,22 @@ pub fn sync_presentation(
                     .info
                     .as_ref()
                     .is_some_and(|info| !info.map().is_land(shown.x, shown.y));
+                let walking = if revealed && advanced && !on_water {
+                    let start = leaving.filter(|_| !was_revealed);
+                    passage::emerge(&mut citizen, start, shown, passage_dt)
+                } else {
+                    if citizen.doorstep != Vec2::ZERO {
+                        citizen.doorstep = Vec2::ZERO;
+                    }
+                    shown
+                };
+                let crossing = if revealed && was_revealed && advanced && passage_dt > 0. {
+                    passage::Crossing::begin(
+                        &citizen, &sprite, *anchor, art, shown, on_water, passage_dt,
+                    )
+                } else {
+                    None
+                };
                 // A fishing boat at its site faces the fish.
                 let fish = entity
                     .fishing
@@ -945,12 +997,23 @@ pub fn sync_presentation(
                     (sprite.reborrow(), anchor),
                     art,
                     entity,
-                    (shown, on_water, fish, &battle, revealed && advanced),
+                    (walking, on_water, fish, &battle, revealed && advanced),
                     works,
                     dt,
                 );
                 if let Some(pose) = staging {
                     pose.turn(&mut citizen, sprite.reborrow(), art);
+                }
+                if let Some(crossing) =
+                    crossing.filter(|_| !citizen.held && citizen.afloat() == on_water)
+                {
+                    crossing.show(
+                        &mut commands,
+                        link,
+                        shown,
+                        hud.coast.as_deref(),
+                        hud.server.as_deref(),
+                    );
                 }
                 if !revealed {
                     citizen.attacks.conceal();
@@ -959,9 +1022,10 @@ pub fn sync_presentation(
                 if citizen.kind == UnitType::Scout {
                     // Move the sprite and its shadow together. Keep the ring
                     // and health bar on the smoothly interpolated path.
-                    foot_offset = grid_to_screen(citizen.stance.x, citizen.stance.y);
-                } else if citizen.stance != Vec2::ZERO {
-                    let feet = shown + citizen.stance;
+                    let offset = citizen.stance + (walking - shown);
+                    foot_offset = grid_to_screen(offset.x, offset.y);
+                } else if citizen.stance != Vec2::ZERO || walking != shown {
+                    let feet = walking + citizen.stance;
                     screen = grid_to_screen(feet.x, feet.y);
                     z = depth(feet);
                 }
@@ -1612,6 +1676,8 @@ fn animate_citizen(
         // One blow plays once and holds its last frame until the next.
         if anim == CitizenAnim::Attack {
             played.min(sheet.frames - 1)
+        } else if anim == CitizenAnim::Idle && foe.is_none() && !on_water && looks.anim(anim).here {
+            idle::frame(citizen, entity, sheet)
         } else {
             played % sheet.frames
         }
@@ -1991,11 +2057,14 @@ fn spawn_visual(
         (EntityType::Building(BuildingType::Dockyard), Some(side)) => {
             art.dockyard(side, culture, era)
         }
-        (EntityType::Building(BuildingType::Gate | BuildingType::TownCenter), _) => {
-            building_variant
-                .and_then(|name| art.cultured_sprite(name, culture, era))
-                .or_else(|| art.for_entity(entity.entity_type, entity.id, culture, biome, era))
-        }
+        (
+            EntityType::Building(
+                BuildingType::Gate | BuildingType::TownCenter | BuildingType::MissileSilo,
+            ),
+            _,
+        ) => building_variant
+            .and_then(|name| art.cultured_sprite(name, culture, era))
+            .or_else(|| art.for_entity(entity.entity_type, entity.id, culture, biome, era)),
         (EntityType::Building(BuildingType::Wall), _) => {
             art.cultured_sprite("wall_post", culture, era)
         }
@@ -2073,6 +2142,7 @@ fn spawn_visual(
                     settle: 0.0,
                     clock,
                     last_grid: grid,
+                    doorstep: Vec2::ZERO,
                     stance: Vec2::ZERO,
                     still_for: 1.0,
                     pace: 0.0,
@@ -2493,12 +2563,16 @@ pub(crate) fn fade_the_dead(
 }
 
 /// Snapshot entities are sorted by id, so this is a binary search.
-fn grid_of(snapshot: &shared::WorldSnapshot, id: EntityId) -> Option<Vec2> {
+fn entity_of(snapshot: &shared::WorldSnapshot, id: EntityId) -> Option<&EntitySnapshot> {
     let index = snapshot
         .entities
         .binary_search_by_key(&id.0, |entity| entity.id.0)
         .ok()?;
-    let entity = &snapshot.entities[index];
+    Some(&snapshot.entities[index])
+}
+
+fn grid_of(snapshot: &shared::WorldSnapshot, id: EntityId) -> Option<Vec2> {
+    let entity = entity_of(snapshot, id)?;
     Some(Vec2::new(entity.position[0], entity.position[2]))
 }
 

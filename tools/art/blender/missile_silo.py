@@ -1,6 +1,7 @@
 """The striped drum, its open lid and the low blockhouse share one lot.
 
-The red nose stays up in every state. Only the owner sees the loading clock.
+Only the launching owner swaps to the empty drum and airborne rocket.
+Both renders use the same camera and ground anchor as the whole lot.
 """
 
 import math
@@ -16,8 +17,11 @@ import quarter_late
 from kit import cylinder, ring, sphere
 
 
-def _drum(p, m):
-    x, y = -0.44, -0.09
+SOCKET = (-0.44, -0.09)
+
+
+def _drum(p, m, loaded):
+    x, y = SOCKET
 
     def course(z, h, r, colour, tip=None):
         cylinder(r, h, (x, y, z + h / 2), m[colour], verts=48, radius_top=tip)
@@ -39,6 +43,27 @@ def _drum(p, m):
             p.block(x + 0.785 * u, y + 0.785 * v, 0.102, 0.113, 0.117, 0.268, m["dark_concrete"], a)
             p.block(x + 0.791 * u, y + 0.791 * v, 0.185, 0.114, 0.12, 0.089, m["team"], a)
 
+    if loaded:
+        _missile(p, m, x, y)
+
+    # The inside of the lid catches a crescent of daylight behind the drum.
+    tilt = math.radians(67)
+    rot = (tilt, 0, 0)
+    for r, h, offset, material in ((0.56, 0.12, 0, "steel"), (0.517, 0.04, 0.06, "olive"),
+                                    (0.44, 0.023, 0.08, "cladding"), (0.205, 0.052, 0.09, "steel")):
+        at = (x, 0.746 - offset * math.sin(tilt), 0.935 + offset * math.cos(tilt))
+        cylinder(r, h, at, m[material], verts=40, rot=rot)
+    ring(0.508, 0.018, (x, 0.66, 0.972), m["white"], rot=rot, segments=40)
+    for side in (-1, 1):
+        a = x + side * 0.387
+        p.block(a, 0.593, 0.132, 0.135, 0.225, 0.351, m["steel"])
+        p.rod((a, 0.436, 0.425), (a, 0.638, 0.95), 0.03, m["iron"])
+
+
+def _missile(p, m, x, y):
+    def course(z, h, r, colour, tip=None):
+        cylinder(r, h, (x, y, z + h / 2), m[colour], verts=48, radius_top=tip)
+
     # A broad band of team colour is visible even in the training portrait.
     course(0.49, 0.94, 0.217, "white")
     course(0.56, 0.18, 0.224, "steel")
@@ -55,18 +80,12 @@ def _drum(p, m):
         u, v = math.cos(a), math.sin(a)
         p.block(x + 0.218 * u, y + 0.218 * v, 1.046, 0.009, 0.062, 0.25, m["interior"], a)
 
-    # The inside of the lid catches a crescent of daylight behind the drum.
-    tilt = math.radians(67)
-    rot = (tilt, 0, 0)
-    for r, h, offset, material in ((0.56, 0.12, 0, "steel"), (0.517, 0.04, 0.06, "olive"),
-                                    (0.44, 0.023, 0.08, "cladding"), (0.205, 0.052, 0.09, "steel")):
-        at = (x, 0.746 - offset * math.sin(tilt), 0.935 + offset * math.cos(tilt))
-        cylinder(r, h, at, m[material], verts=40, rot=rot)
-    ring(0.508, 0.018, (x, 0.66, 0.972), m["white"], rot=rot, segments=40)
-    for side in (-1, 1):
-        a = x + side * 0.387
-        p.block(a, 0.593, 0.132, 0.135, 0.225, 0.351, m["steel"])
-        p.rod((a, 0.436, 0.425), (a, 0.638, 0.95), 0.03, m["iron"])
+
+def rocket():
+    p = quarter_late.Lot(True)
+    _missile(p, modern_air._mats(), *SOCKET)
+    p.finish()
+    building_finish.finish(bpy.context.scene)
 
 
 def _blockhouse(p, m):
@@ -102,14 +121,14 @@ def _blockhouse(p, m):
     sphere(0.024, (0.91, 0.75, 1.674), m["fuel_red"])
 
 
-def build():
+def build(loaded=True):
     p = quarter_late.Lot(True)
     m = modern_air._mats()
     models.dirt_patch(1.5, 1.5, seed=248, mat=m["apron"])
     for i in range(6):
         for j in range(6):
             p.block((i - 2.5) * 0.467, (j - 2.5) * 0.467, 0, 0.46, 0.46, 0.031, m["apron"])
-    _drum(p, m)
+    _drum(p, m, loaded)
     _blockhouse(p, m)
     mil.fence(p.mesh, m, [(-0.802, -1.35), (-1.353, -1.35), (-1.353, 1.35),
                           (1.351, 1.35), (1.351, -1.35), (0.576, -1.35)], h=0.27)

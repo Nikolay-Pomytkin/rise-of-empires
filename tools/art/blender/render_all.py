@@ -528,7 +528,7 @@ for _leader in leaders.LEADERS:
 
 # Things on the water cast no shadow on the ground (the game draws foam
 # where they meet the water instead).
-NO_SHADOW = {"fish", "fishing_boat", "warship", "heavy_warship"}
+NO_SHADOW = {"fish", "fishing_boat", "warship", "heavy_warship", "missile_rocket_modern"}
 
 
 # -----------------------------------------------------------------------------
@@ -1052,6 +1052,8 @@ def _register_air():
     import missile_silo
 
     STATIC["missile_silo"] = (missile_silo.build, (-1.56, -1.56, 0), (1.56, 1.56, 2.4), True)
+    STATIC["missile_silo_empty_modern"] = (partial(missile_silo.build, loaded=False), *STATIC["missile_silo"][1:])
+    STATIC["missile_rocket_modern"] = (missile_silo.rocket, *STATIC["missile_silo"][1:])
     PORTRAITS["missile_silo"] = (missile_silo.build, (0, 0, 0.85), 3.92, 23, True)
 
     for suffix, place in (("", industrial_air), ("_modern", modern_air)):

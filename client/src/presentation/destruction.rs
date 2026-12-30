@@ -11,12 +11,13 @@ use bevy::sprite_render::AlphaMode2d;
 use fracture::Fracture;
 use shared::{BuildingType, EntityId, EntityType, PlayerId};
 
-use super::{SimVisual, VisualMap};
+use super::{effect_step, SimVisual, VisualMap};
 use crate::fog::FogOfWar;
 use crate::game_state::GameState;
 use crate::input::SelectionState;
 use crate::iso::{grid_to_screen, TILE_W};
 use crate::overlays::TeamLayer;
+use crate::render::activity::{Colours, GunLayer};
 use crate::render::layers;
 use crate::render::pictures::{Cover, Covers};
 use crate::session::SimSession;
@@ -27,6 +28,13 @@ const FIRE: f32 = 0.50;
 const CRITICAL: f32 = 0.25;
 const FALL: f32 = 1.36;
 const CLEAR: f32 = 8.;
+
+/// The footing piles up under the first collapsing courses. Both the
+/// plinth and the projected diamond stay fixed as the debris settles.
+fn debris_alpha(t: f32) -> f32 {
+    let p = ((t - 0.12) / 0.33).clamp(0., 1.);
+    p * p * (3. - 2. * p) * ((CLEAR - t) / 2.).clamp(0., 1.)
+}
 
 #[derive(Default, Resource)]
 pub(super) struct DamageArt(Option<Handle<Image>>);
@@ -138,10 +146,9 @@ pub(super) fn scorch(
     mut elapsed: Local<f32>,
     state: Res<State<GameState>>,
     time: Res<Time>,
+    session: NonSend<SimSession>,
 ) {
-    if *state.get() == GameState::InGame {
-        *elapsed = (*elapsed + time.delta_secs()) % 1.7;
-    }
+    *elapsed = (*elapsed + effect_step(state.get(), &session, time.delta_secs())) % 1.7;
     let frame_no = (*elapsed * 32. / 1.7) as u32;
     let covers = covers.read();
     for (root, visual, anchor, mut structure, mut base, on_screen) in &mut buildings {
@@ -266,11 +273,16 @@ pub(crate) struct Remains {
     grid: Vec2,
     tiles: f32,
     owner: Option<PlayerId>,
+    replay_jump: Option<u32>,
 }
 
 #[derive(Component)]
 pub(super) enum Cloud {
     Dust,
+    Mount {
+        center: Vec2,
+        tilt: f32,
+    },
     Ember {
         start: Vec2,
         landing: f32,
@@ -288,6 +300,20 @@ impl Cloud {
                 }
                 sprite.rect = Some(frame(0, 256, ((t / FALL) * 32.) as u32));
             }
+            Self::Mount { center, tilt } => {
+                if t >= 0.62 {
+                    return false;
+                }
+                // The barrel and its paint have different crops. Rotate
+                // both centres around the same pivot at the foot of the gun.
+                let p = ((t - 0.1) / 0.4).clamp(0., 1.).powi(2);
+                let angle = p * tilt;
+                let at = Rot2::radians(angle) * center - Vec2::Y * (14. * p);
+                transform.translation.x = at.x;
+                transform.translation.y = at.y;
+                transform.rotation = Quat::from_rotation_z(angle);
+                sprite.color.set_alpha(((0.62 - t) / 0.20).clamp(0., 1.));
+            }
             Self::Ember {
                 start,
                 landing,
@@ -298,7 +324,7 @@ impl Cloud {
                 if t >= life {
                     return false;
                 }
-                let p = ((t - 0.05) / 0.43).clamp(0., 1.).powi(2);
+                let p = ((t - 0.18) / 0.48).clamp(0., 1.).powi(2);
                 transform.translation.x = start.x * (1. - p * 0.29);
                 transform.translation.y = start.y.lerp(landing, p);
                 let scale = (1. - 0.62 * p) * (1. - 0.28 * t / life);
@@ -349,6 +375,7 @@ pub(super) fn collapse(
     )>,
     team: Query<&Sprite, With<TeamLayer>>,
     plumes: Query<(&Sprite, &Transform), With<Plume>>,
+    guns: Query<(&Sprite, &Transform, &Visibility, Has<Colours>), With<GunLayer>>,
     fog: Option<Res<FogOfWar>>,
     selection: Res<SelectionState>,
     session: NonSend<SimSession>,
@@ -356,6 +383,13 @@ pub(super) fn collapse(
 ) {
     for (root, fall, transform, sprite, anchor, structure, children) in &fallen {
         commands.entity(root).despawn();
+        if session
+            .watching
+            .as_ref()
+            .is_some_and(|p| p.jump_to.is_some() || !in_play(&session))
+        {
+            continue;
+        }
         let p = fall.grid;
         if fog
             .as_deref()
@@ -386,9 +420,11 @@ pub(super) fn collapse(
                     grid: p,
                     tiles: width / TILE_W,
                     owner: fall.owner,
+                    replay_jump: session.watching.as_ref().map(|p| p.jumps),
                 },
                 Sprite {
                     image: sheet.clone(),
+                    color: Color::WHITE.with_alpha(0.),
                     rect: Some(frame(1536, 512, variant)),
                     custom_size: Some(Vec2::splat(width * 1.04)),
                     flip_x: fall.id.0 & 2 != 0,
@@ -401,7 +437,8 @@ pub(super) fn collapse(
             Cloud::Dust,
             Sprite {
                 image: sheet,
-                color: Color::WHITE.with_alpha(0.73),
+                // Keep the falling silhouette visible through the dust.
+                color: Color::WHITE.with_alpha(0.53),
                 rect: Some(frame(0, 256, 0)),
                 custom_size: Some(Vec2::splat(width * 1.35)),
                 ..default()
@@ -410,6 +447,32 @@ pub(super) fn collapse(
             Transform::from_xyz(0., 0., z + 0.001),
             ChildOf(rubble),
         ));
+        // Only inherit the last visible pose, never look up a target or
+        // let a late team mask appear by itself after the mount was lost.
+        if fall.kind == BuildingType::AntiAirGun {
+            let mounted = children
+                .into_iter()
+                .flatten()
+                .filter_map(|id| guns.get(*id).ok())
+                .filter(|(layer, _, shown, _)| {
+                    **shown != Visibility::Hidden
+                        && (layer.image.path().is_none()
+                            || server.is_loaded_with_dependencies(layer.image.id()))
+                });
+            if mounted.clone().any(|(_, _, _, paint)| !paint) {
+                for (layer, at, _, paint) in mounted {
+                    let center = at.translation.truncate();
+                    let tilt = if fall.id.0 & 1 == 0 { -1.05 } else { 1.05 };
+                    let depth = z + if paint { 0.00018 } else { 0.00016 };
+                    commands.spawn((
+                        Cloud::Mount { center, tilt },
+                        layer.clone(),
+                        Transform::from_translation(center.extend(depth)),
+                        ChildOf(rubble),
+                    ));
+                }
+            }
+        }
         // Fire descends with the roof. A few embers persist in the wreck.
         for (index, &id) in structure.fires.iter().enumerate() {
             let Ok((flame, at)) = plumes.get(id) else {
@@ -478,6 +541,7 @@ pub(super) fn settle(
     mut commands: Commands,
     state: Res<State<GameState>>,
     time: Res<Time>,
+    session: NonSend<SimSession>,
     selection: Res<SelectionState>,
     fog: Option<Res<FogOfWar>>,
     mut ruins: Query<(Entity, &mut Remains, &mut Sprite, Option<&Children>)>,
@@ -486,15 +550,13 @@ pub(super) fn settle(
     pieces: Query<(&Fracture, &Mesh2d)>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
-    let dt = if *state.get() == GameState::InGame {
-        time.delta_secs()
-    } else {
-        0.
-    };
+    let dt = effect_step(state.get(), &session, time.delta_secs());
+    let replay_jump = session.watching.as_ref().map(|p| p.jumps);
     for (entity, mut ruin, mut rubble, children) in &mut ruins {
         ruin.elapsed += dt;
         let t = ruin.elapsed;
         if t >= CLEAR
+            || replay_jump != ruin.replay_jump
             || additions.iter().any(|(building, lot, at)| {
                 let grid = crate::iso::screen_to_grid(at.translation.truncate());
                 building.revealed
@@ -513,7 +575,7 @@ pub(super) fn settle(
             commands.entity(entity).despawn();
             continue;
         }
-        let alpha = ((CLEAR - t) / 2.).clamp(0., 1.);
+        let alpha = debris_alpha(t);
         if rubble.color.alpha() != alpha {
             rubble.color.set_alpha(alpha);
         }
@@ -611,8 +673,7 @@ mod tests {
         assert!(hit.y >= 26. && hit.x < 29.);
     }
 
-    #[test]
-    fn damage_repairs_redraw_fog_and_debris_lifetime() {
+    fn scene() -> App {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
             .init_asset::<Image>()
@@ -625,6 +686,149 @@ mod tests {
             .insert_resource(State::new(GameState::InGame))
             .add_message::<WorldSound>()
             .insert_non_send(SimSession::default());
+        app
+    }
+
+    #[test]
+    fn a_turning_gun_falls_with_its_trim_and_never_leaves_a_floating_mask() {
+        for visible in [true, false] {
+            let mut app = scene();
+            let w = app.world_mut();
+            let pit = w
+                .spawn((
+                    Falling {
+                        grid: Vec2::ZERO,
+                        owner: Some(PlayerId(1)),
+                        kind: BuildingType::AntiAirGun,
+                        id: EntityId(14),
+                    },
+                    Sprite {
+                        custom_size: Some(Vec2::splat(128.)),
+                        ..default()
+                    },
+                    Transform::default(),
+                    Anchor::CENTER,
+                    Structure::new(2),
+                ))
+                .id();
+            let colors = [Color::WHITE, Color::srgb(0.8, 0.2, 0.1)];
+            let cells = [frame(0, 128, 3), frame(0, 128, 8)];
+            let centers = [Vec2::new(7.667, 29.333), Vec2::new(7., 29.5)];
+            for i in 0..2 {
+                let mut layer = w.spawn((
+                    Sprite {
+                        color: colors[i],
+                        rect: Some(cells[i]),
+                        ..default()
+                    },
+                    GunLayer,
+                    Transform::from_translation(centers[i].extend(0.)),
+                    if visible || i == 1 {
+                        Visibility::Inherited
+                    } else {
+                        Visibility::Hidden
+                    },
+                    ChildOf(pit),
+                ));
+                if i == 1 {
+                    layer.insert(Colours);
+                }
+            }
+            w.run_system_once(collapse).unwrap();
+            let mut layers = w.query::<(&Cloud, &Sprite, &Transform)>();
+            let mut count = 0;
+            for (cloud, sprite, at) in layers.iter(w) {
+                if let Cloud::Mount { .. } = cloud {
+                    let i = usize::from(sprite.color == colors[1]);
+                    assert_eq!(sprite.rect, Some(cells[i]));
+                    assert_eq!(at.translation.truncate(), centers[i]);
+                    count += 1;
+                }
+            }
+            assert_eq!(count, if visible { 2 } else { 0 });
+            if visible {
+                w.resource_mut::<Time>()
+                    .advance_by(Duration::from_secs_f32(0.35));
+                w.run_system_once(settle).unwrap();
+                let mut positions = [Vec2::ZERO; 2];
+                for (cloud, sprite, at) in layers.iter(w) {
+                    if let Cloud::Mount { .. } = cloud {
+                        let i = usize::from(sprite.color == colors[1]);
+                        positions[i] = at.translation.truncate();
+                        assert_ne!(at.rotation, Quat::IDENTITY);
+                        assert!(positions[i].y < centers[i].y);
+                    }
+                }
+                let gap = centers[0].distance(centers[1]);
+                assert!((positions[0].distance(positions[1]) - gap).abs() < 0.001);
+                w.run_system_once(settle).unwrap();
+                assert!(layers
+                    .iter(w)
+                    .all(|(cloud, ..)| !matches!(cloud, Cloud::Mount { .. })));
+            }
+        }
+    }
+
+    #[test]
+    fn a_replay_freezes_speeds_and_drops_old_debris_on_a_jump() {
+        let mut app = scene();
+        let w = app.world_mut();
+        w.non_send_mut::<SimSession>()
+            .start_replay(crate::replay::Watch {
+                replay: protocol::replay::Replay {
+                    game_version: env!("CARGO_PKG_VERSION").to_owned(),
+                    seed: 7,
+                    tick_rate: 20,
+                    setup: shared::SkirmishSetup::against_ai(1, shared::AiDifficulty::Easy),
+                    orders: vec![],
+                    hashes: vec![],
+                    end_tick: 100,
+                },
+                humans: vec![],
+                viewer: PlayerId(1),
+                entry: protocol::history::MatchId::from_random(1),
+            });
+        let ruin = w
+            .spawn((
+                Remains {
+                    elapsed: 0.,
+                    grid: Vec2::ZERO,
+                    tiles: 2.,
+                    owner: Some(PlayerId(1)),
+                    replay_jump: Some(0),
+                },
+                Sprite::default(),
+            ))
+            .id();
+        let update = |w: &mut World, paused: bool, jumps: u32| {
+            let mut session = w.non_send_mut::<SimSession>();
+            let replay = session.watching.as_mut().unwrap();
+            replay.paused = paused;
+            replay.speed = 2;
+            replay.jumps = jumps;
+            w.resource_mut::<Time>()
+                .advance_by(Duration::from_millis(125));
+            w.run_system_once(settle).unwrap();
+            w.get::<Remains>(ruin).map(|r| r.elapsed)
+        };
+        assert_eq!(update(w, false, 0), Some(0.25));
+        assert_eq!(update(w, true, 0), Some(0.25));
+        assert_eq!(update(w, true, 1), None);
+    }
+
+    #[test]
+    fn debris_accumulates_after_the_first_impact_and_clears_gradually() {
+        assert_eq!(debris_alpha(0.), 0.);
+        assert_eq!(debris_alpha(0.1), 0.);
+        assert!(debris_alpha(0.2) < debris_alpha(0.35));
+        assert_eq!(debris_alpha(0.5), 1.);
+        assert_eq!(debris_alpha(CLEAR - 1.), 0.5);
+        assert_eq!(debris_alpha(CLEAR), 0.);
+    }
+
+    #[test]
+    fn damage_repairs_redraw_fog_and_debris_lifetime() {
+        let mut app = scene();
         let w = app.world_mut();
         let image = w.resource_mut::<Assets<Image>>().add(Image::default());
         let opaque = Cover::of(&[255; 64 * 64 * 4], UVec2::splat(64));
@@ -722,15 +926,7 @@ mod tests {
 
     #[test]
     fn a_collapse_is_heard_once_when_the_ruin_is_in_sight_and_play_advanced() {
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
-            .init_asset::<Image>()
-            .init_resource::<Assets<Mesh>>()
-            .init_resource::<Assets<ColorMaterial>>()
-            .init_resource::<DamageArt>()
-            .init_resource::<SelectionState>()
-            .add_message::<WorldSound>()
-            .insert_non_send(SimSession::default());
+        let mut app = scene();
         let w = app.world_mut();
         let play = |w: &mut World, before: u64, now: u64| {
             let mut session = w.non_send_mut::<SimSession>();

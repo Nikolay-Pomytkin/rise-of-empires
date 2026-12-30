@@ -28,13 +28,15 @@ import bevy_render::color_operations::linear_rgb_to_oklab;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var coast: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var coast_sampler: sampler;
 // (how far the cut-off wanders either way, in coast-field units; the size
-// of its broad wander, in tiles; its fine raggedness; wave seconds for sand)
+// of its broad wander, in tiles; its fine raggedness; unused)
 @group(constants::MATERIAL_BIND_GROUP) @binding(5) var<uniform> wander: vec4<f32>;
 // (1 with the scenery setting on, else 0; how much the waves wet this layer:
 // 1 for sand, 0 for grass; lighting enabled; biome or -1 for a stand-in)
 @group(constants::MATERIAL_BIND_GROUP) @binding(6) var<uniform> look: vec4<f32>;
 // Riverbank influence, shared with the water pass.
 @group(constants::MATERIAL_BIND_GROUP) @binding(7) var currents: texture_2d<f32>;
+// Shared with water.wesl. Match seconds, daylight, horizontal sun, depth range.
+@group(constants::MATERIAL_BIND_GROUP) @binding(8) var<uniform> tide: vec4<f32>;
 
 // The second sample's scale, and how big the patches are in which it shows,
 // in tiles. It is also turned by about 37 degrees ([`turn`]).
@@ -103,7 +105,7 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     var wet = 0.0;
     var wash = 0.0;
     if look.x*look.y > 0.5 && land < 0.73 {
-        let phase = arrival(grid,field.a,wander.w);
+        let phase = arrival(grid,field.a,tide.x);
         wash = 0.023*sin(6.2831853*phase)*(1.-river);
         // A thin skin of water darkens the beach. The higher wet mark
         // trails the crest while the water below it is drawing back.

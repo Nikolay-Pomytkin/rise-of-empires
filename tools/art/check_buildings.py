@@ -41,6 +41,9 @@ def check(assets):
         portrait = re.sub(r"^dockyard_[np][xz]", "dockyard", name)
         # An emplacement is drawn without its gun, and is told by the whole.
         portrait = portrait.replace("anti_air_gun_pit", "anti_air_gun")
+        # The empty pad shares the silo's portrait during launch.
+        if name == "missile_silo_empty_modern":
+            portrait = "missile_silo"
         if name.startswith("farm"):
             portrait = re.sub(r"^farm_(growing|tilled|sprouting|harvested|pigs)", "farm", name)
             anchor = re.search(r"anchor: \(([^)]+)\)", line).group(1)

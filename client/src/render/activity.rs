@@ -21,6 +21,9 @@ use crate::presentation::SimVisual;
 use crate::session::{SimSession, DEFAULT_TICK_RATE};
 use crate::settings::Settings;
 
+mod drill;
+use drill::{Drill, Order};
+
 #[derive(serde::Deserialize)]
 struct Clip {
     image: String,
@@ -81,6 +84,7 @@ pub(crate) struct Activity {
     layers: Vec<Entity>,
     /// The way a gun points.
     heading: f32,
+    drill: Drill,
 }
 
 impl Activity {
@@ -93,6 +97,7 @@ impl Activity {
             clips,
             layers: Vec::new(),
             heading: AT_REST,
+            drill: Drill::default(),
         })
     }
 
@@ -111,6 +116,10 @@ impl Activity {
 /// the size of its building's whole picture.
 #[derive(Component)]
 pub(crate) struct Colours;
+
+/// Aiming insets (the barrel and its paint) fall with the gun pit.
+#[derive(Component)]
+pub(crate) struct GunLayer;
 
 /// `from` turned toward `to`, by `most` at the most and the shorter way
 /// round.
@@ -135,11 +144,17 @@ fn training(
     owner: Option<PlayerId>,
     viewer: PlayerId,
     queue: Option<&ProductionQueueState>,
-) -> bool {
-    owner == Some(viewer)
-        && queue
-            .and_then(|q| q.items.first())
-            .is_some_and(|item| matches!(item.kind, QueueKind::Unit(_)))
+) -> Order {
+    if owner != Some(viewer) {
+        Order::Hidden
+    } else if queue
+        .and_then(|q| q.items.first())
+        .is_some_and(|item| matches!(item.kind, QueueKind::Unit(_)))
+    {
+        Order::Train
+    } else {
+        Order::Dismiss
+    }
 }
 
 #[allow(clippy::type_complexity)]
@@ -166,6 +181,7 @@ pub(super) fn animate(
     let tick = world.tick * u64::from(DEFAULT_TICK_RATE) / u64::from(session.tick_rate.max(1));
     for (root, visual, base, visibility, view, mut activity) in &mut roots {
         if !settings.scenery && !activity.aims() {
+            activity.drill = Drill::default();
             for child in activity.layers.drain(..) {
                 commands.entity(child).despawn();
             }
@@ -179,21 +195,35 @@ pub(super) fn animate(
         if !view.get() && first && !mount {
             continue;
         }
-        let active = visual.revealed
-            && *visibility != Visibility::Hidden
-            && base.color.alpha() >= 0.999
-            && (visual.kind != EntityType::Building(BuildingType::Barracks)
-                || world
+        let mut active =
+            visual.revealed && *visibility != Visibility::Hidden && base.color.alpha() >= 0.999;
+        let mut trainees = None;
+        if visual.kind == EntityType::Building(BuildingType::Barracks) {
+            // Only the owner may see a final step after the queue clears.
+            // Fog, leaving the view and ownership changes hide it at once.
+            let order = if active && view.get() {
+                world
                     .entities
                     .binary_search_by_key(&visual.sim_id, |e| e.id)
-                    .is_ok_and(|i| {
+                    .map_or(Order::Hidden, |i| {
                         let lot = &world.entities[i];
                         training(
                             lot.owner,
                             selection.active_player,
                             lot.production_queue.as_ref(),
                         )
-                    }));
+                    })
+            } else {
+                Order::Hidden
+            };
+            let layer = activity.layers.first().copied();
+            trainees = activity.drill.sample(tick, visual.sim_id.0, order, || {
+                layer
+                    .and_then(|child| layers.get(child).ok())
+                    .is_some_and(|(sprite, _)| server.is_loaded(sprite.image.id()))
+            });
+            active = trainees.is_some();
+        }
         if !active && !mount {
             for &child in &activity.layers {
                 if let Ok((_, mut shown)) = layers.get_mut(child) {
@@ -205,6 +235,9 @@ pub(super) fn animate(
         if !view.get() && !mount {
             continue;
         }
+        let tint = trainees.map_or(base.color, |pose| {
+            base.color.with_alpha(base.color.alpha() * pose.alpha)
+        });
         let clips = activity.clips;
         if activity.aims() && *state.get() == GameState::InGame {
             if let Some(way) = aim(world, visual.sim_id) {
@@ -228,7 +261,9 @@ pub(super) fn animate(
                 .0
                 .wrapping_mul(37)
                 .wrapping_add(index as u64 * 19);
-            let rect = Some(if aims {
+            let rect = Some(if let Some(pose) = trainees {
+                clip.cell_rect(pose.frame)
+            } else if aims {
                 clip.toward(activity.heading)
             } else {
                 clip.rect(tick, seed)
@@ -236,6 +271,11 @@ pub(super) fn animate(
             if let Some(&child) = activity.layers.get(index) {
                 if let Ok((mut sprite, mut shown)) = layers.get_mut(child) {
                     shown.set_if_neq(Visibility::Inherited);
+                    // An inset includes part of the surrounding walls or
+                    // paving. Keep it as sooty as its parent, even on repair.
+                    if !colours && sprite.color != tint {
+                        sprite.color = tint;
+                    }
                     if sprite.rect != rect {
                         sprite.rect = rect;
                     }
@@ -256,11 +296,7 @@ pub(super) fn animate(
                 (true, false) => 0.000012,
                 (true, true) => 0.000014,
             };
-            let tint = if colours {
-                team_tint(owner())
-            } else {
-                Color::WHITE
-            };
+            let tint = if colours { team_tint(owner()) } else { tint };
             let mut child = commands.spawn((
                 Sprite {
                     image,
@@ -279,6 +315,9 @@ pub(super) fn animate(
             ));
             if colours {
                 child.insert(Colours);
+            }
+            if aims {
+                child.insert(GunLayer);
             }
             let child = child.id();
             activity.layers.push(child);
@@ -335,16 +374,19 @@ mod tests {
             .set_alpha(0.8);
         app.update();
         assert!(app.world().get::<Activity>(root).unwrap().layers.is_empty());
-        app.world_mut()
-            .get_mut::<Sprite>(root)
-            .unwrap()
-            .color
-            .set_alpha(1.0);
+        let soot = Color::srgb(0.72, 0.64, 0.60);
+        app.world_mut().get_mut::<Sprite>(root).unwrap().color = soot;
         app.update();
         let child = app.world().get::<Activity>(root).unwrap().layers[0];
+        assert_eq!(app.world().get::<Sprite>(child).unwrap().color, soot);
         let pose = |app: &App| app.world().get::<Sprite>(child).unwrap().rect.unwrap();
         let first = pose(&app);
+        app.world_mut().get_mut::<Sprite>(root).unwrap().color = Color::WHITE;
         app.update();
+        assert_eq!(
+            app.world().get::<Sprite>(child).unwrap().color,
+            Color::WHITE
+        );
         assert_eq!(first, pose(&app));
         app.world_mut()
             .non_send_mut::<SimSession>()
@@ -416,6 +458,7 @@ mod tests {
             let activity = app.world().get::<Activity>(root).unwrap();
             assert_eq!(activity.layers.len(), 2, "itself and its owner's colours");
             let look = |layer: Entity| {
+                assert!(app.world().get::<GunLayer>(layer).is_some());
                 let shown = app.world().get::<Visibility>(layer).unwrap();
                 let sprite = app.world().get::<Sprite>(layer).unwrap();
                 (*shown != Visibility::Hidden, sprite.rect.unwrap())
@@ -462,21 +505,24 @@ mod tests {
             items: vec![],
             rally: None,
         };
-        assert!(!training(Some(owner), owner, None));
-        assert!(!training(Some(owner), owner, Some(&queue)));
+        assert_eq!(training(Some(owner), owner, None), Order::Dismiss);
+        assert_eq!(training(Some(owner), owner, Some(&queue)), Order::Dismiss);
         let item = |kind| QueueItem {
             kind,
             ticks_remaining: 10,
             total_ticks: 50,
         };
         queue.items.push(item(QueueKind::Unit(UnitType::Infantry)));
-        assert!(training(Some(owner), owner, Some(&queue)));
-        assert!(!training(Some(owner), PlayerId(2), Some(&queue)));
-        assert!(!training(None, owner, Some(&queue)));
+        assert_eq!(training(Some(owner), owner, Some(&queue)), Order::Train);
+        assert_eq!(
+            training(Some(owner), PlayerId(2), Some(&queue)),
+            Order::Hidden
+        );
+        assert_eq!(training(None, owner, Some(&queue)), Order::Hidden);
         queue
             .items
             .insert(0, item(QueueKind::Research("drill".into())));
-        assert!(!training(Some(owner), owner, Some(&queue)));
+        assert_eq!(training(Some(owner), owner, Some(&queue)), Order::Dismiss);
     }
 
     #[test]
@@ -520,6 +566,11 @@ mod tests {
     fn animation_cells_loop_without_spilling_into_the_gutter() {
         for (name, clips) in catalog() {
             assert!(!clips.is_empty(), "{name}");
+            if name.starts_with("barracks") {
+                assert_eq!(clips.len(), 1);
+                assert_eq!(clips[0].frames, drill::FRAMES);
+                assert_eq!(clips[0].ticks, drill::FRAMES);
+            }
             for clip in clips {
                 assert!(clip.columns > 0 && clip.ticks >= clip.frames && clip.frames > 1);
                 let first = clip.rect(0, 0);

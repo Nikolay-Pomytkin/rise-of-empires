@@ -29,7 +29,7 @@ SUBJECTS = sorted(
     key
     for key in render_all.STATIC
     if not key.startswith(("university_class_", "rare_"))
-    and key not in ("fish", "stone_quarry", "oil_seep")
+    and key not in ("fish", "stone_quarry", "oil_seep", "missile_rocket_modern")
 )
 
 # Light glass and paper selectively. Dark panes between lit ones preserve

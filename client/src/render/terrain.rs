@@ -34,7 +34,7 @@ use crate::iso::grid_to_screen;
 /// Chunk side, in tiles.
 const CHUNK: i32 = 32;
 /// Water this many tiles or more from land is drawn at full depth.
-const DEPTH_TILES: f32 = 7.0;
+pub(super) const DEPTH_TILES: f32 = 7.0;
 /// Each blur pass of the biome weights reaches this many tiles to either
 /// side. Biomes blend over about `2 * BLEND_PASSES * BLEND_RADIUS + 1` tiles.
 const BLEND_RADIUS: i64 = 2;
@@ -208,6 +208,7 @@ fn current_image(map: &GameMap) -> Image {
 /// blurred over a few tiles ([`COAST_BLUR`]). Off the map is water. Read
 /// with linear filtering between tile centres and cut at a threshold, it
 /// draws the coast as smooth curves.
+#[derive(Resource)]
 pub struct CoastField {
     half: i32,
     side: usize,
@@ -241,6 +242,14 @@ impl CoastField {
             return 0.0;
         }
         self.land[row as usize * self.side + col as usize]
+    }
+
+    /// Sample the same smooth waterline as the bilinear terrain texture.
+    pub(crate) fn coverage(&self, grid: Vec2) -> f32 {
+        let IVec2 { x, y } = grid.floor().as_ivec2();
+        let t = grid - grid.floor();
+        let row = |z| self.tile(x, z) * (1.0 - t.x) + self.tile(x + 1, z) * t.x;
+        row(y) * (1.0 - t.y) + row(y + 1) * t.y
     }
 
     /// Whether the whole of tile (x, z) reads more than `level` from the
@@ -679,15 +688,14 @@ pub fn spawn_terrain_chunks(
                     let on = if scenery { 1.0 } else { 0.0 };
                     let material = match layer {
                         TerrainLayer::Water => {
-                            LookMaterial::Water(water_materials.add(super::WaterMaterial {
+                            LookMaterial::Water(water_materials.add(super::WaterLayer {
                                 ripples: texture,
                                 currents: currents.clone(),
-                                tide: Vec4::new(0., 1., 0., biome as u8 as f32),
                                 params: Vec4::new(
                                     art.terrain.tiles,
                                     map.half() as f32,
                                     on,
-                                    DEPTH_TILES,
+                                    biome as u8 as f32,
                                 ),
                                 coast: coast_image.clone(),
                             }))
@@ -703,7 +711,7 @@ pub fn spawn_terrain_chunks(
                             } else {
                                 Vec4::new(0.0, 1.0, 0.0, 0.0)
                             };
-                            LookMaterial::Land(land_materials.add(super::LandMaterial {
+                            LookMaterial::Land(land_materials.add(super::LandLayer {
                                 params: Vec4::new(art.terrain.tiles, map.half() as f32, from, to),
                                 ground: texture,
                                 coast: coast_image.clone(),
@@ -894,6 +902,7 @@ pub fn spawn_terrain_chunks(
         }
         z0 += CHUNK;
     }
+    commands.insert_resource(coast);
     spawned
 }
 
