@@ -455,21 +455,21 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
             }
         }, 100);
 
-        // Ask automatically on the first click or key press. If the browser
-        // drops full screen (e.g. Alt+Tab) or the player leaves it, only the
-        // corner button, Graphics setting or F11 should bring it back.
-        let firstGesture = true;
+        // Start every visit in full screen on the first click or key press
+        // the browser allows. Once out, only the corner button, Graphics
+        // setting or F11 should bring it back.
+        let startFullscreen = true;
         let changingFullscreen = false;
         let escWithFullscreen = false;
         async function setFullscreen(enabled, automatic = false) {
-            if (changingFullscreen) return;
-            firstGesture = false;
+            if (changingFullscreen || (enabled && !document.fullscreenEnabled)) return;
+            startFullscreen = false;
             if (enabled === Boolean(document.fullscreenElement)) return;
             changingFullscreen = true;
             try {
                 if (!enabled) {
                     await document.exitFullscreen();
-                } else if (document.fullscreenEnabled) {
+                } else {
                     await document.documentElement.requestFullscreen({
                         navigationUI: 'hide',
                         // Firefox reads this option if it supports keeping Esc
@@ -483,7 +483,7 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
             } catch {
                 // Only retry an initial gesture the browser didn't accept.
                 // A refused toggle must never hijack the next game click.
-                firstGesture = automatic && !document.fullscreenElement;
+                startFullscreen = automatic && !document.fullscreenElement;
             } finally {
                 changingFullscreen = false;
             }
@@ -495,7 +495,7 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
         // on Windows. Listen after the sound's capture handler since asking
         // for full screen uses up Safari's user activation.
         window.addEventListener('pointerup', event => {
-            if (firstGesture && event.target !== retry) setFullscreen(true, true);
+            if (startFullscreen && event.target !== retry) setFullscreen(true, true);
         });
         const MODIFIERS = ['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Fn'];
         window.addEventListener('keydown', event => {
@@ -505,7 +505,7 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
                 if (!document.fullscreenEnabled && !document.fullscreenElement) return;
                 event.preventDefault();
                 if (!event.repeat) setFullscreen(!document.fullscreenElement);
-            } else if (firstGesture && !event.repeat && event.key !== 'Escape' && !MODIFIERS.includes(event.key)) {
+            } else if (startFullscreen && !event.repeat && event.key !== 'Escape' && !MODIFIERS.includes(event.key)) {
                 setFullscreen(true, true);
             }
         });

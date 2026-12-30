@@ -174,6 +174,22 @@ test("full screen is asked for when the first click is over, so the page stays p
   assert.equal(browser.asked, 1, "a player who left it stays out");
 });
 
+test("fullscreen defaults on for the first eligible gesture, even if initially unavailable", async () => {
+  const b = open();
+  b.document.fullscreenEnabled = false;
+  await b.press("pointerup");
+  assert.equal(b.asked, 0);
+  b.document.fullscreenEnabled = true;
+  await b.press("focus");
+  await b.press("keydown", "Alt");
+  assert.equal(b.asked, 0);
+  await b.press("keydown", "Enter");
+  assert.equal(b.document.fullscreenElement, b.page);
+  await b.press("keydown", "F11");
+  await b.press("pointerup");
+  assert.equal(b.document.fullscreenElement, null, "a normal click shouldn't undo F11");
+});
+
 test("after the browser drops full screen, only a deliberate request restores it", async () => {
   const b = open({ lock: true });
   await b.press("pointerup");
