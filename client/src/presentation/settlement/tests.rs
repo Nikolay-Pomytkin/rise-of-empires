@@ -40,7 +40,10 @@ impl Scene {
             .insert_resource(State::new(GameState::InGame))
             .insert_resource(FogOfWar::new(4, Handle::default(), Handle::default()))
             .add_systems(Startup, load_art_assets);
-        app.update();
+        // Only run startup. This fixture provides the images itself and
+        // has no PNG loader, so pumping asset events would report a
+        // delayed mask as a permanent failure.
+        app.world_mut().run_schedule(Startup);
         let mut session = SimSession::default();
         session.start_skirmish(
             DEFAULT_TICK_RATE,
@@ -199,6 +202,34 @@ fn the_merchant_assembles_stock_then_roof_without_losing_selection() {
     assert!(parts
         .into_iter()
         .all(|id| scene.app.world().get_entity(id).is_err()));
+}
+
+#[test]
+fn an_age_change_does_not_restart_a_camp_or_show_the_merchant_again() {
+    let mut scene = Scene::new();
+    scene.merchant();
+    let root = scene.show(0).root;
+    scene.show(1);
+    scene.show(121);
+    let alpha = scene.alpha(root);
+    assert!(alpha < 0.1);
+    scene.snapshot.players[0] = scene_player(ME, "industrial_age");
+    for tick in [122, 130] {
+        assert_eq!(scene.show(tick).root, root);
+        assert!(scene.alpha(root) <= alpha);
+        assert!(scene.app.world().get::<Project>(root).is_some());
+    }
+    scene.load(CAMP_ART, 3);
+    scene.show(131);
+    assert!(scene.alpha(root) <= alpha);
+    scene.snapshot.entities[0]
+        .merchant
+        .as_mut()
+        .unwrap()
+        .deployed = true;
+    let camp = scene.show(161);
+    assert!(camp.camped);
+    assert_eq!(camp.era, 3);
 }
 
 #[test]

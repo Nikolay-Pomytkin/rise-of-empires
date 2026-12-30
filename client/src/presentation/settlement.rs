@@ -252,6 +252,7 @@ pub(super) struct Staging<'w, 's> {
     >,
     pub fields: Query<'w, 's, &'static crate::crops::FarmCrops>,
     images: Res<'w, Assets<Image>>,
+    server: Option<Res<'w, AssetServer>>,
 }
 
 impl Staging<'_, '_> {
@@ -304,11 +305,17 @@ impl Staging<'_, '_> {
         let now = (before as f64 + (tick - before) as f64 * f64::from(session.alpha.clamp(0., 1.)))
             / f64::from(session.tick_rate.max(1));
         let deployed = super::camped(entity);
+        let name = match job {
+            Job::Camp(..) => CAMP_ART,
+            Job::City(name) => name,
+        };
+        // Finish the parts already on the ground across an age advance.
+        // The normal redraw will use the new era's completed sprite.
         if self
             .projects
             .get(link.root)
             .ok()
-            .is_none_or(|old| old.job != job || old.era != era || now < old.start)
+            .is_none_or(|old| old.job != job || now < old.start)
         {
             self.clear(commands, link.root);
             if matches!(job, Job::Camp(..)) && !deployed {
@@ -319,10 +326,6 @@ impl Staging<'_, '_> {
                     return None;
                 }
             }
-            let name = match job {
-                Job::Camp(..) => CAMP_ART,
-                Job::City(name) => name,
-            };
             let look = art.cultured_sprite(name, culture, era)?;
             let initial = Pose {
                 body: 1.,
@@ -333,7 +336,7 @@ impl Staging<'_, '_> {
             let target_pick = look
                 .pick
                 .unwrap_or_else(|| super::sprite_pick_rect(look.size, look.anchor));
-            if !look.ready(&self.images) {
+            if !look.ready(&self.images, self.server.as_deref()) {
                 // Leave the last good picture up while its replacement loads.
                 return Some(initial);
             }
@@ -390,7 +393,12 @@ impl Staging<'_, '_> {
         if redraw && visual.pick != project.target_pick {
             visual.pick = project.target_pick;
         }
-        if p >= 1. {
+        if p >= 1.
+            && (project.era == era
+                || art
+                    .cultured_sprite(name, culture, era)
+                    .is_some_and(|look| look.ready(&self.images, self.server.as_deref())))
+        {
             return None; // Normal redraw retires the entire old hierarchy.
         }
         for &part in &project.parts {

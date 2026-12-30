@@ -225,14 +225,13 @@ pub struct ArtSprite {
 }
 
 impl ArtSprite {
-    /// Keep both halves of an incoming sprite together across a fade.
-    pub(crate) fn ready(&self, images: &Assets<Image>) -> bool {
+    /// Wait for team paint during the fade. A failed mask should not
+    /// prevent a loaded base from replacing the old sprite indefinitely.
+    pub(crate) fn ready(&self, images: &Assets<Image>, server: Option<&AssetServer>) -> bool {
         images.contains(self.layers.base.id())
-            && self
-                .layers
-                .team
-                .as_ref()
-                .is_none_or(|h| images.contains(h.id()))
+            && self.layers.team.as_ref().is_none_or(|h| {
+                images.contains(h.id()) || server.is_some_and(|s| s.load_state(h.id()).is_failed())
+            })
     }
 
     /// Height of the image above its ground anchor, in world pixels.
@@ -3170,6 +3169,45 @@ mod tests {
             .add_systems(Startup, load_art_assets);
         app.update();
         app
+    }
+
+    #[test]
+    fn a_failed_mask_releases_the_base_but_a_missing_base_never_draws() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<Image>();
+        let server = app.world().resource::<AssetServer>().clone();
+        let team =
+            server.add_async::<Image, _>(async { Err(std::io::Error::other("missing mask")) });
+        let mask = team.id();
+        let base = app
+            .world_mut()
+            .resource_mut::<Assets<Image>>()
+            .add(Image::default());
+        let look = ArtSprite {
+            layers: Layered {
+                base,
+                team: Some(team),
+                silhouette: None,
+            },
+            size: Vec2::ONE,
+            anchor: Anchor::default(),
+            footprint: 1.,
+            pick: None,
+            texels: Vec2::ONE,
+        };
+        assert!(!look.ready(app.world().resource(), Some(&server)));
+        let start = std::time::Instant::now();
+        while !server.load_state(mask).is_failed() {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            app.update();
+            std::thread::yield_now();
+        }
+        assert!(look.ready(app.world().resource(), Some(&server)));
+        app.world_mut()
+            .resource_mut::<Assets<Image>>()
+            .remove(look.layers.base.id());
+        assert!(!look.ready(app.world().resource(), Some(&server)));
     }
 
     #[test]

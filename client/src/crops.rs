@@ -172,6 +172,7 @@ fn growth(dt: f32, working: u32, slots: u32) -> f32 {
 pub fn grow_crops(
     mut commands: Commands,
     images: Res<Assets<Image>>,
+    server: Option<Res<AssetServer>>,
     time: Res<Time>,
     state: Res<State<GameState>>,
     session: NonSend<SimSession>,
@@ -223,7 +224,7 @@ pub fn grow_crops(
             if !crops.pen_shown {
                 if let Some(look) = art
                     .cultured_sprite(FARM_PIGS_ART, crops.culture, crops.era)
-                    .filter(|look| look.ready(&images))
+                    .filter(|look| look.ready(&images, server.as_deref()))
                 {
                     sprite.image = look.layers.base.clone();
                     if let Some(team) = &look.layers.team {
@@ -286,7 +287,7 @@ pub fn grow_crops(
         };
         let next = if fade > 0. {
             art.cultured_sprite(name, crops.culture, crops.era)
-                .filter(|look| !pigs || look.ready(&images))
+                .filter(|look| !pigs || look.ready(&images, server.as_deref()))
         } else {
             None
         };
