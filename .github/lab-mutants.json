@@ -1,0 +1,3 @@
+[
+ {"name":"collapse simultaneous fire into flak","file":"client/src/session/naval.rs","old":"flak: shot.flak,","new":"flak: true,","tests":"client destroyer_volleys churruca_fires"}
+]

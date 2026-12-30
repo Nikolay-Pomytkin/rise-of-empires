@@ -349,6 +349,7 @@ pub struct SimWorld {
     /// ([`GameCommand::Exchange`](shared::GameCommand::Exchange)).
     pub market: shared::MarketPrices,
     pub missiles: shared::Missiles,
+    pub naval_fire: Vec<shared::NavalShot>,
 }
 
 impl SimWorld {

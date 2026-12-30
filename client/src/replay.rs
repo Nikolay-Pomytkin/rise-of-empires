@@ -235,6 +235,11 @@ impl SimSession {
         let mut before = None;
         let mut ran = 0;
         for tick in 0..ticks {
+            if tick > 0 {
+                if let Some(world) = self.runtime.as_ref().and_then(|r| r.get_snapshot()) {
+                    self.naval_fire.observe(world, self.current.as_ref());
+                }
+            }
             if ticks > 1 && tick + 1 == ticks {
                 before = self
                     .runtime

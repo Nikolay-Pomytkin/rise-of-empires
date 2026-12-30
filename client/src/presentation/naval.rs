@@ -3,10 +3,53 @@
 use std::f32::consts::TAU;
 
 use super::locomotion::{angle_delta, beat_offset, SECTOR_HYSTERESIS};
+use super::{strikes, CitizenAnim, CitizenVisual};
 use crate::render::SheetAnim;
+use bevy::prelude::Vec2;
+use shared::EntityId;
 
 #[cfg(test)]
 mod tests;
+
+/// The Churruca's attack sheet includes the bow flash. A passing plane
+/// must never turn the ship, fire that gun or interrupt its recoil.
+pub(super) fn broadside(
+    ship: &CitizenVisual,
+    attack: &SheetAnim,
+    battle: &strikes::View<'_>,
+    id: EntityId,
+    shown: Vec2,
+    live: bool,
+) -> strikes::Pose {
+    let surface = battle
+        .session
+        .naval_fire
+        .0
+        .iter()
+        .find(|shot| shot.ship.id == id && !shot.flak);
+    let struck = live && surface.is_some();
+    let recovering =
+        ship.anim == CitizenAnim::Attack && ship.clock * attack.fps < attack.frames as f32;
+    let foe = (live && attack.here && (struck || recovering)).then(|| {
+        // A zero vector keeps the displayed heading when the target is hidden.
+        surface.map_or(shown, |shot| {
+            let [x, _, z] = shot.target.position;
+            if battle
+                .fog
+                .is_none_or(|fog| fog.shows(battle.viewer, shot.target.owner, x, z))
+            {
+                Vec2::new(x, z)
+            } else {
+                shown
+            }
+        })
+    });
+    strikes::Pose {
+        foe,
+        struck,
+        frame: struck.then_some(0),
+    }
+}
 
 /// A right angle in 200 ms. Even on a slow frame, leave room for the
 /// sector's hysteresis so we don't skip the intervening row of artwork.
