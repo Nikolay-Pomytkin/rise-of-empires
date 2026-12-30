@@ -1190,6 +1190,9 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
         if key in ("citizen_industrial", "citizen_modern"):
             anims["service"] = 18
             extra["service"] = {"fps": 27.0, "columns": 12}
+    if key in ("catapult_ancient", "trebuchet_ancient", "trebuchet"):
+        anims["attack"] = siege.THROW_FRAMES
+        extra["attack"] = {"columns": 12, "fps": 16.0}
     if key in SWORD_RIDERS or key in BOW_SHOTS or key in MOUNTED_STRIKES or key in SLINGERS:
         anims["attack"] = 18
         extra["attack"] = {"columns": 12}

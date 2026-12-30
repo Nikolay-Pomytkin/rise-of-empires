@@ -657,7 +657,7 @@
             footprint: 143.2,
             directions: 8,
             animations: {
-                "attack": (frames: 8, fps: 7.0, frame: (256, 231), anchor: (96.34, 42.34)),
+                "attack": (frames: 24, fps: 16.0, frame: (160, 128), anchor: (62.13, 24.23), density: Some(0.824034), columns: Some(12)),
                 "idle": (frames: 6, fps: 6.0, frame: (162, 141), anchor: (74.18, 32.36)),
                 "walk": (frames: 12, fps: 13.5, frame: (147, 128), anchor: (66.66, 29.27), density: Some(1.411765), directions: Some(16)),
                 "row": (frames: 8, fps: 8.0, frame: (256, 246), anchor: (127.87, 65.42), sheet: Some("sprites/units/afloat_row_{layer}.png"), density: Some(2.0)),
@@ -1002,7 +1002,7 @@
             footprint: 173.2,
             directions: 8,
             animations: {
-                "attack": (frames: 8, fps: 9.0, frame: (256, 176), anchor: (101.52, 36.96)),
+                "attack": (frames: 24, fps: 16.0, frame: (170, 114), anchor: (68.11, 23.49), density: Some(1.723906), columns: Some(12)),
                 "idle": (frames: 6, fps: 6.0, frame: (256, 174), anchor: (101.52, 36.03)),
                 "walk": (frames: 12, fps: 15.0, frame: (170, 122), anchor: (67.66, 31.75), density: Some(1.684211), directions: Some(16)),
                 "row": (frames: 8, fps: 8.0, frame: (256, 246), anchor: (127.87, 65.42), sheet: Some("sprites/units/afloat_row_{layer}.png"), density: Some(2.0)),
@@ -1039,7 +1039,7 @@
             footprint: 204.6,
             directions: 8,
             animations: {
-                "attack": (frames: 8, fps: 7.0, frame: (256, 203), anchor: (103.44, 49.11)),
+                "attack": (frames: 24, fps: 16.0, frame: (160, 128), anchor: (64.65, 30.74), density: Some(1.40146), columns: Some(12)),
                 "idle": (frames: 6, fps: 6.0, frame: (253, 181), anchor: (103.13, 49.01)),
                 "walk": (frames: 12, fps: 13.5, frame: (170, 121), anchor: (70.03, 32.95), density: Some(1.458689), directions: Some(16)),
                 "row": (frames: 8, fps: 8.0, frame: (256, 246), anchor: (127.87, 65.42), sheet: Some("sprites/units/afloat_row_{layer}.png"), density: Some(2.0)),

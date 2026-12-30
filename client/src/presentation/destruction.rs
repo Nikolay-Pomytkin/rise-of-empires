@@ -242,7 +242,7 @@ pub(super) fn scorch(
 
 /// The handoff from the living building to the short-lived falling pieces.
 #[derive(Component)]
-pub(super) struct Falling {
+pub(crate) struct Falling {
     grid: Vec2,
     owner: Option<PlayerId>,
     kind: BuildingType,
@@ -364,15 +364,18 @@ pub(super) fn collapse(
     server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
-    fallen: Query<(
-        Entity,
-        &Falling,
-        &Transform,
-        &Sprite,
-        &Anchor,
-        Option<&Structure>,
-        Option<&Children>,
-    )>,
+    fallen: Query<
+        (
+            Entity,
+            &Falling,
+            &Transform,
+            &Sprite,
+            &Anchor,
+            Option<&Structure>,
+            Option<&Children>,
+        ),
+        Without<crate::arrows::AwaitStone>,
+    >,
     team: Query<&Sprite, With<TeamLayer>>,
     plumes: Query<(&Sprite, &Transform), With<Plume>>,
     guns: Query<(&Sprite, &Transform, &Visibility, Has<Colours>), With<GunLayer>>,

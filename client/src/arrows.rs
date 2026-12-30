@@ -17,7 +17,7 @@ use crate::fog::FogOfWar;
 use crate::game_state::GameState;
 use crate::input::SelectionState;
 use crate::iso::grid_to_screen;
-use crate::presentation::{CitizenVisual, VisualMap};
+use crate::presentation::{locomotion, siege, CitizenVisual, VisualMap};
 use crate::render::activity::{Activity, AT_REST};
 use crate::render::layers;
 use crate::session::SimSession;
@@ -109,9 +109,10 @@ impl Missile {
                 radius: 3.5,
                 lobbed: false,
             },
-            UnitType::Catapult => Missile::Stone(4.5),
             UnitType::Archer if tier < BOMBARD_TIER => Missile::Sling,
-            UnitType::Trebuchet => Missile::Stone(6.0),
+            UnitType::Catapult | UnitType::Trebuchet => {
+                Missile::Stone(siege::release(unit, tier).map_or(3.847, |(_, _, r)| r))
+            }
             // Before guns, a heavy warship throws a stone rather than an arrow.
             UnitType::HeavyWarship => Missile::Stone(5.5),
             _ if guns => Missile::Bullet,
@@ -294,6 +295,30 @@ pub(crate) struct Arrow {
     landing: Option<Cue>,
 }
 
+/// Only the three land throwers have a windup. A ship's stone leaves
+/// immediately as before. The victim id is only for a confirmed fatality.
+#[derive(Component)]
+pub(crate) struct SiegeStone {
+    source: Endpoint,
+    engine: Option<Entity>,
+    reach: f32,
+    height: f32,
+    elapsed: Option<f32>,
+    victim: Option<Entity>,
+    visible_at_start: bool,
+}
+
+/// A detached picture which has already lost its SimVisual, bars and
+/// selection ring. Any one of several simultaneous hits can release it.
+#[derive(Component)]
+pub(crate) struct AwaitStone(Endpoint);
+
+fn pouch(heading: f32, reach: f32, height: f32) -> Vec2 {
+    let row = locomotion::direction_of(heading, 8);
+    let v = Vec2::from_angle(locomotion::heading_from_index(row, 8)) * reach;
+    grid_to_screen(v.x, v.y) + Vec2::Y * height
+}
+
 // The Modern field gunner and Legion Gunner use the same firing stance.
 const MACHINE_GUN: (f32, f32, f32) = (26.28, 41.07, -8.07);
 
@@ -448,14 +473,20 @@ pub fn loose_arrows(
             _ => continue,
         };
         let before = seen.get(&shooter.id).copied();
-        let Some(combat) = shooter.combat else {
+        let engine = visuals.siege.get(&shooter.id);
+        let cast = engine.and_then(|e| e.fired.as_ref());
+        let Some(combat) = cast.map(|(c, _)| *c).or(shooter.combat) else {
             now.insert(shooter.id, before.unwrap_or(0));
             continue;
         };
         now.insert(shooter.id, combat.strikes);
         // A shooter first seen mid-fight shows its next blow, not one
         // struck before it came into view.
-        if before.is_none_or(|before| before == combat.strikes) {
+        if engine.is_some() {
+            if cast.is_none() {
+                continue;
+            }
+        } else if before.is_none_or(|before| before == combat.strikes) {
             continue;
         }
         // A target the blow killed is gone already: it stood where the
@@ -467,7 +498,10 @@ pub fn loose_arrows(
                 .ok()
                 .map(|index| snapshot.entities[index].clone())
         };
-        let Some(target) = find(current).or_else(|| session.previous.as_ref().and_then(find))
+        let Some(target) = cast
+            .map(|(_, t)| t.clone())
+            .or_else(|| find(current))
+            .or_else(|| session.previous.as_ref().and_then(find))
         else {
             continue;
         };
@@ -489,6 +523,10 @@ pub fn loose_arrows(
         if !source.shown(fog.as_deref(), me) && !target_site.shown(fog.as_deref(), me) {
             continue;
         }
+        let release = match shooter.entity_type {
+            EntityType::Unit(unit) => siege::release(unit, tier),
+            _ => None,
+        };
         let mut from = source.grid;
         if shooter.entity_type == EntityType::Building(BuildingType::Gate) {
             if let Some(pos) = curved_network.gate_tower_pos(crate::render::walls::tile_of(shooter))
@@ -537,7 +575,9 @@ pub fn loose_arrows(
             (gun_muzzle(heading, tier), true)
         } else if let EntityType::Unit(unit) = shooter.entity_type {
             let (heading, water, delta) = pose(shooter, source, to - from);
-            if let Some(tip) = signature.and_then(|key| signature_tip(key, heading)) {
+            if let Some((reach, height, _)) = release {
+                (pouch(heading, reach, height) + delta, false)
+            } else if let Some(tip) = signature.and_then(|key| signature_tip(key, heading)) {
                 (tip + delta, false)
             } else if water {
                 (hull(unit, heading, to - from).0 + delta, true)
@@ -600,14 +640,14 @@ pub fn loose_arrows(
                 }
                 _ => walls.map_or((from, to), |half| volley_spread(from, to, half, k)),
             };
-            let path = Flight::new(
+            let mut path = Flight::new(
                 grid_to_screen(from.x, from.y) + offset,
                 grid_to_screen(to.x, to.y) + contact,
                 from.distance(to),
                 missile,
             );
             // One report per volley. Check each end separately when it occurs.
-            if k == 0 && source.shown(fog.as_deref(), me) {
+            if k == 0 && release.is_none() && source.shown(fog.as_deref(), me) {
                 sounds.write(WorldSound {
                     cue: if shooter.entity_type == EntityType::Unit(UnitType::Cavalry) {
                         Cue::Tank
@@ -622,7 +662,10 @@ pub fn loose_arrows(
             if missile.points() {
                 at.rotation = Quat::from_rotation_z(angle);
             }
-            commands.spawn((
+            if release.is_some() {
+                path.flight = (0.16 + from.distance(to) * 0.015).min(0.34);
+            }
+            let mut projectile = commands.spawn((
                 effects::projectile(art, missile),
                 at,
                 Arrow {
@@ -634,6 +677,24 @@ pub fn loose_arrows(
                     landing: (k == 0).then(|| missile.struck(water)),
                 },
             ));
+            if let Some((reach, height, _)) = release {
+                let victim = engine.and_then(|e| e.victim);
+                projectile.insert((
+                    Visibility::Hidden,
+                    SiegeStone {
+                        source,
+                        engine: visuals.root(shooter.id),
+                        reach,
+                        height,
+                        elapsed: None,
+                        victim,
+                        visible_at_start: source.shown(fog.as_deref(), me),
+                    },
+                ));
+                if let Some(root) = victim {
+                    commands.entity(root).insert(AwaitStone(target_site));
+                }
+            }
         }
     }
     *seen = now;
@@ -740,14 +801,35 @@ pub fn fly_arrows(
     state: Res<State<GameState>>,
     selection: Res<SelectionState>,
     fog: Option<Res<FogOfWar>>,
-    mut arrows: Query<(Entity, &mut Arrow, &mut Transform, &Sprite)>,
+    session: Option<NonSend<SimSession>>,
+    engines: Query<(&CitizenVisual, &Transform), (Without<Arrow>, Without<Effect>)>,
+    waiting: Query<(Entity, &AwaitStone)>,
+    mut arrows: Query<(
+        Entity,
+        &mut Arrow,
+        &mut Transform,
+        &Sprite,
+        &mut Visibility,
+        Option<&mut SiegeStone>,
+    )>,
     mut effects: Query<(Entity, &mut Effect, &mut Sprite, &mut Transform), Without<Arrow>>,
     mut sounds: MessageWriter<WorldSound>,
 ) {
+    let shown = |site: Endpoint| site.shown(fog.as_deref(), selection.active_player);
+    let replaced = session.as_ref().is_some_and(|s| {
+        s.previous
+            .as_ref()
+            .zip(s.current.as_ref())
+            .is_none_or(|(p, n)| p.tick >= n.tick)
+    });
+    for (root, victim) in &waiting {
+        if replaced || !shown(victim.0) {
+            commands.entity(root).despawn();
+        }
+    }
     if *state.get() != GameState::InGame {
         return;
     }
-    let shown = |site: Endpoint| site.shown(fog.as_deref(), selection.active_player);
     let dt = time.delta_secs();
     let mut budget = Budget(0);
     for (entity, mut effect, mut sprite, place) in &mut effects {
@@ -757,7 +839,7 @@ pub fn fly_arrows(
             commands.entity(entity).despawn();
         }
     }
-    for (entity, mut shot, mut transform, sprite) in &mut arrows {
+    for (entity, mut shot, mut transform, sprite, mut visibility, stone) in &mut arrows {
         let shot = &mut *shot;
         let path = &mut shot.path;
         if let Some(site) = shot.muzzle.take().filter(|s| shown(*s)) {
@@ -784,7 +866,67 @@ pub fn fly_arrows(
                 shot.flip,
             );
         }
-        path.age += dt;
+        let siege = stone.is_some();
+        if let Some(mut stone) = stone {
+            // A jump replaces both snapshots. Drop a pending stone rather
+            // than finishing the old battle over the replacement.
+            if replaced {
+                commands.entity(entity).despawn();
+                continue;
+            }
+            if session
+                .as_ref()
+                .is_some_and(|s| s.watching.as_ref().is_some_and(|w| w.paused))
+            {
+                continue;
+            }
+            let Some(before) = stone.elapsed else {
+                stone.elapsed = Some(0.);
+                continue;
+            };
+            let age = before + dt;
+            stone.elapsed = Some(age);
+            // The siege clip opens with ratchet clicks. Its drum and
+            // scrape start 190 and 210 ms in (tools/audio/effects.py).
+            if before < 0.05 && age >= 0.05 && stone.visible_at_start && shown(stone.source) {
+                sounds.write(WorldSound {
+                    cue: Cue::Siege,
+                    position: path.from,
+                });
+            }
+            if age < siege::RELEASE {
+                continue;
+            }
+            if before < siege::RELEASE {
+                // Use the actual feet and row on the first empty pose, even
+                // after a shove. Show the stone there for one render frame.
+                if let Some((visual, root)) = stone.engine.and_then(|e| engines.get(e).ok()) {
+                    path.from = root.translation.truncate()
+                        + pouch(visual.displayed_heading(), stone.reach, stone.height);
+                }
+            } else {
+                path.age += dt;
+            }
+            if path.age >= path.flight {
+                if let Some(root) = stone.victim {
+                    commands.entity(root).try_remove::<AwaitStone>();
+                }
+            }
+            let point = stone
+                .source
+                .grid
+                .lerp(shot.target.grid, (path.age / path.flight).min(1.));
+            *visibility = if fog
+                .as_ref()
+                .is_none_or(|f| f.at(point.x, point.y) == crate::fog::Knowledge::InSight)
+            {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+        } else {
+            path.age += dt;
+        }
         let t = path.age / path.flight;
         if t >= 1.0 {
             commands.entity(entity).despawn();
@@ -795,7 +937,12 @@ pub fn fly_arrows(
                         position: path.to,
                     });
                 }
-                let (clip, size) = Clip::impact(path.missile, shot.water);
+                let (clip, mut size) = Clip::impact(path.missile, shot.water);
+                if siege && !shot.water {
+                    // A physically smaller stone still kicks up a broad
+                    // cloud of chalk and debris, even over a falling roof.
+                    size = size.max(92.);
+                }
                 budget.spawn(
                     &mut commands,
                     &sprite.image,
@@ -1189,7 +1336,35 @@ mod tests {
     }
 
     #[test]
-    fn siege_engines_lob_stones_high_and_slow() {
+    fn siege_pouches_use_the_attack_row_and_the_rigs_stone_radius() {
+        use UnitType::{Catapult, HeavyWarship, Trebuchet};
+        for (unit, tier, expected, radius) in [
+            (Catapult, 1, Vec2::new(-1.1314, 40.892), 3.847),
+            (Trebuchet, 1, Vec2::new(-2.1677, 57.629), 3.847),
+            (Trebuchet, 2, Vec2::new(-15.3503, 110.570), 4.616),
+        ] {
+            let (reach, height, _) = siege::release(unit, tier).unwrap();
+            let heading = -TAU / 8.;
+            assert!(pouch(heading + 0.1, reach, height).distance(expected) < 0.01);
+            let shot = Missile::of(unit, tier);
+            assert_eq!(shot, Missile::Stone(radius));
+            let sprite = effects::projectile(&default(), shot);
+            // The stone in combat.png occupies 86% of the cell's width.
+            assert!((sprite.custom_size.unwrap().x * 0.43 - radius).abs() < 0.06);
+        }
+        for (unit, tier) in [
+            (Catapult, 0),
+            (Catapult, 2),
+            (Trebuchet, 3),
+            (HeavyWarship, 1),
+        ] {
+            assert!(siege::release(unit, tier).is_none());
+        }
+        assert!(matches!(Missile::of(Trebuchet, 0), Missile::Stone(_)));
+    }
+
+    #[test]
+    fn siege_engines_lob_stones_and_give_way_to_guns() {
         assert_eq!(Missile::of(UnitType::Archer, 2), Missile::Arrow);
         // A slinger slings a stone, flown like an arrow, that raises no
         // dust; the bombard fires its ball flat, with a burst of smoke.
@@ -1211,7 +1386,6 @@ mod tests {
         let arrow = Flight::new(Vec2::ZERO, to, 5.0, Missile::Arrow);
         let stone = Flight::new(Vec2::ZERO, to, 5.0, Missile::of(UnitType::Catapult, 1));
         assert!(stone.arc() > arrow.arc());
-        assert!(stone.flight > arrow.flight);
         let (end, _) = stone.at(1.0);
         assert!(end.distance(to) < 0.01);
     }

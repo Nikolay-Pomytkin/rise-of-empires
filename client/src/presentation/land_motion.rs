@@ -182,6 +182,7 @@ mod tests {
                 &self.now.entities[0],
                 (shown, false, None, &battle, true),
                 Idle,
+                None,
                 dt,
             );
             let sheet = self.visual.sheet(&self.art).unwrap();
