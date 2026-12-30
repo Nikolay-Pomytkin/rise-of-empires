@@ -13,7 +13,7 @@ module doesn't list keeps its plain look in the Industrial era. See
 
 import math
 
-from mathutils import Euler, Vector
+from mathutils import Vector
 
 import army
 import models
@@ -81,7 +81,7 @@ class Fusilier(army.Infantry):
     MUSKET = 1.12 + 0.34
     GRIP_REST = 0.74  # the right hand on the barrel, the butt by the foot
     GRIP_FIGHT = 0.36  # the right hand at the wrist of the stock
-    FORE = 0.36  # the left hand, this far up the musket from the right
+    FORE = 0.29  # the left hand, this far up the musket from the right
 
     def __init__(self, culture="european", mounted=False):
         self.uniform = uniform_mats()
@@ -159,16 +159,6 @@ class Fusilier(army.Infantry):
         _show(self.spear, shown)
         _show(self.back_shield, not shown)
 
-    def _gun_at(self, hand, pitch, yaw, grip, fore=None):
-        """The right hand on the musket at `grip` from the butt, the musket
-        turned (pitch, yaw); with `fore`, the left hand that far further up
-        it."""
-        self._spear_at(hand, pitch, yaw, grip, pole=(-0.3, -0.55, 0.3))
-        if fore is not None:
-            along = Euler((0, pitch, yaw)).to_matrix() @ Vector((1, 0, 0))
-            target = Vector(hand) + along * fore
-            self._ik(1, target, Vector(target) + Vector((-0.2, 0.45, -0.4)))
-
     def pose(self, anim, t):
         self._straighten()
         army.Citizen.pose(self, anim, t)  # the boat, and rowing
@@ -181,7 +171,7 @@ class Fusilier(army.Infantry):
             # At the order: upright by the right foot.
             self._set_legs(0.0, 0.0)
             self._set_body(0.004 * s)
-            self._gun_at((0.08, -0.2, 0.72 + 0.004 * s), -1.5, 0.0, self.GRIP_REST)
+            self._spear_at((.08, -.2, .72 + .004*s), -1.5, 0, self.GRIP_REST, pole=(-.3, -.55, .3))
         elif anim == "walk":
             # At the slope: on the left shoulder, butt forward in the hand.
             swing = math.radians(26) * s
@@ -194,13 +184,35 @@ class Fusilier(army.Infantry):
             self.shaft.location = (-0.12, 0, 0)
             self._ik(-1, (0.06 - 0.06 * s, -0.22, 0.66 + bob), (-0.3, -0.5, 0.3))
         elif anim == "attack":
-            guard = {"hand": (0.02, -0.18, 0.86), "pitch": -0.16, "yaw": 0.08, "lean": 0.05, "turn": 0.0, "drop": 0.04}
-            back = {"hand": (-0.16, -0.2, 0.9), "pitch": -0.2, "yaw": 0.04, "lean": -0.05, "turn": -0.25, "drop": 0.05}
-            out = {"hand": (0.18, -0.12, 0.94), "pitch": -0.02, "yaw": 0.1, "lean": 0.22, "turn": 0.28, "drop": 0.06}
-            k = army._keys([(0.0, guard), (0.25, back), (0.36, back), (0.47, out), (0.62, out)], t)
-            self._set_legs(0.3, -0.3, drop=k["drop"])
-            self._set_body(-k["drop"], k["lean"], k["turn"])
-            self._gun_at(k["hand"], k["pitch"], k["yaw"], self.GRIP_FIGHT, fore=self.FORE)
+            # Drive the bayonet from the rear boot. The left shoulder leads
+            # throughout, so the support hand can stay on the same band.
+            k = army._melee_keys([
+                (0, dict(body=(.601, 0, .071, -.44), hand=(.106, -.213, .841, -.223, .215))),
+                (4/18, dict(body=(.561, -.085, -.035, -.65), hand=(-.082, -.269, .771, -.272, .301))),
+                (6/18, dict(body=(.545, -.033, .106, -.61), hand=(.043, -.258, .784, -.164, .221))),
+                (9/18, dict(body=(.526, .122, .307, -.47), hand=(.373, -.226, .884, -.085, .182))),
+                (10/18, dict(body=(.521, .128, .321, -.453), hand=(.36, -.222, .883, -.064, .187))),
+                (12/18, dict(body=(.544, .066, .201, -.405), hand=(.214, -.216, .829, -.025, .195))),
+                (15/18, dict(body=(.577, -.018, .05, -.501), hand=(.066, -.22, .803, -.153, .241))),
+            ], t)
+            hip, shift, lean, turn = k["body"]
+            self._sit(hip, lean, turn)
+            self.body.location.x += shift
+            for i, foot in enumerate((-.21, .24)):
+                leg = self.legs[i]
+                leg.location = (shift, (-.095, .095)[i], hip)
+                thigh, knee = self._leg_to(foot-shift, -hip)
+                leg.rotation_euler = (0, thigh, 0)
+                self.knees[i].rotation_euler = (0, knee, 0)
+            if hasattr(self, "head"):
+                self.head.rotation_euler = (0, -.82*lean, -.87*turn)
+            x, y, z, pitch, yaw = k["hand"]
+            self._hold(self.spear, self._local((x, y, z)), (0, pitch, yaw))
+            axis = self.spear.matrix_basis.to_3x3().col[0]
+            left = self.body.matrix_basis @ (self.spear.location + self.FORE*axis)
+            self._ik(-1, (x, y, z), (-.14, -.91, .84), axis, upper_roll=-.85)
+            self._ik(1, left, (.57, .48, .51), axis, upper_roll=.85)
+            self.shaft.location.x = -self.GRIP_FIGHT
 
 
 # Shared pieces -----------------------------------------------------------------
@@ -334,18 +346,24 @@ def rifleman_mats():
 PUFFS = [(0.02, 0.0, 0.0, 0.042), (0.08, 0.02, 0.012, 0.048), (0.14, -0.012, 0.02, 0.042), (0.05, -0.026, 0.03, 0.036), (0.11, 0.03, -0.006, 0.034), (0.18, 0.0, 0.03, 0.032)]
 
 
-# The shot: the body (lean, twist), the butt (body coordinates), the
-# rifle's pitch and heading (root coordinates), how far the bolt is
-# drawn back, and where the right hand is (on the stock, the bolt or
-# the pouch, blended), one key per frame.
-_AIM = {"lean": 0.18, "twist": -0.42, "butt": (0.07, -0.085, 1.11), "pitch": -0.03, "yaw": 0.0, "bolt": 0.0, "on_bolt": 0.0, "on_pouch": 0.0}
-_KICK = {"lean": 0.1, "twist": -0.45, "butt": (0.045, -0.088, 1.12), "pitch": -0.13, "yaw": 0.02, "bolt": 0.0, "on_bolt": 0.0, "on_pouch": 0.0}
-_LOWER = {"lean": 0.12, "twist": -0.36, "butt": (0.1, -0.14, 0.93), "pitch": -0.42, "yaw": 0.2, "bolt": 0.0, "on_bolt": 0.4, "on_pouch": 0.0}
-_OPEN = {"lean": 0.16, "twist": -0.3, "butt": (0.06, -0.16, 0.8), "pitch": -0.5, "yaw": 0.34, "bolt": 0.065, "on_bolt": 1.0, "on_pouch": 0.0}
-_FETCH = {"lean": 0.18, "twist": -0.3, "butt": (0.06, -0.16, 0.8), "pitch": -0.5, "yaw": 0.34, "bolt": 0.065, "on_bolt": 0.0, "on_pouch": 1.0}
-_CLOSE = {"lean": 0.16, "twist": -0.3, "butt": (0.06, -0.16, 0.8), "pitch": -0.48, "yaw": 0.32, "bolt": 0.0, "on_bolt": 1.0, "on_pouch": 0.0}
-_RAISE = {"lean": 0.16, "twist": -0.38, "butt": (0.08, -0.11, 1.0), "pitch": -0.2, "yaw": 0.12, "bolt": 0.0, "on_bolt": 0.0, "on_pouch": 0.0}
-SHOT = [(0.0, _AIM), (0.125, _KICK), (0.25, _LOWER), (0.375, _OPEN), (0.5, _FETCH), (0.625, _CLOSE), (0.75, _RAISE), (0.875, _AIM)]
+# The rifle recoils against the shoulder before the barrel tips up to load.
+# The right hand reaches the knob *before* it moves, leaves the bolt open
+# while fetching a round, and stays with it until the breech is closed.
+# Body lean and twist, butt in body space, pitch and yaw in root space,
+# then bolt travel, weight on the bolt handle and weight on the pouch.
+_AIM = dict(body=(.18, -.52), butt=(.068, -.104, 1.108), aim=(-.03, 0), load=(0, 0, 0))
+SHOT = [
+    (0, _AIM),
+    (1/18, dict(body=(.126, -.545), butt=(.044, -.108, 1.116), aim=(-.112, .014), load=(0, 0, 0))),
+    (2/18, dict(body=(.091, -.553), butt=(.056, -.111, 1.12), aim=(-.148, .022), load=(0, 0, 0))),
+    (4/18, dict(body=(.125, -.49), butt=(.076, -.147, .97), aim=(-.31, .169), load=(0, 1, 0))),
+    (6/18, dict(body=(.164, -.443), butt=(.045, -.17, .844), aim=(-.473, .343), load=(.065, 1, 0))),
+    (9/18, dict(body=(.232, -.398), butt=(.052, -.173, .809), aim=(-.512, .381), load=(.065, 0, 1))),
+    (11/18, dict(body=(.204, -.406), butt=(.054, -.168, .843), aim=(-.481, .363), load=(.065, 1, 0))),
+    (13/18, dict(body=(.166, -.441), butt=(.079, -.157, .902), aim=(-.405, .279), load=(0, 1, 0))),
+    (15/18, dict(body=(.158, -.501), butt=(.081, -.12, 1.044), aim=(-.178, .093), load=(0, 0, 0))),
+    (17/18, dict(body=(.178, -.519), butt=(.069, -.105, 1.107), aim=(-.035, .002), load=(0, 0, 0))),
+]
 
 
 class Rifleman(army._Armed):
@@ -358,7 +376,7 @@ class Rifleman(army._Armed):
     the trail, and kneels to fire. The client plays `attack` once from each
     shot, when it sends the bullet off, and holds its last frame until the
     next: so the shot is the first frame (a muzzle flash), the smoke
-    drifts off over the next two while the rifle kicks up and comes down,
+    drifts off while the rifle kicks up and comes down,
     he works the bolt and loads a cartridge from a pouch, and the last frame
     is the aim again. Rowing, the rifle is slung across his back."""
 
@@ -367,7 +385,7 @@ class Rifleman(army._Armed):
     FORE = 0.56  # the left hand under the fore-end
     BALANCE = 0.44  # where it is held at the trail
     KNEEL = 0.37  # hip height, kneeling on the right knee
-    FRAMES = 8  # render_all.SOLDIER_ANIMS["attack"]
+    SUPPORT = .416  # the first band of wood ahead of the receiver
     POUCH = (0.17, -0.085, 0.8)  # a cartridge pouch, in the body's frame
 
     def __init__(self, culture="european", mounted=False):
@@ -487,24 +505,32 @@ class Rifleman(army._Armed):
 
     def _shoot(self, t):
         # Where the muzzle was at the shot, for the smoke.
-        self._kneel(_AIM["lean"], _AIM["twist"])
-        frame = self._rifle_at(self.body.matrix_basis @ Vector(_AIM["butt"]), _AIM["pitch"], _AIM["yaw"])
+        self._kneel(*_AIM["body"])
+        frame = self._rifle_at(self.body.matrix_basis @ Vector(_AIM["butt"]), *_AIM["aim"])
         muzzle = frame @ self.muzzle
-        ahead = (frame.to_3x3() @ Vector((1, 0, 0))).normalized()
+        ahead = frame.to_3x3().col[0]
         side = ahead.cross(Vector((0, 0, 1))).normalized()
-        k = army._keys(SHOT, t)
-        self._kneel(k["lean"], k["twist"])
-        frame = self._rifle_at(self.body.matrix_basis @ Vector(k["butt"]), k["pitch"], k["yaw"], k["bolt"])
-        # The right hand on the stock, the bolt's knob or a pouch.
-        on_stock = frame @ Vector((self.GRIP, 0, -0.035))
-        knob = frame @ (self.bolt.matrix_basis @ Vector((-0.025, -0.075, -0.01)))
+        k = army._melee_keys(SHOT, t)
+        self._kneel(*k["body"])
+        bolt, handle, reload = k["load"]
+        if hasattr(self, "head"):
+            lean, twist = k["body"]
+            self.head.rotation_euler = (-.086, -.79*lean + .22*handle + .39*reload, -.92*twist - .26*reload)
+        frame = self._rifle_at(self.body.matrix_basis @ Vector(k["butt"]), *k["aim"], bolt)
+        axis = self.rifle.matrix_basis.to_3x3().col[0]
+        stock = frame @ Vector((self.GRIP, 0, -.012))
+        knob = frame @ (self.bolt.matrix_basis @ Vector((-.025, -.056, -.01)))
         pouch = self.body.matrix_basis @ Vector(self.POUCH)
-        wb, wp = k["on_bolt"], k["on_pouch"]
-        self._hands(frame, right=on_stock * (1 - wb - wp) + knob * wb + pouch * wp)
-        age = (t % 1.0) * self.FRAMES  # frames since the shot
-        _show(self.flash, age < 0.5)
+        right = stock*(1-handle-reload) + knob*handle + pouch*reload
+        self._ik(-1, right, right + Vector((-.16, -.52, -.33)), axis)
+        left = frame @ Vector((self.SUPPORT, 0, -.009))
+        self._ik(1, left, left + Vector((-.09, .26, -.42)), axis)
+        # Keep the smoke drifting at the original rate in the denser clip.
+        pose = (t % 1.0) * 18
+        age = pose * 8/18
+        _show(self.flash, pose < 1)
         for puff, (along, out, up, r) in zip(self.puffs, PUFFS):
-            shown = 0.5 <= age < 2.5
+            shown = 1 <= pose < 6
             puff.hide_render = not shown
             if shown:
                 puff.location = muzzle + ahead * (along * (0.7 + 0.5 * age)) + side * (out * age) + Vector((0, 0, up + 0.03 * age))

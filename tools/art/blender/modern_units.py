@@ -360,6 +360,7 @@ def machine_gun(g, parent):
 def _bipod(legs, fold, splay):
     for leg, side in legs:
         leg.rotation_euler = (splay * side, fold, 0)
+        leg.scale.x = 1
 
 
 def smg(g, parent):
@@ -528,34 +529,112 @@ class Rifleman(_Trooper):
             self._set_body(bob, math.radians(4), -0.12)
             self._hold_at(self.gun, (0.25, -0.13, 0.9 + bob), 0.4, 0.46)
         elif anim == "attack":
-            guard = {"hand": (0.1, -0.15, 0.8), "pitch": -0.24, "yaw": 0.08, "hip": 0.6, "lean": 0.1, "twist": -0.32, "feet": (-0.22, 0.2)}
-            back = {"hand": (-0.06, -0.18, 0.82), "pitch": -0.28, "yaw": 0.04, "hip": 0.61, "lean": -0.02, "twist": -0.5, "feet": (-0.22, 0.2)}
-            out = {"hand": (0.32, -0.1, 0.9), "pitch": -0.08, "yaw": 0.1, "hip": 0.56, "lean": 0.3, "twist": -0.12, "feet": (-0.3, 0.27)}
-            k = army._keys([(0.0, guard), (0.25, back), (0.36, back), (0.47, out), (0.62, out)], t)
-            self._stand(k["hip"], k["lean"], k["twist"], feet=k["feet"])
-            self._hold_at(self.gun, k["hand"], k["pitch"], k["yaw"])
+            self._thrust(t)
+
+    def _thrust(self, t):
+        # Load the trailing leg and drive through the front foot. The
+        # chest follows the blade for one frame before the hands recover.
+        k = army._melee_keys([
+            (0, dict(stance=(.590, 0, .114, -.490), hand=(.147, -.196, .831), aim=(-.210, .204))),
+            (3/18, dict(stance=(.561, -.057, .071, -.658), hand=(.029, -.231, .777), aim=(-.289, .299))),
+            (5/18, dict(stance=(.546, -.082, .083, -.730), hand=(-.049, -.254, .753), aim=(-.218, .286))),
+            (7/18, dict(stance=(.521, .023, .244, -.600), hand=(.158, -.238, .805), aim=(-.110, .178))),
+            (9/18, dict(stance=(.507, .158, .311, -.512), hand=(.438, -.237, .870), aim=(-.045, .087))),
+            (10/18, dict(stance=(.505, .162, .331, -.479), hand=(.416, -.241, .879), aim=(-.040, .092))),
+            (12/18, dict(stance=(.521, .093, .304, -.450), hand=(.246, -.237, .859), aim=(-.133, .154))),
+            (15/18, dict(stance=(.560, -.017, .149, -.582), hand=(.076, -.214, .797), aim=(-.260, .286))),
+        ], t)
+        hip, shift, lean, twist = k["stance"]
+        self._stand(hip, lean, twist, feet=(-.211 - shift, .25 - shift))
+        self.body.location.x += shift
+        self.head.rotation_euler = (0, -.74 * lean, -.85 * twist)
+        for leg, knee, ankle in zip(self.legs, self.knees, self.ankles):
+            leg.location.x = shift
+            ankle.rotation_euler.y = -leg.rotation_euler.y - knee.rotation_euler.y
+
+        pitch, yaw = k["aim"]
+        hand = Vector(k["hand"])
+        turn = Euler((0, pitch, yaw)).to_matrix()
+        butt = hand - turn @ Vector((self.GRIP, 0, -self.LIFT))
+        frame = self._gun_frame(self.gun, butt, pitch, yaw)
+        along = self.gun.matrix_basis.to_3x3()
+        trigger = along @ Vector((math.sin(.32), 0, math.cos(.32)))
+        self._ik(-1, hand, (-.48, -.96, .69), trigger, upper_roll=-.9)
+        fore = frame @ Vector((self.FORE, 0, -self.UNDER))
+        self._ik(1, fore, (.33, .26, .77), along.col[0], upper_roll=.9)
 
 
 # The Machine Gunner ---------------------------------------------------------------
 
 
-# Brass cases thrown from the port in a burst: the frame each leaves, and
-# its speed (to the gun's right, up, back) in model units a frame.
-CASES = [(0.0, 0.1, 0.07, 0.02), (0.3, 0.12, 0.05, -0.01), (1.0, 0.09, 0.08, 0.0), (1.3, 0.13, 0.06, 0.03), (2.0, 0.1, 0.07, -0.02), (2.3, 0.11, 0.04, 0.01)]
-FALL = 0.045  # how much faster a case falls each frame
-# Smoke after the burst: (along the barrel from the muzzle, out to the
-# side, up, radius, the frame it appears).
-SMOKE = [(0.02, 0.0, 0.0, 0.036, 1), (0.08, 0.015, 0.01, 0.042, 1), (0.04, -0.02, 0.02, 0.04, 2), (0.12, 0.01, 0.03, 0.036, 2), (0.06, 0.0, 0.03, 0.034, 3)]
+# Time is in the new 27 fps frames. Preserve the two rates of fire, rounding
+# each shot from the old 12 fps clock to its nearest sample. The muzzle
+# rises first and the body absorbs the impulse a little later. Ease through
+# a low correction before returning to the sight picture at the loop seam.
+def _recoil(keys, t):
+    curve = [(i / 18, dict(force=(kick, shoulder))) for i, kick, shoulder in keys]
+    return army._melee_keys(curve, t)["force"]
 
-# The burst, kneeling: lean and twist of the body, the butt in the shoulder
-# (body coordinates), the gun's pitch and heading (root coordinates), and
-# how far the bipod is opened. Three shots ride the muzzle up a little; it
-# settles back onto the aim, which is the last frame.
-_AIM = {"lean": 0.16, "twist": -0.42, "butt": (0.075, -0.088, 1.1), "pitch": -0.02, "yaw": 0.0}
-_KICK1 = {"lean": 0.13, "twist": -0.43, "butt": (0.058, -0.088, 1.107), "pitch": -0.06, "yaw": 0.012}
-_KICK2 = {"lean": 0.11, "twist": -0.44, "butt": (0.05, -0.088, 1.112), "pitch": -0.085, "yaw": -0.008}
-_SETTLE = {"lean": 0.14, "twist": -0.425, "butt": (0.066, -0.088, 1.104), "pitch": -0.045, "yaw": 0.004}
-BURST = [(0.0, _AIM), (0.125, _KICK1), (0.25, _KICK2), (0.42, _SETTLE), (0.66, _AIM)]
+
+def _firing_pose(actor, t):
+    """Shoulder the stock, then turn the barrel independently of the chest."""
+    kick, shoulder = _recoil(actor.RECOIL, t)
+    lean = .265 - .067 * shoulder
+    twist = -.81 - .035 * shoulder
+    actor._sit(.362, lean, twist)
+    actor.head.rotation_euler = (-.22, -.56 * lean - .035 * kick, -twist)
+    butt = Vector((.072 - .017 * kick, -.11, 1.101 + .006 * kick))
+    frame = Euler((0, -.012 - .062 * kick, .014 * kick)).to_matrix().to_4x4()
+    frame.translation = actor.body.matrix_basis @ butt
+    return frame
+
+
+def _fire_burst(actor, t):
+    """Keep the brass on free trajectories, both palms on the gun, and the
+    telescopic bipod on the same two points throughout the burst."""
+    from miniature_citizen import TOE
+
+    age = (t % 1) * 18
+    for i, (case, shot) in enumerate(zip(actor.cases, actor.SHOTS)):
+        a = age - shot
+        _show(case, 0 <= a < 8)
+        if not case.hide_render:
+            port = _firing_pose(actor, shot / 18) @ Vector(PORT)
+            case.location = port + Vector((-.016 * a, -(.048 + .006 * i) * a, .05 * a - .018 * a * a))
+            case.rotation_euler = (.71 * i, .64 * a, .87 * a)
+
+    frame = _firing_pose(actor, t)
+    # Right knee down, the toe of the trailing boot planted. Level the
+    # leading sole. The hips stay fixed as the shoulders take the recoil.
+    for i, (x, height, pitch) in enumerate(((-.39, TOE[0], math.pi / 2), (.32, 0, 0))):
+        thigh, knee = actor._leg_to(x, height - actor.legs[i].location.z)
+        actor.legs[i].rotation_euler = (0, thigh, 0)
+        actor.knees[i].rotation_euler = (0, knee, 0)
+        actor.ankles[i].rotation_euler = (0, pitch - thigh - knee, 0)
+
+    local = actor.body.matrix_basis.inverted() @ frame
+    if actor.gun.parent == actor.body:
+        actor.gun.matrix_basis = local
+    else:
+        # The Legion gun hangs from a grip pivot, not directly from the body.
+        actor.weapon.matrix_basis = local @ actor.gun.matrix_basis.inverted()
+    right = frame @ Vector((.27, 0, -.07))
+    left = frame @ Vector((.523, 0, -.032))
+    axes = local.to_3x3()
+    actor._ik(-1, right, right + Vector((-.14, -.5, -.33)), axes @ Vector((math.sin(.3), 0, math.cos(.3))))
+    actor._ik(1, left, left + Vector((.02, .38, -.34)), axes.col[0], upper_roll=.65)
+    inverse = frame.inverted()
+    for leg, side in actor.bipod:
+        to_ground = inverse @ Vector((.933, -.21 + .193 * side, .012)) - leg.location
+        leg.rotation_euler = to_ground.to_track_quat("X", "Z").to_euler("YXZ")
+        leg.scale.x = to_ground.length / .26
+    return age
+
+
+# Smoke from the first muzzle position, independent of the gun's climb.
+# (along, across, height, initial radius, birth in 27 fps frames)
+SMOKE = [(.02, 0, 0, .036, 2), (.08, .015, .01, .042, 2), (.04, -.02, .02, .04, 4),
+         (.12, .01, .03, .036, 4), (.06, 0, .03, .034, 7)]
 
 
 # The belt of rounds on the gunner (body coordinates): over the right
@@ -600,18 +679,21 @@ class MachineGunner(_Trooper):
     He stands with the gun at the port and carries it so. To fire he kneels
     with the bipod open, and one loop of `attack` is one burst: the game
     plays it once per blow and holds its last frame, and draws the bullets
-    itself. Three shots flash on the first three frames as the muzzle rides
+    itself. Three shots flash as the muzzle rides
     up, smoke drifts from the muzzle and spent cases spin out to the right;
     the last frame is the aim again. Rowing, the gun is slung across his
     back."""
 
-    GRIP = 0.27
     LIFT = 0.07
     FORE = 0.56
     UNDER = 0.04
-    RIGHT_POLE = (-0.3, -0.5, 0.05)  # the elbow out to the side, the gun shouldered
-    KNEEL = 0.37  # hip height, kneeling on the right knee
-    FRAMES = 8  # render_all.SOLDIER_ANIMS["attack"]
+    RIGHT_POLE = (-0.3, -0.5, 0.05)
+    SHOTS = (0, 2, 5)
+    RECOIL = (
+        (0, 0, 0), (1, .83, .54), (2, .23, .65), (3, .96, .79),
+        (4, .72, .87), (5, .32, .59), (6, 1.14, .88), (7, .86, 1.08),
+        (9, .13, .61), (12, -.32, -.16), (15, -.088, -.071),
+    )
 
     def __init__(self, culture="european", mounted=False):
         self.dress = gunner_mats()
@@ -662,7 +744,7 @@ class MachineGunner(_Trooper):
         g = self.gear
         self.tool = []
         self.gun = empty("machine_gun", parent=self.body)
-        self.legs_bipod, self.muzzle = machine_gun(g, self.gun)
+        self.bipod, self.muzzle = machine_gun(g, self.gun)
         self.flashes = [_flash(self.gun, self.muzzle, size, spin, name=f"flash{i}") for i, (size, spin) in enumerate(((1.35, 0.3), (1.1, 1.0), (0.85, 0.6)))]
         # Slung across the back for rowing.
         self.slung = empty("slung", (-0.21, -0.28, 0.48), parent=self.body)
@@ -676,54 +758,22 @@ class MachineGunner(_Trooper):
             _no_shadow(puff)
             self.puffs.append(puff)
         self.cases = []
-        rng = random.Random(5)
-        for _ in CASES:
+        for _ in self.SHOTS:
             case = empty("case", parent=self.root)
             cylinder(0.009, 0.042, (0, 0, 0), g["brass"], verts=8, parent=case)
-            case.rotation_euler = (rng.uniform(0, 3), rng.uniform(0, 3), rng.uniform(0, 3))
             self.cases.append(case)
 
-    def _kneel(self, lean, twist):
-        """Down on the right knee, the left foot forward, the body leaning
-        and turned about the hips."""
-        self._sit(self.KNEEL, lean, twist)
-        self.legs[0].rotation_euler = (0, 0.18, 0)
-        self.knees[0].rotation_euler = (0, 1.5, 0)  # shin back along the ground
-        thigh, knee = self._leg_to(0.3, -self.KNEEL)
-        self.legs[1].rotation_euler = (0, thigh, 0)
-        self.knees[1].rotation_euler = (0, knee, 0)
-
-    def _place(self, k):
-        self._kneel(k["lean"], k["twist"])
-        return self._gun_frame(self.gun, self.body.matrix_basis @ Vector(k["butt"]), k["pitch"], k["yaw"])
-
     def _burst(self, t):
-        # Where the muzzle and the port were at the first shot.
-        frame = self._place(_AIM)
-        muzzle, port = frame @ self.muzzle, frame @ Vector(PORT)
-        axes = frame.to_3x3()
-        ahead = (axes @ Vector((1, 0, 0))).normalized()
-        right = (axes @ Vector((0, -1, 0))).normalized()
-        frame = self._place(army._keys(BURST, t))
-        self._grips(frame)
-        _bipod(self.legs_bipod, 1.2, 0.32)
-        age = (t % 1.0) * self.FRAMES  # frames since the first shot
-        for i, f in enumerate(self.flashes):
-            _show(f, abs(age - i) < 0.5)
+        muzzle = _firing_pose(self, 0) @ self.muzzle
+        age = _fire_burst(self, t)
+        for flash, shot in zip(self.flashes, self.SHOTS):
+            _show(flash, shot <= age < shot + 1)
         for puff, (along, out, up, r, born) in zip(self.puffs, SMOKE):
             a = age - born
-            shown = 0.0 <= a < 2.5
-            puff.hide_render = not shown
-            if shown:
-                puff.location = muzzle + ahead * (along * (0.8 + 0.4 * a)) + right * (out * (1 + a)) + Vector((0, 0, up + 0.03 * a))
-                puff.scale = (r * (0.6 + 0.4 * a),) * 3
-        for case, (born, out, rise, back) in zip(self.cases, CASES):
-            a = age - born
-            at = port + right * (out * a) + ahead * (-back * a) + Vector((0, 0, rise * a - 0.5 * FALL * a * a))
-            case.location = at
-            case.hide_render = not (0.0 <= a < 4.0 and at.z > 0.01)
-            for c in case.children:
-                c.hide_render = case.hide_render
+            puff.hide_render = not 0 <= a < 6
+            if not puff.hide_render:
+                puff.location = muzzle + Vector((along * (.8 + .18 * a), -out * (1 + .44 * a), up + .014 * a))
+                puff.scale = (r * (.6 + .18 * a),) * 3
 
     def pose(self, anim, t):
         self._straighten()
@@ -734,7 +784,7 @@ class MachineGunner(_Trooper):
             _show(f, False)
         for obj in self.puffs + self.cases:
             _show(obj, False)
-        _bipod(self.legs_bipod, -0.04, 0.05)
+        _bipod(self.bipod, -0.04, 0.05)
         _bipod(self.slung_bipod, -0.04, 0.05)
         if anim == "row":
             return

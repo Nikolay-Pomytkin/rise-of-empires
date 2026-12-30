@@ -10,7 +10,7 @@ from mathutils import Euler, Vector
 
 import army
 import era_people
-from army import _keys, _show
+from army import _show
 from citizen_sculpt import _loft, _pleats
 from industrial_units import _muzzle_flash, _no_shadow
 from kit import MeshBuilder, box, cylinder, empty, paint, ring, sphere
@@ -48,12 +48,16 @@ class _Marksman(army._Armed):
         if anim == "attack":
             # The projectile leaves on the strike. Start at release, reload,
             # and hold the last frame at the ready until the next strike.
-            self._shoot((t + .5) % 1)
+            self._shoot(t % 1)
         elif anim != "row":
             self._carry(anim == "walk", math.sin(math.tau*t))
 
-    def _brace(self, hip, lean, twist, gaze):
-        self._stand(hip, lean, twist, feet=(-.147, .182))
+    def _brace(self, hip, lean, twist, gaze, shift=0):
+        # Transfer weight between the feet without moving either sole.
+        self._stand(hip, lean, twist, feet=(-.147-shift, .182-shift))
+        self.body.location.x += shift
+        for leg in self.legs:
+            leg.location.x = shift
         self.head.rotation_euler = (0, gaze - lean, -twist)
 
 
@@ -185,9 +189,7 @@ class Longbowman(era_people.costume(_Marksman, "archer_longbowman")):
         self._ik(-1, free, (-.254, -.44, .82))
 
     def _shoot(self, t):
-        # The shared marksman pose passes the release halfway around the
-        # cycle. Count from there, with the next arrow at anchor on 16–17.
-        t = (t + .5) % 1
+        # The next arrow is at anchor on 16–17.
         aim, level = (.58, -.157, 1.134), (-.05, -.024, .067)
         rest, low = (.401, -.035, 1.014), (.344, -.114, .124)
         loose, pickup = (.015, -.204, 1.165), (.257, -.067, 1.04)
@@ -341,21 +343,32 @@ class ChuKoNu(era_people.costume(_Marksman, "archer_asian_repeater")):
         quarrel.tube([(.247, 0, 0), (.286, 0, 0)], .014, k["steel"], radius_end=.001)
         self.bolt = quarrel.finish(parent=w)
 
-    def _pump(self, butt, pitch, yaw, stroke, caught):
+    def _pump(self, butt, pitch, yaw, stroke, caught, firing=False):
         self._hold(self.weapon, self._local(butt), (0, pitch, yaw))
         frame = self.body.matrix_basis @ self.weapon.matrix_basis
         self.lever.rotation_euler.y = .57 - 1.14*stroke
         self.magazine.location.x = .283 + .155*math.sin(self.lever.rotation_euler.y)
-        draw = stroke if caught else 0
-        nock = Vector((.425-.17*draw, 0, .034))
+        # The catch moves with the magazine. Swing each limb just far
+        # enough to keep the cord taut at its resting length.
+        travel = .283 + .155*math.sin(.57) - self.magazine.location.x if caught else 0
+        nock = Vector((.425-travel, 0, .034))
+        span = .552-nock.x
+        along = (.127**2 + span**2)/(2*span)
+        bend = math.asin(along/math.hypot(.127, .426)) - math.atan2(.127, .426)
         for arm, side, cord in self.prods:
-            arm.rotation_euler.z = side*.122*draw
+            arm.rotation_euler.z = side*bend
             stretch(cord, arm.matrix_basis @ Vector((-.127, side*.426, 0)), nock)
         self.bolt.hide_render = not caught
         self.bolt.location = nock
-        grip = self.lever.matrix_basis @ Vector((0, -.077, .27))
-        self._ik(-1, frame @ grip, (.025, -.515, .893))
-        self._ik(1, frame @ Vector((.311, .018, -.077)), (.01, .329, .56))
+        grip = self.lever.matrix_basis @ Vector((0, -.098 if firing else -.077, .27))
+        stock = frame @ Vector((.311, .018, -.077))
+        if firing:
+            axes = self.weapon.matrix_basis.to_3x3().col
+            self._ik(-1, frame @ grip, (.01, -.33, .72), axes[1])
+            self._ik(1, stock, (.5, .13, .55), axes[0])
+        else:
+            self._ik(-1, frame @ grip, (.025, -.515, .893))
+            self._ik(1, stock, (.01, .329, .56))
 
     def _carry(self, walk, s):
         if walk:
@@ -364,19 +377,23 @@ class ChuKoNu(era_people.costume(_Marksman, "archer_asian_repeater")):
             self._pump((.145, -.233, .792+.009*s), -.356-.029*s, .94, .35, False)
 
     def _shoot(self, t):
-        # Reach over the box, scoop the cord and pull sharply back. The bolt
-        # leaves when the catch trips at the rear limit of the lever.
-        k = _keys([
-            (0,    dict(stroke=.73, hip=.614, lean=.105, pitch=-.23, lift=.853)),
-            (.125, dict(stroke=.23, hip=.585, lean=.215, pitch=-.12, lift=.821)),
-            (.25,  dict(stroke=0, hip=.574, lean=.279, pitch=.028, lift=.824)),
-            (.375, dict(stroke=.36, hip=.592, lean=.169, pitch=-.04, lift=.857)),
-            (.5,   dict(stroke=1, hip=.624, lean=.111, pitch=-.066, lift=.908)),
-            (.625, dict(stroke=1, hip=.62, lean=.068, pitch=-.146, lift=.939)),
-            (.75,  dict(stroke=.94, hip=.608, lean=.079, pitch=-.123, lift=.88)),
+        # Let the prod snap open as the client releases the bolt. Rock
+        # forward over the box to scoop the cord, then draw the lever back
+        # with the shoulder while the stock comes back up to the target.
+        k = army._melee_keys([
+            (0,     dict(body=(.616, .158, -.48, .045, .027), pump=(.135, .908, -.066, .064, 1))),
+            (2/18,  dict(body=(.611, .112, -.51, .029, .016), pump=(.115, .934, -.153, .055, .992))),
+            (4/18,  dict(body=(.602, .124, -.46, .059, .013), pump=(.119, .885, -.138, .066, .933))),
+            (7/18,  dict(body=(.585, .215, -.25, .131, .032), pump=(.127, .841, -.098, .135, .502))),
+            (10/18, dict(body=(.566, .296, -.10, .167, .056), pump=(.147, .824, .047, .141, 0))),
+            (11/18, dict(body=(.568, .289, -.12, .153, .055), pump=(.15, .824, .054, .122, .041))),
+            (14/18, dict(body=(.593, .194, -.39, .085, .041), pump=(.141, .872, -.023, .085, .654))),
+            (16/18, dict(body=(.612, .159, -.47, .05, .029), pump=(.136, .902, -.063, .065, .956))),
+            (17/18, dict(body=(.615, .161, -.478, .046, .028), pump=(.135, .907, -.065, .064, 1))),
         ], t)
-        self._brace(k["hip"], k["lean"], -.205, .048+.102*(1-k["stroke"]))
-        self._pump((.135, -.128, k["lift"]), k["pitch"], .064, k["stroke"], .22 <= t < .57)
+        self._brace(*k["body"])
+        x, z, pitch, yaw, stroke = k["pump"]
+        self._pump((x, -.128, z), pitch, yaw, stroke, t >= 10/18, firing=True)
 
 
 class Streltsy(era_people.costume(_Marksman, "archer_streltsy")):
@@ -552,31 +569,37 @@ class Streltsy(era_people.costume(_Marksman, "archer_streltsy")):
         _show(self.smoke, False)
 
     def _shoot(self, t):
-        k = _keys([
-            (0,    dict(hip=.617, lean=.133, pitch=-.283, slide=.374, lift=0, match=0)),
-            (.25,  dict(hip=.583, lean=.166, pitch=-.065, slide=.374, lift=0, match=0)),
-            (.375, dict(hip=.58, lean=.169, pitch=-.027, slide=.374, lift=0, match=.13)),
-            (.5,   dict(hip=.58, lean=.169, pitch=-.027, slide=.374, lift=0, match=.82)),
-            (.625, dict(hip=.594, lean=.094, pitch=-.195, slide=.429, lift=.1, match=.82)),
-            (.75,  dict(hip=.588, lean=.107, pitch=-.137, slide=.393, lift=.026, match=.54)),
-            (.875, dict(hip=.606, lean=.121, pitch=-.27, slide=.374, lift=0, match=.18)),
+        # The first kick compresses the shoulder. Set the barrel back in
+        # the crook, lower the stock to reset the match, then sight again.
+        k = army._melee_keys([
+            (0,     dict(body=(.582, .251, -.64, .124, .052), gun=(-.027, .374, 0, .82))),
+            (1/18,  dict(body=(.586, .203, -.67, .093, .048), gun=(-.112, .423, .075, .82))),
+            (2/18,  dict(body=(.595, .155, -.69, .065, .035), gun=(-.173, .437, .105, .791))),
+            (4/18,  dict(body=(.601, .137, -.69, .097, .025), gun=(-.151, .411, .041, .668))),
+            (6/18,  dict(body=(.596, .182, -.66, .135, .033), gun=(-.117, .388, 0, .31))),
+            (9/18,  dict(body=(.612, .167, -.59, .198, .041), gun=(-.289, .36, 0, 0))),
+            (11/18, dict(body=(.615, .159, -.585, .184, .04), gun=(-.282, .357, 0, 0))),
+            (14/18, dict(body=(.591, .216, -.616, .146, .046), gun=(-.087, .37, 0, .056))),
+            (16/18, dict(body=(.583, .248, -.636, .127, .051), gun=(-.033, .373, 0, .135))),
+            (17/18, dict(body=(.582, .253, -.641, .124, .052), gun=(-.027, .374, 0, .199))),
         ], t)
-        self._brace(k["hip"], k["lean"], -.48, .125)
-        # Fix the heel in the earth. The fore-end rests on the fork until
-        # recoil lifts it free. The hand and lock both ride the stock.
+        self._brace(*k["body"])
         self._hold(self.axe, self._local(self.FORK-Vector((0, -.06, 1.055))), (0, 0, 0))
         haft = self.body.matrix_basis @ self.axe.matrix_basis
-        self._ik(1, haft @ Vector((-.01, .006, .778)), (.059, .344, .54))
-        pitch = k["pitch"]
-        butt = self.FORK + Vector((-k["slide"]*math.cos(pitch), 0,
-                                   k["slide"]*math.sin(pitch)+k["lift"]))
+        self._ik(1, haft @ Vector((-.01, .006, .799)), (.17, .33, .66),
+                 self.axe.matrix_basis.to_3x3().col[2])
+        pitch, slide, lift, match = k["gun"]
+        butt = self.FORK + Vector((-slide*math.cos(pitch), 0, slide*math.sin(pitch)+lift))
         self._hold(self.gun, self._local(butt), (0, pitch, 0))
         stock = self.body.matrix_basis @ self.gun.matrix_basis
-        self._ik(-1, stock @ Vector((.242, -.041, -.055)), (.149, -.745, .873))
-        self.match.rotation_euler.y = k["match"]
-        _show(self.flash, .48 <= t < .55)
-        _show(self.smoke, .57 <= t < .84)
-        age = (t-.5)*8
+        # Wrap the fingers down the trigger guard as the gun tips up.
+        self._ik(-1, stock @ Vector((.242, -.041, -.055)), (.16, -.65, .78),
+                 self.gun.matrix_basis.to_3x3().col[2])
+        self.match.rotation_euler.y = match
+        _show(self.flash, t < 1/18)
+        _show(self.smoke, 1/18 <= t < 8/18)
+        # Drift from the muzzle at ignition, independent of the recoiling barrel.
+        age = 18*t
         muzzle = self.FORK + Euler((0, -.027, 0)).to_matrix() @ Vector((self.MUZZLE-.374, 0, 0))
-        self._hold(self.smoke, self._local(muzzle + Vector((age*.055, age*.018, age*.078))), (0, -.29, 0))
-        self.smoke.scale = (max(.1, .48+.33*age),)*3
+        self._hold(self.smoke, self._local(muzzle + Vector((age*.025, age*.008, age*.036))), (0, -.29, 0))
+        self.smoke.scale = (.48+.131*age,)*3

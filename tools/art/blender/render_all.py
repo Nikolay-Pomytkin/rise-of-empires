@@ -288,6 +288,16 @@ BOW_SHOTS = {
     "mounted_archer", "mounted_archer_asian", "mounted_archer_mediterranean",
     "mounted_archer_ancient",
 }
+BAYONETS = {
+    f"infantry{region}_{era}"
+    for era in ("industrial", "modern")
+    for region in ("", "_asian", "_mediterranean")
+} | {"infantry_bersagliere", "infantry_evzone"}
+MARKSMEN = {
+    f"{role}{region}_{era}"
+    for role, era in (("archer", "industrial"), ("archer", "modern"), ("mounted_archer", "industrial"))
+    for region in ("", "_asian", "_mediterranean")
+} | {"archer_chinese", "archer_russians", "archer_legion_gunner"}
 SOLDIER_BOUNDS = ((-1.4, -1.4, 0.0), (1.4, 1.4, 2.0))
 MOUNTED_BOUNDS = ((-1.5, -1.5, 0.0), (1.5, 1.5, 2.3))
 # Siege engines (siege.py) roll and throw. They have no row render: on the
@@ -1141,6 +1151,20 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
             motion = unit_finish.Road(rig)
             anim_directions["walk"] = 16
             anims["walk"] = 12
+            if hasattr(rig, "roll_distance"):
+                # Distance in the rig's coordinates, including any local
+                # scale inside the rig. The client advances by map tiles.
+                stride = rig.roll_distance * scale
+                extra["walk"] = {"fps": 24 / stride, "stride": stride, "rolling": True}
+                # The car fires on consecutive poses at 12 fps.
+                if key.startswith("trebuchet_"):
+                    # The elevated barrels and plumes need taller cells.
+                    # 15 x 8 poses fit a 10 x 12 grid at map resolution.
+                    anims["attack"] = 15
+                    extra["attack"] = {"columns": 10}
+                elif "attack" in anims and key != "mounted_archer_modern":
+                    anims["attack"] = 16
+                    extra["attack"] = {"columns": 8}
         if "sail" in anims:
             motion = unit_finish.Swell(rig, key)
             anim_directions["sail"] = 16
@@ -1170,6 +1194,9 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
     if key in SWORD_RIDERS or key in BOW_SHOTS or key in MOUNTED_STRIKES or key in SLINGERS:
         anims["attack"] = 18
         extra["attack"] = {"columns": 12}
+    if key in MARKSMEN or key in BAYONETS:
+        anims["attack"] = 18
+        extra["attack"] = {"columns": 12 if key.startswith("mounted_") else 9}
     if key in MELEE_FOOT:
         anims["attack"] = 18
         extra["attack"] = {"columns": 12 if key in ("infantry_japanese", "infantry_spanish") else 9}

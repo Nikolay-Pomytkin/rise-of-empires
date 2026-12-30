@@ -108,8 +108,8 @@ impl Boat {
             &self.art,
             &self.actor,
             (at, self.water, self.fish, &view, true),
-            None,
             Idle,
+            None,
             dt,
         );
         let sprite = self.world.get::<Sprite>(self.root).unwrap();

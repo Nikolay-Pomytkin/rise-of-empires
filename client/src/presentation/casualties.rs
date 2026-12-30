@@ -299,6 +299,7 @@ mod tests {
             anchor: Anchor(Vec2::new(0.1, -0.2)),
             directions: 8,
             stride: None,
+            rolling: false,
             here: true,
         };
         casualty(

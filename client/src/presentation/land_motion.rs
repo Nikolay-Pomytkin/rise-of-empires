@@ -180,8 +180,8 @@ mod tests {
                 &self.art,
                 &self.now.entities[0],
                 (shown, false, None, &battle, true),
-                None,
                 Idle,
+                None,
                 dt,
             );
             let sheet = self.visual.sheet(&self.art).unwrap();

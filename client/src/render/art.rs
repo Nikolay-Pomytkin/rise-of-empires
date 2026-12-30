@@ -78,6 +78,9 @@ struct AnimDef {
     /// on a clock, as before. RON writes `Some(2.25)`.
     #[serde(default)]
     stride: Option<f32>,
+    /// A distance cycle with no planted foot. Can also play in reverse.
+    #[serde(default)]
+    rolling: bool,
 }
 
 #[derive(Deserialize, Clone)]
@@ -372,6 +375,9 @@ pub struct SheetAnim {
     /// Tiles of displayed travel per cycle, when the clip is driven by
     /// distance. `None` keeps the clock.
     pub stride: Option<f32>,
+    /// Wheels and tracks stop at their current phase instead of stepping
+    /// to a footfall.
+    pub rolling: bool,
     /// Whether its sheet has come. That can take a while ([`Sheets`]), and
     /// another clip stands in for it until then ([`CitizenArt::shown`]).
     pub here: bool,
@@ -2351,6 +2357,12 @@ fn validate(manifest: &Manifest) -> Result<(), String> {
             return Err(format!("unit sheet {} has no idle animation", c.sheet));
         }
         for (name, def) in &c.animations {
+            if def.rolling && (name != CitizenAnim::Walk.key() || def.stride.is_none()) {
+                return Err(format!(
+                    "rolling animation {name} of {} needs a walk with a stride",
+                    c.sheet
+                ));
+            }
             if let Err(err) = clip_extent(def, c.directions) {
                 return Err(format!("animation {name} of {} {err}", c.sheet));
             }
@@ -3126,6 +3138,7 @@ fn citizen_art(
             stride: def
                 .stride
                 .filter(|stride| stride.is_finite() && *stride > 0.0),
+            rolling: def.rolling,
         }
     };
     let anims: HashMap<CitizenAnim, SheetAnim> = CitizenAnim::ALL
@@ -4483,14 +4496,21 @@ mod tests {
                     };
                     assert!(rig.has(travel) && rig.has(CitizenAnim::Attack), "{key}");
                     assert_eq!(rig.anim(travel).directions, 16);
-                    let detailed = (unit == UnitType::Infantry
-                        && tier < crate::arrows::FIREARMS_TIER)
-                        || matches!(
-                            model,
-                            shared::SignatureArt::Longbowman | shared::SignatureArt::Gendarme
-                        );
+                    let detailed = matches!(unit, UnitType::Infantry | UnitType::Archer)
+                        || model == shared::SignatureArt::Gendarme;
                     let attack = rig.anim(CitizenAnim::Attack);
-                    assert_eq!(attack.frames, if detailed { 18 } else { 8 }, "{key}");
+                    let frames = if detailed {
+                        18
+                    } else if rig.anim(travel).rolling {
+                        if unit == UnitType::Trebuchet {
+                            15
+                        } else {
+                            16
+                        }
+                    } else {
+                        8
+                    };
+                    assert_eq!(attack.frames, frames, "{key}");
                     if detailed {
                         check_person_clip(&art.catalog.units[key], "attack", 18, 27.0);
                     }
@@ -4529,7 +4549,10 @@ mod tests {
                     let expected = era_key(&keys, tier)
                         .map_or_else(|| base.clone(), |suffix| format!("{base}_{suffix}"));
                     assert_eq!(name, expected);
-                    if kind == UnitType::Infantry && tier < crate::arrows::FIREARMS_TIER {
+                    if kind == UnitType::Infantry
+                        || (matches!(kind, UnitType::Archer | UnitType::MountedArcher)
+                            && tier >= crate::arrows::FIREARMS_TIER)
+                    {
                         check_person_clip(&catalog.units[&name], "attack", 18, 27.0);
                     }
                     let key = &catalog.units[&name].sheet;
@@ -4735,6 +4758,7 @@ mod tests {
                 .expect("legacy clip");
         assert_eq!(legacy.directions, None);
         assert_eq!(legacy.stride, None);
+        assert!(!legacy.rolling);
         assert_eq!(resolved_directions(&legacy, 8), 8);
         assert_eq!(clip_extent(&legacy, 8).unwrap(), (138 * 8, 136 * 8));
 
@@ -4807,8 +4831,63 @@ mod tests {
                 );
                 if clip.stride.is_some() {
                     assert_eq!(name, "walk");
-                    assert_eq!(clip.frames, 16);
+                    assert_eq!(
+                        clip.frames,
+                        if clip.rolling { 12 } else { 16 },
+                        "{}",
+                        look.sheet
+                    );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn only_vehicles_roll_and_their_longer_recoil_strips_keep_the_shot_duration() {
+        let manifest: Manifest = ron::from_str(MANIFEST).unwrap();
+        let vehicles = [
+            ("caravan_industrial", None),
+            ("caravan_modern", None),
+            ("cavalry_modern", Some(24.)),
+            ("cavalry_churchill", Some(24.)),
+            ("cavalry_t34", Some(24.)),
+            ("mounted_archer_modern", Some(12.)),
+            ("catapult", Some(18.)),
+            ("catapult_industrial", Some(18.)),
+            ("catapult_modern", Some(18.)),
+            ("catapult_type63", Some(18.)),
+            ("trebuchet_industrial", Some(13.125)),
+            ("trebuchet_modern", Some(13.125)),
+            ("trebuchet_k9", Some(13.125)),
+        ];
+        for (key, unit) in &manifest.units {
+            let rolls = unit.animations.get("walk").is_some_and(|walk| walk.rolling);
+            assert_eq!(
+                rolls,
+                vehicles.iter().any(|(name, _)| key.as_str() == *name),
+                "{key}"
+            );
+        }
+        for (key, shot_fps) in vehicles {
+            let unit = &manifest.units[key];
+            let walk = &unit.animations["walk"];
+            assert!(
+                (walk.fps * walk.stride.unwrap() - 24.).abs() < 1e-4,
+                "{key}"
+            );
+            check_layers(unit, "walk");
+            if let Some(fps) = shot_fps {
+                let shot = &unit.animations["attack"];
+                let (frames, grid) = if key == "mounted_archer_modern" {
+                    (8, (8, 8))
+                } else if key.starts_with("trebuchet_") {
+                    (15, (10, 12))
+                } else {
+                    (16, (8, 16))
+                };
+                assert_eq!((shot.frames, shot.fps), (frames, fps), "{key}");
+                assert_eq!(clip_grid(shot, unit.directions).unwrap(), grid);
+                check_layers(unit, "attack");
             }
         }
     }

@@ -61,6 +61,7 @@ from industrial_engines import (
 )
 from kit import MeshBuilder, box, cylinder, empty, lumpy, paint, ring, sphere
 from models import BM, Streamer, water_cut
+from running_gear import scuff
 from siege import _keyframes, _smooth
 
 TAU = 2 * math.pi
@@ -490,11 +491,10 @@ class _Running:
     and a track of steel links (each a shoe with a grouser outside and a
     guide horn inside, one mesh shared by all) carried round them.
 
-    `run(t)` runs the track `K` links a walk cycle, turning each wheel a
-    whole number of its repeats (bolts, holes, teeth) as near as can be to
-    rolling with it, so the loop joins up; `still()` stops it."""
+    One cycle is a full road wheel revolution. Choose the link count
+    so that a whole number of links travels that far, to within a
+    fraction of a pixel. The exact link travel drives the sheet."""
 
-    K = 3
     LIFT = 0.008  # the grousers under the bottom run
 
     def __init__(self, m, parent, road_x, road_r, track_y, width, sprocket, idler, rollers, pitch=0.06, link_t=0.022, teeth=12):
@@ -508,22 +508,27 @@ class _Running:
         ix, iz, ir = idler
         ends = sorted([(sx, sz, r_s), (ix, iz, ir + link_t / 2)])
         self.loop = _Loop([(max(road_x), wz, rc), (min(road_x), wz, rc), ends[0], ends[-1]])
-        count = max(8, round(self.loop.length / pitch))
+        circumference = TAU * road_r
+        self.advance = round(circumference / pitch)
+        count = round(self.loop.length * self.advance / circumference)
         self.spacing = self.loop.length / count
         self.wheels = []  # (empty, turn a cycle)
-        travel = self.K * self.spacing
+        self.travel = self.advance * self.spacing
+        self.marks = []
         for side in (1, -1):
             for x in road_x:
                 hub = self._road_wheel((x, side * track_y, wz), road_r, side)
-                self.wheels.append((hub, self._whole(travel / road_r, 8)))
+                self.wheels.append((hub, TAU))
+                self.marks.append(scuff(hub, side * .088, road_r, offset=x * 4.))
             hub = self._sprocket((sx, side * track_y, sz), r_s, side, teeth)
-            self.wheels.append((hub, self.K * TAU / teeth))
+            self.wheels.append((hub, self.advance * TAU / teeth))
             hub = self._idler((ix, side * track_y, iz), ir, side)
-            self.wheels.append((hub, self._whole(travel / ir, 6)))
+            self.wheels.append((hub, self._whole(self.travel / ir, 6)))
             for x in rollers:
                 top = self._top_z(x) - link_t / 2
                 self._roller((x, side * track_y, top - 0.034), 0.034, side)
-        self.links = self._links(count, pitch, link_t)
+        self.links = self._links(count, link_t)
+        self._shoe_marks(max(road_x) - min(road_x), count)
         self.run(0.0)
 
     @staticmethod
@@ -607,7 +612,7 @@ class _Running:
         _disc(mb, 0.016, y - side * 0.1, y + side * 0.08, m["olive_dark"], x=x, z=z, segs=10)
         mb.finish(parent=self.parent)
 
-    def _links(self, count, pitch, t):
+    def _links(self, count, t):
         m = self.m
         w = self.width
         mb = MeshBuilder("track_link")
@@ -621,11 +626,30 @@ class _Running:
         links = _copies(src, 2 * count, self.parent)
         return links
 
+    def _shoe_marks(self, base, count):
+        # Individual shoes can cross a whole pixel between samples. Pick
+        # out a run of three worn connectors once per wheel revolution.
+        # Wrap the pattern on the hidden upper return, where it fades out.
+        mid = (base + self.loop.length) / 2
+        seam = round((mid - self.travel / 2) / self.spacing)
+        self.connectors = []
+        for i in range(count):
+            if (i - seam) % count % self.advance >= 3:
+                continue
+            for side, j in ((1, i), (-1, i + count)):
+                link = self.links[j]
+                mark = box((.9 * self.spacing, .015, .032),
+                           (0, side * (self.width / 2 + .01), 0),
+                           self.m["lens"], parent=link, bevel=False)
+                mark.hide_render = True
+                self.marks.append(mark)
+                self.connectors.append((mark, link))
+
     def run(self, t):
         count = len(self.links) // 2
         sp = self.spacing
         for i in range(count):
-            s = (i + self.K * t) * sp
+            s = (i + self.advance * t) * sp
             x0, z0 = self.loop.at(s - sp / 2)
             x1, z1 = self.loop.at(s + sp / 2)
             loc = ((x0 + x1) / 2, (z0 + z1) / 2)
@@ -634,11 +658,24 @@ class _Running:
                 link = self.links[i + k * count]
                 link.location = (loc[0], side * self.y, loc[1])
                 link.rotation_euler = (0, ang, 0)
+        for mark, link in self.connectors:
+            mark.scale = (_smooth((self.wheel_z + .06 - link.location.z) / .09),) * 3
         for hub, turn in self.wheels:
             hub.rotation_euler = (0, turn * t, 0)
 
     def still(self):
         self.run(0.0)
+
+
+def _tank_shot(hull, pivot, t, recoil, pitch, settle):
+    """The buffer arrests the barrel before the sprung hull reaches the
+    top of its arc. One shallow rebound, then ease back into battery.
+    """
+    rock = pitch * _keyframes([(0., -.08), (.135, -1.), (.35, .25), (.55, -.07), (.75, 0.)], t)
+    _tilt_about(hull, rock, pivot)
+    # Load the rear springs without translating the tracks.
+    hull.location.z += .45 * rock
+    return recoil * _keyframes([(0., .17), (.0625, 1.), (.16, .96), (settle, 0.)], t)
 
 
 # The ferry ---------------------------------------------------------------------
@@ -797,6 +834,8 @@ class Tank(_Vehicle):
             idler=(0.92, 0.24, 0.1),
             rollers=(-0.45, 0.0, 0.45),
         )
+        self.roll_distance = self.gear.travel
+        self.road_marks = self.gear.marks
         self.hull = empty("hull", parent=self.ride)
         self._build_hull()
         self.turret = empty("turret", self.TURRET, parent=self.hull)
@@ -992,8 +1031,8 @@ class Tank(_Vehicle):
         self.ride.rotation_euler = (0, 0, 0)
         if anim == "walk":
             self.gear.run(t)
-            self.hull.location = (0, 0, 0.004 * math.sin(2 * TAU * t))
-            self.hull.rotation_euler = (0.003 * math.sin(TAU * t), 0.006 * math.sin(2 * TAU * t + 0.6), 0)
+            self.hull.location = (0, 0, 0.007 * math.sin(TAU * t))
+            self.hull.rotation_euler = (0.003 * math.sin(TAU * t), 0.009 * math.sin(TAU * t - 1.1), 0)
             self.exhaust.pose(t, 0.75, drift=0.5, rise=0.2)
             self.pennant.pose(t, amp=0.22, droop=-0.08)
             return
@@ -1007,11 +1046,9 @@ class Tank(_Vehicle):
             return
         # One shot: the barrel goes back as it fires and runs out again; the
         # hull rears on its suspension and settles.
-        back = _keyframes([(0.0, 0.4), (0.08, 1.0), (0.62, 0.0)], t)
-        self.gun.location = (-self.RECOIL * back, 0, 0)
-        rock = 0.032 * _keyframes([(0.0, -0.45), (0.1, -1.0), (0.3, 0.35), (0.48, -0.12), (0.68, 0.0)], t)
-        _tilt_about(self.hull, rock, self.ROCK)
-        self.blast.pose(t, self.RECOIL * back)
+        back = _tank_shot(self.hull, self.ROCK, t, self.RECOIL, .034, .7)
+        self.gun.location = (-back, 0, 0)
+        self.blast.pose(t, back)
         self.exhaust.pose(t, 0.45, drift=0.22, rise=0.35)
         whip = math.exp(-((t - 0.1) / 0.12) ** 2)
         self.pennant.pose(t * 2.0, amp=0.3 + 0.4 * whip, droop=0.25 - 0.5 * whip)
@@ -1028,6 +1065,7 @@ class ArmouredCar(_Vehicle):
 
     WHEELS = (-0.56, -0.04, 0.48)
     WHEEL_R = 0.16
+    roll_distance = TAU * WHEEL_R
     TRACK = 0.37
     SINK = 0.335
     TURRET = (0.02, 0.0, 0.6)
@@ -1048,7 +1086,8 @@ class ArmouredCar(_Vehicle):
     def __init__(self):
         super().__init__("armoured_car")
         m = self.m
-        self.body = b = empty("body", parent=self.root)
+        self.ride = empty("ride", parent=self.root)
+        self.body = b = empty("body", parent=self.ride)
         mb = MeshBuilder("car_hull")
         rings = []
         for x, zb, wb, z1, zm, wm, zt, wt in self.STATIONS:
@@ -1071,6 +1110,10 @@ class ArmouredCar(_Vehicle):
         for side in (1, -1):
             for x in self.WHEELS:
                 self.wheels.append(self._wheel((x, side * self.TRACK, self.WHEEL_R), side))
+        self.road_marks = [
+            scuff(w, math.copysign(.056, w.location.y), self.WHEEL_R, offset=w.location.x * 2.)
+            for w in self.wheels
+        ]
         self.turret = empty("turret", self.TURRET, parent=b)
         self._build_turret()
         muzzle = Vector(self.TRUNNION) + Vector((self.BARREL, 0, 0))
@@ -1139,7 +1182,7 @@ class ArmouredCar(_Vehicle):
     def _wheel(self, at, side):
         m = self.m
         r, w = self.WHEEL_R, 0.11
-        hub = empty("wheel", at, parent=self.body)
+        hub = empty("wheel", at, parent=self.ride)
         mb = MeshBuilder("car_wheel")
         _tyre(mb, r, -w / 2, w / 2, m["rubber"], bead=0.055)
         # Tread lugs, two staggered rows of chevrons.
@@ -1197,7 +1240,7 @@ class ArmouredCar(_Vehicle):
         cylinder(0.008, 0.004, (self.BARREL + 0.002, 0, 0), m["bore"], verts=10, rot=(0, math.pi / 2, 0), parent=g)
 
     def _roll(self, t):
-        turn = 3 * TAU / 8 * t  # three of the hub's eight nuts a cycle
+        turn = TAU * t
         for w in self.wheels:
             w.rotation_euler = (0, turn, 0)
 
@@ -1213,20 +1256,22 @@ class ArmouredCar(_Vehicle):
             blast.pose(None)
         b.location = (0, 0, 0)
         b.rotation_euler = (0, 0, 0)
+        self.ride.location = (0, 0, 0)
+        self.ride.rotation_euler = (0, 0, 0)
         self.vane.rotation_euler = (0, -1.2, 0)
         self._roll(0.0)
         if rowing:
             self.vane.rotation_euler = (0, 0.5, 0)
-            b.location = (0, 0, -self.SINK + 0.008 * math.sin(TAU * t))
-            b.rotation_euler = (0.005 * math.sin(TAU * t + 0.8), -0.03 - 0.006 * math.cos(TAU * t), 0)
+            self.ride.location = (0, 0, -self.SINK + 0.008 * math.sin(TAU * t))
+            self.ride.rotation_euler = (0.005 * math.sin(TAU * t + 0.8), -0.03 - 0.006 * math.cos(TAU * t), 0)
             self.wake.pose(t)
             self.exhaust.pose(t, 0.55, drift=0.35, rise=0.25)
             self.pennant.pose(t, amp=0.18, droop=-0.06)
             return
         if anim == "walk":
             self._roll(t)
-            b.location = (0, 0, 0.005 * abs(math.sin(2 * TAU * t)))
-            b.rotation_euler = (0.004 * math.sin(TAU * t), 0.004 * math.sin(2 * TAU * t + 0.5), 0)
+            b.location = (0, 0, 0.009 * math.sin(TAU * t))
+            b.rotation_euler = (0.004 * math.sin(TAU * t), 0.011 * math.sin(TAU * t - 1.1), 0)
             self.exhaust.pose(t, 0.7, drift=0.45, rise=0.18)
             self.pennant.pose(t, amp=0.22, droop=-0.08)
             return
@@ -1237,12 +1282,12 @@ class ArmouredCar(_Vehicle):
             return
         # One burst: a round on each of the first two frames, the barrel
         # jerking back with each and running out after.
-        back = _keyframes([(0.0, 0.8), (0.06, 1.0), (0.1, 0.5), (0.125, 0.9), (0.19, 1.0), (0.3, 0.2), (0.42, 0.0)], t)
+        back = _keyframes([(0., .46), (.125, 1.), (.25, .81), (.5, 0.)], t)
         self.gun.location = (-self.RECOIL * back, 0, 0)
         for k, (blast, r) in enumerate(zip(self.blasts, self.ROUNDS)):
             if t + 1e-6 >= r:
                 blast.pose(t - r, self.RECOIL * back, flash=t - r < 0.06)
-        jolt = 0.006 * _keyframes([(0.0, -0.6), (0.06, -1.0), (0.2, -0.8), (0.35, 0.3), (0.5, 0.0)], t)
+        jolt = 0.018 * _keyframes([(0., -.12), (.1, -.72), (.23, -1.), (.4, .25), (.58, 0.)], t)
         b.rotation_euler = (0, jolt, 0)
         self.exhaust.pose(t, 0.4, drift=0.2, rise=0.3)
         self.pennant.pose(t, amp=0.3, droop=0.25)
@@ -1256,7 +1301,9 @@ class Artillery(_Gun):
     spades, each with a team stripe. It rolls by itself, trail spread, like
     the plain engines (`industrial_engines._Gun` does the rest)."""
 
-    SPOKES = 8  # `_roll` turns the wheels one of the hub's eight nuts a cycle
+    SECTORS = 2  # half a turn on eight lug nuts
+    SPOKED = False
+    FACE = .051
     SIZE = 1.0
     ELEV = math.radians(9)
     AXLE = (0.0, 0.0, 0.2)
@@ -1446,6 +1493,8 @@ class Howitzer(_Vehicle):
             idler=(-1.04, 0.25, 0.1),
             rollers=(-0.5, 0.0, 0.5),
         )
+        self.roll_distance = self.gear.travel
+        self.road_marks = self.gear.marks
         self.hull = empty("hull", parent=self.ride)
         self._build_hull()
         self.turret = empty("turret", self.TURRET, parent=self.hull)
@@ -1624,8 +1673,8 @@ class Howitzer(_Vehicle):
         self.blast.pose(None)
         if anim == "walk":
             self.gear.run(t)
-            self.hull.location = (0, 0, 0.004 * math.sin(2 * TAU * t))
-            self.hull.rotation_euler = (0.003 * math.sin(TAU * t), 0.005 * math.sin(2 * TAU * t + 0.6), 0)
+            self.hull.location = (0, 0, 0.007 * math.sin(TAU * t))
+            self.hull.rotation_euler = (0.003 * math.sin(TAU * t), 0.009 * math.sin(TAU * t - 1.1), 0)
             self.exhaust.pose(t, 0.75, drift=0.45, rise=0.25)
             self.pennant.pose(t, amp=0.22, droop=-0.08)
             return
@@ -1635,11 +1684,9 @@ class Howitzer(_Vehicle):
             self.exhaust.pose(t, 0.45, drift=0.2, rise=0.35)
             self.pennant.pose(t, amp=0.3, droop=0.25)
             return
-        back = _keyframes([(0.0, 0.4), (0.09, 1.0), (0.7, 0.0)], t)
-        self.gun.location = (-self.RECOIL * back, 0, 0)
-        rock = 0.03 * _keyframes([(0.0, -0.4), (0.1, -1.0), (0.32, 0.3), (0.5, -0.1), (0.7, 0.0)], t)
-        _tilt_about(self.hull, rock, self.ROCK)
-        self.blast.pose(t, self.RECOIL * back)
+        back = _tank_shot(self.hull, self.ROCK, t, self.RECOIL, .037, .78)
+        self.gun.location = (-back, 0, 0)
+        self.blast.pose(t, back)
         self.exhaust.pose(t, 0.45, drift=0.2, rise=0.35)
         whip = math.exp(-((t - 0.1) / 0.12) ** 2)
         self.pennant.pose(t * 2.0, amp=0.3 + 0.4 * whip, droop=0.25 - 0.5 * whip)

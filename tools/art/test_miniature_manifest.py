@@ -37,7 +37,7 @@ class ManifestTests(unittest.TestCase):
             with self.subTest(key=key):
                 shot, fall = roster[key]["attack"], roster[key]["fall"]
                 self.assertEqual((shot["rows"], fall["rows"], fall["frames"]), (8, 8, 12))
-                for aim, low in zip(heights(shot, 7), heights(fall, 8)):
+                for aim, low in zip(heights(shot, shot["frames"] - 1), heights(fall, 8)):
                     self.assertAlmostEqual(aim, low, delta=1.)
 
     def test_leader_paintings_survive_fresh_and_cached_bakes(self):
@@ -198,6 +198,31 @@ class ManifestTests(unittest.TestCase):
             clips = post.citizen_sheets(tmp, "citizen", info, 1, 3)["animations"]
             for anim, seconds in (("mine", 8/11), ("attack", 8/12), ("chop", 40/12.5)):
                 self.assertAlmostEqual(clips[anim]["frames"] / clips[anim]["fps"], seconds)
+
+    def test_rolling_is_preserved_only_on_the_vehicle_walk(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(post, "ASSETS", tmp):
+            key = "caravan_modern"
+            frames = Path(tmp) / key
+            frames.mkdir()
+            info = {
+                "size": (16, 16), "anchor": (8, 5), "grid": (4, 2), "directions": 8,
+                "animations": {"idle": 1, "walk": 12},
+                "animation_directions": {"walk": 16},
+                "animation_extra": {"walk": {"stride": .5, "rolling": True, "fps": 48.}},
+                "shadow": False,
+            }
+            for anim, count in info["animations"].items():
+                for start in range(0, post.direction_count(info, anim), 8):
+                    for f in range(count):
+                        stem = frames / f"{anim}_grid{start}_{f}"
+                        Image.new("RGBA", (64, 32), "white").save(str(stem) + ".png")
+                        Image.new("RGBA", (64, 32)).save(str(stem) + "_mask.png")
+            unit = post.citizen_sheets(tmp, key, info, 1, 3, *post.unit_cfg(key))
+            lines = post.citizen_block(unit, 12)
+            self.assertNotIn("rolling", next(line for line in lines if '"idle"' in line))
+            walk = next(line for line in lines if '"walk"' in line)
+            self.assertIn("fps: 48.0,", walk)
+            self.assertIn("stride: Some(0.5), rolling: true", walk)
 
     def test_numbers_keep_a_decimal(self):
         self.assertEqual(post.fmt_num(12), "12.0")
