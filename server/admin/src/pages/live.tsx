@@ -17,7 +17,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { getLive } from '@/lib/api'
 import { useFilters } from '@/lib/filters'
 import { formatDuration, formatNumber } from '@/lib/format'
-import type { LiveLobby, LiveSeat, ServerSample } from '@/lib/types'
+import type { LiveLobby, LiveResponse, LiveSeat, ServerSample } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 const CHART = {
@@ -55,6 +55,42 @@ function prettyKey(value: string): string {
   return value
     .replace(/[_-]+/g, ' ')
     .replace(/\b\w/g, (c) => c.toUpperCase())
+}
+
+function PresenceCard({
+  presence,
+  loading,
+}: {
+  presence: LiveResponse['presence']
+  loading: boolean
+}) {
+  return (
+    <Card className="gap-2 py-4 sm:col-span-2 xl:col-span-1">
+      <CardContent className="px-4">
+        <div className="text-muted-foreground text-xs font-medium">Game Open Now</div>
+        {loading ? (
+          <div className="bg-muted mt-2 h-7 w-20 animate-pulse rounded-md" />
+        ) : presence ? (
+          <>
+            <div className="mt-1 tabular-nums text-2xl font-semibold tracking-tight">
+              {formatNumber(presence.total)}{' '}
+              <span className="text-muted-foreground text-sm font-normal">
+                {presence.total === 1 ? 'install' : 'installs'}
+              </span>
+            </div>
+            <div className="text-muted-foreground mt-1 text-xs tabular-nums">
+              Browser {formatNumber(presence.web)} · Desktop {formatNumber(presence.native)}
+            </div>
+            <div className="text-muted-foreground text-xs">
+              Reported in the last {formatDuration(presence.expires_after_secs)}
+            </div>
+          </>
+        ) : (
+          <div className="text-muted-foreground mt-2 text-sm">Count unavailable</div>
+        )}
+      </CardContent>
+    </Card>
+  )
 }
 
 function CapacityCardWithBar({
@@ -477,8 +513,8 @@ export function LivePage() {
         <div>
           <h1 className="text-lg font-semibold tracking-tight">Live Ops</h1>
           <p className="text-muted-foreground text-xs">
-            Real-time server capacity, active lobbies, live matches, and runtime
-            counters.
+            Game Open Now estimates unique reporting installs, including menus,
+            matches, background tabs and minimized windows.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -521,7 +557,11 @@ export function LivePage() {
         </Alert>
       )}
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        <PresenceCard
+          presence={query.isError ? undefined : data?.presence}
+          loading={loading}
+        />
         <CapacityCardWithBar
           label="Connections"
           value={data?.counts.connections}

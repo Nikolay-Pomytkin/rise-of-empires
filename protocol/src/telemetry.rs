@@ -20,6 +20,51 @@ use serde::{Deserialize, Serialize};
 /// Where a server takes reports, beside its other addresses.
 pub const EVENTS_PATH: &str = "/events";
 
+/// Short-lived check-ins go to a separate route so they never become
+/// history, count as launches or affect the match protocol.
+pub const PRESENCE_PATH: &str = "/presence";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Presence {
+    /// The same random install and run IDs as usage reports. Each tab gets
+    /// a separate run so closing one does not close the rest.
+    pub install: String,
+    pub session: String,
+    pub platform: String,
+    /// Increases within the run, including when the browser restores a page.
+    pub seq: u32,
+    pub open: bool,
+}
+
+impl Presence {
+    pub fn validate(&self) -> Result<(), Invalid> {
+        if !is_hex(&self.install, INSTALL_LEN) {
+            return Err(Invalid("install"));
+        }
+        if !is_hex(&self.session, SESSION_LEN) {
+            return Err(Invalid("session"));
+        }
+        if !matches!(self.platform.as_str(), "web" | "native") {
+            return Err(Invalid("platform"));
+        }
+        if self.seq == 0 {
+            return Err(Invalid("seq"));
+        }
+        Ok(())
+    }
+
+    pub fn to_json(&self) -> String {
+        let mut json = Json::default();
+        json.text("install", &self.install);
+        json.text("session", &self.session);
+        json.text("platform", &self.platform);
+        json.number("seq", self.seq);
+        json.flag("open", self.open);
+        json.finish()
+    }
+}
+
 /// Largest report a server reads, in bytes. A real one is a few hundred.
 pub const MAX_REPORT_BYTES: usize = 2048;
 
@@ -1051,6 +1096,38 @@ impl Json {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn presence_is_minimal_and_distinct_from_a_stored_event() {
+        let mut ping = Presence {
+            install: "a".repeat(INSTALL_LEN),
+            session: "b".repeat(SESSION_LEN),
+            platform: "native".into(),
+            seq: 1,
+            open: true,
+        };
+        for platform in ["native", "web"] {
+            ping.platform = platform.into();
+            for open in [true, false] {
+                ping.open = open;
+                let json = ping.to_json();
+                assert_eq!(ping.validate(), Ok(()));
+                assert_eq!(serde_json::from_str::<Presence>(&json).unwrap(), ping);
+                assert!(serde_json::from_str::<Report>(&json).is_err());
+                let mut extra = serde_json::to_value(&ping).unwrap();
+                extra["device_hash"] = DEVICE_HASH.into();
+                assert!(serde_json::from_value::<Presence>(extra).is_err());
+            }
+        }
+        ping.seq = 0;
+        assert_eq!(ping.validate(), Err(Invalid("seq")));
+        ping.platform = "desktop".into();
+        assert_eq!(ping.validate(), Err(Invalid("platform")));
+        ping.session.clear();
+        assert_eq!(ping.validate(), Err(Invalid("session")));
+        ping.install.replace_range(..1, "Z");
+        assert_eq!(ping.validate(), Err(Invalid("install")));
+    }
 
     const MATCH_ID: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
     const DEVICE_HASH: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";

@@ -53,6 +53,12 @@ Never commit a database URL, service credential or player record.
 See [config.rs](src/config.rs) for validation and provider URL overrides.
 Tests use a local mail service stand-in.
 
+## Live Ops
+
+**Game Open Now** on `/stats/live` estimates how many installations currently report an open game. The authenticated `/stats/api/live` response includes `presence` with `total`, `web`, `native` and `expires_after_secs`. Like the other live counters, this is a server-wide snapshot, independent of the historical filters. Multiple tabs count once. Separate installations can belong to the same person.
+
+Deploy the server first. Updated clients with Usage reports on post to `/presence` at startup and about every 30 seconds, even outside multiplayer. A close applies only to that session. Offline, suspended or terminated clients stop counting after 150 seconds without a check-in. Older clients and players who disable reports are absent. Check-ins use a separate rate limit and stay in process memory only when both stats and event storage are configured. Restarting the server clears the count until clients check in again. The five-minute historical samples still cover multiplayer only.
+
 ## Gameplay analytics
 
 Deploy the server before publishing clients that send the `campaign` event.
