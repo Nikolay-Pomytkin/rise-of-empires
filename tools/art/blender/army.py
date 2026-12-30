@@ -888,7 +888,9 @@ class Horse:
         travel = getattr(self, "stride_tiles", Mounted.stride_tiles) / .85
         stance = min(.31, .58 / travel)
         phase = 4 * math.pi * (t - stance/2)
-        drop = .044 + .055*math.sin(phase)**2 + .012*math.cos(phase)
+        # One compression per supporting diagonal. Keep enough travel at
+        # touchdown and toe-off for the planted hooves to reach the ground.
+        drop = .092 + .033*math.cos(phase)
         self.body.location = (0, 0, -drop)
         self.body.rotation_euler = (0, .012*math.sin(phase), 0)
         self.neck.rotation_euler = (0, .086 + .061*math.cos(phase-.54), 0)

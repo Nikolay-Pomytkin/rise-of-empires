@@ -9,6 +9,7 @@ import era_people
 from citizen_sculpt import _loft
 from kit import MeshBuilder, cylinder, empty, paint, ring, solid_emission, sphere, tint
 from models import Hull, M, Oar, boat_mats, rod, stretch, wake, water_cut
+from woodcutting import palm_offset
 
 
 class _Pennon:
@@ -470,15 +471,17 @@ class _Lancer(army._Armed):
             grip = (.181, -.302, .903+bob)
             pitch = -.57+.067*cos(p-.93)
         elif anim == "attack":
-            # Lower and seat the butt beneath the arm before extending.
-            # Pull the hand free of the point before lifting to guard.
-            guard = dict(hand=grip, pitch=pitch, lean=lean, twist=twist)
-            couch = dict(hand=(.064, -.265, .899), pitch=-.084, lean=.118, twist=-.244)
-            drive = dict(hand=(.484, -.261, .927), pitch=.102, lean=.438, twist=.212)
-            recover = dict(hand=(.11, -.28, .898), pitch=.022, lean=.152, twist=-.123)
-            k = army._keys([(0., guard), (.254, couch), (.335, couch),
-                            (.478, drive), (.54, drive), (.719, recover), (.875, guard)], t)
-            grip, pitch, lean, twist = k["hand"], k["pitch"], k["lean"], k["twist"]
+            # Lower the point outside the elbow, brace in the stirrups
+            # and strike on pose nine. Lift more slowly on the return.
+            k = army._melee_keys([
+                (0., dict(hand=(.208, -.377, .902), seat=(.04, -.05, -.882), pole=(.48, -.34))),
+                (5/18, dict(hand=(.108, -.423, .898), seat=(.128, -.145, -.091), pole=(.18, -.33))),
+                (9/18, dict(hand=(.445, -.403, .960), seat=(.421, .246, .057), pole=(.53, -.31))),
+                (12/18, dict(hand=(.213, -.415, .904), seat=(.21, .01, -.105), pole=(.33, -.36))),
+                (14/18, dict(hand=(.143, -.405, .916), seat=(.115, -.074, -.384), pole=(.25, -.36))),
+            ], t)
+            grip = k["hand"]
+            lean, twist, pitch = k["seat"]
         self._sit(self.HIP_Z+bob, lean, twist)
         self._set_legs(-.537, -.537, drop=-bob, spread=.091, roll=.46)
         for i, side in enumerate((-1, 1)):
@@ -487,8 +490,13 @@ class _Lancer(army._Armed):
         gaze = .173*sin(p+.24) if anim == "idle" else 0.
         self.head.rotation_euler = (0, -.71*lean, gaze-.89*twist)
         self._ik(1, (.257+.19*lean, .061, .873+bob), (0, .419, .685))
-        hand = self._ik(-1, grip, (-.29, -.528, .694))
-        self._hold(self.lance, hand, (0, pitch, .018))
+        if anim == "attack":
+            self._strike(self.lance, grip, pitch, .018, (*k["pole"], .47))
+            hand = self.arms[0].matrix_basis @ self.elbows[0].matrix_basis @ self.wrists[0].matrix_basis
+            self.lance.location = hand @ palm_offset(-1)
+        else:
+            hand = self._ik(-1, grip, (-.29, -.528, .694))
+            self._hold(self.lance, hand, (0, pitch, .018))
         self.pennon.flag.rotation_euler.y = -pitch+.062
         self.pennon.fly(t, .182, -.125 if anim == "idle" else -.046)
 
