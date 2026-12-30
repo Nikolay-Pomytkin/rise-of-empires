@@ -256,11 +256,28 @@ mod tests {
 
     #[test]
     fn held_rifles_stay_low_and_breathe_out_of_phase_after_recoil() {
-        let rifle = reload(UnitType::Archer, UnitLook::Era(3)).unwrap();
-        assert_eq!(
-            rifle.sample(false, None, 0.67, true),
-            (CitizenAnim::Attack, Some(0.67))
-        );
+        use UnitLook::{Era, Signature};
+        use UnitType::{Archer, MountedArcher};
+        for (kind, look) in [
+            (Archer, Era(3)),
+            (Archer, Era(4)),
+            (MountedArcher, Era(3)),
+            (Archer, Signature(SignatureArt::Streltsy)),
+            (Archer, Signature(SignatureArt::LegionGunner)),
+        ] {
+            let rifle = reload(kind, look).unwrap();
+            let frame = |strike, clock| {
+                let (pose, time) = rifle.sample(strike, clock, 18. / 27., true);
+                assert_eq!(pose, CitizenAnim::Attack);
+                ((time.unwrap() * 27.) as usize).min(17)
+            };
+            assert_eq!(frame(true, Some(1.)), 0);
+            for i in 1..18 {
+                assert_eq!(frame(false, Some((i as f32 + 0.5) / 27.)), i);
+            }
+            assert_eq!(frame(false, Some(1.)), 17);
+            assert_eq!(frame(false, None), 17);
+        }
         assert_eq!(breathing(EntityId(1), -0.1), 0.);
         assert_eq!(breathing(EntityId(2), 0.), 0.);
         let a = breathing(EntityId(1), 0.4);

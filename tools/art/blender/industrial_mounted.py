@@ -20,7 +20,7 @@ import bpy
 from mathutils import Euler, Vector
 
 import army
-from army import _aim, _clamp, _keys, _show
+from army import _aim, _clamp, _show
 from industrial_units import Fusilier, uniform_mats
 from kit import MeshBuilder, box, cylinder, empty, paint, ring, solid_emission, sphere
 from models import rod, stretch
@@ -476,7 +476,7 @@ class DragoonRider(_Rider, Fusilier):
     his right thigh. The client plays `attack` once from each shot, when it
     sends the bullet off (the game draws it), and holds its last frame until
     the next. So the first frame is the shot, aimed from the shoulder with a
-    flash at the muzzle; over the next two the carbine kicks up and comes
+    flash at the muzzle; the carbine kicks up and comes
     down while the smoke hangs where it was fired and drifts off; he opens
     the breech, takes a cartridge from his bandolier and loads it; and the
     last frame is aimed again, ready. Rowing, the carbine is slung across
@@ -485,10 +485,9 @@ class DragoonRider(_Rider, Fusilier):
     CARBINE = 0.8
     GRIP = 0.21  # the right hand at the wrist of the stock, from the butt
     FORE = 0.17  # the left hand this much further up, under the fore-end
-    POCKET = (0.1, -0.11, 1.2)  # the butt in the shoulder (body coordinates)
     REST = ((0.11, -0.25, 0.8), -1.3, 0.0)  # hand, pitch and yaw at the advance
     FIRE = 0.0  # when in the loop it fires: the first frame, when the game sends the bullet
-    FLASH = 1.0 / 16  # how long the flash shows
+    FLASH = 1 / 18  # one pose
     SMOKE = 0.3  # and the smoke after it
     SCABBARD = ((-0.04, 0.15, 0.73), (0.0, 1.012, 2.795))
 
@@ -595,47 +594,43 @@ class DragoonRider(_Rider, Fusilier):
             _show(obj, shown)
         _show(self.back_shield, not shown)
 
-    # The shot, one key per frame: the body's lean and turn, the butt (body
-    # coordinates), the carbine's pitch and yaw (root coordinates), where
-    # along it the right hand holds it (the wrist of the stock, or the
-    # breech), and how far that hand has gone to the cartridges on the
-    # bandolier. The left hand stays under the fore-end.
-    SHOT_AIM = {"lean": 0.17, "turn": -0.32, "butt": POCKET, "pitch": 0.03, "yaw": 0.05, "at": 0.21, "pouch": 0.0}
-    SHOT_KICK = {"lean": 0.1, "turn": -0.35, "butt": (0.085, -0.11, 1.215), "pitch": -0.15, "yaw": 0.07, "at": 0.21, "pouch": 0.0}
-    SHOT_LOWER = {"lean": 0.12, "turn": -0.26, "butt": (0.11, -0.125, 1.05), "pitch": -0.42, "yaw": 0.18, "at": 0.21, "pouch": 0.0}
-    SHOT_OPEN = {"lean": 0.14, "turn": -0.2, "butt": (0.12, -0.13, 0.92), "pitch": -0.6, "yaw": 0.32, "at": 0.31, "pouch": 0.0}
-    SHOT_FETCH = {**SHOT_OPEN, "lean": 0.15, "pouch": 1.0}
-    SHOT_CLOSE = {**SHOT_OPEN, "pitch": -0.58, "yaw": 0.3}
-    SHOT_RAISE = {"lean": 0.15, "turn": -0.28, "butt": (0.1, -0.115, 1.1), "pitch": -0.2, "yaw": 0.12, "at": 0.21, "pouch": 0.0}
+    # Rock back from the hips after the shot. Roll the breech toward the
+    # right hand, take one cartridge, close and bring the sights back up.
+    # Load gives the grip point along the stock and the reach to the belt.
     SHOT = (
-        (0.0, SHOT_AIM),  # fires: the flash
-        (0.125, SHOT_KICK),  # the kick, smoke leaving the muzzle
-        (0.25, SHOT_LOWER),  # coming down, the smoke drifting off
-        (0.375, SHOT_OPEN),  # opens the breech
-        (0.5, SHOT_FETCH),  # a cartridge from the bandolier
-        (0.625, SHOT_CLOSE),  # in, and the breech closed
-        (0.75, SHOT_RAISE),
-        (0.875, SHOT_AIM),  # aimed again: the frame the game holds
+        (0, dict(body=(.178, -.494), butt=(.082, -.119, 1.126), aim=(-.008, .025), load=(.21, 0))),
+        (1/18, dict(body=(.133, -.519), butt=(.061, -.12, 1.133), aim=(-.157, .043), load=(.21, 0))),
+        (2/18, dict(body=(.069, -.55), butt=(.08, -.122, 1.139), aim=(-.194, .052), load=(.21, 0))),
+        (4/18, dict(body=(.094, -.483), butt=(.106, -.16, 1.034), aim=(-.315, .165), load=(.239, 0))),
+        (6/18, dict(body=(.144, -.44), butt=(.091, -.173, .917), aim=(-.52, .313), load=(.305, 0))),
+        (9/18, dict(body=(.192, -.364), butt=(.08, -.178, .868), aim=(-.584, .391), load=(.307, 1))),
+        (12/18, dict(body=(.174, -.403), butt=(.083, -.167, .909), aim=(-.551, .346), load=(.313, 0))),
+        (14/18, dict(body=(.148, -.446), butt=(.104, -.152, .991), aim=(-.362, .201), load=(.227, 0))),
+        (16/18, dict(body=(.167, -.48), butt=(.09, -.127, 1.106), aim=(-.078, .049), load=(.21, 0))),
+        (17/18, dict(body=(.176, -.492), butt=(.084, -.12, 1.123), aim=(-.015, .028), load=(.21, 0))),
     )
     CARTRIDGES = (0.16, 0.0, 0.95)  # where the right hand takes one (body coordinates)
 
     def _shot_pose(self, t):
         """Pose the shot at t. Returns the muzzle and the barrel's direction
         (rider root coordinates)."""
-        k = _keys(self.SHOT, t)
-        self._seat(k["lean"], k["turn"])
-        pitch, yaw = k["pitch"], k["yaw"]
-        along = Euler((0, pitch, yaw)).to_matrix() @ Vector((1, 0, 0))
-        butt = self.body.matrix_basis @ Vector(k["butt"])
-        # The carbine, by its butt; the left hand under the fore-end holds it.
-        self.spear.location = self._local(butt + along * self.GRIP)
-        self.spear.rotation_euler = self._turn((0, pitch, yaw))
+        k = army._melee_keys(self.SHOT, t)
+        lean, turn = k["body"]
+        self._seat(lean, turn)
+        at, pouch = k["load"]
+        if hasattr(self, "head"):
+            self.head.rotation_euler = (-.115, -.8*lean + .32*pouch, -.93*turn - .31*pouch)
+        self.spear.rotation_euler = self._turn((0, *k["aim"]))
+        axis = self.spear.matrix_basis.to_3x3().col[0]
+        self.spear.location = Vector(k["butt"]) + axis*self.GRIP
         self.shaft.location = (-self.GRIP, 0, 0)
-        left = butt + along * (self.GRIP + self.FORE)
-        self._ik(1, left, left + Vector((-0.25, 0.4, -0.35)))
-        right = (butt + along * k["at"]).lerp(self.body.matrix_basis @ Vector(self.CARTRIDGES), k["pouch"])
-        self._ik(-1, right, right + Vector((-0.15, -0.6, -0.1)))
-        muzzle = self.body.matrix_basis @ self.spear.matrix_basis @ self.shaft.matrix_basis @ Vector((self.CARBINE, 0, 0.018))
+        frame = self.body.matrix_basis @ self.spear.matrix_basis @ self.shaft.matrix_basis
+        left = frame @ Vector((self.GRIP + self.FORE, 0, -.008))
+        right = (frame @ Vector((at, 0, -.007))).lerp(self.body.matrix_basis @ Vector(self.CARTRIDGES), pouch)
+        self._ik(1, left, left + Vector((-.18, .32, -.38)), axis)
+        self._ik(-1, right, right + Vector((-.15, -.49, -.28)), axis)
+        muzzle = frame @ self.flash.location
+        along = frame.to_3x3().col[0]
         return muzzle, along
 
     # The smoke's balls: how far along the shot from the muzzle, off to the

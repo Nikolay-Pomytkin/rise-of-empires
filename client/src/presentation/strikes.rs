@@ -9,8 +9,9 @@ use super::{attack_pose, grid_of, FogOfWar, SimSession};
 const LAST: usize = 17;
 const FPS: f32 = 27.;
 
-/// Contact is halfway through the new melee clips. Bows start at release.
-/// Leave other attacks (including guns fitted to the same units) alone.
+/// Melee contact is halfway through the stroke. Ranged soldiers start at
+/// release. Their aim stays on the target through recoil and reloading,
+/// even when the gun's own clock drives the displayed frame.
 pub(super) fn contact(kind: UnitType, frames: usize) -> Option<usize> {
     match (kind, frames) {
         (UnitType::Infantry | UnitType::Cavalry, 18) => Some(9),
@@ -378,7 +379,7 @@ mod tests {
     }
 
     #[test]
-    fn bows_show_the_release_even_late_in_a_tick_then_hold_drawn() {
+    fn shooters_show_the_release_even_late_in_a_tick_then_hold_aim() {
         for kind in [UnitType::Archer, UnitType::MountedArcher] {
             let mut f = Fight::new(kind);
             assert_eq!(f.show(None).frame, Some(0));

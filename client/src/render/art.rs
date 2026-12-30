@@ -4483,12 +4483,8 @@ mod tests {
                     };
                     assert!(rig.has(travel) && rig.has(CitizenAnim::Attack), "{key}");
                     assert_eq!(rig.anim(travel).directions, 16);
-                    let detailed = (unit == UnitType::Infantry
-                        && tier < crate::arrows::FIREARMS_TIER)
-                        || matches!(
-                            model,
-                            shared::SignatureArt::Longbowman | shared::SignatureArt::Gendarme
-                        );
+                    let detailed = matches!(unit, UnitType::Infantry | UnitType::Archer)
+                        || model == shared::SignatureArt::Gendarme;
                     let attack = rig.anim(CitizenAnim::Attack);
                     assert_eq!(attack.frames, if detailed { 18 } else { 8 }, "{key}");
                     if detailed {
@@ -4529,7 +4525,10 @@ mod tests {
                     let expected = era_key(&keys, tier)
                         .map_or_else(|| base.clone(), |suffix| format!("{base}_{suffix}"));
                     assert_eq!(name, expected);
-                    if kind == UnitType::Infantry && tier < crate::arrows::FIREARMS_TIER {
+                    if kind == UnitType::Infantry
+                        || (matches!(kind, UnitType::Archer | UnitType::MountedArcher)
+                            && tier >= crate::arrows::FIREARMS_TIER)
+                    {
                         check_person_clip(&catalog.units[&name], "attack", 18, 27.0);
                     }
                     let key = &catalog.units[&name].sheet;

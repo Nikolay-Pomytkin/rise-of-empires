@@ -110,6 +110,15 @@ class _Rifleman(_FieldSoldier):
     def _rifle(self, point, pitch, yaw):
         self._hands(point, pitch, yaw, (.269, 0, .002))
 
+    def _strike_rifle(self, key, right, left, roll):
+        # The bolt-action stocks run through both palms along local X.
+        # Keep the wrist axes there even while the shoulders turn.
+        self._hold(self.weapon, self._local(key["hand"]), (0, *key["aim"]))
+        axis = self.weapon.matrix_basis.to_3x3().col[0]
+        support = self.body.matrix_basis @ self.weapon.matrix_basis @ Vector((.269, 0, .002))
+        self._ik(-1, key["hand"], right, axis, upper_roll=roll)
+        self._ik(1, support, left, axis, upper_roll=.9)
+
 
 class Bersagliere(_Rifleman):
     """A running step, carbine high. A dip of the plume leads the thrust."""
@@ -166,16 +175,18 @@ class Bersagliere(_Rifleman):
             self._rifle(offset+Vector((.194, -.152, .834+.011*s)), -.767+.025*s, 1.17)
 
     def _attack(self, t):
-        k = army._keys([
-            (0, dict(stance=(.591, 0, .11, -.29), hand=(.127, -.169, .824), aim=(-.24, .31))),
-            (.25, dict(stance=(.556, -.087, .017, -.63), hand=(-.106, -.247, .759), aim=(-.319, .44))),
-            (.375, dict(stance=(.535, .023, .252, -.52), hand=(.066, -.208, .787), aim=(-.163, .311))),
-            (.5, dict(stance=(.502, .163, .392, -.28), hand=(.492, -.103, .898), aim=(-.086, .099))),
-            (.625, dict(stance=(.508, .139, .302, -.33), hand=(.432, -.117, .867), aim=(-.043, .116))),
-            (.81, dict(stance=(.552, .018, .128, -.43), hand=(.084, -.188, .824), aim=(-.14, .253))),
+        k = army._melee_keys([
+            (0, dict(stance=(.591, 0, .110, -.490), hand=(.127, -.205, .824), aim=(-.240, .310))),
+            (3/18, dict(stance=(.558, -.065, .039, -.620), hand=(.003, -.243, .761), aim=(-.305, .390))),
+            (4.5/18, dict(stance=(.540, -.087, .053, -.670), hand=(-.047, -.257, .743), aim=(-.297, .416))),
+            (6/18, dict(stance=(.527, -.018, .208, -.610), hand=(.079, -.247, .794), aim=(-.263, .349))),
+            (9/18, dict(stance=(.501, .159, .343, -.487), hand=(.461, -.246, .900), aim=(-.082, .099))),
+            (10/18, dict(stance=(.505, .147, .329, -.465), hand=(.439, -.243, .901), aim=(-.055, .106))),
+            (12/18, dict(stance=(.531, .069, .274, -.426), hand=(.223, -.231, .852), aim=(-.129, .199))),
+            (14.5/18, dict(stance=(.557, -.015, .118, -.522), hand=(.085, -.217, .802), aim=(-.141, .269))),
         ], t)
-        self._plant(*k["stance"], (-.223, .255))
-        self._rifle(k["hand"], *k["aim"])
+        self._plant(*k["stance"], (-.215, .249))
+        self._strike_rifle(k, (.130, -.970, .970), (.570, .440, .500), -.900)
 
     def pose(self, anim, t):
         super().pose(anim, t)
@@ -252,16 +263,17 @@ class Evzone(_Rifleman):
     def _attack(self, t):
         # Swing the barrel out to the left, driving the iron shoe up and
         # across. The right leg bears the weight at the end of the turn.
-        k = army._keys([
-            (0, dict(stance=(.579, 0, .101, .059), hand=(.19, -.163, .782), aim=(.19, 1.117))),
-            (.23, dict(stance=(.537, -.062, .122, -.383), hand=(.095, -.218, .74), aim=(-.202, .941))),
-            (.375, dict(stance=(.542, .024, .163, .077), hand=(.316, -.164, .885), aim=(.101, 1.63))),
-            (.5, dict(stance=(.539, .109, .24, .558), hand=(.58, -.068, 1.029), aim=(.428, 2.36))),
-            (.625, dict(stance=(.55, .083, .212, .492), hand=(.508, -.076, .95), aim=(.351, 2.322))),
-            (.82, dict(stance=(.552, .017, .136, .173), hand=(.296, -.116, .811), aim=(.217, 1.492))),
+        k = army._melee_keys([
+            (0, dict(stance=(.579, 0, .101, .059), hand=(.190, -.163, .782), aim=(.190, 1.117))),
+            (4/18, dict(stance=(.537, -.062, .122, -.383), hand=(.095, -.218, .740), aim=(-.202, .941))),
+            (6/18, dict(stance=(.534, .015, .156, .027), hand=(.254, -.182, .831), aim=(.036, 1.449))),
+            (9/18, dict(stance=(.539, .117, .240, .558), hand=(.580, -.068, 1.029), aim=(.314, 2.200))),
+            (10/18, dict(stance=(.531, .115, .248, .562), hand=(.549, -.058, 1.008), aim=(.298, 2.230))),
+            (12/18, dict(stance=(.534, .079, .223, .418), hand=(.448, -.089, .935), aim=(.253, 1.963))),
+            (15/18, dict(stance=(.562, .008, .123, .162), hand=(.257, -.121, .795), aim=(.219, 1.404))),
         ], t)
         self._plant(*k["stance"], (.238, -.209), width=.141)
-        self._rifle(k["hand"], *k["aim"])
+        self._strike_rifle(k, (.070, -.260, .420), (.190, .320, .230), .900)
 
     def pose(self, anim, t):
         super().pose(anim, t)
@@ -273,6 +285,12 @@ class LegionGunner(_FieldSoldier):
     """A white kepi above a dark olive coat. The gun rests on two fixed feet."""
 
     rest = (.606, 0, .094, -.244, (-.159, .171), .129)
+    SHOTS = (0, 5, 9)
+    RECOIL = (
+        (0, 0, 0), (1, 1, .59), (2, .79, .91), (4, .18, .49),
+        (5, .08, .23), (6, 1.09, .78), (7, .82, 1), (9, .14, .36),
+        (10, .96, .7), (11, .68, .92), (14, -.24, -.065), (16, -.087, -.11),
+    )
 
     def _cloth(self):
         return _dye("olive drill", (.283, .32, .194), (.101, .135, .088), 15)
@@ -336,7 +354,7 @@ class LegionGunner(_FieldSoldier):
         jacket.finish(parent=self.gun)
         self.flash = modern._flash(self.gun, muzzle, 1.32, .137)
         self.cases = []
-        for _ in range(3):
+        for _ in self.SHOTS:
             case = MeshBuilder("ejected brass")
             case.tube([(0, 0, 0), (.043, 0, 0)], .008, self.gear["brass"])
             self.cases.append(case.finish(parent=self.root))
@@ -349,31 +367,13 @@ class LegionGunner(_FieldSoldier):
         self._hands(offset+Vector(hand), pitch, yaw, (.256, 0, .034))
 
     def _attack(self, t):
-        # The first pose is the release. The receiver recoils three times
-        # before settling back into the shoulder for the held final frame.
-        age = (t%1)*8
-        kick = army._keys([(i/8, dict(kick=k)) for i, k in
-                           enumerate((0, 1, .26, .94, .19, .74, .22, 0))], t)["kick"]
-        self._plant(.371, 0, .336-.069*kick, -.53, (-.356, .296), width=.126)
-        self.head.rotation_euler = (-.16, -.22, .499)
-        frame = self._hands((.397-.046*kick, -.104, .734+.009*kick),
-                            -.061*kick, 0, (.256, 0, .034))
-        # Aim each telescoping leg independently. Recoil moves the hinge,
-        # while the rubber pads stay on the same two points on the ground.
-        inverse = (frame @ self.gun.matrix_basis).inverted()
-        for leg, side in self.bipod:
-            to_ground = inverse @ Vector((.983, -.104+.193*side, .012)) - leg.location
-            leg.rotation_euler = to_ground.to_track_quat("X", "Z").to_euler("YXZ")
-            leg.scale.x = to_ground.length/.26
-        shot = int(age//2)
-        army._show(self.flash, shot < 3 and age%2 < 1)
-        self.flash.rotation_euler.x = 1.14*shot
-        self.flash.scale = (1-.121*shot,)*3
-        for i, case in enumerate(self.cases):
-            a = age-2*i
-            case.hide_render = not 0 <= a < 4
-            case.location = (.528-.043*a, -.134-.106*a, .81+.098*a-.046*a*a)
-            case.rotation_euler = (0, .93*a, 1.44*a)
+        age = modern._fire_burst(self, t)
+        army._show(self.flash, False)
+        for i, shot in enumerate(self.SHOTS):
+            if shot <= age < shot + 1:
+                army._show(self.flash, True)
+                self.flash.rotation_euler.x = 1.14*i
+                self.flash.scale = (1-.121*i,)*3
 
     def pose(self, anim, t):
         super().pose(anim, t)

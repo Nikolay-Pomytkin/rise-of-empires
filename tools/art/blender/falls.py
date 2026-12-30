@@ -82,7 +82,7 @@ def low_fall(actor, frame):
     actor.root.rotation_euler.x = 0
     # Take the sighted pose after the burst. Let the ordinary fall select
     # visible props so no flash, cartridge or smoke is carried into death.
-    actor.pose("attack", 7 / 8)
+    actor.pose("attack", 17 / 18)
     aim = [(joint, joint.matrix_basis.copy())
            for joint in [actor.root, *actor.root.children_recursive]]
     # Aim directly for the first shared, fully folded pose. Blending via

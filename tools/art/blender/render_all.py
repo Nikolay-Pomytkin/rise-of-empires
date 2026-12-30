@@ -288,6 +288,16 @@ BOW_SHOTS = {
     "mounted_archer", "mounted_archer_asian", "mounted_archer_mediterranean",
     "mounted_archer_ancient",
 }
+BAYONETS = {
+    f"infantry{region}_{era}"
+    for era in ("industrial", "modern")
+    for region in ("", "_asian", "_mediterranean")
+} | {"infantry_bersagliere", "infantry_evzone"}
+MARKSMEN = {
+    f"{role}{region}_{era}"
+    for role, era in (("archer", "industrial"), ("archer", "modern"), ("mounted_archer", "industrial"))
+    for region in ("", "_asian", "_mediterranean")
+} | {"archer_chinese", "archer_russians", "archer_legion_gunner"}
 SOLDIER_BOUNDS = ((-1.4, -1.4, 0.0), (1.4, 1.4, 2.0))
 MOUNTED_BOUNDS = ((-1.5, -1.5, 0.0), (1.5, 1.5, 2.3))
 # Siege engines (siege.py) roll and throw. They have no row render: on the
@@ -1167,6 +1177,9 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
     if key in SWORD_RIDERS or key in BOW_SHOTS or key in MOUNTED_STRIKES or key in SLINGERS:
         anims["attack"] = 18
         extra["attack"] = {"columns": 12}
+    if key in MARKSMEN or key in BAYONETS:
+        anims["attack"] = 18
+        extra["attack"] = {"columns": 12 if key.startswith("mounted_") else 9}
     if key in MELEE_FOOT:
         anims["attack"] = 18
         extra["attack"] = {"columns": 12 if key in ("infantry_japanese", "infantry_spanish") else 9}
