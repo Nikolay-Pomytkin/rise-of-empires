@@ -280,11 +280,12 @@ pub fn grow_crops(
         // Use the same season clock as the reapers. Leave the whole crop
         // standing while its cut artwork is still arriving on the web.
         let ripe = stage == FarmStage::Ripe && farm.construction.is_none() && !pigs;
-        if ripe || crops.shown == Some(FarmStage::Ripe) {
+        let mut cover = ripe && crops.shown == Some(FarmStage::Growing);
+        if !pigs && (crops.shown.is_none() || ripe || crops.shown == Some(FarmStage::Ripe)) {
             let team = children.iter().find(|&child| team_layers.contains(child));
             let start = FarmStage::Ripe.start();
             let progress = ripe.then(|| (crops.progress - start) / (FarmStage::Ripe.end() - start));
-            reaping.show(&mut commands, root, team, progress, || {
+            cover |= reaping.show(&mut commands, root, team, progress, || {
                 art.cultured_sprite(FarmStage::Harvested.art(), crops.culture, crops.era)
                     .filter(|look| {
                         images.contains(look.layers.base.id())
@@ -296,7 +297,15 @@ pub fn grow_crops(
                     })
             });
         }
-        let fade = if ripe { 0. } else { fade };
+        // Keep the ripe overlay through the first draw of the new grain
+        // texture, including a late arrival of the stubble on the web.
+        let fade = if cover {
+            1.
+        } else if ripe {
+            0.
+        } else {
+            fade
+        };
         if crops.shown != Some(stage) {
             if let Some(look) = art.cultured_sprite(stage.art(), crops.culture, crops.era) {
                 sprite.image = look.layers.base.clone();
@@ -310,7 +319,9 @@ pub fn grow_crops(
             }
             crops.shown = Some(stage);
         }
-        let name = if pigs {
+        let name = if cover {
+            stage.art()
+        } else if pigs {
             FARM_PIGS_ART
         } else {
             stage.next().art()
@@ -333,7 +344,7 @@ pub fn grow_crops(
             fade * sprite.color.alpha()
         };
         let mut mask = next
-            .filter(|_| pigs)
+            .filter(|_| pigs || cover)
             .and_then(|look| look.layers.team.as_ref());
         for child in children.iter() {
             let Ok((mut overlay, mut visibility, paint)) = fades.get_mut(child) else {

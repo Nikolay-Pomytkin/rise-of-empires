@@ -44,9 +44,12 @@ fn swaths(uv: vec2<f32>, progress: f32) -> f32 {
 @fragment
 fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     let progress = f32(get_tag(mesh.instance_index)) / 65535.0;
-    let grain = sample_sprite_texture(mesh.uv, mesh.instance_index);
-    let stubble = textureSample(cut, cut_sampler, mesh.uv);
-    var color = get_final_color(mix(grain, stubble, swaths(mesh.uv, progress)), mesh.instance_index);
+    var grain = sample_sprite_texture(mesh.uv, mesh.instance_index);
+    if progress > 0.0 {
+        let stubble = textureSampleLevel(cut, cut_sampler, mesh.uv, 0.0);
+        grain = mix(grain, stubble, swaths(mesh.uv, progress));
+    }
+    var color = get_final_color(grain, mesh.instance_index);
 @if(TONEMAP_IN_SHADER)
     color = tonemapping::tone_mapping(color, view.color_grading);
 @if(SRGB_OUTPUT)

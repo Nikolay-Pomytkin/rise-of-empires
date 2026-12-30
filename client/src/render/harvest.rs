@@ -16,7 +16,7 @@ use super::{sunlight, ArtSprite};
 pub(crate) struct Harvest {
     #[texture(100)]
     #[sampler(101)]
-    cut: Handle<Image>,
+    cut: Option<Handle<Image>>,
     #[uniform(102)]
     field: Vec4,
     team: bool,
@@ -52,12 +52,13 @@ impl MaterialExtension2d for Harvest {
 #[derive(SystemParam)]
 pub(crate) struct Reaping<'w, 's> {
     materials: ResMut<'w, Assets<Harvest>>,
-    tags: Query<'w, 's, &'static mut MeshTag, With<SpriteMaterial<Harvest>>>,
+    tags: Query<'w, 's, (&'static mut MeshTag, &'static SpriteMaterial<Harvest>)>,
 }
 
 impl Reaping<'_, '_> {
-    // A material lives exactly as long as its ripe sprite. Only the per-instance
-    // tag changes each frame, so the textures can stay bound through the cut.
+    // Install both materials when the field spawns. Changing the material
+    // type of a visible sprite can draw another mesh for a frame. Outside
+    // harvest a zero tag draws just the regular crop, even on a slow load.
     pub(crate) fn show<'a>(
         &mut self,
         commands: &mut Commands,
@@ -65,48 +66,49 @@ impl Reaping<'_, '_> {
         team: Option<Entity>,
         progress: Option<f32>,
         harvested: impl FnOnce() -> Option<&'a ArtSprite>,
-    ) {
+    ) -> bool {
         let layers = std::iter::once(root).chain(team);
-        let Some(progress) = progress else {
-            for layer in layers {
-                if self.tags.contains(layer) {
-                    commands
-                        .entity(layer)
-                        .remove::<(SpriteMaterial<Harvest>, MeshTag)>();
-                }
-            }
-            return;
+        let bound = self
+            .tags
+            .get(root)
+            .ok()
+            .and_then(|(_, handle)| self.materials.get(&handle.0))
+            .is_some_and(|material| material.cut.is_some());
+        let look = if bound { None } else { harvested() };
+        let changing = progress.is_some() && look.is_some() && self.tags.contains(root);
+        let value = if bound || look.is_some() {
+            (progress.unwrap_or_default().clamp(0., 1.) * 65535.).round() as u32
+        } else {
+            0
         };
-        let value = (progress.clamp(0., 1.) * 65535.).round() as u32;
-        if self.tags.contains(root) {
-            for layer in layers {
-                if let Ok(mut tag) = self.tags.get_mut(layer) {
-                    if tag.value != value {
-                        tag.value = value;
-                    }
+        for layer in layers {
+            let existing = self.tags.get_mut(layer);
+            if let Ok((mut tag, _)) = existing {
+                if tag.value != value {
+                    tag.value = value;
+                }
+                if look.is_none() {
+                    continue;
                 }
             }
-            return;
-        }
-        // Resolve culture and era only on entry or while the cut is loading.
-        let Some(look) = harvested() else { return };
-        let origin = Vec2::splat(0.5) + look.anchor.0 * Vec2::new(1., -1.);
-        let size = look.size / look.footprint;
-        let field = Vec4::new(origin.x, origin.y, size.x, size.y);
-        let mut bind = |entity: Entity, cut: &Handle<Image>, team| {
-            let material = self.materials.add(Harvest {
-                cut: cut.clone(),
-                field,
-                team,
+            let team = layer != root;
+            let cut = look.and_then(|art| {
+                if team {
+                    art.layers.team.clone()
+                } else {
+                    Some(art.layers.base.clone())
+                }
             });
+            let field = look.map_or(Vec4::ZERO, |art| {
+                let origin = Vec2::splat(0.5) + art.anchor.0 * Vec2::new(1., -1.);
+                let size = art.size / art.footprint;
+                Vec4::new(origin.x, origin.y, size.x, size.y)
+            });
+            let material = self.materials.add(Harvest { cut, field, team });
             commands
-                .entity(entity)
-                .remove::<SpriteMaterial<sunlight::PreserveColor>>()
+                .entity(layer)
                 .insert((MeshTag::new(value), SpriteMaterial(material)));
-        };
-        bind(root, &look.layers.base, false);
-        if let (Some(team), Some(mask)) = (team, &look.layers.team) {
-            bind(team, mask, true);
         }
+        changing
     }
 }
