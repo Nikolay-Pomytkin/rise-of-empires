@@ -240,6 +240,7 @@ fn test_snapshot_hash_consistency() {
         sim_digest: 0,
         market: MarketPrices::default(),
         ruins: vec![],
+        naval_fire: vec![],
         missiles: Default::default(),
         waiting: vec![],
     };
@@ -287,6 +288,7 @@ fn test_snapshot_hash_different() {
         sim_digest: 0,
         market: MarketPrices::default(),
         ruins: vec![],
+        naval_fire: vec![],
         missiles: Default::default(),
         waiting: vec![],
     };
@@ -443,6 +445,7 @@ fn full_snapshot() -> WorldSnapshot {
         sim_digest: 0,
         market: MarketPrices::default(),
         ruins: vec![],
+        naval_fire: vec![],
         missiles: Default::default(),
         waiting: vec![WaitingOrders {
             unit: EntityId::new(1),
@@ -457,6 +460,13 @@ fn hash_covers_every_snapshot_field() {
     type Edit = fn(&mut WorldSnapshot);
     let edits: [(&str, Edit); 49] = [
         ("missiles fired", |s| s.missiles.fired += 1),
+        ("naval fire", |s| {
+            s.naval_fire.push(NavalShot {
+                ship: EntityId(2),
+                target: EntityId(1),
+                flak: false,
+            })
+        }),
         ("missile preparing", |s| {
             s.missiles.silos.push(shared::Silo {
                 id: EntityId(45),

@@ -1,0 +1,10 @@
+protocol/src/delta.rs
+protocol/src/lib.rs
+shared/src/snapshot.rs
+sim/src/save.rs
+sim/src/systems/air/fire.rs
+sim/src/systems/combat.rs
+sim/src/systems/snapshot.rs
+sim/src/tests/air.rs
+sim/src/tests/determinism.rs
+sim/src/world.rs

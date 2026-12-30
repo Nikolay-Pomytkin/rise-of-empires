@@ -539,6 +539,7 @@ pub fn generate_snapshot(
     snapshot.market = sim_world.market;
     snapshot.ruins.clone_from(&ruins.0);
     snapshot.missiles = sim_world.missiles.clone();
+    snapshot.naval_fire.clone_from(&sim_world.naval_fire);
     // Read the components once. Sort just the ids and references, so no
     // wide row or finished entity snapshot has to move.
     let rows: Vec<_> = entities.iter().collect();
