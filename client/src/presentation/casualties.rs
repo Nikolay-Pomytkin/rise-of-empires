@@ -168,14 +168,17 @@ pub(super) fn animate(
     layouts: Res<Assets<TextureAtlasLayout>>,
     server: Res<AssetServer>,
     mut damage: ResMut<destruction::DamageArt>,
-    mut dying: Query<(
-        Entity,
-        &mut Casualty,
-        &mut Sprite,
-        &mut Anchor,
-        &mut Transform,
-        Option<&Children>,
-    )>,
+    mut dying: Query<
+        (
+            Entity,
+            &mut Casualty,
+            &mut Sprite,
+            &mut Anchor,
+            &mut Transform,
+            Option<&Children>,
+        ),
+        Without<crate::arrows::AwaitStone>,
+    >,
     mut paint: Query<(&mut Sprite, &mut Anchor, &TeamLayer), Without<Casualty>>,
     mut smoke: Query<&mut Sprite, (Without<Casualty>, Without<TeamLayer>)>,
 ) {

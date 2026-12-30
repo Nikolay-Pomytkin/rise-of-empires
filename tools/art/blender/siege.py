@@ -6,10 +6,8 @@ and these animations:
 - `idle`: wound back and loaded, a team pennant stirring.
 - `walk`: rolling, its wheels turning a spoke a cycle and the frame rocking
   a little over the ground.
-- `attack`: one shot. The game plays it once for each blow and holds the
-  last frame until the next, so the first frame is the arm mid-throw (the
-  stone leaves as the game looses it) and the last is wound back down with
-  a new stone, ready.
+- `attack`: a loaded throw, release at pose 8 (zero-based), the arm
+  rebounding against its stop and a slower wind back to the loaded pose.
 
 Team colour is on the catapult's crossbar pad and the trebuchet's
 counterweight, and on both pennants. Built at the origin facing +X,
@@ -103,7 +101,73 @@ class _Engine:
             self.pennant.rotation_euler = (0, 0, amount * math.sin(2 * math.pi * t) - 0.3)
 
 
-class Catapult(_Engine):
+THROW_FRAMES = 24
+RELEASE_FRAME = 8
+RELOAD_FRAME = 22
+
+
+def _degrees(samples, frame):
+    """One angle for each baked pose. Keep the motion continuous between them."""
+    i = min(int(frame), len(samples) - 2)
+    return math.radians(samples[i] + (samples[i + 1] - samples[i]) * (frame - i))
+
+
+class _Thrower(_Engine):
+    """The draw line pays out with the arm and winds back onto the drum."""
+
+    def _shot(self, radius, center, holder):
+        # Match the darker, faceted rock on the combat sheet. Keep its
+        # centre in the cup or pouch even on the first empty frame.
+        granite = paint("sling stone", (0.19, 0.15, 0.115), (0.035, 0.025, 0.02), scale=20)
+        self.stone = sphere(radius, center, granite, subdiv=2, smooth=False, parent=holder)
+
+    def _winch(self, width, offset):
+        self.winch = empty("windlass", self.DRUM, parent=self.body)
+        for y in (-width, width):
+            for k in range(2):
+                box((0.035, 0.032, 0.34), (0, y, 0), self.m["wood"],
+                    rot=(0, k * math.pi / 2 + offset, 0), parent=self.winch)
+            # A brass grip at one end makes the turn legible in side view.
+            sphere(0.036, (0.17 * math.sin(offset), y, 0.17 * math.cos(offset)),
+                   self.m["gold"], parent=self.winch)
+
+    def _point(self, angle, reach):
+        return Vector(self.PIVOT) + Vector((math.sin(angle), 0, math.cos(angle))) * reach
+
+    def _sling(self, tip, frame):
+        # The pouch runs along the trough, trails the rising arm, whips
+        # over it and, empty, swings back under gravity. Only the short
+        # run in the trough can leave slack in the cords.
+        a = _degrees(self.SLING_ANGLES, frame)
+        end = tip + Vector((math.sin(a), 0, math.cos(a))) * self.SLING
+        if end.z < 0.42:
+            end.z = 0.42
+            end.x = tip.x + min(self.TROUGH, math.sqrt(self.SLING**2 - (end.z - tip.z)**2))
+        return end
+
+    def pose(self, anim, t):
+        attack = anim == "attack"
+        frame = min(t * THROW_FRAMES, THROW_FRAMES - 1) if attack else 0
+        if anim == "walk":
+            self._roll(t)
+            self._stir(t, 0.4)
+        else:
+            self._still()
+            self._stir(t, 0.35 if attack else 0.25)
+        angle = _degrees(self.ARM_ANGLES, frame)
+        self.arm.rotation_euler.y = angle
+        self.stone.hide_render = RELEASE_FRAME <= frame < RELOAD_FRAME
+        self.winch.rotation_euler.y = math.pi * (angle - self.COCKED) / (self.STOP - self.COCKED)
+        stretch(self.rope, Vector(self.DRUM) + Vector((0, 0, 0.06)), self._point(angle, self.HAUL))
+        self._carry(angle, frame)
+        if attack:
+            # Kick the back wheels up on contact, then settle onto the axle.
+            kick = math.exp(-((frame - self.IMPACT) / 1.15) ** 2)
+            self.body.rotation_euler.y = 0.034 * kick
+            self.body.location.z = 0.022 * kick
+
+
+class Catapult(_Thrower):
     """A torsion catapult on four wheels: a throwing arm sprung from a twisted
     skein of rope at the back, a bucket at its end, and a padded crossbar
     between two uprights that stops it; a winch at the back hauls it down."""
@@ -111,7 +175,11 @@ class Catapult(_Engine):
     PIVOT = (0.05, 0.0, 0.42)
     ARM = 0.82
     COCKED = math.radians(-80)  # lying back over the frame, the bucket up
-    STRUCK = math.radians(12)  # just past upright, against the crossbar
+    STOP = math.radians(12)
+    HAUL = ARM - 0.05
+    IMPACT = 10
+    ARM_ANGLES = (-80, -79, -75, -69, -61, -51, -39, -27, -15, 0, 12, 6,
+                  -2, 0, -2, -11, -22, -35, -48, -60, -70, -77, -80, -80)
     DRUM = (-0.56, 0.0, 0.42)
 
     def __init__(self):
@@ -144,8 +212,7 @@ class Catapult(_Engine):
         cylinder(0.06, 0.5, self.DRUM, m["wood"], verts=12, rot=(math.pi / 2, 0, 0), parent=b)
         for y in (-0.27, 0.27):
             box((0.12, 0.04, 0.22), (self.DRUM[0], y, self.DRUM[2] - 0.07), m["timber"], parent=b)
-            for k in range(2):
-                box((0.02, 0.02, 0.3), (self.DRUM[0], y * 1.08, self.DRUM[2]), m["wood"], rot=(0, k * math.pi / 2 + 0.4, 0), parent=b)
+        self._winch(0.29, 0.4)
         # The arm, its bucket and the stone.
         self.arm = empty("arm", self.PIVOT, parent=b)
         box((0.07, 0.07, self.ARM), (0, 0, self.ARM / 2), m["wood"], parent=self.arm)
@@ -153,49 +220,17 @@ class Catapult(_Engine):
             ring(0.05, 0.01, (0, 0, z), m["iron"], parent=self.arm)
         cylinder(0.1, 0.06, (0.05, 0, self.ARM - 0.02), m["wood"], verts=14, radius_top=0.12, rot=(0, math.pi / 2, 0), parent=self.arm)
         ring(0.11, 0.012, (0.08, 0, self.ARM - 0.02), m["iron"], rot=(0, math.pi / 2, 0), parent=self.arm)
-        self.stone = sphere(0.075, (0.13, 0, self.ARM - 0.02), m["rock"], subdiv=2, parent=self.arm)
-        self.rope = rod(0.008, m["rope"], parent=b)
+        self._shot(0.1, (0.13, 0, self.ARM - 0.02), self.arm)
+        self.rope = rod(0.015, m["rope"], parent=b)
         self.pennant = _pennant(m, b, (0.6, 0.3, 0.3), 0.75)
         self.pose("idle", 0.0)
 
-    def _set_arm(self, angle, loaded, hauled):
-        self.arm.rotation_euler = (0, angle, 0)
-        self.stone.hide_render = not loaded
-        tip = Vector(self.PIVOT) + Vector((math.sin(angle), 0, math.cos(angle))) * (self.ARM - 0.05)
-        stretch(self.rope, Vector(self.DRUM) + Vector((0, 0, 0.05)), tip)
-        self.rope.hide_render = not hauled
-
-    def pose(self, anim, t):
-        if anim == "walk":
-            self._roll(t)
-            self._set_arm(self.COCKED, True, True)
-            self._stir(t, 0.4)
-            return
-        self._still()
-        if anim != "attack":
-            self._set_arm(self.COCKED, True, True)
-            self._stir(t)
-            return
-        # One shot: flung up against the crossbar, a rebound, then wound
-        # back down and a stone set in the bucket.
-        angle = _keyframes(
-            [
-                (0.0, math.radians(-25)),
-                (0.12, self.STRUCK),
-                (0.25, math.radians(-2)),
-                (0.33, math.radians(-6)),
-                (0.85, self.COCKED),
-            ],
-            t,
-        )
-        self._set_arm(angle, t < 0.06 or t > 0.8, t > 0.3)
-        # The whole frame jolts as the arm hits.
-        jolt = math.exp(-((t - 0.13) / 0.06) ** 2)
-        self.body.rotation_euler = (0, -0.03 * jolt, 0)
-        self._stir(t, 0.35)
+    def _carry(self, angle, frame):
+        # The bucket and its stone are rigidly attached to the arm.
+        pass
 
 
-class Trebuchet(_Engine):
+class Trebuchet(_Thrower):
     """A counterweight trebuchet on a wheeled sled: two A-frames carry an
     axle, the beam swings on it, a box of stones hangs from the short end
     and a sling from the long one; a winch at the back hauls the long end
@@ -205,8 +240,15 @@ class Trebuchet(_Engine):
     LONG = 1.5
     SHORT = 0.4
     SLING = 0.5
+    TROUGH = SLING
     COCKED = math.radians(-129)  # the long end down behind, the sling in its trough
-    RELEASE = math.radians(40)  # as far as the beam swings over
+    STOP = math.radians(37)
+    IMPACT = 11
+    HAUL = LONG
+    ARM_ANGLES = (-129, -125, -118, -107, -90, -70, -49, -27, -6, 13, 29, 37,
+                  32, 19, 2, -16, -36, -57, -77, -95, -110, -122, -127, -129)
+    SLING_ANGLES = (88, 98, 117, 166, 204, 232, 260, 295, 331, 370, 402, 440,
+                    483, 520, 547, 560, 555, 540, 531, 529, 507, 465, 453, 448)
     DRUM = (-0.82, 0.0, 0.42)
 
     def __init__(self):
@@ -244,79 +286,26 @@ class Trebuchet(_Engine):
             box((0.012, 0.42, 0.28), (x, 0, -0.32), m["team"], parent=self.weight, bevel=False)
         for z in (-0.17, -0.47):
             box((0.44, 0.52, 0.03), (0, 0, z), m["iron"], parent=self.weight)
-        self.sling = rod(0.009, m["rope"], parent=b)
+        self.sling = rod(0.017, m["rope"], parent=b)
         self.pouch = empty("pouch", parent=b)
         sphere(0.07, (0, 0, 0), m["sack"], scale=(1.2, 1.0, 0.6), parent=self.pouch)
-        self.stone = sphere(0.075, (0, 0, 0.04), m["rock"], subdiv=2, parent=self.pouch)
-        self.rope = rod(0.009, m["rope"], parent=b)
+        self._shot(0.12, (0, 0, 0.04), self.pouch)
+        self.rope = rod(0.015, m["rope"], parent=b)
         # The winch, and a trough the sling lies in when wound back.
         cylinder(0.07, 0.7, self.DRUM, m["wood"], verts=12, rot=(math.pi / 2, 0, 0), parent=b)
+        self._winch(0.38, 0)
         for y in (-0.38, 0.38):
             ring(0.17, 0.018, (self.DRUM[0], y, self.DRUM[2]), m["wood"], rot=(math.pi / 2, 0, 0), parent=b)
         box((1.2, 0.16, 0.04), (-0.35, 0, 0.36), m["wood"], parent=b)
         self.pennant = _pennant(m, b, (0.0, 0.0, top + 0.06), 0.5)
         self.pose("idle", 0.0)
 
-    def _point(self, angle, reach):
-        """A point `reach` along the beam from the axle, at `angle`."""
-        return Vector(self.PIVOT) + Vector((math.sin(angle), 0, math.cos(angle))) * reach
-
-    def _set_beam(self, angle, pouch, loaded, hauled):
-        self.arm.rotation_euler = (0, angle, 0)
-        # The counterweight hangs plumb.
-        self.weight.rotation_euler = (0, -angle, 0)
+    def _carry(self, angle, frame):
+        # The box hangs from a free hinge on the short end.
+        self.weight.rotation_euler.y = -angle
         tip = self._point(angle, self.LONG)
-        self.pouch.location = pouch
-        stretch(self.sling, tip, pouch)
-        self.stone.hide_render = not loaded
-        stretch(self.rope, Vector(self.DRUM) + Vector((0, 0, 0.06)), tip)
-        self.rope.hide_render = not hauled
-
-    def _cocked_pouch(self):
-        tip = self._point(self.COCKED, self.LONG)
-        return Vector((tip.x + self.SLING, 0, 0.42))
-
-    def pose(self, anim, t):
-        if anim == "walk":
-            self._roll(t)
-            self._set_beam(self.COCKED, self._cocked_pouch(), True, True)
-            self._stir(t, 0.4)
-            return
-        self._still()
-        if anim != "attack":
-            self._set_beam(self.COCKED, self._cocked_pouch(), True, True)
-            self._stir(t)
-            return
-        # One shot: the weight drops and the beam swings up, the sling
-        # whipping over to let the stone go; the beam rocks and settles
-        # upright, and is wound back down with a new stone in the sling.
-        angle = _keyframes(
-            [
-                (0.0, math.radians(-30)),
-                (0.12, self.RELEASE),
-                (0.25, math.radians(14)),
-                (0.36, math.radians(-4)),
-                (0.85, self.COCKED),
-            ],
-            t,
-        )
-        tip = self._point(angle, self.LONG)
-        if t < 0.06:
-            # Trailing behind the beam as it swings up, still full.
-            pouch = tip + Vector((math.sin(angle - 2.2), 0, math.cos(angle - 2.2))) * self.SLING
-        elif t < 0.2:
-            # Whipped over the top, empty.
-            pouch = tip + Vector((math.sin(angle + 0.5), 0, math.cos(angle + 0.5))) * self.SLING
-        elif t < 0.8:
-            # Hanging from the beam.
-            pouch = tip + Vector((0, 0, -self.SLING))
-        else:
-            pouch = self._cocked_pouch()
-        pouch.z = max(pouch.z, 0.06)
-        self._set_beam(angle, pouch, t < 0.06 or t > 0.8, t > 0.38)
-        jolt = math.exp(-((t - 0.1) / 0.07) ** 2)
-        self.body.rotation_euler = (0, 0.02 * jolt, 0)
-        self._stir(t, 0.35)
+        self.pouch.location = self._sling(tip, frame)
+        stretch(self.sling, tip, self.pouch.location)
 
 
 class Bombard(_Engine):

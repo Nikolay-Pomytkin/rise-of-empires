@@ -36,6 +36,7 @@ mod construction;
 mod destruction;
 pub(crate) mod locomotion;
 mod settlement;
+pub(crate) mod siege;
 mod strikes;
 
 pub(crate) use construction::interpolated as construction_progress;
@@ -292,6 +293,7 @@ pub(crate) struct WonderTop {
 #[derive(Resource, Default)]
 pub struct VisualMap {
     entities: HashMap<EntityId, VisualLink>,
+    pub(crate) siege: HashMap<EntityId, siege::Engine>,
     /// A wall root may be replaced as art loads, without a new snapshot.
     pub(crate) wall_revision: u64,
 }
@@ -388,6 +390,8 @@ impl Plugin for PresentationPlugin {
                         .chain(),
                     place_bars,
                     destruction::scorch,
+                    crate::arrows::loose_arrows,
+                    crate::arrows::fly_arrows,
                     destruction::collapse,
                     destruction::settle,
                     sync_nodes,
@@ -401,8 +405,6 @@ impl Plugin for PresentationPlugin {
                     arrivals::rank_sheets,
                     casualties::animate,
                     fade_the_dead,
-                    crate::arrows::loose_arrows,
-                    crate::arrows::fly_arrows,
                 )
                     .chain()
                     .after(crate::session::drive_sim)
@@ -515,6 +517,7 @@ pub(crate) fn teardown_match(
         Or<(
             With<SimVisual>,
             With<destruction::Remains>,
+            With<destruction::Falling>,
             With<TerrainChunk>,
             With<SelectionRing>,
             With<PlacementGhost>,
@@ -535,6 +538,7 @@ pub(crate) fn teardown_match(
     }
     bars.clear(&mut commands);
     map.entities.clear();
+    map.siege.clear();
     *nodes = NodeVisuals::default();
     *placement = BuildingPlacementState::default();
     *session = SimSession::default();
@@ -755,6 +759,19 @@ pub fn sync_presentation(
         let construction = revealed
             .then(|| construction_progress(&session, entity))
             .flatten();
+        let throw = match (entity.entity_type, look) {
+            (EntityType::Unit(kind), UnitLook::Era(tier))
+                if siege::release(kind, tier).is_some() =>
+            {
+                let engine = map.siege.entry(entity.id).or_default();
+                Some(engine.sample(&battle, entity, shown, revealed, dt))
+            }
+            (EntityType::Unit(UnitType::Catapult | UnitType::Trebuchet), _) => {
+                map.siege.remove(&entity.id);
+                None
+            }
+            _ => None,
+        };
         let mut existing = map.entities.get_mut(&entity.id);
         if let Some(link) = existing.as_deref_mut() {
             // A new era that looks the same: nothing to draw again. But only
@@ -941,6 +958,7 @@ pub fn sync_presentation(
                     art,
                     entity,
                     (shown, on_water, fish, &battle, revealed && advanced),
+                    throw,
                     works,
                     dt,
                 );
@@ -1022,6 +1040,7 @@ pub fn sync_presentation(
         .filter(|id| current.entities.binary_search_by_key(id, |e| e.id).is_err())
         .collect();
     for id in stale {
+        map.siege.remove(&id);
         if let Some(link) = map.entities.remove(&id) {
             let root = roots.get(link.root).ok();
             let seen = root.as_ref().is_some_and(|(visual, ..)| visual.revealed);
@@ -1044,6 +1063,15 @@ pub fn sync_presentation(
             } else {
                 None
             };
+            // Only the unpickable picture can wait for a killing stone.
+            // The live map, ring and health bar lose this id immediately.
+            if fade && advanced {
+                for engine in map.siege.values_mut() {
+                    if engine.fired.as_ref().is_some_and(|(c, _)| c.target == id) {
+                        engine.victim = Some(link.root);
+                    }
+                }
+            }
             hud.staging.clear(&mut commands, link.root);
             despawn_link(&mut commands, id, link, fade, casualty);
         }
@@ -1288,6 +1316,7 @@ fn animate_citizen(
     art: &ArtAssets,
     entity: &EntitySnapshot,
     (shown, on_water, fish, battle, live): (Vec2, bool, Option<Vec2>, &strikes::View<'_>, bool),
+    throw: Option<strikes::Pose>,
     works: CitizenAnim,
     dt: f32,
 ) -> Option<Cue> {
@@ -1297,13 +1326,17 @@ fn animate_citizen(
     } else {
         None
     };
+    // Keep the ordinary strike counter current across promotion to guns.
+    let ordinary = citizen
+        .attacks
+        .sample(battle, entity, citizen.kind, shown, on_water, hit);
     let strikes::Pose {
         foe,
         struck,
         frame: attack_frame,
-    } = citizen
-        .attacks
-        .sample(battle, entity, citizen.kind, shown, on_water, hit);
+    } = throw
+        .filter(|_| !on_water && looks.anim(CitizenAnim::Attack).frames == siege::FRAMES)
+        .unwrap_or(ordinary);
     let directions = looks.directions;
     let step = shown - citizen.last_grid;
     citizen.last_grid = shown;
@@ -2352,7 +2385,10 @@ fn seat_scholars(
 pub(crate) fn fade_the_dead(
     mut commands: Commands,
     time: Res<Time>,
-    mut fading: Query<(Entity, &mut Fading, &mut Sprite, Option<&Children>)>,
+    mut fading: Query<
+        (Entity, &mut Fading, &mut Sprite, Option<&Children>),
+        Without<crate::arrows::AwaitStone>,
+    >,
     mut layers: Query<&mut Sprite, Without<Fading>>,
 ) {
     for (entity, mut fade, mut sprite, children) in fading.iter_mut() {

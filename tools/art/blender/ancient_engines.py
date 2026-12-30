@@ -9,10 +9,8 @@ lines): one look for every culture, in the team colour. See render_all.py,
   rope skein, twisted by iron washers on the outside of a heavy timber
   frame on low wheels, a sling at the arm's end, and a tall braced buffer
   with a team cushion that stops the arm. `idle` and `walk` are wound back
-  and loaded; `attack` is one shot, the first frame the arm mid-swing with
-  the stone still in the sling (the game looses it then), the sling
-  whipped over and empty by the second, and the last frame wound back down
-  with a new stone.
+  and loaded; `attack` swings the loaded sling over the stop before
+  releasing the stone and winding back down.
 - `Trireme` (the warship's line): a long, low, black-pitched war galley
   rowed by three banks of oars a side (the upper bank from an outrigger
   with a team band), a three-finned bronze ram at the water line, a big
@@ -30,7 +28,7 @@ from mathutils import Matrix, Vector
 
 from kit import MeshBuilder, box, cylinder, empty, paint, ring, sphere, tint
 from models import BM, Hull, Oar, Streamer, boat_mats, rod, sail_cloth, stretch, wake, water_cut
-from siege import Catapult, _Engine, _keyframes, _pennant, _wheel
+from siege import Catapult, _Thrower, _pennant, _wheel
 
 
 def _mats():
@@ -51,7 +49,7 @@ def _mats():
 # The onager ----------------------------------------------------------------------
 
 
-class Onager(_Engine):
+class Onager(_Thrower):
     """A heavy torsion engine with one arm and a sling. Built facing +X: the
     arm springs from a skein of sinew rope across the middle of the frame,
     twisted tight by two iron washers with levers on the outside of the side
@@ -63,8 +61,15 @@ class Onager(_Engine):
     PIVOT = (-0.05, 0.0, 0.34)
     ARM = 0.98
     SLING = 0.46
+    TROUGH = 0.3
     COCKED = math.radians(-76)
-    STRUCK = math.radians(14)
+    STOP = math.radians(14)
+    IMPACT = 9
+    HAUL = ARM * 0.75
+    ARM_ANGLES = (-76, -74, -68, -59, -46, -31, -16, -2, 10, 14, 8, -1,
+                  -5, 0, 2, -5, -15, -27, -40, -53, -64, -72, -76, -76)
+    SLING_ANGLES = (118, 123, 132, 157, 191, 221, 255, 292, 330, 371, 408, 448,
+                    492, 531, 550, 558, 546, 533, 528, 531, 500, 486, 478, 478)
     DRUM = (-0.98, 0.0, 0.4)
 
     def __init__(self):
@@ -117,87 +122,36 @@ class Onager(_Engine):
         cylinder(0.07, 0.6, self.DRUM, oak, verts=12, rot=(math.pi / 2, 0, 0), parent=b)
         for y in (-0.33, 0.33):
             box((0.12, 0.06, 0.2), (self.DRUM[0], y, self.DRUM[2] - 0.08), beam, parent=b)
-            for k in range(2):
-                box((0.024, 0.024, 0.34), (self.DRUM[0], y * 1.12, self.DRUM[2]), m["wood"], rot=(0, k * math.pi / 2 + 0.3, 0), parent=b)
-
+        self._winch(0.37, 0.3)
         # The arm, bound with rope and iron, and its sling.
         self.arm = empty("arm", self.PIVOT, parent=b)
         cylinder(0.055, self.ARM, (0, 0, self.ARM / 2), oak, verts=10, radius_top=0.04, parent=self.arm)
         for z in (0.12, 0.3, 0.5, 0.7):
             ring(0.054 - z * 0.015, 0.011, (0, 0, z), m["rope"] if z < 0.4 else iron, segments=12, parent=self.arm)
         box((0.05, 0.05, 0.08), (0, 0, self.ARM - 0.02), iron, parent=self.arm)
-        self.sling = [rod(0.007, m["rope"], parent=b), rod(0.007, m["rope"], parent=b)]
+        self.sling = [rod(0.012, m["rope"], parent=b), rod(0.012, m["rope"], parent=b)]
         self.pouch = empty("pouch", parent=b)
         sphere(0.07, (0, 0, -0.02), m["anc_hide"], scale=(1.25, 1.1, 0.55), parent=self.pouch)
-        self.stone = sphere(0.068, (0, 0, 0.03), m["anc_stone"], subdiv=2, parent=self.pouch)
-        self.rope = rod(0.009, m["rope"], parent=b)
+        self._shot(0.1, (0, 0, 0.03), self.pouch)
+        self.rope = rod(0.015, m["rope"], parent=b)
         # Spare stones on the frame.
         for x, y in ((-0.5, 0.2), (-0.4, 0.22), (-0.46, -0.2)):
             sphere(0.06, (x, y, 0.4), m["anc_stone"], subdiv=2, parent=b)
         self.pennant = _pennant(m, b, (0.76, -0.3, 0.36), 0.8)
         self.pose("idle", 0.0)
 
-    def _point(self, angle, reach):
-        return Vector(self.PIVOT) + Vector((math.sin(angle), 0, math.cos(angle))) * reach
-
-    def _cocked_pouch(self):
-        tip = self._point(self.COCKED, self.ARM)
-        return Vector((tip.x + 0.3, 0, 0.42))
-
-    def _set_arm(self, angle, pouch, loaded, hauled):
-        self.arm.rotation_euler = (0, angle, 0)
+    def _carry(self, angle, frame):
         tip = self._point(angle, self.ARM)
+        pouch = self._sling(tip, frame)
         self.pouch.location = pouch
-        d = Vector(pouch) - tip
-        # The pouch's two cords, either side of the stone.
+        # The two cords support the loaded pouch on either side.
         for cord, y in zip(self.sling, (-0.05, 0.05)):
-            stretch(cord, tip, Vector(pouch) + Vector((0, y, 0)))
-        self.pouch.rotation_euler = (0, math.atan2(d.x, d.z) + math.pi / 2 if d.length > 1e-6 else 0, 0)
-        self.stone.hide_render = not loaded
-        stretch(self.rope, Vector(self.DRUM) + Vector((0, 0, 0.06)), self._point(angle, self.ARM * 0.75))
-        self.rope.hide_render = not hauled
-
-    def pose(self, anim, t):
-        if anim == "walk":
-            self._roll(t)
-            self._set_arm(self.COCKED, self._cocked_pouch(), True, True)
-            self._stir(t, 0.4)
-            return
-        self._still()
-        if anim != "attack":
-            self._set_arm(self.COCKED, self._cocked_pouch(), True, True)
-            self._stir(t)
-            return
-        # One shot: the arm flies up into the cushion, the sling whipping
-        # the stone over the top; a rebound, then wound back down and a new
-        # stone laid in the sling.
-        angle = _keyframes(
-            [
-                (0.0, math.radians(-22)),
-                (0.12, self.STRUCK),
-                (0.22, math.radians(-8)),
-                (0.32, math.radians(2)),
-                (0.85, self.COCKED),
-            ],
-            t,
-        )
-        tip = self._point(angle, self.ARM)
-        if t < 0.06:
-            # Trailing behind the arm, still full.
-            pouch = tip + Vector((math.sin(angle - 2.0), 0, math.cos(angle - 2.0))) * self.SLING
-        elif t < 0.2:
-            # Whipped over the top, empty.
-            pouch = tip + Vector((math.sin(angle + 0.7), 0, math.cos(angle + 0.7))) * self.SLING
-        elif t < 0.8:
-            pouch = tip + Vector((0.04, 0, -self.SLING))
-        else:
-            pouch = self._cocked_pouch()
-        pouch.z = max(pouch.z, 0.08)
-        self._set_arm(angle, pouch, t < 0.06 or t > 0.8, t > 0.34)
-        jolt = math.exp(-((t - 0.12) / 0.06) ** 2)
-        self.body.rotation_euler = (0, 0.035 * jolt, 0)
-        self.body.location = (0, 0, 0.02 * jolt)
-        self._stir(t, 0.35)
+            stretch(cord, tip, pouch + Vector((0, y, 0)))
+        # Keep the stone above the leather in the trough. As it lifts,
+        # the pouch turns to launch along the tangent of the sling.
+        turn = math.atan2(pouch.x - tip.x, pouch.z - tip.z) + math.pi / 2
+        lift = max(0, min(1, (pouch.z - 0.42) * 5))
+        self.pouch.rotation_euler.y = math.remainder(turn, math.tau) * lift
 
 
 # The trireme ---------------------------------------------------------------------
