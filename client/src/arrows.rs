@@ -294,6 +294,9 @@ pub(crate) struct Arrow {
     landing: Option<Cue>,
 }
 
+// The Modern field gunner and Legion Gunner use the same firing stance.
+const MACHINE_GUN: (f32, f32, f32) = (26.28, 41.07, -8.07);
+
 /// Height, forward reach and lateral offset of the flashes on the first
 /// attack frame, in world pixels. Match the eight baked headings. Infantry
 /// and field guns already have their own recoil, flash and powder smoke.
@@ -301,8 +304,9 @@ fn barrel(unit: UnitType, tier: u8, heading: f32) -> Vec2 {
     use UnitType::*;
     let (height, reach, side) = match (unit, tier) {
         (Cavalry, 4..) => (24., 56., 0.),
-        (Archer, 3..) => (28., 46., -5.),
-        (MountedArcher, 3) => (52., 39., -4.),
+        (Archer, 3) => (28.25, 40.73, -6.28),
+        (Archer, 4..) => MACHINE_GUN,
+        (MountedArcher, 3) => (50.59, 33.11, -6.23),
         (MountedArcher, 4..) => (24., 44., 0.),
         (Catapult, 2) => (16., 22., 0.),
         (Catapult, 3..) => (20., 42., 0.),
@@ -327,7 +331,7 @@ fn signature_tip(key: shared::SignatureArt, heading: f32) -> Option<Vec2> {
         shared::SignatureArt::ChuKoNu => (33., 28., -3.5),
         shared::SignatureArt::Streltsy => (36., 54., -8.5),
         shared::SignatureArt::TurtleShip => (27., 60., 0.),
-        shared::SignatureArt::LegionGunner => (27.05, 44.12, -4.),
+        shared::SignatureArt::LegionGunner => MACHINE_GUN,
         shared::SignatureArt::Churchill => (25., 51., 0.),
         shared::SignatureArt::T34 => (23.6, 59., 0.),
         shared::SignatureArt::Type63 => (30.34, 28.64, -2.67),
@@ -815,7 +819,7 @@ mod tests {
             (ChuKoNu, Vec2::new(28., 31.25)),
             (Streltsy, Vec2::new(54., 31.75)),
             (TurtleShip, Vec2::new(60., 27.)),
-            (LegionGunner, Vec2::new(44.12, 25.05)),
+            (LegionGunner, Vec2::new(41.07, 22.245)),
             (Churchill, Vec2::new(51., 25.)),
             (T34, Vec2::new(59., 23.6)),
             (Type63, Vec2::new(28.64, 29.005)),
@@ -826,6 +830,22 @@ mod tests {
             assert!(signature_tip(look, right).unwrap().distance(tip) < 0.1);
             let opposite = signature_tip(look, right + std::f32::consts::PI).unwrap();
             assert!((opposite.x + tip.x).abs() < 0.1);
+        }
+    }
+
+    #[test]
+    fn bullets_start_at_the_rifle_carbine_and_machine_gun_muzzles() {
+        use shared::UnitType::{Archer, MountedArcher};
+        let right = -std::f32::consts::FRAC_PI_4;
+        for (unit, tier, reach, up, back) in [
+            (Archer, 3, 40.73, 25.11, 31.39),
+            (MountedArcher, 3, 33.11, 47.475, 53.705),
+            (Archer, 4, 41.07, 22.245, 30.315),
+        ] {
+            let tip = barrel(unit, tier, right);
+            assert!(tip.distance(Vec2::new(reach, up)) < 0.1);
+            let opposite = barrel(unit, tier, right + std::f32::consts::PI);
+            assert!(opposite.distance(Vec2::new(-reach, back)) < 0.1);
         }
     }
 
