@@ -127,7 +127,7 @@ pub fn air_combat_system(
     mut commands: Commands,
     tick: Res<TickScheduler>,
     game_data: Res<GameData>,
-    sim_world: Res<SimWorld>,
+    mut sim_world: ResMut<SimWorld>,
     modifiers: Res<PlayerModifiers>,
     map: Res<WorldMap>,
     mut squadrons: Squadrons,
@@ -206,7 +206,7 @@ pub fn air_combat_system(
     // Ships with guns for it, whatever else they are about; and soldiers
     // whose weapons reach that high, standing or on the march, but only while
     // nobody on the ground keeps them busy, and not from a boat.
-    for (_, _, owner, at, unit, mut stats, mut fighter) in &mut soldiers {
+    for (_, sim, owner, at, unit, mut stats, mut fighter) in &mut soldiers {
         if fighter.flak_cooldown > 0 {
             fighter.flak_cooldown -= 1;
         }
@@ -240,6 +240,11 @@ pub fn air_combat_system(
         let damage = match def.flak {
             Some(guns) if fighter.flak_cooldown == 0 => {
                 fighter.flak_cooldown = guns.cooldown_ticks;
+                sim_world.naval_fire.push(shared::NavalShot {
+                    ship: sim.id,
+                    target: flyers[index].id,
+                    flak: true,
+                });
                 let bonus = mods.attack_bonus(unit.unit_type, guns.attack);
                 crate::data::unit_data::blow(guns.attack, bonus, 100, armor)
             }
@@ -252,6 +257,11 @@ pub fn air_combat_system(
         hits.push((index, damage));
         fighter.strikes = fighter.strikes.wrapping_add(1);
     }
+
+    // Ships fire together. Query order must not affect snapshots or saves.
+    sim_world
+        .naval_fire
+        .sort_unstable_by_key(|shot| (shot.ship, shot.flak));
 
     // Squadrons at squadrons. One still carrying its bombs flies on.
     let mut bombs: Vec<(EntityId, Entity, EntityId)> = Vec::new();

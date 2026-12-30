@@ -452,7 +452,7 @@ pub fn combat_system(
     mut commands: Commands,
     tick: Res<TickScheduler>,
     game_data: Res<GameData>,
-    sim_world: Res<SimWorld>,
+    mut sim_world: ResMut<SimWorld>,
     modifiers: Res<PlayerModifiers>,
     map: Res<WorldMap>,
     obstacles: Res<Obstacles>,
@@ -537,6 +537,7 @@ pub fn combat_system(
     order.sort_by_key(|(id, _)| *id);
 
     let now = tick.tick();
+    sim_world.naval_fire.clear();
     let mut hits: Vec<Hit> = Vec::new();
     for (id, entity) in order {
         let Ok((
@@ -911,6 +912,13 @@ pub fn combat_system(
                         });
                         stats.start_cooldown();
                         fighter.strikes = fighter.strikes.wrapping_add(1);
+                        if def.flak.is_some() {
+                            sim_world.naval_fire.push(shared::NavalShot {
+                                ship: id,
+                                target: mark.id,
+                                flak: false,
+                            });
+                        }
                     }
                 } else {
                     fighter.in_range = false;

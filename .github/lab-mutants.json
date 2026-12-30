@@ -1,0 +1,4 @@
+[
+ {"name":"shore fire credited to attacking plane","file":"sim/src/systems/combat.rs","old":"target: mark.id,\n                                flak: false,","new":"target: fighter.flak.unwrap_or(mark.id),\n                                flak: false,","tests":"sim destroyer_reports"},
+ {"name":"on the wire forget a quiet tick","file":"protocol/src/delta.rs","old":"snapshot.naval_fire = delta.naval_fire;","new":"if !delta.naval_fire.is_empty() { snapshot.naval_fire = delta.naval_fire; }","tests":"protocol naval_fire_survives"}
+]
