@@ -28,6 +28,7 @@ impl Scene {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
             .init_asset::<Image>()
+            .init_asset::<crate::render::harvest::Harvest>()
             .init_asset::<TextureAtlasLayout>()
             .init_resource::<VisualMap>()
             .init_resource::<ShownBars>()
@@ -421,7 +422,118 @@ fn a_rescinded_expansion_restores_the_town_and_an_era_keeps_the_crop() {
 }
 
 #[test]
+fn farmers_cut_matching_rows_in_both_layers_only_while_ripe() {
+    use crate::overlays::TeamLayer;
+    use crate::render::harvest::Harvest;
+    use bevy::mesh::MeshTag;
+    let mut scene = Scene::new();
+    scene.snapshot.entities = vec![scene_piece(
+        ID,
+        ME,
+        EntityType::Building(BuildingType::Farm),
+        0.,
+        0.,
+    )];
+    scene.app.world_mut().non_send_mut::<SimSession>().seed = (0..100)
+        .find(|seed| !crate::crops::keeps_pigs(*seed, ID))
+        .unwrap();
+    scene.load("farm", 2);
+    let root = scene.show(0).root;
+    let world = scene.app.world_mut();
+    let team = world
+        .query_filtered::<Entity, With<TeamLayer>>()
+        .single(world)
+        .unwrap();
+    // A material swap on an already drawn field can briefly render a
+    // selection square instead. Bind both layers at spawn, even on slow loads.
+    for layer in [root, team] {
+        assert!(world.get::<SpriteMaterial<Harvest>>(layer).is_some());
+        assert_eq!(world.get::<MeshTag>(layer).unwrap().value, 0);
+    }
+    world.get_mut::<FarmCrops>(root).unwrap().progress = 0.64;
+    scene.show(1);
+    for layer in [root, team] {
+        assert_eq!(scene.app.world().get::<MeshTag>(layer).unwrap().value, 0);
+    }
+    scene.load("farm_harvested", 2);
+    scene.show(2);
+    let world = scene.app.world_mut();
+    let cover = world
+        .query_filtered::<(&Sprite, &Visibility), With<crate::crops::CropFade>>()
+        .iter(world)
+        .filter(|(_, v)| **v == Visibility::Inherited)
+        .map(|(s, _)| s.image.id())
+        .collect::<Vec<_>>();
+    for layer in [root, team] {
+        assert!(cover.contains(&world.get::<Sprite>(layer).unwrap().image.id()));
+        assert!(world.get::<SpriteMaterial<Harvest>>(layer).is_some());
+        assert!((32766..=32769).contains(&world.get::<MeshTag>(layer).unwrap().value));
+    }
+    let materials =
+        [root, team].map(|layer| world.get::<SpriteMaterial<Harvest>>(layer).unwrap().0.id());
+    scene.show(3);
+    let world = scene.app.world_mut();
+    assert!((32766..=32769).contains(&world.get::<MeshTag>(root).unwrap().value));
+    world.get_mut::<FarmCrops>(root).unwrap().progress = 0.87;
+    scene.show(4);
+    let world = scene.app.world_mut();
+    assert!(world.get::<MeshTag>(root).unwrap().value > 64000);
+    assert_eq!(
+        world.get::<MeshTag>(root).unwrap().value,
+        world.get::<MeshTag>(team).unwrap().value
+    );
+    assert_eq!(
+        *world
+            .query_filtered::<&Visibility, With<crate::crops::CropFade>>()
+            .single(world)
+            .unwrap(),
+        Visibility::Hidden
+    );
+    world.get_mut::<FarmCrops>(root).unwrap().progress = 0.88;
+    scene.show(5);
+    let world = scene.app.world_mut();
+    for (layer, material) in [root, team].into_iter().zip(materials) {
+        assert_eq!(
+            world.get::<SpriteMaterial<Harvest>>(layer).unwrap().0.id(),
+            material
+        );
+        assert_eq!(world.get::<MeshTag>(layer).unwrap().value, 0);
+    }
+    // A second season reuses the same materials. The previous fade stays
+    // up on the boundary even when the stubble is already in memory.
+    world.get_mut::<FarmCrops>(root).unwrap().progress = 0.398;
+    scene.show(6);
+    scene
+        .app
+        .world_mut()
+        .get_mut::<FarmCrops>(root)
+        .unwrap()
+        .progress = 0.401;
+    scene.show(7);
+    let world = scene.app.world_mut();
+    assert_eq!(
+        world
+            .query_filtered::<&Visibility, With<crate::crops::CropFade>>()
+            .iter(world)
+            .filter(|v| **v == Visibility::Inherited)
+            .count(),
+        2
+    );
+    world.get_mut::<FarmCrops>(root).unwrap().progress = 0.52;
+    scene.show(8);
+    for (layer, material) in [root, team].into_iter().zip(materials) {
+        let world = scene.app.world();
+        assert_eq!(
+            world.get::<SpriteMaterial<Harvest>>(layer).unwrap().0.id(),
+            material
+        );
+        assert!((16382..=16385).contains(&world.get::<MeshTag>(layer).unwrap().value));
+    }
+}
+
+#[test]
 fn a_farm_uses_only_low_posts_then_fades_in_its_pigs_and_seeks_back() {
+    use crate::render::activity::Activity;
     let mut scene = Scene::new();
     scene.snapshot.entities = vec![scene_piece(
         ID,
@@ -471,9 +583,11 @@ fn a_farm_uses_only_low_posts_then_fades_in_its_pigs_and_seeks_back() {
     scene.snapshot.entities[0].construction = Some(0.998);
     scene.show(3);
     assert!(scene.alpha(farm.root) < 0.01);
+    assert!(scene.app.world().get::<Activity>(farm.root).is_none());
     scene.snapshot.entities[0].construction = None;
     scene.show(4);
     assert_eq!(scene.alpha(farm.root), 1.);
+    assert!(scene.app.world().get::<Activity>(farm.root).is_some());
     let world = scene.app.world_mut();
     assert_eq!(
         world
@@ -494,6 +608,7 @@ fn a_farm_uses_only_low_posts_then_fades_in_its_pigs_and_seeks_back() {
     );
     scene.snapshot.entities[0].construction = Some(0.1);
     scene.show(1);
+    assert!(scene.app.world().get::<Activity>(farm.root).is_none());
     assert_ne!(
         scene
             .app

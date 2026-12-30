@@ -27,7 +27,7 @@ use crate::render::{
     DoodadAssets, PlacementGhost, ShownBars, TerrainAssets, TerrainChunk, SQUARE_RING_LINE,
 };
 use crate::session::{SimSession, UnitLook};
-use crate::sound::{Cue, WorldSound};
+use crate::sound::Cue;
 
 mod arrivals;
 mod casualties;
@@ -42,6 +42,8 @@ mod passage;
 mod settlement;
 pub(crate) mod siege;
 mod strikes;
+mod work_entry;
+mod worksite;
 
 pub(crate) use construction::interpolated as construction_progress;
 use construction::{Site, Worksites};
@@ -114,6 +116,8 @@ pub(crate) struct CitizenVisual {
     gait: f32,
     /// Seconds already spent settling onto a plant. Zero when not settling.
     settle: f32,
+    work_entry: work_entry::Entry,
+    job: Option<worksite::Job>,
     clock: f32,
     last_grid: Vec2,
     /// A short outward step in the clear tile assigned by the garrison.
@@ -406,7 +410,7 @@ impl Plugin for PresentationPlugin {
                     crate::rare_sites::sync_rare_sites,
                     show_wonder_tops,
                     crate::crops::grow_crops,
-                    (passage::finish, sync_team_layers).chain(),
+                    (passage::finish, worksite::finish, sync_team_layers).chain(),
                     seat_scholars,
                     crate::aircraft::park,
                     update_silhouettes,
@@ -555,7 +559,7 @@ pub(crate) fn teardown_match(
 }
 
 /// Visual time for effects that can span simulation ticks and replay controls.
-fn effect_step(state: &GameState, session: &SimSession, dt: f32) -> f32 {
+pub(crate) fn effect_step(state: &GameState, session: &SimSession, dt: f32) -> f32 {
     if *state != GameState::InGame {
         return 0.;
     }
@@ -575,6 +579,8 @@ pub(crate) struct PresentationHud<'w, 's> {
     coast: Option<Res<'w, crate::render::CoastField>>,
     server: Option<Res<'w, AssetServer>>,
     staging: settlement::Staging<'w, 's>,
+    motes: Query<'w, 's, (), With<worksite::Mote>>,
+    in_view: Query<'w, 's, &'static ViewVisibility, With<CitizenVisual>>,
     settings: Res<'w, crate::settings::Settings>,
     input: Res<'w, crate::input::InputState>,
     curved_network: Res<'w, crate::render::curved_walls::CurvedWallNetwork>,
@@ -629,6 +635,7 @@ pub fn sync_presentation(
         time.delta_secs()
     };
     let passage_dt = effect_step(state.get(), &session, time.delta_secs());
+    let mut motes = hud.motes.iter().len();
     for entity in &current.entities {
         let current_grid = Vec2::new(entity.position[0], entity.position[2]);
         let mut leaving = None;
@@ -1002,6 +1009,9 @@ pub fn sync_presentation(
                 } else {
                     None
                 };
+                // Keep the worker's steps, tool and impact on the replay clock.
+                let work_clock =
+                    (citizen.kind == UnitType::Citizen && !on_water).then_some(passage_dt);
                 // A fishing boat at its site faces the fish.
                 let fish = entity
                     .fishing
@@ -1017,7 +1027,7 @@ pub fn sync_presentation(
                     (walking, on_water, fish, &battle, revealed && advanced),
                     works,
                     throw,
-                    dt,
+                    work_clock.unwrap_or(dt),
                 );
                 if let Some(pose) = staging {
                     pose.turn(&mut citizen, sprite.reborrow(), art);
@@ -1047,11 +1057,8 @@ pub fn sync_presentation(
                     screen = grid_to_screen(feet.x, feet.y);
                     z = depth(feet);
                 }
-                if let Some(cue) = impact.filter(|_| revealed) {
-                    commands.write_message(WorldSound {
-                        cue,
-                        position: screen,
-                    });
+                if let Some(hit) = impact {
+                    hit.show(&mut commands, &hud, &mut motes, link.root, &citizen, screen);
                 }
             }
             let position = (screen + foot_offset).extend(z);
@@ -1393,7 +1400,8 @@ fn animate_citizen(
     works: CitizenAnim,
     throw: Option<strikes::Pose>,
     dt: f32,
-) -> Option<Cue> {
+) -> Option<worksite::Impact> {
+    let previous_job = citizen.job.take();
     let looks = citizen.looks(art)?;
     let hit = if entity.combat.is_some() || citizen.attacks.active() {
         strikes::contact(citizen.kind, looks.anim(CitizenAnim::Attack).frames)
@@ -1432,6 +1440,7 @@ fn animate_citizen(
         locomotion::Travel::Still
     };
     let stepping = matches!(sample, locomotion::Travel::Moved { .. });
+    let last_heading = citizen.heading;
     if opted {
         let turn = roll.and_then(|stride| {
             let reverse = foe.is_some_and(|target| step.dot(target - shown) < 0.);
@@ -1497,6 +1506,11 @@ fn animate_citizen(
         && citizen.kind == UnitType::MountedArcher
         && citizen.anim == CitizenAnim::Attack
         && (citizen.clock + dt) * looks.anim(CitizenAnim::Attack).fps < 2.;
+    let incoming = if stepping {
+        citizen.heading
+    } else {
+        last_heading
+    };
     let mut anim = match citizen.kind {
         _ if rolling && !struck && !burst => CitizenAnim::Walk,
         // Striking: soldiers have an attack of their own, citizens swing
@@ -1576,11 +1590,25 @@ fn animate_citizen(
             }
         }
     };
+    let observed = citizen.kind == UnitType::Citizen
+        && citizen.work_entry.observe(
+            live && !on_water
+                && foe.is_none()
+                && !citizen.held
+                && sample != locomotion::Travel::Discontinuity
+                && looks.anim(citizen.anim).here,
+        );
+    let mut ready = None;
     if let (Some(stride), Some(walk)) = (stride, walk) {
+        let arrival = if observed {
+            citizen.work_entry.approach(citizen.anim, anim, state)
+        } else {
+            None
+        };
         if let Some(distance) = ride {
             citizen.gait = (citizen.gait + distance / stride).rem_euclid(1.);
             citizen.settle = 0.;
-        } else if matches!(anim, CitizenAnim::Walk | CitizenAnim::Idle) {
+        } else if matches!(anim, CitizenAnim::Walk | CitizenAnim::Idle) || arrival.is_some() {
             // Depart from the foot that was down on the last stop.
             let tick = if stepping && citizen.anim != CitizenAnim::Walk {
                 locomotion::start_stride(citizen.gait)
@@ -1596,13 +1624,21 @@ fn animate_citizen(
             };
             citizen.gait = tick.phase;
             citizen.settle = tick.settle;
-            anim = match tick.gait {
+            let feet = match tick.gait {
                 locomotion::Gait::Cycle | locomotion::Gait::Settle => CitizenAnim::Walk,
                 locomotion::Gait::Rest => CitizenAnim::Idle,
                 // A pause or a jump keeps the walk that was already playing.
                 locomotion::Gait::Hold if citizen.anim == CitizenAnim::Walk => CitizenAnim::Walk,
+                locomotion::Gait::Hold if arrival.is_some() => citizen.anim,
                 locomotion::Gait::Hold => anim,
             };
+            if arrival.is_some_and(|turn| {
+                turn.face(entity.id, incoming, &mut citizen.heading, tick.gait, dt)
+            }) {
+                ready = work_entry::ready(anim, entity.id, citizen.look, looks);
+            } else {
+                anim = feet;
+            }
         } else {
             citizen.settle = 0.0;
             // The walk is over. Remember which foot was down, and don't
@@ -1613,8 +1649,8 @@ fn animate_citizen(
         }
     }
 
-    let transition = if citizen.kind == UnitType::Citizen {
-        work_transition(citizen.anim, anim, citizen.clock, dt, looks)
+    let transition = if observed {
+        work_transition(citizen.anim, anim, citizen.clock, dt, looks).or(ready)
     } else {
         None
     };
@@ -1656,7 +1692,7 @@ fn animate_citizen(
     let wheel = sheet
         .rolling
         .then(|| locomotion::rolling_frame(citizen.gait, sheet.frames));
-    let mut impact = None;
+    let before = citizen.clock;
     // A borrowed land clip must keep its own timing and anchor.
     let row = anim == CitizenAnim::Row && looks.anim(anim).here;
     let frame = if let Some(clock) = fixed_clock {
@@ -1680,13 +1716,8 @@ fn animate_citizen(
     } else if row {
         naval::stroke(&mut citizen.clock, sheet, citizen.still_for, dt)
     } else if cutting {
-        let before = (citizen.clock * sheet.fps) as usize;
         citizen.clock += dt;
-        let after = (citizen.clock * sheet.fps) as usize;
-        if sheet.here {
-            impact = axe_impact(before, after);
-        }
-        axe_pose(after)
+        axe_pose((citizen.clock * sheet.fps) as usize)
     } else if axe {
         // In combat citizens also swing the axe. Retain the old two-thirds
         // of a second per attack loop without the extra woodcutting stroke.
@@ -1747,7 +1778,18 @@ fn animate_citizen(
         };
         show_frame(sprite, anchor, sheet, citizen.direction, frame, lift);
     }
-    impact
+    if !live || on_water || foe.is_some() || sample == locomotion::Travel::Discontinuity {
+        return None;
+    }
+    let job = worksite::Job::shown(citizen, entity, looks, battle)?;
+    citizen.job = Some(job);
+    if previous_job != Some(job) || fixed_clock.is_some() || dt <= 0. {
+        return None;
+    }
+    job.impact(
+        (before * sheet.fps) as usize,
+        (citizen.clock * sheet.fps) as usize,
+    )
 }
 
 // tools/art/blender/woodcutting.py bakes both loops from the same contact
@@ -2173,6 +2215,8 @@ fn spawn_visual(
                         locomotion::lead_foot(entity.id.0)
                     },
                     settle: 0.0,
+                    work_entry: default(),
+                    job: None,
                     clock,
                     last_grid: grid,
                     doorstep: Vec2::ZERO,

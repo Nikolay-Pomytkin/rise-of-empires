@@ -5,6 +5,7 @@ python3 tools/art/pack_activity.py target/activity
 
 import argparse
 import json
+import runpy
 from math import ceil, sqrt, tau
 from pathlib import Path
 
@@ -21,6 +22,22 @@ DENSITY = 2
 AIMED_DENSITY = 3
 # And of a render (`bake` in blender/activity.py).
 RENDERED = 4
+ALPHA_BOOST = 1.16
+
+
+def pen_palette(atlas):
+    """Share a palette across the clip. Quantize the soft edge separately
+    so the moving pigs always cover the original ones completely."""
+    pack = runpy.run_path(str(Path(post.REPO) / "scripts/pack-units.py"))
+    rgba = np.asarray(atlas)
+    alpha = rgba[:, :, 3]
+    indices = np.zeros(alpha.shape, np.uint8)
+    palette = np.zeros((256, 4), np.uint8)
+    for mask, start, count in ((alpha == 255, 1, 192), ((alpha > 0) & (alpha < 255), 193, 63)):
+        colours, ids = pack["places"](rgba, mask, count)
+        palette[start : start + len(colours)] = colours
+        indices[mask] = ids + start
+    return pack["indexed"](indices, palette)
 
 
 def sheet(name, frames, ticks):
@@ -33,6 +50,8 @@ def sheet(name, frames, ticks):
     atlas = Image.new("RGBA", (dx * columns, dy * rows))
     for i, frame in enumerate(frames):
         atlas.paste(frame, (i % columns * dx + GUTTER, i // columns * dy + GUTTER))
+    if name.startswith("farm_pigs"):
+        atlas = pen_palette(atlas)
     atlas.save(OUTPUT / (name + ".png"))
     return dict(image=name, cell=[w, h], columns=columns, frames=count, ticks=ticks)
 
@@ -84,6 +103,14 @@ def bake(path):
     yy, xx = np.ogrid[:h, :w]
     edge = np.minimum(np.minimum(xx, w - 1 - xx), np.minimum(yy, h - 1 - yy))
     mask = Image.fromarray((np.asarray(mask) * smooth(edge / (4 * density))).astype(np.uint8))
+    pen = path.name.startswith("farm_pigs")
+    if pen:
+        # The pen is on solid ground. Keep antialiased pixels along the
+        # rails where the alpha boost below still reaches full coverage,
+        # and leave the lot's translucent silhouette on the original.
+        coverage = np.where(low[:, :, 3] * ALPHA_BOOST >= 255, np.asarray(mask), 0)
+        coverage[(coverage > 220) | ((coverage > 0) & moving)] = 255
+        mask = Image.fromarray(coverage)
     box = mask.getbbox()
     assert box, f"no motion in {path.name}"
 
@@ -98,6 +125,8 @@ def bake(path):
     # Suppress EEVEE sampling noise on the unmoving ground and walls.
     mean = poses.mean(axis=0).round().astype(np.uint8)
     stable = np.ptp(poses[:, :, :, :3], axis=0).max(axis=2) < 12
+    if pen:
+        stable |= np.asarray(mask) < 255
     poses[:, stable] = mean[stable]
     matte = np.asarray(mask).astype(np.float32) / 255
     if team:
@@ -105,7 +134,7 @@ def bake(path):
             layer[:, :, 3] = layer[:, :, 3] * matte
             layer[layer[:, :, 3] == 0] = 0
     for frame in poses:
-        frame[:, :, 3] = np.minimum(255, frame[:, :, 3] * 1.16) * matte
+        frame[:, :, 3] = np.minimum(255, frame[:, :, 3] * ALPHA_BOOST) * matte
         frame[frame[:, :, 3] == 0] = 0
     entry = pack(path.name, poses, box)
     if team:
@@ -187,7 +216,7 @@ if __name__ == "__main__":
     OUTPUT.mkdir(exist_ok=True)
     names = {
         kind + culture + era
-        for kind in ("market", "barracks", "stable", "lumber_mill")
+        for kind in ("market", "barracks", "stable", "lumber_mill", "farm_pigs")
         for era in ("", "_ancient")
         for culture in ("", "_asian", "_mediterranean")
     }
@@ -197,6 +226,7 @@ if __name__ == "__main__":
         for culture in ("", "_asian", "_mediterranean")
     )
     names.update({"barracks_industrial", "barracks_modern", "stable_industrial"})
+    names.update({"farm_pigs_industrial", "farm_pigs_modern"})
     names.update({"airfield", "airfield_modern", "airfield_modern_aerial", "anti_air_gun_pit", "anti_air_gun_pit_modern"})
     catalog = OUTPUT / "clips.json"
     if args.only:

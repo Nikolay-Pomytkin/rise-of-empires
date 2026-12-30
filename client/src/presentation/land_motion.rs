@@ -138,6 +138,8 @@ mod tests {
                 bins: 8,
                 gait: 0.,
                 settle: 0.,
+                work_entry: default(),
+                job: None,
                 clock: 0.,
                 last_grid: Vec2::ZERO,
                 doorstep: Vec2::ZERO,

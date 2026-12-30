@@ -123,6 +123,7 @@ pub(super) fn protect_colors(
         (
             Marking,
             Without<SpriteMaterial<super::wind::Breeze>>,
+            Without<SpriteMaterial<super::harvest::Harvest>>,
             // These see to it themselves (`SheetMaterial`).
             Without<SpriteMaterial<super::sheets::Dressed>>,
         ),

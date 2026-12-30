@@ -84,6 +84,15 @@ cargo test --locked -p client render::activity
 
 For a retake, append individual look names such as `market_asian_modern` to the Blender command. Pass the same names after `--only` to the packer to preserve the other entries in `client/assets/activity/clips.json`. The client reads the manifest at compile time. It advances clips on the match clock, requests sheets on first sight and uses the original art when scenery is off.
 
+Each pig pen uses a 24-pose loop over 48 ticks. `fields.pig` records each animal's joints and vertex ranges in the pen mesh. `activity.pigs` moves only those ranges and adds the small facial details. The packer includes the original pose in the mask and reserves separate palette entries for opaque pixels and the soft perimeter, so the old pigs stay covered. Rebuild all eight looks without touching the static farms with these commands.
+
+```bash
+pens=(farm_pigs{,_asian,_mediterranean,_ancient,_asian_ancient,_mediterranean_ancient,_industrial,_modern})
+blender -b --factory-startup -t 2 --python-exit-code 1 -P tools/art/blender/test_pigs.py
+blender -b --factory-startup -t 2 --python-exit-code 1 -P tools/art/blender/activity.py -- target/pens "${pens[@]}"
+python3 tools/art/pack_activity.py target/pens --only "${pens[@]}"
+```
+
 An anti-air gun is an inset too, but its 32 cells are headings, and the client shows the one toward what the gun shoots at, scenery or not. It lies over a picture of the emplacement alone (`anti_air_gun_pit`, in the same frame as `anti_air_gun`, which is the whole of it for a site being placed). Its moving part wears team colours, so it has a second sheet for them, `<name>_team.png`. It is packed at three pixels to the world's, as sharp as the emplacement, where the others have two.
 
 ## Rebuild the building sets
