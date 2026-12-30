@@ -251,7 +251,7 @@ pub(super) struct Staging<'w, 's> {
         ),
     >,
     pub fields: Query<'w, 's, &'static crate::crops::FarmCrops>,
-    images: Res<'w, Assets<Image>>,
+    pub(super) images: Res<'w, Assets<Image>>,
     server: Option<Res<'w, AssetServer>>,
 }
 

@@ -390,6 +390,8 @@
         "anti_air_gun_pit_asian": (path: "sprites/buildings/anti_air_gun_pit_{layer}.png", size: (387, 274), anchor: (192.36, 98.68), footprint: 339.4, pick: Some((54, 30, 335, 272))),
         "ancient_ruins": (path: "sprites/resources/ancient_ruins.png", size: (380, 412), anchor: (161.80, 76.40), footprint: 339.4, pick: Some((3, 11, 320, 409))),
         "missile_silo": (path: "sprites/buildings/missile_silo_{layer}.png", size: (611, 427), anchor: (287.52, 144.76), footprint: 509.1, pick: Some((20, 13, 555, 424))),
+        "missile_rocket_modern": (path: "sprites/ui/missile_rocket_modern_{layer}.png", size: (66, 216), anchor: (66.52, -15.24), footprint: 74.7, pick: Some((3, 2, 63, 213))),
+        "missile_silo_empty_modern": (path: "sprites/buildings/missile_silo_empty_modern_{layer}.png", size: (611, 427), anchor: (287.52, 144.76), footprint: 509.1, pick: Some((20, 13, 555, 424))),
     },
     citizen: (
         sheet: "sprites/units/citizen_{anim}_{layer}.png",

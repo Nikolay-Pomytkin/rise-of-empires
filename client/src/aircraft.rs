@@ -13,6 +13,9 @@
 //!
 //! Presentation only.
 
+mod runway;
+
+use runway::{Runway, Station};
 use std::collections::HashMap;
 use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_4, TAU};
 
@@ -21,8 +24,8 @@ use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 use shared::{
-    AirState, BuildingType, Culture, EntityId, EntitySnapshot, EntityType, PlayerId, UnitType,
-    WorldSnapshot,
+    AirPhase, AirState, BuildingType, Culture, EntityId, EntitySnapshot, EntityType, PlayerId,
+    UnitType, WorldSnapshot,
 };
 
 use crate::arrows::{burn, play_clip, Clip};
@@ -38,11 +41,6 @@ use crate::sound::{Cue, WorldSound};
 
 /// How high a squadron flies, in world px above the ground it is over.
 pub(crate) const ALTITUDE: f32 = 84.0;
-/// How far from its base it is up there, in tiles.
-const CLIMB: f32 = 8.0;
-/// Over the last of that it takes shape as it leaves the ground, and is lost
-/// from sight again as it lands: from and to, in tiles.
-const LIFT_OFF: [f32; 2] = [0.8, 2.6];
 /// Planes in a squadron.
 const PLANES: usize = 3;
 /// Each one's place in the formation, in tiles ahead and to the left of its
@@ -52,8 +50,6 @@ pub(crate) const FORMATION: [Vec2; PLANES] = [
     Vec2::new(-0.55, 1.4),
     Vec2::new(-0.55, -1.4),
 ];
-/// How close together they are as they take off, of that.
-const CLOSE: f32 = 0.45;
 /// The ground a shadow's picture shows, in tiles a side (`PLANFORM` in
 /// aircraft.py), and how dark it is.
 const SHADOW_TILES: f32 = 1.8;
@@ -84,23 +80,56 @@ fn drawn_angle(heading: Vec2) -> f32 {
     heading.to_angle() + FRAC_PI_4
 }
 
-/// How far a squadron at `grid` is from its base, in tiles. As far as makes
-/// no difference while it has none.
-fn away(snapshot: &WorldSnapshot, air: &AirState, grid: Vec2) -> f32 {
-    let base = air.base.and_then(|id| find(snapshot, id));
-    base.map_or(CLIMB, |base| grid.distance(place_of(base)))
-}
-
 /// 0 up to `from`, 1 past `to`, and smoothly between.
 fn ease([from, to]: [f32; 2], x: f32) -> f32 {
     let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
-/// How high a squadron at `grid` flies: up from its base and down to it over
-/// the last few tiles, and high everywhere else.
-pub(crate) fn height(snapshot: &WorldSnapshot, air: &AirState, grid: Vec2) -> f32 {
-    ALTITUDE * ease([0.0, CLIMB], away(snapshot, air, grid))
+/// Where to aim flak, including the launch the client is currently
+/// drawing. A snapshot by itself cannot distinguish a newly launched
+/// squadron from a patrol flying over the runway.
+pub(crate) fn height(
+    snapshot: &WorldSnapshot,
+    air: &AirState,
+    grid: Vec2,
+    squadron: Option<&Squadron>,
+) -> f32 {
+    if let Some(stations) = squadron.and_then(|s| s.stations) {
+        return stations[0].lift;
+    }
+    match air.phase {
+        AirPhase::Returning => {
+            ALTITUDE * runway::approach(snapshot, air, grid).map_or(1., runway::altitude)
+        }
+        AirPhase::Ready | AirPhase::Rearming => 0.,
+        _ => ALTITUDE,
+    }
+}
+
+/// Preserve the full salvo and its distinct impact points. The remaining
+/// planes share the releases, starting at the actual interpolated sprite
+/// positions rather than empty places in the original formation.
+pub(crate) fn bomb_offset(
+    shooter: &EntitySnapshot,
+    air: &AirState,
+    bomb: usize,
+    squadron: Option<&Squadron>,
+) -> Vec2 {
+    let left = flying(health(shooter));
+    if let Some(stations) = squadron.and_then(|s| s.stations) {
+        let drawn = stations[..left]
+            .iter()
+            .take_while(|p| p.opacity > 0.)
+            .count()
+            .max(1);
+        let at = stations[bomb % drawn];
+        // loose_arrows adds the leader's height to every projectile.
+        let lift = screen_to_grid(Vec2::Y * (at.lift - stations[0].lift));
+        at.grid - place_of(shooter) + lift
+    } else {
+        Vec2::from(air.heading).rotate(FORMATION[bomb % left])
+    }
 }
 
 /// How many of its planes a squadron still has at this share of its health.
@@ -286,17 +315,23 @@ pub(crate) struct Squadron {
     shadows: [Entity; PLANES],
     /// How many were flying when last looked at.
     left: usize,
-    /// How far it leans to its left, in degrees, and the bank it is drawn at.
-    bank: f32,
-    drawn: Option<usize>,
+    runway: Runway,
+    stations: Option<[Station; PLANES]>,
+    /// Each plane eases into the turn at its own rate, leader first.
+    bank: [f32; PLANES],
+    drawn: [Option<usize>; PLANES],
 }
 
 impl Squadron {
     /// The clip its planes are drawn from.
     pub(crate) fn anim(&self) -> CitizenAnim {
-        match self.drawn {
+        self.clip(0)
+    }
+
+    fn clip(&self, plane: usize) -> CitizenAnim {
+        match self.drawn[plane] {
             None => CitizenAnim::Fly,
-            Some(_) if self.bank > 0.0 => CitizenAnim::Left,
+            Some(_) if self.bank[plane] > 0.0 => CitizenAnim::Left,
             Some(_) => CitizenAnim::Right,
         }
     }
@@ -306,10 +341,11 @@ impl Squadron {
     fn cell<'a>(
         &self,
         art: Option<&'a ArtAssets>,
+        plane: usize,
         (row, step): (usize, usize),
     ) -> Option<Cell<'a>> {
-        let turning = sheet(art, self.look, self.anim());
-        match (self.drawn, turning) {
+        let turning = sheet(art, self.look, self.clip(plane));
+        match (self.drawn[plane], turning) {
             (Some(bank), Some(sheet)) => Some((sheet, row, bank * STEPS + step)),
             _ => Some((sheet(art, self.look, CitizenAnim::Fly)?, row, step)),
         }
@@ -415,8 +451,10 @@ pub(crate) fn make_planes(
             planes,
             shadows,
             left: flying(health(entity)),
-            bank: 0.0,
-            drawn: None,
+            runway: default(),
+            stations: None,
+            bank: default(),
+            drawn: default(),
         });
     };
     for (root, visual) in &new {
@@ -438,11 +476,7 @@ pub(crate) struct LastSeen {
 /// Where a squadron was when it was hit, and which way it was going.
 #[derive(Clone, Copy)]
 struct Hit {
-    grid: Vec2,
-    lift: f32,
-    heading: Vec2,
-    /// How far apart its planes were, of [`FORMATION`].
-    apart: f32,
+    stations: [Station; PLANES],
     owner: Option<PlayerId>,
     look: Look,
 }
@@ -487,91 +521,136 @@ pub(crate) fn fly(
         // takes off with as many planes as are mended by then.
         let left = flying(health(entity));
         let Some(air) = entity.air.filter(|air| air.phase.airborne()) else {
-            (squadron.left, squadron.bank, squadron.drawn) = (left, 0.0, None);
+            squadron.left = left;
+            squadron.runway = default();
+            squadron.stations = None;
+            squadron.bank = default();
+            squadron.drawn = default();
             continue;
         };
         let grid = screen_to_grid(place.translation.truncate());
-        let away = away(snapshot, &air, grid);
-        let (up, solid) = (ease([0.0, CLIMB], away), ease(LIFT_OFF, away));
+        // Do not carry an old turn, launch or loss across a seek.
+        let followed = seen
+            .get(&entity.id)
+            .and_then(|last| snapshot.tick.checked_sub(last.tick))
+            .is_some_and(|ticks| ticks <= JUMP);
+        if !followed {
+            squadron.runway = default();
+            squadron.bank = default();
+            squadron.drawn = default();
+        }
         let toward = Vec2::from(air.heading);
-        let before = session
-            .previous
-            .as_ref()
-            .and_then(|was| Some((was.tick, find(was, visual.sim_id)?.air?.heading)));
-        let heading = before
-            .map_or(toward, |(_, was)| Vec2::from(was).lerp(toward, alpha))
+        let before = session.previous.as_ref().and_then(|was| {
+            let ticks = snapshot.tick.checked_sub(was.tick)?;
+            (ticks <= JUMP).then_some((was.tick, ticks, find(was, visual.sim_id)?.air?))
+        });
+        let launch = before
+            .filter(|(_, _, was)| !was.phase.airborne() && was.base == air.base)
+            .map(|(tick, ..)| tick);
+        let lag = before.map_or(0., |(_, ticks, _)| ticks as f32 * (1. - alpha));
+        let route = squadron.runway.route(
+            snapshot,
+            entity.id,
+            &air,
+            grid,
+            launch,
+            lag,
+            session.tick_rate,
+        );
+        let previous = before.filter(|(_, _, was)| was.phase.airborne());
+        let heading = previous
+            .map_or(toward, |(_, _, was)| {
+                Vec2::from(was.heading).lerp(toward, alpha)
+            })
             .try_normalize()
             .unwrap_or(toward);
-        let turn = before.map_or(0.0, |(tick, was)| {
-            let ticks = snapshot.tick.saturating_sub(tick).max(1) as f32;
-            Vec2::from(was).angle_to(toward) * session.tick_rate as f32 / ticks
+        let turn = previous.map_or(0.0, |(_, ticks, was)| {
+            Vec2::from(was.heading).angle_to(toward) * session.tick_rate as f32
+                / ticks.max(1) as f32
         });
         let wanted = (turn / HARD_TURN).clamp(-1.0, 1.0) * BANKS[1];
-        squadron.bank += (wanted - squadron.bank) * (1.0 - (-3.5 * dt).exp());
-        squadron.drawn = lean(squadron.bank, squadron.drawn);
-
         let turned = Quat::from_rotation_z(drawn_angle(heading));
-        for (i, y) in [ALTITUDE * up, 0.0].into_iter().enumerate() {
-            if let Ok(mut at) = parts.get_mut(squadron.flat[i]) {
-                at.translation.y = y;
-            }
-            if let Ok(mut at) = parts.get_mut(squadron.turned[i]) {
+        for pivot in squadron.turned {
+            if let Ok(mut at) = parts.get_mut(pivot) {
                 at.rotation = turned;
             }
         }
-        let (row, step, rest) = pose(heading.to_angle(), STEPS);
-        let cell = squadron.cell(art, (row, step));
-        // A picture as it is seen, not one laid on the ground's plane like
-        // what holds it: that undone, but for what the sheet lacks.
-        let upright = turned.inverse() * Quat::from_rotation_z(rest);
-        let apart = CLOSE + (1.0 - CLOSE) * up;
-        for i in 0..PLANES {
-            // Each drifts a little about its place, all in their own time.
+        // Idle art is anchored on its wheels and flying art on its
+        // fuselage. Account for the change of pivot at lift-off.
+        let wheels = runway::wheel_height(squadron.look.1);
+        let stations: [Station; PLANES] = std::array::from_fn(|i| {
             let beat = *clock * 1.9 + i as f32 * 2.1 + entity.id.0 as f32;
             let drift = Vec2::new((beat * 0.7).sin() * 0.05, beat.sin() * 0.06);
-            let at = FORMATION[i] * apart + drift;
+            let response = [4.5, 3.5, 2.9][i];
+            let bank = squadron.bank[i];
+            squadron.bank[i] += (wanted - bank) * (1.0 - (-response * dt).exp());
+            Station::new(route, grid, heading, squadron.bank[i], i, drift, wheels)
+        });
+        let lift = stations[0].lift;
+        if let Ok(mut at) = parts.get_mut(squadron.flat[0]) {
+            at.translation.y = lift;
+        }
+        for (i, station) in stations.iter().copied().enumerate() {
+            let Station {
+                grid: over,
+                lift: height,
+                nose,
+                opacity,
+            } = station;
+            let bank = squadron.bank[i] * ((height - wheels) / (ALTITUDE - wheels));
+            squadron.drawn[i] = lean(bank, squadron.drawn[i]);
+            let (row, step, rest) = pose(nose.to_angle(), STEPS);
+            let flight = squadron.cell(art, i, (row, step));
+            let parked = if height <= wheels || flight.is_none() {
+                cell(art, squadron.look, CitizenAnim::Idle, nose.to_angle())
+            } else {
+                None
+            };
+            let (picture, rest, raised) = match parked {
+                Some((idle, _)) => (Some(idle), 0., height - wheels),
+                None => (flight, rest, height),
+            };
+            // Undo the formation's turn. The sprite sits directly above its
+            // shadow, at its own height as the wingmen follow the leader.
+            let local = Vec2::new(heading.x, -heading.y);
+            let at = local.rotate(over - grid);
+            let air = at + local.rotate(screen_to_grid(Vec2::Y * (raised - lift)));
             let Plane { body, .. } = squadron.planes[i];
             if let Ok(mut place) = parts.get_mut(body) {
                 let z = place.translation.z;
                 *place = Transform {
-                    translation: at.extend(z),
-                    rotation: upright,
+                    translation: air.extend(z),
+                    rotation: turned.inverse() * Quat::from_rotation_z(rest),
                     scale: 1.0 / FLATTEN,
                 };
             }
             if let Ok(mut place) = parts.get_mut(squadron.shadows[i]) {
                 place.translation = at.extend(0.0);
-                place.scale.y = squadron.bank.to_radians().cos();
+                place.rotation = Quat::from_rotation_z(heading.angle_to(nose));
+                place.scale.y = bank.to_radians().cos();
             }
-            squadron.planes[i].show(&mut sprites, cell.filter(|_| i < left), solid);
-            if let Ok((mut shade, _, mut shown)) = sprites.get_mut(squadron.shadows[i]) {
-                if shade.color.alpha() != SHADE * solid {
-                    shade.color.set_alpha(SHADE * solid);
+            let shown = i < left && opacity > 0.;
+            squadron.planes[i].show(&mut sprites, picture.filter(|_| shown), opacity);
+            if let Ok((mut shade, _, mut visibility)) = sprites.get_mut(squadron.shadows[i]) {
+                if shade.color.alpha() != SHADE * opacity {
+                    shade.color.set_alpha(SHADE * opacity);
                 }
-                shown.set_if_neq(if i < left {
+                visibility.set_if_neq(if shown && parked.is_none() {
                     Visibility::Inherited
                 } else {
                     Visibility::Hidden
                 });
             }
-            if i < left && visual.revealed {
-                let at = grid + heading.rotate(at);
-                in_view.push((at.x + at.y, body, place.translation.z));
+            if shown && visual.revealed {
+                in_view.push((over.x + over.y, body, place.translation.z));
             }
         }
+        squadron.stations = Some(stations);
         let from = Hit {
-            grid,
-            lift: ALTITUDE * up,
-            heading,
-            apart,
+            stations,
             owner: squadron.owner,
             look: squadron.look,
         };
-        // What it lost in a jump in time fell then, unseen.
-        let followed = seen
-            .get(&entity.id)
-            .and_then(|last| snapshot.tick.checked_sub(last.tick))
-            .is_some_and(|ticks| ticks <= JUMP);
         if visual.revealed && followed {
             for plane in left..squadron.left {
                 fall(&mut commands, &server, art, from, plane, true);
@@ -602,9 +681,10 @@ pub(crate) fn fly(
         {
             // Its engine cuts out, and it is heard to hit the ground.
             let from = last.from;
+            let leader = from.stations[0];
             sounds.write(WorldSound {
                 cue: Cue::ShotDown,
-                position: grid_to_screen(from.grid.x, from.grid.y) + Vec2::Y * from.lift,
+                position: grid_to_screen(leader.grid.x, leader.grid.y) + Vec2::Y * leader.lift,
             });
             for plane in 0..last.left {
                 fall(&mut commands, &server, art, from, plane, false);
@@ -775,6 +855,10 @@ fn fall(
     plane: usize,
     unheard: bool,
 ) {
+    let station = from.stations[plane];
+    if station.opacity <= 0. {
+        return;
+    }
     // Each its own way.
     let side = [0.5, 1.0, -1.0][plane];
     let body = Plane::spawn(commands, team_tint(from.owner), default());
@@ -788,11 +872,11 @@ fn fall(
         .add_child(turned)
         .id();
     commands.entity(body.body).insert(Shot {
-        grid: from.grid + from.heading.rotate(FORMATION[plane] * from.apart),
-        lift: from.lift,
-        along: from.heading * 4.5 + from.heading.perp() * side,
+        grid: station.grid,
+        lift: station.lift,
+        along: station.nose * 4.5 + station.nose.perp() * side,
         down: 4.0,
-        angle: from.heading.to_angle(),
+        angle: station.nose.to_angle(),
         spin: 4.2 * side,
         owner: from.owner,
         look: from.look,
@@ -962,21 +1046,23 @@ mod tests {
     use crate::input::sorties::tests::{airfield, squadron};
     use crate::render::{load_art_assets, Need};
     use bevy::ecs::system::RunSystemOnce;
-    use shared::AirPhase;
 
     #[test]
-    fn it_climbs_from_its_base_wherever_that_is() {
+    fn final_approach_descends_to_its_own_base() {
         let mut world = WorldSnapshot::new(1);
-        let mut flight = squadron(2, 1, AirPhase::Raiding);
+        let mut flight = squadron(2, 1, AirPhase::Returning);
         world.entities = vec![airfield(1, 40.), flight.clone()];
         let air = flight.air.unwrap();
-        let up = |x: f32| height(&world, &air, Vec2::new(x, 0.));
+        let up = |x: f32| height(&world, &air, Vec2::new(x, 0.), None);
         assert_eq!(up(40.), 0.0);
         assert!(up(43.) > 0.0 && up(43.) < up(45.));
         assert_eq!(up(60.), ALTITUDE);
         // With nowhere to land it stays up.
         flight.air.as_mut().unwrap().base = None;
-        assert_eq!(height(&world, &flight.air.unwrap(), Vec2::ZERO), ALTITUDE);
+        assert_eq!(
+            height(&world, &flight.air.unwrap(), Vec2::ZERO, None),
+            ALTITUDE
+        );
     }
 
     #[test]
@@ -1149,6 +1235,121 @@ mod tests {
     fn headed(flight: &mut EntitySnapshot, degrees: f32) {
         let way = Vec2::from_angle(degrees.to_radians());
         flight.air.as_mut().unwrap().heading = way.into();
+    }
+
+    #[test]
+    fn the_leader_uses_its_own_stand_and_patrols_stay_up_over_home() {
+        let mut sky = Sky::with_art();
+        let base = Vec2::new(40., 0.);
+        let at = |phase| {
+            [
+                airfield(1, base.x),
+                flight(2, AirPhase::Ready, base, 150),
+                flight(3, phase, base, 150),
+            ]
+        };
+        sky.root(&at(AirPhase::Ready)[2]);
+        sky.show(at(AirPhase::Ready));
+        sky.app.world_mut().non_send_mut::<SimSession>().tick_rate = 20;
+        sky.app.world_mut().non_send_mut::<SimSession>().alpha = 0.;
+        sky.show(at(AirPhase::Covering));
+        let check_stand = |sky: &mut Sky| {
+            let squadron = sky.squadron();
+            let [leader, ..] = squadron.planes;
+            let plane = [squadron.flat[0], squadron.turned[0], leader.body];
+            assert_eq!(sky.picture(leader).0, CitizenAnim::Idle);
+            let point = sky.held(plane).transform_point3(Vec3::ZERO).xy();
+            assert!(screen_to_grid(point).distance(STANDS[1].0) < 0.001);
+            let [_, one, two] = sky.squadron().stations.unwrap();
+            assert_eq!([one.opacity, two.opacity], [0., 0.]);
+        };
+        check_stand(&mut sky);
+        sky.app.world_mut().non_send_mut::<SimSession>().alpha = 1.;
+        for _ in 0..2 {
+            sky.show(at(AirPhase::Covering));
+        }
+        let [lead, one, two] = sky.squadron().stations.unwrap();
+        assert!(lead.lift > one.lift && one.lift > two.lift);
+        assert!(one.opacity > 0. && one.opacity < 1. && two.opacity == 0.);
+        for _ in 0..20 {
+            sky.show(at(AirPhase::Covering));
+        }
+        for phase in [
+            AirPhase::Covering,
+            AirPhase::Intercepting,
+            AirPhase::Raiding,
+        ] {
+            sky.show(at(phase));
+            for station in sky.squadron().stations.unwrap() {
+                assert_eq!((station.lift, station.opacity), (ALTITUDE, 1.));
+            }
+        }
+        sky.show(at(AirPhase::Returning));
+        check_stand(&mut sky);
+        sky.show(at(AirPhase::Rearming));
+        assert!(sky.squadron().stations.is_none());
+        assert_eq!(sky.count::<Shot>(), 0);
+    }
+
+    #[test]
+    fn a_seek_does_not_launch_the_patrol_again() {
+        let mut sky = Sky::new();
+        sky.root(&squadron(2, 1, AirPhase::Ready));
+        let at = |phase| [airfield(1, 0.), squadron(2, 1, phase)];
+        sky.show(at(AirPhase::Ready));
+        sky.show(at(AirPhase::Covering));
+        assert!(sky.squadron().stations.unwrap()[0].lift < ALTITUDE);
+        sky.tick += JUMP;
+        sky.show(at(AirPhase::Covering));
+        assert_eq!(sky.squadron().stations.unwrap()[0].lift, ALTITUDE);
+        sky.tick = 1;
+        sky.show(at(AirPhase::Covering));
+        assert_eq!(sky.squadron().stations.unwrap()[0].lift, ALTITUDE);
+    }
+
+    #[test]
+    fn all_three_bombs_start_on_surviving_aircraft_even_between_snapshots() {
+        let mut sky = Sky::with_art();
+        // Root and latest snapshot are intentionally at different places.
+        let drawn = Vec2::new(25., 3.);
+        sky.root(&flight(2, AirPhase::Raiding, drawn, 150));
+        for (hp, n) in [(150, 3), (90, 2), (40, 1)] {
+            let mut shooter = flight(2, AirPhase::Raiding, drawn + Vec2::X * 0.4, hp);
+            headed(&mut shooter, 38.);
+            sky.show([shooter.clone()]);
+            let air = shooter.air.unwrap();
+            for k in 0..3 {
+                let wing = k % n;
+                let fallback = bomb_offset(&shooter, &air, k, None);
+                assert_eq!(fallback, Vec2::from(air.heading).rotate(FORMATION[wing]));
+                let squadron = sky.squadron();
+                let release = bomb_offset(&shooter, &air, k, Some(squadron));
+                let from = place_of(&shooter) + release - drawn;
+                let sprite = [
+                    squadron.flat[0],
+                    squadron.turned[0],
+                    squadron.planes[wing].body,
+                ];
+                let at = sky.held(sprite).transform_point3(Vec3::ZERO).xy();
+                let bomb = grid_to_screen(from.x, from.y) + Vec2::Y * ALTITUDE;
+                assert!(at.distance(bomb) < 0.001, "{hp} HP, bomb {k}: {at}, {bomb}");
+            }
+        }
+    }
+
+    #[test]
+    fn wingmen_follow_the_leaders_bank_and_hold_it_on_pause() {
+        let mut sky = Sky::new();
+        let mut planes = flight(2, AirPhase::Covering, Vec2::new(30., 0.), 150);
+        sky.root(&planes);
+        sky.show([planes.clone()]);
+        headed(&mut planes, 12.);
+        sky.show([planes]);
+        let bank = sky.squadron().bank;
+        assert!(bank[0] > bank[1] && bank[1] > bank[2] && bank[2] > 0.);
+        sky.app.insert_resource(State::new(GameState::Paused));
+        sky.app.update();
+        assert_eq!(sky.squadron().bank, bank);
     }
 
     #[test]

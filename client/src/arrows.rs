@@ -379,6 +379,7 @@ pub fn loose_arrows(
     curved_network: Res<crate::render::curved_walls::CurvedWallNetwork>,
     visuals: Res<VisualMap>,
     poses: Query<(&CitizenVisual, &Transform)>,
+    squadrons: Query<&crate::aircraft::Squadron>,
     guns: Query<&Activity>,
     server: Res<AssetServer>,
     mut art: Local<Option<Handle<Image>>>,
@@ -516,9 +517,10 @@ pub fn loose_arrows(
                 Vec2::ZERO,
             )
         };
+        let squadron = |id| visuals.root(id).and_then(|root| squadrons.get(root).ok());
         let aloft = |entity: &shared::EntitySnapshot, site: Endpoint| {
             let air = entity.air.filter(|air| air.phase.airborne())?;
-            Some(Vec2::Y * crate::aircraft::height(current, &air, site.grid))
+            Some(Vec2::Y * crate::aircraft::height(current, &air, site.grid, squadron(entity.id)))
         };
         let (offset, needs_flash) = if let Some(up) = aloft(shooter, source) {
             (up, false)
@@ -580,11 +582,17 @@ pub fn loose_arrows(
         };
         for k in 0..count {
             let (from, to) = match (missile, shooter.air) {
-                // One from each plane, falling as they fly.
+                // The surviving planes share the same spread of impacts.
                 (Missile::Bomb, Some(air)) => {
                     let place = crate::aircraft::FORMATION[k as usize];
                     let side = Vec2::from(air.heading).rotate(place);
-                    (from + side, to + bomb_spread(side, shooter.id.0))
+                    let release = crate::aircraft::bomb_offset(
+                        shooter,
+                        &air,
+                        k as usize,
+                        squadron(shooter.id),
+                    );
+                    (from + release, to + bomb_spread(side, shooter.id.0))
                 }
                 _ => walls.map_or((from, to), |half| volley_spread(from, to, half, k)),
             };

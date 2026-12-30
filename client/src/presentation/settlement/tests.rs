@@ -6,7 +6,7 @@ use crate::{
     game_state::{GameState, PlayerCultures},
     input::{InputState, SelectionState},
     overlays::sync_team_layers,
-    presentation::{sync_presentation, VisualMap},
+    presentation::{passage, sync_presentation, VisualMap},
     render::{curved_walls::CurvedWallNetwork, load_art_assets, Layered, ShownBars, StartArt},
     session::{DEFAULT_SEED, DEFAULT_TICK_RATE},
     settings::Settings,
@@ -83,7 +83,15 @@ impl Scene {
         let mut snapshot = WorldSnapshot::new(0);
         snapshot.players.push(scene_player(ME, "medieval_age"));
         let mut schedule = Schedule::default();
-        schedule.add_systems((sync_presentation, grow_crops, sync_team_layers).chain());
+        schedule.add_systems(
+            (
+                sync_presentation,
+                grow_crops,
+                passage::finish,
+                sync_team_layers,
+            )
+                .chain(),
+        );
         Self {
             app,
             schedule,
@@ -496,4 +504,142 @@ fn a_farm_uses_only_low_posts_then_fades_in_its_pigs_and_seeks_back() {
             .id(),
         pen
     );
+}
+
+impl Scene {
+    fn passenger() -> Self {
+        let mut scene = Self::new();
+        let world = scene.app.world_mut();
+        let server = world.resource::<AssetServer>().clone();
+        let kind = UnitType::Infantry;
+        world.resource_scope(|world, mut layouts: Mut<Assets<TextureAtlasLayout>>| {
+            let mut art = world.resource_mut::<ArtAssets>();
+            for era in [1, 2] {
+                let need = crate::render::Need::Unit(
+                    kind,
+                    Culture::European,
+                    crate::session::UnitLook::Era(era),
+                );
+                art.load_now(&[need].into(), &server, &mut layouts);
+                for clip in [CitizenAnim::Idle, CitizenAnim::Walk, CitizenAnim::Row] {
+                    let layers = art
+                        .unit(kind, Culture::European, era)
+                        .unwrap()
+                        .anim(clip)
+                        .layers
+                        .clone();
+                    art.arrive(&layers);
+                }
+            }
+        });
+        world
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_millis(50));
+        scene
+            .snapshot
+            .entities
+            .push(scene_piece(ID, ME, EntityType::Unit(kind), 0., 0.));
+        scene
+    }
+
+    fn beach(&self) -> Vec2 {
+        let data = self.app.world().non_send::<SimSession>();
+        let map = data.info.as_ref().unwrap().map();
+        let range = -map.half()..map.half();
+        for z in range.clone() {
+            for x in range.clone() {
+                let at = Vec2::new(x as f32 + 0.5, z as f32);
+                if map.is_land(at.x - 2., at.y)
+                    && map.is_land(at.x - 0.1, at.y)
+                    && !map.is_land(at.x + 0.1, at.y)
+                    && !map.is_land(at.x + 2., at.y)
+                {
+                    return at;
+                }
+            }
+        }
+        panic!("missing coastline")
+    }
+
+    fn stand(&mut self, at: Vec2) -> Entity {
+        self.snapshot.entities[0].position = [at.x, 0., at.y];
+        self.show(self.snapshot.tick + 1).root
+    }
+
+    fn transfers(&mut self) -> usize {
+        let world = self.app.world_mut();
+        world.query::<&passage::Transfer>().iter(world).count()
+    }
+}
+
+#[test]
+fn garrison_exit_starts_in_the_clear_cell_and_finishes_at_the_order_position() {
+    let mut scene = Scene::passenger();
+    let exit = scene.beach() - Vec2::X * 2.5;
+    let door = exit + Vec2::splat(4.);
+    scene.snapshot.entities[0].inside = Some(EntityId(200));
+    scene.stand(door);
+    scene.snapshot.entities[0].inside = None;
+    let world = scene.app.world_mut();
+    world.non_send_mut::<SimSession>().alpha = 0.2;
+    let mut remaining = 0.41;
+    for i in 0..5 {
+        let root = scene.stand(exit);
+        let world = scene.app.world();
+        let at = crate::iso::screen_to_grid(
+            world.get::<Transform>(root).unwrap().translation.truncate(),
+        );
+        assert!(at.distance(exit) <= remaining);
+        if i == 0 {
+            assert_eq!(
+                world.get::<CitizenVisual>(root).unwrap().anim,
+                CitizenAnim::Walk
+            );
+            assert!(at.distance(exit) > 0.2);
+        }
+        remaining = at.distance(exit) + 1e-4;
+    }
+    assert!(remaining < 0.001);
+}
+
+#[test]
+fn shore_exchange_pauses_finishes_reverses_and_clears_on_a_seek() {
+    let mut scene = Scene::passenger();
+    let shore = scene.beach();
+    let dry = shore - 0.05 * Vec2::X;
+    let wet = shore + 0.05 * Vec2::X;
+    let root = scene.stand(dry);
+    scene.stand(wet);
+    assert_eq!(scene.transfers(), 1);
+    let alpha = scene.alpha(root);
+    assert!(alpha > 0. && alpha < 0.5);
+    scene.app.insert_resource(State::new(GameState::Paused));
+    scene.schedule.run(scene.app.world_mut());
+    assert_eq!(scene.alpha(root), alpha);
+    scene.app.insert_resource(State::new(GameState::InGame));
+    // Reverse after the passenger is nearly opaque. The outgoing hull
+    // should retire without starting a second transfer in the same frame.
+    for _ in 0..4 {
+        scene.stand(wet);
+    }
+    assert!(scene.alpha(root) > 0.9);
+    scene.stand(dry);
+    assert_eq!(scene.transfers(), 0);
+    assert_eq!(scene.alpha(root), 1.);
+    scene.stand(wet);
+    for _ in 0..6 {
+        scene.stand(wet);
+    }
+    assert_eq!(scene.transfers(), 0);
+    assert_eq!(scene.alpha(root), 1.);
+    scene.stand(dry);
+    assert_eq!(scene.transfers(), 1);
+    scene.stand(wet);
+    assert_eq!(scene.transfers(), 0);
+    assert_eq!(scene.alpha(root), 1.);
+    scene.stand(dry);
+    assert_eq!(scene.transfers(), 1);
+    scene.show(1);
+    assert_eq!(scene.transfers(), 0);
+    assert_eq!(scene.alpha(root), 1.);
 }

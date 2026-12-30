@@ -13,6 +13,8 @@ mod finale;
 mod missiles;
 mod raids;
 
+pub(crate) use missiles::launch_pad;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::ecs::system::NonSend;
@@ -449,6 +451,8 @@ pub struct BattleNews {
     alarm: Option<Alarm>,
     /// The air raids they have been told of.
     raids: raids::RaidWatch,
+    /// Visual time after the final impact has stopped the simulation.
+    blast: missiles::Afterglow,
     /// The end of the match for the local player: won, lost, or (after
     /// losing and watching on) won by someone else.
     ending: Option<finale::Report>,
@@ -605,9 +609,11 @@ pub fn watch_the_war(
     let Some(snapshot) = session.current.as_ref() else {
         return;
     };
-    if news.tick == Some(snapshot.tick) {
+    if news.tick == Some(snapshot.tick) && news.seed == Some(session.seed) {
+        news.blast.advance(&session, dt);
         return;
     }
+    news.blast = default();
     // A new match (or a loaded one) starts the news over.
     if news.seed != Some(session.seed) || news.tick.is_some_and(|tick| tick > snapshot.tick) {
         *news = BattleNews {
@@ -894,6 +900,7 @@ pub fn watch_the_war(
 }
 
 /// Keep the strip below the portrait and any current placement instructions.
+#[allow(clippy::too_many_arguments)]
 pub fn ui_battle_news(
     mut contexts: EguiContexts,
     news: Res<BattleNews>,
@@ -903,7 +910,10 @@ pub fn ui_battle_news(
     camera: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
     settings: Res<Settings>,
     fog: Option<Res<FogOfWar>>,
+    art: Option<Res<crate::render::ArtAssets>>,
+    images: Res<Assets<Image>>,
 ) {
+    let rocket = missiles::Rocket::load(&mut contexts, &session, art.as_deref(), &images);
     let Ok(ctx) = contexts.ctx_mut() else { return };
     let warning = missiles::notice(&session, input.missile);
     if let Ok(view) = camera.single() {
@@ -914,6 +924,8 @@ pub fn ui_battle_news(
             view,
             settings.ui_scale,
             fog.as_deref(),
+            rocket,
+            news.blast,
         );
     }
     if (news.notices.is_empty() && warning.is_none())
@@ -1136,10 +1148,21 @@ pub fn ui_match_end(
     mut ground: ResMut<super::MapPicture>,
     roster: Res<crate::session::MatchRoster>,
     cities: Res<crate::cities::CityNames>,
+    camera: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
 ) {
     // A replay's end is told by its controls.
     if news.dismissed || news.held || session.watching() {
         return;
+    }
+    // Keep the outcome final and input blocked. Let an on-screen blast
+    // play out once before the report covers the map.
+    if news.ending_shown() && news.blast.waiting(&session) {
+        if let Ok(ctx) = contexts.ctx_mut() {
+            if missiles::watch_blast(ctx, &session, &camera) {
+                return;
+            }
+        }
+        news.blast.skip();
     }
     if campaign.in_battle() {
         if news.ending_shown() {

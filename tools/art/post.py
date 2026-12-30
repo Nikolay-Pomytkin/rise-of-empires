@@ -303,6 +303,11 @@ def asset_cfg(name):
     # Major cities have no plain (medieval) sprite to process in a full bake.
     if base in MAJOR_CITIES and era in ("industrial", "modern"):
         return ASSETS_CFG["town_center"]
+    # Only a Modern player can order a launch. Earlier ages need no launch art.
+    if name == "missile_silo_empty_modern":
+        return ASSETS_CFG["missile_silo"]
+    if name == "missile_rocket_modern":
+        return ("ui", 6, 0.0, 0.22)
     return ASSETS_CFG.get(name) or ASSETS_CFG.get(base)
 
 

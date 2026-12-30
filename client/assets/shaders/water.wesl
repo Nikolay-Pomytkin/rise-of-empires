@@ -12,15 +12,15 @@ import bevy_render::color_operations::linear_rgb_to_oklab;
 // Slope in two axes, refracted light, density of foam. Linear data.
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var ripples: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var ripples_sampler: sampler;
-// Texture span, map half side, scenery, depth range.
+// Texture span, map half side, scenery, biome.
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var<uniform> params: vec4<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var coast: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var coast_sampler: sampler;
-// Match seconds, amount of daylight, horizontal sun direction, biome.
-@group(constants::MATERIAL_BIND_GROUP) @binding(5) var<uniform> tide: vec4<f32>;
 
 // Downstream direction (RG), current strength (B), extended bank mask (A).
 @group(constants::MATERIAL_BIND_GROUP) @binding(6) var currents: texture_2d<f32>;
+// Shared with land.wesl. Match seconds, daylight, horizontal sun, depth range.
+@group(constants::MATERIAL_BIND_GROUP) @binding(8) var<uniform> tide: vec4<f32>;
 
 // Match land.wesl. The incoming crest hits the waterline on a whole
 // cycle. Swash reaches furthest up the beach a quarter cycle later.
@@ -66,7 +66,7 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
         grit = smoothstep(0.16,0.86,banks+0.59*(grain.a-0.5));
     }
     let beach = smoothstep(0.019,0.53,field.r+0.072*shoal*(grit-0.5));
-    let cool = select(0.0,1.0,tide.w == 1.0);
+    let cool = select(0.0,1.0,params.w == 1.0);
     let sand = mix(vec3(0.52,0.68,0.49), vec3(0.40,0.54,0.54), cool);
     let depth = smoothstep(0.05,0.91,field.g-0.36*ledge);
     let reef = vec3(0.018,0.33,0.32) * (0.8 + 0.2*open_sea);
@@ -95,7 +95,7 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
             let phase = arrival(grid,banks,tide.x);
             let wash = 0.023*sin(6.2831853*phase);
             let push = (0.5-field.r+wash) * 3.65;
-            let distance = mix(push,params.w*field.g-0.5,smoothstep(0.65,1.6,push));
+            let distance = mix(push,tide.w*field.g-0.5,smoothstep(0.65,1.6,push));
             // Broken, curling fronts. The strongest break is about half
             // a tile offshore. Aerated water trails off behind the lip.
             let lace = 0.6*swell.a + 0.4*chop.a;

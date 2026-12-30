@@ -6,7 +6,9 @@ use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 
-pub(super) const DURATION: f32 = 0.74;
+/// Last course releases by 0.35 s, falls for at most 0.54 s, then settles.
+const BOUNCE: f32 = 0.15;
+pub(super) const DURATION: f32 = 0.35 + 0.54 + BOUNCE;
 
 #[derive(Component)]
 pub(crate) struct Fracture(Vec<Piece>);
@@ -18,6 +20,20 @@ struct Piece {
     delay: f32,
     spin: f32,
     flight: f32,
+}
+
+impl Piece {
+    /// A short, low rebound loses most of the energy of the first impact.
+    /// Sample from absolute time so even a skipped frame lands in the pile.
+    fn pose(&self, time: f32) -> (Vec2, Rot2) {
+        let age = time - self.delay;
+        let p = (age / self.flight).clamp(0., 1.);
+        let bounce = ((age - self.flight) / BOUNCE).clamp(0., 1.);
+        let lift = 4. * bounce * (1. - bounce) * (-self.shift.y * 0.06).min(4.);
+        let drift = Vec2::new(p + 0.08 * bounce, p * p) * self.shift;
+        let angle = self.spin * (p * p + 0.18 * bounce);
+        (self.center + drift + Vec2::Y * lift, Rot2::radians(angle))
+    }
 }
 
 impl Fracture {
@@ -46,8 +62,9 @@ impl Fracture {
         let mut pieces = Vec::new();
         let mut uvs = Vec::new();
         let mut indices = Vec::new();
-        // Work from the roof down. The lowest courses give way first and
-        // the ridge hangs for a moment before following the walls.
+        // Propagate the failure across the footings, then up the walls.
+        // Adjacent pieces of the roof hang together above a changing gap.
+        let breach = if seed & 1 == 0 { 0.2 } else { 0.8 };
         for j in 0..rows {
             for i in 0..cols {
                 let row = j * (cols + 1) + i;
@@ -58,9 +75,17 @@ impl Fracture {
                 let edge = (width * 0.5 - center.x.abs()).max(0.);
                 let floor = -edge * (0.11 + 0.18 * random());
                 let drop = (center.y - floor).max(0.);
-                let delay = 0.012 + 0.079 * random() + 0.063 * (drop / size.y);
-                let flight = (2. * drop / 1420.).sqrt().clamp(0.12, 0.49);
-                let shift = Vec2::new((random() - 0.5) * width * 0.13 - center.x * 0.16, -drop);
+                let height = 1. - (j as f32 + 0.5) / rows as f32;
+                let spread = ((i as f32 + 0.5) / cols as f32 - breach).abs();
+                let delay = 0.02 + 0.20 * height + 0.12 * spread + 0.03 * random();
+                let flight = (2. * drop / 1280.).sqrt().clamp(0.12, 0.54);
+                // The upper courses tumble into the gap rather than
+                // dropping straight through the lower walls.
+                let toward_gap = width * (breach - 0.5) * 0.28 * height;
+                let shift = Vec2::new(
+                    toward_gap + (random() - 0.5) * width * 0.12 - center.x * 0.22,
+                    -drop,
+                );
                 pieces.push(Piece {
                     corners,
                     center,
@@ -93,11 +118,9 @@ impl Fracture {
             return;
         };
         for (piece, positions) in self.0.iter().zip(positions.chunks_exact_mut(4)) {
-            let p = ((t - piece.delay) / piece.flight).clamp(0., 1.);
-            let rotation = Rot2::radians(piece.spin * p);
-            let offset = piece.shift * Vec2::new(p, p * p);
+            let (center, rotation) = piece.pose(t);
             for (vertex, original) in positions.iter_mut().zip(piece.corners) {
-                let point = piece.center + offset + rotation * (original - piece.center);
+                let point = center + rotation * (original - piece.center);
                 *vertex = [point.x, point.y, 0.];
             }
         }
@@ -108,8 +131,8 @@ impl Fracture {
         };
         for (piece, colors) in self.0.iter().zip(colors.chunks_exact_mut(4)) {
             let age = t - piece.delay;
-            let alpha = ((piece.flight + 0.07 - age) / 0.16).clamp(0., 1.);
-            let light = 0.34 + 0.66 * alpha;
+            let alpha = ((piece.flight + BOUNCE - age) / BOUNCE).clamp(0., 1.);
+            let light = 1. - 0.68 * (age / piece.flight).clamp(0., 1.).powi(2);
             colors.fill([light, light, light, alpha]);
         }
     }
@@ -118,6 +141,29 @@ impl Fracture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn foundation_gives_way_before_ridge_and_blocks_bounce_once() {
+        for seed in 0..16 {
+            let (parts, _) = Fracture::new(Vec2::new(260., 252.), Anchor::CENTER, 256., seed);
+            let roof = parts.0.first().unwrap();
+            let wall = parts
+                .0
+                .iter()
+                .min_by(|a, b| a.delay.total_cmp(&b.delay))
+                .unwrap();
+            assert!(wall.delay + 0.12 < roof.delay);
+            assert_eq!(roof.pose(wall.delay).0, roof.center);
+            let impact = roof.delay + roof.flight;
+            let floor = roof.pose(impact).0.y;
+            assert!(roof.pose(impact + 0.5 * BOUNCE).0.y > floor);
+            assert!((roof.pose(DURATION).0.y - floor).abs() < 0.001);
+            assert!(parts
+                .0
+                .iter()
+                .all(|p| p.delay + p.flight + BOUNCE <= DURATION));
+        }
+    }
 
     #[test]
     fn sections_start_flush_stay_rigid_and_clear() {

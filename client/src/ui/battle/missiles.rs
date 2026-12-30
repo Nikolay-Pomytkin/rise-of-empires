@@ -4,11 +4,13 @@
 use super::{palette, Notice};
 use crate::fog::FogOfWar;
 use crate::input::{missile_tile, InputState, MissileAim};
-use crate::iso::grid_to_screen;
+use crate::iso::{grid_to_screen, TILE_H};
+use crate::render::{ArtAssets, ArtSprite};
 use crate::session::SimSession;
-use bevy::prelude::{Camera, GlobalTransform};
+use bevy::prelude::{Assets, Camera, GlobalTransform, Image, Query, With};
 use bevy_egui::egui::{self, pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Shape, Stroke};
-use shared::{BLAST_RADIUS, WARNING_SECONDS};
+use bevy_egui::{EguiContexts, EguiTextureHandle};
+use shared::{EntitySnapshot, BLAST_RADIUS, WARNING_SECONDS};
 
 const FIRE: Color32 = Color32::from_rgb(255, 106, 62);
 const LIGHT: Color32 = Color32::from_rgb(255, 225, 152);
@@ -101,6 +103,217 @@ pub(super) fn notice(session: &SimSession, aim: Option<MissileAim>) -> Option<No
     })
 }
 
+// The same camera and model produce the seated rocket, socket and detached
+// rocket. These extra layers are only requested with the Modern looks.
+const PAD: &str = "missile_silo_empty_modern";
+const ROCKET: &str = "missile_rocket_modern";
+const LINGER: f32 = 3.;
+
+fn fired_here(shot: &shared::Strike, viewer: shared::PlayerId, silo: &EntitySnapshot) -> bool {
+    shot.owner == viewer && shot.silo == silo.id && silo.owner == Some(viewer)
+}
+
+/// Only a confirmed launch changes the owner's lot. Never consult the
+/// preparation clock or change an enemy's silhouette, including in fog.
+pub(crate) fn launch_pad(
+    session: &SimSession,
+    silo: &EntitySnapshot,
+    art: Option<&ArtAssets>,
+    revealed: bool,
+    images: &Assets<Image>,
+) -> Option<&'static str> {
+    let world = session.current.as_ref()?;
+    if !revealed
+        || !world
+            .missiles
+            .strikes
+            .iter()
+            .any(|shot| fired_here(shot, session.player, silo))
+    {
+        return None;
+    }
+    launch_art(art?, images)?;
+    Some(PAD)
+}
+
+fn launch_art<'a>(art: &'a ArtAssets, images: &Assets<Image>) -> Option<&'a ArtSprite> {
+    let pad = art.sprite(PAD)?;
+    let rocket = art.sprite(ROCKET)?;
+    (pad.ready(images, None) && rocket.ready(images, None)).then_some(rocket)
+}
+
+/// Only the terminal tick needs a clock of its own. Live flights and other
+/// impacts stay on the simulation timeline, including seeks and pauses.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Afterglow(f32);
+
+impl Afterglow {
+    pub(super) fn waiting(self, session: &SimSession) -> bool {
+        self.0 < LINGER
+            && session.current.as_ref().is_some_and(|world| {
+                world.missiles.final_impact(world.players.len()) == Some(world.tick)
+            })
+    }
+
+    pub(super) fn advance(&mut self, session: &SimSession, dt: f32) {
+        if !self.waiting(session) {
+            return;
+        }
+        let mut speed = 1.;
+        if let Some(playback) = &session.watching {
+            if playback.paused || playback.broken.is_some() || playback.jump_to.is_some() {
+                return;
+            }
+            speed = crate::replay::SPEEDS
+                .get(playback.speed)
+                .copied()
+                .unwrap_or(1.);
+        }
+        self.0 = (self.0 + dt * speed).min(LINGER);
+    }
+
+    pub(super) fn skip(&mut self) {
+        self.0 = LINGER;
+    }
+}
+
+/// Don't hold back the results for an explosion outside the player's view.
+pub(super) fn watch_blast(
+    ctx: &egui::Context,
+    session: &SimSession,
+    camera: &Query<(&Camera, &GlobalTransform), With<crate::camera::MainCamera>>,
+) -> bool {
+    let Some(view) = crate::overlays::camera_view(camera, 0.) else {
+        return false;
+    };
+    let Some(world) = &session.current else {
+        return false;
+    };
+    if !world.missiles.strikes.iter().any(|shot| {
+        let (x, z) = shot.target;
+        shot.impact == world.tick && view.contains(grid_to_screen(x as f32, z as f32))
+    }) {
+        return false;
+    }
+    let skip = egui::Area::new(egui::Id::new("final_blast"))
+        .anchor(
+            Align2::CENTER_TOP,
+            vec2(0., crate::ui::top_bar::below_center(ctx) + 6.),
+        )
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            let r = ui.allocate_space(vec2(170., 36.)).1;
+            crate::ui::play_menu::frame::action_button(ui, r, "Show results", None, false, true)
+        })
+        .inner;
+    !skip && !ctx.input(|i| i.key_pressed(egui::Key::Enter))
+}
+
+/// Simulation time to impact, evaluated in tick differences so a very
+/// long match has just as much sub-tick precision as the first minute.
+fn seconds_left(session: &SimSession, impact: u64) -> f32 {
+    let now = session.tick();
+    let span = session
+        .previous
+        .as_ref()
+        .map_or(0, |s| now.saturating_sub(s.tick));
+    let left = (impact.saturating_sub(now) as f32
+        + span as f32 * (1. - session.alpha.clamp(0., 1.)))
+        / session.tick_rate.max(1) as f32;
+    left.min(WARNING_SECONDS as f32)
+}
+
+pub(super) struct Rocket {
+    rect: egui::Rect,
+    base: egui::TextureId,
+    team: Option<egui::TextureId>,
+}
+
+impl Rocket {
+    pub(super) fn load(
+        contexts: &mut EguiContexts,
+        session: &SimSession,
+        art: Option<&ArtAssets>,
+        images: &Assets<Image>,
+    ) -> Option<Self> {
+        if session.current.as_ref()?.missiles.strikes.is_empty() {
+            return None;
+        }
+        let sprite = launch_art(art?, images)?;
+        let rect = egui::Rect::from_min_size(
+            vec2(-(sprite.anchor.0.x + 0.5) * sprite.size.x, -sprite.top()).to_pos2(),
+            vec2(sprite.size.x, sprite.size.y),
+        );
+        let mut layer =
+            |h: &bevy::prelude::Handle<Image>| contexts.add_image(EguiTextureHandle::Weak(h.id()));
+        Some(Self {
+            rect,
+            base: layer(&sprite.layers.base),
+            team: sprite.layers.team.as_ref().map(layer),
+        })
+    }
+
+    /// Offset the very same anchored sprite, at the same scale as its lot.
+    /// Leave the map at speed. Fade the tip when fully aloft on a tall view.
+    fn lift(&self, painter: &Painter, origin: Pos2, zoom: f32, age: f32, owner: shared::PlayerId) {
+        let mut rect = egui::Rect::from_min_size(
+            origin + self.rect.min.to_vec2() * zoom,
+            self.rect.size() * zoom,
+        );
+        let start = rect.center_bottom();
+        rect = rect.translate(-vec2(0., ascent(age) * rect.height()));
+        let fade = ((2. - age) * 4.).clamp(0., 1.);
+        let nozzle = rect.center_bottom() - vec2(0., rect.height() * 0.05);
+        let ignition = (age * 7.).min(1.);
+        let width = rect.width();
+        let mut exhaust = egui::Mesh::default();
+        for i in 0..16 {
+            let t = i as f32 / 15.;
+            let p = start.lerp(nozzle, t);
+            let size = width * (0.35 + (1. - t) * 0.65 + age * 0.5);
+            let drift = (age * 4. + i as f32 * 2.4).sin() * size * 0.27;
+            puff(
+                &mut exhaust,
+                p + vec2(drift, 0.),
+                vec2(size, size),
+                Color32::from_rgb(199, 181, 154).gamma_multiply(fade * ignition * (0.45 - t * 0.2)),
+            );
+        }
+        let heat = fade * ignition;
+        puff(
+            &mut exhaust,
+            nozzle,
+            vec2(1.2, 1.6) * width,
+            FIRE.gamma_multiply(heat),
+        );
+        puff(
+            &mut exhaust,
+            nozzle + vec2(0., width * 0.45),
+            vec2(0.54, 1.3) * width,
+            LIGHT.gamma_multiply(heat),
+        );
+        puff(
+            &mut exhaust,
+            nozzle,
+            vec2(0.35, 0.6) * width,
+            Color32::WHITE.gamma_multiply(heat),
+        );
+        painter.add(Shape::mesh(exhaust));
+        let uv = egui::Rect::from_min_max(Pos2::ZERO, pos2(1., 1.));
+        painter.image(self.base, rect, uv, Color32::WHITE.gamma_multiply(fade));
+        if let Some(team) = self.team {
+            let [r, g, b] = crate::render::team_rgb(Some(owner));
+            let tint = Color32::from_rgb(r, g, b).gamma_multiply(fade);
+            painter.image(team, rect, uv, tint);
+        }
+    }
+}
+
+fn ascent(age: f32) -> f32 {
+    age * (0.35 + 2.75 * age)
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
     ctx: &egui::Context,
     session: &SimSession,
@@ -108,6 +321,8 @@ pub(super) fn draw(
     (camera, transform): (&Camera, &GlobalTransform),
     scale: f32,
     fog: Option<&FogOfWar>,
+    rocket: Option<Rocket>,
+    blast: Afterglow,
 ) {
     let Some(world) = &session.current else {
         return;
@@ -132,6 +347,7 @@ pub(super) fn draw(
         return;
     };
     let radius = (edge - origin).abs() * 2.;
+    let zoom = radius.y / (half * TILE_H);
     let center = |(x, z): (i32, i32)| project(x as f32, z as f32);
     if let Some(aim) = input.missile {
         let over = input
@@ -160,9 +376,10 @@ pub(super) fn draw(
             continue;
         };
         if shot.impact > world.tick {
-            let left = (shot.impact - world.tick) as f32 / rate;
+            let left = seconds_left(session, shot.impact);
             let age = WARNING_SECONDS as f32 - left;
-            let label = format!("Impact in {:.0} s", left.ceil());
+            let countdown = (shot.impact - world.tick).div_ceil(session.tick_rate.max(1).into());
+            let label = format!("Impact in {countdown} s");
             ring(&painter, at, radius, FIRE, &label);
             let pulse = left.fract();
             painter.add(Shape::ellipse_stroke(
@@ -170,26 +387,28 @@ pub(super) fn draw(
                 radius * (0.72 + pulse * 0.28),
                 (2., FIRE.gamma_multiply(1. - pulse)),
             ));
-            if age < 2. && shot.owner == session.player {
-                if let Some(silo) = world
+            if let Some(rocket) = rocket
+                .as_ref()
+                .filter(|_| age < 2. && shot.owner == session.player)
+            {
+                if let Some(base) = world
                     .entities
                     .iter()
-                    .find(|e| e.id == shot.silo && e.owner == Some(session.player))
+                    .find(|e| fired_here(shot, session.player, e))
+                    .and_then(|e| project(e.position[0], e.position[2]))
                 {
-                    if let Some(base) = project(silo.position[0], silo.position[2]) {
-                        flight(&painter, base - vec2(0., 28. + 190. * age * age), -1.);
-                    }
+                    rocket.lift(&painter, base, zoom, age, shot.owner);
                 }
             }
             if left <= 2. {
-                flight(&painter, at - vec2(0., left * 210.), 1.);
+                reentry(&painter, at - vec2(0., left * 210.));
             }
         } else {
             impact(
                 &painter,
                 at,
                 radius,
-                (world.tick - shot.impact) as f32 / rate,
+                (world.tick - shot.impact) as f32 / rate + blast.0,
             );
         }
     }
@@ -217,8 +436,8 @@ fn ring(p: &Painter, at: Pos2, radius: egui::Vec2, ink: Color32, title: &str) {
     p.galley(rect.min + vec2(9., 4.), text, ink);
 }
 
-fn flight(p: &Painter, at: Pos2, direction: f32) {
-    let up = vec2(0., -direction);
+fn reentry(p: &Painter, at: Pos2) {
+    let up = vec2(0., -1.);
     for i in 1..=12 {
         let t = i as f32 / 12.;
         p.circle_filled(
@@ -255,10 +474,13 @@ fn puff(mesh: &mut egui::Mesh, center: Pos2, radius: egui::Vec2, color: Color32)
 }
 
 fn impact(p: &Painter, at: Pos2, radius: egui::Vec2, age: f32) {
+    if age >= LINGER {
+        return;
+    }
     // The shock front runs along the ground. A column of hot air rises
     // through the dust as the upper cloud expands and cools at the rim.
     let front = (age * 1.3 + 0.08).min(1.);
-    let fade = (1. - age / 3.).max(0.);
+    let fade = (1. - age / LINGER).max(0.);
     let heat = (1. - age * 0.72).max(0.);
     let size = radius.y;
     let mut clouds = egui::Mesh::default();
@@ -267,8 +489,7 @@ fn impact(p: &Painter, at: Pos2, radius: egui::Vec2, age: f32) {
     let gold = Color32::from_rgb(255, 189, 52);
     let glow = at - vec2(0., age * 0.17 * size);
     puff(&mut clouds, at, radius * front, ember.gamma_multiply(fade));
-    // Dust settles where the wave passes. Use the simulation clock for
-    // the whole effect so pausing and watching a replay keep it in step.
+    // Dust settles where the wave passes.
     let rim = clouds.vertices.len() as u32;
     for i in 0..96 {
         let a = std::f32::consts::TAU * (i as f32 / 96.);
@@ -376,6 +597,88 @@ mod tests {
     use super::*;
     use crate::dev_capture::scene_player;
     use shared::{EntityId, PlayerId, Silo, SiloState, Strike, WorldSnapshot};
+
+    fn strike(impact: u64) -> Strike {
+        Strike {
+            silo: EntityId(11),
+            owner: PlayerId(1),
+            target: (4, 8),
+            impact,
+        }
+    }
+
+    #[test]
+    fn a_confirmed_launch_moves_only_the_owners_own_rocket() {
+        let shot = strike(800);
+        let rival = PlayerId(2);
+        let mut silo = crate::dev_capture::scene_piece(
+            shot.silo,
+            shot.owner,
+            shared::EntityType::Building(shared::BuildingType::MissileSilo),
+            0.,
+            0.,
+        );
+        assert!(fired_here(&shot, shot.owner, &silo));
+        assert!(!fired_here(&shot, rival, &silo));
+        silo.id = EntityId(12);
+        assert!(!fired_here(&shot, shot.owner, &silo));
+        silo.id = shot.silo;
+        silo.owner = Some(rival);
+        assert!(!fired_here(&shot, shot.owner, &silo));
+        assert!(!fired_here(&shot, rival, &silo));
+    }
+
+    #[test]
+    fn flight_moves_between_ticks_without_leading_the_launch_or_rewinding_on_a_keyframe() {
+        let first = 1_u64 << 38;
+        let impact = first + 20 * WARNING_SECONDS;
+        let mut session = SimSession::default();
+        session.tick_rate = 20;
+        session.previous = Some(WorldSnapshot::new(first - 1));
+        session.current = Some(WorldSnapshot::new(first));
+        session.alpha = 0.25;
+        let height = |s: &SimSession| ascent(WARNING_SECONDS as f32 - seconds_left(s, impact));
+        assert_eq!(height(&session), 0.);
+        session.previous = session.current.take();
+        session.current = Some(WorldSnapshot::new(first + 1));
+        let a = height(&session);
+        session.alpha = 0.75;
+        let b = height(&session);
+        assert!(0. < a && a < b && b < ascent(0.05));
+        session.previous = None;
+        assert!((height(&session) - ascent(0.05)).abs() < 1e-5);
+        session.current = Some(WorldSnapshot::new(first + 31));
+        assert!((height(&session) - ascent(1.55)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn only_the_last_impact_has_a_skippable_tail_without_new_ticks() {
+        let mut session = SimSession::default();
+        let mut world = WorldSnapshot::new(137);
+        world.players = vec![
+            scene_player(PlayerId(1), "modern_age"),
+            scene_player(PlayerId(2), "modern_age"),
+        ];
+        world.missiles.strikes.push(strike(137));
+        world.missiles.fired = 4;
+        session.current = Some(world);
+        let mut tail = Afterglow::default();
+        tail.advance(&session, 1.);
+        assert_eq!(tail.0, 0.);
+        session.current.as_mut().unwrap().missiles.fired = 5;
+        assert!(tail.waiting(&session));
+        tail.advance(&session, 0.25);
+        tail.advance(&session, 0.);
+        assert_eq!(tail.0, 0.25);
+        let mut skipped = tail;
+        skipped.skip();
+        assert!(!skipped.waiting(&session));
+        tail.advance(&session, 5.);
+        assert_eq!(tail.0, LINGER);
+        assert!(!tail.waiting(&session));
+        assert_eq!(session.tick(), 137);
+        assert!(session.current.as_ref().unwrap().drawn());
+    }
 
     #[test]
     fn the_launch_notice_waits_for_the_last_protected_tick() {
