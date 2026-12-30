@@ -20,7 +20,7 @@ import bpy
 from mathutils import Euler, Vector
 
 import army
-from army import _aim, _clamp, _keys, _show
+from army import _aim, _clamp, _show
 from industrial_units import Fusilier, uniform_mats
 from kit import MeshBuilder, box, cylinder, empty, paint, ring, solid_emission, sphere
 from models import rod, stretch
