@@ -555,7 +555,7 @@ pub(crate) fn teardown_match(
 }
 
 /// Visual time for effects that can span simulation ticks and replay controls.
-fn effect_step(state: &GameState, session: &SimSession, dt: f32) -> f32 {
+pub(crate) fn effect_step(state: &GameState, session: &SimSession, dt: f32) -> f32 {
     if *state != GameState::InGame {
         return 0.;
     }
@@ -1009,6 +1009,12 @@ pub fn sync_presentation(
                     .and_then(|f| session.info.as_ref()?.node(f.node))
                     .map(|fish| Vec2::new(fish.position[0], fish.position[2]));
                 let works = work_anim_at(current, session.info.as_ref(), &farm_stages, entity);
+                // The bow flash belongs to the shell, including at replay speed.
+                let dt = if citizen.look == UnitLook::Signature(shared::SignatureArt::Churruca) {
+                    passage_dt
+                } else {
+                    dt
+                };
                 let impact = animate_citizen(
                     &mut citizen,
                     (sprite.reborrow(), anchor),
@@ -1404,9 +1410,19 @@ fn animate_citizen(
     let ordinary = citizen
         .attacks
         .sample(battle, entity, citizen.kind, shown, on_water, hit);
-    let pose = throw
+    let mut pose = throw
         .filter(|_| !on_water && looks.anim(CitizenAnim::Attack).frames == siege::FRAMES)
         .unwrap_or(ordinary);
+    if citizen.look == UnitLook::Signature(shared::SignatureArt::Churruca) {
+        pose = naval::broadside(
+            citizen,
+            looks.anim(CitizenAnim::Attack),
+            battle,
+            entity.id,
+            shown,
+            live,
+        );
+    }
     let strikes::Pose {
         foe,
         struck,
@@ -2599,7 +2615,7 @@ pub(crate) fn fade_the_dead(
 }
 
 /// Snapshot entities are sorted by id, so this is a binary search.
-fn entity_of(snapshot: &shared::WorldSnapshot, id: EntityId) -> Option<&EntitySnapshot> {
+pub(crate) fn entity_of(snapshot: &shared::WorldSnapshot, id: EntityId) -> Option<&EntitySnapshot> {
     let index = snapshot
         .entities
         .binary_search_by_key(&id.0, |entity| entity.id.0)

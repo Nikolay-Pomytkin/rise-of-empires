@@ -1509,6 +1509,78 @@ fn a_destroyers_guns_keep_firing_at_aircraft_whatever_else_it_does() {
 }
 
 #[test]
+fn destroyer_reports_only_the_guns_that_fired_even_when_both_hit() {
+    let (mut runtime, flyer, ship) = under_cover(UnitType::Warship, 4, true);
+    let shore = snapshot(&runtime)
+        .entities
+        .iter()
+        .find(|e| e.entity_type == EntityType::Building(BuildingType::University))
+        .unwrap()
+        .id;
+    let shell = NavalShot {
+        ship,
+        target: shore,
+        flak: false,
+    };
+    let burst = NavalShot {
+        ship,
+        target: flyer,
+        flak: true,
+    };
+    let hull = runtime.sim_world_mut().get_bevy_entity(ship).unwrap();
+    let flying = runtime.sim_world_mut().get_bevy_entity(flyer).unwrap();
+
+    // Both ready together. After that, the ship reloads on its two real
+    // clocks. Keep the squadron alive for a full surface reload.
+    runtime
+        .world_mut()
+        .get_mut::<CombatStats>(hull)
+        .unwrap()
+        .cooldown_remaining = 0;
+    runtime
+        .world_mut()
+        .get_mut::<Combatant>(hull)
+        .unwrap()
+        .flak_cooldown = 0;
+    let data = GameData::embedded();
+    let def = data.unit_defs.for_tier(UnitType::Warship, 4).unwrap();
+    let guns = def.flak.unwrap();
+    for tick in 0..=def.attack_cooldown_ticks {
+        let mut health = runtime.world_mut().get_mut::<Health>(flying).unwrap();
+        let full = health.max;
+        health.current = full;
+        let before = hp(&runtime, shore).unwrap();
+        runtime.step();
+        let mut expected = Vec::new();
+        if tick.is_multiple_of(def.attack_cooldown_ticks) {
+            expected.push(shell);
+        }
+        if tick.is_multiple_of(guns.cooldown_ticks) {
+            expected.push(burst);
+        }
+        let world = snapshot(&runtime);
+        assert_eq!(world.naval_fire, expected, "tick {tick}");
+        assert_eq!(
+            hp(&runtime, shore).unwrap() < before,
+            expected.contains(&shell)
+        );
+        assert_eq!(
+            hp(&runtime, flyer).unwrap() < full,
+            expected.contains(&burst)
+        );
+        if tick == 0 {
+            // A save made on a double discharge restores the same picture.
+            let hash = world.compute_hash();
+            let save = ron::to_string(&runtime.save().unwrap()).unwrap();
+            let mut restored = SimRuntime::restore(&ron::from_str(&save).unwrap()).unwrap();
+            assert_eq!(snapshot(&restored).compute_hash(), hash);
+            restored.step();
+            assert!(snapshot(&restored).naval_fire.is_empty());
+        }
+    }
+}
+
+#[test]
 fn guns_for_aircraft_have_a_reach_of_their_own() {
     let (mut runtime, flyer, ship) = under_cover(UnitType::Warship, 4, false);
     let mut data = runtime.world_mut().resource_mut::<GameData>();

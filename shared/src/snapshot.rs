@@ -163,6 +163,15 @@ pub struct CombatState {
     pub in_range: bool,
 }
 
+/// One discharge from a ship with two independent batteries. Its combat
+/// stance and lifetime count alone cannot say which gun fired at whom.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NavalShot {
+    pub ship: EntityId,
+    pub target: EntityId,
+    pub flak: bool,
+}
+
 /// A soldier's standing orders: what it does until told otherwise.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct StandingOrders {
@@ -508,6 +517,9 @@ pub struct WorldSnapshot {
     /// In placement order, including those already visited.
     #[serde(default)]
     pub ruins: Vec<Ruin>,
+    /// Only shots fired this tick, in ship order, surface gun first.
+    #[serde(default)]
+    pub naval_fire: Vec<NavalShot>,
 }
 
 impl WorldSnapshot {
@@ -521,6 +533,7 @@ impl WorldSnapshot {
             missiles: crate::Missiles::default(),
             waiting: Vec::new(),
             ruins: Vec::new(),
+            naval_fire: Vec::new(),
         }
     }
 
@@ -759,6 +772,17 @@ impl WorldSnapshot {
                     h.u32(p.wood);
                     h.u8(p.witnesses);
                 });
+            }
+        }
+
+        // Preserve checkpoints for every tick without dual-battery fire.
+        if !self.naval_fire.is_empty() {
+            h.u8(0xB5);
+            h.len(self.naval_fire.len());
+            for shot in &self.naval_fire {
+                h.u64(shot.ship.0);
+                h.u64(shot.target.0);
+                h.bool(shot.flak);
             }
         }
 

@@ -202,6 +202,8 @@ pub struct SavedMatch {
     pub market: MarketPrices,
     #[serde(default)]
     pub missiles: shared::Missiles,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub naval_fire: Vec<shared::NavalShot>,
     /// Commands waiting for their tick, the next sequence number, and how
     /// many came too late.
     pub commands: Vec<StampedCommand>,
@@ -362,6 +364,7 @@ impl SimRuntime {
             players: sim_world.players.values().cloned().collect(),
             market: sim_world.market,
             missiles: sim_world.missiles.clone(),
+            naval_fire: sim_world.naval_fire.clone(),
             commands,
             command_sequence,
             dropped_late,
@@ -588,6 +591,7 @@ impl SimRuntime {
             }
             sim_world.market = saved.market;
             sim_world.missiles = saved.missiles.clone();
+            sim_world.naval_fire.clone_from(&saved.naval_fire);
         }
         world.resource_mut::<CommandBuffer>().restore(
             saved.commands.clone(),
