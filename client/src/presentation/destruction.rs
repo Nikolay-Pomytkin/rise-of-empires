@@ -235,7 +235,7 @@ pub(super) fn scorch(
 
 /// The handoff from the living building to the short-lived falling pieces.
 #[derive(Component)]
-pub(super) struct Falling {
+pub(crate) struct Falling {
     grid: Vec2,
     owner: Option<PlayerId>,
     kind: BuildingType,
