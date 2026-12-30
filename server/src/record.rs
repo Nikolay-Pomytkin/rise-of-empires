@@ -280,6 +280,7 @@ impl Recorder {
             cheats: setup.allows_cheats(),
             console: false,
             replay: Replay {
+                protocol_version: protocol::PROTOCOL_VERSION,
                 game_version: protocol_game_version(),
                 seed,
                 tick_rate,

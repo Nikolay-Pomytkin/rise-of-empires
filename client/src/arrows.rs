@@ -9,7 +9,7 @@ pub(crate) use effects::{Clip, Effect};
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 
-use bevy::ecs::system::NonSend;
+use bevy::ecs::system::{NonSend, NonSendMut};
 use bevy::prelude::*;
 use shared::{BuildingType, EntityId, EntityType, PlayerId, UnitType};
 
@@ -290,6 +290,7 @@ pub(crate) struct Arrow {
     muzzle: Option<Endpoint>,
     target: Endpoint,
     water: bool,
+    naval: bool,
     flip: bool,
     /// The volley's landing, carried by one of its shots. The rest stay quiet.
     landing: Option<Cue>,
@@ -396,13 +397,29 @@ fn hull(unit: UnitType, heading: f32, toward: Vec2) -> (Vec2, Vec2) {
     (gun, waterline)
 }
 
+/// The raised twin guns either side of the second funnel. Choose the tub
+/// facing the aircraft, independently of the fore and aft surface guns.
+fn flak_muzzle(heading: f32, toward: Vec2, signature: Option<shared::SignatureArt>) -> Vec2 {
+    let side = if Vec2::from_angle(heading).perp().dot(toward) < 0. {
+        -1.
+    } else {
+        1.
+    };
+    let aft = if signature == Some(shared::SignatureArt::Churruca) {
+        21.
+    } else {
+        25.
+    };
+    attachment(heading, 10., -aft, side * 10.)
+}
+
 /// Loose a missile for every new blow by a unit that shoots, where the
 /// local player can see either end.
 #[allow(clippy::too_many_arguments)]
 pub fn loose_arrows(
     mut commands: Commands,
     state: Res<State<GameState>>,
-    session: NonSend<SimSession>,
+    mut session: NonSendMut<SimSession>,
     selection: Res<SelectionState>,
     fog: Option<Res<FogOfWar>>,
     curved_network: Res<crate::render::curved_walls::CurvedWallNetwork>,
@@ -426,16 +443,21 @@ pub fn loose_arrows(
     let art = art.get_or_insert_with(|| effects::atlas(&server));
     let me = selection.active_player;
     let mut now = HashMap::with_capacity(seen.len());
-    for shooter in &current.entities {
+    let ordinary = current.entities.iter().map(|entity| (entity, None));
+    let naval = session
+        .naval_fire
+        .iter()
+        .map(|shot| (&shot.ship, Some(shot)));
+    for (shooter, volley) in ordinary.chain(naval) {
         // What it looses, from how high, and how far from its centre the
         // arrows of a volley may start (a building's walls), in tiles.
         // Use the owner's tier here. A cavalry upgrade can introduce a gun.
         let mut tier = info.era_of(shooter.owner);
         let (missile, walls) = match shooter.entity_type {
             EntityType::Unit(unit)
-                if info
-                    .unit_def_of(shooter.owner, unit)
-                    .is_some_and(|def| def.is_ranged()) =>
+                if info.unit_def_of(shooter.owner, unit).is_some_and(|def| {
+                    def.is_ranged() && def.flak.is_some() == volley.is_some()
+                }) =>
             {
                 tier = info.tier_of(shooter.owner, unit);
                 let missile = Missile::of(unit, tier);
@@ -475,51 +497,53 @@ pub fn loose_arrows(
         let before = seen.get(&shooter.id).copied();
         let engine = visuals.siege.get(&shooter.id);
         let cast = engine.and_then(|e| e.fired.as_ref());
-        let Some(combat) = cast.map(|(c, _)| *c).or(shooter.combat) else {
-            now.insert(shooter.id, before.unwrap_or(0));
-            continue;
-        };
-        now.insert(shooter.id, combat.strikes);
-        // A shooter first seen mid-fight shows its next blow, not one
-        // struck before it came into view.
-        if engine.is_some() {
-            if cast.is_none() {
+        let (target, strike) = if let Some(shot) = volley {
+            (&shot.target, shot.tick as u32)
+        } else {
+            let Some(combat) = cast.map(|(c, _)| *c).or(shooter.combat) else {
+                now.insert(shooter.id, before.unwrap_or(0));
+                continue;
+            };
+            now.insert(shooter.id, combat.strikes);
+            // A shooter first seen mid-fight shows its next blow.
+            if engine.is_some() {
+                if cast.is_none() {
+                    continue;
+                }
+            } else if before.is_none_or(|before| before == combat.strikes) {
                 continue;
             }
-        } else if before.is_none_or(|before| before == combat.strikes) {
-            continue;
-        }
-        // A target the blow killed is gone already: it stood where the
-        // snapshot before showed it.
-        let find = |snapshot: &shared::WorldSnapshot| {
-            snapshot
-                .entities
-                .binary_search_by_key(&combat.target, |e| e.id)
-                .ok()
-                .map(|index| snapshot.entities[index].clone())
-        };
-        let Some(target) = cast
-            .map(|(_, t)| t.clone())
-            .or_else(|| find(current))
-            .or_else(|| session.previous.as_ref().and_then(find))
-        else {
-            continue;
+            let Some(target) = cast
+                .map(|(_, t)| t)
+                .or_else(|| crate::presentation::entity_of(current, combat.target))
+                .or_else(|| {
+                    crate::presentation::entity_of(session.previous.as_ref()?, combat.target)
+                })
+            else {
+                continue;
+            };
+            (target, combat.strikes)
         };
         let signature = match shooter.entity_type {
             EntityType::Unit(unit) => info.signature_art(shooter.owner, unit, tier),
             _ => None,
         };
-        let missile = if signature == Some(shared::SignatureArt::TurtleShip) {
+        let missile = if let Some(shot) = volley {
+            if shot.flak {
+                Missile::Flak
+            } else {
+                missile
+            }
+        } else if signature == Some(shared::SignatureArt::TurtleShip) {
             Missile::Shell {
                 radius: 2.5,
                 lobbed: false,
             }
         } else {
-            missile
-        }
-        .between(shooter.airborne(), target.airborne());
+            missile.between(shooter.airborne(), target.airborne())
+        };
         let source = Endpoint::of(shooter);
-        let target_site = Endpoint::of(&target);
+        let target_site = Endpoint::of(target);
         if !source.shown(fog.as_deref(), me) && !target_site.shown(fog.as_deref(), me) {
             continue;
         }
@@ -536,8 +560,7 @@ pub fn loose_arrows(
         }
         let mut to = target_site.grid;
         if matches!(target.entity_type, EntityType::Building(b) if b.is_wall()) {
-            if let Some(pos) =
-                curved_network.piece_drawn_pos(crate::render::walls::tile_of(&target))
+            if let Some(pos) = curved_network.piece_drawn_pos(crate::render::walls::tile_of(target))
             {
                 to = pos;
             }
@@ -575,11 +598,13 @@ pub fn loose_arrows(
             (gun_muzzle(heading, tier), true)
         } else if let EntityType::Unit(unit) = shooter.entity_type {
             let (heading, water, delta) = pose(shooter, source, to - from);
-            if let Some((reach, height, _)) = release {
+            if volley.is_some_and(|shot| shot.flak) {
+                (flak_muzzle(heading, to - from, signature) + delta, true)
+            } else if let Some((reach, height, _)) = release {
                 (pouch(heading, reach, height) + delta, false)
             } else if let Some(tip) = signature.and_then(|key| signature_tip(key, heading)) {
                 (tip + delta, false)
-            } else if water {
+            } else if water || volley.is_some() {
                 (hull(unit, heading, to - from).0 + delta, true)
             } else {
                 (
@@ -596,15 +621,15 @@ pub fn loose_arrows(
                 Missile::Bullet | Missile::Shell { .. } | Missile::Flak
             ))
         .then_some(source);
-        let (contact, water) = if let Some(up) = aloft(&target, target_site) {
+        let (contact, water) = if let Some(up) = aloft(target, target_site) {
             // Shells burst all round what they are meant for.
             let round = match missile {
-                Missile::Flak => flak_miss(shooter.id.0 as u32, combat.strikes),
+                Missile::Flak => flak_miss(shooter.id.0 as u32, strike),
                 _ => Vec2::ZERO,
             };
             (up + round, false)
         } else if let EntityType::Unit(unit) = target.entity_type {
-            let (heading, water, delta) = pose(&target, target_site, from - to);
+            let (heading, water, delta) = pose(target, target_site, from - to);
             let offset = if water {
                 hull(unit, heading, from - to).1
             } else {
@@ -617,8 +642,7 @@ pub fn loose_arrows(
         let count = if missile == Missile::Bomb {
             crate::aircraft::FORMATION.len() as u32
         } else if walls.is_some() {
-            combat
-                .strikes
+            strike
                 .wrapping_sub(before.unwrap_or(0))
                 .clamp(1, MOST_IN_A_VOLLEY)
         } else {
@@ -673,7 +697,8 @@ pub fn loose_arrows(
                     muzzle,
                     target: target_site,
                     water,
-                    flip: (shooter.id.0 as u32 ^ combat.strikes ^ k) & 1 == 1,
+                    naval: volley.is_some(),
+                    flip: (shooter.id.0 as u32 ^ strike ^ k) & 1 == 1,
                     landing: (k == 0).then(|| missile.struck(water)),
                 },
             ));
@@ -698,6 +723,7 @@ pub fn loose_arrows(
         }
     }
     *seen = now;
+    session.naval_fire.clear();
 }
 
 /// Where the barrels of an anti-air gun of this tier end that points this
@@ -841,6 +867,18 @@ pub fn fly_arrows(
     }
     for (entity, mut shot, mut transform, sprite, mut visibility, stone) in &mut arrows {
         let shot = &mut *shot;
+        let dt = if shot.naval {
+            // Don't finish a salvo over a new replay position or keyframe.
+            if replaced {
+                commands.entity(entity).despawn();
+                continue;
+            }
+            session
+                .as_ref()
+                .map_or(dt, |s| crate::presentation::effect_step(state.get(), s, dt))
+        } else {
+            dt
+        };
         let path = &mut shot.path;
         if let Some(site) = shot.muzzle.take().filter(|s| shown(*s)) {
             let angle = path.at(0.).1;
@@ -1057,6 +1095,7 @@ mod tests {
                     muzzle: Some(muzzle),
                     target,
                     water: false,
+                    naval: false,
                     flip: false,
                     landing: Some(Cue::Hit),
                 },
@@ -1218,6 +1257,7 @@ mod tests {
                     owner: None,
                 },
                 water: false,
+                naval: false,
                 flip: false,
                 landing: None,
             },
