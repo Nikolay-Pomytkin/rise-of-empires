@@ -13,10 +13,9 @@ Animations, as the caravan has them (`render_all.CARAVAN_ANIMS`):
 
 - `idle`: the engine running, the lorry shaking a little on its springs, a
   wisp of exhaust from the tail pipe, the driver at the wheel.
-- `walk`: the wheels roll a whole turn a cycle, which is the ground a cycle
-  covers (`WHEEL_R`), so they neither skid nor spin; with ten spokes, each
-  frame turns them a spoke and a quarter, so they seem to turn slowly
-  forward, never back. The body rides the road and the exhaust streams.
+- `walk`: half a wheel turn, with two opposed patches of road dust and
+  a sprung chassis. Twelve poses keep the spokes or nuts within half
+  their 36-degree spacing per sample.
 - `row`: across water (once its owner has a dockyard) the lorry rides a
   timber barge pushed by a little steam engine, its funnel smoking, a bow
   wave and the screw's wash behind.
@@ -39,15 +38,12 @@ from industrial_engines import _hoop, _mats as _engine_mats
 from kit import MeshBuilder, box, cylinder, empty, paint, ring, sphere, tint
 from models import _barrel, _sack, water_cut
 from modern_vehicles import _Exhaust, _Wake, _hide_tree, _prism, _waterline
+from running_gear import scuff
 from siege import _pennant
 
 TAU = 2 * math.pi
 
-# The walk covers GROUND a cycle (the caravan's: its frame rate and the map's
-# scale), and the wheels turn once a cycle, so this is their size.
 WHEEL_R = GROUND / TAU
-# Spokes a wheel has: at an eighth of a turn a frame, ten spokes turn a
-# spoke and a quarter, which reads as turning slowly forward.
 SPOKES = 10
 
 
@@ -253,6 +249,7 @@ class Lorry:
 
     FRONT = 0.5  # the front axle
     REAR = -0.47  # the rear axle
+    roll_distance = math.pi * WHEEL_R
     TRACK = 0.29  # half the distance between the wheels
     RAIL = 0.25  # top of the chassis rails
     BED = (-0.93, 0.0, 0.3)  # the bed: back, front, half its width
@@ -270,6 +267,11 @@ class Lorry:
         for side in (1, -1):
             self.wheels.append(_artillery_wheel(m, self.ride, (self.FRONT, side * self.TRACK, r), r, 0.05, side))
             self.wheels.append(_artillery_wheel(m, self.ride, (self.REAR, side * (self.TRACK + 0.01), r), r, 0.07, side))
+        self.road_marks = [
+            scuff(wheel, math.copysign(.026 if wheel.location.x > 0 else .036, wheel.location.y),
+                  WHEEL_R, repeats=2, offset=wheel.location.x * 1.2)
+            for wheel in self.wheels
+        ]
         self._chassis(b)
         self._front(b)
         self._cab(b)
@@ -463,9 +465,9 @@ class Lorry:
         self.ride.location = (0, 0, 0)
         self.ride.rotation_euler = (0, 0, 0)
         if anim == "walk":
-            self._roll(TAU * t)
-            b.location = (0, 0, 0.006 * abs(math.sin(2 * TAU * t)))
-            b.rotation_euler = (0.004 * math.sin(TAU * t), 0.005 * math.sin(2 * TAU * t + 0.6), 0)
+            self._roll(math.pi * t)
+            b.location = (0, 0, 0.008 * math.sin(TAU * t))
+            b.rotation_euler = (0.004 * math.sin(TAU * t), 0.009 * math.sin(TAU * t - 1.1), 0)
             self.exhaust.pose(t, 0.7, drift=0.45, rise=0.15)
             self.pennant.rotation_euler = (0, 0, math.pi + 0.3 * s)
             return

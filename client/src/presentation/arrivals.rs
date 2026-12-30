@@ -419,4 +419,80 @@ mod tests {
         page.arrive(&own);
         assert_eq!(page.drawn(), images(&own));
     }
+
+    #[test]
+    fn the_armoured_car_rolls_backwards_between_confirmed_shots() {
+        use crate::dev_capture::{scene_piece, scene_player};
+        use crate::render::Need;
+        use CitizenAnim::{Attack, Idle, Walk};
+        let mut page = Page::new();
+        page.app
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(50),
+            ));
+        let world = page.app.world_mut();
+        let server = world.resource::<AssetServer>().clone();
+        let kind = UnitType::MountedArcher;
+        let ([idle, roll, shot], step) =
+            world.resource_scope(|world, mut layouts: Mut<Assets<TextureAtlasLayout>>| {
+                let mut art = world.resource_mut::<ArtAssets>();
+                let need = Need::Unit(kind, Culture::European, 4.into());
+                art.load_now(&[need].into(), &server, &mut layouts);
+                let car = art.unit(kind, Culture::European, 4).unwrap();
+                let walk = car.anim(Walk);
+                (
+                    [Idle, Walk, Attack].map(|anim| car.anim(anim).layers.clone()),
+                    walk.stride.unwrap() / walk.frames as f32,
+                )
+            });
+        for clip in [&idle, &roll, &shot] {
+            page.arrive(clip);
+        }
+        let mut session = page.app.world_mut().non_send_mut::<SimSession>();
+        let mut snapshot = session.current.clone().unwrap();
+        let owner = PlayerId(1);
+        let mut player = scene_player(owner, "modern_age");
+        player
+            .researched_techs
+            .extend((2..=4).map(|t| format!("mounted_archer_{t}")));
+        snapshot.players = vec![player];
+        let [x, _, z] = snapshot.entities[0].position;
+        let target = EntityId(page.citizen.0 + 1);
+        let car = |id, at| scene_piece(id, owner, EntityType::Unit(kind), at, z);
+        snapshot.entities = vec![car(page.citizen, x), car(target, x + 1.)];
+        session.show(snapshot.clone(), true);
+        drop(session);
+        assert_eq!(page.drawn(), images(&idle));
+
+        // The foe stays directly east in row zero. Both shots in the
+        // burst survive the retreat. The wheels resume at the distance
+        // travelled, and a gap holds that pose. A new shot wins.
+        for (steps, strikes, clip, frame) in [
+            (0., 1, &shot, 0),
+            (0., 1, &shot, 0),
+            (1., 1, &shot, 1),
+            (1., 1, &shot, 1),
+            (2., 1, &roll, 10),
+            (2., 1, &roll, 10),
+            (1., 1, &roll, 11),
+            (1., 2, &shot, 0),
+        ] {
+            snapshot.tick += 1;
+            snapshot.entities[0].position[0] = x - steps * step;
+            snapshot.entities[0].combat = Some(shared::CombatState {
+                target,
+                strikes,
+                in_range: true,
+            });
+            page.app
+                .world_mut()
+                .non_send_mut::<SimSession>()
+                .show(snapshot.clone(), false);
+            assert_eq!(page.drawn(), images(clip));
+            let world = page.app.world();
+            let root = world.resource::<VisualMap>().root(page.citizen).unwrap();
+            let sprite = world.get::<Sprite>(root).unwrap();
+            assert_eq!(sprite.texture_atlas.as_ref().unwrap().index, frame);
+        }
+    }
 }

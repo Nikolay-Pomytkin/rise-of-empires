@@ -103,7 +103,7 @@ pub(crate) struct CitizenVisual {
     heading: f32,
     /// How many headings `direction` was chosen from.
     bins: usize,
-    /// Cycle phase of a stride walk, in turns. A plant is 0 or ½.
+    /// Cycle phase in turns. For feet, a plant is 0 or ½.
     gait: f32,
     /// Seconds already spent settling onto a plant. Zero when not settling.
     settle: f32,
@@ -1309,7 +1309,14 @@ fn animate_citizen(
     citizen.last_grid = shown;
     let opted = looks.shared_heading;
     let walk = opted.then(|| looks.anim(CitizenAnim::Walk));
-    let stride = walk.and_then(|sheet| sheet.stride);
+    // Only a foot stride has a start pose and a settling step. A wheel
+    // stops at any angle, and never turns on a crossing by boat.
+    let stride = walk
+        .filter(|sheet| !sheet.rolling)
+        .and_then(|sheet| sheet.stride);
+    let roll = walk
+        .filter(|sheet| sheet.rolling && !on_water)
+        .and_then(|sheet| sheet.stride);
     let sample = if opted {
         locomotion::classify_travel(step, dt)
     } else {
@@ -1317,7 +1324,14 @@ fn animate_citizen(
     };
     let stepping = matches!(sample, locomotion::Travel::Moved { .. });
     if opted {
-        if let locomotion::Travel::Moved { heading, .. } = sample {
+        let turn = roll.and_then(|stride| {
+            let reverse = foe.is_some_and(|target| step.dot(target - shown) < 0.);
+            locomotion::roll(citizen.gait, stride, sample, reverse)
+        });
+        if let Some((phase, heading)) = turn {
+            citizen.gait = phase;
+            citizen.heading = locomotion::accept_heading(citizen.heading, heading);
+        } else if let locomotion::Travel::Moved { heading, .. } = sample {
             citizen.heading = locomotion::accept_heading(citizen.heading, heading);
         } else if dt > 0.0 {
             if let (None, Some([x, z])) = (foe, entity.facing) {
@@ -1341,14 +1355,23 @@ fn animate_citizen(
         citizen.still_for = if stepping { 0. } else { citizen.still_for + dt };
     }
     // Only clock-driven walks use a smoothed speed.
-    if stride.is_none() && dt > 0.0 {
+    let clock_walk = walk.is_none_or(|sheet| sheet.stride.is_none());
+    if clock_walk && dt > 0.0 {
         let observed = step.length() / dt;
         citizen.pace += (observed - citizen.pace) * (1.0 - (-dt * 8.0).exp());
     }
     let moving = citizen.still_for < 0.15;
 
     let state = entity.citizen.as_ref();
+    // Keep the armoured car braced through both muzzle flashes. Once it
+    // starts reversing, keep the same wheel pose across brief gaps.
+    let rolling = roll.is_some() && (stepping || moving && citizen.anim == CitizenAnim::Walk);
+    let burst = rolling
+        && citizen.kind == UnitType::MountedArcher
+        && citizen.anim == CitizenAnim::Attack
+        && (citizen.clock + dt) * looks.anim(CitizenAnim::Attack).fps < 2.;
     let mut anim = match citizen.kind {
+        _ if rolling && !struck && !burst => CitizenAnim::Walk,
         // Striking: soldiers have an attack of their own, citizens swing
         // their axes. Only armed ships with their own clip fire afloat.
         _ if foe.is_some()
@@ -1484,7 +1507,7 @@ fn animate_citizen(
         if from_kneel {
             // The end of the descent is the first pose of the work loop.
             citizen.clock = 0.0;
-        } else if opted && (phased_beat(anim) || (anim == CitizenAnim::Walk && stride.is_none())) {
+        } else if opted && (phased_beat(anim) || (anim == CitizenAnim::Walk && clock_walk)) {
             let frames = if cutting { AXE_CYCLE } else { sheet.frames };
             let period = frames as f32 / sheet.fps.max(f32::MIN_POSITIVE);
             citizen.clock = locomotion::beat_offset(entity.id.0, period);
@@ -1496,10 +1519,17 @@ fn animate_citizen(
             citizen.clock = 0.0;
         }
     }
+    // A rolling sheet may also stand in for a late attack sheet. Keep
+    // the shot's clock, but never let it spin the wheels.
+    let wheel = sheet
+        .rolling
+        .then(|| locomotion::rolling_frame(citizen.gait, sheet.frames));
     let mut impact = None;
     let frame = if let Some(clock) = fixed_clock {
         citizen.clock = clock;
-        ((clock * sheet.fps) as usize).min(sheet.frames - 1)
+        wheel.unwrap_or_else(|| ((clock * sheet.fps) as usize).min(sheet.frames - 1))
+    } else if let Some(frame) = wheel {
+        frame
     } else if from_kneel {
         0
     } else if let Some(attack) =
@@ -1921,7 +1951,11 @@ fn spawn_visual(
         } else {
             0.0
         };
-        let frame = (clock * sheet.fps) as usize;
+        let frame = if sheet.rolling {
+            0
+        } else {
+            (clock * sheet.fps) as usize
+        };
         footprint = looks.footprint;
         let root_sprite = Sprite {
             color: mount_tint(kind, era, entity.id),
@@ -1954,7 +1988,11 @@ fn spawn_visual(
                     direction: facing,
                     heading: locomotion::heading_from_index(facing, bins),
                     bins,
-                    gait: locomotion::lead_foot(entity.id.0),
+                    gait: if looks.anim(CitizenAnim::Walk).rolling {
+                        0.
+                    } else {
+                        locomotion::lead_foot(entity.id.0)
+                    },
                     settle: 0.0,
                     clock,
                     last_grid: grid,
@@ -2540,6 +2578,7 @@ mod tests {
             anchor: Anchor(Vec2::new(0.1, -0.2)),
             directions: 8,
             stride: None,
+            rolling: false,
             here: true,
         };
         let mut draw = |sheet: &crate::render::SheetAnim, row, frame| {

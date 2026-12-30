@@ -1135,6 +1135,20 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
             motion = unit_finish.Road(rig)
             anim_directions["walk"] = 16
             anims["walk"] = 12
+            if hasattr(rig, "roll_distance"):
+                # Distance in the rig's coordinates, including any local
+                # scale inside the rig. The client advances by map tiles.
+                stride = rig.roll_distance * scale
+                extra["walk"] = {"fps": 24 / stride, "stride": stride, "rolling": True}
+                # The car fires on consecutive poses at 12 fps.
+                if key.startswith("trebuchet_"):
+                    # The elevated barrels and plumes need taller cells.
+                    # 15 x 8 poses fit a 10 x 12 grid at map resolution.
+                    anims["attack"] = 15
+                    extra["attack"] = {"columns": 10}
+                elif "attack" in anims and key != "mounted_archer_modern":
+                    anims["attack"] = 16
+                    extra["attack"] = {"columns": 8}
         if "sail" in anims:
             motion = unit_finish.Swell(rig, key)
             anim_directions["sail"] = 16

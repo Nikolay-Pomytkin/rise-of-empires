@@ -332,13 +332,14 @@ class Bombard(_Engine):
     fires on frame 0: a flash at the mouth and a burst of powder smoke; the
     whole bed jumps back and its front kicks up, then it settles back to
     its place by the last frame, which the game holds until the next shot.
-    `idle` and `walk` are the plain engines'. No crew, like the others.
+    Its four plank wheels turn once per distance cycle.
 
     Materials are named `bomb_*` (`kit.paint` keeps one material per name);
     the flash and the smoke are the Industrial guns' (`industrial_engines`),
     imported when one is built, since that module builds on this one."""
 
-    SPOKES = 4  # the plank wheels show a quarter turn's symmetry
+    RADIUS = .12
+    roll_distance = math.tau * RADIUS
     ELEV = math.radians(7)
     TRUNNION = (-0.05, 0.0, 0.36)  # where the bore's axis crosses the bed's middle
     MUZZLE = 0.62  # from there along the bore
@@ -347,6 +348,7 @@ class Bombard(_Engine):
     def __init__(self):
         super().__init__("bombard")
         import industrial_engines as ie
+        from running_gear import scuff
 
         self._ie = ie
         m, b = self.m, self.body
@@ -375,7 +377,11 @@ class Bombard(_Engine):
         for x in (-0.48, 0.38):
             cylinder(0.026, 0.8, (x, 0, 0.12), iron, verts=8, rot=(math.pi / 2, 0, 0), parent=b)
             for y in (-0.36, 0.36):
-                self.wheels.append(self._plank_wheel(m, b, (x, y, 0.12), 0.12, 0.07))
+                self.wheels.append(self._plank_wheel(m, b, (x, y, self.RADIUS), self.RADIUS, 0.07))
+        self.road_marks = [
+            scuff(w, math.copysign(.042, w.location.y), self.RADIUS, offset=w.location.x * 2.)
+            for w in self.wheels
+        ]
 
         # The bed: a deep trough of oak, its sides painted, iron-strapped.
         tilt = (0, -self.ELEV, 0)
@@ -459,7 +465,9 @@ class Bombard(_Engine):
         ie._show(self.flash, False)
         self.smoke.shot(None)
         if anim == "walk":
-            self._roll(t)
+            self._still()
+            for wheel in self.wheels:
+                wheel.rotation_euler.y = math.tau * t
             self._stir(t, 0.4)
             return
         self._still()
@@ -468,11 +476,11 @@ class Bombard(_Engine):
             return
         # Fired on the first frame: the bed jumps back and its front kicks
         # up, then it settles back to its place.
-        back = _keyframes([(0.0, 0.45), (0.1, 1.0), (0.75, 0.0)], t)
-        kick = math.exp(-((t - 0.07) / 0.08) ** 2)
-        self.body.location = (-0.14 * back, 0, 0.015 * kick)
-        self.body.rotation_euler = (0, -0.06 * kick, 0)
+        back = _keyframes([(0., .14), (.125, 1.), (.24, .97), (.81, 0.)], t)
+        kick = _keyframes([(0., .1), (.12, 1.), (.31, 0.), (.39, .12), (.52, 0.)], t)
+        ie._tilt_about(self.body, -.046 * kick, (-.48, 0, self.RADIUS))
+        self.body.location.x -= .14 * back
         for wheel in self.wheels:
-            wheel.rotation_euler = (0, -0.9 * back, 0)
+            wheel.rotation_euler.y = -.14 * back / self.RADIUS - self.body.rotation_euler.y
         ie._show(self.flash, t < 0.06)
         self.smoke.shot(t, 0.0)

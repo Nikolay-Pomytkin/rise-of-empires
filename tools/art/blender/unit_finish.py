@@ -135,6 +135,8 @@ class Road:
 
     def pose(self, anim, t):
         self.rig.pose(anim, t)
+        for mark in getattr(self.rig, "road_marks", ()):
+            mark.hide_render = anim != "walk"
         for i, chip in enumerate(self.grit):
             chip.hide_render = anim != "walk"
             u = (t + i*.38197) % 1.
