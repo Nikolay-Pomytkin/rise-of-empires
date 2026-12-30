@@ -93,11 +93,15 @@ impl Boat {
             .query::<(&mut CitizenVisual, &mut Sprite, &mut Anchor)>();
         let (mut visual, sprite, anchor) = query.get_mut(&mut self.world, self.root).unwrap();
         let at = visual.last_grid + delta;
+        let mut session = SimSession {
+            previous: Some(WorldSnapshot::new(0)),
+            ..default()
+        };
+        session
+            .naval_fire
+            .observe(&self.snapshot, session.previous.as_ref());
         let view = strikes::View {
-            session: &SimSession {
-                previous: Some(WorldSnapshot::new(0)),
-                ..default()
-            },
+            session: &session,
             current: &self.snapshot,
             fog: None,
             viewer: PlayerId::PLAYER_1,
@@ -248,6 +252,60 @@ fn casting_nets_and_firing_take_over_immediately() {
     ));
     assert_eq!(ship.advance(Vec2::ZERO, 0.05), (Attack, 2, 0));
     assert_eq!(ship.advance(Vec2::ZERO, 0.05), (Attack, 2, 1));
+}
+
+#[test]
+fn churruca_fires_its_bow_gun_only_at_the_confirmed_surface_target() {
+    let mut ship = Boat::new(
+        UnitType::Warship,
+        UnitLook::Signature(shared::SignatureArt::Churruca),
+    );
+    let plane = EntityId(2);
+    let land = EntityId(3);
+    ship.actor.combat = Some(shared::CombatState {
+        target: plane,
+        in_range: true,
+        strikes: 9,
+    });
+    ship.snapshot.entities = vec![
+        ship.actor.clone(),
+        scene_piece(
+            plane,
+            PlayerId(2),
+            EntityType::Unit(UnitType::Squadron),
+            3.,
+            0.,
+        ),
+        scene_piece(
+            land,
+            PlayerId(2),
+            EntityType::Building(BuildingType::University),
+            0.,
+            5.,
+        ),
+    ];
+    let burst = shared::NavalShot {
+        ship: ship.actor.id,
+        target: plane,
+        flak: true,
+    };
+    let shell = shared::NavalShot {
+        target: land,
+        flak: false,
+        ..burst
+    };
+    ship.snapshot.naval_fire = vec![burst];
+    assert_ne!(ship.advance(Vec2::ZERO, 0.2).0, Attack);
+    ship.snapshot.naval_fire = vec![shell, burst];
+    assert_eq!(ship.advance(Vec2::ZERO, 0.05), (Attack, 2, 0));
+    ship.actor.combat.as_mut().unwrap().strikes += 1;
+    ship.snapshot.naval_fire = vec![burst];
+    assert_eq!(ship.advance(Vec2::ZERO, 0.1), (Attack, 2, 1));
+    ship.snapshot.naval_fire.clear();
+    for _ in 0..8 {
+        ship.advance(Vec2::ZERO, 0.1);
+    }
+    assert_eq!(ship.advance(Vec2::ZERO, 0.1).0, Idle);
 }
 
 #[test]

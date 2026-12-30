@@ -5,6 +5,7 @@
 //! server runs the sim: the session only holds the snapshots it is sent
 //! (see `crate::net`) and the orders waiting to go back.
 
+pub(crate) mod naval;
 mod playout;
 pub(crate) mod streets;
 
@@ -777,6 +778,7 @@ impl MatchInfo {
 /// therefore lives in a non-send resource and is stepped on the main thread.
 pub struct SimSession {
     pub(crate) feedback: crate::input::orders::Feedback,
+    pub(crate) naval_fire: naval::Fire,
     /// The sim, in a single-player match. `None` in a multiplayer match,
     /// where the server runs it.
     pub runtime: Option<sim::SimRuntime>,
@@ -823,6 +825,7 @@ impl Default for SimSession {
     fn default() -> Self {
         Self {
             feedback: default(),
+            naval_fire: default(),
             runtime: None,
             info: None,
             remote: false,
@@ -1213,6 +1216,11 @@ impl SimSession {
             matches &= update.tick == world.tick + 1;
             let hash = update.hash;
             let passed = self.tick() != world.tick;
+            // A long network backlog should not discharge all at once.
+            // Show at most the last five ticks, as in a local match.
+            if passed && updates.len() < 4 {
+                self.naval_fire.observe(&world, self.current.as_ref());
+            }
             if passed && updates.peek().is_none() {
                 // What the picture moves on from.
                 self.feedback
@@ -1236,6 +1244,11 @@ impl SimSession {
     /// Make `snapshot` the current one. `jump` shows it at once; otherwise
     /// the picture moves to it from the one before.
     pub(crate) fn show(&mut self, snapshot: WorldSnapshot, jump: bool) {
+        if jump {
+            self.naval_fire.clear();
+        } else {
+            self.naval_fire.observe(&snapshot, self.current.as_ref());
+        }
         if let Some(info) = self.info.as_mut() {
             info.observe(&snapshot);
         }
@@ -1331,6 +1344,11 @@ impl SimSession {
         // one: what the picture moves on from.
         let mut before = None;
         for tick in 0..ticks {
+            if tick > 0 {
+                if let Some(world) = runtime.get_snapshot() {
+                    self.naval_fire.observe(world, self.current.as_ref());
+                }
+            }
             if ticks > 1 && tick + 1 == ticks {
                 before = runtime.get_snapshot().cloned();
             }

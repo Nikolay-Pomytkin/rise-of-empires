@@ -110,7 +110,7 @@ fn step(session: &mut SimSession) -> bool {
     if let Some(hash) = playback.replay.hash_at(next) {
         let now = runtime
             .get_snapshot()
-            .map(|snapshot| snapshot.compute_hash());
+            .map(|snapshot| playback.replay.checkpoint_hash(snapshot));
         if now != Some(hash) {
             warn!("The replay differs from the match recorded at tick {next}");
             playback.broken = Some(next);
@@ -235,6 +235,11 @@ impl SimSession {
         let mut before = None;
         let mut ran = 0;
         for tick in 0..ticks {
+            if tick > 0 {
+                if let Some(world) = self.runtime.as_ref().and_then(|r| r.get_snapshot()) {
+                    self.naval_fire.observe(world, self.current.as_ref());
+                }
+            }
             if ticks > 1 && tick + 1 == ticks {
                 before = self
                     .runtime
@@ -483,6 +488,7 @@ mod tests {
             }
         }
         Replay {
+            protocol_version: protocol::PROTOCOL_VERSION,
             game_version: env!("CARGO_PKG_VERSION").to_owned(),
             seed: 7,
             tick_rate: 20,

@@ -779,6 +779,7 @@ mod tests {
         w.non_send_mut::<SimSession>()
             .start_replay(crate::replay::Watch {
                 replay: protocol::replay::Replay {
+                    protocol_version: protocol::PROTOCOL_VERSION,
                     game_version: env!("CARGO_PKG_VERSION").to_owned(),
                     seed: 7,
                     tick_rate: 20,
