@@ -1,0 +1,3 @@
+[
+ {"name":"apply live hash rules to old recordings","file":"protocol/src/replay.rs","old":"            original.naval_fire.clear();","new":"            original.naval_fire.shrink_to_fit();","tests":"protocol a_recording_before_naval_fire"}
+]

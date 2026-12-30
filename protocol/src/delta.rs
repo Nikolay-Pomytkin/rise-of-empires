@@ -45,6 +45,8 @@ pub struct SnapshotDelta {
     /// The market's prices, if any moved.
     pub market: Option<MarketPrices>,
     pub missiles: Option<shared::Missiles>,
+    /// This tick's shots replace the last tick's, even when empty.
+    pub naval_fire: Vec<shared::NavalShot>,
     /// The orders waiting of every unit whose list changed, whole, and empty
     /// for one that has none left. A unit walking from one of its orders to
     /// the next is in `changed` every tick, and here only when it starts on
@@ -189,6 +191,7 @@ pub fn diff(prev: &WorldSnapshot, next: &WorldSnapshot) -> SnapshotDelta {
         market: (prev.market != next.market).then_some(next.market),
         ruins: (prev.ruins != next.ruins).then(|| next.ruins.clone()),
         missiles: (prev.missiles != next.missiles).then(|| next.missiles.clone()),
+        naval_fire: next.naval_fire.clone(),
         waiting: waiting_changes(&prev.waiting, &next.waiting),
         sim_digest: next.sim_digest,
         hash: None,
@@ -264,6 +267,7 @@ pub fn apply(snapshot: &mut WorldSnapshot, delta: SnapshotDelta) {
     if let Some(missiles) = delta.missiles {
         snapshot.missiles = missiles;
     }
+    snapshot.naval_fire = delta.naval_fire;
     if let Some(market) = delta.market {
         snapshot.market = market;
     }
@@ -700,6 +704,30 @@ mod tests {
         let (mut runtime, _) = SimRuntime::start_match(20, 5, &two_humans_and_a_computer());
         runtime.capture_snapshot();
         runtime.get_snapshot().expect("tick 0").clone()
+    }
+
+    #[test]
+    fn naval_fire_survives_a_keyframe_and_delta_and_clears_the_next_tick() {
+        let mut server = WorldSnapshot::new(42);
+        let before = server.clone();
+        for flak in [false, true] {
+            server.naval_fire.push(shared::NavalShot {
+                ship: EntityId(1),
+                target: EntityId(if flak { 3 } else { 2 }),
+                flak,
+            });
+        }
+        let keyframe = crate::decode(&crate::encode(&server)).unwrap();
+        same(&keyframe, &server);
+        let (client, size) = sent(&before, &server);
+        same(&client, &server);
+        // Two one-byte ids and one gun per shot. No cost per idle unit.
+        assert_eq!(size, sent(&before, &before).1 + 6);
+        server.naval_fire[0].flak = true;
+        assert_ne!(client.compute_hash(), server.compute_hash());
+        server.tick += 1;
+        server.naval_fire.clear();
+        same(&sent(&client, &server).0, &server);
     }
 
     #[test]

@@ -8,9 +8,8 @@
 //! again. A game plays one by starting a sim from the seed and setup and
 //! feeding it the orders on their ticks, checking each hash as it goes.
 //!
-//! The orders mean the same only under the same rules, so a replay plays
-//! only on a build of the same protocol version, and only as long as the
-//! sim is the one that recorded it: the hashes say when it is not.
+//! Require the same protocol unless a change leaves orders, setup and
+//! rules intact and the original checkpoints can still be verified.
 //!
 //! Stored as [`MAGIC`], the [`crate::PROTOCOL_VERSION`] it was recorded at
 //! (two bytes, little-endian), and the replay itself, encoded as the wire
@@ -60,6 +59,9 @@ pub struct Checkpoint {
 /// A match to play back.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Replay {
+    /// Already in the file header. Never write this into the body.
+    #[serde(skip)]
+    pub protocol_version: u16,
     /// The game's version the server was built from.
     pub game_version: String,
     pub seed: u64,
@@ -102,7 +104,7 @@ impl Replay {
         let body = crate::encode(self);
         let mut bytes = Vec::with_capacity(body.len() / 2 + 6);
         bytes.extend_from_slice(MAGIC);
-        bytes.extend_from_slice(&crate::PROTOCOL_VERSION.to_le_bytes());
+        bytes.extend_from_slice(&self.protocol_version.to_le_bytes());
         bytes.extend_from_slice(&miniz_oxide::deflate::compress_to_vec(&body, 6));
         bytes
     }
@@ -120,20 +122,34 @@ impl Replay {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, ReplayError> {
         let version = Self::version_of(bytes)
             .ok_or_else(|| ReplayError::Malformed("no replay header".to_owned()))?;
-        if version != crate::PROTOCOL_VERSION {
+        // 59 only adds a list of shots to snapshots, which a replay never
+        // stores. Keep the exception local to this pair of versions.
+        if version != crate::PROTOCOL_VERSION && (version, crate::PROTOCOL_VERSION) != (58, 59) {
             return Err(ReplayError::OtherVersion(version));
         }
         let body =
             miniz_oxide::inflate::decompress_to_vec_with_limit(&bytes[6..], MAX_INFLATED_BYTES)
                 .map_err(|err| ReplayError::Malformed(format!("{err:?}")))?;
-        let replay: Self =
+        let mut replay: Self =
             crate::decode(&body).map_err(|err| ReplayError::Malformed(err.to_string()))?;
+        replay.protocol_version = version;
         replay
             .setup
             .rules
             .validate(replay.setup.victory)
             .map_err(|message| ReplayError::Malformed(message.into()))?;
         Ok(replay)
+    }
+
+    /// Check a recording against exactly the fields its server hashed.
+    pub fn checkpoint_hash(&self, snapshot: &shared::WorldSnapshot) -> u64 {
+        if self.protocol_version == 58 && !snapshot.naval_fire.is_empty() {
+            let mut original = snapshot.clone();
+            original.naval_fire.clear();
+            original.compute_hash()
+        } else {
+            snapshot.compute_hash()
+        }
     }
 
     /// The orders stamped for `tick`.
@@ -169,6 +185,7 @@ mod tests {
 
     fn replay() -> Replay {
         Replay {
+            protocol_version: crate::PROTOCOL_VERSION,
             game_version: "0.8.0".to_owned(),
             seed: 42,
             tick_rate: 20,
@@ -279,6 +296,31 @@ mod tests {
         ));
         assert_eq!(replay.hash_at(200), Some(u64::MAX));
         assert_eq!(replay.hash_at(201), None);
+    }
+
+    #[test]
+    fn a_recording_before_naval_fire_still_checks_every_original_field() {
+        let current = replay();
+        let mut bytes = current.to_bytes();
+        bytes[4..6].copy_from_slice(&58_u16.to_le_bytes());
+        let old = Replay::from_bytes(&bytes).unwrap();
+        assert_eq!(old.to_bytes(), bytes);
+        let mut world = shared::WorldSnapshot::new(200);
+        let recorded = world.compute_hash();
+        world.naval_fire.push(shared::NavalShot {
+            ship: EntityId(1),
+            target: EntityId(3),
+            flak: true,
+        });
+        assert_eq!(old.checkpoint_hash(&world), recorded);
+        assert_ne!(current.checkpoint_hash(&world), recorded);
+        world.sim_digest ^= 1;
+        assert_ne!(old.checkpoint_hash(&world), recorded);
+        bytes[4..6].copy_from_slice(&57_u16.to_le_bytes());
+        assert!(matches!(
+            Replay::from_bytes(&bytes),
+            Err(ReplayError::OtherVersion(57))
+        ));
     }
 
     #[test]
