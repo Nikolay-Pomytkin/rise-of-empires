@@ -1009,6 +1009,9 @@ pub fn sync_presentation(
                 } else {
                     None
                 };
+                // Keep the worker's steps, tool and impact on the replay clock.
+                let work_clock =
+                    (citizen.kind == UnitType::Citizen && !on_water).then_some(passage_dt);
                 // A fishing boat at its site faces the fish.
                 let fish = entity
                     .fishing
@@ -1016,11 +1019,6 @@ pub fn sync_presentation(
                     .and_then(|f| session.info.as_ref()?.node(f.node))
                     .map(|fish| Vec2::new(fish.position[0], fish.position[2]));
                 let works = work_anim_at(current, session.info.as_ref(), &farm_stages, entity);
-                let animation_dt = if citizen.kind == UnitType::Citizen && !on_water {
-                    passage_dt
-                } else {
-                    dt
-                };
                 let impact = animate_citizen(
                     &mut citizen,
                     (sprite.reborrow(), anchor),
@@ -1029,7 +1027,7 @@ pub fn sync_presentation(
                     (walking, on_water, fish, &battle, revealed && advanced),
                     works,
                     throw,
-                    animation_dt,
+                    work_clock.unwrap_or(dt),
                 );
                 if let Some(pose) = staging {
                     pose.turn(&mut citizen, sprite.reborrow(), art);
