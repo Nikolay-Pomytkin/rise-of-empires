@@ -151,7 +151,7 @@ pub(super) fn release(mut commands: Commands) {
 pub(crate) struct Art {
     pub(crate) frame: Option<TextureId>,
     banner: Option<TextureId>,
-    portraits: Vec<(LeaderId, TextureId)>,
+    pub(crate) portraits: Vec<(LeaderId, TextureId)>,
 }
 
 impl Art {

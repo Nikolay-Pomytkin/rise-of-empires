@@ -1277,3 +1277,83 @@ fn a_completed_campaign_replays_from_its_opening_to_exact_final_ownership() {
     world.reopen(run.clone());
     assert!(world.recap.as_ref().unwrap().playing);
 }
+
+#[test]
+fn review_routes_for_the_controls_guide() {
+    use crate::ui::theme;
+    let data = sim::load_empire_data();
+    let ctx = egui::Context::default();
+    let rect=egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1600.,900.));
+    ctx.set_fonts(theme::fonts());
+    let tick=std::cell::Cell::new(0usize);
+    for (i,(leader,start,target,camera,point)) in [
+        ("elizabeth","britain","",[713.3,112.8,5.3],None),
+        ("julius_caesar","italy","gaul",[744.8,152.2,5.3],Some(egui::pos2(699.,351.))),
+        ("nobunaga","japan","korea",[1206.2,188.2,5.3],Some(egui::pos2(670.,376.))),
+        ("peter_the_great","russia","",[894.,115.,4.6],None),
+        ("peter_the_great","russia","siberia",[894.,115.,4.6],Some(egui::pos2(1350.,227.))),
+    ].into_iter().enumerate() {
+        let mut w = World::new(&data, Vec::new()).unwrap();
+        w.new_game.seed = 71;
+        let ruler=w.new_game.rulers.iter().position(|r|r.leader.0==leader).unwrap();
+        w.choose(ruler);
+        w.play(Order::Start).unwrap();
+        let mut art=crown::Art::default();
+        art.frame=Some(egui::TextureId::User(5));
+        art.portraits.push((w.run.as_ref().unwrap().ruler.leader.clone(),egui::TextureId::User(10+i as u64)));
+        w.atlas.pieces=Some(egui::TextureId::User(1));
+        w.atlas.relief=Some(egui::TextureId::User(2));
+        if !target.is_empty() {
+            w.select(start.to_owned(),Pick::Army);
+            if start!="russia"{w.select(target.to_owned(),Pick::Province);}
+            assert!(w.routes.reaches(target));
+        }
+        w.atlas.restore_camera(camera);
+        for step in 0..6 {
+            let mut events=vec![egui::Event::PointerGone];
+            if let Some(p)=point.filter(|_|step>=4) {events=vec![egui::Event::PointerMoved(p)];}
+            let output=ctx.run_ui(egui::RawInput{screen_rect:Some(rect),events,..default()}, |ui|{
+                let _=chart::show(ui.ctx(),Some(&mut w),&data,&art,None,false);
+            });
+            if step==0{theme::apply_atlas_style(&ctx);}
+                        {
+                use std::io::Write;
+                let no = tick.get();
+                tick.set(no+1);
+                let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../out");
+                std::fs::create_dir_all(&dir).unwrap();
+                let mut file = std::io::BufWriter::new(std::fs::File::create(dir.join(format!("map{no:02}.txt"))).unwrap());
+                let id = |t| match t {
+                    egui::TextureId::Managed(n) => n as u32,
+                    egui::TextureId::User(n) => 10000 + n as u32,
+                };
+                for (texture, patches) in &output.textures_delta.set {
+                    for patch in patches {
+                        let egui::ImageData::Color(image) = &patch.image;
+                        let [x,y]=patch.pos.unwrap_or([0,0]);
+                        let [w,h]=image.size;
+                        for i in [1,id(*texture),x as u32,y as u32,w as u32,h as u32] { file.write_all(&i.to_le_bytes()).unwrap() }
+                        for pixel in &image.pixels { file.write_all(&pixel.to_array()).unwrap(); }
+                    }
+                }
+                if step==5 {
+                    for c in ctx.tessellate(output.shapes.clone(),output.pixels_per_point) {
+                        if let egui::epaint::Primitive::Mesh(m) = c.primitive {
+                            for i in [2,id(m.texture_id),m.vertices.len() as u32,m.indices.len() as u32]{ file.write_all(&i.to_le_bytes()).unwrap() }
+                            let cr = c.clip_rect;
+                            for x in [cr.min.x,cr.min.y,cr.max.x,cr.max.y] {file.write_all(&x.to_le_bytes()).unwrap();}
+                            for v in m.vertices {
+                                for x in [v.pos.x,v.pos.y,v.uv.x,v.uv.y] {file.write_all(&x.to_le_bytes()).unwrap();}
+                                file.write_all(&v.color.to_array()).unwrap();
+                            }
+                            for x in m.indices {file.write_all(&x.to_le_bytes()).unwrap();}
+                        }
+                    }
+                }
+            }
+
+            output.drop_without_applying_deltas();
+        }
+    }
+}
+
