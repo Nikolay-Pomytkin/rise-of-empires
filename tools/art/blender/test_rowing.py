@@ -12,7 +12,12 @@ def check_row(name, actor):
     from mathutils import Vector
     from woodcutting import palm_offset
 
-    rig = actor.trader if name == "caravan" else actor
+    if name == "caravan":
+        rig = actor.trader
+    elif name == "mounted_archer_ancient":
+        rig = actor.archer  # Only the bowman boards from the chariot.
+    else:
+        rig = getattr(actor, "rider", actor)
     joints = (*rig.arms, *rig.elbows, *rig.wrists)
     meshes = {part.data: part for part in rig.body.children_recursive if part.type == "MESH"}
     skin = [(mesh, hinge, pivot, rings[-1][1]) for mesh, hinge, pivot, rings
@@ -22,7 +27,7 @@ def check_row(name, actor):
     assert len(fingers) == len(rig.oars) == 2
 
     # Check all 18 poses, their midpoints, and the wrap back to the catch.
-    turns, depths = [], []
+    turns, depths, sweeps = [], [], []
     for step in range(37):
         where = (name, step / 2)
         actor.pose("row", step / 36)
@@ -54,6 +59,10 @@ def check_row(name, actor):
             assert all(abs(a.dot(b)) > math.cos(math.radians(12 / 2))
                        for a, b in zip(pose, turns[-2])), (*where, "joint jump")
         turns.append(pose)
+        if step % 2 == 0:
+            sweeps.append(round(rig.oars[0].blade_tip().x, 5))
+    assert len(set(sweeps[:-1])) == 18, (name, "repeated oar pose")
+    assert sweeps[0] == sweeps[-1], (name, "oar seam")
     assert min(depths) < 0 and max(depths) > .1, (name, "blade must dip and lift")
     assert all(abs(a.dot(b)) > .99999 for a, b in zip(turns[0], turns[-1])), (name, "seam")
 
@@ -63,9 +72,13 @@ if __name__ == "__main__":
     import render_all as art
 
     actors = {**art.CITIZENS, **art.ERA_CITIZENS}
-    for key in ("merchant", "merchant_industrial", "merchant_modern", "caravan"):
-        actors[key] = art.UNITS[key][0]
-    assert len(actors) == 12
+    # The armoured car swims. Tanks and motor caravans use a ferry.
+    vehicles = {"caravan_industrial", "caravan_modern", "cavalry_modern",
+                "mounted_archer_modern", "cavalry_churchill", "cavalry_t34"}
+    for key, (make, clips, *_) in art.UNITS.items():
+        if "row" in clips and key not in vehicles:
+            actors[key] = make
+    assert len(actors) == 67  # 12 civilian looks and 55 scouts, foot soldiers and riders.
     for key, make in actors.items():
         art.kit.reset_scene()
         check_row(key, make())
