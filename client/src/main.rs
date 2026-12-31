@@ -17,6 +17,8 @@ mod by_field;
 mod camera;
 mod chronicle;
 mod cities;
+#[cfg(not(target_arch = "wasm32"))]
+mod compatibility;
 mod conquest;
 mod control_groups;
 mod crops;
@@ -107,6 +109,12 @@ fn run_constructors() {
 }
 
 fn main() {
+    // Installer callbacks can exit before there are assets or a game window.
+    #[cfg(all(feature = "native-updater", not(target_arch = "wasm32")))]
+    velopack::VelopackApp::build()
+        .set_auto_apply_on_startup(false)
+        .run();
+
     // The page's helpers run this program, too, and only to unpack pictures
     // (render/pictures/helpers.rs).
     #[cfg(target_arch = "wasm32")]

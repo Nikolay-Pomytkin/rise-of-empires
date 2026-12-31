@@ -142,6 +142,10 @@ impl Screen {
 #[test]
 fn type_a_name_and_switch_between_servers_without_connecting_early() {
     let mut v = Screen::new();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        v.net.preflight = crate::compatibility::Preflight::Ready(std::time::Instant::now());
+    }
     assert!(v.click("Connect").is_none());
     v.click("Ada");
     v.frame(vec![Event::Text("Elena".into())]);
@@ -161,6 +165,54 @@ fn type_a_name_and_switch_between_servers_without_connecting_early() {
     v.click("Play on the game's own server");
     assert_eq!(server_address(&v.form), DEFAULT_SERVER_URL);
     assert!(matches!(v.click("Back"), Some(Action::Back)));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn the_picker_only_offers_an_update_for_a_newer_server() {
+    use crate::compatibility::Preflight;
+    use protocol::PROTOCOL_VERSION;
+    let mut v = Screen::new();
+    v.form.name = "Ada".to_owned();
+    assert!(v.click("Checking…").is_none());
+    assert!(matches!(v.click("Back"), Some(Action::Back)));
+    for status in [
+        Preflight::Unreachable,
+        Preflight::refused(DEFAULT_SERVER_URL, Some(PROTOCOL_VERSION - 1)),
+        Preflight::refused(DEFAULT_SERVER_URL, None),
+    ] {
+        v.net.preflight = status;
+        assert!(matches!(v.click("Retry"), Some(Action::Retry)));
+        assert!(!v
+            .labels
+            .iter()
+            .any(|(text, _)| text == "Update" || text == "Connect"));
+    }
+    let required = PROTOCOL_VERSION + 1;
+    v.net.preflight = Preflight::refused(DEFAULT_SERVER_URL, Some(required));
+    for size in [vec2(1280., 720.), vec2(640., 480.) / 1.5] {
+        v.size = size;
+        assert!(matches!(v.click("Update"), Some(Action::Update(v)) if v == required));
+        assert!(matches!(v.click("Retry"), Some(Action::Retry)));
+        assert!(matches!(v.click("Back"), Some(Action::Back)));
+    }
+    v.size = vec2(1280., 720.);
+    v.form.server = "wss://play.example/ws".to_owned();
+    v.click("Play on another server");
+    assert!(matches!(v.click("Connect"), Some(Action::Connect)));
+    assert!(!v.labels.iter().any(|(text, _)| text == "Update"));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_server_notice_cannot_impersonate_a_protocol_refusal() {
+    let mut v = Screen::new();
+    v.form.name = "Ada".to_owned();
+    v.form.other_server = true;
+    v.form.server = "wss://play.example/ws".to_owned();
+    v.net.notice = Some(crate::net::OUTDATED.to_owned());
+    assert!(matches!(v.click("Connect"), Some(Action::Connect)));
+    assert!(!v.labels.iter().any(|(text, _)| text == "Update"));
 }
 
 #[test]

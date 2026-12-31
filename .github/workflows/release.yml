@@ -6,12 +6,13 @@ name: Release
 #
 # A release is made when the version in Cargo.toml goes up on main
 # (scripts/release.sh bump, merged as usual): this runs the tests, builds the
-# packages, tags that commit (v0.2.0) and publishes. Pushing such a tag by
-# hand does the same.
+# packages, tags that commit (v0.2.0) and publishes. The desktop-release
+# environment only allows main to sign. Leave tag creation to this workflow.
 #
-# A release made on GitHub's Releases page holds only a copy of the source.
-# This attaches the game to it, as long as its tag is the version's
-# (v0.2.0), and fails, saying what to do, if it is anything else.
+# Publication stages a complete draft before making it public. Avoid publishing
+# an empty release from the GitHub UI. An incomplete public release fails closed.
+# Pull requests exercise the real packer twice against tiny native fixtures,
+# without credentials, downloading prior releases or running the game.
 #
 # Run it by hand (Actions → Release → Run workflow) to build the packages
 # without publishing; they are attached to the run as artifacts. Tick
@@ -22,6 +23,14 @@ name: Release
 # tested by scripts/test-release.sh.
 
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - 'scripts/pack-velopack*'
+      - 'scripts/package-*.sh'
+      - 'scripts/update_feed.py'
+      - 'scripts/release*'
+      - 'scripts/publish-release.py'
   push:
     tags: ['v*']
     # A version bump is a push to main that changes Cargo.toml. (Tags are
@@ -46,20 +55,23 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
+  ROE_UPDATE_PUBLIC_KEY: ${{ vars.ROE_UPDATE_PUBLIC_KEY }}
 
 jobs:
   # What this run is for: nothing, a trial build, or a release.
   plan:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
       build: ${{ steps.plan.outputs.build }}
       publish: ${{ steps.plan.outputs.publish }}
+      previous: ${{ steps.base.outputs.previous }}
     steps:
       - uses: actions/checkout@v7
 
@@ -70,6 +82,18 @@ jobs:
           RELEASE_BEFORE: ${{ github.event.before }}
           RELEASE_PUBLISH: ${{ inputs.publish }}
         run: bash scripts/release.sh plan
+
+      - name: Check the public key and authenticate the previous update indexes
+        if: steps.plan.outputs.build == 'true'
+        id: base
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          PUBLISH: ${{ steps.plan.outputs.publish }}
+        run: |
+          args=()
+          if [[ "$PUBLISH" == true ]]; then args+=(--publish); fi
+          python3 scripts/pack-velopack.py previous "$VERSION" "${args[@]}" >> "$GITHUB_OUTPUT"
 
   # Nobody looks at main before a bump is released, so the tests must pass
   # on the very commit: main can break when two changes that each passed
@@ -111,11 +135,10 @@ jobs:
             ${{ runner.os }}-cargo-1.101.0-
 
       - name: Test workspace
-        run: cargo test --workspace
+        run: cargo test --locked --workspace --features client/native-updater
 
   # The assets every package ships, with the art packed (docs/packaging.md).
-  # Packed and checked once, so all of them hold the same files and only this
-  # job needs Python.
+  # Packed and checked once, so every channel ships identical art.
   art:
     needs: plan
     if: needs.plan.outputs.build == 'true'
@@ -147,7 +170,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    needs: [plan, art]
+    needs: plan
     if: needs.plan.outputs.build == 'true'
     runs-on: windows-latest
     steps:
@@ -169,39 +192,17 @@ jobs:
           restore-keys: release-windows-1.101.0-
 
       - name: Build
-        run: cargo build -p client --profile native-release
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: assets
-          path: dist/assets
-
-      - name: Package
-        shell: pwsh
-        run: |
-          $dir = "dist/Rise of Empires"
-          New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          Copy-Item target/native-release/client.exe "$dir/Rise of Empires.exe"
-          Copy-Item dist/assets -Destination "$dir/assets" -Recurse
-
-      # Same notices as the other packages, beside assets. `shell: bash` is
-      # Git Bash on the Windows runner, before the folder is zipped.
-      - name: Add license notices
-        shell: bash
-        run: bash scripts/stage-licenses.sh "dist/Rise of Empires/licenses"
-
-      - name: Zip the Windows package
-        shell: pwsh
-        run: Compress-Archive -Path "dist/Rise of Empires" -DestinationPath dist/RiseOfEmpires-windows-x64.zip
+        run: cargo build --locked -p client --profile native-release --features native-updater
 
       - uses: actions/upload-artifact@v7
         with:
-          name: windows
-          path: dist/RiseOfEmpires-windows-x64.zip
+          name: client-win-x64
+          path: target/native-release/client.exe
+          retention-days: 1
           if-no-files-found: error
 
   macos:
-    needs: [plan, art]
+    needs: plan
     if: needs.plan.outputs.build == 'true'
     # The newest macOS image (Apple silicon), as `windows-latest` is for
     # Windows. A numbered image is withdrawn after a couple of years, and a
@@ -231,28 +232,22 @@ jobs:
 
       - name: Build (Apple silicon and Intel)
         run: |
-          cargo build -p client --profile native-release --target aarch64-apple-darwin
-          cargo build -p client --profile native-release --target x86_64-apple-darwin
+          cargo build --locked -p client --profile native-release --features native-updater --target aarch64-apple-darwin
+          cargo build --locked -p client --profile native-release --features native-updater --target x86_64-apple-darwin
           lipo -create -output target/client-universal \
             target/aarch64-apple-darwin/native-release/client \
             target/x86_64-apple-darwin/native-release/client
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: assets
-          path: dist/assets
-
-      - name: Package
-        run: bash scripts/package-macos.sh target/client-universal "${{ needs.plan.outputs.version }}" dist/RiseOfEmpires-macos-universal.zip dist/assets
+          lipo target/client-universal -verify_arch x86_64 arm64
 
       - uses: actions/upload-artifact@v7
         with:
-          name: macos
-          path: dist/RiseOfEmpires-macos-universal.zip
+          name: client-osx-universal
+          path: target/client-universal
+          retention-days: 1
           if-no-files-found: error
 
   linux:
-    needs: [plan, art]
+    needs: plan
     if: needs.plan.outputs.build == 'true'
     strategy:
       # One architecture failing still shows whether the other builds.
@@ -311,46 +306,144 @@ jobs:
           restore-keys: release-linux-${{ matrix.arch }}-1.101.0-
 
       - name: Build
-        run: cargo build -p client --profile native-release
+        run: cargo build --locked -p client --profile native-release --features native-updater
 
+      - uses: actions/upload-artifact@v7
+        with:
+          name: client-linux-${{ matrix.arch }}
+          path: target/native-release/client
+          retention-days: 1
+          if-no-files-found: error
+
+  # Trials and releases build the same archives without publisher credentials.
+  # Only the final publish job uses the protected update feed key.
+  package:
+    needs: [plan, art, windows, macos, linux]
+    if: needs.plan.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix: &platforms
+        include:
+          - channel: win-x64
+            runner: windows-latest
+            binary: client.exe
+          - channel: osx-universal
+            runner: macos-latest
+            binary: client-universal
+          - channel: linux-x64
+            runner: ubuntu-latest
+            binary: client
+          - channel: linux-arm64
+            runner: ubuntu-26.04-arm
+            binary: client
+    runs-on: ${{ matrix.runner }}
+    steps:
+      # The already packed art comes from the art job. Avoid downloading
+      # gigabytes of original art into every packaging and fixture runner.
+      - &packaging-checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            protocol/src
+            client/assets/fonts
+            client/assets/sprites/build_icons
+      - &python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - &dotnet
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - &install
+        name: Install Velopack and compression tools
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get update
+            sudo apt-get install -y squashfs-tools zstd
+          elif [[ "$RUNNER_OS" == macOS ]]; then
+            command -v zstd || brew install zstd
+          fi
+          dotnet tool install vpk --version 1.3.39-g8d2844f --tool-path .vpk
+          echo "$GITHUB_WORKSPACE/.vpk" >> "$GITHUB_PATH"
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: client-${{ matrix.channel }}
+          path: dist/bin
       - uses: actions/download-artifact@v8
         with:
           name: assets
           path: dist/assets
 
-      - name: Package
-        run: bash scripts/package-linux.sh target/native-release/client dist/RiseOfEmpires-linux-${{ matrix.arch }}.tar.gz dist/assets
+      - name: Package the game and check the full update and any delta
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ matrix.channel }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          BINARY: ${{ matrix.binary }}
+          PUBLISH: ${{ needs.plan.outputs.publish }}
+          ROE_PREVIOUS: ${{ needs.plan.outputs.previous }}
+        run: |
+          args=()
+          if [[ "$PUBLISH" == true ]]; then args+=(--publish); fi
+          python scripts/pack-velopack.py pack "$CHANNEL" "$VERSION" "dist/bin/$BINARY" dist/assets dist/release "${args[@]}"
+
+      - name: Verify universal game and updater in the Mac download
+        if: runner.os == 'macOS'
+        run: |
+          ditto -x -k dist/release/RiseOfEmpires-macos-universal.zip dist/verify
+          app="dist/verify/Rise of Empires.app"
+          lipo "$app/Contents/MacOS/rise-of-empires" -verify_arch x86_64 arm64
+          lipo "$app/Contents/MacOS/UpdateMac" -verify_arch x86_64 arm64
+          codesign --verify --deep --strict "$app"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: linux-${{ matrix.arch }}
-          path: dist/RiseOfEmpires-linux-${{ matrix.arch }}.tar.gz
+          name: packages-${{ matrix.channel }}
+          path: dist/release
+          compression-level: 0
           if-no-files-found: error
 
+  fixtures:
+    if: github.event_name == 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix: *platforms
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - *packaging-checkout
+      - *python
+      - *dotnet
+      - *install
+      - name: Pack a bootstrap, generate an update and reapply its delta
+        shell: bash
+        run: python scripts/pack-velopack-test.py ${{ matrix.channel }}
+
   publish:
-    needs: [plan, test, windows, macos, linux]
+    needs: [plan, test, package]
     if: needs.plan.outputs.publish == 'true'
-    # Two runs releasing one version (a bump, and its tag pushed by hand)
-    # publish one after the other, and the second finds it done.
+    environment: desktop-release
+    permissions:
+      contents: write
     concurrency:
-      group: release-${{ needs.plan.outputs.tag }}
+      group: publish-${{ needs.plan.outputs.tag }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
-      # For scripts/release.sh.
-      - uses: actions/checkout@v7
-
-      # The packages, and not the assets they were made with.
+      - *packaging-checkout
       - uses: actions/download-artifact@v8
         with:
-          path: dist
-          pattern: '{windows,macos,linux-*}'
+          path: dist/releases
+          pattern: 'packages-*'
           merge-multiple: true
-
-      # Makes the release, and its tag on the commit these packages were
-      # built from; or, if the release is there already, attaches them.
-      - name: Publish the packages
+      - name: Verify packages, sign the indexes and publish the complete draft
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.plan.outputs.tag }}
-        run: bash scripts/release.sh publish "$TAG" dist/*.zip dist/*.tar.gz
+          ROE_UPDATE_SIGNING_KEY: ${{ secrets.ROE_UPDATE_SIGNING_KEY }}
+        run: bash scripts/release.sh publish "$TAG" dist/releases

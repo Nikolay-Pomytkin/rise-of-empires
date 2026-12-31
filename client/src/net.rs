@@ -113,6 +113,10 @@ pub enum Status {
 pub struct NetClient {
     socket: Option<(WsSender, WsReceiver)>,
     pub status: Status,
+    /// The connection form checks this before opening a fresh socket. A
+    /// reconnect already has a seat and goes straight to the handshake.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub preflight: crate::compatibility::Preflight,
     /// The address being connected to, or last connected to.
     url: String,
     name: String,
@@ -161,6 +165,8 @@ impl Default for NetClient {
         Self {
             socket: None,
             status: Status::Offline,
+            #[cfg(not(target_arch = "wasm32"))]
+            preflight: Default::default(),
             url: String::new(),
             name: String::new(),
             token: None,
@@ -192,6 +198,10 @@ pub fn is_official(url: &str) -> bool {
 impl NetClient {
     /// Connect to the server at `url` as a new player called `name`.
     pub fn connect(&mut self, url: &str, name: &str) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.preflight.gate(url.trim()) != crate::compatibility::Gate::Open {
+            return;
+        }
         self.disconnect();
         self.url = url.trim().to_owned();
         self.name = name.trim().to_owned();
@@ -459,12 +469,12 @@ impl MatchParams<'_> {
 }
 
 /// What the player is told when the server speaks a newer version of the
-/// protocol. The multiplayer screen offers the way to the new game beside it
-/// (`update::get`): its download, or in the browser the page loaded again.
+/// protocol. The multiplayer screen offers to update, or in the browser
+/// to load the page again.
 pub const OUTDATED: &str = if cfg!(target_arch = "wasm32") {
     "The game has been updated since you opened this page. Reload it to play online."
 } else {
-    "This version of the game is too old for that server. Get the new one to play online."
+    "Update the game to play on this server."
 };
 
 /// The same when the server speaks an older one: nothing the player could
@@ -474,6 +484,9 @@ pub const SERVER_BEHIND: &str =
 
 fn refusal(code: ErrorCode, message: String) -> String {
     match code {
+        // Desktop handles a mismatch directly in receive, including one
+        // that arrives while resuming a match.
+        #[cfg(target_arch = "wasm32")]
         ErrorCode::ProtocolMismatch => match protocol::mismatch_version(&message) {
             Some(theirs) if theirs < PROTOCOL_VERSION => SERVER_BEHIND.to_owned(),
             _ => OUTDATED.to_owned(),
@@ -555,6 +568,19 @@ fn pump(
                 }
             }
             WsEvent::Message(WsMessage::Binary(frame)) => match protocol::decode(&frame) {
+                // In particular, a custom server has no earlier check. No
+                // lobby or match can arrive before it accepts our Hello.
+                #[cfg(not(target_arch = "wasm32"))]
+                Ok(message)
+                    if net.status == Status::Connecting
+                        && !matches!(
+                            message,
+                            ServerMessage::Welcome { .. } | ServerMessage::Error { .. }
+                        ) =>
+                {
+                    net.notice = Some("The server did not accept the connection.".to_owned());
+                    net.disconnect();
+                }
                 Ok(message) if game.must_wait(&message) => {
                     game.put_away();
                     net.later = std::iter::once(WsEvent::Message(WsMessage::Binary(frame)))
@@ -737,6 +763,18 @@ fn receive(
                     net.lobbies.len(),
                     &protocol::telemetry::label(&format!("{code:?}")),
                 );
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if code == ErrorCode::ProtocolMismatch {
+                // End even a resume attempt immediately. A close/error in
+                // the same batch must not overwrite the refusal or retry.
+                net.disconnect();
+                net.notice = None;
+                net.preflight = crate::compatibility::Preflight::refused(
+                    &net.url,
+                    protocol::mismatch_version(&message),
+                );
+                return;
             }
             net.notice = Some(refusal(code, message));
         }
@@ -1210,6 +1248,19 @@ mod tests {
         let send =
             |app: &mut App, message| app.world_mut().non_send_mut::<NetClient>().send(message);
 
+        #[cfg(not(target_arch = "wasm32"))]
+        if is_official(&url) {
+            use crate::compatibility::Gate;
+            loop {
+                let mut net = app.world_mut().non_send_mut::<NetClient>();
+                net.preflight.poll(&url);
+                match net.preflight.gate(&url) {
+                    Gate::Checking => std::thread::sleep(std::time::Duration::from_millis(5)),
+                    Gate::Open => break,
+                    blocked => panic!("server check failed: {blocked:?}"),
+                }
+            }
+        }
         app.world_mut()
             .non_send_mut::<NetClient>()
             .connect(&url, "Ada");
@@ -1339,6 +1390,7 @@ mod tests {
         });
     }
 
+    #[cfg(target_arch = "wasm32")]
     #[test]
     fn a_player_hears_whether_the_game_or_the_server_is_behind() {
         let told = |theirs| {
@@ -1353,7 +1405,77 @@ mod tests {
         let other = refusal(ErrorCode::ProtocolMismatch, "Update the game.".to_owned());
         assert_eq!(other, OUTDATED);
         // It is said as it is: only what the player can do has a button.
-        assert!(OUTDATED.contains("Get the new one"));
+        assert!(OUTDATED.contains("Reload"));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_failed_check_cannot_open_the_official_socket() {
+        use crate::compatibility::Preflight;
+        for preflight in [
+            Preflight::Idle,
+            Preflight::Unreachable,
+            Preflight::refused(DEFAULT_SERVER_URL, Some(PROTOCOL_VERSION + 1)),
+            Preflight::refused(DEFAULT_SERVER_URL, Some(PROTOCOL_VERSION - 1)),
+        ] {
+            let mut net = NetClient {
+                preflight,
+                ..default()
+            };
+            net.connect(DEFAULT_SERVER_URL, "Ada");
+            assert_eq!(net.status, Status::Offline);
+            assert!(net.socket.is_none());
+            assert!(net.url.is_empty());
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_protocol_refusal_ends_retries_even_if_the_socket_then_fails() {
+        use crate::compatibility::Gate;
+        let mut line = Line::in_a_match();
+        let required = PROTOCOL_VERSION + 1;
+        {
+            let mut net = line.app.world_mut().non_send_mut::<NetClient>();
+            net.status = Status::Connecting;
+            net.url = DEFAULT_SERVER_URL.to_owned();
+            net.retry = Some((1, 0.0));
+        }
+        line.tell(ServerMessage::Error {
+            code: ErrorCode::ProtocolMismatch,
+            message: protocol::mismatch_message(required),
+        });
+        let _ = (line.say)(WsEvent::Error("reset".into()));
+        line.frame();
+        line.frame();
+        assert_eq!(line.net().status, Status::Offline);
+        assert!(!line.net().reconnecting());
+        assert!(line.net().token.is_none() && line.net().lobby.is_none());
+        assert_eq!(
+            line.net().preflight.gate(DEFAULT_SERVER_URL),
+            Gate::Update(required)
+        );
+        assert_eq!(
+            *line.app.world().resource::<State<GameState>>().get(),
+            GameState::Multiplayer
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_custom_server_must_welcome_us_before_showing_a_lobby() {
+        let mut app = headless();
+        let mut connection = app.world_mut().non_send_mut::<NetClient>();
+        connection.status = Status::Connecting;
+        connection.url = "wss://play.example/ws".to_owned();
+        connection
+            .later
+            .push(WsEvent::Message(WsMessage::Binary(protocol::encode(
+                &lobby_is(false),
+            ))));
+        app.update();
+        assert_eq!(net(app.world()).status, Status::Offline);
+        assert!(net(app.world()).lobby.is_none());
     }
 
     #[test]

@@ -202,6 +202,12 @@ def main():
             packed.extractall(folder, filter="data")
     names = ("Rise of Empires/Rise of Empires.exe", "rise-of-empires/rise-of-empires")
     program = folder / names[0 if WINDOWS else 1]
+    # The portable launcher exits as soon as it starts current/. Track and
+    # firewall the actual process so an early crash is visible to the test.
+    if WINDOWS and (folder / ".portable").is_file():
+        if not (folder / "Rise of Empires.exe").is_file():
+            fail("portable launcher missing")
+        program = folder / "current" / "Rise of Empires.exe"
     if not os.access(program, os.X_OK):
         fail(f"{program.name} is not there, or not marked as a program")
 

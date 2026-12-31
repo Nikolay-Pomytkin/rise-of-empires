@@ -1,17 +1,8 @@
 //! Tells the player when a newer version of the game is out.
 //!
-//! A downloaded game stays as it was and falls behind, until one day it
-//! can't join a server. So the desktop game asks GitHub once, when it
-//! starts, which release is the latest, and if that is newer than itself
-//! the main menu says so, with a button that opens the download in the
-//! player's browser. Nothing is downloaded or installed here: that stays
-//! the player's to do.
-//!
-//! The question is one request for the releases' `latest` address, which
-//! GitHub answers by pointing at the latest release's page; the tag that
-//! address ends in is the version. It is asked on a thread of its own, and
-//! an answer that doesn't come (no network, a proxy in the way) only means no
-//! notice. The settings have a switch for it.
+//! Managed direct downloads check a signed Velopack channel. Other native
+//! builds retain the manual GitHub link. Only the main menu can initiate
+//! a restart and only after an explicit click.
 //!
 //! The browser game is the newest when its page is loaded, and then stays as
 //! it was too, for as long as the page is open. Meanwhile a newer one may go
@@ -28,17 +19,28 @@ use bevy_egui::egui;
 
 use crate::settings::Settings;
 
+#[cfg(all(feature = "native-updater", not(target_arch = "wasm32")))]
+pub(crate) mod managed;
+
+/// Even a custom server can only supply a protocol number, never an update URL.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn request_multiplayer(ctx: &egui::Context, _required: u16) {
+    #[cfg(feature = "native-updater")]
+    if managed::enabled() {
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("multiplayer_update"), _required));
+        return;
+    }
+    get(ctx);
+}
+
 /// The latest release's page, with the downloads: what the notice opens, and
 /// what the check asks for.
 #[cfg(not(target_arch = "wasm32"))]
 const DOWNLOAD_URL: &str = "https://github.com/Nikolay-Pomytkin/rise-of-empires/releases/latest";
 
 /// What the button beside a server's refusal says ([`get`]).
-pub const GET: &str = if cfg!(target_arch = "wasm32") {
-    "Reload"
-} else {
-    "Get update"
-};
+#[cfg(target_arch = "wasm32")]
+pub const GET: &str = "Reload";
 
 /// Take the player to the newer version: to its download, or in the browser
 /// by loading the page again.
@@ -94,6 +96,8 @@ fn version_in(address: &str) -> Option<Version> {
 /// What the check has found.
 #[derive(Resource, Default)]
 pub struct UpdateNotice {
+    #[cfg(all(feature = "native-updater", not(target_arch = "wasm32")))]
+    pub(crate) managed: managed::Updater,
     /// Filled in by the thread that asks: the latest release's version, or
     /// `None` if it couldn't be had. `None` out here until the check starts.
     answer: Option<Arc<OnceLock<Option<Version>>>>,
@@ -211,6 +215,11 @@ fn look_at_the_website(
 /// Ask once: at startup, or when the player first switches the check on.
 #[cfg(not(target_arch = "wasm32"))]
 fn check(settings: Res<Settings>, mut update: ResMut<UpdateNotice>) {
+    #[cfg(feature = "native-updater")]
+    if managed::enabled() {
+        update.managed.poll(&settings);
+        return;
+    }
     if update.answer.is_some() || !settings.check_for_updates {
         return;
     }

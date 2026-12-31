@@ -83,7 +83,11 @@ pub(super) fn ui_main_menu(
     mut setup: ResMut<crate::game_state::GameSetupData>,
     mut featured: featured::Featured,
     mut settings: ResMut<crate::settings::Settings>,
-    update: Res<crate::update::UpdateNotice>,
+    #[cfg_attr(
+        any(not(feature = "native-updater"), target_arch = "wasm32"),
+        allow(unused_mut)
+    )]
+    mut update: ResMut<crate::update::UpdateNotice>,
     keyboard: Res<ButtonInput<KeyCode>>,
     account: Res<crate::account::Account>,
     server: Res<AssetServer>,
@@ -205,6 +209,23 @@ pub(super) fn ui_main_menu(
         );
     }
 
+    #[cfg(all(feature = "native-updater", not(target_arch = "wasm32")))]
+    if crate::update::managed::enabled() {
+        let idle = interactive && action.is_none();
+        if idle {
+            if let Some(protocol) =
+                ctx.data_mut(|data| data.remove_temp::<u16>(egui::Id::new("multiplayer_update")))
+            {
+                update.managed.multiplayer(protocol);
+            }
+            update_controls(&ctx, &mut update.managed, &settings);
+        }
+        if update.managed.apply(idle) {
+            exit.write(AppExit::Success);
+        }
+        return;
+    }
+
     // A newer version is out (update.rs looks). In the corner, where it is
     // clear of the menu whatever the window's size.
     if let Some((label, about)) = update.offer(&settings) {
@@ -225,6 +246,50 @@ pub(super) fn ui_main_menu(
                 }
             });
     }
+}
+
+#[cfg(all(feature = "native-updater", not(target_arch = "wasm32")))]
+fn update_controls(
+    ctx: &egui::Context,
+    updater: &mut crate::update::managed::Updater,
+    settings: &crate::settings::Settings,
+) {
+    use crate::ui::play_menu::frame::flow_button;
+    use crate::update::managed::Action as UpdateAction;
+
+    let Some(notice) = updater.notice(settings) else {
+        return;
+    };
+    egui::Area::new(egui::Id::new("update_notice"))
+        .anchor(egui::Align2::RIGHT_BOTTOM, vec2(-20., -UPDATE_BOTTOM))
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(palette::HUD)
+                .stroke(Stroke::new(1., palette::GOLD_DIM))
+                .inner_margin(12)
+                .corner_radius(4)
+                .show(ui, |ui| {
+                    ui.set_width(UPDATE_BUTTON_SIZE.x);
+                    if notice.required {
+                        ui.colored_label(palette::GOLD_BRIGHT, "Update required for multiplayer");
+                    }
+                    ui.colored_label(palette::PARCHMENT, notice.message);
+                    if notice.manual && ui.link("Open downloads").clicked() {
+                        crate::update::get(ctx);
+                    }
+                    ui.add_space(4.);
+                    ui.horizontal(|ui| {
+                        if let Some((label, action)) = notice.action {
+                            if flow_button(ui, label, vec2(182., 36.), true, true).clicked() {
+                                updater.act(action);
+                            }
+                        }
+                        if flow_button(ui, "Later", vec2(94., 36.), false, true).clicked() {
+                            updater.act(UpdateAction::Later);
+                        }
+                    });
+                });
+        });
 }
 
 /// Start the tutorial's match from one of its parts, and never offer it

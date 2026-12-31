@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for `scripts/release.sh plan` and `publish`: what the release workflow
 # decides to do for each way it can be started, and what it does to GitHub's
-# releases. Run by CI; needs only git.
+# releases. Run by CI; needs git, Python 3.9+ and OpenSSL 3+.
 #
 #   scripts/test-release.sh
 #
@@ -10,7 +10,12 @@
 # GitHub CLI that keeps its releases in a folder.
 set -euo pipefail
 
-script=$(cd "$(dirname "$0")" && pwd)/release.sh
+scripts=$(cd "$(dirname "$0")" && pwd)
+unset ROE_UPDATE_SIGNING_KEY ROE_UPDATE_PUBLIC_KEY
+if [ -z "${OPENSSL:-}" ] && [ -x /opt/homebrew/bin/openssl ]; then
+  OPENSSL=/opt/homebrew/bin/openssl
+fi
+export OPENSSL=${OPENSSL:-openssl}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -25,8 +30,9 @@ cd "$tmp"
 git init --quiet --bare -b main origin.git
 git init --quiet -b main work
 cd work
-mkdir scripts
-cp "$script" scripts/release.sh
+mkdir -p scripts protocol/src
+cp "$scripts"/{release.sh,publish-release.py,update_feed.py} scripts/
+echo 'pub const PROTOCOL_VERSION: u16 = 59;' > protocol/src/lib.rs
 printf '[workspace.package]\nversion = "0.1.0"\nedition = "2021"\n' > Cargo.toml
 git add .
 git_as_tester commit --quiet -m "Version 0.1.0"
@@ -34,89 +40,72 @@ git remote add origin "$tmp/origin.git"
 git_as_tester push --quiet origin main
 first=$(git rev-parse HEAD)
 
-# A stand-in for the GitHub CLI. A release is a folder under $FAKE_GH/releases
-# named for its tag, and the files attached to it are the files in it. Every
-# call is noted in $FAKE_GH/calls. While $FAKE_GH/down exists, GitHub can't
-# be reached.
-mkdir -p "$tmp/bin" "$tmp/gh/releases"
+# An offline stand-in for GitHub, including real sha256 digests and draft state.
+mkdir -p "$tmp/bin" "$tmp/gh"
 cat > "$tmp/bin/gh" << 'GH'
-#!/usr/bin/env bash
-set -euo pipefail
-echo "gh $*" >> "$FAKE_GH/calls"
-if [ -e "$FAKE_GH/down" ]; then
-  echo "gh: Bad credentials (HTTP 401)" >&2
-  exit 1
-fi
-case "$1 $2" in
-  "api repos/"*)
-    tag=${2##*/releases/tags/}
-    if [ -d "$FAKE_GH/releases/$tag" ]; then
-      ls "$FAKE_GH/releases/$tag"
-    else
-      echo '{"message":"Not Found","status":"404"}'
-      echo "gh: Not Found (HTTP 404)" >&2
-      exit 1
-    fi
-    ;;
-  "release create")
-    tag=$3
-    shift 3
-    mkdir "$FAKE_GH/releases/$tag"
-    # The files come before the options.
-    for arg in "$@"; do
-      case "$arg" in --*) break ;; esac
-      touch "$FAKE_GH/releases/$tag/$(basename "$arg")"
-    done
-    ;;
-  "release upload")
-    [ -d "$FAKE_GH/releases/$3" ] || { echo "release not found" >&2; exit 1; }
-    touch "$FAKE_GH/releases/$3/$(basename "$4")"
-    ;;
-  *)
-    echo "the stand-in gh was not expecting: $*" >&2
-    exit 2
-    ;;
-esac
+#!/usr/bin/env python3
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+
+args = sys.argv[1:]
+root = Path(os.environ["FAKE_GH"])
+release = root / "release"
+draft = root / "draft"
+endpoint = "repos/someone/game/releases"
+assert "ROE_UPDATE_SIGNING_KEY" not in os.environ
+with (root / "calls").open("a") as log:
+    print(*args, file=log)
+if (root / "down").exists():
+    sys.exit("gh: Bad credentials (HTTP 401)")
+
+
+def metadata():
+    files = []
+    for i, path in enumerate(sorted(release.iterdir())):
+        sha = hashlib.sha256(path.read_bytes()).hexdigest()
+        files.append(dict(id=i, name=path.name, size=path.stat().st_size,
+                          digest="sha256:" + sha, state="uploaded"))
+    return dict(id=1, tag_name="v0.2.0", target_commitish="0123abc", draft=draft.exists(),
+                prerelease=False, assets=files)
+
+
+if args[:2] == ["api", endpoint + "?per_page=100"]:
+    assert "--paginate" in args and "--slurp" in args
+    print(json.dumps([[], [metadata()] if release.exists() else []]))
+elif args[:2] == ["api", endpoint]:
+    assert all(option in args for option in ("POST", "target_commitish=0123abc",
+                                              "tag_name=v0.2.0", "draft=true"))
+    release.mkdir()
+    draft.touch()
+    print(json.dumps(metadata()))
+elif args[:3] == ["release", "upload", "v0.2.0"]:
+    assert draft.exists()
+    for path in args[args.index("--clobber") + 1:]:
+        shutil.copyfile(path, release / Path(path).name)
+        if (root / "interrupted").exists():
+            sys.exit("Upload interrupted")
+        if (root / "corrupt").exists():
+            (release / Path(path).name).write_bytes(b"bad upload")
+elif args[:2] == ["api", endpoint + "/1"]:
+    if "PATCH" in args:
+        assert "draft=false" in args and len(metadata()["assets"]) == 19
+        draft.unlink()
+    print(json.dumps(metadata()))
+elif args[0] == "api" and args[1].startswith(endpoint + "/assets/"):
+    item = int(args[1].split("/")[-1])
+    sys.stdout.buffer.write(sorted(release.iterdir())[item].read_bytes())
+else:
+    sys.exit(f"Unexpected GitHub command {args}")
 GH
 chmod +x "$tmp/bin/gh"
 
-# The packages a release holds, as empty files.
-packages=(RiseOfEmpires-windows-x64.zip RiseOfEmpires-macos-universal.zip
-  RiseOfEmpires-linux-x64.tar.gz RiseOfEmpires-linux-arm64.tar.gz)
-mkdir "$tmp/dist"
-dist=()
-for package in "${packages[@]}"; do
-  touch "$tmp/dist/$package"
-  dist+=("$tmp/dist/$package")
-done
-
-# Start again with no releases, or with one for tag $1 holding the files
-# named after it.
 no_releases() {
   rm -rf "$tmp/gh"
-  mkdir -p "$tmp/gh/releases"
-}
-a_release() {
-  local tag=$1 file
-  shift
-  no_releases
-  mkdir "$tmp/gh/releases/$tag"
-  for file in "$@"; do
-    touch "$tmp/gh/releases/$tag/$file"
-  done
-}
-
-# What is attached to the release for tag $1, and how often gh was asked to
-# do $1 (say "release upload").
-attached_to() {
-  ls "$tmp/gh/releases/$1" | sort | tr '\n' ' '
-}
-calls() {
-  if [ -e "$tmp/gh/calls" ]; then
-    grep -c -- "^gh $1" "$tmp/gh/calls" || true
-  else
-    echo 0
-  fi
+  mkdir "$tmp/gh"
 }
 
 failures=0
@@ -316,31 +305,16 @@ expect "a pushed tag is released" "tag=v0.2.0" "build=true" "publish=true"
 plan "${a_tag[@]}" GITHUB_REF_NAME=v9.9.9
 expect_refusal "a pushed tag must match the version" "does not match"
 
-# GitHub's page makes the release with nothing but the source attached, and
-# its tag with it: two runs, either of which may come first.
-a_release v0.2.0
+# Never stage new files onto a public release, even a source-only one.
+mkdir "$tmp/gh/release"
 plan "${a_page[@]}" GITHUB_REF_NAME=v0.2.0
-expect "a release made on GitHub gets its packages" "tag=v0.2.0" "build=true" "publish=true"
-plan "${a_tag[@]}" GITHUB_REF_NAME=v0.2.0
-expect "so does the tag made with it, if its run is first" "build=true" "publish=true"
-
-a_release v0.2.0 "${packages[@]}"
-plan "${a_page[@]}" GITHUB_REF_NAME=v0.2.0
-expect "a release with every package is left alone" "build=false" "publish=false"
-plan "${a_tag[@]}" GITHUB_REF_NAME=v0.2.0
-expect "and so is its tag" "build=false" "publish=false"
-
-a_release v0.2.0 "${packages[0]}" "${packages[1]}"
-plan "${a_tag[@]}" GITHUB_REF_NAME=v0.2.0
-expect "a release missing packages is built again" "build=true" "publish=true"
+expect_refusal "source-only release needs a version bump" "Bump the version"
 
 # A release under any other name would stay without the game, silently: the
 # workflow's own tags start with a v.
-a_release 0.2.0
 plan "${a_page[@]}" GITHUB_REF_NAME=0.2.0
 expect_refusal "a release tagged without the v is refused, saying how to mend it" "with a v in front: v0.2.0"
 
-a_release v0.3.0
 plan "${a_page[@]}" GITHUB_REF_NAME=v0.3.0
 expect_refusal "a release for a version Cargo.toml doesn't have is refused" "with a v in front: v0.2.0"
 
@@ -355,42 +329,152 @@ no_releases
 plan GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v0.2.0
 expect "a manual run on a tag only builds" "build=true" "publish=false"
 
-# --- Publishing ----------------------------------------------------------------
+# --- Publishing --------------------------------------------------------------
 
-all="$(printf '%s\n' "${packages[@]}" | sort | tr '\n' ' ')"
-has_all() { [ "$(attached_to "$1")" = "$all" ]; }
-made() { [ "$(calls "release create")" = "$1" ]; }
-attached() { [ "$(calls "release upload")" = "$1" ]; }
+# One delta channel, three full-only channels. All packages are tiny but have
+# the actual vpk layout and GitHub asset names.
+dist="$tmp/dist"
+mkdir "$dist"
+for name in windows-x64.zip macos-universal.zip linux-{x64,arm64}.{tar.gz,AppImage}; do
+  printf '%s' "$name" > "$dist/RiseOfEmpires-$name"
+done
+python3 - "$dist" <<'PY'
+import hashlib
+import json
+from pathlib import Path
+import sys
+from zipfile import ZipFile
 
-no_releases
-publish v0.2.0 "${dist[@]}"
-check "publishing makes the release, with every package" [ "$status" = 0 ]
-check "  ... all four attached" has_all v0.2.0
-check "  ... made once, on the commit that was built" grep -q -- "^gh release create v0.2.0 .* --target 0123abc " "$tmp/gh/calls"
+directory = Path(sys.argv[1])
+for channel in ("win-x64", "osx-universal", "linux-x64", "linux-arm64"):
+    feed = {"Assets": []}
+    if channel == "win-x64":
+        feed["DeltaFrom"] = "0.1.0"
+    for kind in (["Full", "Delta"] if "DeltaFrom" in feed else ["Full"]):
+        path = directory / f"RiseOfEmpires-0.2.0-{channel}-{kind.lower()}.nupkg"
+        with ZipFile(path, "w") as package:
+            package.writestr("lib/app/", b"")
+            package.writestr("lib/app/game", kind)
+            package.writestr("RiseOfEmpires.nuspec", f"""<package xmlns="urn:test">
+<metadata><id>RiseOfEmpires</id><version>0.2.0</version><channel>{channel}</channel>
+</metadata></package>""")
+        feed["Assets"].append(dict(PackageId="RiseOfEmpires", Version="0.2.0", Type=kind,
+                                   FileName=path.name, Size=path.stat().st_size,
+                                   SHA256=hashlib.sha256(path.read_bytes()).hexdigest().upper()))
+    (directory / f"releases.{channel}.json").write_text(json.dumps(feed))
+PY
+export ROE_UPDATE_SIGNING_KEY ROE_UPDATE_PUBLIC_KEY
+ROE_UPDATE_SIGNING_KEY=$("$OPENSSL" genpkey -algorithm ED25519)
+ROE_UPDATE_PUBLIC_KEY=$(printf '%s\n' "$ROE_UPDATE_SIGNING_KEY" |
+  "$OPENSSL" pkey -pubout -outform DER | python3 -c 'import sys; print(sys.stdin.buffer.read()[-32:].hex())')
 
-a_release v0.2.0
-publish v0.2.0 "${dist[@]}"
-check "a release that is there already is given its packages" has_all v0.2.0
-check "  ... attached one by one, without making it again" eval 'attached 4 && made 0'
-
-a_release v0.2.0 "${packages[0]}" "${packages[1]}"
-publish v0.2.0 "${dist[@]}"
-check "a release with some packages is given the rest" has_all v0.2.0
-check "  ... and only the rest" eval 'attached 2 && made 0'
-check "  ... saying which it had" grep -q "${packages[0]} is attached to v0.2.0 already" <<< "$out"
-
-a_release v0.2.0 "${packages[@]}"
-publish v0.2.0 "${dist[@]}"
-check "a release with every package is left as it is" eval '[ "$status" = 0 ] && attached 0 && made 0'
-
-no_releases
-touch "$tmp/gh/down"
-publish v0.2.0 "${dist[@]}"
-check "nothing is published if GitHub can't be asked" eval '[ "$status" != 0 ] && made 0 && attached 0'
+# The Rust client tests use the same detached signature and fake package bytes.
+mkdir "$tmp/fixture"
+cp "$scripts"/fixtures/velopack/* "$tmp/fixture/"
+printf full > "$tmp/fixture/RiseOfEmpires-1.1.0-win-x64-full.nupkg"
+printf delta > "$tmp/fixture/RiseOfEmpires-1.1.0-win-x64-delta.nupkg"
+ROE_UPDATE_PUBLIC_KEY="$(cat "$tmp/fixture/public-key.hex")" \
+  python3 scripts/update_feed.py verify "$tmp/fixture" win-x64 1.1.0
 
 no_releases
 publish v0.2.0
-check "publishing nothing is refused" eval '[ "$status" != 0 ] && made 0'
+expect_refusal "publishing nothing is refused" "usage:"
+publish v0.2.1 "$dist"
+expect_refusal "wrong release tag is refused" "usage:"
+script_with ROE_UPDATE_SIGNING_KEY= -- publish v0.2.0 "$dist"
+expect_refusal "signing key is required" "ROE_UPDATE_SIGNING_KEY"
+script_with ROE_UPDATE_PUBLIC_KEY= -- publish v0.2.0 "$dist"
+expect_refusal "pinned key is required" "ROE_UPDATE_PUBLIC_KEY"
+script_with ROE_UPDATE_PUBLIC_KEY="$(cat "$scripts/fixtures/velopack/public-key.hex")" -- publish v0.2.0 "$dist"
+expect_refusal "mismatched signing key is refused" "Ed25519 -verify failed"
+
+for name in RiseOfEmpires-linux-arm64.AppImage releases.osx-universal.json RiseOfEmpires-0.2.0-win-x64-delta.nupkg; do
+  mv "$dist/$name" "$tmp/held"
+  publish v0.2.0 "$dist"
+  expect_refusal "missing $name" "$name"
+  mv "$tmp/held" "$dist/$name"
+done
+full=RiseOfEmpires-0.2.0-win-x64-full.nupkg
+cp "$dist/$full" "$tmp/original"
+printf x >> "$dist/$full"
+publish v0.2.0 "$dist"
+expect_refusal "package contents must match the signed data" "SHA256 mismatch"
+mv "$tmp/original" "$dist/$full"
+
+index=releases.win-x64.json
+cp "$dist/$index" "$tmp/original"
+for change in 's/win-x64/..\/other/g' 's/0\.2\.0/0.2.1/g' 's/0\.1\.0/0.3.0/g' 's/Full/Delta/' 's/PackageId/X/'; do
+  sed "$change" "$tmp/original" > "$dist/$index"
+  publish v0.2.0 "$dist"
+  check "bad index rejected ($change)" [ "$status" != 0 ]
+done
+mv "$tmp/original" "$dist/$index"
+check "all input validation precedes GitHub calls" test ! -e "$tmp/gh/calls"
+
+touch "$tmp/gh/down"
+publish v0.2.0 "$dist"
+expect_refusal "network errors stop publication" "Could not ask GitHub"
+no_releases
+touch "$tmp/gh/interrupted"
+publish v0.2.0 "$dist"
+expect_refusal "interrupted upload fails" "Upload interrupted"
+check "partial release is a draft" test -f "$tmp/gh/draft"
+rm "$tmp/gh/interrupted"
+script_with GITHUB_SHA=other -- publish v0.2.0 "$dist"
+expect_refusal "draft belongs to its original commit" "Expected draft"
+touch "$tmp/gh/corrupt"
+publish v0.2.0 "$dist"
+expect_refusal "bad GitHub upload digest prevents publication" "GitHub digest"
+check "corrupt release remains a draft" test -f "$tmp/gh/draft"
+rm "$tmp/gh/corrupt"
+plan "${a_tag[@]}" GITHUB_REF_NAME=v0.2.0
+expect "tag retry resumes the draft" "build=true" "publish=true"
+publish v0.2.0 "$dist"
+expect "repaired release publishes together" "Published v0.2.0."
+check "published once" test ! -e "$tmp/gh/draft"
+
+release="$tmp/gh/release"
+python3 scripts/update_feed.py verify "$release" win-x64 0.2.0
+python3 - "$release" <<'PY'
+from hashlib import sha256
+import json
+from pathlib import Path
+import sys
+from zipfile import ZipFile
+
+directory = Path(sys.argv[1])
+index = json.loads((directory / "releases.win-x64.json").read_bytes())
+assert index["Protocol"] == 59 and index["DeltaFrom"] == "0.1.0"
+with ZipFile(directory / "RiseOfEmpires-0.2.0-win-x64-full.nupkg") as package:
+    records = b"".join(n.encode() + b"\0" + sha256(package.read(n)).digest()
+                       for n in ("RiseOfEmpires.nuspec", "lib/app/game"))
+assert index["ContentSHA256"] == sha256(records).hexdigest()
+PY
+plan "${a_page[@]}" GITHUB_REF_NAME=v0.2.0
+expect "a complete signed release is left alone" "build=false" "publish=false"
+plan "${a_tag[@]}" GITHUB_REF_NAME=v0.2.0
+expect "and so is its tag" "build=false" "publish=false"
+publish v0.2.0 "$dist"
+expect "publication retry verifies existing signed release" "complete"
+
+cp "$release/$index" "$tmp/original"
+printf '\n' >> "$release/$index"
+plan "${a_tag[@]}" GITHUB_REF_NAME=v0.2.0
+expect_refusal "a changed feed fails signature verification" "Ed25519 -verify failed"
+mv "$tmp/original" "$release/$index"
+archive=RiseOfEmpires-linux-arm64.AppImage
+cp "$release/$archive" "$tmp/original"
+printf x >> "$release/$archive"
+plan "${a_tag[@]}" GITHUB_REF_NAME=v0.2.0
+expect_refusal "a replaced public download is detected" "Download digests"
+mv "$tmp/original" "$release/$archive"
+printf x >> "$release/$full"
+publish v0.2.0 "$dist"
+expect_refusal "a replaced public package is detected" "GitHub digest"
+rm "$release/$full"
+plan "${a_tag[@]}" GITHUB_REF_NAME=v0.2.0
+expect_refusal "missing public package is detected" "Incomplete"
+check "no public assets replaced" test "$(grep -c 'release upload' "$tmp/gh/calls")" = 3
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures failed"

@@ -58,7 +58,14 @@ const SIZE: egui::Vec2 = vec2(376., 286.);
 /// arrival nor the changing painting should move a target under the pointer.
 fn layout(menu: &Layout, screen: Rect) -> Option<Canvas> {
     let scale = (screen.height() / 980.).clamp(0.82, 1.2);
-    let bottom = UPDATE_BOTTOM + UPDATE_BUTTON_SIZE.y + 16. * scale;
+    let notice = UPDATE_BUTTON_SIZE.y;
+    #[cfg(all(feature = "native-updater", not(target_arch = "wasm32")))]
+    let notice = if crate::update::managed::enabled() {
+        178.
+    } else {
+        notice
+    };
+    let bottom = UPDATE_BOTTOM + notice + 16. * scale;
     let origin = screen.right_bottom() - vec2(38. * scale, bottom) - SIZE * scale;
     // Leave some of the painting between the two controls.
     (origin.x >= menu.rail.right() + 160. * scale && screen.height() >= 540.)

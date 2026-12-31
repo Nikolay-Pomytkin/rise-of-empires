@@ -73,22 +73,13 @@ The wiki is generated from the game's data files and constants (`tools/src/wiki/
 
 ### Desktop releases (Windows, macOS, Linux)
 
-The version lives in `Cargo.toml` (`[workspace.package] version`) and follows semver. To ship a release, run `scripts/release.sh bump 0.2.0`, commit `Cargo.toml` and `Cargo.lock`, and merge as usual. When the higher version reaches `main`, `.github/workflows/release.yml` does the rest: it runs the tests, builds `RiseOfEmpires-windows-x64.zip`, `RiseOfEmpires-macos-universal.zip` (Apple silicon and Intel) and `RiseOfEmpires-linux-x64.tar.gz` and `-linux-arm64.tar.gz`, tags that commit `v0.2.0`, and publishes them as a GitHub Release, which the website links to. If the tests or a build fail, nothing is tagged or published.
+Direct downloads use [Velopack for desktop updates](native-updates.md). Before the first release, configure the [protected signing environment](native-release-signing.md) and run the platform rehearsals. A manual run of **Actions → Release** without **publish** produces trial artifacts.
 
-Other ways to run it:
+Bump the workspace version with `scripts/release.sh bump 0.2.0`, substituting the next version. Commit `Cargo.toml` and `Cargo.lock` together. Merging the bump into `main` starts publication and the workflow creates the tag. Only `main` has access to the feed signing key. If publication never started, run **Release** manually on `main` with **publish** enabled while the version is still untagged. After an interrupted upload, rerun the same workflow on the same commit.
 
-- **By hand** (Actions → Release → Run workflow): builds the packages and attaches them to the run, without publishing. A run from a branch tries that branch's workflow.
-- **By hand, with "publish" ticked**, on `main`: releases the version `main` has, if it has no tag yet. This is for the first version, which no bump brought to `main`, and for trying again after a release that failed.
-- **By pushing a tag** (`scripts/release.sh tag`, then `git push origin v0.2.0`): builds and publishes that commit. The workflow refuses a tag that doesn't match `Cargo.toml`.
-- **From GitHub's Releases page** ("Draft a new release"): GitHub attaches only a copy of the source there. Tag the release `v0.2.0`, the version in `Cargo.toml` with a `v` in front, and the workflow builds the packages and attaches them to it, some twenty-five minutes later. Under any other tag the release would stay without the game, so the workflow fails and says how to mend it.
+The workflow tests the workspace, builds all platforms, signs the indexes and verifies a complete draft before making it public. Avoid creating source-only releases. An incomplete public release requires a new version. Run `bash scripts/test-release.sh` to test the publication logic offline.
 
-`scripts/release.sh plan` decides which of these a run is, and `scripts/release.sh publish` makes the release or adds to one that is there. `scripts/test-release.sh` (run by CI) tests both.
-
-The Linux builds are made inside Ubuntu 22.04, so they run wherever the C library is at least that new (glibc 2.35: Ubuntu 22.04, Debian 12, Fedora 36 and later), and they need a graphics driver with Vulkan. `scripts/package-linux.sh` and `scripts/package-macos.sh` make the same packages from a local build, with the art packed as it is for the website and its scenery lossless.
-
-A downloaded game doesn't update itself. Once at startup it asks GitHub which release is the latest, and if that is newer the main menu offers it (a button that opens the release's page); the settings can switch the check off. The browser game is always the newest.
-
-The apps aren't code-signed by a paid certificate yet: Windows SmartScreen and macOS Gatekeeper ask players to allow them on first launch, as the download page explains.
+Linux builds target Ubuntu 22.04 (glibc 2.35) and require Vulkan. See [packaging](packaging.md) for local builds.
 
 ## Testing and simulation
 
