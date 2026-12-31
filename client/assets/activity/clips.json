@@ -45,11 +45,11 @@
   "smelter_mediterranean": [{"image": "plume", "cell": [128, 112], "columns": 7, "frames": 64, "ticks": 80, "center": [-0.88, 98.18], "size": [64, 56]}, {"image": "hearth", "cell": [56, 56], "columns": 6, "frames": 32, "ticks": 32, "center": [0.32, -1.98], "size": [28, 28]}],
   "smelter_mediterranean_ancient": [{"image": "plume", "cell": [128, 112], "columns": 7, "frames": 64, "ticks": 80, "center": [-11.8, 81.18], "size": [53.12, 46.48]}, {"image": "hearth", "cell": [56, 56], "columns": 6, "frames": 32, "ticks": 32, "center": [-12.03, -0.09], "size": [21.560000000000002, 21.560000000000002]}, {"image": "plume", "cell": [128, 112], "columns": 7, "frames": 64, "ticks": 80, "center": [2.68, 75.98], "size": [39.46816, 34.534639999999996]}, {"image": "hearth", "cell": [56, 56], "columns": 6, "frames": 32, "ticks": 32, "center": [2.51, 15.6], "size": [16.01908, 16.01908]}],
   "smelter_modern": [{"image": "plume", "cell": [128, 112], "columns": 7, "frames": 64, "ticks": 80, "center": [-19.04, 117.56], "size": [56.32, 49.28]}, {"image": "plume", "cell": [128, 112], "columns": 7, "frames": 64, "ticks": 80, "center": [-10.46, 108.39], "size": [42.88, 37.52]}, {"image": "hearth", "cell": [56, 56], "columns": 6, "frames": 32, "ticks": 32, "center": [11.55, 23.3], "size": [24.64, 24.64]}],
-  "stable": [{"image": "stable", "cell": [182, 136], "columns": 11, "frames": 144, "ticks": 144, "center": [21.5, 6.25], "size": [92.0, 68.5]}],
-  "stable_ancient": [{"image": "stable_ancient", "cell": [178, 136], "columns": 11, "frames": 144, "ticks": 144, "center": [23.5, 5.5], "size": [89.0, 68.0]}],
-  "stable_asian": [{"image": "stable_asian", "cell": [179, 135], "columns": 11, "frames": 144, "ticks": 144, "center": [21.75, 5.25], "size": [89.5, 67.5]}],
-  "stable_asian_ancient": [{"image": "stable_asian_ancient", "cell": [179, 136], "columns": 11, "frames": 144, "ticks": 144, "center": [23.75, 5.5], "size": [89.5, 68.0]}],
-  "stable_industrial": [{"image": "stable_industrial", "cell": [122, 86], "columns": 10, "frames": 144, "ticks": 144, "center": [-3.0, -17.5], "size": [61.0, 43.0]}],
-  "stable_mediterranean": [{"image": "stable_mediterranean", "cell": [182, 136], "columns": 11, "frames": 144, "ticks": 144, "center": [21.5, 6.25], "size": [92.0, 68.5]}],
-  "stable_mediterranean_ancient": [{"image": "stable_mediterranean_ancient", "cell": [178, 136], "columns": 11, "frames": 144, "ticks": 144, "center": [23.5, 5.5], "size": [89.0, 68.0]}]
+  "stable": [{"image": "stable", "cell": [182, 137], "columns": 11, "frames": 144, "ticks": 144, "center": [21.75, 6.75], "size": [92.5, 69.5]}],
+  "stable_ancient": [{"image": "stable_ancient", "cell": [179, 138], "columns": 11, "frames": 144, "ticks": 144, "center": [23.75, 6.0], "size": [89.5, 69.0]}],
+  "stable_asian": [{"image": "stable_asian", "cell": [180, 136], "columns": 11, "frames": 144, "ticks": 144, "center": [22.0, 5.5], "size": [90.0, 68.0]}],
+  "stable_asian_ancient": [{"image": "stable_asian_ancient", "cell": [179, 138], "columns": 11, "frames": 144, "ticks": 144, "center": [23.75, 6.0], "size": [89.5, 69.0]}],
+  "stable_industrial": [{"image": "stable_industrial", "cell": [129, 86], "columns": 10, "frames": 144, "ticks": 144, "center": [-1.75, -17.5], "size": [64.5, 43.0]}],
+  "stable_mediterranean": [{"image": "stable_mediterranean", "cell": [182, 137], "columns": 11, "frames": 144, "ticks": 144, "center": [21.75, 6.75], "size": [92.5, 69.5]}],
+  "stable_mediterranean_ancient": [{"image": "stable_mediterranean_ancient", "cell": [179, 138], "columns": 11, "frames": 144, "ticks": 144, "center": [23.75, 6.0], "size": [89.5, 69.0]}]
 }

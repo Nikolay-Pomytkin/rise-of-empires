@@ -203,7 +203,6 @@ class _Charger(army.Horse):
     def __init__(self, parent, rider):
         super().__init__(parent=parent, saddle=False, blaze=False)
         self.rider = rider
-        self.dress_for_travel()
         self.reins = [rod(.008, self.k["strap"], parent=self.body) for _ in (-1, 1)]
         self._caparison(M()["team"])
         self._barding()

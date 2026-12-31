@@ -3477,12 +3477,11 @@ def _horse_peek(wall, u, z, coat="bay", s=STABLE_HORSE, turn=0.0):
     root = empty("peek", wall.pt(u, z, 0.0))
     root.rotation_euler = (0, 0, (-math.pi / 2 if wall.axis == "y" else math.pi) + turn)
     root.scale = (s, s, s)
-    army._seg((-0.5, 0, -0.42), (0.02, 0, 0.0), 0.15, 0.08, hide, parent=root, verts=14, flat=0.72)
-    for j in range(5):  # mane
-        box((0.08, 0.035, 0.07), (-0.36 + 0.08 * j, 0, -0.22 + 0.07 * j), k["mane"], rot=(0, -0.65, 0), parent=root)
-    head = empty("head", (0.02, 0, 0.0), parent=root)
+    neck = empty("stall_neck", (-.25, 0, -.38), parent=root)
+    army.horse_model.neck(neck, hide, k["mane"])
+    head = empty("head", (.27, 0, .38), parent=neck)
     head.rotation_euler = (0, 0.3, 0)
-    army.horse_head(head, hide, k)
+    army.horse_model.head(head, hide, k)
     return root
 
 

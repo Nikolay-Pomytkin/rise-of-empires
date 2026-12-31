@@ -468,8 +468,8 @@ PORTRAITS = {
     "scout": (lambda: _people_bust(people.Scout), (0, 0, 1.12), 0.76, 6, True),
     "infantry": (lambda: _soldier_bust(army.Infantry), (0, 0, 1.14), 0.82, 6, True),
     "archer": (lambda: _soldier_bust(army.Archer), (0, 0, 1.2), 0.84, 6, True),
-    "cavalry": (lambda: _rider(army.Cavalry), (0.08, 0, 1.3), 1.75, 10, True),
-    "mounted_archer": (lambda: _rider(army.MountedArcher), (0.08, 0, 1.3), 1.75, 10, True),
+    "cavalry": (lambda: _rider(army.Cavalry), (.14, -.06, 1.29), 1.94, 10, True),
+    "mounted_archer": (lambda: _rider(army.MountedArcher), (.14, -.06, 1.29), 1.94, 10, True),
     "catapult": (lambda: _engine(siege.Bombard), (0.0, 0, 0.38), 1.95, 14, True),
     "trebuchet": (lambda: _engine(siege.Trebuchet), (0.0, 0, 1.1), 3.0, 12, True),
     "caravan": (lambda: _engine(caravan.Caravan, 265), (0.0, 0, 0.7), 2.5, 12, True),
@@ -814,10 +814,6 @@ for _key, (_rig, *_settings) in UNITS.items():
     if issubclass(_rig, army.Mounted):
         class _Mounted(_rig):
             RIDER = era_people.costume(_rig.RIDER, _key)
-
-            def __init__(self, *args, **kwargs):
-                super().__init__(*args, **kwargs)
-                self.horse.dress_for_travel()
 
         UNITS[_key] = (_Mounted, *_settings)
         PORTRAITS[_key] = (_unit_portrait(_base, _Mounted), *PORTRAITS[_key][1:])

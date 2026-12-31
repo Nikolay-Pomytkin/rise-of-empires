@@ -38,6 +38,14 @@ blender -b --factory-startup --threads 1 --python-exit-code 1 -P tools/art/blend
 blender -b --factory-startup --threads 1 --python-exit-code 1 -P tools/art/blender/test_melee.py
 ```
 
+### Horses
+
+The riding and chariot teams, paddocks, stall heads and rare horse sites share the contours in `blender/horse_model.py`. Keep the soles on the trot targets and the bridle rings at the ends of the reins. The stable animation turns each ear independently. Check both stride lengths after changing a joint.
+
+```sh
+blender -b --factory-startup -t 1 --python-exit-code 1 -P tools/art/blender/test_horse_model.py
+```
+
 ### Vehicles on land
 
 The [travel comparison](../../docs/vehicle-motion.webp) uses the packed sheets on a moving road. The left column samples the previous animation clock and the right column samples the same travel by distance. The [recoil comparison](../../docs/vehicle-recoil.webp) plays at half speed.
