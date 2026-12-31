@@ -55,12 +55,14 @@ def _wheel(m, parent, at, r, width, spokes=6):
 
 
 def _pennant(m, parent, at, pole, w=0.26, h=0.15):
-    """A pole with a team pennant that can stir (its `flag` empty)."""
+    """A team pennant with a hinge at the trailing edge."""
     cylinder(0.014, pole, (at[0], at[1], at[2] + pole / 2), m["wood"], verts=6, parent=parent)
     sphere(0.022, (at[0], at[1], at[2] + pole + 0.01), m["gold"], subdiv=1, parent=parent)
     flag = empty("pennant", (at[0], at[1], at[2] + pole - 0.03), parent=parent)
     box((w, 0.012, h), (w / 2 + 0.01, 0, -h / 2), m["team"], parent=flag, bevel=False)
-    box((w * 0.35, 0.012, h * 0.55), (w + 0.04, 0, -h * 0.5), m["team"], rot=(0, 0.25, 0), parent=flag, bevel=False)
+    tip = empty("pennant tip", (w, 0, -h * 0.5), parent=flag)
+    box((w * 0.35, 0.012, h * 0.55), (0.04, 0, 0), m["team"], rot=(0, 0.25, 0), parent=tip, bevel=False)
+    flag["tip"] = tip
     return flag
 
 
@@ -96,9 +98,14 @@ class _Engine:
         self.body.location = (0, 0, 0)
         self.body.rotation_euler = (0, 0, 0)
 
-    def _stir(self, t, amount=0.25):
+    def _stir(self, t, amount=0.25, idle=False):
         if self.pennant is not None:
-            self.pennant.rotation_euler = (0, 0, amount * math.sin(2 * math.pi * t) - 0.3)
+            flag, tip = self.pennant, self.pennant["tip"]
+            phase = math.tau * t
+            # In a light breeze the tip trails the turn at the pole.
+            drift = 1 - math.cos(phase) if idle else 0
+            flag.rotation_euler.z = amount * math.sin(phase + .18*drift) - .3
+            tip.rotation_euler.z = .16*drift + .09*math.sin(2*phase) if idle else 0
 
 
 THROW_FRAMES = 24
@@ -153,7 +160,7 @@ class _Thrower(_Engine):
             self._stir(t, 0.4)
         else:
             self._still()
-            self._stir(t, 0.35 if attack else 0.25)
+            self._stir(t, 0.35 if attack else 0.25, idle=anim == "idle")
         angle = _degrees(self.ARM_ANGLES, frame)
         self.arm.rotation_euler.y = angle
         self.stone.hide_render = RELEASE_FRAME <= frame < RELOAD_FRAME
@@ -460,7 +467,7 @@ class Bombard(_Engine):
             self._stir(t, 0.4)
             return
         self._still()
-        self._stir(t)
+        self._stir(t, idle=anim == "idle")
         if anim != "attack":
             return
         # Fired on the first frame: the bed jumps back and its front kicks

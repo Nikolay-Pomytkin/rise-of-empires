@@ -15,6 +15,7 @@ import citizen_sculpt as sculpt
 from citizen_sculpt import _loft
 from era_people import Jog
 from kit import MeshBuilder, box, empty, paint, ring, sphere
+from medieval_people import breath_time, glance
 from miniature_citizen import HEEL, TOE
 
 
@@ -190,13 +191,14 @@ class _Soldier(army._Armed):
             self._attack(t)
         elif anim != "row":
             walking = anim == "walk"
-            s, c = math.sin(math.tau*t), math.cos(math.tau*t)
+            phase = breath_time(t) if anim == "idle" else t
+            s, c = math.sin(math.tau*phase), math.cos(math.tau*phase)
             if walking:
                 self.stride._run(t)
             else:
                 self._plant(*self.rest)
                 self.body.location.z += .005*s
-                self.head.rotation_euler.z += .112*s
+                glance(self.head, t)
             # Remove shoulder twist from the carry. A long shaft should
             # bob with the hips without sweeping the next rank on each step.
             offset = self.body.matrix_basis @ Vector((0, 0, self.HIP_Z))

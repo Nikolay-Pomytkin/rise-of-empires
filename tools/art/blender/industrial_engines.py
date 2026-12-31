@@ -466,12 +466,18 @@ class _Gun(_Engine):
 
     def pose(self, anim, t):
         self.gun.location = (0, 0, 0)
+        self.cradle.rotation_euler.y = -self.ELEV
         _show(self.flash, False)
         self.smoke.shot(None)
         if anim == "walk":
             self._roll(t)
             return
         self._still()
+        if anim == "idle":
+            # Check elevation at the trunnions, then ease back to the
+            # firing angle. Keep the carriage and spade planted.
+            phase = math.tau * t
+            self.cradle.rotation_euler.y -= .016 * (1 - math.cos(phase + .18*(1 - math.cos(phase))))
         if anim != "attack":
             return
         # The barrel is already going back as it fires, is right back the
