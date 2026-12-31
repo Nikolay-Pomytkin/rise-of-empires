@@ -342,7 +342,13 @@ Conquest battles are listed separately from ordinary saved matches. Reports from
 
 ## Manual feedback
 
-In a single-player match, press **~**, type `feedback <sentence>` and press Enter. For example, `feedback Show a rally marker near the Town Center`. The game sends your text, build information, and a small sample of the current match including its setup and seed, tick, age, resources, population, camera, and selected objects. Leave out personal information. A saved report shows its ID in the console. If the game cannot confirm it was saved, type `retry-feedback` to send the same report again before closing the game. Feedback goes to the game server for private review independently of the Usage reports setting.
+On desktop or in your browser, choose **Feedback** from the main menu or press **Esc** in a match and choose **Feedback**. Type your note (up to 2,000 UTF-8 bytes). Leave out personal information. Multiplayer matches keep running while the menu is open.
+
+- **Send feedback** sends a private report to the game's server. It works even with **Usage reports** off. It includes the game version, platform and screen. In a local match it also includes setup and seed, tick, era, ruler, resources, population, camera and up to 16 selected objects. You can send from the main menu without starting a match.
+- **Take screenshot** captures just the game window. Review the picture, then choose **Attach** or **Remove**. You can still choose **Remove image** before **Send with image**. There is no automatic capture. Screenshots are unavailable in multiplayer and replays. If capture fails, you can still send the text.
+- Keep the report ID shown when the server confirms it. If the server does not confirm, **Retry** resends the same report and ID, including any attached image. **Edit as new report** creates a fresh submission. Discarding a draft or closing the game clears the local copy. It cannot recall an earlier submission.
+
+The single-player console still accepts **~** followed by `feedback Show a rally marker near the Town Center` and **Enter**. It sends text and match details without a screenshot. Use `retry-feedback` to resend the last unconfirmed console report before closing the game. The form and console keep separate retries.
 
 ## Accounts and match history
 

@@ -25,18 +25,20 @@ pub(super) enum Action {
     Multiplayer,
     Tutorial,
     Settings,
+    Feedback,
     Platform,
     Profile,
 }
 
 impl Action {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Play,
         Self::QuickBattle,
         Self::Campaign,
         Self::Multiplayer,
         Self::Tutorial,
         Self::Settings,
+        Self::Feedback,
         Self::Platform,
         Self::Profile,
     ];
@@ -49,6 +51,7 @@ impl Action {
             Self::Multiplayer => "Multiplayer",
             Self::Tutorial => "Tutorial",
             Self::Settings => "Settings",
+            Self::Feedback => "Feedback",
             Self::Platform if cfg!(target_arch = "wasm32") => "Desktop App",
             Self::Platform => "Exit",
             Self::Profile => profile,
@@ -59,8 +62,8 @@ impl Action {
         match self {
             Action::Profile => 1002.,
             _ => {
-                482. + (self as u8 as f32) * 64.
-                    + if matches!(self, Action::Settings | Action::Platform) {
+                462. + (self as u8 as f32) * 64.
+                    + if matches!(self, Action::Settings | Action::Feedback | Action::Platform) {
                         26.
                     } else {
                         0.
@@ -89,7 +92,10 @@ pub(super) fn ui_main_menu(
     server: Res<AssetServer>,
     images: Res<Assets<Image>>,
     mut gallery: ResMut<Gallery>,
-    mut pause: ResMut<super::PauseMenuState>,
+    (mut pause, mut feedback): (
+        ResMut<super::PauseMenuState>,
+        ResMut<super::feedback::Feedback>,
+    ),
     // The choice marked, and the tutorial part marked while its list is up.
     mut marked: Local<(Action, Option<usize>)>,
     time: Res<Time<Real>>,
@@ -105,7 +111,7 @@ pub(super) fn ui_main_menu(
         0.0
     };
     let interactive = settings.tutorial_offered && parts.is_none();
-    if interactive && !settings_menu.open && first_pass {
+    if interactive && !settings_menu.open && !feedback.open && first_pass {
         ctx.input(|i| {
             if i.modifiers.is_none() {
                 gallery.controls(i);
@@ -119,6 +125,12 @@ pub(super) fn ui_main_menu(
     }
     let menu = Layout::new(screen);
     menu.backdrop(&ctx, title);
+    // Keep the menu visible for a game-window screenshot, without ever
+    // drawing the signed-in address, its tooltip or the update link.
+    if feedback.open {
+        menu.choices(&ctx, selected, ("Profile", "Match history"), false);
+        return;
+    }
     let (label, about) = super::profile_screen::profile_label(&account);
     let mut action = menu.choices(&ctx, selected, (&label, &about), interactive);
     if interactive && action.is_none() {
@@ -179,6 +191,10 @@ pub(super) fn ui_main_menu(
             *parts = Some(super::tutorial::next_part(&settings));
         }
         Some(Action::Settings) => settings_menu.open = true,
+        Some(Action::Feedback) => {
+            pause.load(&server);
+            feedback.show();
+        }
         Some(Action::Profile) => next_state.set(GameState::Profile),
         Some(Action::Platform) => {
             #[cfg(target_arch = "wasm32")]
@@ -308,7 +324,7 @@ impl Layout {
                 palette::GOLD_BRIGHT,
             );
         }
-        let center = self.at(783.);
+        let center = self.at(763.);
         let gold = Color32::from_rgb(199, 160, 98);
         strip(
             &painter,
@@ -355,7 +371,7 @@ impl Layout {
             .show(ctx, |ui| {
                 ui.set_min_size(self.rail.size());
                 // Tab reaches the ruler controls. Arrows still navigate the
-                // original eight rows and paintings, even after a Tab.
+                // menu rows and paintings, even after a Tab.
                 if step != 0 || gallery {
                     ui.memory_mut(|m| {
                         m.move_focus(egui::FocusDirection::None);
@@ -543,7 +559,7 @@ mod tests {
     }
 
     #[test]
-    fn all_eight_controls_are_independent_click_targets() {
+    fn all_controls_are_independent_click_targets() {
         let ctx = egui::Context::default();
         let menu = Layout::new(Rect::from_min_size(Pos2::ZERO, vec2(1280., 720.)));
         let mut selected = Action::Play;

@@ -410,6 +410,11 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/stats/api/accounts/{id}", get(account_detail))
         .route("/stats/api/accounts", get(accounts_list))
         .route("/stats/api/signins", get(signins))
+        .route("/stats/api/feedback", get(feedback_list))
+        .route(
+            "/stats/api/feedback/{id}/screenshot",
+            get(feedback_screenshot),
+        )
         .route("/stats/events.csv", get(events_csv))
         .route("/stats", get(admin_root))
         .route("/stats/", get(admin_root))
@@ -1285,6 +1290,47 @@ async fn account_detail(
         Ok(Some(body)) => json_ok(body),
         Ok(None) => json_error(StatusCode::NOT_FOUND, "Not found"),
         Err(err) => json_error(StatusCode::SERVICE_UNAVAILABLE, &err),
+    }
+}
+
+// Feedback isn't telemetry. Skip the shared dashboard cache and filters.
+async fn feedback_list(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Query(params): Query<HashMap<String, String>>,
+) -> Response {
+    let store = match protect_json(&state, &headers, peer) {
+        Ok(store) => store,
+        Err(response) => return response,
+    };
+    let limit = clamp_i64(&params, "limit", 25, 1, 50);
+    let offset = clamp_i64(&params, "offset", 0, 0, i64::MAX);
+    match stats_db::within_db(crate::feedback::inbox(store.pool(), limit, offset)).await {
+        Ok(body) => json_ok(body),
+        Err(_) => json_error(StatusCode::SERVICE_UNAVAILABLE, "Feedback is unavailable."),
+    }
+}
+
+async fn feedback_screenshot(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+) -> Response {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+
+    let store = match protect_json(&state, &headers, peer) {
+        Ok(store) => store,
+        Err(response) => return response,
+    };
+    if !protocol::feedback::valid_id(&id) {
+        return json_error(StatusCode::BAD_REQUEST, "Invalid report ID.");
+    }
+    match stats_db::within_db(crate::feedback::attachment(store.pool(), &id)).await {
+        Ok(Some(bytes)) => json_ok(serde_json::json!({ "screenshot": STANDARD.encode(bytes) })),
+        Ok(None) => json_error(StatusCode::NOT_FOUND, "Screenshot not found."),
+        Err(_) => json_error(StatusCode::SERVICE_UNAVAILABLE, "Feedback is unavailable."),
     }
 }
 

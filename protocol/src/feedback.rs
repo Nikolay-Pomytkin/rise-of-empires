@@ -1,4 +1,4 @@
-//! A manual report from the single-player console, sent as JSON over HTTP.
+//! Manual feedback sent as JSON over HTTP, independent of usage reports.
 
 use serde::{Deserialize, Serialize};
 use shared::{
@@ -7,7 +7,13 @@ use shared::{
 };
 
 pub const PATH: &str = "/feedback";
-pub const MAX_BODY_BYTES: usize = 16 * 1024;
+/// Retain the old report budget, including the JSON envelope.
+pub const MAX_METADATA_BYTES: usize = 16 * 1024;
+pub const MAX_SCREENSHOT_WIDTH: u32 = 960;
+pub const MAX_SCREENSHOT_HEIGHT: u32 = 540;
+pub const MAX_SCREENSHOT_BYTES: usize = 512 * 1024;
+pub const MAX_SCREENSHOT_BASE64_BYTES: usize = MAX_SCREENSHOT_BYTES.div_ceil(3) * 4;
+pub const MAX_BODY_BYTES: usize = MAX_METADATA_BYTES + MAX_SCREENSHOT_BASE64_BYTES;
 pub const MAX_MESSAGE_BYTES: usize = 2_000;
 pub const MAX_SELECTION: usize = 16;
 
@@ -17,7 +23,36 @@ pub struct Report {
     /// A fresh random ID for this submission, reused when the player retries.
     pub id: String,
     pub message: String,
-    pub context: GameContext,
+    pub context: Context,
+    /// One explicitly attached game view, standard base64 of an RGB8 PNG.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screenshot: Option<String>,
+}
+
+/// Match reports without attachments keep the original console wire format.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Context {
+    Match(GameContext),
+    Menu(MenuContext),
+}
+
+/// Outside a local match, never include stale game data or network details.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MenuContext {
+    pub version: String,
+    pub protocol_version: u16,
+    pub platform: String,
+    pub mode: MenuMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MenuMode {
+    MainMenu,
+    Multiplayer,
+    Spectator,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,7 +116,7 @@ pub struct SelectedEntity {
 
 pub fn validate_message(message: &str) -> Result<(), &'static str> {
     if message.trim().is_empty() {
-        return Err("Describe what you'd like to change after the feedback command.");
+        return Err("Describe what you'd like to change.");
     }
     if message.len() > MAX_MESSAGE_BYTES {
         return Err("Keep feedback to 2,000 UTF-8 bytes or fewer.");
@@ -92,24 +127,43 @@ pub fn validate_message(message: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
+pub fn valid_id(id: &str) -> bool {
+    id.len() == 32
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+fn valid_label(label: &str) -> bool {
+    !label.is_empty()
+        && label.len() <= 64
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.-+".contains(&b))
+}
+
 impl Report {
     pub fn validate(&self) -> Result<(), &'static str> {
-        if self.id.len() != 32
-            || !self
-                .id
-                .bytes()
-                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-        {
+        if !valid_id(&self.id) {
             return Err("Invalid feedback report ID.");
         }
         validate_message(&self.message)?;
-        let context = &self.context;
-        let valid_label = |label: &str| {
-            !label.is_empty()
-                && label.len() <= 64
-                && label
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"_.-+".contains(&b))
+        if let Some(image) = &self.screenshot {
+            if image.is_empty() || image.len() > MAX_SCREENSHOT_BASE64_BYTES {
+                return Err("A feedback screenshot must be a PNG of at most 512 KiB.");
+            }
+        }
+        let context = match &self.context {
+            Context::Match(context) => context,
+            Context::Menu(menu) => {
+                if !valid_label(&menu.version) || !valid_label(&menu.platform) {
+                    return Err("Invalid feedback version or platform.");
+                }
+                if self.screenshot.is_some() && menu.mode != MenuMode::MainMenu {
+                    return Err("Screenshots are unavailable in multiplayer or spectator mode.");
+                }
+                return Ok(());
+            }
         };
         let valid_grid = |grid: [f32; 2]| grid.into_iter().all(|value| value.abs() <= 100_000.0);
         if !valid_label(&context.version)
@@ -135,5 +189,48 @@ impl Report {
             return Err("Invalid match context for this feedback report.");
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menu_details_are_minimal_and_only_local_views_allow_an_attachment() {
+        let mut report = Report {
+            id: "a".repeat(32),
+            message: "More contrast, please".to_owned(),
+            context: Context::Menu(MenuContext {
+                version: "0.17.0".to_owned(),
+                protocol_version: crate::PROTOCOL_VERSION,
+                platform: "web".to_owned(),
+                mode: MenuMode::MainMenu,
+            }),
+            screenshot: None,
+        };
+        assert!(report.validate().is_ok());
+        let mut json = serde_json::to_value(&report).unwrap();
+        assert!(json.get("screenshot").is_none());
+        assert_eq!(json["context"]["mode"], "main_menu");
+        assert_eq!(
+            serde_json::from_value::<Report>(json.clone()).unwrap(),
+            report
+        );
+        json["context"]["chat"] = serde_json::json!("hello");
+        assert!(serde_json::from_value::<Report>(json).is_err());
+
+        report.screenshot = Some("x".repeat(MAX_SCREENSHOT_BASE64_BYTES + 1));
+        assert!(report.validate().is_err());
+        for mode in [MenuMode::Multiplayer, MenuMode::Spectator] {
+            let Context::Menu(menu) = &mut report.context else {
+                unreachable!()
+            };
+            menu.mode = mode;
+            report.screenshot = Some("YWJj".to_owned());
+            assert!(report.validate().is_err());
+            report.screenshot = None;
+            assert!(report.validate().is_ok());
+        }
     }
 }

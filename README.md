@@ -26,7 +26,9 @@ As Rome, do you invade Gaul on your first turn, or secure the Rhine first so you
 
 ## Feedback and development
 
-Rise of Empires is in early development. [Report a bug or suggest a feature](https://github.com/Nikolay-Pomytkin/rise-of-empires/issues/new). A screenshot and the steps that led to a bug help us reproduce it.
+Choose **Feedback** on the main menu or pause menu to send a [private report](docs/gameplay.md#manual-feedback). You can review and attach a game screenshot from the main menu or a local match. Steps to reproduce a bug help us investigate it.
+
+You can also [open a public GitHub issue](https://github.com/Nikolay-Pomytkin/rise-of-empires/issues/new).
 
 Want to build the game or contribute? Start with the [development guide](docs/development.md#quick-start).
 

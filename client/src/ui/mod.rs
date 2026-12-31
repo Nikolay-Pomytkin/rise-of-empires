@@ -13,6 +13,7 @@ mod debug_overlay;
 mod download;
 mod empires_panel;
 mod event_log;
+mod feedback;
 mod fullscreen;
 mod goals_panel;
 mod graphs;
@@ -77,6 +78,7 @@ pub use empires_panel::*;
 #[cfg(test)]
 pub(crate) use event_log::track_events;
 pub use event_log::EventLog;
+pub(crate) use feedback::Feedback;
 pub use hud_bar::*;
 pub use minimap::*;
 pub use multiplayer::*;
@@ -209,6 +211,17 @@ impl Plugin for UiPlugin {
                 EguiPrimaryContextPass,
                 ui_match_end
                     .run_if(in_state(GameState::InGame).and_then(crate::dev_capture::end_allowed)),
+            )
+            .init_resource::<Feedback>()
+            .add_systems(Update, feedback::update)
+            .add_systems(OnExit(GameState::MainMenu), feedback::close)
+            .add_systems(OnExit(GameState::Paused), feedback::close)
+            .add_systems(
+                EguiPrimaryContextPass,
+                feedback::show
+                    .after(main_menu::ui_main_menu)
+                    .after(ui_pause_menu)
+                    .run_if(in_state(GameState::MainMenu).or_else(in_state(GameState::Paused))),
             )
             .init_resource::<DevConsole>()
             .add_systems(Update, console::poll_feedback)

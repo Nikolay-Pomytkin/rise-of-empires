@@ -1,4 +1,7 @@
-use protocol::feedback::{self, CameraView, GameContext, Mode, Receipt, Report, SelectedEntity};
+use protocol::feedback::{
+    self, CameraView, Context, GameContext, MenuContext, MenuMode, Mode, Receipt, Report,
+    SelectedEntity,
+};
 use shared::EntityType;
 
 use crate::fog::FogOfWar;
@@ -6,14 +9,51 @@ use crate::game_state::GameSetupData;
 use crate::http::{self, Method, Outcome, Pending, Request};
 use crate::session::SimSession;
 
-pub(super) struct View<'a> {
+pub(in crate::ui) struct View<'a> {
     pub setup: &'a GameSetupData,
     pub selected: &'a [shared::EntityId],
     pub camera: Option<CameraView>,
 }
 
-impl View<'_> {
-    fn capture(&self, session: &SimSession, fog: Option<&FogOfWar>) -> Option<GameContext> {
+fn platform() -> String {
+    if cfg!(target_arch = "wasm32") {
+        "web"
+    } else {
+        std::env::consts::OS
+    }
+    .to_owned()
+}
+
+pub(super) fn menu_context(mode: MenuMode) -> Context {
+    Context::Menu(MenuContext {
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        protocol_version: protocol::PROTOCOL_VERSION,
+        platform: platform(),
+        mode,
+    })
+}
+
+impl<'a> View<'a> {
+    pub fn new(
+        setup: &'a GameSetupData,
+        selected: &'a [shared::EntityId],
+        camera: Option<(&bevy::prelude::Transform, &crate::camera::CameraState)>,
+    ) -> Self {
+        Self {
+            setup,
+            selected,
+            camera: camera.map(|(transform, state)| CameraView {
+                grid: crate::iso::screen_to_grid(transform.translation.truncate()).to_array(),
+                zoom: state.zoom,
+            }),
+        }
+    }
+
+    pub(super) fn capture(
+        &self,
+        session: &SimSession,
+        fog: Option<&FogOfWar>,
+    ) -> Option<GameContext> {
         if session.remote || session.watching() {
             return None;
         }
@@ -68,12 +108,7 @@ impl View<'_> {
         Some(GameContext {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             protocol_version: protocol::PROTOCOL_VERSION,
-            platform: if cfg!(target_arch = "wasm32") {
-                "web"
-            } else {
-                std::env::consts::OS
-            }
-            .to_owned(),
+            platform: platform(),
             mode: if self.setup.tutorial {
                 Mode::Tutorial
             } else if session.loaded {
@@ -106,7 +141,7 @@ impl View<'_> {
 
 /// Keep the exact request for a manual retry, even if the reply was lost
 /// after the server saved the report or the player has since changed matches.
-pub(super) struct Delivery {
+pub(in crate::ui) struct Delivery {
     id: String,
     request: Request,
     pending: Option<Pending>,
@@ -122,6 +157,14 @@ impl Delivery {
         let context = view
             .and_then(|view| view.capture(session, fog))
             .ok_or("Feedback needs an active single-player match.")?;
+        Self::prepare(message, Context::Match(context), None)
+    }
+
+    pub(super) fn prepare(
+        message: String,
+        context: Context,
+        screenshot: Option<String>,
+    ) -> Result<Self, &'static str> {
         let url = crate::account::api_url(feedback::PATH)
             .ok_or("This build has no feedback server address.")?;
         let mut random = [0; 16];
@@ -131,11 +174,14 @@ impl Delivery {
             id: id.clone(),
             message,
             context,
+            screenshot,
         };
         report.validate()?;
         let json = serde_json::to_string(&report)
             .map_err(|_| "Could not prepare feedback for sending.")?;
-        if json.len() > feedback::MAX_BODY_BYTES {
+        if json.len()
+            > feedback::MAX_METADATA_BYTES + report.screenshot.as_ref().map_or(0, String::len)
+        {
             return Err("This feedback report is too large to send.");
         }
         Ok(Self {
@@ -176,6 +222,7 @@ fn confirmed(outcome: Outcome, id: &str) -> Result<(), String> {
         }
         200..=299 => Err("The server didn't confirm this report.".to_owned()),
         404 | 405 => Err("This server doesn't accept feedback yet.".to_owned()),
+        413 => Err("This server refused the report size. Try sending without an image.".to_owned()),
         _ => Err(answer.refusal().message),
     }
 }
@@ -226,15 +273,15 @@ mod tests {
         assert!(original.bearer.is_none());
         let stored: Report = serde_json::from_str(original.json.as_ref().unwrap()).unwrap();
         assert_eq!(stored.message, "Keep the Rally marker");
-        assert_eq!(stored.context.seed, 17);
-        assert_eq!(stored.context.tick, snapshot.tick);
-        assert_eq!(stored.context.camera, camera);
-        assert_eq!(stored.context.selected.len(), feedback::MAX_SELECTION - 1);
-        assert!(stored
-            .context
-            .selected
-            .iter()
-            .all(|entry| entry.id == local));
+        assert!(!original.json.as_ref().unwrap().contains("screenshot"));
+        let Context::Match(context) = stored.context else {
+            panic!("expected a match")
+        };
+        assert_eq!(context.seed, 17);
+        assert_eq!(context.tick, snapshot.tick);
+        assert_eq!(context.camera, camera);
+        assert_eq!(context.selected.len(), feedback::MAX_SELECTION - 1);
+        assert!(context.selected.iter().all(|entry| entry.id == local));
 
         delivery.pending = Some(Pending::failed(UNREACHABLE));
         assert_eq!(delivery.poll(), Some(Err(UNREACHABLE.to_owned())));
@@ -245,6 +292,29 @@ mod tests {
 
         session.remote = true;
         assert!(view().capture(&session, None).is_none());
+    }
+
+    #[test]
+    fn menu_can_send_without_a_match_or_identity_and_retries_the_approved_attachment() {
+        let mut delivery = Delivery::prepare(
+            "Improve menu contrast".into(),
+            menu_context(MenuMode::MainMenu),
+            Some("AAEC".into()),
+        )
+        .unwrap();
+        let original = delivery.request.clone();
+        assert!(original.bearer.is_none());
+        let json: serde_json::Value =
+            serde_json::from_str(original.json.as_ref().unwrap()).unwrap();
+        assert_eq!(json["context"]["mode"], "main_menu");
+        assert_eq!(json["context"].as_object().unwrap().len(), 4);
+        assert_eq!(json["screenshot"], "AAEC");
+        assert_eq!(json.as_object().unwrap().len(), 4);
+        delivery.pending = Some(Pending::failed(UNREACHABLE));
+        assert!(delivery.poll().unwrap().is_err());
+        delivery.send();
+        assert_eq!(delivery.request, original);
+        assert_eq!(json["id"], delivery.id);
     }
 
     #[test]

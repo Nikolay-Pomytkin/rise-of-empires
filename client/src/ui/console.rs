@@ -6,15 +6,14 @@
 //! itself. One that changes only what this player is shown (`fog`) is done
 //! here on the client, which is all the fog of war is.
 
-mod feedback;
-
 use bevy::ecs::system::{NonSend, NonSendMut};
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
-use protocol::feedback::{validate_message, CameraView};
+use protocol::feedback::validate_message;
 use shared::{AgeId, GameCommand, ResourceBundle, ResourceType};
 use sim::AgeDef;
 
+use super::feedback;
 use super::hud_bar::bar_layout;
 use super::theme::{self, palette};
 use crate::camera::{CameraState, MainCamera};
@@ -500,15 +499,8 @@ pub fn ui_console(
                             .lock_focus(true),
                     );
                     if enter {
-                        let view = feedback::View {
-                            setup: &setup,
-                            selected: &selection.selected,
-                            camera: camera.single().ok().map(|(transform, state)| CameraView {
-                                grid: crate::iso::screen_to_grid(transform.translation.truncate())
-                                    .to_array(),
-                                zoom: state.zoom,
-                            }),
-                        };
+                        let view =
+                            feedback::View::new(&setup, &selection.selected, camera.single().ok());
                         submit(console, &mut session, fog.as_deref_mut(), Some(view));
                     } else if up || down {
                         console.recall(if up { -1 } else { 1 });

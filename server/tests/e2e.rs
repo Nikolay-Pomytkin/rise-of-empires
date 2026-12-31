@@ -1939,11 +1939,12 @@ impl Scratch {
 }
 
 fn feedback_fixture() -> protocol::feedback::Report {
-    use protocol::feedback::{CameraView, GameContext, Mode, Report, SelectedEntity};
+    use protocol::feedback::{CameraView, Context, GameContext, Mode, Report, SelectedEntity};
     Report {
         id: "ad8f1ee4793b414abaea546ba3095390".to_owned(),
         message: "Show a Rally marker  near Town Centers — merci!".to_owned(),
-        context: GameContext {
+        screenshot: None,
+        context: Context::Match(GameContext {
             version: "0.12.0".to_owned(),
             protocol_version: PROTOCOL_VERSION,
             platform: "web".to_owned(),
@@ -1975,7 +1976,7 @@ fn feedback_fixture() -> protocol::feedback::Report {
                 health: Some((10, 10)),
                 construction: None,
             }],
-        },
+        }),
     }
 }
 
@@ -2058,8 +2059,10 @@ async fn feedback_requires_storage_and_applies_browser_and_body_limits() {
         assert_eq!(exchange(addr, "POST", PATH, &browser, &body).await.0, 400);
     }
     report.message = "Please allow a wider camera zoom.".to_owned();
-    report.context.selected = report
-        .context
+    let protocol::feedback::Context::Match(context) = &mut report.context else {
+        unreachable!()
+    };
+    context.selected = context
         .selected
         .repeat(protocol::feedback::MAX_SELECTION + 1);
     let body = serde_json::to_vec(&report).unwrap();
@@ -2076,7 +2079,7 @@ async fn feedback_requires_storage_and_applies_browser_and_body_limits() {
 #[tokio::test]
 #[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
 async fn feedback_is_kept_privately_and_a_retry_does_not_duplicate_it() {
-    use protocol::feedback::{GameContext, PATH};
+    use protocol::feedback::{Context, PATH};
 
     let scratch = Scratch::new("feedback").await;
     let server = start(Config {
@@ -2119,7 +2122,7 @@ async fn feedback_is_kept_privately_and_a_retry_does_not_duplicate_it() {
     .unwrap();
     assert_eq!(message, report.message);
     assert_eq!(
-        serde_json::from_str::<GameContext>(&context).unwrap(),
+        serde_json::from_str::<Context>(&context).unwrap(),
         report.context
     );
     assert_eq!(
@@ -2152,6 +2155,186 @@ async fn feedback_is_kept_privately_and_a_retry_does_not_duplicate_it() {
         503
     );
     assert_eq!(exchange(addr, "GET", PATH, &[], b"").await.0, 405);
+    server.stop.send(()).unwrap();
+    pool.close().await;
+    scratch.remove().await;
+}
+
+fn menu_feedback() -> protocol::feedback::Report {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use protocol::feedback::{Context, MenuContext, MenuMode, Report};
+
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, 1, 1);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_compression(png::Compression::Fastest);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[255, 64, 0]).unwrap();
+    writer.finish().unwrap();
+
+    Report {
+        id: "d".repeat(32),
+        message: "<private> A note from the menu.".to_owned(),
+        context: Context::Menu(MenuContext {
+            version: "0.17.0".to_owned(),
+            protocol_version: PROTOCOL_VERSION,
+            platform: "web".to_owned(),
+            mode: MenuMode::MainMenu,
+        }),
+        screenshot: Some(STANDARD.encode(png)),
+    }
+}
+
+#[tokio::test]
+async fn feedback_checks_the_image_and_preserves_the_original_metadata_limit() {
+    use protocol::feedback::{MAX_METADATA_BYTES, PATH};
+
+    let server = start(quick()).await;
+    let addr = server.addr;
+    let mut report = menu_feedback();
+    let good = serde_json::to_string(&report).unwrap();
+    assert_eq!(stats_json(addr, "POST", PATH, &[], &good).await.0, 503);
+    let oversized = format!("{}{good}", " ".repeat(MAX_METADATA_BYTES));
+    assert_eq!(stats_json(addr, "POST", PATH, &[], &oversized).await.0, 413);
+    report.screenshot = Some("bm90IHBuZw==".to_owned());
+    let bad = serde_json::to_string(&report).unwrap();
+    let (status, _, refusal) = stats_json(addr, "POST", PATH, &[], &bad).await;
+    assert_eq!(status, 400);
+    assert!(!refusal.to_string().contains(&report.message));
+    assert_eq!(
+        exchange(addr, "GET", "/stats/api/feedback", &[], &[])
+            .await
+            .0,
+        404
+    );
+    server.stop.send(()).unwrap();
+}
+
+#[tokio::test]
+async fn feedback_reads_require_stats_auth_before_looking_for_a_report() {
+    let server = start(Config {
+        database_url: Some(NO_DATABASE.to_owned()),
+        stats_token: Some(STATS_TOKEN.to_owned()),
+        ..quick()
+    })
+    .await;
+    for path in [
+        "/stats/api/feedback",
+        "/stats/api/feedback/invalid/screenshot",
+    ] {
+        let (status, head, _) = stats_json(server.addr, "GET", path, &[], "").await;
+        assert_eq!(status, 401);
+        assert_eq!(header_line(&head, "cache-control"), Some("no-store"));
+        assert!(!header_has(&head, "access-control-allow-origin"));
+        let wrong = [("Authorization", "Bearer a-player-key")];
+        assert_eq!(
+            stats_json(server.addr, "GET", path, &wrong, "").await.0,
+            401
+        );
+    }
+    server.stop.send(()).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
+async fn feedback_inbox_preserves_legacy_rows_and_fetches_an_attachment_only_on_demand() {
+    use protocol::feedback::PATH;
+    const INBOX: &str = "/stats/api/feedback";
+    let scratch = Scratch::new("inbox").await;
+    let legacy = feedback_fixture();
+    let pool = scratch.pool().await;
+    scratch
+        .run(
+            "CREATE TABLE player_feedback (
+                id TEXT PRIMARY KEY, received_at TIMESTAMPTZ DEFAULT now(),
+                message TEXT NOT NULL, context JSONB NOT NULL
+            )"
+            .to_owned(),
+        )
+        .await;
+    sqlx::query(
+        "INSERT INTO player_feedback (id, received_at, message, context)
+         VALUES ($1, to_timestamp(1), $2, $3::jsonb)",
+    )
+    .bind(&legacy.id)
+    .bind(&legacy.message)
+    .bind(serde_json::to_string(&legacy.context).unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let server = start_keeping(&scratch).await;
+    let addr = server.addr;
+    timeout(PATIENCE, async {
+        while sqlx::query("SELECT screenshot FROM player_feedback LIMIT 0")
+            .execute(&pool)
+            .await
+            .is_err()
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the server upgrades the feedback table");
+
+    let mut report = menu_feedback();
+    let good = serde_json::to_string(&report).unwrap();
+    for _ in 0..2 {
+        let (status, _, receipt) = stats_json(addr, "POST", PATH, &[], &good).await;
+        assert_eq!(status, 200);
+        assert_eq!(receipt, serde_json::json!({ "id": report.id }));
+    }
+    let screenshot = report.screenshot.take().unwrap();
+    let changed = serde_json::to_string(&report).unwrap();
+    assert_eq!(stats_json(addr, "POST", PATH, &[], &changed).await.0, 409);
+
+    let login = serde_json::json!({ "token": STATS_TOKEN }).to_string();
+    let (_, head, _) = stats_json(
+        addr,
+        "POST",
+        "/stats/api/auth/login",
+        &[("Content-Type", "application/json")],
+        &login,
+    )
+    .await;
+    let cookie = header_line(&head, "set-cookie")
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap();
+    let auth = [("Cookie", cookie)];
+    let picture = format!("{INBOX}/{}/screenshot", report.id);
+    for path in [INBOX, &picture] {
+        assert_eq!(stats_json(addr, "GET", path, &[], "").await.0, 401);
+    }
+    let (status, head, page) =
+        stats_json(addr, "GET", &format!("{INBOX}?limit=1"), &auth, "").await;
+    assert_eq!(status, 200);
+    assert_eq!(header_line(&head, "cache-control"), Some("no-store"));
+    assert_eq!(page["total"], 2);
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    let first = &page["items"][0];
+    assert_eq!(first["id"], report.id);
+    assert_eq!(first["message"], report.message);
+    assert_eq!(first["context"]["mode"], "main_menu");
+    assert_eq!(first["has_screenshot"], true);
+    assert!(!page.to_string().contains(&screenshot));
+    let (_, _, page) = stats_json(addr, "GET", &format!("{INBOX}?offset=1"), &auth, "").await;
+    let second = &page["items"][0];
+    assert_eq!(second["id"], legacy.id);
+    assert_eq!(second["context"]["seed"], u64::MAX.to_string());
+    assert_eq!(second["context"]["selected"][0]["id"], "1");
+    assert_eq!(second["has_screenshot"], false);
+    let missing = format!("{INBOX}/{}/screenshot", legacy.id);
+    assert_eq!(stats_json(addr, "GET", &missing, &auth, "").await.0, 404);
+    let (status, head, body) = stats_json(addr, "GET", &picture, &auth, "").await;
+    assert_eq!(status, 200);
+    assert_eq!(header_line(&head, "cache-control"), Some("no-store"));
+    assert_eq!(body, serde_json::json!({ "screenshot": screenshot }));
+
+    let (status, csv) = request(addr, "GET", "/stats/events.csv", &auth, "").await;
+    assert!(status.contains("200"));
+    assert!(!csv.contains(&report.message) && !csv.contains(&screenshot));
+    assert_eq!(scratch.number("SELECT COUNT(*) FROM events").await, 0);
     server.stop.send(()).unwrap();
     pool.close().await;
     scratch.remove().await;

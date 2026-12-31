@@ -20,6 +20,7 @@ import {
 import { FilterProvider } from '@/lib/filters'
 import { AccountDetailPage } from '@/pages/account-detail'
 import { AccountsPage } from '@/pages/accounts'
+import { FeedbackPage } from '@/pages/feedback'
 import { GameplayPage } from '@/pages/gameplay'
 import { LivePage } from '@/pages/live'
 import { MatchDetailPage } from '@/pages/match-detail'
@@ -118,6 +119,7 @@ function AuthenticatedApp() {
           <Route path="matches/:id" element={<MatchDetailPage />} />
           <Route path="accounts" element={<AccountsPage />} />
           <Route path="accounts/:id" element={<AccountDetailPage />} />
+          <Route path="feedback" element={<FeedbackPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
