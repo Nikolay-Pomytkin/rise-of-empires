@@ -1179,8 +1179,6 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
     # atlas. Wide thrusts fit at higher resolution in 9 × 16, while overhead
     # cuts and raised pikes need the extra height per cell.
     if key == "citizen" or key.startswith("citizen_"):
-        anims["idle"] = 12
-        extra["idle"] = {"fps": 12.0, "columns": 12}
         for action in ("mine", "sow", "reap", "saw", "hammer", "chop"):
             anims[action] = 18
             extra[action] = {"columns": 12}
@@ -1205,11 +1203,16 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
     if key in MELEE_FOOT:
         anims["attack"] = 18
         extra["attack"] = {"columns": 12 if key in ("infantry_japanese", "infantry_spanish") else 9}
-    # Preserve each loop's duration while sampling the hands more often.
-    # The cart is wider than it is tall, so give it wider atlas cells.
-    if key == "caravan":
+    # Keep the original beat: a second for soldiers, a second and a
+    # half for ships and traders. Wide land rigs get wider cells.
+    if "sail" in anims:
+        anims["idle"] = 18
+        extra["idle"] = {"fps": 12.0, "columns": 12}
+    elif "walk" in anims:
+        trader = key.startswith(("merchant", "caravan"))
+        wide = key.startswith(("cavalry", "mounted_archer", "caravan", "catapult", "trebuchet"))
         anims["idle"] = 12
-        extra["idle"] = {"fps": 8.0, "columns": 8}
+        extra["idle"] = {"fps": 8.0 if trader else 12.0, "columns": 8 if wide else 12}
     if "fish" in anims:
         anims["fish"] = 18
         extra["fish"] = {"fps": 11.25, "columns": 12}
