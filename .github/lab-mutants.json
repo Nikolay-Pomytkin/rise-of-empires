@@ -1,0 +1,65 @@
+[
+  {
+    "name": "Skip the first pose when falling from aim",
+    "file": "client/src/presentation/casualties.rs",
+    "old": "FALL + step",
+    "new": "FALL + step + 1",
+    "tests": "client presentation::casualties::"
+  },
+  {
+    "name": "Restore the old rate for warship_ancient",
+    "file": "client/assets/data/art.roe",
+    "old": "sheet: \"sprites/units/warship_ancient_{anim}_{layer}.png\",\n            silhouette: true,\n            density: Some(2.2326),\n            footprint: 240.0,\n            directions: 8,\n            animations: {\n                \"idle\": (frames: 18, fps: 12.0, frame: (170, 131), anchor: (84.96, 42.73), density: Some(1.150562), columns: Some(12)),",
+    "new": "sheet: \"sprites/units/warship_ancient_{anim}_{layer}.png\",\n            silhouette: true,\n            density: Some(2.2326),\n            footprint: 240.0,\n            directions: 8,\n            animations: {\n                sheet: \"sprites/units/warship_ancient_{anim}_{layer}.png\",\n            silhouette: true,\n            density: Some(2.2326),\n            footprint: 240.0,\n            directions: 8,\n            animations: {\n                sheet: \"sprites/units/warship_ancient_{anim}_{layer}.png\",\n            silhouette: true,\n            density: Some(2.2326),\n            footprint: 240.0,\n            directions: 8,\n            animations: {\n                sheet: \"sprites/units/warship_ancient_{anim}_{layer}.png\",\n            silhouette: true,\n            density: Some(2.2326),\n            footprint: 240.0,\n            directions: 8,\n            animations: {\n                \"idle\": (frames: 18, fps: 6.0, frame: (170, 131), anchor: (84.96, 42.73), density: Some(1.150562), columns: Some(12)),",
+    "tests": "client idles_keep_their_period_on_land_and_at_sea"
+  },
+  {
+    "name": "Restore the old rate for merchant",
+    "file": "client/assets/data/art.roe",
+    "old": "sheet: \"sprites/units/merchant_{anim}_{layer}.png\",\n            silhouette: true,\n            footprint: 103.9,\n            directions: 8,\n            animations: {\n                \"idle\": (frames: 12, fps: 8.0, frame: (170, 179), anchor: (49.65, 27.02), density: Some(2.534653)),",
+    "new": "sheet: \"sprites/units/merchant_{anim}_{layer}.png\",\n            silhouette: true,\n            footprint: 103.9,\n            directions: 8,\n            animations: {\n                sheet: \"sprites/units/merchant_{anim}_{layer}.png\",\n            silhouette: true,\n            footprint: 103.9,\n            directions: 8,\n            animations: {\n                sheet: \"sprites/units/merchant_{anim}_{layer}.png\",\n            silhouette: true,\n            footprint: 103.9,\n            directions: 8,\n            animations: {\n                sheet: \"sprites/units/merchant_{anim}_{layer}.png\",\n            silhouette: true,\n            footprint: 103.9,\n            directions: 8,\n            animations: {\n                \"idle\": (frames: 12, fps: 6.0, frame: (170, 179), anchor: (49.65, 27.02), density: Some(2.534653)),",
+    "tests": "client idles_keep_their_period_on_land_and_at_sea"
+  },
+  {
+    "name": "Restore the old rate for infantry_asian_ancient",
+    "file": "client/assets/data/art.roe",
+    "old": "sheet: \"sprites/units/infantry_asian_ancient_{anim}_{layer}.png\",\n            silhouette: true,\n            density: Some(1.8242),\n            footprint: 56.1,\n            directions: 8,\n            animations: {\n                \"attack\": (frames: 18, fps: 27.0, frame: (207, 128), anchor: (91.86, 37.74), density: Some(1.31058), columns: Some(9)),\n                \"idle\": (frames: 12, fps: 12.0, frame: (170, 185), anchor: (44.36, 15.65), density: Some(2.197425)),",
+    "new": "sheet: \"sprites/units/infantry_asian_ancient_{anim}_{layer}.png\",\n            silhouette: true,\n            density: Some(1.8242),\n            footprint: 56.1,\n            directions: 8,\n            animations: {\n                \"attack\": (frames: 18, fps: 27.0, frame: (207, 128), anchor: (91.86, 37.74), density: Some(1.31058), columns: Some(9)),\n                sheet: \"sprites/units/infantry_asian_ancient_{anim}_{layer}.png\",\n            silhouette: true,\n            density: Some(1.8242),\n            footprint: 56.1,\n            directions: 8,\n            animations: {\n                \"attack\": (frames: 18, fps: 27.0, frame: (207, 128), anchor: (91.86, 37.74), density: Some(1.31058), columns: Some(9)),\n                sheet: \"sprites/units/infantry_asian_ancient_{anim}_{layer}.png\",\n            silhouette: true,\n            density: Some(1.8242),\n            footprint: 56.1,\n            directions: 8,\n            animations: {\n                \"attack\": (frames: 18, fps: 27.0, frame: (207, 128), anchor: (91.86, 37.74), density: Some(1.31058), columns: Some(9)),\n                sheet: \"sprites/units/infantry_asian_ancient_{anim}_{layer}.png\",\n            silhouette: true,\n            density: Some(1.8242),\n            footprint: 56.1,\n            directions: 8,\n            animations: {\n                \"attack\": (frames: 18, fps: 27.0, frame: (207, 128), anchor: (91.86, 37.74), density: Some(1.31058), columns: Some(9)),\n                \"idle\": (frames: 12, fps: 6.0, frame: (170, 185), anchor: (44.36, 15.65), density: Some(2.197425)),",
+    "tests": "client idles_keep_their_period_on_land_and_at_sea"
+  },
+  {
+    "name": "Keep a fall at its old speed",
+    "file": "client/assets/data/falls.json",
+    "old": "{\n  \"sprites/units/archer_{anim}_{layer}.png\": {\n    \"frames\": 15,\n    \"fps\": 26.0,",
+    "new": "{\n  \"sprites/units/archer_{anim}_{layer}.png\": {\n    \"frames\": 15,\n    \"fps\": 13.0,",
+    "tests": "client falls_reach_the_ground_on_the_same_beat"
+  },
+  {
+    "name": "Bury the rebound beneath standing units",
+    "file": "client/src/presentation/casualties.rs",
+    "old": "if step == last {",
+    "new": "if step + 1 >= last {",
+    "tests": "client presentation::casualties::"
+  },
+  {
+    "name": "Hold poses for two ticks at farm_pigs",
+    "file": "client/assets/activity/clips.json",
+    "old": "  \"farm_pigs\": [{\"image\": \"farm_pigs\", \"cell\": [263, 147], \"columns\": 5, \"frames\": 48, \"ticks\": 48, \"center\": [1.75, 2.75], \"size\": [131.5, 73.5]}],",
+    "new": "  \"farm_pigs\": [{\"image\": \"farm_pigs\", \"cell\": [263, 147], \"columns\": 5, \"frames\": 24, \"ticks\": 48, \"center\": [1.75, 2.75], \"size\": [131.5, 73.5]}],",
+    "tests": "client animation_cells_loop_without_spilling_into_the_gutter"
+  },
+  {
+    "name": "Hold poses for two ticks at stable",
+    "file": "client/assets/activity/clips.json",
+    "old": "  \"stable\": [{\"image\": \"stable\", \"cell\": [182, 136], \"columns\": 11, \"frames\": 144, \"ticks\": 144, \"center\": [21.5, 6.25], \"size\": [92.0, 68.5]}],",
+    "new": "  \"stable\": [{\"image\": \"stable\", \"cell\": [182, 136], \"columns\": 11, \"frames\": 72, \"ticks\": 144, \"center\": [21.5, 6.25], \"size\": [92.0, 68.5]}],",
+    "tests": "client animation_cells_loop_without_spilling_into_the_gutter"
+  },
+  {
+    "name": "Hold poses for two ticks at market",
+    "file": "client/assets/activity/clips.json",
+    "old": "  \"market\": [{\"image\": \"market\", \"cell\": [146, 136], \"columns\": 10, \"frames\": 112, \"ticks\": 112, \"center\": [59.5, 15.5], \"size\": [73.0, 68.0]}],",
+    "new": "  \"market\": [{\"image\": \"market\", \"cell\": [146, 136], \"columns\": 10, \"frames\": 56, \"ticks\": 112, \"center\": [59.5, 15.5], \"size\": [73.0, 68.0]}],",
+    "tests": "client animation_cells_loop_without_spilling_into_the_gutter"
+  }
+]

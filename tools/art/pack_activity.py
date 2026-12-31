@@ -25,9 +25,9 @@ RENDERED = 4
 ALPHA_BOOST = 1.16
 
 
-def pen_palette(atlas):
+def activity_palette(atlas):
     """Share a palette across the clip. Quantize the soft edge separately
-    so the moving pigs always cover the original ones completely."""
+    so opaque parts keep covering the static pose painted on the lot."""
     pack = runpy.run_path(str(Path(post.REPO) / "scripts/pack-units.py"))
     rgba = np.asarray(atlas)
     alpha = rgba[:, :, 3]
@@ -45,13 +45,26 @@ def sheet(name, frames, ticks):
     count = len(frames)
     dx, dy = w + 2 * GUTTER, h + 2 * GUTTER
     columns = round(sqrt(count * dy / dx))
+    if name.startswith("stable") and max(columns * dx, ceil(count / columns) * dy) > 2048:
+        # A few paddocks are two texels too wide for eleven columns.
+        # Keep the full sweep and its world footprint. Pick the grid
+        # that preserves the most detail, including all four gutters.
+        def scale(cols):
+            return min((2048 // cols - 2 * GUTTER) / w, (2048 // ceil(count / cols) - 2 * GUTTER) / h)
+
+        columns = max(range(1, count + 1), key=scale)
+        ratio = min(1.0, scale(columns))
+        w, h = round(w * ratio), round(h * ratio)
+        dx, dy = w + 2 * GUTTER, h + 2 * GUTTER
     rows = ceil(count / columns)
     assert max(columns * dx, rows * dy) <= 2048
     atlas = Image.new("RGBA", (dx * columns, dy * rows))
     for i, frame in enumerate(frames):
+        if frame.size != (w, h):
+            frame = frame.resize((w, h), Image.Resampling.LANCZOS)
         atlas.paste(frame, (i % columns * dx + GUTTER, i // columns * dy + GUTTER))
-    if name.startswith("farm_pigs"):
-        atlas = pen_palette(atlas)
+    if name.startswith(("farm_pigs", "market", "stable")):
+        atlas = activity_palette(atlas)
     atlas.save(OUTPUT / (name + ".png"))
     return dict(image=name, cell=[w, h], columns=columns, frames=count, ticks=ticks)
 

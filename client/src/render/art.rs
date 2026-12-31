@@ -4518,7 +4518,7 @@ mod tests {
                     assert_eq!(rig.fall.is_some(), falls, "{key}");
                     if let Some(fall) = &rig.fall {
                         let kneels = model == shared::SignatureArt::LegionGunner;
-                        assert_eq!(fall.frames, if kneels { 12 } else { 8 }, "{key}");
+                        assert_eq!(fall.frames, if kneels { 22 } else { 15 }, "{key}");
                     }
                     assert!(distinct.insert(attack.layers.base.id()));
                 }
@@ -4558,7 +4558,7 @@ mod tests {
                     let kneels = kind == UnitType::Archer && tier >= crate::arrows::FIREARMS_TIER;
                     assert_eq!(
                         (fall.frames, fall.directions),
-                        (if kneels { 12 } else { 8 }, Some(8))
+                        (if kneels { 22 } else { 15 }, Some(8))
                     );
                     clip_extent(fall, 8).unwrap();
                 }
@@ -4607,6 +4607,33 @@ mod tests {
     }
 
     #[test]
+    fn idles_keep_their_period_on_land_and_at_sea() {
+        let manifest: Manifest = ron::from_str(MANIFEST).unwrap();
+        for (key, look) in &manifest.units {
+            if look.animations.contains_key("sail") {
+                check_action_clip(look, "idle", 18, 12.0);
+            } else if look.animations.contains_key("walk") {
+                let trader = key.starts_with("merchant") || key.starts_with("caravan");
+                check_action_clip(look, "idle", 12, if trader { 8.0 } else { 12.0 });
+            }
+        }
+    }
+
+    #[test]
+    fn falls_reach_the_ground_on_the_same_beat_in_every_heading() {
+        for (key, fall) in casualty_clips() {
+            assert_eq!(fall.fps, 26.0, "{key}");
+            assert_eq!(fall.directions, Some(8), "{key}");
+            let grid = clip_grid(fall, 8).unwrap();
+            assert!(
+                matches!((fall.frames, grid), (15, (10, 12)) | (22, (11, 16))),
+                "{key}"
+            );
+            clip_extent(fall, 8).unwrap();
+        }
+    }
+
+    #[test]
     fn crews_keep_their_work_rhythm_and_the_cart_keeps_its_stride() {
         let manifest: Manifest = ron::from_str(MANIFEST).unwrap();
         for look in std::iter::once(&manifest.citizen)
@@ -4650,7 +4677,7 @@ mod tests {
         assert!(
             matches!(
                 (frames, grid),
-                (8, (8, 8)) | (12, (12, 8)) | (16, (8, 16)) | (18, (12, 12) | (9, 16))
+                (8, (8, 8)) | (12, (12, 8) | (8, 12)) | (16, (8, 16)) | (18, (12, 12) | (9, 16))
             ),
             "{path} {grid:?}"
         );

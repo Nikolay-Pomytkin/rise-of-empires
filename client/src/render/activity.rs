@@ -570,10 +570,20 @@ mod tests {
     fn animation_cells_loop_without_spilling_into_the_gutter() {
         for (name, clips) in catalog() {
             assert!(!clips.is_empty(), "{name}");
-            if name.starts_with("barracks") {
+            // A pose each tick, with the original loop lengths. Other
+            // insets, such as the windsocks, may hold a pose for longer.
+            let cycle = [
+                ("barracks", drill::FRAMES),
+                ("farm_pigs", 48),
+                ("market", 112),
+                ("stable", 144),
+            ]
+            .into_iter()
+            .find_map(|(kind, ticks)| name.starts_with(kind).then_some(ticks));
+            if let Some(ticks) = cycle {
                 assert_eq!(clips.len(), 1);
-                assert_eq!(clips[0].frames, drill::FRAMES);
-                assert_eq!(clips[0].ticks, drill::FRAMES);
+                assert_eq!(clips[0].frames, ticks, "{name}");
+                assert_eq!(clips[0].ticks, ticks, "{name}");
             }
             for clip in clips {
                 assert!(clip.columns > 0 && clip.ticks >= clip.frames && clip.frames > 1);

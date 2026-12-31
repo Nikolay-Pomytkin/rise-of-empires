@@ -26,9 +26,12 @@ Infantry and the archer line have regional uniforms in all four eras. Horsemen, 
 
 Each empire has an [earlier signature unit](reviews/signature-units/) and a [Modern Age signature unit](reviews/modern-signatures/). Where they belong to different lines, keep the earlier one in service while researching the other. Compare the same line on two teams, advance the age, then research the next upgrade. Only the upgrade should replace the model. Its training card, selection portrait, team colour and falling pose should agree with the unit on the field.
 
-A fall is an eight-frame, eight-heading clip with separate base and team layers. Select `fall` in the roster viewer to inspect it. The client plays it once, then holds the last pose on the ground. Falling units lose picking, bars and occlusion overlays immediately. Ships and embarked units sink using their last displayed atlas cell. Vehicles leave a smoking wreck.
+Each fall has 15 poses in eight directions, with separate base and team layers. Select `fall` in the roster viewer to inspect it. For kneeling gunners, compare `fall from aim` with the standing fall. The first seven poses differ, then both end on the same beat. The client plays it once, then holds the last pose on the ground. Falling units lose picking, bars and occlusion overlays immediately. Ships and embarked units sink using their last displayed atlas cell. Vehicles leave a smoking wreck.
 
 ## Check in a match
+
+- Watch resting infantry turn their heads and breathe. Compare a mounted unit waiting on land with a ship sitting at anchor. Their idle loops have 12 and 18 poses respectively.
+- Inspect a horse behind its stable fence, a worker at a market stall and the pigs in a farm pen. Each should move on every match tick, with no jump at the loop boundary.
 
 - On open ground a citizen travels 2.625 tiles per second. The same distance gives the same pose at any speed. Check the transition onto a road, a turn across the heading seam and an order to work midway through a stride.
 - Pick a rider and watch a diagonal pair of hooves. When the unit embarks, only the rowing clip should remain. Check that both hands follow the handles when the rower leans back, and the blades lift at rest. Siege units use the shared transport on water.

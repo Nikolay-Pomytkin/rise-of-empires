@@ -1,0 +1,9 @@
+client/src/presentation.rs
+client/src/presentation/arrivals.rs
+client/src/presentation/casualties.rs
+client/src/presentation/idle.rs
+client/src/presentation/land_motion.rs
+client/src/presentation/naval.rs
+client/src/presentation/naval/tests.rs
+client/src/render/activity.rs
+client/src/render/art.rs
