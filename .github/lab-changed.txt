@@ -1,0 +1,9 @@
+client/src/conquest.rs
+client/src/conquest/atlas.rs
+client/src/conquest/atlas/chart.rs
+client/src/conquest/atlas/symbols.rs
+client/src/conquest/chart.rs
+client/src/conquest/chart/setup.rs
+client/src/conquest/chart/table.rs
+client/src/conquest/routes.rs
+client/src/conquest/tests.rs

@@ -1,0 +1,4 @@
+[
+{"name":"Flatten the preview","file":"client/src/conquest/atlas/chart.rs","old":"self.from + self.delta * t + self.bend * (4. * t * (1. - t))","new":"self.from + self.delta * t + self.bend * 0.","tests":"client only_an_army_press_previews_one_curved_route_under_the_pointer"},
+{"name":"Select the first army automatically","file":"client/src/conquest.rs","old":"self.source = None;","new":"self.source = Some(self.selected.clone());","tests":"client only_an_army_press_previews_one_curved_route_under_the_pointer"}
+]
