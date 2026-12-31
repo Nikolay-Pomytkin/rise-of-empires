@@ -367,7 +367,9 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
         'use strict';
         // A page can come back, including from the back/forward cache.
         // Send at most the saved progress sample, never a match end.
+        window.addEventListener('pageshow', () => { window.__riseUnloading = false; });
         window.addEventListener('pagehide', event => {
+            window.__riseUnloading = !event.persisted;
             if (event.persisted || !navigator.sendBeacon) return;
             const snap = window.__riseTelemetryUnload;
             if (currentMatch()) {
@@ -583,7 +585,7 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
         // Keep a specific part failure visible even if WebAssembly reports
         // a generic compilation error afterwards.
         let downloadError;
-        let errorBeacons = 0;
+        const pageWarnings = new Set();
         let stopped = false;
         // A failed static import never reaches Trunk's startup handler.
         // A script element's error event only reaches us in capture.
@@ -591,39 +593,41 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
             const script = event.target;
             if (script?.tagName === 'SCRIPT' && script.type === 'module'
                 && script.textContent.includes('TrunkApplicationStarted')) {
-                showError('A game script failed to load. Reload to try again.');
+                showError('A game script failed to load. Reload to try again.', 'Game script failed to load');
             }
         }, true);
         window.addEventListener('TrunkApplicationStartupFailed', event => {
-            showError(event.detail?.error?.message || 'The game could not start. Reload to try again.');
+            showError(event.detail?.error?.message || 'The game could not start. Reload to try again.', 'Game initialization failed');
         });
         window.addEventListener('game-download-error', event => {
             downloadError = event.detail;
-            showError(downloadError);
+            showError(downloadError, 'Game download failed');
         });
         // The download begins before this script runs.
         if (window.gameDownload?.error) {
             downloadError = window.gameDownload.error;
-            showError(downloadError);
+            showError(downloadError, 'Game download failed');
         }
 
         window.addEventListener('error', (event) => {
             if (event.target !== window) return;
             console.error('Game error:', event.error);
-            // Without an error of its own it is the browser's remark (a
-            // resize it reports late, say), not something the game threw.
-            fail(event.message || 'An unexpected error occurred.', event.error, !event.error);
+            // An opaque script error can be unrelated to the game. Leave the
+            // loader running so a canvas or a specific failure can still win.
+            const warning = event.error ? null
+                : /^Script error\.?$/i.test(event.message) ? 'Script error.' : 'Browser warning';
+            fail(event.message || 'An unexpected error occurred.', event.error, warning, event.filename);
         });
 
         window.addEventListener('unhandledrejection', (event) => {
             if (document.getElementById('error-overlay').classList.contains('visible')) return;
             console.error('Unhandled promise rejection:', event.reason);
-            fail(String(event.reason || 'An unexpected error occurred.'), event.reason, true);
+            fail(String(event.reason || 'An unexpected error occurred.'), event.reason, 'Unhandled promise rejection');
         });
 
         // The game draws with WebGL 2, and without it can only crash while
         // it starts.
-        if (!canDraw()) {
+        if (!canDraw() && !downloadError) {
             explain('No 3D graphics', "The game needs WebGL 2, your browser's 3D graphics, which is switched off or missing here. Turn on hardware acceleration in the browser's settings and start the browser again, or try another browser.");
             document.getElementById('error-desktop').hidden = false;
             beaconClientError('load', 'No WebGL 2');
@@ -634,6 +638,10 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
         // player's own (client/src/graphics_loss.rs).
         window.addEventListener('game-graphics-lost', event => {
             const why = "Your browser has stopped the game's 3D graphics. That can happen when the graphics driver restarts, or when the computer runs short of memory for them.";
+            if (event.detail === 'tutorial') {
+                explain('The graphics have stopped', why + ' Your tutorial is saved. Reload and choose “Rescued tutorial” in Play Game → Load Game to resume this step.');
+                return;
+            }
             if (event.detail === 'conquest') {
                 explain('The graphics have stopped', why + ' Your battle is saved. Reload and choose Continue under Conquest.');
                 return;
@@ -650,31 +658,44 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
             return Boolean(gl);
         }
 
-        // Something went wrong on the page. While the game loads, that is
-        // the end of it. Once it runs, what stops the game is, but not a
-        // `minor` failure around it: a request the browser turns down (the
-        // clipboard, full screen) must not cost anyone their match.
-        function fail(message, error, minor) {
+        // Injected scripts can report errors on the game page. Only trust
+        // the throw site. A later extension frame may just wrap our code.
+        function fromExtension(filename, error) {
+            const extension = /^(?:chrome|moz|safari(?:-web)?)-extension:\/\//i;
+            if (filename) return extension.test(filename);
+            try {
+                // Chrome uses "at name (url)" or "at url", Firefox and
+                // Safari use "name@url". Keep all stack details local.
+                const frame = error?.stack?.split('\n').find(line => /^\s*at |^[^@\s]*@/.test(line));
+                return extension.test(frame?.trim().replace(/^(?:at (?:async )?(?:[^(]+\()?|[^@]*@)/, ''));
+            } catch {
+                return false;
+            }
+        }
+
+        function fail(message, error, warning, filename) {
             const running = document.getElementById('loading').classList.contains('hidden');
             // The game's own words, if it had any (`telemetry::hook_panics`).
             const panic = window.__risePanic;
             const crash = panic || error instanceof WebAssembly.RuntimeError;
-            if (crash || (running && !minor)) {
+            if (!crash && fromExtension(filename, error)) return;
+            if (crash || (running && !warning)) {
                 explain('The game has stopped', 'It ran into an error it could not get past. Reload to start it again. If you were in a single-player match, choose Load Game under Play Game to carry on from the last autosave.', panic?.message || message);
                 if (!stopped && !panic?.reported) {
-                    beaconClientError(panic ? 'panic' : 'fatal', panic ? 'Rust panic' : 'The game stopped', currentMatch());
+                    const unloading = window.__riseUnloading === true;
+                    beaconClientError(unloading ? 'teardown' : panic ? 'panic' : 'fatal',
+                        panic ? 'Rust panic' : 'The game stopped', unloading ? null : currentMatch());
                 }
                 stopped = true;
-            } else if (running) {
-                beaconClientError('page', message);
+            } else if (running || warning === 'Script error.' || warning === 'Browser warning') {
+                beaconClientError('page', warning);
             } else {
-                showError(message);
+                showError(message, 'Page error during startup');
             }
         }
 
-        function showError(message) {
-            explain('Error', downloadError || message);
-            beaconClientError('load', downloadError || message);
+        function showError(message, summary) {
+            if (explain('Error', downloadError || message)) beaconClientError('load', summary);
         }
 
         // The first failure stays on screen: it is the cause of what
@@ -682,7 +703,7 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
         function explain(title, message, detail) {
             const overlay = document.getElementById('error-overlay');
             if (overlay.classList.contains('visible')) {
-                return;
+                return false;
             }
             clearInterval(checkLoading);
             retry.hidden = true;
@@ -693,6 +714,7 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
             words.textContent = detail || '';
             words.hidden = !detail;
             overlay.classList.add('visible');
+            return true;
         }
 
         function usageInstallId() {
@@ -712,41 +734,30 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
         }
 
         function beaconClientError(source, message, match = null) {
-            // Reserve one independent, single-shot beacon for a fatal error.
-            if ((!match && errorBeacons >= 3) || !navigator.sendBeacon) {
-                return;
-            }
+            if (!navigator.sendBeacon) return;
             const install = usageInstallId();
-            if (!install) {
-                return;
+            if (!install) return;
+            // The packager stamps the page before the game can run. A plain
+            // development build must wait for its own server address.
+            const version = document.documentElement.dataset.gameVersion;
+            if (!version && !window.__riseTelemetryUrl) return;
+            // Only fixed summaries leave the page. An entire burst of
+            // warnings can't use up a later load or fatal report.
+            if (source === 'page') {
+                if (pageWarnings.has(message) || pageWarnings.size >= 3) return;
+                pageWarnings.add(message);
             }
-            const clean = String(message || '')
-                .replace(/[\u0000-\u001f]/g, ' ')
-                .replace(/\s+/g, ' ')
-                .trim()
-                .slice(0, 200);
-            if (!clean) {
-                return;
-            }
-            const src = String(source || 'web')
-                .toLowerCase()
-                .replace(/[^a-z0-9_-]/g, '_')
-                .slice(0, 32);
-            if (!src) {
-                return;
-            }
-            errorBeacons += 1;
             const url = window.__riseTelemetryUrl || 'https://server.rise-of-empires.com/events';
             const body = JSON.stringify({
                 install,
                 session: match?.session ?? '0000000000000000',
-                version: match?.version ?? '0',
+                version: match?.version ?? version ?? currentMatch()?.version ?? 'dev',
                 number: match?.number,
                 device_hash: match?.device_hash,
                 platform: 'web',
                 kind: 'client_error',
-                source: src,
-                message: clean,
+                source,
+                message,
             });
             navigator.sendBeacon(url, body);
         }

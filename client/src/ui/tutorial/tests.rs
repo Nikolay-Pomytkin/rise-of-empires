@@ -506,9 +506,7 @@ fn a_town_is_the_same_whatever_the_slices_it_is_built_in() {
     }
 }
 
-/// From the menu's Start to the match, and back to the menu halfway.
-#[test]
-fn a_town_left_half_built_is_in_no_later_match() {
+fn tutorial_app() -> App {
     use crate::{presentation, session};
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
@@ -517,6 +515,7 @@ fn a_town_left_half_built_is_in_no_later_match() {
         .insert_non_send(SimSession::default())
         .insert_non_send(crate::save_load::PendingLoad::default())
         .init_resource::<GameSetupData>()
+        .init_resource::<Tutorial>()
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<session::MatchRoster>()
         .init_resource::<SelectionState>()
@@ -536,7 +535,62 @@ fn a_town_left_half_built_is_in_no_later_match() {
         .add_systems(OnEnter(GameState::InGame), session::begin_match)
         .add_systems(OnEnter(GameState::MainMenu), presentation::teardown_match);
     app.update();
+    app
+}
 
+#[test]
+fn a_rescued_town_continues_its_lesson_without_repeating_the_opening() {
+    use crate::save_load::{self, PendingLoad, SavedView};
+    let mut play = Play::start(0);
+    play.play_to(Goal::Placed(BuildingType::Mine));
+    let tick = play.session.tick();
+    let checkpoint = play.tutorial.checkpoint().unwrap();
+    let view = SavedView {
+        tutorial: Some(checkpoint),
+        selected: play.selected.clone(),
+        ..default()
+    };
+    let (header, mut body) = save_load::save_of(
+        "Rescued tutorial",
+        &mut play.session,
+        &setup(0),
+        &crate::session::MatchRoster::default(),
+        view,
+    )
+    .unwrap();
+    assert_eq!(header.format, save_load::TUTORIAL_FORMAT);
+    let text = save_load::write_text(&header, &body).unwrap();
+    let loaded = save_load::load(&text).unwrap();
+    let mut app = tutorial_app();
+    app.insert_resource(setup(0))
+        .insert_non_send(PendingLoad(Some(loaded)));
+    app.world_mut()
+        .resource_mut::<NextState<GameState>>()
+        .set(GameState::InGame);
+    app.update();
+    let session = app.world().non_send::<SimSession>();
+    assert!(session.loaded);
+    assert_eq!(session.tick(), tick);
+    let resumed = app.world().resource::<Tutorial>();
+    assert_eq!(resumed.checkpoint(), Some(checkpoint));
+    let progress = resumed.progress().unwrap();
+    assert_eq!(progress.skipped, progress.done);
+    assert!(progress.done > 0);
+    assert_eq!(resumed.goal(), Some(Goal::Placed(BuildingType::Mine)));
+    assert!(!resumed.holds());
+    assert!(resumed.seen.is_some());
+    body.view.tutorial.as_mut().unwrap().step = STEPS.len();
+    let invalid = save_load::write_text(&header, &body).unwrap();
+    assert!(matches!(
+        save_load::load(&invalid),
+        Err(save_load::LoadError::Damaged)
+    ));
+}
+
+/// From the menu's Start to the match, and back to the menu halfway.
+#[test]
+fn a_town_left_half_built_is_in_no_later_match() {
+    let mut app = tutorial_app();
     let go = |app: &mut App, to: GameState| {
         let mut next = app.world_mut().resource_mut::<NextState<GameState>>();
         next.set(to);

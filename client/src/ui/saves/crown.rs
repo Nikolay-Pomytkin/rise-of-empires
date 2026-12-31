@@ -2,7 +2,7 @@
 //! visible even with Large UI in a small window.
 
 use super::{clean_name, key_of, Action, Asking, SaveHeader, SaveReport, SavesMenu, SavesMode};
-use crate::save_load::{ago, FORMAT, NAME_CHARS, QUICK_SAVE, UNREADABLE};
+use crate::save_load::{ago, FORMAT, NAME_CHARS, QUICK_SAVE, TUTORIAL_FORMAT, UNREADABLE};
 use crate::ui::{
     play_menu::{
         frame::{action_button, button, notice, title},
@@ -380,7 +380,9 @@ impl Slot<'_> {
             let left = if align_right { right - g.size().x } else { x };
             p.galley(pos2(left, y + dy * s - g.size().y * 0.5), g, color);
         };
-        let special = if h.format != FORMAT {
+        let special = if h.format == TUTORIAL_FORMAT {
+            Some(("Tutorial", palette::BONUS))
+        } else if h.format != FORMAT {
             Some(("Incompatible", WARNING))
         } else if self.quick {
             // The file doesn't record whether Quick Save or the automatic

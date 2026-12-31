@@ -3110,6 +3110,7 @@ async fn gameplay_counts_drop_off_per_player_with_evidence_in_the_period() {
         interactions,
     };
     let panic = |number| Event::ClientError {
+        site: None,
         source: "panic".into(),
         message: "Rust panic".into(),
         number,
@@ -3154,6 +3155,7 @@ async fn gameplay_counts_drop_off_per_player_with_evidence_in_the_period() {
         match_progress(5, 0),
         panic(None), // An unlinked error cannot explain this match.
         Event::ClientError {
+            site: None,
             source: "ws_error".into(),
             message: "Disconnected".into(),
             number: None,
@@ -3705,9 +3707,16 @@ async fn stats_sql_accuracy_and_exclusions() {
             detail: String::new(),
         },
         Event::ClientError {
+            site: None,
             number: None,
             source: "webgl".to_owned(),
             message: "context lost".to_owned(),
+        },
+        Event::ClientError {
+            number: None,
+            source: "teardown".into(),
+            message: "Rust panic".into(),
+            site: Some("winit-web:683:69".into()),
         },
         match_start(
             1, "skirmish", "islands", 2, 1, "easy", "capital", "koreans", "sejong",
@@ -3792,6 +3801,17 @@ async fn stats_sql_accuracy_and_exclusions() {
             .any(|row| row["source"] == "webgl"),
         "{performance}"
     );
+    for section in ["client_errors_summary", "client_errors_recent"] {
+        assert!(
+            performance[section]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["source"] == "teardown"
+                    && row["message"] == "Rust panic · winit-web:683:69"),
+            "{performance}"
+        );
+    }
     assert!(
         performance["by_gpu"]
             .as_array()
@@ -3870,6 +3890,23 @@ async fn stats_sql_accuracy_and_exclusions() {
     assert_eq!(steps[8]["title"], "Build a library", "{tutorial}");
     assert_eq!(reached[..12], [2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 0]);
 
+    // Nine loads and the graphics error above reach the alert threshold.
+    // Page warnings and the teardown panic stay visible only in Performance.
+    for source in std::iter::repeat_n("load", 9).chain(["page"]) {
+        keep_event(
+            &store,
+            now - 10,
+            &attr_install,
+            &session_hex('b'),
+            Event::ClientError {
+                source: source.into(),
+                message: "Test".into(),
+                number: None,
+                site: None,
+            },
+        )
+        .await;
+    }
     let players_of = |body: &serde_json::Value| {
         body["kpis"]["players"]["value"]
             .as_f64()
@@ -3884,6 +3921,15 @@ async fn stats_sql_accuracy_and_exclusions() {
     )
     .await;
     assert_eq!(status, 200, "{included}");
+    assert!(
+        included["alerts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|alert| alert["detail"] == "10 client errors in selected window"),
+        "{}",
+        included["alerts"]
+    );
     let included_n = players_of(&included);
 
     let ip_body = serde_json::json!({

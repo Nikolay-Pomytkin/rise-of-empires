@@ -230,6 +230,17 @@ export function formatReport(site, { wasm, size, count, sent }) {
   ].join("\n");
 }
 
+// Startup failures can happen before Rust publishes any telemetry context.
+// Use the same workspace version as CARGO_PKG_VERSION, even with unsplit WASM.
+export function stampGameVersion(site) {
+  const manifest = readFileSync(new URL("../Cargo.toml", import.meta.url), "utf8");
+  const version = manifest.match(/^version = "([\w.+-]+)"/m)?.[1];
+  const index = join(site, "play", "index.html");
+  const html = readFileSync(index, "utf8");
+  if (!version || !/<html\b/.test(html)) throw new Error("Could not stamp the game version in play/index.html");
+  writeFileSync(index, html.replace(/<html\b/, `<html data-game-version="${version}"`));
+}
+
 export function packageWasm(site, partMiB) {
   const dir = join(site, "play");
   const modules = readdirSync(dir).filter(name => name.endsWith(".wasm"));
@@ -301,6 +312,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.error("usage: node scripts/package-wasm.mjs <site-dir>");
     process.exit(1);
   }
+  stampGameVersion(site);
   const published = packageWasm(site, process.env.WASM_PART_MIB);
   published.sent = await pressWasm(site);
   checkSite(site);

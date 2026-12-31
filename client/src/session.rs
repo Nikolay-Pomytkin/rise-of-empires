@@ -1590,12 +1590,13 @@ pub fn begin_match(
     mut camera: ResMut<crate::camera::CameraHome>,
     mut autosave: ResMut<crate::save_load::Autosave>,
     mut pins: ResMut<crate::ui::Pins>,
-    (mut record, settings, console, mut replays, mut town): (
+    (mut record, settings, console, mut replays, mut town, mut tutorial): (
         ResMut<crate::history::MatchRecord>,
         Res<crate::settings::Settings>,
         Res<crate::ui::DevConsole>,
         ResMut<crate::replay::PendingReplay>,
         NonSendMut<crate::ui::tutorial::PendingTown>,
+        ResMut<crate::ui::Tutorial>,
     ),
     #[cfg(all(not(target_arch = "wasm32"), debug_assertions))] dev_capture: Option<
         Res<crate::dev_capture::DevCapture>,
@@ -1721,6 +1722,9 @@ pub fn begin_match(
         groups.resume(&view.groups);
         pins.resume(&view.pins);
         selection.select(view.selected.clone());
+        if let Some(lesson) = view.tutorial {
+            tutorial.resume(lesson, &session, &view.selected);
+        }
         camera.resume = view.camera;
         // The save it came from is as new as that: the autosave counts
         // from here.
