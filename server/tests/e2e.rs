@@ -839,6 +839,7 @@ async fn riverlands_and_the_hosts_opening_reach_the_match() {
     let (setup, _) = host.match_started().await;
     assert_eq!(setup.map, MapKind::Riverlands);
     assert_eq!(setup.opening, shared::Opening::Inland);
+    assert_eq!(setup.geography, shared::Geography::CURRENT);
 }
 
 #[tokio::test]

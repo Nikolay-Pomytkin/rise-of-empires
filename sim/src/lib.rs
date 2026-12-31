@@ -87,7 +87,7 @@ impl Default for SimPlugin {
             opening: shared::Opening::default(),
             players: 2,
             fair_starts: false,
-            geography: shared::Geography::Varied,
+            geography: shared::Geography::CURRENT,
         }
     }
 }

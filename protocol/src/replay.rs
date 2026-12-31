@@ -122,9 +122,11 @@ impl Replay {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, ReplayError> {
         let version = Self::version_of(bytes)
             .ok_or_else(|| ReplayError::Malformed("no replay header".to_owned()))?;
-        // 59 only adds a list of shots to snapshots, which a replay never
-        // stores. Keep the exception local to this pair of versions.
-        if version != crate::PROTOCOL_VERSION && (version, crate::PROTOCOL_VERSION) != (58, 59) {
+        // 59 added naval fire only to snapshots. 60 appends a generator
+        // variant, so both earlier versions still encode their original maps.
+        if version != crate::PROTOCOL_VERSION
+            && !matches!((version, crate::PROTOCOL_VERSION), (58 | 59, 60))
+        {
             return Err(ReplayError::OtherVersion(version));
         }
         let body =
@@ -300,7 +302,8 @@ mod tests {
 
     #[test]
     fn a_recording_before_naval_fire_still_checks_every_original_field() {
-        let current = replay();
+        let mut current = replay();
+        current.setup.geography = shared::Geography::Varied;
         let mut bytes = current.to_bytes();
         bytes[4..6].copy_from_slice(&58_u16.to_le_bytes());
         let old = Replay::from_bytes(&bytes).unwrap();
@@ -314,6 +317,10 @@ mod tests {
         });
         assert_eq!(old.checkpoint_hash(&world), recorded);
         assert_ne!(current.checkpoint_hash(&world), recorded);
+        bytes[4..6].copy_from_slice(&59_u16.to_le_bytes());
+        let naval = Replay::from_bytes(&bytes).unwrap();
+        assert_eq!(naval.setup.geography, shared::Geography::Varied);
+        assert_eq!(naval.checkpoint_hash(&world), world.compute_hash());
         world.sim_digest ^= 1;
         assert_ne!(old.checkpoint_hash(&world), recorded);
         bytes[4..6].copy_from_slice(&57_u16.to_le_bytes());

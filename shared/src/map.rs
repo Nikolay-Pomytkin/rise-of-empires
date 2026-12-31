@@ -86,12 +86,18 @@ mod openings;
 mod regions;
 mod waterways;
 
-/// The generator saved alongside the seed. Old games keep their exact coastlines.
+/// The generator saved alongside the seed. Old games keep their terrain and resources.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Geography {
     #[default]
     Original,
     Varied,
+    /// Varied terrain with the starting ridge at the capital's city limit.
+    CityMines,
+}
+
+impl Geography {
+    pub const CURRENT: Self = Self::CityMines;
 }
 
 fn original_downstream() -> [i32; 2] {
@@ -426,7 +432,7 @@ impl GameMap {
         opening: Opening,
         fair: bool,
     ) -> Self {
-        Self::with_geography(kind, seed, half, players, opening, fair, Geography::Varied)
+        Self::with_geography(kind, seed, half, players, opening, fair, Geography::CURRENT)
     }
 
     /// Replay an existing layout with the generator that first made it.
@@ -439,6 +445,12 @@ impl GameMap {
         fair: bool,
         geography: Geography,
     ) -> Self {
+        // Keep explicitly unbalanced layouts intact. A solo skirmish still
+        // gets a city mine even though it skips balancing between players.
+        let geography = match (geography, fair) {
+            (Geography::CityMines, false) => Geography::Varied,
+            _ => geography,
+        };
         let legacy = geography == Geography::Original;
         let opening = opening.resolve(seed);
         let half = half.max(1);

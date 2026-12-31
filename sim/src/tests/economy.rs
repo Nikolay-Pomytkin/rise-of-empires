@@ -216,25 +216,20 @@ fn every_opening_has_room_to_work_the_starting_resources() {
                         .filter(|n| ids.contains(&n.id))
                         .map(|n| (n.id, n.position[0], n.position[2]))
                         .collect();
-                    let mine = kind == BuildingType::Mine;
-                    if mine {
+                    if kind == BuildingType::Mine {
                         assert_eq!(nodes.len(), 6);
-                        // Initial territory includes only the foothill.
-                        let owned = runtime
-                            .nodes()
-                            .iter()
-                            .filter(|n| {
-                                n.resource == ResourceType::Stone
-                                    && runtime.territory().owner_at(n.position[0], n.position[2])
-                                        == Some(me)
-                            })
-                            .map(|n| n.id)
-                            .collect::<Vec<_>>();
-                        assert_eq!(owned, [layout.stone[0]], "{map:?} {opening:?} {me:?}");
+                        for &(id, x, z) in &nodes {
+                            assert_eq!(runtime.territory().owner_at(x, z), Some(me));
+                            assert_eq!(
+                                runtime.territory().city_at(me, x, z).is_some(),
+                                id == layout.stone[0],
+                                "{map:?} {opening:?} {me:?}"
+                            );
+                        }
                     }
-                    let works = sites(BORDER_RADIUS as i32).any(|(x, z)| {
+                    let works = sites(CITY_RADIUS as i32).any(|(x, z)| {
                         let (a, b) = (x as f32, z as f32);
-                        if (!mine && runtime.territory().city_at(me, a, b).is_none())
+                        if runtime.territory().city_at(me, a, b).is_none()
                             || nodes
                                 .iter()
                                 .filter(|&&(_, u, v)| distance(u, v, a, b) <= radius)
@@ -1466,9 +1461,8 @@ pub(super) fn me(runtime: &SimRuntime) -> &PlayerSnapshot {
 
 #[test]
 fn a_smelter_boosts_the_mines_in_its_city() {
-    // Open keeps a mountain near the town, inside the smelter's radius.
-    let mut runtime = SimRuntime::init_with_map(20, 12345, MapKind::Open);
-    let layout = runtime.bootstrap_skirmish();
+    // A solo match skips balancing, but gets the same city-edge mountain.
+    let (mut runtime, layout) = SimRuntime::start_skirmish(20, 12345, &SkirmishSetup::default());
     runtime.capture_snapshot();
     let (site, mine) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Mine);
     runtime.enqueue_commands(vec![command(

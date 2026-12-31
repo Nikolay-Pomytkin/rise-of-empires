@@ -208,7 +208,7 @@ pub struct SkirmishSetup {
     /// [`GameMap::for_match`]: crate::GameMap::for_match
     #[serde(default)]
     pub fair_starts: bool,
-    /// Which generator turns the seed into the terrain of this match.
+    /// Which generator places the terrain and resources of this match.
     /// Saves predating this field may already have fair starts.
     #[serde(default)]
     pub geography: Geography,
@@ -240,7 +240,7 @@ impl SkirmishSetup {
             requirements: true,
             goals: true,
             fair_starts: true,
-            geography: Geography::Varied,
+            geography: Geography::CURRENT,
         }
     }
 
@@ -374,6 +374,6 @@ mod tests {
         assert_eq!(old.geography, Geography::Original);
         let latest: SkirmishSetup = ron::from_str("(fair_starts: true)").unwrap();
         assert_eq!(latest.geography, Geography::Original);
-        assert_eq!(SkirmishSetup::default().geography, Geography::Varied);
+        assert_eq!(SkirmishSetup::default().geography, Geography::CityMines);
     }
 }

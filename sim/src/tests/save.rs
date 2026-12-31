@@ -70,6 +70,37 @@ fn a_restored_match_runs_on_as_the_saved_one_would_have() {
 }
 
 #[test]
+fn pre_city_mine_resources_still_match_saved_worlds() {
+    // World fingerprints recorded on 0.18.0. The first has fair starts
+    // with the previous generator, the second explicitly opts out.
+    for (map, rivals, fair_starts, geography, expected) in [
+        (
+            MapKind::TwinBays,
+            3,
+            true,
+            shared::Geography::Varied,
+            12_604_270_223_773_933_133,
+        ),
+        (
+            MapKind::Islands,
+            1,
+            false,
+            shared::Geography::CURRENT,
+            10_043_502_392_383_642_635,
+        ),
+    ] {
+        let game = SkirmishSetup {
+            geography,
+            fair_starts,
+            ..setup(map, rivals, AiDifficulty::Hard)
+        };
+        let (mut runtime, _) = SimRuntime::start_match(TICK_RATE, 7, &game);
+        runtime.step();
+        assert_eq!(runtime.save().unwrap().world, expected);
+    }
+}
+
+#[test]
 fn riverlands_keeps_the_same_random_opening_on_restore() {
     let mut game = setup(MapKind::Riverlands, 2, AiDifficulty::Easy);
     game.opening = shared::Opening::Random;

@@ -97,15 +97,17 @@ impl SimRuntime {
 
     /// Initialize the runtime on a specific kind of map.
     pub fn init_with_map(tick_rate: u32, rng_seed: u64, map: MapKind) -> Self {
-        let opening = shared::Opening::Waterside;
+        // bootstrap_skirmish spawns a single base. Use the same generation
+        // settings as a solo match, which still lays out two possible starts.
+        let setup = SkirmishSetup::default();
         Self::init_for_players(
             tick_rate,
             rng_seed,
             map,
-            2,
-            opening,
-            false,
-            shared::Geography::Varied,
+            setup.player_count(),
+            setup.opening,
+            setup.fair_starts,
+            setup.geography,
         )
     }
 

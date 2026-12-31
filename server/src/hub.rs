@@ -896,7 +896,7 @@ impl Hub {
             requirements: lobby.settings.requirements,
             goals: lobby.settings.goals,
             fair_starts: true,
-            geography: shared::Geography::Varied,
+            geography: shared::Geography::CURRENT,
             // Each human leads the empire and leader they chose, in seat
             // order (their player order); the sim deals the computers'.
             rulers: lobby
