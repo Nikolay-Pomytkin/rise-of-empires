@@ -73,6 +73,7 @@ def roster(assets):
             x, y = fall["anchor"]
             clips["fall"] = dict(path=f"{key}_fall", frames=fall["frames"], steps=1, fps=fall["fps"],
                                  w=w, h=h, x=x, y=y, density=fall["density"],
+                                 columns=fall.get("columns", fall["frames"]),
                                  rows=fall["directions"], stride=0)
         entries[key] = clips
     if missing := signatures.keys() - entries.keys():

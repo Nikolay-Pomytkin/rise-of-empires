@@ -330,7 +330,7 @@ mod tests {
             assert_eq!(body.image, fall.base);
             assert_eq!(
                 body.texture_atlas.as_ref().unwrap().index,
-                row * 12 + if ready { 8 } else { 0 }
+                row * 22 + if ready { 15 } else { 0 }
             );
         }
     }
