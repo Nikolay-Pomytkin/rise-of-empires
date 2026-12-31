@@ -5,6 +5,7 @@ import {
   BarChart3,
   Database,
   Gauge,
+  Inbox,
   LogOut,
   Menu,
   Radio,
@@ -14,7 +15,7 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import { NavLink, Outlet, useLocation } from 'react-router-dom'
+import { NavLink, Outlet, useLocation, useMatch } from 'react-router-dom'
 import { FilterBar } from '@/components/filter-bar'
 import { ModeToggle } from '@/components/mode-toggle'
 import { Badge } from '@/components/ui/badge'
@@ -57,6 +58,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: '/performance', label: 'Audience & Performance', icon: Gauge },
   { to: '/matches', label: 'Matches', icon: Activity },
   { to: '/accounts', label: 'Players & Accounts', icon: Users },
+  { to: '/feedback', label: 'Feedback', icon: Inbox },
 ]
 
 interface AppShellProps {
@@ -66,6 +68,7 @@ interface AppShellProps {
 
 export function AppShell({ onSignOut, dbReady }: AppShellProps) {
   const location = useLocation()
+  const inFeedback = useMatch('/feedback')
   const { exclusionsOpen, setExclusionsOpen } = useFilters()
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false)
 
@@ -285,7 +288,8 @@ export function AppShell({ onSignOut, dbReady }: AppShellProps) {
           <ModeToggle />
         </header>
 
-        <FilterBar meta={meta} />
+        {/* Manual feedback is independent of event filters and CSV export. */}
+        {!inFeedback && <FilterBar meta={meta} />}
 
         <main className="mx-auto w-full max-w-[1440px] min-w-0 flex-1 p-4 lg:p-6">
           <Outlet />

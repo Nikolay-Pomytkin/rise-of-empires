@@ -71,7 +71,7 @@ pub fn ui_pause_menu(
     mut campaign: ResMut<crate::conquest::Conquest>,
     mut next_state: ResMut<NextState<GameState>>,
     mut exit: MessageWriter<AppExit>,
-    mut menu_state: ResMut<PauseMenuState>,
+    (mut menu_state, mut feedback): (ResMut<PauseMenuState>, ResMut<super::feedback::Feedback>),
     mut saves: ResMut<super::SavesMenu>,
     mut save_events: MessageWriter<SaveGameEvent>,
     mut report: ResMut<SaveReport>,
@@ -87,6 +87,9 @@ pub fn ui_pause_menu(
     ),
     images: Res<Assets<Image>>,
 ) {
+    if feedback.open {
+        return;
+    }
     // A match on a server goes on behind this menu, and is the server's to
     // keep: there is nothing here to save or to load over it.
     if campaign.dialog_open() {
@@ -182,6 +185,7 @@ pub fn ui_pause_menu(
         Action::Save => saves.open_to_save(),
         Action::Load => saves.open_to_load(),
         Action::Settings => settings_menu.open = true,
+        Action::Feedback => feedback.show(),
         Action::Resign => menu_state.resigning = true,
         Action::Cancel => menu_state.resigning = false,
         Action::Confirm => {

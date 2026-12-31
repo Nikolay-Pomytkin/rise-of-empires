@@ -34,6 +34,7 @@ pub(super) enum Action {
     Exit,
     Cancel,
     Confirm,
+    Feedback,
 }
 
 impl Action {
@@ -45,6 +46,7 @@ impl Action {
             Self::Save => "Save Game",
             Self::Load => "Load Game",
             Self::Settings => "Settings",
+            Self::Feedback => "Feedback",
             Self::Resign | Self::Confirm => "Resign",
             Self::Leave if mode == Mode::Conquest => "Save & Leave",
             Self::Leave if mode == Mode::Replay => "Leave Replay",
@@ -78,7 +80,7 @@ struct Layout {
 impl Menu<'_> {
     fn layout(&self, screen: Rect) -> Layout {
         use Action::*;
-        let mut rows = Vec::with_capacity(8);
+        let mut rows = Vec::with_capacity(9);
         let mut y = HEADER;
         let mut add = |action, gap: f32, height: f32| {
             y += gap;
@@ -101,6 +103,7 @@ impl Menu<'_> {
             } else {
                 add(Settings, 9., 45.);
             }
+            add(Feedback, 0., 45.);
             if self.can_resign {
                 add(Resign, 25., 43.);
             }
@@ -112,7 +115,7 @@ impl Menu<'_> {
 
         let height = y + 16.;
         // Short windows lose vertical padding before the type shrinks.
-        let sy = ((screen.height() - 32.) / height).clamp(0.01, 1.);
+        let sy = ((screen.height() - 18.) / height).clamp(0.01, 1.);
         let scale = ((screen.width() - 20.) / WIDTH)
             .clamp(0.01, 1.)
             .min(sy * 1.08);
@@ -131,7 +134,7 @@ impl Menu<'_> {
         );
         let mut divider = None;
         for (action, rect) in &mut rows {
-            if *action == Settings {
+            if *action == Feedback {
                 divider = Some(map.transform_rect(Rect::from_min_size(
                     rect.left_bottom() + vec2(0., 10.),
                     vec2(rect.width(), 11.),
@@ -203,7 +206,11 @@ impl Menu<'_> {
                     paint.button(action, label, &response, enabled);
                     if matches!(
                         action,
-                        Action::Quick | Action::Save | Action::Load | Action::Resign
+                        Action::Quick
+                            | Action::Save
+                            | Action::Load
+                            | Action::Settings
+                            | Action::Resign
                     ) || (action == Action::Leave && self.desktop)
                     {
                         ui.painter().hline(
@@ -487,12 +494,24 @@ impl Paint<'_> {
             p.galley(start + vec2(0.55 * s, 0.), g.clone(), text);
         }
         p.galley(start, g, tint(text));
-        let glyph = if action == Confirm { Resign } else { action };
-        self.sprite(
-            Rect::from_center_size(pos2(icon_x, center.y), vec2(23., 23.) * s),
-            Rect::from_min_size(pos2(8. + 32. * glyph as u8 as f32, 488.), vec2(24., 24.)),
-            tint(icon),
-        );
+        if action == Feedback {
+            // Speech bubble in the same gold line as the sheet icons.
+            let at = pos2(icon_x, center.y);
+            let line = Stroke::new(1.7 * s, icon);
+            let bubble = Rect::from_center_size(at - vec2(0., 2.) * s, vec2(20., 14.) * s);
+            p.rect_stroke(bubble, 3., line, egui::StrokeKind::Middle);
+            p.line_segment([at + vec2(-2., 5.) * s, at + vec2(-6., 9.) * s], line);
+            for x in [-5., 0., 5.] {
+                p.circle_filled(at + vec2(x, -2.) * s, 1.2 * s, icon);
+            }
+        } else {
+            let glyph = if action == Confirm { Resign } else { action };
+            self.sprite(
+                Rect::from_center_size(pos2(icon_x, center.y), vec2(23., 23.) * s),
+                Rect::from_min_size(pos2(8. + 32. * glyph as u8 as f32, 488.), vec2(24., 24.)),
+                tint(icon),
+            );
+        }
         if action == Resume {
             let color = text.gamma_multiply(0.8);
             let key = Rect::from_center_size(center + vec2(128. * s, 0.), vec2(40., 25.) * s);
@@ -504,7 +523,7 @@ impl Paint<'_> {
                 FontId::proportional(16. * s),
                 text,
             );
-        } else if matches!(action, Save | Load | Settings) {
+        } else if matches!(action, Save | Load | Settings | Feedback) {
             let at = pos2(r.right() - 25. * s, center.y);
             p.add(egui::Shape::line(
                 vec![
@@ -595,25 +614,25 @@ mod tests {
         };
         assert_eq!(
             actions(&menu(Mode::Single, true)),
-            [Resume, Quick, Save, Load, Settings, Resign, Leave, Exit]
+            [Resume, Quick, Save, Load, Settings, Feedback, Resign, Leave, Exit]
         );
         assert_eq!(
             actions(&menu(Mode::Conquest, false)),
-            [Resume, Quick, Save, Load, Settings, Resign, Leave]
+            [Resume, Quick, Save, Load, Settings, Feedback, Resign, Leave]
         );
         assert_eq!(Leave.label(Mode::Conquest), "Save & Leave");
         assert_eq!(
             actions(&menu(Mode::Replay, false)),
-            [Resume, Settings, Leave]
+            [Resume, Settings, Feedback, Leave]
         );
         let mut live = menu(Mode::Multiplayer, false);
-        assert_eq!(actions(&live), [Resume, Settings, Resign, Leave]);
+        assert_eq!(actions(&live), [Resume, Settings, Feedback, Resign, Leave]);
         live.can_resign = false;
-        assert_eq!(actions(&live), [Resume, Settings, Leave]);
+        assert_eq!(actions(&live), [Resume, Settings, Feedback, Leave]);
         let tutorial = menu(Mode::Tutorial, false);
         assert_eq!(
             actions(&tutorial),
-            [Resume, Quick, Save, Load, Settings, Leave]
+            [Resume, Quick, Save, Load, Settings, Feedback, Leave]
         );
         assert!(!tutorial.enabled(Quick) && !tutorial.enabled(Save) && tutorial.enabled(Load));
     }
@@ -717,6 +736,7 @@ mod tests {
             assert_eq!(frame(&ctx, menu, vec![button(true)]), None);
             frame(&ctx, menu, vec![button(false)])
         };
+        assert_eq!(click(&m, Action::Feedback), Some(Action::Feedback));
         assert_eq!(click(&m, Action::Resign), Some(Action::Resign));
         m.confirming = true;
         assert_eq!(click(&m, Action::Cancel), Some(Action::Cancel));

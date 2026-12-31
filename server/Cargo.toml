@@ -27,8 +27,11 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # certificate roots compiled in, for a database reached over the internet.
 serde_json = "1"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "tls-rustls-aws-lc-rs"] }
-# The stats page's password arrives in base64.
+# The stats page's password and optional feedback screenshots arrive in base64.
 base64 = "0.22"
+# Fully decode screenshots and require the exact length of the zlib stream.
+png = "0.18"
+flate2 = "1"
 # All that is kept of a copy of the game's key is its SHA-256.
 sha2 = "0.11"
 # Keep sign-in email requests on the same TLS provider as sqlx.

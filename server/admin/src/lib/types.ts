@@ -4,6 +4,54 @@ export interface AuthMeResponse {
   method?: 'cookie' | 'bearer' | 'basic'
 }
 
+interface FeedbackClient {
+  version: string
+  protocol_version: number
+  platform: string
+  mode: string
+}
+
+// The inbox API returns u64s as strings so operators can reproduce the map.
+export interface FeedbackMatch extends FeedbackClient {
+  seed: string
+  map: string
+  opening: string
+  opponents: number
+  difficulty: string
+  victory: string
+  requirements: boolean
+  goals: boolean
+  tick: string
+  tick_rate: number
+  age: string
+  ruler: { empire: string; leader: string } | null
+  resources: Record<string, number>
+  population: number
+  population_cap: number
+  camera: { grid: number[]; zoom: number } | null
+  selected: {
+    id: string
+    kind: Record<string, string>
+    owner: number | null
+    grid: number[]
+    health: number[] | null
+    construction: number | null
+  }[]
+}
+
+export interface FeedbackReport {
+  id: string
+  received_at: number
+  message: string
+  has_screenshot: boolean
+  context: FeedbackClient | FeedbackMatch
+}
+
+export interface FeedbackListResponse {
+  items: FeedbackReport[]
+  total: number
+}
+
 export interface StatsFilters {
   days: number
   from?: number

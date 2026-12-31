@@ -349,6 +349,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn escape_belongs_to_feedback_before_it_can_resume_the_match() {
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<crate::ui::Feedback>()
+            .init_resource::<crate::ui::SavesMenu>()
+            .init_resource::<crate::ui::PauseMenuState>()
+            .init_resource::<crate::settings::SettingsMenu>()
+            .init_resource::<NextState<GameState>>()
+            .add_systems(Update, handle_unpause_input);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+        app.world_mut().resource_mut::<crate::ui::Feedback>().open = true;
+        app.update();
+        assert!(matches!(
+            app.world().resource::<NextState<GameState>>(),
+            NextState::Unchanged
+        ));
+        app.world_mut().resource_mut::<crate::ui::Feedback>().open = false;
+        app.update();
+        assert!(matches!(
+            app.world().resource::<NextState<GameState>>(),
+            NextState::Pending(GameState::InGame)
+        ));
+    }
+
+    #[test]
     fn quick_battles_can_lead_every_empire_under_every_leader() {
         let empires = sim::load_empire_data();
         let mut seen = std::collections::BTreeSet::new();
@@ -623,6 +650,7 @@ pub(crate) fn handle_pause_input(
 }
 
 fn handle_unpause_input(
+    feedback: Option<Res<crate::ui::Feedback>>,
     report: Option<Res<crate::save_load::SaveReport>>,
     campaign: Option<Res<crate::conquest::Conquest>>,
     keyboard: Res<ButtonInput<KeyCode>>,
@@ -631,7 +659,10 @@ fn handle_unpause_input(
     mut pause_menu: ResMut<crate::ui::PauseMenuState>,
     mut next_state: ResMut<NextState<GameState>>,
 ) {
-    if !keyboard.just_pressed(KeyCode::Escape) || report.is_some_and(|r| r.loading) {
+    if !keyboard.just_pressed(KeyCode::Escape)
+        || report.is_some_and(|r| r.loading)
+        || feedback.is_some_and(|form| form.open)
+    {
         return;
     }
     // Asked whether to resign: Esc is "no".

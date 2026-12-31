@@ -114,11 +114,17 @@ Update the server first. Older servers ignore the optional support flag and reje
 
 ## Manual game feedback
 
-In a single-player match, open the console with `~` and enter `feedback Show a rally marker near the Town Center`. The game posts up to 2,000 UTF-8 bytes of text with a compact state sample to its configured game server. A saved report has a receipt ID. If delivery fails, `retry-feedback` resends the last report from the current game process with its original ID and context.
+Players can choose **Feedback** in the main menu or pause menu, including when usage reports are off. The single-player console still supports `feedback Show a rally marker near the Town Center` and `retry-feedback`. Both paths post to `/feedback` without an account key. The only successful response is a receipt containing the random report ID. Retrying reuses the original payload and ID. Reusing an ID with different text, context or image returns a conflict.
 
-The server adds `player_feedback` at startup when `DATABASE_URL` is configured. Its database role must be able to create the table and index. Use the existing browser `ALLOWED_ORIGINS` setting for the game's web origin. A missing or unavailable database returns an error. Writes use separate per-network and server-wide quotas and store the report ID, receipt time, text and state. Accounts, install IDs, and addresses are excluded from the row.
+**Stats & Admin → Feedback** lists private reports newest first. Open **Match details** for the game sample or **View screenshot** to fetch a picture on demand. The list at `/stats/api/feedback?limit=25&offset=0` (maximum 50) and `/stats/api/feedback/{id}/screenshot` use the same operator authentication as other stats reads and return `Cache-Control: no-store`. Configure `STATS_TOKEN` and `DATABASE_URL` for the inbox. No report content is included in usage stats, CSV, account downloads or match history.
 
-Read reports using an authorized database connection. The table revokes access from `PUBLIC`. Keep access limited to the server and trusted operators. The HTTP endpoint accepts submissions and returns only their receipt IDs.
+**Rollout**
+
+1. Upgrade the server and bundled admin UI together before publishing clients. At startup the database role must be able to create or alter `player_feedback` and its index. Existing rows gain a nullable `screenshot BYTEA` column. The role revokes table access from `PUBLIC`. No backfill or multiplayer protocol bump is needed.
+2. Check the browser game's origin in `ALLOWED_ORIGINS` and allow POST bodies of up to 715,436 bytes on `/feedback`. Keep raw request and response bodies out of proxy logs. The server retains the 16 KiB metadata and 2,000 UTF-8 byte message limits, plus up to one base64-encoded 512 KiB RGB PNG (960 × 540 maximum). The existing per-network and global quotas apply. Multiplayer and replay reports are text-only.
+3. On a test server, submit from the main menu, confirm the receipt in the inbox, then retry a local match report and check there is only one row. Confirm unauthenticated reads fail and the screenshot opens only on request. Older clients and text-only local match reports use the original JSON. An older server will reject menu reports and images. The client reports failure and never silently removes an attachment. A rollback can leave the additional column in place.
+
+The database stores the receipt ID, timestamp, message, context and optional image separately from account and usage tables. No account key, installation ID or network address is stored with a report. Operators can also look up a receipt directly in the private database.
 
 ```sql
 -- Most recent reports with enough context to triage.
@@ -134,7 +140,7 @@ FROM player_feedback
 WHERE id = 'ad8f1ee4793b414abaea546ba3095390';
 ```
 
-Feedback is excluded from `/stats` and automatic usage report retention. Operators can remove reviewed reports from `player_feedback` by receipt ID.
+Feedback, including any attached image, stays until an operator deletes its row from `player_feedback` by receipt ID. It is outside automatic usage report retention and account deletion. Monitor storage and remove reports that are no longer needed.
 
 ## Verify
 

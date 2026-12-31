@@ -4,6 +4,7 @@ import type {
   AdminMatchDetail,
   AuthMeResponse,
   ExclusionEntry,
+  FeedbackListResponse,
   GameplayResponse,
   LiveResponse,
   MatchesListResponse,
@@ -257,6 +258,20 @@ export function getAccountDetail(id: string): Promise<AdminAccountDetail> {
 
 export function getSignins(days = 30): Promise<SigninsResponse> {
   return apiFetch<SigninsResponse>(`/stats/api/signins?days=${days}`)
+}
+
+export function getFeedback(limit: number, offset: number, signal?: AbortSignal) {
+  return apiFetch<FeedbackListResponse>(
+    `/stats/api/feedback?limit=${limit}&offset=${offset}`,
+    { cache: 'no-store', signal },
+  )
+}
+
+export function getFeedbackScreenshot(id: string, signal?: AbortSignal) {
+  return apiFetch<{ screenshot: string }>(
+    `/stats/api/feedback/${encodeURIComponent(id)}/screenshot`,
+    { cache: 'no-store', signal },
+  )
 }
 
 export function createExclusion(input: {
