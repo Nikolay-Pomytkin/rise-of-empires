@@ -73,6 +73,8 @@ The top bar shows tribute and income, armies and capacity, and how many capitals
 
 Click your army on the map. Hover over a reachable province to trace one curved route, gold for an attack or blue for a friendly march. Sea crossings are dashed. Move the pointer away to hide the route. The **Routes** list also lets you pick an army and find destinations outside the current view.
 
+![Hovering over Siberia after choosing the army in Western Russia](menu/conquest-route.webp)
+
 Click the destination or drag the army there to inspect the order. Check the objective, reward and starting troops before you confirm. Scroll to zoom and drag anywhere away from your army to pan. The compass button shows the world and the crown returns to your capital. Each supporting army adds two strength to its side. Red arrows warn of an incoming invasion.
 
 ![A voyage from Japan to Korea](menu/conquest-sea.webp)
