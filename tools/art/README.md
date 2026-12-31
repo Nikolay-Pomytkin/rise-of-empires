@@ -50,11 +50,22 @@ After packing, check axle heights, wheel rotation, track contact and recoil agai
 blender -b -t 2 --factory-startup --python-exit-code 1 -P tools/art/blender/test_running_gear.py
 ```
 
+### Resting units
+
+Land units use 12 idle poses per heading. Soldiers and citizens play at 12 fps, traders at 8 fps. Ships play 18 at 12 fps. These are the base rates before the client varies the pauses of waiting workers, merchants and mules. The first pose of a heading can be halfway across an atlas row. Read the column count separately from the number of poses in the heading.
+
+Check the loop boundary, hands and grips on the human rigs and the return to travel or fire on the engines.
+
+```sh
+blender -b -t 2 --factory-startup --python-exit-code 1 -P tools/art/blender/test_idles.py
+```
+
 ### Casualties
 
 After changing a person or mounted rig, bake the one-shot clips in a fresh output folder. The Blender step skips already completed headings by rig, so remove the changed rig's raw subfolder before reusing a folder. Keep every rig in this folder when packing the complete index.
 
 ```sh
+blender -b -t 2 --factory-startup --python-exit-code 1 -P tools/art/blender/test_falls.py
 blender -b --factory-startup --python-exit-code 1 -P tools/art/blender/falls.py -- target/falls
 python3 tools/art/blender/falls.py target/falls
 python3 tools/art/roster_review.py target/roster.html --check
@@ -62,7 +73,7 @@ python3 tools/art/roster_review.py target/roster.html --check
 
 The generated `client/assets/data/falls.json` uses the same sheet keys as `art.roe`. Each entry adds two textures when its living look loads. The [review gallery](../../docs/reviews/graphics-200/) includes windowless capture commands.
 
-The Rifleman, Machine Gunner and Legion Gunner share the last four poses between two falls. Each heading has the normal eight cells followed by four more for a death while aiming. In the roster viewer, choose **Fall** for the standing entry or **Fall from aim** for the kneeling one. Both reach cell 7 at the same time.
+Each fall plays 15 poses at 26 fps. The Rifleman, Machine Gunner and Legion Gunner have seven more cells per heading for a death while aiming. They play those first and then join the standing fall at pose 7. In the roster viewer, choose **Fall** for the standing entry or **Fall from aim** for the kneeling one. Both reach pose 14 after 7/13 of a second.
 
 ## Ranged combat
 
@@ -77,6 +88,7 @@ The map keeps the original building sprite and its pick bounds. Blender moves th
 Run from the repository root. Keep the raw directory until you have packed every look.
 
 ```bash
+blender -b --factory-startup -t 2 --python-exit-code 1 -P tools/art/blender/test_towns.py
 blender -b --factory-startup -t 3 --python-exit-code 1 -P tools/art/blender/activity.py -- target/activity
 python3 tools/art/pack_activity.py target/activity
 cargo test --locked -p client render::activity
@@ -84,7 +96,7 @@ cargo test --locked -p client render::activity
 
 For a retake, append individual look names such as `market_asian_modern` to the Blender command. Pass the same names after `--only` to the packer to preserve the other entries in `client/assets/activity/clips.json`. The client reads the manifest at compile time. It advances clips on the match clock, requests sheets on first sight and uses the original art when scenery is off.
 
-Each pig pen uses a 24-pose loop over 48 ticks. `fields.pig` records each animal's joints and vertex ranges in the pen mesh. `activity.pigs` moves only those ranges and adds the small facial details. The packer includes the original pose in the mask and reserves separate palette entries for opaque pixels and the soft perimeter, so the old pigs stay covered. Rebuild all eight looks without touching the static farms with these commands.
+Pigs, market workers and stable horses advance one pose per match tick. Their loops last 48, 112 and 144 ticks respectively. `fields.pig` records each animal's joints and vertex ranges in the pen mesh. `activity.pigs` moves only those ranges and adds the small facial details. The packer includes the original pose in the mask and reserves separate palette entries for opaque pixels and the soft perimeter, so the old pigs stay covered. Rebuild all eight looks without touching the static farms with these commands.
 
 ```bash
 pens=(farm_pigs{,_asian,_mediterranean,_ancient,_asian_ancient,_mediterranean_ancient,_industrial,_modern})

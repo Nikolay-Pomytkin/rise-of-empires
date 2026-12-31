@@ -75,8 +75,11 @@ def pigs(scene, name):
         push = hold(u, 0.32, 0.42, 0.47, 0.58)
         pitch = -0.12 + 0.53 * down + 0.075 * push
         turn = 0.32 * sin(phase + 0.35) + 0.11 * cos(2 * phase)
-        shift = forward * (0.014 * down + 0.008 * push - 0.01) + across * (0.009 * sin(phase))
-        shift.z = 0.005 * cos(phase) - 0.002 * push
+        # Settle onto the forelegs before lowering the snout. Push back
+        # out of the trough a little before the head lifts again.
+        weight = hold(u, 0.00, 0.19, 0.50 + 0.05 * (seed % 3), 0.78)
+        shift = forward * (0.016 * weight + 0.008 * push - 0.01) + across * (0.009 * sin(phase))
+        shift.z = 0.005 * cos(phase) - 0.003 * weight - 0.002 * push
         if pig["pose"] == "root":
             pitch -= 0.47
         elif pig["pose"] == "feed":
@@ -134,6 +137,12 @@ def horses(scene, name):
     reins = [o for o in scene.objects if "hitch" in o]
     for body in scene.objects:
         if body.name.split(".")[0] == "horse_body":
+            # The riding rig carries the legs with its barrel. In the yard
+            # only the shoulders and haunches should shift over the hooves.
+            for leg in body.children:
+                if leg.name.split(".")[0] == "leg":
+                    leg.parent = body.parent
+                    leg.location += body.location
             neck = child(body, "neck")
             head = child(neck, "head")
             ears = [(o, o.rotation_euler.copy()) for o in head.children if o.location.z > 0.09]
@@ -162,11 +171,13 @@ def horses(scene, name):
                 0.14 - 0.62 * pitch + 0.15 * lower + 0.062 * chew,
                 0.19 * glance,
             )
-            body.location = rest + Vector((0.012 * lower, 0.008 * sin(phase), 0.006 * cos(phase * 3)))
+            # Transfer weight to the front legs just ahead of the nod.
+            weight = hold(u, 0.01, 0.2, 0.565, 0.76)
+            body.location = rest + Vector((0.020 * weight, 0.008 * sin(phase), 0.006 * cos(phase * 3) - 0.009 * weight))
             flick = sin((u - 0.38) * tau * 5) * hold(u, 0.34, 0.425, 0.52, 0.63)
             tail.rotation_euler = (
                 0.12 * cos(phase * 2) + 0.83 * flick,
-                0.16 + 0.28 * abs(flick),
+                0.16 + 0.28 * flick**2,
                 0.13 * sin(phase * 3),
             )
             for i, (ear, angle) in enumerate(ears):
@@ -247,7 +258,8 @@ def person(name, x, y, facing, cloth, height=0.68):
 AISLES = {
     "market_ancient": (-0.57, -1.10, -0.12, 0.59),
     "market_asian_ancient": (0.605, -1.13, -0.10, 0.51),
-    "market_mediterranean_ancient": (-0.625, -0.80, -1.01, 0.53),
+    # Trade beside the fountain, clear of the foreground stall's striped awning.
+    "market_mediterranean_ancient": (-1.24, 0.07, -1.52, 0.53),
     "market_industrial": (0.026, -1.25, -0.12, 0.48),
     "market_modern": (-1.115, -0.686, -0.08, 0.39),
     # Both new street plans leave the south side of the court open for trade.
@@ -262,31 +274,41 @@ def market(scene, name):
     # A draper holds out a folded length of saffron cloth for inspection.
     x, y, angle, h = AISLES.get(name, (0.344, -1.244, -0.09, 0.68))
     seller = person(name, x, y, angle, (0.09, 0.45, 0.41), h)
+    gap, scale = 1.02, 0.94
     buyer = person(
-        name, x + 1.02 * h * cos(angle), y + 1.02 * h * sin(angle), pi + angle, (0.76, 0.27, 0.105), h * 0.94
+        name, x + gap * h * cos(angle), y + gap * h * sin(angle), pi + angle, (0.76, 0.27, 0.105), h * scale
     )
     bundle = kit.empty("sample", parent=seller.root)
     gold = kit.paint("saffron", (1.0, 0.56, 0.07))
     braid = kit.paint("border", (0.53, 0.097, 0.046))
     for i in range(3):
         kit.box((0.185, 0.34, 0.042), (0, 0, 0.035 * i), gold, parent=bundle)
-        kit.box((0.189, 0.022, 0.043), (0, 0.10, 0.035 * i), braid, parent=bundle)
+        kit.box((0.189, 0.022, 0.043), (0, -0.10, 0.035 * i), braid, parent=bundle)
     mesh, linen = part(scene, "linen") if name not in AISLES else (None, ())
 
     def animate(t):
+        phase = tau * t
         show = hold(t, 0.07, 0.28, 0.69, 0.84)
         inspect = hold(t, 0.235, 0.38, 0.56, 0.72)
         nod = hold(t, 0.56, 0.605, 0.62, 0.68)
         turn = 1 - hold(t, 0.02, 0.19, 0.8, 0.965)
-        seller._stand(0.64 - 0.035 * show, 0.075 + 0.28 * show, 0.56 * turn)
-        seller.head.rotation_euler = (0, 0.10 - 0.19 * show, -0.28 * turn)
-        bundle.location = (0.255 + 0.28 * show, 0.21 * turn, 0.765 + 0.119 * show)
+        breath = sin(2 * phase)
+        seller._stand(0.64 - 0.035 * show, 0.075 + 0.28 * show + 0.021 * breath, 0.56 * turn)
+        seller.head.rotation_euler = (0, 0.10 - 0.19 * show + 0.15 * inspect, -0.28 * turn)
+        bundle.location = (0.255 + 0.28 * show, 0.21 * turn, 0.765 + 0.119 * show + 0.012 * breath)
         for side in (-1, 1):
-            seller._arm_to(side, bundle.location + Vector((0, side * 0.122, -0.04)))
-        buyer._stand(0.635 - 0.037 * inspect, 0.048 + 0.39 * inspect, 0.12 * inspect)
+            seller._work_arm(side, bundle.location + Vector((0, side * 0.122, -0.04)))
+        buyer._stand(0.635 - 0.037 * inspect, 0.048 + 0.39 * inspect + 0.018 * cos(2 * phase), -0.12 * inspect)
         buyer.head.rotation_euler = (0.08 * inspect, 0.19 * show - 0.32 * inspect + 0.21 * nod, 0.67 * turn)
-        buyer._arm_to(-1, (0.105 + 0.50 * inspect, -0.181 + 0.09 * inspect, 0.635 + 0.40 * inspect))
-        buyer._arm_to(1, (0.145 + 0.224 * inspect, 0.174, 0.683 + 0.158 * show))
+        # Use the hand nearest the camera. Reach over the fold, feel along the braid,
+        # and clear the cloth before the draper takes it back. The buyer
+        # faces the other way and has a slightly shorter reach.
+        stroke = hold(t, 0.38, 0.46, 0.48, 0.56)
+        touch = Vector((gap - bundle.location.x - 0.065 + 0.095 * stroke, 0.10, bundle.location.z + 0.113)) / scale
+        hand = Vector((0.105, 0.181, 0.635)).lerp(touch, inspect)
+        hand.z += 0.69 * inspect * (1 - inspect)
+        buyer._work_arm(1, hand)
+        buyer._work_arm(-1, (0.145 + 0.178 * inspect, -0.174, 0.683 + 0.158 * show))
         for rig in (seller, buyer):
             citizen_sculpt.deform(rig)
         # Let the free edge lift in successive ripples. Keep its seam pinned.
@@ -433,18 +455,18 @@ SHARED = {
 def clips():
     for name in render_all.STATIC:
         if name.startswith("farm_pigs"):
-            yield name, (0, 3), (184, 96), 24, 48, pigs
+            yield name, (0, 3), (184, 96), 48, 48, pigs
     for era in ("", "_ancient"):
         for culture in ("_asian", "", "_mediterranean"):
             suffix = culture + era
-            yield "stable" + suffix, (16, 7), (120, 94), 72, 144, horses
+            yield "stable" + suffix, (16, 7), (120, 94), 144, 144, horses
             yield "lumber_mill" + suffix, (-14, 14), (76, 74), 48, 48, mill
             if not era:
-                yield "market" + suffix, (56, 14), (84, 90), 56, 112, market
+                yield "market" + suffix, (56, 14), (84, 90), 112, 112, market
             yield "barracks" + suffix, (40, 6), (104, 82), 48, 48, drill
-    yield "stable_industrial", (0, -10), (110, 84), 72, 144, horses
+    yield "stable_industrial", (0, -10), (110, 84), 144, 144, horses
     for name, (x, y, angle, h) in AISLES.items():
-        yield name, (round((x - y) * 32), round((x + y) * 16 + 15)), (98, 86), 56, 112, market
+        yield name, (round((x - y) * 32), round((x + y) * 16 + 15)), (98, 86), 112, 112, market
     for era in ("industrial", "modern"):
         yield "barracks_" + era, (47, 8), (104, 82), 48, 48, drill
     for suffix in ("", "_modern"):
