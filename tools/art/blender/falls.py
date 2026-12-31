@@ -13,10 +13,13 @@ import math
 import sys
 from pathlib import Path
 
-FRAMES = 8
-# These rigs fire on one knee. A second entry occupies columns 8..11,
-# then rejoins the normal roll at frame 4. No second sheet or extra fetch.
-LOW_ENTRY = 4
+# Fourteen intervals at 26 fps reach the ground at the old 7/13 s.
+# The penultimate pose now catches the rebound before the body settles.
+FRAMES = 15
+FPS = 26
+# Kneeling gunners have seven extra entry poses after the standing fall.
+# Both paths share poses 7..14, so no second sheet or fetch is needed.
+LOW_ENTRY = 7
 KNEELING = {
     f"archer{region}_{era}"
     for era in ("industrial", "modern")
@@ -34,6 +37,10 @@ def fall(actor, t, mounted):
     """The legs give first. Roll from the hip onto the shoulder, then settle."""
     from mathutils import Matrix, Vector
 
+    # Start each pose in local space. In particular, a rider's reins are
+    # positioned from world transforms and must not inherit the last roll.
+    actor.root.location = (0, 0, 0)
+    actor.root.rotation_euler.x = 0
     actor.pose("idle", 0)
     fold = ease(t * 2.25)
     roll = ease((t - 0.20) * 1.43)
@@ -47,7 +54,6 @@ def fall(actor, t, mounted):
         actor.rider.body.rotation_euler.y += 0.40 * fold
         actor.rider.body.location.x -= 0.24 * fold
         actor.horse.body.rotation_euler.y += 0.16 * recoil
-        actor.horse.place_reins()
         pivot, rest, drop = 0.67, 0.24, 0.22
     else:
         pivot, rest, drop = 0.635, 0.135, 0.31
@@ -56,6 +62,12 @@ def fall(actor, t, mounted):
             for i, (leg, knee) in enumerate(zip(actor.legs, actor.knees)):
                 leg.rotation_euler.y -= (0.98 if i else 0.58) * fold
                 knee.rotation_euler.y += (1.69 if i else 1.12) * fold
+            # Idle poses finish skinning before this extra knee bend.
+            # Update the trouser cloth to follow the new calf angle.
+            if hasattr(actor, "bindings"):
+                import citizen_sculpt
+
+                citizen_sculpt.deform(actor)
         if hasattr(actor, "body"):
             bend = 0.38 * recoil + 0.16 * roll
             center = Vector((0, 0, pivot))
@@ -73,6 +85,32 @@ def fall(actor, t, mounted):
         -drop * fold * math.cos(tilt) + rest * roll + 0.03 * bounce,
     )
 
+    # Except on the French lancer, reins are rods in world space. Attach
+    # them after the root has tilted or they stay in the air above the bit.
+    if mounted:
+        if hasattr(actor, "reins"):
+            import bpy
+            from ancient_units import _bits
+            from models import stretch
+
+            bpy.context.view_layer.update()
+            hand = actor.rider.rein_hand("idle")
+            for rein, bit in zip(actor.reins, _bits(actor.horse)):
+                stretch(rein, bit, hand)
+        elif hasattr(actor.rider, "rein_hands"):
+            actor.horse.place_reins(actor.rider.rein_hands())
+        else:
+            actor.horse.place_reins()
+
+
+def grips(actor, weapon):
+    """Both hand frames in stock coordinates, including the weapon's roll."""
+    inverse = weapon.matrix_basis.inverted()
+    return [
+        inverse @ arm.matrix_basis @ elbow.matrix_basis @ wrist.matrix_basis
+        for arm, elbow, wrist in zip(actor.arms, actor.elbows, actor.wrists)
+    ]
+
 
 def low_fall(actor, frame):
     """Fold the firing stance into the same shoulder roll, in rig space."""
@@ -83,15 +121,26 @@ def low_fall(actor, frame):
     # Take the sighted pose after the burst. Let the ordinary fall select
     # visible props so no flash, cartridge or smoke is carried into death.
     actor.pose("attack", 17 / 18)
+    # On the Legion Gunner the barrel is a child of the carried weapon.
+    weapon = getattr(actor, "weapon", None) or getattr(actor, "rifle", None) or actor.gun
+    firing = grips(actor, weapon)
     aim = [(joint, joint.matrix_basis.copy())
            for joint in [actor.root, *actor.root.children_recursive]]
     # Aim directly for the first shared, fully folded pose. Blending via
     # the early upright poses still lifts the head and unplants the knee.
     fall(actor, LOW_ENTRY / (FRAMES - 1), False)
+    folded = grips(actor, weapon)
     weight = (frame / LOW_ENTRY) ** 1.5
     for joint, start in aim:
         if start != joint.matrix_basis:
             joint.matrix_basis = start.lerp(joint.matrix_basis, weight)
+    # Rotating the gun and arms separately pulls the palms off the barrel.
+    # Slide the grips along the stock and use the blended elbows as poles.
+    body = actor.body.matrix_basis
+    for i, (start, end) in enumerate(zip(firing, folded)):
+        hand = weapon.matrix_basis @ start.lerp(end, weight)
+        elbow = actor.arms[i].matrix_basis @ actor.elbows[i].matrix_basis
+        actor._ik(2 * i - 1, body @ hand.translation, body @ elbow.translation, hand.to_3x3().col[0])
     citizen_sculpt.deform(actor)
 
 
@@ -107,6 +156,10 @@ class Motion:
             low_fall(self.actor, frame - FRAMES)
         else:
             fall(self.actor, frame / (FRAMES - 1), self.mounted)
+
+
+def frame_count(key):
+    return FRAMES + LOW_ENTRY if key in KNEELING else FRAMES
 
 
 def render(folder, only):
@@ -134,7 +187,8 @@ def render(folder, only):
         out = folder / key
         out.mkdir(parents=True, exist_ok=True)
         stamp = out / "meta.json"
-        if stamp.exists():
+        count = frame_count(key)
+        if stamp.exists() and json.loads(stamp.read_text())["animations"]["fall"] == count:
             continue
         print("Fall", key, flush=True)
         scene = kit.reset_scene()
@@ -148,7 +202,6 @@ def render(folder, only):
         )
         copies = heading_grid.setup(scene, ground)
 
-        count = FRAMES + LOW_ENTRY if key in KNEELING else FRAMES
         heading_grid.bake(
             scene, actor, copies, "fall", count, 8, out, ground, Motion(actor, mounted, count)
         )
@@ -176,11 +229,16 @@ def pack(folder, only):
         raise ValueError(f"Missing renders: {sorted(only - stamps.keys())}")
     for key in sorted(only or stamps):
         stamp = stamps[key]
-        data = post.citizen_sheets(
-            str(folder), key, json.loads(stamp.read_text()), 1, DENSITY
-        )
+        info = json.loads(stamp.read_text())
+        if info["animations"]["fall"] != frame_count(key):
+            raise ValueError(f"Render {key} again before packing its fall")
+        # 120 cells fill a 10 × 12 sheet, and 176 fill an 11 × 16 sheet.
+        columns = 11 if key in KNEELING else 10
+        info["animation_extra"] = {"fall": {"columns": columns, "fps": FPS}}
+        data = post.citizen_sheets(str(folder), key, info, 1, DENSITY)
         clip = data["animations"]["fall"]
-        clip.update(directions=8, density=data.get("density", DENSITY), fps=13)
+        clip["directions"] = 8
+        clip.setdefault("density", data.get("density", DENSITY))
         clip["frame"] = list(map(int, clip["frame"]))
         index[data["sheet"]] = clip
     if not index:

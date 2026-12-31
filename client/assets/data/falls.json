@@ -1,105 +1,112 @@
 {
   "sprites/units/archer_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
-      136,
+      139,
       109
     ],
     "anchor": [
       65.6,
       27.800000000000004
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/archer_ancient_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
       142,
-      110
+      111
     ],
     "anchor": [
       67.6,
       28.8
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/archer_asian_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
-      135,
-      109
+      136,
+      110
     ],
     "anchor": [
       64.6,
-      30.800000000000004
+      30.8
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/archer_asian_ancient_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
-      140,
+      141,
       109
     ],
     "anchor": [
       66.6,
       27.800000000000004
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/archer_asian_industrial_{anim}_{layer}.png": {
-    "frames": 12,
-    "fps": 13,
+    "frames": 22,
+    "fps": 26.0,
     "frame": [
-      147,
+      149,
       118
     ],
     "anchor": [
       66.6,
       29.8
     ],
+    "columns": 11,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/archer_asian_modern_{anim}_{layer}.png": {
-    "frames": 12,
-    "fps": 13,
+    "frames": 22,
+    "fps": 26.0,
     "frame": [
-      170,
-      128
+      171,
+      127
     ],
     "anchor": [
       82.6,
-      36.8
+      35.8
     ],
+    "columns": 11,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/archer_british_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
-      152,
+      157,
       128
     ],
     "anchor": [
       70.6,
       33.8
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/archer_chinese_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
       141,
       116
@@ -108,110 +115,118 @@
       66.6,
       32.8
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/archer_industrial_{anim}_{layer}.png": {
-    "frames": 12,
-    "fps": 13,
+    "frames": 22,
+    "fps": 26.0,
     "frame": [
-      147,
+      149,
       119
     ],
     "anchor": [
       66.6,
       30.8
     ],
+    "columns": 11,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/archer_legion_gunner_{anim}_{layer}.png": {
-    "frames": 12,
-    "fps": 13,
+    "frames": 22,
+    "fps": 26.0,
     "frame": [
-      148,
+      152,
       119
     ],
     "anchor": [
-      66.6,
+      67.6,
       32.8
     ],
+    "columns": 11,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/archer_mediterranean_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
       140,
-      108
+      109
     ],
     "anchor": [
       66.6,
-      27.8
+      27.800000000000004
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/archer_mediterranean_ancient_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
-      132,
-      104
+      133,
+      105
     ],
     "anchor": [
       62.60000000000001,
-      27.800000000000004
+      27.8
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/archer_mediterranean_industrial_{anim}_{layer}.png": {
-    "frames": 12,
-    "fps": 13,
+    "frames": 22,
+    "fps": 26.0,
     "frame": [
-      147,
+      149,
       117
     ],
     "anchor": [
       66.6,
       28.8
     ],
+    "columns": 11,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/archer_mediterranean_modern_{anim}_{layer}.png": {
-    "frames": 12,
-    "fps": 13,
+    "frames": 22,
+    "fps": 26.0,
     "frame": [
-      170,
-      128
+      171,
+      127
     ],
     "anchor": [
       82.6,
-      36.8
+      35.8
     ],
+    "columns": 11,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/archer_modern_{anim}_{layer}.png": {
-    "frames": 12,
-    "fps": 13,
+    "frames": 22,
+    "fps": 26.0,
     "frame": [
-      170,
-      128
+      171,
+      127
     ],
     "anchor": [
       82.6,
-      36.8
+      35.8
     ],
+    "columns": 11,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/archer_russians_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
       141,
       122
@@ -220,152 +235,163 @@
       65.6,
       37.8
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/cavalry_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
-    "frame": [
-      181,
-      149
-    ],
-    "anchor": [
-      82.6,
-      40.8
-    ],
-    "directions": 8,
-    "density": 1.5
-  },
-  "sprites/units/cavalry_ancient_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
-    "frame": [
-      240,
-      189
-    ],
-    "anchor": [
-      111.6,
-      53.8
-    ],
-    "directions": 8,
-    "density": 1.5
-  },
-  "sprites/units/cavalry_asian_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
-    "frame": [
-      185,
-      149
-    ],
-    "anchor": [
-      82.6,
-      40.8
-    ],
-    "directions": 8,
-    "density": 1.5
-  },
-  "sprites/units/cavalry_asian_ancient_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
-    "frame": [
-      240,
-      189
-    ],
-    "anchor": [
-      111.6,
-      53.8
-    ],
-    "directions": 8,
-    "density": 1.5
-  },
-  "sprites/units/cavalry_asian_industrial_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
-    "frame": [
-      197,
-      162
-    ],
-    "anchor": [
-      93.59999999999998,
-      44.8
-    ],
-    "directions": 8,
-    "density": 1.5
-  },
-  "sprites/units/cavalry_french_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
-    "frame": [
-      256,
-      204
-    ],
-    "anchor": [
-      120.73513513513512,
-      60.94177215189873
-    ],
-    "directions": 8,
-    "density": 1.2972972972972974
-  },
-  "sprites/units/cavalry_industrial_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
-    "frame": [
-      197,
-      162
-    ],
-    "anchor": [
-      93.59999999999998,
-      44.8
-    ],
-    "directions": 8,
-    "density": 1.5
-  },
-  "sprites/units/cavalry_mediterranean_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
       183,
       149
     ],
     "anchor": [
-      82.6,
+      83.6,
       40.8
     ],
+    "columns": 10,
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/cavalry_ancient_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      204,
+      160
+    ],
+    "anchor": [
+      94.07603305785123,
+      45.305263157894736
+    ],
+    "columns": 10,
+    "density": 1.2694214876033056,
+    "directions": 8
+  },
+  "sprites/units/cavalry_asian_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      186,
+      149
+    ],
+    "anchor": [
+      83.6,
+      40.8
+    ],
+    "columns": 10,
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/cavalry_asian_ancient_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      204,
+      160
+    ],
+    "anchor": [
+      94.07603305785123,
+      45.305263157894736
+    ],
+    "columns": 10,
+    "density": 1.2694214876033056,
+    "directions": 8
+  },
+  "sprites/units/cavalry_asian_industrial_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      198,
+      162
+    ],
+    "anchor": [
+      94.6,
+      44.8
+    ],
+    "columns": 10,
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/cavalry_french_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      204,
+      163
+    ],
+    "anchor": [
+      96.2108108108108,
+      48.69367088607595
+    ],
+    "columns": 10,
+    "density": 1.037837837837838,
+    "directions": 8
+  },
+  "sprites/units/cavalry_industrial_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      198,
+      162
+    ],
+    "anchor": [
+      94.6,
+      44.8
+    ],
+    "columns": 10,
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/cavalry_mediterranean_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      184,
+      149
+    ],
+    "anchor": [
+      83.6,
+      40.8
+    ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/cavalry_mediterranean_ancient_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
-      240,
-      189
+      204,
+      160
     ],
     "anchor": [
-      111.6,
-      53.8
+      94.07603305785123,
+      45.305263157894736
     ],
-    "directions": 8,
-    "density": 1.5
+    "columns": 10,
+    "density": 1.2694214876033056,
+    "directions": 8
   },
   "sprites/units/cavalry_mediterranean_industrial_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
-      197,
+      198,
       162
     ],
     "anchor": [
-      93.59999999999998,
+      94.6,
       44.8
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/citizen_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
       132,
       108
@@ -374,418 +400,448 @@
       63.60000000000001,
       28.8
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/citizen_ancient_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
-      124,
-      99
+      126,
+      100
     ],
     "anchor": [
       58.6,
-      25.800000000000004
+      25.8
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/citizen_asian_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
-      127,
-      105
+      129,
+      106
     ],
     "anchor": [
       60.6,
       29.8
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/citizen_asian_ancient_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
-      130,
-      103
+      131,
+      104
     ],
     "anchor": [
       61.6,
-      26.8
+      26.800000000000004
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/citizen_industrial_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
       129,
-      102
+      103
     ],
     "anchor": [
       60.6,
       26.8
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/citizen_mediterranean_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
-      125,
-      102
+      127,
+      103
     ],
     "anchor": [
       59.6,
       26.8
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/citizen_mediterranean_ancient_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
-      130,
+      131,
       109
     ],
     "anchor": [
       61.6,
       31.800000000000004
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/citizen_modern_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
       132,
-      105
+      106
     ],
     "anchor": [
       62.60000000000001,
       27.8
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/infantry_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
-      156,
-      134
-    ],
-    "anchor": [
-      72.6,
-      40.8
-    ],
-    "directions": 8,
-    "density": 1.5
-  },
-  "sprites/units/infantry_ancient_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
-    "frame": [
-      210,
-      171
-    ],
-    "anchor": [
-      100.6,
-      52.8
-    ],
-    "directions": 8,
-    "density": 1.5
-  },
-  "sprites/units/infantry_asian_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
-    "frame": [
-      156,
-      134
-    ],
-    "anchor": [
-      72.6,
-      40.8
-    ],
-    "directions": 8,
-    "density": 1.5
-  },
-  "sprites/units/infantry_asian_ancient_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
-    "frame": [
-      210,
-      171
-    ],
-    "anchor": [
-      100.6,
-      52.8
-    ],
-    "directions": 8,
-    "density": 1.5
-  },
-  "sprites/units/infantry_asian_industrial_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
-    "frame": [
-      138,
-      114
-    ],
-    "anchor": [
-      65.6,
-      32.8
-    ],
-    "directions": 8,
-    "density": 1.5
-  },
-  "sprites/units/infantry_asian_modern_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
-    "frame": [
-      144,
-      114
-    ],
-    "anchor": [
-      66.6,
-      27.8
-    ],
-    "directions": 8,
-    "density": 1.5
-  },
-  "sprites/units/infantry_bersagliere_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
-    "frame": [
-      147,
-      125
-    ],
-    "anchor": [
-      67.6,
-      37.8
-    ],
-    "directions": 8,
-    "density": 1.5
-  },
-  "sprites/units/infantry_evzone_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
-    "frame": [
-      125,
-      108
-    ],
-    "anchor": [
-      59.6,
-      31.8
-    ],
-    "directions": 8,
-    "density": 1.5
-  },
-  "sprites/units/infantry_greeks_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
-    "frame": [
-      224,
-      186
-    ],
-    "anchor": [
-      107.6,
-      58.8
-    ],
-    "directions": 8,
-    "density": 1.5
-  },
-  "sprites/units/infantry_industrial_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
-    "frame": [
-      143,
-      117
-    ],
-    "anchor": [
-      67.6,
-      32.8
-    ],
-    "directions": 8,
-    "density": 1.5
-  },
-  "sprites/units/infantry_japanese_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
-    "frame": [
-      172,
-      145
-    ],
-    "anchor": [
-      85.6,
-      45.8
-    ],
-    "directions": 8,
-    "density": 1.5
-  },
-  "sprites/units/infantry_mediterranean_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
-    "frame": [
-      156,
-      134
-    ],
-    "anchor": [
-      72.6,
-      40.8
-    ],
-    "directions": 8,
-    "density": 1.5
-  },
-  "sprites/units/infantry_mediterranean_ancient_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
-    "frame": [
-      210,
-      171
-    ],
-    "anchor": [
-      100.6,
-      52.8
-    ],
-    "directions": 8,
-    "density": 1.5
-  },
-  "sprites/units/infantry_mediterranean_industrial_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
-    "frame": [
-      134,
-      114
-    ],
-    "anchor": [
-      63.599999999999994,
-      32.8
-    ],
-    "directions": 8,
-    "density": 1.5
-  },
-  "sprites/units/infantry_mediterranean_modern_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
-    "frame": [
-      144,
-      115
-    ],
-    "anchor": [
-      66.6,
-      28.8
-    ],
-    "directions": 8,
-    "density": 1.5
-  },
-  "sprites/units/infantry_modern_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
-    "frame": [
-      144,
-      114
-    ],
-    "anchor": [
-      66.6,
-      27.8
-    ],
-    "directions": 8,
-    "density": 1.5
-  },
-  "sprites/units/infantry_romans_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
-    "frame": [
-      136,
-      115
-    ],
-    "anchor": [
-      64.6,
-      35.8
-    ],
-    "directions": 8,
-    "density": 1.5
-  },
-  "sprites/units/infantry_spanish_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
-    "frame": [
-      256,
-      203
-    ],
-    "anchor": [
-      123.53594306049821,
-      65.36053811659193
-    ],
-    "directions": 8,
-    "density": 1.3665480427046264
-  },
-  "sprites/units/merchant_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
-    "frame": [
-      155,
+      160,
       134
     ],
     "anchor": [
       73.6,
       40.8
     ],
+    "columns": 10,
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/infantry_ancient_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      204,
+      163
+    ],
+    "anchor": [
+      95.45302325581395,
+      50.03720930232558
+    ],
+    "columns": 10,
+    "density": 1.4288372093023256,
+    "directions": 8
+  },
+  "sprites/units/infantry_asian_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      160,
+      134
+    ],
+    "anchor": [
+      73.6,
+      40.8
+    ],
+    "columns": 10,
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/infantry_asian_ancient_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      204,
+      163
+    ],
+    "anchor": [
+      95.45302325581395,
+      50.03720930232558
+    ],
+    "columns": 10,
+    "density": 1.4288372093023256,
+    "directions": 8
+  },
+  "sprites/units/infantry_asian_industrial_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      139,
+      114
+    ],
+    "anchor": [
+      65.6,
+      32.8
+    ],
+    "columns": 10,
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/infantry_asian_modern_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      144,
+      114
+    ],
+    "anchor": [
+      66.6,
+      27.8
+    ],
+    "columns": 10,
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/infantry_bersagliere_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      150,
+      125
+    ],
+    "anchor": [
+      68.6,
+      37.8
+    ],
+    "columns": 10,
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/infantry_evzone_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      127,
+      108
+    ],
+    "anchor": [
+      60.6,
+      31.8
+    ],
+    "columns": 10,
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/infantry_greeks_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      204,
+      169
+    ],
+    "anchor": [
+      97.12566371681415,
+      53.14010695187165
+    ],
+    "columns": 10,
+    "density": 1.35929203539823,
+    "directions": 8
+  },
+  "sprites/units/infantry_industrial_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      143,
+      118
+    ],
+    "anchor": [
+      67.6,
+      32.8
+    ],
+    "columns": 10,
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/infantry_japanese_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      176,
+      145
+    ],
+    "anchor": [
+      86.6,
+      45.8
+    ],
+    "columns": 10,
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/infantry_mediterranean_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      160,
+      134
+    ],
+    "anchor": [
+      73.6,
+      40.8
+    ],
+    "columns": 10,
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/infantry_mediterranean_ancient_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      204,
+      163
+    ],
+    "anchor": [
+      95.45302325581395,
+      50.03720930232558
+    ],
+    "columns": 10,
+    "density": 1.4288372093023256,
+    "directions": 8
+  },
+  "sprites/units/infantry_mediterranean_industrial_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      136,
+      114
+    ],
+    "anchor": [
+      63.6,
+      32.8
+    ],
+    "columns": 10,
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/infantry_mediterranean_modern_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      147,
+      115
+    ],
+    "anchor": [
+      66.6,
+      28.8
+    ],
+    "columns": 10,
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/infantry_modern_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      147,
+      114
+    ],
+    "anchor": [
+      66.6,
+      27.8
+    ],
+    "columns": 10,
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/infantry_romans_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      137,
+      116
+    ],
+    "anchor": [
+      64.6,
+      35.8
+    ],
+    "columns": 10,
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/infantry_spanish_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      204,
+      160
+    ],
+    "anchor": [
+      97.06105263157895,
+      51.285714285714285
+    ],
+    "columns": 10,
+    "density": 1.0778947368421052,
+    "directions": 8
+  },
+  "sprites/units/merchant_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      157,
+      134
+    ],
+    "anchor": [
+      73.6,
+      40.8
+    ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/merchant_industrial_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
-      163,
+      164,
       143
     ],
     "anchor": [
-      79.6,
+      80.6,
       44.8
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/merchant_modern_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
-      166,
+      167,
       138
     ],
     "anchor": [
       78.6,
       39.8
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/mounted_archer_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
-      182,
+      184,
       142
     ],
     "anchor": [
       81.6,
       36.8
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/mounted_archer_asian_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
       178,
       140
@@ -794,26 +850,28 @@
       80.6,
       36.8
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/mounted_archer_asian_industrial_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
-      178,
+      179,
       142
     ],
     "anchor": [
       80.6,
       37.8
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/mounted_archer_industrial_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
       177,
       141
@@ -822,12 +880,13 @@
       80.6,
       37.8
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/mounted_archer_mediterranean_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
       181,
       142
@@ -836,54 +895,58 @@
       80.6,
       36.8
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/mounted_archer_mediterranean_industrial_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
-      177,
+      178,
       141
     ],
     "anchor": [
       80.6,
       37.8
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/scout_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
-      130,
+      131,
       107
     ],
     "anchor": [
       61.6,
       29.8
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/scout_ancient_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
-      178,
+      179,
       146
     ],
     "anchor": [
-      84.6,
+      85.6,
       45.8
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/scout_industrial_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
       134,
       106
@@ -892,12 +955,13 @@
       63.599999999999994,
       27.8
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/scout_modern_{anim}_{layer}.png": {
-    "frames": 8,
-    "fps": 13,
+    "frames": 15,
+    "fps": 26.0,
     "frame": [
       143,
       118
@@ -906,6 +970,7 @@
       71.6,
       28.8
     ],
+    "columns": 10,
     "directions": 8,
     "density": 1.5
   }
