@@ -368,7 +368,7 @@ jobs:
           elif [[ "$RUNNER_OS" == macOS ]]; then
             command -v zstd || brew install zstd
           fi
-          dotnet tool install vpk --version 1.2.161 --tool-path .vpk
+          dotnet tool install vpk --version 1.3.39-g8d2844f --tool-path .vpk
           echo "$GITHUB_WORKSPACE/.vpk" >> "$GITHUB_PATH"
 
       - uses: actions/download-artifact@v8

@@ -3,7 +3,7 @@
 
     python3 scripts/pack-velopack-test.py linux-x64
 
-Run on the target OS with vpk 1.2.161, zstd on Unix, squashfs-tools and GNU
+Run on the target OS with vpk 1.3.39-g8d2844f, zstd on Unix, squashfs-tools and GNU
 tar on Linux. --binary optionally supplies a small native fixture executable.
 """
 import argparse

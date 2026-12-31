@@ -36,7 +36,9 @@ The official check is an anonymous, bounded request to the existing `/healthz` e
 
 ## Trust and recovery
 
-Use the pinned Rust crate and CLI at 1.2.161. The release client verifies the exact bytes of `releases.<channel>.json` with the pinned Ed25519 public key before reading package metadata. Downloads use the project's versioned GitHub Release path. The worker checks package length and SHA-256. A rebuilt delta may have different ZIP compression, so it also accepts the signed digest of the sorted file contents. A bad or missing patch falls back to the full package. Cached files are checked again before restart.
+The draft pins both the Velopack Rust SDK and its packaging CLI to prerelease `1.3.39-g8d2844f`. Stable `1.2.161` requires the vulnerable 8.x line of `zip`. Recheck for a stable pair that supports `zip` 9 before the first managed release. Upgrade the SDK and CLI together and repeat the platform tests below whenever the pin changes.
+
+The release client verifies the exact bytes of `releases.<channel>.json` with the pinned Ed25519 public key before reading package metadata. Downloads use the project's versioned GitHub Release path. The worker checks package length and SHA-256. A rebuilt delta may have different ZIP compression, so it also accepts the signed digest of the sorted file contents. A bad or missing patch falls back to the full package. Cached files are checked again before restart.
 
 The game calls Velopack before initializing Bevy, with startup auto-apply disabled. Restart & play rechecks the files, asks the helper to wait for a normal exit and lets Bevy run its exit handlers. Leaving the menu while verification is pending cancels the restart. If the helper cannot start, the player stays in the menu and can retry or open downloads.
 
@@ -44,7 +46,7 @@ See [keys, signing and draft recovery](native-release-signing.md). Production re
 
 ## Private rehearsal
 
-1. Install the pinned CLI with `dotnet tool install vpk --version 1.2.161 --tool-path .vpk` and add that folder to PATH. Use zstd on Unix and squashfs-tools on Linux. Run `python3 scripts/pack-velopack-test.py win-x64` or substitute `osx-universal`, `linux-x64` or `linux-arm64`. This checks tiny packages and reconstructed files without launching the game.
+1. Install the pinned CLI with `dotnet tool install vpk --version 1.3.39-g8d2844f --tool-path .vpk` and add that folder to PATH. Use zstd on Unix and squashfs-tools on Linux. Run `python3 scripts/pack-velopack-test.py win-x64` or substitute `osx-universal`, `linux-x64` or `linux-arm64`. This checks tiny packages and reconstructed files without launching the game.
 2. Use disposable machines, profiles, signing keys and a local server. Build three distinct workspace versions with `cargo build --locked -p client --features native-updater` using the disposable public key in `ROE_UPDATE_PUBLIC_KEY`. Set `ROE_UPDATE_REHEARSAL_DIR` at **compile time** to the same absolute local feed folder for all builds. Set `RISE_SERVER_URL` to the test server. The local feed path is available only with debug assertions. Keep production keys away from trial builds.
 3. Pack each binary and its assets with `python3 scripts/pack-velopack.py pack CHANNEL VERSION BINARY ASSETS OUTPUT`. Use separate output directories. For B and C, add `--test-base PREVIOUS_VERSION PREVIOUS_OUTPUT`. Build all packages before signing the test feeds. Use the matching source revision for each protocol.
 4. [Sign a copy](native-release-signing.md#rehearse-and-verify) of each test feed on a machine with OpenSSL 3. Put the index, signature and packages in the local feed folder. Start A with B available. Exercise Later, restart, then expose C. Repeat from A with only C available. Test with the network disabled and check that the helper starts the new version with the same settings, licenses and saves.

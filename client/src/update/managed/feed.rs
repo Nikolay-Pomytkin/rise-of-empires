@@ -410,7 +410,7 @@ mod tests {
         use std::fs;
         use velopack::{locator::VelopackLocatorConfig, sources::FileSource, UpdateManager};
         // A fake install exercises the real SDK's cache and check_for_updates
-        // without a socket, a running game, or an executable updater.
+        // without a socket, a running game, or a real installer.
         let mut suffix = [0; 16];
         getrandom::fill(&mut suffix).unwrap();
         let dir = std::env::temp_dir().join(format!("Rise update {}", hex::encode(suffix)));
@@ -445,8 +445,54 @@ mod tests {
         let Stage::Ready(offer) = inspect() else {
             panic!("lost staged package on relaunch")
         };
+        #[cfg(unix)]
+        {
+            offer.verify().unwrap();
+            assert_restart_handoff(&config, &offer);
+        }
         fs::write(cache.join(name), b"evil").unwrap();
         assert!(offer.verify().is_err());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    // Capture the SDK's actual command line, including paths with spaces. Never
+    // launch the game or install a package in this test.
+    #[cfg(unix)]
+    fn assert_restart_handoff(
+        config: &velopack::locator::VelopackLocatorConfig,
+        offer: &super::super::Offer,
+    ) {
+        use std::{
+            fs,
+            os::unix::fs::PermissionsExt,
+            time::{Duration, Instant},
+        };
+
+        fs::write(
+            &config.UpdateExePath,
+            br#"#!/bin/sh
+printf '%s\n' "$@" > "$0.part" && mv "$0.part" "$0.args"
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&config.UpdateExePath, fs::Permissions::from_mode(0o700)).unwrap();
+        offer.restart().unwrap();
+        let args = config.UpdateExePath.with_extension("args");
+        let start = Instant::now();
+        while !args.exists() && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let args = fs::read_to_string(args).unwrap();
+        let args: Vec<_> = args.lines().collect();
+        assert_eq!(args.first(), Some(&"apply"));
+        assert!(!args.contains(&"--norestart"));
+        for (key, value) in [
+            ("--package", offer.path.to_str().unwrap()),
+            ("--waitPid", &std::process::id().to_string()),
+            ("--root", config.RootAppDir.to_str().unwrap()),
+            ("--packageDir", config.PackagesDir.to_str().unwrap()),
+        ] {
+            assert!(args.windows(2).any(|pair| pair == [key, value]), "{key}");
+        }
     }
 }
