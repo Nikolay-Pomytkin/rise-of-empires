@@ -4,7 +4,7 @@
 #   scripts/package-macos.sh <client binary> <version> <output .zip or .app> [assets]
 #
 # Used by .github/workflows/release.yml with a universal (arm64 + x86_64)
-# binary. An .app is left unsigned for Velopack to finish and sign. `assets` is a
+# binary. Velopack adds its helper to the .app and seals it ad hoc. `assets` is a
 # folder made by scripts/stage-assets.sh, to pack the art once for several
 # packages; without it this makes its own. A standalone ZIP is ad-hoc signed only:
 # it is not notarized, so Gatekeeper asks the player to allow it on first
@@ -69,7 +69,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# Velopack adds UpdateMac and its metadata before signing the whole app.
+# Velopack adds UpdateMac and its metadata before sealing the whole app.
 if [[ "$out" == *.app ]]; then
   mkdir -p "$(dirname "$out")"
   test ! -e "$out"

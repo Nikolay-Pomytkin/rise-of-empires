@@ -13,6 +13,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -97,7 +98,13 @@ def stage(directory, channel, version, binary, assets, output):
     if channel == "osx-universal":
         app = directory / f"{TITLE}.app"
         run("bash", "scripts/package-macos.sh", binary, version, app, assets)
-        return app, ["--mainExe", "rise-of-empires", "--noInst"]
+        # Apple silicon needs a local seal on the game and UpdateMac. Ask
+        # vpk to apply it after adding the helper, before making both the ZIP
+        # and the update package. The Rust game needs no .NET JIT privileges.
+        entitlements = directory / "game.entitlements"
+        entitlements.write_bytes(plistlib.dumps({}))
+        return app, ["--mainExe", "rise-of-empires", "--noInst",
+                     "--signAppIdentity=-", "--signEntitlements", entitlements]
 
     game = directory / "game"
     game.mkdir()
@@ -114,7 +121,7 @@ def stage(directory, channel, version, binary, assets, output):
     return game, options + ["--icon", ICON, "--categories", "Game;StrategyGame"]
 
 
-def portable(channel, source, output, publish):
+def portable(channel, source, output):
     if channel.startswith("linux-"):
         name = f"{PACKAGE_ID}-{channel}.AppImage"
         shutil.move(source / name, output / name)
@@ -133,21 +140,10 @@ def portable(channel, source, output, publish):
     with ZipFile(archive) as bundle:
         for path in required:
             bundle.getinfo(path)
-    if channel == "osx-universal" and not publish:
-        # On Apple silicon the bundled UpdateMac can be rejected before main
-        # without an ad hoc signature. Only the trial ZIP gets this signature.
-        # Published bundles are signed and notarized inside vpk before packing.
-        trial = source / "trial"
-        app = trial / f"{TITLE}.app"
-        run("ditto", "-x", "-k", archive, trial)
-        run("codesign", "--force", "--deep", "--sign", "-", "--timestamp=none", app)
-        run("codesign", "--verify", "--deep", "--strict", app)
-        run("ditto", "-c", "-k", "--keepParent", app, output / name)
-    else:
-        shutil.move(archive, output / name)
+    shutil.move(archive, output / name)
 
 
-def collect(source, output, channel, version, old, publish):
+def collect(source, output, channel, version, old):
     # vpk indexes every nupkg in its output folder, including the input used
     # to build a delta. A GitHub release hosts only its own version.
     index = feed_name(channel)
@@ -170,7 +166,7 @@ def collect(source, output, channel, version, old, publish):
             "--patch", output / delta, "--output", patched)
         require(inspect_package(patched, channel, version, True) == validated["ContentSHA256"],
                 "Delta did not reproduce the full package")
-    portable(channel, source, output, publish)
+    portable(channel, source, output)
 
 
 def pack(channel, version, binary, assets, output, publish=False, test_base=None):
@@ -196,18 +192,8 @@ def pack(channel, version, binary, assets, output, publish=False, test_base=None
         cmd = [*VPK, "pack", "--packId", PACKAGE_ID, "--packTitle", TITLE,
                "--packVersion", version, "--packDir", game, "--channel", channel,
                "--outputDir", source, *options]
-        if publish and channel == "osx-universal":
-            run("bash", "scripts/pack-velopack-macos.sh", *cmd)
-        elif publish and channel == "win-x64":
-            for key in ("ROE_WINDOWS_SIGNING_METADATA", "AZURE_CLIENT_ID",
-                        "AZURE_CLIENT_SECRET", "AZURE_TENANT_ID"):
-                require(os.environ.get(key), f"Missing {key}")
-            config = directory / "metadata.json"
-            config.write_text(os.environ["ROE_WINDOWS_SIGNING_METADATA"], encoding="utf-8")
-            run(*cmd, "--azureTrustedSignFile", config)
-        else:
-            run(*cmd)
-        collect(source, output, channel, version, old, publish)
+        run(*cmd)
+        collect(source, output, channel, version, old)
 
 
 if __name__ == "__main__":

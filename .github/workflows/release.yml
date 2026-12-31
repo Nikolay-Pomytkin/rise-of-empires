@@ -315,8 +315,8 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # Package separately from cargo so that signing credentials are never
-  # available to the compiler, build scripts, dependency cache or PRs.
+  # Trials and releases build the same archives without publisher credentials.
+  # Only the final publish job uses the protected update feed key.
   package:
     needs: [plan, art, windows, macos, linux]
     if: needs.plan.outputs.build == 'true'
@@ -337,7 +337,6 @@ jobs:
             runner: ubuntu-26.04-arm
             binary: client
     runs-on: ${{ matrix.runner }}
-    environment: ${{ needs.plan.outputs.publish == 'true' && 'desktop-release' || 'desktop-trial' }}
     steps:
       # The already packed art comes from the art job. Avoid downloading
       # gigabytes of original art into every packaging and fixture runner.
@@ -389,41 +388,19 @@ jobs:
           BINARY: ${{ matrix.binary }}
           PUBLISH: ${{ needs.plan.outputs.publish }}
           ROE_PREVIOUS: ${{ needs.plan.outputs.previous }}
-          ROE_MAC_CERTIFICATE: ${{ runner.os == 'macOS' && needs.plan.outputs.publish == 'true' && secrets.ROE_MAC_CERTIFICATE || '' }}
-          ROE_MAC_CERTIFICATE_PASSWORD: ${{ runner.os == 'macOS' && needs.plan.outputs.publish == 'true' && secrets.ROE_MAC_CERTIFICATE_PASSWORD || '' }}
-          ROE_MAC_IDENTITY: ${{ runner.os == 'macOS' && needs.plan.outputs.publish == 'true' && secrets.ROE_MAC_IDENTITY || '' }}
-          ROE_MAC_NOTARY_KEY: ${{ runner.os == 'macOS' && needs.plan.outputs.publish == 'true' && secrets.ROE_MAC_NOTARY_KEY || '' }}
-          ROE_MAC_NOTARY_KEY_ID: ${{ runner.os == 'macOS' && needs.plan.outputs.publish == 'true' && secrets.ROE_MAC_NOTARY_KEY_ID || '' }}
-          ROE_MAC_NOTARY_ISSUER: ${{ runner.os == 'macOS' && needs.plan.outputs.publish == 'true' && secrets.ROE_MAC_NOTARY_ISSUER || '' }}
-          ROE_WINDOWS_SIGNING_METADATA: ${{ runner.os == 'Windows' && needs.plan.outputs.publish == 'true' && secrets.ROE_WINDOWS_SIGNING_METADATA || '' }}
-          AZURE_CLIENT_ID: ${{ runner.os == 'Windows' && needs.plan.outputs.publish == 'true' && secrets.AZURE_CLIENT_ID || '' }}
-          AZURE_CLIENT_SECRET: ${{ runner.os == 'Windows' && needs.plan.outputs.publish == 'true' && secrets.AZURE_CLIENT_SECRET || '' }}
-          AZURE_TENANT_ID: ${{ runner.os == 'Windows' && needs.plan.outputs.publish == 'true' && secrets.AZURE_TENANT_ID || '' }}
         run: |
           args=()
           if [[ "$PUBLISH" == true ]]; then args+=(--publish); fi
           python scripts/pack-velopack.py pack "$CHANNEL" "$VERSION" "dist/bin/$BINARY" dist/assets dist/release "${args[@]}"
 
-      - name: Verify Authenticode on launcher, game and updater
-        if: runner.os == 'Windows' && needs.plan.outputs.publish == 'true'
-        shell: pwsh
-        run: |
-          Expand-Archive dist/release/RiseOfEmpires-windows-x64.zip dist/verify
-          foreach ($exe in 'Rise of Empires.exe', 'current/Rise of Empires.exe', 'Update.exe') {
-            if ((Get-AuthenticodeSignature "dist/verify/$exe").Status -ne 'Valid') {
-              throw "Invalid signature on $exe"
-            }
-          }
-
-      - name: Verify universal binaries and stapled notarization
-        if: runner.os == 'macOS' && needs.plan.outputs.publish == 'true'
+      - name: Verify universal game and updater in the Mac download
+        if: runner.os == 'macOS'
         run: |
           ditto -x -k dist/release/RiseOfEmpires-macos-universal.zip dist/verify
           app="dist/verify/Rise of Empires.app"
           lipo "$app/Contents/MacOS/rise-of-empires" -verify_arch x86_64 arm64
           lipo "$app/Contents/MacOS/UpdateMac" -verify_arch x86_64 arm64
           codesign --verify --deep --strict "$app"
-          xcrun stapler validate "$app"
 
       - uses: actions/upload-artifact@v7
         with:

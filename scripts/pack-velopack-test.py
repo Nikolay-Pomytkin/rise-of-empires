@@ -42,7 +42,7 @@ def test_previous():
 
 
 def test_mac_apply(root, one, two, digest):
-    # Use the updater shipped in the trial ZIP. Confine its caches, package
+    # Use the updater shipped in the first ZIP. Confine its caches, package
     # exchange and logs to this disposable directory. No UI, elevation or start.
     channel = "osx-universal"
     root = root.resolve()
@@ -56,6 +56,7 @@ def test_mac_apply(root, one, two, digest):
     updater = app / "Contents/MacOS/UpdateMac"
     log = root / "update.log"
     env = dict(os.environ, HOME=str(root), CFFIXED_USER_HOME=str(root), TMPDIR=str(root))
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
     subprocess.run([updater, "--silent", "--log", log, "patch",
                     "--old", one / package_name(channel, "0.1.0", "Full"),
                     "--delta", two / package_name(channel, "0.2.0", "Delta"), "--output", patched],
@@ -68,6 +69,10 @@ def test_mac_apply(root, one, two, digest):
     assert (app / "Contents/Resources/assets/marker").read_bytes() == b"second"
     assert "<version>0.2.0</version>" in (app / "Contents/MacOS/sq.version").read_text()
     assert os.access(app / "Contents/MacOS/rise-of-empires", os.X_OK)
+    # Apply replaces the entire bundle. Sealing just the download ZIP
+    # would leave the installed helper unable to handle the next update.
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+    subprocess.run([updater, "--version"], env=env, check=True, timeout=15)
 
 
 def test_packages(channel, binary, root):
@@ -75,7 +80,11 @@ def test_packages(channel, binary, root):
     assets.mkdir()
     one, two = root / "one", root / "two"
     (assets / "marker").write_bytes(b"first")
-    pack(channel, "0.1.0", binary, assets, one)
+    # Exercise the release packer with an empty first-release plan and a
+    # fixture public key. This step never publishes or needs a private key.
+    key = (ROOT / "scripts/fixtures/velopack/public-key.hex").read_text().strip()
+    with patch.dict(os.environ, ROE_UPDATE_PUBLIC_KEY=key, ROE_PREVIOUS="{}"):
+        pack(channel, "0.1.0", binary, assets, one, publish=True)
     first, packages = check(one, channel, "0.1.0")
     assert "DeltaFrom" not in first and len(packages) == 1
     (assets / "marker").write_bytes(b"second")

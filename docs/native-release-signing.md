@@ -1,10 +1,15 @@
-# Signing and publishing desktop releases
+# Signing update feeds and publishing desktop releases
 
 [Release](../.github/workflows/release.yml) builds all four desktop channels
 from one commit. A version bump on `main` or a matching pushed `vX.Y.Z` tag
-starts publication. A manual run without **publish** builds trial artifacts without production keys.
-A first release needs all signing credentials, even when there is no previous
-package for a delta.
+starts publication. Every release needs one Ed25519 key pair for all four
+update feeds, including the first release with only full packages.
+
+The game uses the feed signature and package hashes to verify updates.
+Windows ships without Authenticode. On macOS, both the initial download
+and updates use a local ad hoc signature for Apple silicon. Neither platform
+needs a publisher certificate or notarization service. Players may see an
+operating system warning on first launch.
 
 ## Configure GitHub Actions
 
@@ -13,22 +18,14 @@ of an Ed25519 public key encoded as 64 hex characters on a single line. The
 build embeds this value in the native client. Planning and publication also
 use it to check signatures.
 
-Restrict the **desktop-release** environment to trusted release refs and
-configure the following environment secrets before shipping.
-
-| Job | Secret | Value |
-| --- | --- | --- |
-| Publish | `ROE_UPDATE_SIGNING_KEY` | Matching unencrypted Ed25519 private key in PEM format, including its header, footer and line breaks |
-| Windows packaging | `ROE_WINDOWS_SIGNING_METADATA` | Azure Trusted Signing metadata JSON for the account and certificate profile |
-| Windows packaging | `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` | Credentials for a principal allowed to sign with that profile |
-| macOS packaging | `ROE_MAC_CERTIFICATE`, `ROE_MAC_CERTIFICATE_PASSWORD` | Base64 PKCS#12 export of the Developer ID Application certificate and private key, and its password |
-| macOS packaging | `ROE_MAC_IDENTITY` | Developer ID Application signing identity |
-| macOS packaging | `ROE_MAC_NOTARY_KEY`, `ROE_MAC_NOTARY_KEY_ID`, `ROE_MAC_NOTARY_ISSUER` | Base64 App Store Connect API key file, key ID and issuer ID for notarization |
+Restrict the **desktop-release** environment to trusted release refs. Set
+`ROE_UPDATE_SIGNING_KEY` as an **environment secret** there. Use the matching
+unencrypted Ed25519 private key in PEM format with its header, footer and
+line breaks intact.
 
 Keep the private feed key out of the checkout, build jobs and logs. The
-publish step alone receives it. The **desktop-trial** environment needs no
-signing credentials. The workflow uses its GitHub token with `contents: write`
-only for publication.
+publish step alone receives it. The workflow uses its GitHub token with
+`contents: write` only for publication.
 
 For a **new** feed, generate its key once on a trusted machine in a protected
 directory outside the checkout. Back up the private key securely. These
@@ -48,6 +45,11 @@ lost, distribute a fresh installation through an independently trusted channel.
 
 ## Rehearse and verify
 
+Run **Release** manually with **publish** unchecked to build the game and
+packages without publishing. This works with neither key configured.
+Without the public key, the client disables managed updates. To test a
+complete upgrade, follow the [private rehearsal](native-updates.md#private-rehearsal).
+
 From the checkout root, `bash scripts/test-release.sh` tests the whole
 publication sequence with temporary keys and a local GitHub stand-in.
 It needs Git, Python 3.9+ and OpenSSL 3+ on Linux or macOS. Set `OPENSSL`
@@ -55,7 +57,7 @@ to the executable path if the system default is LibreSSL.
 
 Each packaging job writes one reduced Velopack index and the current
 version's full and optional delta packages to `dist/release`. To check one
-unsigned trial, substitute its channel and workspace version below.
+trial before signing its feed, substitute its channel and workspace version below.
 
 ```bash
 python3 scripts/update_feed.py check dist/release win-x64 0.2.0
@@ -78,7 +80,7 @@ To verify an existing release offline, place `releases.win-x64.json`,
 
 ## Publish and recover
 
-The Ubuntu publish job merges all four unsigned artifacts into
+The Ubuntu publish job merges all four channel artifacts into
 `dist/releases`. With GitHub CLI, `GH_TOKEN`, `GITHUB_REPOSITORY`,
 `GITHUB_SHA`, the signing key and pinned public key, it runs
 `bash scripts/release.sh publish "$TAG" dist/releases`. This command writes
