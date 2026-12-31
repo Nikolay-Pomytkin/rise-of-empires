@@ -476,7 +476,7 @@ def airfield():
     _hangar(p, m, mb)
     _control_tower(p, m, mb)
     _stores(p, m, mb)
-    first.windsock(m, 2.34, -1.0, h=1.32, base="concrete", pole="steel")
+    first.windsock(m, -2.32, -0.06, h=1.9, base="concrete", pole="steel")
     # Floodlights over the apron, wire round the tower, precast kerbs.
     mil.light_mast(m, 2.42, 0.02, h=1.35, turn=math.radians(128))
     mil.light_mast(m, -2.32, 0.52, h=1.35, turn=math.radians(-20), lamps=2)
