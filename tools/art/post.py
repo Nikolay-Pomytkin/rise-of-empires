@@ -827,6 +827,14 @@ def main():
 
     manifest_sprites += [(f"{name}_{culture}", *rest) for name, *rest in manifest_sprites if name in ONE_LOOK for culture in CULTURES]
 
+    # Siege engines share one crossing clip. Bake it once, independently
+    # of their land rigs, and propagate its crop to all of them together.
+    afloat = None
+    if only is None or "afloat" in only:
+        ship = citizen_sheets(raw, "afloat", meta["afloat"], ss, density, 3, 0., .9)
+        afloat = ship["animations"]["row"]
+        afloat["sheet"] = AFLOAT_SHEET
+        afloat.setdefault("density", density)
     animated = list(dict.fromkeys([*UNIT_CFG, *era_names(meta, animated=True)]))
     citizen_looks = [n for n in animated if n.startswith("citizen")]
     if only is not None:
@@ -849,7 +857,7 @@ def main():
         if missing:
             sys.exit(f"no raw portraits for {sorted(missing)}")
         portraits = portrait_images(raw, {"subjects": subjects}, ss)
-        update_manifest(manifest_sprites, units, portraits, citizens, default)
+        update_manifest(manifest_sprites, units, portraits, citizens, default, afloat)
         if "doodads" in only:
             update_doodads(doodad_atlases(raw, meta))
         return
@@ -868,6 +876,9 @@ def main():
     for name in animated:
         if name not in citizen_looks:
             units[name] = citizen_sheets(raw, name, meta[name], ss, density, *unit_cfg(name))
+    for name, look in units.items():
+        if uses_transport(name):
+            look["animations"]["row"] = afloat
     terrain = terrain_textures()
     doodads = doodad_atlases(raw, meta)
     portraits = portrait_images(raw, meta["portraits"], ss)
@@ -1043,18 +1054,6 @@ def citizen_sheets(raw, key, info, ss, density, kuwahara=CITIZEN_KUWAHARA, shado
     if not outlined:
         unit["silhouette"] = False
         planform(raw, key)
-    # Siege engines have no boat of their own. On the water the client plays
-    # `row`, which is the one ship sheet kept for that (`afloat_row`).
-    base, _era = strip_era(key)
-    if base in ("catapult", "trebuchet", "catapult_type63", "trebuchet_k9"):
-        sheets["row"] = {
-            "frames": 8,
-            "fps": 8.0,
-            "frame": (256, 246),
-            "anchor": (127.87, 65.42),
-            "sheet": "sprites/units/afloat_row_{layer}.png",
-            "density": 2.0,
-        }
     return unit
 
 
@@ -1766,6 +1765,27 @@ def portrait_images(raw, info, ss):
     return paths
 
 
+def clip_line(anim, s, indent):
+    pad = " " * indent
+    extra = ""
+    if "sheet" in s:
+        extra += f", sheet: Some({ron_str(s['sheet'])})"
+    if "density" in s:
+        extra += f", density: Some({fmt_num(s['density'])})"
+    if "directions" in s:
+        extra += f", directions: Some({int(s['directions'])})"
+    if "columns" in s:
+        extra += f", columns: Some({s['columns']})"
+    if "stride" in s:
+        extra += f", stride: Some({fmt_num(s['stride'])})"
+    if s.get("rolling"):
+        extra += ", rolling: true"
+    return (
+        f"{pad}{ron_str(anim)}: (frames: {s['frames']}, fps: {fmt_num(s['fps'])}, "
+        f"frame: ({s['frame'][0]}, {s['frame'][1]}), anchor: ({s['anchor'][0]:.2f}, {s['anchor'][1]:.2f}){extra}),"
+    )
+
+
 def citizen_block(citizen, indent):
     pad = " " * indent
     lines = [
@@ -1777,23 +1797,7 @@ def citizen_block(citizen, indent):
         f"{pad}animations: {{",
     ]
     for anim, s in citizen["animations"].items():
-        extra = ""
-        if "sheet" in s:
-            extra += f", sheet: Some({ron_str(s['sheet'])})"
-        if "density" in s:
-            extra += f", density: Some({fmt_num(s['density'])})"
-        if "directions" in s:
-            extra += f", directions: Some({int(s['directions'])})"
-        if "columns" in s:
-            extra += f", columns: Some({s['columns']})"
-        if "stride" in s:
-            extra += f", stride: Some({fmt_num(s['stride'])})"
-        if s.get("rolling"):
-            extra += ", rolling: true"
-        lines.append(
-            f"{pad}    {ron_str(anim)}: (frames: {s['frames']}, fps: {fmt_num(s['fps'])}, "
-            f"frame: ({s['frame'][0]}, {s['frame'][1]}), anchor: ({s['anchor'][0]:.2f}, {s['anchor'][1]:.2f}){extra}),"
-        )
+        lines.append(clip_line(anim, s, indent + 4))
     lines.append(f"{pad}}},")
     return lines
 
@@ -1808,7 +1812,14 @@ def sprite_line(name, path, size, anchor, footprint, *rest):
     )
 
 
-def update_manifest(sprites, units, portraits, citizens=None, default_citizen=None):
+AFLOAT_SHEET = "sprites/units/afloat_row_{layer}.png"
+
+
+def uses_transport(name):
+    return strip_era(name)[0] in ("catapult", "trebuchet", "catapult_type63", "trebuchet_k9")
+
+
+def update_manifest(sprites, units, portraits, citizens=None, default_citizen=None, afloat=None):
     """Replace or add these entries in the art.roe already written, and
     leave everything else in it alone (`--only`). `citizens` are citizen
     looks other than the European, by what their name adds to `citizen`."""
@@ -1842,10 +1853,26 @@ def update_manifest(sprites, units, portraits, citizens=None, default_citizen=No
         stop = lines.index("    ),", start)
         lines[start:stop] = citizen_block(default_citizen, 8)
 
+    # A partial siege bake has no ship frames. Reuse the last published
+    # clip line, or replace every reference if the ship itself was baked.
+    if afloat is not None:
+        row = clip_line("row", afloat, 16)
+        lines = [row if AFLOAT_SHEET in line else line for line in lines]
+    else:
+        row = next((line for line in lines if AFLOAT_SHEET in line), None)
+
+    def unit_lines(name, unit):
+        result = citizen_block(unit, 12)
+        if uses_transport(name):
+            if row is None:
+                raise ValueError("Render and pack afloat before adding the first siege engine")
+            result.insert(-1, row)
+        return [f"        {ron_str(name)}: (", *result, "        ),"]
+
     replace_lines("    sprites: {", [(entry[0], [sprite_line(*entry)]) for entry in sprites])
     replace_lines(
         "    units: {",
-        [(name, [f"        {ron_str(name)}: (", *citizen_block(unit, 12), "        ),"]) for name, unit in units.items()],
+        [(name, unit_lines(name, unit)) for name, unit in units.items()],
     )
     replace_lines(
         "    portraits: {",

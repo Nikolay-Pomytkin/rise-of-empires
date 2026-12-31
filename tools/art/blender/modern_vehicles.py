@@ -1280,14 +1280,18 @@ class ArmouredCar(_Vehicle):
             self.exhaust.pose(t, 0.4, drift=0.2, rise=0.3)
             self.pennant.pose(t, amp=0.3, droop=0.25)
             return
-        # One burst: a round on each of the first two frames, the barrel
-        # jerking back with each and running out after.
-        back = _keyframes([(0., .46), (.125, 1.), (.25, .81), (.5, 0.)], t)
-        self.gun.location = (-self.RECOIL * back, 0, 0)
-        for k, (blast, r) in enumerate(zip(self.blasts, self.ROUNDS)):
-            if t + 1e-6 >= r:
-                blast.pose(t - r, self.RECOIL * back, flash=t - r < 0.06)
-        jolt = 0.018 * _keyframes([(0., -.12), (.1, -.72), (.23, -1.), (.4, .25), (.58, 0.)], t)
+        # The autocannon cycles between the two flashes. The suspension
+        # takes both impulses before rebounding, with the wheels planted.
+        back = self.RECOIL * _keyframes([
+            (0., .18), (.0625, 1.), (.125, .18), (.1875, 1.), (.375, 0.)
+        ], t)
+        self.gun.location.x = -back
+        for blast, start in zip(self.blasts, self.ROUNDS):
+            if t >= start:
+                blast.pose(t - start, back)
+        jolt = 0.018 * _keyframes([
+            (0., -.12), (.1, -.72), (.23, -1.), (.4, .25), (.56, -.07), (.75, 0.)
+        ], t)
         b.rotation_euler = (0, jolt, 0)
         self.exhaust.pose(t, 0.4, drift=0.2, rise=0.3)
         self.pennant.pose(t, amp=0.3, droop=0.25)

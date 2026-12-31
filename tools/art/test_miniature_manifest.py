@@ -125,6 +125,23 @@ class ManifestTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             post.sheet_grid(3, 8, {"columns": 5})
 
+    def test_shared_ship_can_be_packed_before_or_after_one_siege_engine(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(post, "ASSETS", tmp):
+            out = Path(tmp) / "data/art.roe"
+            out.parent.mkdir()
+            out.write_text((roster_review.ASSETS / "data/art.roe").read_text())
+            row = dict(sheet=post.AFLOAT_SHEET, frames=18, fps=18., columns=12,
+                       frame=(150, 155), anchor=(77., 58.), density=1.25)
+            siege = dict(sheet="sprites/units/catapult_{anim}_{layer}.png", directions=8,
+                         footprint=6., animations={})
+            post.update_manifest([], {}, {}, afloat=row)
+            post.update_manifest([], {"catapult": siege}, {})
+            refs = [line for line in out.read_text().splitlines() if post.AFLOAT_SHEET in line]
+            self.assertEqual(refs, [post.clip_line("row", row, 16)] * 10)
+            row["frame"] = (146, 140)
+            post.update_manifest([], {"catapult": siege}, {}, afloat=row)
+            self.assertEqual(out.read_text().count(post.clip_line("row", row, 16)), 10)
+
     def test_partial_bake_can_replace_the_default_citizen(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

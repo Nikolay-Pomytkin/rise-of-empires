@@ -170,16 +170,17 @@ fn a_change_of_course_interrupts_the_turn_even_on_a_slow_frame() {
 #[test]
 fn passengers_finish_the_pull_float_and_resume_or_disembark() {
     for kind in [UnitType::Infantry, UnitType::Catapult] {
+        let rest = 13;
         let mut boat = Boat::new(kind, 2.into());
         let step = Vec2::NEG_Y * 0.1;
         let dt = 0.05;
         let still = boat.advance(Vec2::ZERO, dt);
-        assert_eq!(still, (Row, 6, 6));
+        assert_eq!(still, (Row, 6, rest));
         for _ in 0..10 {
             boat.advance(step, dt);
         }
         let mut frame = boat.advance(Vec2::ZERO, dt).2;
-        assert!(frame < 6);
+        assert!(frame < rest);
         for _ in 0..8 {
             let next = boat.advance(Vec2::ZERO, dt);
             assert_eq!(next.0, Row);
@@ -250,8 +251,45 @@ fn casting_nets_and_firing_take_over_immediately() {
         0.,
         2.,
     ));
-    assert_eq!(ship.advance(Vec2::ZERO, 0.05), (Attack, 2, 0));
+    // Even after a slow frame, start at the flash and then play at 24 FPS.
+    assert_eq!(ship.advance(Vec2::ZERO, 0.1), (Attack, 2, 0));
     assert_eq!(ship.advance(Vec2::ZERO, 0.05), (Attack, 2, 1));
+    assert_eq!(ship.advance(Vec2::ZERO, 0.05), (Attack, 2, 2));
+}
+
+#[test]
+fn a_battleship_finishes_its_salvo_once_even_if_the_target_disappears() {
+    let mut ship = Boat::new(
+        UnitType::HeavyWarship,
+        UnitLook::Signature(shared::SignatureArt::Yamato),
+    );
+    let dt = 1. / 15.;
+    let fight = shared::CombatState {
+        target: EntityId(2),
+        in_range: true,
+        strikes: 1,
+    };
+    ship.snapshot.entities.push(scene_piece(
+        fight.target,
+        PlayerId(2),
+        EntityType::Unit(UnitType::Warship),
+        0.,
+        2.,
+    ));
+    ship.actor.combat = Some(fight);
+    assert_eq!(ship.advance(Vec2::ZERO, dt), (Attack, 2, 0));
+    ship.actor.combat = None;
+    assert_eq!(ship.advance(Vec2::ZERO, dt), (Attack, 2, 1));
+    // At 15 fps the next update spans poses two and three.
+    assert_eq!(ship.advance(Vec2::ZERO, dt), (Attack, 2, 2));
+    assert_eq!(ship.advance(Vec2::ZERO, dt), (Attack, 2, 4));
+    for _ in 0..9 {
+        ship.advance(Vec2::ZERO, dt);
+    }
+    ship.actor.combat = Some(fight);
+    assert_eq!(ship.advance(Vec2::ZERO, dt).0, Idle);
+    ship.actor.combat.as_mut().unwrap().strikes += 1;
+    assert_eq!(ship.advance(Vec2::ZERO, dt), (Attack, 2, 0));
 }
 
 #[test]
@@ -300,7 +338,7 @@ fn churruca_fires_its_bow_gun_only_at_the_confirmed_surface_target() {
     assert_eq!(ship.advance(Vec2::ZERO, 0.05), (Attack, 2, 0));
     ship.actor.combat.as_mut().unwrap().strikes += 1;
     ship.snapshot.naval_fire = vec![burst];
-    assert_eq!(ship.advance(Vec2::ZERO, 0.1), (Attack, 2, 1));
+    assert_eq!(ship.advance(Vec2::ZERO, 0.1), (Attack, 2, 2));
     ship.snapshot.naval_fire.clear();
     for _ in 0..8 {
         ship.advance(Vec2::ZERO, 0.1);
