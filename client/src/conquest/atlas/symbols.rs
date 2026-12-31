@@ -380,7 +380,7 @@ pub(super) fn miniature(p: &Painter, pin: &Pin, sheet: egui::TextureId, era: u8,
         p.add(egui::epaint::EllipseShape::stroke(
             base,
             r,
-            (if light { 2. } else { 1. }, rim),
+            (if pin.source { 2.5 } else { 1. }, rim),
         ));
         piece(p, sheet, 11 + usize::from(era), pin.rider(), 46. * s);
     }

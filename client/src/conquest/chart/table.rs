@@ -683,7 +683,7 @@ fn orders(
                 } else if position.has_army(id) {
                     note(
                         ui,
-                        if world.source.is_none() {
+                        if world.source.as_ref() != Some(id) {
                             "Click your army, then hover over a province to preview the route."
                         } else if c.attack_used() {
                             "Attack spent. Move an army or end your turn."

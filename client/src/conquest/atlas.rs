@@ -161,9 +161,14 @@ impl Pin {
     fn hit_army(&self, point: Pos2) -> bool {
         self.home
             && self.army
+            && self.wonder.is_none()
             && if self.detail > 0. {
-                Rect::from_center_size(self.rider(), Vec2::splat(46. * self.detail + 6.))
-                    .contains(point)
+                // Include the team-coloured base just below the rider.
+                Rect::from_center_size(
+                    self.rider() + vec2(0., 3.) * self.detail,
+                    vec2(46., 52.) * self.detail + Vec2::splat(6.),
+                )
+                .contains(point)
             } else {
                 self.hit_piece(point)
             }

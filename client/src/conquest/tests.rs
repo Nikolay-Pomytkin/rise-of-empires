@@ -1078,6 +1078,7 @@ fn restart_during_a_battle_and_after_capturing_a_capital() {
             assert_eq!(run.campaign.position.owner("gaul"), Some(&run.ruler.empire));
             world.reopen(run);
             assert_eq!(world.selected, "gaul");
+            assert!(world.source.is_none());
             let (plan, body) = archive::load("slot-rhine", &world.board).unwrap();
             assert!(body.is_none());
             world.reopen(plan);
