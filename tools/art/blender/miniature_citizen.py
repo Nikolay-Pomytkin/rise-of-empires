@@ -168,7 +168,6 @@ class CitizenAsian(Citizen):
 
     CULTURE = "asian"
     GROUNDED = False
-    ROW_GRIP = True
 
     def __init__(self):
         self.bindings = []

@@ -1,0 +1,95 @@
+# Runs the tests of work in progress. Throwaway: this branch is written anew
+# for every run and never merged.
+name: Test lab
+
+on:
+  push:
+    branches: ['lab/test-**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  # As in ci.yml, so that what main has compiled fits.
+  RUSTFLAGS: -D warnings
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      what: ${{ steps.what.outputs.what }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github
+      - id: what
+        run: echo "what=$(jq -Rcs 'split("\n") | map(select(. != ""))' .github/lab-tests.txt)" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        what: ${{ fromJSON(needs.plan.outputs.what) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+          components: rustfmt
+      - name: What the client is built with
+        if: contains(matrix.what, 'client') || contains(matrix.what, 'lint') || contains(matrix.what, 'each')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libx11-dev pkg-config
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-1.100.1-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-1.100.1-
+      - name: Run
+        env:
+          WHAT: ${{ matrix.what }}
+        run: |
+          mkdir -p out; name=$(echo "$WHAT" | tr -c 'a-z0-9_\n' '-'); set -o pipefail; began=$SECONDS
+          case "$WHAT" in
+            fmt) cargo fmt --all -- --check ;;
+            # Older code has a few remarks open: only those on files this branch changes count.
+            lint) rustup toolchain install stable --profile minimal -c clippy
+              RUSTFLAGS= cargo +stable clippy -p sim -p shared -p protocol -p tools --all-targets --message-format short > lint.txt; cat lint.txt
+              ! grep -F -f .github/lab-changed.txt lint.txt | grep -E ': (warning|error)' | sort -u ;;
+            mutants*) read -r _ part <<< "$WHAT"; python3 .github/lab-mutants.py ${part:-1/1} ;;
+            # "each 2/3": the second third of the commits in lab-steps.txt ("name sha" a line), everything in each compiled, tests too.
+            each*) read -r _ part <<< "$WHAT"; bad=0
+              awk -v i="${part%/*}" -v n="${part#*/}" '{ l[NR] = $0 } END { for (k = int(NR * (i - 1) / n) + 1; k <= int(NR * i / n); k++) print l[k] }' .github/lab-steps.txt > /tmp/steps.txt
+              while read -r step sha; do
+                git fetch -q --depth=1 origin "$sha" && git checkout -q -f "$sha"; at=$SECONDS
+                if cargo check --workspace --all-targets --message-format short > /tmp/step.txt 2>&1; then echo "$step compiles ($((SECONDS - at)) s)"; else echo "$step FAILED"; grep -E "(error|warning)" /tmp/step.txt | head -40; bad=1; fi
+              done < /tmp/steps.txt; [ $bad = 0 ] ;;
+            # "sim 2/4": every fourth test of the package, from the second on.
+            *\ [0-9]/[0-9]) read -r package part <<< "$WHAT"
+              cargo test -p "$package" --lib --no-run
+              cargo test -p "$package" --lib -- --list --format terse 2> /dev/null | sed -n 's/: test$//p' | awk -v i="${part%/*}" -v n="${part#*/}" 'NR % n == i % n' > names.txt
+              cargo test -p "$package" --lib -- --exact $(cat names.txt) ;;
+            *) read -r package filter <<< "$WHAT"; cargo test -p "$package" -- $filter ;;
+          esac > "out/$name.txt" 2>&1 && ok=ok || ok=FAILED
+          echo "== $WHAT: $ok after $((SECONDS - began)) s" >> "out/$name.txt"
+          tail -60 "out/$name.txt"
+          [ $ok = ok ]
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: tests-${{ strategy.job-index }}
+          path: out

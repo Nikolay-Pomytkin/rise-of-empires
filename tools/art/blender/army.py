@@ -150,9 +150,8 @@ def kit_mats():
 class _Armed(Citizen):
     """The citizen's rig with arms that bend at the elbow. Poses say where
     each hand goes (in the rig's root coordinates) and `_ik` bends the arm
-    to put it there; the citizen's own animations (rowing) keep the arms
-    straight. `mounted` sits the soldier astride a saddle instead (see
-    `Mounted`)."""
+    to put it there. Rowing uses the citizen's two-handed oar stroke.
+    `mounted` sits the soldier astride a saddle instead (see `Mounted`)."""
 
     UPPER = 0.25  # shoulder to elbow
     LOWER = 0.255  # elbow to the middle of the hand

@@ -47,6 +47,7 @@ import woodcutting  # noqa: E402
 import medieval_asian  # noqa: E402
 import rares  # noqa: E402
 import terra  # noqa: E402
+import transport  # noqa: E402
 import walls  # noqa: E402
 import wonders  # noqa: E402
 import wonders_enlightenment  # noqa: E402
@@ -528,7 +529,7 @@ for _leader in leaders.LEADERS:
 
 # Things on the water cast no shadow on the ground (the game draws foam
 # where they meet the water instead).
-NO_SHADOW = {"fish", "fishing_boat", "warship", "heavy_warship", "missile_rocket_modern"}
+NO_SHADOW = {"afloat", "fish", "fishing_boat", "warship", "heavy_warship", "missile_rocket_modern"}
 
 
 # -----------------------------------------------------------------------------
@@ -1158,13 +1159,12 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
                 # scale inside the rig. The client advances by map tiles.
                 stride = rig.roll_distance * scale
                 extra["walk"] = {"fps": 24 / stride, "stride": stride, "rolling": True}
-                # The car fires on consecutive poses at 12 fps.
                 if key.startswith("trebuchet_"):
                     # The elevated barrels and plumes need taller cells.
                     # 15 x 8 poses fit a 10 x 12 grid at map resolution.
                     anims["attack"] = 15
                     extra["attack"] = {"columns": 10}
-                elif "attack" in anims and key != "mounted_archer_modern":
+                elif "attack" in anims:
                     anims["attack"] = 16
                     extra["attack"] = {"columns": 8}
         if "sail" in anims:
@@ -1172,6 +1172,9 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
             anim_directions["sail"] = 16
             anims["sail"] = 12
             extra["sail"] = {"fps": 12.0}
+            if "attack" in anims:
+                anims["attack"] = 16
+                extra["attack"] = {"columns": 8}
     # More samples over the same action. 18 poses × 8 views fill a 12 × 12
     # atlas. Wide thrusts fit at higher resolution in 9 × 16, while overhead
     # cuts and raised pikes need the extra height per cell.
@@ -1207,15 +1210,16 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
     if key == "caravan":
         anims["idle"] = 12
         extra["idle"] = {"fps": 8.0, "columns": 8}
-    if key == "fishing_boat":
+    if "fish" in anims:
         anims["fish"] = 18
         extra["fish"] = {"fps": 11.25, "columns": 12}
     if key == "archer_british":
         anims["attack"] = 18
         extra["attack"] = {"columns": 12}
-    if key == "caravan" or key.startswith(("citizen", "merchant")):
+    if "row" in anims:
         anims["row"] = 18
-        extra["row"] = {"fps": 22.5, "columns": 12}
+        # The shared siege transport has a one-second sail cycle.
+        extra["row"] = {"fps": 18.0 if key == "afloat" else 22.5, "columns": 12}
     if "chop" in anims and type(rig)._chop is woodcutting.chop:
         anims["chop"] = woodcutting.FRAMES
         extra["chop"] = {"fps": woodcutting.FPS, "columns": 16}
@@ -1340,6 +1344,8 @@ def main():
             started = time.time()
             render_sheet(out, meta, key, rig, CITIZEN_ANIMS, CITIZEN_BOUNDS, CITIZEN_SCALE)
             print(f"[art] {key}: {time.time() - started:.1f}s", flush=True)
+    if not only or "afloat" in only or "units" in only:
+        render_sheet(out, meta, "afloat", transport.Transport, {"row": 18}, transport.BOUNDS, 1.0)
     for key, (make_rig, anims, bounds, scale) in UNITS.items():
         if not only or key in only or "units" in only:
             started = time.time()

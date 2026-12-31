@@ -1500,17 +1500,10 @@ fn animate_citizen(
     }
     let moving = citizen.still_for < 0.15;
 
-    let ride = if mounted && walk.is_some_and(|sheet| sheet.here) {
-        foe.and_then(|enemy| {
-            land_motion::mounted_step(
-                citizen,
-                sample,
-                step.dot(enemy - shown),
-                &pose,
-                looks.anim(CitizenAnim::Attack),
-                dt,
-            )
-        })
+    let firing =
+        mounted && land_motion::mounted_firing(citizen, &pose, looks.anim(CitizenAnim::Attack), dt);
+    let ride = if mounted && !firing && walk.is_some_and(|sheet| sheet.here) {
+        foe.and_then(|enemy| land_motion::mounted_step(citizen, sample, step.dot(enemy - shown)))
     } else {
         None
     };
@@ -1518,17 +1511,13 @@ fn animate_citizen(
     // Keep the armoured car braced through both muzzle flashes. Once it
     // starts reversing, keep the same wheel pose across brief gaps.
     let rolling = roll.is_some() && (stepping || moving && citizen.anim == CitizenAnim::Walk);
-    let burst = rolling
-        && citizen.kind == UnitType::MountedArcher
-        && citizen.anim == CitizenAnim::Attack
-        && (citizen.clock + dt) * looks.anim(CitizenAnim::Attack).fps < 2.;
     let incoming = if stepping {
         citizen.heading
     } else {
         last_heading
     };
     let mut anim = match citizen.kind {
-        _ if rolling && !struck && !burst => CitizenAnim::Walk,
+        _ if rolling && !struck && !firing => CitizenAnim::Walk,
         // Striking: soldiers have an attack of their own, citizens swing
         // their axes. Only armed ships with their own clip fire afloat.
         _ if foe.is_some()

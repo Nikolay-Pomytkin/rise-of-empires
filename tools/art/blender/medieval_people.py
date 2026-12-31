@@ -238,7 +238,6 @@ class Mediterranean(European):
 
 class Scout(European):
     BUILDS = False
-    ROW_GRIP = False
     WIDTH = .93
     SHOULDER_Y = .14
     HEAD_SCALE = (.97, .95, 1.02)

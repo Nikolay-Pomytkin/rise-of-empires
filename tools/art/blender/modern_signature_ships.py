@@ -5,6 +5,7 @@ from math import cos, pi, sin, tau
 from industrial_engines import _Flag, _ShotSmoke, _flash, _mats as engine_paints, _show
 from kit import MeshBuilder, cylinder, empty, paint, ring, sphere, tint
 from modern_navy import Destroyer, _Hull, _mats, _plan
+from siege import _keyframes
 from signature_horse_ship import _Pennon
 
 
@@ -62,11 +63,13 @@ class _Turret:
         self.house.rotation_euler.z = pi-.26+.21*wave if self.aft else (0 if firing else .14*wave)
         age = t-self.delay
         shot = firing and not self.aft and age >= 0
-        kick = sin(pi*min(1., age/.47))**2 if shot else 0.
+        # The buffer stops the barrels before the next mount fires.
+        # Return to battery more slowly as the smoke clears.
+        kick = _keyframes([(0., 0.), (.0625, 1.), (.14, .93), (.5, 0.)], age) if shot else 0.
         self.cradle.rotation_euler.y = -.235-.113*kick
         self.barrel.location.x = -.174*kick
         if not self.aft:
-            _show(self.flashes, shot and age < .12)
+            _show(self.flashes, shot and age < .06)
             self.smoke.shot(age if shot else None, back=.174*kick)
 
 
@@ -133,7 +136,9 @@ class _Warship(Destroyer):
         else:
             self.wash.clear()
         phase = tau*t
-        kick = sin(pi*min(1., t/.56))**2 if firing else 0.
+        # Both forward mounts load the hull. The bow settles through the
+        # waterline once, then rocks back to its ordinary pitch.
+        kick = _keyframes([(0., 0.), (.21, 1.), (.5, -.22), (.69, .055), (.875, 0.)], t) if firing else 0.
         self.float.location = (-.064*kick, 0, .009*sin(phase))
         self.float.rotation_euler = (self.ROLL*sin(phase), -.015*sail-.013*sin(phase)-.041*kick, 0)
         self._exhaust(t, -1.07 if sail else -.29, .32 if sail else .45, .14)

@@ -138,7 +138,8 @@ impl Playback {
             return Pose {
                 foe: target.and_then(|id| grid_of(now, id)),
                 struck,
-                frame: None,
+                // Show the bow flash even if this update spans several poses.
+                frame: (struck && super::watercraft(kind)).then_some(0),
             };
         };
         let mut pose = Pose {

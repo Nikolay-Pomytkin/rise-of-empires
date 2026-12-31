@@ -5,33 +5,33 @@ use bevy::prelude::Vec2;
 use super::{locomotion::Travel, strikes, CitizenAnim, CitizenVisual, UnitLook};
 use crate::render::SheetAnim;
 
-/// A skirmisher can be both moving and in range. The mount and its
-/// weapon share one sheet, so keep the aim and run the legs or wheels
-/// backwards when moving away. A stationary unit uses the attack sheet.
-pub(super) fn mounted_step(
+/// A moving skirmisher must finish the release before switching back to
+/// travel. The Armoured Car fires at the start and one eighth of the way
+/// into the clip. Keep both flashes and their recoil at any sample rate.
+pub(super) fn mounted_firing(
     unit: &CitizenVisual,
-    travel: Travel,
-    along_aim: f32,
     pose: &strikes::Pose,
     attack: &SheetAnim,
     dt: f32,
-) -> Option<f32> {
-    // Give bows their release and follow-through. The Dragoon's flash
-    // is on frame zero, the Armoured Car fires on both zero and one.
-    let firing = match pose.frame {
-        Some(frame) => frame < 2,
-        None => {
-            let rounds = if unit.look == UnitLook::Era(4) {
-                2.
-            } else {
-                1.
-            };
-            unit.anim == CitizenAnim::Attack && (unit.clock + dt) * attack.fps < rounds
-        }
-    };
-    if pose.struck || firing {
-        return None;
+) -> bool {
+    if pose.struck {
+        return true;
     }
+    if let Some(frame) = pose.frame {
+        return frame < 2; // bow release and follow-through
+    }
+    let hold = if unit.look == UnitLook::Era(4) {
+        attack.frames as f32 / 4.
+    } else {
+        1. // Dragoon muzzle flash
+    };
+    unit.anim == CitizenAnim::Attack && (unit.clock + dt) * attack.fps < hold
+}
+
+/// A skirmisher can be both moving and in range. The mount and its
+/// weapon share one sheet, so keep the aim and run the legs or wheels
+/// backwards when moving away. A stationary unit uses the attack sheet.
+pub(super) fn mounted_step(unit: &CitizenVisual, travel: Travel, along_aim: f32) -> Option<f32> {
     match travel {
         Travel::Moved { distance, .. } => Some(distance.copysign(along_aim)),
         // A pause or a short gap in interpolation must not switch back
@@ -216,8 +216,9 @@ mod tests {
                 let (anim, frame) = run.draw(sample, distance, dt);
                 if sample == 0 || sample == 99 {
                     assert_eq!((anim, frame), (Attack, 0));
-                } else if era == 4 && sample == 6 {
-                    assert_eq!((anim, frame), (Attack, 1));
+                } else if era == 4 && (4..=9).contains(&sample) {
+                    // The second flash is on pose two, between the two kicks.
+                    assert_eq!((anim, frame), (Attack, (sample * 24 / 60) as usize));
                 } else if (12..=81).contains(&sample) {
                     assert_eq!(anim, Walk);
                     assert_eq!(run.visual.direction, 14);
