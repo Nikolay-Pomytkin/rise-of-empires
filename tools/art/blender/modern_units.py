@@ -518,6 +518,7 @@ class Rifleman(_Trooper):
             # the bayonet up past the left shoulder.
             self._stand(0.645, 0.02, -0.08, feet=(-0.03, 0.06))
             bob = 0.004 * s
+            self.body.location.z += bob
             self._hold_at(self.gun, (0.2, -0.1, 0.84 + bob), -0.58 + 0.01 * s, 1.02)
         elif anim == "walk":
             # At the low ready: the butt in the shoulder, the muzzle down
@@ -794,6 +795,7 @@ class MachineGunner(_Trooper):
             # the muzzle up past the left shoulder.
             self._stand(0.645, 0.02, 0.0, feet=(-0.03, 0.05))
             bob = 0.004 * s
+            self.body.location.z += bob
             frame = self._gun_frame(self.gun, Vector((0.13, -0.23, 0.66 + bob)), -0.72 + 0.01 * s, 1.15)
             self._grips(frame)
         elif anim == "walk":

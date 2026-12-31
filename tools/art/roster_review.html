@@ -57,6 +57,11 @@ function load(path){
  img.src=root+"/"+path+".png";
  return img.decode().then(()=>img);
 }
+// A gunner has two starts and one landing. Older sheets have four
+// alternate poses per heading, newer ones have seven.
+function aimEntry(clip){
+ return clip?.frames===22?7:clip?.frames===12?4:0;
+}
 function choose(){
  current=units[+get("unit").value];
  get("era").textContent=names[current.era];
@@ -64,7 +69,7 @@ function choose(){
  get("icon").hidden=!current.icon;
  if(current.icon)get("icon").src=root+"/unit_icons/"+current.icon+".png";
  const actions=Object.keys(current.clips);
- if(current.clips.fall?.frames===12)actions.push("fall from aim");
+ if(aimEntry(current.clips.fall))actions.push("fall from aim");
  get("action").replaceChildren(...actions.map(k=>new Option(k==="walk"?"Move":label(k),k)));
  if(actions.length)get("action").value=["walk","sail","fly"].find(k=>current.clips[k]);
  get("motion").hidden=!actions.length;
@@ -77,8 +82,9 @@ async function refresh(){
  layers=photo=undefined;
  const action=get("action").value;
  clip=current.clips[action==="fall from aim"?"fall":action];
- if(action.startsWith("fall")&&clip.frames===12){
-  clip={...clip,frames:8,columns:12,entry:action==="fall"?0:8};
+ if(action.startsWith("fall")&&aimEntry(clip)){
+  const entry=aimEntry(clip);
+  clip={...clip,stored:clip.frames,frames:clip.frames-entry,low:action==="fall from aim"?entry:0};
  }
  time=frame=0;
  get("status").textContent="Loading sprites…";
@@ -118,7 +124,7 @@ function paint(){
  for(let i=-1;i<=1;i++){
   const d=(heading+turns+i*turns/4)%turns;
   const columns=clip.columns??frames*steps;
-  const index=clip.entry!==undefined ? d*columns+(frame<4?clip.entry:0)+frame : (Math.floor(d/steps)*frames+frame)*steps+d%steps;
+  const index=clip.stored ? d*clip.stored+frame+(frame<clip.low?frames:0) : (Math.floor(d/steps)*frames+frame)*steps+d%steps;
   draw(stage,layers,[(index%columns)*w,Math.floor(index/columns)*h,w,h],800+i*520-x*zoom,426-(h-y)*zoom,w*zoom,h*zoom,get("cut").checked && layers.length===3);
  }
  get("status").textContent="Frame "+(frame+1)+" / "+frames+"   ·   Heading "+(heading+1)+" / "+turns+"   ·   "+w+" × "+h+" px"+(clip.stride?"   ·   "+clip.stride+" tiles per cycle":"");

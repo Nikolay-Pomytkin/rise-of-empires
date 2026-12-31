@@ -20,10 +20,10 @@ pub(crate) struct Casualty {
     smoke: Option<Entity>,
 }
 
-// In falls.py the optional kneeling entry follows the normal eight cells.
-// Both paths share the roll and final ground pose, 4..7.
-const FALL: usize = 8;
-const ENTRY: usize = 4;
+// In falls.py the optional kneeling entry follows the normal 15 poses.
+// Both paths share the roll and final ground pose, 7 through 14.
+const FALL: usize = 15;
+const ENTRY: usize = 7;
 
 enum Pose {
     Fall {
@@ -294,7 +294,7 @@ mod tests {
             },
             layout: default(),
             frames,
-            fps: 13.,
+            fps: 26.,
             size: Vec2::splat(42.),
             anchor: Anchor(Vec2::new(0.1, -0.2)),
             directions: 8,
@@ -316,31 +316,31 @@ mod tests {
     fn a_low_entry_rejoins_the_standing_fall_without_changing_the_landing_time() {
         let layouts = Assets::default();
         for kneeling in [false, true] {
-            let mut body = fall(12, kneeling);
+            let mut body = fall(22, kneeling);
             let mut sprite = Sprite::default();
             let mut pivot = Anchor::CENTER;
             let mut transform = Transform::from_rotation(Quat::from_rotation_z(0.04))
                 .with_scale(Vec3::new(1., 0.96, 1.));
-            let start = if kneeling { 8 } else { 0 };
-            for (step, frame) in (start..start + 4).chain(4..=7).chain([7]).enumerate() {
-                body.elapsed = (step as f32 + 0.1) / 13.;
+            let start = if kneeling { 15 } else { 0 };
+            for (step, frame) in (start..start + 7).chain(7..=14).chain([14]).enumerate() {
+                body.elapsed = (step as f32 + 0.1) / 26.;
                 body.draw(&mut sprite, &mut pivot, &mut transform, &layouts);
-                assert_eq!(sprite.texture_atlas.as_ref().unwrap().index, 36 + frame);
+                assert_eq!(sprite.texture_atlas.as_ref().unwrap().index, 66 + frame);
                 assert_eq!(transform.rotation, Quat::IDENTITY);
                 assert_eq!(transform.scale, Vec3::ONE);
-                assert_eq!(transform.translation.z < body.position.z, step >= 7);
+                assert_eq!(transform.translation.z < body.position.z, step >= 14);
             }
         }
     }
 
     #[test]
     fn a_body_keeps_its_direction_and_final_contact_pose_until_the_fade() {
-        let mut body = fall(8, false);
+        let mut body = fall(15, false);
         let layouts = Assets::default();
         let mut sprite = Sprite::default();
         let mut pivot = Anchor::CENTER;
         let mut transform = Transform::default();
-        for (t, index) in [(0., 24), (0.24, 27), (0.62, 31), (3., 31)] {
+        for (t, index) in [(0., 45), (0.24, 51), (0.5, 58), (7. / 13., 59), (3., 59)] {
             body.elapsed = t;
             assert_eq!(
                 body.draw(&mut sprite, &mut pivot, &mut transform, &layouts),

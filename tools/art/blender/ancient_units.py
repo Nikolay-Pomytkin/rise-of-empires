@@ -1004,7 +1004,6 @@ class ChariotArcher:
             horse = army.Horse(parent=spot, coat="bay", saddle=False, blaze=side > 0)
             _recoat(horse, a["coat_grey"])
             self._harness(horse)
-            horse.dress_for_travel()
             horse.stride_tiles = self.stride_tiles
             self.horses.append(horse)
         self.car = empty("car", parent=self.root)

@@ -20,6 +20,7 @@ import math
 import bpy
 from mathutils import Euler, Matrix, Vector
 
+import horse_model
 from kit import MeshBuilder, box, cylinder, empty, paint, ring, sphere
 from miniature_citizen import _hermite
 from models import Citizen, M, rod, stretch
@@ -133,9 +134,9 @@ def kit_mats():
         "feather": paint("feather", (0.92, 0.9, 0.84), (0.72, 0.7, 0.64), scale=20),
         "bow": paint("bow_wood", (0.56, 0.36, 0.18), (0.38, 0.23, 0.11), scale=12),
         "string": paint("bowstring", (0.9, 0.86, 0.74), (0.75, 0.7, 0.58), scale=20),
-        "coat_bay": paint("coat_bay", (0.42, 0.22, 0.11), (0.27, 0.13, 0.06), scale=5),
-        "coat_chestnut": paint("coat_chestnut", (0.56, 0.27, 0.11), (0.4, 0.18, 0.07), scale=5),
-        "coat_grey": paint("coat_grey", (0.82, 0.8, 0.76), (0.62, 0.6, 0.58), scale=5),
+        "coat_bay": paint("coat_bay", (.326, .131, .052), (.26, .102, .04), scale=6, roughness=.62),
+        "coat_chestnut": paint("coat_chestnut", (.515, .184, .062), (.40, .137, .044), scale=6, roughness=.66),
+        "coat_grey": paint("coat_grey", (.76, .74, .69), (.52, .51, .49), scale=6, roughness=.62),
         "mane": paint("mane", (0.12, 0.09, 0.08), (0.06, 0.05, 0.04), scale=14),
         "hoof": paint("hoof", (0.22, 0.2, 0.19), (0.12, 0.11, 0.1), roughness=0.5),
         "blaze": paint("blaze", (0.94, 0.92, 0.88), (0.8, 0.78, 0.74), scale=6),
@@ -734,77 +735,25 @@ class Horse:
         self.root = empty("horse", parent=parent)
         self.body = b = empty("horse_body", parent=self.root)
         hide = k[f"coat_{coat}"]
-        dark = k["mane"]
-        # Barrel, chest and hindquarters.
-        sphere(0.25, (0.0, 0, 0.79), hide, scale=(1.75, 0.84, 0.92), subdiv=3, parent=b)
-        sphere(0.22, (0.31, 0, 0.82), hide, scale=(1.0, 0.92, 1.12), subdiv=3, parent=b)
-        sphere(0.24, (-0.33, 0, 0.83), hide, scale=(1.08, 0.9, 0.98), subdiv=3, parent=b)
-        sphere(0.12, (0.4, 0, 0.73), hide, scale=(0.8, 1.2, 1.1), parent=b)  # breast
-        for side in (-1, 1):
-            sphere(0.1, (0.3, 0.1 * side, 0.7), hide, scale=(1.1, 0.6, 1.4), parent=b)  # shoulder and upper arm
-            sphere(0.12, (-0.35, 0.09 * side, 0.77), hide, scale=(1.15, 0.6, 1.2), parent=b)  # thigh
-        # Neck and head.
+        horse_model.barrel(b, hide)
         self.neck = empty("neck", (0.4, 0, 0.96), parent=b)
-        _seg((-0.04, 0, -0.06), (0.25, 0, 0.36), 0.15, 0.08, hide, parent=self.neck, verts=14, flat=0.72)
-        mane = MeshBuilder("mane")
-        for j in range(9):
-            u = j / 8
-            p = Vector((-0.06 + 0.29 * u, 0, 0.06 + 0.38 * u))
-            mane.box(p, (0.08, 0.035, 0.07), dark, rot=(0, -0.65 + 0.15 * math.sin(j * 1.7), 0))
-        mane.finish(parent=self.neck)
+        horse_model.neck(self.neck, hide, k["mane"])
         self.head = empty("head", (0.27, 0, 0.38), parent=self.neck)
-        horse_head(self.head, hide, k, blaze=blaze)
-        # Tail.
+        horse_model.head(self.head, hide, k, blaze=blaze)
         self.tail = empty("tail", (-0.55, 0, 0.93), parent=b)
-        _seg((0.02, 0, 0.02), (-0.07, 0, -0.06), 0.045, 0.04, hide, parent=self.tail)
-        _seg((-0.04, 0, 0.0), (-0.13, 0, -0.3), 0.045, 0.065, dark, parent=self.tail, flat=0.6)
-        _seg((-0.13, 0, -0.3), (-0.15, 0, -0.6), 0.065, 0.02, dark, parent=self.tail, flat=0.6)
-        # Legs: [(upper pivot, lower pivot, front?)].
+        horse_model.tail(self.tail, k["mane"])
         self.legs = []
         for front in (True, False):
             for side in (-1, 1):
                 x, z = (0.31, 0.66) if front else (-0.36, 0.7)
                 up = empty("leg", (x, 0.11 * side, z), parent=b)
-                if front:
-                    _seg((0, 0, 0.06), (0, 0, -0.3), 0.062, 0.04, hide, parent=up)  # forearm
-                    low = empty("knee", (0, 0, -0.3), parent=up)
-                    sphere(0.042, (0, 0, 0), hide, scale=(1.0, 0.9, 1.1), parent=low)
-                    tip = (0.035, 0, -0.36)
-                    cannon = -0.21
-                else:
-                    _seg((0.0, 0, 0.04), (-0.1, 0, -0.3), 0.08, 0.045, hide, parent=up)  # gaskin
-                    low = empty("hock", (-0.1, 0, -0.3), parent=up)
-                    sphere(0.044, (0, 0, 0), hide, scale=(1.2, 0.85, 1.0), parent=low)
-                    tip = (0.035, 0, -0.4)
-                    cannon = -0.25
-                _seg((0, 0, 0), (0, 0, cannon), 0.033, 0.03, dark, parent=low)  # cannon
-                sphere(0.036, (0, 0, cannon - 0.01), dark, parent=low)  # fetlock
-                _seg((0, 0, cannon - 0.01), (tip[0] - 0.005, 0, tip[2] + 0.05), 0.03, 0.03, dark, parent=low)  # pastern
-                cylinder(0.042, 0.06, (tip[0], 0, tip[2] + 0.03), k["hoof"], verts=12, radius_top=0.033, parent=low)
+                low = empty("knee" if front else "hock", (0 if front else -0.1, 0, -0.3), parent=up)
+                horse_model.leg(up, low, front, hide, k, sock=blaze and not front and side < 0)
                 self.legs.append((up, low, front, side))
         self.reins = []
         if saddle:
             self._tack(m, k)
         self.parts = [self.root, *self.root.children_recursive, *self.reins]
-
-    def dress_for_travel(self):
-        """Wind-combed guard hairs along the poll and a divided tail."""
-        mane = MeshBuilder("guard hairs")
-        for i in range(18):
-            u = i/18
-            x, z = -.065 + .29*u, .08 + .38*u
-            side = (-1 if i % 2 else 1) * (.05 + .012*math.sin(i))
-            mane.tube([(x, 0, z), (x-.035, side*.62, z+.01),
-                       (x-.073, side, z-.04), (x-.095, side, z-.112+.018*math.cos(i))],
-                      .023, self.k["mane"], radius_end=.002, sides=6)
-        self.parts.append(mane.finish(parent=self.neck))
-        sweep = MeshBuilder("tail locks")
-        for i in range(7):
-            y = .015*(i-3)
-            sweep.tube([(-.047, 0, -.023), (-.127, y, -.23),
-                        (-.148, y, -.4), (-.205+.035*math.sin(i), y, -.58+.055*math.cos(i))],
-                       .024, self.k["mane"], radius_end=.004, sides=6)
-        self.parts.append(sweep.finish(parent=self.tail))
 
     def _tack(self, m, k):
         b = self.body
@@ -914,34 +863,6 @@ class Horse:
             hip = math.atan2(-target.x, -target.z) - math.atan2(b*math.sin(bend), a + b*math.cos(bend))
             rest = math.atan2(-low.location.x, -low.location.z)
             self._leg(i, hip-rest, bend + rest - math.atan2(-tip.x, -tip.z))
-
-
-def horse_head(head, hide, k, blaze=True, bridle=True):
-    """A horse's head on the empty `head` at the poll: skull, muzzle, ears,
-    eyes and a forelock, with a bridle."""
-    sphere(0.085, (0.0, 0, 0.0), hide, scale=(1.1, 0.8, 0.95), parent=head)  # skull
-    _seg((0.02, 0, -0.01), (0.25, 0, -0.19), 0.08, 0.056, hide, parent=head, verts=12, flat=0.78)  # face
-    sphere(0.06, (0.25, 0, -0.2), hide, scale=(1.05, 0.85, 0.9), parent=head)  # muzzle
-    sphere(0.06, (0.07, 0, -0.08), hide, scale=(1.0, 0.95, 0.9), parent=head)  # cheeks
-    for side in (-1, 1):
-        sphere(0.016, (0.06, 0.06 * side, 0.0), k["eye"], parent=head)
-        sphere(0.012, (0.29, 0.028 * side, -0.2), k["mane"], parent=head)  # nostril
-        ear = cylinder(0.025, 0.09, (-0.01, 0.04 * side, 0.1), hide, verts=8, radius_top=0.004, parent=head)
-        ear.rotation_euler = (-0.25 * side, -0.25, 0)
-        ear.scale = (0.7, 1, 1)
-    forelock = sphere(0.04, (0.04, 0, 0.06), k["mane"], scale=(1.5, 0.6, 0.6), parent=head)
-    forelock.rotation_euler = (0, 0.6, 0)
-    if blaze:
-        stripe = sphere(0.04, (0.16, 0, -0.09), k["blaze"], scale=(2.6, 0.5, 0.25), parent=head)
-        stripe.rotation_euler = (0, 0.66, 0)
-    if bridle:
-        nose = ring(0.06, 0.009, (0.19, 0, -0.15), k["strap"], rot=(0, math.pi / 2 + 0.66, 0), parent=head, segments=16)
-        nose.scale = (1.0, 0.85, 1.0)
-        brow = ring(0.07, 0.008, (0.0, 0, 0.02), k["strap"], rot=(0, math.pi / 2 - 0.3, 0), parent=head, segments=16)
-        brow.scale = (1.0, 0.95, 1.0)
-        for side in (-1, 1):
-            _seg((0.02, 0.06 * side, 0.02), (0.19, 0.05 * side, -0.16), 0.008, 0.008, k["strap"], parent=head, verts=4)
-            ring(0.016, 0.005, (0.21, 0.052 * side, -0.18), k["steel"], rot=(math.pi / 2, 0, 0), parent=head, segments=10)
 
 
 # Mounted units ----------------------------------------------------------------

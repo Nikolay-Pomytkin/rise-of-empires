@@ -36,8 +36,8 @@ class ManifestTests(unittest.TestCase):
         for key in sorted(KNEELING):
             with self.subTest(key=key):
                 shot, fall = roster[key]["attack"], roster[key]["fall"]
-                self.assertEqual((shot["rows"], fall["rows"], fall["frames"]), (8, 8, 12))
-                for aim, low in zip(heights(shot, shot["frames"] - 1), heights(fall, 8)):
+                self.assertEqual((shot["rows"], fall["rows"], fall["frames"]), (8, 8, 22))
+                for aim, low in zip(heights(shot, shot["frames"] - 1), heights(fall, 15)):
                     self.assertAlmostEqual(aim, low, delta=1.)
 
     def test_leader_paintings_survive_fresh_and_cached_bakes(self):

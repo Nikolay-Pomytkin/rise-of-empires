@@ -11,7 +11,7 @@ from mathutils import Matrix
 from kit import empty, ring, sphere, MeshBuilder
 import citizen_sculpt as sculpt
 from citizen_sculpt import _dye, _loft
-from medieval_people import Merchant, Scout, _beard, _locks
+from medieval_people import Merchant, Scout, _beard, _locks, breath_time, glance
 from miniature_citizen import HEEL, TOE, _hermite, take_knee
 from stride_study import Runner
 
@@ -178,8 +178,12 @@ def costume(base, key):
             p = self.performance
             p._reset_extras()
             self.load_pivot.matrix_basis = Matrix.Identity(4)
-            super().pose(anim, t)
             seated = getattr(self, "mounted", False) or anim == "row"
+            # Keep hands, props and shoulders on one clock. Riders still
+            # follow the saddle, and a worker keeps the original rest pose.
+            watching = anim == "idle" and not civilian
+            phase = breath_time(t) if watching and not seated else t
+            super().pose(anim, phase)
             if anim == "walk" and not seated:
                 prior = self.body.matrix_basis.copy()
                 p._run(t)
@@ -190,7 +194,7 @@ def costume(base, key):
             elif anim == "idle" and not seated:
                 # Rest over one hip, with one relaxed knee and the other
                 # slightly bent. Preserve the original arm and prop poses.
-                sway = math.sin(math.tau*t)
+                sway = math.sin(math.tau*phase)
                 if not porter:
                     for i, x in enumerate((-.065, .117) if scout else (-.115, .042)):
                         leg = self.legs[i]
@@ -200,11 +204,13 @@ def costume(base, key):
                         self.knees[i].rotation_euler = (0, b, 0)
                     self.body.location.z -= .025
                     self.load_pivot.location.z = -.025
-                self.head.rotation_euler = (0, -.045 + .024*sway, (.27 if scout else .09)*sway)
+                self.head.rotation_euler = (0, -.045, 0) if watching else (0, -.045 + .024*sway, .09*sway)
                 if self.free_arms:
                     for i, side in enumerate((-1, 1)):
                         self.arms[i].rotation_euler = (.126*side, .1 + side*(.055+.031*sway), 0)
                         self.elbows[i].rotation_euler.y = -.38 + .14*side
+            if watching:
+                glance(self.head, t, .3 if scout else .16 if porter else .12)
             if anim != "walk" and not seated:
                 for leg, knee, ankle in zip(self.legs, self.knees, self.ankles):
                     pitch = leg.rotation_euler.y + knee.rotation_euler.y

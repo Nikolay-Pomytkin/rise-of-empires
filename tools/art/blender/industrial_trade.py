@@ -475,7 +475,9 @@ class Lorry:
         # about.
         self._roll(0.0)
         b.location = (0, 0, 0.003 * math.sin(2 * TAU * t))
-        b.rotation_euler = (0.002 * math.sin(TAU * t), 0.002 * math.sin(2 * TAU * t + 0.4), 0)
+        # Let the springs lag the motor. From the back the cab hides
+        # the driver, so the roll still reads between exhaust puffs.
+        b.rotation_euler = (0.002 * math.sin(TAU * t - 0.5), 0.002 * math.sin(2 * TAU * t + 0.4), 0)
         self.exhaust.pose(t, 0.45, drift=0.22, rise=0.3)
         self.head.rotation_euler = (0, 0, 0.35 * math.sin(TAU * t + 0.6))
         self.pennant.rotation_euler = (0, 0, math.pi - 0.5 + 0.15 * s)

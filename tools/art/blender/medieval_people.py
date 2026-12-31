@@ -13,6 +13,20 @@ from miniature_citizen import _cycle, _hermite
 from stride_study import Runner
 
 
+def breath_time(t):
+    """Lift the chest a little faster than it settles. Keep the rest key at zero."""
+    return t + .035 * (1 - math.cos(math.tau*t))
+
+
+def glance(head, t, turn=.12):
+    """Look a little farther to one side. Let the chin dip on the way back."""
+    angle = math.tau*t
+    side, dip = math.sin(angle), 1 - math.cos(angle)
+    head.rotation_euler.x -= .018 * side
+    head.rotation_euler.y += .021 * dip - .011 * side
+    head.rotation_euler.z += turn * (side + .14*dip - .10*math.sin(2*angle))
+
+
 def _locks(head, dye, count, radius, rear_only=False):
     for i in range(count):
         a = math.tau * i / count
@@ -306,7 +320,7 @@ class Scout(European):
         return roll, lean + .15, yaw * 1.12
 
     def pose(self, anim, t):
-        super().pose(anim, t)
+        super().pose(anim, breath_time(t) if anim == "idle" else t)
         # A wave travels from the shoulders to the hem. Use the same
         # continuous function across all three material strips.
         mesh, rest = self.cloth
@@ -323,7 +337,7 @@ class Scout(European):
         else:
             self.cape.rotation_euler = (0, .055, 0)
             if anim == "idle":
-                self.head.rotation_euler.z = .48 * math.sin(math.tau*t)
+                glance(self.head, t, .35)
 
 
 class Merchant(European):
@@ -442,7 +456,9 @@ class Merchant(European):
         down = self.STAFF_DOWN
         reach = .553
         if not moving:
-            self._stand(.632, .14, .04*math.sin(math.tau*t), feet=(-.08, .11))
+            self._stand(.632, .14, .04*math.sin(math.tau*breath_time(t)), feet=(-.08, .11))
+            if anim == "idle":
+                glance(self.head, t, .16)
             x, lift = .366, 0
         elif u < down:
             x, lift = reach - self.GROUND*u, 0

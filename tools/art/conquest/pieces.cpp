@@ -31,15 +31,20 @@ struct Atlas {
 // pose so that a rider, a ship and a capital all use the same UV layout.
 constexpr int side = 192, width = 4 * side;
 unsigned char sheet[width][width][4];
-void draw(int slot, string path, int row = -1) {
+void draw(int slot, string path, int heading = 0, int frames = 1, int columns = 1) {
   Atlas a(path + "_base"), t(path + "_team");
   if (a.w != t.w || a.h != t.h)
     exit(1);
-  int X = row < 0 ? a.w : a.w / 6, Y = row < 0 ? a.h : a.h / 8;
+  int rows = frames == 1 ? 1 : 8 * frames / columns;
+  if (a.w % columns || a.h % rows)
+    exit(1);
+  int X = a.w / columns, Y = a.h / rows;
+  int left = heading * frames % columns * X;
+  int top = heading * frames / columns * Y;
   int x0 = X, x1 = 0, y0 = Y, y1 = 0;
   for (int y = 0; y < Y; y++)
     for (int x = 0; x < X; x++) {
-      int k = ((y + max(row, 0) * Y) * a.w + x) * 4;
+      int k = ((y + top) * a.w + x + left) * 4;
       if (max(a.p[k + 3], t.p[k + 3]) < 32)
         continue;
       x0 = min(x0, x);
@@ -61,7 +66,8 @@ void draw(int slot, string path, int row = -1) {
                         (y0 + y1 + 1) * .5);
           if (u < 0 || u >= X || v < 0 || v >= Y)
             continue;
-          v += max(row, 0) * Y;
+          u += left;
+          v += top;
           int k = (v * a.w + u) * 4;
           auto b = a.p.data() + k;
           auto m = t.p.data() + k;
@@ -89,15 +95,15 @@ int main() {
     draw(i + 4, town + "_large" + culture);
   }
   draw(3, "buildings/castle");
-  draw(7, "units/warship_ancient_idle", 4);
+  draw(7, "units/warship_ancient_idle", 4, 18, 12);
   draw(8, "buildings/town_center_major_industrial");
   draw(9, "buildings/town_center_major_modern");
   draw(10, "buildings/castle_industrial");
   draw(11, "buildings/castle_modern");
-  draw(12, "units/cavalry_ancient_idle", 6);
-  draw(13, "units/cavalry_idle", 6);
-  draw(14, "units/cavalry_industrial_idle", 6);
-  draw(15, "units/cavalry_modern_idle", 6);
+  draw(12, "units/cavalry_ancient_idle", 6, 12, 8);
+  draw(13, "units/cavalry_idle", 6, 12, 8);
+  draw(14, "units/cavalry_industrial_idle", 6, 12, 8);
+  draw(15, "units/cavalry_modern_idle", 6, 12, 8);
   unsigned char *p = nullptr;
   auto bytes = WebPEncodeRGBA(&sheet[0][0][0], width, width, width * 4, 94, &p);
   FILE *f = fopen("pieces.webp", "wb");

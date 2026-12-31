@@ -109,7 +109,7 @@ mod tests {
 
     #[test]
     fn neighbours_keep_their_start_pose_then_drift_independently() {
-        for (seconds, rest, frames) in [(2.7, 0.75, 12), (2.1, 0., 6), (1.9, 0., 12)] {
+        for (seconds, rest, frames) in [(2.7, 0.75, 12), (2.1, 0., 12), (1.9, 0., 12)] {
             let mut periods = std::collections::HashSet::new();
             for id in 1..=12 {
                 let mut previous = cycle(id, 0., seconds, rest);
