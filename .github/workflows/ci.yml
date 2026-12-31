@@ -69,7 +69,7 @@ jobs:
         run: cargo test --locked --workspace --exclude rise-server
 
       - name: Test the direct desktop updater
-        run: cargo test --locked -p client --features native-updater -- update:: compatibility::
+        run: 'cargo test --locked -p client --features native-updater -- update:: compatibility::'
 
       - name: Build native client
         run: cargo build -p client
