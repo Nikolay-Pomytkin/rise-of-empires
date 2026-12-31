@@ -57,9 +57,9 @@ function load(path){
  img.src=root+"/"+path+".png";
  return img.decode().then(()=>img);
 }
-// A gunner has two starts and one landing. Older sheets have four
+// Gunners and workers have two starts and one landing. Older sheets have four
 // alternate poses per heading, newer ones have seven.
-function aimEntry(clip){
+function lowEntry(clip){
  return clip?.frames===22?7:clip?.frames===12?4:0;
 }
 function choose(){
@@ -69,7 +69,7 @@ function choose(){
  get("icon").hidden=!current.icon;
  if(current.icon)get("icon").src=root+"/unit_icons/"+current.icon+".png";
  const actions=Object.keys(current.clips);
- if(aimEntry(current.clips.fall))actions.push("fall from aim");
+ if(lowEntry(current.clips.fall))actions.push(current.clips.saw?"fall from work":"fall from aim");
  get("action").replaceChildren(...actions.map(k=>new Option(k==="walk"?"Move":label(k),k)));
  if(actions.length)get("action").value=["walk","sail","fly"].find(k=>current.clips[k]);
  get("motion").hidden=!actions.length;
@@ -81,10 +81,10 @@ async function refresh(){
  const id=++loading;
  layers=photo=undefined;
  const action=get("action").value;
- clip=current.clips[action==="fall from aim"?"fall":action];
- if(action.startsWith("fall")&&aimEntry(clip)){
-  const entry=aimEntry(clip);
-  clip={...clip,stored:clip.frames,frames:clip.frames-entry,low:action==="fall from aim"?entry:0};
+ clip=current.clips[action.startsWith("fall")?"fall":action];
+ if(action.startsWith("fall")&&lowEntry(clip)){
+  const entry=lowEntry(clip);
+  clip={...clip,stored:clip.frames,frames:clip.frames-entry,low:action==="fall"?0:entry};
  }
  time=frame=0;
  get("status").textContent="Loading sprites…";

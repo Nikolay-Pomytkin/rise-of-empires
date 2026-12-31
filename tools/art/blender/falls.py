@@ -17,7 +17,7 @@ from pathlib import Path
 # The penultimate pose now catches the rebound before the body settles.
 FRAMES = 15
 FPS = 26
-# Kneeling gunners have seven extra entry poses after the standing fall.
+# Kneeling gunners and workers have seven more poses after the standing fall.
 # Both paths share poses 7..14, so no second sheet or fetch is needed.
 LOW_ENTRY = 7
 KNEELING = {
@@ -112,54 +112,72 @@ def grips(actor, weapon):
     ]
 
 
-def low_fall(actor, frame):
-    """Fold the firing stance into the same shoulder roll, in rig space."""
+def low_fall(actor, frame, worker):
+    """Fold a low stance into the same shoulder roll, in rig space."""
     import citizen_sculpt
 
     actor.root.location = (0, 0, 0)
     actor.root.rotation_euler.x = 0
-    # Take the sighted pose after the burst. Let the ordinary fall select
-    # visible props so no flash, cartridge or smoke is carried into death.
-    actor.pose("attack", 17 / 18)
-    # On the Legion Gunner the barrel is a child of the carried weapon.
-    weapon = getattr(actor, "weapon", None) or getattr(actor, "rifle", None) or actor.gun
-    firing = grips(actor, weapon)
-    aim = [(joint, joint.matrix_basis.copy())
-           for joint in [actor.root, *actor.root.children_recursive]]
+    if worker:
+        # Saw and drill share the planted right knee and forward left foot.
+        # Let go of the tool with both hands as the prop disappears.
+        actor.pose("saw", 0)
+    else:
+        # Take the sighted pose after the burst. Let the ordinary fall select
+        # visible props so no flash, cartridge or smoke is carried into death.
+        actor.pose("attack", 17 / 18)
+        # On the Legion Gunner the barrel is a child of the carried weapon.
+        weapon = getattr(actor, "weapon", None) or getattr(actor, "rifle", None) or actor.gun
+        firing = grips(actor, weapon)
+    start_pose = [
+        (joint, joint.matrix_basis.copy())
+        for joint in [actor.root, *actor.root.children_recursive]
+    ]
     # Aim directly for the first shared, fully folded pose. Blending via
     # the early upright poses still lifts the head and unplants the knee.
     fall(actor, LOW_ENTRY / (FRAMES - 1), False)
-    folded = grips(actor, weapon)
+    if not worker:
+        folded = grips(actor, weapon)
     weight = (frame / LOW_ENTRY) ** 1.5
-    for joint, start in aim:
+    for joint, start in start_pose:
         if start != joint.matrix_basis:
             joint.matrix_basis = start.lerp(joint.matrix_basis, weight)
-    # Rotating the gun and arms separately pulls the palms off the barrel.
-    # Slide the grips along the stock and use the blended elbows as poles.
-    body = actor.body.matrix_basis
-    for i, (start, end) in enumerate(zip(firing, folded)):
-        hand = weapon.matrix_basis @ start.lerp(end, weight)
-        elbow = actor.arms[i].matrix_basis @ actor.elbows[i].matrix_basis
-        actor._ik(2 * i - 1, body @ hand.translation, body @ elbow.translation, hand.to_3x3().col[0])
+    if worker:
+        # Carry the chest over the front knee before rolling onto the hip.
+        # A straight blend lifts the head as the back leg folds.
+        from mathutils import Matrix
+
+        hip = Matrix.Translation((0, 0, actor.HIP_Z))
+        dip = .56 * weight * (1 - weight)
+        actor.body.matrix_basis @= hip @ Matrix.Rotation(dip, 4, "Y") @ hip.inverted()
+    else:
+        # Rotating the gun and arms separately pulls the palms off the barrel.
+        # Slide the grips along the stock and use the blended elbows as poles.
+        body = actor.body.matrix_basis
+        for i, (start, end) in enumerate(zip(firing, folded)):
+            hand = weapon.matrix_basis @ start.lerp(end, weight)
+            elbow = actor.arms[i].matrix_basis @ actor.elbows[i].matrix_basis
+            actor._ik(2 * i - 1, body @ hand.translation, body @ elbow.translation, hand.to_3x3().col[0])
     citizen_sculpt.deform(actor)
 
 
 class Motion:
-    def __init__(self, actor, mounted, count):
+    def __init__(self, actor, mounted, count, worker=False):
         self.actor = actor
         self.mounted = mounted
         self.count = count
+        self.worker = worker
 
     def pose(self, anim, phase):
         frame = round(phase * self.count)
         if frame >= FRAMES:
-            low_fall(self.actor, frame - FRAMES)
+            low_fall(self.actor, frame - FRAMES, self.worker)
         else:
             fall(self.actor, frame / (FRAMES - 1), self.mounted)
 
 
 def frame_count(key):
-    return FRAMES + LOW_ENTRY if key in KNEELING else FRAMES
+    return FRAMES + LOW_ENTRY if key in KNEELING or key.startswith("citizen") else FRAMES
 
 
 def render(folder, only):
@@ -169,12 +187,16 @@ def render(folder, only):
     import kit
     import render_all as art
     import unit_finish
+    import wrecks
+
+    vehicles = {key for key in art.UNITS if key.startswith(("catapult", "trebuchet"))}
+    vehicles.update(("cavalry_modern", "cavalry_t34", "cavalry_churchill", "mounted_archer_modern"))
 
     rigs = {
         key: cls
         for key, (cls, *_) in art.UNITS.items()
         if key.startswith(("infantry", "archer", "scout", "merchant"))
-        or issubclass(cls, army.Mounted)
+        or issubclass(cls, army.Mounted) or key in vehicles
     }
     rigs.update(art.ERA_CITIZENS)
     for culture, cls in art.CITIZENS.items():
@@ -195,6 +217,10 @@ def render(folder, only):
         actor = cls()
         mounted = isinstance(actor, army.Mounted)
         actor.root.scale = (art.CITIZEN_SCALE,) * 3
+        if key in vehicles:
+            motion = wrecks.Wreck(actor, count)
+        else:
+            motion = Motion(actor, mounted, count, key.startswith("citizen"))
         ground = kit.shadow_ground()
         unit_finish.finish(scene)
         anchor, size = kit.frame_bounds(
@@ -203,7 +229,7 @@ def render(folder, only):
         copies = heading_grid.setup(scene, ground)
 
         heading_grid.bake(
-            scene, actor, copies, "fall", count, 8, out, ground, Motion(actor, mounted, count)
+            scene, actor, copies, "fall", count, 8, out, ground, motion
         )
         stamp.write_text(
             json.dumps(
@@ -233,7 +259,7 @@ def pack(folder, only):
         if info["animations"]["fall"] != frame_count(key):
             raise ValueError(f"Render {key} again before packing its fall")
         # 120 cells fill a 10 × 12 sheet, and 176 fill an 11 × 16 sheet.
-        columns = 11 if key in KNEELING else 10
+        columns = 11 if frame_count(key) == FRAMES + LOW_ENTRY else 10
         info["animation_extra"] = {"fall": {"columns": columns, "fps": FPS}}
         data = post.citizen_sheets(str(folder), key, info, 1, DENSITY)
         clip = data["animations"]["fall"]

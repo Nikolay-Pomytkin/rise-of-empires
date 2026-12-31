@@ -1,0 +1,79 @@
+[
+  {
+    "name": "End recoil when the dead target leaves the snapshot",
+    "file": "client/src/presentation/strikes.rs",
+    "old": "if struck || recoiling {",
+    "new": "if struck || (recoiling && target.is_some()) {",
+    "tests": "client presentation::land_motion::tests::every_heavy_gun_finishes_its_killing_shot_then_idles"
+  },
+  {
+    "name": "Discard a killing shot between two tank frames",
+    "file": "client/src/presentation/strikes.rs",
+    "old": "Some(Timing::Stroke(1..) | Timing::Gun { .. })",
+    "new": "Some(Timing::Stroke(1..))",
+    "tests": "client presentation::land_motion::tests::a_tank_recovers_a_missed_kill_once_but_a_move_takes_over"
+  },
+  {
+    "name": "A move jumps from the saw straight to walking",
+    "file": "client/src/presentation.rs",
+    "old": "(Idle | Walk, Saw | Kneel) => Kneel",
+    "new": "(Idle, Saw | Kneel) => Kneel",
+    "tests": "client presentation::arrivals::tests::kneeling_workers_stand_on_the_spot_then_take_a_step"
+  },
+  {
+    "name": "Slide a planted worker toward the destination",
+    "file": "client/src/presentation.rs",
+    "old": "(citizen.stance - step).clamp_length_max(0.5)",
+    "new": "citizen.stance.clamp_length_max(0.5)",
+    "tests": "client presentation::arrivals::tests::kneeling_workers_stand_on_the_spot_then_take_a_step"
+  },
+  {
+    "name": "Ignore the industrial drill when choosing a fall",
+    "file": "client/src/presentation/casualties.rs",
+    "old": "(look.has(DrillKneel) && showing(Mine))",
+    "new": "(false && showing(Mine))",
+    "tests": "client presentation::arrivals::tests::workers_fall_from_the_visible_height_of_their_tool"
+  },
+  {
+    "name": "Stand up before a fall in the last half of a kneel",
+    "file": "client/src/presentation/casualties.rs",
+    "old": "a.index % frames >= frames / 2",
+    "new": "a.index % frames < frames / 2",
+    "tests": "client presentation::arrivals::tests::workers_fall_from_the_visible_height_of_their_tool"
+  },
+  {
+    "name": "Hold each smoke pose for two ticks",
+    "file": "client/assets/activity/clips.json",
+    "old": "\"smelter\": [{\"image\": \"plume\", \"cell\": [128, 112], \"columns\": 8, \"frames\": 80,",
+    "new": "\"smelter\": [{\"image\": \"plume\", \"cell\": [128, 112], \"columns\": 8, \"frames\": 40,",
+    "tests": "client render::activity::tests::animation_cells_loop_without_spilling_into_the_gutter"
+  },
+  {
+    "name": "Snap straight to the new row",
+    "file": "client/src/presentation.rs",
+    "old": "land_motion::turn(citizen, dt)",
+    "new": "citizen.heading",
+    "tests": "client presentation::land_motion::tests::a_marching_about_face_passes_through_intermediate_headings"
+  },
+  {
+    "name": "Turn clockwise through the long arc",
+    "file": "client/src/presentation/land_motion.rs",
+    "old": "let delta = super::locomotion::angle_delta(unit.turn_heading, unit.heading);",
+    "new": "let delta = unit.heading - unit.turn_heading;",
+    "tests": "client presentation::land_motion::tests::a_pivot_across_zero_takes_the_short_arc_at_any_refresh_rate"
+  },
+  {
+    "name": "Forget to char a vehicle",
+    "file": "client/src/presentation/casualties.rs",
+    "old": "let burn = ((t - 0.12) / 0.42).clamp(0., 1.);",
+    "new": "let burn = 0.;",
+    "tests": "client presentation::casualties::tests::a_vehicle_burns_after_the_flash_and_keeps_its_broken_pose_until_fade"
+  },
+  {
+    "name": "Lose the wreck on a slow connection",
+    "file": "client/src/presentation/casualties.rs",
+    "old": "} else if actor.vehicle() {",
+    "new": "} else if false {",
+    "tests": "client presentation::arrivals::tests::an_engine_uses_its_wreck_when_ready_and_still_smokes_if_it_is_late"
+  }
+]

@@ -29,6 +29,10 @@ fn reload(kind: UnitType, look: UnitLook) -> Option<Reload> {
     }
 }
 
+pub(super) fn heavy_gun(kind: UnitType, look: UnitLook) -> bool {
+    reload(kind, look) == Some(Reload::Idle)
+}
+
 impl Reload {
     /// A new strike always gets the release frame. Re-entering range or
     /// receiving a late sheet without a new strike cannot fire the gun.

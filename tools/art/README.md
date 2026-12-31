@@ -104,6 +104,8 @@ cargo test --locked -p client render::activity
 
 For a retake, append individual look names such as `market_asian_modern` to the Blender command. Pass the same names after `--only` to the packer to preserve the other entries in `client/assets/activity/clips.json`. The client reads the manifest at compile time. It advances clips on the match clock, requests sheets on first sight and uses the original art when scenery is off.
 
+Both windsocks and the shared smoke plume loop in 80 ticks. The Modern airfield's aerial turns in 96. Each tick shows a different pose. Keep the windsocks clear of the parked aircraft and against a solid background so the inset covers the resting pose. To retake just these clips, render `airfield airfield_modern airfield_modern_aerial` and pass `--only airfield airfield_modern airfield_modern_aerial smelters` to the packer. The packer draws the smoke and hearth itself.
+
 Pigs, market workers and stable horses advance one pose per match tick. Their loops last 48, 112 and 144 ticks respectively. `fields.pig` records each animal's joints and vertex ranges in the pen mesh. `activity.pigs` moves only those ranges and adds the small facial details. The packer includes the original pose in the mask and reserves separate palette entries for opaque pixels and the soft perimeter, so the old pigs stay covered. Rebuild all eight looks without touching the static farms with these commands.
 
 ```bash

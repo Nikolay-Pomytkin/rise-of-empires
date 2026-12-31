@@ -570,8 +570,7 @@ mod tests {
     fn animation_cells_loop_without_spilling_into_the_gutter() {
         for (name, clips) in catalog() {
             assert!(!clips.is_empty(), "{name}");
-            // A pose each tick, with the original loop lengths. Other
-            // insets, such as the windsocks, may hold a pose for longer.
+            // A pose each tick, with the original loop lengths.
             let cycle = [
                 ("barracks", drill::FRAMES),
                 ("farm_pigs", 48),
@@ -586,7 +585,13 @@ mod tests {
                 assert_eq!(clips[0].ticks, ticks, "{name}");
             }
             for clip in clips {
-                assert!(clip.columns > 0 && clip.ticks >= clip.frames && clip.frames > 1);
+                assert!(clip.columns > 0 && clip.frames > 1);
+                assert_eq!(clip.frames, clip.ticks, "{name} {}", clip.image);
+                match clip.image.as_str() {
+                    "airfield" | "airfield_modern" | "plume" => assert_eq!(clip.ticks, 80),
+                    "airfield_modern_aerial" => assert_eq!(clip.ticks, 96),
+                    _ => {}
+                }
                 let first = clip.rect(0, 0);
                 assert_eq!(first.min, Vec2::splat(2.));
                 assert_eq!(first, clip.rect(clip.ticks.into(), 0));
@@ -594,10 +599,8 @@ mod tests {
                 let mut cells = Vec::new();
                 for t in 0..u64::from(clip.ticks) {
                     let rect = clip.rect(t, 0);
-                    if cells.last() != Some(&rect) {
-                        assert!(!cells.contains(&rect));
-                        cells.push(rect);
-                    }
+                    assert!(!cells.contains(&rect), "{name} {} tick {t}", clip.image);
+                    cells.push(rect);
                 }
                 assert_eq!(cells.len(), clip.frames as usize, "{name}");
             }

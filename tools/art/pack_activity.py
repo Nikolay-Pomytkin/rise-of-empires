@@ -106,6 +106,11 @@ def bake(path):
     # painted on the building. A per-frame matte leaves the old pose behind.
     high = np.maximum(poses.max(axis=0), rest)
     low = np.minimum(poses.min(axis=0), rest)
+    if path.name in ("airfield", "airfield_modern"):
+        # Transparent cloth edges cannot erase the windsock on the static lot.
+        # Keep the whole sweep in front of the tower or apron.
+        if np.any((rest[:, :, 3] == 255) & (low[:, :, 3] == 0)):
+            raise ValueError(f"{path.name}: a second windsock would show through")
     moving = (high[:, :, :3] - low[:, :, :3]).max(axis=2) > 22
     moving &= high[:, :, 3] > 100
     mask = Image.fromarray(moving.astype(np.uint8) * 255).filter(ImageFilter.MedianFilter(3))
@@ -200,8 +205,11 @@ def hearth(t):
 
 
 def smelters():
-    smoke = sheet("plume", [plume(tau * i / 64) for i in range(64)], 80)
-    glow = sheet("hearth", [hearth(tau * i / 32) for i in range(32)], 32)
+    def loop(name, draw, ticks):
+        return sheet(name, [draw(tau * i / ticks) for i in range(ticks)], ticks)
+
+    smoke = loop("plume", plume, 80)
+    glow = loop("hearth", hearth, 32)
 
     def at(effect, x, y, z, scale=1):
         size, dx, dy = ([64, 56], 14, 27.5) if effect is smoke else ([28, 28], 0, 0)
@@ -224,7 +232,7 @@ def smelters():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
-    parser.add_argument("--only", nargs="+", help="replace selected Blender clips in the existing catalog")
+    parser.add_argument("--only", nargs="+", help="replace selected Blender clips or shared smelters in the existing catalog")
     args = parser.parse_args()
     OUTPUT.mkdir(exist_ok=True)
     names = {
@@ -243,14 +251,16 @@ if __name__ == "__main__":
     names.update({"airfield", "airfield_modern", "airfield_modern_aerial", "anti_air_gun_pit", "anti_air_gun_pit_modern"})
     catalog = OUTPUT / "clips.json"
     if args.only:
-        unknown = set(args.only) - names
+        unknown = set(args.only) - names - {"smelters"}
         if unknown:
             parser.error("Unknown clips: " + ", ".join(sorted(unknown)))
-        names = set(args.only)
+        names = set(args.only) - {"smelters"}
     missing = sorted(name for name in names if not (args.root / name / "clip.json").exists())
     if missing:
         parser.error("Missing renders for " + ", ".join(missing))
-    clips = json.loads(catalog.read_text()) if args.only else dict(smelters())
+    clips = json.loads(catalog.read_text()) if args.only else {}
+    if not args.only or "smelters" in args.only:
+        clips.update(smelters())
     fresh = {}
     for name in sorted(names):
         look = json.loads((args.root / name / "clip.json").read_text()).get("look", name)

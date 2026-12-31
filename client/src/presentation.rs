@@ -108,8 +108,8 @@ pub(crate) struct CitizenVisual {
     /// Radians, 0 along +x. Shared by every clip, so a coarser idle sheet
     /// does not forget a fine walk heading.
     heading: f32,
-    /// The hull turns toward the accepted course between sprite rows.
-    hull_heading: f32,
+    /// Continuous display angle while pivoting toward the accepted heading.
+    turn_heading: f32,
     /// How many headings `direction` was chosen from.
     bins: usize,
     /// Cycle phase in turns. For feet, a plant is 0 or ½.
@@ -152,6 +152,12 @@ impl CitizenVisual {
     /// A land unit can switch to a rowboat without changing its unit type.
     pub(crate) fn afloat(&self) -> bool {
         watercraft(self.kind) || self.anim == CitizenAnim::Row
+    }
+
+    /// Includes the earlier wooden engines as well as the heavy guns.
+    fn vehicle(&self) -> bool {
+        matches!(self.kind, UnitType::Catapult | UnitType::Trebuchet)
+            || combat_motion::heavy_gun(self.kind, self.look)
     }
 
     /// The sheet the unit is drawn from, unless it is left as it was.
@@ -1411,15 +1417,15 @@ fn animate_citizen(
 
     let previous_job = citizen.job.take();
     let looks = citizen.looks(art)?;
-    let hit = if entity.combat.is_some() || citizen.attacks.active() {
-        strikes::contact(citizen.kind, looks.anim(CitizenAnim::Attack).frames)
+    let timing = if entity.combat.is_some() || citizen.attacks.active() {
+        strikes::timing(citizen, looks.anim(CitizenAnim::Attack))
     } else {
         None
     };
     // Keep the ordinary strike counter current across promotion to guns.
     let ordinary = citizen
         .attacks
-        .sample(battle, entity, citizen.kind, shown, on_water, hit);
+        .sample(battle, entity, citizen.kind, shown, on_water, timing);
     let mut pose = throw
         .filter(|_| !on_water && looks.anim(CitizenAnim::Attack).frames == siege::FRAMES)
         .unwrap_or(ordinary);
@@ -1625,10 +1631,20 @@ fn animate_citizen(
             let tick = if stepping && citizen.anim != CitizenAnim::Walk {
                 locomotion::start_stride(citizen.gait)
             } else {
+                // A worker catching up after standing takes a longer step.
+                let travel = if observed
+                    && citizen.anim == CitizenAnim::Walk
+                    && citizen.stance != Vec2::ZERO
+                {
+                    let released = work_entry::release(citizen.stance, dt);
+                    locomotion::classify_travel(step + released - citizen.stance, dt)
+                } else {
+                    sample
+                };
                 locomotion::tick_stride(
                     citizen.gait,
                     citizen.settle,
-                    sample,
+                    travel,
                     dt,
                     walk.frames,
                     stride,
@@ -1666,6 +1682,17 @@ fn animate_citizen(
     } else {
         None
     };
+    let rising = matches!(anim, CitizenAnim::Idle | CitizenAnim::Walk)
+        && matches!(
+            transition,
+            Some((CitizenAnim::Kneel | CitizenAnim::DrillKneel, _))
+        );
+    if rising {
+        // Keep the knee and tool on the ground until the worker can step.
+        // The order is already taking effect in the simulation.
+        citizen.heading = last_heading;
+        citizen.stance = (citizen.stance - step).clamp_length_max(0.5);
+    }
     let (anim, fixed_clock) = if let Some((pose, clock)) = transition {
         (pose, Some(clock))
     } else if anim == CitizenAnim::Attack {
@@ -1776,7 +1803,17 @@ fn animate_citizen(
         frame
     };
     if opted {
-        face_sheet(citizen, sheet.directions, dt);
+        // Never ease a weapon away from its target or rotate through an
+        // unseen journey after a correction, seek or missing sheet.
+        let pivot = live
+            && !citizen.held
+            && sheet.here
+            && sample != locomotion::Travel::Discontinuity
+            && foe.is_none()
+            && !struck
+            && matches!(anim, CitizenAnim::Walk | CitizenAnim::Idle)
+            && (citizen.kind.is_land_military() || citizen.kind == UnitType::Scout);
+        face_sheet(citizen, sheet.directions, dt, pivot);
     }
     if citizen.kind == UnitType::Scout {
         citizen.stance = if anim == CitizenAnim::Walk && citizen.settle == 0. && sheet.here {
@@ -1784,18 +1821,14 @@ fn animate_citizen(
         } else {
             Vec2::ZERO
         };
-    } else if cutting || citizen.stance != Vec2::ZERO {
-        let stance = if cutting && sheet.here {
-            state
-                .and_then(|c| c.facing)
-                .map(|tree| axe_stance(Vec2::from(tree) - shown, citizen.displayed_heading()))
-                .unwrap_or_default()
-        } else {
-            Vec2::ZERO
-        };
-        // Ease into position and back out on departure. Never feed the
-        // correction into travel, pathfinding or fog of war.
+    } else if cutting && sheet.here {
+        let stance = state
+            .and_then(|c| c.facing)
+            .map(|tree| axe_stance(Vec2::from(tree) - shown, citizen.displayed_heading()))
+            .unwrap_or_default();
         citizen.stance = citizen.stance.move_towards(stance, 2.5 * dt);
+    } else if !rising && citizen.stance != Vec2::ZERO {
+        citizen.stance = work_entry::release(citizen.stance, dt);
     }
     // Rather the last frame of an old look than none of the new one.
     citizen.held = !sheet.here && art.can_draw_from(&sprite.image);
@@ -1880,15 +1913,17 @@ fn aim(citizen: &mut CitizenVisual, v: Vec2) {
 /// Quantise the shared heading into `directions` rows. A change of row
 /// count snaps to the nearest new heading; the same count holds its sector
 /// until the heading has crossed the boundary.
-fn face_sheet(citizen: &mut CitizenVisual, directions: usize, dt: f32) {
+fn face_sheet(citizen: &mut CitizenVisual, directions: usize, dt: f32, pivot: bool) {
     let directions = directions.max(1);
     // A ship with a firing clip still aims its guns on the strike frame.
     let heading = if citizen.afloat() && citizen.anim != CitizenAnim::Attack {
-        naval::turn(citizen.hull_heading, citizen.heading, directions, dt)
+        naval::turn(citizen.turn_heading, citizen.heading, directions, dt)
+    } else if pivot {
+        land_motion::turn(citizen, dt)
     } else {
         citizen.heading
     };
-    citizen.hull_heading = heading;
+    citizen.turn_heading = heading;
     citizen.direction = if citizen.bins == directions {
         locomotion::direction_held(heading, directions, citizen.direction)
     } else if heading.is_finite() {
@@ -1956,7 +1991,7 @@ fn mount_tint(kind: UnitType, era: u8, id: EntityId) -> Color {
     }
 }
 
-/// A move, fight, boarding order or new job interrupts standing up. A
+/// A fight, boarding order or new job interrupts standing up. A
 /// cancelled descent retraces only the poses that were actually played.
 fn work_transition(
     previous: CitizenAnim,
@@ -1965,13 +2000,13 @@ fn work_transition(
     dt: f32,
     looks: &crate::render::CitizenArt,
 ) -> Option<(CitizenAnim, f32)> {
-    use CitizenAnim::{DrillKneel, Idle, Kneel, Mine, Saw};
+    use CitizenAnim::{DrillKneel, Idle, Kneel, Mine, Saw, Walk};
     if previous == requested {
         return None;
     }
     let clip = match (requested, previous) {
-        (Saw, _) | (Idle, Saw | Kneel) => Kneel,
-        (Mine, _) | (Idle, Mine | DrillKneel) => DrillKneel,
+        (Saw, _) | (Idle | Walk, Saw | Kneel) => Kneel,
+        (Mine, _) | (Idle | Walk, Mine | DrillKneel) => DrillKneel,
         _ => return None,
     };
     // Only the Industrial miner uses the kneeling drill. Skip missing
@@ -1982,7 +2017,10 @@ fn work_transition(
     let sheet = looks.anim(clip);
     let duration = sheet.frames as f32 / sheet.fps;
     let current = (previous == clip).then_some(clock);
-    let time = kneel_time(current, requested == Idle, dt, duration)?;
+    // On a move, get off the knee in a sixth of a second. A worker
+    // stopping at the site can take the full third of a second.
+    let dt = if requested == Walk { dt * 2. } else { dt };
+    let time = kneel_time(current, matches!(requested, Idle | Walk), dt, duration)?;
     Some((clip, time))
 }
 
@@ -2236,7 +2274,7 @@ fn spawn_visual(
                     anim: CitizenAnim::Idle,
                     direction: facing,
                     heading,
-                    hull_heading: heading,
+                    turn_heading: heading,
                     bins,
                     gait: if looks.anim(CitizenAnim::Walk).rolling {
                         0.

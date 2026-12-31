@@ -239,6 +239,81 @@
     "directions": 8,
     "density": 1.5
   },
+  "sprites/units/catapult_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      179,
+      144
+    ],
+    "anchor": [
+      89.6,
+      46.8
+    ],
+    "columns": 10,
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/catapult_ancient_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      179,
+      144
+    ],
+    "anchor": [
+      89.6,
+      46.8
+    ],
+    "columns": 10,
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/catapult_industrial_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      204,
+      149
+    ],
+    "anchor": [
+      101.6,
+      51.8
+    ],
+    "columns": 10,
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/catapult_modern_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      179,
+      144
+    ],
+    "anchor": [
+      89.6,
+      46.8
+    ],
+    "columns": 10,
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/catapult_type63_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      183,
+      146
+    ],
+    "anchor": [
+      91.6,
+      48.8
+    ],
+    "columns": 10,
+    "directions": 8,
+    "density": 1.5
+  },
   "sprites/units/cavalry_{anim}_{layer}.png": {
     "frames": 15,
     "fps": 26.0,
@@ -309,6 +384,21 @@
     "anchor": [
       94.6,
       44.8
+    ],
+    "columns": 10,
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/cavalry_churchill_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      189,
+      156
+    ],
+    "anchor": [
+      89.6,
+      46.8
     ],
     "columns": 10,
     "directions": 8,
@@ -389,8 +479,38 @@
     "directions": 8,
     "density": 1.5
   },
-  "sprites/units/citizen_{anim}_{layer}.png": {
+  "sprites/units/cavalry_modern_{anim}_{layer}.png": {
     "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      194,
+      158
+    ],
+    "anchor": [
+      90.6,
+      46.8
+    ],
+    "columns": 10,
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/cavalry_t34_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      204,
+      162
+    ],
+    "anchor": [
+      97.12390243902438,
+      46.51288343558282
+    ],
+    "columns": 10,
+    "density": 1.4985365853658537,
+    "directions": 8
+  },
+  "sprites/units/citizen_{anim}_{layer}.png": {
+    "frames": 22,
     "fps": 26.0,
     "frame": [
       132,
@@ -400,12 +520,12 @@
       63.60000000000001,
       28.8
     ],
-    "columns": 10,
+    "columns": 11,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/citizen_ancient_{anim}_{layer}.png": {
-    "frames": 15,
+    "frames": 22,
     "fps": 26.0,
     "frame": [
       126,
@@ -415,12 +535,12 @@
       58.6,
       25.8
     ],
-    "columns": 10,
+    "columns": 11,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/citizen_asian_{anim}_{layer}.png": {
-    "frames": 15,
+    "frames": 22,
     "fps": 26.0,
     "frame": [
       129,
@@ -430,12 +550,12 @@
       60.6,
       29.8
     ],
-    "columns": 10,
+    "columns": 11,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/citizen_asian_ancient_{anim}_{layer}.png": {
-    "frames": 15,
+    "frames": 22,
     "fps": 26.0,
     "frame": [
       131,
@@ -445,12 +565,12 @@
       61.6,
       26.800000000000004
     ],
-    "columns": 10,
+    "columns": 11,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/citizen_industrial_{anim}_{layer}.png": {
-    "frames": 15,
+    "frames": 22,
     "fps": 26.0,
     "frame": [
       129,
@@ -460,12 +580,12 @@
       60.6,
       26.8
     ],
-    "columns": 10,
+    "columns": 11,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/citizen_mediterranean_{anim}_{layer}.png": {
-    "frames": 15,
+    "frames": 22,
     "fps": 26.0,
     "frame": [
       127,
@@ -475,12 +595,12 @@
       59.6,
       26.8
     ],
-    "columns": 10,
+    "columns": 11,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/citizen_mediterranean_ancient_{anim}_{layer}.png": {
-    "frames": 15,
+    "frames": 22,
     "fps": 26.0,
     "frame": [
       131,
@@ -490,12 +610,12 @@
       61.6,
       31.800000000000004
     ],
-    "columns": 10,
+    "columns": 11,
     "directions": 8,
     "density": 1.5
   },
   "sprites/units/citizen_modern_{anim}_{layer}.png": {
-    "frames": 15,
+    "frames": 22,
     "fps": 26.0,
     "frame": [
       132,
@@ -505,7 +625,7 @@
       62.60000000000001,
       27.8
     ],
-    "columns": 10,
+    "columns": 11,
     "directions": 8,
     "density": 1.5
   },
@@ -914,6 +1034,21 @@
     "directions": 8,
     "density": 1.5
   },
+  "sprites/units/mounted_archer_modern_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      179,
+      155
+    ],
+    "anchor": [
+      89.6,
+      46.8
+    ],
+    "columns": 10,
+    "directions": 8,
+    "density": 1.5
+  },
   "sprites/units/scout_{anim}_{layer}.png": {
     "frames": 15,
     "fps": 26.0,
@@ -973,5 +1108,80 @@
     "columns": 10,
     "directions": 8,
     "density": 1.5
+  },
+  "sprites/units/trebuchet_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      204,
+      145
+    ],
+    "anchor": [
+      87.45470852017937,
+      43.86708860759494
+    ],
+    "columns": 10,
+    "density": 1.377578475336323,
+    "directions": 8
+  },
+  "sprites/units/trebuchet_ancient_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      184,
+      144
+    ],
+    "anchor": [
+      89.6,
+      46.8
+    ],
+    "columns": 10,
+    "directions": 8,
+    "density": 1.5
+  },
+  "sprites/units/trebuchet_industrial_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      204,
+      158
+    ],
+    "anchor": [
+      100.26188340807174,
+      58.268208092485544
+    ],
+    "columns": 10,
+    "density": 1.377578475336323,
+    "directions": 8
+  },
+  "sprites/units/trebuchet_k9_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      204,
+      164
+    ],
+    "anchor": [
+      88.27900355871886,
+      41.21769911504424
+    ],
+    "columns": 10,
+    "density": 1.0932384341637011,
+    "directions": 8
+  },
+  "sprites/units/trebuchet_modern_{anim}_{layer}.png": {
+    "frames": 15,
+    "fps": 26.0,
+    "frame": [
+      204,
+      165
+    ],
+    "anchor": [
+      87.45116279069767,
+      40.10526315789474
+    ],
+    "columns": 10,
+    "density": 1.1906976744186046,
+    "directions": 8
   }
 }

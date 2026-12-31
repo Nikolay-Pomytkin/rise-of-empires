@@ -470,8 +470,8 @@ def clips():
     for era in ("industrial", "modern"):
         yield "barracks_" + era, (47, 8), (104, 82), 48, 48, drill
     for suffix in ("", "_modern"):
-        yield "airfield" + suffix, "sock", (60, 52), 40, 80, windsock
-    yield "airfield_modern_aerial", "aerial", (64, 48), 48, 96, aerial
+        yield "airfield" + suffix, "sock", (60, 52), 80, 80, windsock
+    yield "airfield_modern_aerial", "aerial", (64, 48), 96, 96, aerial
     # A picture for each heading. Nothing plays it: see `aims`.
     yield "anti_air_gun_pit", "mount+32", (88, 88), 32, 32, aims
     yield "anti_air_gun_pit_modern", "mount+38", (112, 100), 32, 32, aims

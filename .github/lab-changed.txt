@@ -1,0 +1,10 @@
+client/src/presentation.rs
+client/src/presentation/arrivals.rs
+client/src/presentation/casualties.rs
+client/src/presentation/combat_motion.rs
+client/src/presentation/land_motion.rs
+client/src/presentation/settlement.rs
+client/src/presentation/strikes.rs
+client/src/presentation/work_entry.rs
+client/src/render/activity.rs
+client/src/render/art.rs
