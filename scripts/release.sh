@@ -8,11 +8,11 @@
 #                                   Windows, macOS and Linux apps, tags the
 #                                   commit (v0.2.0) and publishes the GitHub
 #                                   Release the website links to.
-#   scripts/release.sh tag          Release by hand instead: on an up-to-date
-#                                   main, tag the current version. Pushing the
-#                                   tag runs the same workflow. For a version
-#                                   that reached main without a bump (the
-#                                   first one), or after a failed release.
+#   scripts/release.sh tag          Create a local tag on an up-to-date main.
+#                                   Only push it in repositories that permit
+#                                   tags to use the signing environment. Here
+#                                   run Release with publish enabled on main
+#                                   and let the workflow create the tag.
 #   scripts/release.sh plan         What the workflow should do for the push,
 #                                   release or manual run it was started by
 #                                   (see `plan` below). The workflow calls
@@ -199,7 +199,7 @@ case "${1:-}" in
       exit 1
     fi
     git tag -a "$tag" -m "Rise of Empires $tag"
-    echo "Tagged $tag. Publish it with: git push origin $tag"
+    echo "Tagged $tag locally. Leave the remote tag to the Release workflow on main."
     ;;
   plan)
     plan

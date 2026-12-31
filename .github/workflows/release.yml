@@ -6,8 +6,8 @@ name: Release
 #
 # A release is made when the version in Cargo.toml goes up on main
 # (scripts/release.sh bump, merged as usual): this runs the tests, builds the
-# packages, tags that commit (v0.2.0) and publishes. Pushing such a tag by
-# hand does the same.
+# packages, tags that commit (v0.2.0) and publishes. The desktop-release
+# environment only allows main to sign. Leave tag creation to this workflow.
 #
 # Publication stages a complete draft before making it public. Avoid publishing
 # an empty release from the GitHub UI. An incomplete public release fails closed.

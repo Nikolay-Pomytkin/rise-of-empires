@@ -75,7 +75,7 @@ The wiki is generated from the game's data files and constants (`tools/src/wiki/
 
 Direct downloads use [Velopack for desktop updates](native-updates.md). Before the first release, configure the [protected signing environment](native-release-signing.md) and run the platform rehearsals. A manual run of **Actions → Release** without **publish** produces trial artifacts.
 
-Bump the workspace version with `scripts/release.sh bump 0.2.0`, substituting the next version. Commit `Cargo.toml` and `Cargo.lock` together. A higher version reaching `main` or a matching `vX.Y.Z` tag starts the release workflow. Run the publish option manually on main for a version without a tag. After an interrupted upload, rerun the same workflow on the same commit.
+Bump the workspace version with `scripts/release.sh bump 0.2.0`, substituting the next version. Commit `Cargo.toml` and `Cargo.lock` together. Merging the bump into `main` starts publication and the workflow creates the tag. Only `main` has access to the feed signing key. If publication never started, run **Release** manually on `main` with **publish** enabled while the version is still untagged. After an interrupted upload, rerun the same workflow on the same commit.
 
 The workflow tests the workspace, builds all platforms, signs the indexes and verifies a complete draft before making it public. Avoid creating source-only releases. An incomplete public release requires a new version. Run `bash scripts/test-release.sh` to test the publication logic offline.
 

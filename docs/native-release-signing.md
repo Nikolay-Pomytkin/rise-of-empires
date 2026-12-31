@@ -1,9 +1,10 @@
 # Signing update feeds and publishing desktop releases
 
 [Release](../.github/workflows/release.yml) builds all four desktop channels
-from one commit. A version bump on `main` or a matching pushed `vX.Y.Z` tag
-starts publication. Every release needs one Ed25519 key pair for all four
-update feeds, including the first release with only full packages.
+from one commit. Merge a version bump into `main` to publish. The workflow
+creates the tag when it publishes the complete draft. All four update feeds
+share one Ed25519 key pair across releases, starting with the first release
+of full packages.
 
 The game uses the feed signature and package hashes to verify updates.
 Windows ships without Authenticode. On macOS, both the initial download
@@ -18,7 +19,7 @@ of an Ed25519 public key encoded as 64 hex characters on a single line. The
 build embeds this value in the native client. Planning and publication also
 use it to check signatures.
 
-Restrict the **desktop-release** environment to trusted release refs. Set
+Restrict the **desktop-release** environment to the `main` branch. Set
 `ROE_UPDATE_SIGNING_KEY` as an **environment secret** there. Use the matching
 unencrypted Ed25519 private key in PEM format with its header, footer and
 line breaks intact.
@@ -79,6 +80,12 @@ To verify an existing release offline, place `releases.win-x64.json`,
 `v`. The verifier checks a delta too if it is present.
 
 ## Publish and recover
+
+Only runs from `main` can use the signing key. If a version reached `main`
+without a release and has no tag yet, select `main` in **Actions → Release →
+Run workflow** and enable **publish**. Leave tag creation to this workflow.
+An independently pushed tag can start a build, but its run cannot sign the
+feeds, and the existing tag prevents a fresh manual publication.
 
 The Ubuntu publish job merges all four channel artifacts into
 `dist/releases`. With GitHub CLI, `GH_TOKEN`, `GITHUB_REPOSITORY`,
