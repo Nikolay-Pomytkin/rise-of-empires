@@ -21,8 +21,8 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use protocol::history::{map_label, opening_label};
 use protocol::telemetry::{
-    clean_text, label, Event, Interactions, MatchExit, PlacementOutcome, Report, EVENTS_PATH,
-    INSTALL_LEN, MAX_ERROR_MESSAGE, MAX_TEXT, SESSION_LEN,
+    clean_text, label, Event, Interactions, MatchExit, PlacementOutcome, PresenceMode, Report,
+    EVENTS_PATH, INSTALL_LEN, MAX_ERROR_MESSAGE, MAX_TEXT, SESSION_LEN,
 };
 use shared::{AiDifficulty, PlayerStatus, VictoryCondition, WorldSnapshot};
 
@@ -667,8 +667,10 @@ impl Telemetry {
                 self.outbox.worker.take();
             }
             #[cfg(all(target_arch = "wasm32", not(test)))]
-            if std::mem::take(&mut self.outbox.presence_started) {
-                set_presence(None, "", "");
+            if self.outbox.mode.take().is_some() {
+                page_callback("__riseSetPresence", |callback, window| {
+                    let _ = callback.call1(window, &wasm_bindgen::JsValue::NULL);
+                });
             }
             self.errors_sent = 0;
             self.last_error = None;
@@ -770,6 +772,25 @@ fn match_mode(session: &SimSession, campaign: bool, tutorial: bool) -> &'static 
     }
 }
 
+/// A check-in describes the screen even before a match starts. A pause
+/// retains the activity, while a replay never becomes a match report.
+fn presence_mode(state: &GameState, watching: bool, mode: &str) -> PresenceMode {
+    match state {
+        GameState::MainMenu | GameState::Profile | GameState::GameSetup => PresenceMode::Menu,
+        GameState::Preparing => PresenceMode::Tutorial,
+        GameState::Conquest => PresenceMode::Campaign,
+        GameState::Multiplayer => PresenceMode::Multiplayer,
+        GameState::InGame | GameState::Paused if watching => PresenceMode::Replay,
+        GameState::InGame | GameState::Paused => match mode {
+            "tutorial" => PresenceMode::Tutorial,
+            "campaign" => PresenceMode::Campaign,
+            "multiplayer" => PresenceMode::Multiplayer,
+            // A quick battle, a custom skirmish or a local save.
+            _ => PresenceMode::SinglePlayer,
+        },
+    }
+}
+
 /// Watch the game and send what [`Telemetry::observe`] finds to report.
 #[allow(clippy::too_many_arguments)]
 fn report(
@@ -816,9 +837,11 @@ fn report(
     });
 
     // A replay watched is no match played.
+    let watching = session.watching();
+    let mode = match_mode(&session, campaign.in_battle(), setup.tutorial);
     let in_match = matches!(state.get(), GameState::InGame | GameState::Paused)
         && session.started
-        && !session.watching();
+        && !watching;
     let scene = match (in_match, session.info.as_ref(), session.current.as_ref()) {
         (true, Some(info), Some(snapshot)) => {
             let age = snapshot
@@ -829,7 +852,7 @@ fn report(
                 .map_or(0, |age| age.order.min(u32::from(u8::MAX)) as u8);
             Some(Scene {
                 seed: session.seed,
-                mode: match_mode(&session, campaign.in_battle(), setup.tutorial),
+                mode,
                 setup: info.setup(),
                 looks: Some(info),
                 snapshot,
@@ -855,7 +878,11 @@ fn report(
     telemetry.quiet = false;
     // Independent of launch and match events, including after re-enabling.
     #[cfg(not(test))]
-    telemetry.outbox.start(install, &telemetry.session);
+    telemetry.outbox.update_presence(
+        install,
+        &telemetry.session,
+        presence_mode(state.get(), watching, mode),
+    );
     for (action, turn) in actions {
         telemetry.queue_event(Event::Campaign {
             action,
@@ -1371,14 +1398,23 @@ fn post_panic(_url: &str, _body: &str) -> bool {
     false
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+enum Outgoing {
+    Report(String),
+    Mode(PresenceMode),
+}
+
 /// The way out: a thread of its own on desktop, the browser's own
 /// background sending on the web, and a list to look at in tests.
 #[derive(Default)]
 struct Outbox {
-    #[cfg(all(target_arch = "wasm32", not(test)))]
-    presence_started: bool,
+    #[cfg(not(test))]
+    mode: Option<PresenceMode>,
     #[cfg(all(not(target_arch = "wasm32"), not(test)))]
-    worker: Option<(std::sync::mpsc::Sender<String>, std::sync::Arc<AtomicBool>)>,
+    worker: Option<(
+        std::sync::mpsc::Sender<Outgoing>,
+        std::sync::Arc<AtomicBool>,
+    )>,
     #[cfg(test)]
     sent: Vec<Report>,
 }
@@ -1390,18 +1426,37 @@ impl Outbox {
     }
 
     #[cfg(all(target_arch = "wasm32", not(test)))]
-    fn start(&mut self, install: &str, session: &str) {
-        if !self.presence_started {
-            if let Some(url) = crate::account::api_url(protocol::telemetry::PRESENCE_PATH) {
-                set_presence(Some(&url), install, session);
-                self.presence_started = true;
-            }
+    fn update_presence(&mut self, install: &str, session: &str, mode: PresenceMode) {
+        if self.mode == Some(mode) {
+            return;
         }
+        if self.mode.is_some() {
+            // Only a fresh session may start a timer. Another tab could
+            // have disabled reporting since we last updated the page.
+            page_callback("__riseSetPresenceMode", |callback, window| {
+                let _ = callback.call1(window, &mode.key().into());
+            });
+        } else if let Some(url) = crate::account::api_url(protocol::telemetry::PRESENCE_PATH) {
+            page_callback("__riseSetPresence", |callback, window| {
+                let _ = callback.call4(
+                    window,
+                    &url.into(),
+                    &install.into(),
+                    &session.into(),
+                    &mode.key().into(),
+                );
+            });
+        }
+        self.mode = Some(mode);
     }
 
     #[cfg(all(not(target_arch = "wasm32"), not(test)))]
-    fn start(&mut self, install: &str, session: &str) {
-        if self.worker.is_some() {
+    fn update_presence(&mut self, install: &str, session: &str, mode: PresenceMode) {
+        if let Some((worker, _)) = &self.worker {
+            if self.mode != Some(mode) {
+                let _ = worker.send(Outgoing::Mode(mode));
+                self.mode = Some(mode);
+            }
             return;
         }
         let Some(url) = events_url(DEFAULT_SERVER_URL) else {
@@ -1414,6 +1469,7 @@ impl Outbox {
             install: install.to_owned(),
             session: session.to_owned(),
             platform: "native".into(),
+            mode: Some(mode),
             seq: 1,
             open: true,
         };
@@ -1424,7 +1480,10 @@ impl Outbox {
             .name("usage reports".to_owned())
             .spawn(move || deliver(&url, &presence_url, receiver, &stop, ping));
         match started {
-            Ok(_) => self.worker = Some((sender, cancelled)),
+            Ok(_) => {
+                self.worker = Some((sender, cancelled));
+                self.mode = Some(mode);
+            }
             Err(err) => debug!("Could not start sending usage reports: {err}"),
         }
     }
@@ -1432,7 +1491,7 @@ impl Outbox {
     #[cfg(all(not(target_arch = "wasm32"), not(test)))]
     fn post(&mut self, report: &Report) {
         if let Some((worker, _)) = &self.worker {
-            let _ = worker.send(report.to_json());
+            let _ = worker.send(Outgoing::Report(report.to_json()));
         }
     }
 
@@ -1453,17 +1512,31 @@ impl Outbox {
 
 /// The page owns the timer so background tabs do not depend on rendering.
 #[cfg(all(target_arch = "wasm32", not(test)))]
-fn set_presence(url: Option<&str>, install: &str, session: &str) {
-    use wasm_bindgen::{JsCast, JsValue};
+fn page_callback(name: &str, call: impl FnOnce(js_sys::Function, &web_sys::Window)) {
+    use wasm_bindgen::JsCast;
     let Some(window) = web_sys::window() else {
         return;
     };
-    if let Some(callback) = js_sys::Reflect::get(&window, &"__riseSetPresence".into())
+    if let Some(callback) = js_sys::Reflect::get(&window, &name.into())
         .ok()
         .and_then(|value| value.dyn_into::<js_sys::Function>().ok())
     {
-        let url = url.map(JsValue::from_str).unwrap_or(JsValue::NULL);
-        let _ = callback.call3(&window, &url, &install.into(), &session.into());
+        call(callback, &window);
+    }
+}
+
+/// Limit rapid changes to one check-in a second. Returning to the last
+/// reported screen cancels the early check-in, as on the browser page.
+#[cfg(not(target_arch = "wasm32"))]
+fn pulse_delay(
+    previous: Option<PresenceMode>,
+    current: Option<PresenceMode>,
+    interval: std::time::Duration,
+) -> std::time::Duration {
+    if previous == current {
+        interval
+    } else {
+        interval.min(std::time::Duration::from_secs(1))
     }
 }
 
@@ -1471,7 +1544,7 @@ fn set_presence(url: Option<&str>, install: &str, session: &str) {
 /// a busy queue must keep the run alive. Never wait for this thread on exit.
 #[cfg(not(target_arch = "wasm32"))]
 fn drive_reports(
-    reports: std::sync::mpsc::Receiver<String>,
+    reports: std::sync::mpsc::Receiver<Outgoing>,
     cancelled: &AtomicBool,
     mut ping: protocol::telemetry::Presence,
     interval: std::time::Duration,
@@ -1479,20 +1552,25 @@ fn drive_reports(
     mut pulse: impl FnMut(&protocol::telemetry::Presence),
 ) {
     use std::sync::mpsc::RecvTimeoutError;
-    use std::time::Instant;
-    let mut due = Instant::now();
+    use std::time::{Duration, Instant};
+    let mut sent: Option<(Instant, Option<PresenceMode>)> = None;
     while !cancelled.load(Ordering::Acquire) {
-        if Instant::now() >= due {
+        let wait = sent.map_or(Duration::ZERO, |(at, mode)| {
+            pulse_delay(mode, ping.mode, interval).saturating_sub(at.elapsed())
+        });
+        if wait.is_zero() {
             pulse(&ping);
             ping.seq += 1;
-            due = Instant::now() + interval;
+            sent = Some((Instant::now(), ping.mode));
+            continue;
         }
-        let next = reports.recv_timeout(due.saturating_duration_since(Instant::now()));
+        let next = reports.recv_timeout(wait);
         if cancelled.load(Ordering::Acquire) {
             return;
         }
         match next {
-            Ok(message) => report(message),
+            Ok(Outgoing::Report(message)) => report(message),
+            Ok(Outgoing::Mode(mode)) => ping.mode = Some(mode),
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => {
                 ping.open = false;
@@ -1507,7 +1585,7 @@ fn drive_reports(
 fn deliver(
     url: &str,
     presence_url: &str,
-    reports: std::sync::mpsc::Receiver<String>,
+    reports: std::sync::mpsc::Receiver<Outgoing>,
     cancelled: &AtomicBool,
     ping: protocol::telemetry::Presence,
 ) {
@@ -1555,13 +1633,76 @@ mod tests {
     use super::*;
     use shared::{MapKind, PlayerId, SkirmishSetup};
 
+    #[test]
+    fn open_screen_distinguishes_paused_play_replays_and_stale_match_state() {
+        use GameState::*;
+        for screen in [MainMenu, GameSetup, Profile] {
+            assert_eq!(presence_mode(&screen, true, "campaign"), PresenceMode::Menu);
+        }
+        for (screen, expected) in [
+            (Multiplayer, PresenceMode::Multiplayer),
+            (Preparing, PresenceMode::Tutorial),
+            (Conquest, PresenceMode::Campaign),
+        ] {
+            assert_eq!(presence_mode(&screen, false, "skirmish"), expected);
+        }
+        for screen in [InGame, Paused] {
+            for (mode, expected) in [
+                ("skirmish", PresenceMode::SinglePlayer),
+                ("loaded", PresenceMode::SinglePlayer),
+                ("tutorial", PresenceMode::Tutorial),
+                ("campaign", PresenceMode::Campaign),
+                ("multiplayer", PresenceMode::Multiplayer),
+            ] {
+                assert_eq!(presence_mode(&screen, false, mode), expected);
+                assert_eq!(presence_mode(&screen, true, mode), PresenceMode::Replay);
+            }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn desktop_mode_changes_use_the_same_run_and_close_with_the_latest_mode() {
+        use std::time::Duration;
+        let interval = Duration::from_secs(30);
+        let menu = Some(PresenceMode::Menu);
+        let campaign = Some(PresenceMode::Campaign);
+        assert_eq!(
+            pulse_delay(menu, campaign, interval),
+            Duration::from_secs(1)
+        );
+        assert_eq!(pulse_delay(menu, menu, interval), interval);
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Outgoing::Mode(PresenceMode::Tutorial)).unwrap();
+        tx.send(Outgoing::Mode(PresenceMode::Campaign)).unwrap();
+        drop(tx);
+        let mut pulses = Vec::new();
+        let ping = protocol::telemetry::Presence {
+            install: "a".repeat(INSTALL_LEN),
+            session: "b".repeat(SESSION_LEN),
+            platform: "native".into(),
+            mode: menu,
+            seq: 1,
+            open: true,
+        };
+        drive_reports(
+            rx,
+            &AtomicBool::new(false),
+            ping,
+            interval,
+            |_| panic!("a mode change must not create a stored event"),
+            |ping| pulses.push((ping.seq, ping.open, ping.mode)),
+        );
+        assert_eq!(pulses, [(1, true, menu), (2, false, campaign)]);
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn desktop_reports_presence_while_idle_and_stops_silently_on_opt_out() {
         use std::time::Duration;
         for opt_out in [false, true] {
             let (tx, rx) = std::sync::mpsc::channel();
-            tx.send("launch".to_owned()).unwrap();
+            tx.send(Outgoing::Report("launch".to_owned())).unwrap();
             let mut tx = Some(tx);
             let cancelled = AtomicBool::new(false);
             let mut pulses = Vec::new();
@@ -1570,6 +1711,7 @@ mod tests {
                 install: "a".repeat(INSTALL_LEN),
                 session: "b".repeat(SESSION_LEN),
                 platform: "native".into(),
+                mode: Some(PresenceMode::Menu),
                 seq: 1,
                 open: true,
             };

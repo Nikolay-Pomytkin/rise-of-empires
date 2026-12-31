@@ -527,6 +527,8 @@ struct LiveResponse {
     uptime_secs: u64,
     counts: LiveCounts,
     presence: crate::presence::Counts,
+    presence_history: Vec<stats_db::PresencePeak>,
+    daily_peaks: Vec<stats_db::PresencePeak>,
     counters: crate::metrics::CountersSnapshot,
     lobbies: Vec<hub::LiveLobbySnapshot>,
     samples: Vec<stats_db::ServerSample>,
@@ -1048,6 +1050,11 @@ async fn live(
         Ok(samples) => samples,
         Err(err) => return json_error(StatusCode::SERVICE_UNAVAILABLE, &err),
     };
+    let (presence_history, daily_peaks) = match stats_db::presence_history(store.pool(), now).await
+    {
+        Ok(history) => history,
+        Err(err) => return json_error(StatusCode::SERVICE_UNAVAILABLE, &err),
+    };
     let (lobby_count, session_count, lobbies) = {
         let hub = hub::lock(&state.hub);
         let (lobbies_n, sessions_n) = hub.counts();
@@ -1060,6 +1067,8 @@ async fn live(
         started_at: state.metrics.started_at,
         uptime_secs: now.saturating_sub(state.metrics.started_at).max(0) as u64,
         presence: state.presence.counts(Instant::now()),
+        presence_history,
+        daily_peaks,
         counts: LiveCounts {
             connections,
             max_connections: state.config.max_connections,

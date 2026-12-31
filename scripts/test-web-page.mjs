@@ -92,6 +92,12 @@ function open({ knows = false, lock = false } = {}) {
       return timer;
     },
     clearInterval(timer) { timers.delete(timer); },
+    setTimeout(tick, ms) {
+      const timer = { tick() { if (timers.delete(timer)) tick(); }, ms };
+      timers.add(timer);
+      return timer;
+    },
+    clearTimeout(timer) { timers.delete(timer); },
     localStorage: { getItem: () => browser.settings ?? null },
   });
   browser.press = async (type, key, options) => {
@@ -114,8 +120,8 @@ test('presence runs on a page timer through blur and background tabs', () => {
   b.settings = usageOn;
   b.window.dispatchEvent({ type: 'pageshow' });
   assert.deepEqual(b.beacons, []);
-  b.window.__riseSetPresence(presenceUrl, install, session);
-  b.window.__riseSetPresence(presenceUrl, install, session);
+  b.window.__riseSetPresence(presenceUrl, install, session, 'single_player');
+  b.window.__riseSetPresence(presenceUrl, install, session, 'single_player');
   b.window.dispatchEvent({ type: 'pageshow' });
   b.tick(); // Loader is gone, but the presence timer is independent.
   assert.equal(b.tick, null);
@@ -125,13 +131,59 @@ test('presence runs on a page timer through blur and background tabs', () => {
   b.window.dispatchEvent({ type: 'blur' });
   b.document.hidden = true;
   b.document.dispatchEvent(new Event('visibilitychange'));
+  b.clock.now += timer.ms;
   timer.tick();
   b.document.hidden = false;
   b.document.dispatchEvent(new Event('visibilitychange'));
-  timer.tick();
+  const [next] = b.timers;
+  assert.equal(next.ms, 30000);
+  b.clock.now += next.ms;
+  next.tick();
   assert.deepEqual(b.beacons, [1, 2, 3].map(seq => [
-    presenceUrl, { install, session, platform: 'web', seq, open: true },
+    presenceUrl, { install, session, platform: 'web', mode: 'single_player', seq, open: true },
   ]));
+});
+
+test('mode changes share a sequence, coalesce and keep the idle deadline', () => {
+  const b = open();
+  b.tick();
+  b.settings = usageOn;
+  b.window.__riseSetPresence(presenceUrl, install, session, 'menu');
+  const pending = () => {
+    assert.equal(b.timers.size, 1);
+    return [...b.timers][0];
+  };
+  b.clock.now = 100;
+  b.window.__riseSetPresenceMode('tutorial');
+  assert.equal(pending().ms, 900);
+  b.clock.now = 200;
+  b.window.__riseSetPresenceMode('menu');
+  assert.equal(pending().ms, 29800);
+  b.clock.now = 300;
+  b.window.__riseSetPresenceMode('multiplayer');
+  b.window.__riseSetPresenceMode('campaign');
+  assert.equal(pending().ms, 700);
+  b.clock.now = 1000;
+  pending().tick();
+  const idle = pending();
+  b.window.__riseSetPresenceMode('campaign');
+  assert.equal(pending(), idle);
+  assert.equal(idle.ms, 30000);
+  b.clock.now = 5000;
+  b.window.__riseSetPresenceMode('replay');
+  assert.equal(pending().ms, 0);
+  pending().tick();
+  b.window.__riseSetPresenceMode('menu');
+  const cancelled = pending();
+  b.window.dispatchEvent({ type: 'pagehide', persisted: true });
+  assert.equal(b.timers.size, 0);
+  cancelled.tick();
+  b.window.dispatchEvent({ type: 'pageshow', persisted: true });
+  assert.equal(pending().ms, 30000);
+  assert.deepEqual(b.beacons.map(([, p]) => [p.seq, p.open, p.mode]), [
+    [1, true, 'menu'], [2, true, 'campaign'], [3, true, 'replay'],
+    [4, false, 'menu'], [5, true, 'menu'],
+  ]);
 });
 
 test('leaving and restoring a cached page orders presence separately from match progress', () => {
@@ -172,12 +224,16 @@ test('usage opt-out cancels the timer silently, including from another tab', () 
     b.window.__riseSetPresence(presenceUrl, install, session);
     b.window.dispatchEvent({ type: 'storage', key: 'rise-rts.settings' });
     assert.equal(b.timers.size, 1);
+    b.window.__riseSetPresenceMode('tutorial');
+    const [pending] = b.timers;
     if (source === 'game') {
       b.window.__riseSetPresence(null);
     } else {
       b.settings = source === 'other tab' ? usageOn.replace('true', 'false') : null;
       b.window.dispatchEvent({ type: 'storage', key: b.settings ? 'rise-rts.settings' : null });
     }
+    pending.tick();
+    b.window.__riseSetPresenceMode('campaign');
     assert.equal(b.timers.size, 0);
     b.window.dispatchEvent({ type: 'pagehide', persisted: true });
     b.window.dispatchEvent({ type: 'pageshow', persisted: true });

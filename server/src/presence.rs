@@ -2,13 +2,13 @@
 //! deduplicated totals leave the server, and nothing goes to the event log.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use protocol::telemetry::Presence;
+use protocol::telemetry::{Presence, PresenceMode};
 use serde::Serialize;
 
-use crate::events::Rates;
+use crate::events::{Rates, Store};
 
 // The game checks in every 30s, but a background browser can throttle
 // timers to once a minute. Allow for a missed check-in.
@@ -26,6 +26,8 @@ const MAX_RUNS: usize = 32_768;
 
 struct Run {
     seen: Instant,
+    mode_since: Instant,
+    mode: Option<PresenceMode>,
     seq: u32,
     open: bool,
     web: bool,
@@ -34,6 +36,17 @@ struct Run {
 impl Run {
     fn fresh(&self, now: Instant) -> bool {
         now.saturating_duration_since(self.seen) < TTL
+    }
+
+    // A menu left open in another tab must not periodically replace an
+    // ongoing game. For two games prefer the most recent mode change.
+    fn priority(&self) -> (u8, Instant) {
+        let rank = match self.mode {
+            None => 0,
+            Some(PresenceMode::Menu) => 1,
+            Some(_) => 2,
+        };
+        (rank, self.mode_since)
     }
 }
 
@@ -44,12 +57,38 @@ pub(crate) struct Registry {
     runs: Mutex<HashMap<(String, String), Run>>,
 }
 
+#[derive(Default, Serialize)]
+struct Modes {
+    menu: usize,
+    tutorial: usize,
+    campaign: usize,
+    single_player: usize,
+    multiplayer: usize,
+    replay: usize,
+    unknown: usize,
+}
+
+impl Modes {
+    fn count(&mut self, mode: Option<PresenceMode>) {
+        match mode {
+            Some(PresenceMode::Menu) => self.menu += 1,
+            Some(PresenceMode::Tutorial) => self.tutorial += 1,
+            Some(PresenceMode::Campaign) => self.campaign += 1,
+            Some(PresenceMode::SinglePlayer) => self.single_player += 1,
+            Some(PresenceMode::Multiplayer) => self.multiplayer += 1,
+            Some(PresenceMode::Replay) => self.replay += 1,
+            None => self.unknown += 1,
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub(crate) struct Counts {
     total: usize,
     web: usize,
     native: usize,
     expires_after_secs: u64,
+    modes: Modes,
 }
 
 impl Registry {
@@ -58,9 +97,15 @@ impl Registry {
     pub(crate) fn record(&self, report: Presence, now: Instant) -> bool {
         let mut runs = self.runs.lock().unwrap_or_else(PoisonError::into_inner);
         let key = (report.install, report.session);
+        let mut mode_since = now;
         if let Some(previous) = runs.get(&key) {
-            if previous.fresh(now) && report.seq <= previous.seq {
-                return true;
+            if previous.fresh(now) {
+                if report.seq <= previous.seq {
+                    return true;
+                }
+                if previous.open && previous.mode == report.mode {
+                    mode_since = previous.mode_since;
+                }
             }
         } else if runs.len() >= MAX_RUNS {
             return false;
@@ -69,6 +114,8 @@ impl Registry {
             key,
             Run {
                 seen: now,
+                mode_since,
+                mode: report.mode,
                 seq: report.seq,
                 open: report.open,
                 web: report.platform == "web",
@@ -88,23 +135,58 @@ impl Registry {
     pub(crate) fn counts(&self, now: Instant) -> Counts {
         let runs = self.runs.lock().unwrap_or_else(PoisonError::into_inner);
         let mut installs = HashMap::new();
-        for ((install, _), run) in runs.iter() {
+        for ((install, session), run) in runs.iter() {
             if run.open && run.fresh(now) {
-                // If a settings file was copied across platforms, count
-                // the install only once, on the last platform seen.
-                let latest = installs.entry(install).or_insert(run);
-                if run.seen > latest.seen {
-                    *latest = run;
+                let chosen = installs.entry(install).or_insert((session, run));
+                if (run.priority(), session) > (chosen.1.priority(), chosen.0) {
+                    *chosen = (session, run);
                 }
             }
         }
         let total = installs.len();
-        let web = installs.values().filter(|run| run.web).count();
+        let mut modes = Modes::default();
+        let mut web = 0;
+        for (_, run) in installs.values() {
+            web += usize::from(run.web);
+            modes.count(run.mode);
+        }
         Counts {
             total,
             web,
             native: total - web,
             expires_after_secs: TTL.as_secs(),
+            modes,
+        }
+    }
+}
+
+pub(crate) fn bucket_start(at: i64) -> i64 {
+    at - at.rem_euclid(crate::SAMPLE_EVERY.as_secs() as i64)
+}
+
+/// Observe a server-wide snapshot at the Live Ops refresh cadence even
+/// when nobody has the dashboard open. No identifiers leave the registry.
+pub(crate) async fn sample(registry: Arc<Registry>, store: Arc<Store>) {
+    let mut ticks = tokio::time::interval(Duration::from_secs(5));
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut saved = None;
+    loop {
+        ticks.tick().await;
+        if !store.answering() {
+            continue;
+        }
+        let at = crate::unix_now();
+        let bucket = bucket_start(at);
+        let counts = registry.counts(Instant::now());
+        if saved.is_some_and(|(last, total)| last == bucket && total >= counts.total) {
+            continue;
+        }
+        match store
+            .keep_presence_peak(at, counts.web as i32, counts.native as i32)
+            .await
+        {
+            Ok(()) => saved = Some((bucket, counts.total)),
+            Err(err) => tracing::warn!("could not record open game totals: {err}"),
         }
     }
 }
@@ -117,10 +199,41 @@ mod tests {
         Presence {
             install: "a".repeat(32),
             session: session.to_string().repeat(16),
+            mode: None,
             platform: "web".into(),
             seq,
             open,
         }
+    }
+
+    #[test]
+    fn one_install_keeps_its_game_mode_between_background_heartbeats() {
+        use PresenceMode::*;
+        let registry = Registry::default();
+        let start = Instant::now();
+        let record = |seconds, id, seq, mode| {
+            let mut report = tab(id, seq, true);
+            report.mode = mode;
+            let now = start + Duration::from_secs(seconds);
+            registry.record(report, now);
+            let counts = registry.counts(now);
+            assert_eq!(counts.total, 1);
+            counts.modes
+        };
+        assert_eq!(record(0, 'a', 1, None).unknown, 1);
+        assert_eq!(record(1, 'b', 1, Some(Menu)).menu, 1);
+        assert_eq!(record(2, 'a', 2, Some(Tutorial)).tutorial, 1);
+        assert_eq!(record(3, 'b', 2, Some(Menu)).tutorial, 1);
+        assert_eq!(record(4, 'b', 3, Some(Campaign)).campaign, 1);
+        assert_eq!(record(5, 'a', 3, Some(Tutorial)).campaign, 1);
+        assert_eq!(record(6, 'a', 4, Some(SinglePlayer)).single_player, 1);
+        assert_eq!(record(7, 'a', 5, Some(Multiplayer)).multiplayer, 1);
+        assert_eq!(record(8, 'b', 4, Some(Replay)).replay, 1);
+        // Out-of-order change cannot supersede a replay, but a close can.
+        assert_eq!(record(9, 'a', 4, Some(Menu)).replay, 1);
+        let now = start + Duration::from_secs(10);
+        registry.record(tab('b', 5, false), now);
+        assert_eq!(registry.counts(now).modes.multiplayer, 1);
     }
 
     #[test]

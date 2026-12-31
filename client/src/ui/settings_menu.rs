@@ -240,7 +240,7 @@ impl Page {
             Self::Keys => rows.keys(&mut s.keys, asking),
             Self::Privacy => {
                 rows.section("MATCH DATA");
-                rows.toggle("Usage reports", "Share game-open counts even in the background, match activity, crashes and tutorial progress. Excludes names and typed text.", &mut s.share_usage);
+                rows.toggle("Usage reports", "Share which mode is open, even in the background, plus match activity, crashes and tutorial progress. No names or typed text.", &mut s.share_usage);
                 rows.toggle("Match history", "Add single-player matches to your private profile history alongside multiplayer matches.", &mut s.match_history);
                 if desktop {
                     rows.section("DESKTOP APP");

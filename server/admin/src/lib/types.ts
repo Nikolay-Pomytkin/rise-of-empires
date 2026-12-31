@@ -166,13 +166,32 @@ export interface ServerSample {
   mail_failures: number
 }
 
+export interface PresencePeak {
+  /** First observation of the simultaneous peak in this interval, in Unix seconds. */
+  at: number
+  total: number
+  web: number
+  native: number
+}
+
 export interface LiveResponse {
   presence?: {
     total: number
     web: number
     native: number
     expires_after_secs: number
+    modes?: {
+      menu: number
+      tutorial: number
+      campaign: number
+      single_player: number
+      multiplayer: number
+      replay: number
+      unknown: number
+    }
   }
+  presence_history?: PresencePeak[]
+  daily_peaks?: PresencePeak[]
   now: number
   started_at: number
   uptime_secs: number

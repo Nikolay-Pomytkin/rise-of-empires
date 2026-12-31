@@ -24,6 +24,31 @@ pub const EVENTS_PATH: &str = "/events";
 /// history, count as launches or affect the match protocol.
 pub const PRESENCE_PATH: &str = "/presence";
 
+/// The part of the game currently open, independent of match reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PresenceMode {
+    Menu,
+    Tutorial,
+    Campaign,
+    SinglePlayer,
+    Multiplayer,
+    Replay,
+}
+
+impl PresenceMode {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Menu => "menu",
+            Self::Tutorial => "tutorial",
+            Self::Campaign => "campaign",
+            Self::SinglePlayer => "single_player",
+            Self::Multiplayer => "multiplayer",
+            Self::Replay => "replay",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Presence {
@@ -32,6 +57,9 @@ pub struct Presence {
     pub install: String,
     pub session: String,
     pub platform: String,
+    /// Earlier clients reported only whether the game was open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<PresenceMode>,
     /// Increases within the run, including when the browser restores a page.
     pub seq: u32,
     pub open: bool,
@@ -59,6 +87,9 @@ impl Presence {
         json.text("install", &self.install);
         json.text("session", &self.session);
         json.text("platform", &self.platform);
+        if let Some(mode) = self.mode {
+            json.text("mode", mode.key());
+        }
         json.number("seq", self.seq);
         json.flag("open", self.open);
         json.finish()
@@ -1103,6 +1134,7 @@ mod tests {
             install: "a".repeat(INSTALL_LEN),
             session: "b".repeat(SESSION_LEN),
             platform: "native".into(),
+            mode: None,
             seq: 1,
             open: true,
         };
@@ -1127,6 +1159,32 @@ mod tests {
         assert_eq!(ping.validate(), Err(Invalid("session")));
         ping.install.replace_range(..1, "Z");
         assert_eq!(ping.validate(), Err(Invalid("install")));
+    }
+
+    #[test]
+    fn presence_accepts_legacy_check_ins_and_only_known_mode_names() {
+        let legacy = r#"{"install":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","session":"bbbbbbbbbbbbbbbb","platform":"web","seq":1,"open":true}"#;
+        let mut ping: Presence = serde_json::from_str(legacy).unwrap();
+        assert_eq!(ping.mode, None);
+        assert_eq!(ping.validate(), Ok(()));
+        assert_eq!(ping.to_json(), legacy);
+        for mode in [
+            PresenceMode::Menu,
+            PresenceMode::Tutorial,
+            PresenceMode::Campaign,
+            PresenceMode::SinglePlayer,
+            PresenceMode::Multiplayer,
+            PresenceMode::Replay,
+        ] {
+            ping.mode = Some(mode);
+            let json = ping.to_json();
+            assert_eq!(serde_json::from_str::<Presence>(&json).unwrap(), ping);
+            assert_eq!(serde_json::to_value(&ping).unwrap()["mode"], mode.key());
+        }
+        assert!(serde_json::from_str::<Presence>(
+            &ping.to_json().replace("replay", "arbitrary_value")
+        )
+        .is_err());
     }
 
     const MATCH_ID: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";

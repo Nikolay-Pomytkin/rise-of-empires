@@ -57,7 +57,7 @@ pub struct AppState {
     pub events: Events,
     /// How fast they are taken.
     pub limiter: Arc<events::Limiter>,
-    /// Short-lived game-open reports have their own quota and never reach the database.
+    /// Only aggregate totals from these short-lived reports reach the database.
     presence: Arc<presence::Registry>,
     presence_limiter: Arc<events::Limiter>,
     /// Manual feedback has its own network and global quotas.
@@ -342,6 +342,12 @@ pub async fn serve(
         })
     });
 
+    let presence_sampler = state
+        .events
+        .store()
+        .filter(|_| state.config.stats_token.is_some())
+        .map(|store| tokio::spawn(presence::sample(state.presence.clone(), store.clone())));
+
     // Give up held seats and game-open reports once their grace runs out.
     let reaper = {
         let hub = state.hub.clone();
@@ -371,6 +377,9 @@ pub async fn serve(
         .await;
     reaper.abort();
     if let Some(sampler) = sampler {
+        sampler.abort();
+    }
+    if let Some(sampler) = presence_sampler {
         sampler.abort();
     }
     // The matches stopped hand in their records as they end: wait for
