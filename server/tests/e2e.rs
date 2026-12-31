@@ -4491,6 +4491,7 @@ fn presence(install: char, session: char, platform: &str, seq: u32, open: bool) 
         install: hex32(install),
         session: session_hex(session),
         platform: platform.into(),
+        mode: None,
         seq,
         open,
     }
@@ -4569,11 +4570,129 @@ async fn live_presence_is_private_counts_each_install_once_and_writes_no_events(
         assert_eq!(
             live["presence"],
             serde_json::json!({
-                "total": web + native, "web": web, "native": native, "expires_after_secs": 150
+                "total": web + native, "web": web, "native": native, "expires_after_secs": 150,
+                "modes": {"menu":0, "tutorial":0, "single_player":0, "multiplayer":0,
+                          "campaign":0, "replay":0, "unknown":web + native}
             })
         );
         assert_eq!(live["counts"]["connections"], 0);
     }
+    assert_eq!(scratch.number("SELECT COUNT(*) FROM events").await, 0);
+    scratch.remove().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
+async fn presence_peaks_keep_simultaneous_counts_and_utc_days_with_gaps() {
+    use rise_server::{events::Store, stats::DAY, stats_db::presence_history};
+    let scratch = Scratch::new("peaks").await;
+    let store = Store::new(&scratch.url()).unwrap();
+    store.prepare().await.unwrap();
+    let today = 100 * DAY;
+    let now = today + 61;
+    let since = today - DAY + 300;
+    for (at, web, native) in [
+        (today - 30 * DAY, 90, 1), // Outside both ranges.
+        (today - 29 * DAY, 0, 0),  // Zero is a real observation.
+        (since - 1, 4, 4),         // Daily only.
+        (since, 3, 2),
+        (since + 10, 1, 7),
+        (since + 20, 7, 1), // Later tie in the same bucket.
+        (today - 3, 3, 2),
+        (today, 0, 7),
+        (today + 20, 4, 5),
+        (today + 51, 5, 0), // Restart in the same bucket.
+    ] {
+        store.keep_presence_peak(at, web, native).await.unwrap();
+    }
+    let (history, daily) = presence_history(store.pool(), now).await.unwrap();
+    let points = |items: &[rise_server::stats_db::PresencePeak]| {
+        items
+            .iter()
+            .map(|p| (p.at, p.total, p.web, p.native))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        points(&history),
+        [
+            (since + 10, 8, 1, 7),
+            (today - 3, 5, 3, 2),
+            (today + 20, 9, 4, 5)
+        ]
+    );
+    assert_eq!(
+        points(&daily),
+        [
+            (today - 29 * DAY, 0, 0, 0),
+            (since - 1, 8, 4, 4),
+            (today + 20, 9, 4, 5)
+        ]
+    );
+    store.forget_before(today + 1).await.unwrap();
+    let (history, daily) = presence_history(store.pool(), now).await.unwrap();
+    assert_eq!(points(&history), [(today + 20, 9, 4, 5)]);
+    assert_eq!(points(&daily), points(&history));
+    scratch.remove().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
+async fn background_sampler_keeps_only_platform_totals_without_an_open_dashboard() {
+    use protocol::telemetry::PRESENCE_PATH;
+    let scratch = Scratch::new("presence_live").await;
+    let server = start_keeping(&scratch).await;
+    for (install, session, platform, mode) in [
+        ('a', '1', "web", "tutorial"),
+        ('a', '2', "web", "menu"),
+        ('b', '3', "native", "single_player"),
+    ] {
+        let mut body: serde_json::Value =
+            serde_json::from_str(&presence(install, session, platform, 1, true)).unwrap();
+        body["mode"] = mode.into();
+        assert_eq!(
+            exchange(
+                server.addr,
+                "POST",
+                PRESENCE_PATH,
+                &[],
+                body.to_string().as_bytes()
+            )
+            .await
+            .0,
+            204
+        );
+    }
+    timeout(PATIENCE, async {
+        while scratch
+            .number("SELECT count(*) FROM presence_peaks WHERE web=1 AND native=1")
+            .await
+            == 0
+        {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    })
+    .await
+    .expect("dashboard-independent sampler writes a peak");
+    let (status, _, live) = stats_json(
+        server.addr,
+        "GET",
+        "/stats/api/live",
+        &[("Authorization", &basic(STATS_TOKEN))],
+        "",
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(live["presence"]["total"], 2);
+    assert_eq!(live["presence"]["modes"]["tutorial"], 1);
+    assert_eq!(live["presence"]["modes"]["single_player"], 1);
+    for name in ["presence_history", "daily_peaks"] {
+        let peak = live[name].as_array().unwrap().last().unwrap();
+        assert_eq!(peak["total"], 2);
+        assert_eq!(peak["web"], 1);
+        assert_eq!(peak["native"], 1);
+        assert_eq!(peak.as_object().unwrap().len(), 4);
+    }
+    assert!(!live.to_string().contains(&hex32('a')));
     assert_eq!(scratch.number("SELECT COUNT(*) FROM events").await, 0);
     scratch.remove().await;
 }

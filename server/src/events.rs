@@ -67,7 +67,7 @@ pub struct Store {
 /// the database knows them, so the rows can be asked about with plain SQL:
 /// `SELECT data->>'map', count(*) FROM events WHERE kind = 'match_start'
 /// GROUP BY 1`.
-const SCHEMA: [&str; 14] = [
+const SCHEMA: [&str; 15] = [
     "CREATE TABLE IF NOT EXISTS events (
         id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
         at          TIMESTAMPTZ NOT NULL,
@@ -109,6 +109,12 @@ const SCHEMA: [&str; 14] = [
         protocol_mismatches INT NOT NULL DEFAULT 0,
         rate_limited        INT NOT NULL DEFAULT 0,
         mail_failures       INT NOT NULL DEFAULT 0
+    )",
+    "CREATE TABLE IF NOT EXISTS presence_peaks (
+        bucket      TIMESTAMPTZ PRIMARY KEY,
+        observed_at TIMESTAMPTZ NOT NULL,
+        web         INT NOT NULL CHECK (web >= 0),
+        native      INT NOT NULL CHECK (native >= 0)
     )",
     "CREATE TABLE IF NOT EXISTS stats_exclusions (
         id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -247,6 +253,30 @@ impl Store {
                 Err(err)
             }
         }
+    }
+
+    /// Keep the simultaneous platform counts at the highest observed
+    /// total. Never replace an earlier peak with a lower one on restart.
+    pub async fn keep_presence_peak(&self, at: i64, web: i32, native: i32) -> Result<(), String> {
+        within(
+            KEEP_WITHIN,
+            sqlx::query(
+                "INSERT INTO presence_peaks (bucket, observed_at, web, native)
+                 VALUES (to_timestamp($1::bigint), to_timestamp($2::bigint), $3, $4)
+                 ON CONFLICT (bucket) DO UPDATE SET
+                     observed_at = EXCLUDED.observed_at,
+                     web = EXCLUDED.web,
+                     native = EXCLUDED.native
+                 WHERE EXCLUDED.web + EXCLUDED.native > presence_peaks.web + presence_peaks.native",
+            )
+            .bind(crate::presence::bucket_start(at))
+            .bind(at)
+            .bind(web)
+            .bind(native)
+            .execute(&self.pool),
+        )
+        .await
+        .map(|_| ())
     }
 
     /// Record one 5-minute concurrency and operational sample.
@@ -455,6 +485,10 @@ impl Store {
                 .execute(&self.pool)
                 .await?;
             sqlx::query("DELETE FROM server_samples WHERE at < to_timestamp($1::bigint)")
+                .bind(before)
+                .execute(&self.pool)
+                .await?;
+            sqlx::query("DELETE FROM presence_peaks WHERE observed_at < to_timestamp($1::bigint)")
                 .bind(before)
                 .execute(&self.pool)
                 .await?;

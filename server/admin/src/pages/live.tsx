@@ -19,6 +19,7 @@ import { useFilters } from '@/lib/filters'
 import { formatDuration, formatNumber } from '@/lib/format'
 import type { LiveLobby, LiveResponse, LiveSeat, ServerSample } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import { buildPresenceChart, OpenByMode, PLATFORMS } from './live-presence'
 
 const CHART = {
   1: 'var(--chart-1)',
@@ -30,7 +31,17 @@ const CHART = {
   destructive: 'var(--destructive)',
 } as const
 
-type ConcurrencyMetric = 'connections' | 'lobbies'
+type ServerMetric = 'connections' | 'lobbies'
+const SERVER_SERIES = {
+  connections: [
+    { key: 'connections', label: 'Connections', color: CHART[1] },
+    { key: 'sessions', label: 'Sessions', color: CHART[2] },
+  ],
+  lobbies: [
+    { key: 'lobbies', label: 'Lobbies', color: CHART[3] },
+    { key: 'live_matches', label: 'Matches', color: CHART[4] },
+  ],
+} as const
 
 function formatClock(unixSeconds: number): string {
   return new Date(unixSeconds * 1000).toLocaleTimeString('en-US', {
@@ -143,18 +154,8 @@ interface SeriesPoint {
   series: string
 }
 
-function buildConcurrencyChart(samples: ServerSample[], metric: ConcurrencyMetric) {
-  const series =
-    metric === 'connections'
-      ? ([
-          { key: 'connections' as const, label: 'Connections', color: CHART[1] },
-          { key: 'sessions' as const, label: 'Sessions', color: CHART[2] },
-        ] as const)
-      : ([
-          { key: 'lobbies' as const, label: 'Lobbies', color: CHART[3] },
-          { key: 'live_matches' as const, label: 'Matches', color: CHART[4] },
-        ] as const)
-
+function buildConcurrencyChart(samples: ServerSample[], metric: ServerMetric) {
+  const series = SERVER_SERIES[metric]
   const rows: SeriesPoint[] = samples.flatMap((sample) =>
     series.map((s) => ({
       at: sample.at,
@@ -473,7 +474,7 @@ function CounterCard({
 export function LivePage() {
   const { refreshNonce, triggerRefresh, isRefreshing } = useFilters()
   const [autoRefresh, setAutoRefresh] = React.useState(true)
-  const [metric, setMetric] = React.useState<ConcurrencyMetric>('connections')
+  const [choice, setChoice] = React.useState<string>()
 
   const query = useQuery({
     queryKey: ['live', refreshNonce],
@@ -487,10 +488,42 @@ export function LivePage() {
   const samples = data?.samples ?? []
   const deltas = React.useMemo(() => sampleDeltas(samples), [samples])
 
-  const concurrencyDef = React.useMemo(() => {
-    if (samples.length === 0) return null
-    return buildConcurrencyChart(samples, metric)
-  }, [samples, metric])
+  const tabs = ([
+    { key: 'open', label: 'Open installs · 24h', available: !!data?.presence_history },
+    { key: 'daily', label: 'Daily peaks · 30d', available: !!data?.daily_peaks },
+    { key: 'connections', label: 'Connections & Sessions', available: true },
+    { key: 'lobbies', label: 'Lobbies & Matches', available: true },
+  ] as const).filter((tab) => tab.available)
+  const metric = tabs.find((tab) => tab.key === choice)?.key ?? tabs[0].key
+  const daily = metric === 'daily'
+  const peaks = daily ? data?.daily_peaks : data?.presence_history
+  const showingPeaks = metric === 'open' || daily
+  const legend = showingPeaks ? PLATFORMS : SERVER_SERIES[metric]
+  // Five-second refreshes need only move the chart window once per bucket.
+  const bucket = daily ? 86_400 : 300
+  const windowEnd = Math.floor((data?.now ?? 0) / bucket) * bucket
+  const concurrencyChart = React.useMemo(() => {
+    if (showingPeaks) {
+      if (!peaks?.length) return null
+      return (
+        <Chart
+          definition={buildPresenceChart(peaks, daily, windowEnd)}
+          height={260}
+          ariaLabel={daily
+            ? 'Daily peak open installs over 30 UTC days'
+            : 'Open installs over the last 24 hours'}
+        />
+      )
+    }
+    if (!samples.length) return null
+    return (
+      <Chart
+        definition={buildConcurrencyChart(samples, metric)}
+        height={260}
+        ariaLabel="Historical concurrency"
+      />
+    )
+  }, [samples, metric, peaks, daily, windowEnd, showingPeaks])
 
   const deltaDef = React.useMemo(() => {
     if (deltas.length === 0) return null
@@ -514,7 +547,7 @@ export function LivePage() {
           <h1 className="text-lg font-semibold tracking-tight">Live Ops</h1>
           <p className="text-muted-foreground text-xs">
             Game Open Now estimates unique reporting installs, including menus,
-            matches, background tabs and minimized windows.
+            matches, background tabs and minimized windows. Live Ops shows server-wide counts regardless of filters.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -588,72 +621,46 @@ export function LivePage() {
         />
       </div>
 
+      {data && !query.isError && <OpenByMode data={data} />}
+
       <ChartCard
-        title="Historical concurrency"
-        description="5-minute server samples. Toggle the series pair to compare load."
-        action={
-          <Tabs
-            value={metric}
-            onValueChange={(value) => {
-              if (value === 'connections' || value === 'lobbies') setMetric(value)
-            }}
-          >
-            <TabsList className="flex h-auto flex-wrap">
-              <TabsTrigger value="connections">Connections &amp; Sessions</TabsTrigger>
-              <TabsTrigger value="lobbies">Lobbies &amp; Matches</TabsTrigger>
-            </TabsList>
-          </Tabs>
+        title={
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            Historical concurrency
+            <Tabs className="max-w-full" value={metric} onValueChange={setChoice}>
+              <TabsList aria-label="Historical concurrency" className="flex h-auto max-w-full flex-wrap">
+                {tabs.map((tab) => (
+                  <TabsTrigger key={tab.key} value={tab.key}>{tab.label}</TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
+          </div>
+        }
+        description={
+          showingPeaks
+            ? daily
+              ? 'Most installs open at once each UTC day, including today. Bars show the platform split at the peak.'
+              : 'Most installs open at once in each 5-minute interval. Bars show the platform split at the peak. Times in UTC.'
+            : '5-minute server samples. Toggle the series pair to compare load.'
         }
         loading={loading}
-        empty={!loading && samples.length === 0}
-        emptyMessage="No server samples have been recorded yet."
+        empty={!loading && !concurrencyChart}
+        emptyMessage={showingPeaks ? 'No open-game samples recorded yet.' : 'No server samples have been recorded yet.'}
         error={data ? null : errorMessage}
         skeletonHeight={260}
       >
-        {concurrencyDef && (
+        {concurrencyChart && (
           <div className="min-w-0 space-y-2">
             <div className="text-muted-foreground flex flex-wrap gap-3 text-[11px]">
-              {metric === 'connections' ? (
-                <>
-                  <span className="inline-flex items-center gap-1.5">
-                    <span
-                      className="size-2 rounded-full"
-                      style={{ background: CHART[1] }}
-                    />
-                    Connections
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <span
-                      className="size-2 rounded-full"
-                      style={{ background: CHART[2] }}
-                    />
-                    Sessions
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span className="inline-flex items-center gap-1.5">
-                    <span
-                      className="size-2 rounded-full"
-                      style={{ background: CHART[3] }}
-                    />
-                    Lobbies
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <span
-                      className="size-2 rounded-full"
-                      style={{ background: CHART[4] }}
-                    />
-                    Matches
-                  </span>
-                </>
-              )}
+              {legend.map(({ color, label }) => (
+                <span key={label} className="inline-flex items-center gap-1.5">
+                  <span className="size-2 rounded-full" style={{ background: color }} />
+                  {label}
+                </span>
+              ))}
+              {showingPeaks && <span>Dots show zero. Gaps have no samples.</span>}
             </div>
-            <Chart
-              definition={concurrencyDef}
-              height={260}
-              ariaLabel="Historical concurrency"
-            />
+            {concurrencyChart}
           </div>
         )}
       </ChartCard>

@@ -308,6 +308,14 @@ pub struct OverviewResponse {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct PresencePeak {
+    pub at: i64,
+    pub total: i32,
+    pub web: i32,
+    pub native: i32,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct ServerSample {
     pub at: i64,
     pub connections: i32,
@@ -1142,10 +1150,11 @@ pub async fn storage_stats(pool: &PgPool) -> Result<StorageStats, String> {
         _ => 0,
     };
 
-    const KNOWN_TABLES: [&str; 11] = [
+    const KNOWN_TABLES: [&str; 12] = [
         "events",
         "install_first_seen",
         "server_samples",
+        "presence_peaks",
         "stats_exclusions",
         "accounts",
         "devices",
@@ -1199,6 +1208,54 @@ pub async fn storage_stats(pool: &PgPool) -> Result<StorageStats, String> {
         total_matches,
         tables,
     })
+}
+
+/// The last 24 hours of five-minute intervals and 30 UTC days, including
+/// the two in progress. Leave gaps where there were no observations.
+pub async fn presence_history(
+    pool: &PgPool,
+    now: i64,
+) -> Result<(Vec<PresencePeak>, Vec<PresencePeak>), String> {
+    let first_bucket =
+        crate::presence::bucket_start(now) - DAY + crate::SAMPLE_EVERY.as_secs() as i64;
+    let first_day = now - now.rem_euclid(DAY) - 29 * DAY;
+    let rows: Vec<(bool, i64, i32, i32)> = within_db(
+        sqlx::query_as(
+            "WITH daily AS (
+                 SELECT DISTINCT ON ((bucket AT TIME ZONE 'UTC')::date)
+                     observed_at, web, native
+                 FROM presence_peaks
+                 WHERE bucket >= to_timestamp($1::bigint) AND observed_at <= to_timestamp($3::bigint)
+                 ORDER BY (bucket AT TIME ZONE 'UTC')::date, web + native DESC, observed_at
+             )
+             SELECT true, EXTRACT(EPOCH FROM observed_at)::bigint AS at, web, native FROM daily
+             UNION ALL
+             SELECT false, EXTRACT(EPOCH FROM observed_at)::bigint AS at, web, native
+             FROM presence_peaks
+             WHERE bucket >= to_timestamp($2::bigint) AND observed_at <= to_timestamp($3::bigint)
+             ORDER BY at",
+        )
+        .bind(first_day)
+        .bind(first_bucket)
+        .bind(now)
+        .fetch_all(pool),
+    ).await?;
+    let mut history = Vec::new();
+    let mut daily = Vec::new();
+    for (day, at, web, native) in rows {
+        let peak = PresencePeak {
+            at,
+            total: web + native,
+            web,
+            native,
+        };
+        if day {
+            daily.push(peak);
+        } else {
+            history.push(peak);
+        }
+    }
+    Ok((history, daily))
 }
 
 pub async fn server_samples(

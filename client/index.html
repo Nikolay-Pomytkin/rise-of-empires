@@ -370,12 +370,26 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
         // this clock belongs to the page and never reports focus or input.
         let presence = null;
         let suspended = false;
+        function schedulePulse() {
+            if (!presence || suspended) return;
+            // Coalesce fast screen changes. Going back to the same mode
+            // keeps the original 30-second deadline, even after many clicks.
+            const delay = presence.mode === presence.sentMode ? 30000 : 1000;
+            const elapsed = performance.now() - presence.sentAt;
+            clearTimeout(presence.timer);
+            presence.timer = setTimeout(() => pulse(true), Math.max(0, delay - elapsed));
+        }
         function pulse(open) {
             if (!presence || suspended) return;
-            const { url, install, session } = presence;
+            const { url, install, session, mode } = presence;
+            if (open) {
+                presence.sentAt = performance.now();
+                presence.sentMode = mode;
+                schedulePulse();
+            }
             try {
                 navigator.sendBeacon(url, JSON.stringify({
-                    install, session, platform: 'web', seq: ++presence.seq, open,
+                    install, session, platform: 'web', mode, seq: ++presence.seq, open,
                 }));
             } catch {
                 // Reporting is optional. A blocked beacon must not stop play.
@@ -383,17 +397,23 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
         }
         function startPresence() {
             if (!presence || suspended || presence.timer !== null) return;
-            presence.timer = setInterval(() => pulse(true), 30000);
             pulse(true);
         }
-        window.__riseSetPresence = (url, install, session) => {
+        window.__riseSetPresence = (url, install, session, mode) => {
             if (presence && presence.url === url && presence.install === install
                 && presence.session === session) return;
-            if (presence) clearInterval(presence.timer);
+            if (presence) clearTimeout(presence.timer);
             // Opt-out also drops the IDs. Let the old entry expire silently.
             presence = url && navigator.sendBeacon
-                ? { url, install, session, seq: 0, timer: null } : null;
+                ? { url, install, session, mode, seq: 0, timer: null } : null;
             startPresence();
+        };
+        window.__riseSetPresenceMode = mode => {
+            // After another tab opts out, the game can still change
+            // screens. Only a fresh reporting session can restart a timer.
+            if (!presence || presence.mode === mode) return;
+            presence.mode = mode;
+            schedulePulse();
         };
         function checkPresenceConsent() {
             if (presence && usageInstallId() !== presence.install) window.__riseSetPresence(null);
@@ -407,7 +427,7 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
             pulse(false);
             suspended = true;
             if (presence) {
-                clearInterval(presence.timer);
+                clearTimeout(presence.timer);
                 presence.timer = null;
             }
         });
