@@ -365,6 +365,59 @@ Required Notice: Rise of Empires contributors (https://github.com/Nikolay-Pomytk
     <script id="game-page">
     (() => {
         'use strict';
+        // The game supplies its reporting IDs and official endpoint only
+        // while Usage reports is on. A background tab can stop drawing, so
+        // this clock belongs to the page and never reports focus or input.
+        let presence = null;
+        let suspended = false;
+        function pulse(open) {
+            if (!presence || suspended) return;
+            const { url, install, session } = presence;
+            try {
+                navigator.sendBeacon(url, JSON.stringify({
+                    install, session, platform: 'web', seq: ++presence.seq, open,
+                }));
+            } catch {
+                // Reporting is optional. A blocked beacon must not stop play.
+            }
+        }
+        function startPresence() {
+            if (!presence || suspended || presence.timer !== null) return;
+            presence.timer = setInterval(() => pulse(true), 30000);
+            pulse(true);
+        }
+        window.__riseSetPresence = (url, install, session) => {
+            if (presence && presence.url === url && presence.install === install
+                && presence.session === session) return;
+            if (presence) clearInterval(presence.timer);
+            // Opt-out also drops the IDs. Let the old entry expire silently.
+            presence = url && navigator.sendBeacon
+                ? { url, install, session, seq: 0, timer: null } : null;
+            startPresence();
+        };
+        function checkPresenceConsent() {
+            if (presence && usageInstallId() !== presence.install) window.__riseSetPresence(null);
+        }
+        window.addEventListener('storage', event => {
+            if (event.key === null || event.key === 'rise-rts.settings') checkPresenceConsent();
+        });
+        // Navigation, including a trip into the back/forward cache, takes
+        // the game out of the open count. A restored page keeps its sequence.
+        window.addEventListener('pagehide', () => {
+            pulse(false);
+            suspended = true;
+            if (presence) {
+                clearInterval(presence.timer);
+                presence.timer = null;
+            }
+        });
+        window.addEventListener('pageshow', () => {
+            // A cached page may have missed an opt-out in another tab.
+            if (suspended) checkPresenceConsent();
+            suspended = false;
+            startPresence();
+        });
+
         // A page can come back, including from the back/forward cache.
         // Send at most the saved progress sample, never a match end.
         window.addEventListener('pageshow', () => { window.__riseUnloading = false; });

@@ -20,7 +20,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine as _;
-use protocol::telemetry::{Report, EVENTS_PATH, MAX_REPORT_BYTES};
+use protocol::telemetry::{Presence, Report, EVENTS_PATH, MAX_REPORT_BYTES, PRESENCE_PATH};
 use protocol::MAX_CLIENT_FRAME_BYTES;
 use serde::Serialize;
 
@@ -38,6 +38,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             EVENTS_PATH,
             post(take_report).layer(DefaultBodyLimit::max(MAX_REPORT_BYTES)),
+        )
+        .route(
+            PRESENCE_PATH,
+            post(take_presence).layer(DefaultBodyLimit::max(MAX_REPORT_BYTES)),
         )
         .merge(stats_api::routes(state.clone()))
         .merge(api::routes(state.clone()))
@@ -312,6 +316,45 @@ fn origin_of(headers: &HeaderMap) -> Option<&str> {
     headers.get(ORIGIN).and_then(|value| value.to_str().ok())
 }
 
+/// Browsers send simple text beacons without reading the reply. Desktop
+/// clients can post the same JSON without an Origin header.
+fn admit_report(
+    state: &AppState,
+    headers: &HeaderMap,
+    peer: SocketAddr,
+    limiter: &events::Limiter,
+) -> Result<IpAddr, StatusCode> {
+    if !state.config.origin_allowed(origin_of(headers)) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let from = sender(headers, peer);
+    if !limiter.allow(from, Instant::now()) {
+        state.metrics.inc_rate_limited_events();
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+    Ok(from)
+}
+
+async fn take_presence(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<StatusCode, StatusCode> {
+    admit_report(&state, &headers, peer, &state.presence_limiter)?;
+    let report: Presence = serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
+    report.validate().map_err(|_| StatusCode::BAD_REQUEST)?;
+    // Don't retain even temporary identifiers if stats are disabled.
+    if state.config.stats_token.is_some()
+        && state.events.store().is_some()
+        && !state.presence.record(report, Instant::now())
+    {
+        state.metrics.inc_rate_limited_events();
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Take a usage report from a game. The answer says only whether it was
 /// taken: a game never waits for it or reads it.
 async fn take_report(
@@ -320,14 +363,10 @@ async fn take_report(
     headers: HeaderMap,
     body: Bytes,
 ) -> StatusCode {
-    if !state.config.origin_allowed(origin_of(&headers)) {
-        return StatusCode::FORBIDDEN;
-    }
-    let from = sender(&headers, peer);
-    if !state.limiter.allow(from, Instant::now()) {
-        state.metrics.inc_rate_limited_events();
-        return StatusCode::TOO_MANY_REQUESTS;
-    }
+    let from = match admit_report(&state, &headers, peer, &state.limiter) {
+        Ok(from) => from,
+        Err(status) => return status,
+    };
     // A browser sends it as plain text, the desktop game as JSON: read
     // either as what it is.
     let Ok(report) = serde_json::from_slice::<Report>(&body) else {

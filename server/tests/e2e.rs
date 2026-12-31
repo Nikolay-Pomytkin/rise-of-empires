@@ -4486,6 +4486,98 @@ async fn reports_are_kept_again_once_the_database_is_back() {
     scratch.remove().await;
 }
 
+fn presence(install: char, session: char, platform: &str, seq: u32, open: bool) -> String {
+    protocol::telemetry::Presence {
+        install: hex32(install),
+        session: session_hex(session),
+        platform: platform.into(),
+        seq,
+        open,
+    }
+    .to_json()
+}
+
+#[tokio::test]
+async fn presence_checks_origin_size_and_shape_and_has_a_separate_quota() {
+    use protocol::telemetry::{Event, MAX_REPORT_BYTES, PRESENCE_PATH};
+
+    let server = start(Config {
+        allowed_origins: vec!["https://game.example".to_owned()],
+        ..quick()
+    })
+    .await;
+    let addr = server.addr;
+    let post = |headers: Vec<(&'static str, &'static str)>, body: String| async move {
+        exchange(addr, "POST", PRESENCE_PATH, &headers, body.as_bytes())
+            .await
+            .0
+    };
+    let good = presence('a', '1', "web", 1, true);
+    let elsewhere = vec![("Origin", "https://evil.example")];
+    assert_eq!(post(elsewhere, good.clone()).await, 403);
+    let home = vec![
+        ("Origin", "https://game.example"),
+        ("Content-Type", "text/plain"),
+    ];
+    assert_eq!(post(home, good.clone()).await, 204);
+    assert_eq!(post(vec![], "not json".into()).await, 400);
+    assert_eq!(post(vec![], presence('a', '1', "web", 0, true)).await, 400);
+    assert_eq!(post(vec![], "x".repeat(MAX_REPORT_BYTES + 1)).await, 413);
+
+    let mut limited = false;
+    for _ in 0..60 {
+        if post(vec![], good.clone()).await == 429 {
+            limited = true;
+            break;
+        }
+    }
+    assert!(limited);
+    let report = usage_report('a', Event::launch_plain());
+    assert!(post_report(addr, &report).await.contains("204"));
+}
+
+#[tokio::test]
+#[ignore = "needs a Postgres database: TEST_DATABASE_URL"]
+async fn live_presence_is_private_counts_each_install_once_and_writes_no_events() {
+    use protocol::telemetry::PRESENCE_PATH;
+
+    let scratch = Scratch::new("presence").await;
+    let server = start_keeping(&scratch).await;
+    let addr = server.addr;
+    let right = basic(STATS_TOKEN);
+    let path = "/stats/api/live";
+    assert_eq!(exchange(addr, "GET", path, &[], &[]).await.0, 401);
+    for (install, session, platform, seq, open, web, native) in [
+        ('a', '1', "web", 1, true, 1, 0),
+        ('a', '2', "web", 1, true, 1, 0),
+        ('b', '3', "native", 1, true, 1, 1),
+        ('a', '1', "web", 2, false, 1, 1),
+        ('a', '2', "web", 2, false, 0, 1),
+        ('a', '2', "web", 1, true, 0, 1),
+        ('b', '3', "native", 2, false, 0, 0),
+    ] {
+        let body = presence(install, session, platform, seq, open);
+        assert_eq!(
+            exchange(addr, "POST", PRESENCE_PATH, &[], body.as_bytes())
+                .await
+                .0,
+            204
+        );
+        let (status, _, live) =
+            stats_json(addr, "GET", path, &[("Authorization", &right)], "").await;
+        assert_eq!(status, 200, "{live}");
+        assert_eq!(
+            live["presence"],
+            serde_json::json!({
+                "total": web + native, "web": web, "native": native, "expires_after_secs": 150
+            })
+        );
+        assert_eq!(live["counts"]["connections"], 0);
+    }
+    assert_eq!(scratch.number("SELECT COUNT(*) FROM events").await, 0);
+    scratch.remove().await;
+}
+
 #[tokio::test]
 async fn what_is_not_a_usage_report_is_turned_away() {
     use protocol::telemetry::{Event, MAX_REPORT_BYTES};

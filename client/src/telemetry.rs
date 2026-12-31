@@ -71,6 +71,17 @@ impl Plugin for TelemetryPlugin {
             // Observe after pointer input, the menu actions and the privacy
             // switch, including the last frame before Exit to desktop.
             .add_systems(Last, report);
+        // Give the sender a chance to close the run on normal exit. A
+        // killed process or slow network is covered by the server timeout.
+        #[cfg(all(not(target_arch = "wasm32"), not(test)))]
+        app.add_systems(Last, close_presence.after(report));
+    }
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(test)))]
+fn close_presence(exits: MessageReader<AppExit>, mut telemetry: ResMut<Telemetry>) {
+    if !exits.is_empty() {
+        telemetry.outbox.worker.take();
     }
 }
 
@@ -650,9 +661,14 @@ impl Telemetry {
             self.session = random_hex(SESSION_LEN / 8);
             self.queued.clear();
             #[cfg(all(not(target_arch = "wasm32"), not(test)))]
-            if let Some((_, cancelled)) = self.outbox.worker.take() {
-                // Dropping the sender alone would drain the backlog.
+            if let Some((_, cancelled)) = &self.outbox.worker {
+                // Cancel before disconnect so even a close is suppressed.
                 cancelled.store(true, Ordering::Release);
+                self.outbox.worker.take();
+            }
+            #[cfg(all(target_arch = "wasm32", not(test)))]
+            if std::mem::take(&mut self.outbox.presence_started) {
+                set_presence(None, "", "");
             }
             self.errors_sent = 0;
             self.last_error = None;
@@ -837,6 +853,9 @@ fn report(
     // Most frames have nothing to report: leave the resource unchanged then.
     let telemetry = telemetry.bypass_change_detection();
     telemetry.quiet = false;
+    // Independent of launch and match events, including after re-enabling.
+    #[cfg(not(test))]
+    telemetry.outbox.start(install, &telemetry.session);
     for (action, turn) in actions {
         telemetry.queue_event(Event::Campaign {
             action,
@@ -1356,6 +1375,8 @@ fn post_panic(_url: &str, _body: &str) -> bool {
 /// background sending on the web, and a list to look at in tests.
 #[derive(Default)]
 struct Outbox {
+    #[cfg(all(target_arch = "wasm32", not(test)))]
+    presence_started: bool,
     #[cfg(all(not(target_arch = "wasm32"), not(test)))]
     worker: Option<(std::sync::mpsc::Sender<String>, std::sync::Arc<AtomicBool>)>,
     #[cfg(test)]
@@ -1368,27 +1389,48 @@ impl Outbox {
         self.sent.push(report.clone());
     }
 
-    /// Hand the report to the sending thread, starting it the first time.
-    #[cfg(all(not(target_arch = "wasm32"), not(test)))]
-    fn post(&mut self, report: &Report) {
-        if self.worker.is_none() {
-            let Some(url) = events_url(DEFAULT_SERVER_URL) else {
-                return;
-            };
-            let (sender, receiver) = std::sync::mpsc::channel::<String>();
-            let cancelled = std::sync::Arc::new(AtomicBool::new(false));
-            let stop = cancelled.clone();
-            let started = std::thread::Builder::new()
-                .name("usage reports".to_owned())
-                .spawn(move || deliver(&url, receiver, &stop));
-            match started {
-                Ok(_) => self.worker = Some((sender, cancelled)),
-                Err(err) => {
-                    debug!("Could not start sending usage reports: {err}");
-                    return;
-                }
+    #[cfg(all(target_arch = "wasm32", not(test)))]
+    fn start(&mut self, install: &str, session: &str) {
+        if !self.presence_started {
+            if let Some(url) = crate::account::api_url(protocol::telemetry::PRESENCE_PATH) {
+                set_presence(Some(&url), install, session);
+                self.presence_started = true;
             }
         }
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), not(test)))]
+    fn start(&mut self, install: &str, session: &str) {
+        if self.worker.is_some() {
+            return;
+        }
+        let Some(url) = events_url(DEFAULT_SERVER_URL) else {
+            return;
+        };
+        let Some(presence_url) = crate::account::api_url(protocol::telemetry::PRESENCE_PATH) else {
+            return;
+        };
+        let ping = protocol::telemetry::Presence {
+            install: install.to_owned(),
+            session: session.to_owned(),
+            platform: "native".into(),
+            seq: 1,
+            open: true,
+        };
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let cancelled = std::sync::Arc::new(AtomicBool::new(false));
+        let stop = cancelled.clone();
+        let started = std::thread::Builder::new()
+            .name("usage reports".to_owned())
+            .spawn(move || deliver(&url, &presence_url, receiver, &stop, ping));
+        match started {
+            Ok(_) => self.worker = Some((sender, cancelled)),
+            Err(err) => debug!("Could not start sending usage reports: {err}"),
+        }
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), not(test)))]
+    fn post(&mut self, report: &Report) {
         if let Some((worker, _)) = &self.worker {
             let _ = worker.send(report.to_json());
         }
@@ -1409,10 +1451,66 @@ impl Outbox {
     }
 }
 
-/// Send each report as it comes, until the game ends. After a few failures
-/// in a row (no network, no server) the rest are let go unsent.
+/// The page owns the timer so background tabs do not depend on rendering.
+#[cfg(all(target_arch = "wasm32", not(test)))]
+fn set_presence(url: Option<&str>, install: &str, session: &str) {
+    use wasm_bindgen::{JsCast, JsValue};
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    if let Some(callback) = js_sys::Reflect::get(&window, &"__riseSetPresence".into())
+        .ok()
+        .and_then(|value| value.dyn_into::<js_sys::Function>().ok())
+    {
+        let url = url.map(JsValue::from_str).unwrap_or(JsValue::NULL);
+        let _ = callback.call3(&window, &url, &install.into(), &session.into());
+    }
+}
+
+/// Use wall time even when the window is minimized. Both an idle menu and
+/// a busy queue must keep the run alive. Never wait for this thread on exit.
+#[cfg(not(target_arch = "wasm32"))]
+fn drive_reports(
+    reports: std::sync::mpsc::Receiver<String>,
+    cancelled: &AtomicBool,
+    mut ping: protocol::telemetry::Presence,
+    interval: std::time::Duration,
+    mut report: impl FnMut(String),
+    mut pulse: impl FnMut(&protocol::telemetry::Presence),
+) {
+    use std::sync::mpsc::RecvTimeoutError;
+    use std::time::Instant;
+    let mut due = Instant::now();
+    while !cancelled.load(Ordering::Acquire) {
+        if Instant::now() >= due {
+            pulse(&ping);
+            ping.seq += 1;
+            due = Instant::now() + interval;
+        }
+        let next = reports.recv_timeout(due.saturating_duration_since(Instant::now()));
+        if cancelled.load(Ordering::Acquire) {
+            return;
+        }
+        match next {
+            Ok(message) => report(message),
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => {
+                ping.open = false;
+                pulse(&ping);
+                return;
+            }
+        }
+    }
+}
+
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
-fn deliver(url: &str, reports: std::sync::mpsc::Receiver<String>, cancelled: &AtomicBool) {
+fn deliver(
+    url: &str,
+    presence_url: &str,
+    reports: std::sync::mpsc::Receiver<String>,
+    cancelled: &AtomicBool,
+    ping: protocol::telemetry::Presence,
+) {
     const GIVE_UP_AFTER: u32 = 3;
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(5)))
@@ -1421,31 +1519,83 @@ fn deliver(url: &str, reports: std::sync::mpsc::Receiver<String>, cancelled: &At
         .build()
         .into();
     let mut failures = 0;
-    for report in reports {
-        if cancelled.load(Ordering::Acquire) {
-            return;
-        }
-        if failures >= GIVE_UP_AFTER {
-            continue;
-        }
-        let sent = agent
-            .post(url)
-            .header("content-type", "application/json")
-            .send(report.as_str());
-        match sent {
-            Ok(_) => failures = 0,
-            Err(err) => {
-                failures += 1;
-                debug!("A usage report was not delivered: {err}");
+    drive_reports(
+        reports,
+        cancelled,
+        ping,
+        std::time::Duration::from_secs(30),
+        |report| {
+            if failures >= GIVE_UP_AFTER {
+                return;
             }
-        }
-    }
+            let sent = agent
+                .post(url)
+                .header("content-type", "application/json")
+                .send(report.as_str());
+            match sent {
+                Ok(_) => failures = 0,
+                Err(err) => {
+                    failures += 1;
+                    debug!("A usage report was not delivered: {err}");
+                }
+            }
+        },
+        |ping| {
+            // A dropped heartbeat must never consume the match report retry budget.
+            let _ = agent
+                .post(presence_url)
+                .header("content-type", "application/json")
+                .send(ping.to_json().as_str());
+        },
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use shared::{MapKind, PlayerId, SkirmishSetup};
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn desktop_reports_presence_while_idle_and_stops_silently_on_opt_out() {
+        use std::time::Duration;
+        for opt_out in [false, true] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            tx.send("launch".to_owned()).unwrap();
+            let mut tx = Some(tx);
+            let cancelled = AtomicBool::new(false);
+            let mut pulses = Vec::new();
+            let mut events = Vec::new();
+            let ping = protocol::telemetry::Presence {
+                install: "a".repeat(INSTALL_LEN),
+                session: "b".repeat(SESSION_LEN),
+                platform: "native".into(),
+                seq: 1,
+                open: true,
+            };
+            drive_reports(
+                rx,
+                &cancelled,
+                ping,
+                Duration::from_millis(2),
+                |message| events.push(message),
+                |ping| {
+                    pulses.push((ping.seq, ping.open));
+                    if opt_out || ping.seq == 2 {
+                        cancelled.store(opt_out, Ordering::Release);
+                        tx.take();
+                    }
+                },
+            );
+            if opt_out {
+                assert_eq!(pulses, [(1, true)]);
+                assert!(events.is_empty());
+            } else {
+                assert_eq!(pulses, [(1, true), (2, true), (3, false)]);
+                assert_eq!(events, ["launch"]);
+            }
+        }
+    }
 
     #[test]
     fn panic_reports_identify_code_without_exposing_build_paths_or_blaming_exit_on_play() {

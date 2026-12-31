@@ -167,6 +167,12 @@ export interface ServerSample {
 }
 
 export interface LiveResponse {
+  presence?: {
+    total: number
+    web: number
+    native: number
+    expires_after_secs: number
+  }
   now: number
   started_at: number
   uptime_secs: number

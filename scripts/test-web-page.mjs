@@ -55,7 +55,11 @@ function open({ knows = false, lock = false } = {}) {
   };
   const window = new Window();
   const wheel = [];
-  const browser = { page, clock, window, wheel, asked: 0, keepsEsc: false, locked: [], document, element };
+  const timers = new Set();
+  const browser = {
+    page, clock, window, wheel, asked: 0, keepsEsc: false, locked: [], document, element, timers,
+    get tick() { return [...timers].find(timer => timer.ms === 100)?.tick ?? null; },
+  };
   browser.beacons = [];
   browser.canvas = { dispatchEvent: event => wheel.push(event) };
   Object.assign(document, {
@@ -82,8 +86,12 @@ function open({ knows = false, lock = false } = {}) {
       sendBeacon(url, body) { browser.beacons.push([url, JSON.parse(body)]); return true; },
     },
     performance: { now: () => clock.now },
-    setInterval: tick => { browser.tick = tick; return 1; },
-    clearInterval() { browser.tick = null; },
+    setInterval(tick, ms) {
+      const timer = { tick, ms };
+      timers.add(timer);
+      return timer;
+    },
+    clearInterval(timer) { timers.delete(timer); },
     localStorage: { getItem: () => browser.settings ?? null },
   });
   browser.press = async (type, key, options) => {
@@ -98,6 +106,91 @@ function open({ knows = false, lock = false } = {}) {
 const told = browser => "escKept" in browser.page.dataset;
 const install = "a".repeat(32);
 const usageOn = `(share_usage:true,install_id:Some("${install}"))`;
+const presenceUrl = 'http://localhost/presence';
+const session = 'b'.repeat(16);
+
+test('presence runs on a page timer through blur and background tabs', () => {
+  const b = open();
+  b.settings = usageOn;
+  b.window.dispatchEvent({ type: 'pageshow' });
+  assert.deepEqual(b.beacons, []);
+  b.window.__riseSetPresence(presenceUrl, install, session);
+  b.window.__riseSetPresence(presenceUrl, install, session);
+  b.window.dispatchEvent({ type: 'pageshow' });
+  b.tick(); // Loader is gone, but the presence timer is independent.
+  assert.equal(b.tick, null);
+  assert.equal(b.timers.size, 1);
+  const [timer] = b.timers;
+  assert.equal(timer.ms, 30000);
+  b.window.dispatchEvent({ type: 'blur' });
+  b.document.hidden = true;
+  b.document.dispatchEvent(new Event('visibilitychange'));
+  timer.tick();
+  b.document.hidden = false;
+  b.document.dispatchEvent(new Event('visibilitychange'));
+  timer.tick();
+  assert.deepEqual(b.beacons, [1, 2, 3].map(seq => [
+    presenceUrl, { install, session, platform: 'web', seq, open: true },
+  ]));
+});
+
+test('leaving and restoring a cached page orders presence separately from match progress', () => {
+  const b = matchPage();
+  b.tick();
+  b.window.__riseSetPresence(presenceUrl, install, session);
+  b.window.dispatchEvent({ type: 'pagehide', persisted: true });
+  assert.equal(b.timers.size, 0);
+  b.window.dispatchEvent({ type: 'pageshow', persisted: true });
+  assert.equal(b.timers.size, 1);
+  b.window.dispatchEvent({ type: 'pagehide', persisted: false });
+  b.window.dispatchEvent({ type: 'pagehide', persisted: false });
+  assert.equal(b.timers.size, 0);
+  assert.deepEqual(b.beacons.map(([, event]) => event.kind ?? [event.seq, event.open]), [
+    [1, true], [2, false], [3, true], [4, false], 'match_progress',
+  ]);
+});
+
+test('a cached page checks for opt-out or a replaced install before reopening', () => {
+  for (const settings of [usageOn.replace('true', 'false'), usageOn.replace(install, 'f'.repeat(32))]) {
+    const b = open();
+    b.tick();
+    b.settings = usageOn;
+    b.window.__riseSetPresence(presenceUrl, install, session);
+    b.window.dispatchEvent({ type: 'pagehide', persisted: true });
+    b.settings = settings;
+    b.window.dispatchEvent({ type: 'pageshow', persisted: true });
+    assert.equal(b.timers.size, 0);
+    assert.deepEqual(b.beacons.map(([, event]) => event.open), [true, false]);
+  }
+});
+
+test('usage opt-out cancels the timer silently, including from another tab', () => {
+  for (const source of ['game', 'other tab', 'clear storage']) {
+    const b = open();
+    b.tick();
+    b.settings = usageOn;
+    b.window.__riseSetPresence(presenceUrl, install, session);
+    b.window.dispatchEvent({ type: 'storage', key: 'rise-rts.settings' });
+    assert.equal(b.timers.size, 1);
+    if (source === 'game') {
+      b.window.__riseSetPresence(null);
+    } else {
+      b.settings = source === 'other tab' ? usageOn.replace('true', 'false') : null;
+      b.window.dispatchEvent({ type: 'storage', key: b.settings ? 'rise-rts.settings' : null });
+    }
+    assert.equal(b.timers.size, 0);
+    b.window.dispatchEvent({ type: 'pagehide', persisted: true });
+    b.window.dispatchEvent({ type: 'pageshow', persisted: true });
+    assert.equal(b.beacons.length, 1);
+    assert.equal(b.timers.size, 0);
+    const newInstall = 'd'.repeat(32);
+    b.settings = usageOn.replace(install, newInstall);
+    b.window.__riseSetPresence(presenceUrl, newInstall, 'e'.repeat(16));
+    assert.equal(b.timers.size, 1);
+    assert.equal(b.beacons[1][1].install, newInstall);
+    assert.equal(b.beacons[1][1].seq, 1);
+  }
+});
 
 test("an opaque script warning leaves startup and its retry timer running", () => {
   const b = open();

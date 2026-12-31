@@ -24,6 +24,7 @@ pub mod mail;
 pub mod match_runner;
 pub mod metrics;
 pub mod outbox;
+mod presence;
 pub mod record;
 pub mod signin;
 pub mod stats;
@@ -56,6 +57,9 @@ pub struct AppState {
     pub events: Events,
     /// How fast they are taken.
     pub limiter: Arc<events::Limiter>,
+    /// Short-lived game-open reports have their own quota and never reach the database.
+    presence: Arc<presence::Registry>,
+    presence_limiter: Arc<events::Limiter>,
     /// Manual feedback has its own network and global quotas.
     feedback_limiter: Arc<events::Limiter>,
     /// Where accounts and match histories are kept, if they are.
@@ -267,6 +271,8 @@ pub async fn serve(
         live_matches: live_matches.clone(),
         events,
         limiter: Arc::new(events::Limiter::default()),
+        presence: Arc::new(presence::Registry::default()),
+        presence_limiter: Arc::new(events::Limiter::new(presence::RATES)),
         feedback_limiter: Arc::new(events::Limiter::new(feedback::RATES)),
         accounts,
         api_limiter: Arc::new(events::Limiter::new(events::Rates::REQUESTS)),
@@ -336,9 +342,10 @@ pub async fn serve(
         })
     });
 
-    // Give up held seats once their grace runs out.
+    // Give up held seats and game-open reports once their grace runs out.
     let reaper = {
         let hub = state.hub.clone();
+        let presence = state.presence.clone();
         let every = (state.config.reconnect_grace / 4)
             .clamp(Duration::from_millis(50), Duration::from_secs(5));
         tokio::spawn(async move {
@@ -346,6 +353,7 @@ pub async fn serve(
             loop {
                 ticker.tick().await;
                 hub::lock(&hub).reap(Instant::now());
+                presence.reap(Instant::now());
             }
         })
     };
