@@ -5,6 +5,32 @@ use bevy::prelude::Vec2;
 use super::{locomotion::Travel, strikes, CitizenAnim, CitizenVisual, UnitLook};
 use crate::render::SheetAnim;
 
+/// Follow the shortest arc at a fixed angular speed. Keep the angle
+/// between rows so a high refresh rate cannot strand a partial turn.
+pub(super) fn turn(unit: &CitizenVisual, dt: f32) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    if !dt.is_finite() || dt <= 0. || unit.turn_heading == unit.heading {
+        return unit.turn_heading;
+    }
+    let half_turn = if unit.vehicle() {
+        0.24
+    } else if matches!(
+        unit.kind,
+        shared::UnitType::Cavalry | shared::UnitType::MountedArcher
+    ) {
+        0.20
+    } else {
+        0.16
+    };
+    let limit = PI * dt / half_turn;
+    let delta = super::locomotion::angle_delta(unit.turn_heading, unit.heading);
+    if delta.abs() <= limit {
+        unit.heading
+    } else {
+        (unit.turn_heading + limit.copysign(delta)).rem_euclid(TAU)
+    }
+}
+
 /// A moving skirmisher must finish the release before switching back to
 /// travel. The Armoured Car fires at the start and one eighth of the way
 /// into the clip. Keep both flashes and their recoil at any sample rate.
@@ -76,17 +102,21 @@ mod tests {
         visual: CitizenVisual,
         session: SimSession,
         now: WorldSnapshot,
+        fog: Option<FogOfWar>,
     }
 
     impl Run {
         fn new(kind: UnitType, era: u8) -> Self {
+            Self::with_look(kind, UnitLook::Era(era))
+        }
+
+        fn with_look(kind: UnitType, look: UnitLook) -> Self {
             let mut app = App::new();
             app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
                 .init_asset::<Image>()
                 .add_systems(Startup, load_art_assets);
             app.update();
             let culture = Culture::European;
-            let look = UnitLook::Era(era);
             let mut art = app.world_mut().remove_resource::<ArtAssets>().unwrap();
             let server = app.world().resource::<AssetServer>();
             let need = Need::Unit(kind, culture, look);
@@ -134,7 +164,7 @@ mod tests {
                 anim: Idle,
                 direction: 0,
                 heading: 0.,
-                hull_heading: 0.,
+                turn_heading: 0.,
                 bins: 8,
                 gait: 0.,
                 settle: 0.,
@@ -160,6 +190,7 @@ mod tests {
                 visual,
                 session,
                 now,
+                fog: None,
             }
         }
 
@@ -168,11 +199,13 @@ mod tests {
             self.now.tick = 10 + sample / 3;
             let shown = Vec2::new(1., -1.).normalize() * distance;
             self.now.entities[0].position = [shown.x, 0., shown.y];
-            self.now.entities[1].position = [shown.x + 2., 0., shown.y - 2.];
+            if let Some(target) = self.now.entities.get_mut(1) {
+                target.position = [shown.x + 2., 0., shown.y - 2.];
+            }
             let battle = strikes::View {
                 session: &self.session,
                 current: &self.now,
-                fog: None,
+                fog: self.fog.as_ref(),
                 viewer: PlayerId(1),
             };
             let mut query = self.world.query::<(&mut Sprite, &mut Anchor)>();
@@ -192,6 +225,105 @@ mod tests {
             assert_eq!(index / sheet.frames, self.visual.direction);
             (self.visual.anim, index % sheet.frames)
         }
+    }
+
+    #[test]
+    fn every_heavy_gun_finishes_its_killing_shot_then_idles() {
+        use shared::SignatureArt::{Churchill, Type63, K9, T34};
+        use UnitLook::{Era, Signature};
+        use UnitType::{Catapult, Cavalry, MountedArcher, Trebuchet};
+
+        for (kind, look) in [
+            (Catapult, Era(2)),
+            (Catapult, Era(3)),
+            (Catapult, Era(4)),
+            (Catapult, Signature(Type63)),
+            (Trebuchet, Era(3)),
+            (Trebuchet, Era(4)),
+            (Trebuchet, Signature(K9)),
+            (Cavalry, Era(4)),
+            (Cavalry, Signature(Churchill)),
+            (Cavalry, Signature(T34)),
+            (MountedArcher, Era(4)),
+        ] {
+            let mut run = Run::with_look(kind, look);
+            let shot = run.visual.looks(&run.art).unwrap().anim(Attack);
+            let frames = shot.frames;
+            let dt = 1. / 60.;
+            let strike = CombatState {
+                target: EntityId(2),
+                strikes: 1,
+                in_range: true,
+            };
+            // The victim is present in the previous snapshot only.
+            run.now.entities.pop();
+            run.now.entities[0].combat = Some(strike);
+            assert_eq!(run.draw(0, 0., dt), (Attack, 0), "{look:?}");
+            run.now.entities[0].combat = None;
+            let mut poses = vec![0];
+            for sample in 1..=72 {
+                let (anim, frame) = run.draw(sample, 0., dt);
+                if anim == Idle {
+                    break;
+                }
+                assert_eq!(anim, Attack);
+                assert_eq!(run.visual.direction, 7);
+                if poses.last() != Some(&frame) {
+                    poses.push(frame);
+                }
+            }
+            assert_eq!(poses, (0..frames).collect::<Vec<_>>(), "{look:?}");
+            assert_eq!(run.visual.anim, Idle);
+            // A new target during the cooldown cannot start another shot.
+            let mut other = run.session.previous.as_ref().unwrap().entities[1].clone();
+            other.id = EntityId(3);
+            run.now.entities[0].combat = Some(CombatState {
+                target: other.id,
+                ..strike
+            });
+            run.now.entities.push(other);
+            assert_eq!(run.draw(73, 0., dt).0, Idle);
+        }
+    }
+
+    #[test]
+    fn a_tank_recovers_a_missed_kill_once_but_a_move_takes_over() {
+        let mut run = Run::new(UnitType::Cavalry, 4);
+        let aimed = CombatState {
+            target: EntityId(2),
+            strikes: 0,
+            in_range: true,
+        };
+        run.now.entities[0].combat = Some(aimed);
+        assert_eq!(run.draw(0, 0., 0.05).0, Idle);
+        let before = run.session.previous.as_mut().unwrap();
+        before.tick = 11;
+        before.entities.pop();
+        before.entities[0].combat = Some(CombatState {
+            strikes: 1,
+            ..aimed
+        });
+        run.now.entities.pop();
+        run.now.entities[0].combat = None;
+        assert_eq!(run.draw(6, 0., 0.1), (Attack, 0));
+        assert_eq!(run.draw(9, 0., 0.05), (Attack, 1));
+        assert_eq!(run.draw(12, 0.1, 0.05).0, Walk);
+        assert!(!run.visual.attacks.active());
+    }
+
+    #[test]
+    fn a_hidden_kill_or_load_cannot_replay_a_flash() {
+        let mut run = Run::new(UnitType::MountedArcher, 4);
+        let victim = run.now.entities.pop().unwrap();
+        run.fog = Some(FogOfWar::new(8, default(), default()));
+        assert_eq!(run.draw(0, 0., 0.05).0, Idle);
+        run.fog = None;
+        assert_eq!(run.draw(3, 0., 0.05).0, Idle);
+        run.now.entities.push(victim);
+        run.now.entities[0].combat.as_mut().unwrap().strikes += 1;
+        run.session.previous = Some(run.now.clone());
+        assert_eq!(run.draw(3, 0., 0.05).0, Idle);
+        assert_eq!(run.draw(6, 0., 0.05).0, Idle);
     }
 
     #[test]
@@ -253,6 +385,53 @@ mod tests {
             }
             let expected = (81. - 12.) * 3.2 * dt / stride * frames as f32;
             assert!((steps as f32 - expected).abs() < 1., "era {era}");
+        }
+    }
+
+    #[test]
+    fn a_marching_about_face_passes_through_intermediate_headings() {
+        for (kind, era, seconds) in [
+            (UnitType::Infantry, 2, 0.16),
+            (UnitType::Cavalry, 2, 0.20),
+            (UnitType::Cavalry, 4, 0.24),
+        ] {
+            let mut run = Run::new(kind, era);
+            let dt = 1. / 60.;
+            for i in 0..20 {
+                run.draw(i, i as f32 * 0.04, dt);
+            }
+            assert_eq!(run.visual.direction, 14);
+            let mut last = 14;
+            for i in 1..=16 {
+                let distance = (19 - i) as f32 * 0.04;
+                assert_eq!(run.draw(19 + i, distance, dt).0, Walk);
+                let row = run.visual.direction;
+                assert!(row.abs_diff(last) <= 1 || row.abs_diff(last) == 15);
+                let remaining =
+                    locomotion::angle_delta(run.visual.turn_heading, run.visual.heading).abs();
+                let expected = std::f32::consts::PI * (1. - i as f32 * dt / seconds).max(0.);
+                assert!((remaining - expected).abs() < 0.001);
+                if i == 4 {
+                    let held = run.visual.turn_heading;
+                    run.draw(19 + i, distance, 0.);
+                    assert_eq!(held, run.visual.turn_heading);
+                }
+                last = row;
+            }
+            assert_eq!(last, 6);
+        }
+    }
+
+    #[test]
+    fn a_pivot_across_zero_takes_the_short_arc_at_any_refresh_rate() {
+        let mut run = Run::new(UnitType::Cavalry, 2);
+        for fps in [30, 60, 120] {
+            run.visual.turn_heading = 315_f32.to_radians();
+            run.visual.heading = 45_f32.to_radians();
+            for _ in 0..fps / 15 {
+                run.visual.turn_heading = land_motion::turn(&run.visual, 1. / fps as f32);
+            }
+            assert!((run.visual.turn_heading.to_degrees() - 15.).abs() < 0.001);
         }
     }
 

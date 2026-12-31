@@ -3,7 +3,14 @@
 
 use super::{locomotion, CitizenAnim, UnitLook, AXE_POSES};
 use crate::render::CitizenArt;
+use bevy::prelude::Vec2;
 use shared::{CitizenActivity, CitizenState, EntityId};
+
+/// Ease out of the planted stance over the first stride. Apply the same
+/// offset to the sprite and its stride distance, never to the simulation.
+pub(super) fn release(stance: Vec2, dt: f32) -> Vec2 {
+    stance.move_towards(Vec2::ZERO, 2.5 * dt)
+}
 
 #[derive(Default)]
 pub(super) struct Entry {

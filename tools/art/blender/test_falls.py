@@ -68,6 +68,37 @@ def check_entry(key, actor):
     assert heights[-1] < .22, (key, heights)
 
 
+def check_worker(key, actor):
+    import bpy
+
+    def joints():
+        bpy.context.view_layer.update()
+        return [joint.matrix_world.translation for joint in (actor.head, *actor.knees, *actor.wrists)]
+
+    count = falls.frame_count(key)
+    assert count == 22, key
+    motion = falls.Motion(actor, False, count, worker=True)
+    actor.root.scale = (art.CITIZEN_SCALE,) * 3
+    actor.pose("saw", 0)
+    start = joints()
+    if key == "citizen_industrial":
+        actor.pose("mine", 0)
+        # The drill has different grips but the same stance.
+        assert all((a - b).length < .01 for a, b in zip(start[:3], joints())), key
+    heights = []
+    for step, cell in enumerate([*range(15, 22), *range(7, 15)]):
+        motion.pose("fall", cell / count)
+        pose = joints()
+        if step == 0:
+            assert all((a - b).length < 1e-4 for a, b in zip(start, pose)), key
+        if step <= 7:
+            assert pose[1].z < .1, (key, step, "lifted knee")
+        heights.append(pose[0].z)
+    # No head lift before the shoulder hits the ground and rebounds.
+    assert all(-.14 < b - a <= .001 for a, b in zip(heights, heights[1:13])), (key, heights)
+    assert heights[-1] < .22, (key, heights)
+
+
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import falls
@@ -78,6 +109,13 @@ if __name__ == "__main__":
         art.kit.reset_scene()
         check_entry(key, art.UNITS[key][0]())
         print(key, "low entry passed")
+    workers = dict(art.ERA_CITIZENS)
+    for culture, make in art.CITIZENS.items():
+        workers["citizen" + ("" if culture == "european" else "_" + culture)] = make
+    for key, make in workers.items():
+        art.kit.reset_scene()
+        check_worker(key, make())
+        print(key, "worker entry passed")
     for key, make in [("citizen", art.CITIZENS["european"]),
                       ("infantry", art.UNITS["infantry"][0]),
                       ("cavalry", art.UNITS["cavalry"][0]),

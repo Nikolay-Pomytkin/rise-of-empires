@@ -258,6 +258,64 @@ mod tests {
     }
 
     #[test]
+    fn an_engine_uses_its_wreck_when_ready_and_still_smokes_if_it_is_late() {
+        use crate::presentation::{casualties, destruction};
+        use crate::render::Need;
+        for ready in [false, true] {
+            let mut page = Page::new();
+            page.app
+                .init_resource::<destruction::DamageArt>()
+                .add_systems(Update, casualties::animate.after(sync_team_layers));
+            let world = page.app.world_mut();
+            let server = world.resource::<AssetServer>().clone();
+            let kind = UnitType::Catapult;
+            let (idle, fall) =
+                world.resource_scope(|world, mut layouts: Mut<Assets<TextureAtlasLayout>>| {
+                    let mut art = world.resource_mut::<ArtAssets>();
+                    let need = Need::Unit(kind, Culture::European, 1.into());
+                    art.load_now(&[need].into(), &server, &mut layouts);
+                    let look = art.unit(kind, Culture::European, 1).unwrap();
+                    (
+                        look.anim(CitizenAnim::Idle).layers.clone(),
+                        look.fall.as_ref().unwrap().layers.clone(),
+                    )
+                });
+            page.arrive(&idle);
+            if ready {
+                page.arrive(&fall);
+            }
+            let mut session = page.app.world_mut().non_send_mut::<SimSession>();
+            let mut snapshot = session.current.clone().unwrap();
+            let [x, _, y] = snapshot.entities[0].position;
+            snapshot.entities[0] = crate::dev_capture::scene_piece(
+                page.citizen,
+                PlayerId(1),
+                EntityType::Unit(kind),
+                x,
+                y,
+            );
+            session.show(snapshot.clone(), true);
+            drop(session);
+            assert_eq!(page.drawn(), images(&idle));
+            let world = page.app.world_mut();
+            let root = world.resource::<VisualMap>().root(page.citizen).unwrap();
+            snapshot.tick += 1;
+            snapshot.entities.clear();
+            world.non_send_mut::<SimSession>().show(snapshot, false);
+            page.app.update();
+            let world = page.app.world();
+            assert!(world.get::<SimVisual>(root).is_none());
+            assert!(world.get::<casualties::Casualty>(root).is_some());
+            let expected = if ready { &fall } else { &idle };
+            assert_eq!(world.get::<Sprite>(root).unwrap().image, expected.base);
+            let children = world.get::<Children>(root).unwrap();
+            assert!(children.iter().any(|child| world
+                .get::<Sprite>(child)
+                .is_some_and(|s| s.rect == Some(destruction::frame(1280, 128, 0)))));
+        }
+    }
+
+    #[test]
     fn rifleman_falls_from_the_visible_pose_even_when_the_attack_is_still_arriving() {
         use crate::presentation::{casualties, destruction};
         use crate::render::Need;
@@ -354,6 +412,13 @@ mod tests {
             let root = world.resource::<VisualMap>().root(page.citizen).unwrap();
             world.get_mut::<CitizenVisual>(root).unwrap().look = era.into();
             page
+        }
+
+        fn feet(&self) -> Vec2 {
+            let world = self.app.world();
+            let root = world.resource::<VisualMap>().root(self.citizen).unwrap();
+            let unit = world.get::<CitizenVisual>(root).unwrap();
+            unit.last_grid + unit.stance
         }
 
         /// Feed the ordinary renderer a southbound approach and a workplace
@@ -516,6 +581,92 @@ mod tests {
     }
 
     #[test]
+    fn kneeling_workers_stand_on_the_spot_then_take_a_step() {
+        use shared::CitizenActivity::{Building, ToWork, Working};
+        use CitizenAnim::*;
+        for (era, task, job, rise, fps) in [
+            (1, Building, Saw, Kneel, 30),
+            (3, Working, Mine, DrillKneel, 60),
+            (4, Building, Saw, Kneel, 120),
+        ] {
+            let mut page = Page::worker(era);
+            let dt = 1. / fps as f32;
+            let step = -Vec2::Y * 2.625 * dt;
+            let original = page.step(task, job, Vec2::ZERO, dt, true);
+            assert_eq!(original.0, job);
+            let planted = page.feet();
+            let mut frames = Vec::new();
+            for _ in 0..fps / 2 {
+                let pose = page.step(ToWork, job, step, dt, true);
+                assert!(!pose.3);
+                if pose.0 == Walk {
+                    assert!(matches!(pose.2, 0 | 8));
+                    break;
+                }
+                assert_eq!((pose.0, pose.1), (rise, original.1));
+                assert!(page.feet().distance(planted) < 1e-4);
+                assert_eq!(page.step(ToWork, job, Vec2::ZERO, 0., true), pose);
+                frames.push(pose.2);
+            }
+            assert!((frames.len() as f32 * dt - 1. / 6.).abs() <= dt + 1e-5);
+            frames.dedup();
+            assert!(frames.len() >= 4 && frames.windows(2).all(|p| p[0] > p[1]));
+            // The first stride releases the whole offset.
+            for _ in 0..fps / 4 {
+                assert_eq!(page.step(ToWork, job, step, dt, true).0, Walk);
+            }
+            let world = page.app.world();
+            let root = world.resource::<VisualMap>().root(page.citizen).unwrap();
+            assert_eq!(world.get::<CitizenVisual>(root).unwrap().stance, Vec2::ZERO);
+        }
+    }
+
+    #[test]
+    fn workers_fall_from_the_visible_height_of_their_tool() {
+        use crate::presentation::{casualties, destruction};
+        use shared::CitizenActivity::{Building, ToWork, Working};
+        use CitizenAnim::*;
+        for (era, task, job, leaving, low) in [
+            (1, Building, Saw, 0, true),
+            (3, Working, Mine, 0, true),
+            (1, Working, Mine, 0, false),
+            (4, Working, Mine, 0, false),
+            (3, Working, Mine, 2, true),
+            (4, Building, Saw, 6, false),
+            (4, Building, Hammer, 0, false),
+        ] {
+            let mut page = Page::worker(era);
+            let fall = page.look(era).fall.as_ref().unwrap().layers.clone();
+            page.arrive(&fall);
+            page.app
+                .init_resource::<destruction::DamageArt>()
+                .add_systems(Update, casualties::animate.after(sync_team_layers));
+            let dt = 1. / 48.;
+            let mut pose = page.step(task, job, Vec2::ZERO, dt, true);
+            assert_eq!(pose.0, job);
+            for _ in 0..leaving {
+                pose = page.step(ToWork, job, -Vec2::Y * 0.05, dt, true);
+            }
+            let world = page.app.world_mut();
+            let root = world.resource::<VisualMap>().root(page.citizen).unwrap();
+            let mut session = world.non_send_mut::<SimSession>();
+            let mut snapshot = session.current.clone().unwrap();
+            snapshot.tick += 1;
+            snapshot.entities.clear();
+            session.show(snapshot, false);
+            drop(session);
+            page.app.update();
+            let body = page.app.world().get::<Sprite>(root).unwrap();
+            assert_eq!(body.image, fall.base);
+            assert_eq!(
+                body.texture_atlas.as_ref().unwrap().index,
+                pose.1 * 22 + if low { 15 } else { 0 },
+                "{era} {pose:?}"
+            );
+        }
+    }
+
+    #[test]
     fn arrival_is_interruptible_and_never_replayed_on_reveal_or_crop_change() {
         use shared::CitizenActivity::{Building, ToWork, Working};
         use CitizenAnim::*;
@@ -524,7 +675,9 @@ mod tests {
         let stop = Vec2::ZERO;
         // Already working when loaded. Don't stage an artificial descent.
         assert_eq!(page.step(Building, Saw, stop, dt, true).0, Saw);
-        assert_eq!(page.step(ToWork, Sow, -Vec2::Y * 0.04, dt, true).0, Walk);
+        assert_eq!(page.step(ToWork, Sow, -Vec2::Y * 0.04, dt, true).0, Kneel);
+        // Finish the rise, then give a fresh order during the next arrival.
+        assert_eq!(page.step(ToWork, Sow, -Vec2::Y * 0.4, 0.16, true).0, Walk);
         assert_eq!(page.step(Working, Sow, stop, dt, true).0, Idle);
         // A new order owns the very next frame, including its facing.
         let order = page.step(ToWork, Mine, -Vec2::X * 0.04, dt, true);
@@ -548,6 +701,7 @@ mod tests {
             // A slow download cannot hold a worker in a transition.
             let dt = 1.0 / 24.0;
             assert_eq!(work_transition(Idle, job, 0., dt, page.look(era)), None);
+            assert_eq!(work_transition(job, Walk, 0., dt, page.look(era)), None);
             page.arrive(&page.clip(era, pose));
             let look = page.look(era);
             assert_eq!(work_transition(Walk, job, 0., dt, look), Some((pose, 0.)));
@@ -560,8 +714,14 @@ mod tests {
                     work_transition(pose, job, time, 0., look),
                     Some((pose, time))
                 );
-                for order in [Walk, Row, Hammer, Chop] {
+                for order in [Row, Hammer, Chop] {
                     assert_eq!(work_transition(pose, order, time, dt, look), None);
+                }
+                if let Some((up, t)) = work_transition(pose, Walk, time, dt, look) {
+                    assert_eq!(up, pose);
+                    assert!(t < time - dt);
+                } else {
+                    assert!(time <= 2. * dt);
                 }
                 if let Some((up, t)) = work_transition(pose, Idle, time, dt, look) {
                     assert_eq!(up, pose);

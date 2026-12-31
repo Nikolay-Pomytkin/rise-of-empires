@@ -4513,9 +4513,7 @@ mod tests {
                         check_action_clip(&art.catalog.units[key], "attack", 16, 24.0);
                     }
                     assert_eq!(rig.has(CitizenAnim::Row), !ship);
-                    let falls = matches!(unit, UnitType::Infantry | UnitType::Archer)
-                        || (unit == UnitType::Cavalry && tier < 4);
-                    assert_eq!(rig.fall.is_some(), falls, "{key}");
+                    assert_eq!(rig.fall.is_some(), !ship, "{key}");
                     if let Some(fall) = &rig.fall {
                         let kneels = model == shared::SignatureArt::LegionGunner;
                         assert_eq!(fall.frames, if kneels { 22 } else { 15 }, "{key}");

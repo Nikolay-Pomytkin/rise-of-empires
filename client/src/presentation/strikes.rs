@@ -4,7 +4,10 @@
 use bevy::prelude::Vec2;
 use shared::{CombatState, EntityId, EntitySnapshot, PlayerId, UnitType, WorldSnapshot};
 
-use super::{attack_pose, grid_of, FogOfWar, SimSession};
+use super::{
+    attack_pose, combat_motion, grid_of, CitizenAnim, CitizenVisual, FogOfWar, SimSession,
+};
+use crate::render::SheetAnim;
 
 const LAST: usize = 17;
 const FPS: f32 = 27.;
@@ -12,11 +15,28 @@ const FPS: f32 = 27.;
 /// Melee contact is halfway through the stroke. Ranged soldiers start at
 /// release. Their aim stays on the target through recoil and reloading,
 /// even when the gun's own clock drives the displayed frame.
-pub(super) fn contact(kind: UnitType, frames: usize) -> Option<usize> {
+fn contact(kind: UnitType, frames: usize) -> Option<usize> {
     match (kind, frames) {
         (UnitType::Infantry | UnitType::Cavalry, 18) => Some(9),
         (UnitType::Archer | UnitType::MountedArcher, 18) => Some(0),
         _ => None,
+    }
+}
+
+pub(super) enum Timing {
+    Stroke(usize),
+    // The gun's own clock drives recoil. Only keep its firing direction.
+    Gun { recoiling: bool },
+}
+
+pub(super) fn timing(unit: &CitizenVisual, shot: &SheetAnim) -> Option<Timing> {
+    if combat_motion::heavy_gun(unit.kind, unit.look) {
+        Some(Timing::Gun {
+            recoiling: unit.anim == CitizenAnim::Attack
+                && unit.clock * shot.fps < shot.frames as f32,
+        })
+    } else {
+        contact(unit.kind, shot.frames).map(Timing::Stroke)
     }
 }
 
@@ -111,7 +131,7 @@ impl Playback {
         kind: UnitType,
         shown: Vec2,
         on_water: bool,
-        hit: Option<usize>,
+        timing: Option<Timing>,
     ) -> Pose {
         let now = view.current;
         let previous = view.session.previous.as_ref().filter(|p| p.tick < now.tick);
@@ -120,8 +140,9 @@ impl Playback {
         if previous.is_none() {
             *self = Self::new(entity.combat);
         }
+        let timing = timing.filter(|_| !on_water);
         let missed = previous
-            .filter(|_| hit.is_some_and(|frame| frame > 0) && !on_water)
+            .filter(|_| matches!(timing, Some(Timing::Stroke(1..) | Timing::Gun { .. })))
             .and_then(|p| self.missed_kill(p, entity));
         let count = entity.combat.map(|c| c.strikes).or(missed.map(|(n, _)| n));
         let struck = count.is_some_and(|n| n != self.seen);
@@ -132,7 +153,7 @@ impl Playback {
             now.tick,
             kind.is_land_military() && kind != UnitType::MountedArcher && !on_water,
         );
-        let Some(hit) = hit.filter(|_| !on_water) else {
+        let Some(timing) = timing else {
             self.blow = None;
             self.last_aim = None;
             return Pose {
@@ -145,7 +166,11 @@ impl Playback {
             foe: target.and_then(|id| view.visible(now, id)),
             struck,
             // At rest, an archer holds a new arrow and a swordsman guards.
-            frame: Some(if hit == 0 { LAST } else { 0 }),
+            frame: match timing {
+                Timing::Stroke(0) => Some(LAST),
+                Timing::Stroke(_) => Some(0),
+                Timing::Gun { .. } => None,
+            },
         };
         self.last_aim = pose.foe.map(|foe| foe - shown);
         if struck {
@@ -186,6 +211,17 @@ impl Playback {
             self.blow = None;
             return pose;
         }
+        let hit = match timing {
+            Timing::Gun { recoiling } => {
+                if struck || recoiling {
+                    pose.foe = Some(shown + blow.aim);
+                } else {
+                    self.blow = None;
+                }
+                return pose;
+            }
+            Timing::Stroke(hit) => hit,
+        };
         let elapsed = now.tick.saturating_sub(blow.tick) as f32;
         let rate = view.session.tick_rate.max(1) as f32;
         let frames_per_tick = FPS / rate;
@@ -266,7 +302,7 @@ mod tests {
                 kind,
                 Vec2::ZERO,
                 false,
-                contact(kind, 18),
+                contact(kind, 18).map(Timing::Stroke),
             )
         }
     }

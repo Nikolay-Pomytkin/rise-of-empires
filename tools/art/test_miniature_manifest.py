@@ -17,7 +17,7 @@ import roster_review
 
 
 class ManifestTests(unittest.TestCase):
-    def test_firing_stance_matches_the_low_fall_in_every_heading(self):
+    def test_kneeling_stance_matches_the_low_fall_in_every_heading(self):
         from blender.falls import KNEELING
 
         def heights(clip, frame):
@@ -33,12 +33,19 @@ class ManifestTests(unittest.TestCase):
                 yield (h - clip["y"] - cell.getbbox()[1]) / clip["density"]
 
         roster = {u["key"]: u["clips"] for u in roster_review.roster(roster_review.ASSETS)}
-        for key in sorted(KNEELING):
-            with self.subTest(key=key):
-                shot, fall = roster[key]["attack"], roster[key]["fall"]
-                self.assertEqual((shot["rows"], fall["rows"], fall["frames"]), (8, 8, 22))
-                for aim, low in zip(heights(shot, shot["frames"] - 1), heights(fall, 15)):
-                    self.assertAlmostEqual(aim, low, delta=1.)
+        starts = [(key, "attack") for key in sorted(KNEELING)]
+        starts.extend((key, "saw") for key in roster if key.startswith("citizen"))
+        starts.append(("citizen_industrial", "mine"))
+        for key, action in starts:
+            with self.subTest(key=key, action=action):
+                start, fall = roster[key][action], roster[key]["fall"]
+                self.assertEqual((start["rows"], fall["rows"], fall["frames"]), (8, 8, 22))
+                frame = start["frames"] - 1 if action == "attack" else 0
+                # The drill reaches a little higher than the saw. They
+                # share the same low fall after the tool is dropped.
+                tolerance = 2.5 if action == "mine" else 1.
+                for before, low in zip(heights(start, frame), heights(fall, 15)):
+                    self.assertAlmostEqual(before, low, delta=tolerance)
 
     def test_leader_paintings_survive_fresh_and_cached_bakes(self):
         paintings = sorted(Path(post.LEADER_PAINTINGS).glob("leader_*.png"))
