@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, VecDeque};
 #[derive(Default)]
 pub(super) struct Routes {
     pub attacks: BTreeMap<String, Forecast>,
+    // A committed battle stays visible while the player decides how to fight it.
+    pub pending: bool,
     // Destination -> shortest friendly path, including both endpoints.
     pub moves: BTreeMap<String, Vec<String>>,
     pub era: u8,
@@ -52,6 +54,7 @@ impl Routes {
                 .insert(battle.expedition.to.clone(), Forecast { battle, plan });
         };
         if let Some(battle) = c.pending() {
+            routes.pending = true;
             add(battle.clone());
             return routes;
         }

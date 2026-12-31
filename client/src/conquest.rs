@@ -105,6 +105,14 @@ struct Draft {
     preview: Position,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pick {
+    Province,
+    Army,
+    // The Routes drawer and the keyboard shortcut also move the camera.
+    Focus,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum Order {
     Menu,
@@ -113,7 +121,7 @@ enum Order {
     Choose(usize),
     Shuffle,
     Start,
-    Select(String, bool),
+    Select(String, Pick),
     Recruit,
     Fortify,
     Improve,
@@ -280,7 +288,7 @@ impl World {
         }
     }
 
-    fn select(&mut self, id: String, focus: bool) {
+    fn select(&mut self, id: String, pick: Pick) {
         if !self.board.provinces().contains_key(&id) {
             return;
         }
@@ -293,11 +301,14 @@ impl World {
             if id != self.selected {
                 self.reserved = None;
             }
-            if c.position.owner(&id) == Some(&c.human) && c.position.has_army(&id) {
+            if pick != Pick::Province
+                && c.position.owner(&id) == Some(&c.human)
+                && c.position.has_army(&id)
+            {
                 self.source = Some(id.clone());
                 self.refresh_routes();
             }
-            if focus {
+            if pick == Pick::Focus {
                 self.atlas.focus(&id);
             }
             self.journal = false;
@@ -310,8 +321,8 @@ impl World {
         }
     }
 
-    /// Keep a living army selected across turn boundaries. An incoming
-    /// attack takes precedence even if there are other orders outstanding.
+    /// Keep an army in view between turns. Only a pending battle already
+    /// has an origin and destination when we return to the map.
     fn orient(&mut self) {
         let Some(run) = &self.run else { return };
         let c = &run.campaign;
@@ -333,10 +344,8 @@ impl World {
             } else {
                 self.board.provinces().keys().find(|id| ready(id)).cloned()
             };
-            self.selected = at
-                .clone()
-                .unwrap_or_else(|| seat(&self.board, &c.position, &c.human));
-            self.source = at;
+            self.selected = at.unwrap_or_else(|| seat(&self.board, &c.position, &c.human));
+            self.source = None;
         }
         self.atlas.focus(&self.selected);
         self.refresh_routes();
@@ -359,7 +368,7 @@ impl World {
         let bookmark = run.bookmark.take().filter(|mark| {
             c.pending().is_none()
                 && self.board.provinces().contains_key(&mark.province)
-                && mark.army.as_deref().is_some_and(|army| {
+                && mark.army.as_deref().is_none_or(|army| {
                     c.position.has_army(army) && c.position.owner(army) == Some(&c.human)
                 })
         });
@@ -736,8 +745,8 @@ fn execute(
                 world.choose(i);
                 return Ok(());
             }
-            Order::Select(id, focus) => {
-                world.select(id, focus);
+            Order::Select(id, pick) => {
+                world.select(id, pick);
                 return Ok(());
             }
             Order::Skip => {

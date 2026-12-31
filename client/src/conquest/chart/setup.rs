@@ -10,7 +10,6 @@ pub(super) fn show(
     art: &crown::Art,
     error: Option<&str>,
 ) -> Option<Order> {
-    let mut order = None;
     let window = Window::paint(
         ui,
         screen.shrink(17.),
@@ -48,7 +47,7 @@ pub(super) fn show(
         map = map.shrink2(vec2(0., gap));
     }
     let active = world.ruler().empire.clone();
-    if let Some(target) = world.atlas.show(
+    let mut order = world.atlas.show(
         &mut child(ui, "globe", map),
         map,
         &world.board,
@@ -60,9 +59,7 @@ pub(super) fn show(
         |_| false,
         world.instant_turns,
         None,
-    ) {
-        order = Some(Order::Select(target, false));
-    }
+    );
     let mut body = child(ui, "inspector", side.shrink(18. * s));
     body.spacing_mut().item_spacing = vec2(7. * s, 0.);
     egui::ScrollArea::vertical()

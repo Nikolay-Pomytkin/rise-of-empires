@@ -206,7 +206,6 @@ pub(super) fn show(
     art: &crown::Art,
     error: Option<&str>,
 ) -> Option<Order> {
-    let mut order = None;
     if world.playback.is_some() {
         let order = playback(ui, screen, world, data);
         if world.playback.is_some() {
@@ -256,7 +255,7 @@ pub(super) fn show(
         map.min.y = line.min_rect().bottom() + 7.;
     }
     let mut area = child(ui, "atlas", map);
-    if let Some(id) = world.atlas.show(
+    let mut order = world.atlas.show(
         &mut area,
         map,
         &world.board,
@@ -268,9 +267,7 @@ pub(super) fn show(
         |id| c.fortified(id),
         world.instant_turns,
         None,
-    ) {
-        order = Some(Order::Select(id, false));
-    }
+    );
     header(ui, bar, world, data, art, &mut order);
     if let Some(rect) = drawer {
         panel(ui.painter(), rect);
@@ -390,9 +387,21 @@ pub(super) fn show(
 fn destinations(ui: &mut Ui, world: &World, order: &mut Option<Order>) {
     let routes = &world.routes;
     let board = world.board.provinces();
-    if let Some(from) = &world.source {
-        heading(ui, &format!("Routes from {}", board[from].name), 17.);
-    }
+    let Some(from) = &world.source else {
+        heading(ui, "Select an army", 17.);
+        rule(ui);
+        let c = &world.run.as_ref().unwrap().campaign;
+        for (id, province) in board {
+            if c.position.owner(id) == Some(&c.human)
+                && c.position.has_army(id)
+                && button(ui, &format!("Army in {}", province.name), false, true).clicked()
+            {
+                *order = Some(Order::Select(id.clone(), Pick::Focus));
+            }
+        }
+        return;
+    };
+    heading(ui, &format!("Routes from {}", board[from].name), 17.);
     rule(ui);
     if routes.moves.is_empty() && routes.attacks.is_empty() {
         note(ui, "No routes available for this army.", MUTED);
@@ -417,12 +426,12 @@ fn destinations(ui: &mut Ui, world: &World, order: &mut Option<Order>) {
             })
             .clicked()
         {
-            *order = Some(Order::Select(to.clone(), true));
+            *order = Some(Order::Select(to.clone(), Pick::Focus));
         }
     }
     for to in routes.moves.keys() {
         if button(ui, &format!("Move to {}", board[to].name), false, true).clicked() {
-            *order = Some(Order::Select(to.clone(), true));
+            *order = Some(Order::Select(to.clone(), Pick::Focus));
         }
     }
 }
@@ -674,7 +683,9 @@ fn orders(
                 } else if position.has_army(id) {
                     note(
                         ui,
-                        if c.attack_used() {
+                        if world.source.as_ref() != Some(id) {
+                            "Click your army, then hover over a province to preview the route."
+                        } else if c.attack_used() {
                             "Attack spent. Move an army or end your turn."
                         } else {
                             "Army selected. Choose a destination on the map."

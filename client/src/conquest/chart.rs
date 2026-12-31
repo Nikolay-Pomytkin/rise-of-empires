@@ -236,7 +236,7 @@ pub(super) fn show(
                     .as_ref()
                     .filter(|from| **from != world.selected && run.campaign.pending().is_none())
                 {
-                    back = Order::Select(origin.clone(), true);
+                    back = Order::Select(origin.clone(), Pick::Focus);
                 }
                 if world.cards_open {
                     ui.disable();

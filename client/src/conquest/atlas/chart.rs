@@ -529,7 +529,7 @@ pub(super) const MARCH: Color32 = Color32::from_rgb(124, 222, 255);
 pub(super) struct Leg {
     from: Pos2,
     delta: Vec2,
-    bend: f32,
+    bend: Vec2,
     pub wrap: f32,
     pub sea: bool,
 }
@@ -541,14 +541,16 @@ impl Leg {
         let wrap = across_pacific(a, b);
         let delta = b - a - vec2(wrap, 0.);
         let sea = board.provinces()[from].routes[to] == Route::Sea;
-        let bend = if !sea {
-            0.
+        // Use the same side in either direction, even for a north-south march.
+        let east = if delta.x < 0. || (delta.x == 0. && delta.y < 0.) {
+            -delta
         } else {
+            delta
+        };
+        let bend = match (from, to) {
             // Take the Atlantic lanes south of Greenland.
-            match (from, to) {
-                ("britain" | "north", "canada") | ("canada", "britain" | "north") => 30.,
-                _ => -(delta.length() * 0.16).clamp(6., 56.),
-            }
+            ("britain" | "north", "canada") | ("canada", "britain" | "north") => vec2(0., 30.),
+            _ => east.rot90().normalized() * (delta.length() * 0.16).clamp(6., 56.),
         };
         Self {
             from: a,
@@ -560,7 +562,19 @@ impl Leg {
     }
 
     pub(super) fn at(&self, t: f32) -> Pos2 {
-        self.from + self.delta * t + vec2(0., 4. * self.bend * t * (1. - t))
+        self.from + self.delta * t + self.bend * (4. * t * (1. - t))
+    }
+
+    fn arrow_index(&self, scale: f32) -> usize {
+        if self.sea && self.delta.length() * scale > 155. {
+            17
+        } else {
+            13
+        }
+    }
+
+    pub(super) fn arrow_offset(&self, scale: f32) -> Vec2 {
+        (self.at(self.arrow_index(scale) as f32 / 24.) - self.from) * scale
     }
 }
 
@@ -577,42 +591,37 @@ pub(super) fn orders(
     proj: Projection,
     board: &Board,
     options: &Routes,
-    target: Option<&str>,
+    target: &str,
     sheet: Option<egui::TextureId>,
 ) {
-    let leg = |from: &str, to: &str, kind: Line, active: bool| {
-        route(p, proj, Leg::new(board, from, to), kind, active, sheet);
+    let leg = |from: &str, to: &str, kind: Line, arrow: bool| {
+        route(p, proj, Leg::new(board, from, to), kind, arrow, sheet);
     };
-    for (to, forecast) in &options.attacks {
+    if let Some(forecast) = options.attacks.get(target) {
         let e = &forecast.battle.expedition;
-        let active = Some(to.as_str()) == target;
         leg(
             &e.from,
-            to,
+            target,
             if forecast.battle.defending {
                 Line::Invasion
             } else {
                 Line::Attack
             },
-            active,
+            true,
         );
-        if active {
+        if options.pending {
             for id in &e.attacking_support {
-                leg(id, to, Line::Support(color(&e.attacker)), true);
+                leg(id, target, Line::Support(color(&e.attacker)), false);
             }
             if let sim::conquest::Target::Rival { owner, .. } = &e.target {
                 for id in &e.defending_support {
-                    leg(id, to, Line::Support(color(owner)), true);
+                    leg(id, target, Line::Support(color(owner)), false);
                 }
             }
         }
-    }
-    for (to, path) in &options.moves {
-        let active = Some(to.as_str()) == target;
-        if active || path.len() == 2 {
-            for pair in path.windows(2) {
-                leg(&pair[0], &pair[1], Line::March, active);
-            }
+    } else if let Some(path) = options.moves.get(target) {
+        for pair in path.windows(2) {
+            leg(&pair[0], &pair[1], Line::March, pair[1] == target);
         }
     }
 }
@@ -622,17 +631,16 @@ pub(super) fn route(
     proj: Projection,
     leg: Leg,
     line: Line,
-    active: bool,
+    arrow: bool,
     sheet: Option<egui::TextureId>,
 ) {
     let Leg {
         wrap, delta, sea, ..
     } = leg;
 
-    let weight = if active { 4. } else { 2. };
+    let weight = 4.;
     let light = match line {
-        Line::Attack if active => Color32::from_rgb(255, 212, 99),
-        Line::Attack => PARCHMENT,
+        Line::Attack => Color32::from_rgb(255, 212, 99),
         Line::March => MARCH,
         Line::Invasion => Color32::from_rgb(255, 128, 104),
         Line::Support(c) => c.lerp_to_gamma(Color32::WHITE, 0.54),
@@ -665,11 +673,11 @@ pub(super) fn route(
             pen.add(Shape::line(points.clone(), stroke));
         }
         let length = delta.length() * proj.scale;
-        if length < 44. {
-            continue;
-        }
         let mid = points[10];
         if let Line::Support(team) = line {
+            if length < 44. {
+                continue;
+            }
             pen.circle_filled(mid, 13., INK_DEEP);
             pen.circle_stroke(mid, 12., (2., team));
             pen.text(
@@ -681,18 +689,20 @@ pub(super) fn route(
             );
             continue;
         }
-        let i = if sea && length > 155. { 17 } else { 13 };
-        let dir = (points[i + 1] - points[i - 1]).normalized();
-        let side = dir.rot90();
-        let size = if active { 10. } else { 7. };
-        let tip = points[i] + dir * size;
-        let near = points[i] - dir * size * 0.7;
-        let arrow = vec![near + side * size * 0.78, tip, near - side * size * 0.78];
-        if line == Line::March {
-            pen.add(Shape::line(arrow.clone(), (5., shadow)));
-            pen.add(Shape::line(arrow, (3., light)));
-        } else {
-            pen.add(Shape::convex_polygon(arrow, light, (1., shadow)));
+        if arrow {
+            let i = leg.arrow_index(proj.scale);
+            let dir = (points[i + 1] - points[i - 1]).normalized();
+            let side = dir.rot90();
+            let size = (length * 0.2).min(10.);
+            let tip = points[i] + dir * size;
+            let near = points[i] - dir * size * 0.7;
+            let head = vec![near + side * size * 0.78, tip, near - side * size * 0.78];
+            if line == Line::March {
+                pen.add(Shape::line(head.clone(), (5., shadow)));
+                pen.add(Shape::line(head, (3., light)));
+            } else {
+                pen.add(Shape::convex_polygon(head, light, (1., shadow)));
+            }
         }
         if sea && length > 132. {
             if let Some(sheet) = sheet {

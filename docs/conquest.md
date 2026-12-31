@@ -34,7 +34,7 @@ Each territory has a challenge for when it starts neutral. Settle supplies the c
 ### A first campaign as Rome
 
 1. Look west. Gaul is a rival capital and a direct land invasion. Cross the Mediterranean instead and the Maghreb offers a route to West Africa and the Nile. Or turn north into the Rhine to threaten Gaul from two sides.
-2. Pick the Rhine. The short mission there is to hold a position. Compare the forecast with Gaul. Pick Gaul again and choose **Fight for Gaul** to spend the turn’s attack and deploy. The game saves the expedition before opening the battlefield. If you return to a pending attack, choose **Fight battle**.
+2. Click the army in Italy, then hover over the Rhine and select it. The short mission there is to hold a position. Compare the forecast with Gaul. Pick Gaul again and choose **Fight for Gaul** to spend the turn’s attack and deploy. The game saves the expedition before opening the battlefield. If you return to a pending attack, choose **Fight battle**.
 3. Select **End turn** to watch rival moves. Choose **Log** to review them. A rival invasion waits for your decision. Fight it yourself or choose **Auto defend** with the displayed chance of holding.
 4. On turn three a battle can reach Classical. Even after an advance in that battle, another defense that turn still begins in Ancient. Turn four starts the whole world in Classical and allows Medieval. From turn 22 onward all battles stay in Information.
 5. Keep the option to strike directly at enemy capitals. Neutral ground has to earn a detour by changing the next battle, opening a route or protecting a flank.
@@ -71,9 +71,11 @@ The top bar shows tribute and income, armies and capacity, and how many capitals
 
 ![Starting a campaign as Elizabeth I](menu/conquest-hud.webp)
 
-Select an army to see its orders. Gold arrows show available attacks. Blue arrows mark friendly marches. Select an empty friendly province farther away to trace the route through your territory. A dashed line crosses the sea. The **Routes** list lets you find a destination outside the current view.
+Click your army on the map. Hover over a reachable province to trace one curved route, gold for an attack or blue for a friendly march. Sea crossings are dashed. Move the pointer away to hide the route. The **Routes** list also lets you pick an army and find destinations outside the current view.
 
-Scroll to zoom and drag to pan. The compass button shows the world and the crown returns to your capital. Select a target to see the objective, reward and starting troops. Each supporting army adds two strength to its side. Red arrows warn of an incoming invasion.
+![Hovering over Siberia after choosing the army in Western Russia](menu/conquest-route.webp)
+
+Click the destination or drag the army there to inspect the order. Check the objective, reward and starting troops before you confirm. Scroll to zoom and drag anywhere away from your army to pan. The compass button shows the world and the crown returns to your capital. Each supporting army adds two strength to its side. Red arrows warn of an incoming invasion.
 
 ![A voyage from Japan to Korea](menu/conquest-sea.webp)
 
