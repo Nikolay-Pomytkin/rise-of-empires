@@ -11,8 +11,8 @@ use shared::EntityId;
 #[cfg(test)]
 mod tests;
 
-/// The Churruca's attack sheet includes the bow flash. A passing plane
-/// must never turn the ship, fire that gun or interrupt its recoil.
+/// Play one salvo per confirmed shot. Losing the target during recoil
+/// must neither cut the second flash short nor replay it on reacquisition.
 pub(super) fn broadside(
     ship: &CitizenVisual,
     attack: &SheetAnim,
@@ -20,28 +20,36 @@ pub(super) fn broadside(
     id: EntityId,
     shown: Vec2,
     live: bool,
+    ordinary: strikes::Pose,
 ) -> strikes::Pose {
-    let surface = battle
-        .session
-        .naval_fire
-        .iter()
-        .find(|shot| shot.ship.id == id && !shot.flak);
-    let struck = live && surface.is_some();
+    // A passing plane must never turn the Churruca or fire its bow gun.
+    let (fired, aim) = if ship.look == super::UnitLook::Signature(shared::SignatureArt::Churruca) {
+        let surface = battle
+            .session
+            .naval_fire
+            .iter()
+            .find(|shot| shot.ship.id == id && !shot.flak);
+        let target = surface.and_then(|shot| {
+            let [x, _, z] = shot.target.position;
+            battle
+                .fog
+                .is_none_or(|fog| fog.shows(battle.viewer, shot.target.owner, x, z))
+                .then_some(Vec2::new(x, z))
+        });
+        (surface.is_some(), target)
+    } else {
+        (ordinary.struck, ordinary.foe)
+    };
+    let struck = live && fired;
     let recovering =
         ship.anim == CitizenAnim::Attack && ship.clock * attack.fps < attack.frames as f32;
     let foe = (live && attack.here && (struck || recovering)).then(|| {
-        // A zero vector keeps the displayed heading when the target is hidden.
-        surface.map_or(shown, |shot| {
-            let [x, _, z] = shot.target.position;
-            if battle
-                .fog
-                .is_none_or(|fog| fog.shows(battle.viewer, shot.target.owner, x, z))
-            {
-                Vec2::new(x, z)
-            } else {
-                shown
-            }
-        })
+        // Keep the firing direction while the target moves or disappears.
+        if struck {
+            aim.unwrap_or(shown)
+        } else {
+            shown + Vec2::from_angle(ship.heading)
+        }
     });
     strikes::Pose {
         foe,
