@@ -668,14 +668,18 @@ mod tests {
         game.play(Order::Start).unwrap();
         game.atlas.pieces = Some(egui::TextureId::User(1));
         let ctx = egui::Context::default();
-        let rect = Rect::from_min_size(Pos2::ZERO, vec2(1200., 630.));
+        ctx.set_fonts(theme::fonts());
+        game.atlas.relief=Some(egui::TextureId::User(2));
+        game.atlas.view.zoom=4.22;
+        let tick=std::cell::Cell::new(0usize);
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(1584., 784.));
         let projection = game.atlas.view.projection(rect);
         let at = |id| projection.project(region(id).unwrap().pin);
         let from = at("russia");
         let detail = projection.scale / 4.6;
         let town = from + vec2(-16., -3.) * detail;
         let rider = from + vec2(23., -8.) * detail;
-        let north = at("north");
+        let north = at("siberia");
         let danube = at("danube");
         let button = |pos, pressed| Event::PointerButton {
             pos,
@@ -728,6 +732,42 @@ mod tests {
             } else {
                 assert!(routes.is_empty());
             }
+                        {
+                use std::io::Write;
+                let no = tick.get();
+                tick.set(no+1);
+                let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../out");
+                std::fs::create_dir_all(&dir).unwrap();
+                let mut file = std::io::BufWriter::new(std::fs::File::create(dir.join(format!("map{no:02}.txt"))).unwrap());
+                let id = |t| match t {
+                    egui::TextureId::Managed(n) => n as u32,
+                    egui::TextureId::User(n) => 10000 + n as u32,
+                };
+                for (texture, patches) in &output.textures_delta.set {
+                    for patch in patches {
+                        let egui::ImageData::Color(image) = &patch.image;
+                        let [x,y]=patch.pos.unwrap_or([0,0]);
+                        let [w,h]=image.size;
+                        for i in [1,id(*texture),x as u32,y as u32,w as u32,h as u32] { file.write_all(&i.to_le_bytes()).unwrap() }
+                        for pixel in &image.pixels { file.write_all(&pixel.to_array()).unwrap(); }
+                    }
+                }
+                if matches!(no,0|7|8|9|10|13|14|17|20) {
+                    for c in ctx.tessellate(output.shapes.clone(),output.pixels_per_point) {
+                        if let egui::epaint::Primitive::Mesh(m) = c.primitive {
+                            for i in [2,id(m.texture_id),m.vertices.len() as u32,m.indices.len() as u32]{ file.write_all(&i.to_le_bytes()).unwrap() }
+                            let cr = c.clip_rect;
+                            for x in [cr.min.x,cr.min.y,cr.max.x,cr.max.y] {file.write_all(&x.to_le_bytes()).unwrap();}
+                            for v in m.vertices {
+                                for x in [v.pos.x,v.pos.y,v.uv.x,v.uv.y] {file.write_all(&x.to_le_bytes()).unwrap();}
+                                file.write_all(&v.color.to_array()).unwrap();
+                            }
+                            for x in m.indices {file.write_all(&x.to_le_bytes()).unwrap();}
+                        }
+                    }
+                }
+            }
+
             output.drop_without_applying_deltas();
             if let Some(Order::Select(id, pick)) = order {
                 game.select(id, pick);
@@ -757,7 +797,7 @@ mod tests {
         frame(&mut game, vec![button(rider, true)], None);
         frame(&mut game, vec![Event::PointerMoved(north)], Some(north));
         frame(&mut game, vec![button(north, false)], Some(north));
-        assert_eq!(game.selected, "north");
+        assert_eq!(game.selected, "siberia");
         assert!(!game.run.as_ref().unwrap().campaign.attack_used());
         assert_eq!(game.atlas.camera(), camera);
         frame(&mut game, vec![Event::PointerMoved(town)], None);
