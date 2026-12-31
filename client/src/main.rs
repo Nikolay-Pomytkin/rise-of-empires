@@ -183,7 +183,43 @@ fn main() {
     // Last, once every schedule is there.
     #[cfg(not(target_arch = "wasm32"))]
     app.add_plugins(threads::ThreadsPlugin);
+    #[cfg(not(target_arch = "wasm32"))]
     app.run();
+    #[cfg(target_arch = "wasm32")]
+    run_web(app);
+}
+
+#[cfg(target_arch = "wasm32")]
+fn run_web(mut app: App) {
+    use wasm_bindgen::prelude::wasm_bindgen;
+    use web_sys::AbortController;
+
+    #[wasm_bindgen(module = "/src/web_runner.js")]
+    extern "C" {
+        #[wasm_bindgen(js_name = spawnGame)]
+        fn spawn_game(spawn: &mut dyn FnMut(), lifetime: &AbortController);
+    }
+
+    // Bevy clears the world on exit. Remove our pagehide listener then,
+    // before Winit drops the callback it forwards to.
+    struct PageHide(AbortController);
+    impl Drop for PageHide {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+
+    let Ok(lifetime) = AbortController::new() else {
+        app.run();
+        return;
+    };
+    app.insert_non_send(PageHide(lifetime.clone()));
+    spawn_game(
+        &mut || {
+            app.run();
+        },
+        &lifetime,
+    );
 }
 
 fn configured_plugins() -> bevy::app::PluginGroupBuilder {

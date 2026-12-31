@@ -475,8 +475,8 @@ impl Plugin for UiPlugin {
                             .and_then(crate::dev_capture::hud_allowed),
                     ),
             )
-            // Leaving full screen in the browser, over every screen.
-            .add_systems(EguiPrimaryContextPass, fullscreen::ui_leave_fullscreen)
+            // The browser's full screen toggle, over every screen.
+            .add_systems(EguiPrimaryContextPass, fullscreen::ui_fullscreen)
             // Developer console (~), over the map.
             .add_systems(
                 EguiPrimaryContextPass,

@@ -9,7 +9,7 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
 use egui::{pos2, vec2, Color32, Rect, TextureId};
 
-use super::theme;
+use super::{fullscreen, theme};
 use crate::game_state::GameState;
 use crate::keys::Action;
 use crate::save_load::AUTOSAVE_MINUTES;
@@ -79,7 +79,16 @@ impl Page {
     ) {
         match self {
             Self::Graphics => {
-                rows.section("DISPLAY");
+                if desktop {
+                    rows.section("DISPLAY");
+                } else {
+                    // Escape, the corner button and F11 can all change this while
+                    // Settings is open. Only the desktop window has a preference.
+                    let active = fullscreen::is_fullscreen();
+                    if rows.browser_display(active, fullscreen::available()) {
+                        fullscreen::set_fullscreen(!active);
+                    }
+                }
                 let hint = match s.render_scale {
                     RenderScale::Sharp => "Draw every pixel on the map.",
                     RenderScale::Auto => "Adjust detail as the match runs.",
@@ -231,7 +240,7 @@ impl Page {
             Self::Keys => rows.keys(&mut s.keys, asking),
             Self::Privacy => {
                 rows.section("MATCH DATA");
-                rows.toggle("Usage reports", "Share launches, match exits, crashes, tutorial skips, placement counts, campaign setup and orders. Excludes names and typed text.", &mut s.share_usage);
+                rows.toggle("Usage reports", "Share game-open counts even in the background, match activity, crashes and tutorial progress. Excludes names and typed text.", &mut s.share_usage);
                 rows.toggle("Match history", "Add single-player matches to your private profile history alongside multiplayer matches.", &mut s.match_history);
                 if desktop {
                     rows.section("DESKTOP APP");

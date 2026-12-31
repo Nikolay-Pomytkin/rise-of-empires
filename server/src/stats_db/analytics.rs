@@ -27,7 +27,7 @@ const EMPTY: &[String] = &[];
 
 /// Platform / version / country / exclusion predicates. Mode is `$6` and is
 /// applied by the caller (session EXISTS on events, `mode = $6` on match CTEs).
-const FILTER_CORE: &str = r#"
+pub(super) const FILTER_CORE: &str = r#"
     AND ($3::text IS NULL OR e.platform = $3)
     AND ($4::text IS NULL OR e.version = $4)
     AND ($5::text IS NULL OR e.country = $5)
@@ -63,7 +63,7 @@ fn query_sql(sql: String) -> Query<'static, Postgres, PgArguments> {
     sqlx::query(AssertSqlSafe(sql))
 }
 
-fn bind_filters<'q>(
+pub(super) fn bind_filters<'q>(
     query: Query<'q, Postgres, PgArguments>,
     from: i64,
     to: i64,
@@ -100,11 +100,12 @@ fn bool_col(row: &PgRow, col: &str) -> bool {
 
 /// Reconstructed per-player matches plus `unique_matches` (deduped by
 /// `match_id` / `install:session:num`). Binds `$1..$9`.
-fn with_matches(extra: &str) -> String {
+pub(super) fn with_matches(extra: &str) -> String {
     format!(
         r#"
 WITH match_src AS (
     SELECT
+        e.id,
         e.install,
         e.session,
         e.platform,
@@ -194,7 +195,11 @@ player_matches AS (
             ARRAY_AGG(NULLIF(data->>'render_scale_x100', '')::int ORDER BY at DESC)
             FILTER (WHERE COALESCE(NULLIF(data->>'render_scale_x100', '')::int, 0) > 0)
         )[1] AS render_scale_x100,
+        MIN(id) FILTER (WHERE kind = 'match_start') AS start_event_id,
         MIN(at) FILTER (WHERE kind = 'match_start') AS started_at,
+        MAX(at) FILTER (WHERE kind = 'match_end') AS ended_at,
+        -- Attempt duration excludes time already on the clock in a save.
+        MAX((data->>'played')::int) AS played_seconds,
         MAX(at) FILTER (WHERE kind IN ('match_progress', 'match_end')) AS activity_at,
         BOOL_OR(
             kind = 'match_start'
@@ -937,6 +942,7 @@ async fn client_error_count(
         SELECT COUNT(*)::bigint AS n
         FROM events e
         WHERE e.kind = 'client_error'
+          AND COALESCE(e.data->>'source', '') NOT IN ('page', 'teardown')
           AND e.at >= to_timestamp($1::bigint)
           AND e.at <= to_timestamp($2::bigint)
           {FILTER_CORE}
@@ -2257,7 +2263,7 @@ async fn client_errors_summary(
         r#"
         SELECT
             COALESCE(data->>'source', '') AS source,
-            COALESCE(data->>'message', '') AS message,
+            concat_ws(' · ', COALESCE(data->>'message', ''), data->>'site') AS message,
             COUNT(*)::bigint AS count,
             COUNT(DISTINCT install)::bigint AS players,
             EXTRACT(EPOCH FROM MAX(at))::bigint AS last_seen,
@@ -2306,7 +2312,7 @@ async fn client_errors_recent(
         SELECT
             EXTRACT(EPOCH FROM at)::bigint AS at,
             COALESCE(data->>'source', '') AS source,
-            COALESCE(data->>'message', '') AS message,
+            concat_ws(' · ', COALESCE(data->>'message', ''), data->>'site') AS message,
             platform,
             agent,
             version,

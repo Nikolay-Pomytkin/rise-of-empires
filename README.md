@@ -32,7 +32,7 @@ Want to build the game or contribute? Start with the [development guide](docs/de
 
 ## Usage reports
 
-The game sends usage and performance reports by default. These include seeing campaign setup, starting or resuming a campaign and giving your first strategic order. You can turn them off in **Settings → Usage reports**. [What gets sent](docs/gameplay.md#usage-reports) · [Privacy policy](https://rise-of-empires.com/privacy/)
+The game sends usage and performance reports by default. While open, even in the background, the game checks in about every 30 seconds for a live count. Reports also cover tutorial progress by attempt, campaign setup, starting or resuming a campaign, your first strategic order and error diagnostics. A crash report can include a code for where the game failed. You can turn them off in **Settings → Usage reports**. [What gets sent](docs/gameplay.md#usage-reports) · [Privacy policy](https://rise-of-empires.com/privacy/)
 
 ## Licensing
 

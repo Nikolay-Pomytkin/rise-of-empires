@@ -95,7 +95,7 @@ impl Screen {
 }
 
 #[test]
-fn all_pages_fit_and_only_desktop_has_window_and_update_controls() {
+fn all_pages_fit_and_only_desktop_has_update_controls() {
     for desktop in [false, true] {
         let mut view = Screen::new(desktop);
         view.settings.music_volume = 0.356;
@@ -106,7 +106,7 @@ fn all_pages_fit_and_only_desktop_has_window_and_update_controls() {
             let texts = view.texts();
             let has = |label: &str| texts.iter().any(|(s, _)| s == label);
             assert!(has("Defaults") && has("Done"));
-            assert_eq!(has("Fullscreen"), desktop && page == Page::Graphics);
+            assert_eq!(has("Fullscreen"), page == Page::Graphics);
             assert_eq!(has("Check for updates"), desktop && page == Page::Privacy);
             if page == Page::Keys {
                 // Longer than the window: it scrolls.
@@ -126,6 +126,63 @@ fn all_pages_fit_and_only_desktop_has_window_and_update_controls() {
             view.settings, before,
             "Opening a page must not change preferences"
         );
+    }
+}
+
+#[test]
+fn only_desktop_fullscreen_edits_preferences() {
+    for desktop in [true, false] {
+        let mut view = Screen::new(desktop);
+        view.settings.fullscreen = true;
+        let label = view.at("Fullscreen");
+        view.click(pos2(view.panel_right() - 60., label.y));
+        assert_eq!(view.settings.fullscreen, !desktop);
+    }
+}
+
+#[test]
+fn browser_switch_tracks_the_page_even_if_a_request_is_denied() {
+    for height in [380., 500.] {
+        let ctx = egui::Context::default();
+        let id = egui::Id::new("display");
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(650., height));
+        let draw = |active, enabled, events| {
+            ctx.begin_pass(egui::RawInput {
+                screen_rect: Some(area),
+                events,
+                ..default()
+            });
+            let mut ui = egui::Ui::new(ctx.clone(), id, egui::UiBuilder::new().max_rect(area));
+            let mut rows = Rows::new(&mut ui, Art::default(), 1., false, Page::Graphics);
+            let clicked = rows.browser_display(active, enabled);
+            let switch = ctx.read_response(id.with(("Fullscreen", 0usize))).unwrap();
+            drop(ui);
+            let out = ctx.end_pass();
+            let has = |word| {
+                out.shapes.iter().any(
+                    |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains(word)),
+                )
+            };
+            let state = (has("On"), has("Off"), has("F11"), has("Unavailable"));
+            out.drop_without_applying_deltas();
+            assert_eq!(state, (active, !active, enabled, !enabled));
+            (clicked, switch.rect.center())
+        };
+        for enabled in [true, false] {
+            let (clicked, pos) = draw(false, enabled, vec![]);
+            assert!(!clicked);
+            let click = |pressed| Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            draw(false, enabled, vec![Event::PointerMoved(pos)]);
+            assert!(!draw(false, enabled, vec![click(true)]).0);
+            assert_eq!(draw(false, enabled, vec![click(false)]).0, enabled);
+            assert!(!draw(false, enabled, vec![]).0);
+            assert!(!draw(true, enabled, vec![]).0);
+        }
     }
 }
 

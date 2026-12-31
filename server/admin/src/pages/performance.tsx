@@ -78,11 +78,15 @@ function SlowPctBadge({ pct }: { pct: number | null }) {
   )
 }
 
+function sourceLabel({ source }: { source: string }) {
+  return source === 'page' ? 'page warning' : source
+}
+
 function SourceBadge({ source }: { source: string }) {
   const variant =
-    source === 'panic'
+    ['panic', 'fatal', 'graphics'].includes(source)
       ? 'destructive'
-      : source === 'timeout' || source === 'ws_error'
+      : ['load', 'teardown', 'timeout', 'ws_error'].includes(source)
         ? 'warning'
         : 'secondary'
   return (
@@ -90,6 +94,19 @@ function SourceBadge({ source }: { source: string }) {
       {source}
     </Badge>
   )
+}
+
+function ErrorMessage({ message }: { message: string }) {
+  return (
+    <span className="block min-w-48 max-w-md wrap-anywhere whitespace-normal">
+      {message || '—'}
+    </span>
+  )
+}
+
+// Older browser pages sent the placeholder '0' before the game reported its build.
+function errorVersion(version: string) {
+  return version === '0' ? 'Unknown' : version
 }
 
 interface FpsRangeRow {
@@ -291,27 +308,26 @@ type ErrorRecent = PerformanceResponse['client_errors_recent'][number]
 
 const errorSummaryColumns: ColumnDef<ErrorSummary, unknown>[] = [
   {
-    accessorKey: 'source',
+    id: 'source',
+    accessorFn: sourceLabel,
     header: 'Source',
     cell: ({ getValue }) => <SourceBadge source={getValue<string>()} />,
   },
   {
     accessorKey: 'message',
     header: 'Message',
-    cell: ({ getValue }) => (
-      <span className="line-clamp-2 max-w-md">{getValue<string>() || '—'}</span>
-    ),
+    cell: ({ getValue }) => <ErrorMessage message={getValue<string>()} />,
   },
   {
     accessorKey: 'count',
-    header: 'Occurrences',
+    header: 'Reports',
     cell: ({ getValue }) => (
       <span className="tabular-nums">{formatNumber(getValue<number>())}</span>
     ),
   },
   {
     accessorKey: 'players',
-    header: 'Unique Players',
+    header: 'Affected installs',
     cell: ({ getValue }) => (
       <span className="tabular-nums">{formatNumber(getValue<number>())}</span>
     ),
@@ -329,11 +345,9 @@ const errorSummaryColumns: ColumnDef<ErrorSummary, unknown>[] = [
   {
     id: 'versions',
     header: 'Versions',
-    accessorFn: (row) => row.versions.join(', '),
-    cell: ({ row }) => (
-      <span className="font-mono text-[11px]">
-        {row.original.versions.length ? row.original.versions.join(', ') : '—'}
-      </span>
+    accessorFn: (row) => row.versions.map(errorVersion).join(', '),
+    cell: ({ getValue }) => (
+      <span className="font-mono text-[11px]">{getValue<string>() || '—'}</span>
     ),
   },
   {
@@ -354,16 +368,15 @@ const errorRecentColumns: ColumnDef<ErrorRecent, unknown>[] = [
     ),
   },
   {
-    accessorKey: 'source',
+    id: 'source',
+    accessorFn: sourceLabel,
     header: 'Source',
     cell: ({ getValue }) => <SourceBadge source={getValue<string>()} />,
   },
   {
     accessorKey: 'message',
     header: 'Message',
-    cell: ({ getValue }) => (
-      <span className="line-clamp-2 max-w-md">{getValue<string>() || '—'}</span>
-    ),
+    cell: ({ getValue }) => <ErrorMessage message={getValue<string>()} />,
   },
   {
     id: 'platform_agent',
@@ -379,7 +392,8 @@ const errorRecentColumns: ColumnDef<ErrorRecent, unknown>[] = [
     ),
   },
   {
-    accessorKey: 'version',
+    id: 'version',
+    accessorFn: (row) => errorVersion(row.version),
     header: 'Version',
     cell: ({ getValue }) => (
       <span className="font-mono text-[11px]">{getValue<string>() || '—'}</span>
@@ -396,10 +410,45 @@ const errorRecentColumns: ColumnDef<ErrorRecent, unknown>[] = [
     accessorKey: 'install',
     header: 'Install prefix',
     cell: ({ getValue }) => (
-      <span className="font-mono text-[11px]">{getValue<string>() || '—'}</span>
+      <span className="font-mono text-[11px]">{getValue<string>().slice(0, 8) || '—'}</span>
     ),
   },
 ]
+
+type ErrorTab = 'summary' | 'recent'
+
+export function ClientErrorTable({
+  tab,
+  data,
+}: {
+  tab: ErrorTab
+  data?: Pick<PerformanceResponse, 'client_errors_summary' | 'client_errors_recent'>
+}) {
+  // Each view owns its initial sorting, search and page size.
+  return tab === 'summary' ? (
+    <DataTable
+      key="summary"
+      columns={errorSummaryColumns}
+      data={data?.client_errors_summary ?? []}
+      initialSorting={[{ id: 'count', desc: true }]}
+      searchable
+      searchPlaceholder="Filter error messages..."
+      pageSize={12}
+      emptyMessage="No grouped errors."
+    />
+  ) : (
+    <DataTable
+      key="recent"
+      columns={errorRecentColumns}
+      data={data?.client_errors_recent ?? []}
+      initialSorting={[{ id: 'at', desc: true }]}
+      searchable
+      searchPlaceholder="Filter recent errors..."
+      pageSize={15}
+      emptyMessage="No recent error events."
+    />
+  )
+}
 
 export function PerformancePage() {
   const { filters, refreshNonce } = useFilters()
@@ -479,7 +528,7 @@ export function PerformancePage() {
 
 function Diagnostics({ data, loading }: { data?: PerformanceResponse; loading: boolean }) {
   const [fpsTab, setFpsTab] = React.useState<FpsSlice>('platform')
-  const [errorTab, setErrorTab] = React.useState<'summary' | 'recent'>('summary')
+  const [errorTab, setErrorTab] = React.useState<ErrorTab>('summary')
 
   const fpsGroups = groupsFor(data, fpsTab)
   const rangeRows: FpsRangeRow[] = fpsGroups
@@ -571,7 +620,7 @@ function Diagnostics({ data, loading }: { data?: PerformanceResponse; loading: b
 
       <ChartCard
         title="Client errors & crashes"
-        description="Grouped summaries plus the recent raw feed."
+        description="One incident can generate multiple reports. Page warnings may leave the game running. Teardown errors occur as the page closes."
         action={
           <Tabs
             value={errorTab}
@@ -579,7 +628,7 @@ function Diagnostics({ data, loading }: { data?: PerformanceResponse; loading: b
               if (value === 'summary' || value === 'recent') setErrorTab(value)
             }}
           >
-            <TabsList>
+            <TabsList aria-label="Client error view">
               <TabsTrigger value="summary">Grouped Summary</TabsTrigger>
               <TabsTrigger value="recent">Recent Feed</TabsTrigger>
             </TabsList>
@@ -594,27 +643,7 @@ function Diagnostics({ data, loading }: { data?: PerformanceResponse; loading: b
         }
         emptyMessage="No client errors in this window."
       >
-        {errorTab === 'summary' ? (
-          <DataTable
-            columns={errorSummaryColumns}
-            data={data?.client_errors_summary ?? []}
-            initialSorting={[{ id: 'count', desc: true }]}
-            searchable
-            searchPlaceholder="Filter error messages..."
-            pageSize={12}
-            emptyMessage="No grouped errors."
-          />
-        ) : (
-          <DataTable
-            columns={errorRecentColumns}
-            data={data?.client_errors_recent ?? []}
-            initialSorting={[{ id: 'at', desc: true }]}
-            searchable
-            searchPlaceholder="Filter recent errors..."
-            pageSize={15}
-            emptyMessage="No recent error events."
-          />
-        )}
+        <ClientErrorTable tab={errorTab} data={data} />
       </ChartCard>
     </div>
   )

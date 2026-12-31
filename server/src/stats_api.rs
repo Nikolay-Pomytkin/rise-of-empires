@@ -526,6 +526,7 @@ struct LiveResponse {
     started_at: i64,
     uptime_secs: u64,
     counts: LiveCounts,
+    presence: crate::presence::Counts,
     counters: crate::metrics::CountersSnapshot,
     lobbies: Vec<hub::LiveLobbySnapshot>,
     samples: Vec<stats_db::ServerSample>,
@@ -1058,6 +1059,7 @@ async fn live(
         now,
         started_at: state.metrics.started_at,
         uptime_secs: now.saturating_sub(state.metrics.started_at).max(0) as u64,
+        presence: state.presence.counts(Instant::now()),
         counts: LiveCounts {
             connections,
             max_connections: state.config.max_connections,

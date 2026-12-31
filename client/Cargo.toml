@@ -48,7 +48,7 @@ bevy_winit = { workspace = true, features = ["custom_cursor"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 console_error_panic_hook = { workspace = true }
-web-sys = { workspace = true }
+web-sys = { workspace = true, features = ["AbortController"] }
 js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
 # ahash and rand pull getrandom. On wasm32-unknown-unknown it compiles only

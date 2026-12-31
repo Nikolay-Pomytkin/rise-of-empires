@@ -20,6 +20,51 @@ use serde::{Deserialize, Serialize};
 /// Where a server takes reports, beside its other addresses.
 pub const EVENTS_PATH: &str = "/events";
 
+/// Short-lived check-ins go to a separate route so they never become
+/// history, count as launches or affect the match protocol.
+pub const PRESENCE_PATH: &str = "/presence";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Presence {
+    /// The same random install and run IDs as usage reports. Each tab gets
+    /// a separate run so closing one does not close the rest.
+    pub install: String,
+    pub session: String,
+    pub platform: String,
+    /// Increases within the run, including when the browser restores a page.
+    pub seq: u32,
+    pub open: bool,
+}
+
+impl Presence {
+    pub fn validate(&self) -> Result<(), Invalid> {
+        if !is_hex(&self.install, INSTALL_LEN) {
+            return Err(Invalid("install"));
+        }
+        if !is_hex(&self.session, SESSION_LEN) {
+            return Err(Invalid("session"));
+        }
+        if !matches!(self.platform.as_str(), "web" | "native") {
+            return Err(Invalid("platform"));
+        }
+        if self.seq == 0 {
+            return Err(Invalid("seq"));
+        }
+        Ok(())
+    }
+
+    pub fn to_json(&self) -> String {
+        let mut json = Json::default();
+        json.text("install", &self.install);
+        json.text("session", &self.session);
+        json.text("platform", &self.platform);
+        json.number("seq", self.seq);
+        json.flag("open", self.open);
+        json.finish()
+    }
+}
+
 /// Largest report a server reads, in bytes. A real one is a few hundred.
 pub const MAX_REPORT_BYTES: usize = 2048;
 
@@ -329,8 +374,11 @@ pub enum Event {
     },
     /// The tutorial's player got past a step: `step` of `of` are done,
     /// except the first `skipped`, for a match started from a later part.
-    /// Older games had one part, and send none.
     TutorialStep {
+        /// The same one-based match number as MatchStart in this session.
+        /// Earlier clients reported steps without a match number.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        number: Option<u32>,
         step: u8,
         of: u8,
         #[serde(default, skip_serializing_if = "is_zero_u8")]
@@ -348,6 +396,9 @@ pub enum Event {
     ClientError {
         source: String,
         message: String,
+        /// A build-local code and source coordinates. Never the panic payload or path.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        site: Option<String>,
         /// Only a fatal error while this run had an active match.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         number: Option<u32>,
@@ -572,7 +623,15 @@ impl Report {
                 json.number_nonzero("turn", *turn);
                 json.flag_true("campaign_discovery", *campaign_discovery);
             }
-            Event::TutorialStep { step, of, skipped } => {
+            Event::TutorialStep {
+                number,
+                step,
+                of,
+                skipped,
+            } => {
+                if let Some(number) = number {
+                    json.number("number", *number);
+                }
                 json.number("step", u32::from(*step));
                 json.number("of", u32::from(*of));
                 json.number_nonzero("skipped", u32::from(*skipped));
@@ -590,12 +649,16 @@ impl Report {
                 source,
                 message,
                 number,
+                site,
             } => {
                 if let Some(number) = number {
                     json.number("number", *number);
                 }
                 json.text("source", source);
                 json.text("message", message);
+                if let Some(site) = site {
+                    json.text("site", site);
+                }
             }
         }
         json.finish()
@@ -794,7 +857,15 @@ impl Event {
                 }
                 Ok(())
             }
-            Event::TutorialStep { step, of, skipped } => {
+            Event::TutorialStep {
+                number,
+                step,
+                of,
+                skipped,
+            } => {
+                if *number == Some(0) {
+                    return Err(Invalid("number"));
+                }
                 // One that got past nothing has nothing to report.
                 if *step > *of || *of > 64 || (*skipped > 0 && *skipped >= *step) {
                     return Err(Invalid("step"));
@@ -811,6 +882,7 @@ impl Event {
                 source,
                 message,
                 number,
+                site,
             } => {
                 if let Some(n) = number {
                     // Linked fatal reports carry no runtime/exception text.
@@ -823,6 +895,14 @@ impl Event {
                         )
                     {
                         return Err(Invalid("number"));
+                    }
+                }
+                if let Some(site) = site {
+                    if !matches!(source.as_str(), "panic" | "teardown")
+                        || message != "Rust panic"
+                        || !valid_panic_site(site)
+                    {
+                        return Err(Invalid("site"));
                     }
                 }
                 if source.is_empty() {
@@ -885,6 +965,23 @@ fn is_label(text: &str) -> bool {
         && text
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_'))
+}
+
+// Only these fixed labels or a numeric file code followed by a line and column.
+// This also bounds the length of the extra text in the dashboard.
+fn valid_panic_site(site: &str) -> bool {
+    let Some((file, coordinates)) = site.split_once(':') else {
+        return false;
+    };
+    let Some((line, column)) = coordinates.split_once(':') else {
+        return false;
+    };
+    let positive = |n: &str| {
+        n.len() <= 10
+            && n.bytes().all(|b| b.is_ascii_digit())
+            && n.parse::<u32>().is_ok_and(|v| v > 0)
+    };
+    (file == "winit-web" || is_hex(file, 8)) && positive(line) && positive(column)
 }
 
 fn is_hex(text: &str, len: usize) -> bool {
@@ -1000,6 +1097,38 @@ impl Json {
 mod tests {
     use super::*;
 
+    #[test]
+    fn presence_is_minimal_and_distinct_from_a_stored_event() {
+        let mut ping = Presence {
+            install: "a".repeat(INSTALL_LEN),
+            session: "b".repeat(SESSION_LEN),
+            platform: "native".into(),
+            seq: 1,
+            open: true,
+        };
+        for platform in ["native", "web"] {
+            ping.platform = platform.into();
+            for open in [true, false] {
+                ping.open = open;
+                let json = ping.to_json();
+                assert_eq!(ping.validate(), Ok(()));
+                assert_eq!(serde_json::from_str::<Presence>(&json).unwrap(), ping);
+                assert!(serde_json::from_str::<Report>(&json).is_err());
+                let mut extra = serde_json::to_value(&ping).unwrap();
+                extra["device_hash"] = DEVICE_HASH.into();
+                assert!(serde_json::from_value::<Presence>(extra).is_err());
+            }
+        }
+        ping.seq = 0;
+        assert_eq!(ping.validate(), Err(Invalid("seq")));
+        ping.platform = "desktop".into();
+        assert_eq!(ping.validate(), Err(Invalid("platform")));
+        ping.session.clear();
+        assert_eq!(ping.validate(), Err(Invalid("session")));
+        ping.install.replace_range(..1, "Z");
+        assert_eq!(ping.validate(), Err(Invalid("install")));
+    }
+
     const MATCH_ID: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
     const DEVICE_HASH: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -1073,11 +1202,13 @@ mod tests {
             match_progress(0),
             match_end(false, false, 0, ""),
             Event::TutorialStep {
+                number: None,
                 step: 4,
                 of: 9,
                 skipped: 0,
             },
             Event::TutorialStep {
+                number: Some(2),
                 step: 6,
                 of: 9,
                 skipped: 5,
@@ -1113,6 +1244,7 @@ mod tests {
                 campaign_discovery: false,
             },
             Event::ClientError {
+                site: None,
                 number: None,
                 source: "wasm".to_owned(),
                 message: "out of memory".to_owned(),
@@ -1291,6 +1423,7 @@ mod tests {
             serde_json::from_str(&progress.to_json().replace(":255", ":0")).unwrap();
         assert_eq!(invalid.validate(), Err(Invalid("interactions")));
         let mut panic = report(Event::ClientError {
+            site: None,
             number: Some(2),
             source: "panic".into(),
             message: "Rust panic".into(),
@@ -1303,6 +1436,41 @@ mod tests {
             *source = "ws_error".into();
         }
         assert_eq!(panic.validate(), Err(Invalid("number")));
+    }
+
+    #[test]
+    fn panic_sites_are_bounded_and_never_expose_an_exception_or_a_path() {
+        let with_site = |site: &str, source: &str, number| {
+            report(Event::ClientError {
+                source: source.into(),
+                number,
+                site: Some(site.into()),
+                message: "Rust panic".into(),
+            })
+        };
+        round_trip(&with_site("winit-web:683:69", "panic", Some(1)));
+        round_trip(&with_site("1abcde00:5:13", "teardown", None));
+        for bad in [
+            "",
+            "src/file.rs:42:4",
+            "12345678:1:3:foo",
+            "12345678:0:4",
+            "winit-web:-1:2",
+            "winit-web:4294967296:1",
+        ] {
+            assert_eq!(
+                with_site(bad, "panic", Some(1)).validate(),
+                Err(Invalid("site"))
+            );
+        }
+        assert_eq!(
+            with_site("winit-web:1:2", "page", None).validate(),
+            Err(Invalid("site"))
+        );
+        assert_eq!(
+            with_site("winit-web:1:2", "teardown", Some(1)).validate(),
+            Err(Invalid("number"))
+        );
     }
 
     #[test]
@@ -1388,9 +1556,25 @@ mod tests {
             *result = "x".repeat(MAX_LABEL + 1);
         }
         assert_eq!(report(events[3].clone()).validate(), Err(Invalid("result")));
+        assert_eq!(
+            report(Event::TutorialStep {
+                number: Some(0),
+                step: 1,
+                of: 26,
+                skipped: 0,
+            })
+            .validate(),
+            Err(Invalid("number"))
+        );
         for (step, of, skipped) in [(5, 4, 0), (3, 9, 3), (3, 9, 8)] {
             assert_eq!(
-                report(Event::TutorialStep { step, of, skipped }).validate(),
+                report(Event::TutorialStep {
+                    number: None,
+                    step,
+                    of,
+                    skipped,
+                })
+                .validate(),
                 Err(Invalid("step")),
                 "{step} of {of}, {skipped} skipped"
             );
@@ -1424,6 +1608,7 @@ mod tests {
         assert_eq!(long_gpu.validate(), Err(Invalid("gpu")));
 
         let long_message = Event::ClientError {
+            site: None,
             number: None,
             source: "wasm".to_owned(),
             message: "x".repeat(MAX_ERROR_MESSAGE + 1),
@@ -1431,12 +1616,14 @@ mod tests {
         assert_eq!(report(long_message).validate(), Err(Invalid("message")));
 
         let control = Event::ClientError {
+            site: None,
             number: None,
             source: "wasm".to_owned(),
             message: "out\nof memory".to_owned(),
         };
         assert_eq!(report(control).validate(), Err(Invalid("message")));
         let tab = Event::ClientError {
+            site: None,
             number: None,
             source: "wasm".to_owned(),
             message: "out\tof memory".to_owned(),

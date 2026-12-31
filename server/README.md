@@ -56,6 +56,12 @@ Never commit a database URL, service credential or player record.
 See [config.rs](src/config.rs) for validation and provider URL overrides.
 Tests use a local mail service stand-in.
 
+## Live Ops
+
+**Game Open Now** on `/stats/live` estimates how many installations currently report an open game. The authenticated `/stats/api/live` response includes `presence` with `total`, `web`, `native` and `expires_after_secs`. Like the other live counters, this is a server-wide snapshot, independent of the historical filters. Multiple tabs count once. Separate installations can belong to the same person.
+
+Deploy the server first. Updated clients with Usage reports on post to `/presence` at startup and about every 30 seconds, even outside multiplayer. A close applies only to that session. Offline, suspended or terminated clients stop counting after 150 seconds without a check-in. Older clients and players who disable reports are absent. Check-ins use a separate rate limit and stay in process memory only when both stats and event storage are configured. Restarting the server clears the count until clients check in again. The five-minute historical samples still cover multiplayer only.
+
 ## Gameplay analytics
 
 Deploy the server before publishing clients that send the `campaign` event.
@@ -63,7 +69,24 @@ The existing events table holds these reports without a schema migration.
 Older clients still contribute their original fields. The new breakdowns
 start with the first updated clients and cannot be reconstructed from old saves.
 
+**Matches** combines saved match history with tutorial attempts and real-time campaign battles from optional usage reports. Choose **Tutorial** or **Campaign battle** under **All kinds** (`kind=tutorial` or `kind=campaign` on `/stats/api/matches`). Each battle start or resume is one attempt. Map actions and automatic defenses stay in Gameplay. A skirmish with the Conquest victory rule is still a skirmish.
+
+The list uses starts and reports received in the selected period. A missing end leaves the outcome unknown and the last reported play time is a lower bound. Resuming a rescued tutorial starts another attempt. Its earlier steps are excluded from that attempt’s progress counts. Older tutorial steps without a match number appear only when the session has one recorded tutorial attempt. Reported attempts have no profile, timeline or replay link. Searching by player, email or match UUID covers history only. Platform and country filters and the skirmish and loaded modes require a matching usage report for a history row.
+
 **Gameplay & Balance → Match exits & building placement** uses starts in the selected period, once per reporting player in a match. Reports are joined by installation, run and match number, even in multiplayer. Only evidence received within the period counts. A decision or resignation takes precedence over an exit action, then a linked panic or fatal page or graphics error. A plain `left` has unknown cause. A missing end can include active matches. Errors without a match number stay in Performance. Choosing Skip tutorial leaves the match running, so the skip count overlaps the outcomes.
+
+**Performance → Client errors & crashes** includes page warnings and failures during page teardown. Both stay out of the error alert count. A panic can include a code such as `winit-web:683:69`, which points to line 683, column 69 of Winit’s web event loop runner. Other file codes use 32-bit FNV-1a over the UTF-8 path after the last `src/` (or the basename). To find candidates, check out the reported version and run this from the repository root, replacing the example code. Multiple crates can have the same relative path.
+
+```sh
+git ls-files -z '*.rs' | node -e '
+const paths = require("fs").readFileSync(0, "utf8").split("\0").filter(Boolean);
+for (const path of paths) {
+  const key = path.includes("src/") ? path.split("src/").pop() : path.split("/").pop();
+  let id = 0x811c9dc5;
+  for (const byte of Buffer.from(key)) id = Math.imul(id ^ byte, 0x01000193);
+  if ((id >>> 0).toString(16).padStart(8, "0") === process.argv[1]) console.log(path);
+}' 2882d7e1
+```
 
 Progress and end reports carry cumulative counts. Each building group and reason uses the highest count seen, up to 255 per player start. One reporting player can encounter multiple rejections. An issued order can still fail in the simulation. Samples can be missing, and the first rejection can trigger one, so coverage can favor matches with a rejection. Compare counts among sampled starts with that limitation in mind.
 

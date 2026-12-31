@@ -13,7 +13,7 @@
 //! needs ([`Tutorial::focus`]). The last part ends with the match's own
 //! victory screen, which waits for it (`BattleNews::hold`).
 //!
-//! The tutorial can't be saved. A player comes back by starting a later part
+//! Only graphics loss writes a rescue checkpoint. Otherwise, return to a part
 //! from the main menu, in a town built for it before the match begins
 //! ([`town`]).
 //!
@@ -39,6 +39,7 @@ use facts::{reached, Facts};
 pub use help::Focus;
 use help::{Prices, Snag};
 pub(super) use menu::{choose, next_part, Pick};
+use serde::{Deserialize, Serialize};
 use shared::{
     BuildingType, EntityId, EntityType, GameCommand, ResourceBundle, ResourceType, UnitType,
 };
@@ -90,7 +91,7 @@ pub fn screen_direction(from: (f32, f32), to: (f32, f32)) -> &'static str {
     WORDS[((turn * 8.0).round() as usize) % 8]
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 enum Phase {
     /// Not in a tutorial match.
     #[default]
@@ -110,9 +111,43 @@ enum Phase {
 pub struct Progress {
     /// Steps got past, counting those before the part the match began with.
     pub done: usize,
-    /// Of these, those before that part: nobody did them in this match.
+    /// Steps already complete when this part was started or the town restored.
     pub skipped: usize,
     pub of: usize,
+}
+
+/// The lesson state that can't be reconstructed from the rescued town.
+/// Leave textures, cached snapshots and transient hints behind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Checkpoint {
+    phase: Phase,
+    part: usize,
+    began: usize,
+    step: usize,
+    given: ResourceBundle,
+    short_since: Option<u64>,
+}
+
+impl Checkpoint {
+    pub(crate) fn valid(&self, tick: u64) -> bool {
+        let Some(part) = PARTS.get(self.part) else {
+            return false;
+        };
+        if self.began > self.part || self.short_since.is_some_and(|since| since > tick) {
+            return false;
+        }
+        match self.phase {
+            Phase::Off => false,
+            Phase::Welcome => self.part == self.began && self.step == part.steps.start,
+            Phase::Goals => part.steps.contains(&self.step),
+            Phase::Finished => self.step == part.steps.end && self.part + 1 < PARTS.len(),
+            Phase::Over => (part.steps.start..=part.steps.end).contains(&self.step),
+        }
+    }
+
+    pub(crate) fn began(&self) -> usize {
+        self.began
+    }
 }
 
 /// Where the player is in the tutorial.
@@ -125,6 +160,8 @@ pub struct Tutorial {
     began: usize,
     /// The step being worked on, an index into [`STEPS`].
     step: usize,
+    /// Steps before this session must not be credited again after a rescue.
+    first_step: usize,
     /// The facts last looked at, and their tick.
     seen: Option<(u64, Facts)>,
     /// One 1080p painting, released as soon as its card closes.
@@ -148,6 +185,40 @@ pub struct Tutorial {
 }
 
 impl Tutorial {
+    pub(crate) fn checkpoint(&self) -> Option<Checkpoint> {
+        self.running().then_some(Checkpoint {
+            phase: self.phase,
+            part: self.part,
+            began: self.began,
+            step: self.step,
+            given: self.given,
+            short_since: self.short_since,
+        })
+    }
+
+    pub(crate) fn resume(
+        &mut self,
+        saved: Checkpoint,
+        session: &SimSession,
+        selected: &[EntityId],
+    ) {
+        // A blank previous snapshot would recall the player's army as if
+        // a new part had just begun, even midway through the final assault.
+        let seen = Facts::of(session, selected).map(|facts| (session.tick(), facts));
+        *self = Self {
+            phase: saved.phase,
+            part: saved.part,
+            began: saved.began,
+            step: saved.step,
+            first_step: saved.step,
+            rival: rival_direction(session),
+            given: saved.given,
+            short_since: saved.short_since,
+            seen,
+            ..Self::default()
+        };
+    }
+
     /// The tutorial as the hand that builds a town goes through it.
     fn hand() -> Self {
         Self {
@@ -178,7 +249,7 @@ impl Tutorial {
     pub fn progress(&self) -> Option<Progress> {
         self.running().then(|| Progress {
             done: self.step.min(STEPS.len()),
-            skipped: PARTS[self.began].steps.start,
+            skipped: self.first_step,
             of: STEPS.len(),
         })
     }
@@ -204,6 +275,7 @@ impl Tutorial {
             part,
             began: part,
             step: PARTS[part].steps.start,
+            first_step: PARTS[part].steps.start,
             rival: rival_direction(session),
             ..Self::default()
         };

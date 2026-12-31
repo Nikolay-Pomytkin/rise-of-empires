@@ -638,12 +638,26 @@ pub struct AdminMatchPlayerBrief {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct MatchReport {
+    pub platform: String,
+    pub empire: String,
+    pub leader: String,
+    pub result: Option<String>,
+    pub exit: Option<String>,
+    pub skipped_tutorial: bool,
+    /// Last completed tutorial step, total and offset from a later start.
+    pub step: Option<i32>,
+    pub of: Option<i32>,
+    pub skipped: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct AdminMatchRow {
     pub id: String,
     pub kind: String,
     pub started_at: i64,
     pub ended_at: Option<i64>,
-    pub seconds: i32,
+    pub seconds: Option<i32>,
     pub map: String,
     pub opening: String,
     pub victory: String,
@@ -656,6 +670,9 @@ pub struct AdminMatchRow {
     pub has_timeline: bool,
     pub replay_bytes: Option<i32>,
     pub players: Vec<AdminMatchPlayerBrief>,
+    /// Only tutorial and campaign attempts. No account or replay is attached.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub report: Option<MatchReport>,
 }
 
 #[derive(Debug, Clone, Serialize)]

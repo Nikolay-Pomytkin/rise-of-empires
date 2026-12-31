@@ -71,6 +71,17 @@ impl Plugin for TelemetryPlugin {
             // Observe after pointer input, the menu actions and the privacy
             // switch, including the last frame before Exit to desktop.
             .add_systems(Last, report);
+        // Give the sender a chance to close the run on normal exit. A
+        // killed process or slow network is covered by the server timeout.
+        #[cfg(all(not(target_arch = "wasm32"), not(test)))]
+        app.add_systems(Last, close_presence.after(report));
+    }
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(test)))]
+fn close_presence(exits: MessageReader<AppExit>, mut telemetry: ResMut<Telemetry>) {
+    if !exits.is_empty() {
+        telemetry.outbox.worker.take();
     }
 }
 
@@ -458,12 +469,13 @@ impl Telemetry {
         open.remember(scene, status);
 
         if let Some(tutorial) = scene.tutorial {
-            // A match started from a later part has the steps before it
-            // behind it, and nobody did them.
+            // Starting a later part or resuming a rescued tutorial puts
+            // some steps behind us before this attempt even begins.
             if tutorial.done > open.steps.max(tutorial.skipped) {
                 open.steps = tutorial.done;
                 let count = |steps: usize| steps.min(usize::from(u8::MAX)) as u8;
                 events.push(Event::TutorialStep {
+                    number: Some(open.number),
                     step: count(tutorial.done),
                     of: count(tutorial.of),
                     skipped: count(tutorial.skipped),
@@ -565,6 +577,7 @@ impl Telemetry {
                 source,
                 message,
                 number,
+                site,
             } => {
                 if self.errors_sent >= MOST_ERRORS {
                     return;
@@ -589,6 +602,7 @@ impl Telemetry {
                     source,
                     message,
                     number,
+                    site,
                 });
             }
             Event::Lobby {
@@ -623,6 +637,7 @@ impl Telemetry {
 
     pub fn push_error(&mut self, source: &str, message: &str) {
         self.queue_event(Event::ClientError {
+            site: None,
             source: source.to_owned(),
             message: message.to_owned(),
             number: if source == "graphics" {
@@ -646,9 +661,14 @@ impl Telemetry {
             self.session = random_hex(SESSION_LEN / 8);
             self.queued.clear();
             #[cfg(all(not(target_arch = "wasm32"), not(test)))]
-            if let Some((_, cancelled)) = self.outbox.worker.take() {
-                // Dropping the sender alone would drain the backlog.
+            if let Some((_, cancelled)) = &self.outbox.worker {
+                // Cancel before disconnect so even a close is suppressed.
                 cancelled.store(true, Ordering::Release);
+                self.outbox.worker.take();
+            }
+            #[cfg(all(target_arch = "wasm32", not(test)))]
+            if std::mem::take(&mut self.outbox.presence_started) {
+                set_presence(None, "", "");
             }
             self.errors_sent = 0;
             self.last_error = None;
@@ -741,10 +761,10 @@ fn match_mode(session: &SimSession, campaign: bool, tutorial: bool) -> &'static 
         "multiplayer"
     } else if campaign {
         "campaign"
-    } else if session.loaded {
-        "loaded"
     } else if tutorial {
         "tutorial"
+    } else if session.loaded {
+        "loaded"
     } else {
         "skirmish"
     }
@@ -833,6 +853,9 @@ fn report(
     // Most frames have nothing to report: leave the resource unchanged then.
     let telemetry = telemetry.bypass_change_detection();
     telemetry.quiet = false;
+    // Independent of launch and match events, including after re-enabling.
+    #[cfg(not(test))]
+    telemetry.outbox.start(install, &telemetry.session);
     for (action, turn) in actions {
         telemetry.queue_event(Event::Campaign {
             action,
@@ -1221,7 +1244,7 @@ pub fn hook_panics() {
         let first = !PANICKED.swap(true, Ordering::Relaxed);
         if first {
             let message = clean_text(&info.to_string(), MAX_ERROR_MESSAGE);
-            let reported = send_panic_report();
+            let reported = send_panic_report(info.location());
             tell_page_of_panic(&message, reported);
         }
         previous(info);
@@ -1232,9 +1255,40 @@ pub fn hook_panics() {
     }));
 }
 
-/// One best-effort POST of the panic. Never panics: a failure here is
-/// dropped. Says whether there was a report to send.
-fn send_panic_report() -> bool {
+// A repeatable identifier, independent of the build machine. Never transmit
+// the path (which can include a username) or any text from the exception.
+fn panic_site(path: &str, line: u32, column: u32) -> Option<String> {
+    if line == 0 || column == 0 {
+        return None;
+    }
+    let path = path.replace('\\', "/");
+    let file = if path.ends_with("/platform_impl/web/event_loop/runner.rs") {
+        "winit-web".to_string()
+    } else {
+        // FNV-1a on the source path under src/ only, or just the basename.
+        let relative = path.rsplit_once("src/").map_or_else(
+            || path.rsplit('/').next().unwrap_or_default(),
+            |(_, suffix)| suffix,
+        );
+        let id = relative.bytes().fold(0x811c9dc5u32, |id, byte| {
+            (id ^ u32::from(byte)).wrapping_mul(0x01000193)
+        });
+        format!("{id:08x}")
+    };
+    Some(format!("{file}:{line}:{column}"))
+}
+
+fn panic_event(number: Option<u32>, site: Option<String>, unloading: bool) -> Event {
+    Event::ClientError {
+        source: if unloading { "teardown" } else { "panic" }.into(),
+        message: "Rust panic".into(),
+        number: if unloading { None } else { number },
+        site,
+    }
+}
+
+/// Only suppress the browser fallback when the beacon was actually queued.
+fn send_panic_report(location: Option<&std::panic::Location<'_>>) -> bool {
     let ctx = match PANIC_CONTEXT.try_lock() {
         Ok(slot) => slot.clone(),
         Err(_) => None,
@@ -1245,26 +1299,29 @@ fn send_panic_report() -> bool {
     if ctx.url.is_empty() || !is_install_id(&ctx.install) {
         return false;
     }
+    #[cfg(all(target_arch = "wasm32", not(test)))]
+    let unloading = web_sys::window()
+        .and_then(|window| js_sys::Reflect::get(&window, &"__riseUnloading".into()).ok())
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    #[cfg(not(all(target_arch = "wasm32", not(test))))]
+    let unloading = false;
+    let site = location.and_then(|at| panic_site(at.file(), at.line(), at.column()));
     let report = Report {
         install: ctx.install,
         session: ctx.session,
         version: ctx.version,
         platform: ctx.platform,
         device_hash: ctx.device_hash,
-        event: Event::ClientError {
-            source: "panic".to_owned(),
-            // A panic payload may contain arbitrary application data.
-            message: "Rust panic".to_owned(),
-            number: ctx.number,
-        },
+        event: panic_event(ctx.number, site, unloading),
     };
     if report.validate().is_err() {
         return false;
     }
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        post_panic(&ctx.url, &report.to_json());
-    }));
-    true
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        post_panic(&ctx.url, &report.to_json())
+    }))
+    .unwrap_or(false)
 }
 
 /// Leave a panic's words where the page finds them when the browser tells
@@ -1285,33 +1342,41 @@ fn tell_page_of_panic(message: &str, reported: bool) {
 fn tell_page_of_panic(_message: &str, _reported: bool) {}
 
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
-fn post_panic(url: &str, body: &str) {
+fn post_panic(url: &str, body: &str) -> bool {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_millis(1500)))
         .http_status_as_error(false)
         .user_agent(concat!("RiseOfEmpires/", env!("CARGO_PKG_VERSION")))
         .build()
         .into();
-    let _ = agent
+    agent
         .post(url)
         .header("content-type", "application/json")
-        .send(body);
+        .send(body)
+        .is_ok()
 }
 
 #[cfg(all(target_arch = "wasm32", not(test)))]
-fn post_panic(url: &str, body: &str) {
-    if let Some(window) = web_sys::window() {
-        let _ = window.navigator().send_beacon_with_opt_str(url, Some(body));
-    }
+fn post_panic(url: &str, body: &str) -> bool {
+    web_sys::window().is_some_and(|window| {
+        window
+            .navigator()
+            .send_beacon_with_opt_str(url, Some(body))
+            .unwrap_or(false)
+    })
 }
 
 #[cfg(test)]
-fn post_panic(_url: &str, _body: &str) {}
+fn post_panic(_url: &str, _body: &str) -> bool {
+    false
+}
 
 /// The way out: a thread of its own on desktop, the browser's own
 /// background sending on the web, and a list to look at in tests.
 #[derive(Default)]
 struct Outbox {
+    #[cfg(all(target_arch = "wasm32", not(test)))]
+    presence_started: bool,
     #[cfg(all(not(target_arch = "wasm32"), not(test)))]
     worker: Option<(std::sync::mpsc::Sender<String>, std::sync::Arc<AtomicBool>)>,
     #[cfg(test)]
@@ -1324,27 +1389,48 @@ impl Outbox {
         self.sent.push(report.clone());
     }
 
-    /// Hand the report to the sending thread, starting it the first time.
-    #[cfg(all(not(target_arch = "wasm32"), not(test)))]
-    fn post(&mut self, report: &Report) {
-        if self.worker.is_none() {
-            let Some(url) = events_url(DEFAULT_SERVER_URL) else {
-                return;
-            };
-            let (sender, receiver) = std::sync::mpsc::channel::<String>();
-            let cancelled = std::sync::Arc::new(AtomicBool::new(false));
-            let stop = cancelled.clone();
-            let started = std::thread::Builder::new()
-                .name("usage reports".to_owned())
-                .spawn(move || deliver(&url, receiver, &stop));
-            match started {
-                Ok(_) => self.worker = Some((sender, cancelled)),
-                Err(err) => {
-                    debug!("Could not start sending usage reports: {err}");
-                    return;
-                }
+    #[cfg(all(target_arch = "wasm32", not(test)))]
+    fn start(&mut self, install: &str, session: &str) {
+        if !self.presence_started {
+            if let Some(url) = crate::account::api_url(protocol::telemetry::PRESENCE_PATH) {
+                set_presence(Some(&url), install, session);
+                self.presence_started = true;
             }
         }
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), not(test)))]
+    fn start(&mut self, install: &str, session: &str) {
+        if self.worker.is_some() {
+            return;
+        }
+        let Some(url) = events_url(DEFAULT_SERVER_URL) else {
+            return;
+        };
+        let Some(presence_url) = crate::account::api_url(protocol::telemetry::PRESENCE_PATH) else {
+            return;
+        };
+        let ping = protocol::telemetry::Presence {
+            install: install.to_owned(),
+            session: session.to_owned(),
+            platform: "native".into(),
+            seq: 1,
+            open: true,
+        };
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let cancelled = std::sync::Arc::new(AtomicBool::new(false));
+        let stop = cancelled.clone();
+        let started = std::thread::Builder::new()
+            .name("usage reports".to_owned())
+            .spawn(move || deliver(&url, &presence_url, receiver, &stop, ping));
+        match started {
+            Ok(_) => self.worker = Some((sender, cancelled)),
+            Err(err) => debug!("Could not start sending usage reports: {err}"),
+        }
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), not(test)))]
+    fn post(&mut self, report: &Report) {
         if let Some((worker, _)) = &self.worker {
             let _ = worker.send(report.to_json());
         }
@@ -1365,10 +1451,66 @@ impl Outbox {
     }
 }
 
-/// Send each report as it comes, until the game ends. After a few failures
-/// in a row (no network, no server) the rest are let go unsent.
+/// The page owns the timer so background tabs do not depend on rendering.
+#[cfg(all(target_arch = "wasm32", not(test)))]
+fn set_presence(url: Option<&str>, install: &str, session: &str) {
+    use wasm_bindgen::{JsCast, JsValue};
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    if let Some(callback) = js_sys::Reflect::get(&window, &"__riseSetPresence".into())
+        .ok()
+        .and_then(|value| value.dyn_into::<js_sys::Function>().ok())
+    {
+        let url = url.map(JsValue::from_str).unwrap_or(JsValue::NULL);
+        let _ = callback.call3(&window, &url, &install.into(), &session.into());
+    }
+}
+
+/// Use wall time even when the window is minimized. Both an idle menu and
+/// a busy queue must keep the run alive. Never wait for this thread on exit.
+#[cfg(not(target_arch = "wasm32"))]
+fn drive_reports(
+    reports: std::sync::mpsc::Receiver<String>,
+    cancelled: &AtomicBool,
+    mut ping: protocol::telemetry::Presence,
+    interval: std::time::Duration,
+    mut report: impl FnMut(String),
+    mut pulse: impl FnMut(&protocol::telemetry::Presence),
+) {
+    use std::sync::mpsc::RecvTimeoutError;
+    use std::time::Instant;
+    let mut due = Instant::now();
+    while !cancelled.load(Ordering::Acquire) {
+        if Instant::now() >= due {
+            pulse(&ping);
+            ping.seq += 1;
+            due = Instant::now() + interval;
+        }
+        let next = reports.recv_timeout(due.saturating_duration_since(Instant::now()));
+        if cancelled.load(Ordering::Acquire) {
+            return;
+        }
+        match next {
+            Ok(message) => report(message),
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => {
+                ping.open = false;
+                pulse(&ping);
+                return;
+            }
+        }
+    }
+}
+
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
-fn deliver(url: &str, reports: std::sync::mpsc::Receiver<String>, cancelled: &AtomicBool) {
+fn deliver(
+    url: &str,
+    presence_url: &str,
+    reports: std::sync::mpsc::Receiver<String>,
+    cancelled: &AtomicBool,
+    ping: protocol::telemetry::Presence,
+) {
     const GIVE_UP_AFTER: u32 = 3;
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(5)))
@@ -1377,31 +1519,109 @@ fn deliver(url: &str, reports: std::sync::mpsc::Receiver<String>, cancelled: &At
         .build()
         .into();
     let mut failures = 0;
-    for report in reports {
-        if cancelled.load(Ordering::Acquire) {
-            return;
-        }
-        if failures >= GIVE_UP_AFTER {
-            continue;
-        }
-        let sent = agent
-            .post(url)
-            .header("content-type", "application/json")
-            .send(report.as_str());
-        match sent {
-            Ok(_) => failures = 0,
-            Err(err) => {
-                failures += 1;
-                debug!("A usage report was not delivered: {err}");
+    drive_reports(
+        reports,
+        cancelled,
+        ping,
+        std::time::Duration::from_secs(30),
+        |report| {
+            if failures >= GIVE_UP_AFTER {
+                return;
             }
-        }
-    }
+            let sent = agent
+                .post(url)
+                .header("content-type", "application/json")
+                .send(report.as_str());
+            match sent {
+                Ok(_) => failures = 0,
+                Err(err) => {
+                    failures += 1;
+                    debug!("A usage report was not delivered: {err}");
+                }
+            }
+        },
+        |ping| {
+            // A dropped heartbeat must never consume the match report retry budget.
+            let _ = agent
+                .post(presence_url)
+                .header("content-type", "application/json")
+                .send(ping.to_json().as_str());
+        },
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use shared::{MapKind, PlayerId, SkirmishSetup};
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn desktop_reports_presence_while_idle_and_stops_silently_on_opt_out() {
+        use std::time::Duration;
+        for opt_out in [false, true] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            tx.send("launch".to_owned()).unwrap();
+            let mut tx = Some(tx);
+            let cancelled = AtomicBool::new(false);
+            let mut pulses = Vec::new();
+            let mut events = Vec::new();
+            let ping = protocol::telemetry::Presence {
+                install: "a".repeat(INSTALL_LEN),
+                session: "b".repeat(SESSION_LEN),
+                platform: "native".into(),
+                seq: 1,
+                open: true,
+            };
+            drive_reports(
+                rx,
+                &cancelled,
+                ping,
+                Duration::from_millis(2),
+                |message| events.push(message),
+                |ping| {
+                    pulses.push((ping.seq, ping.open));
+                    if opt_out || ping.seq == 2 {
+                        cancelled.store(opt_out, Ordering::Release);
+                        tx.take();
+                    }
+                },
+            );
+            if opt_out {
+                assert_eq!(pulses, [(1, true)]);
+                assert!(events.is_empty());
+            } else {
+                assert_eq!(pulses, [(1, true), (2, true), (3, false)]);
+                assert_eq!(events, ["launch"]);
+            }
+        }
+    }
+
+    #[test]
+    fn panic_reports_identify_code_without_exposing_build_paths_or_blaming_exit_on_play() {
+        let site = panic_site("/Users/private/client/src/ui/popup.rs", 41, 2);
+        assert_eq!(site, panic_site(r"C:\work\client\src\ui\popup.rs", 41, 2));
+        assert_eq!(
+            panic_site("client/src/telemetry.rs", 41, 2).as_deref(),
+            Some("2882d7e1:41:2")
+        );
+        assert_ne!(site, panic_site("client/src/world/popup.rs", 41, 2));
+        assert!(panic_site("unknown", 0, 0).is_none());
+        let runner = panic_site(
+            "winit-0.30.13/src/platform_impl/web/event_loop/runner.rs",
+            683,
+            69,
+        );
+        assert_eq!(runner.as_deref(), Some("winit-web:683:69"));
+        let active = panic_event(Some(2), runner.clone(), false);
+        assert!(
+            matches!(active, Event::ClientError {number: Some(2), ref source, ..} if source == "panic")
+        );
+        let leaving = panic_event(Some(2), runner, true);
+        assert!(
+            matches!(leaving, Event::ClientError {number: None, ref source, ..} if source == "teardown")
+        );
+    }
 
     fn snapshot(tick: u64, status: PlayerStatus) -> WorldSnapshot {
         let (mut runtime, _) = sim::SimRuntime::start_skirmish(
@@ -1542,6 +1762,7 @@ mod tests {
         assert!(matches!(
             reports.take_queued()[..],
             [Event::ClientError {
+                site: None,
                 number: Some(1),
                 ..
             }]
@@ -1563,6 +1784,7 @@ mod tests {
         session.loaded = true;
         assert_eq!(match_mode(&session, true, false), "campaign");
         assert_eq!(match_mode(&session, false, false), "loaded");
+        assert_eq!(match_mode(&session, false, true), "tutorial");
     }
 
     #[test]
@@ -1896,6 +2118,7 @@ mod tests {
             telemetry.observe(Some(&scene), 0.02)
         };
         let step = |step| Event::TutorialStep {
+            number: Some(1),
             step,
             of: 9,
             skipped: 0,
@@ -1906,6 +2129,28 @@ mod tests {
         assert!(at(1).is_empty());
         // Two steps met at once: the furthest is what counts.
         assert_eq!(at(3), [step(3)]);
+    }
+
+    #[test]
+    fn tutorial_retries_report_steps_under_their_own_match_number() {
+        let setup = SkirmishSetup::default();
+        let playing = snapshot(40, PlayerStatus::Playing);
+        let mut telemetry = Telemetry::default();
+        let mut attempt = scene(7, &setup, &playing, "tutorial");
+        attempt.tutorial = Some(TutorialProgress {
+            done: 1,
+            skipped: 0,
+            of: 26,
+        });
+        for expected in [1, 2] {
+            let events = telemetry.observe(Some(&attempt), 0.02);
+            assert!(matches!(
+                events.as_slice(),
+                [.., Event::MatchStart { number, .. }, Event::TutorialStep { number: Some(step_number), .. }]
+                    if *number == expected && step_number == number
+            ));
+            telemetry.observe(None, 0.02);
+        }
     }
 
     #[test]
@@ -1926,6 +2171,7 @@ mod tests {
         assert_eq!(kinds(&at(8)), ["launch", "match_start"]);
         assert!(at(8).is_empty());
         let step = Event::TutorialStep {
+            number: Some(1),
             step: 9,
             of: 21,
             skipped: 8,
